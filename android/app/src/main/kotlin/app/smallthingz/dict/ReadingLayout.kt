@@ -50,6 +50,18 @@ internal class MediaOwners(media: List<Media>) {
     fun embedded(spans: List<Span>): List<Media> =
         spans.mapNotNull { file(it)?.let(files::get) }.distinctBy { it.file }
 
+    /** Text beside separately rendered controls keeps authored labels and discards bare audio filenames. */
+    fun textAlongsideControls(spans: List<Span>): List<Span> = spans.mapNotNull { span ->
+        if (!span.hasClassToken("wikidict-media")) return@mapNotNull span
+        val asset = media(span)
+        val placeholder = asset?.kind == "audio" && span.kind == "link" && span.image == null &&
+            span.audioControl == null && span.targetFragment == null && span.trail.isEmpty() &&
+            span.text == asset.file &&
+            span.target == "File:${asset.file}" && span.tooltip == null && span.explanation.isEmpty() &&
+            span.linkPaint == null
+        if (placeholder) null else span.withoutClassToken("wikidict-media")
+    }
+
     /** Legacy caption fragments still share a file control. Explicit AUDIO owners never do. */
     fun embeddedControls(spans: List<Span>): List<EmbeddedMediaControl> {
         val legacyFiles = hashSetOf<String>()
