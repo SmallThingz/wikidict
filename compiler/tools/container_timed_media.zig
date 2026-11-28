@@ -98,8 +98,13 @@ const Response = struct {
     },
 };
 
+// A finite normal-parser occurrence owned by the exact source-bound Book.
+// It is never a global file classification or inherited by fromLiteral.
+pub const ObservedEffect = struct { start: usize, operand: []const u8, effect: Effect };
+
 pub const Page = struct {
     expanded: []const u8,
+    observed: ?ObservedEffect = null,
 
     // A directly parsed literal document has no transclusion, extension,
     // attributes or other pipeline generating hidden media. Every possible file
@@ -142,6 +147,11 @@ pub const Page = struct {
         const line = std.mem.trimEnd(u8, tail[0 .. std.mem.indexOfScalar(u8, tail, '\n') orelse tail.len], " \t\r");
         if (line.len < 10 or line.len > 512 or !std.mem.startsWith(u8, line, "[[File:") or
             !std.mem.endsWith(u8, line, "]]")) return null;
+        // Keep both paths inside the same context and full-line preflight.
+        if (self.observed) |observed| {
+            if (observed.start == start and std.mem.eql(u8, line, observed.operand))
+                return observed.effect;
+        }
         return catalog.lookup(line[2 .. line.len - 2]);
     }
 };
