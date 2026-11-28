@@ -43944,6 +43944,7 @@ test "observed Missing caption FONT uses initial native size and author cascade"
 // Build-time only. The issuer binds each complete graph to the same physical
 // source owner and closed initializer, and authenticates the ordered sheets.
 pub const DisclosureGraph = struct {
+    cite_backlink_excluded: bool = false,
     nodes: []const ObservedStyleNode,
     root: u32,
     owner: u32,
@@ -43996,6 +43997,7 @@ pub const DisclosurePaint = struct {
     direction: types.BidiResolvedDirection,
 };
 const DisclosureEvaluation = struct {
+    cite_backlink_excluded: bool = false,
     nodes: []const ObservedStyleNode,
     button: u32,
     label: u32,
@@ -44123,6 +44125,7 @@ fn disclosureOwnerAttributeGraphAgrees(graph: DisclosureGraph, projection: *cons
 }
 
 pub const DisclosureLocalProof = struct {
+    cite_backlink_excluded: bool = false,
     html_underline: ?DisclosureHtmlUnderline = null,
     owner: *const TextElement,
     source_key: usize,
@@ -45243,6 +45246,14 @@ fn disclosurePartialAt(selector: GeneratedFigureSelector, nodes: []const Observe
     const part = selector.chain[term];
     const node = nodes[subject];
     var own = observedFigureCompoundMatchIn(part, node, false, budget, false, observedFigureStateAt(nodes, subject, evaluation));
+    if (evaluation.disclosure.?.partial_owner == subject and evaluation.disclosure.?.cite_backlink_excluded and
+        std.ascii.eqlIgnoreCase(node.tag, "div") and observedFigureAttribute(node, "rel") == null)
+    {
+        for (part.attributes) |attr| {
+            if (attr.operator == .includes and !attr.insensitive and std.ascii.eqlIgnoreCase(attr.name, "rel") and
+                std.mem.eql(u8, attr.value, "mw:referencedBy")) return .no;
+        }
+    }
     const owner_attributes = evaluation.disclosure.?.owner_attributes;
     if (evaluation.disclosure.?.partial_owner == subject and
         disclosureOwnerRequiredAttributeRefutes(part, node, owner_attributes)) return .no;
@@ -45413,6 +45424,7 @@ fn disclosurePhasePaint(a: std.mem.Allocator, styles: *const Profile, graph: Dis
     var evaluation: ObservedFigureEvaluation = .{ .focus_visible_supported = ua.focus_visible_supported,
         .disclosure = .{ .nodes = graph.nodes, .button = graph.button, .label = graph.label, .state = .{},
             .boundary = boundary, .partial_owner = if (graph.source_only_owner) graph.owner else null,
+            .cite_backlink_excluded = graph.cite_backlink_excluded,
             .owner_attributes = graph.owner_attributes, .exterior_domain = graph.exterior_domain, .moz_focus_inner_absent = ua.moz_focus_inner_absent } };
     const interaction: DisclosureInteractionBasis = if (boundary) |bound| bound.interaction else .{};
     // The attribute/parent checks above identify the plain generated SPAN.
@@ -45640,6 +45652,16 @@ pub fn resolveSharedDisclosureAlloc(a: std.mem.Allocator, shared: *const Disclos
             (if (states.initially_expanded) |g| !disclosureOwnerAttributeGraphAgrees(g, &known.projection) else false)) return null;
         break :blk &known.projection;
     } else null;
+    // RefGroup adds this rel token only to its own backlink A or SPAN.
+    // Recheck the literal receiver and its source inventory before transfer.
+    if (proof.cite_backlink_excluded) {
+        const own = owner.attribute_presence orelse return null;
+        if (proof.root_placement == null or effective.boundary == null or
+            own.get(own.ctx, "rel") != .absent) return null;
+    }
+    states.collapsed.cite_backlink_excluded = proof.cite_backlink_excluded;
+    states.expanded.cite_backlink_excluded = proof.cite_backlink_excluded;
+    if (states.initially_expanded) |*g| g.cite_backlink_excluded = proof.cite_backlink_excluded;
     states.collapsed.owner_attributes = owner_attributes;
     states.expanded.owner_attributes = owner_attributes;
     if (states.initially_expanded) |*g| g.owner_attributes = owner_attributes;
@@ -46051,7 +46073,16 @@ fn disclosureTranslationGlossEnd(line: []const u8, at: usize, last_link_end: ?us
     return close + 2;
 }
 
+pub const DisclosurePrefixOperands = struct {
+    literal_gallery: bool = false,
+    cite_note: ?[]const u8 = null,
+};
+
 fn disclosureOrdinaryPrefix(prefix: []const u8) bool {
+    return disclosureOrdinaryPrefixWithOperands(prefix, .{});
+}
+
+fn disclosureOrdinaryPrefixWithOperands(prefix: []const u8, operands: DisclosurePrefixOperands) bool {
     const syntax = @import("blob_encoder").wikitext_syntax;
     if (prefix.len == 0) return true;
     if (prefix[prefix.len - 1] != '\n' or !std.unicode.utf8ValidateSlice(prefix)) return false;
@@ -46089,6 +46120,16 @@ fn disclosureOrdinaryPrefix(prefix: []const u8) bool {
             switch (line[next]) {
                 '<' => {
                     if (depth == 0 and table_depth == null) {
+                        if (operands.cite_note) |note| {
+                            const tail = line[next..];
+                            // The current Cite scope supplies this exact slice of the
+                            // original source. No tag or new ancestor is introduced.
+                            if (note.ptr == tail.ptr and note.len == tail.len and
+                                std.mem.startsWith(u8, note, "<ref>") and std.mem.endsWith(u8, note, "</ref>") and
+                                note.len > "<ref></ref>".len and
+                                std.mem.indexOfAny(u8, note["<ref>".len .. note.len - "</ref>".len], "<>") == null)
+                                break;
+                        }
                         if (syntax.literalDoubleAngleProseEnd(line, next)) |end| {
                             pos = end;
                             continue;
@@ -46156,6 +46197,24 @@ fn disclosureOrdinaryPrefix(prefix: []const u8) bool {
                 },
                 '[' => {
                     const double = std.mem.startsWith(u8, line[next..], "[[");
+                    if (operands.literal_gallery and depth == 0 and table_depth == null and
+                        double and line.len - next == 2 and physical.len == line.len)
+                    {
+                        if (last_link_end) |end| {
+                            if (end + 1 == next and line[end] == ')') {
+                                // A wikilink target may cross LF but cannot consume the
+                                // next literal '['. The inline fallback cannot cross LF.
+                                // Verify the independent file link without consuming its line.
+                                const following = lines.peek() orelse return false;
+                                const file = "[[File:";
+                                if (following.len > 65536 or !std.mem.startsWith(u8, following, file)) return false;
+                                const sep = std.mem.indexOfAnyPos(u8, following, file.len, "|[]{}<>&#") orelse return false;
+                                if (following[sep] != '|' or trim(following[file.len..sep]).len == 0 or
+                                    (disclosureLineLink(following, 0) orelse return false) != following.len) return false;
+                                break;
+                            }
+                        }
+                    }
                     // A literal Han gloss can follow a link in a translation
                     // row of an already established disclosure table.
                     if (!double and disclosure_owner and disclosure_content and table_depth == depth) {
@@ -46253,7 +46312,7 @@ test "disclosure root prefix accepts closed Italia SAMPA kbd and preserves line 
 // The immutable live owner may be a projection copy of these same bytes.
 pub fn disclosureRootPlacement(shared: *const DisclosureSharedProfile, subject: *const TextElement,
     whole: @import("missing_dependency").Text, original_start: usize, current_owner: []const u8,
-    root_direction: ?types.BidiResolvedDirection) ?DisclosureRootPlacement
+    root_direction: ?types.BidiResolvedDirection, prefix_operands: DisclosurePrefixOperands) ?DisclosureRootPlacement
 {
     const syntax = @import("blob_encoder").wikitext_syntax;
     if (shared.boundary == null or shared.placement_shell == null or shared.exteriors.len != 0 or
@@ -46269,7 +46328,7 @@ pub fn disclosureRootPlacement(shared: *const DisclosureSharedProfile, subject: 
     if (opening.closing or opening.self_closing or !opening.is("div") or
         (syntax.matchingTag(current_owner, opening) orelse return null).end != current_owner.len or subject.source_key != @intFromPtr(opening.name.ptr) or
         !std.ascii.eqlIgnoreCase(subject.tag, "div") or subject.parent != null or subject.alternative_ancestry != null or
-        !disclosureOrdinaryPrefix(whole.bytes[0..original_start])) return null;
+        !disclosureOrdinaryPrefixWithOperands(whole.bytes[0..original_start], prefix_operands)) return null;
     return .{ .subject = subject, .key = subject.source_key, .shared = shared,
         .page = whole.bytes, .current = current_owner, .start = original_start, .end = end, .root_direction = root_direction };
 }
@@ -47222,4 +47281,54 @@ test "IT Arancio188 literal closing angle preserves a disclosure root prefix" {
     try std.testing.expect(disclosureOrdinaryPrefix(before ++ ">" ++ after ++ "\n\n"));
     try std.testing.expect(!disclosureOrdinaryPrefix(before ++ "<" ++ after ++ "\n\n"));
     try std.testing.expect(!disclosureOrdinaryPrefix("<div>\n" ++ before ++ ">" ++ after ++ "\n\n"));
+}
+
+test "IT Uccello199 root prefix requires the independent next-line file link" {
+    const marker = "(''pl.'': [[uccelli]])[[\n";
+    const image = "[[File:Ariramba-de-cauda-ruiva (cropped).jpg|thumb|un uccello: un [[rigogolo]]]]";
+    const prefix = marker ++ image ++ "\n\n";
+    const gallery: DisclosurePrefixOperands = .{ .literal_gallery = true };
+    try std.testing.expect(!disclosureOrdinaryPrefixWithOperands(prefix, .{}));
+    try std.testing.expect(disclosureOrdinaryPrefixWithOperands(prefix, gallery));
+    for ([_][]const u8{
+        "[[x]])[[\nTarget|caption\n\n",
+        marker ++ "[[File:|caption]]\n\n",
+        marker ++ "[[File:A.svg|caption]\n\n",
+        marker ++ image ++ "tail\n\n",
+        "(''pl.'': [[uccelli]])[[ " ++ image ++ "\n\n",
+        "<div>\n" ++ prefix ++ "</div>\n\n",
+        "{|\n|-\n|\n" ++ prefix ++ "|}\n\n",
+    }) |negative| try std.testing.expect(!disclosureOrdinaryPrefixWithOperands(negative, gallery));
+
+    const a = std.testing.allocator;
+    const long_caption = try a.alloc(u8, 65536);
+    defer a.free(long_caption);
+    @memset(long_caption, 'x');
+    const overlong = try std.mem.concat(a, u8, &.{ marker, "[[File:A.svg|", long_caption, "]]\n\n" });
+    defer a.free(overlong);
+    try std.testing.expect(!disclosureOrdinaryPrefixWithOperands(overlong, gallery));
+}
+
+test "IT Angola203 root prefix binds the live Cite span outside nested owners" {
+    const note = "<ref>Dicionário Etimológico da Língua Portuguesa. Lisboa, Livros. Horizontes, 1977</ref>";
+    const prefix = note ++ "\n\n";
+    try std.testing.expect(!disclosureOrdinaryPrefixWithOperands(prefix, .{}));
+    try std.testing.expect(disclosureOrdinaryPrefixWithOperands(prefix, .{ .cite_note = prefix[0..note.len] }));
+    try std.testing.expect(!disclosureOrdinaryPrefixWithOperands(prefix, .{ .literal_gallery = true }));
+    try std.testing.expect(!disclosureOrdinaryPrefixWithOperands(prefix, .{ .cite_note = prefix[0 .. note.len - 1] }));
+
+    const a = std.testing.allocator;
+    const copied = try a.dupe(u8, prefix);
+    defer a.free(copied);
+    try std.testing.expect(!disclosureOrdinaryPrefixWithOperands(copied, .{ .cite_note = prefix[0..note.len] }));
+    try std.testing.expect(disclosureOrdinaryPrefixWithOperands(copied, .{ .cite_note = copied[0..note.len] }));
+    for ([_]struct { open: []const u8, close: []const u8 }{
+        .{ .open = "<div>\n", .close = "</div>\n\n" },
+        .{ .open = "{|\n|-\n|\n", .close = "|}\n\n" },
+    }) |nest| {
+        const nested = try std.mem.concat(a, u8, &.{ nest.open, note, "\n", nest.close });
+        defer a.free(nested);
+        const live_note = nested[nest.open.len..][0..note.len];
+        try std.testing.expect(!disclosureOrdinaryPrefixWithOperands(nested, .{ .cite_note = live_note }));
+    }
 }

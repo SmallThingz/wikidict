@@ -1422,6 +1422,60 @@ const GalleryProjection = struct {
         return result;
     }
 
+    // Physical HEAD custody and the initialized CSSOM have different row boundaries.
+    // The commitment joins the ordinary observation and current source to every
+    // descriptor of the frozen ResourceLoader recipe, including applicability.
+    fn initialized(self: *const @This(), a: std.mem.Allocator, base: []const SharedStyleInput) !?[]const S.Source {
+        if (self.styles.len != 3 or !try CiteAssets.baseValid(base)) return null;
+        const head = self.styles[0];
+        const descriptors = try a.alloc(S.Source, base.len - 1);
+        var offset: usize = 0;
+        for (base[1..CiteAssets.base_head_count], 1..) |row, i| {
+            // The last segment also contains the Gallery module from this response.
+            const bytes = if (i + 1 == CiteAssets.base_head_count) head.body[offset..] else blk: {
+                if (!std.mem.startsWith(u8, head.body[offset..], row.body)) return null;
+                break :blk head.body[offset..][0..row.body.len];
+            };
+            descriptors[i - 1] = .{ .css = bytes, .base_url = head.url, .byte_start = offset,
+                .unknown_applicability = row.unknown_applicability };
+            offset += bytes.len;
+        }
+        const document = try workerDocumentUrl(a, self.title, self.revision_id);
+        const tail = base.len - 2;
+        for (base[CiteAssets.base_head_count..], CiteAssets.base_head_count..) |row, i| {
+            if (i >= tail) {
+                const external = self.styles[1 + i - tail];
+                if (!std.mem.eql(u8, external.url, row.url) or !std.mem.eql(u8, external.body, row.body)) return null;
+            }
+            descriptors[i - 1] = .{ .css = row.body, .base_url = if (i < tail) document else row.url,
+                .byte_start = row.byte_start, .unknown_applicability = row.unknown_applicability };
+        }
+        var hash = CiteAssets.Hash.init(.{});
+        hash.update("wikidict.gallery.initialized-descriptors.v1\x00");
+        for ([_][]const u8{ self.observation_sha256, self.raw_sha256, self.expanded_sha256, self.display_sha256 }) |pin|
+            hash.update(&(try digest(pin)));
+        var id: [8]u8 = undefined;
+        std.mem.writeInt(u64, &id, self.page_id, .big);
+        hash.update(&id);
+        CiteAssets.hashSize(&hash, descriptors.len);
+        var total: usize = 0;
+        for (descriptors) |row| {
+            if (row.css.len > CiteAssets.max_css_bytes - total or row.byte_start > CiteAssets.max_css_bytes - row.css.len)
+                return null;
+            total += row.css.len;
+            CiteAssets.hashSize(&hash, row.base_url.len);
+            hash.update(row.base_url);
+            CiteAssets.hashSize(&hash, row.byte_start);
+            hash.update(&.{@as(u8, @intFromBool(row.unknown_applicability))});
+            CiteAssets.hashSize(&hash, row.css.len);
+            var body: [32]u8 = undefined;
+            CiteAssets.Hash.hash(row.css, &body, .{});
+            hash.update(&body);
+        }
+        if (!std.mem.eql(u8, &hash.finalResult(), &(try digest("e8544f98d9def7a1d7425dcbe52558dcee6d844c5bdb3e7eb7330360f7b5ae8c")))) return null;
+        return descriptors;
+    }
+
     fn sameStyles(self: *const @This(), issued: OrdinaryStyleReceipt) bool {
         if (issued.ordered.len != self.styles.len or issued.placed_keys.len != self.styles.len) return false;
         for (self.styles, issued.ordered, issued.placed_keys) |style, actual, key| {
@@ -2049,7 +2103,8 @@ fn ordinaryPageScope(a: std.mem.Allocator, m: *const OrdinaryManifest, shared: *
                 if (!std.mem.eql(u8, file orelse return null, image.canonical["File:".len..])) return null;
             } else if (file != null) return null;
         }
-        return ordinarySelectedScope(a, m, shared, expanded, issued.ordered, true, authority);
+        const ordered = (try gallery.initialized(a, input.shared.?.styles)) orelse return null;
+        return ordinarySelectedScope(a, m, shared, expanded, ordered, true, authority);
     }
     if (issued.gallery_authority != null) return null;
     // A configured worker recipe cannot be downgraded to the legacy receipt
@@ -3582,6 +3637,9 @@ fn citePageScope(a: std.mem.Allocator, m: *const OrdinaryManifest,
     var scope = PC.ContainerDisclosureStyleScope.fromPageSourcesAndFont(expanded, profile,
         issued.ordered, font) orelse return null;
     scope.html_underline = m.underline;
+    const note_start = pair.expanded.ref_open;
+    const note_end = pair.expanded.skipAt(expanded, note_start) orelse return null;
+    scope.root_prefix_cite_note = expanded[note_start..note_end];
     const result = try a.create(PC.ContainerDisclosureStyleScope);
     result.* = scope;
     return result;

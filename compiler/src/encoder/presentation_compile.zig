@@ -1910,6 +1910,8 @@ pub const LiteralGalleryAuthority = struct {
 
 pub const ContainerDisclosureStyleScope = struct {
     literal_gallery: ?LiteralGalleryAuthority = null,
+    // Populated only by the revalidated Cite constructor, from the live source.
+    root_prefix_cite_note: ?[]const u8 = null,
     source: []const u8,
     shared: *const table_style_profile.DisclosureSharedProfile,
     selected_font: ?*const table_style_profile.DisclosureFontTransfer = null,
@@ -49863,8 +49865,15 @@ pub const Renderer = struct {
                 return self.containerUnavailableAt("generic_disclosure_shared_root_source", query.owner_source);
             const start = self.genericDisclosureInputOffset(held.source, query.owner_source) orelse
                 return self.containerUnavailableAt("generic_disclosure_shared_root_source", query.owner_source);
+            var prefix_operands: table_style_profile.DisclosurePrefixOperands = .{};
+            if (held.page_style_scope) |page_scope| {
+                if (page_scope.current(held)) prefix_operands = .{
+                    .literal_gallery = page_scope.literal_gallery != null,
+                    .cite_note = page_scope.root_prefix_cite_note,
+                };
+            }
             proof.root_placement = table_style_profile.disclosureRootPlacement(shared, local, whole,
-                start, query.owner_source, held.parser_output_direction) orelse
+                start, query.owner_source, held.parser_output_direction, prefix_operands) orelse
                 return self.containerUnavailableAt("generic_disclosure_shared_root_source", query.owner_source);
             const scope = held.page_style_scope orelse
                 return self.containerUnavailableAt("generic_disclosure_shared_page_styles", query.owner_source);
@@ -49872,6 +49881,11 @@ pub const Renderer = struct {
             if (scope.selected_font != null and (whole.unknown or whole.lost_missing_range or
                 whole.generated_source != null or whole.ranges.len != 0 or whole.literal_curly_ranges.len != 0 or
                 whole.generated_links.len != 0)) return self.containerUnavailableAt("generic_disclosure_shared_page_styles", query.owner_source);
+            if (scope.root_prefix_cite_note != null) {
+                const own = local.attribute_presence orelse
+                    return self.containerUnavailableAt("generic_disclosure_shared_owner_attributes", query.owner_source);
+                proof.cite_backlink_excluded = own.get(own.ctx, "rel") == .absent;
+            }
             proof.html_underline = scope.html_underline;
             if (scope.selected_font) |font| {
                 proof.reset_font_at_parent = font.bind(proof.root_placement.?, shared, local,
