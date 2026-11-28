@@ -3695,6 +3695,10 @@ def retained_runtime_scope(native_roles):
         return None
     if not isinstance(native_roles, RetainedNativeToolRoles):
         raise ValueError('Invalid retained native role selection')
+    import copy
+    restored=checked_restored_original(native_roles)
+    if restored is not None:
+        return dict(schema='wikidict.retained-runtime-source.v1',kind='restored_original_generation',reference=copy.deepcopy(restored))
     initial = native_roles.initial_sealed_generation
     whole = getattr(native_roles, 'closed_whole_execution', None)
     if initial is None and whole is None:
@@ -3716,7 +3720,7 @@ def retained_runtime_fingerprints(scope, native_provenance):
     if (_PYTHON_TOOLING is None or not isinstance(scope, dict)
             or set(scope) != {'schema', 'kind', 'reference'}
             or scope['schema'] != 'wikidict.retained-runtime-source.v1'
-            or scope['kind'] not in ('initial_sealed_generation', 'closed_whole_execution')
+            or scope['kind'] not in ('initial_sealed_generation', 'closed_whole_execution', 'restored_original_generation')
             or not isinstance(scope['reference'], dict) or not scope['reference']
             or not isinstance(native_provenance, dict) or not native_provenance):
         raise ValueError('Invalid retained runtime source identity')
@@ -6899,7 +6903,102 @@ def adopt_closed_whole_workspace(workspace,expected,now_unix,build_identity,dump
     return now_unix
 
 
-def prepare_shard_workspace(workspace, expected, now_unix=None, raw_shards_path=None, *, provider_update=None, build_identity=None, dump=None, sealed_recovery=None, native_roles=None, writer_figure_transition=None, initial_generation=None, auxiliary_snapshots=None, closed_whole_execution=None):
+
+import copy
+
+def checked_restored_original(native_roles):
+    """A typed role adapter authenticates a closed preparation; no failed-build history."""
+    selected=getattr(native_roles,'restored_original_generation',None)
+    if selected is None:return None
+    if (not isinstance(native_roles,RetainedNativeToolRoles)
+            or any(getattr(native_roles,name,None) is not None for name in
+                   ('initial_sealed_generation','closed_whole_execution','sealed_expander_recovery','writer_figure_transition'))):
+        raise ValueError('Mixed restored-original authority')
+    context=native_roles.checked_restored_original()
+    required={'reference','root','dump','seal_sha256','now_unix','source_pages','edition','date','providers','shared_inputs'}
+    if (not isinstance(context,dict) or set(context)!=required or context['reference']!=selected
+            or type(context['source_pages']) is not int or context['source_pages']<0
+            or type(context['now_unix']) is not int
+            or not re.fullmatch('[0-9a-f]{64}',context['seal_sha256'])):
+        raise ValueError('Invalid restored-original context')
+    root=Path(context['root']);dump=Path(context['dump'])
+    if (root.name!='.bundle-expander' or root.parent.name!='expander'
+            or not root.is_absolute() or root.resolve()!=root or not root.is_dir()
+            or not (os.statvfs(root).f_flag&os.ST_RDONLY)
+            or not dump.is_absolute() or not dump.is_file()
+            or os.path.lexists(root/'.incomplete')
+            or sha256_file(root/'.completed-expander.json')!=context['seal_sha256']):
+        raise ValueError('Restored original custody differs')
+    native_roles.require_unchanged()
+    return context
+
+
+def restored_original_binding(context,build_identity):
+    return dict(seal_sha256=context['seal_sha256'],dump=context['dump'],
+                build_inputs=build_identity,retained_expander_root=context['root'],
+                restored_original=copy.deepcopy(context))
+
+
+def adopt_restored_original_workspace(workspace,expected,now_unix,build_identity,dump,native_roles):
+    context=checked_restored_original(native_roles)
+    if (context is None or now_unix!=context['now_unix'] or str(dump)!=context['dump']
+            or build_identity is None or expected.get('source')!=build_identity.get('source')
+            or expected.get('edition')!=context['edition'] or expected.get('date')!=context['date']
+            or native_roles.provenance()!=build_identity.get('native_tool_roles')):
+        raise ValueError('Restored original ordinary selection differs')
+    runtime={auxiliary_snapshot_filename(k):v for k,v in build_identity.get('auxiliary_snapshot_sha256',{}).items()}
+    runtime['interwiki-map.tsv']=build_identity.get('interwiki_map_sha256')
+    runtime['page-redirects.tsv']=expected.get('page_redirects_sha256')
+    if runtime!=context['providers']:
+        raise ValueError('Restored original provider coverage differs')
+    source=Path(context['root']).parent.parent
+    if (workspace.resolve()!=workspace or workspace==source
+            or workspace.is_relative_to(source) or source.is_relative_to(workspace)):
+        raise ValueError('Restored original output overlaps source')
+    binding=restored_original_binding(context,build_identity)
+    desired=dict(expected,now_unix=now_unix,native_generation=binding)
+    state_path=workspace/'state.json'
+    if os.path.lexists(state_path):
+        if state_path.is_symlink() or read_build_envelope(state_path)!=desired:
+            raise ValueError('Restored original state differs')
+    else:
+        if workspace.exists():
+            if workspace.is_symlink() or not workspace.is_dir() or any(workspace.iterdir()):
+                raise ValueError('Restored original adoption has partial output')
+        else:workspace.mkdir(parents=True,mode=0o700)
+        temporary=state_path.with_suffix('.part')
+        if os.path.lexists(temporary):raise ValueError('Restored original transaction exists')
+        native_roles.require_unchanged()
+        try:
+            with temporary.open('x')as stream:stream.write(build_envelope_text(desired))
+            os.link(temporary,state_path)
+        finally:temporary.unlink(missing_ok=True)
+    native_roles._restored_adopted_state=(workspace,copy.deepcopy(desired))
+    return now_unix
+
+
+def require_restored_original_state(native_roles,workspace,build_identity,now_unix):
+    context=checked_restored_original(native_roles)
+    selected=getattr(native_roles,'_restored_adopted_state',None)
+    if (context is None or selected is None or selected[0]!=workspace
+            or selected[1]['now_unix']!=now_unix
+            or selected[1]['native_generation']!=restored_original_binding(context,build_identity)
+            or read_build_envelope(workspace/'state.json')!=selected[1]):
+        raise ValueError('Restored original adoption changed')
+    return context
+
+
+def selected_ordinary_window(window,total,interval):
+    if window is None:return 0,total
+    if (not isinstance(window,dict) or set(window)!={'start','limit'}
+            or any(type(window[k]) is not int for k in window)
+            or window['start']<0 or window['limit']<=0
+            or window['start']%interval or window['start']+window['limit']>total):
+        raise ValueError('Invalid ordinary page window')
+    return window['start'],window['start']+window['limit']
+
+
+def prepare_shard_workspace(workspace, expected, now_unix=None, raw_shards_path=None, *, provider_update=None, build_identity=None, dump=None, sealed_recovery=None, native_roles=None, writer_figure_transition=None, initial_generation=None, auxiliary_snapshots=None, closed_whole_execution=None, restored_original_generation=None):
     expected=dict(expected)
     if 'raw_shards_path' in expected: raise ValueError('Raw shard path must be supplied explicitly')
     artifact_path(workspace)
@@ -6919,6 +7018,11 @@ def prepare_shard_workspace(workspace, expected, now_unix=None, raw_shards_path=
             raise ValueError('Own-cap retry requires the exact original prepared workspace and epoch')
         return generation.record['now_unix']
     if workspace.is_symlink(): raise ValueError(f'Unsafe shard workspace: {workspace}')
+    if restored_original_generation is not None:
+        if (any(value is not None for value in (initial_generation,sealed_recovery,writer_figure_transition,closed_whole_execution,provider_update))
+                or restored_original_generation!=getattr(native_roles,'restored_original_generation',None)):
+            raise ValueError('Mixed restored original adoption')
+        return adopt_restored_original_workspace(workspace,expected,now_unix,build_identity,dump,native_roles)
     if closed_whole_execution is not None:
         if any(value is not None for value in (initial_generation,sealed_recovery,writer_figure_transition)):
             raise ValueError('Closed whole adoption cannot borrow another transition')
@@ -7711,6 +7815,11 @@ def require_retained_role_projection(role, projection, inventory, compiled, *, f
 
 
 class RetainedNativeToolRoles:
+    restored_original_generation = None
+
+    def checked_restored_original(self):
+        raise ValueError('Restored original requires its authenticated typed adapter')
+
     """Select caller-qualified roles, retaining their original source authority.
 
     This is a tool-selection boundary, not a qualification assessor. The caller
@@ -9694,8 +9803,11 @@ def extraction_cache_args(cache_root, staged):
     return args
 
 
-def build_sharded(dump, staging, workspace, registry, zig, workers, items, now_unix, expansion_workers=None, interwiki_snapshot=None, interwiki_sha=None, auxiliary_snapshots=None, auxiliary_hashes=None, expansion_timeout_ms=None, build_identity=None, page_links_snapshot=None, page_redirects_snapshot=None, raw_shards_path=None, compress_shards=False, extraction_cache_root=None, reviewed_nonlexical=None, llvm_workers=None, staged_input_root=None, _staged_input_guard=None, presentation_audit_pages=None, retained_roles=None, continue_failed_shards=False, provider_update=None, shard_pages=None):
+def build_sharded(dump, staging, workspace, registry, zig, workers, items, now_unix, expansion_workers=None, interwiki_snapshot=None, interwiki_sha=None, auxiliary_snapshots=None, auxiliary_hashes=None, expansion_timeout_ms=None, build_identity=None, page_links_snapshot=None, page_redirects_snapshot=None, raw_shards_path=None, compress_shards=False, extraction_cache_root=None, reviewed_nonlexical=None, llvm_workers=None, staged_input_root=None, _staged_input_guard=None, presentation_audit_pages=None, retained_roles=None, continue_failed_shards=False, provider_update=None, shard_pages=None, page_window=None):
     interval=selected_shard_pages(shard_pages)
+    restored=checked_restored_original(retained_roles)
+    if page_window is not None and (restored is None or presentation_audit_pages is not None or continue_failed_shards):
+        raise ValueError('Ordinary windows require restored original custody without audit continuation')
     if retained_roles is not None and (not compress_shards or not isinstance(retained_roles, RetainedNativeToolRoles)):
         raise ValueError('Retained roles require ordinary compressed sharded execution')
     if (retained_roles is not None and (getattr(_PREPARED_SOURCE,'request',None) is not None
@@ -9726,6 +9838,13 @@ def build_sharded(dump, staging, workspace, registry, zig, workers, items, now_u
         if retained_roles.initial_sealed_context!=retained_roles._closed_native_context or retained_roles._closed_whole_workspace_state is None:
             raise ValueError('Closed whole worker has not been adopted')
         retained_workspace=retained_roles._closed_native_context[0].parent.parent
+    if restored is not None:
+        restored=require_restored_original_state(retained_roles,workspace,build_identity,now_unix)
+        if restored['dump']!=str(dump) or any(value is not None for value in (provider_update,extraction_cache_root,raw_shards_path)):
+            raise ValueError('Restored original command changed its source')
+        if retained_roles._restored_adopted_state[1].get('ordinary_window')!=page_window:
+            raise ValueError('Ordinary window differs from adopted state')
+        retained_workspace=Path(restored['root']).parent.parent
     expander_build=(retained_workspace if retained_workspace is not None else workspace)/'expander'
     page_links_sha=sha256_file(page_links_snapshot) if page_links_snapshot is not None else None
     page_redirects_sha=sha256_file(page_redirects_snapshot) if page_redirects_snapshot is not None else None
@@ -9764,6 +9883,8 @@ def build_sharded(dump, staging, workspace, registry, zig, workers, items, now_u
                 {auxiliary_snapshot_filename(name):auxiliary_hashes[name] for name in WIKIBASE_PROVIDER_ROLES})
             update_result['seal_sha256']=bind_native_generation(workspace,dump,build_identity,updating=True)
             update_result['native_recompiled']=False
+    elif restored is not None:
+        native_ready=require_restored_original_state(retained_roles,workspace,build_identity,now_unix)==restored
     elif generation is None:
         state_path=workspace/'state.json'
         binding=read_build_envelope(state_path).get('native_generation') if state_path.is_file() else None
@@ -9812,6 +9933,7 @@ def build_sharded(dump, staging, workspace, registry, zig, workers, items, now_u
         result['pages']=indexed_pages
         result['sha256']=index['sha256']
     def check_shard_inputs():
+        if restored is not None:require_restored_original_state(retained_roles,workspace,build_identity,now_unix)
         require_index_identity(index_path,index)
         if _staged_input_guard is not None:_staged_input_guard()
     cache_record=json.loads(((staged_input_root if staged_input_root is not None else workspace/'input')/'.complete.json').read_text())
@@ -9819,6 +9941,9 @@ def build_sharded(dump, staging, workspace, registry, zig, workers, items, now_u
         raise ValueError('Staged dump lacks a verified source page count')
     if indexed_pages!=cache_record['source_pages']:
         raise ValueError('Page index count differs from staged source pages')
+    if restored is not None and indexed_pages!=restored['source_pages']:
+        raise ValueError('Restored source page count differs')
+    window_start,window_end=selected_ordinary_window(page_window,indexed_pages,interval)
     reviewed_path = None
     if reviewed_nonlexical is not None:
         reviewed_path = nonlexical.materialize(reviewed_nonlexical,dump,index_path,workspace/nonlexical.NAME)
@@ -9847,7 +9972,7 @@ def build_sharded(dump, staging, workspace, registry, zig, workers, items, now_u
     # A verified or complete-but-unmarked contiguous prefix is reusable after
     # a crash. The native continuous builder owns only an absent suffix, so it
     # cannot replace an existing shard directory.
-    shard_starts=list(range(0,indexed_pages,interval))
+    shard_starts=list(range(window_start,window_end,interval))
     prefix=[]
     for start in ([] if compress_shards else shard_starts):
         shard=shards_root/f'{start:08d}'
@@ -9898,7 +10023,7 @@ def build_sharded(dump, staging, workspace, registry, zig, workers, items, now_u
     if not continuous_handled:
         session=None
         acknowledged_start=None
-        if compress_shards and presentation_audit_pages is None and shards_root.is_absolute() and workspace.is_absolute():
+        if page_window is None and compress_shards and presentation_audit_pages is None and shards_root.is_absolute() and workspace.is_absolute():
             present=[os.path.lexists(shards_root/f'{start:08d}') for start in shard_starts]
             if False in present:
                 first_missing=present.index(False)
@@ -9908,7 +10033,7 @@ def build_sharded(dump, staging, workspace, registry, zig, workers, items, now_u
         with ExitStack() as shard_sessions:
             # The contiguous prefix is already verified and in shard_paths.
             for start in missing_starts:
-                limit=min(interval,indexed_pages-start)
+                limit=min(interval,window_end-start)
                 offset=index['offsets'][start]
                 check_shard_inputs()
                 shard=shards_root/f'{start:08d}'
@@ -10003,8 +10128,17 @@ def build_sharded(dump, staging, workspace, registry, zig, workers, items, now_u
                     coverage_complete=False,publication_created=False)
         raise first
     check_shard_inputs()
-    actual_pages=sum(validate_page_coverage(path,start,min(interval,indexed_pages-start),index,index['offsets'][start])['pages_seen']
-                     for path,start in zip(shard_paths,range(0,indexed_pages,interval)))
+    actual_pages=sum(validate_page_coverage(path,start,min(interval,window_end-start),index,index['offsets'][start])['pages_seen']
+                     for path,start in zip(shard_paths,shard_starts))
+    if page_window is not None:
+        if actual_pages!=window_end-window_start:raise ValueError('Incomplete ordinary window coverage')
+        result=dict(schema='wikidict.ordinary-window.v1',start_page=window_start,requested_limit=window_end-window_start,
+                    pages_seen=actual_pages,input_pages=indexed_pages,page_index_sha256=index['sha256'],
+                    page_index_identity=index['identity'],shards=[str(p)for p in shard_paths],
+                    native_generation=read_build_envelope(workspace/'state.json')['native_generation'],
+                    whole_dictionary=False,publication_created=False)
+        (workspace/'ordinary-window.json').write_text(build_envelope_text(result))
+        return result
     if actual_pages!=indexed_pages: raise ValueError('Incomplete total shard page coverage')
     coverage=dict(version=1,start_page=0,requested_limit=None,index_byte_offset=0,pages_seen=actual_pages,
                   expected_input_pages=indexed_pages,page_index_identity=index['identity'],page_index_sha256=index['sha256'],page_index_rows=indexed_pages)
