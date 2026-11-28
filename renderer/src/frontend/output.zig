@@ -1447,6 +1447,59 @@ fn tableTextWidth(w: *std.Io.Writer, table: model.Table, color: bool, projection
 fn tableTextWidthInContext(w: *std.Io.Writer, table: model.Table, color: bool, projection: ?*PoemProjection, maximum: ?usize, parent_depth: usize, inherited: ?CellDisplayStyle, render_context: TableRenderContext) anyerror!void {
     return tableTextWidthInContextIndented(w, table, color, projection, maximum, parent_depth, inherited, 2, render_context);
 }
+const TerminalPreferredColumn = struct {
+    has_text: bool,
+    width: usize = 0,
+    wrapped: ?[]terminal.RenderRow = null,
+};
+
+// Floor the requested shares of the content budget. Empty spacers take at
+// least one column, and nonempty cells need two for wrapping. For an authored
+// table width, distribute spare columns in proportion to text-cell requests
+// (all cells if empty). Round cumulative slack to nearest, with ties favoring
+// the earlier cell. Without an authored width, leave slack outside the grid.
+fn terminalPreferredColumns(cells: []const @import("blob_encoder").presentation_types.Cell, budget: usize, fill_table: bool, columns: []TerminalPreferredColumn) bool {
+    if (cells.len == 0 or cells.len != columns.len) return false;
+    const budget_float: f64 = @floatFromInt(budget);
+    var remaining = budget;
+    var total: f64 = 0;
+    var text_total: f64 = 0;
+    for (cells, columns) |cell, *column| {
+        if (cell.colspan != 1 or cell.rowspan != 1 or cell.box_height != null) return false;
+        const style = cell.style orelse return false;
+        if (style.padding != null or style.border != null or style.opacity != null) return false;
+        const width = style.width orelse return false;
+        const weight: f64 = width.value;
+        if (width.unit != .percent or !std.math.isFinite(weight) or weight <= 0 or weight > 100) return false;
+        const next = total + weight;
+        // A rounded-down positive sum cannot certify the authored <=100% bound.
+        // Subtract the larger addend so the smaller must be retained exactly.
+        if (next > 100 or next - @max(total, weight) != @min(total, weight)) return false;
+        total = next;
+        if (column.has_text) text_total += weight;
+        const rounded = @floor(budget_float * weight / 100);
+        const share = if (rounded >= budget_float) budget else @as(usize, @intFromFloat(rounded));
+        if (column.has_text and share < 2) return false;
+        column.width = @max(share, 1);
+        if (column.width > remaining) return false;
+        remaining -= column.width;
+    }
+    if (!fill_table or remaining == 0) return true;
+    const weight_total = if (text_total > 0) text_total else total;
+    const slack: f64 = @floatFromInt(remaining);
+    var weight_so_far: f64 = 0;
+    var assigned: usize = 0;
+    for (cells, columns) |cell, *column| {
+        if (text_total > 0 and !column.has_text) continue;
+        weight_so_far += @as(f64, cell.style.?.width.?.value);
+        const rounded = @round(slack * weight_so_far / weight_total);
+        const through_column = if (weight_so_far >= weight_total or rounded >= slack) remaining else @as(usize, @intFromFloat(rounded));
+        column.width += through_column - assigned;
+        assigned = through_column;
+    }
+    return true;
+}
+
 fn tableTextWidthInContextIndented(w: *std.Io.Writer, table: model.Table, color: bool, projection: ?*PoemProjection, maximum: ?usize, parent_depth: usize, inherited: ?CellDisplayStyle, indentation: usize, render_context: TableRenderContext) anyerror!void {
     if (render_context.table_calls) |calls| calls.* += 1;
     if (parent_depth >= @import("blob_encoder").presentation_types.max_table_depth) return error.InvalidPresentation;
@@ -1505,8 +1558,9 @@ fn tableTextWidthInContextIndented(w: *std.Io.Writer, table: model.Table, color:
     var pixel_fonts: CssPixelFontVisitor = .{};
     // This semantic fallback keeps every row/action and caption. A terminal
     // allocation is not a root CSS viewport and cannot silently select display:none.
-    if (table.rows_hidden_max_width_px != null or block_viewport or minimum or has_preferred_width or physical_edges or automatic_margins or cell_text_metrics or cell_middle_alignment or @import("blob_encoder").presentation_types.inlineTableRequiresM(table) or
-        try visitTableSpanListsAtDepth(table, &pixel_fonts, parent_depth)) try terminalGeometryRefusal(w, projection);
+    const unsupported_geometry = table.rows_hidden_max_width_px != null or block_viewport or minimum or physical_edges or automatic_margins or cell_text_metrics or cell_middle_alignment or @import("blob_encoder").presentation_types.inlineTableRequiresM(table) or
+        try visitTableSpanListsAtDepth(table, &pixel_fonts, parent_depth);
+    if (unsupported_geometry) try terminalGeometryRefusal(w, projection);
     const table_depth = parent_depth + 1;
     var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
     defer arena.deinit();
@@ -1518,6 +1572,7 @@ fn tableTextWidthInContextIndented(w: *std.Io.Writer, table: model.Table, color:
         .{ .background = background, .header = if (inherited) |value| value.header else false, .foreground = if (inherited) |value| value.foreground else null, .content_depth = if (inherited) |value| value.content_depth else 0, .caption_paint = if (inherited) |value| value.caption_paint else false }
     else inherited else inherited;
     if (render_context.stacked_tables) {
+        if (has_preferred_width and !unsupported_geometry) try terminalGeometryRefusal(w, projection);
         if (projection) |p| if (p.float_flow) |flow| if (flow.capturing_float) { flow.capturing_serial_table = true; };
         return tableStackedText(w, table, color, maximum, table_depth, surface, render_context);
     }
@@ -1578,6 +1633,40 @@ fn tableTextWidthInContextIndented(w: *std.Io.Writer, table: model.Table, color:
             column += colspan;
         }
     }
+    const grid_overhead = (overhead * widths.items.len + indentation + separator) -| spacing;
+    const preferred_resolved = resolve: {
+        if (!has_preferred_width or unsupported_geometry or has_nested or parent_depth != 0 or
+            table.rows.len != 1 or table.principal_viewport != null or table.caption_viewport != null)
+            break :resolve false;
+        const requested = columns_limit orelse break :resolve false;
+        if (requested < 8 or cells.items.len != widths.items.len) break :resolve false;
+        if (table.caption_blocks) |blocks| if (contentHasTable(blocks, 0)) break :resolve false;
+        if (table.style) |style| {
+            if (style.width != null or style.padding != null or style.border != null or style.collapse == .collapse or
+                style.margins != null or style.float_side != null or style.clear != null or style.line_height != null or
+                style.vertical_align != null or style.corner_radii != null or (style.display != null and style.display != .table))
+                break :resolve false;
+        }
+        const fill_table = if (table.geometry) |geometry| geometry.width != null else false;
+        const preferred = try a.alloc(TerminalPreferredColumn, cells.items.len);
+        for (cells.items, preferred) |cell, *column| column.* = .{ .has_text = cell.natural_width != 0 };
+        if (!terminalPreferredColumns(table.rows[0].cells, requested -| grid_overhead, fill_table, preferred)) break :resolve false;
+        for (cells.items, preferred) |cell, *column| {
+            // Tab stops and indivisible clusters can exceed the candidate
+            // width. Commit neither widths nor wraps until every cell fits.
+            if (std.mem.indexOfScalar(u8, cell.text, '\t') != null) break :resolve false;
+            if (column.width >= cell.natural_width) continue;
+            const wrapped = try tableCellRows(a, cell.text, column.width);
+            for (wrapped) |line| if (terminal.cellWidth(line.bytes) > column.width) break :resolve false;
+            column.wrapped = wrapped;
+        }
+        for (cells.items, widths.items, preferred) |*cell, *width, column| {
+            width.* = column.width;
+            cell.wrapped = column.wrapped;
+        }
+        break :resolve true;
+    };
+    if (has_preferred_width and !unsupported_geometry and !preferred_resolved) try terminalGeometryRefusal(w, projection);
     const rich_caption: ?[]const model.Block = if (comptime @hasField(model.Table, "caption_blocks")) table.caption_blocks else null;
     if (rich_caption) |blocks| {
         if (table.caption.len != 0) return error.InvalidPresentation;
@@ -1587,16 +1676,16 @@ fn tableTextWidthInContextIndented(w: *std.Io.Writer, table: model.Table, color:
         try spansTextDisplayWithPaint(w, table.caption, color, projection, false, if (surface) |value| value.background else null, if (surface) |value| value.header else false, null, .{ .foreground = if (surface) |value| value.foreground else null, .background = if (surface) |value| if (value.caption_paint) value.background else null else null });
         try w.writeByte('\n');
     }
-    if (!tableStyleOwnsWidth(table)) if (table.geometry) |g| if (g.width != null and columns_limit != null and widths.items.len != 0) {
-        var natural = (overhead * widths.items.len + indentation + separator) -| spacing;
+    if (!preferred_resolved and !tableStyleOwnsWidth(table)) if (table.geometry) |g| if (g.width != null and columns_limit != null and widths.items.len != 0) {
+        var natural = grid_overhead;
         for (widths.items) |width| natural += width;
         if (columns_limit.? > natural) widths.items[widths.items.len - 1] += columns_limit.? - natural;
     };
     // The terminal body is at least 36 cells at its supported 40-column size.
     // Keep the natural grid byte-for-byte when it fits, and the CLI unbounded.
-    if (columns_limit) |requested| {
+    if (!preferred_resolved) if (columns_limit) |requested| {
         var columns = @max(requested, 8);
-        var natural: usize = (overhead * widths.items.len + indentation + separator) -| spacing;
+        var natural = grid_overhead;
         for (widths.items) |width| natural += width;
         if (natural > columns and widths.items.len != 0) {
             const natural_widths = try a.dupe(usize, widths.items);
@@ -1607,7 +1696,7 @@ fn tableTextWidthInContextIndented(w: *std.Io.Writer, table: model.Table, color:
                 (if (table.style) |style| style.float_side != null else false);
             var stack = false;
             while (true) {
-                const budget = columns -| ((overhead * widths.items.len + indentation + separator) -| spacing);
+                const budget = columns -| grid_overhead;
                 if (budget < (if (has_nested) @as(usize, 8) else 2) * widths.items.len) {
                     stack = true;
                     break;
@@ -1702,7 +1791,7 @@ fn tableTextWidthInContextIndented(w: *std.Io.Writer, table: model.Table, color:
                 if (!cellHasTable(cell.source)) cell.wrapped = try tableCellRows(a, cell.text, width);
             }
         }
-    }
+    };
     // A child percentage is relative to its owning cell even when the outer
     // natural grid already fits. Render after final column allocation; never
     // use the viewport as a substitute for the parent cell content budget.
@@ -2197,11 +2286,14 @@ fn containerBackground(w: *std.Io.Writer, rgb: ?[3]u8, color: bool) !void {
     }
 }
 fn containerRule(w: *std.Io.Writer, width: usize, border: ?[3]u8, background: ?[3]u8, color: bool, left: usize, right: usize) !void {
+    return terminalDisclosureGeometryRule(w, width, border, background, color, left, right, '-');
+}
+fn terminalDisclosureGeometryRule(w: *std.Io.Writer, width: usize, border: ?[3]u8, background: ?[3]u8, color: bool, left: usize, right: usize, glyph: u8) !void {
     if (color) try w.writeAll("\x1b[0m");
     try w.splatByteAll(' ', left);
     try containerBackground(w, background, color);
     if (color) if (border) |v| try w.print("\x1b[38;2;{d};{d};{d}m", .{ v[0], v[1], v[2] });
-    try w.splatByteAll(if (border != null) @as(u8, '-') else ' ', width);
+    try w.splatByteAll(if (border != null) glyph else ' ', width);
     if (color) try w.writeAll("\x1b[0m");
     try w.splatByteAll(' ', right);
     try w.writeByte('\n');
@@ -2404,21 +2496,61 @@ fn containerFlexText(w: *std.Io.Writer, box: ContainerTypes.Container, style: Co
     }
 }
 
-fn containerSurfaceText(w: *std.Io.Writer, rows: []const terminal.RenderRow, style: ContainerTypes.ContainerStyle, color: bool, parent: *PoemProjection, context: BlockDisplayContext, columns: usize, inner: usize, margin: ContainerInsets, padding: ContainerInsets, border_width: usize, border_color: ?[3]u8, background: ?[3]u8) anyerror!void {
+const terminalDisclosureGeometryEdge = struct {
+    width: usize = 0,
+    rgb: ?[3]u8 = null,
+
+    fn vertical(self: @This(), w: *std.Io.Writer, color: bool) !void {
+        if (color) if (self.rgb) |v| try w.print("\x1b[38;2;{d};{d};{d}m", .{ v[0], v[1], v[2] });
+        try w.splatByteAll(if (self.rgb != null) @as(u8, '|') else ' ', self.width);
+    }
+};
+const terminalDisclosureGeometryBorder = struct {
+    top: terminalDisclosureGeometryEdge = .{},
+    right: terminalDisclosureGeometryEdge = .{},
+    bottom: terminalDisclosureGeometryEdge = .{},
+    left: terminalDisclosureGeometryEdge = .{},
+    bottom_glyph: u8 = '-',
+
+    fn uniform(width: usize, rgb: ?[3]u8) @This() {
+        const edge: terminalDisclosureGeometryEdge = .{ .width = width, .rgb = rgb };
+        return .{ .top = edge, .right = edge, .bottom = edge, .left = edge };
+    }
+};
+const terminalDisclosureGeometryToggle = struct {
+    bytes: []const u8,
+    cells: usize,
+    label_start: usize,
+    frame_offset: ?usize = null,
+};
+
+// On SGR reset, restore the owner fill behind the child grid.
+fn terminalDisclosureGeometryRow(w: *std.Io.Writer, row: terminal.RenderRow, background: [3]u8) !void {
+    try w.splatByteAll(' ', row.left);
+    try row.carry.write(w);
+    var base_buffer: [32]u8 = undefined;
+    const base = try std.fmt.bufPrint(&base_buffer, "\x1b[0m\x1b[48;2;{d};{d};{d}m", .{ background[0], background[1], background[2] });
+    try terminal.writeStyled(w, row.bytes, base);
+}
+
+fn containerSurfaceText(w: *std.Io.Writer, rows: []const terminal.RenderRow, style: ContainerTypes.ContainerStyle, color: bool, parent: *PoemProjection, context: BlockDisplayContext, columns: usize, inner: usize, margin: ContainerInsets, padding: ContainerInsets, border: terminalDisclosureGeometryBorder, background: ?[3]u8, toggle: ?*terminalDisclosureGeometryToggle) anyerror!void {
     if (containerRowsWidth(rows) > inner) return error.UnsupportedTerminalGeometry;
-    const count = rows.len + margin.top + margin.bottom + padding.top + padding.bottom + border_width * 2;
+    if (toggle) |control| {
+        if (rows.len == 0 or rows[0].right != 0 or
+            control.cells >= inner - rows[0].left - terminal.cellWidth(rows[0].bytes)) return error.UnsupportedTerminalGeometry;
+    }
+    const count = rows.len + margin.top + margin.bottom + padding.top + padding.bottom + border.top.width + border.bottom.width;
     try containerCharge(context, columns, count);
     const start = parent.frame.written().len;
-    const painted = inner + padding.left + padding.right + border_width * 2;
+    const painted = inner + padding.left + padding.right + border.left.width + border.right.width;
     try w.splatByteAll('\n', margin.top);
-    for (0..border_width) |_| try containerRule(w, painted, border_color, background, color, if (style.float_side == null) margin.left else 0, if (style.float_side == null) margin.right else 0);
+    for (0..border.top.width) |_| try containerRule(w, painted, border.top.rgb, background, color, if (style.float_side == null) margin.left else 0, if (style.float_side == null) margin.right else 0);
     for (0..padding.top + rows.len + padding.bottom) |line| {
         if (color) try w.writeAll("\x1b[0m");
         if (style.float_side == null) try w.splatByteAll(' ', margin.left);
         try containerBackground(w, background, color);
-        if (border_width != 0) {
-            if (color) if (border_color) |rgb| try w.print("\x1b[38;2;{d};{d};{d}m", .{rgb[0],rgb[1],rgb[2]});
-            try w.splatByteAll(if (border_color != null) @as(u8, '|') else ' ', border_width);
+        if (border.left.width != 0) {
+            try border.left.vertical(w, color);
             try containerBackground(w, background, color);
         }
         try w.splatByteAll(' ', padding.left);
@@ -2426,20 +2558,27 @@ fn containerSurfaceText(w: *std.Io.Writer, rows: []const terminal.RenderRow, sty
             const row = rows[line - padding.top];
             // Child block projection already applied inherited/own alignment.
             // Painting the owner's surface must not center the same row twice.
-            try containerWriteUnclipped(w, row, inner);
+            if (toggle != null and color and background != null)
+                try terminalDisclosureGeometryRow(w, row, background.?)
+            else
+                try containerWriteUnclipped(w, row, inner);
             try containerBackground(w, background, color);
-            try w.splatByteAll(' ', inner - row.left - terminal.cellWidth(row.bytes));
+            const rest = inner - row.left - terminal.cellWidth(row.bytes);
+            if (line == padding.top and toggle != null) {
+                const control = toggle.?;
+                try w.splatByteAll(' ', rest - control.cells);
+                control.frame_offset = parent.frame.written().len + control.label_start;
+                try w.writeAll(control.bytes);
+                try containerBackground(w, background, color);
+            } else try w.splatByteAll(' ', rest);
         } else try w.splatByteAll(' ', inner);
         try w.splatByteAll(' ', padding.right);
-        if (border_width != 0) {
-            if (color) if (border_color) |rgb| try w.print("\x1b[38;2;{d};{d};{d}m", .{rgb[0],rgb[1],rgb[2]});
-            try w.splatByteAll(if (border_color != null) @as(u8, '|') else ' ', border_width);
-        }
+        if (border.right.width != 0) try border.right.vertical(w, color);
         if (color) try w.writeAll("\x1b[0m");
         if (style.float_side == null) try w.splatByteAll(' ', margin.right);
         try w.writeByte('\n');
     }
-    for (0..border_width) |_| try containerRule(w, painted, border_color, background, color, if (style.float_side == null) margin.left else 0, if (style.float_side == null) margin.right else 0);
+    for (0..border.bottom.width) |_| try terminalDisclosureGeometryRule(w, painted, border.bottom.rgb, background, color, if (style.float_side == null) margin.left else 0, if (style.float_side == null) margin.right else 0, border.bottom_glyph);
     try w.splatByteAll('\n', margin.bottom);
     if (parent.float_flow) |flow| {
         try flow.events.append(flow.allocator, .{ .kind = if (style.float_side != null) .float_grid else .grid, .start = start, .end = parent.frame.written().len, .side = style.float_side, .left = if (style.float_side != null) margin.left else 0, .right = if (style.float_side != null) margin.right else 0, .keep_trailing_rows = true });
@@ -2596,7 +2735,7 @@ fn containerText(w: *std.Io.Writer, block: model.Block, color: bool, projection:
         // Empty owners have no invented text strut. Normal floatLayout retains
         // an empty trailing line; omit that generated terminator only here.
         const rows = if (box.blocks.len == 0) layout.rows[0..0] else layout.rows;
-        return containerSurfaceText(w, rows, style, color, parent, child, columns, inner, margin, padding, border_width, border_color, background);
+        return containerSurfaceText(w, rows, style, color, parent, child, columns, inner, margin, padding, .uniform(border_width, border_color), background, null);
     }
     if (shrink) {
         var widest: usize = 0;
@@ -9046,6 +9185,186 @@ test "staged table geometry refusal reports retain parent offsets complete body 
     };
 }
 
+fn terminalPreferredColumnsFixture(percent: f32, spans: []const model.Span) MTerminalTest.T.Cell {
+    return .{ .spans = spans, .style = .{ .width = .{ .unit = .percent, .value = percent } } };
+}
+
+fn terminalPreferredColumnsTinyOvercommit(spacer_first: bool) !void {
+    const T = MTerminalTest.T;
+    const left = terminalPreferredColumnsFixture(50, &.{.{ .text = "L" }});
+    const right = terminalPreferredColumnsFixture(50, &.{.{ .text = "R" }});
+    const spacer = terminalPreferredColumnsFixture(0x1p-49, &.{});
+    const cells: [3]T.Cell = if (spacer_first) .{ spacer, left, right } else .{ left, right, spacer };
+    var preferred: [3]TerminalPreferredColumn = undefined;
+    for (cells, &preferred) |cell, *column| column.* = .{ .has_text = cell.spans.len != 0 };
+    // The rounded f64 sum is 100, but the represented f32 sum exceeds 100.
+    // Without the exact-addition guard these allocations are 19/19/1 (or 1/19/19).
+    try std.testing.expect(!terminalPreferredColumns(&cells, 39, false, &preferred));
+    var plain_cells = cells;
+    for (&plain_cells) |*cell| cell.style = null;
+    var plain: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer plain.deinit();
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try tableTextWidth(&plain.writer, .{ .rows = &.{.{ .cells = &plain_cells }} }, false, null, 51);
+    try tableTextWidth(&out.writer, .{ .rows = &.{.{ .cells = &cells }} }, false, null, 51);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, out.written(), terminal_geometry_notice));
+    try std.testing.expect(std.mem.startsWith(u8, out.written(), terminal_geometry_notice));
+    try std.testing.expectEqualStrings(plain.written(), out.written()[terminal_geometry_notice.len..]);
+
+    // Exact genuine and equal-weight requests retain the same allocations.
+    const genuine = [_]T.Cell{
+        terminalPreferredColumnsFixture(48, left.spans),
+        terminalPreferredColumnsFixture(1, &.{}),
+        terminalPreferredColumnsFixture(48, right.spans),
+    };
+    for (genuine, &preferred) |cell, *column| column.* = .{ .has_text = cell.spans.len != 0 };
+    try std.testing.expect(terminalPreferredColumns(&genuine, 23, true, &preferred));
+    try std.testing.expectEqual([3]usize{ 11, 1, 11 }, [3]usize{ preferred[0].width, preferred[1].width, preferred[2].width });
+    var equal: [2]TerminalPreferredColumn = @splat(.{ .has_text = true });
+    for ([_]bool{ false, true }) |fill| {
+        try std.testing.expect(terminalPreferredColumns(&.{ left, right }, 39, fill, &equal));
+        try std.testing.expectEqual([2]usize{ if (fill) 20 else 19, 19 }, [2]usize{ equal[0].width, equal[1].width });
+    }
+}
+
+test "terminalPreferredColumns tiny overcommit spacer last preserves exact positive allocations" {
+    try terminalPreferredColumnsTinyOvercommit(false);
+}
+
+test "terminalPreferredColumns tiny overcommit spacer first preserves exact positive allocations" {
+    try terminalPreferredColumnsTinyOvercommit(true);
+}
+
+test "terminalPreferredColumns apportions weighted slack and rejects overcommit" {
+    var cells = [_]MTerminalTest.T.Cell{ terminalPreferredColumnsFixture(25, &.{}), terminalPreferredColumnsFixture(60, &.{}) };
+    var preferred: [2]TerminalPreferredColumn = @splat(.{ .has_text = true });
+    const cases = [_]struct { fill: bool, weights: [2]f32, widths: [2]usize }{
+        .{ .fill = false, .weights = .{ 25, 60 }, .widths = .{ 9, 23 } },
+        .{ .fill = true, .weights = .{ 25, 60 }, .widths = .{ 11, 28 } },
+        .{ .fill = true, .weights = .{ 60, 25 }, .widths = .{ 28, 11 } },
+        .{ .fill = true, .weights = .{ 50, 50 }, .widths = .{ 20, 19 } },
+    };
+    for (cases) |case| {
+        for (&cells, case.weights) |*cell, weight| cell.style.?.width.?.value = weight;
+        try std.testing.expect(terminalPreferredColumns(&cells, 39, case.fill, &preferred));
+        try std.testing.expectEqual(case.widths, [2]usize{ preferred[0].width, preferred[1].width });
+    }
+    cells[0].style.?.width.?.value = 51;
+    // Integer floors fit eight columns, but the authored total is 101%.
+    try std.testing.expect(!terminalPreferredColumns(&cells, 8, true, &preferred));
+}
+
+test "terminalPreferredColumns keeps the 48 1 48 spacer across resize" {
+    const cells = [_]MTerminalTest.T.Cell{
+        terminalPreferredColumnsFixture(48, &.{.{ .text = "LEFT" }}),
+        terminalPreferredColumnsFixture(1, &.{}),
+        terminalPreferredColumnsFixture(48, &.{.{ .text = "RIGHT" }}),
+    };
+    var table: model.Table = .{
+        .geometry = .{ .width = .{ .unit = .percent, .value = 100 }, .cell_padding = 8, .cell_spacing = 8, .border = 1 },
+        .rows = &.{.{ .cells = &cells }},
+    };
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    for ([_]usize{ 100, 40, 100, 31 }) |columns| {
+        out.clearRetainingCapacity();
+        // The borderless owner has already spent its viewport insets at 31.
+        if (columns == 31) table.geometry = .{ .width = .{ .unit = .percent, .value = 100 }, .border = 0 };
+        try tableTextWidth(&out.writer, table, false, null, columns);
+        try std.testing.expectEqual(@as(usize, 0), std.mem.count(u8, out.written(), terminal_geometry_notice));
+        const line = std.mem.sliceTo(out.written(), '\n');
+        try std.testing.expectEqual(columns, terminal.cellWidth(line));
+        if (columns == 31) {
+            try std.testing.expectEqualStrings("   LEFT            RIGHT       ", line);
+        } else {
+            const right_start: usize = if (columns == 40) 32 else 62;
+            try std.testing.expectEqual(right_start, std.mem.indexOf(u8, line, "RIGHT").?);
+            try std.testing.expect(std.mem.indexOf(u8, line, "│    │") != null);
+        }
+    }
+}
+
+test "terminalPreferredColumns wraps each narrowed cell even when the natural grid fits" {
+    const cells = [_]MTerminalTest.T.Cell{
+        terminalPreferredColumnsFixture(20, &.{.{ .text = "ABCDEFGHIJK" }}),
+        terminalPreferredColumnsFixture(40, &.{.{ .text = "abcdefghijklmnopqrstu" }}),
+    };
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try tableTextWidth(&out.writer, .{ .rows = &.{.{ .cells = &cells }} }, false, null, 59);
+    try std.testing.expectEqualStrings("  │ ABCDEFGHIJ │ abcdefghijklmnopqrst │\n  │ K          │ u                    │\n\n", out.written());
+}
+
+test "terminalPreferredColumns fills an authored 100 percent table with one 48 percent cell" {
+    var cell = terminalPreferredColumnsFixture(48, &.{});
+    cell.blocks = &.{MTerminalTest.child};
+    const table: model.Table = .{ .geometry = .{ .width = .{ .unit = .percent, .value = 100 } }, .rows = &.{.{ .cells = &.{cell} }} };
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    for ([_]usize{ 100, 31, 100 }) |columns| {
+        out.clearRetainingCapacity();
+        try tableTextWidth(&out.writer, table, false, null, columns);
+        try std.testing.expectEqual(@as(usize, 0), std.mem.count(u8, out.written(), terminal_geometry_notice));
+        const line = std.mem.sliceTo(out.written(), '\n');
+        try std.testing.expectEqual(columns, terminal.cellWidth(line));
+        try std.testing.expect(std.mem.indexOf(u8, line, "KEPT TAIL") != null);
+    }
+}
+
+test "terminalPreferredColumns refuses narrow and unsupported typed grids with complete fallback" {
+    const T = MTerminalTest.T;
+    const left = terminalPreferredColumnsFixture(48, &.{.{ .text = "LEFT" }});
+    const right = terminalPreferredColumnsFixture(48, &.{.{ .text = "RIGHT" }});
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try tableTextWidth(&out.writer, .{ .rows = &.{.{ .cells = &.{left} }} }, false, null, 9);
+    try std.testing.expectEqualStrings(terminal_geometry_notice ++ "  │ LEF │\n  │ T   │\n\n", out.written());
+    for (0..8) |n| {
+        var cell = left;
+        switch (n) {
+            0, 1 => {},
+            2 => cell.colspan = 2,
+            3 => cell.rowspan = 2,
+            4 => cell.style.?.width.?.unit = .px,
+            5 => cell.style.?.width.?.value = 60,
+            6 => cell.style.?.width.?.value = 1,
+            7 => {
+                cell.spans = &.{};
+                cell.nested_table = .{ .rows = &.{.{ .cells = &.{.{ .spans = left.spans }} }} };
+            },
+            else => unreachable,
+        }
+        const rows: []const T.Row = if (n == 1) &.{ .{ .cells = &.{left} }, .{ .cells = &.{right} } } else &.{.{ .cells = &.{ cell, right } }};
+        out.clearRetainingCapacity();
+        try tableTextWidth(&out.writer, .{ .rows = rows }, false, null, if (n == 0) null else 40);
+        try std.testing.expect(std.mem.startsWith(u8, out.written(), terminal_geometry_notice));
+        for ([_][]const u8{ terminal_geometry_notice, "LEFT", "RIGHT" }) |text| {
+            try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, out.written(), text));
+        }
+    }
+}
+
+test "terminalPreferredColumns discards staged wrapping after cluster overflow" {
+    const cluster = "\u{915}\u{93e}\u{93e}\u{93e}";
+    const cells = [_]MTerminalTest.T.Cell{
+        terminalPreferredColumnsFixture(25, &.{.{ .text = "FIRST" }}),
+        terminalPreferredColumnsFixture(25, &.{.{ .text = cluster }}),
+    };
+    var plain_cells = cells;
+    for (&plain_cells) |*cell| cell.style = null;
+    const a = std.testing.allocator;
+    var plain: std.Io.Writer.Allocating = .init(a);
+    defer plain.deinit();
+    var out: std.Io.Writer.Allocating = .init(a);
+    defer out.deinit();
+    try tableTextWidth(&plain.writer, .{ .rows = &.{.{ .cells = &plain_cells }} }, false, null, 18);
+    try std.testing.expect(terminal.cellWidth(cluster) > 2);
+    try tableTextWidth(&out.writer, .{ .rows = &.{.{ .cells = &cells }} }, false, null, 18);
+    try std.testing.expect(std.mem.startsWith(u8, out.written(), terminal_geometry_notice));
+    try std.testing.expectEqualStrings(plain.written(), out.written()[terminal_geometry_notice.len..]);
+}
+
 test "terminal preferred cell width visibly preserves complete table body actions and M data" {
     const a = std.testing.allocator; const T = MTerminalTest.T;
     for ([_]bool{false, true}) |is_list| for ([_]f32{0, 48, 150}) |amount| {
@@ -11818,28 +12137,227 @@ fn disclosureFlowContains(parts: anytype, depth: usize, work: *usize) anyerror!b
 fn disclosureChildren(p: *PoemProjection, captions: *VisibleMediaCaptions, blocks: []const model.Block, color: bool, path: DisclosurePath, edge: DisclosureEdge) anyerror!void {
     for (blocks, 0..) |block, i| try disclosureBlockText(p, captions, block, color, try path.child(edge, i, 0));
 }
+// At 8px/column and 16px/row, '|' paints the solid right edge and '.'
+// paints the dotted bottom edge across the full surface, including the corner.
+fn terminalDisclosureGeometryEdges(style: ContainerTypes.ContainerStyle, dark: ?bool) !terminalDisclosureGeometryBorder {
+    var remainder = style;
+    remainder.padding = null;
+    remainder.background = null;
+    remainder.border = null;
+    if (remainder.layout == .flow) remainder.layout = null;
+    if (!std.meta.eql(remainder, ContainerTypes.ContainerStyle{})) return error.UnsupportedTerminalGeometry;
+
+    var result: terminalDisclosureGeometryBorder = .{};
+    const border = style.border orelse return result;
+    if (border == .none) return result;
+    if (border != .edges) return error.UnsupportedTerminalGeometry;
+    const edges = border.edges;
+    if (edges.top != .none or edges.left != .none) return error.UnsupportedTerminalGeometry;
+    if (edges.right != .none) {
+        if (edges.right != .solid) return error.UnsupportedTerminalGeometry;
+        result.right = .{ .width = try containerCells(edges.right.solid.width, false), .rgb = try containerRgb(edges.right.solid.color, dark) };
+    }
+    if (edges.bottom != .none) {
+        if (edges.bottom != .dotted) return error.UnsupportedTerminalGeometry;
+        result.bottom = .{ .width = try containerCells(edges.bottom.dotted.width, true), .rgb = try containerRgb(edges.bottom.dotted.color, dark) };
+        result.bottom_glyph = '.';
+    }
+    return result;
+}
+
+// A flat normal-body button uses one or two rows and a one-cell focus mark.
+fn terminalDisclosureGeometryButtonRows(policy: ContainerTypes.ContainerDisclosure) !usize {
+    if (policy.placement != .float_right or policy.direction != .ltr or policy.focus != null) return error.UnsupportedTerminalGeometry;
+    if (policy.foreground) |fg| if (fg.kind != .rgb) return error.UnsupportedTerminalGeometry;
+    const button = policy.button orelse return error.UnsupportedTerminalGeometry;
+    // Only this named normal-body profile has a terminal-cell projection.
+    if (button.appearance != .none or button.font_size.unit != .px or button.font_size.value != 16 or
+        button.font_weight != 400 or button.font_italic or !std.mem.eql(u8, button.font_family.name, "Liberation Sans"))
+        return error.UnsupportedTerminalGeometry;
+    inline for (.{ "top", "right", "bottom", "left" }) |side| {
+        if (@field(button.padding, side).value != 0) return error.UnsupportedTerminalGeometry;
+    }
+    inline for (.{ "normal", "hover", "active", "hover_active" }) |name| {
+        const surface = @field(button, name);
+        if (surface.background.kind != .transparent or !std.meta.eql(surface.border, .all(.none))) return error.UnsupportedTerminalGeometry;
+    }
+    if (button.focus_visible) |focus| {
+        const outline = focus.outline;
+        if (outline.offset.value != 0 or try containerCells(outline.width, false) != 1) return error.UnsupportedTerminalGeometry;
+    }
+    const rows = try containerLineRows(button.line_height, 1);
+    if (rows > 2) return error.UnsupportedTerminalGeometry;
+    return rows;
+}
+
+// Caption and label use printable Latin. Body rows keep ordinary Unicode layout.
+fn terminalDisclosureGeometryLtr(bytes: []const u8) bool {
+    const view = std.unicode.Utf8View.init(bytes) catch return false;
+    var iter = view.iterator();
+    while (iter.nextCodepoint()) |cp| switch (cp) {
+        0x20...0x7e, 0xc0...0x24f, 0x300...0x36f => {},
+        else => return false,
+    };
+    return true;
+}
+
+fn terminalDisclosureGeometryCaption(block: model.Block) bool {
+    if (block.kind != .paragraph or block.depth != 0 or block.text_align != null or block.style != null or
+        block.flow != null or block.figure != null or block.table != null or block.feature != null or block.spans.len == 0 or hasRecursiveSpans(block.spans)) return false;
+    for (block.spans) |span| {
+        if (span.kind != .text and span.kind != .link and span.kind != .external_link) return false;
+        if (span.direction.len != 0 and !std.mem.eql(u8, span.direction, "ltr")) return false;
+        if (span.image != null or span.audio_control != null or
+            PoemInfo.parse(span.classes).marked or !terminalDisclosureGeometryLtr(span.text) or !terminalDisclosureGeometryLtr(span.trail)) return false;
+    }
+    return true;
+}
+
+fn terminalDisclosureGeometryLabel(bytes: *std.Io.Writer.Allocating, policy: ContainerTypes.ContainerDisclosure, closed: bool, focused: bool, color: bool, background: ?[3]u8) !terminalDisclosureGeometryToggle {
+    const label = if (closed) policy.expand_label else policy.collapse_label;
+    const run = if (closed) policy.expand_run else policy.collapse_run;
+    if (label.len > 1024 or !terminalDisclosureGeometryLtr(label) or terminal.cellWidth(label) == 0) return error.UnsupportedTerminalGeometry;
+    const w = &bytes.writer;
+    const base: terminal.TextStyle = .{ .foreground = if (policy.foreground) |fg| canonicalRgb(fg.value) else null };
+    if (focused) {
+        var marker = base;
+        if (policy.button) |button| {
+            if (try ContainerTypes.containerDisclosureButtonOutlineColor(button, true, true)) |ink| marker.foreground = canonicalRgb(ink.value);
+        }
+        if (color) try marker.write(w);
+        try w.writeByte('*');
+    }
+    if (color) {
+        try containerBackground(w, background, true);
+        try base.write(w);
+    }
+    var label_start = bytes.written().len;
+    if (run) |r| {
+        try terminalText(w, label[0..r.start]);
+        if (color) {
+            const ink = ContainerTypes.containerDisclosureTextState(r.paint, false, false, focused);
+            const paint: terminal.TextStyle = .{ .foreground = canonicalRgb(ink.foreground), .underline = ink.underline };
+            try paint.write(w);
+        }
+        if (r.start == 0) label_start = bytes.written().len;
+        try terminalText(w, label[r.start..r.end]);
+        if (color) {
+            try containerBackground(w, background, true);
+            try base.write(w);
+        }
+        try terminalText(w, label[r.end..]);
+    } else try terminalText(w, label);
+    return .{ .bytes = bytes.written(), .cells = terminal.cellWidth(bytes.written()), .label_start = label_start };
+}
+
+fn terminalDisclosureGeometryText(p: *PoemProjection, captions: *VisibleMediaCaptions, box: ContainerTypes.Container, policy: ContainerTypes.ContainerDisclosure, color: bool, path: DisclosurePath) anyerror!void {
+    const a = p.allocator;
+    const columns = p.table_columns orelse return error.UnsupportedTerminalGeometry;
+    if (path.len != 0 or columns < 2 or columns > p.remaining_container_cells or policy.content_index == 0 or
+        !terminalDisclosureGeometryCaption(box.blocks[0])) return error.UnsupportedTerminalGeometry;
+    if (p.float_flow) |flow| if (flow.capturing or (flow.enabled and flow.started)) return error.UnsupportedTerminalGeometry;
+    const strut = try terminalDisclosureGeometryButtonRows(policy);
+    const border = try terminalDisclosureGeometryEdges(box.style, p.dark_theme);
+    const background = if (box.style.background) |paint| try containerRgb(paint, p.dark_theme) else null;
+    const padding: ContainerInsets = if (box.style.padding) |e| .{ .top = try containerCells(e.top, true),
+        .right = try containerCells(e.right, false), .bottom = try containerCells(e.bottom, true), .left = try containerCells(e.left, false) } else .{};
+    const inner = columns -| (padding.left + padding.right + border.right.width);
+    if (inner < 2) return error.UnsupportedTerminalGeometry;
+
+    var work: usize = ContainerTypes.max_presentation_items;
+    if (try disclosureBlocksContain(box.blocks, 0, &work)) return error.UnsupportedTerminalGeometry;
+    const state = p.disclosures.?;
+    const closed = state.closed(path, policy.initially_collapsed);
+    var label: std.Io.Writer.Allocating = .init(a);
+    defer label.deinit();
+    var toggle = try terminalDisclosureGeometryLabel(&label, policy, closed, state.isFocused(path), color, background);
+
+    var rendered: std.Io.Writer.Allocating = .init(a);
+    defer rendered.deinit();
+    var points: std.ArrayList(terminal.PoemLine) = .empty;
+    defer points.deinit(a);
+    var flow: FloatProjection = .{ .allocator = a, .frame = &rendered, .columns = inner };
+    defer flow.events.deinit(a);
+    var budget = p.remaining_container_cells;
+    var ordinal: usize = 0;
+    const context: BlockDisplayContext = .{ .columns = inner, .container_child_flow = true, .content_depth = 1,
+        .container_budget = &budget, .ordinal = &ordinal, .container_paint = .{ .background = background } };
+    var local: PoemProjection = .{ .allocator = a, .frame = &rendered, .lines = &points, .float_flow = &flow,
+        .table_columns = inner, .viewport_columns = p.viewport_columns orelse columns, .dark_theme = p.dark_theme };
+    for (box.blocks, 0..) |_, index| {
+        if (closed and index == policy.content_index) continue;
+        try blocksTextInContext(&rendered.writer, box.blocks[index..][0..1], color, &local, context);
+        if (index == 0) {
+            const lane = inner -| (toggle.cells + 1);
+            if (lane < 2 or points.items.len != 0 or flow.events.items.len != 0) return error.UnsupportedTerminalGeometry;
+            const caption = try rendered.toOwnedSlice();
+            defer a.free(caption);
+            local.scanned = 0;
+            local.line_start = 0;
+            if (caption.len > 16 * 1024 or !std.mem.endsWith(u8, caption, "\n")) return error.UnsupportedTerminalGeometry;
+            const line = caption[0 .. caption.len - 1];
+            if (std.mem.indexOfScalar(u8, line, '\n') != null or terminal.cellWidth(line) == 0) return error.UnsupportedTerminalGeometry;
+            const narrow = try terminal.wrapStyledProjected(a, line, lane, &.{});
+            defer a.free(narrow);
+            const beside = @min(strut, narrow.len);
+            for (narrow[0..beside]) |row| {
+                if (terminal.cellWidth(row.bytes) > lane) return error.UnsupportedTerminalGeometry;
+                try rendered.writer.writeAll(row.bytes);
+                try rendered.writer.writeByte('\n');
+            }
+            // After the button strut, the remaining original styled bytes get
+            // the entire inner width. The normal wrapper carries SGR across rows.
+            if (beside < narrow.len) {
+                const rest = @intFromPtr(narrow[beside].bytes.ptr) - @intFromPtr(line.ptr);
+                try rendered.writer.writeAll(caption[rest..]);
+            } else try rendered.writer.splatByteAll('\n', strut - beside);
+        }
+    }
+    for (flow.events.items) |event| if (event.kind == .float_grid) return error.UnsupportedTerminalGeometry;
+    const layout = try floatLayoutAlloc(a, rendered.written(), inner, points.items, flow.events.items, color);
+    defer layout.deinit(a);
+    if (layout.unsupported != 0) return error.UnsupportedTerminalGeometry;
+
+    // Commit the decorated frame offset only after layout and charging.
+    try containerSurfaceText(&p.frame.writer, layout.rows, box.style, color, p, context, columns, inner, .{}, padding, border, background, &toggle);
+    const offset = toggle.frame_offset orelse return error.InvalidPresentation;
+    try state.observe(p.disclosure_allocator orelse return error.InvalidPresentation,
+        .{ .path = path, .initially_collapsed = policy.initially_collapsed, .offset = offset });
+    p.remaining_container_cells = budget;
+    for (box.blocks, 0..) |_, index| {
+        if (!closed or index != policy.content_index) try captions.observeBlocks(box.blocks[index..][0..1]);
+    }
+}
+
 fn disclosureControl(p: *PoemProjection, policy: ContainerTypes.ContainerDisclosure, path: DisclosurePath) !bool {
     const state = p.disclosures.?;
     const closed = state.closed(path, policy.initially_collapsed);
-    try state.observe(p.disclosure_allocator orelse return error.InvalidPresentation, .{ .path = path, .initially_collapsed = policy.initially_collapsed, .offset = p.frame.written().len });
+    const offset = p.frame.written().len;
     try p.frame.writer.writeAll(if (state.isFocused(path)) "[disclosure*] " else "[disclosure] ");
     try terminalText(&p.frame.writer, if (closed) policy.expand_label else policy.collapse_label);
     try p.frame.writer.writeAll(if (closed) " (collapsed)\n" else " (expanded)\n");
     try p.frame.writer.writeAll("  n/p focus; Space toggle\n");
+    try state.observe(p.disclosure_allocator orelse return error.InvalidPresentation,
+        .{ .path = path, .initially_collapsed = policy.initially_collapsed, .offset = offset });
     return closed;
 }
 fn disclosureBlockText(p: *PoemProjection, captions: *VisibleMediaCaptions, block: model.Block, color: bool, path: DisclosurePath) anyerror!void {
     var work: usize = ContainerTypes.max_presentation_items;
     if (!try disclosureBlocksContain(&.{block}, 0, &work)) return captions.emitBlocks(&p.frame.writer, &.{block}, color, p);
-    // Interactive bodies cannot inherit an unimplemented CSS button, float or
-    // pixel box solver. Use the existing explicit semantic fallback, preserving
-    // ordered caption/action spans. Unaffected children retain normal layout.
-    if (p.float_flow) |flow| try flow.stop();
     const w = &p.frame.writer;
-    try terminalGeometryRefusal(w, p);
     if (ContainerTypes.contentBox(block)) |box| {
         const valid = if (block.description_body != null) ContainerTypes.validDescriptionOwner(block) else ContainerTypes.validContainerContext(block);
         if (!valid or !ContainerTypes.validContainerHeader(box)) return error.InvalidPresentation;
+        if (block.container != null) if (box.disclosure) |policy| {
+            if (terminalDisclosureGeometryText(p, captions, box, policy, color, path)) |_| {
+                return;
+            } else |err| switch (err) {
+                error.UnsupportedTerminalGeometry, error.UnsupportedTerminalTheme => {},
+                else => return err,
+            }
+        };
+        if (p.float_flow) |flow| try flow.stop();
+        try terminalGeometryRefusal(w, p);
         const edge: DisclosureEdge = if (block.description_body != null) .description else .container;
         for (box.blocks, 0..) |child, i| {
             if (box.disclosure) |policy| if (i == policy.content_index) {
@@ -11849,6 +12367,8 @@ fn disclosureBlockText(p: *PoemProjection, captions: *VisibleMediaCaptions, bloc
         }
         return;
     }
+    if (p.float_flow) |flow| try flow.stop();
+    try terminalGeometryRefusal(w, p);
     if (block.table == null and block.figure == null and block.flow == null) return error.InvalidPresentation;
     // Keep the ordinary block-kind marker, indentation, language annotation and
     // final separators. Only the body traversal differs for interactive leaves.
@@ -11975,6 +12495,204 @@ const DisclosureInteractionTest = struct {
     }
 };
 
+const terminalDisclosureGeometryFixture = struct {
+    const T = ContainerTypes;
+    const a = std.testing.allocator;
+    const expect = std.testing.expect;
+    const equal = std.testing.expectEqual;
+    const strings = std.testing.expectEqualStrings;
+    const count = std.mem.count;
+    const same = DisclosurePath.equal;
+    const zero: T.StyleLength = .{ .unit = .px, .value = 0 };
+    const one: T.StyleLength = .{ .unit = .px, .value = 1 };
+    const vertical: T.StyleLength = .{ .unit = .em, .value = 0.2 };
+    const horizontal: T.StyleLength = .{ .unit = .em, .value = 0.6 };
+    const face: T.ContainerDisclosureButtonState = .{ .background = .{ .kind = .transparent }, .border = .all(.none) };
+    const black: T.FigureColor = .{ .kind = .rgb, .value = "#000000" };
+    const blue: T.FigureColor = .{ .kind = .rgb, .value = "#3366cc" };
+    const paint: T.ContainerDisclosureTextPaint = .{
+        .normal = .{ .foreground = "#3366cc", .underline = false },
+        .hover = .{ .foreground = "#3056a9", .underline = true },
+        .active = .{ .foreground = "#233566", .underline = true },
+        .hover_active = .{ .foreground = "#233566", .underline = true },
+    };
+    const policy: T.ContainerDisclosure = .{
+        .content_index = 1, .initially_collapsed = true, .direction = .ltr, .placement = .float_right,
+        .expand_label = "[Mostra]", .collapse_label = "[Nascondi]", .foreground = black,
+        .expand_run = .{ .start = 1, .end = 7, .paint = paint, .pointer_on_run = true },
+        .collapse_run = .{ .start = 1, .end = 9, .paint = paint, .pointer_on_run = true },
+        .button = .{ .appearance = .none, .font_family = .{ .name = "Liberation Sans" },
+            .font_size = .{ .unit = .px, .value = 16 }, .font_weight = 400, .font_italic = false,
+            .line_height = .{ .length = .{ .unit = .px, .value = 26 } },
+            .padding = .all(zero),
+            .normal = face, .hover = face, .active = face, .hover_active = face,
+            .focus_visible = .{ .mode = .ua_auto, .outline = .{ .width = one, .color = blue, .radius = zero, .offset = zero } },
+            .outline_colors = .{ .unfocused = black, .focused = blue } },
+    };
+    const style: T.ContainerStyle = .{ .padding = .{ .top = vertical, .right = horizontal, .bottom = vertical, .left = horizontal },
+        .background = .{ .rgb = "#ededed" }, .border = .{ .edges = .{ .top = .none, .left = .none,
+            .right = .{ .solid = .{ .width = one, .color = .{ .rgb = "#bebebe" } } },
+            .bottom = .{ .dotted = .{ .width = one, .color = .{ .rgb = "#000000" } } } } } };
+    const caption: model.Block = .{ .kind = .paragraph, .spans = &.{
+        .{ .text = "abitante dell'", .foreground = "#000000" }, .{ .kind = .link, .text = "Inghilterra", .foreground = "#000000", .target = "Inghilterra" },
+    } };
+    const content: model.Block = .{ .kind = .container, .container = .{ .style = .{ .border = .none }, .blocks = &.{
+        .{ .kind = .paragraph, .spans = &.{.{ .kind = .link, .text = "child word with translations extending over more than one narrow row", .target = "slovacco" }} },
+    } } };
+    const citation: model.Block = .{ .kind = .paragraph, .spans = &.{.{
+        .kind = .external_link, .text = "external source", .target = "https://example.invalid/work", .target_fragment = "edition",
+    }} };
+    const owner: model.Block = .{ .kind = .container, .container = .{ .style = style, .disclosure = policy, .blocks = &.{ caption, content } } };
+
+    const Frame = struct {
+        bytes: std.Io.Writer.Allocating,
+        points: std.ArrayList(terminal.PoemLine) = .empty,
+        flow: FloatProjection,
+        p: PoemProjection,
+        media: VisibleMediaCaptions,
+
+        fn create(scratch: std.mem.Allocator, controls: *DisclosureState, width: usize) !*@This() {
+            const self = try scratch.create(@This());
+            self.* = .{ .bytes = .init(scratch), .flow = undefined, .p = undefined,
+                .media = try VisibleMediaCaptions.init(scratch, &.{}, false) };
+            self.flow = .{ .allocator = scratch, .frame = &self.bytes, .columns = width };
+            self.p = .{ .allocator = scratch, .frame = &self.bytes, .lines = &self.points, .float_flow = &self.flow,
+                .table_columns = width, .disclosures = controls, .disclosure_allocator = a };
+            controls.begin();
+            return self;
+        }
+        fn block(self: *@This(), value: model.Block, color: bool, path: DisclosurePath) !void {
+            try disclosureBlockText(&self.p, &self.media, value, color, path);
+        }
+    };
+    fn expectAt(text: []const u8, word: []const u8, fg: ?[3]u8, bg: [3]u8) !void {
+        const ink = terminal.styleAfter(.{}, text[0..std.mem.indexOf(u8, text, word).?]);
+        try equal(fg, ink.foreground);
+        try equal(@as(?[3]u8, bg), ink.background);
+    }
+};
+
+test "terminalDisclosureGeometry missing button keeps legacy path caption action and one toggle" {
+    const F = terminalDisclosureGeometryFixture;
+    terminal.initLocale();
+    try F.equal(@as(usize, 2), try terminalDisclosureGeometryButtonRows(F.policy));
+    var owner = F.owner;
+    owner.container.?.disclosure.?.button = null;
+    owner.container.?.disclosure.?.expand_run = null;
+    owner.container.?.disclosure.?.collapse_run = null;
+    try F.expect(F.T.validContainerHeader(owner.container.?));
+    try std.testing.expectError(error.UnsupportedTerminalGeometry,
+        terminalDisclosureGeometryButtonRows(owner.container.?.disclosure.?));
+    const entry: model.Entry = .{ .title = "legacy", .kind = .citations,
+        .sections = &.{.{ .level = 2, .title = "Translations", .blocks = &.{owner} }} };
+    const path: DisclosurePath = .{ .section = 0, .block = 0 };
+    const caption = try path.child(.container, 0, 0);
+    const body = try (try path.child(.container, 1, 0)).child(.container, 0, 0);
+    var controls: DisclosureState = .{};
+    defer controls.deinit(F.a);
+    var links: BodyLinkState = .{};
+    defer links.deinit();
+    for ([_]bool{ true, false, true }, 0..) |closed, step| {
+        var arena = std.heap.ArenaAllocator.init(F.a);
+        defer arena.deinit();
+        const frame = try F.Frame.create(arena.allocator(), &controls, 80);
+        frame.p.body_links = &links;
+        links.begin(F.a);
+        _ = try entryTextFoldedProjected(&frame.bytes, entry, false, .{ .details = true }, &.{}, 0, &frame.p);
+        controls.end();
+        links.end();
+        const text = frame.bytes.written();
+        try F.equal(1, F.count(u8, text, terminal_geometry_notice));
+        try F.equal(1, controls.visible.items.len);
+        try F.expect(F.same(path, controls.visible.items[0].path));
+        try F.expect(std.mem.startsWith(u8, text[controls.visible.items[0].offset..],
+            if (step == 0) "[disclosure] " else "[disclosure*] "));
+        try F.equal(1, F.count(u8, text, if (closed) "[Mostra]" else "[Nascondi]"));
+        try F.equal(1, F.count(u8, text, "Inghilterra"));
+        try F.equal(@as(usize, if (closed) 0 else 1), F.count(u8, text, "child word"));
+        try F.equal(@as(usize, if (closed) 1 else 2), links.items.items.len);
+        _ = links.clearFocus();
+        try F.expect(links.move(true));
+        const action = links.current().?;
+        try F.expect(action.action == .internal and F.same(caption, action.id.path));
+        try F.equal(1, action.id.span);
+        try F.strings("Inghilterra", action.target);
+        if (!closed) {
+            try F.expect(F.same(body, links.items.items[1].id.path));
+            try F.strings("slovacco", links.items.items[1].target);
+        }
+        if (step == 0) try F.expect(controls.move(true));
+        if (step < 2) try F.expect(try controls.toggle(F.a));
+    }
+}
+
+test "terminalDisclosureGeometry closed open reclosed keep original child paths and external bindings" {
+    const F = terminalDisclosureGeometryFixture;
+    terminal.initLocale();
+    var box = F.owner;
+    box.container.?.blocks = &.{ F.caption, F.content, F.citation };
+    const entry: model.Entry = .{ .title = "source", .kind = .citations, .sections = &.{
+        .{ .level = 2, .title = "Translations", .blocks = &.{ F.citation, box, F.citation } },
+    } };
+    const path: DisclosurePath = .{ .section = 0, .block = 1 };
+    const caption = try path.child(.container, 0, 0);
+    const body = try (try path.child(.container, 1, 0)).child(.container, 0, 0);
+    const tail = try path.child(.container, 2, 0);
+    var controls: DisclosureState = .{};
+    defer controls.deinit(F.a);
+    var links: BodyLinkState = .{};
+    defer links.deinit();
+    for ([_]bool{ true, false, true }, 0..) |closed, step| {
+        var arena = std.heap.ArenaAllocator.init(F.a);
+        defer arena.deinit();
+        const frame = try F.Frame.create(arena.allocator(), &controls, 36);
+        frame.p.body_links = &links;
+        links.begin(F.a);
+        _ = try entryTextFoldedProjected(&frame.bytes, entry, false, .{ .details = true }, &.{}, 0, &frame.p);
+        controls.end();
+        links.end();
+        const text = frame.bytes.written();
+        try F.expect(std.mem.indexOf(u8, text, terminal_geometry_notice) == null);
+        try F.equal(@as(usize, if (closed) 0 else 1), F.count(u8, text, "child word"));
+        try F.equal(3, F.count(u8, text, "external source"));
+        try F.equal(1, controls.visible.items.len);
+        const control = controls.visible.items[0];
+        try F.expect(F.same(path, control.path));
+        const label = if (closed) "[Mostra]" else "[Nascondi]";
+        const start = std.mem.indexOf(u8, text, "  abitante ").?;
+        try F.equal(start + 36 - 3 - label.len, control.offset);
+        if (step != 0) try F.equal(@as(u8, '*'), text[control.offset - 1]);
+        try F.strings(label, text[control.offset..][0..label.len]);
+        try F.expect(std.mem.startsWith(u8, text[control.offset + label.len ..], "  |\n  dell'Inghilterra"));
+        try F.equal(1, F.count(u8, text, label));
+
+        const items = links.items.items;
+        try F.equal(@as(usize, if (closed) 4 else 5), items.len);
+        try F.expect(F.same(caption, items[1].id.path));
+        try F.equal(1, items[1].id.span);
+        try F.strings("Inghilterra", items[1].target);
+        if (!closed) {
+            try F.expect(F.same(body, items[2].id.path));
+            try F.strings("slovacco", items[2].target);
+            try F.expect(std.mem.indexOfPos(u8, text, control.offset, "child word") != null);
+        }
+        try F.expect(F.same(tail, items[items.len - 2].id.path));
+        try F.expect(F.same(.{ .section = 0, .block = 0 }, items[0].id.path));
+        try F.expect(F.same(.{ .section = 0, .block = 2 }, items[items.len - 1].id.path));
+        for ([_]usize{ 0, items.len - 2, items.len - 1 }) |index| {
+            try F.expect(items[index].action == .external);
+            try F.strings("https://example.invalid/work", items[index].target);
+            try F.strings("edition", items[index].fragment.?);
+        }
+        if (step == 0) {
+            try F.expect(controls.move(true));
+            try F.expect(links.move(false));
+        }
+        if (step != 0) try F.expect(F.same(items[items.len - 1].id.path, links.current().?.id.path));
+        if (step < 2) try F.expect(try controls.toggle(F.a));
+    }
+}
+
 test "TUI disclosure01 duplicate labels and aliased bodies retain full typed identity" {
     const a = std.testing.allocator;
     var state: DisclosureState = .{}; defer state.deinit(a);
@@ -11995,6 +12713,149 @@ test "TUI disclosure01 duplicate labels and aliased bodies retain full typed ide
     try std.testing.expect(ContainerTypes.validContainerHeader(both[1].container.?));
     try std.testing.expectEqual(@as(u32, 1), both[1].container.?.disclosure.?.content_index);
     try std.testing.expect(both[1].container.?.disclosure.?.initially_collapsed);
+}
+
+test "terminalDisclosureGeometry local caption label strut padding and asymmetric painted edges" {
+    const F = terminalDisclosureGeometryFixture;
+    terminal.initLocale();
+    var controls: DisclosureState = .{};
+    defer controls.deinit(F.a);
+    const width = 42;
+    const text = try DisclosureInteractionTest.render(F.a, &controls, &.{F.owner}, width);
+    defer F.a.free(text);
+    var rows = std.mem.tokenizeScalar(u8, text, '\n');
+    const top = rows.next().?;
+    try F.expect(top.len == width and top[width - 1] == '|' and std.mem.allEqual(u8, top[0 .. width - 1], ' '));
+    const title = rows.next().?;
+    try F.expect(std.mem.startsWith(u8, title, "  abitante dell'Inghilterra"));
+    try F.expect(std.mem.endsWith(u8, title, " [Mostra]  |"));
+    try F.equal(width, terminal.cellWidth(title));
+    try F.strings(top, rows.next().?); // second row of button strut
+    try F.strings(top, rows.next().?); // bottom padding
+    const rule = rows.next().?;
+    try F.expect(rule.len == width and std.mem.allEqual(u8, rule, '.'));
+    try F.expect(rows.next() == null);
+
+    try F.expect(controls.move(true));
+    var arena = std.heap.ArenaAllocator.init(F.a);
+    defer arena.deinit();
+    const frame = try F.Frame.create(arena.allocator(), &controls, 23);
+    try frame.block(F.owner, true, .{ .section = 9, .block = 1 });
+    const bg = [3]u8{ 237, 237, 237 };
+    const styled = frame.bytes.written();
+    const blue = [3]u8{ 51, 102, 204 };
+    const black = [3]u8{ 0, 0, 0 };
+    // An eight-cell caption lane splits the black link across rows two and three.
+    try F.expectAt(styled, "Ing", black, bg);
+    const tail = std.mem.indexOf(u8, styled, "hilterra").?;
+    try F.equal(3, F.count(u8, styled[0..tail], "\n"));
+    try F.expectAt(styled, "hilterra", black, bg);
+    try F.expectAt(styled, "*", blue, bg);
+    try F.expectAt(styled, "Mostra", blue, bg);
+    try F.expectAt(styled, "|", .{ 190, 190, 190 }, bg);
+    try F.expectAt(styled, "...", black, bg);
+    const offset = controls.focusedOffset().?;
+    try F.equal(@as(u8, '['), frame.bytes.written()[offset]);
+    const bracket = terminal.styleAfter(.{}, styled[0..offset]);
+    try F.equal(@as(?[3]u8, black), bracket.foreground);
+    try F.equal(@as(?[3]u8, bg), bracket.background);
+}
+
+test "terminalDisclosureGeometry resize maps focused bytes to painted rows after wrapped siblings" {
+    const F = terminalDisclosureGeometryFixture;
+    terminal.initLocale();
+    var state: DisclosureState = .{};
+    defer state.deinit(F.a);
+    const path: DisclosurePath = .{ .section = 2, .block = 4 };
+    var first = F.owner;
+    first.container.?.disclosure.?.initially_collapsed = false;
+    var offsets: [3]usize = undefined;
+    for ([_]usize{ 100, 40, 100 }, 0..) |width, step| {
+        var arena = std.heap.ArenaAllocator.init(F.a);
+        defer arena.deinit();
+        const frame = try F.Frame.create(arena.allocator(), &state, width);
+        state.focused = path;
+        try frame.bytes.writer.writeAll("prefix é\n");
+        try frame.block(first, true, .{ .section = 2, .block = 3 });
+        try frame.block(F.owner, true, path);
+        state.end();
+        try F.equal(2, state.visible.items.len);
+        try F.expect(F.same(path, state.visible.items[1].path));
+        const offset = state.focusedOffset().?;
+        offsets[step] = offset;
+        try F.equal(@as(u8, '['), frame.bytes.written()[offset]);
+        try F.equal(2, frame.flow.events.items.len);
+        for (frame.flow.events.items) |event| try F.expect(event.kind == .grid and event.side == null);
+        const layout = try floatLayoutAlloc(F.a, frame.bytes.written(), width, frame.points.items, frame.flow.events.items, true);
+        defer layout.deinit(F.a);
+        try F.equal(0, layout.unsupported);
+        const row = layout.rows[flowRowForOffset(layout.origins, offset)];
+        try F.equal(width, terminal.cellWidth(row.bytes));
+        try F.expect(std.mem.indexOf(u8, row.bytes, "Inghilterra") != null);
+        try F.expect(std.mem.indexOf(u8, row.bytes, "Mostra") != null);
+        try F.expect(std.mem.indexOf(u8, row.bytes, "*") != null);
+    }
+    try F.expect(offsets[0] != offsets[1]);
+    try F.equal(offsets[0], offsets[2]);
+}
+
+test "terminalDisclosureGeometry RTL overlap nested chrome and budget refusals keep one live control" {
+    const F = terminalDisclosureGeometryFixture;
+    terminal.initLocale();
+    for (0..13) |case| {
+        var owner = F.owner;
+        var width: usize = 80;
+        var budget: usize = 4 * 1024 * 1024;
+        const nested: model.Block = .{ .kind = .container, .container = .{ .blocks = &.{F.owner} } };
+        const unsupported: model.Block = .{ .kind = .container, .container = .{ .blocks = &.{F.citation},
+            .style = .{ .height = .{ .unit = .px, .value = 48 } } } };
+        switch (case) {
+            0 => owner.container.?.disclosure.?.direction = .rtl,
+            1 => width = 15, // one caption cell remains
+            2 => owner.container.?.blocks = &.{ F.caption, nested },
+            3 => owner.container.?.style.border.?.edges.right = .hidden,
+            4 => owner.container.?.disclosure.?.button.?.hover.background = F.blue,
+            5 => budget = width * 2,
+            6 => {
+                owner.container.?.blocks = &.{ F.caption, unsupported };
+                owner.container.?.disclosure.?.initially_collapsed = false;
+            },
+            7 => owner.container.?.disclosure.?.button.?.appearance = .native_button,
+            8 => owner.container.?.disclosure.?.button.?.font_size.unit = .em,
+            9 => owner.container.?.disclosure.?.button.?.font_weight = 700,
+            10 => owner.container.?.disclosure.?.button.?.font_italic = true,
+            11 => owner.container.?.disclosure.?.button.?.font_family.name = "Liberation Serif",
+            12 => owner.container.?.disclosure.?.button.?.font_size.value = 32,
+            else => unreachable,
+        }
+        var state: DisclosureState = .{};
+        defer state.deinit(F.a);
+        var arena = std.heap.ArenaAllocator.init(F.a);
+        defer arena.deinit();
+        const frame = try F.Frame.create(arena.allocator(), &state, width);
+        frame.p.remaining_container_cells = budget;
+        const path: DisclosurePath = .{ .section = 4, .block = 2 };
+        try frame.bytes.writer.writeAll("prefix\n");
+        if (case >= 8) try std.testing.expectError(error.UnsupportedTerminalGeometry,
+            terminalDisclosureGeometryButtonRows(owner.container.?.disclosure.?));
+        if (case >= 8 and case <= 10) {
+            // Stored/header validation independently rejects malformed metrics.
+            try std.testing.expectError(error.InvalidPresentation, frame.block(owner, false, path));
+            try F.equal(0, state.visible.items.len);
+            try F.strings("prefix\n", frame.bytes.written());
+            continue;
+        }
+        try frame.block(owner, false, path);
+        const bytes = frame.bytes.written();
+        try F.expect(std.mem.startsWith(u8, bytes, "prefix\n" ++ terminal_geometry_notice));
+        try F.equal(1, state.visible.items.len);
+        try F.expect(F.same(path, state.visible.items[0].path));
+        try F.expect(std.mem.startsWith(u8, bytes[state.visible.items[0].offset..], "[disclosure] "));
+        try F.equal(1, F.count(u8, bytes, if (case == 6) "[Nascondi]" else "[Mostra]"));
+        try F.expect(std.mem.indexOf(u8, bytes, "child word") == null);
+        try F.equal(@as(usize, if (case == 6) 1 else 0), F.count(u8, bytes, "external source"));
+        if (case == 5) try F.equal(budget, frame.p.remaining_container_cells);
+    }
 }
 
 test "TUI disclosure01 nested parent hides only bound child and preserves caption link" {
