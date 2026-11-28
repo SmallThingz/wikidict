@@ -652,5 +652,85 @@ class RetainedKwBfe249Tests(unittest.TestCase):
             self.assertEqual(projected['query'], s.evidence.decode(original['site-info.01.raw.json'])['query'])
             self.assertEqual(set(p.name for p in root.iterdir())-set(original), {s.SNAPSHOT,s.MANIFEST,s.COMPLETE})
 
+
+
+def indonesian_figure_response():
+    """Small synthetic default-options operand, not an acquired ID response."""
+    return {'batchcomplete': True, 'curtimestamp': '2026-11-28T00:00:00Z', 'query': {
+        'general': {'wikiid': 'idwiktionary', 'lang': 'id',
+                    'server': '//id.wiktionary.org', 'case': 'case-sensitive', 'rtl': False,
+                    'git-hash': s.ID_FIGURE_CORE, 'generator': 'MediaWiki 1.48.0-wmf.6',
+                    'time': '2026-11-28T00:00:00Z', 'thumblimits': {'0': 180, '1': 250, '2': 400}},
+        'statistics': {name: 1 for name in s.FIELDS.values()},
+        'defaultoptions': {'thumbsize': 1}}}
+
+
+class IndonesianFigureDefaultsTests(unittest.TestCase):
+    def setUp(self):
+        self.data = indonesian_figure_response()
+        self.raw = s.evidence.encoded(self.data)
+        self.sha = s.evidence.digest(self.raw)
+        # Replace only the acquired-response pin with this explicit synthetic operand.
+        selected = patch.object(s, 'ID_FIGURE_DEFAULTS', ('20261001', self.sha))
+        selected.start()
+        self.addCleanup(selected.stop)
+
+    def read(self, data=None, **options):
+        args = dict(wiki='idwiktionary', language='id', profile=s.FIGURE_PROFILE,
+                    raw_sha=self.sha, date='20261001')
+        return s.response(self.data if data is None else data, **(args | options))
+
+    def test_id_defaults_are_dated_figure_only_not_same_core_gom(self):
+        self.assertEqual(s.ID_FIGURE_CORE, '2cc57e980dd9a87e4317e8bc149645123deaaed3')
+        self.assertEqual(self.read(), self.data['query'])
+        self.assertEqual(s.figure_thumbnail_width(self.read()), 250)
+        self.assertFalse(s.reviewed_source(s.ID_FIGURE_CORE, s.PROFILE, 'idwiktionary'))
+        self.assertIsNone(s.file_defaults_observation(s.ID_FIGURE_CORE, 'gomwiktionary'))
+        for options in ({'profile': s.PROFILE}, {'date': None}, {'date': '20261002'},
+                        {'raw_sha': None}, {'raw_sha': s.evidence.digest(self.raw + b'\n')}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                self.read(**options)
+        gom = copy.deepcopy(self.data)
+        gom['query']['general'].update(wikiid='gomwiktionary', lang='gom',
+                                       server='//gom.wiktionary.org')
+        with self.assertRaises(ValueError):
+            self.read(gom, wiki='gomwiktionary', language='gom')
+
+    def test_id_defaults_context_and_namespace_are_not_digest_only(self):
+        for key, value in (('rtl', True), ('case', 'first-letter'),
+                           ('server', '//gom.wiktionary.org'), ('lang', 'gom'),
+                           ('generator', 'MediaWiki 1.48.0-wmf.5'),
+                           ('thumblimits', {'0': 180, '1': 220, '2': 400})):
+            changed = copy.deepcopy(self.data)
+            changed['query']['general'][key] = value
+            with self.subTest(field=key), self.assertRaises(ValueError):
+                self.read(changed)
+        changed = copy.deepcopy(self.data)
+        changed['query']['defaultoptions']['thumbsize'] = 0
+        with self.assertRaises(ValueError):
+            self.read(changed)
+        config = dict(wiki='idwiktionary', content_language='id', date='20261001',
+                      profile=s.FIGURE_PROFILE, namespace_registry_sha256=s.ID_FIGURE_NAMESPACE)
+        result = s.evidence.decode(s.render(self.data, config, '2026-11-28T00:00:00Z', self.sha))
+        self.assertEqual(result['query'], self.data['query'])
+        with self.assertRaisesRegex(ValueError, 'namespace registry'):
+            s.render(self.data, dict(config, namespace_registry_sha256='0' * 64),
+                     '2026-11-28T00:00:00Z', self.sha)
+
+    def test_id_snapshot_router_requires_explicit_file_defaults_role(self):
+        # HTTP/source verification is a separate boundary; exercise this router's role check.
+        manifest = dict(core=s.ID_FIGURE_CORE, wiki='idwiktionary', date='20261001',
+                        profile=s.FIGURE_PROFILE)
+        with patch.object(s, 'verify', return_value=manifest):
+            path = Path(s.SNAPSHOT)
+            self.assertEqual(s.validate_snapshot(path, 'idwiktionary', '20261001',
+                                                 file_defaults=True), manifest)
+            with self.assertRaisesRegex(ValueError, 'ImageInfo source binding'):
+                s.validate_snapshot(path, 'idwiktionary', '20261001')
+            for wiki, date in (('gomwiktionary', '20261001'), ('idwiktionary', '20261002')):
+                with self.subTest(wiki=wiki, date=date), self.assertRaises(ValueError):
+                    s.validate_snapshot(path, wiki, date, file_defaults=True)
+
+
 if __name__ == '__main__':
     unittest.main()

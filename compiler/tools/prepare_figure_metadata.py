@@ -252,6 +252,30 @@ FIGURE_GIF_PROFILE = dict(FIGURE_SOURCE_PROFILES[FIGURE_CURRENT_CORE],
     main_config_schema_sha256='cf37b0e27b01de513fa9ac81bb4424f48c9892107543a0697622c677c7a1de52',
     handler_families={**FIGURE_SOURCE_PROFILES[FIGURE_CURRENT_CORE]['handler_families'],
         'image/gif': {'handler_class': 'MediaWiki\\Media\\GIFHandler', 'mediatype': 'BITMAP'}})
+# Reviewed ID current handlers and the production configuration leaves.
+# WebP and separate occurrence/thumbnail observations are outside this V4 model.
+ID_FIGURE_PROFILE = dict(FIGURE_GIF_PROFILE,
+    local_file_sha256='067dff585a8028a92c897ca5a021c25ef80e55c891fe305803a70e3e7cde4352',
+    bitmap_handler_sha256='0adb3a33a92091f2612aa4523ab304f5c1186af3d6f56e59f6584e9194e02da9',
+    imageinfo_api_sha256='b070f6cbf5d1fa780ce1636f1c44a2433434f9f9b82eaf6ece6681e05efcd386',
+    media_handler_sha256='e40c1f45b7a314c4c71e481c0dc2d80d34a6ce80b69f50b2a73988c6158533be',
+    svg_handler_sha256='679fb0ddf86b0225ef270207776dad086006b9409861cb83d3e933b59260aa04',
+    handler_factory_sha256='d39f3a9af1f52bc351fe83ad94ad1fdd9e380e461d97d5178b9cf5d1f3f45fa7',
+    service_wiring_sha256='0e2da3fe702c5eab5590a331245be05c6fd5cc8321c528101295f81f4bfe8c21',
+    paged_tiff_manifest_sha256='efb7202e2b197fd160daae4c0d956c2f59b06e8f4315586a04f5b0dd702e121b',
+    timed_media_manifest_sha256='3647c50813dac435030750cbc1805222bff5d5b4f797df03d5b3212bff8dffea',
+    pdf_manifest_sha256='4dc6cbcfb86ce40607fd7f3fcdbb491f05011c3b99616e297d7cda570cf46843',
+    three_d_manifest_sha256='b8f65b4564dd11c13427e92427479c013a1f7d2d314d4451a17197c9e033c0a3',
+    timed_media_presets_sha256='772087505e58bce76966aacf01031d596b63aff9d6b5b3872dfec0dab602096e',
+    wmf_common_sha256='b179a762c5869e55c251998201f07ffb6b1e4331adaa9b02340903a91630ad0b',
+    wmf_initialise_sha256='39e50380e08c90c98551aed4002aaa49eebe26b2cc0a012a30258fa9c267868e',
+    main_config_schema_sha256='f7cd22d03eafd54a2b7f280a9b57c37636b60c8d73b8bbf41472a032955e6657',
+    media_extensions={
+        '3D': '9d3ea849f1ebb3aafe7d4f75228d41ef018ea488',
+        'PDF Handler': '0ee572467a13edd54af80ab38fed86d71cab6ebf',
+        'PagedTiffHandler': '0dd1254beafb560f2cd76923c1997fb7d4aacda8',
+        'TimedMediaHandler': '8d9c271fb65e04e13a16acc5d5ed7da1cc51accc',
+    })
 FIGURE_REGISTRATION_PROFILE = dict(FIGURE_GIF_PROFILE,
     media_extensions={**FIGURE_GIF_PROFILE['media_extensions'],
         'TimedMediaHandler': FIGURE_REGISTRATION_TMH})
@@ -312,11 +336,41 @@ MON_CURRENT_DEFAULTS_SHA = '4835a6193e22b52a58ad189058ccc887b4d76a34065d3c016b49
 # Same-deployment File ImageInfo for a full dated SQL inventory. The first
 # response, all ordinary rows, and the site's own defaults must share one core.
 CURRENT_SQL_FILE_BINDINGS = {
+    'idwiktionary': (site_info.ID_FIGURE_NAMESPACE, site_info.ID_FIGURE_SNAPSHOT),
     'sawiktionary': ('44a33628d02c7db96752bedd8b11e0d6ff3442a4bd0a80a7517674787325a48f',
         'bab7b6aa50e3918cca7f3207f6fa11fbd470c4dd28e24e16494412cf5c6d918b'),
     'shwiktionary': ('a62703e254bd8dcc7606016d69db5a1e55bb96389681acaa05317e6056b8a57a',
         '589f4f7e434f6c3d3841b36d4d89b33e25a8a502b9e098dd17733dda37b89e2f'),
 }
+
+
+ID_SQL_TITLE_COUNT = 86_767
+ID_SQL_TITLE_SHA256 = '1d1d0b320960d8d5cb270a643f81f85c9e6e8c9bf901215ff6e2dd91ddf20d64'
+ID_SQL_DUMPSTATUS_SHA256 = 'e6f3a93b0ee414a1ab1b8c6a2a936230d27a1c3f9056c4977ffcea9b7fc95488'
+ID_SQL_SOURCES = {
+    'idwiktionary-20261001-image.sql.gz': '99627784a2c12c0b3f90157a3fe2acd1bbe470f57297cca181753c9417f375bb',
+    'idwiktionary-20261001-imagelinks.sql.gz': '0ae58a1eeb01cb47dadd5446b2842a0e354f24d26df4a30aa32fd2715c4ff184',
+    'idwiktionary-20261001-linktarget.sql.gz': 'b8fde7b6113e8a3d91edc778e9e36f54f2b2101e626ebd6d400f9fc40f84be08',
+}
+
+
+def require_id_sql_inventory(inventory, query_inputs):
+    titles = inventory.get('titles')
+    sources = inventory.get('sources')
+    if (inventory.get('schema') != INVENTORY_SCHEMA or inventory.get('wiki') != 'idwiktionary' or
+            inventory.get('date') != '20261001' or query_inputs or
+            inventory.get('namespace_registry_sha256') != site_info.ID_FIGURE_NAMESPACE or
+            inventory.get('dumpstatus_sha256') != ID_SQL_DUMPSTATUS_SHA256 or
+            inventory.get('imagelinks_mode') != 'il_target_id-to-linktarget-namespace6' or
+            not isinstance(titles, list) or len(titles) != ID_SQL_TITLE_COUNT or
+            not isinstance(sources, list) or len(sources) != len(ID_SQL_SOURCES) or
+            {row['name']: row['sha256'] for row in sources} != ID_SQL_SOURCES or
+            digest(('\n'.join(titles) + '\n').encode()) != ID_SQL_TITLE_SHA256):
+        raise ValueError('Indonesian Figure requires the exact full dated SQL title inventory')
+
+
+def current_sql_file_core(wiki):
+    return site_info.ID_FIGURE_CORE if wiki == 'idwiktionary' else FIGURE_WMF5_ROLLOUT_CORE
 
 
 def current_sql_file_scope(wiki, date, profile_kind):
@@ -328,6 +382,8 @@ def current_sql_file_plan(plan, *, mode='full'):
     if not current_sql_file_scope(wiki, plan.get('date'), plan.get('figure_profile')):
         return False
     namespace, defaults = CURRENT_SQL_FILE_BINDINGS[wiki]
+    if wiki == 'idwiktionary' and (mode != 'full' or plan.get('records_count') != ID_SQL_TITLE_COUNT):
+        return False
     return (plan.get('replay_contract') == REPLAY_CONTRACT and plan.get('metadata_mode', 'full') == mode and
             plan.get('namespace_registry_sha256') == namespace and plan.get('observed_defaults_response_sha256') is None and
             plan.get('defaults', {}).get(site_info.SNAPSHOT) == defaults and plan.get('query_inputs') == [] and
@@ -365,6 +421,8 @@ def verify_file_defaults(selected, observed):
 
 
 def bound_file_core(core, selected_core, observed, *, wiki='srwiktionary'):
+    if wiki == 'idwiktionary' and site_info.ID_FIGURE_CORE in (core, selected_core):
+        return core == selected_core == site_info.ID_FIGURE_CORE and observed is None
     if wiki == 'viwiktionary' and core == FIGURE_CURRENT_CORE and observed is not None:
         return (selected_core == '0470f6c99a6456a366635bf25a517a1f951de6f5' and
                 digest(observed) == site_info.FIGURE_WMF5_DEFAULTS['viwiktionary'][1])
@@ -448,6 +506,11 @@ SELECTED_JPEG_REGISTRATION = {
 
 
 def figure_profile(core, kind, media_extensions=None, *, wiki=None):
+    if core == site_info.ID_FIGURE_CORE:
+        if (wiki != 'idwiktionary' or kind != FIGURE_PROFILE_V4 or
+                media_extensions != ID_FIGURE_PROFILE['media_extensions']):
+            raise ValueError('Unreviewed Indonesian Figure handler or media registration')
+        return ID_FIGURE_PROFILE
     if core == site_info.SELECTED_JPEG_CORE:
         if ((wiki not in SELECTED_JPEG_EDITIONS and wiki != 'sdwiktionary') or kind != FIGURE_PROFILE_V4 or
                 media_extensions != SELECTED_JPEG_REGISTRATION):
@@ -460,7 +523,8 @@ def figure_profile(core, kind, media_extensions=None, *, wiki=None):
                     'handler_families': {'image/jpeg': FIGURE_WMF4_PROFILE['handler_families']['image/jpeg']},
                     'media_extensions': dict(SELECTED_JPEG_REGISTRATION)}
         return dict(FIGURE_WMF4_PROFILE, media_extensions=dict(SELECTED_JPEG_REGISTRATION))
-    if core == FIGURE_WMF5_ROLLOUT_CORE and (wiki == 'mnwwiktionary' or wiki in CURRENT_SQL_FILE_BINDINGS):
+    if core == FIGURE_WMF5_ROLLOUT_CORE and (wiki == 'mnwwiktionary' or
+            (wiki in CURRENT_SQL_FILE_BINDINGS and current_sql_file_core(wiki) == core)):
         if kind != FIGURE_PROFILE_V4 or media_extensions != FIGURE_WMF5_MEDIA:
             raise ValueError('Unreviewed current Figure handler profile or registration')
         return dict(FIGURE_WMF4_PROFILE, media_extensions=dict(FIGURE_WMF5_MEDIA))
@@ -780,11 +844,17 @@ def _figure_site_registration(site, general, wiki, approved, *, scoped_file_obse
     datetime.strptime(observed, '%Y-%m-%dT%H:%M:%SZ')
     if _figure_media_extensions(site) != approved['media_extensions']:
         raise ValueError('Unreviewed media registration set or version')
+    if other.get('git-hash') == site_info.ID_FIGURE_CORE and (
+            wiki != 'idwiktionary' or other.get('lang') != 'id' or other.get('rtl') is not False or
+            other.get('case') != 'case-sensitive' or other.get('generator') != 'MediaWiki 1.48.0-wmf.6' or
+            other.get('thumblimits') != {'0': 180, '1': 250, '2': 400}):
+        raise ValueError('ImageInfo differs from its Indonesian default-options context')
     if other.get('git-hash') in (site_info.FIGURE_WMF5_CORE, FIGURE_WMF5_ROLLOUT_CORE):
         limits = other.get('thumblimits')
         editions = SCOPED_FILE_EDITIONS if scoped_file_observation else ORDINARY_FILE_DEFAULTS
         if other.get('git-hash') == FIGURE_WMF5_ROLLOUT_CORE:
-            editions = {*editions, 'mnwwiktionary', *CURRENT_SQL_FILE_BINDINGS}
+            editions = {*editions, 'mnwwiktionary', *(name for name in CURRENT_SQL_FILE_BINDINGS
+                         if current_sql_file_core(name) == FIGURE_WMF5_ROLLOUT_CORE)}
         if other.get('git-hash') == FIGURE_WMF5_ROLLOUT_CORE and other.get('generator') != 'MediaWiki 1.48.0-wmf.5':
             raise ValueError('Figure ImageInfo rollout generator differs')
         if (wiki not in editions or other.get('lang') != wiki.removesuffix('wiktionary') or other.get('rtl') is not False or
@@ -1286,6 +1356,10 @@ def figure_stream_document(raw_path, namespace_raw, wiki, date, site_raw, *, pro
                            record_offsets=None if _http_replay is None else _http_replay.offsets,
                            _encoded_record=None if _http_replay is None else _http_replay.encoded_record, **storage)
     header = next(values)
+    if header['core_revision'] == site_info.ID_FIGURE_CORE and (
+            wiki != 'idwiktionary' or not current_file_supplements or not header['base_batches'] or
+            header['records_count'] != ID_SQL_TITLE_COUNT or header['observed_batches'] != 0):
+        raise ValueError('Indonesian Figure needs the full v6 base stream')
     def observed_values():
         for batch in values:
             # Derive this batch's ordinary facts first. On resumption the same
@@ -1307,6 +1381,9 @@ def figure_stream_document(raw_path, namespace_raw, wiki, date, site_raw, *, pro
             raise ValueError('Figure raw stream differs from its declared identity or counts')
     if len(result['records']) != header['records_count']:
         raise ValueError('Figure raw stream has incomplete file membership')
+    if header['core_revision'] == site_info.ID_FIGURE_CORE and digest(
+            ('\n'.join(row['requested_file'] for row in result['records']) + '\n').encode()) != ID_SQL_TITLE_SHA256:
+        raise ValueError('Indonesian Figure stream differs from the reviewed title inventory')
     if evidence.stamp(Path(raw_path)) != before:
         raise ValueError('Figure raw stream changed after replay')
     if _http_replay is not None:
@@ -1721,11 +1798,13 @@ def file_records(batches, namespace_raw, wiki, date, site_raw, *, has_batches, r
             raise ValueError('Unreviewed selected JPEG source binding')
     # Per-batch TIFF classification consumes one response in isolation. This
     # local validation cannot provide the registration header of a capture.
-    current_sql = core == FIGURE_WMF5_ROLLOUT_CORE and wiki in CURRENT_SQL_FILE_BINDINGS
+    current_sql = wiki in CURRENT_SQL_FILE_BINDINGS and core == current_sql_file_core(wiki)
     if current_sql and (not current_sql_file_scope(wiki, date, profile_kind) or
             not current_file_supplements or not allow_compatible_epochs or
             digest(namespace_raw) != CURRENT_SQL_FILE_BINDINGS[wiki][0]):
         raise ValueError('Unreviewed current full-inventory Figure replay scope')
+    if core == site_info.ID_FIGURE_CORE and (not current_sql or not has_batches):
+        raise ValueError('Indonesian Figure source is restricted to its exact full SQL edition')
     mon_current = core == FIGURE_WMF5_ROLLOUT_CORE and wiki == 'mnwwiktionary'
     if mon_current and (not mon_current_file_scope(wiki, date, profile_kind) or not allow_compatible_epochs or
             not current_file_supplements or digest(namespace_raw) != '8dc45cc79e24e5d489b2a52cd10f528d6f93cf75451ef1af2ca27977017d4ffa'):
@@ -1796,6 +1875,9 @@ def file_records(batches, namespace_raw, wiki, date, site_raw, *, has_batches, r
         else:
             base_count += 1
         response_raw = batch['response'].encode('utf-8')
+        if (wiki == 'idwiktionary' and core == site_info.ID_FIGURE_CORE and batch_index == 0
+                and response_raw != site_raw):
+            raise ValueError('Indonesian first ImageInfo response differs from exact site registration bytes')
         if len(response_raw) > MAX_RESPONSE:
             raise ValueError('Figure API response exceeds per-response bound')
         titles = batch['requests']
@@ -3775,7 +3857,7 @@ def replay_stream_capture(root, wiki, date, defaults, namespace, general, *, ret
             raise ValueError('The bound ImageInfo defaults require streamed Figure replay v6')
         observed = small(root / FILE_DEFAULTS, MAX_RESPONSE)
         verify_file_defaults(small(root / ROLES['figure-siteinfo'], MAX_RESPONSE), observed)
-    current_sql = projection['core_revision'] == FIGURE_WMF5_ROLLOUT_CORE and wiki in CURRENT_SQL_FILE_BINDINGS
+    current_sql = wiki in CURRENT_SQL_FILE_BINDINGS and projection['core_revision'] == current_sql_file_core(wiki)
     if current_sql and (projection.get('replay_contract') != REPLAY_CONTRACT or observed is not None or
             digest(small(root / ROLES['figure-siteinfo'], MAX_RESPONSE)) != CURRENT_SQL_FILE_BINDINGS[wiki][1]):
         raise ValueError('Current full-inventory Figure needs its own dated defaults')
@@ -3806,6 +3888,8 @@ def replay_stream_capture(root, wiki, date, defaults, namespace, general, *, ret
             raise ValueError('Selected JPEG requires its own defaults and dated original page')
     if current_sql and (inventory.get('schema') != INVENTORY_SCHEMA or query_inputs):
         raise ValueError('Current full-inventory Figure requires the complete dated SQL selection')
+    if current_sql and wiki == 'idwiktionary':
+        require_id_sql_inventory(inventory, query_inputs)
     query_titles = provider_query_titles(root, query_inputs, namespace, wiki, date)
     coverage = file_coverage(records, inventory, query_titles)
     verify_provider_stream(root / PROVIDER, records)
@@ -5444,6 +5528,10 @@ def _capture_files(args, transport=None, sleep=time.sleep, *, target_contract=RE
     inventory = selected_inventory(args, namespace, inventory_cache=inventory_cache)
     query_paths = [('log', Path(path)) for path in getattr(args, 'log', [])]
     query_paths += [('titles', Path(path)) for path in getattr(args, 'titles', [])]
+    if current_sql and args.wiki == 'idwiktionary':
+        require_id_sql_inventory(inventory, query_paths)
+        if file_defaults is not None:
+            raise ValueError('Indonesian Figure uses its own defaults without an observed supplement')
     source_paths = [path for _, path in query_paths]
     if len(query_paths) > 1024 or len(set(source_paths)) != len(source_paths):
         raise ValueError('Invalid or duplicate explicit file query source')
@@ -6254,16 +6342,20 @@ def prepare_for_build(capture_root, manifest, selected_inputs, downloads, namesp
             raise ValueError('Official Figure SQL size differs from the selected manifest')
 
     defaults = None
+    id_scope = (wiki, date) == ('idwiktionary', '20261001')
+    reviewed_default_cores = (*FIGURE_SOURCE_PROFILES, *FIGURE_WMF4_CORES)
+    if id_scope:
+        reviewed_default_cores += (site_info.ID_FIGURE_CORE,)
     for candidate in (root/'figure-defaults', root/'site-info'):
         if not candidate.exists() and not candidate.is_symlink():
             continue
         if candidate.is_symlink() or not candidate.is_dir():
             raise ValueError('Unsafe Figure defaults cache')
-        record = site_info.validate_snapshot(candidate/site_info.SNAPSHOT, wiki, date)
+        record = site_info.validate_snapshot(candidate/site_info.SNAPSHOT, wiki, date, file_defaults=id_scope)
         if record.get('namespace_registry_sha256') != digest(namespace_raw):
             raise ValueError('Figure defaults namespace differs from the normal selected registry')
         if record.get('profile') == site_info.FIGURE_PROFILE:
-            if record.get('core') not in (*FIGURE_SOURCE_PROFILES, *FIGURE_WMF4_CORES):
+            if record.get('core') not in reviewed_default_cores:
                 raise ValueError('Figure defaults require a reviewed matching handler source version')
             defaults = candidate
             break
@@ -6319,14 +6411,19 @@ def prepare_for_build(capture_root, manifest, selected_inputs, downloads, namesp
         site_info.capture(Namespace(wiki=wiki, date=date, namespace_registry=namespace,
             primary_sources=root/'site-info', primary_sources_prefix='site-info.source-',
             output=defaults, delay=1, wall_seconds=180, figure_defaults=True))
-    default_record = site_info.validate_snapshot(defaults/site_info.SNAPSHOT, wiki, date)
+    default_record = site_info.validate_snapshot(defaults/site_info.SNAPSHOT, wiki, date, file_defaults=id_scope)
     if (default_record.get('profile') != site_info.FIGURE_PROFILE
             or default_record.get('namespace_registry_sha256') != digest(namespace_raw)
-            or default_record.get('core') not in (*FIGURE_SOURCE_PROFILES, *FIGURE_WMF4_CORES)):
+            or default_record.get('core') not in reviewed_default_cores):
         raise ValueError('Figure defaults require a reviewed matching handler source version')
     # Later reviewed deployments use the existing V4 contract. Preserve any
     # explicitly inherited V5 profile and all per-response registration checks.
-    if selected_profile == FIGURE_PROFILE_V3 and default_record['core'] in FIGURE_WMF4_CORES:
+    if id_scope and default_record['core'] == site_info.ID_FIGURE_CORE:
+        require_id_sql_inventory(inventory, [])
+        if selected_mode != 'full' or selected_profile not in (FIGURE_PROFILE_V3, FIGURE_PROFILE_V4):
+            raise ValueError('Indonesian Figure requires the full v6 V4 capture mode')
+        selected_profile = FIGURE_PROFILE_V4
+    elif selected_profile == FIGURE_PROFILE_V3 and default_record['core'] in FIGURE_WMF4_CORES:
         selected_profile = FIGURE_PROFILE_V4
     if (evidence.stamp(namespace) != namespace_stamp or evidence.stamp(dumpstatus) != status_stamp
             or any(evidence.stamp(path) != stamp for path,stamp in stamps.items())):
@@ -6636,6 +6733,8 @@ def materialized_frame_echo(state, source, batch, archived, root):
                 raise ValueError('Invalid materialized full-inventory ImageInfo frame')
         elif not ordinary_rollout_plan(origin_plan) or set(batch) - {'requests','response','tiff_metadata_response'}:
             raise ValueError('Invalid materialized ImageInfo rollout frame')
+    elif core == site_info.ID_FIGURE_CORE:
+        raise ValueError('Indonesian Figure requires original full HTTP authority')
     elif figure_profile(core,origin_plan.get('figure_profile',FIGURE_PROFILE_V3)) is None:
         raise ValueError('Unknown materialized Figure response epoch')
     virtual={receipt['response']:archived[response_key]}

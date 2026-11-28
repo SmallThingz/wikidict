@@ -747,6 +747,17 @@ fn selectedSdJpeg(site: []const u8) ?[]const u8 {
 // GOM's complete dated SQL inventory and its three exact ImageInfo observations.
 // This source scope does not admit 2cc57 as a general response epoch.
 const gom_current_core = namespaces.Registry.gom_current_figure_core;
+const id_current_core = namespaces.Registry.id_current_figure_core;
+const id_sql_title_count = 86_767;
+const id_sql_title_sha256 = "1d1d0b320960d8d5cb270a643f81f85c9e6e8c9bf901215ff6e2dd91ddf20d64";
+
+fn gomCurrent(core: []const u8, wiki: []const u8) bool {
+    return equal(core, gom_current_core) and equal(wiki, "gomwiktionary");
+}
+
+fn idCurrent(core: []const u8, wiki: []const u8) bool {
+    return equal(core, id_current_core) and equal(wiki, "idwiktionary");
+}
 const gom_raw_sha = "396f29f2ce051d33c54eca968a7faadf1eafbb8f01efaf6e9d518847af54d4a5";
 const gom_responses = [_]struct { titles: usize, sha: []const u8 }{
     .{ .titles = 50, .sha = "261d69151db07d650e38a16ab9364f8720316454d3154b45c014d19750cbee2f" },
@@ -754,7 +765,7 @@ const gom_responses = [_]struct { titles: usize, sha: []const u8 }{
     .{ .titles = 30, .sha = "ae50a2e87fed2683cab497ed9025ba4d82757b09e89ca7af431c83e223637bea" },
 };
 
-const ImageInfoScope = enum { ordinary, gom_current, rollout_base, mon_current, sql_current, it_current, selected_jpeg, sd_current_jpeg, svg_width, french_jpeg, hungarian_missing_ogg, greek_audio_ogg, vietnamese_svg };
+const ImageInfoScope = enum { ordinary, gom_current, rollout_base, mon_current, sql_current, it_current, id_current, selected_jpeg, sd_current_jpeg, svg_width, french_jpeg, hungarian_missing_ogg, greek_audio_ogg, vietnamese_svg };
 
 // These roles use only the file state or explicit thumbnail returned by
 // ImageInfo. The deployment does not supply general file or parser authority.
@@ -791,14 +802,16 @@ fn generalWithEpoch(value: Value, wiki: []const u8, language: []const u8, server
         !equal(try string(item, "generator"), "MediaWiki 1.48.0-wmf.5"))) return invalid;
     if (scope == .it_current and (!equal(core, it_current_core) or !equal(wiki, "itwiktionary") or
         !equal(language, "it") or !equal(try string(item, "generator"), "MediaWiki 1.48.0-wmf.6"))) return invalid;
-    if (scope == .gom_current and (!equal(core, gom_current_core) or !equal(wiki, "gomwiktionary") or
+    if (scope == .id_current and (!idCurrent(core, wiki) or !equal(language, "id") or
+        !equal(try string(item, "generator"), "MediaWiki 1.48.0-wmf.6"))) return invalid;
+    if (scope == .gom_current and (!gomCurrent(core, wiki) or
         !equal(language, "gom") or !equal(try string(item, "generator"), "MediaWiki 1.48.0-wmf.6"))) return invalid;
     if (scope == .selected_jpeg and (!equal(core, selected_jpeg_core) or
         (!equal(wiki, "nnwiktionary") and !equal(wiki, "nahwiktionary")) or
         !equal(try string(item, "generator"), "MediaWiki 1.48.0-wmf.6"))) return invalid;
     if (scope == .sd_current_jpeg and ((!equal(core, selected_jpeg_core) and !equal(core, sd_local_antenna_core)) or !equal(wiki, "sdwiktionary") or
         !equal(try string(item, "generator"), "MediaWiki 1.48.0-wmf.6"))) return invalid;
-    if (scope == .rollout_base or scope == .mon_current or scope == .sql_current or scope == .it_current or scope == .gom_current or scope == .selected_jpeg or scope == .sd_current_jpeg or equal(core, wmf5_imageinfo_core)) {
+    if (scope == .rollout_base or scope == .mon_current or scope == .sql_current or scope == .it_current or scope == .id_current or scope == .gom_current or scope == .selected_jpeg or scope == .sd_current_jpeg or equal(core, wmf5_imageinfo_core)) {
         if (scope == .rollout_base and (!equal(core, wmf5_rollout_core) or
             (!equal(wiki, "dewiktionary") and !equal(wiki, "ruwiktionary") and !equal(wiki, "thwiktionary")) or
             !equal(try string(item, "generator"), "MediaWiki 1.48.0-wmf.5"))) return invalid;
@@ -861,8 +874,12 @@ const it_current_profile_strings = [_][2][]const u8{
     .{"timed_media_presets_sha256", "772087505e58bce76966aacf01031d596b63aff9d6b5b3872dfec0dab602096e"},
     .{"main_config_schema_sha256", "f7cd22d03eafd54a2b7f280a9b57c37636b60c8d73b8bbf41472a032955e6657"},
 };
-fn profileString(core: []const u8, key: []const u8, historical: []const u8) []const u8 {
-    if (equal(core, it_current_core)) for (it_current_profile_strings) |pair| {
+fn profileString(core: []const u8, wiki: []const u8, key: []const u8, historical: []const u8) []const u8 {
+    const id = idCurrent(core, wiki);
+    if (id and equal(key, "wmf_common_sha256")) return "b179a762c5869e55c251998201f07ffb6b1e4331adaa9b02340903a91630ad0b";
+    if (id and equal(key, "wmf_initialise_sha256")) return "39e50380e08c90c98551aed4002aaa49eebe26b2cc0a012a30258fa9c267868e";
+    // The remaining handler and config-schema bytes match the reviewed WMF6 model.
+    if (equal(core, it_current_core) or id) for (it_current_profile_strings) |pair| {
         if (equal(key, pair[0])) return pair[1];
     };
     return historical;
@@ -965,13 +982,16 @@ fn vietnameseDefaults(value: Value, core: []const u8) bool {
     const observed = value.object.get("observed_defaults_response_sha256") orelse return false;
     return selected == .string and observed == .string and equal(selected.string, vi_selected_defaults) and equal(observed.string, vi_observed_defaults);
 }
-fn profile(value: Value, site_bytes: []const u8, core: []const u8, binding: ?OrdinaryImageInfoDefaults) !void {
+fn profile(value: Value, site_bytes: []const u8, core: []const u8, wiki: []const u8, binding: ?OrdinaryImageInfoDefaults) !void {
     if (!d191Profile(core, value)) return invalid;
-    const gom = equal(core, gom_current_core);
+    const gom = gomCurrent(core, wiki);
+    const id = idCurrent(core, wiki);
+    if (equal(core, gom_current_core) and !gom and !id) return invalid;
     if (gom and !equal(try string(value, "observed_gom_dispatch_sha256"), "ce5410427992c40ddd6a05d9cfd72ac0045561d05070eceeb23f51e2c349104c")) return invalid;
     const gif = gifProfile(value);
     const webp = webpProfile(value);
     if (equal(core, it_current_core) and !webp) return invalid;
+    if (id and (!gif or webp)) return invalid;
     if (equal(core, wmf5_imageinfo_core) != (binding != null)) return invalid;
     if (binding) |bound| {
         if (!equal(try string(value, "selected_defaults_sha256"), bound.selected) or
@@ -979,11 +999,11 @@ fn profile(value: Value, site_bytes: []const u8, core: []const u8, binding: ?Ord
     }
     if (value != .object or value.object.count() != profile_strings.len + 3 + @as(usize, if (binding != null or vietnameseDefaults(value, core)) 2 else 0) + @as(usize, if (gif) 2 else 0) + @as(usize, if (webp) 2 else 0) + @as(usize, if (gom) 1 else 0)) return invalid;
     for (profile_strings) |pair| {
-        const expected = if (webp and equal(pair[0], "kind")) "wikimedia-imagehandler-v5" else if (gif and equal(pair[0], "kind")) "wikimedia-imagehandler-v4" else profileString(core, pair[0], pair[1]);
+        const expected = if (webp and equal(pair[0], "kind")) "wikimedia-imagehandler-v5" else if (gif and equal(pair[0], "kind")) "wikimedia-imagehandler-v4" else profileString(core, wiki, pair[0], pair[1]);
         if (!equal(try string(value, pair[0]), expected)) return invalid;
     }
     if (gif and (!equal(try string(value, "gif_handler_sha256"), "f9ba4542bcbfbcdaee7db0c99a463b3f97e9e1e82b0e11adcae927c6638dbf52") or
-        !equal(try string(value, "main_config_schema_sha256"), profileString(core, "main_config_schema_sha256", "cf37b0e27b01de513fa9ac81bb4424f48c9892107543a0697622c677c7a1de52")))) return invalid;
+        !equal(try string(value, "main_config_schema_sha256"), profileString(core, wiki, "main_config_schema_sha256", "cf37b0e27b01de513fa9ac81bb4424f48c9892107543a0697622c677c7a1de52")))) return invalid;
     if (webp and (!equal(try string(value, "webp_handler_core_revision"), if (equal(core, it_current_core)) it_current_core else current_core) or
         !equal(try string(value, "webp_handler_sha256"), "4a3fa93de539a2a13ce9cc9475af5e3e45037a5a576cac2df21139120593fe5a"))) return invalid;
     const families = try field(value, "handler_families");
@@ -1327,7 +1347,16 @@ fn validateFileSource(a: A, doc: anytype, records_count: u64, batch_count: u64, 
         equal(doc.core_revision, namespaces.Registry.yi_current_figure_core);
     const it_current = equal(doc.core_revision, it_current_core) and !yi_empty;
     var current_scope: ImageInfoScope = .ordinary;
-    const gom_current = equal(doc.core_revision, gom_current_core);
+    const gom_current = gomCurrent(doc.core_revision, ns.wiki);
+    const id_current = idCurrent(doc.core_revision, ns.wiki);
+    if (equal(doc.core_revision, gom_current_core) and !gom_current and !id_current) return invalid;
+    if (id_current) {
+        const digest = defaults.sha256 orelse return invalid;
+        if (!contract or !epochs or records_count != id_sql_title_count or batch_count == 0 or
+            !equal(source_core, id_current_core) or !ns.isCurrentIdFigureDefaults(digest) or
+            !gifProfile(doc.source_profile) or webpProfile(doc.source_profile)) return invalid;
+        current_scope = .id_current;
+    }
     if (gom_current) {
         const digest = defaults.sha256 orelse return invalid;
         if (!contract or !epochs or records_count != 130 or batch_count != gom_responses.len or
@@ -1390,14 +1419,14 @@ fn validateFileSource(a: A, doc: anytype, records_count: u64, batch_count: u64, 
             !equal(try string(empty_general, "git-hash"), doc.core_revision)) return invalid;
         return null;
     }
-    if ((binding == null and !current and !current_jpeg and !it_current and !gom_current and !acceptedResponseCore(doc.core_revision, epochs)) or !d191Profile(source_core, doc.source_profile)) return invalid;
+    if ((binding == null and !current and !current_jpeg and !it_current and !gom_current and !id_current and !acceptedResponseCore(doc.core_revision, epochs)) or !d191Profile(source_core, doc.source_profile)) return invalid;
     if (current_scope == .sd_current_jpeg) {
         try sdJpegProfile(doc.source_profile, site, sdCatalogue(doc.raw_sha256, records_count, batch_count));
-    } else try profile(doc.source_profile, site, doc.core_revision, binding);
+    } else try profile(doc.source_profile, site, doc.core_revision, ns.wiki, binding);
     if (webpProfile(doc.source_profile) and (!contract or !epochs)) return invalid;
     const gif = gifProfile(doc.source_profile);
     if ((equal(doc.core_revision, response_core) or registrationEpoch(doc.core_revision) or wmf4Epoch(doc.core_revision)) and !gif) return invalid;
-    if (gif and (!(binding != null or current or current_jpeg or it_current or gom_current or equal(doc.core_revision, current_core) or (epochs and responseEpoch(doc.core_revision))) or (!contract and !svgOccurrenceGenerator(doc.generator_sha256) and
+    if (gif and (!(binding != null or current or current_jpeg or it_current or gom_current or id_current or equal(doc.core_revision, current_core) or (epochs and responseEpoch(doc.core_revision))) or (!contract and !svgOccurrenceGenerator(doc.generator_sha256) and
         !equal(doc.generator_sha256, "7bce7ec0bd0acdf6a9d726ed50c1e85a64bc089731d0347d048f1787003d4c0b")))) return invalid;
     const server = try officialServer(a, ns.wiki);
     const site_query = try generalWithEpoch(registration, ns.wiki, ns.content_language, server, doc.core_revision, epochs, current_scope);
@@ -1433,9 +1462,16 @@ fn readStreamHeaders(a: A, temp: A, projection: *StreamInput, raw: *StreamInput)
     if (equal(header.core_revision, it_current_core) and (!contract or
         !equal(try string(header_value, "replay_contract"), replay_contract_v6) or
         header.records_count == 0 or header.base_batches == 0 or header.observed_batches != 0)) return invalid;
-    if (equal(header.core_revision, gom_current_core) and (!contract or
+    const gom_current = gomCurrent(header.core_revision, header.wiki);
+    const id_current = idCurrent(header.core_revision, header.wiki);
+    if (equal(header.core_revision, gom_current_core) and !gom_current and !id_current) return invalid;
+    if (gom_current and (!contract or
         !equal(try string(header_value, "replay_contract"), replay_contract_v6) or
         header.base_batches != gom_responses.len or header.observed_batches != 0)) return invalid;
+    if (id_current and (!contract or
+        !equal(try string(header_value, "replay_contract"), replay_contract_v6) or
+        !equal(header.content_language, "id") or header.records_count != id_sql_title_count or
+        header.base_batches == 0 or header.observed_batches != 0)) return invalid;
     const count_u64 = std.math.add(u64, header.base_batches, header.observed_batches) catch return invalid;
     const max_requests = std.math.mul(u64, header.base_batches, 50) catch return invalid;
     // Counts are bounded by the authenticated physical inputs, not an
@@ -2304,7 +2340,7 @@ pub const Registry = struct {
         const query = if (or_measured) try field(source, "query") else blk: {
             if (!equal(doc.core_revision, accepted_core) or !equal(source_core, accepted_core) or
                 !equal(doc.generator_sha256, expected_generator) or gifProfile(doc.source_profile)) return invalid;
-            try profile(doc.source_profile, site, doc.core_revision, null);
+            try profile(doc.source_profile, site, doc.core_revision, ns.wiki, null);
             const server = try officialServer(a, ns.wiki);
             const site_query = try general(registration, ns.wiki, ns.content_language, server, doc.core_revision);
             _ = try mediaRegistration(site_query, try mediaProfileSet(try field(doc.source_profile, "media_extensions")));
@@ -2526,8 +2562,9 @@ pub const Registry = struct {
                 !equal(doc.records[0].canonical_file, file) or doc.records[0].state != .eligible or
                 !equal(doc.records[0].mime, "image/jpeg") or !equal(doc.records[0].mediatype, "BITMAP"))) return invalid;
         }
-        const gom_current = equal(doc.core_revision, gom_current_core);
-        if (gom_current and !batches.streamed_v6) return invalid;
+        const gom_current = gomCurrent(doc.core_revision, ns.wiki);
+        const id_current = idCurrent(doc.core_revision, ns.wiki);
+        if ((gom_current or id_current) and !batches.streamed_v6) return invalid;
         const gif = !gom_current and gifProfile(doc.source_profile);
         const webp = webpProfile(doc.source_profile);
         const it_current = equal(doc.core_revision, it_current_core);
@@ -2545,6 +2582,7 @@ pub const Registry = struct {
         defer name_scratch.deinit();
         var declared_heights: std.StringHashMapUnmanaged(*const SvgHeightObservation) = .empty;
         var height_occurrences: std.StringHashMapUnmanaged(SvgHeightAuthority) = .empty;
+        var id_titles = std.crypto.hash.sha2.Sha256.init(.{});
         for (doc.records, 0..) |*fact, i| {
             location.* = .{ .stage = "fact", .record = i, .file = fact.requested_file };
 
@@ -2555,7 +2593,12 @@ pub const Registry = struct {
             const slot = try facts.getOrPut(arena.child_allocator, fact.requested_file);
             if (slot.found_existing) return invalid;
             slot.value_ptr.* = .{ .fact = fact };
-            if (it_current and (fact.observed_svg_width_px != null or fact.observed_batch != null or fact.observed_svg_heights != null)) return invalid;
+            if ((it_current or id_current) and
+                (fact.observed_svg_width_px != null or fact.observed_batch != null or fact.observed_svg_heights != null)) return invalid;
+            if (id_current) {
+                id_titles.update(fact.requested_file);
+                id_titles.update("\n");
+            }
             if ((fact.observed_svg_width_px == null) != (fact.observed_batch == null)) return invalid;
             if (fact.observed_batch) |observed_batch| {
                 if (observed_batch <= fact.batch or observed_batch >= batches.count or
@@ -2577,6 +2620,11 @@ pub const Registry = struct {
                     height.value_ptr.* = observation;
                 }
             }
+        }
+        if (id_current) {
+            var inventory_digest: [32]u8 = undefined;
+            id_titles.final(&inventory_digest);
+            if (!equal(&std.fmt.bytesToHex(inventory_digest, .lower), id_sql_title_sha256)) return invalid;
         }
         var seen_count: usize = 0;
         var used_observations: std.StringHashMapUnmanaged(u32) = .empty;
@@ -2637,6 +2685,10 @@ pub const Registry = struct {
                 const expected = gom_responses[batch_index];
                 if (batch.requests.len != expected.titles or !digestMatches(batch.response, expected.sha)) return invalid;
                 break :scope .gom_current;
+            } else if (id_current) scope: {
+                if (!idCurrent(batch_core, ns.wiki) or supplement or batch.tiff_metadata_response != null or
+                    (batch_index == 0 and !equal(batch.response, site))) return invalid;
+                break :scope .id_current;
             } else if (it_current) scope: {
                 if (!equal(batch_core, it_current_core) or supplement or batch.tiff_metadata_response != null or
                     (batch_index == 0 and !equal(batch.response, site))) return invalid;
@@ -3985,7 +4037,7 @@ test "figure sizing compound profile refuses legacy unknown and changed handler 
     const a = arena.allocator();
     const original = try TestSource.profileValue(a, JpegTestSource.raw);
     const bytes = try std.json.Stringify.valueAlloc(a, original, .{});
-    try profile(original, JpegTestSource.raw, accepted_core, null);
+    try profile(original, JpegTestSource.raw, accepted_core, "", null);
     for (0..7) |case| {
         var value = try std.json.parseFromSliceLeaky(Value, a, bytes, .{ .allocate = .alloc_always });
         const families = value.object.getPtr("handler_families").?;
@@ -4004,7 +4056,7 @@ test "figure sizing compound profile refuses legacy unknown and changed handler 
             },
             else => unreachable,
         }
-        try std.testing.expectError(error.InvalidFigureSizingSource, profile(value, JpegTestSource.raw, accepted_core, null));
+        try std.testing.expectError(error.InvalidFigureSizingSource, profile(value, JpegTestSource.raw, accepted_core, "", null));
     }
 }
 
@@ -8852,7 +8904,7 @@ test "d191 mixed response rejects unknown epochs legacy profiles and incomplete 
         } else if (mode == 5) {
             try D191RetainedTest.v5(temp, &doc.source_profile);
             // This is a valid historical f03 V5 header; the d191 child must veto it.
-            try profile(doc.source_profile, D191RetainedTest.input.site, D191RetainedTest.f03, null);
+            try profile(doc.source_profile, D191RetainedTest.input.site, D191RetainedTest.f03, "", null);
         } else {
             try doc.source_profile.object.put(temp, "kind", .{ .string = "wikimedia-imagehandler-v3" });
         }
@@ -9722,4 +9774,39 @@ test "Sindhi Figure catalogue replays the complete authenticated registry" {
     projection = p.input();
     raw = r.input();
     try std.testing.expectError(invalid, Registry.initStreamWithDefaults(a, &projection, &raw, site, &ns, defaults));
+}
+
+test "Indonesian full SQL Figure epoch does not widen Goan source scope" {
+    try std.testing.expect(idCurrent(id_current_core, "idwiktionary"));
+    try std.testing.expect(gomCurrent(gom_current_core, "gomwiktionary"));
+    try std.testing.expect(!gomCurrent(id_current_core, "idwiktionary"));
+    try std.testing.expect(!idCurrent(gom_current_core, "gomwiktionary"));
+    try std.testing.expect(!idCurrent(it_current_core, "idwiktionary"));
+    try std.testing.expectEqualStrings("b179a762c5869e55c251998201f07ffb6b1e4331adaa9b02340903a91630ad0b",
+        profileString(id_current_core, "idwiktionary", "wmf_common_sha256", "legacy"));
+    try std.testing.expectEqualStrings("legacy",
+        profileString(gom_current_core, "gomwiktionary", "wmf_common_sha256", "legacy"));
+
+    // Project the fields read by these validators from the retained ID
+    // registration response 58d1988e792a9913d9a0d5095afb4d3c164da27a45de61dcc243e99d3e8e9dcf.
+    const site =
+        \\{"query":{"general":{"wikiid":"idwiktionary","lang":"id","server":"//id.wiktionary.org","git-hash":"2cc57e980dd9a87e4317e8bc149645123deaaed3","generator":"MediaWiki 1.48.0-wmf.6","case":"case-sensitive","rtl":false,"thumblimits":{"0":180,"1":250,"2":400}},"extensions":[{"type":"media","name":"PagedTiffHandler","vcs-version":"0dd1254beafb560f2cd76923c1997fb7d4aacda8"},{"type":"media","name":"TimedMediaHandler","vcs-version":"8d9c271fb65e04e13a16acc5d5ed7da1cc51accc"},{"type":"media","name":"PDF Handler","vcs-version":"0ee572467a13edd54af80ab38fed86d71cab6ebf"},{"type":"media","name":"3D","vcs-version":"9d3ea849f1ebb3aafe7d4f75228d41ef018ea488"}]}}
+    ;
+    const source_profile =
+        \\{"kind":"wikimedia-imagehandler-v4","site_family":"wikimedia-wiktionary","handler_families":{"image/svg+xml":{"handler_class":"MediaWiki\\Media\\SvgHandler","mediatype":"DRAWING"},"image/svg":{"handler_class":"MediaWiki\\Media\\SvgHandler","mediatype":"DRAWING"},"image/jpeg":{"handler_class":"MediaWiki\\Media\\JpegHandler","mediatype":"BITMAP"},"image/png":{"handler_class":"MediaWiki\\Media\\PNGHandler","mediatype":"BITMAP"},"image/tiff":{"handler_class":"MediaWiki\\Extension\\PagedTiffHandler\\PagedTiffHandler","mediatype":"BITMAP"},"image/gif":{"handler_class":"MediaWiki\\Media\\GIFHandler","mediatype":"BITMAP"}},"png_handler_sha256":"47de6d86c665bfcce949a4199d05842a6bf3d8a39cd97af280b7c0a857a86840","paged_tiff_handler_sha256":"b7b733e254f248f0ef2f196a38675700ef3837b41ce26b96bff0d32cc9f8e6c5","paged_tiff_image_sha256":"2de8768338aaa885d38fabb04c4f844fa2bf1910dc6cf914fb2d65f8e0b41e45","local_file_sha256":"067dff585a8028a92c897ca5a021c25ef80e55c891fe305803a70e3e7cde4352","foreign_api_file_sha256":"319fd927464b5e0b633ed0386061f051a30ac87ebf2524ce275d89ddcbecf746","jpeg_handler_sha256":"be3aeaab237907ea751c5d5c99ac4c039c40ca0d1c4476a7d6fcfb4f86daf6eb","exif_bitmap_handler_sha256":"e50838b284c4a0dc013da4a405bf568144c9f63e9bd162e19da79f2dbc9f4f45","bitmap_handler_sha256":"0adb3a33a92091f2612aa4523ab304f5c1186af3d6f56e59f6584e9194e02da9","transformational_image_handler_sha256":"8abe6f37493ed21944d20385e433a0091e8c8e6b019216b41edc849a13df9970","imageinfo_api_sha256":"b070f6cbf5d1fa780ce1636f1c44a2433434f9f9b82eaf6ece6681e05efcd386","linker_sha256":"202965a43866f0bc5a2ed0f0aaa898dfb27fc91a9a78b6f205ba5f16beea96f5","image_handler_sha256":"2e4b6fd849ff0eddbf01163229305c899ab620b75e21f1c48ca63b53c0a84696","media_handler_sha256":"e40c1f45b7a314c4c71e481c0dc2d80d34a6ce80b69f50b2a73988c6158533be","file_sha256":"45f446888af647f1b175f43580daae9cf9393883c04c30af743821647b681396","svg_handler_sha256":"679fb0ddf86b0225ef270207776dad086006b9409861cb83d3e933b59260aa04","handler_factory_sha256":"d39f3a9af1f52bc351fe83ad94ad1fdd9e380e461d97d5178b9cf5d1f3f45fa7","service_wiring_sha256":"0e2da3fe702c5eab5590a331245be05c6fd5cc8321c528101295f81f4bfe8c21","wmf_common_sha256":"b179a762c5869e55c251998201f07ffb6b1e4331adaa9b02340903a91630ad0b","wmf_initialise_sha256":"39e50380e08c90c98551aed4002aaa49eebe26b2cc0a012a30258fa9c267868e","paged_tiff_manifest_sha256":"efb7202e2b197fd160daae4c0d956c2f59b06e8f4315586a04f5b0dd702e121b","timed_media_manifest_sha256":"3647c50813dac435030750cbc1805222bff5d5b4f797df03d5b3212bff8dffea","pdf_manifest_sha256":"4dc6cbcfb86ce40607fd7f3fcdbb491f05011c3b99616e297d7cda570cf46843","three_d_manifest_sha256":"b8f65b4564dd11c13427e92427479c013a1f7d2d314d4451a17197c9e033c0a3","timed_media_registration_sha256":"a3bea9ce1ce5026b983fa1f3a528f9560d02e152996151dc22d2e18320d94da9","timed_media_presets_sha256":"772087505e58bce76966aacf01031d596b63aff9d6b5b3872dfec0dab602096e","timed_media_namespaces_sha256":"a1043b29b314adb045baa66faefaf007238ae2411297760c33ced75cfcf39ed2","media_extensions":{"3D":"9d3ea849f1ebb3aafe7d4f75228d41ef018ea488","PDF Handler":"0ee572467a13edd54af80ab38fed86d71cab6ebf","PagedTiffHandler":"0dd1254beafb560f2cd76923c1997fb7d4aacda8","TimedMediaHandler":"8d9c271fb65e04e13a16acc5d5ed7da1cc51accc"},"gif_handler_sha256":"f9ba4542bcbfbcdaee7db0c99a463b3f97e9e1e82b0e11adcae927c6638dbf52","main_config_schema_sha256":"f7cd22d03eafd54a2b7f280a9b57c37636b60c8d73b8bbf41472a032955e6657","site_raw_sha256":"6e0a3a59bdf074c9413bbfb26ef415a4d2e263aabe1111b1992e3d1b7d955dbc"}
+    ;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const observed = try std.json.parseFromSliceLeaky(Value, a, site, .{});
+    var source = try std.json.parseFromSliceLeaky(Value, a, source_profile, .{});
+    const query = try generalWithEpoch(observed, "idwiktionary", "id", "//id.wiktionary.org", id_current_core, true, .id_current);
+    const revisions = try mediaProfileSet(try field(source, "media_extensions"));
+    const registered = try mediaRegistrationForCore(query, revisions, id_current_core);
+    for (revisions, registered) |expected, actual| try std.testing.expectEqualStrings(expected, actual);
+    try profile(source, site, id_current_core, "idwiktionary", null);
+    try std.testing.expectError(invalid, generalWithEpoch(observed, "gomwiktionary", "gom", "//gom.wiktionary.org", id_current_core, true, .gom_current));
+    try std.testing.expectError(invalid, profile(source, site, id_current_core, "gomwiktionary", null));
+    try source.object.put(a, "kind", .{ .string = "wikimedia-imagehandler-v5" });
+    try std.testing.expectError(invalid, profile(source, site, id_current_core, "idwiktionary", null));
 }

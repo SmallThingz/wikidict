@@ -58,6 +58,11 @@ SELECTED_JPEG_DEFAULTS = {
 # Exact current Odia Figure defaults using the reviewed WMF6 source leaves.
 OR_FIGURE_DEFAULTS_CORE = '6b357ea5fbbafe4bde3dcc705aa129afb392fdb2'
 OR_FIGURE_DEFAULTS = ('20261001', 'db3b0a09923e7f718234cf8b830da3905b3b4667b67b0d2b7bf008b57f3006b7')
+# Exact Indonesian Figure defaults from one reviewed, complete HTTP observation.
+ID_FIGURE_CORE = '2cc57e980dd9a87e4317e8bc149645123deaaed3'
+ID_FIGURE_DEFAULTS = ('20261001', 'b2463930ee8fb0c49890ef5ad8a7b5a7b5b39c1d01ac2425b53cff6817147960')
+ID_FIGURE_NAMESPACE = 'cffb635401039a36753b9e11d7c101631f238460578c5d6ca6bcabda8c54e082'
+ID_FIGURE_SNAPSHOT = '9c6c1c15ab73bdc67d818e1d6f6c0d8572518b7cd3e08f6d34f33f7dcde33254'
 FIGURE_WMF5_CORE = '87f311882d8c84ec21e288d0bde8aa289df8dc56'
 FIGURE_WMF5_SCRIBUNTO = '25f7cdefa45a3b8417d7fa296f86b76537927f43'
 # Retained CSB response: current Figure defaults only, never main site-info.
@@ -146,7 +151,7 @@ def validate_producer_provenance(manifest):
 
 
 def source_pins(core):
-    if core in (WMF6_SITEINFO_CORE, SELECTED_JPEG_CORE, SD_FIGURE_CORE):
+    if core in (WMF6_SITEINFO_CORE, SELECTED_JPEG_CORE, SD_FIGURE_CORE, ID_FIGURE_CORE):
         return {**SOURCE_PINS, 'ApiQuerySiteinfo.php': WMF6_SITEINFO_API_SHA256}
     return SOURCE_PINS
 
@@ -202,6 +207,14 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
     core = general.get('git-hash')
     if core == SEPTEMBER_EN_CORE and (date, raw_sha) != SEPTEMBER_EN_OBSERVATIONS[profile]:
         raise ValueError('Unreviewed September English site-info observation')
+    if core == ID_FIGURE_CORE and (language != 'id' or
+            (date, raw_sha) != ID_FIGURE_DEFAULTS or general.get('rtl') is not False or
+            general.get('server') != '//id.wiktionary.org' or general.get('case') != 'case-sensitive' or
+            general.get('generator') != 'MediaWiki 1.48.0-wmf.6' or
+            general.get('thumblimits') != {'0': 180, '1': 250, '2': 400} or
+            not isinstance(result.get('defaultoptions'), dict) or
+            result['defaultoptions'].get('thumbsize') != 1):
+        raise ValueError('Unreviewed Indonesian Figure defaults')
     binding = file_defaults_observation(core, wiki)
     if binding is not None:
         reviewed_date, reviewed_sha = binding
@@ -223,6 +236,8 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
 
 
 def file_defaults_observation(core, wiki):
+    if core == ID_FIGURE_CORE and wiki == 'idwiktionary':
+        return ID_FIGURE_DEFAULTS
     if core == OR_FIGURE_DEFAULTS_CORE and wiki == 'orwiktionary':
         return OR_FIGURE_DEFAULTS
     if core == SELECTED_JPEG_CORE and isinstance(wiki, str) and wiki in SELECTED_JPEG_DEFAULTS:
@@ -245,7 +260,7 @@ def reviewed_source(core, profile, wiki):
 
 
 def scribunto_reference(core):
-    if core in (WMF6_SITEINFO_CORE, SELECTED_JPEG_CORE, SD_FIGURE_CORE):
+    if core in (WMF6_SITEINFO_CORE, SELECTED_JPEG_CORE, SD_FIGURE_CORE, ID_FIGURE_CORE):
         return WMF6_SITEINFO_SCRIBUNTO
     # These observed core revisions select Scribunto with the same pinned library leaves.
     return FIGURE_WMF5_SCRIBUNTO if core in (FIGURE_WMF5_CORE, FIGURE_MON_CORE, SEPTEMBER_EN_CORE, FIGURE_CSB_CORE) else SCRIBUNTO
@@ -257,6 +272,9 @@ def render(data, config, retrieved, raw_sha):
             and result['general']['git-hash'] == SD_FIGURE_CORE
             and config['namespace_registry_sha256'] != SD_FIGURE_NAMESPACE):
         raise ValueError('Unreviewed Sindhi Figure namespace registry')
+    if result['general']['git-hash'] == ID_FIGURE_CORE and (
+            config['namespace_registry_sha256'] != ID_FIGURE_NAMESPACE):
+        raise ValueError('Unreviewed Indonesian Figure namespace registry')
     return evidence.encoded({'schema': HEADER, **config, 'temporal_scope': 'current-api-observation',
         'retrieved_utc': retrieved, 'raw_response_sha256': raw_sha, 'query': result})
 

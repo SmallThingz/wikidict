@@ -310,6 +310,16 @@ pub const Registry = struct {
             std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), "0d9743f516e66cd18b101fe8c572ab65aebb00f8eef75d49c8a62d4d415322b1");
     }
 
+    pub const id_current_figure_core = "2cc57e980dd9a87e4317e8bc149645123deaaed3";
+
+    pub fn isCurrentIdFigureDefaults(self: *const Registry, digest: [32]u8) bool {
+        return std.mem.eql(u8, self.wiki, "idwiktionary") and
+            std.mem.eql(u8, self.content_language, "id") and
+            std.mem.eql(u8, self.dump_date, "20261001") and
+            std.mem.eql(u8, &std.fmt.bytesToHex(self.source_sha256, .lower), "cffb635401039a36753b9e11d7c101631f238460578c5d6ca6bcabda8c54e082") and
+            std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), "9c6c1c15ab73bdc67d818e1d6f6c0d8572518b7cd3e08f6d34f33f7dcde33254");
+    }
+
     /// Preserve the exact observed core without granting File handler authority.
     pub fn currentFigureDefaultsCore(self: *const Registry, digest: [32]u8, include_sql: bool) ?[]const u8 {
         if (self.isCurrentMonFigureDefaults(digest)) return mon_current_figure_core;
@@ -322,6 +332,7 @@ pub const Registry = struct {
         if (self.isSelectedJpegFigureDefaults(digest)) return selected_jpeg_core;
         if (self.isCurrentOrFigureDefaults(digest)) return or_current_figure_core;
         if (self.isCurrentGomFigureDefaults(digest)) return gom_current_figure_core;
+        if (self.isCurrentIdFigureDefaults(digest)) return id_current_figure_core;
         return null;
     }
 
@@ -970,6 +981,27 @@ test "figure defaults require the matching normal site capture explicit directio
         try std.testing.expectError(error.InvalidLanguageConversionProfile, registry.attachLanguageConversion(bad));
         try std.testing.expect(registry.figure_source_defaults == null);
     }
+}
+
+test "Indonesian Figure defaults require exact edition namespace date and digest" {
+    var original = try Registry.init(std.testing.allocator, english_test_fixture);
+    defer original.deinit();
+    var registry = original;
+    registry.wiki = "idwiktionary";
+    registry.content_language = "id";
+    registry.dump_date = "20261001";
+    _ = try std.fmt.hexToBytes(&registry.source_sha256, "cffb635401039a36753b9e11d7c101631f238460578c5d6ca6bcabda8c54e082");
+    var digest: [32]u8 = undefined;
+    _ = try std.fmt.hexToBytes(&digest, "9c6c1c15ab73bdc67d818e1d6f6c0d8572518b7cd3e08f6d34f33f7dcde33254");
+    try std.testing.expectEqualStrings(Registry.id_current_figure_core, registry.currentFigureDefaultsCore(digest, true).?);
+    try std.testing.expect(registry.currentFigureDefaultsCore(digest, false) == null);
+    try std.testing.expect(registry.currentFigureDefaultsCore(@as([32]u8, @splat(0)), true) == null);
+    registry.dump_date = "20260901";
+    try std.testing.expect(registry.currentFigureDefaultsCore(digest, true) == null);
+    registry.dump_date = "20261001";
+    registry.wiki = "gomwiktionary";
+    registry.content_language = "gom";
+    try std.testing.expect(registry.currentFigureDefaultsCore(digest, true) == null);
 }
 
 test "figure thumbnail defaults consume compact same-response API indices without installation guesses" {
