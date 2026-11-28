@@ -2520,7 +2520,7 @@ internal fun StyledText(source: List<Span>, modifier: Modifier = Modifier, weigh
     if (embedded.isNotEmpty()) {
         Column(modifier) {
             // Captions are compiled spans; the media record contains only a plain summary.
-            val text = remember(spans) { spans.map { if (it.hasClassToken("wikidict-media")) it.withoutClassToken("wikidict-media") else it } }
+            val text = remember(spans, owners) { owners.textAlongsideControls(spans) }
             StyledText(text, weight = weight, style = renderedStyle, onLink = onLink, preserveWhitespace = preserveWhitespace)
             embedded.forEach { control -> key(control.sourceIndex, control.media.file) {
                 MediaView(control.media, LocalReaderSettings.current, showFileName = false,
@@ -3005,9 +3005,7 @@ internal fun NativeFloatBlockContext(blocks: List<Block>, onLink: (EntryLink) ->
             val displayed = referenceParagraph?.spans ?: if (preserveCompiledText) block.spans else paragraphDisplaySpans(block)
             val embedded = mediaOwners.embeddedControls(displayed.filter { it.image == null })
             // StyledText already separates these controls. Keep its text in the shared float owner.
-            val spans = if (embedded.isEmpty()) displayed else displayed.map {
-                if (it.hasClassToken("wikidict-media")) it.withoutClassToken("wikidict-media") else it
-            }
+            val spans = if (embedded.isEmpty()) displayed else mediaOwners.textAlongsideControls(displayed)
             val darkPage = if (positionedPaintRoot && !inCell && !leaf.inContainer && leaf.rootIndex != null && referenceParagraph == null)
                 bareBlockDarkPage(block) else null
             val weight = if (block.kind == "term") FontWeight.Bold else null
