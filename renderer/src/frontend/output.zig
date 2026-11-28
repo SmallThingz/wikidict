@@ -937,12 +937,15 @@ pub fn flowRowForOffset(origins: []const FlowOrigin, offset: usize) usize {
     return selected;
 }
 
+const terminal_float_cells = 4 * 1024 * 1024;
+
 const FloatRowBuilder = struct {
     a: std.mem.Allocator,
     source: []const u8,
     columns: usize,
     color: bool,
     max_cells: usize,
+    paint: bool = true,
     used_cells: usize = 0,
     out: std.Io.Writer.Allocating,
     ranges: std.ArrayList(struct { start: usize, end: usize }) = .empty,
@@ -978,7 +981,19 @@ const FloatRowBuilder = struct {
         if (self.color) try self.out.writer.writeAll("\x1b[0m");
         if (fill) try self.out.writer.splatByteAll(' ', width -| (leading + terminal.cellWidth(row.bytes)));
     }
+    fn advanceFloat(self: *FloatRowBuilder) void {
+        const active = &self.active.?;
+        active.next += 1;
+        if (active.next == active.rows.len) {
+            self.a.free(active.rows);
+            self.active = null;
+        }
+    }
     fn emit(self: *FloatRowBuilder, prose_row: ?terminal.RenderRow, alignment: ?TextAlign) !void {
+        if (!self.paint) {
+            if (self.active != null) self.advanceFloat();
+            return;
+        }
         const start = self.out.written().len;
         const empty: terminal.RenderRow = .{ .bytes = "", .carry = .{} };
         if (self.active) |active| {
@@ -995,11 +1010,7 @@ const FloatRowBuilder = struct {
                 try self.out.writer.splatByteAll(' ', active.right);
             }
             try self.origin(floated);
-            self.active.?.next += 1;
-            if (self.active.?.next == active.rows.len) {
-                self.a.free(active.rows);
-                self.active = null;
-            }
+            self.advanceFloat();
         } else if (prose_row) |row| try self.segment(row, self.columns, alignment, false);
         if (prose_row) |row| try self.origin(row);
         const end = self.out.written().len;
@@ -1007,6 +1018,7 @@ const FloatRowBuilder = struct {
         try self.out.writer.writeByte('\n');
     }
     fn emitFixed(self: *FloatRowBuilder, row: terminal.RenderRow, left: usize, width: usize, alignment: ?TextAlign) !void {
+        if (!self.paint) return;
         const start = self.out.written().len;
         try self.out.writer.splatByteAll(' ', left);
         try self.segment(row, width, alignment, false);
@@ -1045,6 +1057,7 @@ const FloatRowBuilder = struct {
         var at = start;
         var carry = initial;
         while (at < end) {
+            if (!self.paint and self.active == null) return;
             const local_poems = try self.poemsFor(self.a, poems, at, end);
             defer self.a.free(local_poems);
             const rows = try terminal.wrapStyledProjectedFromStyle(self.a, self.source[at..end], self.gap(), local_poems, carry);
@@ -1065,6 +1078,7 @@ const FloatRowBuilder = struct {
         }
     }
     fn grid(self: *FloatRowBuilder, start: usize, end: usize, initial: terminal.TextStyle, event: ?FlowEvent, poems: []const terminal.PoemLine) !void {
+        if (!self.paint and self.active == null and (event == null or event.?.kind != .float_grid)) return;
         var trimmed = end;
         if (event != null and event.?.kind == .float_grid and !event.?.keep_trailing_rows) while (trimmed > start and self.source[trimmed - 1] == '\n') { trimmed -= 1; };
         if (trimmed == start) return;
@@ -1118,12 +1132,18 @@ const FloatRowBuilder = struct {
 /// Visual rows own their buffer and map back to logical formatted byte ranges.
 /// The input frame, model graph and semantic target/visitor order are unchanged.
 pub fn floatLayoutAlloc(a: std.mem.Allocator, text: []const u8, columns: usize, poems: []const terminal.PoemLine, events: []const FlowEvent, color: bool) !FloatLayout {
-    return floatLayoutWithBudgetAlloc(a, text, columns, poems, events, color, 4 * 1024 * 1024);
+    return floatLayoutWithBudgetAlloc(a, text, columns, poems, events, color, terminal_float_cells);
 }
 fn floatLayoutWithBudgetAlloc(a: std.mem.Allocator, text: []const u8, columns: usize, poems: []const terminal.PoemLine, events: []const FlowEvent, color: bool, max_cells: usize) !FloatLayout {
     if (columns < 2) return error.UnsupportedTerminalWidth;
     var builder: FloatRowBuilder = .{ .a = a, .source = text, .columns = columns, .color = color, .max_cells = max_cells, .out = .init(a) };
     defer builder.deinit();
+    try buildFloatRows(&builder, poems, events);
+    return builder.finish();
+}
+
+fn buildFloatRows(builder: *FloatRowBuilder, poems: []const terminal.PoemLine, events: []const FlowEvent) !void {
+    const text = builder.source;
     var at: usize = 0;
     var style: terminal.TextStyle = .{};
     for (events) |event| {
@@ -1144,7 +1164,24 @@ fn floatLayoutWithBudgetAlloc(a: std.mem.Allocator, text: []const u8, columns: u
         at = event.end;
     }
     try builder.prose(at, text.len, poems, style, null);
-    return builder.finish();
+}
+
+fn floatOverlapsDisclosure(flow: *const FloatProjection, poems: []const terminal.PoemLine) !bool {
+    if (flow.capturing) return true;
+    // Capture can be disabled while a later container still records a float.
+    for (flow.events.items) |event| {
+        if (event.kind == .float_grid and event.supported) break;
+    } else return false;
+
+    // Use the final layout's wrapping and exclusion rules on the prefix. A
+    // disclosure will begin a grid event here, so measure before finish drains.
+    var builder: FloatRowBuilder = .{
+        .a = flow.allocator, .source = flow.frame.written(), .columns = flow.columns,
+        .color = false, .max_cells = terminal_float_cells, .out = .init(flow.allocator), .paint = false,
+    };
+    defer builder.deinit();
+    try buildFloatRows(&builder, poems, flow.events.items);
+    return builder.active != null;
 }
 
 const BlockAlignmentPoint = struct { offset: usize, alignment: ?TextAlign };
@@ -12255,7 +12292,10 @@ fn terminalDisclosureGeometryText(p: *PoemProjection, captions: *VisibleMediaCap
     const columns = p.table_columns orelse return error.UnsupportedTerminalGeometry;
     if (path.len != 0 or columns < 2 or columns > p.remaining_container_cells or policy.content_index == 0 or
         !terminalDisclosureGeometryCaption(box.blocks[0])) return error.UnsupportedTerminalGeometry;
-    if (p.float_flow) |flow| if (flow.capturing or (flow.enabled and flow.started)) return error.UnsupportedTerminalGeometry;
+    if (p.float_flow) |flow| {
+        if (flow.frame != p.frame or flow.columns != columns or
+            try floatOverlapsDisclosure(flow, p.lines.items)) return error.UnsupportedTerminalGeometry;
+    }
     const strut = try terminalDisclosureGeometryButtonRows(policy);
     const border = try terminalDisclosureGeometryEdges(box.style, p.dark_theme);
     const background = if (box.style.background) |paint| try containerRgb(paint, p.dark_theme) else null;
@@ -12759,6 +12799,171 @@ test "terminalDisclosureGeometry local caption label strut padding and asymmetri
     const bracket = terminal.styleAfter(.{}, styled[0..offset]);
     try F.equal(@as(?[3]u8, black), bracket.foreground);
     try F.equal(@as(?[3]u8, bg), bracket.background);
+}
+
+test "terminalDisclosureFloatExclusion uses the current row and preserves source origins" {
+    const F = terminalDisclosureGeometryFixture;
+    terminal.initLocale();
+    const zero: F.T.StyleLength = .{ .unit = .px, .value = 0 };
+    const half_em: F.T.StyleLength = .{ .unit = .em, .value = 0.5 };
+    const margins: F.T.StyleEdges = .{ .top = zero, .right = zero, .bottom = half_em, .left = half_em };
+    const table: model.Table = .{ .rows = &.{
+        .{ .cells = &.{.{ .spans = &.{.{ .text = "float-one" }} }} },
+        .{ .cells = &.{.{ .spans = &.{.{ .text = "float-two" }} }} },
+        .{ .cells = &.{.{ .spans = &.{.{ .text = "float-three" }} }} },
+    } };
+    const cases = [_]enum { serial, left, right, exhausted, clear_left, clear_right, capture, nested }{
+        .serial, .left, .right, .exhausted, .clear_left, .clear_right, .capture, .nested,
+    };
+    for ([_]usize{ 100, 40 }) |width| for (cases) |case| {
+        var state: DisclosureState = .{};
+        defer state.deinit(F.a);
+        var arena = std.heap.ArenaAllocator.init(F.a);
+        defer arena.deinit();
+        const frame = try F.Frame.create(arena.allocator(), &state, width);
+        var floated = table;
+        floated.style = .{ .float_side = if (case == .left) .left else .right,
+            .margins = if (case == .serial) margins else null };
+        if (case != .capture and case != .nested) {
+            try frame.block(.{ .kind = .paragraph, .table = floated }, true, .{ .section = 2, .block = 0 });
+            try F.expect(frame.flow.started);
+            try F.equal(1, frame.flow.events.items.len);
+            try F.expect(frame.flow.events.items[0].kind == .float_grid);
+            try F.equal(case != .serial, frame.flow.events.items[0].supported);
+        }
+        if (case == .left or case == .right) {
+            try frame.block(F.citation, true, .{ .section = 2, .block = 1 });
+        }
+        if (case == .exhausted) {
+            // Plenty of real prose rows; this does not clear or end projection.
+            for (0..12) |i| try frame.block(F.citation, true, .{ .section = 2, .block = i + 1 });
+        }
+        if (case == .clear_left or case == .clear_right) {
+            const at = frame.bytes.written().len;
+            try frame.flow.events.append(frame.flow.allocator, .{
+                .kind = .boundary, .start = at, .end = at,
+                .clear_side = if (case == .clear_left) .left else .right,
+            });
+        }
+        const path: DisclosurePath = .{ .section = 2, .block = 14 };
+        const box_start = frame.bytes.written().len;
+        if (case == .capture or case == .nested) {
+            frame.flow.capturing = case == .capture;
+            const probe_path = if (case == .nested) try path.child(.container, 0, 0) else path;
+            try std.testing.expectError(error.UnsupportedTerminalGeometry,
+                terminalDisclosureGeometryText(&frame.p, &frame.media, F.owner.container.?, F.policy, true, probe_path));
+            try F.equal(box_start, frame.bytes.written().len);
+            try F.equal(0, state.visible.items.len);
+            continue;
+        }
+        const overlaps = case == .left or case == .right or case == .clear_left;
+        state.focused = path;
+        try frame.block(F.owner, true, path);
+        state.end();
+        const offset = state.focusedOffset().?;
+        try F.equal(@as(u8, '['), frame.bytes.written()[offset]);
+        try F.equal(@as(usize, @intFromBool(overlaps)), F.count(u8, frame.bytes.written(), terminal_geometry_notice));
+        try F.equal(1, state.visible.items.len);
+        try F.expect(F.same(path, state.visible.items[0].path));
+        if (overlaps) continue;
+
+        const last = frame.flow.events.items[frame.flow.events.items.len - 1];
+        try F.expect(last.kind == .grid and last.start == box_start and last.side == null);
+        try F.expect(frame.flow.enabled);
+        floated.style.?.margins = null;
+        try frame.block(.{ .kind = .paragraph, .table = floated }, true, .{ .section = 2, .block = 15 });
+        const later = frame.flow.events.items[frame.flow.events.items.len - 1];
+        try F.expect(later.kind == .float_grid and later.supported and later.start >= last.end);
+
+        const layout = try floatLayoutAlloc(F.a, frame.bytes.written(), width, frame.points.items, frame.flow.events.items, true);
+        defer layout.deinit(F.a);
+        try F.equal(@as(usize, @intFromBool(case == .serial)), layout.unsupported);
+        const row = layout.rows[layout.rowForOffset(offset)];
+        try F.equal(width, terminal.cellWidth(row.bytes));
+        try F.expect(std.mem.indexOf(u8, row.bytes, "Mostra") != null);
+        try F.expect(std.mem.indexOf(u8, row.bytes, "*") != null);
+        try F.expect(std.mem.indexOf(u8, row.bytes, "float-one") == null);
+        try F.expect(layout.rowForOffset(later.start) > layout.rowForOffset(offset));
+        try F.expect(try state.toggle(F.a));
+    };
+
+    // Two exact rows exercise the last-row boundary and a subsequent live
+    // float, including a grid emitted after parent capture was disabled.
+    for ([_]usize{ 100, 40 }) |width| for (0..3) |variant| {
+        var state: DisclosureState = .{};
+        defer state.deinit(F.a);
+        var arena = std.heap.ArenaAllocator.init(F.a);
+        defer arena.deinit();
+        const frame = try F.Frame.create(arena.allocator(), &state, width);
+        const first = "\x1b[1mfloat A\x1b[0m\nfloat B\n";
+        try frame.bytes.writer.writeAll(first ++ "ordinary \u{00e9}\n");
+        try frame.flow.events.append(frame.flow.allocator, .{
+            .kind = .float_grid, .side = .right, .start = 0, .end = first.len,
+        });
+        frame.flow.started = true;
+        if (variant != 0) try frame.bytes.writer.writeAll("last row\n");
+        if (variant == 2) {
+            const at = frame.bytes.written().len;
+            const second = "second float\n";
+            try frame.bytes.writer.writeAll(second);
+            try frame.flow.events.append(frame.flow.allocator, .{
+                .kind = .float_grid, .side = .left, .start = at, .end = at + second.len,
+            });
+            frame.flow.enabled = false;
+        }
+        const path: DisclosurePath = .{ .section = 3, .block = 4 };
+        state.focused = path;
+        try frame.block(F.owner, true, path);
+        state.end();
+        try F.equal(1, state.visible.items.len);
+        try F.equal(@as(usize, @intFromBool(variant != 1)), F.count(u8, frame.bytes.written(), terminal_geometry_notice));
+        try F.expect(F.same(path, state.visible.items[0].path));
+    };
+
+    var state: DisclosureState = .{};
+    defer state.deinit(F.a);
+    var links: BodyLinkState = .{};
+    defer links.deinit();
+    var styled_table = table;
+    styled_table.style = .{ .float_side = .right, .margins = margins };
+    const previous: model.Block = .{ .kind = .paragraph, .table = styled_table };
+    const entry: model.Entry = .{ .title = "floats", .kind = .citations, .sections = &.{
+        .{ .level = 2, .title = "Translations", .blocks = &.{ previous, F.owner } },
+    } };
+    const path: DisclosurePath = .{ .section = 0, .block = 1 };
+    const caption = try path.child(.container, 0, 0);
+    const body = try (try path.child(.container, 1, 0)).child(.container, 0, 0);
+    for ([_]usize{ 100, 40, 100 }, 0..) |width, step| {
+        var arena = std.heap.ArenaAllocator.init(F.a);
+        defer arena.deinit();
+        const frame = try F.Frame.create(arena.allocator(), &state, width);
+        state.focused = path;
+        frame.p.body_links = &links;
+        links.begin(F.a);
+        _ = try entryTextFoldedProjected(&frame.bytes, entry, true, .{ .details = true }, &.{}, 0, &frame.p);
+        state.end();
+        links.end();
+        const offset = state.focusedOffset().?;
+        try F.expect(F.same(path, state.visible.items[0].path));
+        try F.equal(@as(u8, '['), frame.bytes.written()[offset]);
+        const layout = try floatLayoutAlloc(F.a, frame.bytes.written(), width, frame.points.items, frame.flow.events.items, true);
+        defer layout.deinit(F.a);
+        const row = layout.rows[layout.rowForOffset(offset)];
+        const open = step == 1;
+        try F.equal(1, layout.unsupported);
+        try F.equal(width, terminal.cellWidth(row.bytes));
+        try F.equal(1, F.count(u8, row.bytes, if (open) "Nascondi" else "Mostra"));
+        try F.equal(@as(usize, @intFromBool(open)), F.count(u8, layout.text, "child word"));
+        const items = links.items.items;
+        try F.equal(@as(usize, if (open) 2 else 1), items.len);
+        try F.expect(F.same(caption, items[0].id.path));
+        try F.strings("Inghilterra", items[0].target);
+        if (open) {
+            try F.expect(F.same(body, items[1].id.path));
+            try F.strings("slovacco", items[1].target);
+        }
+        if (step < 2) try F.expect(try state.toggle(F.a));
+    }
 }
 
 test "terminalDisclosureGeometry resize maps focused bytes to painted rows after wrapped siblings" {
