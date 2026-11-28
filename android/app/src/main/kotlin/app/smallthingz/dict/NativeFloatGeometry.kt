@@ -1161,19 +1161,46 @@ private class NativeStaticFloatGeometry private constructor(
                     val start = original.getSpanStart(image)
                     start.takeIf { it >= 0 && original.getSpanEnd(image) == it + 1 && original[it] == '\uFFFC' }
                 }.toSet()
-            val imageLineTops = mutableMapOf<Int, Float>()
+            val minimumLineTops = mutableMapOf<Int, Float>()
+            val graphemes by lazy {
+                android.icu.text.BreakIterator.getCharacterInstance(paint.textLocale).apply { setText(original.toString()) }
+            }
             val rubyLinePlan = original.getSpans(0, original.length, NativeRubyLinePlan::class.java).singleOrNull()
             val rubyFragments = NativeRubyFragmentLines(original)
             val rubyIndents = rubyLinePlan?.indents(width, textDirection.isRtl(measured, 0, measured.length))
             var left = rubyIndents?.first ?: intArrayOf(0)
             var right = rubyIndents?.second ?: intArrayOf(0)
-            val seen = mutableSetOf<List<Int>>()
+            val seen = mutableMapOf<List<Int>, Int>()
+            val anchorTrials = mutableListOf<Map<Int, NativeFloatAnchorTrial>>()
+            val deferredFloatTops = mutableMapOf<Int, Float>()
             // A leading image can cross each float boundary before the final rebreak.
             // Bound that forward progress separately from convergence at a fixed set of line tops.
-            var clearancesRemaining = inlineImages.size.toLong() * (ordered.size.toLong() + carriedExclusions.size)
+            val floatBoundaries = ordered.size.toLong() + carriedExclusions.size
+            var clearancesRemaining = inlineImages.size.toLong() * floatBoundaries
+            var textClearancesRemaining = original.length.toLong() * floatBoundaries
             settle@ while (seen.size < 64) {
                 val signature = left.toList() + listOf(-1) + right.toList()
-                if (!seen.add(signature)) throw UnsupportedFloatLayout("Float line exclusions cycle")
+                val repeated = seen.putIfAbsent(signature, seen.size)
+                if (repeated != null) {
+                    // The float can shorten the line that owns its marker enough to move the
+                    // marker forward. The resulting wide line must not pull that float back.
+                    val cycle = anchorTrials.subList(repeated, anchorTrials.size)
+                    val deferral = ordered.firstNotNullOfOrNull { occurrence ->
+                        val id = occurrence.sourceId
+                        if (id in deferredFloatTops) null else {
+                            val trials = cycle.mapNotNull { it[id] }
+                            val later = trials.maxWithOrNull(compareBy<NativeFloatAnchorTrial> { it.start }.thenBy { it.top })
+                            if (later != null && trials.any { earlier ->
+                                    earlier.start < later.start && earlier.top < later.top &&
+                                        earlier.floatTop < later.top && earlier.overlapsAndOverflows
+                                }) id to later.top else null
+                        }
+                    } ?: throw UnsupportedFloatLayout("Float line exclusions cycle")
+                    deferredFloatTops[deferral.first] = deferral.second
+                    seen.clear()
+                    anchorTrials.clear()
+                    continue
+                }
                 val nativeLayout = StaticLayout.Builder.obtain(measured, 0, measured.length, TextPaint(paint), width)
                     .setAlignment(alignment).setTextDirection(textDirection).setIncludePad(includeFontPadding)
                     .setLineSpacing(lineSpacingExtra, lineSpacingMultiplier)
@@ -1182,7 +1209,15 @@ private class NativeStaticFloatGeometry private constructor(
                     .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
                     .setIndents(left, right).build()
                 val flow = position(nativeLayout, width, ordered, carriedExclusions, insets, usedLineMetrics,
-                    wrapPlan?.noWrap?.let { plan -> { start -> plan.hasLineAt(start) } }, imageLineTops)
+                    wrapPlan?.noWrap?.let { plan -> { start -> plan.hasLineAt(start) } }, minimumLineTops, deferredFloatTops)
+                anchorTrials += flow.floats.associate { float ->
+                    val line = nativeLayout.getLineForOffset(float.occurrence.offset)
+                    val top = flow.tops[line]
+                    val bottom = flow.bottoms[line]
+                    float.occurrence.sourceId to NativeFloatAnchorTrial(nativeLayout.getLineStart(line), top, float.outer.top,
+                        float.outer.top < bottom && float.outer.bottom > top &&
+                            nativeLayout.getLineMax(line) > width - flow.left[line] - flow.right[line] + 1f)
+                }
                 val fit = if (rubyLinePlan == null) rubyFragments.fit(nativeLayout, measured, flow.left, flow.right,
                     wrapPlan?.fit(nativeLayout, measured, flow.left, flow.right,
                         if (rubyProbe) BooleanArray(flow.constrainedByFloat.size) else flow.constrainedByFloat)) else rubyIndents
@@ -1211,12 +1246,32 @@ private class NativeStaticFloatGeometry private constructor(
                                 if (clearancesRemaining == 0L)
                                     throw UnsupportedFloatLayout("Inline image clearance exceeded the available float boundaries")
                                 clearancesRemaining--
-                                imageLineTops[start] = nextTop
+                                minimumLineTops[start] = nextTop
                                 seen.clear()
+                                anchorTrials.clear()
                                 continue@settle
                             }
                         }
                         if (!rubyProbe && nativeLayout.getLineMax(line) > width - flow.left[line] - flow.right[line] + 1f) {
+                            val end = nativeLayout.getLineVisibleEnd(line)
+                            val unobstructed = width - nativeLineIndent(insets.left + insets.extraLeft) -
+                                nativeLineIndent(insets.right + insets.extraRight)
+                            if (nativeLayout.getLineMax(line) <= unobstructed + 1f &&
+                                start < end && native.getSpans(start, end, ReplacementSpan::class.java).isEmpty() &&
+                                graphemes.isBoundary(start) && graphemes.following(start) == end) {
+                                // StaticLayout could not fit even the single grapheme it put on this
+                                // line. Advance only this source line to the next float boundary.
+                                val nextTop = flow.exclusions.asSequence()
+                                    .filter { it.overlapsLine(flow.tops[line], flow.bottoms[line]) }
+                                    .minOf { it.outer.bottom }
+                                if (textClearancesRemaining == 0L)
+                                    throw UnsupportedFloatLayout("Text clearance exceeded the available float boundaries")
+                                textClearancesRemaining--
+                                minimumLineTops[start] = nextTop
+                                seen.clear()
+                                anchorTrials.clear()
+                                continue@settle
+                            }
                             throw UnsupportedFloatLayout("Native text exceeds the remaining float lane")
                         }
                     }
@@ -1249,24 +1304,32 @@ internal data class NativeFloatFlow(
 
 private typealias Flow = NativeFloatFlow
 
+private data class NativeFloatAnchorTrial(
+    val start: Int,
+    val top: Float,
+    val floatTop: Float,
+    val overlapsAndOverflows: Boolean,
+)
+
 private fun position(layout: StaticLayout, width: Int, occurrences: List<NativeFloatOccurrence>,
     carriedExclusions: List<NativeFloatExclusion>, insets: NativeTextInsets,
     usedLineMetrics: ((Int, Int) -> NativeUsedLineMetrics)?, sourceLinePresent: ((Int) -> Boolean)?,
-    minimumLineTops: Map<Int, Float>): Flow = nativePositionFloatRows(layout.text as Spanned, width,
+    minimumLineTops: Map<Int, Float>, minimumFloatTops: Map<Int, Float>): Flow = nativePositionFloatRows(layout.text as Spanned, width,
     IntArray(layout.lineCount) { layout.getLineStart(it) },
     IntArray(layout.lineCount) { layout.getLineEnd(it) },
     List(layout.lineCount) { line ->
         val baseline = layout.getLineBaseline(line)
         NativeUsedLineMetrics((layout.getLineTop(line) - baseline).toFloat(),
             (layout.getLineBottom(line) - baseline).toFloat())
-    }, occurrences, carriedExclusions, insets, usedLineMetrics, sourceLinePresent, minimumLineTops = minimumLineTops)
+    }, occurrences, carriedExclusions, insets, usedLineMetrics, sourceLinePresent,
+    minimumLineTops = minimumLineTops, minimumFloatTops = minimumFloatTops)
 
 internal fun nativePositionFloatRows(source: Spanned, width: Int, starts: IntArray, ends: IntArray,
     naturalMetrics: List<NativeUsedLineMetrics>, occurrences: List<NativeFloatOccurrence>,
     carriedExclusions: List<NativeFloatExclusion>, insets: NativeTextInsets,
     usedLineMetrics: ((Int, Int) -> NativeUsedLineMetrics)?, sourceLinePresent: ((Int) -> Boolean)? = null,
     exactAvailableWidth: Float? = null, requiredLineWidths: FloatArray? = null,
-    minimumLineTops: Map<Int, Float> = emptyMap()): NativeFloatFlow {
+    minimumLineTops: Map<Int, Float> = emptyMap(), minimumFloatTops: Map<Int, Float> = emptyMap()): NativeFloatFlow {
     require(starts.size == ends.size && naturalMetrics.size == starts.size)
     val availableWidth = exactAvailableWidth ?: width.toFloat()
     if (exactAvailableWidth != null && (!availableWidth.isFinite() || availableWidth < 0f ||
@@ -1318,6 +1381,7 @@ internal fun nativePositionFloatRows(source: Spanned, width: Int, starts: IntArr
             // CSS 2.2 9.5.2 constraint 10 applies to the float's outer top;
             // moving y here would incorrectly clear earlier and following text.
             var floatY = max(max(y, clearBottom), exclusions.maxOfOrNull { it.outer.top } ?: 0f)
+            minimumFloatTops[occurrence.sourceId]?.let { floatY = max(floatY, it) }
             val outerWidth = occurrence.width + occurrence.margins.left + occurrence.margins.right
             val outerHeight = occurrence.height + occurrence.margins.top + occurrence.margins.bottom
             var x: Float
