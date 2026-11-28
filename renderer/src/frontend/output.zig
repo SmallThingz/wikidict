@@ -2236,11 +2236,44 @@ fn containerNarrowFallback(w: *std.Io.Writer, blocks: []const model.Block, color
 const ContainerTypes = @import("blob_encoder").presentation_types;
 const ContainerInsets = struct { top: usize = 0, right: usize = 0, bottom: usize = 0, left: usize = 0 };
 
+fn terminalColumnLength(value: ContainerTypes.StyleLength) f64 {
+    return @as(f64, value.value) * (if (value.unit == .em) @as(f64, 2) else 0.125);
+}
+
+fn terminalColumnContentUpper(style: ContainerTypes.ContainerStyle, viewport: usize) f64 {
+    // Ancestor insets may already have been rounded up in the local terminal
+    // width. Bound ordinary flow from the root using exact owner extents.
+    const root = @as(f64, @floatFromInt(viewport));
+    const margins = if (style.margins) |e| terminalColumnLength(e.left) + terminalColumnLength(e.right) else 0;
+    const padding = if (style.padding) |e| terminalColumnLength(e.left) + terminalColumnLength(e.right) else 0;
+    var upper = root - margins - padding;
+    inline for (.{ style.width, style.max_width }) |bound| {
+        if (bound) |size| if (size == .length) {
+            const length = size.length;
+            const cap = @as(f64, length.value) * switch (length.unit) {
+                .px => @as(f64, 0.125),
+                .em => @as(f64, 2),
+                .percent => root / 100,
+            };
+            upper = @min(upper, if (style.box_sizing == .border_box) cap - padding else cap);
+        };
+    }
+    return @max(0, upper);
+}
+
+fn terminalOneColumn(spec: ContainerTypes.ContainerColumns, content_upper: f64) bool {
+    const preferred = spec.width orelse return false;
+    if (spec.count != null or preferred.value <= 0) return false;
+    // Auto count has room for a second column at 2 * width + gap.
+    return content_upper < 2 * terminalColumnLength(preferred) + terminalColumnLength(spec.gap);
+}
+
 fn containerResolvedStyle(input: ContainerTypes.ContainerStyle, viewport: usize) !ContainerTypes.ContainerStyle {
     if (!ContainerTypes.validContainerStyle(input)) return error.InvalidPresentation;
     // A terminal cannot reproduce variable font struts, fixed-height visible
     // overflow, or an interactive scroll BFC using its existing row renderer.
-    if (ContainerTypes.containerStyleRequiresPositionedCapability(input) or ContainerTypes.containerStyleRequiresMForMargins(input) or input.positioning != null or input.columns != null or input.font_family != null or input.owner_font_scale != null or input.height != null or input.min_height != null or
+    if (input.columns) |spec| if (spec.count != null or spec.width == null) return error.UnsupportedTerminalGeometry;
+    if (ContainerTypes.containerStyleRequiresPositionedCapability(input) or ContainerTypes.containerStyleRequiresMForMargins(input) or input.positioning != null or input.font_family != null or input.owner_font_scale != null or input.height != null or input.min_height != null or
         (input.border != null and input.border.? == .edges) or input.overflow == .auto or input.overflow == .hidden)
         return error.UnsupportedTerminalGeometry;
     var result = input;
@@ -2681,6 +2714,11 @@ fn containerText(w: *std.Io.Writer, block: model.Block, color: bool, projection:
         error.UnsupportedTerminalGeometry => return containerSemanticFallback(w, box, color, parent, child),
         else => return err,
     };
+    const one_column = style.columns != null;
+    // Keep columns out of unsupported paint and inherited line-box contexts.
+    if (one_column and (style.background != null or style.border != null or
+        style.line_height != null or context.container_line_height != null))
+        return containerSemanticFallback(w, box, color, parent, child);
     if (context.container_flex_item) style.float_side = null;
     child.container_line_height = style.line_height orelse context.container_line_height;
     child.container_alignment = style.text_align orelse context.container_alignment;
@@ -2719,7 +2757,10 @@ fn containerText(w: *std.Io.Writer, block: model.Block, color: bool, projection:
     const flex = style.layout == .flex_row;
     const left = margin.left + padding.left + border_width;
     const right = margin.right + padding.right + border_width;
-    if (left + right > columns -| 2) return containerNarrowFallback(w, box.blocks, color, parent, child);
+    if (left + right > columns -| 2) {
+        if (one_column) return containerSemanticFallback(w, box, color, parent, child);
+        return containerNarrowFallback(w, box.blocks, color, parent, child);
+    }
     const extras = padding.left + padding.right + border_width * 2;
     var inner = columns - left - right;
     if (style.width) |width| switch (width) {
@@ -2737,7 +2778,26 @@ fn containerText(w: *std.Io.Writer, block: model.Block, color: bool, projection:
             inner = @min(inner, if (style.box_sizing == .border_box) maximum -| extras else maximum);
         },
     };
-    if (inner < 2 or inner > columns - left - right) return containerNarrowFallback(w, box.blocks, color, parent, child);
+    if (inner < 2 or inner > columns - left - right) {
+        if (one_column) return containerSemanticFallback(w, box, color, parent, child);
+        return containerNarrowFallback(w, box.blocks, color, parent, child);
+    }
+    if (style.columns) |spec| {
+        const known_width = context.columns orelse parent.table_columns orelse 0;
+        const flow = parent.float_flow orelse return containerSemanticFallback(w, box, color, parent, child);
+        // A nested projection may inherit started without the outer events.
+        // Refuse possible outer exclusions until their geometry is represented.
+        const shrink_to_fit = if (style.width) |width| width == .fit_content else false;
+        if (known_width < 2 or flow.frame != parent.frame or flow.started or flow.capturing or floating or
+            context.container_flex_item or (style.layout orelse .flow) != .flow or shrink_to_fit or
+            (style.clear orelse .none) != .none or
+            !terminalOneColumn(spec, terminalColumnContentUpper(style, @max(known_width, viewport))))
+            return containerSemanticFallback(w, box, color, parent, child);
+        for (box.blocks) |leaf| {
+            if (!T.validColumnBreakContext(leaf) or leaf.column_break_inside != null)
+                return containerSemanticFallback(w, box, color, parent, child);
+        }
+    }
     child.columns = inner;
     if (parent.float_flow) |flow| if (style.clear) |clear| if (clear != .none and flow.enabled and !context.container_flex_item) {
         const at = parent.frame.written().len;
@@ -2759,20 +2819,36 @@ fn containerText(w: *std.Io.Writer, block: model.Block, color: bool, projection:
     var local_flow: FloatProjection = .{ .allocator = parent.allocator, .frame = &rendered, .columns = inner, .enabled = if (parent.float_flow) |flow| flow.enabled else false, .started = if (!floating and !context.container_flex_item) if (parent.float_flow) |flow| flow.started else false else false };
     defer local_flow.events.deinit(parent.allocator);
     var local: PoemProjection = .{ .frame = &rendered, .allocator = parent.allocator, .lines = &metadata, .table_columns = inner, .float_flow = &local_flow, .viewport_columns = viewport, .dark_theme = child.container_dark };
-    try blocksTextInContext(&rendered.writer, box.blocks, color, &local, child);
+    var column_ordinal = if (child.ordinal) |current| current.* else 0;
+    var local_child = child;
+    // A refused surface leaves definition numbering to semantic fallback.
+    if (one_column) local_child.ordinal = &column_ordinal;
+    try blocksTextInContext(&rendered.writer, box.blocks, color, &local, local_child);
     if (decorated and !floating and !context.container_flex_item) for (local_flow.events.items) |event| {
         if (event.kind == .float_grid) return containerNarrowFallback(w, box.blocks, color, parent, child);
     };
     const shrink = if (style.width) |width| width == .fit_content or (width == .auto and (floating or context.container_flex_item)) else floating or context.container_flex_item;
-    if (floating or context.container_flex_item or decorated) {
+    if (floating or context.container_flex_item or decorated or one_column) {
+        // One used column fills the resolved content box. Lay out its ordered
+        // rows locally and commit one block surface to the enclosing flow.
         const layout = try floatLayoutAlloc(parent.allocator, rendered.written(), inner, metadata.items, local_flow.events.items, color);
         defer layout.deinit(parent.allocator);
-        if (layout.unsupported != 0 or containerRowsWidth(layout.rows) > inner) return containerNarrowFallback(w, box.blocks, color, parent, child);
+        if (layout.unsupported != 0 or containerRowsWidth(layout.rows) > inner) {
+            if (one_column) return containerSemanticFallback(w, box, color, parent, child);
+            return containerNarrowFallback(w, box.blocks, color, parent, child);
+        }
         if (shrink) inner = containerRowsWidth(layout.rows);
         // Empty owners have no invented text strut. Normal floatLayout retains
         // an empty trailing line; omit that generated terminator only here.
         const rows = if (box.blocks.len == 0) layout.rows[0..0] else layout.rows;
-        return containerSurfaceText(w, rows, style, color, parent, child, columns, inner, margin, padding, .uniform(border_width, border_color), background, null);
+        containerSurfaceText(w, rows, style, color, parent, child, columns, inner, margin, padding, .uniform(border_width, border_color), background, null) catch |err| {
+            // Width and budget are checked before writing the surface.
+            if (one_column and err == error.UnsupportedTerminalGeometry)
+                return containerSemanticFallback(w, box, color, parent, child);
+            return err;
+        };
+        if (one_column) if (child.ordinal) |current| { current.* = column_ordinal; };
+        return;
     }
     if (shrink) {
         var widest: usize = 0;
@@ -8944,6 +9020,156 @@ test "M terminal cell minimum and static poster remain visible text capabilities
     try std.testing.expectEqualDeep(T.Stored{ .entry = entry }, stored);
 }
 
+
+test "terminal auto-width columns project populated and empty Werger-shaped boxes at bounded widths" {
+    const a = std.testing.allocator;
+    terminal.initLocale();
+    const style: ContainerTypes.ContainerStyle = .{ .text_align = .left,
+        .columns = .{ .gap = .{ .unit = .em, .value = 1 }, .width = .{ .unit = .em, .value = 26 } } };
+    const items = [_]model.Block{
+        .{ .kind = .list_item, .depth = 1, .list_path = "*", .text_align = .left, .spans = &.{
+            .{ .text = "Afrîkansî: " }, .{ .kind = .link, .text = "werkwoord", .target = "werkwoord#Afrîkansî" },
+        } },
+        .{ .kind = .list_detail, .depth = 2, .list_path = "*:", .text_align = .left, .spans = &.{
+            .{ .kind = .external_link, .text = "Almaniya bilind a navîn", .target = "https://example.test/translation" },
+        } },
+    };
+    const list: model.Block = .{ .kind = .container, .container = .{ .style = style, .blocks = &items } };
+    const empty: model.Block = .{ .kind = .container, .container = .{ .style = style, .blocks = &.{} } };
+    const clear: model.Block = .{ .kind = .container, .container = .{ .style = .{ .clear = .both }, .blocks = &.{} } };
+    const outer: model.Block = .{ .kind = .container, .container = .{
+        .style = .{ .background = .transparent },
+        .blocks = &.{.{ .kind = .container, .container = .{ .blocks = &.{ list, clear } } }},
+    } };
+    const entry: model.Entry = .{ .title = "lêker", .kind = .supplemental, .sections = &.{
+        .{ .level = 4, .title = "Werger", .anchor = "Werger", .blocks = &.{outer} },
+        .{ .level = 4, .title = "Werger", .anchor = "Werger_2", .blocks = &.{ empty, clear } },
+    } };
+    const before = try std.json.Stringify.valueAlloc(a, entry, .{});
+    defer a.free(before);
+    var first: ?[]u8 = null;
+    defer if (first) |text| a.free(text);
+    // The 100-column screen has a 33-column split. Both screens reserve
+    // four other columns, so the body is 63, 36, then 63 cells.
+    for ([_]usize{ 63, 36, 63 }, 0..) |width, i| {
+        var frame: std.Io.Writer.Allocating = .init(a);
+        defer frame.deinit();
+        var lines: std.ArrayList(terminal.PoemLine) = .empty;
+        defer lines.deinit(a);
+        var flow: FloatProjection = .{ .allocator = a, .frame = &frame, .columns = width };
+        defer flow.events.deinit(a);
+        var disclosure: DisclosureState = .{};
+        defer disclosure.deinit(a);
+        var links: BodyLinkState = .{};
+        defer links.deinit();
+        var p: PoemProjection = .{ .allocator = a, .frame = &frame, .lines = &lines, .float_flow = &flow,
+            .table_columns = width, .viewport_columns = width, .disclosures = &disclosure,
+            .disclosure_allocator = a, .body_links = &links };
+        disclosure.begin();
+        links.begin(a);
+        _ = try entryTextFoldedProjected(&frame, entry, false, .{ .details = true }, &.{}, 0, &p);
+        disclosure.end();
+        links.end();
+        try std.testing.expectEqual(@as(usize, 2), links.items.items.len);
+        try std.testing.expectEqualStrings("werkwoord#Afrîkansî", links.items.items[0].target);
+        try std.testing.expectEqualStrings("https://example.test/translation", links.items.items[1].target);
+        try std.testing.expectEqual(@as(usize, 0), links.items.items[0].id.path.section);
+        try std.testing.expectEqual(@as(usize, 0), links.items.items[1].id.path.section);
+        const layout = try floatLayoutAlloc(a, frame.written(), width, lines.items, flow.events.items, false);
+        defer layout.deinit(a);
+        try std.testing.expectEqual(@as(usize, 0), layout.unsupported);
+        try std.testing.expect(std.mem.indexOf(u8, layout.text, terminal_geometry_notice) == null);
+        try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, layout.text, "werkwoord"));
+        try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, layout.text, "Almaniya bilind a navîn"));
+        for (layout.rows) |row| try std.testing.expect(terminal.cellWidth(row.bytes) <= width);
+        if (i == 0) first = try a.dupe(u8, layout.text);
+        if (i == 2) try std.testing.expectEqualStrings(first.?, layout.text);
+    }
+    const after = try std.json.Stringify.valueAlloc(a, entry, .{});
+    defer a.free(after);
+    try std.testing.expectEqualStrings(before, after);
+}
+
+test "terminal auto-width columns use resolved content width and refuse unproved geometry" {
+    const a = std.testing.allocator;
+    terminal.initLocale();
+    const spec: ContainerTypes.ContainerColumns = .{ .gap = .{ .unit = .em, .value = 1 }, .width = .{ .unit = .em, .value = 26 } };
+    try std.testing.expect(terminalOneColumn(spec, 105));
+    try std.testing.expect(!terminalOneColumn(spec, 106));
+    var fractional = spec;
+    fractional.width = .{ .unit = .px, .value = 417 };
+    fractional.gap = .{ .unit = .px, .value = 1 };
+    try std.testing.expect(terminalOneColumn(fractional, 104));
+    try std.testing.expect(!terminalOneColumn(fractional, 105));
+
+    const cases = [_]enum { wide, constrained, inner_inset, fixed_count, inherited_float, capture, child_break, unbounded, too_wide, budget, fractional_inset, inherited_inset, clear_owner }{
+        .wide, .constrained, .inner_inset, .fixed_count, .inherited_float, .capture, .child_break, .unbounded,
+        .too_wide, .budget, .fractional_inset, .inherited_inset, .clear_owner,
+    };
+    for (cases) |case| {
+        var child = MTerminalTest.child;
+        child.spans = &.{ .{ .kind = .link, .text = "KEPT", .target = "Target" }, .{ .text = " TAIL" } };
+        if (case == .child_break) child.column_break_inside = .avoid;
+        var box: model.Block = .{ .kind = .container, .container = .{ .style = .{ .columns = spec }, .blocks = &.{child} } };
+        if (case == .fixed_count) box.container.?.style.columns.?.count = 2;
+        if (case == .constrained or case == .too_wide) box.container.?.style.width = .{ .length = .{ .unit = .px, .value = 800 } };
+        if (case == .inner_inset or case == .fractional_inset)
+            box.container.?.style.padding = ContainerTypes.StyleEdges.all(.{ .unit = .px, .value = if (case == .inner_inset) 16 else 1 });
+        if (case == .clear_owner) box.container.?.style.clear = .both;
+        const width: usize = switch (case) {
+            .wide, .constrained => 110,
+            .inner_inset => 108,
+            .fractional_inset => 107,
+            .inherited_inset => 105,
+            else => 63,
+        };
+        var frame: std.Io.Writer.Allocating = .init(a);
+        defer frame.deinit();
+        var lines: std.ArrayList(terminal.PoemLine) = .empty;
+        defer lines.deinit(a);
+        var flow: FloatProjection = .{ .allocator = a, .frame = &frame, .columns = width,
+            .started = case == .inherited_float, .capturing = case == .capture };
+        defer flow.events.deinit(a);
+        var p: PoemProjection = .{ .allocator = a, .frame = &frame, .lines = &lines, .float_flow = &flow,
+            .table_columns = width, .viewport_columns = if (case == .inherited_inset) 107 else width };
+        if (case == .budget) p.remaining_container_cells = 0;
+        try blocksTextProjected(&frame.writer, &.{box}, false, if (case == .unbounded) null else &p);
+        const supported = case == .constrained or case == .inner_inset;
+        try std.testing.expectEqual(@as(usize, @intFromBool(!supported)), std.mem.count(u8, frame.written(), terminal_geometry_notice));
+        try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, frame.written(), "KEPT"));
+        try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, frame.written(), "TAIL"));
+        if (supported) {
+            try std.testing.expectEqual(@as(usize, 1), flow.events.items.len);
+            try std.testing.expect(flow.events.items[0].kind == .grid);
+        }
+        if (case == .clear_owner) for (flow.events.items) |event|
+            try std.testing.expect(event.kind != .boundary);
+    }
+
+    const first: model.Block = .{ .kind = .definition, .spans = &.{.{ .text = "first sense" }} };
+    const next: model.Block = .{ .kind = .definition, .spans = &.{.{ .text = "following sense" }} };
+    const styled: model.Block = .{ .kind = .paragraph, .spans = &.{.{ .text = "styled child" }},
+        .style = .{ .padding = ContainerTypes.StyleEdges.all(.{ .unit = .px, .value = 0 }) } };
+    const body = [_]model.Block{ first, styled };
+    for ([_]enum { rendered, budget, layout }{ .rendered, .budget, .layout }) |path| {
+        const blocks = [_]model.Block{ .{ .kind = .container, .container = .{
+            .style = .{ .columns = spec }, .blocks = body[0..if (path == .layout) 2 else 1],
+        } }, next };
+        var frame: std.Io.Writer.Allocating = .init(a);
+        defer frame.deinit();
+        var lines: std.ArrayList(terminal.PoemLine) = .empty;
+        defer lines.deinit(a);
+        var flow: FloatProjection = .{ .allocator = a, .frame = &frame, .columns = 63 };
+        defer flow.events.deinit(a);
+        var p: PoemProjection = .{ .allocator = a, .frame = &frame, .lines = &lines, .float_flow = &flow, .table_columns = 63 };
+        if (path == .budget) p.remaining_container_cells = 0;
+        try blocksTextProjected(&frame.writer, &blocks, false, &p);
+        try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, frame.written(), "1. first sense"));
+        try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, frame.written(), "2. following sense"));
+        try std.testing.expectEqual(@as(usize, @intFromBool(path != .rendered)),
+            std.mem.count(u8, frame.written(), terminal_geometry_notice));
+    }
+}
 
 test "terminal count columns visibly preserve complete ordered child text and actions" {
     const a = std.testing.allocator;
