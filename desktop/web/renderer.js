@@ -352,6 +352,18 @@ function connectExteriorBoxes(article,projections){
   };
 }
 
+export function legacyAudioControlSpan(span,media) {
+  if(span?.audio_control!=null||span?.kind!=='link'||typeof span.target!=='string'||
+     !span.target.startsWith('File:')||span.text!==span.target.slice(5)||span.explanation)return null;
+  if((span.classes||'').includes(String.fromCharCode(11)))return null;
+  const tokens=(span.classes||'').split(/[ \t\r\n\f]+/).filter(Boolean);
+  if(tokens.length!==2||tokens.filter(token=>token==='wikidict-media').length!==1)return null;
+  // A legacy AUDIO catalog owner supplies transport semantics, never authored geometry.
+  const candidate={...span,audio_control:{presentation:'transport'}};
+  try{validateAudioControl(candidate,media);}catch{return null;}
+  return candidate;
+}
+
 export function spans(values = [], onLink = () => {}, preserve = false, explanations = null, withinSummary = false, cellBackground = null, rubyFontContext = null, darkReadingSurface = null, normalizedEmphasis = false, runStarts = null) {
   if(runStarts&&!preserve)throw Error('Inline destination requires complete serialized runs');
   for(const value of values)if(value.font_family!=null)validateFontFamily(value.font_family);
@@ -454,8 +466,9 @@ export function spans(values = [], onLink = () => {}, preserve = false, explanat
     }
     const imageURL=span.image&&span.kind==='link'?safeURL(span.target_fragment==null?explanations?.imageActionURL?.(span.target):explanations?.imageActionURL?.(span.target,span.target_fragment)):null;
     const sourceURL=span.kind==='link'?safeURL(bookSourcesURL(span.target,explanations?.sourceEdition,span.target_fragment)):null;
-    if(span.audio_control){
-      el=explanations.audioControl(span,el);
+    const audioSpan=span.audio_control?span:explanations?.legacyAudioControlSpan?.(span);
+    if(audioSpan){
+      el=explanations.audioControl(audioSpan,el);
       if(withinSummary)el.addEventListener('click',event=>event.stopPropagation());
     }else if(!span.image?.map&&(sourceURL||imageURL)){
       const link=node('a');link.href=sourceURL||imageURL;link.rel='noopener noreferrer';link.target='_blank';if(withinSummary)link.addEventListener('click',event=>event.stopPropagation());link.append(el);el=link;
@@ -1555,12 +1568,14 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
   }
   const explanationRows=[], explanationKeys=new Map();
   const mediaOwnerPrefix='wikidict-media-file-',mediaOwners=new Map();
+  const audioKinds=new Map();
+  for(const media of entry.media||[])audioKinds.set(media.file,audioKinds.has(media.file)?null:media.kind);
   for(const media of entry.media||[])if(media.kind==='audio'&&media.file){
     const hex=[...new TextEncoder().encode(media.file)].map(byte=>byte.toString(16).padStart(2,'0')).join('');
     mediaOwners.set(mediaOwnerPrefix+hex,media.file);
   }
   const darkSurface=globalThis.getComputedStyle?.(document.documentElement).getPropertyValue('--wikidict-dark-reading-surface').trim();
-  const explanations={sourceAnchors,authoredPhonos:entry.presentation_version==='DPRc',tableCategories:new Map(),exteriorBoxes:[],inlineImage,imageActionURL,audioControl:(span,label)=>audioControlView(span,label,settings,entry.source_edition),sourceEdition:entry.source_edition,darkReadingSurface:canonicalRGB(darkSurface)?darkSurface:null,isMediaExplanation(span){
+  const explanations={sourceAnchors,legacyAudioControlSpan:span=>legacyAudioControlSpan(span,audioKinds),authoredPhonos:entry.presentation_version==='DPRc',tableCategories:new Map(),exteriorBoxes:[],inlineImage,imageActionURL,audioControl:(span,label)=>audioControlView(span,label,settings,entry.source_edition),sourceEdition:entry.source_edition,darkReadingSurface:canonicalRGB(darkSurface)?darkSurface:null,isMediaExplanation(span){
     if(span.kind!=='link'||span.image)return false;
     const tokens=poemTokens(span),owners=tokens.filter(token=>token.startsWith(mediaOwnerPrefix));
     // Match the compiled media catalog, not an ordinary File link or a legacy abbreviation.
