@@ -393,8 +393,18 @@ const State = struct {
             self.notice = "This word has no media.";
             return;
         }
-        const item = doc.entry.media[self.media_index % doc.entry.media.len];
-        self.media_index += 1;
+        const visible = try @import("body_links.zig").visibleMedia(self.a, doc.entry, &self.disclosures);
+        defer self.a.free(visible);
+        const selected_media = selected: {
+            for (0..doc.entry.media.len) |_| {
+                const index = self.media_index % doc.entry.media.len;
+                self.media_index +%= 1;
+                if (visible[index]) break :selected index;
+            }
+            self.notice = "This view has no visible media; expand its disclosure first.";
+            return;
+        };
+        const item = doc.entry.media[selected_media];
         const image = item.kind == .image;
         const occurrence = if (image) try output.imageMediaOccurrence(doc.entry, item.file) else .absent;
         if (occurrence == .static_poster) {

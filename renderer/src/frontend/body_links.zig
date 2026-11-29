@@ -36,6 +36,10 @@ pub const State = struct {
     unavailable: bool = false,
     owned_bytes: usize = 0,
     remaining: usize = T.max_presentation_items,
+    // Optional read-only media query follows exactly this visibility walk.
+    // It never creates navigation identities or owns borrowed Entry strings.
+    media_query: ?struct { catalogue: []const model.Media, visible: []bool } = null,
+    projection: enum { interactive, complete } = .interactive,
 
     pub fn deinit(self: *State) void { self.reset(); }
     pub fn reset(self: *State) void {
@@ -50,6 +54,7 @@ pub const State = struct {
     }
     fn refuse(self: *State) void {
         self.unavailable = true;
+        if (self.media_query) |query| @memset(query.visible, false);
         self.items.clearRetainingCapacity();
         self.focused = null;
     }
@@ -84,6 +89,12 @@ pub const State = struct {
     }
     fn observe(self: *State, id: Identity, span: model.Span) !void {
         if (!self.charge()) return;
+        if (self.media_query) |query| {
+            for (query.catalogue, query.visible) |item, *visible| {
+                if (spanOwnsMedia(span, item.file)) visible.* = true;
+            }
+            return;
+        }
         if (span.kind != .link and span.kind != .external_link) return;
         if (span.target.len == 0 and span.target_fragment == null) return;
         const label = if (span.text.len == 0 and span.trail.len == 0) "[media or empty label]" else span.text;
@@ -125,7 +136,7 @@ pub const State = struct {
         if (T.contentBox(value)) |box| {
             const edge: disclosure.Edge = if (value.description_body != null) .description else .container;
             for (box.blocks, 0..) |child, i| {
-                if (box.disclosure) |policy| if (i == policy.content_index and controls.closed(path, policy.initially_collapsed)) continue;
+                if (self.projection == .interactive) if (box.disclosure) |policy| if (i == policy.content_index and controls.closed(path, policy.initially_collapsed)) continue;
                 try self.block(child, try path.child(edge, i, 0), controls);
             }
             return;
@@ -137,9 +148,11 @@ pub const State = struct {
     }
     fn table(self: *State, value: model.Table, path: disclosure.Path, controls: *const disclosure.State) anyerror!void {
         if (!self.charge()) return;
+        if (!T.validTableCaptionDisclosure(value)) return error.InvalidPresentation;
         if (value.caption_blocks) |blocks| {
             for (blocks, 0..) |child, i| try self.block(child, try path.child(.table_caption, i, 0), controls);
         } else try self.spans(value.caption, path, .table_caption);
+        if (self.projection == .interactive) if (value.caption_disclosure) |policy| if (controls.closed(path, policy.initially_collapsed)) return;
         for (value.rows, 0..) |row, r| for (row.cells, 0..) |cell, c| {
             if (!self.charge()) return;
             const cell_path = try path.child(.table_cell, r, c);
@@ -170,6 +183,66 @@ pub const State = struct {
         }
     }
 };
+
+
+// The catalogue is not a visibility grant. Match real typed visible occurrences,
+// using the maintained source-owner class before the legacy File target spelling.
+fn spanOwnsMedia(span: model.Span, file: []const u8) bool {
+    if (span.image) |image| return std.mem.eql(u8, image.file, file);
+    const prefix = "wikidict-media-file-";
+    var tokens = std.mem.tokenizeAny(u8, span.classes, " \t\r\n\x0b\x0c");
+    var marked = false;
+    var owned: ?[]const u8 = null;
+    var count: usize = 0;
+    while (tokens.next()) |token| {
+        if (std.mem.eql(u8, token, "wikidict-media")) marked = true;
+        if (std.mem.startsWith(u8, token, prefix)) { count += 1; owned = token[prefix.len..]; }
+    }
+    if (count != 0) {
+        if (!marked or count != 1 or owned.?.len / 2 != file.len or owned.?.len % 2 != 0) return false;
+        const hex = "0123456789abcdef";
+        for (file, 0..) |byte, i| if (owned.?[i * 2] != hex[byte >> 4] or owned.?[i * 2 + 1] != hex[byte & 15]) return false;
+        return true;
+    }
+    if (span.kind != .link or action(span) != .media) return false;
+    const colon = std.mem.indexOfScalar(u8, span.target, ':') orelse return false;
+    const ns = span.target[0..colon];
+    if (!std.ascii.eqlIgnoreCase(ns, "File") and !std.ascii.eqlIgnoreCase(ns, "Image") and !std.ascii.eqlIgnoreCase(ns, "Media")) return false;
+    const target = span.target[colon + 1 ..];
+    if (target.len != file.len) return false;
+    for (target, file) |x, y| if ((if (x == '_') @as(u8, ' ') else x) != (if (y == '_') @as(u8, ' ') else y)) return false;
+    return true;
+}
+
+/// Caller owns the bool slice. The same typed paths gate navigation, media and
+/// nested controls; references use the renderer's complete noninteractive mode.
+pub fn visibleMedia(a: A, entry: model.Entry, controls: *const disclosure.State) ![]bool {
+    if (entry.media.len > max_links) return error.InvalidPresentation;
+    const visible = try a.alloc(bool, entry.media.len);
+    errdefer a.free(visible);
+    @memset(visible, false);
+    var state: State = .{ .media_query = .{ .catalogue = entry.media, .visible = visible } };
+    defer state.deinit();
+    const root: disclosure.Path = .{ .section = 0, .block = 0 };
+    try state.spans(entry.display_title, root, .block_spans);
+    try state.spans(entry.preamble_spans, root, .block_spans);
+    for (entry.sections, 0..) |section, s| {
+        state.section = s;
+        for (section.blocks, 0..) |block_value, b| try state.collectBlock(block_value, .{ .section = s, .block = b }, controls);
+    }
+    // entryMetadataProjected renders reference blocks completely, without controls.
+    state.projection = .complete;
+    state.section = entry.sections.len;
+    for (entry.references, 0..) |reference, r| {
+        if (reference.blocks) |blocks| {
+            if (reference.spans.len != 0) return error.InvalidPresentation;
+            const ref_path: disclosure.Path = .{ .section = state.section, .block = r };
+            for (blocks, 0..) |block_value, b| try state.collectBlock(block_value, try ref_path.child(.container, b, 0), controls);
+        } else try state.spans(reference.spans, root, .block_spans);
+    }
+    if (state.unavailable) return error.InvalidPresentation;
+    return visible;
+}
 
 pub fn action(span: model.Span) Action {
     if (span.image != null or span.audio_control != null) return .media;
@@ -256,4 +329,82 @@ test "TUI body links01 literal targets fragments media and borrowed bytes remain
     state.remaining = 0;
     try state.spans(&.{.{ .kind = .link, .text = "not partial", .target = "x" }}, .{ .section = 0, .block = 0 }, .block_spans);
     try std.testing.expect(state.unavailable and state.items.items.len == 0 and state.focused == null);
+}
+
+
+test "table caption visibility shares row link media and nested action ownership" {
+    const a = std.testing.allocator;
+    const caption = [_]model.Span{.{ .kind = .link, .text = "caption", .target = "caption" },
+        .{ .kind = .link, .text = "caption media", .target = "File:Caption.ogg" }};
+    const nested: model.Table = .{ .caption = &.{.{ .kind = .link, .text = "nested caption", .target = "nested" }},
+        .rows = &.{.{ .cells = &.{.{ .spans = &.{.{ .kind = .link, .text = "nested media", .target = "File:Nested.ogg" }} }} }} };
+    const owner: model.Block = .{ .kind = .table, .table = .{
+        .caption_disclosure = .{ .initially_collapsed = true, .expand_label = "Tèmprakin", .collapse_label = "Gulung" },
+        .caption = &caption, .rows = &.{.{ .cells = &.{
+            .{ .header = true, .spans = &.{.{ .kind = .link, .text = "header action", .target = "header" }} },
+            .{ .spans = &.{.{ .image = .{ .file = "Row.png", .width_px = 20 } },
+                .{ .kind = .external_link, .text = "external row", .target = "https://example.invalid/row" }}, .nested_table = nested },
+        } }} } };
+    const entry: model.Entry = .{ .title = "fixture", .kind = .citations, .sections = &.{.{ .title = "S", .level = 2, .blocks = &.{owner} }},
+        .media = &.{.{ .file = "Caption.ogg", .kind = .audio, .caption = "" },
+            .{ .file = "Row.png", .kind = .image, .caption = "" }, .{ .file = "Nested.ogg", .kind = .audio, .caption = "" }} };
+    const path: disclosure.Path = .{ .section = 0, .block = 0 };
+    var controls: disclosure.State = .{}; defer controls.deinit(a);
+    try controls.observe(a, .{ .path = path, .initially_collapsed = true, .offset = 0 });
+    try std.testing.expect(controls.move(true));
+    var state: State = .{}; defer state.deinit();
+    var caption_id: ?Identity = null;
+    for ([_]bool{true, false, true}) |closed| {
+        state.begin(a); try state.block(owner, path, &controls); state.end();
+        try std.testing.expectEqual(@as(usize, if (closed) 2 else 6), state.items.items.len);
+        if (caption_id) |id| try std.testing.expect(Identity.equal(id, state.items.items[0].id))
+        else caption_id = state.items.items[0].id;
+        const visible = try visibleMedia(a, entry, &controls); defer a.free(visible);
+        try std.testing.expectEqualSlices(bool, &.{true, !closed, !closed}, visible);
+        if (!closed) { try std.testing.expect(state.move(false)); try std.testing.expectEqualStrings("File:Nested.ogg", state.current().?.target); }
+        if (closed) try std.testing.expect(state.focused == null);
+        try std.testing.expect(try controls.toggle(a));
+    }
+    // A second typed owner with shared source slices remains independently open.
+    var second = owner; second.table.?.caption_disclosure.?.initially_collapsed = false;
+    var independent: disclosure.State = .{}; defer independent.deinit(a);
+    state.begin(a); try state.block(second, .{ .section = 0, .block = 1 }, &independent); state.end();
+    try std.testing.expectEqual(@as(usize, 6), state.items.items.len);
+}
+
+
+test "caption media visibility retains maintained VT owner boundaries and refuses malformed owners" {
+    const owner = "wikidict-media-file-566f6963652e6f6767";
+    var span: model.Span = .{ .kind = .link, .text = "voice", .target = "File:Voice.ogg",
+        .classes = "wikidict-media " ++ owner ++ "\x0b" };
+    try std.testing.expect(spanOwnsMedia(span, "Voice.ogg"));
+    span.classes = "wikidict-media\x0bIPA\x0b" ++ owner;
+    try std.testing.expect(spanOwnsMedia(span, "Voice.ogg"));
+    for ([_][]const u8{
+        "wikidict-media " ++ owner ++ "\x0b" ++ owner,
+        "wikidict-media wikidict-media-file-566f6963652e6f676",
+        "wikidict-media wikidict-media-file-566f6963652e6f676z",
+        owner,
+    }) |classes| { span.classes = classes; try std.testing.expect(!spanOwnsMedia(span, "Voice.ogg")); }
+    span.classes = "wikidict-media " ++ owner;
+    try std.testing.expect(!spanOwnsMedia(span, "Other.ogg"));
+}
+
+
+test "reference media follows complete renderer while section rows stay collapsed" {
+    const a = std.testing.allocator;
+    const sound: model.Block = .{ .kind = .paragraph, .spans = &.{.{ .kind = .link, .text = "voice", .target = "File:Voice.ogg" }} };
+    const owner: model.Block = .{ .kind = .container, .container = .{
+        .blocks = &.{.{ .kind = .paragraph, .spans = &.{.{ .text = "caption" }} }, sound},
+        .disclosure = .{ .content_index = 1, .initially_collapsed = true, .expand_label = "show", .collapse_label = "hide" },
+    } };
+    var entry: model.Entry = .{ .title = "reference", .kind = .citations,
+        .sections = &.{.{ .title = "S", .level = 2, .blocks = &.{owner} }},
+        .media = &.{.{ .file = "Voice.ogg", .kind = .audio, .caption = "" }} };
+    var controls: disclosure.State = .{}; defer controls.deinit(a);
+    const hidden = try visibleMedia(a, entry, &controls); defer a.free(hidden);
+    try std.testing.expect(!hidden[0]);
+    entry.references = &.{.{ .number = 1, .group_number = 1, .blocks = &.{owner} }};
+    const visible = try visibleMedia(a, entry, &controls); defer a.free(visible);
+    try std.testing.expect(visible[0]);
 }
