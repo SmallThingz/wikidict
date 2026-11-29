@@ -18,6 +18,10 @@ pub fn decodeSinglePassAlloc(allocator: std.mem.Allocator, input: []const u8) ![
 }
 
 pub fn decodeInto(out: *std.ArrayList(u8), allocator: std.mem.Allocator, input: []const u8) !void {
+    var first_amp = std.mem.findScalar(u8, input, '&') orelse {
+        out.clearRetainingCapacity();
+        return out.appendSlice(allocator, input);
+    };
     var temp: std.ArrayList(u8) = .empty;
     defer temp.deinit(allocator);
 
@@ -25,8 +29,9 @@ pub fn decodeInto(out: *std.ArrayList(u8), allocator: std.mem.Allocator, input: 
     var pass: usize = 0;
     while (true) : (pass += 1) {
         const target = if ((pass & 1) == 0) out else &temp;
-        const changed = try decodePass(target, allocator, current);
-        if (!changed or pass + 1 >= max_decode_passes or std.mem.indexOfScalar(u8, target.items, '&') == null) {
+        const changed = try decodePass(target, allocator, current, first_amp);
+        const next_amp = if (changed and pass + 1 < max_decode_passes) std.mem.findScalar(u8, target.items, '&') else null;
+        if (next_amp == null) {
             if (target != out) {
                 out.items.len = 0;
                 try out.appendSlice(allocator, target.items);
@@ -34,20 +39,22 @@ pub fn decodeInto(out: *std.ArrayList(u8), allocator: std.mem.Allocator, input: 
             return;
         }
         current = target.items;
+        first_amp = next_amp.?;
     }
 }
 
 pub fn decodeSinglePassInto(out: *std.ArrayList(u8), allocator: std.mem.Allocator, input: []const u8) !void {
-    _ = try decodePass(out, allocator, input);
+    const first_amp = std.mem.findScalar(u8, input, '&') orelse {
+        out.clearRetainingCapacity();
+        return out.appendSlice(allocator, input);
+    };
+    _ = try decodePass(out, allocator, input, first_amp);
 }
 
-fn decodePass(out: *std.ArrayList(u8), allocator: std.mem.Allocator, input: []const u8) !bool {
+fn decodePass(out: *std.ArrayList(u8), allocator: std.mem.Allocator, input: []const u8, first_amp: usize) !bool {
     out.items.len = 0;
     var literal_start: usize = 0;
-    var cursor = std.mem.findScalar(u8, input, '&') orelse {
-        try out.appendSlice(allocator, input);
-        return false;
-    };
+    var cursor = first_amp;
     while (cursor < input.len) {
         const amp = if (input[cursor] == '&') cursor else std.mem.findScalarPos(u8, input, cursor + 1, '&') orelse break;
         cursor = amp + 1;
@@ -169,4 +176,18 @@ test "numeric XML references can exceed the longest named entity without accepti
     const got = try decodeSinglePassAlloc(std.testing.allocator, input);
     defer std.testing.allocator.free(got);
     try std.testing.expectEqualStrings("AA&#6_5;&#x+41;&&bogus&", got);
+}
+
+test "unescaped and empty input replace a reused destination in both decode modes" {
+    const a = std.testing.allocator;
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(a);
+    inline for (.{ decodeSinglePassInto, decodeInto }) |decode| {
+        try decode(&out, a, "x&amp;y");
+        try std.testing.expectEqualStrings("x&y", out.items);
+        try decode(&out, a, "Frysk");
+        try std.testing.expectEqualStrings("Frysk", out.items);
+        try decode(&out, a, "");
+        try std.testing.expectEqual(@as(usize, 0), out.items.len);
+    }
 }
