@@ -41,6 +41,7 @@ const source_language_banner = @import("source_language_banner.zig");
 const captured_language_names = @import("captured_language_names");
 const source_category_language = @import("source_category_language.zig");
 const source_table_styles = @import("source_table_styles.zig");
+const source_stylesheet_imports = @import("source_stylesheet_imports.zig");
 const bundle_expander = @import("bundle_expander.zig");
 const expansion_deadline = @import("expansion_deadline.zig");
 const reviewed_nonlexical = @import("reviewed_nonlexical.zig");
@@ -62,6 +63,7 @@ fn loadSelectedVideo(io: std.Io, a: std.mem.Allocator, input: SelectedVideoInput
 }
 
 const Options = struct {
+    id_root_font_input: ?IdRootFontSelection = null,
     start_page: usize = 0,
     index_byte_offset: ?usize = null,
     limit_pages: ?usize = null,
@@ -197,7 +199,7 @@ const FirstFailureCaptureContext = struct {
         } else null;
         return .{
             .io = io, .allocator = a, .output_root = args[2],
-            .input = .{ .dump_path = args[1], .expander_root = options.expander_root, .figure_input_root = options.figure_input_root, .figure_page_observations_snapshot = options.figure_page_observations_snapshot,
+            .input = .{ .id_root_font_input = options.id_root_font_input, .dump_path = args[1], .expander_root = options.expander_root, .figure_input_root = options.figure_input_root, .figure_page_observations_snapshot = options.figure_page_observations_snapshot,
                 .workers = options.workers, .timeout_ms = options.expansion_timeout_ms orelse expansion_deadline.default_ms,
                 .now_unix = 0,
                 .start_page = options.start_page, .requested_limit = options.limit_pages,
@@ -313,7 +315,7 @@ fn writeFirstPresentationFailure(err: anyerror, context: FirstFailureCaptureCont
         .title_sha256 = try auditHash(a, job.title),
         .alias = job.alias_record != null,
         .unsupported_parser_function = expanded.unsupported_parser_function,
-        .input = FirstFailureInputContext{ .dump_path = context.input.dump_path, .expander_root = context.input.expander_root, .figure_input_root = context.input.figure_input_root,
+        .input = FirstFailureInputContext{ .id_root_font_input = context.input.id_root_font_input, .dump_path = context.input.dump_path, .expander_root = context.input.expander_root, .figure_input_root = context.input.figure_input_root,
             .figure_page_observations_snapshot = context.input.figure_page_observations_snapshot,
             .tool_path = context.input.tool_path, .workers = context.input.workers,
             .timeout_ms = context.input.timeout_ms, .now_unix = context.requested_now_unix,
@@ -3203,6 +3205,7 @@ fn languageCodes(registry: *const language_registry.Registry, namespaces: ?*cons
 }
 
 const FirstFailureInputContext = struct {
+    id_root_font_input: ?IdRootFontSelection = null,
     dump_path: []const u8, expander_root: []const u8,
     figure_input_root: ?[]const u8 = null,
     figure_page_observations_snapshot: ?[]const u8 = null,
@@ -3215,6 +3218,8 @@ const FirstFailureInputContext = struct {
                 if (self.figure_input_root) |root| { try jw.objectField(name); try jw.write(root); }
             } else if (comptime std.mem.eql(u8, name, "figure_page_observations_snapshot")) {
                 if (self.figure_page_observations_snapshot) |value| { try jw.objectField(name); try jw.write(value); }
+            } else if (comptime std.mem.eql(u8, name, "id_root_font_input")) {
+                if (self.id_root_font_input) |value| { try jw.objectField(name); try jw.write(value); }
             } else { try jw.objectField(name); try jw.write(@field(self, name)); }
         }
         try jw.endObject();
@@ -3222,6 +3227,7 @@ const FirstFailureInputContext = struct {
 };
 
 const AuditInputContext = struct {
+    id_root_font_input: ?IdRootFontSelection = null,
     dump_path: []const u8,
     expander_root: []const u8,
     figure_input_root: ?[]const u8 = null,
@@ -3241,6 +3247,8 @@ const AuditInputContext = struct {
                 if (self.figure_input_root) |root| { try jw.objectField(name); try jw.write(root); }
             } else if (comptime std.mem.eql(u8, name, "figure_page_observations_snapshot")) {
                 if (self.figure_page_observations_snapshot) |value| { try jw.objectField(name); try jw.write(value); }
+            } else if (comptime std.mem.eql(u8, name, "id_root_font_input")) {
+                if (self.id_root_font_input) |value| { try jw.objectField(name); try jw.write(value); }
             } else { try jw.objectField(name); try jw.write(@field(self, name)); }
         }
         try jw.endObject();
@@ -3444,6 +3452,14 @@ const PresentationAudit = struct {
         const context = self.context;
         try self.addInput(context.dump_path);
         try self.addInput(context.tool_path);
+        if (context.id_root_font_input) |selection| {
+            var arena = std.heap.ArenaAllocator.init(a);
+            defer arena.deinit();
+            const manifest = try idRootFontReadManifest(io, arena.allocator(), selection);
+            try self.addInput(selection.path);
+            for (manifest.value.roles()) |file| try self.addInput(file.path);
+            for (manifest.value.custody) |file| try self.addInput(file.path);
+        }
         // Exact runtime/provider assets plus source files consulted by languageCodes.
         for ([_][]const u8{ "dict-bundle-expander", "lua-program.meta", "page-language.json", "page-language.raw.json", "page-language.html", "figure-sizing.json", "figure-sizing.raw.json", "figure-sizing.site.json", "figure-siteinfo.raw.json", "figure-page-observations.json", figure_page_observations.missing_filename, "stylesheet-imports.json", "page-index.tsv", dump_source.page_title_index_filename, "dump-streams.tsv", "namespace-registry.tsv", "namespace-siteinfo.raw.json", "site-statistics-format.json", "category-statistics-format.json", "language-registry.tsv", "behavior-switches.tsv", "image-options.tsv", "interwiki-map.tsv", "page-redirects.tsv", "transclusion-redirects.tsv", "commons-data.tsv", "category-stats.tsv", "interface-messages.tsv", "category-tree.tsv", "file-metadata.tsv", "wikibase-sitelinks.tsv", "wikibase-entity-text.tsv", "wikibase-page-links.tsv", "wikibase-entities.tsv", "wikibase-entity-terms.tsv", "date-numbering.tsv", "language-names.tsv", "language-fallbacks.tsv", "magic-words.tsv", "template-source.bin", "template-source.idx", "manifest.jsonl" }) |name| {
             if (std.mem.eql(u8, name, figure_page_observations.filename)) {
@@ -4606,6 +4622,10 @@ fn parseOptions(args: []const []const u8) !Options {
                 .worker_archive = selected_video.hash(args[index + 4]) catch return error.Usage,
             } };
             index += 4;
+        } else if (std.mem.eql(u8, arg, "--id-wmf6-root-font-input")) {
+            if (args.len - index < 3 or out.id_root_font_input != null) return error.Usage;
+            out.id_root_font_input = IdRootFontSelection.parse(args[index + 1], args[index + 2]) catch return error.Usage;
+            index += 2;
         } else if (std.mem.eql(u8, arg, "--timed-audio-observation")) {
             if (args.len - index < 3 or out.timed_audio != null or !std.fs.path.isAbsolute(args[index + 1]))
                 return error.Usage;
@@ -5984,7 +6004,7 @@ pub fn main(init: std.process.Init) !void {
     } else null;
     defer failure_receipt_context = null;
     var audit_storage: ?PresentationAudit = if (options.audit_presentation_errors)
-        try PresentationAudit.init(init.io, a, args[2], .{ .dump_path = args[1], .expander_root = options.expander_root, .figure_input_root = options.figure_input_root, .figure_page_observations_snapshot = options.figure_page_observations_snapshot, .workers = options.workers, .timeout_ms = options.expansion_timeout_ms orelse expansion_deadline.default_ms, .now_unix = options.now_unix orelse std.Io.Clock.real.now(init.io).toSeconds(), .start_page = options.start_page, .requested_limit = options.limit_pages, .index_byte_offset = options.index_byte_offset, .expanded_byte_cap = options.audit_expanded_bytes orelse 0 })
+        try PresentationAudit.init(init.io, a, args[2], .{ .id_root_font_input = options.id_root_font_input, .dump_path = args[1], .expander_root = options.expander_root, .figure_input_root = options.figure_input_root, .figure_page_observations_snapshot = options.figure_page_observations_snapshot, .workers = options.workers, .timeout_ms = options.expansion_timeout_ms orelse expansion_deadline.default_ms, .now_unix = options.now_unix orelse std.Io.Clock.real.now(init.io).toSeconds(), .start_page = options.start_page, .requested_limit = options.limit_pages, .index_byte_offset = options.index_byte_offset, .expanded_byte_cap = options.audit_expanded_bytes orelse 0 })
     else
         null;
     defer if (audit_storage) |*audit| audit.deinit();
@@ -6141,7 +6161,13 @@ fn runBlobBuild(io: std.Io, a: std.mem.Allocator, args: []const []const u8, opti
         else => return err,
     };
     defer if (stylesheet_snapshot) |bytes| a.free(bytes);
-    const style_observation = try source_table_styles.observeWithImportsForTarget(a, &namespaces, &dump, page_index.bytes, title_index, stylesheet_snapshot, .screen);
+    var id_font_arena = std.heap.ArenaAllocator.init(a);
+    defer id_font_arena.deinit();
+    const id_font = if (options.id_root_font_input) |selection|
+        try idRootFontLoad(io, id_font_arena.allocator(), selection, stylesheet_path, stylesheet_snapshot,
+            &book_inputs, null)
+    else null;
+    const style_observation = try source_table_styles.observeWithImportsForTargetWithIdRootFont(a, &namespaces, &dump, page_index.bytes, title_index, stylesheet_snapshot, .screen, id_font);
     var table_styles = style_observation.authority;
     defer if (table_styles) |*authority| authority.deinit();
     if (table_styles) |*authority| {
@@ -21714,7 +21740,177 @@ fn bindSourceRootTextContext(a: std.mem.Allocator, codes: *encoder.blob_builder.
 }
 
 const CapturedWriterFile = struct { path: []const u8, bytes: usize, sha256: []const u8 };
+
+// This opt-in selects one reviewed capture graph, not a generator fallback.
+// --id-wmf6-root-font-input ABSOLUTE_MANIFEST SHA256
+const IdRootFontSelection = struct {
+    path: []const u8, sha256: []const u8,
+    fn parse(path: []const u8, hash: []const u8) !@This() {
+        if (!std.fs.path.isAbsolute(path) or std.mem.indexOfScalar(u8, path, 0) != null or !idRootFontDigest(hash))
+            return error.InvalidIdRootFontInput;
+        return .{ .path = path, .sha256 = hash };
+    }
+    fn forReplay(self: @This(), prior: ?@This(), schema: []const u8, namespace: u32,
+        page: u64, revision: u64, title: []const u8) !@This()
+    {
+        _ = try parse(self.path, self.sha256);
+        if (!std.mem.eql(u8, schema, "wikidict.captured-writer.request.v3") or
+            namespace != 0 or page != 883 or revision != 1117726 or !std.mem.eql(u8, title, "kamus"))
+            return error.InvalidIdRootFontInput;
+        if (prior) |value| {
+            if (!std.mem.eql(u8, value.path, self.path) or !std.mem.eql(u8, value.sha256, self.sha256))
+                return error.InvalidIdRootFontInput;
+        }
+        return self;
+    }
+};
+const IdRootFontManifest = struct {
+    schema: []const u8,
+    siteinfo: CapturedWriterFile,
+    reviewed_defaults: CapturedWriterFile,
+    stylesheet: CapturedWriterFile,
+    // Pinned HTTP/source/capture receipts. Their semantic authentication is an
+    // outer caller obligation; hashing them here does not invent provenance.
+    custody: []const CapturedWriterFile,
+    fn roles(self: @This()) [3]CapturedWriterFile {
+        return .{ self.siteinfo, self.reviewed_defaults, self.stylesheet };
+    }
+    fn validate(self: @This(), selection: IdRootFontSelection) !void {
+        _ = try IdRootFontSelection.parse(selection.path, selection.sha256);
+        if (!std.mem.eql(u8, self.schema, "wikidict.id-root-font-input.v1") or
+            self.custody.len == 0 or self.custody.len > 16) return error.InvalidIdRootFontInput;
+        const fixed = self.roles();
+        for (fixed, 0..) |file, i| {
+            try idRootFontFile(file, if (i == 2) 2 * 1024 * 1024 else 1024 * 1024);
+            if (std.mem.eql(u8, file.path, selection.path)) return error.InvalidIdRootFontInput;
+            for (fixed[0..i]) |prior| if (std.mem.eql(u8, file.path, prior.path)) return error.InvalidIdRootFontInput;
+        }
+        var total: usize = 0;
+        for (self.custody, 0..) |file, i| {
+            try idRootFontFile(file, 1024 * 1024);
+            total += file.bytes; // <= 16 MiB, independently bounded below.
+            if (total > 8 * 1024 * 1024 or std.mem.eql(u8, file.path, selection.path)) return error.InvalidIdRootFontInput;
+            for (fixed) |prior| if (std.mem.eql(u8, file.path, prior.path)) return error.InvalidIdRootFontInput;
+            for (self.custody[0..i]) |prior| if (std.mem.eql(u8, file.path, prior.path)) return error.InvalidIdRootFontInput;
+        }
+    }
+};
+fn idRootFontDigest(value: []const u8) bool {
+    if (value.len != 64) return false;
+    for (value) |c| if (!(c >= '0' and c <= '9') and !(c >= 'a' and c <= 'f')) return false;
+    return true;
+}
+fn idRootFontFile(file: CapturedWriterFile, cap: usize) !void {
+    _ = try IdRootFontSelection.parse(file.path, file.sha256);
+    if (file.bytes == 0 or file.bytes > cap) return error.InvalidIdRootFontInput;
+}
+fn idRootFontMatches(file: CapturedWriterFile, path: []const u8, bytes: []const u8) bool {
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
+    return std.mem.eql(u8, file.path, path) and file.bytes == bytes.len and
+        std.mem.eql(u8, file.sha256, &std.fmt.bytesToHex(digest, .lower));
+}
+// a is a caller-owned scratch arena, retained until Joined construction ends.
+fn idRootFontReadManifest(io: std.Io, a: std.mem.Allocator, selection: IdRootFontSelection) !struct { value: IdRootFontManifest, pin: CapturedWriterFile } {
+    _ = try IdRootFontSelection.parse(selection.path, selection.sha256);
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, selection.path, a, .limited(16 * 1024));
+    const pin: CapturedWriterFile = .{ .path = selection.path, .bytes = bytes.len, .sha256 = selection.sha256 };
+    if (!idRootFontMatches(pin, selection.path, bytes)) return error.InvalidIdRootFontInput;
+    const parsed = try std.json.parseFromSlice(IdRootFontManifest, a, bytes, .{});
+    try parsed.value.validate(selection);
+    return .{ .value = parsed.value, .pin = pin };
+}
+fn capturedWriterIdRootFontSelection(request: CapturedWriterRequest, origin: CapturedWriterSourceOrigin) !?IdRootFontSelection {
+    const fresh = request.id_root_font_input orelse return origin.id_root_font_input;
+    return fresh.forReplay(origin.id_root_font_input, request.schema,
+        request.page.namespace, request.page.page_id, request.page.revision_id, request.page.title);
+}
+fn idRootFontPin(inputs: *CapturedWriterInputs, request: ?CapturedWriterRequest, file: CapturedWriterFile) !void {
+    if (request) |value| {
+        if (!capturedWriterSameFile(file, try capturedWriterDependency(value, file.path))) return error.InvalidIdRootFontInput;
+    }
+    try inputs.pin(file);
+}
+fn idRootFontLoad(io: std.Io, a: std.mem.Allocator, selection: IdRootFontSelection,
+    stylesheet_path: []const u8, stylesheet: ?[]const u8, inputs: *CapturedWriterInputs,
+    request: ?CapturedWriterRequest) !source_stylesheet_imports.IdWmf6RootFontObservation
+{
+    const manifest = try idRootFontReadManifest(io, a, selection);
+    const value = manifest.value;
+    const snapshot = stylesheet orelse return error.InvalidIdRootFontInput;
+    if (!idRootFontMatches(value.stylesheet, stylesheet_path, snapshot)) return error.InvalidIdRootFontInput;
+    try idRootFontPin(inputs, request, manifest.pin);
+    for (value.roles()) |file| try idRootFontPin(inputs, request, file);
+    for (value.custody) |file| try idRootFontPin(inputs, request, file);
+    const raw = try std.Io.Dir.cwd().readFileAlloc(io, value.siteinfo.path, a, .limited(1024 * 1024));
+    const defaults = try std.Io.Dir.cwd().readFileAlloc(io, value.reviewed_defaults.path, a, .limited(1024 * 1024));
+    if (!idRootFontMatches(value.siteinfo, value.siteinfo.path, raw) or
+        !idRootFontMatches(value.reviewed_defaults, value.reviewed_defaults.path, defaults)) return error.InvalidIdRootFontInput;
+    try inputs.verify();
+    var defaults_hash: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(defaults, &defaults_hash, .{});
+    return .{ .reviewed_defaults_sha256 = defaults_hash, .siteinfo_raw = raw,
+        .siteinfo_sha256 = value.siteinfo.sha256[0..64].*,
+        .stylesheet_snapshot_sha256 = value.stylesheet.sha256[0..64].* };
+}
+
+test "ID root font manifest opt in preserves legacy CLI and exact capture operands" {
+    const T = std.testing;
+    const hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const args = [_][]const u8{ "tool", "dump", "out", "--expander-root", "/held" };
+    try T.expect((try parseOptions(&args)).id_root_font_input == null);
+    const selected = try parseOptions(&(args ++ [_][]const u8{ "--id-wmf6-root-font-input", "/capture/input.json", hash }));
+    try T.expectEqualStrings("/capture/input.json", selected.id_root_font_input.?.path);
+    try T.expectEqualStrings(hash, selected.id_root_font_input.?.sha256);
+    try T.expectError(error.Usage, parseOptions(&(args ++ [_][]const u8{ "--id-wmf6-root-font-input", "/capture/input.json" })));
+    try T.expectError(error.Usage, parseOptions(&(args ++ [_][]const u8{ "--id-wmf6-root-font-input", "relative", hash })));
+    try T.expectError(error.Usage, parseOptions(&(args ++ [_][]const u8{ "--id-wmf6-root-font-input", "/capture/input.json", "bad" })));
+    try T.expectError(error.Usage, parseOptions(&(args ++ [_][]const u8{
+        "--id-wmf6-root-font-input", "/capture/input.json", hash,
+        "--id-wmf6-root-font-input", "/capture/input.json", hash })));
+    // Shape controls only: these are not a captured HTML/core/root positive.
+    const selection = try IdRootFontSelection.parse("/capture/input.json", hash);
+    _ = try selection.forReplay(null, "wikidict.captured-writer.request.v3", 0, 883, 1117726, "kamus");
+    _ = try selection.forReplay(selection, "wikidict.captured-writer.request.v3", 0, 883, 1117726, "kamus");
+    for (0..6) |i| {
+        try T.expectError(error.InvalidIdRootFontInput, selection.forReplay(
+            if (i == 0) .{ .path = "/different", .sha256 = hash } else null,
+            if (i == 1) "wikidict.captured-writer.request.v2" else "wikidict.captured-writer.request.v3",
+            if (i == 2) 8 else 0, if (i == 3) 884 else 883,
+            if (i == 4) 1117727 else 1117726, if (i == 5) "babua" else "kamus"));
+    }
+    const proof = [_]CapturedWriterFile{.{ .path = "/capture/proof", .bytes = 1, .sha256 = hash }};
+    const manifest: IdRootFontManifest = .{ .schema = "wikidict.id-root-font-input.v1",
+        .siteinfo = .{ .path = "/capture/site", .bytes = 1, .sha256 = hash },
+        .reviewed_defaults = .{ .path = "/capture/defaults", .bytes = 1, .sha256 = hash },
+        .stylesheet = .{ .path = "/capture/styles", .bytes = 1, .sha256 = hash }, .custody = &proof };
+    try manifest.validate(selection);
+    for (0..6) |i| {
+        var crossed = manifest;
+        switch (i) {
+            0 => crossed.siteinfo = manifest.stylesheet,
+            1 => crossed.siteinfo.path = selection.path,
+            2 => crossed.siteinfo.sha256 = "invalid",
+            3 => crossed.siteinfo.bytes = 1024 * 1024 + 1,
+            4 => crossed.custody = &.{},
+            5 => crossed.schema = "other",
+            else => unreachable,
+        }
+        try T.expectError(error.InvalidIdRootFontInput, crossed.validate(selection));
+    }
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash("x", &digest, .{});
+    const pin = std.fmt.bytesToHex(digest, .lower);
+    const file: CapturedWriterFile = .{ .path = "/capture/styles", .bytes = 1, .sha256 = &pin };
+    try T.expect(idRootFontMatches(file, file.path, "x"));
+    try T.expect(!idRootFontMatches(file, "/crossed", "x"));
+    try T.expect(!idRootFontMatches(file, file.path, "y"));
+    try T.expect(!idRootFontMatches(file, file.path, "xx"));
+}
+
 const CapturedWriterRequest = struct {
+    // Separate fresh root-font input; never relabel the original capture.
+    id_root_font_input: ?IdRootFontSelection = null,
     schema: []const u8,
     source_fingerprint: []const u8,
     expander_root: []const u8,
@@ -21908,6 +22104,7 @@ fn runCapturedWriterDiagnosticWithShared(io: std.Io, a: std.mem.Allocator, reque
 }
 
 const CapturedWriterSourceOrigin = struct {
+    id_root_font_input: ?IdRootFontSelection = null,
     dump_path: []const u8,
     expander_root: []const u8,
     figure_input_root: ?[]const u8 = null,
@@ -22356,9 +22553,20 @@ fn capturedWriterRun(io: std.Io, a: std.mem.Allocator, request: CapturedWriterRe
     // These exact captures require the normal source-backed owner/style route.
     if (category_dump == null) return error.MissingCapturedWriterNormalSource;
     stage.* = "table-style-loader";
-    const stylesheet_snapshot = try capturedWriterReadStylesheet(io, a, request, captured.origin.stylesheet_imports_snapshot);
+    var id_font_arena = std.heap.ArenaAllocator.init(a);
+    defer id_font_arena.deinit();
+    const id_selection = try capturedWriterIdRootFontSelection(request, captured.origin);
+    const selected_stylesheet = if (id_selection) |selection|
+        (try idRootFontReadManifest(io, id_font_arena.allocator(), selection)).value.stylesheet.path
+    else captured.origin.stylesheet_imports_snapshot;
+    const stylesheet_snapshot = try capturedWriterReadStylesheet(io, a, request, selected_stylesheet);
     defer if (stylesheet_snapshot) |bytes| a.free(bytes);
-    const style_observation = try source_table_styles.observeWithImportsForTarget(a, namespaces, &category_dump.?, page_index.bytes, titles, stylesheet_snapshot, .screen);
+    const id_font = if (id_selection) |selection| role: {
+        const path = selected_stylesheet orelse return error.InvalidIdRootFontInput;
+        break :role try idRootFontLoad(io, id_font_arena.allocator(), selection, path, stylesheet_snapshot,
+            captured_writer_inputs orelse return error.InvalidIdRootFontInput, request);
+    } else null;
+    const style_observation = try source_table_styles.observeWithImportsForTargetWithIdRootFont(a, namespaces, &category_dump.?, page_index.bytes, titles, stylesheet_snapshot, .screen, id_font);
     var table_styles = style_observation.authority;
     defer if (table_styles) |*authority| authority.deinit();
     var screen_styles = style_observation.screen_styles;
@@ -22599,6 +22807,7 @@ const CapturedWriterAuditStamp = struct { device_major: u32, device_minor: u32, 
 const CapturedWriterAuditInputs = struct {
     schema: []const u8,
     context: struct {
+        id_root_font_input: ?IdRootFontSelection = null,
         dump_path: []const u8, expander_root: []const u8, tool_path: []const u8,
         figure_input_root: ?[]const u8 = null,
         figure_page_observations_snapshot: ?[]const u8 = null,
@@ -22685,7 +22894,7 @@ fn capturedWriterJoinAudit(a: std.mem.Allocator, request: CapturedWriterRequest,
         }
     }
     if (producer_count != 1 or dump_count != 1) return error.CapturedWriterAuditMismatch;
-    for ([_]?[]const u8{ inputs.context.figure_page_observations_snapshot, inputs.context.stylesheet_imports_snapshot }) |selected| {
+    for ([_]?[]const u8{ inputs.context.figure_page_observations_snapshot, inputs.context.stylesheet_imports_snapshot, if (inputs.context.id_root_font_input) |value| value.path else null }) |selected| {
         const path = selected orelse continue;
         if (!std.fs.path.isAbsolute(path)) return error.CapturedWriterAuditMismatch;
         try capturedWriterRequireSourceDependency(request, path);
@@ -22754,6 +22963,7 @@ const CapturedWriterAuthenticatedCapture = struct {
         if (self.origin.figure_input_root) |root| a.free(root);
         if (self.origin.figure_page_observations_snapshot) |path| a.free(path);
         if (self.origin.stylesheet_imports_snapshot) |path| a.free(path);
+        if (self.origin.id_root_font_input) |value| { a.free(value.path); a.free(value.sha256); }
         a.free(self.namespace_kind);
     }
 };
@@ -22766,7 +22976,13 @@ fn capturedWriterOwnCapture(a: std.mem.Allocator, origin: CapturedWriterSourceOr
     errdefer if (book) |path| a.free(path);
     const stylesheet = if (origin.stylesheet_imports_snapshot) |path| try a.dupe(u8, path) else null;
     errdefer if (stylesheet) |path| a.free(path);
-    return .{ .origin = .{ .dump_path = dump_path, .expander_root = root, .figure_input_root = figure_root, .figure_page_observations_snapshot = book, .stylesheet_imports_snapshot = stylesheet }, .namespace_kind = try a.dupe(u8, kind), .audit_dump = stamp };
+    const id_font: ?IdRootFontSelection = if (origin.id_root_font_input) |value| owned: {
+        _ = try IdRootFontSelection.parse(value.path, value.sha256);
+        const path = try a.dupe(u8, value.path); errdefer a.free(path);
+        break :owned .{ .path = path, .sha256 = try a.dupe(u8, value.sha256) };
+    } else null;
+    errdefer { if (id_font) |value| { a.free(value.path); a.free(value.sha256); } }
+    return .{ .origin = .{ .id_root_font_input = id_font, .dump_path = dump_path, .expander_root = root, .figure_input_root = figure_root, .figure_page_observations_snapshot = book, .stylesheet_imports_snapshot = stylesheet }, .namespace_kind = try a.dupe(u8, kind), .audit_dump = stamp };
 }
 fn capturedWriterReadStylesheet(io: std.Io, a: std.mem.Allocator, request: CapturedWriterRequest, selected: ?[]const u8) !?[]const u8 {
     if (selected) |path| {
@@ -22841,7 +23057,7 @@ fn capturedWriterAuthenticatedOriginWithShared(io: std.Io, a: std.mem.Allocator,
         for (inputs.files) |file| if (std.mem.eql(u8, file.path, inputs.context.dump_path)) { dump_stamp = file.identity; };
         // The historical /proc/self/exe record is data. Never open that path as
         // though it still named the producer of this original audit.
-        return capturedWriterOwnCapture(a, .{ .dump_path = inputs.context.dump_path, .expander_root = inputs.context.expander_root, .figure_input_root = inputs.context.figure_input_root, .figure_page_observations_snapshot = inputs.context.figure_page_observations_snapshot, .stylesheet_imports_snapshot = inputs.context.stylesheet_imports_snapshot }, row.value.namespace_kind, dump_stamp);
+        return capturedWriterOwnCapture(a, .{ .id_root_font_input = inputs.context.id_root_font_input, .dump_path = inputs.context.dump_path, .expander_root = inputs.context.expander_root, .figure_input_root = inputs.context.figure_input_root, .figure_page_observations_snapshot = inputs.context.figure_page_observations_snapshot, .stylesheet_imports_snapshot = inputs.context.stylesheet_imports_snapshot }, row.value.namespace_kind, dump_stamp);
     }
     const receipt_bytes = try capturedWriterRead(io, a, request.capture_receipt, 2 * 1024 * 1024); defer a.free(receipt_bytes);
     const receipt = try std.json.parseFromSlice(CapturedWriterReceipt, a, receipt_bytes, .{ .ignore_unknown_fields = true }); defer receipt.deinit();

@@ -19923,9 +19923,35 @@ fn tableDirectionReceiptBool(source: Value, name: []const u8) !bool {
 /// retain their unknown defaults.
 pub fn selectedArticleFontAncestors(a: A, ns: *const namespaces.Registry, html: []const u8, url: []const u8,
     sheets: []const profile.Source, page_id: u64, revision_id: u64, title: []const u8) ![]const profile.ObservedStyleNode {
+    return selectedArticleFontAncestorsWithGenerator(a, ns, html, url, sheets, page_id, revision_id, title, .wmf5);
+}
+
+fn idWmf6RootFontSelection(ns: *const namespaces.Registry, defaults_sha256: [32]u8,
+    page_id: u64, revision_id: u64, title: []const u8) bool
+{
+    if (!ns.isCurrentIdFigureDefaults(defaults_sha256) or page_id != 883 or
+        revision_id != 1117726 or !equal(title, "kamus")) return false;
+    const core = ns.currentFigureDefaultsCore(defaults_sha256, true) orelse return false;
+    return equal(core, "2cc57e980dd9a87e4317e8bc149645123deaaed3");
+}
+
+/// Only selects the reviewed ID parser expectation. The SSI caller must join
+/// the exact raw core observation and capture; this is not deployment authority.
+pub fn selectedIdWmf6RootFontAncestors(a: A, ns: *const namespaces.Registry, html: []const u8, url: []const u8,
+    sheets: []const profile.Source, page_id: u64, revision_id: u64, title: []const u8,
+    defaults_sha256: [32]u8) ![]const profile.ObservedStyleNode
+{
+    if (!idWmf6RootFontSelection(ns, defaults_sha256, page_id, revision_id, title)) return invalid;
+    return selectedArticleFontAncestorsWithGenerator(a, ns, html, url, sheets, page_id, revision_id, title, .wmf6);
+}
+
+fn selectedArticleFontAncestorsWithGenerator(a: A, ns: *const namespaces.Registry, html: []const u8, url: []const u8,
+    sheets: []const profile.Source, page_id: u64, revision_id: u64, title: []const u8,
+    generator: @import("page_language_prefix.zig").SelectedGetGenerator) ![]const profile.ObservedStyleNode
+{
     const outer = try observedOuterPrefix(a, html, true);
     const prefix = html[0 .. outer.root_open_end orelse return invalid];
-    _ = try @import("page_language_prefix.zig").parseSelectedGetOldidAlloc(a, prefix, page_id, revision_id, 0, title, ns.wiki);
+    _ = try @import("page_language_prefix.zig").parseSelectedGetOldidWithGeneratorAlloc(a, prefix, page_id, revision_id, 0, title, ns.wiki, generator);
     const domain = try missingStyleOrigin(a, ns.wiki);
     if (!std.mem.startsWith(u8, url, domain.origin) or url.len <= domain.origin.len or url[domain.origin.len] != '/') return invalid;
     var links: std.ArrayList([]const u8) = .empty;
@@ -36923,4 +36949,38 @@ pub fn videoTableSyntheticProducerFixtureForTest(a: A, ns: *const namespaces.Reg
     return .{ .source = fixture.source, .selected = issued.selected, .title = issued.title,
         .styles = fixture.styles, .scope = &owner.scope, .native_parent = ordinary_native_parent,
         .callback_ctx = owner, .callback = SelectedPageStyles.videoTableStyle };
+}
+
+
+test "ID WMF6 root font selection keeps exact namespace article and legacy default" {
+    const a = std.testing.allocator;
+    var ns = try namespaces.Registry.init(a, @embedFile("testdata/id-swadesh-jawa/namespace-registry.tsv"));
+    defer ns.deinit();
+    var digest: [32]u8 = undefined;
+    _ = try std.fmt.hexToBytes(&digest, "9c6c1c15ab73bdc67d818e1d6f6c0d8572518b7cd3e08f6d34f33f7dcde33254");
+    try std.testing.expect(idWmf6RootFontSelection(&ns, digest, 883, 1117726, "kamus"));
+    for (0..7) |case| {
+        var crossed = ns;
+        var pin = digest;
+        var page: u64 = 883;
+        var revision: u64 = 1117726;
+        var title: []const u8 = "kamus";
+        switch (case) {
+            0 => crossed.wiki = "gomwiktionary",
+            1 => crossed.dump_date = "20260901",
+            2 => crossed.source_sha256[0] ^= 1,
+            3 => pin[0] ^= 1,
+            4 => page += 1,
+            5 => revision += 1,
+            6 => title = "babua",
+            else => unreachable,
+        }
+        try std.testing.expect(!idWmf6RootFontSelection(&crossed, pin, page, revision, title));
+        try std.testing.expectError(invalid, selectedIdWmf6RootFontAncestors(a, &crossed, "", "", &.{}, page, revision, title, pin));
+    }
+    // A policy match is not HTML, ancestry, or CSS proof.
+    try std.testing.expectError(invalid, selectedIdWmf6RootFontAncestors(a, &ns, "", "", &.{}, 883, 1117726, "kamus", digest));
+    const hu = @embedFile("testdata/selected-get-wmf6-01/hu.prefix.html");
+    const prefix = @import("page_language_prefix.zig");
+    try std.testing.expectError(error.InvalidPageLanguagePrefix, prefix.parseSelectedGetOldidAlloc(a, hu, 609, 3518053, 0, "víz", "huwiktionary"));
 }

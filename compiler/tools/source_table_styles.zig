@@ -30,8 +30,34 @@ pub const Provenance = struct {
     decoded_source_sha256: [64]u8,
     stylesheet_imports: ?imports.Proof = null,
     default_gadgets: ?DefaultGadgetsProof = null,
+    id_root_font: ?struct {
+        siteinfo_sha256: [64]u8, reviewed_defaults_sha256: [64]u8,
+        stylesheet_snapshot_sha256: [64]u8, metric_issued: bool,
+    } = null,
 
     pub fn jsonStringify(self: Provenance, jw: anytype) !void {
+        if (self.id_root_font) |role| {
+            try jw.write(.{ .schema = "wikidict.source-table-styles.v4",
+                .id_root_font = .{ .siteinfo_sha256 = role.siteinfo_sha256[0..],
+                    .reviewed_defaults_sha256 = role.reviewed_defaults_sha256[0..],
+                    .stylesheet_snapshot_sha256 = role.stylesheet_snapshot_sha256[0..],
+                    .metric_issued = role.metric_issued },
+                .provenance_scope = "explicit ID root-font input pins and indexed Common.css; HTTP/source custody remains an outer capture obligation",
+                .wiki = self.wiki, .dump_date = self.dump_date,
+                .namespace_sha256 = self.namespace_sha256[0..],
+                .title = self.title, .page_id = self.page_id, .revision_id = self.revision_id,
+                .revision_timestamp = self.revision_timestamp, .content_model = self.content_model,
+                .page_index_kind = self.page_index_kind, .page_index_bytes = self.page_index_bytes,
+                .index_offset = self.index_offset, .ordinal = self.ordinal,
+                .source = self.source, .source_needs_decode = self.source_needs_decode,
+                .index_row_sha256 = self.index_row_sha256[0..],
+                .encoded_source_bytes = self.encoded_source_bytes,
+                .encoded_source_sha256 = self.encoded_source_sha256[0..],
+                .decoded_source_bytes = self.decoded_source_bytes,
+                .decoded_source_sha256 = self.decoded_source_sha256[0..],
+                .stylesheet_imports = self.stylesheet_imports });
+            return;
+        }
         if (self.default_gadgets) |proof| {
         try jw.write(.{
             .schema = "wikidict.source-table-styles.v3",
@@ -351,6 +377,20 @@ pub fn observeWithImportsForTarget(
     snapshot: ?[]const u8,
     target: encoder.table_style_profile.ReadingTarget,
 ) !Observation {
+    return observeWithImportsForTargetWithIdRootFont(a, namespaces, source, page_index, title_index, snapshot, target, null);
+}
+
+pub fn observeWithImportsForTargetWithIdRootFont(
+    a: std.mem.Allocator,
+    namespaces: *const namespace_registry.Registry,
+    source: *dump_source.SourceReader,
+    page_index: []const u8,
+    title_index: dump_source.PageTitleIndex,
+    snapshot: ?[]const u8,
+    target: encoder.table_style_profile.ReadingTarget,
+    id_root_font: ?imports.IdWmf6RootFontObservation,
+) !Observation {
+    if (id_root_font != null and (target != .screen or snapshot == null)) return error.InvalidStylesheetImports;
     if (title_index.page_index_size != page_index.len or title_index.kind != dump_source.pageIndexKind(page_index)) return error.PageTitleIndexMismatch;
     const spec = namespaces.byId(8) orelse {
         if (snapshot != null) return error.InvalidStylesheetImports;
@@ -365,6 +405,7 @@ pub fn observeWithImportsForTarget(
     const title = try std.fmt.allocPrint(sa, "{s}:Common.css", .{spec.name});
     if (title.len > 4096) return error.InvalidTableStylesSource;
     const ref = (try title_index.lookup(page_index, title)) orelse {
+        if (id_root_font != null) return error.InvalidStylesheetImports;
         try requireIndexedAbsence(namespaces, page_index, title_index.kind, title);
         const screen_styles = if (snapshot) |bytes| imports.joinIndexedAbsentCustomAlloc(a, bytes, target, namespaces, page_index, title_index) catch |err| switch (err) {
             error.OutOfMemory => return err,
@@ -383,6 +424,7 @@ pub fn observeWithImportsForTarget(
         !std.mem.eql(u8, row.content_model, "css") or !std.mem.eql(u8, row.title, title) or
         row.page_id == 0 or row.revision_id == 0 or dump_source.sourceLen(row.source) > max_source_bytes)
         return error.InvalidTableStylesSource;
+    if (id_root_font != null and (row.page_id != 9841 or row.revision_id != 1461245)) return error.InvalidStylesheetImports;
     const raw = try source.readAlloc(sa, row.source);
     if (raw.len != dump_source.sourceLen(row.source)) return error.InvalidTableStylesSource;
     const css = if (row.source_needs_decode) try xml_decode.decodeSinglePassAlloc(sa, raw) else raw;
@@ -392,11 +434,13 @@ pub fn observeWithImportsForTarget(
         .wiki = namespaces.wiki, .dump_date = namespaces.dump_date, .namespace_sha256 = &namespace_hash,
         .page_id = row.page_id, .revision_id = row.revision_id,
     };
-    const article_styles = if (snapshot) |bytes|
+    const article_styles = if (if (id_root_font == null) snapshot else null) |bytes|
         try imports.joinIndexedArticleStylesAlloc(a, css, root, bytes, target, namespaces, page_index, title_index)
     else null;
     errdefer if (article_styles) |articles| imports.deinitArticleStyles(a, articles);
-    const joined: ?imports.Joined = if (snapshot != null and article_styles == null)
+    const joined: ?imports.Joined = if (id_root_font) |observation|
+        try imports.joinIndexedIdWmf6RootFontAlloc(a, css, snapshot.?, namespaces, page_index, title_index, observation)
+    else if (snapshot != null and article_styles == null)
         try imports.joinForTargetAlloc(a, css, root, snapshot.?, target)
     else null;
     // An explicit captured/import snapshot keeps its existing closure and
@@ -405,6 +449,8 @@ pub fn observeWithImportsForTarget(
     // The article collection supplements the ordinary baseline. Its captured
     // cascade is selected for matching article revisions only.
     const gadget_inputs = if (joined == null) try defaultGadgetInputs(sa, spec.name, source, page_index, title_index) else null;
+    // Move the fresh Joined profile into the sole Authority owner below. Proof
+    // slices borrow its arena; do not separately deinit the copied Joined.
     var profile = if (joined) |value| value.profile else profile: {
         if (gadget_inputs) |inputs| {
             const sources = try sa.alloc(encoder.table_style_profile.Source, inputs.sources.len + 1);
@@ -415,7 +461,7 @@ pub fn observeWithImportsForTarget(
         break :profile try encoder.table_style_profile.parseForTargetAlloc(a, css, target);
     };
     errdefer profile.deinit();
-    if (target == .screen and profile.custom_properties != null) if (snapshot) |bytes|
+    if (id_root_font == null and target == .screen and profile.custom_properties != null) if (snapshot) |bytes|
         try imports.bindIndexedCustomRootFont(sa, &profile, css, bytes, namespaces, page_index, title_index);
     const gadget_proof = if (gadget_inputs) |inputs| try retainGadgetProof(profile.arena.allocator(), inputs.proof) else null;
     return .{ .article_styles = article_styles, .authority = .{
@@ -442,6 +488,12 @@ pub fn observeWithImportsForTarget(
             .decoded_source_sha256 = sha256(css),
             .stylesheet_imports = if (joined) |value| value.proof else null,
             .default_gadgets = gadget_proof,
+            .id_root_font = if (id_root_font) |observation| .{
+                .siteinfo_sha256 = observation.siteinfo_sha256,
+                .reviewed_defaults_sha256 = std.fmt.bytesToHex(observation.reviewed_defaults_sha256, .lower),
+                .stylesheet_snapshot_sha256 = observation.stylesheet_snapshot_sha256,
+                .metric_issued = if (profile.custom_properties) |custom| custom.font_article != null else false,
+            } else null,
         },
     } };
 }
@@ -893,4 +945,39 @@ test "KU retained leker188 parser-output owner diagnoses table binding" {
     const stored = try encoder.presentation_codec.decodeAlloc(a, bytes, "lêker", .language, .{ .heading = "Kurmancî", .code = "ku" });
     try std.testing.expectEqualSlices(u8, bytes, try encoder.presentation_codec.encodeAlloc(a, stored));
     std.debug.print("KU_PARSER_OUTPUT_CONTEXT result=DocumentCompiled bytes={d} sections={d} ordinary_provider_replay=false\n", .{bytes.len, stored.entry.sections.len});
+}
+
+
+test "explicit ID root font ordinary hook refuses missing or non screen root authority" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    const index = "# empty raw page index\n";
+    try tmp.dir.writeFile(io, .{ .sub_path = "pages.xml", .data = "" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "page-index.tsv", .data = index });
+    const source_path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/pages.xml", .{tmp.sub_path});
+    const index_path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/page-index.tsv", .{tmp.sub_path});
+    const titles_path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/page-title-index.bin", .{tmp.sub_path});
+    try dump_source.buildPageTitleIndex(io, a, index_path, titles_path);
+    const titles_bytes = try std.Io.Dir.cwd().readFileAlloc(io, titles_path, a, .limited(4096));
+    const titles = try dump_source.PageTitleIndex.init(titles_bytes);
+    var source = try dump_source.SourceReader.open(io, a, std.heap.page_allocator, source_path, .raw_xml, null);
+    defer source.deinit();
+    var ns = try namespace_registry.Registry.init(a, @embedFile("testdata/id-swadesh-jawa/namespace-registry.tsv"));
+    defer ns.deinit();
+    const observation: imports.IdWmf6RootFontObservation = .{
+        .reviewed_defaults_sha256 = @splat(0), .siteinfo_raw = "",
+        .siteinfo_sha256 = @splat(0), .stylesheet_snapshot_sha256 = @splat(0) };
+    // These exercise public routing refusal, never a synthetic positive metric.
+    try std.testing.expectError(error.InvalidStylesheetImports,
+        observeWithImportsForTargetWithIdRootFont(a, &ns, &source, index, titles, null, .screen, observation));
+    try std.testing.expectError(error.InvalidStylesheetImports,
+        observeWithImportsForTargetWithIdRootFont(a, &ns, &source, index, titles, "{}", .unknown, observation));
+    try std.testing.expectError(error.InvalidStylesheetImports,
+        observeWithImportsForTargetWithIdRootFont(a, &ns, &source, index, titles, "{}", .screen, observation));
+    const legacy = try observeWithImportsForTarget(a, &ns, &source, index, titles, null, .screen);
+    try std.testing.expect(legacy.authority == null and legacy.absence != null);
 }
