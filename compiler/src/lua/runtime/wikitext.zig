@@ -789,7 +789,7 @@ pub const Expander = struct {
             const encoded = try dependency.encodeBudgeted(self.page_allocator orelse self.runtime.allocator, output_text, title_text, self.dependency_page.occurrences.items, available);
             self.missing_dependency_metadata = encoded.metadata;
             if (encoded.limited or self.dependency_page.metadata_unknown)
-                work_stats.logLine("warning: missing dependency provenance capacity: page={s} source-bytes={d} title-bytes={d} occurrence-count={d} phase={s} semantic-completeness=unknown\n", .{ title[0..@min(title.len, 256)], output.len, final_title.len, self.dependency_page.occurrences.items.len, if (encoded.metadata != null) @as([]const u8, "bounded") else "absent" });
+                work_stats.logLine("warning: missing dependency provenance incomplete: page={s} source-bytes={d} title-bytes={d} occurrence-count={d} phase={s} semantic-completeness=unknown\n", .{ title[0..@min(title.len, 256)], output.len, final_title.len, self.dependency_page.occurrences.items.len, if (encoded.metadata != null) @as([]const u8, "bounded") else "absent" });
         }
         self.finishPageEffects(output);
         return output;
@@ -1816,21 +1816,23 @@ pub const Expander = struct {
 
     fn expandParameterTracked(self: *Expander, inside: []const u8, params: *rt.Table, host_title: []const u8, depth: usize) anyerror!dependency.Text {
         const split = preprocess.splitParameterWithConversion(inside, self.provider.language_conversion_enabled orelse false);
-        const expanded_key = try self.expandWikitext(split.key, params, host_title, depth + 1);
-        const key_text = std.mem.trim(u8, expanded_key, " \t\r\n");
+        var decision: NativeDecisionProvenance = .{};
+        const expanded_key = try self.expandWikitextTracked(split.key, params, host_title, depth + 1);
+        decision.include(expanded_key);
+        const key_text = std.mem.trim(u8, expanded_key.bytes, " \t\r\n");
         const key: Value = if (std.fmt.parseInt(i64, key_text, 10)) |number|
             .{ .number = @floatFromInt(number) }
         else |_|
             .{ .string = key_text };
         if (params.rawGet(key)) |value| {
-            if (self.nativeDependencyArgument(params, key)) |native| return native;
+            if (self.nativeDependencyArgument(params, key)) |native| return decision.finish(native);
             const bytes = try self.valueToWikitext(value);
-            if (value == .string) if (self.origin_ledger) |origins| return originResult(origins.read(bytes));
-            return dependency.Text.transformed(bytes);
+            if (value == .string) if (self.origin_ledger) |origins| return decision.finish(try originResult(origins.read(bytes)));
+            return decision.finish(dependency.Text.transformed(bytes));
         }
-        if (try self.resolveLazyTemplateArgTracked(params, key)) |value| return value;
-        if (split.default) |fallback| return self.expandWikitextTracked(fallback, params, host_title, depth + 1);
-        return dependency.Text.untracked(try std.fmt.allocPrint(self.runtime.allocator, "{{{{{{{s}}}}}}}", .{inside}));
+        if (try self.resolveLazyTemplateArgTracked(params, key)) |value| return decision.finish(value);
+        if (split.default) |fallback| return decision.finish(try self.expandWikitextTracked(fallback, params, host_title, depth + 1));
+        return decision.finish(dependency.Text.untracked(try std.fmt.allocPrint(self.runtime.allocator, "{{{{{{{s}}}}}}}", .{inside})));
     }
 
     fn parserFunctionLookupName(self: *Expander, raw_name: []const u8) ![]const u8 {
@@ -1884,26 +1886,36 @@ pub const Expander = struct {
                 const first = head[colon.index + colon.len ..];
                 if (std.ascii.eqlIgnoreCase(name, "#invoke"))
                     return try self.expandInvokeTracked(first, raw_args, params, host_title, depth + 1);
+                if (std.ascii.eqlIgnoreCase(name, "#switch"))
+                    return try self.expandSwitchTracked(first, raw_args, params, host_title, depth + 1);
                 if (std.ascii.eqlIgnoreCase(name, "localurl"))
                     return try self.expandUrlParserTracked(first, raw_args, params, host_title, depth + 1, .local, false);
                 if (std.ascii.eqlIgnoreCase(name, "#tag"))
                     return try self.expandTagParserTracked(first, raw_args, params, host_title, depth + 1);
                 if (std.ascii.eqlIgnoreCase(name, "#if")) {
-                    const condition = try self.expandWikitext(first, params, host_title, depth + 1);
-                    const chosen = if (std.mem.trim(u8, condition, " \t\r\n").len != 0)
+                    var decision: NativeDecisionProvenance = .{};
+                    const condition = try self.expandWikitextTracked(first, params, host_title, depth + 1);
+                    decision.include(condition);
+                    const chosen = if (std.mem.trim(u8, condition.bytes, " \t\r\n").len != 0)
                         (if (raw_args.len > 0) raw_args[0] else "")
                     else
                         (if (raw_args.len > 1) raw_args[1] else "");
-                    return try self.trimDependency(try self.expandWikitextTracked(chosen, params, host_title, depth + 2), " \t\r\n");
+                    return decision.finish(try self.trimSelectedBranch(try self.expandWikitextTracked(chosen, params, host_title, depth + 2)));
                 }
                 if (std.ascii.eqlIgnoreCase(name, "#ifeq")) {
-                    const lhs = std.mem.trim(u8, try self.expandWikitext(first, params, host_title, depth + 2), " \t\r\n");
-                    const rhs = if (raw_args.len != 0) std.mem.trim(u8, try self.expandWikitext(raw_args[0], params, host_title, depth + 2), " \t\r\n") else "";
+                    var decision: NativeDecisionProvenance = .{};
+                    const left = try self.expandWikitextTracked(first, params, host_title, depth + 2);
+                    decision.include(left);
+                    const right = if (raw_args.len != 0) try self.expandWikitextTracked(raw_args[0], params, host_title, depth + 2) else dependency.Text.untracked("");
+                    decision.include(right);
+                    const lhs = std.mem.trim(u8, left.bytes, " \t\r\n");
+                    const rhs = std.mem.trim(u8, right.bytes, " \t\r\n");
                     const chosen = if (ifEqEqual(lhs, rhs)) (if (raw_args.len > 1) raw_args[1] else "") else (if (raw_args.len > 2) raw_args[2] else "");
-                    return try self.trimDependency(try self.expandWikitextTracked(chosen, params, host_title, depth + 3), " \t\r\n");
+                    return decision.finish(try self.trimSelectedBranch(try self.expandWikitextTracked(chosen, params, host_title, depth + 3)));
                 }
                 if (std.ascii.eqlIgnoreCase(name, "DISPLAYTITLE")) {
                     const value = try self.expandWikitextTracked(first, params, host_title, depth + 1);
+                    _ = self.consumeNativeDecision(value);
                     const warning = try self.recordDisplayTitle(value.bytes);
                     self.dependency_display_title = .{ .bytes = self.display_title.?, .ranges = try (self.page_allocator orelse self.runtime.allocator).dupe(dependency.Range, value.ranges), .literal_curly_ranges = try (self.page_allocator orelse self.runtime.allocator).dupe(dependency.LiteralRange, value.literal_curly_ranges), .unknown = value.unknown };
                     return dependency.Text.untracked(warning);
@@ -1928,7 +1940,7 @@ pub const Expander = struct {
         if (raw_head.len == 0)
             return dependency.Text.untracked(try std.fmt.allocPrint(self.runtime.allocator, "<nowiki>{{{{{s}}}}}</nowiki>", .{content}));
         if ((try self.rawTransclusionTarget(raw_head)) != null) {
-            const expanded_raw = try self.expandWikitext(raw_head, params, host_title, depth + 1);
+            const expanded_raw = self.consumeNativeDecision(try self.expandWikitextTracked(raw_head, params, host_title, depth + 1));
             if (try self.expandVariableHeadTracked(expanded_raw, parts.items[1..])) |value| return value;
             return self.expandRawConstruct(true, content, expanded_raw, parts.items[1..], params, host_title, depth);
         }
@@ -1938,7 +1950,7 @@ pub const Expander = struct {
             // Unknown calls remain literal, but MediaWiki expands their child
             // nodes. Valid parser functions already returned above, preserving
             // lazy branch selection. Protect only the recovered outer braces.
-            const expanded_head = try self.expandWikitext(raw_head, params, host_title, depth + 1);
+            const expanded_head = self.consumeNativeDecision(try self.expandWikitextTracked(raw_head, params, host_title, depth + 1));
             return dependency.Text.transformed(try self.emptyComputedTransclusion(expanded_head, parts.items[1..], params, host_title, depth, true));
         }
         switch (try self.classifyInterwikiTransclusion(raw_head)) {
@@ -1955,7 +1967,7 @@ pub const Expander = struct {
             const args = try self.buildTemplateArgs(parts.items[1..], params, host_title, depth + 1);
             return self.expandTemplateWithUsageRecoveryTracked(raw_head, symbol, args, parts.items[1..], host_title, depth + 1);
         }
-        const expanded_head = try self.expandWikitext(raw_head, params, host_title, depth + 1);
+        const expanded_head = self.consumeNativeDecision(try self.expandWikitextTracked(raw_head, params, host_title, depth + 1));
         const title = stripSubstPrefix(expanded_head);
         if (title.len == 0)
             return dependency.Text.transformed(try self.emptyComputedTransclusion(expanded_head, parts.items[1..], params, host_title, depth, false));
@@ -2026,7 +2038,7 @@ pub const Expander = struct {
         var positional: i64 = 1;
         for (raw_args) |raw| {
             if (preprocess.findTopDelimiterWithConversion(raw, '=', self.provider.language_conversion_enabled orelse false)) |eq| {
-                const key_expanded = try self.expandWikitext(raw[0..eq], caller_params, host_title, depth + 1);
+                const key_expanded = self.consumeNativeDecision(try self.expandWikitextTracked(raw[0..eq], caller_params, host_title, depth + 1));
                 const key_text = std.mem.trim(u8, key_expanded, " \t\r\n");
                 if (key_text.len == 0) continue;
                 const key: Value = if (std.fmt.parseInt(i64, key_text, 10)) |number|
@@ -2066,7 +2078,7 @@ pub const Expander = struct {
         for (raw_args) |raw| {
             if (preprocess.findTopDelimiterWithConversion(raw, '=', self.provider.language_conversion_enabled orelse false)) |eq| {
                 const key_origin = try self.expandWikitextTracked(raw[0..eq], caller_params, host_title, depth + 1);
-                const key_expanded = key_origin.bytes;
+                const key_expanded = self.consumeNativeDecision(key_origin);
                 try self.rememberStringOrigin(try originResult(self.trimDependency(key_origin, " \t\r\n")));
                 const key_text = std.mem.trim(u8, key_expanded, " \t\r\n");
                 if (key_text.len == 0) continue;
@@ -2684,8 +2696,64 @@ pub const Expander = struct {
         return self.expandTrimmedParserArgument(forms.items[@min(rule_index, forms.items.len - 1)], params, host_title, depth + 1);
     }
 
+    // A switch copies exactly one selected branch. Only the selector and labels
+    // actually evaluated may affect that selection; unchosen values stay lazy.
+    // Compare-only strings are not re-parsed or emitted, so literal delimiters
+    // in a known label need no serialization authority.
+    const NativeDecisionProvenance = struct {
+        known: bool = true,
+        lost_missing_range: bool = false,
+
+        fn include(self: *@This(), value: dependency.Text) void {
+            self.known = self.known and !value.unknown and !value.lost_missing_range and value.ranges.len == 0;
+            self.lost_missing_range = self.lost_missing_range or value.lost_missing_range or value.ranges.len != 0;
+        }
+
+        fn finish(self: @This(), value: dependency.Text) dependency.Text {
+            var result = value;
+            result.unknown = result.unknown or !self.known;
+            result.lost_missing_range = result.lost_missing_range or self.lost_missing_range;
+            return result;
+        }
+    };
+
+    fn consumeNativeDecision(self: *Expander, value: dependency.Text) []const u8 {
+        // Names and keys choose dispatch/binding but are not emitted. Retain
+        // uncertainty page-wide, including empty, ignored, and overwritten keys.
+        var decision: NativeDecisionProvenance = .{};
+        decision.include(value);
+        if (!decision.known) self.dependency_page.metadata_unknown = true;
+        return value.bytes;
+    }
+
+    fn trimSelectedBranch(self: *Expander, value: dependency.Text) !dependency.Text {
+        const trimmed = std.mem.trim(u8, value.bytes, " \t\r\n");
+        if (value.ranges.len == 0 and value.literal_curly_ranges.len == 0 and
+            value.generated_links.len == 0 and value.generated_source == null)
+        {
+            // Retain refusal facts even when no coordinates survived.
+            var result = value;
+            result.bytes = trimmed;
+            return result;
+        }
+        const left = value.bytes.len - std.mem.trimStart(u8, value.bytes, " \t\r\n").len;
+        return dependency.slice(self.page_allocator orelse self.runtime.allocator, value, left, left + trimmed.len);
+    }
+
+    fn expandSwitchBranchTracked(self: *Expander, raw: []const u8, params: *rt.Table, host_title: []const u8, depth: usize, decision: NativeDecisionProvenance) anyerror!dependency.Text {
+        const value = try self.expandWikitextTracked(raw, params, host_title, depth + 1);
+        return decision.finish(try self.trimSelectedBranch(value));
+    }
+
     fn expandSwitch(self: *Expander, key_raw: []const u8, args: []const []const u8, params: *rt.Table, host_title: []const u8, depth: usize) anyerror![]const u8 {
-        const key = std.mem.trim(u8, try self.expandWikitext(key_raw, params, host_title, depth + 1), " \t\r\n");
+        return (try self.expandSwitchTracked(key_raw, args, params, host_title, depth)).bytes;
+    }
+
+    fn expandSwitchTracked(self: *Expander, key_raw: []const u8, args: []const []const u8, params: *rt.Table, host_title: []const u8, depth: usize) anyerror!dependency.Text {
+        var decision: NativeDecisionProvenance = .{};
+        const expanded_key = try self.expandWikitextTracked(key_raw, params, host_title, depth + 1);
+        decision.include(expanded_key);
+        const key = std.mem.trim(u8, expanded_key.bytes, " \t\r\n");
         var pending_match = false;
         var pending_default = false;
         var fallback: ?[]const u8 = null;
@@ -2694,9 +2762,11 @@ pub const Expander = struct {
             if (preprocess.findTopDelimiterWithConversion(raw_case, '=', self.provider.language_conversion_enabled orelse false)) |eq| {
                 const value_raw = raw_case[eq + 1 ..];
                 // A matched bare case selects this result without evaluating its label.
-                if (pending_match) return self.expandTrimmedParserArgument(value_raw, params, host_title, depth + 1);
-                const label = std.mem.trim(u8, try self.expandWikitext(raw_case[0..eq], params, host_title, depth + 1), " \t\r\n");
-                if (ifEqEqual(key, label)) return self.expandTrimmedParserArgument(value_raw, params, host_title, depth + 1);
+                if (pending_match) return self.expandSwitchBranchTracked(value_raw, params, host_title, depth + 1, decision);
+                const expanded_label = try self.expandWikitextTracked(raw_case[0..eq], params, host_title, depth + 1);
+                decision.include(expanded_label);
+                const label = std.mem.trim(u8, expanded_label.bytes, " \t\r\n");
+                if (ifEqEqual(key, label)) return self.expandSwitchBranchTracked(value_raw, params, host_title, depth + 1, decision);
                 if (pending_default or std.ascii.eqlIgnoreCase(label, "#default")) {
                     fallback = value_raw;
                     pending_default = false;
@@ -2706,7 +2776,9 @@ pub const Expander = struct {
                     trailing = raw_case;
                     continue;
                 }
-                const label = std.mem.trim(u8, try self.expandWikitext(raw_case, params, host_title, depth + 1), " \t\r\n");
+                const expanded_label = try self.expandWikitextTracked(raw_case, params, host_title, depth + 1);
+                decision.include(expanded_label);
+                const label = std.mem.trim(u8, expanded_label.bytes, " \t\r\n");
                 if (ifEqEqual(key, label)) {
                     pending_match = true;
                 } else if (std.ascii.eqlIgnoreCase(label, "#default")) {
@@ -2714,9 +2786,9 @@ pub const Expander = struct {
                 }
             }
         }
-        if (trailing) |value| return self.expandTrimmedParserArgument(value, params, host_title, depth + 1);
-        if (fallback) |value| return self.expandTrimmedParserArgument(value, params, host_title, depth + 1);
-        return "";
+        if (trailing) |value| return self.expandSwitchBranchTracked(value, params, host_title, depth + 1, decision);
+        if (fallback) |value| return self.expandSwitchBranchTracked(value, params, host_title, depth + 1, decision);
+        return decision.finish(dependency.Text.untracked(""));
     }
 
     fn expandIfExist(self: *Expander, raw_title: []const u8, args: []const []const u8, params: *rt.Table, host_title: []const u8, depth: usize) anyerror![]const u8 {
@@ -3428,7 +3500,7 @@ pub const Expander = struct {
         const module_raw = if (module_symbol) |symbol|
             symbol.text
         else
-            try self.expandWikitext(module_expr, params, host_title, depth + 1);
+            self.consumeNativeDecision(try self.expandWikitextTracked(module_expr, params, host_title, depth + 1));
         const module_trimmed = std.mem.trim(u8, module_raw, " \t\r\n");
         const module_name = try self.runtime.namespace_catalog.?.normalizeTitle(self.runtime.allocator, module_trimmed, 828, .only_default);
         if (args.len != 0 and (if (module_symbol) |symbol| symbol.module_id == null else true))
@@ -3437,7 +3509,7 @@ pub const Expander = struct {
         const function_name = if (function_symbol) |symbol|
             symbol.text
         else if (args.len != 0)
-            std.mem.trim(u8, try self.expandWikitext(args[0], params, host_title, depth + 1), " \t\r\n")
+            std.mem.trim(u8, self.consumeNativeDecision(try self.expandWikitextTracked(args[0], params, host_title, depth + 1)), " \t\r\n")
         else
             "main";
 
@@ -12129,3 +12201,207 @@ test "page effects parsing boundary real Expander preserves output optin and tem
     try std.testing.expect(expander.page_effect_metadata != null);
     std.debug.print("boundary-expander: inclusion-template-output-legacy-reset-opaque-poem-negatives=pass\n", .{});
 }
+
+const SwitchDependencyFixture = struct {
+    const icon = "<span style=\"position:relative;top:-1px; padding-right: 0.4em;\">[[Berkas:OOjs UI icon book-ltr-progressive.svg|12px|link=]]</span>";
+    const sibling = "[[:Template:MissingSibling]]";
+
+    fn get(_: ?*anyopaque, _: std.mem.Allocator, title: []const u8) !?[]const u8 {
+        if (std.mem.startsWith(u8, title, "Template:Unchosen")) return error.UnchosenSwitchDependencyFetched;
+        if (std.mem.eql(u8, title, "Template:Lazy")) return "used={{{used}}}";
+        return null;
+    }
+
+    fn check(body: []const u8, expected: []const u8, unknown: bool, occurrences: usize, ranges: usize, display: []const u8) !void {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var runtime = try rt.Context.init(a, 24);
+        defer runtime.deinit();
+        runtime.namespace_catalog = try rt.namespace_registry.englishTestRegistry();
+        try rt.bindGlobalTable(&runtime, null, 0);
+        try stdlib.install(&runtime);
+        var expander: Expander = .{
+            .runtime = &runtime, .env_slot = 0, .string_slot = 18, .mw_slot = 23,
+            .provider = .{ .get = get, .exists = TestProvider.exists },
+            .install_scribunto = installTestInvoke,
+        };
+        const input = try std.fmt.allocPrint(a, "{s}|{{{{MissingSibling}}}}", .{body});
+        const output = try expander.expandFragment("Page", input, null);
+        const wanted = try std.fmt.allocPrint(a, "{s}|{s}", .{ expected, sibling });
+        errdefer std.debug.print("switch provenance input={s} output={s}\n", .{ body, output });
+        try std.testing.expectEqualStrings(wanted, output);
+        try std.testing.expect(!expander.unsupported_parser_function);
+        try std.testing.expectEqualStrings(display, expander.display_title orelse "");
+        var phase = try dependency.decode(a, expander.missing_dependency_metadata orelse return error.ExpectedMissingPhase, output, display);
+        defer phase.deinit();
+        try std.testing.expectEqual(unknown, phase.output().unknown);
+        try std.testing.expectEqual(occurrences, phase.occurrences().len);
+        try std.testing.expectEqual(ranges, phase.output().ranges.len);
+        const last = phase.output().ranges[phase.output().ranges.len - 1];
+        try std.testing.expectEqual(@as(u32, @intCast(expected.len + 1)), last.start);
+        try std.testing.expectEqual(@as(u32, @intCast(output.len)), last.end);
+        try std.testing.expectEqualStrings(sibling, output[last.start..last.end]);
+        for (phase.output().ranges) |range| {
+            const occurrence = phase.occurrences()[range.occurrence - 1];
+            const marker = try std.fmt.allocPrint(a, "[[:{s}]]", .{occurrence.title});
+            try std.testing.expectEqualStrings(marker, output[range.start..range.end]);
+        }
+    }
+};
+
+test "native switch retains chosen branch ranges and literal translation header provenance" {
+    const cases = [_]struct { source: []const u8, expected: []const u8, count: usize = 1, display: []const u8 = "" }{
+        .{ .source = "{{#switch:{{DISPLAYTITLE:C}}|#default=chosen}}", .expected = "chosen", .display = "C" },
+        .{ .source = "{{#switch:{{ {{#if:yes|#if:yes|#if:}} |x|y}}|x=chosen|#default=other}}", .expected = "chosen" },
+        .{ .source = "{{#switch:{{Lazy|{{#if:yes|used|unused}}=x}}|#default=chosen}}", .expected = "chosen" },
+        .{ .source = "{{#switch:{{#if:known|x|{{UnchosenCondition}}}}|x=chosen|#default={{UnchosenDefault}}}}", .expected = "chosen" },
+        .{ .source = "{{#switch:{{#ifeq:a|a|x|{{UnchosenCondition}}}}|x=chosen|#default={{UnchosenDefault}}}}", .expected = "chosen" },
+        .{ .source = "{{#switch:x|x=chosen|#default={{UnchosenDefault}}}}", .expected = "chosen" },
+        .{ .source = "{{#switch:x|x|{{UnchosenLabel}}=chosen|#default={{UnchosenDefault}}}}", .expected = "chosen" },
+        .{ .source = "{{#switch:01|1=é|#default={{UnchosenDefault}}}}", .expected = "é" },
+        .{ .source = "{{#switch:é|é=雪|#default={{UnchosenDefault}}}}", .expected = "雪" },
+        .{ .source = "{{#switch:x|#default=first|#default=second}}", .expected = "second" },
+        .{ .source = "{{#switch:x|#default={{UnchosenDefault}}| trailing }}", .expected = "trailing" },
+        .{ .source = "{{#switch:x|#default|unused=chosen}}", .expected = "chosen" },
+        .{ .source = "{{#switch:x|x=  {{Chosen}}  |#default={{UnchosenDefault}}}}", .expected = "[[:Template:Chosen]]", .count = 2 },
+        .{ .source = "{{#switch:a|a={{#switch:b|b=nested|#default={{UnchosenNested}}}}|#default={{UnchosenDefault}}}}", .expected = "nested" },
+        // Exact compare shape and icon operand from retained Templat:t-atas
+        // p267563/r1462074. This is a portable branch test, not a page proof.
+        .{ .source = "{{#switch:{{{lihat|}}}|{{{lihat}}}={{UnchosenLihat}}|#default=" ++ SwitchDependencyFixture.icon ++ "}}", .expected = SwitchDependencyFixture.icon },
+    };
+    for (cases) |case| try SwitchDependencyFixture.check(case.source, case.expected, false, case.count, case.count, case.display);
+}
+
+test "native switch refuses uncertain decisions and preserves lazy missing branch ownership" {
+    const cases = [_]struct { source: []const u8, expected: []const u8, count: usize = 1, display: []const u8 = "" }{
+        .{ .source = "{{#switch:{{DISPLAYTITLE:{{MissingDecision}}}}{{DISPLAYTITLE:C}}|#default=chosen}}", .expected = "chosen", .count = 2, .display = "C" },
+        .{ .source = "{{#switch:{{ {{#if:{{MissingDecision}}|#if:yes|#if:}} |x|y}}|x=chosen|#default=other}}", .expected = "chosen", .count = 2 },
+        .{ .source = "{{#switch:{{Lazy|{{#if:{{MissingDecision}}|used|unused}}=x}}|#default=chosen}}", .expected = "chosen", .count = 2 },
+        .{ .source = "{{#switch:{{Lazy|{{#expr:}}=x|used=x}}|#default=chosen}}", .expected = "chosen" },
+        .{ .source = "{{#switch:{{Lazy|{{#if:{{MissingDecision}}|used|unused}}=x|used=y}}|#default=chosen}}", .expected = "chosen", .count = 2 },
+        .{ .source = "{{#switch:{{raw:{{#if:{{MissingDecision}}|#if:yes|#if:}}|x|y}}|x=chosen|#default=other}}", .expected = "chosen", .count = 2 },
+        .{ .source = "{{#switch:{{ {{#if:{{MissingDecision}}|Lazy|Other}} |used=x}}|#default=chosen}}", .expected = "chosen", .count = 2 },
+        .{ .source = "{{#switch:{{#if:{{MissingDecision}}|x|y}}|x=chosen|#default=other}}", .expected = "chosen", .count = 2 },
+        .{ .source = "{{#switch:{{#ifeq:{{MissingDecision}}|[[:Template:MissingDecision]]|x|y}}|x=chosen|#default=other}}", .expected = "chosen", .count = 2 },
+        .{ .source = "{{#switch:x|{{#if:{{#expr:}}|bad|other}}=bad|#default=chosen}}", .expected = "chosen" },
+        .{ .source = "{{#switch:{{{ {{#if:{{MissingDecision}}|key|other}} | x }}}|x=chosen|#default=other}}", .expected = "chosen", .count = 2 },
+        .{ .source = "{{#switch:x|x={{#if:{{MissingDecision}}|chosen|other}}|#default={{UnchosenDefault}}}}", .expected = "chosen", .count = 2 },
+        .{ .source = "{{#switch:{{PAGENAME:Page}}|Page=chosen|#default=other}}", .expected = "chosen" },
+        .{ .source = "{{#switch:x|{{PAGENAME:Other}}=other|#default=chosen}}", .expected = "chosen" },
+        .{ .source = "{{#switch:{{#expr:}}|=empty|#default=other}}", .expected = "empty" },
+        .{ .source = "{{#switch:{{SelectorMissing}}|#default=chosen}}", .expected = "chosen", .count = 2 },
+        .{ .source = "{{#switch:x|{{LabelMissing}}=other|#default=chosen}}", .expected = "chosen", .count = 2 },
+        .{ .source = "{{#switch:x|x={{PAGENAME:Page}}|#default={{UnchosenDefault}}}}", .expected = "Page" },
+        .{ .source = "{{#switch:{{SelectorMissing}}}}", .expected = "", .count = 2 },
+    };
+    for (cases) |case| try SwitchDependencyFixture.check(case.source, case.expected, true, case.count, 1, case.display);
+    try SwitchInvokeDependencyFixture.check("{{#invoke:Test|main}}", false, 1);
+    try SwitchInvokeDependencyFixture.check("{{#invoke:{{#if:{{MissingDecision}}|Test|Other}}|main}}", true, 2);
+    try SwitchInvokeDependencyFixture.check("{{#invoke:Test|{{#if:{{MissingDecision}}|main|other}}}}", true, 2);
+    try SwitchInvokeDependencyFixture.check("{{#invoke:Test|main|{{#if:{{MissingDecision}}|x|y}}=ignored}}", true, 2);
+    // Lost or empty uncertainty cannot disappear through control-only use.
+    var decision: Expander.NativeDecisionProvenance = .{};
+    decision.include(.{ .bytes = "", .lost_missing_range = true });
+    const lost = decision.finish(dependency.Text.untracked("chosen"));
+    try std.testing.expect(lost.unknown and lost.lost_missing_range);
+    var empty: Expander.NativeDecisionProvenance = .{};
+    empty.include(dependency.Text.transformed(""));
+    try std.testing.expect(empty.finish(dependency.Text.untracked("chosen")).unknown);
+
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var runtime = try rt.Context.init(a, 24);
+    defer runtime.deinit();
+    var expander: Expander = .{ .runtime = &runtime, .env_slot = 0, .string_slot = 18, .mw_slot = 23, .provider = .{ .get = SwitchDependencyFixture.get, .exists = TestProvider.exists } };
+    const prior: dependency.Text = .{ .bytes = " \tselected \n", .unknown = true, .lost_missing_range = true };
+    const retained = try expander.trimSelectedBranch(prior);
+    try std.testing.expectEqualStrings("selected", retained.bytes);
+    try std.testing.expect(retained.unknown and retained.lost_missing_range);
+    try std.testing.expect(retained.bytes.ptr == prior.bytes.ptr + 2);
+    const clipped = try expander.trimSelectedBranch(.{ .bytes = "  xy", .ranges = &.{.{ .start = 0, .end = 4, .occurrence = 1 }} });
+    try std.testing.expect(clipped.unknown and clipped.lost_missing_range);
+    try std.testing.expectEqual(@as(usize, 0), clipped.ranges.len);
+
+    const argument = "9780131103627";
+    const target = try generated_link.targetAlloc(a, argument);
+    const label = "ISBN " ++ argument;
+    const token = try generated_link.tokenAlloc(a, 1, argument, target, label);
+    const bytes = try std.fmt.allocPrint(a, " \t{s}\n", .{token});
+    const links = try generated_link.bindAlloc(a, bytes, &.{.{
+        .start = 2, .end = @intCast(2 + token.len),
+        .value = .{ .argument = argument, .target = target, .label = label, .token = token },
+    }});
+    const linked: dependency.Text = .{ .bytes = bytes, .generated_links = links, .generated_source = bytes };
+    const copied = try expander.trimSelectedBranch(linked);
+    try generated_link.validateRanges(copied.bytes, copied.generated_source, copied.generated_links);
+    try std.testing.expectEqualStrings(token, copied.bytes);
+    try std.testing.expectEqual(@as(usize, 1), copied.generated_links.len);
+    try std.testing.expectEqual(@as(u32, 0), copied.generated_links[0].start);
+    try std.testing.expectEqual(@as(u32, @intCast(token.len)), copied.generated_links[0].end);
+    try std.testing.expect(copied.generated_links[0].bound == links[0].bound);
+    var detached = linked;
+    detached.bytes = try a.dupe(u8, bytes);
+    try std.testing.expectError(error.InvalidLiteralProvenance, expander.trimSelectedBranch(detached));
+}
+
+const SwitchInvokeDependencyFixture = struct {
+    fn result(value: Value) ![]const Value {
+        const values = try std.heap.smp_allocator.alloc(Value, 1);
+        values[0] = value;
+        return values;
+    }
+    fn root(ctx: *rt.Context, _: rt.Captures, _: []const Value) ![]const Value {
+        const exports = try ctx.newTable();
+        try exports.rawSet(ctx.allocator, .{ .string = "main" }, try ctx.makeFunctionKnown(1, run, &.{}));
+        return result(.{ .table = exports });
+    }
+    fn run(ctx: *rt.Context, _: rt.Captures, _: []const Value) ![]const Value {
+        // Explicit emitter-origin fixture, not legacy strings or real ID Lua.
+        const text = "Hindi";
+        const format = "%s";
+        rt.string_origins.literal(text);
+        rt.string_origins.literal(format);
+        const copied = try ctx.ownString(text);
+        const string = ctx.getGlobal(18);
+        const sub = try ctx.getIndex(string, .{ .string = "sub" });
+        const sliced = try ctx.callValue(sub, &.{ .{ .string = copied }, .{ .number = 1 }, .{ .number = -1 } });
+        defer rt.freeResults(sliced);
+        const joined = try ctx.concatValues(sliced);
+        const formatter = try ctx.getIndex(string, .{ .string = "format" });
+        return ctx.callValue(formatter, &.{ .{ .string = format }, joined });
+    }
+    fn check(source: []const u8, unknown: bool, occurrences: usize) !void {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var runtime = try rt.Context.initProgram(a, 24, 1);
+        defer runtime.deinit();
+        runtime.namespace_catalog = try rt.namespace_registry.englishTestRegistry();
+        const functions = [_]rt.FunctionFn{rt.stabilize(root)};
+        runtime.module_root_entries = &functions;
+        runtime.configureModules(null, TestModule.lookup, TestModule.name);
+        try rt.bindGlobalTable(&runtime, null, 0);
+        try stdlib.install(&runtime);
+        try installTestHost(&runtime, 18, 23);
+        var expander: Expander = .{
+            .runtime = &runtime, .env_slot = 0, .string_slot = 18, .mw_slot = 23,
+            .provider = .{ .get = SwitchDependencyFixture.get, .exists = TestProvider.exists },
+            .install_scribunto = installTestInvoke,
+        };
+        const input = try std.fmt.allocPrint(a, "{{{{#switch:{s}|Hindi=chosen|#default=other}}}}|{{{{MissingSibling}}}}", .{source});
+        const output = try expander.expandFragment("Page", input, 1_794_174_780);
+        errdefer std.debug.print("switch invoke provenance input={s} output={s}\n", .{ input, output });
+        try std.testing.expectEqualStrings("chosen|" ++ SwitchDependencyFixture.sibling, output);
+        var phase = try dependency.decode(a, expander.missing_dependency_metadata orelse return error.ExpectedMissingPhase, output, "");
+        defer phase.deinit();
+        try std.testing.expectEqual(unknown, phase.output().unknown);
+        try std.testing.expectEqual(occurrences, phase.occurrences().len);
+        try std.testing.expectEqual(@as(usize, 1), phase.output().ranges.len);
+        const range = phase.output().ranges[0];
+        try std.testing.expectEqual(@as(u32, 7), range.start);
+        try std.testing.expectEqual(@as(u32, @intCast(output.len)), range.end);
+        try std.testing.expectEqualStrings("Template:MissingSibling", phase.occurrences()[range.occurrence - 1].title);
+    }
+};
