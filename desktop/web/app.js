@@ -15,6 +15,21 @@ const status=(text,error=false)=>{$('status').textContent=text;$('status').class
 async function performAction(action){try{return await action();}catch(error){status(error.message,true);}}
 // Only obsolete read failures belong to an abandoned view; mutation/save errors still surface.
 async function readForView(type,args,isCurrent){try{return await call(type,args);}catch(error){if(isCurrent())throw error;}}
+let readingTrail=[];
+function readingPosition(){
+ const links=[...entryView.querySelectorAll('a')],index=links.indexOf(document.activeElement);
+ return {hit:{...currentHit},details:[...entryView.querySelectorAll('details')].map(el=>el.open),
+  scroll:[window.scrollX,window.scrollY],link:index<0?null:{index,href:links[index].getAttribute('href')}};
+}
+function restoreReadingPosition(previous){
+ const details=[...entryView.querySelectorAll('details')];
+ if(details.length===previous.details.length)details.forEach((el,i)=>{el.open=previous.details[i];});
+ const link=previous.link&&entryView.querySelectorAll('a')[previous.link.index];
+ if(link&&link.getAttribute('href')===previous.link.href)link.focus({preventScroll:true});
+ else entryView.focus({preventScroll:true});
+ window.scrollTo(previous.scroll[0],previous.scroll[1]);
+}
+async function back(){const previous=readingTrail.at(-1);if(previous)await open(previous.hit,undefined,{restore:previous});}
 let saveTimer;function flushSave(){clearTimeout(saveTimer);saveTimer=null;return call('saveState',state);}
 function save(){clearTimeout(saveTimer);saveTimer=setTimeout(()=>flushSave().catch(e=>status(e.message,true)),80);}
 function theme(){document.documentElement.dataset.theme=state.settings.darkMode==='system'?(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'):state.settings.darkMode;}
@@ -22,9 +37,9 @@ function title(text){panel.append(node('h1',text));}
 function navigate(next){return performAction(()=>{page=next;renderVersion++;panel.replaceChildren();entryView.replaceChildren();status('');$('dock').classList.remove('away');document.querySelectorAll('[data-page]').forEach(b=>{const active=b.dataset.page===next||(next==='reading'&&b.dataset.page==='search')||(next==='dictionaries'&&b.dataset.page==='settings');b.setAttribute('aria-current',active?'page':'false');});window.scrollTo(0,0);speechSynthesis.cancel();
  if(next==='search')return search();else if(next==='history'||next==='saved')return wordList(next);else if(next==='learn')return learn();else if(next==='settings')return settings();else if(next==='dictionaries')return dictionaries();else if(next==='reading')return renderWord();
 });}
-async function open(hit,fragment){if(!hit)return;const version=++renderVersion;status('Opening…');const value=await readForView('read',hit,()=>version===renderVersion);if(version!==renderVersion)return;
+async function open(hit,fragment,{fromLink=false,restore=null}={}){if(!hit)return;const previous=fromLink&&page==='reading'&&currentHit?readingPosition():null;const version=++renderVersion;status('Opening…');const value=await readForView('read',hit,()=>version===renderVersion);if(version!==renderVersion)return;
  const preview=clue(value),saved=refreshSavedClue(state.saved,hit,preview),savedChanged=saved!==state.saved;state.saved=saved;
- const remember=state.settings.historyLimit>0;
+ const remember=!restore&&state.settings.historyLimit>0;
  if(remember){const item={...hit,clue:preview,at:Date.now()};state.history=[item,...state.history.filter(x=>key(x)!==key(hit))].slice(0,state.settings.historyLimit);}
  let historyError;
  if(savedChanged)await flushSave();
@@ -36,13 +51,17 @@ async function open(hit,fragment){if(!hit)return;const version=++renderVersion;s
   if(historyError)status(historyError,true);
   return;
  }
+ if(restore){if(readingTrail.at(-1)!==restore)return;readingTrail.pop();}
+ else if(previous)readingTrail.push(previous);
+ else readingTrail=[];
  current=value;currentHit=hit;
  navigate('reading');
  if(historyError)status(historyError,true);
+ if(restore){const restorationVersion=renderVersion;await new Promise(requestAnimationFrame);if(page!=='reading'||renderVersion!==restorationVersion||currentHit!==hit)return;restoreReadingPosition(restore);return;}
  if(!revealFragment(entryView,fragment===undefined?(value.redirect?.followed?value.redirect.fragment:''):fragment)&&entryView.firstElementChild)
   entryView.focus({preventScroll:true});
 }
-async function openLink(target,targetFragment){const {title:name,fragment:anchor}=linkTargetParts(target,targetFragment);if(isBookSourcesTitle(name)){const url=bookSourcesURL(target,current?.source_edition,targetFragment);if(url)window.open(url,'_blank','noopener,noreferrer');else status('Source edition is unavailable for this link.');return;}if(name){const version=++renderVersion,isCurrent=()=>page==='reading'&&version===renderVersion;const hit=await readForView('exact',{title:targetFragment==null?name.replaceAll('_',' '):name,context:current?.navigation_context||currentHit?.context||currentHit?.dictionary},isCurrent);if(!isCurrent())return;if(!hit){status('Word is not installed in this dictionary.');return;}await open(hit,anchor);}else if(anchor){const message='Section could not be opened in this entry.';if(!revealFragment(entryView,anchor))status(message);else if($('status').textContent===message&&!$('status').classList.contains('error'))status('');}}
+async function openLink(target,targetFragment){const {title:name,fragment:anchor}=linkTargetParts(target,targetFragment);if(isBookSourcesTitle(name)){const url=bookSourcesURL(target,current?.source_edition,targetFragment);if(url)window.open(url,'_blank','noopener,noreferrer');else status('Source edition is unavailable for this link.');return;}if(name){const version=++renderVersion,isCurrent=()=>page==='reading'&&version===renderVersion;const hit=await readForView('exact',{title:targetFragment==null?name.replaceAll('_',' '):name,context:current?.navigation_context||currentHit?.context||currentHit?.dictionary},isCurrent);if(!isCurrent())return;if(!hit){status('Word is not installed in this dictionary.');return;}await open(hit,anchor,{fromLink:true});}else if(anchor){++renderVersion;const message='Section could not be opened in this entry.';if(!revealFragment(entryView,anchor))status(message);else if($('status').textContent===message&&!$('status').classList.contains('error'))status('');}}
 function speak(){if(!current)return;const lang=current.language_code;if(!lang||lang==='und'){status('No language is identified for offline pronunciation.');return;}const voices=speechSynthesis.getVoices().filter(v=>v.localService&&v.lang.split('-')[0]===lang.split('-')[0]);const voice=voices.find(v=>v.default)||voices.find(v=>v.lang===navigator.language)||voices[0];if(!voice){status('No offline voice for this language is installed.');return;}speechSynthesis.cancel();const speech=new SpeechSynthesisUtterance(current.title);speech.voice=voice;speech.lang=voice.lang;speechSynthesis.speak(speech);}
 function renderWord(){
  if(!current){navigate('search');return;}
@@ -58,6 +77,7 @@ function renderWord(){
   finally{bookmark.removeAttribute('aria-disabled');}
  });
  bookmark.setAttribute('aria-pressed',String(saved));
+ if(readingTrail.length)actions.append(button('←','Back',back));
  actions.append(button('◖','Pronounce word offline',speak),bookmark);
  const content=renderEntry(current,(target,targetFragment)=>performAction(()=>openLink(target,targetFragment)),state.settings,(m,canonicalIdentity)=>mediaView(m,state.settings,current.source_edition,canonicalIdentity),(el,image,occurrence)=>loadInlineImage(el,image,state.settings,current.source_edition,occurrence),(target,targetFragment)=>inlineImageActionURL(target,current.source_edition,targetFragment));
  // Keep the actions beside the heading without narrowing the whole flow root.
