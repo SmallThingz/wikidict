@@ -3981,6 +3981,9 @@ const ObservedFigureDeclaration = struct {
     uncertain: bool,
     rank_unknown: bool,
     syntax_unknown: bool,
+    // Only the declaration parser may narrow an uncertain name to a literal.
+    // Synthetic declarations keep the former conservative routing by default.
+    property_name_unknown: bool = true,
     source_index: ?usize,
     source_byte_start: usize,
 };
@@ -3997,12 +4000,14 @@ fn appendObservedFigureDeclarations(a: std.mem.Allocator, result: *std.ArrayList
         if (name.len == 0) continue;
         const parsed = customPriority(raw[colon + 1 ..]);
         if (trim(parsed.value).len == 0) continue;
-        var syntax_unknown = parsed.unknown;
-        for (name) |byte| if (!std.ascii.isAlphanumeric(byte) and byte != '-' and byte != '_') { syntax_unknown = true; break; };
+        var property_name_unknown = false;
+        for (name) |byte| if (!std.ascii.isAlphanumeric(byte) and byte != '-' and byte != '_') { property_name_unknown = true; break; };
+        const syntax_unknown = parsed.unknown or property_name_unknown;
         var selected = priority; selected.order = order; selected.important = parsed.important;
         try result.append(a, .{ .name = try a.dupe(u8, name), .raw = try a.dupe(u8, trim(parsed.value)),
             .priority = selected, .uncertain = uncertain or parsed.unknown or syntax_unknown, .rank_unknown = rank_unknown or parsed.unknown or syntax_unknown,
-            .syntax_unknown = syntax_unknown, .source_index = source_index, .source_byte_start = source_byte_start });
+            .syntax_unknown = syntax_unknown, .property_name_unknown = property_name_unknown,
+            .source_index = source_index, .source_byte_start = source_byte_start });
     }
 }
 // Common captured-node cascade collection. Role validation and generated media
@@ -4201,7 +4206,7 @@ fn observedFigureDeclarationsPrepared(a: std.mem.Allocator, operation: *Observed
 fn observedFigureDeclarationAffects(declaration: ObservedFigureDeclaration, property: []const u8, shorthands: []const []const u8) bool {
     // Escaped/unparsed property names cannot certify absence. CSS custom names
     // are case-sensitive, and `all` excludes them, direction and unicode-bidi.
-    if (declaration.syntax_unknown) return true;
+    if (declaration.syntax_unknown and declaration.property_name_unknown) return true;
     if (std.mem.startsWith(u8, property, "--")) return std.mem.eql(u8, declaration.name, property);
     if (std.ascii.eqlIgnoreCase(declaration.name, property)) return true;
     if (std.ascii.eqlIgnoreCase(declaration.name, "all") and !std.ascii.eqlIgnoreCase(property, "direction") and
@@ -47585,4 +47590,88 @@ test "positioned image local absence retains sibling state host and unknown effe
     var empty = try parseForTargetAlloc(a, "", .screen); defer empty.deinit();
     for ([_][]const u8{ "line-height:2", "text-decoration:underline" }) |ancestor_css|
         try std.testing.expect(try empty.relativeImageLayoutIn(a, &element, css, .{}, &.{ css, ancestor_css }, facts, null) == null);
+}
+
+test "positioned image property name proof isolates malformed white space priority" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    // Exact declaration/selector operands from the retained Common.css rule.
+    const declarations_css = "white-space: nowrap; white-space: normal !ie;";
+    const sheet = ".navbox .hlist dd,\n.navbox .hlist dt,\n.navbox .hlist li {" ++ declarations_css ++ "}";
+    const css = "position:relative;top:-1px;padding-right:0.4em;";
+    const element: TextElement = .{ .tag = "span" };
+    var profile = try parseForTargetAlloc(a, sheet, .screen); defer profile.deinit();
+    // No complete/local class inventory: unrelated-property routing, not an
+    // invented ancestor-absence proof, must discharge this inherited query.
+    const layout = (try profile.relativeImageLayoutIn(a, &element, css, .{},
+        &.{ css, "font-size:90%" }, null, null)).?;
+    try std.testing.expectEqualDeep(types.StyleLength{ .unit = .px, .value = -1 }, layout.y);
+    try std.testing.expectEqualDeep(types.StyleLength{ .unit = .em, .value = 0.4 }, layout.padding_right);
+
+    var declarations: std.ArrayList(ObservedFigureDeclaration) = .empty;
+    defer declarations.deinit(a);
+    try appendObservedFigureDeclarations(a, &declarations, declarations_css, .{}, false, false, null, 0);
+    try std.testing.expectEqual(@as(usize, 2), declarations.items.len);
+    const bad = declarations.items[1];
+    try std.testing.expectEqualStrings("white-space", bad.name);
+    try std.testing.expectEqualStrings("normal !ie", bad.raw);
+    try std.testing.expect(bad.syntax_unknown and bad.rank_unknown and bad.uncertain);
+    try std.testing.expect(!bad.property_name_unknown and !bad.priority.important);
+    try std.testing.expect(!observedFigureDeclarationAffects(bad, "line-height", &.{"font"}));
+    try std.testing.expect(!observedFigureDeclarationAffects(bad, "text-decoration-line", &.{"text-decoration"}));
+    try std.testing.expect(observedFigureDeclarationAffects(bad, "white-space", &.{}));
+    const own = try observedFigureKeyword(a, declarations.items, "white-space", &.{},
+        .{ .complete = true }, &.{ "normal", "nowrap" }, "normal", null, true, "normal");
+    try std.testing.expect(own.unresolved);
+    const copied = try a.dupe(ObservedFigureDeclaration, declarations.items);
+    try std.testing.expectEqualDeep(bad, copied[1]);
+    // Hand-built declarations did not earn the parser's name proof. Later
+    // syntax taint on such a value must retain the old all-properties refusal.
+    const synthetic: ObservedFigureDeclaration = .{ .name = "white-space", .raw = "normal !ie",
+        .priority = .{}, .uncertain = true, .rank_unknown = true, .syntax_unknown = true,
+        .source_index = null, .source_byte_start = 0 };
+    try std.testing.expect(synthetic.property_name_unknown);
+    try std.testing.expect(observedFigureDeclarationAffects(synthetic, "line-height", &.{"font"}));
+    var previously_known = synthetic;
+    previously_known.syntax_unknown = false;
+    try std.testing.expect(!observedFigureDeclarationAffects(previously_known, "line-height", &.{"font"}));
+}
+
+test "positioned image uncertain names shorthands and ancestors retain refusal" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    const element: TextElement = .{ .tag = "span" };
+    const css = "position:relative;top:-1px;padding-right:0.4em;";
+    for ([_][]const u8{
+        "w\\68ite-space:normal !ie", "white space:normal !ie",
+        "all:normal !ie", "font:normal !ie",
+    }) |declaration| {
+        const sheet = try std.mem.concat(a, u8, &.{ ".navbox .hlist li{", declaration, "}" });
+        var profile = try parseForTargetAlloc(a, sheet, .screen); defer profile.deinit();
+        try std.testing.expect(try profile.relativeImageLayoutIn(a, &element, css, .{}, &.{css}, null, null) == null);
+        var retained: std.ArrayList(ObservedFigureDeclaration) = .empty; defer retained.deinit(a);
+        try appendObservedFigureDeclarations(a, &retained, declaration, .{}, false, false, null, 0);
+        try std.testing.expectEqual(@as(usize, 1), retained.items.len);
+        try std.testing.expect(retained.items[0].syntax_unknown and retained.items[0].rank_unknown);
+        try std.testing.expect(observedFigureDeclarationAffects(retained.items[0], "line-height", &.{"font"}));
+    }
+    var empty = try parseForTargetAlloc(a, "", .screen); defer empty.deinit();
+    // Unknown own white-space is still outside the represented geometry.
+    const own = css ++ "white-space:normal !ie;";
+    try std.testing.expect(try empty.relativeImageLayoutIn(a, &element, own, .{}, &.{own}, null, null) == null);
+    for ([_][]const u8{
+        "line-height:2", "text-decoration:underline",
+        "line-height:var(--root-line)", "text-decoration:var(--root-decoration)",
+    }) |ancestor| {
+        try std.testing.expect(try empty.relativeImageLayoutIn(a, &element, css, .{},
+            &.{ css, ancestor }, null, null) == null);
+    }
+    for ([_][]const u8{
+        "html{line-height:var(--root-line)}", "body{text-decoration:underline}",
+        ".earlier + span{line-height:2}", "span:has(+ .earlier){line-height:2}",
+        "@layer held{.earlier{line-height:2}}",
+    }) |sheet| {
+        var profile = try parseForTargetAlloc(a, sheet, .screen); defer profile.deinit();
+        try std.testing.expect(try profile.relativeImageLayoutIn(a, &element, css, .{}, &.{css}, null, null) == null);
+    }
 }
