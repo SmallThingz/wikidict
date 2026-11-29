@@ -111,8 +111,17 @@ export function exact(views,args) {
     if(edition)candidates.push(...views.filter(view=>view!==origin&&group(view.context)===edition));
   }
   for(const view of candidates){
-    const entry=view.entries.find(({row})=>row.title===args.title||row.source_title===args.title);
-    if(entry)return makeHit(entry.owner,entry.row,view.context);
+    let firstAlias = 0;
+    if (view.context.metadata.kind !== 'alias') {
+      const row = findRecord(view.context.rows, args.title);
+      if (row) return makeHit(view.context, row, view.context);
+      firstAlias = view.context.rows.length;
+    }
+    // Alias spellings may include an authored namespace absent from their key.
+    for (let i = firstAlias; i < view.entries.length; i++) {
+      const {owner, row} = view.entries[i];
+      if (row.title === args.title || row.source_title === args.title) return makeHit(owner, row, view.context);
+    }
   }
   return null;
 }
