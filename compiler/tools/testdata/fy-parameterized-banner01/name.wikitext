@@ -1,0 +1,104 @@
+{{#invoke:taalnamme|main}}<noinclude>
+== Berjochtdata ==
+<templatedata>
+{
+	"params": {
+		"1": {
+			"label": {
+				"fy": "Term 1",
+				"en": "Term 1"
+			},
+			"description": {
+				"fy": "1e keppele wurd as fraze.",
+				"en": "1st linked word or phrase."
+			},
+			"type": "line",
+			"suggested": true
+		},
+		"2": {
+			"label": {
+				"fy": "Term 2",
+				"en": "Term 2"
+			},
+			"description": {
+				"fy": "2e keppele wurd as fraze.",
+				"en": "2nd linked word or phrase."
+			},
+			"type": "line"
+		},
+		"3": {
+			"label": {
+				"fy": "Term 3",
+				"en": "Term 3"
+			},
+			"description": {
+				"fy": "3e keppele wurd as fraze.",
+				"en": "3rd linked word or phrase."
+			},
+			"type": "line"
+		},
+		"4": {
+			"label": {
+				"fy": "Term 4",
+				"en": "Term 4"
+			},
+			"description": {
+				"fy": "4e keppele wurd as fraze.",
+				"en": "4th linked word or phrase."
+			},
+			"type": "line"
+		},
+		"5": {
+			"label": {
+				"fy": "Term 5",
+				"en": "Term 5"
+			},
+			"description": {
+				"fy": "5e (ensfh.) keppele wurd as fraze.",
+				"en": "5th (etc.) linked word or phrase."
+			},
+			"type": "line"
+		},
+		"html": {
+			"label": {
+				"fy": "HTML",
+				"en": "HTML"
+			},
+			"description": {
+				"fy": "HTML-opmaak, nedich foar de taalkoade-hint en termen. Utskeakelje yn wikikeppelings.",
+				"en": "HTML formatting, needed for the language code hint and terms. Disable in wiki links."
+			},
+			"type": "boolean",
+			"default": {
+				"fy": "1",
+				"en": "1"
+			},
+			"autovalue": "0"
+		},
+		"sc": {
+			"label": {
+				"fy": "Skriftkoade",
+				"en": "Script code"
+			},
+			"description": {
+				"fy": "Opjefte fan in skriftkoade foar de taal (normaal net nedich).",
+				"en": "Specification of a script code for the language (normally not needed)."
+			},
+			"type": "line"
+		}
+	},
+	"description": {
+		"fy": "Werjefte fan de taalnamme yn it Frysk, mei termen at dy opjûn binne.",
+		"en": "Display of the language name in Western Frisian, with terms if those are specified."
+	},
+	"format": "inline"
+}
+</templatedata><!-- fy -->
+
+== Sjoch ek ==
+* [[Module:taalnamme]]
+* [[:Kategory:Taaldatamodulen]], [[Wiktionary:Taalkoades]]
+* [[Berjocht:t]], [[Berjocht:t+]], [[Berjocht:trad]]
+
+[[Kategory:Oersettings]]
+</noinclude>

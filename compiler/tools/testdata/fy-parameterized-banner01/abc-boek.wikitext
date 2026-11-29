@@ -1,0 +1,21 @@
+{{-fy-|subst|n|abc-boeken|abc-boekje}}
+# [[boek]] dat de [[letters]] fan it [[alfabet]] [[oanleart]].
+
+{{-komôf-}}
+* [[abc]] en [[boek]].
+
+{{-trans-}}
+*{{af|abc|alfabet}}
+*{{sq|abece}}
+*{{de|Abc-Buch}}
+*{{et|aabits}}
+* {{fr|abc|abcd|abécédaire|alphabet|b-a-ba}}
+*{{en|ABC|primer}}
+*{{no|abc}}
+*{{pt|abc|cartilha de abc}}
+*{{ru|алфавит|азбука}}
+*{{es|abecé-}}
+*{{sv|abc-bok}}
+*{{tr|abece|alfabe|elifba|elifbe|elifbası}}
+
+{{Rubryk|fy|stav=45}}

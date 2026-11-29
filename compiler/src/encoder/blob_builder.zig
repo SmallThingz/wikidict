@@ -77,6 +77,10 @@ pub const LanguageCodes = struct {
     content_fn: ?*const fn (?*const anyopaque) ?ResolvedLanguage = null,
     boundary_fn: ?*const fn (?*const anyopaque, []const u8) bool = null,
     source_banner_fn: ?*const fn (?*const anyopaque, []const u8, []const u8, u8) bool = null,
+    source_parameterized_banner: ?struct {
+        namespace_sha256: [32]u8,
+        resolve: *const fn (?*const anyopaque, []const u8, []const u8, u8) ?ResolvedLanguage,
+    } = null,
     source_banner_boundary_fn: ?*const fn (?*const anyopaque, []const u8, []const u8, u8) bool = null,
     source_banner_prefix_fn: ?*const fn (?*const anyopaque, []const u8, []const u8, u8, []const u8) bool = null,
     source_equals_fn: ?*const fn (?*const anyopaque, []const u8) ?[]const u8 = null,
@@ -2938,6 +2942,29 @@ fn sourceBannerBoundaryOnly(codes: LanguageCodes, raw: language_source.Section, 
     const heading = blobs.wikitext_syntax.controlHeading(line, null) orelse return false;
     return !matches(codes.ctx, raw.heading, heading.title, heading.level) and
         boundary(codes.ctx, raw.heading, heading.title, heading.level);
+}
+
+
+// A source-authenticated parameterized banner can own only its first physical
+// region. It cannot create an ordinary alias, lend authority to a later peer,
+// or use a heading whose root/clean-range observation is unavailable.
+fn sourceParameterizedBannerOwner(codes: LanguageCodes, raw: []const u8, source: MissingText,
+    section: language_source.Section) ?ResolvedLanguage
+{
+    const proof = codes.source_parameterized_banner orelse return null;
+    const ns = codes.namespace_catalog orelse return null;
+    if (!std.mem.eql(u8, &proof.namespace_sha256, &ns.source_sha256) or source.unknown or source.lost_missing_range or
+        !section.root_wiki_heading or section.hyphen_marker or !sourceCategoryHeaderRangesClean(source, section)) return null;
+    const offset = std.math.sub(usize, @intFromPtr(section.source.ptr), @intFromPtr(source.bytes.ptr)) catch return null;
+    if (offset > source.bytes.len or section.source.len > source.bytes.len - offset or
+        std.mem.trim(u8, source.bytes[0..offset], " \t\r\n").len != 0) return null;
+    missing_dependency.generated_link.validateRanges(source.bytes, source.generated_source, source.generated_links) catch return null;
+    const first = std.mem.trimStart(u8, raw, " \t\r\n");
+    const call = std.mem.trimEnd(u8, first[0 .. std.mem.indexOfScalar(u8, first, '\n') orelse first.len], " \t\r");
+    const end = std.mem.indexOfScalar(u8, section.source, '\n') orelse section.source.len;
+    const heading = blobs.wikitext_syntax.controlHeading(std.mem.trimEnd(u8, section.source[0..end], "\r"), null) orelse return null;
+    if (heading.level != 2 or !std.mem.eql(u8, heading.title, section.heading)) return null;
+    return proof.resolve(codes.ctx, call, heading.title, heading.level);
 }
 
 fn rawPrefixBannerLanguage(codes: LanguageCodes, raw: []const u8, raw_sections: []const language_source.Section, rendered: []const language_source.Section, paired_prefix: bool) ?ResolvedLanguage {
@@ -6383,7 +6410,7 @@ fn processMain(
         codes.image_options,
         reference_context,
         poem_phase,
-        codes.source_equals_fn != null or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_headword_fn != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
+        codes.source_equals_fn != null or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_parameterized_banner != null or codes.source_headword_fn != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
     )
     else
         null;
@@ -6669,7 +6696,7 @@ fn processMain(
         codes.image_options,
         reference_context,
         poem_phase,
-        equals_prefix_candidate or literal_alias_candidate or finnish_category_page or template_peer_candidate or simple_pos_candidate != null or source_category_candidate or calibrated_peer_candidate or linked_peer_candidate or headword_candidate or sr_mul_candidate or direct_leading_candidate or codes.source_naslov_noun or codes.source_numbered_pos[0] or codes.source_numbered_pos[1] or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
+        equals_prefix_candidate or literal_alias_candidate or finnish_category_page or template_peer_candidate or simple_pos_candidate != null or source_category_candidate or calibrated_peer_candidate or linked_peer_candidate or headword_candidate or sr_mul_candidate or direct_leading_candidate or codes.source_naslov_noun or codes.source_numbered_pos[0] or codes.source_numbered_pos[1] or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_parameterized_banner != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
     );
 
     var raw_heading_proof: PageRawHeadingProof = .{ .a = heading_arena.allocator(), .codes = codes, .title = title, .raw = raw_source };
@@ -6686,7 +6713,7 @@ fn processMain(
     };
 
 
-    if ((codes.source_linked_heading_fn != null or codes.source_nom_label_fn != null) and heading_observation.page_wiki_scope_complete)
+    if ((codes.source_linked_heading_fn != null or codes.source_nom_label_fn != null or codes.source_parameterized_banner != null) and heading_observation.page_wiki_scope_complete)
         simpleApplyRootScope(source, page_sections.items, heading_observation.page_wiki_openings);
 
     if ((source_category_candidate or calibrated_peer_candidate or linked_peer_candidate or direct_leading_candidate) and heading_observation.page_wiki_scope_complete) {
@@ -6847,6 +6874,10 @@ fn processMain(
                 }
             }
         }
+        if (resolved == null and index == 0 and !raw_conflicts.present and !sections.mixed_levels) if (raw_source) |raw| {
+            resolved = sourceParameterizedBannerOwner(codes, raw, source_missing, section);
+            source_banner_scoped_owner = resolved != null;
+        };
         if (resolved == null) resolved = sourceLinkedHeadingOwner(codes, source_missing, section);
         if (resolved == null and index == 0) {
             if (raw_source) |raw| {
