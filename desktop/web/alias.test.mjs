@@ -178,3 +178,18 @@ test('a direct alias target uses its typed physical key and stops after one hop'
   assert.equal(value.kind, 'alias');
   assert.ok(probes <= 24, 'needed ' + probes + ' alias row reads');
 });
+
+test('an exact local title finishes before checking sibling editions', async () => {
+  const prefix = 'enwiktionary-20261001-';
+  const origin = await dictionary('origin', prefix + englishName, ordinary());
+  const sibling = await dictionary('sibling', prefix + germanName,
+    dictionaryBlob(1, [['Katze', presentation()]], {language: 'German', code: 'de'}));
+  const views = collections([sibling, origin]);
+  const name = sibling.name;
+  let siblingReads = 0;
+  Object.defineProperty(sibling, 'name', {get() { siblingReads++; return name; }});
+  assert.equal(exact(views, {context: 'origin', title: 'cat'}).dictionary, 'origin');
+  assert.equal(siblingReads, 0);
+  assert.equal(exact(views, {context: 'origin', title: 'Katze'}).dictionary, 'sibling');
+  assert.equal(exact(views, {context: 'absent', title: 'Katze'}), null);
+});

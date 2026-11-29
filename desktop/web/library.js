@@ -101,27 +101,34 @@ export function search(views,query,limit=80) {
   }
   return result;
 }
-export function exact(views,args) {
-  let candidates=views;
-  if(args.context){
-    const origin=views.find(view=>view.context.id===args.context);
-    if(!origin)return null;
-    candidates=[origin];
-    const edition=group(origin.context);
-    if(edition)candidates.push(...views.filter(view=>view!==origin&&group(view.context)===edition));
+function exactInView(view, title) {
+  let firstAlias = 0;
+  if (view.context.metadata.kind !== 'alias') {
+    const row = findRecord(view.context.rows, title);
+    if (row) return makeHit(view.context, row, view.context);
+    firstAlias = view.context.rows.length;
   }
-  for(const view of candidates){
-    let firstAlias = 0;
-    if (view.context.metadata.kind !== 'alias') {
-      const row = findRecord(view.context.rows, args.title);
-      if (row) return makeHit(view.context, row, view.context);
-      firstAlias = view.context.rows.length;
-    }
-    // Alias spellings may include an authored namespace absent from their key.
-    for (let i = firstAlias; i < view.entries.length; i++) {
-      const {owner, row} = view.entries[i];
-      if (row.title === args.title || row.source_title === args.title) return makeHit(owner, row, view.context);
-    }
+  // Alias spellings may include an authored namespace absent from their key.
+  for (let i = firstAlias; i < view.entries.length; i++) {
+    const {owner, row} = view.entries[i];
+    if (row.title === title || row.source_title === title) return makeHit(owner, row, view.context);
+  }
+  return null;
+}
+export function exact(views, args) {
+  let origin, edition;
+  if (args.context) {
+    origin = views.find(view => view.context.id === args.context);
+    if (!origin) return null;
+    const local = exactInView(origin, args.title);
+    if (local) return local;
+    edition = group(origin.context);
+    if (!edition) return null;
+  }
+  for (const view of views) {
+    if (origin && (view === origin || group(view.context) !== edition)) continue;
+    const hit = exactInView(view, args.title);
+    if (hit) return hit;
   }
   return null;
 }
