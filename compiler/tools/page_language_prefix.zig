@@ -2,7 +2,7 @@ const std = @import("std");
 const syntax = @import("encoder").wikitext_syntax;
 const A = std.mem.Allocator;
 const invalid = error.InvalidPageLanguagePrefix;
-pub const Observation = struct { outer_languages: []const []const u8, body_skin_responsive: ?bool = null, root_language: []const u8 };
+pub const Observation = struct { outer_languages: []const []const u8, body_skin_responsive: ?bool = null, root_language: []const u8, stylesheet_path_complete: bool = false };
 const Attributes = struct { lang: ?[]const u8 = null, xml_lang: ?[]const u8 = null, classes: []const u8 = "" };
 fn space(c: u8) bool { return std.mem.indexOfScalar(u8, " \t\r\n\x0c", c) != null; }
 fn same(a: []const u8, b: []const u8) bool { return std.ascii.eqlIgnoreCase(a, b); }
@@ -103,6 +103,7 @@ const SelectedPage = struct { namespace_id: i32, title: []const u8, sr_wmf5_prel
     normal_text_wiki: ?[]const u8 = null,
     selected_get_wiki: ?[]const u8 = null,
     selected_get_generator: SelectedGetGenerator = .wmf5,
+    stylesheet_path: ?[]const usize = null,
     exterior: ?struct { wiki: []const u8, tags: *std.ArrayList([]const u8) } = null };
 // Both retained EN Vector 2022 and HU legacy GETs have this complete static
 // program. Only the literal class suffix and site cookie vary. Matching these
@@ -309,7 +310,14 @@ pub fn parseYiCurrentTableAlloc(a: A, bytes: []const u8, page_id: u64, revision_
 pub fn parseStylesheetOldidAlloc(a: A, bytes: []const u8, page_id: u64, revision_id: u64,
     title: []const u8, wiki: []const u8, generator: []const u8) !Observation
 {
+    return observeStylesheetOldidAlloc(a, bytes, page_id, revision_id, title, wiki, generator, null);
+}
+
+pub fn observeStylesheetOldidAlloc(a: A, bytes: []const u8, page_id: u64, revision_id: u64,
+    title: []const u8, wiki: []const u8, generator: []const u8, path: ?[]const usize) !Observation
+{
     return parseForSelectedPage(a, bytes, page_id, revision_id, null, .{ .namespace_id = 0, .title = title,
+        .stylesheet_path = path,
         .is_screen_prelude = std.mem.eql(u8, wiki, "iswiktionary") and std.mem.eql(u8, generator, "MediaWiki 1.48.0-wmf.5") });
 }
 
@@ -342,7 +350,7 @@ fn parseForSelectedPage(a: A, bytes: []const u8, page_id: u64, revision_id: u64,
     current_title: ?[]const u8, selected: ?SelectedPage) !Observation
 {
     if (bytes.len == 0 or bytes.len > 512 * 1024 or !std.unicode.utf8ValidateSlice(bytes) or std.mem.indexOfScalar(u8, bytes, 0) != null) return invalid;
-    const Node = struct { tag: syntax.Tag, attrs: Attributes };
+    const Node = struct { start: usize, tag: syntax.Tag, attrs: Attributes };
     var stack: [128]Node = undefined; var depth: usize = 0;
     var exterior_generator = false;
     var html_seen = false; var body_seen = false; var head_seen = false; var config_seen = false;
@@ -396,7 +404,7 @@ fn parseForSelectedPage(a: A, bytes: []const u8, page_id: u64, revision_id: u64,
         }
         if (voidTag(tag)) { at = tag.end; continue; }
         if (tag.self_closing or depth == stack.len) return invalid;
-        stack[depth] = .{ .tag = tag, .attrs = attrs }; depth += 1;
+        stack[depth] = .{ .start = at, .tag = tag, .attrs = attrs }; depth += 1;
         if (tag.is("div") and hasClass(attrs.classes, "mw-parser-output")) {
             if (tag.end != bytes.len or !config_seen or !html_seen or !body_seen or depth < 3 or !stack[0].tag.is("html") or !stack[1].tag.is("body")) return invalid;
             if (selected != null and (selected.?.is_screen_prelude or selected.?.selected_get_wiki != null) and !exterior_generator) return invalid;
@@ -404,6 +412,16 @@ fn parseForSelectedPage(a: A, bytes: []const u8, page_id: u64, revision_id: u64,
                 if (!exterior_generator) return invalid;
                 for (stack[0..depth]) |node| try exterior.tags.append(a, node.tag.name);
             };
+            const stylesheet_path_complete = if (selected) |record| if (record.stylesheet_path) |path| complete: {
+                if (path.len != depth) break :complete false;
+                for (stack[0..depth], path) |node, start| {
+                    // Raw class tokens cannot certify absence when character
+                    // references could change the actual HTML classes.
+                    if (node.start != start or std.mem.indexOfScalar(u8, node.attrs.classes, '&') != null)
+                        break :complete false;
+                }
+                break :complete true;
+            } else false else false;
             const langs = try a.alloc([]const u8, depth - 1);
             var owned: usize = 0;
             errdefer { for (langs[0..owned]) |value| a.free(value); a.free(langs); }
@@ -418,6 +436,7 @@ fn parseForSelectedPage(a: A, bytes: []const u8, page_id: u64, revision_id: u64,
                 const value = effective orelse return invalid;
                 if (!language(value)) return invalid;
                 if (index + 1 == depth) return .{ .outer_languages = langs, .root_language = try a.dupe(u8, value),
+                    .stylesheet_path_complete = stylesheet_path_complete,
                     .body_skin_responsive = if (std.mem.indexOfScalar(u8, stack[1].attrs.classes, '&') != null) null
                         else hasClass(stack[1].attrs.classes, "skin--responsive") };
                 langs[index] = try a.dupe(u8, value);

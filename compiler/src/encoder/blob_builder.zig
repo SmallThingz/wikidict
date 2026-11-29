@@ -44,6 +44,10 @@ pub const ScreenStyleArticle = struct {
     revision_id: u64,
     title: []const u8,
     profile: *const @import("table_style_profile.zig").Profile,
+    box_source: ?struct {
+        context: *const anyopaque,
+        select: *const fn (*const anyopaque, std.mem.Allocator, *const @import("namespace_registry").Registry, []const u8) anyerror!?@import("table_style_profile.zig").IndexedArticleBox,
+    } = null,
 };
 
 pub const LanguageCodes = struct {
@@ -6215,10 +6219,13 @@ fn processMain(
     else null;
     const local_targets_selected = if (codes.local_link_targets) |target|
         target.source.ptr == raw_missing.bytes.ptr and target.source.len == raw_missing.bytes.len else false;
+    const indexed_box = if (codes.table_styles) |profile| profile.indexed_article_box else null;
+    const indexed_box_selected = if (indexed_box) |box|
+        box.source.ptr == raw_missing.bytes.ptr and box.source.len == raw_missing.bytes.len else false;
     const numbered = try checkedWriterNumbering(page_allocator, try presentation_document.preparePageExternalLinksWithMissingAlloc(page_allocator, raw_missing, .{
         .title = title,
         .observe_source_elements = observeSourceElements(codes.figure_sizing, raw_missing.bytes) or
-            local_targets_selected or disclosure_selected or codes.timed_audio != null or
+            indexed_box_selected or local_targets_selected or disclosure_selected or codes.timed_audio != null or
                 selectedPhonosSourceCurrent(codes.table_styles, raw_missing),
         .container_disclosures = codes.container_disclosures,
         .local_link_targets = codes.local_link_targets,

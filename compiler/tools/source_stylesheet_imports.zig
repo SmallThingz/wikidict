@@ -60,7 +60,7 @@ pub const Proof = struct {
             .page_id = self.page_id, .revision_id = self.revision_id, .url = self.url, .joined = self.joined, .sources = self.sources });
     }
 };
-pub const Joined = struct { profile: styles.Profile, proof: Proof };
+pub const Joined = struct { profile: styles.Profile, proof: Proof, indexed_box: ?IndexedBoxSource = null };
 const Snapshot = struct {
     schema: []const u8,
     wiki: []const u8,
@@ -656,7 +656,7 @@ fn joinCustomAlloc(a: A, root_css: []const u8, root: Root, snapshot_bytes: []con
     const value = parsed.value;
     if (!std.mem.eql(u8, value.schema, custom_schema) or !matchesCustomRoot(value, root, &sha256(root_css)))
         return error.InvalidStylesheetImports;
-    return buildCustomContext(a, root_css, snapshot_bytes, target, value);
+    return buildCustomContext(a, root_css, snapshot_bytes, target, value, false);
 }
 
 fn matchesCustomRoot(value: anytype, root: Root, root_sha256: *const [64]u8) bool {
@@ -707,18 +707,304 @@ pub fn joinIndexedArticleStylesAlloc(a: A, root_css: []const u8, root: Root, sna
         const sa = scratch.allocator();
         try requireArticleUrl(sa, root.wiki, article.revision_id, observed);
         const prefix_end = observed.ancestors[observed.ancestors.len - 1].end;
-        const identity = @import("page_language_prefix.zig").parseStylesheetOldidAlloc(sa, observed.page_html[0..prefix_end],
-            article.page_id, article.revision_id, observed.page_title, root.wiki, observed.generator) catch |err| switch (err) {
+        var path: [32]usize = undefined;
+        if (observed.ancestors.len > path.len) return error.InvalidStylesheetImports;
+        for (observed.ancestors, path[0..observed.ancestors.len]) |ancestor, *start| start.* = ancestor.start;
+        const identity = @import("page_language_prefix.zig").observeStylesheetOldidAlloc(sa, observed.page_html[0..prefix_end],
+            article.page_id, article.revision_id, observed.page_title, root.wiki, observed.generator, path[0..observed.ancestors.len]) catch |err| switch (err) {
             error.OutOfMemory => return err,
             else => return error.InvalidStylesheetImports,
         };
         if (!std.mem.eql(u8, identity.root_language, namespaces.content_language)) return error.InvalidStylesheetImports;
-        result.* = try buildCustomContext(a, root_css, article.snapshot, target, observed);
+        result.* = try buildCustomContext(a, root_css, article.snapshot, target, observed, identity.stylesheet_path_complete);
+        if (identity.stylesheet_path_complete) {
+            errdefer result.profile.deinit();
+            result.indexed_box = try indexedBoxSource(&result.profile, observed, page_index, titles);
+        }
         result.proof.custom.?.article = .{ .page_id = article.page_id, .revision_id = article.revision_id };
         joined_count += 1;
         last_page = article.page_id;
     }
     return results;
+}
+
+const article_encoder = @import("encoder");
+const article_dump = @import("wikimedia_dump");
+const article_namespaces = @import("namespace_registry");
+const article_syntax = article_encoder.wikitext_syntax;
+const BoxSheet = struct { src: []const u8, revision: u64 };
+const IndexedBoxSource = struct {
+    page_index: []const u8,
+    titles: article_dump.PageTitleIndex,
+    sources: []const styles.Source,
+    sheets: []const BoxSheet,
+    path: []const styles.CustomElement,
+};
+
+fn indexedBoxSource(profile: *styles.Profile, observed: CustomSnapshot, page_index: []const u8,
+    titles: article_dump.PageTitleIndex) !?IndexedBoxSource
+{
+    const a = profile.arena.allocator();
+    const root_end = observed.ancestors[observed.ancestors.len - 1].end;
+    const html = observed.page_html;
+    // The first literal box begins in section zero immediately after the
+    // first emitted TemplateStyles operation or its empty transclusion span.
+    const section = article_syntax.tagAt(html, root_end) orelse return null;
+    if (!section.is("section") or section.closing or section.self_closing or
+        !std.mem.eql(u8, section.attr("data-mw-section-id") orelse "", "0")) return null;
+    const before_style = article_syntax.tagAt(html, section.end) orelse return null;
+    const wrapped = before_style.is("span") and !before_style.closing and !before_style.self_closing and
+        std.mem.eql(u8, before_style.attr("class") orelse "", "mw-empty-elt") and
+        std.mem.eql(u8, before_style.attr("typeof") orelse "", "mw:Transclusion");
+    const first = if (wrapped) before_style.end else section.end;
+    var sheets: std.ArrayList(BoxSheet) = .empty;
+    var css_index: usize = 0;
+    while (css_index < observed.sources.len and std.mem.indexOf(u8, observed.sources[css_index].url, "#") == null) : (css_index += 1) {}
+    if (css_index == 0 or css_index == observed.sources.len or observed.sources.len - css_index > 2) return null;
+    var cursor = root_end;
+    var outer: ?article_syntax.Tag = null;
+    while (std.ascii.findIgnoreCase(html[cursor..], "<style")) |offset| {
+        const at = cursor + offset;
+        if (sheets.items.len == 0 and at != first) return null;
+        if (css_index == observed.sources.len) return null;
+        const tag = article_syntax.tagAt(html, at) orelse return null;
+        if (!tag.is("style") or tag.closing or tag.self_closing or tag.attr("media") != null or tag.attr("scoped") != null or
+            !std.mem.eql(u8, tag.attr("typeof") orelse "", "mw:Extension/templatestyles")) return null;
+        const close_at = std.mem.indexOfPos(u8, html, tag.end, "</style>") orelse return null;
+        const meta = tag.attr("data-mw") orelse return null;
+        if (meta.len > 1024 or std.mem.indexOfScalar(u8, meta, '&') != null) return null;
+        const Metadata = struct { name: []const u8, attrs: struct { src: []const u8 } };
+        const parsed = std.json.parseFromSlice(Metadata, a, meta, .{}) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return null,
+        };
+        defer parsed.deinit();
+        if (!std.mem.eql(u8, parsed.value.name, "templatestyles") or parsed.value.attrs.src.len == 0) return null;
+        const key = tag.attr("data-mw-deduplicate") orelse return null;
+        const prefix = "TemplateStyles:r";
+        if (!std.mem.startsWith(u8, key, prefix)) return null;
+        const revision = std.fmt.parseInt(u64, key[prefix.len..], 10) catch return null;
+        if (revision == 0) return null;
+        for (sheets.items) |old| if (old.revision == revision or std.mem.eql(u8, old.src, parsed.value.attrs.src)) return null;
+        const source = observed.sources[css_index];
+        const url = try std.fmt.allocPrint(a, "{s}#inline-style-{d}", .{ observed.page_url, sheets.items.len });
+        if (!std.mem.eql(u8, source.url, url) or !std.mem.eql(u8, source.css, html[tag.end..close_at])) return null;
+        cursor = close_at + "</style>".len;
+        if (sheets.items.len == 0) {
+            var after = cursor;
+            if (wrapped) {
+                if (!std.mem.startsWith(u8, html[after..], "</span>")) return null;
+                after += "</span>".len;
+            }
+            const child = article_syntax.tagAt(html, after) orelse return null;
+            if (!child.is("div") or child.closing or child.self_closing) return null;
+            outer = child;
+        }
+        try sheets.append(a, .{ .src = try a.dupe(u8, parsed.value.attrs.src), .revision = revision });
+        css_index += 1;
+    }
+    const child = outer orelse return null;
+    if (css_index != observed.sources.len or sheets.items.len == 0) return null;
+    const path = try a.alloc(styles.CustomElement, observed.ancestors.len + 2);
+    for (path[0..observed.ancestors.len], observed.ancestors) |*node, ancestor| node.* = .{
+        .tag = try a.dupe(u8, ancestor.tag), .classes = try a.dupe(u8, ancestor.classes),
+        .id = try a.dupe(u8, ancestor.id), .root = ancestor.root, .inline_css = try a.dupe(u8, ancestor.inline_css),
+    };
+    for (path[observed.ancestors.len..], [_]article_syntax.Tag{ section, child }) |*node, tag| {
+        const classes = tag.attr("class") orelse "";
+        const id = tag.attr("id") orelse "";
+        const css = tag.attr("style") orelse "";
+        if (std.mem.indexOfScalar(u8, classes, '&') != null or std.mem.indexOfScalar(u8, id, '&') != null or
+            std.mem.indexOfScalar(u8, css, '&') != null) return null;
+        node.* = .{ .tag = try a.dupe(u8, tag.name), .classes = try a.dupe(u8, classes),
+            .id = try a.dupe(u8, id), .inline_css = try a.dupe(u8, css) };
+    }
+    const sources = try a.alloc(styles.Source, observed.sources.len);
+    for (sources, observed.sources) |*target, input| target.* = .{
+        .css = try a.dupe(u8, input.css), .base_url = try a.dupe(u8, input.url),
+    };
+    return .{ .page_index = page_index, .titles = titles, .sources = sources, .sheets = sheets.items, .path = path };
+}
+
+fn indexedStyleOperand(a: A, held: IndexedBoxSource, ns: *const article_namespaces.Registry,
+    src: []const u8, expected: BoxSheet) !bool
+{
+    if (!std.mem.eql(u8, src, expected.src) or src.len > 512 or
+        std.mem.indexOfAny(u8, src, "<>&#?%{}[]|\\\"'\r\n") != null) return false;
+    const title = ns.normalizeTitle(a, src, 10, .only_default) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return false,
+    };
+    if (ns.ofTitle(title).id != 10) return false;
+    const ref = (try held.titles.lookup(held.page_index, title)) orelse return false;
+    const at = article_dump.pageRowRefOffset(ref);
+    if (at >= held.page_index.len or (at != 0 and held.page_index[at - 1] != '\n')) return false;
+    const end = std.mem.indexOfScalarPos(u8, held.page_index, at, '\n') orelse held.page_index.len;
+    const row = try article_dump.parsePageIndexLine(held.titles.kind, held.page_index[at..end]);
+    return row.ns == 10 and row.has_source and row.redirect == null and row.page_id != 0 and
+        row.revision_id == expected.revision and std.mem.eql(u8, row.title, title) and
+        std.mem.eql(u8, row.content_model, "sanitized-css");
+}
+
+// Only root-level operations in the same bounded expanded source may
+// introduce the captured sheets. Comments and opaque text cannot place one.
+fn indexedStyleOperations(expanded: []const u8) ?struct { positions: [2]usize, len: usize } {
+    var positions: [2]usize = undefined;
+    var count: usize = 0;
+    var html: [64][]const u8 = undefined;
+    var depth: usize = 0;
+    var tables: usize = 0;
+    var external = false;
+    var scan: article_syntax.OpaqueScan = .{};
+    var at: usize = 0;
+    while (at < expanded.len) {
+        const tail = expanded[at..];
+        if (external) switch (tail[0]) {
+            ']' => external = false,
+            '[', '\r', '\n' => return null,
+            else => {},
+        };
+        if (std.mem.startsWith(u8, tail, "{{")) return null;
+        if (std.mem.startsWith(u8, tail, "[[")) {
+            const pair = article_syntax.balancedWithOpaqueScan(expanded, at, &scan) orelse return null;
+            if (std.ascii.findIgnoreCase(expanded[at..pair.end], "<templatestyles") != null) return null;
+            at = pair.end;
+            continue;
+        }
+        if (std.mem.startsWith(u8, tail, "[//") or std.ascii.startsWithIgnoreCase(tail, "[http://") or
+            std.ascii.startsWithIgnoreCase(tail, "[https://"))
+        {
+            external = true;
+            at += 1;
+            continue;
+        }
+        if (std.mem.startsWith(u8, tail, "{|")) {
+            // Only the ordinary unindented table opener is recognized.
+            if (at != 0 and expanded[at - 1] != '\n') return null;
+            tables += 1;
+        }
+        if (std.mem.startsWith(u8, tail, "|}")) {
+            if (tables == 0 or at == 0 or expanded[at - 1] != '\n') return null;
+            tables -= 1;
+        }
+        if (tail[0] != '<') {
+            at += 1;
+            continue;
+        }
+        if (std.mem.startsWith(u8, tail, "<!--")) {
+            const end = std.mem.indexOfPos(u8, expanded, at + 4, "-->") orelse return null;
+            at = end + 3;
+            continue;
+        }
+        const tag = scan.tagAt(expanded, at, null) orelse return null;
+        if (tag.is("templatestyles")) {
+            if (tag.closing or !tag.self_closing or depth != 0 or tables != 0 or external or count == positions.len) return null;
+            positions[count] = at;
+            count += 1;
+        } else if (tag.is("nowiki") and !tag.closing) {
+            at = (scan.pair(expanded, tag) orelse return null).end;
+            continue;
+        } else if (tag.is("br") or tag.is("hr") or tag.is("wbr")) {
+            if (tag.closing) return null;
+        } else {
+            if (!article_syntax.wikiTableArmoredTag(tag) or tag.isOpaque() or tag.self_closing or
+                tag.is("link") or tag.is("meta")) return null;
+            if (tag.closing) {
+                if (tag.attrs.len != 0 or depth == 0 or !tag.is(html[depth - 1])) return null;
+                depth -= 1;
+            } else {
+                if (depth == html.len) return null;
+                html[depth] = tag.name;
+                depth += 1;
+            }
+        }
+        at = tag.end;
+    }
+    if (depth != 0 or tables != 0 or external) return null;
+    return .{ .positions = positions, .len = count };
+}
+
+pub fn selectIndexedArticleBox(raw_join: *const anyopaque, a: A, ns: *const article_namespaces.Registry,
+    expanded: []const u8) !?styles.IndexedArticleBox
+{
+    const joined: *const Joined = @ptrCast(@alignCast(raw_join));
+    const held = joined.indexed_box orelse return null;
+    if (expanded.len > 1024 * 1024) return null;
+    const observed = held.path[held.path.len - 1];
+    const operations = indexedStyleOperations(expanded) orelse return null;
+    if (operations.len != held.sheets.len) return null;
+    var opening: ?[]const u8 = null;
+    // Anchor the first key before any body content. Every active operation,
+    // including a repeated one, must account for the next captured sheet.
+    for (operations.positions[0..operations.len], held.sheets, 0..) |at, sheet, index| {
+        if ((index == 0 and at != 0) or (at != 0 and expanded[at - 1] != '\n')) return null;
+        const tag = article_syntax.tagAt(expanded, at) orelse return null;
+        if (!tag.is("templatestyles") or tag.closing or !tag.self_closing) return null;
+        const src = tag.attr("src") orelse return null;
+        const attr = std.mem.trim(u8, tag.attrs, " \t");
+        if (attr.len < 6 or !std.mem.startsWith(u8, attr, "src=") or
+            (attr[4] != '"' and attr[4] != 39) or attr[attr.len - 1] != attr[4] or
+            !std.mem.eql(u8, attr[5..attr.len - 1], src) or !try indexedStyleOperand(a, held, ns, src, sheet)) return null;
+        const following = article_syntax.tagAt(expanded, tag.end) orelse return null;
+        if (!following.is("div") or following.closing or following.self_closing or
+            article_syntax.matchingTag(expanded, following) == null) return null;
+        if (index == 0) {
+            if (!std.mem.eql(u8, following.attr("class") orelse "", observed.classes) or
+                !std.mem.eql(u8, following.attr("style") orelse "", observed.inline_css) or
+                following.attr("id") != null) return null;
+            opening = expanded[tag.end..following.end];
+        }
+    }
+    const bound = opening orelse return null;
+    if (std.ascii.findIgnoreCase(expanded, "<style") != null or
+        std.ascii.findIgnoreCase(expanded, "<link") != null) return null;
+
+    var profile = styles.parseSourcesForTargetAlloc(a, held.sources, .screen) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return null,
+    };
+    defer profile.deinit();
+    const custom = joined.profile.custom_properties orelse return null;
+    var environment = custom.root_environment;
+    const length = held.path.len;
+    var nodes: [34]styles.TextElement = undefined;
+    for (nodes[0..length], held.path, 0..) |*node, item, i| {
+        node.* = .{ .tag = item.tag, .classes = item.classes, .id = item.id,
+            .parent = if (i == 0) null else &nodes[i - 1],
+            .ancestry_complete = true, .physical_ancestry_complete = true };
+        if (i >= length - 2) environment = try custom.element(a, environment, item, item.inline_css);
+    }
+    // The captured prefix includes every ancestor from HTML through section
+    // zero. The class/ID inventory only refutes necessary selector facts.
+    var classes: [33][]const u8 = undefined;
+    var ids: [33][]const u8 = undefined;
+    for (held.path[0 .. length - 1], 0..) |ancestor, index| {
+        // Captured IDs are lexical HTML attributes. An entity can encode a
+        // matching CSS ID and cannot certify absence from the physical path.
+        if (std.mem.indexOfScalar(u8, ancestor.id, '&') != null) return null;
+        classes[index] = ancestor.classes;
+        ids[index] = ancestor.id;
+    }
+    const subject = &nodes[length - 1];
+    const ancestor_classes = try std.mem.join(a, " ", classes[0 .. length - 1]);
+    defer a.free(ancestor_classes);
+    const ancestor_ids = try std.mem.join(a, " ", ids[0 .. length - 1]);
+    defer a.free(ancestor_ids);
+    subject.complete_ancestor_classes = ancestor_classes;
+    subject.complete_ancestor_ids = ancestor_ids;
+    const resolved = try profile.resolveContainerInWithInheritance(a, subject, observed.inline_css, environment, false);
+    if (resolved.unresolved or resolved.style.layout != .flex_row) return null;
+    const band = resolved.style.screen_max_width orelse return null;
+    if (band.layout != .flow or band.following_rules.len != 0) return null;
+    const owned: article_encoder.presentation_types.ContainerStyle = .{
+        .layout = resolved.style.layout, .float_side = resolved.style.float_side,
+        .margins = resolved.style.margins, .screen_max_width = band,
+    };
+    var expected = owned;
+    expected.background = resolved.style.background;
+    expected.border = resolved.style.border;
+    if (!std.meta.eql(expected, resolved.style)) return null;
+    return .{ .source = expanded, .opening = bound, .geometry = owned };
 }
 
 fn requireArticleUrl(a: A, wiki: []const u8, revision_id: u64, observed: CustomSnapshot) !void {
@@ -843,7 +1129,7 @@ pub fn joinIndexedAbsentCustomAlloc(a: A, snapshot_bytes: []const u8, target: st
         for (hash) |c| if (!(std.ascii.isDigit(c) or (c >= 'a' and c <= 'f'))) return error.InvalidStylesheetImports;
     }
     try requireIndexedArticle(page_index, titles, value.article_page_id, value.article_revision_id, value.page_title);
-    var result = try buildCustomContext(a, null, snapshot_bytes, target, value);
+    var result = try buildCustomContext(a, null, snapshot_bytes, target, value, false);
     result.proof.custom.?.article = .{ .page_id = value.article_page_id, .revision_id = value.article_revision_id };
     return result;
 }
@@ -859,7 +1145,7 @@ fn requireIndexedArticle(page_index: []const u8, titles: anytype, page_id: u64, 
         !std.mem.eql(u8, row.title, title) or row.page_id != page_id or row.revision_id != revision_id) return error.InvalidStylesheetImports;
 }
 
-fn buildCustomContext(a: A, css: ?[]const u8, snapshot_bytes: []const u8, target: styles.ReadingTarget, value: anytype) !Joined {
+fn buildCustomContext(a: A, css: ?[]const u8, snapshot_bytes: []const u8, target: styles.ReadingTarget, value: anytype, ancestor_path_complete: bool) !Joined {
     const scope = if (css != null) custom_temporal_scope else "current anonymous server-emitted screen styles before client scripts applied to retained source; not historical dump deployment";
     if (!std.mem.eql(u8, value.temporal_scope, scope) or
         value.observed_utc.len < 20 or value.generator.len == 0 or value.skin.len == 0 or value.page_title.len == 0 or
@@ -900,7 +1186,7 @@ fn buildCustomContext(a: A, css: ?[]const u8, snapshot_bytes: []const u8, target
     // The retained source's complete Common.css is still consulted; the selected
     // external context does not replace or silently rewrite the dump's input.
     if (css) |raw| sources[value.sources.len] = .{ .css = raw, .base_url = "" };
-    try styles.attachCustomProperties(&profile, sources, .{ .dark = value.dark, .ancestors = ancestors });
+    try styles.attachCustomProperties(&profile, sources, .{ .dark = value.dark, .ancestors = ancestors, .ancestor_path_complete = ancestor_path_complete });
     @constCast(profile.custom_properties.?).page_title = try pa.dupe(u8, value.page_title);
     return .{ .profile = profile, .proof = .{
         .snapshot_sha256 = sha256(snapshot_bytes), .resource_sha256 = sha256(snapshot_bytes), .joined = true,
@@ -1236,4 +1522,136 @@ test "JV imported media admission retains unresolved dependency and cross-profil
     try std.testing.expectError(error.InvalidStylesheetImports, joinAlloc(a, F.css, wrong_root, F.snapshot));
     var absent = try styles.parseAlloc(a, F.css); defer absent.deinit();
     try std.testing.expect(absent.globally_unresolved);
+}
+
+test "indexed article wrapper checks active sheets ancestor authority and inline flex children" {
+    const io = std.testing.io;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try article_namespaces.Registry.init(a, article_namespaces.english_test_fixture);
+    defer ns.deinit();
+
+    const badge_sheet = "Template:Badge/style.css";
+    const note_sheet = "Template:Note/style.css";
+    const badge_tag = "<templatestyles src=\"" ++ badge_sheet ++ "\"/>";
+    const note_tag = "<templatestyles src=\"" ++ note_sheet ++ "\"/>";
+    const badge_opening = "<div class=\"badge\" style=\"background:#fff; border:1px solid #aaa\">";
+    const badge = badge_tag ++ badge_opening ++ "Badge</div>\n";
+    const note = note_tag ++ "<div>Note</div>";
+    const expanded = badge ++ note;
+    const index_rows = article_dump.page_index_v3_header ++ "\n" ++
+        "0\t0\t1\t" ++ badge_sheet ++ "\t\t1\t11\t2026-10-01T00:00:00Z\tA\tsanitized-css\t10\t1\t0\n" ++
+        "0\t1\t1\t" ++ note_sheet ++ "\t\t2\t22\t2026-10-01T00:00:00Z\tB\tsanitized-css\t10\t1\t0\n";
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const temporary_root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{temporary.sub_path});
+    const rows_path = try std.fs.path.join(a, &.{ temporary_root, "page-index.tsv" });
+    const title_path = try std.fs.path.join(a, &.{ temporary_root, "page-titles.bin" });
+    try temporary.dir.writeFile(io, .{ .sub_path = "page-index.tsv", .data = index_rows });
+    try article_dump.buildPageTitleIndex(io, a, rows_path, title_path);
+    const title_bytes = try temporary.dir.readFileAlloc(io, "page-titles.bin", a, .limited(4096));
+
+    var path = [_]styles.CustomElement{
+        .{ .tag = "html", .root = true },
+        .{ .tag = "body" },
+        .{ .tag = "div", .classes = "mw-parser-output" },
+        .{ .tag = "section" },
+        .{ .tag = "div", .classes = "badge", .inline_css = "background:#fff; border:1px solid #aaa" },
+    };
+    const author_sheets: []const styles.Source = &.{
+        .{ .base_url = "", .css =
+            "#subtitle > div:not(:empty){width:auto;margin:2px}" ++
+            ".night .mw-parser-output :not(a){border-color:#111!important}" ++
+            ".message>:where(div,ul):last-child{padding:1px}" ++
+            "[type='button']::-moz-focus-inner{padding:0}" },
+        .{ .base_url = "", .css =
+            ".mw-parser-output .badge{display:flex;float:right;margin:0 0 1em 1em}" ++
+            "@media(max-width:600px){.mw-parser-output .badge{display:block;float:none;margin:1em 0;width:100%;max-width:100%;box-sizing:border-box}}" },
+        .{ .base_url = "", .css = ".mw-parser-output .note{font-weight:bold}" },
+    };
+    var joined: Joined = .{
+        .profile = try styles.parseSourcesForTargetAlloc(a, &.{}, .screen),
+        .proof = .{ .snapshot_sha256 = @splat('0'), .resource_sha256 = @splat('0'), .joined = true },
+        .indexed_box = .{
+            .page_index = index_rows,
+            .titles = try article_dump.PageTitleIndex.init(title_bytes),
+            .sources = author_sheets,
+            .sheets = &.{ .{ .src = badge_sheet, .revision = 11 }, .{ .src = note_sheet, .revision = 22 } },
+            .path = &path,
+        },
+    };
+    defer joined.profile.deinit();
+    try styles.attachCustomProperties(&joined.profile, &.{}, .{ .ancestors = path[0..3], .ancestor_path_complete = true });
+    const placed = (try selectIndexedArticleBox(&joined, a, &ns, expanded)) orelse return error.TestUnexpectedResult;
+    const T = article_encoder.presentation_types;
+    try std.testing.expectEqualStrings(badge_opening, placed.opening);
+    try std.testing.expect(placed.opening.ptr == expanded[badge_tag.len..].ptr);
+    try std.testing.expect(placed.geometry.layout == .flex_row and placed.geometry.float_side == .right);
+    try std.testing.expect((try T.resolveContainerScreen(placed.geometry, 601)) == null);
+    const band = (try T.resolveContainerScreen(placed.geometry, 600)).?;
+    try std.testing.expect(band.layout == .flow and band.float_side == .none);
+    try std.testing.expectEqual(@as(f32, 100), band.width.?.length.value);
+    try std.testing.expectEqual(@as(f32, 1), band.margins.?.top.length.value);
+
+    try std.testing.expect((try selectIndexedArticleBox(&joined, a, &ns, badge ++ "<!--\n" ++ note ++ "\n-->")) == null);
+    try std.testing.expect((try selectIndexedArticleBox(&joined, a, &ns, badge ++ "<nowiki>\n" ++ note ++ "\n</nowiki>")) == null);
+    try std.testing.expect((try selectIndexedArticleBox(&joined, a, &ns, badge ++ "<div>\n" ++ note ++ "\n</div>")) == null);
+    for ([_][]const u8{ "subtitle", "sub&#116;itle" }) |id| {
+        path[3].id = id;
+        try std.testing.expect((try selectIndexedArticleBox(&joined, a, &ns, expanded)) == null);
+    }
+    path[3].id = "elsewhere";
+    try std.testing.expect((try selectIndexedArticleBox(&joined, a, &ns, expanded)) != null);
+    for ([_][]const u8{ "night", "message" }) |class| {
+        path[3].classes = class;
+        // Night also needs the observed parser-output ancestor after it.
+        if (std.mem.eql(u8, class, "night")) {
+            path[1].classes = class;
+            path[3].classes = "";
+        }
+        try std.testing.expect((try selectIndexedArticleBox(&joined, a, &ns, expanded)) == null);
+        path[1].classes = "";
+    }
+
+    const Compiler = article_encoder.presentation_compile;
+    const flex_opening = "<div style=\"display:flex; align-items:center; background:#f8f9fa\">";
+    const inline_items = "[[File:Badge.png|20px]]<span style=\"margin-left:0.5em\">Badge</span>";
+    const FileFixture = struct {
+        fn canonical(_: ?*const anyopaque, _: A, authored: []const u8) A.Error!?[]const u8 {
+            if (std.mem.eql(u8, authored, "File:Badge.png") or std.mem.eql(u8, authored, "Badge.png")) return "Badge.png";
+            return null;
+        }
+        fn sizing(_: ?*const anyopaque, _: A, _: []const u8, _: T.FigureFormat, _: ?u32, _: ?u32) A.Error!?T.FigureSizingPolicy {
+            return null;
+        }
+    };
+    const context: Compiler.Context = .{
+        .namespace_catalog = &ns,
+        .table_styles = &joined.profile,
+        .figure_sizing = .{
+            .resolve_fn = FileFixture.sizing,
+            .resolve_canonical_file_fn = FileFixture.canonical,
+            .source_context = .{ .namespace_sha256 = ns.source_sha256, .defaults = .{ .rtl = false } },
+        },
+    };
+    var renderer: Compiler.Renderer = .{ .a = a, .context = context, .content_root = .parser_output };
+    const blocks = try renderer.renderBody(flex_opening ++ inline_items ++ "</div>");
+    try std.testing.expectEqual(@as(usize, 1), blocks.len);
+    const flex = blocks[0].container orelse return error.TestUnexpectedResult;
+    try std.testing.expect(flex.style.layout == .flex_row and flex.style.align_items == .center);
+    try std.testing.expectEqual(@as(usize, 2), flex.blocks.len);
+    const logo = flex.blocks[0].container.?.blocks[0].spans;
+    try std.testing.expectEqual(@as(usize, 1), logo.len);
+    try std.testing.expectEqualStrings("Badge.png", logo[0].image.?.file);
+    try std.testing.expectEqual(@as(?u32, 20), logo[0].image.?.width_px);
+    const label = flex.blocks[1].container.?;
+    try std.testing.expectEqual(@as(f32, 0.5), label.style.margins.?.left.value);
+    try std.testing.expectEqualStrings("Badge", label.blocks[0].spans[0].text);
+    var extra_child: Compiler.Renderer = .{ .a = a, .context = context, .content_root = .parser_output };
+    const unsupported = try extra_child.renderBody(flex_opening ++ inline_items ++ "<span>Other</span></div>");
+    try std.testing.expect(extra_child.fallbacks.unsupported_element);
+    for (unsupported) |item| {
+        if (item.container) |box| try std.testing.expect(box.style.layout != .flex_row);
+    }
 }

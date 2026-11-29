@@ -10276,6 +10276,7 @@ pub const Renderer = struct {
     container_child_positions: ?ContainerChildPositions = null,
     generic_disclosure_child_binding: ?*GenericDisclosureChildBinding = null,
     container_disclosure_binding: ?TableDirectionRangeBinding = null,
+    indexed_article_box_binding: ?TableDirectionRangeBinding = null,
     translation_eof_table: ?*const TranslationEofProof = null,
     translation_eof_cell: ?struct { body: []const u8, table_depth: usize } = null,
     container_parent_flex: bool = false,
@@ -47428,16 +47429,31 @@ pub const Renderer = struct {
                     if (tag.is("div")) if (scoped_style.text_element) |owner| {
                         if (try self.literalDivChildPositions(tag, owner, wrapper_source[0..pair.end])) |positions| {
                             self.container_child_positions = positions;
-                        } else if (try self.originalDivChildPositions(wrapper_source[tag.end..pair.inner_end])) |positions|
-                            self.container_child_positions = .{ .parent_key = owner.source_key, .items = positions };
+                        } else {
+                            const children = wrapper_source[tag.end..pair.inner_end];
+                            const positions = try self.originalDivChildPositions(children);
+                            const indexed_positions = if (positions == null and container_resolution.style.screen_max_width != null and
+                                self.indexedArticleOpening(wrapper_source[0..tag.end]) != null and self.containerPositionSourceKnown(children))
+                                try self.closedDivChildPositions(children, true)
+                            else null;
+                            if (positions orelse indexed_positions) |items|
+                                self.container_child_positions = .{ .parent_key = owner.source_key, .items = items };
+                        }
                     };
                     // A flex item is an original child owner even when it has
                     // no independent box declaration. Establish that role before
                     // rendering the children, never reconstruct it from output.
                     const flex_children = !container_resolution.unresolved and (container_resolution.style.layout == .flex_row or container_resolution.style.layout == .flex_column);
+                    const inline_flex = if (flex_children and self.container_child_positions == null and
+                        container_resolution.style.layout == .flex_row and !self.context.observe_structure_only and
+                        !self.rejection_probe_scope and !self.in_reference and !self.pre_block and !self.parsed_pre and
+                        self.poem_depth == 0 and !self.in_template_literal_scope and self.body_link_target.len == 0 and
+                        self.explicit_wiki_label == null and self.navigation_target_probe == null and ordinary_pair != null)
+                        try self.inlineFileSpanFlexPlan(wrapper_source[tag.end..pair.inner_end], scoped_style)
+                    else null;
                     if (flex_children) {
-                        if (self.container_child_positions == null) container_resolution.unresolved = true
-                        else self.container_parent_flex = true;
+                        if (self.container_child_positions != null) self.container_parent_flex = true
+                        else if (inline_flex == null) container_resolution.unresolved = true;
                     }
                     const previous_display_region = self.display_parent_region;
                     defer self.display_parent_region = previous_display_region;
@@ -47456,7 +47472,7 @@ pub const Renderer = struct {
                     const disclosure_authority = if (disclosure_paint_source) |query| try self.genericDisclosureAuthority(query, scoped_style.text_element) else null;
                     var disclosure_binding: ?GenericDisclosureChildBinding = if (disclosure_paint_source) |query|
                         .{ .parent_inner = query.parent_inner, .content_source = query.content_source } else null;
-                    const wrapper_blocks = children: {
+                    var wrapper_blocks = children: {
                         const previous_child = self.terminal_grid_child;
                         self.terminal_grid_child = if (grid_tail) |tail| tail.direct_child else null;
                         defer self.terminal_grid_child = previous_child;
@@ -47474,8 +47490,14 @@ pub const Renderer = struct {
                     } else null;
                     self.positioned_container_query_diagnostic = owner_positioned_diagnostic;
                     if (flex_children and !container_resolution.unresolved) {
-                        if (wrapper_blocks.len != self.container_child_positions.?.items.len) container_resolution.unresolved = true;
-                        for (wrapper_blocks) |item| if (item.kind != .container or item.container == null) { container_resolution.unresolved = true; };
+                        if (inline_flex) |plan| {
+                            if (try self.inlineFileSpanFlexBlocks(plan, wrapper_blocks)) |items| {
+                                wrapper_blocks = items;
+                            } else container_resolution.unresolved = true;
+                        } else {
+                            if (wrapper_blocks.len != self.container_child_positions.?.items.len) container_resolution.unresolved = true;
+                            for (wrapper_blocks) |item| if (item.kind != .container or item.container == null) { container_resolution.unresolved = true; };
+                        }
                     }
                     if (disclosure) |policy| {
                         const selected_term = try self.selectedTermOwner(wrapper_source[0..pair.end], wrapper_blocks);
@@ -48439,12 +48461,97 @@ pub const Renderer = struct {
         return depth == 0;
     }
 
-    fn originalDivChildPositions(self: *Renderer, source: []const u8) Error!?[]const ContainerChildPosition {
-        if (source.len == 0 or !self.containerPositionSourceKnown(source)) return null;
-        return try self.closedDivChildPositions(source);
+    const InlineFileSpanFlexPlan = struct {
+        file: []const u8,
+        width: u32,
+        label: presentation_types.ContainerStyle,
+    };
+
+    fn inlineFileSpanFlexPlan(self: *Renderer, source: []const u8, owner: Style) Error!?InlineFileSpanFlexPlan {
+        if (source.len > 4096 or self.body_missing == null or !self.containerPositionSourceKnown(source)) return null;
+        const authored_pair_source = trim(source);
+        if (!starts(authored_pair_source, "[[")) return null;
+        const file_end = (syntax.balanced(authored_pair_source, 0) orelse return null).end;
+        const raw_file = authored_pair_source[2 .. file_end - 2];
+        const bar = std.mem.indexOfScalar(u8, raw_file, '|') orelse return null;
+        const authored = raw_file[0..bar];
+        const dimension = raw_file[bar + 1 ..];
+        if (authored.len == 0 or trim(authored).len != authored.len or starts(authored, ":") or
+            std.mem.indexOfAny(u8, authored, "<>[]{}#%&\\\r\n") != null or !std.mem.endsWith(u8, dimension, "px"))
+            return null;
+        const number = dimension[0 .. dimension.len - 2];
+        for (number) |digit| if (!std.ascii.isDigit(digit)) return null;
+        const width = std.fmt.parseInt(u32, number, 10) catch return null;
+        if (width == 0) return null;
+        const normalized = (try figureObservationFileTargetAlloc(self.a, authored, self.context)) orelse return null;
+        const resolved = (try self.resolvedMediaFile(normalized)) orelse return null;
+        if (media_types.referencedKind(resolved) != .image) return null;
+
+        // The file must be the only image operand in this two-child family.
+        // Everything after it belongs to one balanced authored SPAN.
+        const label = authored_pair_source[file_end..];
+        const tag = syntax.tagAt(label, 0) orelse return null;
+        if (!tag.is("span") or tag.closing or tag.self_closing or tag.html_pre or
+            !htmlNestedAttributes(tag.attrs, &.{"style"})) return null;
+        const pair = syntax.matchingTag(label, tag) orelse return null;
+        if (pair.end != label.len or tag.end == pair.inner_end or !containerPositionChildComplete(label)) return null;
+
+        const profile = self.textPaintProfile() orelse return null;
+        const parent = owner.text_element orelse return null;
+        const style = try self.htmlInlineStyle(tag, owner);
+        const element = style.text_element orelse return null;
+        if (element.parent != parent or style.font_size_unknown or style.font_scale_basis != .context and
+            style.font_scale_basis != .normal_body or (style.font_scale_set and style.font_scale == null)) return null;
+        const css = (try self.semanticAttribute(tag, "style")) orelse "";
+        const box = try profile.resolveContainerInWithInheritance(self.a, element, css, style.custom_properties, false);
+        if (box.unresolved) return null;
+        var margin_only: presentation_types.ContainerStyle = .{ .margins = box.style.margins };
+        if (!std.meta.eql(margin_only, box.style)) return null;
+        if (!try normalizeContainerStyleAlloc(self.a, &margin_only, style.font_scale orelse 1)) return null;
+        return .{ .file = resolved, .width = width, .label = margin_only };
     }
 
-    fn closedDivChildPositions(self: *Renderer, source: []const u8) Error!?[]ContainerChildPosition {
+    fn inlineFileSpanFlexBlocks(self: *Renderer, plan: InlineFileSpanFlexPlan, blocks: []const Block) Error!?[]const Block {
+        if (blocks.len != 1) return null;
+        const rendered_wrapper_paragraph = blocks[0];
+        if (rendered_wrapper_paragraph.kind != .paragraph or rendered_wrapper_paragraph.style != null or rendered_wrapper_paragraph.text_align != null or
+            rendered_wrapper_paragraph.flow != null or rendered_wrapper_paragraph.figure != null or rendered_wrapper_paragraph.container != null or
+            rendered_wrapper_paragraph.spans.len < 2 or !presentation_types.validBlockStyleContext(.paragraph, rendered_wrapper_paragraph.depth,
+                rendered_wrapper_paragraph.table != null, rendered_wrapper_paragraph.feature != null, rendered_wrapper_paragraph.list_path) or
+            rendered_wrapper_paragraph.anchor.len != 0 or rendered_wrapper_paragraph.anchor_fallback.len != 0) return null;
+        const first = rendered_wrapper_paragraph.spans[0];
+        const image = first.image orelse return null;
+        if (first.text.len != 0 or first.provenance != .parsed or !std.mem.eql(u8, image.file, plan.file) or
+            image.width_px != plan.width or first.nonfloating_image or first.pending_figure != null or
+            first.pending_container != null or first.pending_bidi_scope != null) return null;
+        for (rendered_wrapper_paragraph.spans[1..]) |span| {
+            if (span.image != null or span.pending_figure != null or span.pending_container != null or
+                span.pending_bidi_scope != null or span.generated_diagnostic) return null;
+        }
+        // Reuse the completed rendered_wrapper_paragraph and its spans. No second parser pass,
+        // synthetic-tag source location, or repeated file/action registration.
+        const body = try self.a.alloc(Block, 2);
+        body[0] = rendered_wrapper_paragraph;
+        body[0].spans = rendered_wrapper_paragraph.spans[0..1];
+        body[1] = rendered_wrapper_paragraph;
+        body[1].spans = rendered_wrapper_paragraph.spans[1..];
+        const items = try self.a.alloc(Block, 2);
+        for (items, 0..) |*item, i| {
+            if (!self.spend()) return error.RenderLimit;
+            item.* = .{ .kind = .container, .container = .{
+                .style = if (i == 0) .{} else plan.label, .blocks = body[i .. i + 1],
+            } };
+        }
+        if (!self.spend()) return error.RenderLimit;
+        return items;
+    }
+
+    fn originalDivChildPositions(self: *Renderer, source: []const u8) Error!?[]const ContainerChildPosition {
+        if (source.len == 0 or !self.containerPositionSourceKnown(source)) return null;
+        return try self.closedDivChildPositions(source, false);
+    }
+
+    fn closedDivChildPositions(self: *Renderer, source: []const u8, indexed_flex: bool) Error!?[]ContainerChildPosition {
         var positions: std.ArrayList(ContainerChildPosition) = .empty;
         defer positions.deinit(self.a);
         var at: usize = 0;
@@ -48456,8 +48563,10 @@ pub const Renderer = struct {
                 std.mem.indexOfAny(u8, tag.attrs, "<>{}[]") != null) return null;
             const pair = syntax.matchingTag(source, tag) orelse return null;
             const close = syntax.tagAt(source, pair.inner_end) orelse return null;
-            if (!close.closing or !close.is("div") or trim(close.attrs).len != 0 or pair.end <= at or
-                !containerPositionChildComplete(source[tag.end..pair.inner_end])) return null;
+            const inner = source[tag.end..pair.inner_end];
+            if (!close.closing or !close.is("div") or trim(close.attrs).len != 0 or pair.end <= at) return null;
+            if (!containerPositionChildComplete(inner) and !(indexed_flex and starts(trim(inner), "[[") and
+                containerPositionChildComplete(trim(inner)))) return null;
             if (positions.items.len >= max_html_normalization_frames) return null;
             try positions.append(self.a, .{ .source_key = @intFromPtr(tag.name.ptr), .element_index = @intCast(positions.items.len + 1) });
             at = pair.end;
@@ -48479,7 +48588,7 @@ pub const Renderer = struct {
         const opening = syntax.tagAt(whole, 0) orelse return null;
         const pair = syntax.matchingTag(whole, opening) orelse return null;
         if (pair.end != whole.len or pair.inner_end <= opening.end) return null;
-        const positions = (try self.closedDivChildPositions(whole[opening.end..pair.inner_end])) orelse return null;
+        const positions = (try self.closedDivChildPositions(whole[opening.end..pair.inner_end], false)) orelse return null;
         if (positions.len == 0) return null;
         const domain = self.pageStyleDomain() orelse return null;
         for (positions) |*position| {
@@ -49307,6 +49416,21 @@ pub const Renderer = struct {
             htmlNestedAttributes(tag.attrs, &.{ "class", "id", "style" }) and htmlOwnAttributePresence(&tag, "class") != .unknown;
     }
 
+    fn indexedArticleOpening(self: *const Renderer, opening: []const u8) ?table_style_profile.IndexedArticleBox {
+        const profile = self.textPaintProfile() orelse return null;
+        const bound = profile.indexed_article_box orelse return null;
+        const original = self.registeredOriginalInterval(opening, bound.source) orelse projected: {
+            const binding = self.indexed_article_box_binding orelse return null;
+            if (binding.projection.original.bytes.ptr != bound.source.ptr or
+                binding.projection.original.bytes.len != bound.source.len) return null;
+            const owner_opening = self.registeredOriginalInterval(opening, binding.owner.bytes) orelse return null;
+            const start = binding.originalRange(owner_opening) orelse return null;
+            break :projected bound.source[start..][0..owner_opening.len];
+        };
+        if (original.ptr != bound.opening.ptr or original.len != bound.opening.len) return null;
+        return bound;
+    }
+
     fn containerResolution(self: *Renderer, tag: syntax.Tag, parent: Style, scoped: Style) Error!table_style_profile.ContainerResolution {
         return self.containerResolutionForDispatch(tag, parent, scoped, null);
     }
@@ -49369,7 +49493,22 @@ pub const Renderer = struct {
                     box_node = &local_subject;
                 }
             };
-            const result = try profile.resolveContainerInWithInheritance(self.a, box_node, css, scoped.custom_properties, consumed);
+            var result = try profile.resolveContainerInWithInheritance(self.a, box_node, css, scoped.custom_properties, consumed);
+            if (!result.unresolved and !consumed and self.content_root == .parser_output and
+                !self.rejection_probe_scope and !self.in_reference and !self.pre_block and !self.parsed_pre)
+            {
+                if (dispatch) |current| if (self.indexedArticleOpening(current.source[0..tag.end])) |bound| {
+                    const inline_paint: presentation_types.ContainerStyle = .{
+                        .background = result.style.background, .border = result.style.border,
+                    };
+                    if (std.meta.eql(inline_paint, result.style)) {
+                        result.style = bound.geometry;
+                        result.style.background = inline_paint.background;
+                        result.style.border = inline_paint.border;
+                        result.specified = true;
+                    }
+                };
+            }
             self.traceContainerQuery("profile", tag, box_node, scoped.custom_properties, consumed, result);
             return result;
         }

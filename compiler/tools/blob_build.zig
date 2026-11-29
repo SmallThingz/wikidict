@@ -1232,7 +1232,10 @@ fn installScreenStyleArticles(a: std.mem.Allocator, codes: *encoder.blob_builder
         const custom = observation.proof.custom.?;
         const identity = custom.article.?;
         article.* = .{ .page_id = identity.page_id, .revision_id = identity.revision_id,
-            .title = custom.page_title, .profile = &observation.profile };
+            .title = custom.page_title, .profile = &observation.profile,
+            .box_source = if (observation.indexed_box != null) .{
+                .context = observation, .select = @import("source_stylesheet_imports.zig").selectIndexedArticleBox,
+            } else null };
     }
     codes.screen_style_collection = .{ .baseline = baseline, .articles = articles };
     return articles;
@@ -1261,11 +1264,13 @@ fn attachFigurePageObservationWithNah(a: std.mem.Allocator, codes: *encoder.blob
     if (codes.screen_style_article) |article| {
         codes.table_styles = if (screenStyleMatches(article, namespace_id, page_id, revision_id, title)) article.profile else null;
     }
+    var selected_screen_article: ?encoder.blob_builder.ScreenStyleArticle = null;
     if (codes.screen_style_collection) |collection| {
         codes.table_styles = collection.baseline;
         for (collection.articles) |article| {
             if (!screenStyleMatches(article, namespace_id, page_id, revision_id, title)) continue;
             codes.table_styles = article.profile;
+            selected_screen_article = article;
             break;
         }
     }
@@ -1301,6 +1306,17 @@ fn attachFigurePageObservationWithNah(a: std.mem.Allocator, codes: *encoder.blob
                 codes.table_styles = view;
             }
         }
+    };
+    if (book == null) if (selected_screen_article) |article| if (codes.table_styles == article.profile) {
+        if (article.box_source) |source| if (codes.namespace_catalog) |catalog| {
+            if (try source.select(source.context, a, catalog, expanded)) |box| {
+                const view = try a.create(encoder.table_style_profile.Profile);
+                view.* = article.profile.*;
+                view.indexed_article_box = box;
+                codes.page_style_parent = article.profile;
+                codes.table_styles = view;
+            }
+        };
     };
     const sizing_source = if (codes.figure_sizing) |*value| value else return;
     sizing_source.selected_default_thumbnails = null;
