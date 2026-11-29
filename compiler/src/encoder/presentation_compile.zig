@@ -14696,6 +14696,107 @@ pub const Renderer = struct {
         return try classes.toOwnedSlice(self.a);
     }
 
+    // Refutation only, like priorClosedSpanQueryClasses: discard one opener's
+    // classes, never the body or an unknown surrounding byte. No physical path
+    // or root style is issued. Narrow nested SPAN/plain-link grammar only.
+    fn disjointSpanBodyClosed(bytes: []const u8) bool {
+        if (bytes.len > 8192) return false;
+        var depth: usize = 0;
+        var at: usize = 0;
+        while (at < bytes.len) {
+            if (bytes[at] == '<') {
+                const tag = syntax.tagAt(bytes, at) orelse return false;
+                if (!tag.is("span") or tag.self_closing or tag.html_pre or
+                    !formattingAngleAttributesBalanced(tag.attrs) or
+                    std.mem.indexOfAny(u8, tag.attrs, "<>{}\r\n") != null) return false;
+                if (tag.closing) {
+                    if (depth == 0 or trim(tag.attrs).len != 0) return false;
+                    depth -= 1;
+                } else {
+                    if (depth == max_depth) return false;
+                    depth += 1;
+                }
+                at = tag.end;
+            } else if (bytes[at] == '[') {
+                if (!starts(bytes[at..], "[[:")) return false;
+                var links: ir.InlineIterator = .{ .input = bytes[at..], .renderer_boundaries = true };
+                const token = links.next() orelse return false;
+                if (token.kind != .link or links.cursor < 5 or !token.link_has_pipe or token.link_empty_label or
+                    token.link_label_restored_close or token.trail.len != 0 or token.text.len == 0) return false;
+                const raw = bytes[at..][0..links.cursor];
+                if (!std.mem.endsWith(u8, raw, "]]") or
+                    std.mem.indexOfAny(u8, raw[2 .. raw.len - 2], "<>{}[]'\r\n\x7f") != null) return false;
+                at += links.cursor;
+            } else {
+                if (std.mem.indexOfScalar(u8, "]{}'|\r\n\x00\x7f", bytes[at]) != null) return false;
+                at += 1;
+            }
+        }
+        return depth == 0;
+    }
+
+    fn disjointSpanQueryClasses(a: A, page: []const u8, begin: usize, end: usize,
+        prefix: ?[]const u8) Error!?[]const u8
+    {
+        if (begin >= end or end > page.len or page.len > 2 * 1024 * 1024) return null;
+        var classes: std.ArrayList(u8) = .empty;
+        defer classes.deinit(a);
+        try classes.appendSlice(a, native_source_root_class_tokens);
+        var retained: usize = 0;
+        var cursor: usize = 0;
+        var omitted: usize = 0;
+        var visited: usize = 0;
+        while (std.mem.indexOfScalarPos(u8, page, cursor, '<')) |at| {
+            if (visited == 4096) return null;
+            visited += 1;
+            cursor = at + 1;
+            if (syntax.protectedEnd(page, at)) |next| {
+                if (next <= at or next > page.len) return null;
+                cursor = next; continue;
+            }
+            const tag = syntax.tagAt(page, at) orelse continue;
+            cursor = tag.end;
+            if (!tag.is("span") or tag.closing or tag.self_closing or tag.html_pre or
+                !formattingAngleAttributesBalanced(tag.attrs) or std.mem.indexOfAny(u8, tag.attrs, "<>{}\r\n") != null or
+                htmlOwnAttributePresence(&tag, "class") != .present) continue;
+            const pair = syntax.matchingTag(page[0..@min(page.len, tag.end + 8256)], tag) orelse continue;
+            if (pair.inner_end < tag.end or !(pair.end <= begin or at >= end) or
+                !tableNestedSourceClose(page, tag.name, pair, false) or
+                !disjointSpanBodyClosed(page[tag.end..pair.inner_end])) continue;
+            if (at > retained) appendNativeAuthoredSourceClasses(a, &classes, page[retained..at]) catch |failure| switch (failure) {
+                error.OutOfMemory => return error.OutOfMemory, error.InvalidSourceClassInventory => return null,
+            };
+            retained = tag.end; cursor = pair.end; omitted += 1;
+        }
+        if (omitted == 0) return null;
+        appendNativeAuthoredSourceClasses(a, &classes, page[retained..]) catch |failure| switch (failure) {
+            error.OutOfMemory => return error.OutOfMemory, error.InvalidSourceClassInventory => return null,
+        };
+        // Intersect two independently conservative local inventories. This does
+        // not add class absence on any omitted host or unsupported selector.
+        if (prefix) |prior| {
+            var common: std.ArrayList(u8) = .empty;
+            errdefer common.deinit(a);
+            var tokens = std.mem.tokenizeAny(u8, classes.items, " \t\r\n\x0b\x0c");
+            while (tokens.next()) |token| if (table_style_profile.Profile.hasClass(prior, token)) {
+                try common.append(a, ' '); try common.appendSlice(a, token);
+            };
+            return try common.toOwnedSlice(a);
+        }
+        return try classes.toOwnedSlice(a);
+    }
+
+    fn positionedImageLocalClasses(self: *Renderer, range: NativeSourceClassRange,
+        token: []const u8, prefix: ?[]const u8) Error!?[]const u8
+    {
+        const mapped = self.nativeOriginalCopiedRange(range.prepared, token) orelse return null;
+        const begin = range.start + (@intFromPtr(mapped.ptr) - @intFromPtr(range.prepared.bytes.ptr));
+        const page = range.proof.source.bytes;
+        if (begin > page.len or token.len > page.len - begin or
+            !std.mem.eql(u8, page[begin..][0..token.len], token)) return null;
+        return disjointSpanQueryClasses(self.a, page, begin, begin + token.len, prefix);
+    }
+
     fn positionedInlineImage(self: *Renderer, tracked: MissingText, at: usize, tag: syntax.Tag, pair: syntax.Pair,
         effective: Style, inherited: Style, depth: usize, css: []const u8) Error!bool
     {
@@ -14706,8 +14807,18 @@ pub const Renderer = struct {
             self.explicit_wiki_label != null or self.body_link_target.len != 0 or effective.kind != .text or
             effective.target.len != 0 or effective.image != null or effective.self_link_target != null or
             effective.font_size_unknown or effective.superscript or effective.subscript or effective.underline or effective.strike or
-            effective.direction.len != 0 or effective.captured_direction != null or tracked.unknown or
-            !noLiParentSourceRange(tracked, tracked.bytes[at..pair.end]) or depth >= max_depth) return false;
+            effective.direction.len != 0 or effective.captured_direction != null) {
+            if (@import("builtin").is_test) std.debug.print("POSITIONED_IMAGE_GUARD reason=entry_state tracked_unknown={any}\n", .{tracked.unknown});
+            return false;
+        }
+        if (tracked.unknown) {
+            if (@import("builtin").is_test) std.debug.print("POSITIONED_IMAGE_GUARD reason=tracked_unknown\n", .{});
+            return false;
+        }
+        if (!noLiParentSourceRange(tracked, tracked.bytes[at..pair.end]) or depth >= max_depth) {
+            if (@import("builtin").is_test) std.debug.print("POSITIONED_IMAGE_GUARD reason=source_range_or_depth\n", .{});
+            return false;
+        }
         const body = tracked.bytes[tag.end..pair.inner_end];
         var children: ir.InlineIterator = .{ .input = body, .renderer_boundaries = true, .link_trail = self.context.link_trail };
         const child = children.next() orelse return false;
@@ -14729,8 +14840,13 @@ pub const Renderer = struct {
         const current = try self.nativeSourceClassQuery(tag, profile, element, effective.native_inline_motion);
         var query = (current orelse element).*;
         try self.inlineBoxAuthoredSelectorFacts(tag, &query);
-        const peers = if (current != null) try self.authoredPrefixClasses(self.native_source_class_range.?, tracked.bytes[at..pair.end], null) else null;
-        defer if (peers) |owned| self.a.free(owned);
+        const prefix = if (current != null) try self.authoredPrefixClasses(self.native_source_class_range.?, tracked.bytes[at..pair.end], null) else null;
+        defer if (prefix) |owned| self.a.free(owned);
+        // Current source/profile custody above is mandatory; never mint a
+        // clean island from unknown missing-dependency metadata.
+        const refined = if (current != null) try self.positionedImageLocalClasses(self.native_source_class_range.?, tracked.bytes[at..pair.end], prefix) else null;
+        defer if (refined) |owned| self.a.free(owned);
+        const peers = if (refined) |owned| owned else prefix;
         const absence: ?table_style_profile.InlineImageSourceAbsence = if (current) |node| .{
             .classes = node.complete_ancestor_classes.?, .ids = node.complete_ancestor_ids,
             .no_sup_sub = no_script, .local_ancestor_classes = peers,
@@ -143236,6 +143352,24 @@ test "IT Inglese160 preserves the literal Han reading only after a linked table 
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     try Control.run(arena.allocator());
+}
+
+
+test "positioned image disjoint span inventory preserves ancestors and opaque source" {
+    const a = std.testing.allocator;
+    const page = "<span class='earlier'><span>(label)</span></span><div class='ancestor'>ICON</div><span class='later'>[[:A|B]]</span>";
+    const at = std.mem.indexOf(u8, page, "ICON").?;
+    const classes = (try Renderer.disjointSpanQueryClasses(a, page, at, at + 4, null)).?;
+    defer a.free(classes);
+    try std.testing.expect(!table_style_profile.Profile.hasClass(classes, "earlier"));
+    try std.testing.expect(!table_style_profile.Profile.hasClass(classes, "later"));
+    try std.testing.expect(table_style_profile.Profile.hasClass(classes, "ancestor"));
+    const enclosing = "<span class='keep' style='line-height:2;text-decoration:underline'>ICON</span>";
+    const inside = std.mem.indexOf(u8, enclosing, "ICON").?;
+    try std.testing.expect((try Renderer.disjointSpanQueryClasses(a, enclosing, inside, inside + 4, null)) == null);
+    for ([_][]const u8{ "<span>x</span bad>", "<span/>", "<span>x", "<!--x-->", "<div>x</div>", "[[A|B]]", "[[:A|<span>B</span>]]", "x\ny", "{{x}}" }) |bad|
+        try std.testing.expect(!Renderer.disjointSpanBodyClosed(bad));
+    try std.testing.expect(Renderer.disjointSpanBodyClosed("<span>(</span><span>Kom</span><span>)</span>"));
 }
 
 // Synthetic eligibility control, not an authenticated original page or registry.
