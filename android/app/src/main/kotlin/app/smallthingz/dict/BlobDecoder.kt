@@ -19,7 +19,8 @@ object BlobDecoder {
         val ownerGeometry = magicVersion == 89 || extendedFeatures
         val ownerGeometryFlags = if (cellForegroundHeader) r.u32().also {
             // Retain the implemented lower-word union; held Figure capabilities stay unknown.
-            require(it and 0x7f0000L != 0L && it and 0x7ff3ffL == it &&
+            // Caption disclosure uses global bit 31; no other high-bit allocation.
+            require(it and 0x807f0000L != 0L && it and 0x807ff3ffL == it &&
                 (it and 0x4a0000L == 0L || it and 4L != 0L) &&
                 (it and 32768L == 0L || it and 16384L != 0L && it and 1L != 0L)) {
                 "Invalid wide presentation feature flags"
@@ -33,6 +34,7 @@ object BlobDecoder {
         } else 0
         val positionedContainers = ownerGeometryFlags and 256 != 0
         r.ownerGeometry = ownerGeometry
+        r.tableCaptionDisclosures = cellForegroundHeader && ownerGeometryFlags and Int.MIN_VALUE != 0
         r.cellForegrounds = ownerGeometryFlags and 0x10000 != 0
         r.atomicAutoLayouts = ownerGeometryFlags and 0x20000 != 0
         r.rubyAnnotationMargins = ownerGeometryFlags and 0x40000 != 0
@@ -215,6 +217,7 @@ object BlobDecoder {
         require(r.resolvedStyleBorders == r.hasResolvedStyleBorder) { "Resolved style border feature does not match payload" }
         require(r.tableBottomAlignment == r.hasTableBottomAlignment) { "Table bottom alignment feature does not match payload" }
         require(r.inlineBoxBottomAlignment == r.hasInlineBoxBottomAlignment) { "Inline box bottom feature does not match payload" }
+        require(r.tableCaptionDisclosures == r.hasTableCaptionDisclosure) { "Table caption disclosure feature does not match payload" }
         require(!r.buffer.hasRemaining()) { "Trailing presentation data" }
         val entry = Entry(title, display, kind, language, code, styledSections, navigationReferences, preamble, media,
             etymologySections = etymologySections.toSet(), organization = organization.takeIf { r.containers },
@@ -240,6 +243,8 @@ object BlobDecoder {
         var citationNavigation = false
         var hasCitationNavigation = false
         var ownerGeometry = false
+        var tableCaptionDisclosures = false
+        var hasTableCaptionDisclosure = false
         var cellForegrounds = false
         var hasCellForeground = false
         var atomicAutoLayouts = false
@@ -1453,10 +1458,18 @@ object BlobDecoder {
         private fun table(depth: Int): Table? = positionedRoot {
             val tableFlags = byte()
             if (tableFlags == 0) return@positionedRoot null
+            // Exact WHOLE byte 0x40, not an OR-able modifier of ordinary 1 or legacy 0x41.
+            val captionDisclosureOwner = tableFlags == 0x40
+            if (captionDisclosureOwner) {
+                require(tableCaptionDisclosures && containerFonts) { "Table caption disclosure requires DPRa bit 31" }
+                require(remainingItems > 0) { "Table caption disclosure exceeds the presentation budget" }
+                remainingItems--
+                hasTableCaptionDisclosure = true
+            }
             val hiddenRows = tableFlags and 0x20 != 0
-            val disclosureOwner = tableFlags and 0x40 != 0
+            val disclosureOwner = !captionDisclosureOwner && tableFlags and 0x40 != 0
             require(!disclosureOwner || containerFonts && tableFlags == 0x41) { "Disclosure requires an ordinary table" }
-            val baseFlags = tableFlags and 0x60.inv()
+            val baseFlags = if (captionDisclosureOwner) 1 else tableFlags and 0x60.inv()
             require(!hiddenRows || containerFonts) { "Table row visibility requires M" }
             require(baseFlags == 1 || containerFonts && (baseFlags == 3 || baseFlags == 5) ||
                 tableFloatClears && baseFlags == 13 || tableScrollPairs && baseFlags == 7 ||
@@ -1490,6 +1503,9 @@ object BlobDecoder {
                 Cell(content, header, cols, rowspan, background, child, blocks, cellStyle())
             } }
             val style = tableStyle(); val rich = captionBlocks(caption, depth)
+            // No tag or tail at all on unmarked Tables, including absent and legacy header owners.
+            val captionDisclosure = if (captionDisclosureOwner)
+                TableCaptionDisclosure(presence(), string(), string()) else null
             val paired = baseFlags == 7
             val intrinsic = baseFlags == 19
             val blockViewport = if (tableFlags and 2 != 0) tableBlockViewport(paired, intrinsic) else null
@@ -1514,7 +1530,8 @@ object BlobDecoder {
                 val modes = List(rows.size) { TableRowMode.entries.getOrNull(byte()) ?: error("Invalid disclosure row mode") }
                 TableDisclosure(headerRow, headerCell, modes, collapsed, expand, collapse, category)
             }
-            Table(caption, rows, geometry, style, rich, blockViewport, floatViewport, rowsHiddenMaxWidthPx, disclosure).also { tableGrid(it) }
+            Table(caption, rows, geometry, style, rich, blockViewport, floatViewport, rowsHiddenMaxWidthPx,
+                disclosure, captionDisclosure).also { tableGrid(it) }
         }
         fun block(tableDepth: Int = 0): Block {
             val kind = enum(if (containers) kinds else kinds.dropLast(1)); val depth = byte(); val level = byte()
