@@ -13,6 +13,22 @@ from source_definition_audit import (SourceDefinitions, compiled_emphasis, compi
 
 
 class SourceDefinitionTests(unittest.TestCase):
+
+
+    def test_zhuang_definitions_preserve_literal_dots(self):
+        body = '==Cuengh==\n# .\n# ...\n# [[]]\n# {{unexpanded}}'
+        # A template elsewhere can change section ownership.
+        self.assertEqual(list(definitions(body, 'Dwzgoz', {'Cuengh'})), [])
+        literal_body = body.removesuffix('\n# {{unexpanded}}')
+        expected = list(definitions(literal_body, 'Dwzgoz', {'Cuengh'}))
+        self.assertEqual(expected, [('Cuengh', 2, '#', '.', (), None),
+                                    ('Cuengh', 3, '#', '...', (), None)])
+        for text in ('.', '...'):
+            self.assertEqual(compiled_line([dict(kind='text', text=text)]), (text, ()))
+        self.assertNotEqual(compiled_line([dict(kind='text', text='…')]), ('...', ()))
+        for outside in ('', '  ', '..', '----', '[[]]', '{{template}}'):
+            self.assertIsNone(source_line(outside, 'Dwzgoz'))
+
     def test_main_namespace_case_controls_the_jiawu_link_in_the_dump(self):
         self.assertIsNone(simple_line('[[e\u0301]]', 'é', case_sensitive_titles=True))
         self.assertIsNone(simple_line('[[Jiawu]]', 'Jiawu', case_sensitive_titles=True))
