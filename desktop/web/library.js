@@ -1,4 +1,4 @@
-import {decode,decodeAlias} from './blob.js';
+import {aliasTargetIndexKey,decode,decodeAlias} from './blob.js';
 import {sha256} from '@noble/hashes/sha2.js';
 
 // Edition provenance is external to DAL1. Unnamed imports remain independent.
@@ -152,9 +152,10 @@ export async function readEntry(dictionaries,hit,load) {
   if(owner.id!==context.id&&(!edition||group(context)!==edition||context.metadata.kind!==alias.source_kind))throw Error('Alias selection belongs to a different dictionary');
   if(!alias.target_kind)return source.entry;
   const followed=(entry,navigation=context.id)=>({...entry,source_title:entry.kind==='alias'?entry.source_title:alias.target_title,navigation_context:navigation,redirect:{source_title:alias.source_title,target_title:alias.target_title,fragment:alias.fragment,followed:true}});
+  const targetKey = aliasTargetIndexKey(alias);
   // Read the direct alias target as a compiled page; never recurse through it.
   for(const d of dictionaries)if(d.metadata.kind==='alias'&&(d.id===owner.id||(edition&&group(d)===edition))){
-    const target=d.rows.find(r=>r.source_kind===alias.target_kind&&r.title===alias.target_key);
+    const target = findRecord(d.rows, targetKey);
     if(target){
       const value=await read(d,target),next=value.alias;
       if(next.source_namespace!==alias.target_namespace||next.source_kind!==alias.target_kind||next.source_title!==alias.target_title||next.source_key!==alias.target_key)throw Error('Invalid compiled alias target identity');

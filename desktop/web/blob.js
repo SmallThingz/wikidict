@@ -872,6 +872,11 @@ export function decode(bytes, metadata) {
   require(p===bytes.length,'Trailing presentation data');return entry;
 }
 
+// DAL1 indexes aliases by their source kind and namespace-local key.
+export function aliasTargetIndexKey(alias) {
+  return (kinds.indexOf(alias.target_kind) + 1) + '\t' + alias.target_key;
+}
+
 export function decodeAlias(bytes, rawKey) {
   const invalid='Invalid compiled alias';
   require(bytes.length>=15 && utf8.decode(bytes.subarray(0,4))==='DAL1',invalid);
