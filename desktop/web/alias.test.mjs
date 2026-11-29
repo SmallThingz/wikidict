@@ -121,3 +121,26 @@ test('collisions, cycles, target identity mismatches and feature-to-main aliases
  const toMainAlias=await read(all,exact(views,{title:'Target',context:'a'}));assert.equal(toMainAlias.title,'A');assert.equal(toMainAlias.redirect.followed,true);assert.equal(toMainAlias.alias.target_title,'B');
  assert.throws(()=>collections([cases,{...cases,id:'duplicate'}]),/Duplicate/);
 });
+
+test('record reads use UTF-8 order and logarithmic row probes', async () => {
+  const titles = Array.from({length: 1024}, (_, i) => 'word' + String(i).padStart(4, '0'));
+  titles.push('e\u0301', 'é', '\ue000', '\uffff', '𐀀', '𐀁', '😀', '😀a');
+  const records = titles.map(title => [title, presentation('Entry ' + title)]);
+  const member = await dictionary('d', 'words.wikblb', dictionaryBlob(1, records));
+  let probes = 0;
+  member.rows = new Proxy(member.rows, {get(rows, key) {
+    if (typeof key === 'string' && /^\d+$/.test(key)) probes++;
+    return rows[key];
+  }});
+  for (const title of ['word0000', 'word1023', ...titles.slice(1024)]) {
+    probes = 0;
+    const entry = await read([member], {dictionary: 'd', title});
+    assert.equal(entry.sections[0].blocks[0].spans[0].text, 'Entry ' + title);
+    assert.ok(probes <= 11, title + ' needed ' + probes + ' probes');
+  }
+  for (const title of ['', 'word1024', '\uf8ff', '𐀂', '😀b', '\ud800']) {
+    probes = 0;
+    await assert.rejects(read([member], {dictionary: 'd', title}), /Word not found/);
+    assert.ok(probes <= 11);
+  }
+});

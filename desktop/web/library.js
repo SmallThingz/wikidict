@@ -15,6 +15,31 @@ export function validatePublicationName(name,metadata) {
   if(publicationName.exec(name)[3]!==expected)throw Error('Dictionary filename does not match its compiled header');
 }
 const rawKey=row=>row.raw_key??row.title;
+// buildIndex verifies bytewise UTF-8 order before persisting the rows. JavaScript
+// strings use UTF-16, whose default order differs for supplementary characters.
+function compareRecordKeys(left, right) {
+  const limit = Math.min(left.length, right.length);
+  for (let i = 0; i < limit; i++) {
+    const a = left.codePointAt(i);
+    const b = right.codePointAt(i);
+    if (a !== b) return a - b;
+    if (a > 0xffff) i++;
+  }
+  return left.length - right.length;
+}
+
+function findRecord(rows, key) {
+  if (typeof key !== 'string') return undefined;
+  let lo = 0, hi = rows.length;
+  while (lo < hi) {
+    const mid = lo + ((hi - lo) >>> 1);
+    const row = rows[mid];
+    const order = compareRecordKeys(rawKey(row), key);
+    if (order === 0) return row;
+    if (order < 0) lo = mid + 1;
+    else hi = mid;
+  }
+}
 const group=d=>publicationGroup(d.name);
 function makeHit(owner,row,context,sourceEdition=group(context)?.split('/')[0]||null) {
   return {dictionary:owner.id,context:context.id,raw_key:rawKey(row),title:row.title,
@@ -102,7 +127,7 @@ export async function readEntry(dictionaries,hit,load) {
   if(!owner)throw Error('Dictionary was removed');
   const context=dictionaries.find(d=>d.id===(hit.context||hit.dictionary));
   if(!context)throw Error('Selected dictionary was removed');
-  const row=owner.rows.find(r=>rawKey(r)===(hit.raw_key??hit.title));
+  const row=findRecord(owner.rows,hit.raw_key??hit.title);
   if(!row)throw Error('Word not found');
   const read=async(d,r)=>{
     const bytes=await load(d,r);
@@ -138,6 +163,6 @@ export async function readEntry(dictionaries,hit,load) {
     target=candidates[0];
   }
   if(!target)return source.entry;
-  const targetRow=target.rows.find(r=>r.title===alias.target_key);
+  const targetRow=findRecord(target.rows,alias.target_key);
   return targetRow?followed((await read(target,targetRow)).entry,target.id):source.entry;
 }
