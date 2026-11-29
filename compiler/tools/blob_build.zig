@@ -21947,7 +21947,7 @@ fn idRootFontReadManifest(io: std.Io, a: std.mem.Allocator, selection: IdRootFon
 }
 fn capturedWriterIdRootFontSelection(request: CapturedWriterRequest, origin: CapturedWriterSourceOrigin) !?IdRootFontSelection {
     const fresh = request.id_root_font_input orelse return origin.id_root_font_input;
-    return fresh.forReplay(origin.id_root_font_input, request.schema,
+    return try fresh.forReplay(origin.id_root_font_input, request.schema,
         request.page.namespace, request.page.page_id, request.page.revision_id, request.page.title);
 }
 fn idRootFontPin(inputs: *CapturedWriterInputs, request: ?CapturedWriterRequest, file: CapturedWriterFile) !void {
