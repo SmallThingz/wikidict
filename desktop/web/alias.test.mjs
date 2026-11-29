@@ -158,3 +158,23 @@ test('exact lookup searches the sorted ordinary rows before alias overlays', asy
   assert.equal(exact(views, {title: 'missing', context: 'words'}), null);
   assert.equal(ordinaryScans, 0);
 });
+
+test('a direct alias target uses its typed physical key and stops after one hop', async () => {
+  const records = Array.from({length: 1024}, (_, i) => {
+    const title = 'alias' + String(i).padStart(4, '0');
+    return ['1\t' + title, aliasPayload({source: title, target: 'alias1023'})];
+  });
+  records.push(['2\talias1023', aliasPayload({source: 'Thesaurus:alias1023', sourceKind: 2})]);
+  const owner = await dictionary('aliases', 'aliases.wikblb', dictionaryBlob(8, records));
+  const rows = owner.rows;
+  let probes = 0;
+  owner.rows = new Proxy(rows, {get(target, key) {
+    if (typeof key === 'string' && /^\d+$/.test(key)) probes++;
+    return target[key];
+  }});
+  const value = await read([owner], {dictionary: owner.id, title: 'alias0000', raw_key: '1\talias0000'});
+  assert.equal(value.title, 'alias1023');
+  assert.equal(value.redirect.followed, true);
+  assert.equal(value.kind, 'alias');
+  assert.ok(probes <= 24, 'needed ' + probes + ' alias row reads');
+});
