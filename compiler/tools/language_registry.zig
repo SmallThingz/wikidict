@@ -1040,6 +1040,8 @@ pub const Registry = struct {
             try self.reserveCode(code_value);
         }
 
+        var deferred_start = source.len;
+        var deferred_end = source.len;
         var mediawiki_rows = true;
         var lines = std.mem.splitScalar(u8, source, '\n');
         while (lines.next()) |line| {
@@ -1053,6 +1055,13 @@ pub const Registry = struct {
             }
             if (line.len == 0) continue;
             if (line[0] == '#') {
+                // Aliases, headings and reviewed markers have distinct precedence.
+                // Replay only the input range containing these deferred directives.
+                if (std.mem.startsWith(u8, line, "# local-") or std.mem.startsWith(u8, line, "# reviewed-alias")) {
+                    const start = @intFromPtr(line.ptr) - @intFromPtr(source.ptr);
+                    deferred_start = @min(deferred_start, start);
+                    deferred_end = start + line.len;
+                }
                 const boundary_marker = "# local-language-boundary\t";
                 if (std.mem.eql(u8, line, "# local-language-boundary")) return error.InvalidLanguageRegistry;
                 if (std.mem.startsWith(u8, line, boundary_marker)) {
@@ -1116,7 +1125,8 @@ pub const Registry = struct {
             if (mediawiki_rows) try self.recordPreferredCapitalization(&preferred_upper, preferred);
         }
         // Ordinary aliases and canonical ownership must be installed before local directives.
-        var local_lines = std.mem.splitScalar(u8, source, '\n');
+        const deferred = source[deferred_start..deferred_end];
+        var local_lines = std.mem.splitScalar(u8, deferred, '\n');
         while (local_lines.next()) |line| {
             const marker = "# local-alias\t";
             if (!std.mem.startsWith(u8, line, marker)) continue;
@@ -1127,7 +1137,7 @@ pub const Registry = struct {
         }
         // A reviewed heading can trust only an exact pre-existing unique label.
         // Resolve after all ordinary rows, independently of directive placement.
-        var heading_lines = std.mem.splitScalar(u8, source, '\n');
+        var heading_lines = std.mem.splitScalar(u8, deferred, '\n');
         while (heading_lines.next()) |line| {
             const marker = "# local-heading\t";
             if (!std.mem.startsWith(u8, line, marker)) continue;
@@ -1136,7 +1146,7 @@ pub const Registry = struct {
             const label = fields.next().?;
             try self.trustLocalHeading(code_value, label);
         }
-        var reviewed_lines = std.mem.splitScalar(u8, source, '\n');
+        var reviewed_lines = std.mem.splitScalar(u8, deferred, '\n');
         while (reviewed_lines.next()) |line| {
             if (std.mem.eql(u8, line, "# reviewed-alias")) return error.InvalidLanguageRegistry;
             if (std.mem.startsWith(u8, line, "# reviewed-alias\t")) try self.addReviewedMarker(line);
@@ -3100,6 +3110,26 @@ test "AZ declaration aliases stay ordinary and conflicting source aliases remain
     try std.testing.expect(r.resolveTrusted("Conflicted dili") == null);
     try std.testing.expect(r.resolve("Adjective") == null);
     try std.testing.expect(r.resolve("Synonyms") == null);
+}
+
+test "deferred registry directives preserve mixed order and input boundaries" {
+    const a = std.testing.allocator;
+    var registry = Registry.empty(a);
+    defer registry.deinit();
+    try std.testing.expectError(error.InvalidLanguageRegistry, registry.addTsv(
+        "# local-heading\tceb\tOrdinary\n" ++
+            "ceb\tCebuano\tOrdinary\n" ++
+            "# unrelated comment\n" ++
+            "cts\tNorthern Catanduanes Bikol\n" ++
+            "# local-alias\tcts\tOrdinary",
+    ));
+    // The later conflicting alias must take effect before the earlier heading.
+    try std.testing.expect(registry.resolveTrusted("Ordinary") == null);
+    try std.testing.expectEqualStrings("cts", registry.local_aliases.get("Ordinary").?.?);
+    // A fresh input with no directives must not reuse the preceding range.
+    try registry.addTsv("en\tEnglish");
+    try std.testing.expectEqualStrings("en", registry.resolveTrusted("English").?.code);
+    try std.testing.expectError(error.InvalidLanguageRegistry, registry.addTsv("# reviewed-alias"));
 }
 
 test "explicit local alias directives preserve registry identity and trust" {
