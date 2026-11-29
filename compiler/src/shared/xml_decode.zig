@@ -18,12 +18,6 @@ pub fn decodeSinglePassAlloc(allocator: std.mem.Allocator, input: []const u8) ![
 }
 
 pub fn decodeInto(out: *std.ArrayList(u8), allocator: std.mem.Allocator, input: []const u8) !void {
-    if (std.mem.indexOfScalar(u8, input, '&') == null) {
-        out.items.len = 0;
-        try out.appendSlice(allocator, input);
-        return;
-    }
-
     var temp: std.ArrayList(u8) = .empty;
     defer temp.deinit(allocator);
 
@@ -44,75 +38,79 @@ pub fn decodeInto(out: *std.ArrayList(u8), allocator: std.mem.Allocator, input: 
 }
 
 pub fn decodeSinglePassInto(out: *std.ArrayList(u8), allocator: std.mem.Allocator, input: []const u8) !void {
-    if (std.mem.indexOfScalar(u8, input, '&') == null) {
-        out.items.len = 0;
-        try out.appendSlice(allocator, input);
-        return;
-    }
     _ = try decodePass(out, allocator, input);
 }
 
 fn decodePass(out: *std.ArrayList(u8), allocator: std.mem.Allocator, input: []const u8) !bool {
     out.items.len = 0;
-    var i: usize = 0;
-    var changed = false;
-    while (i < input.len) {
-        if (input[i] != '&') {
-            try out.append(allocator, input[i]);
-            i += 1;
-            continue;
-        }
-
-        var semi = i + 1;
-        while (semi < input.len and (std.ascii.isAlphanumeric(input[semi]) or input[semi] == '#')) : (semi += 1) {}
-        if (semi == i + 1 or semi >= input.len or input[semi] != ';') {
-            try out.append(allocator, input[i]);
-            i += 1;
-            continue;
-        }
-
-        const entity = input[i + 1 .. semi];
-        if (entity.len == 0) {
-            changed = true;
-            i = semi + 1;
-            continue;
-        }
-
-        if (try decodeEntity(out, allocator, entity)) {
-            changed = true;
-            i = semi + 1;
-            continue;
-        }
-
-        try out.appendSlice(allocator, input[i .. semi + 1]);
-        i = semi + 1;
+    var literal_start: usize = 0;
+    var cursor = std.mem.findScalar(u8, input, '&') orelse {
+        try out.appendSlice(allocator, input);
+        return false;
+    };
+    while (cursor < input.len) {
+        const amp = if (input[cursor] == '&') cursor else std.mem.findScalarPos(u8, input, cursor + 1, '&') orelse break;
+        cursor = amp + 1;
+        const rest = input[cursor..];
+        var numeric_buffer: [4]u8 = undefined;
+        var consumed: usize = undefined;
+        const value: []const u8 = value: {
+            // Match the common XML spellings including their terminators.
+            const common: ?[]const u8 = if (rest.len == 0) null else switch (rest[0]) {
+                'q' => if (std.mem.startsWith(u8, rest, "quot;")) "\"" else null,
+                'a' => if (std.mem.startsWith(u8, rest, "amp;")) "&" else if (std.mem.startsWith(u8, rest, "apos;")) "'" else null,
+                'l' => if (std.mem.startsWith(u8, rest, "lt;")) "<" else null,
+                'g' => if (std.mem.startsWith(u8, rest, "gt;")) ">" else null,
+                else => null,
+            };
+            if (common) |text| {
+                consumed = switch (text[0]) {
+                    '<', '>' => 3,
+                    '&' => 4,
+                    else => 5,
+                };
+                break :value text;
+            }
+            // Numeric references may contain arbitrarily many leading zeroes.
+            if (std.mem.startsWith(u8, rest, "#") or std.mem.startsWith(u8, rest, "amp#")) {
+                var semi: usize = 0;
+                while (semi < rest.len and (std.ascii.isAlphanumeric(rest[semi]) or rest[semi] == '#')) : (semi += 1) {}
+                if (semi == rest.len or rest[semi] != ';') continue;
+                consumed = semi + 1;
+                const digits = if (rest[0] == '#') rest[1..semi] else rest[4..semi];
+                const hex = digits.len > 0 and (digits[0] == 'x' or digits[0] == 'X');
+                const cp = if (hex) std.fmt.parseInt(u21, digits[1..], 16) catch continue else std.fmt.parseInt(u21, digits, 10) catch continue;
+                const n = std.unicode.utf8Encode(cp, &numeric_buffer) catch continue;
+                break :value numeric_buffer[0..n];
+            }
+            if (rest.len < 3 or !std.ascii.isAlphabetic(rest[0]) or !std.ascii.isAlphabetic(rest[1])) continue;
+            const limit = @min(rest.len, html_entities.max_spelling_len + 1);
+            const semi = entityEnd(rest[0..limit]) orelse continue;
+            consumed = semi + 1;
+            break :value html_entities.lookupNamedEntity(rest[0..semi]) orelse {
+                // An unrecognized spelling is literal. Resume at an embedded
+                // ampersand if it begins a separate reference.
+                cursor += std.mem.findScalar(u8, rest[0..semi], '&') orelse consumed;
+                continue;
+            };
+        };
+        if (amp != literal_start) try out.appendSlice(allocator, input[literal_start..amp]);
+        try out.appendSlice(allocator, value);
+        cursor += consumed;
+        literal_start = cursor;
     }
-    return changed;
+    try out.appendSlice(allocator, input[literal_start..]);
+    return literal_start != 0;
 }
 
-fn decodeEntity(out: *std.ArrayList(u8), allocator: std.mem.Allocator, entity: []const u8) !bool {
-    if (std.mem.startsWith(u8, entity, "amp#")) {
-        return decodeEntity(out, allocator, entity[3..]);
-    }
-
-    if (entity[0] == '#') {
-        const codepoint = if (entity.len >= 2 and (entity[1] == 'x' or entity[1] == 'X'))
-            std.fmt.parseInt(u21, entity[2..], 16) catch return false
-        else
-            std.fmt.parseInt(u21, entity[1..], 10) catch return false;
-        var buf: [4]u8 = undefined;
-        const len = std.unicode.utf8Encode(codepoint, &buf) catch return false;
-        try out.appendSlice(allocator, buf[0..len]);
-        return true;
-    }
-
-    const replacement = lookupNamedEntity(entity) orelse return false;
-    try out.appendSlice(allocator, replacement);
-    return true;
-}
-
-fn lookupNamedEntity(entity: []const u8) ?[]const u8 {
-    return html_entities.lookupNamedEntity(entity);
+// Most names end in the first eight bytes. Use a fixed-width comparison
+// even on short windows where the general slice search selects a scalar loop.
+inline fn entityEnd(window: []const u8) ?usize {
+    if (window.len < 8) return std.mem.findScalar(u8, window, ';');
+    const block: @Vector(8, u8) = window[0..8].*;
+    const delimiters = block == @as(@Vector(8, u8), @splat(';'));
+    if (std.simd.firstTrue(delimiters)) |i| return i;
+    return std.mem.findScalarPos(u8, window, 8, ';');
 }
 
 test "decode xml entities" {
@@ -155,4 +153,20 @@ test "decode xml entities single pass preserves literal encoded entity text" {
     const got = try decodeSinglePassAlloc(std.testing.allocator, "&amp;quot; &amp;amp; &amp;#169;");
     defer std.testing.allocator.free(got);
     try std.testing.expectEqualStrings("&quot; &amp; &#169;", got);
+}
+
+test "decode copies literal runs across scan boundaries and preserves malformed references" {
+    const prefix = "é" ++ @as([127]u8, @splat('z'));
+    const input = prefix ++ "&unknown;&amp;&bad# &lt;" ++ prefix ++ "&";
+    const got = try decodeSinglePassAlloc(std.testing.allocator, input);
+    defer std.testing.allocator.free(got);
+    try std.testing.expectEqualStrings(prefix ++ "&unknown;&&bad# <" ++ prefix ++ "&", got);
+}
+
+test "numeric XML references can exceed the longest named entity without accepting separators" {
+    const zeroes = @as([64]u8, @splat('0'));
+    const input = "&#" ++ zeroes ++ "65;&amp#x41;&#6_5;&#x+41;&&bogus&amp;";
+    const got = try decodeSinglePassAlloc(std.testing.allocator, input);
+    defer std.testing.allocator.free(got);
+    try std.testing.expectEqualStrings("AA&#6_5;&#x+41;&&bogus&", got);
 }
