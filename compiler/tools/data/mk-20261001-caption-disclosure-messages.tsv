@@ -1,0 +1,7 @@
+# wikidict-interface-messages-v1
+# wiki	mkwiktionary
+# dump-date	20261001
+# content-language	mk
+mk	collapsible-collapse	V	собери
+mk	collapsible-expand	V	прикажи
+# source	MediaWiki 1.47.0-wmf.22 languages/i18n/mk.json

@@ -2647,7 +2647,7 @@ pub const Kind = enum { paragraph, blank, definition, example, quotation, list_i
 pub const TableGeometry = @import("blob_encoder").presentation_types.TableGeometry;
 pub const Cell = struct { box_height: ?presentation_types.CellBoxHeight = null, table_viewport_source: ?Renderer.TableViewportCellScope = null, line_context_state: ?Renderer.CellLineContextState = null, figure_font_source: ?*const Renderer.FigureWikiCellFontSource = null, css_ancestor_classes: []const u8 = "", style_font_unresolved: bool = false, style_unresolved: bool = false, style: ?presentation_types.CellStyle = null, spans: []const Span, header: bool = false, colspan: u16 = 1, rowspan: u16 = 1, background: ?[]const u8 = null, nested_table: ?Table = null, blocks: ?[]const Block = null };
 pub const Row = struct { cells: []const Cell };
-pub const Table = struct { principal_viewport: ?*const presentation_types.TablePrincipalViewport = null, block_viewport: ?*const presentation_types.TableBlockViewport = null, float_viewport: ?presentation_types.TableFloatViewport = null, style: ?presentation_types.TableStyle = null, caption: []const Span = &.{}, caption_blocks: ?[]const Block = null, rows: []const Row, geometry: ?TableGeometry = null };
+pub const Table = struct { caption_disclosure: ?presentation_types.TableCaptionDisclosure = null, principal_viewport: ?*const presentation_types.TablePrincipalViewport = null, block_viewport: ?*const presentation_types.TableBlockViewport = null, float_viewport: ?presentation_types.TableFloatViewport = null, style: ?presentation_types.TableStyle = null, caption: []const Span = &.{}, caption_blocks: ?[]const Block = null, rows: []const Row, geometry: ?TableGeometry = null };
 pub const FigureContent = presentation_types.FigureContentFor(Span);
 pub const Figure = struct {
     intrinsic_size: ?presentation_types.FigureIntrinsicSize = null,
@@ -47173,7 +47173,7 @@ pub const Renderer = struct {
                         self.isolated_inline_table_opening = if (grid_tail == null and self.isolatedTableLine(input, wrapper_source, tag, pair)) wrapper_source[0..tag.end] else null;
                         defer self.isolated_inline_table_opening = previous_inline_table;
                         var fostered: std.ArrayList(Block) = .empty;
-                        if (try self.htmlTable(wrapper_source[tag.end..pair.inner_end], &fostered, false, try self.htmlLanguageDirection(tag, self.blockParentWithNativeMotion()), try self.tableCellBackground(tag, null), htmlNestedGridAdmissionWithStyles(tag, wrapper_source[tag.end..pair.inner_end], self.context.table_styles != null), tag, self.body_formatting_attributes.text_align, self.cellNativeFlowContext(inherited_formatting))) |parsed_table| {
+                        if (try self.htmlTable(wrapper_source[tag.end..pair.inner_end], &fostered, false, try self.htmlLanguageDirection(tag, self.blockParentWithNativeMotion()), try self.tableCellBackground(tag, null), htmlNestedGridAdmissionWithStyles(tag, wrapper_source[tag.end..pair.inner_end], self.context.table_styles != null), tag, self.body_formatting_attributes.text_align, self.cellNativeFlowContext(inherited_formatting), null)) |parsed_table| {
                             var table_value = parsed_table;
                             const feature = try self.htmlSwatchFeature(tag, wrapper_source[tag.end..pair.inner_end], table_value, fostered.items);
                             if (feature != null and presentation_types.tableStyleIsInline(table_value.style)) self.declineInlineTable(&table_value);
@@ -51942,7 +51942,7 @@ pub const Renderer = struct {
                     if (htmlNestedChild(body)) |child| {
                         var child_fostered: std.ArrayList(Block) = .empty;
                         defer child_fostered.deinit(self.a);
-                        nested_table = (try self.htmlTable(child.body, &child_fostered, false, try self.htmlLanguageDirection(child.tag, cell_style), resolved_cell.background, .{ .tag = child.tag, .depth = grid.depth + 1 }, child.tag, self.body_formatting_attributes.text_align, self.cell_line_context.?)) orelse unreachable;
+                        nested_table = (try self.htmlTable(child.body, &child_fostered, false, try self.htmlLanguageDirection(child.tag, cell_style), resolved_cell.background, .{ .tag = child.tag, .depth = grid.depth + 1 }, child.tag, self.body_formatting_attributes.text_align, self.cell_line_context.?, null)) orelse unreachable;
                         std.debug.assert(child_fostered.items.len == 0);
                         break :scoped &.{};
                     }
@@ -52047,7 +52047,7 @@ pub const Renderer = struct {
         return input[icon_start..icon.end];
     }
 
-    fn htmlTable(self: *Renderer, input: []const u8, fostered: *std.ArrayList(Block), defer_zero_rowspans: bool, original_style: Style, table_background: ?[]const u8, nested_grid: ?HtmlNestedGrid, opening: ?syntax.Tag, inherited_alignment: ?presentation_types.CellTextAlign, parent_cell_context: CellNativeContext) Error!?Table {
+    fn htmlTable(self: *Renderer, input: []const u8, fostered: *std.ArrayList(Block), defer_zero_rowspans: bool, original_style: Style, table_background: ?[]const u8, nested_grid: ?HtmlNestedGrid, opening: ?syntax.Tag, inherited_alignment: ?presentation_types.CellTextAlign, parent_cell_context: CellNativeContext, caption_seen: ?*bool) Error!?Table {
         const previous_literal_html_table = self.literal_html_table;
         self.literal_html_table = if (opening) |tag| self.prepareLiteralHtmlTable(tag, input) else null;
         const notice_icon = if (opening) |tag| self.vediNoticeIconOpening(tag, input) else null;
@@ -52102,6 +52102,9 @@ pub const Renderer = struct {
                 continue;
             };
             pos = tag.end;
+            if (!tag.closing and tag.is("caption")) {
+                if (caption_seen) |observed| observed.* = true;
+            }
             if (!tag.closing and !tag.self_closing and
                 oneOf(tag.name, &.{ "tr", "caption", "td", "th" }) and
                 try self.htmlDisplayNone(tag))
@@ -52841,6 +52844,51 @@ pub const Renderer = struct {
 
     // start is the existing body position AFTER the opening line. Only the
     // separate physical opening_start may lend original root-table evidence.
+    fn wikiTableCaptionDisclosure(
+        self: *Renderer,
+        opening: syntax.Tag,
+        source: []const u8,
+        owner_source: []const u8,
+        value: Table,
+        single_wiki_caption: bool,
+    ) Error!?presentation_types.TableCaptionDisclosure {
+        if (self.context.observe_structure_only or self.rejection_probe_scope) return null;
+        const namespaces = self.context.namespace_catalog orelse return null;
+        const mk_defaults = namespaces.datedMkCaptionDisclosure();
+        if (!mk_defaults) {
+            // Only the one complete archived literal may own the BEW caption action.
+            // An injected copy, or a transformed or recovered table, supplies no evidence.
+            const table_bytes = std.mem.trimEnd(u8, source, "\r\n");
+            for (namespaces.bew_caption_disclosure_sources) |binding| {
+                if (std.mem.eql(u8, self.context.title, binding.title) and
+                    std.mem.eql(u8, table_bytes, binding.literal_table) and
+                    std.mem.count(u8, owner_source, binding.literal_table) == 1) break;
+            } else return null;
+        }
+        const classes = (try self.semanticAttribute(opening, "class")) orelse return null;
+        if (!genericDisclosureClass(classes, "mw-collapsible")) return null;
+        if (!mk_defaults and !genericDisclosureClass(classes, "mw-collapsed")) return null;
+        // Bind the action to this completed table and its one physical caption.
+        // The first-row and custom-control variants have different owners.
+        const labels = namespaces.table_caption_disclosure_labels;
+        if (labels == null or !single_wiki_caption or self.typed_table_depth != 1 or self.in_reference or self.in_template_literal_scope or
+            value.principal_viewport != null or value.block_viewport != null or value.float_viewport != null or
+            presentation_types.tableStyleIsInline(value.style) or genericDisclosureClass(classes, "sortable") or
+            (try self.semanticAttribute(opening, "data-expandtext")) != null or
+            (try self.semanticAttribute(opening, "data-collapsetext")) != null or
+            std.mem.startsWith(u8, (try self.semanticAttribute(opening, "id")) orelse "", "mw-customcollapsible-") or
+            std.mem.indexOf(u8, source, "mw-collapsible-toggle") != null)
+        {
+            self.fallbacks.unrepresented_table_caption_disclosure = true;
+            return null;
+        }
+        return .{
+            .initially_collapsed = genericDisclosureClass(classes, "mw-collapsed"),
+            .expand_label = labels.?.expand_label,
+            .collapse_label = labels.?.collapse_label,
+        };
+    }
+
     fn parseTable(self: *Renderer, source: []const u8, start: usize, opening_start: usize, swatch_background: ?[]const u8, table_background: ?[]const u8, table_style: Style, table_formatting: SpanFlags, opening: syntax.Tag, class_source_visible: bool, viewport: ?TableViewportCandidate) Error!TableResult {
         if (self.root_table_eligibility_trace) |trace| trace.observeParserEntry(source, opening_start);
         const parent_cell_context = self.cellNativeFlowContext(self.block_formatting);
@@ -52971,6 +53019,8 @@ pub const Renderer = struct {
         var caption_style = table_style;
         var caption_formatting = inherited_formatting;
         var has_caption = false;
+        var multiple_captions = false;
+        var recovered_html_caption = false;
         var pos = start;
         var body_end = input.len;
         var completed_close: ?[]const u8 = null;
@@ -53083,6 +53133,7 @@ pub const Renderer = struct {
                 }
                 try self.appendWikiTableFosteredCopy(&caption_source, &caption_copies, tracked, caption_content.text);
                 caption_pending = true;
+                multiple_captions = multiple_captions or has_caption;
                 has_caption = true;
             } else if (line.len != 0 and (line[0] == '!' or line[0] == '|')) {
                 try self.finishWikiTableCaption(&caption, &caption_blocks, &caption_source, &caption_copies, &caption_pending, caption_style, caption_formatting);
@@ -53249,7 +53300,9 @@ pub const Renderer = struct {
                 swatch_allowed = false;
                 // A trailing malformed caption must not leave partial effects
                 // from this row fragment or the preceding fostered source.
-                var recover_raw_row = !htmlTableCaptionsComplete(line);
+                const complete_html_captions = htmlTableCaptionsComplete(line);
+                recovered_html_caption = recovered_html_caption or !complete_html_captions;
+                var recover_raw_row = !complete_html_captions;
                 if (!recover_raw_row) if (try self.semanticTagAt(line, 0)) |tag| {
                     if (tag.is("tr") and !tag.closing) {
                         const pair = optionalTableEnd(line, tag);
@@ -53276,7 +53329,7 @@ pub const Renderer = struct {
                     row_alignment = table_alignment;
                     row_formatting = inherited_formatting;
                 }
-                if (try self.htmlTable(line, &fostered, true, row_style, row_background, null, null, row_alignment, row_native_context)) |table| {
+                if (try self.htmlTable(line, &fostered, true, row_style, row_background, null, null, row_alignment, row_native_context, &recovered_html_caption)) |table| {
                     // Reuse the already-rendered caption, including its effects
                     // and scoped spans, in the same source order as wiki captions.
                     try self.appendRichTableCaption(&caption, &caption_blocks, table.caption, table.caption_blocks);
@@ -53337,6 +53390,14 @@ pub const Renderer = struct {
             table_value.principal_viewport = null;
             table_value.style = null;
             self.fallbacks.unresolved_table_style = self.traceUnresolvedTableStyle(true, "table.principal.completed_shape", opening.attrs);
+        }
+        if (class_source_visible and viewport == null and completed_close != null and has_caption and
+            (table_value.caption.len != 0 or table_value.caption_blocks != null) and
+            table_value.rows.len != 0 and !hidden_rows)
+        {
+            table_value.caption_disclosure = try self.wikiTableCaptionDisclosure(
+                opening, input[opening_start..pos], input, table_value, !multiple_captions and !recovered_html_caption,
+            );
         }
         const feature = if (table_value.principal_viewport == null and viewport == null and swatch_allowed and fostered.items.len == 0 and body_end != input.len) try self.swatchFeature(table_value, swatch_background, swatch_foreground) else null;
         if (completed_close) |close| {
@@ -143172,4 +143233,35 @@ test "IT Inglese160 preserves the literal Han reading only after a linked table 
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     try Control.run(arena.allocator());
+}
+
+// Synthetic eligibility control, not an authenticated original page or registry.
+test "caption disclosure requires exact source title single caption and isolated owner" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    const ns = @import("namespace_registry");
+    var registry = try ns.Registry.init(a, ns.french_test_fixture); defer registry.deinit();
+    registry.table_caption_disclosure_labels = .{ .expand_label = "Tèmprakin", .collapse_label = "Gulung" };
+    const literal = "{| class=\"mw-collapsible mw-collapsed\"\n|+ caption\n| cell\n|}";
+    registry.bew_caption_disclosure_sources = &.{.{ .title = "control", .literal_table = literal }};
+    var renderer: Renderer = .{ .a = a, .typed_table_depth = 1,
+        .context = .{ .title = "control", .namespace_catalog = &registry } };
+    const opening = syntax.tagAt("<table class=\"mw-collapsible mw-collapsed\">", 0).?;
+    const table: Table = .{ .caption = &.{.{ .text = "caption" }},
+        .rows = &.{.{ .cells = &.{.{ .spans = &.{.{ .text = "cell" }} }} }} };
+    const policy = (try renderer.wikiTableCaptionDisclosure(opening, literal, literal, table, true)).?;
+    try std.testing.expect(policy.initially_collapsed);
+    try std.testing.expectEqualStrings("Tèmprakin", policy.expand_label);
+    try std.testing.expectEqualStrings("Gulung", policy.collapse_label);
+    try std.testing.expect(try renderer.wikiTableCaptionDisclosure(opening, literal, literal, table, false) == null);
+    try std.testing.expect(try renderer.wikiTableCaptionDisclosure(opening, literal ++ "changed", literal, table, true) == null);
+    try std.testing.expect(try renderer.wikiTableCaptionDisclosure(opening, literal, literal ++ literal, table, true) == null);
+    renderer.context.title = "other";
+    try std.testing.expect(try renderer.wikiTableCaptionDisclosure(opening, literal, literal, table, true) == null);
+    renderer.context.title = "control"; renderer.typed_table_depth = 2;
+    try std.testing.expect(try renderer.wikiTableCaptionDisclosure(opening, literal, literal, table, true) == null);
+    renderer.typed_table_depth = 1; renderer.rejection_probe_scope = true;
+    try std.testing.expect(try renderer.wikiTableCaptionDisclosure(opening, literal, literal, table, true) == null);
+    renderer.rejection_probe_scope = false; registry.table_caption_disclosure_labels = null;
+    try std.testing.expect(try renderer.wikiTableCaptionDisclosure(opening, literal, literal, table, true) == null);
 }

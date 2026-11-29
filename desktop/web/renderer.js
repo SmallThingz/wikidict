@@ -18,7 +18,7 @@ function darkReadingInk(foreground,background){
   while(low<high){const mid=(low+high)>>1;if(luminance(mix(mid))>=minimum)high=mid;else low=mid+1;}
   return '#'+mix(low).map(channel=>channel.toString(16).padStart(2,'0')).join('');
 }
-import {safeURL,linkTargetParts,bookSourcesURL,validateDescriptionBody,validateDarkForeground,validateContainerBlock,validateCellMetrics,validateRuby,validateRubyOwner,validateRubySpan,validateActionGroupSpan,validateInlineBoxSpan,validateFigureIntrinsicSize,validateClippedSpan,validateAudioControl,validateWrappedHeading,validateTableDisclosure} from './validate.js';
+import {safeURL,linkTargetParts,bookSourcesURL,validateDescriptionBody,validateDarkForeground,validateContainerBlock,validateCellMetrics,validateRuby,validateRubyOwner,validateRubySpan,validateActionGroupSpan,validateInlineBoxSpan,validateFigureIntrinsicSize,validateClippedSpan,validateAudioControl,validateWrappedHeading,validateTableDisclosure,validateTableCaptionDisclosure} from './validate.js';
 import {validateColumnBreakInside,validateSourceAnchor,validateSourceAnchorDestinations} from './validate.js';
 import {validateInlineDestinationList,validateInlineDestinationEntry} from './validate.js';
 import {validateResponsiveCaptionTable,validateCellBoxHeight,validateTablePrincipalViewport} from './validate.js';
@@ -551,7 +551,7 @@ export function revealFragment(root, fragment) {
   if(inline.includes(target))return revealInlineDestination(target.label,target.text);
   for(let el=target;el&&el!==root;el=el.parentElement){
     if(el.tagName==='DETAILS')el.open=true;
-    if(el.tagName==='TR'&&el.hidden)revealTableRow.get(el)?.();
+    if(el.tagName==='TR'&&(el.hidden||el.parentElement?.hidden))revealTableRow.get(el)?.();
   }
   if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
   const clipped=target.closest('.compiled-clipped-body');
@@ -730,6 +730,10 @@ function validateRichEntry(entry){
       validateTablePrincipalViewport(value);charge();authoredCarrierCount++;
     }
     if(value.disclosure!=null){validateTableDisclosure(value);charge(1+value.rows.length);}
+    if(Object.hasOwn(value,'caption_disclosure')){
+      if(value.caption_disclosure==null||entry.presentation_version!=='DPRa')richError();
+      validateTableCaptionDisclosure(value);charge();
+    }
     if(Object.hasOwn(value,'caption_viewport')){
       if(value.caption_viewport==null||entry.presentation_version!=='DPRa')richError();
       validateResponsiveCaptionTable(value);charge();
@@ -1091,18 +1095,43 @@ function tableDisclosureCategory(categories,edition,policy){
   label();categories.set(name,category);return category;
 }
 
-function installTableDisclosure(group,policy,explanations){
-  const category=tableDisclosureCategory(explanations.tableCategories,explanations.sourceEdition,policy);
-  const rows=Array.from(group.rows),header=rows[policy.header_row].cells[policy.header_cell];
+function tableDisclosureControl(){
   const control=node('span',null,'table-disclosure'),button=node('button');
   button.type='button';
-  // The brackets belong to the source decoration, outside the accessible button name.
   for(const part of ['[',button,']']){
     if(typeof part!=='string'){control.append(part);continue;}
     const bracket=node('span',part);
     bracket.setAttribute('aria-hidden','true');
     control.append(bracket);
   }
+  return {control,button};
+}
+
+function installTableCaptionDisclosure(table,group,policy){
+  const {control,button}=tableDisclosureControl();
+  control.classList.add('table-caption-disclosure');
+  table.caption.append(control);
+  group.classList.add('table-caption-disclosure-rows');
+  const supportsSearch='onbeforematch' in document.body;
+  let collapsed;
+  function show(next){
+    collapsed=next;
+    if(next)group.setAttribute('hidden',supportsSearch?'until-found':'');
+    else group.removeAttribute('hidden');
+    button.textContent=next?policy.expand_label:policy.collapse_label;
+    button.setAttribute('aria-expanded',String(!next));
+  }
+  if('ariaControlsElements' in button)button.ariaControlsElements=[group];
+  for(const row of group.rows)revealTableRow.set(row,()=>show(false));
+  group.addEventListener('beforematch',event=>{if(event.target===group)show(false);});
+  button.addEventListener('click',()=>show(!collapsed));
+  show(policy.initially_collapsed);
+}
+
+function installTableDisclosure(group,policy,explanations){
+  const category=tableDisclosureCategory(explanations.tableCategories,explanations.sourceEdition,policy);
+  const rows=Array.from(group.rows),header=rows[policy.header_row].cells[policy.header_cell];
+  const {control,button}=tableDisclosureControl();
   header.prepend(control);
   header.classList.add('table-disclosure-header');
   const controlled=[];
@@ -1146,7 +1175,7 @@ function tableView(value,onLink,explanations,depth=1,inheritedBackground=null){
   const tableBackground=canonicalRGB(value.style?.background)?value.style.background:inheritedBackground;
   if(value.caption_blocks!=null){const caption=node('caption');appendBlocks(caption,value.caption_blocks,block=>blockView(block,onLink,explanations,'',{tableDepth:depth,background:tableBackground,caption:true}),explanations?.sourceAnchors);table.append(caption);}
   else if(value.caption?.length){const caption=node('caption');caption.append(spans(value.caption,onLink,false,explanations,false,tableBackground));table.append(caption);}
-  const group=value.disclosure||value.caption_viewport?table.createTBody():table;
+  const group=value.disclosure||value.caption_disclosure||value.caption_viewport?table.createTBody():table;
   for(const row of value.rows){const tr=node('tr');for(const cell of row.cells){
     const td=node(cell.header?'th':'td');td.colSpan=cell.colspan||1;td.rowSpan=cell.rowspan||1;
     if(border!==null)td.style.border=border+'px solid currentColor';if(padding!==null)td.style.padding=padding+'px';
@@ -1163,6 +1192,7 @@ function tableView(value,onLink,explanations,depth=1,inheritedBackground=null){
     tr.append(td);
   }group.append(tr);}
   if(value.disclosure)installTableDisclosure(group,value.disclosure,explanations);
+  if(value.caption_disclosure)installTableCaptionDisclosure(table,group,value.caption_disclosure);
   if(value.style?.line_height!=null)for(const block of table.querySelectorAll('.block')){
     if(value.caption_viewport&&(block.closest('caption')===table.caption||block.classList.contains('heading')||block.style.lineHeight))continue;
     block.style.lineHeight='inherit';
