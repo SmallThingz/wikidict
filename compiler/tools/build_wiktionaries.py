@@ -11150,7 +11150,7 @@ def smallest_first_group_key(entry):
     try:
         for item in group:
             validate_item(item)
-        xml = [item for item in group if '.xml' in item['name']]
+        xml = current_xml_inputs(group)
         if not xml:
             raise ValueError('No XML input')
         size = sum(item['size'] for item in xml)

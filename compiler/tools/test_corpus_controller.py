@@ -2500,6 +2500,32 @@ class ControllerAllReadyTests(unittest.TestCase):
                 sha1='a'*40,url='https://dumps.wikimedia.org/'+wiki+'/20261001/'+name))
         return dict(requested_editions=editions,files=files)
 
+    def test_all_phase_reads_manifest_once_and_orders_only_current_xml_inputs(self):
+        class CountedFiles(list):
+            passes = 0
+            def __iter__(self):
+                self.passes += 1
+                return super().__iter__()
+
+        manifest = self.manifest()
+        editions = manifest['requested_editions']
+        smallest = next(row for row in manifest['files'] if row['wiki'] == 'arwiktionary')
+        files = CountedFiles(manifest['files'])
+        def add_member(source, suffix, size):
+            name = source['wiki'] + '-20261001-' + suffix
+            files.append(dict(source, name=name, url=source['url'].rsplit('/', 1)[0] + '/' + name, size=size))
+
+        add_member(smallest, 'abstract.xml.gz', 2**30)
+        add_member(smallest, 'pages-meta-current2.xml-p20p21.bz2', 2)
+        last = self.manifest()['files'][-1]
+        files.remove(last)
+        add_member(last, 'pages-meta-history.xml.bz2', 1)
+        manifest['files'] = files
+        selected = controller.selected_phase_editions(editions, 'all', manifest=manifest)
+        self.assertEqual((selected[0], selected[-1]), ('arwiktionary', last['wiki']))
+        self.assertEqual(len(selected), 198)
+        self.assertEqual(files.passes, 1)
+
     def test_all_phase_orders_all_198_by_xml_size_without_changing_legacy_phases(self):
         manifest=self.manifest();editions=manifest['requested_editions'];before=copy.deepcopy(manifest)
         selected=controller.selected_phase_editions(editions,'all',manifest=manifest)
