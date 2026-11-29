@@ -14385,7 +14385,16 @@ pub const Renderer = struct {
         if (!inlineOverlaySameSourceSlice(original, body)) return null;
         const owner = quotedBulletOwner(quote.map, token) orelse return null;
         const previous = self.closedBulletPredecessors(quote.range.prepared, op);
-        return self.authoredPrefixClasses(quote.range, owner, previous);
+        const prefix = try self.authoredPrefixClasses(quote.range, owner, previous);
+        errdefer if (prefix) |held_prefix| self.a.free(held_prefix);
+        // The quoted owner is already joined to this current source range.
+        // Reuse the same bounded disjoint-SPAN inventory as positioned images:
+        // local class refutation only, never root/value/physical-path authority.
+        if (try self.positionedImageLocalClasses(quote.range, owner, prefix)) |local| {
+            if (prefix) |held_prefix| self.a.free(held_prefix);
+            return local;
+        }
+        return prefix;
     }
 
     // The renderer dispatched this list item from its current block body. Only
@@ -14499,6 +14508,10 @@ pub const Renderer = struct {
         };
         trace_profile_rejection = profile_rejection;
         if (profile_rejection != .none) {
+            if (@import("builtin").is_test) std.debug.print(
+                "STATIC_INLINE_FRAME_SOURCE issued={any} example={any} local={any} bullet={any} chain={d} rejection={s}\n",
+                .{ issued_query != null, example != null, local_classes != null, bullet_classes != null,
+                    chain.len, @tagName(profile_rejection) });
             if (self.context.table_viewport_trace and !self.rejection_probe_scope and
                 nonbreakingPaintCount(tracked.bytes[tag.end..pair.inner_end]) != 0)
             {
@@ -14742,7 +14755,7 @@ pub const Renderer = struct {
     // Refutation only, like priorClosedSpanQueryClasses: discard one opener's
     // classes, never the body or an unknown surrounding byte. No physical path
     // or root style is issued. Narrow nested SPAN/plain-link grammar only.
-    fn disjointSpanBodyClosed(bytes: []const u8) bool {
+    fn disjointSpanBodyClosed(bytes: []const u8, namespace_catalog: ?*const @import("namespace_registry").Registry) bool {
         if (bytes.len > 8192) return false;
         var depth: usize = 0;
         var at: usize = 0;
@@ -14761,7 +14774,8 @@ pub const Renderer = struct {
                 }
                 at = tag.end;
             } else if (bytes[at] == '[') {
-                if (!starts(bytes[at..], "[[:")) return false;
+                if (!starts(bytes[at..], "[[")) return false;
+                const explicit = starts(bytes[at..], "[[:");
                 var links: ir.InlineIterator = .{ .input = bytes[at..], .renderer_boundaries = true };
                 const token = links.next() orelse return false;
                 if (token.kind != .link or links.cursor < 5 or !token.link_has_pipe or token.link_empty_label or
@@ -14769,6 +14783,26 @@ pub const Renderer = struct {
                 const raw = bytes[at..][0..links.cursor];
                 if (!std.mem.endsWith(u8, raw, "]]") or
                     std.mem.indexOfAny(u8, raw[2 .. raw.len - 2], "<>{}[]'\r\n\x7f") != null) return false;
+                if (!explicit) {
+                    const registry = namespace_catalog orelse return false;
+                    const pipe = std.mem.indexOfScalar(u8, raw, '|') orelse return false;
+                    if (!std.mem.eql(u8, raw[2..pipe], token.target) or
+                        !std.mem.eql(u8, raw[pipe + 1 .. raw.len - 2], token.text) or
+                        trim(token.target).len != token.target.len or !safeInternalTarget(token.target) or
+                        std.mem.indexOfAny(u8, token.target, "%&\t") != null or
+                        std.mem.indexOfScalar(u8, token.target, '\\') != null or
+                        std.mem.indexOf(u8, token.target, "__") != null or
+                        trim(token.text).len != token.text.len or !observedReadyCaptionPlainText(token.text)) return false;
+                    const colon = std.mem.indexOfScalar(u8, token.target, ':') orelse return false;
+                    const spec = registry.byName(token.target[0..colon]) orelse return false;
+                    const title = token.target[colon + 1 ..];
+                    if (spec.id < 0 or spec.id == 6 or title.len == 0 or
+                        trim(title).len != title.len or title[0] == '#') return false;
+                    // Recognized namespace prefixes precede current-wiki and
+                    // interwiki dispatch. Namespace 14 emits metadata only;
+                    // other admitted namespaces take the ordinary local-link
+                    // path. File/virtual/unknown prefixes earn no closure here.
+                }
                 at += links.cursor;
             } else {
                 if (std.mem.indexOfScalar(u8, "]{}'|\r\n\x00\x7f", bytes[at]) != null) return false;
@@ -14779,7 +14813,7 @@ pub const Renderer = struct {
     }
 
     fn disjointSpanQueryClasses(a: A, page: []const u8, begin: usize, end: usize,
-        prefix: ?[]const u8) Error!?[]const u8
+        prefix: ?[]const u8, namespace_catalog: ?*const @import("namespace_registry").Registry) Error!?[]const u8
     {
         if (begin >= end or end > page.len or page.len > 2 * 1024 * 1024) return null;
         var classes: std.ArrayList(u8) = .empty;
@@ -14805,7 +14839,7 @@ pub const Renderer = struct {
             const pair = syntax.matchingTag(page[0..@min(page.len, tag.end + 8256)], tag) orelse continue;
             if (pair.inner_end < tag.end or !(pair.end <= begin or at >= end) or
                 !tableNestedSourceClose(page, tag.name, pair, false) or
-                !disjointSpanBodyClosed(page[tag.end..pair.inner_end])) continue;
+                !disjointSpanBodyClosed(page[tag.end..pair.inner_end], namespace_catalog)) continue;
             if (at > retained) appendNativeAuthoredSourceClasses(a, &classes, page[retained..at]) catch |failure| switch (failure) {
                 error.OutOfMemory => return error.OutOfMemory, error.InvalidSourceClassInventory => return null,
             };
@@ -14837,7 +14871,7 @@ pub const Renderer = struct {
         const page = range.proof.source.bytes;
         if (begin > page.len or token.len > page.len - begin or
             !std.mem.eql(u8, page[begin..][0..token.len], token)) return null;
-        return disjointSpanQueryClasses(self.a, page, begin, begin + token.len, prefix);
+        return disjointSpanQueryClasses(self.a, page, begin, begin + token.len, prefix, self.context.namespace_catalog);
     }
 
     fn positionedInlineImage(self: *Renderer, tracked: MissingText, at: usize, tag: syntax.Tag, pair: syntax.Pair,
@@ -143545,17 +143579,157 @@ test "positioned image disjoint span inventory preserves ancestors and opaque so
     const a = std.testing.allocator;
     const page = "<span class='earlier'><span>(label)</span></span><div class='ancestor'>ICON</div><span class='later'>[[:A|B]]</span>";
     const at = std.mem.indexOf(u8, page, "ICON").?;
-    const classes = (try Renderer.disjointSpanQueryClasses(a, page, at, at + 4, null)).?;
+    const classes = (try Renderer.disjointSpanQueryClasses(a, page, at, at + 4, null, null)).?;
     defer a.free(classes);
     try std.testing.expect(!table_style_profile.Profile.hasClass(classes, "earlier"));
     try std.testing.expect(!table_style_profile.Profile.hasClass(classes, "later"));
     try std.testing.expect(table_style_profile.Profile.hasClass(classes, "ancestor"));
     const enclosing = "<span class='keep' style='line-height:2;text-decoration:underline'>ICON</span>";
     const inside = std.mem.indexOf(u8, enclosing, "ICON").?;
-    try std.testing.expect((try Renderer.disjointSpanQueryClasses(a, enclosing, inside, inside + 4, null)) == null);
+    try std.testing.expect((try Renderer.disjointSpanQueryClasses(a, enclosing, inside, inside + 4, null, null)) == null);
     for ([_][]const u8{ "<span>x</span bad>", "<span/>", "<span>x", "<!--x-->", "<div>x</div>", "[[A|B]]", "[[:A|<span>B</span>]]", "x\ny", "{{x}}" }) |bad|
-        try std.testing.expect(!Renderer.disjointSpanBodyClosed(bad));
-    try std.testing.expect(Renderer.disjointSpanBodyClosed("<span>(</span><span>Kom</span><span>)</span>"));
+        try std.testing.expect(!Renderer.disjointSpanBodyClosed(bad, null));
+    try std.testing.expect(Renderer.disjointSpanBodyClosed("<span>(</span><span>Kom</span><span>)</span>", null));
+}
+
+const DisjointNamespaceSpanFixture = struct {
+    const namespace_bytes =
+        "# wikidict-namespace-registry-v1\n" ++
+        "# wiki\tidwiktionary\n" ++
+        "# dump-date\t20261001\n" ++
+        "# content-language\tid\n" ++
+        "-2\tMedia\tMedia\tcase-sensitive\t0\t0\t0\t\tcompile_only\tvirtual_namespace\n" ++
+        "-1\tIstimewa\tSpecial\tfirst-letter\t0\t0\t0\t\tcompile_only\tvirtual_namespace\n" ++
+        "0\t\t\tcase-sensitive\t0\t1\t0\t\tmain\tdictionary_entries\n" ++
+        "1\tPembicaraan\tTalk\tcase-sensitive\t1\t0\t0\t\tcompile_only\tdiscussion_namespace\tBicara\n" ++
+        "2\tPengguna\tUser\tfirst-letter\t1\t0\t0\t\tcompile_only\tstandard_build_input\n" ++
+        "3\tPembicaraan Pengguna\tUser talk\tfirst-letter\t1\t0\t0\t\tcompile_only\tdiscussion_namespace\tBicara Pengguna\n" ++
+        "4\tWikikamus\tProject\tcase-sensitive\t1\t0\t0\t\tcompile_only\tstandard_build_input\tWT\tWiktionary\n" ++
+        "5\tPembicaraan Wikikamus\tProject talk\tcase-sensitive\t1\t0\t0\t\tcompile_only\tdiscussion_namespace\tWiktionary talk\n" ++
+        "6\tBerkas\tFile\tcase-sensitive\t0\t0\t0\t\tcompile_only\tstandard_build_input\tGambar\tImage\n" ++
+        "7\tPembicaraan Berkas\tFile talk\tcase-sensitive\t1\t0\t0\t\tcompile_only\tdiscussion_namespace\tGambar Pembicaraan\tImage talk\tPembicaraan Gambar\n" ++
+        "8\tMediaWiki\tMediaWiki\tfirst-letter\t1\t0\t0\t\tcompile_only\tstandard_build_input\n" ++
+        "9\tPembicaraan MediaWiki\tMediaWiki talk\tfirst-letter\t1\t0\t0\t\tcompile_only\tdiscussion_namespace\tMediaWiki Pembicaraan\n" ++
+        "10\tTemplat\tTemplate\tcase-sensitive\t1\t0\t0\t\tcompile_only\tstandard_build_input\n" ++
+        "11\tPembicaraan Templat\tTemplate talk\tcase-sensitive\t1\t0\t0\t\tcompile_only\tdiscussion_namespace\tTemplat Pembicaraan\n" ++
+        "12\tBantuan\tHelp\tcase-sensitive\t1\t0\t0\t\tcompile_only\tstandard_build_input\n" ++
+        "13\tPembicaraan Bantuan\tHelp talk\tcase-sensitive\t1\t0\t0\t\tcompile_only\tdiscussion_namespace\tBantuan Pembicaraan\n" ++
+        "14\tKategori\tCategory\tcase-sensitive\t0\t0\t0\t\tcompile_only\tstandard_build_input\n" ++
+        "15\tPembicaraan Kategori\tCategory talk\tcase-sensitive\t1\t0\t0\t\tcompile_only\tdiscussion_namespace\tKategori Pembicaraan\n" ++
+        "100\tIndeks\tIndeks\tcase-sensitive\t1\t0\t0\t\tsupplemental\tunclassified_subject_retained\n" ++
+        "101\tPembicaraan Indeks\tPembicaraan Indeks\tcase-sensitive\t1\t0\t0\t\tcompile_only\tdiscussion_namespace\n" ++
+        "102\tLampiran\tLampiran\tcase-sensitive\t1\t0\t0\t\tsupplemental\tunclassified_subject_retained\n" ++
+        "103\tPembicaraan Lampiran\tPembicaraan Lampiran\tcase-sensitive\t1\t0\t0\t\tcompile_only\tdiscussion_namespace\n" ++
+        "710\tTimedText\tTimedText\tcase-sensitive\t0\t0\t0\t\tcompile_only\tancillary_site_input\n" ++
+        "711\tTimedText talk\tTimedText talk\tcase-sensitive\t0\t0\t0\t\tcompile_only\tdiscussion_namespace\n" ++
+        "828\tModul\tModule\tcase-sensitive\t1\t0\t0\t\tcompile_only\tstandard_build_input\n" ++
+        "829\tPembicaraan Modul\tModule talk\tcase-sensitive\t1\t0\t0\t\tcompile_only\tdiscussion_namespace\n" ++
+        "1728\tAcara\tEvent\tcase-sensitive\t1\t0\t0\t\tcompile_only\tancillary_site_input\n" ++
+        "1729\tPembicaraan Acara\tEvent talk\tcase-sensitive\t1\t0\t0\t\tcompile_only\tdiscussion_namespace\n" ++
+        "";
+    const body = "<span class=\"ib-brac label-brac\">(</span><span class=\"ib-content label-content\">[[Lampiran:Glosarium#kiasan|kiasan]][[Category:id:Istilah kiasan|KAMUS]]</span><span class=\"ib-brac label-brac\">)</span>";
+};
+
+test "positioned image namespace-bound plain links refute only disjoint label ancestors" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    const F = DisjointNamespaceSpanFixture;
+    var registry = try @import("namespace_registry").Registry.init(a, F.namespace_bytes); defer registry.deinit();
+    try std.testing.expectEqualStrings("idwiktionary", registry.wiki);
+    try std.testing.expectEqualStrings("20261001", registry.dump_date);
+    const digest = std.fmt.bytesToHex(registry.source_sha256, .lower);
+    try std.testing.expectEqualStrings("cffb635401039a36753b9e11d7c101631f238460578c5d6ca6bcabda8c54e082", &digest);
+    try std.testing.expectEqual(@as(i32, 102), registry.byName("Lampiran").?.id);
+    try std.testing.expectEqual(@as(i32, 14), registry.byName("Category").?.id);
+    var renderer: Renderer = .{ .a = a, .context = .{ .title = "kamus", .namespace_catalog = &registry } };
+    try std.testing.expectEqual(@as(?i32, 102), renderer.namespaceOfTarget("Lampiran:Glosarium#kiasan"));
+    try std.testing.expectEqual(@as(?i32, 14), renderer.namespaceOfTarget("Category:id:Istilah kiasan"));
+    try std.testing.expect(renderer.namespaceOfTarget("Unknown:x") == null);
+    try std.testing.expectEqualStrings("Lampiran:Glosarium#kiasan", renderer.currentWikiTarget("Lampiran:Glosarium#kiasan"));
+    const destination = try renderer.interwikiDestination("Lampiran:Glosarium#kiasan", 0);
+    try std.testing.expect(!destination.external and !destination.interwiki);
+    try std.testing.expectEqualStrings("Lampiran:Glosarium#kiasan", destination.target);
+    try std.testing.expect(Renderer.disjointSpanBodyClosed(F.body, &registry));
+    try std.testing.expect(!Renderer.disjointSpanBodyClosed(F.body, null));
+    const page = "<span class='usage-label-sense'>" ++ F.body ++ "</span><div class='ancestor'>ICON</div>";
+    const at = std.mem.indexOf(u8, page, "ICON").?;
+    const classes = (try Renderer.disjointSpanQueryClasses(a, page, at, at + 4, null, &registry)).?;
+    try std.testing.expect(!table_style_profile.Profile.hasClass(classes, "usage-label-sense"));
+    try std.testing.expect(table_style_profile.Profile.hasClass(classes, "ancestor"));
+    try std.testing.expect(table_style_profile.Profile.hasClass(classes, "ib-content"));
+    var profile = try table_style_profile.parseForTargetAlloc(a,
+        ".usage-label-sense a{text-decoration:underline dotted!important}.usage-label-sense a:hover{text-decoration:underline!important}", .screen);
+    defer profile.deinit();
+    const element: table_style_profile.TextElement = .{ .tag = "span" };
+    const css = "position:relative;top:-1px;padding-right:0.4em;";
+    const facts: table_style_profile.InlineImageSourceAbsence = .{
+        .classes = "mw-parser-output usage-label-sense ancestor ib-content",
+        .local_ancestor_classes = classes, .no_sup_sub = true };
+    try std.testing.expect(try profile.relativeImageLayoutIn(a, &element, css, .{}, &.{css}, facts, null) != null);
+    var actual_ancestor = facts; actual_ancestor.local_ancestor_classes = facts.classes;
+    try std.testing.expect(try profile.relativeImageLayoutIn(a, &element, css, .{}, &.{css}, actual_ancestor, null) == null);
+    // Omitted classes refute only ancestry-local selectors, never sibling,
+    // state, host, uncertain rank or an actual inherited declaration.
+    for ([_][]const u8{
+        ".usage-label-sense + span{text-decoration:underline}",
+        "span:has(+ .usage-label-sense){line-height:2}", "span:hover{text-decoration:underline}",
+        "html .usage-label-sense{line-height:2}", "body .usage-label-sense{line-height:2}",
+        "@layer held{.usage-label-sense{line-height:2}}",
+    }) |sheet| {
+        var guarded = try table_style_profile.parseForTargetAlloc(a, sheet, .screen); defer guarded.deinit();
+        try std.testing.expect(try guarded.relativeImageLayoutIn(a, &element, css, .{}, &.{css}, facts, null) == null);
+    }
+    var empty = try table_style_profile.parseForTargetAlloc(a, "", .screen); defer empty.deinit();
+    for ([_][]const u8{ "line-height:2", "text-decoration:underline" }) |ancestor_css|
+        try std.testing.expect(try empty.relativeImageLayoutIn(a, &element, css, .{}, &.{ css, ancestor_css }, facts, null) == null);
+    const enclosing = "<span class='usage-label-sense'>" ++ F.body ++ "ICON</span>";
+    const inside = std.mem.indexOf(u8, enclosing, "ICON").?;
+    const enclosing_classes = (try Renderer.disjointSpanQueryClasses(a, enclosing, inside, inside + 4, null, &registry)).?;
+    try std.testing.expect(table_style_profile.Profile.hasClass(enclosing_classes, "usage-label-sense"));
+    var enclosing_facts = facts;
+    enclosing_facts.local_ancestor_classes = enclosing_classes;
+    try std.testing.expect(try profile.relativeImageLayoutIn(a, &element, css, .{}, &.{css}, enclosing_facts, null) == null);
+}
+
+test "positioned image namespace closure refuses File unknown and nonliteral label effects" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var registry = try @import("namespace_registry").Registry.init(a, DisjointNamespaceSpanFixture.namespace_bytes); defer registry.deinit();
+    for ([_][]const u8{
+        "[[Lampiran:Glosarium#kiasan|kiasan]]", "[[Category:id:Istilah kiasan|KAMUS]]",
+        "[[Kategori:id:Istilah kiasan|KAMUS]]",
+    }) |good| try std.testing.expect(Renderer.disjointSpanBodyClosed(good, &registry));
+    try std.testing.expect(registry.byName("Unknown") == null);
+    try std.testing.expectEqual(@as(i32, 0), registry.ofTitle("Unknown:x").id);
+    for ([_][]const u8{
+        "[[Glosarium#kiasan|kiasan]]", "[[Unknown:x|x]]", "[[w:x|x]]",
+        "[[Berkas:x.svg|x]]", "[[File:x.svg|x]]", "[[Gambar:x.svg|x]]",
+        "[[Media:x.svg|x]]", "[[Istimewa:X|x]]",
+        "[[Lampiran:|x]]", "[[Lampiran:#section|x]]", "[[Lampiran:X%20Y|x]]",
+        "[[Lampiran:X&amp;Y|x]]", "[[Lampiran:__NOTOC__X|x]]", "[[Lampiran:X\\Y|x]]",
+        "[[Lampiran:X\tY|x]]", "[[Lampiran:X|]]", "[[Lampiran:X| x]]",
+        "[[Lampiran:X|x|y]]", "[[Lampiran:X|ISBN 978-0-00-000000-0]]",
+        "[[Lampiran:X|__TOC__]]", "[[Lampiran:X|https://example.invalid/]]",
+        "[[Lampiran:X|<span>x</span>]]", "[[Category:X|{{x}}]]",
+        "[[Category:X|[[Y|x]]]]", "<span>[[Lampiran:X|x]]</span bad>",
+        "<span>[[Lampiran:X|x]]", "<!--[[Lampiran:X|x]]-->",
+    }) |bad| {
+        try std.testing.expect(!Renderer.disjointSpanBodyClosed(bad, &registry));
+        const page = try std.mem.concat(a, u8, &.{ "<span class='usage-label-sense'>", bad, "</span>ICON" });
+        const at = page.len - 4;
+        const classes = try Renderer.disjointSpanQueryClasses(a, page, at, at + 4, null, &registry);
+        // Inner classless spans cannot issue a competing omission certificate.
+        try std.testing.expect(classes == null);
+        var profile = try table_style_profile.parseForTargetAlloc(a, ".usage-label-sense a{text-decoration:underline}", .screen);
+        defer profile.deinit();
+        const element: table_style_profile.TextElement = .{ .tag = "span" };
+        const css = "position:relative;top:-1px;padding-right:0.4em;";
+        try std.testing.expect(try profile.relativeImageLayoutIn(a, &element, css, .{}, &.{css},
+            .{ .classes = "mw-parser-output usage-label-sense", .local_ancestor_classes = classes, .no_sup_sub = true }, null) == null);
+    }
+    // Preserve the formerly supported explicit-colon grammar, without using
+    // namespace-null as an ordinary-local-link classification.
+    try std.testing.expect(Renderer.disjointSpanBodyClosed("[[:A|B]]", null));
 }
 
 // Synthetic eligibility control, not an authenticated original page or registry.
@@ -143625,6 +143799,102 @@ test "ordered responsive bands retain owner context and normalize borrowed lengt
         }
     };
     try std.testing.checkAllAllocationFailures(std.testing.allocator, Case.run, .{});
+}
+
+const StaticQuotedDisjointCounter = struct {
+    const css = ".usage-label-sense a{color:inherit!important;font-style:inherit!important;text-decoration:underline dotted!important}" ++
+        ".usage-label-term a:hover,.usage-label-sense a:hover{text-decoration:underline!important}";
+    const own_css = "background-color:#d2d2d2;";
+    const body = "bahasa Belanda : <span class=\"Latn\" lang=\"nl\">[[:woordenboek#Bahasa&#95;Belanda|woordenboek]]</span>[[Category:Istilah dengan terjemahan bahasa Belanda|KAMUS]] <span title=\"jender netral\" style=\"background-color:#d2d2d2;\">''n''</span>";
+    const own = "<span title=\"jender netral\" style=\"background-color:#d2d2d2;\">''n''</span>";
+    const suffix = "\n* bahasa Portugis : <span class=\"gender\"><abbr title=\"masculine gender\">m</abbr></span>";
+    fn allClasses(a: A, source: []const u8) ![]const u8 {
+        var names: std.ArrayList(u8) = .empty;
+        try names.appendSlice(a, native_source_root_class_tokens);
+        try appendNativeAuthoredSourceClasses(a, &names, source);
+        return names.toOwnedSlice(a);
+    }
+    fn gate(a: A, profile: *const table_style_profile.Profile, all: []const u8,
+        local: ?[]const u8, chain: []const []const u8) !table_style_profile.InlineBoxSourceDiagnostic
+    {
+        const element: table_style_profile.TextElement = .{ .tag = "span",
+            .complete_ancestor_classes = all, .source_inline_box_ancestor_classes = local };
+        return table_style_profile.staticInlineOwnerRejection(profile, a, &element, own_css, .{}, chain, null);
+    }
+};
+
+test "quoted static frame consumes disjoint namespace closure through the public inherited guard" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator(); const F = StaticQuotedDisjointCounter;
+    var ns = try @import("namespace_registry").Registry.init(a, DisjointNamespaceSpanFixture.namespace_bytes); defer ns.deinit();
+    const prefix = "<span class=\"usage-label-sense\">" ++ DisjointNamespaceSpanFixture.body ++ "</span>\n* ";
+    const page = prefix ++ F.body ++ F.suffix;
+    const source = MissingText.untracked(page);
+    var profile = try table_style_profile.parseForTargetAlloc(a, F.css, .screen); defer profile.deinit();
+    const proof = (try nativeSourceClassProofAlloc(a, source, &profile)) orelse return error.TestUnexpectedResult;
+    defer proof.deinit(a);
+    const range: NativeSourceClassRange = .{ .proof = proof, .start = 0, .prepared = source };
+    var renderer: Renderer = .{ .a = a, .context = .{ .namespace_catalog = &ns, .table_styles = &profile } };
+    var map: QuoteSourceMap = .{}; defer map.deinit(a);
+    const original = page[prefix.len..][0..F.body.len];
+    const output = try normalizeWikiQuotesPreparedMappedInDomain(a, MissingText.untracked(original), 0, false, .{}, null, &map, true);
+    try std.testing.expectEqual(@as(usize, 237), output.bytes.len);
+    const selected = output.bytes[160..];
+    const owner = Renderer.quotedBulletOwner(&map, selected) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(Renderer.inlineOverlaySameSourceSlice(owner, original[160..]));
+    try std.testing.expectEqualStrings(F.own, owner);
+    // Exact old suffix counter: ABbr remains outside the old DIV/SPAN/B/I scan.
+    try std.testing.expect(try renderer.authoredPrefixClasses(range, owner, null) == null);
+    const classes = (try renderer.positionedImageLocalClasses(range, owner, null)) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(table_style_profile.Profile.hasClass(proof.classes, "usage-label-sense"));
+    try std.testing.expect(!table_style_profile.Profile.hasClass(classes, "usage-label-sense"));
+    for ([_][]const u8{ "mw-parser-output", "gender", "ib-content" }) |name|
+        try std.testing.expect(table_style_profile.Profile.hasClass(classes, name));
+    try std.testing.expectEqual(table_style_profile.InlineBoxSourceDiagnostic.source_inherited_defaults_rejected,
+        try F.gate(a, &profile, proof.classes, null, &.{F.own_css}));
+    try std.testing.expectEqual(table_style_profile.InlineBoxSourceDiagnostic.none,
+        try F.gate(a, &profile, proof.classes, classes, &.{F.own_css}));
+    // Quote bytes and actual owner paint are not replaced by class absence.
+    const paint = (try table_style_profile.staticInlineOwnerValues(a, F.own_css, .{})) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("#d2d2d2", paint.background.?);
+    try std.testing.expect(std.mem.endsWith(u8, selected, "<i>n</i></span>"));
+    try std.testing.expect(Renderer.quotedBulletOwner(&map, try a.dupe(u8, selected)) == null);
+    var unknown = source; unknown.unknown = true;
+    try std.testing.expect(!nativeSourceClassRangeCurrent(range, unknown, &profile));
+}
+
+test "quoted static frame keeps actual ancestor root state and source uncertainty refusals" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator(); const F = StaticQuotedDisjointCounter;
+    var ns = try @import("namespace_registry").Registry.init(a, DisjointNamespaceSpanFixture.namespace_bytes); defer ns.deinit();
+    var profile = try table_style_profile.parseForTargetAlloc(a, F.css, .screen); defer profile.deinit();
+    const page = "<span class=\"usage-label-sense\">" ++ DisjointNamespaceSpanFixture.body ++
+        "* " ++ F.own ++ "</span>";
+    const begin = std.mem.indexOf(u8, page, F.own).?;
+    const all = try F.allClasses(a, page);
+    const local = try Renderer.disjointSpanQueryClasses(a, page, begin, begin + F.own.len, null, &ns);
+    if (local) |classes| try std.testing.expect(table_style_profile.Profile.hasClass(classes, "usage-label-sense"));
+    try std.testing.expect(try F.gate(a, &profile, all, local, &.{F.own_css}) != .none);
+    const sibling_page = "<span class=\"usage-label-sense\">" ++ DisjointNamespaceSpanFixture.body ++ "</span>" ++ F.own;
+    const sibling_begin = sibling_page.len - F.own.len;
+    const sibling_all = try F.allClasses(a, sibling_page);
+    const sibling_local = try Renderer.disjointSpanQueryClasses(a, sibling_page, sibling_begin, sibling_page.len, null, &ns);
+    for ([_][]const u8{
+        ".usage-label-sense + span{text-decoration:underline}",
+        "span:has(+ .usage-label-sense){text-decoration:underline}",
+        "span:hover{text-decoration:underline}", "html{text-decoration:underline}",
+        "body{text-decoration:underline}", "@layer held{.usage-label-sense{text-decoration:underline}}",
+    }) |sheet| {
+        var styles = try table_style_profile.parseForTargetAlloc(a, sheet, .screen); defer styles.deinit();
+        try std.testing.expect(try F.gate(a, &styles, sibling_all, sibling_local, &.{F.own_css}) != .none);
+    }
+    var empty = try table_style_profile.parseForTargetAlloc(a, "", .screen); defer empty.deinit();
+    for ([_][]const u8{ "text-decoration:underline", "visibility:hidden",
+        "writing-mode:vertical-rl", "transition-duration:1s" }) |ancestor|
+        try std.testing.expect(try F.gate(a, &empty, sibling_all, sibling_local, &.{ F.own_css, ancestor }) != .none);
+    const no_catalog = try Renderer.disjointSpanQueryClasses(a, sibling_page, sibling_begin, sibling_page.len, null, null);
+    if (no_catalog) |classes| try std.testing.expect(table_style_profile.Profile.hasClass(classes, "usage-label-sense"));
+    try std.testing.expect(try F.gate(a, &profile, sibling_all, no_catalog, &.{F.own_css}) != .none);
 }
 
 const InterwikiPlainPaintTest = struct {
