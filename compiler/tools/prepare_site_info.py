@@ -63,6 +63,10 @@ ID_FIGURE_CORE = '2cc57e980dd9a87e4317e8bc149645123deaaed3'
 ID_FIGURE_DEFAULTS = ('20261001', 'b2463930ee8fb0c49890ef5ad8a7b5a7b5b39c1d01ac2425b53cff6817147960')
 ID_FIGURE_NAMESPACE = 'cffb635401039a36753b9e11d7c101631f238460578c5d6ca6bcabda8c54e082'
 ID_FIGURE_SNAPSHOT = '9c6c1c15ab73bdc67d818e1d6f6c0d8572518b7cd3e08f6d34f33f7dcde33254'
+# Exact retained Vietnamese defaults; no ImageInfo registration grant.
+VI_FIGURE_CORE = '2cc57e980dd9a87e4317e8bc149645123deaaed3'
+VI_FIGURE_DEFAULTS = ('20261001', 'bde89ea61b54962848608e9380434b2717482199182fcf985db2410a26d4ef2e')
+VI_FIGURE_NAMESPACE = 'a574bc96b85652b6df6462f70bf90b142e3c15369e26041f8eb8e04b9bae562d'
 FIGURE_WMF5_CORE = '87f311882d8c84ec21e288d0bde8aa289df8dc56'
 FIGURE_WMF5_SCRIBUNTO = '25f7cdefa45a3b8417d7fa296f86b76537927f43'
 # Retained CSB response: current Figure defaults only, never main site-info.
@@ -207,7 +211,7 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
     core = general.get('git-hash')
     if core == SEPTEMBER_EN_CORE and (date, raw_sha) != SEPTEMBER_EN_OBSERVATIONS[profile]:
         raise ValueError('Unreviewed September English site-info observation')
-    if core == ID_FIGURE_CORE and (language != 'id' or
+    if core == ID_FIGURE_CORE and wiki == 'idwiktionary' and (language != 'id' or
             (date, raw_sha) != ID_FIGURE_DEFAULTS or general.get('rtl') is not False or
             general.get('server') != '//id.wiktionary.org' or general.get('case') != 'case-sensitive' or
             general.get('generator') != 'MediaWiki 1.48.0-wmf.6' or
@@ -215,6 +219,14 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
             not isinstance(result.get('defaultoptions'), dict) or
             result['defaultoptions'].get('thumbsize') != 1):
         raise ValueError('Unreviewed Indonesian Figure defaults')
+    if core == VI_FIGURE_CORE and wiki == 'viwiktionary' and (language != 'vi' or
+            (date, raw_sha) != VI_FIGURE_DEFAULTS or general.get('rtl') is not False or
+            general.get('server') != '//vi.wiktionary.org' or general.get('case') != 'case-sensitive' or
+            general.get('generator') != 'MediaWiki 1.48.0-wmf.6' or
+            general.get('thumblimits') != {'0': 180, '1': 250, '2': 400} or
+            not isinstance(result.get('defaultoptions'), dict) or
+            result['defaultoptions'].get('thumbsize') != 1):
+        raise ValueError('Unreviewed Vietnamese Figure defaults')
     binding = file_defaults_observation(core, wiki)
     if binding is not None:
         reviewed_date, reviewed_sha = binding
@@ -236,6 +248,8 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
 
 
 def file_defaults_observation(core, wiki):
+    if core == VI_FIGURE_CORE and wiki == 'viwiktionary':
+        return VI_FIGURE_DEFAULTS
     if core == ID_FIGURE_CORE and wiki == 'idwiktionary':
         return ID_FIGURE_DEFAULTS
     if core == OR_FIGURE_DEFAULTS_CORE and wiki == 'orwiktionary':
@@ -272,9 +286,12 @@ def render(data, config, retrieved, raw_sha):
             and result['general']['git-hash'] == SD_FIGURE_CORE
             and config['namespace_registry_sha256'] != SD_FIGURE_NAMESPACE):
         raise ValueError('Unreviewed Sindhi Figure namespace registry')
-    if result['general']['git-hash'] == ID_FIGURE_CORE and (
+    if result['general']['git-hash'] == ID_FIGURE_CORE and config['wiki'] == 'idwiktionary' and (
             config['namespace_registry_sha256'] != ID_FIGURE_NAMESPACE):
         raise ValueError('Unreviewed Indonesian Figure namespace registry')
+    if result['general']['git-hash'] == VI_FIGURE_CORE and config['wiki'] == 'viwiktionary' and (
+            config['namespace_registry_sha256'] != VI_FIGURE_NAMESPACE):
+        raise ValueError('Unreviewed Vietnamese Figure namespace registry')
     return evidence.encoded({'schema': HEADER, **config, 'temporal_scope': 'current-api-observation',
         'retrieved_utc': retrieved, 'raw_response_sha256': raw_sha, 'query': result})
 
