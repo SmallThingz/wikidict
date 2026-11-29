@@ -1,0 +1,67 @@
+{
+  "date": "20261001",
+  "fixtures": {
+    "compiler/tools/testdata/fy-frr-heading/canonical-names.lua": {
+      "bytes": 192327,
+      "sha256": "a672e4bffb2b9610790a0caec5e41e06e9d50d3b5b5e28fbd74b2fdca5ae4cde"
+    },
+    "compiler/tools/testdata/fy-frr-heading/code-to-canonical-name.lua": {
+      "bytes": 192159,
+      "sha256": "c7566e542aadf7160d3107f6726d2c394fe5b15f7a93c129cf119e0d121f4f10"
+    },
+    "compiler/tools/testdata/fy-frr-heading/data3-f.lua": {
+      "bytes": 7286,
+      "sha256": "df813f89d1ef9002bd46518fc5a5a272a7ebdcd1c49814929587f972a7c7eedf"
+    },
+    "compiler/tools/testdata/fy-frr-heading/diling.wikitext": {
+      "bytes": 92,
+      "sha256": "fd540bdc8c211e3bb70e15fd510460df9592c8dc938006d803369b08f3c08adc"
+    },
+    "compiler/tools/testdata/fy-frr-heading/grut.wikitext": {
+      "bytes": 960,
+      "sha256": "f0e846fb5a9e8fee80c237ad2a171c7cf5b29cc1455d1c443f6bb05567b24abe"
+    },
+    "compiler/tools/testdata/fy-frr-heading/namespace-registry.tsv": {
+      "bytes": 2027,
+      "sha256": "eac91b6cef25cd84d6479ea4a0061ca26c0d1a1154ffa1df7194a1dda50ea651"
+    }
+  },
+  "pages": {
+    "diling": [
+      4408,
+      127712
+    ],
+    "grut": [
+      1090,
+      156315
+    ],
+    "languages": [
+      20086,
+      139845
+    ],
+    "languages/canonical names": [
+      20132,
+      138117
+    ],
+    "languages/code to canonical name": [
+      20133,
+      151945
+    ],
+    "languages/data3/f": [
+      20141,
+      139192
+    ]
+  },
+  "reused_provider": {
+    "bytes": 11390,
+    "path": "compiler/tools/testdata/fy-parameterized-banner01/languages.lua",
+    "sha256": "af929f79533ee36326c9a9cb5e4d9afb8ab7ca29f36335b6efbd201529edc1e5"
+  },
+  "schema": "fy-frr-heading-portable-fixtures-v1",
+  "scope": "Exact dated provider/namespace/raw bytes; selected TSV and expanded wikitext are authored fixture controls, not a complete Book, current capture or Worker response.",
+  "source_archive": {
+    "bytes": 3134707,
+    "sha256": "0c002e90675b70cadc99f1b9daadb2093c93eb3639ef2fd5f87742dbfb1742ee"
+  },
+  "wiki": "fywiktionary"
+}
