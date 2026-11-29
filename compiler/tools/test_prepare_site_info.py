@@ -732,5 +732,57 @@ class IndonesianFigureDefaultsTests(unittest.TestCase):
                     s.validate_snapshot(path, wiki, date, file_defaults=True)
 
 
+
+class VietnameseDefaultsBindingTests(unittest.TestCase):
+    def test_exact_vi_defaults_keep_edition_profile_and_namespace_bounds(self):
+        # The HTTP closure is replayed separately; this fixture tests the API boundary.
+        self.assertEqual(s.VI_FIGURE_DEFAULTS, ('20261001',
+            'bde89ea61b54962848608e9380434b2717482199182fcf985db2410a26d4ef2e'))
+        self.assertEqual(s.VI_FIGURE_NAMESPACE,
+            'a574bc96b85652b6df6462f70bf90b142e3c15369e26041f8eb8e04b9bae562d')
+        data = {'batchcomplete': True, 'query': {
+            'general': {'wikiid': 'viwiktionary', 'lang': 'vi',
+                'git-hash': s.VI_FIGURE_CORE, 'server': '//vi.wiktionary.org',
+                'case': 'case-sensitive', 'generator': 'MediaWiki 1.48.0-wmf.6',
+                'rtl': False, 'time': '2026-11-27T19:50:42Z',
+                'thumblimits': {'0': 180, '1': 250, '2': 400}},
+            'statistics': {key: 1 for key in s.FIELDS.values()},
+            'defaultoptions': {'thumbsize': 1}}}
+        raw_sha = s.evidence.digest(s.evidence.encoded(data))
+        config = dict(wiki='viwiktionary', date='20261001', content_language='vi',
+            namespace_registry_sha256=s.VI_FIGURE_NAMESPACE, profile=s.FIGURE_PROFILE)
+        self.assertFalse(s.reviewed_source(s.VI_FIGURE_CORE, s.PROFILE, 'viwiktionary'))
+        self.assertIsNone(s.file_defaults_observation(s.VI_FIGURE_CORE, 'frwiktionary'))
+        self.assertEqual(s.file_defaults_observation(s.ID_FIGURE_CORE, 'idwiktionary'),
+                         s.ID_FIGURE_DEFAULTS)
+        with patch.object(s, 'VI_FIGURE_DEFAULTS', ('20261001', raw_sha)):
+            result = s.response(data, 'viwiktionary', 'vi', s.FIGURE_PROFILE,
+                                raw_sha=raw_sha, date='20261001')
+            self.assertEqual(s.figure_thumbnail_width(result), 250)
+            self.assertTrue(s.render(data, config, '2026-11-27T19:50:42+00:00', raw_sha))
+            for date, digest in (('20260901', raw_sha), ('20261001', '0'*64)):
+                with self.subTest(date=date, digest=digest), self.assertRaises(ValueError):
+                    s.response(data, 'viwiktionary', 'vi', s.FIGURE_PROFILE,
+                               raw_sha=digest, date=date)
+            for key, value in (('lang', 'id'), ('server', '//id.wiktionary.org'),
+                               ('rtl', True), ('case', 'first-letter'),
+                               ('thumblimits', {'0': 180, '1': 300, '2': 400})):
+                changed = copy.deepcopy(data)
+                changed['query']['general'][key] = value
+                with self.subTest(general=key), self.assertRaises(ValueError):
+                    s.response(changed, 'viwiktionary', 'vi', s.FIGURE_PROFILE,
+                               raw_sha=raw_sha, date='20261001')
+            changed = copy.deepcopy(data)
+            changed['query']['defaultoptions']['thumbsize'] = 0
+            with self.assertRaises(ValueError):
+                s.response(changed, 'viwiktionary', 'vi', s.FIGURE_PROFILE,
+                           raw_sha=raw_sha, date='20261001')
+            for key, value in (('namespace_registry_sha256', s.ID_FIGURE_NAMESPACE),
+                               ('profile', s.PROFILE), ('wiki', 'idwiktionary')):
+                with self.subTest(config=key), self.assertRaises(ValueError):
+                    s.render(data, dict(config, **{key: value}),
+                             '2026-11-27T19:50:42+00:00', raw_sha)
+
+
 if __name__ == '__main__':
     unittest.main()
