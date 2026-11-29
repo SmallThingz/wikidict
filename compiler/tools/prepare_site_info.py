@@ -71,6 +71,9 @@ VI_FIGURE_NAMESPACE = 'a574bc96b85652b6df6462f70bf90b142e3c15369e26041f8eb8e04b9
 FY_FIGURE_CORE = '2cc57e980dd9a87e4317e8bc149645123deaaed3'
 FY_FIGURE_DEFAULTS = ('20261001', '623b01b6b9c8df71794d3ac216f7351c1df9e0097b4eade4095ee640a6831781')
 FY_FIGURE_NAMESPACE = 'eac91b6cef25cd84d6479ea4a0061ca26c0d1a1154ffa1df7194a1dda50ea651'
+# Tigrinya uses the reviewed WMF6 defaults and its own dated namespace.
+TI_FIGURE_DEFAULTS = ('20261001', '0a71428209112d0428962e2523cff95d0e0690e8461bb382dbac07e9781914e1')
+TI_FIGURE_NAMESPACE = '6c11b2e1915001bdec98888f5cc135033994c5aad74090ed76abe61de1025d29'
 FIGURE_WMF5_CORE = '87f311882d8c84ec21e288d0bde8aa289df8dc56'
 FIGURE_WMF5_SCRIBUNTO = '25f7cdefa45a3b8417d7fa296f86b76537927f43'
 # Retained CSB response: current Figure defaults only, never main site-info.
@@ -223,7 +226,7 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
             not isinstance(result.get('defaultoptions'), dict) or
             result['defaultoptions'].get('thumbsize') != 1):
         raise ValueError('Unreviewed Indonesian Figure defaults')
-    if core == VI_FIGURE_CORE and wiki in ('viwiktionary', 'fywiktionary') and (
+    if core == VI_FIGURE_CORE and wiki in ('viwiktionary', 'fywiktionary', 'tiwiktionary') and (
             language != wiki[:-len('wiktionary')] or (date, raw_sha) != file_defaults_observation(core, wiki) or
             general.get('rtl') is not False or general.get('server') != f'//{language}.wiktionary.org' or
             general.get('case') != 'case-sensitive' or
@@ -253,6 +256,8 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
 
 
 def file_defaults_observation(core, wiki):
+    if core == ID_FIGURE_CORE and wiki == 'tiwiktionary':
+        return TI_FIGURE_DEFAULTS
     if core == FY_FIGURE_CORE and wiki == 'fywiktionary':
         return FY_FIGURE_DEFAULTS
     if core == VI_FIGURE_CORE and wiki == 'viwiktionary':
@@ -302,6 +307,9 @@ def render(data, config, retrieved, raw_sha):
     if result['general']['git-hash'] == FY_FIGURE_CORE and config['wiki'] == 'fywiktionary' and (
             config['namespace_registry_sha256'] != FY_FIGURE_NAMESPACE):
         raise ValueError('Unreviewed West Frisian Figure namespace registry')
+    if (config['wiki'] == 'tiwiktionary' and result['general']['git-hash'] == ID_FIGURE_CORE
+            and config['namespace_registry_sha256'] != TI_FIGURE_NAMESPACE):
+        raise ValueError('Unreviewed Tigrinya Figure namespace registry')
     return evidence.encoded({'schema': HEADER, **config, 'temporal_scope': 'current-api-observation',
         'retrieved_utc': retrieved, 'raw_response_sha256': raw_sha, 'query': result})
 
