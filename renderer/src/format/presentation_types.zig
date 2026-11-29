@@ -2409,8 +2409,31 @@ fn cloneResponsiveCaptionValue(comptime T: type, a: std.mem.Allocator, value: T)
     };
 }
 
+/// Caption-owned toggle for all rows of this table. Labels are resolved by the producer.
+pub const TableCaptionDisclosure = struct {
+    initially_collapsed: bool,
+    expand_label: []const u8,
+    collapse_label: []const u8,
+};
+
+pub fn validTableCaptionDisclosure(table: anytype) bool {
+    if (comptime !@hasField(@TypeOf(table), "caption_disclosure")) return true;
+    const disclosure = table.caption_disclosure orelse return true;
+    inline for (.{ "disclosure", "caption_viewport", "rows_hidden_max_width_px", "principal_viewport", "block_viewport", "float_viewport" }) |name| {
+        if (comptime @hasField(@TypeOf(table), name)) if (@field(table, name) != null) return false;
+    }
+    if (comptime @hasField(@TypeOf(table), "style")) if (tableStyleIsInline(table.style)) return false;
+    if (!validDisclosureLabel(disclosure.expand_label) or !validDisclosureLabel(disclosure.collapse_label)) return false;
+    const rich: ?usize = if (comptime @hasField(@TypeOf(table), "caption_blocks"))
+        if (table.caption_blocks) |items| items.len else null else null;
+    for (table.rows) |row| if (row.cells.len != 0)
+        return validResponsiveCaptionTableContent(table.caption.len, rich, true);
+    return false;
+}
+
 pub const Table = struct {
     principal_viewport: ?*const TablePrincipalViewport = null,
+    caption_disclosure: ?TableCaptionDisclosure = null,
     caption_viewport: ?*const ResponsiveCaptionTable = null,
     caption: []const Span = &.{},
     /// Non-null is authoritative; flat caption must be empty.
@@ -2443,6 +2466,7 @@ pub const Table = struct {
             try jw.objectField("style");
             try jw.write(style);
         }
+        if (self.caption_disclosure) |policy| { try jw.objectField("caption_disclosure"); try jw.write(policy); }
         if (self.caption_viewport) |viewport| { try jw.objectField("caption_viewport"); try jw.write(viewport.*); }
         if (self.block_viewport) |viewport| { try jw.objectField("block_viewport"); try jw.write(viewport.*); }
         if (self.rows_hidden_max_width_px) |bound| { try jw.objectField("rows_hidden_max_width_px"); try jw.write(bound); }
@@ -3709,14 +3733,14 @@ pub const ContainerDisclosure = struct {
         return result;
     }
 };
-fn validContainerDisclosureLabel(value: []const u8) bool {
+fn validDisclosureLabel(value: []const u8) bool {
     if (value.len == 0 or value.len > 32 * 1024 * 1024 or !std.unicode.utf8ValidateSlice(value)) return false;
     for (value) |byte| if (byte < 0x20 or byte == 0x7f) return false;
     return true;
 }
 pub fn validContainerDisclosure(value: ContainerDisclosure) bool {
     if (value.button) |button| if (value.focus != null or !validContainerDisclosureButton(button)) return false;
-    if (!validContainerDisclosureLabel(value.expand_label) or !validContainerDisclosureLabel(value.collapse_label)) return false;
+    if (!validDisclosureLabel(value.expand_label) or !validDisclosureLabel(value.collapse_label)) return false;
     if (value.foreground) |color| if (!validFigureColor(color) or (color.kind != .rgb and color.kind != .transparent)) return false;
     if (value.expand_run) |run| if (!validContainerDisclosureRun(value.expand_label, run) or
         (run.pointer_on_run and value.button == null)) return false;
@@ -4609,7 +4633,9 @@ pub const DeepTableWork = struct {
     discover_table_min_width: bool = false,
     cell_box_height_found: bool = false,
     principal_viewport_found: bool = false,
+    caption_disclosure_found: bool = false,
     responsive_caption_table_found: bool = false,
+    discover_caption_disclosure: bool = false,
     discover_responsive_caption_table: bool = false,
     table_rows_visibility_found: bool = false,
     discover_table_rows_visibility: bool = false,
@@ -4768,9 +4794,9 @@ pub const DeepTableWork = struct {
     /// Model work admission shares the existing table-minimum discovery walk.
     /// The separate public minimum census retains its exact wire512 meaning.
     pub fn hasTablePolicyWork(display: anytype, sections: anytype, preamble: anytype, references: anytype) bool {
-        var work: DeepTableWork = .{ .discover_table_min_width = true, .discover_table_rows_visibility = true, .discover_responsive_caption_table = true };
+        var work: DeepTableWork = .{ .discover_table_min_width = true, .discover_table_rows_visibility = true, .discover_responsive_caption_table = true, .discover_caption_disclosure = true };
         work.entry(display, sections, preamble, references) catch {};
-        return work.table_min_width_found or work.table_rows_visibility_found or work.responsive_caption_table_found or work.cell_box_height_found or work.principal_viewport_found;
+        return work.table_min_width_found or work.table_rows_visibility_found or work.responsive_caption_table_found or work.cell_box_height_found or work.principal_viewport_found or work.caption_disclosure_found;
     }
     pub fn hasTableMinWidths(display: anytype, sections: anytype, preamble: anytype, references: anytype) bool {
         var work: DeepTableWork = .{ .discover_table_min_width = true };
@@ -4784,13 +4810,13 @@ pub const DeepTableWork = struct {
             if (!validStyleWidth(minimum)) return error.InvalidPresentation;
         }
     }
-    pub fn containerLayouts(display: anytype, sections: anytype, preamble: anytype, references: anytype) struct { positioned: bool, column_layout: bool, responsive_flow: bool, source_anchor: bool, inline_destination: bool, responsive_caption_table: bool, cell_box_height: bool, principal_viewport: bool } {
+    pub fn containerLayouts(display: anytype, sections: anytype, preamble: anytype, references: anytype) struct { positioned: bool, column_layout: bool, responsive_flow: bool, source_anchor: bool, inline_destination: bool, responsive_caption_table: bool, cell_box_height: bool, principal_viewport: bool, caption_disclosure: bool } {
         var work: DeepTableWork = .{};
         work.entry(display, sections, preamble, references) catch {};
         return .{ .positioned = work.positioned_container_found, .column_layout = work.column_layout_found,
             .responsive_flow = work.responsive_container_flow_found ,
             .source_anchor = work.source_anchor_found, .inline_destination = work.inline_destination_found, .responsive_caption_table = work.responsive_caption_table_found,
-            .cell_box_height = work.cell_box_height_found, .principal_viewport = work.principal_viewport_found };
+            .cell_box_height = work.cell_box_height_found, .principal_viewport = work.principal_viewport_found, .caption_disclosure = work.caption_disclosure_found };
     }
     pub fn hasPositionedContainers(display: anytype, sections: anytype, preamble: anytype, references: anytype) bool {
         var work: DeepTableWork = .{ .discover_positioned_container = true };
@@ -5019,6 +5045,12 @@ pub const DeepTableWork = struct {
             self.table_rows_visibility_found = true;
             if (self.discover_table_rows_visibility) return error.InvalidPresentation;
             try self.take(1);
+        };
+        if (comptime @hasField(@TypeOf(value), "caption_disclosure")) if (value.caption_disclosure != null) {
+            self.caption_disclosure_found = true;
+            if (self.discover_caption_disclosure) return error.InvalidPresentation;
+            try self.take(1);
+            if (!validTableCaptionDisclosure(value)) return error.InvalidPresentation;
         };
         if (comptime @hasField(@TypeOf(value), "caption_viewport")) if (value.caption_viewport) |policy| {
             self.responsive_caption_table_found = true;
@@ -5956,6 +5988,8 @@ pub fn resolveTableFloatStyle(table: Table, viewport_css_px: f32) error{InvalidP
 
 fn validateTable(table: Table, depth: usize, media: *ImageValidation) ValidationError!void {
     if (!validTablePrincipalOwner(table) or (table.principal_viewport != null and !media.container_owner_work_checked)) return error.InvalidPresentation;
+    if (!validTableCaptionDisclosure(table) or
+        (table.caption_disclosure != null and !media.container_owner_work_checked)) return error.InvalidPresentation;
     if (!validResponsiveCaptionTable(table) or
         (table.caption_viewport != null and !media.responsive_caption_table_work_checked)) return error.InvalidPresentation;
     if (tableStyleHasResolvedEdges(table.style) and !media.resolved_style_border_work_checked) return error.InvalidPresentation;

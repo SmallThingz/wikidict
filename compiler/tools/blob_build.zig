@@ -4189,6 +4189,118 @@ fn loadManualAutomaticIdentity(io: std.Io, a: std.mem.Allocator, root: []const u
     namespaces.manual_conversion_context = profile;
     try attachSingleReferenceFraming(a, namespaces, &messages, try loadManualCiteSource(io, a, root, namespaces));
 }
+fn loadBewCaptionDisclosureSources(
+    namespaces: *namespace_registry.Registry,
+    dump: *dump_source.SourceReader,
+    page_index: []const u8,
+    titles: dump_source.PageTitleIndex,
+) !bool {
+    const pages = [_]struct {
+        title: []const u8,
+        page_id: u64,
+        revision: u64,
+        ordinal: usize,
+        source_sha256: []const u8,
+        start: usize,
+        end: usize,
+    }{
+        .{ .title = "pisany", .page_id = 5351, .revision = 57725, .ordinal = 5282,
+            .source_sha256 = "ef57b74892f0a9e0bdd6e9c0b98437aabd3231b0a7499f9c21af7149fc77be62", .start = 168, .end = 895 },
+        .{ .title = "pisać", .page_id = 5353, .revision = 57727, .ordinal = 5284,
+            .source_sha256 = "724351b716983f51c05710c06b9b0c4a1074980388382004f9db8e78daa62381", .start = 176, .end = 3657 },
+        .{ .title = "piszący", .page_id = 5388, .revision = 57762, .ordinal = 5319,
+            .source_sha256 = "57a20e36c4a63f828f6df6f63bf16124c92d18e206205bcd36723cb86bb24204", .start = 209, .end = 1008 },
+    };
+    var scratch = std.heap.ArenaAllocator.init(namespaces.arena.child_allocator);
+    defer scratch.deinit();
+    const a = scratch.allocator();
+    const Source = namespace_registry.Registry.BewCaptionDisclosureSource;
+    var sources: [pages.len]Source = undefined;
+    for (pages, &sources) |expected, *binding| {
+        const ref = (try titles.lookup(page_index, expected.title)) orelse return false;
+        if (dump_source.pageRowRefOrdinal(ref) != expected.ordinal) return false;
+        const start = dump_source.pageRowRefOffset(ref);
+        const end = std.mem.indexOfScalarPos(u8, page_index, start, '\n') orelse page_index.len;
+        const row = try dump_source.parsePageIndexLine(titles.kind, page_index[start..end]);
+        if (row.ns != 0 or row.redirect != null or !row.has_source or
+            !std.mem.eql(u8, row.content_model, "wikitext") or row.page_id != expected.page_id or
+            row.revision_id != expected.revision or dump_source.sourceLen(row.source) > 16 * 1024) return false;
+        const encoded = try dump.readAlloc(a, row.source);
+        const raw = if (row.source_needs_decode) try xml_decode.decodeSinglePassAlloc(a, encoded) else encoded;
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(raw, &digest, .{});
+        if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), expected.source_sha256) or raw.len < expected.end)
+            return false;
+        binding.* = .{ .title = expected.title, .literal_table = raw[expected.start..expected.end] };
+    }
+
+    // Publish only after all three dated sources have authenticated.
+    const owned = namespaces.arena.allocator();
+    for (&sources) |*binding| binding.literal_table = try owned.dupe(u8, binding.literal_table);
+    namespaces.bew_caption_disclosure_sources = try owned.dupe(Source, &sources);
+    return true;
+}
+
+fn loadTableCaptionDisclosureLabels(
+    a: std.mem.Allocator,
+    namespaces: *namespace_registry.Registry,
+    dump: *dump_source.SourceReader,
+    page_index: []const u8,
+    titles: dump_source.PageTitleIndex,
+) !void {
+    const bew = namespaces.datedBewCaptionDisclosure();
+    if (!bew and !namespaces.datedMkCaptionDisclosure()) return;
+
+    // This census covers all titles, including the MediaWiki namespace.
+    // Addresses and source transport may differ while these revision identities stay fixed.
+    const archive_title_count: usize = if (bew) 10410 else 8575;
+    const archive_census = if (bew) "388af3a049fd2784558069a0b9f58065a642dd3d0c05ea12f2cd7c4e693f7539"
+        else "019abced8d25433135781f27cb3d2725cb63277c9c0725657ba565426991bde1";
+    if (titles.row_count != archive_title_count) return;
+    var census: std.crypto.hash.sha2.Sha256 = .init(.{});
+    var lines = std.mem.splitScalar(u8, page_index, '\n');
+    var count: usize = 0;
+    while (lines.next()) |line| {
+        if (line.len == 0 or line[0] == '#') continue;
+        const page = try dump_source.parsePageIndexLine(titles.kind, line);
+        var fields: [80]u8 = undefined;
+        census.update(page.title);
+        census.update(try std.fmt.bufPrint(&fields, "\t{d}\t{d}\t{d}\n", .{
+            page.ns, page.page_id, page.revision_id,
+        }));
+        count += 1;
+    }
+    const actual_census = std.fmt.bytesToHex(census.finalResult(), .lower);
+    if (count != archive_title_count or
+        !std.mem.eql(u8, &actual_census, archive_census)) return;
+
+    // The two defaults come from the exact MediaWiki core release named by
+    // the dated dump, rather than a later API snapshot. Only apply them when
+    // neither title exists in the selected archive's complete title index.
+    for ([_][]const u8{ "Collapsible-expand", "Collapsible-collapse" }) |key| {
+        const title = try namespaces.normalizeTitle(a, key, 8, .literal);
+        defer a.free(title);
+        if (namespaces.ofTitle(title).id != 8 or try titles.lookup(page_index, title) != null) return;
+    }
+    const rows = namespace_registry.interface_messages;
+    const identity: rows.Identity = .{
+        .wiki = namespaces.wiki,
+        .dump_date = namespaces.dump_date,
+        .content_language = namespaces.content_language,
+    };
+    if (bew and !try loadBewCaptionDisclosureSources(namespaces, dump, page_index, titles)) return;
+    const bytes = if (bew) @embedFile("data/bew-20261001-caption-disclosure-messages.tsv")
+        else @embedFile("data/mk-20261001-caption-disclosure-messages.tsv");
+    var messages = try rows.parseAlloc(a, bytes, identity, true);
+    defer rows.deinit(a, &messages);
+    const expand = (messages.get(if (bew) "bew\tcollapsible-expand" else "mk\tcollapsible-expand") orelse return error.InvalidInterfaceMessageSnapshot).source_raw orelse
+        return error.InvalidInterfaceMessageSnapshot;
+    const collapse = (messages.get(if (bew) "bew\tcollapsible-collapse" else "mk\tcollapsible-collapse") orelse return error.InvalidInterfaceMessageSnapshot).source_raw orelse
+        return error.InvalidInterfaceMessageSnapshot;
+    // Only their two string slices are retained, and both borrow @embedFile.
+    namespaces.table_caption_disclosure_labels = .{ .expand_label = expand, .collapse_label = collapse };
+}
+
 fn loadSiteMainPage(io: std.Io, a: std.mem.Allocator, root: []const u8, namespaces: *namespace_registry.Registry) !?SiteMainPage {
     const path = try std.fs.path.join(a, &.{ root, "namespace-siteinfo.raw.json" });
     defer a.free(path);
@@ -6037,6 +6149,7 @@ fn runBlobBuild(io: std.Io, a: std.mem.Allocator, args: []const []const u8, opti
     pool.page_redirects = if (redirects) |*snapshot| snapshot else null;
     const site_mainpage = try loadSiteMainPage(io, a, options.expander_root, &namespaces);
     try loadManualAutomaticIdentity(io, a, options.expander_root, &namespaces, page_index.bytes, title_index);
+    try loadTableCaptionDisclosureLabels(a, &namespaces, &dump, page_index.bytes, title_index);
     defer if (site_mainpage) |site| a.free(site.title);
     var setup_sizing_started: ?ParentProfileStamp = if (profile_enabled) ParentProfileStamp.now(io) else null;
     errdefer if (setup_sizing_started) |started| {

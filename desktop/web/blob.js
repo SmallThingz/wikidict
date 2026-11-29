@@ -4,7 +4,7 @@ import {validateFontFamily} from './font-family.js';
 import {validateDescriptionBody,validateDarkForeground,validateContainerBlock,validateCellMetrics,validateRuby,validateRubyOwner,validateRubySpan,validateActionGroupSpan,validateInlineBoxSpan,validateFigureIntrinsicSize,validateClippedSpan,validateAudioControl,validateWrappedHeading,validateTableDisclosure} from './validate.js';
 import {validateColumnBreakInside,validateSourceAnchor,validateSourceAnchorDestinations} from './validate.js';
 import {validateInlineDestinationList,validateInlineDestinationEntry} from './validate.js';
-import {validateResponsiveCaptionTable,validateCellBoxHeight,validateTablePrincipalViewport} from './validate.js';
+import {validateResponsiveCaptionTable,validateTableCaptionDisclosure,validateCellBoxHeight,validateTablePrincipalViewport} from './validate.js';
 import {validateContainerDisclosureButton} from './container-disclosure.js';
 const utf8 = new TextDecoder('utf-8', {fatal:true,ignoreBOM:true});
 const kinds = ['language','thesaurus','citations','reconstruction','rhymes','sign_gloss','supplemental','alias'];
@@ -21,10 +21,14 @@ const responsiveFlowFeature=0x01000000;
 const sourceAnchorFeature=0x08000000;
 const inlineDestinationFeature=0x10000000;
 const responsiveCaptionTableFeature=0x02000000;
+// Provisional allocations for this private decoder mirror.
+const tableCaptionDisclosureFeature=0x80000000;
+const tableCaptionDisclosureFlag=0x40;
+const wideOnlyFeatures=resolvedBorderFeature|responsiveFlowFeature|sourceAnchorFeature|inlineDestinationFeature|responsiveCaptionTableFeature|tableCaptionDisclosureFeature;
 const supportedExtendedFeatures=features=>(features&~(0x2184|columnLayoutFeature|imageOccurrenceFeature|containerOwnerFontFeature))===0&&
   (features&(0x2100|columnLayoutFeature))!==0&&(!(features&containerOwnerFontFeature)||!!(features&0x100));
-const supportedWideFeatures=features=>(features&(resolvedBorderFeature|responsiveFlowFeature|sourceAnchorFeature|inlineDestinationFeature|responsiveCaptionTableFeature))!==0&&
-  (features&~(0x2184|columnLayoutFeature|imageOccurrenceFeature|containerOwnerFontFeature|resolvedBorderFeature|responsiveFlowFeature|sourceAnchorFeature|inlineDestinationFeature|responsiveCaptionTableFeature))===0&&
+const supportedWideFeatures=features=>(features&wideOnlyFeatures)!==0&&
+  (features&~(0x2184|columnLayoutFeature|imageOccurrenceFeature|containerOwnerFontFeature|wideOnlyFeatures))===0&&
   (!(features&resolvedBorderFeature)||!!(features&0x100))&&
   (!(features&containerOwnerFontFeature)||!!(features&sourceAnchorFeature)&&!!(features&0x100));
 const magicStrings = new Set('23456789ABCDEFGHIJKLMPSVYZac'.split('').map(version=>'DPR'+version));
@@ -120,6 +124,7 @@ export function decode(bytes, metadata) {
   let sourceAnchorsEnabled=false,sourceAnchorCount=0;
   let inlineDestinationsEnabled=false;
   let responsiveCaptionTablesEnabled=false,responsiveCaptionTableCount=0;
+  let tableCaptionDisclosureEnabled=false,tableCaptionDisclosureCount=0;
   let disclosureButtonsEnabled=false,disclosureButtonCount=0;
   const inlineDestinationOwners=[];
   const declaredSpanFontScales=new WeakSet();
@@ -511,7 +516,8 @@ export function decode(bytes, metadata) {
   const tableValue=depth=>{
     const flags=byte();
     if(flags===0)return null;
-    require(flags===1||(containerFonts&&flags===0x41)||(responsiveCaptionTablesEnabled&&flags===0x81),'Unsupported table flags');
+    require(flags===1||(containerFonts&&flags===0x41)||(responsiveCaptionTablesEnabled&&flags===0x81)||
+      (tableCaptionDisclosureEnabled&&flags===tableCaptionDisclosureFlag),'Unsupported table flags');
     require(!nested||depth<=16,'Nested table depth exceeds limit');
     if(flags===0x81)charge();
     let geometry;
@@ -532,6 +538,12 @@ export function decode(bytes, metadata) {
     if(referenceBlocks){const style=typedStyle(true);if(style)result.style=style;}
     if(rich&&presence()){require(result.caption.length===0);result.caption_blocks=content(()=>list(blockMinimum(),()=>block(depth)));}
     if(result.style&&['inline_block','inline_table'].includes(result.style.display))require(result.caption.length===0&&result.caption_blocks===undefined&&result.rows.some(row=>row.cells.length>0),'Inline table requires cells and no caption');
+    if(flags===tableCaptionDisclosureFlag){
+      charge();
+      result.caption_disclosure={initially_collapsed:presence(),expand_label:string(),collapse_label:string()};
+      validateTableCaptionDisclosure(result);
+      tableCaptionDisclosureCount++;
+    }
     if(flags===0x41){
       const n=result.rows.length;
       require(n<budget&&bytes.length-p>=21+n,'Truncated table disclosure');
@@ -699,6 +711,7 @@ export function decode(bytes, metadata) {
   const features = headerSize > 4 ? presentationFeatures(magic, bytes) : 0;
   advance(headerSize - 4);
   if(magic==='DPRc'){cellBoxHeightsEnabled=!!(bytes[8]&1);principalViewportsEnabled=!!(bytes[8]&2);phonosBoxEnabled=!!(bytes[8]&4);}
+  tableCaptionDisclosureEnabled=magic==='DPRa'&&!!(features&tableCaptionDisclosureFeature);
   if(magic==='DPRY'){
     inlineBoxGroups=!!(features&4);clippedEnabled=!!(features&128);
     imageOccurrences=!!(features&imageOccurrenceFeature);
@@ -783,6 +796,7 @@ export function decode(bytes, metadata) {
     if(sourceAnchorsEnabled)validateSourceAnchorDestinations(entry);
     require(inlineDestinationsEnabled===(inlineDestinationOwners.length>0),'Invalid inline destination feature census');
     require(responsiveCaptionTablesEnabled===(responsiveCaptionTableCount>0),'Invalid responsive caption table feature census');
+    require(tableCaptionDisclosureEnabled===(tableCaptionDisclosureCount>0),'Invalid table caption disclosure feature census');
     validateInlineDestinationEntry(entry,inlineDestinationOwners);
     require(columnLayoutEnabled===columnLayoutFound,'Invalid column layout feature census');
     require(phonosBoxEnabled===(phonosBoxCount>0),'Invalid Phonos box feature census');
@@ -799,7 +813,7 @@ export function decode(bytes, metadata) {
     }
     if(clippedEnabled)require(clipCount>0,'Missing clipped absolute payload');
     if(inlineBoxGroups)require(boxCount>0,'Missing inline box payload');
-    else if(!namedSpanFontsEnabled&&!clippedEnabled&&!audioEnabled&&!positionedHeadings&&!columnLayoutEnabled&&!imageOccurrences&&!responsiveFlowEnabled&&!sourceAnchorsEnabled&&!inlineDestinationsEnabled&&!responsiveCaptionTablesEnabled&&!cellBoxHeightsEnabled&&!principalViewportsEnabled)require(actionGroupsEnabled?actionGroupCount>0:rubyCount>0,actionGroupsEnabled?'DPRV requires inline action payload':'DPRS requires ruby payload');
+    else if(!namedSpanFontsEnabled&&!clippedEnabled&&!audioEnabled&&!positionedHeadings&&!columnLayoutEnabled&&!imageOccurrences&&!responsiveFlowEnabled&&!sourceAnchorsEnabled&&!inlineDestinationsEnabled&&!responsiveCaptionTablesEnabled&&!cellBoxHeightsEnabled&&!principalViewportsEnabled&&!tableCaptionDisclosureEnabled)require(actionGroupsEnabled?actionGroupCount>0:rubyCount>0,actionGroupsEnabled?'DPRV requires inline action payload':'DPRS requires ruby payload');
   }
   const images=[];
   const inspect=values=>{for(const span of values||[])if(span.image)images.push(span.image);};

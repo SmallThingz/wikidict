@@ -111,6 +111,33 @@ pub const Registry = struct {
     language_conversion: ?[]const []const u8 = null,
     figure_source_defaults: ?FigureSourceDefaults = null,
     manual_conversion_context: ?ManualConversionContext = null,
+    table_caption_disclosure_labels: ?TableCaptionDisclosureLabels = null,
+
+    bew_caption_disclosure_sources: []const BewCaptionDisclosureSource = &.{},
+
+    pub const BewCaptionDisclosureSource = struct {
+        title: []const u8,
+        literal_table: []const u8,
+    };
+
+    pub fn datedBewCaptionDisclosure(self: *const Registry) bool {
+        return std.mem.eql(u8, self.wiki, "bewwiktionary") and
+            std.mem.eql(u8, self.dump_date, "20261001") and
+            std.mem.eql(u8, self.content_language, "bew") and
+            std.mem.eql(u8, &std.fmt.bytesToHex(self.source_sha256, .lower),
+                "5f5568e8f33905dfaf58a1c3dcc8692d7b73e65d9d0240f4333f0ebb60193d48");
+    }
+
+    pub const TableCaptionDisclosureLabels = struct {
+        expand_label: []const u8,
+        collapse_label: []const u8,
+    };
+
+    pub fn datedMkCaptionDisclosure(self: *const Registry) bool {
+        return std.mem.eql(u8, self.wiki, "mkwiktionary") and
+            std.mem.eql(u8, self.dump_date, "20261001") and
+            std.mem.eql(u8, self.content_language, "mk");
+    }
 
     pub fn load(io: std.Io, a: std.mem.Allocator, root: []const u8) !Registry {
         const path = try std.fs.path.join(a, &.{ root, "namespace-registry.tsv" });
@@ -1128,4 +1155,28 @@ test "static title default is a pinned converter source capability distinct from
         try ns.attachLanguageConversion(foreign);
         try std.testing.expect(ns.manual_conversion_context == null);
     }
+}
+
+test "caption disclosure registry identity preserves exact dated BEW and MK scope" {
+    var registry = try Registry.init(std.testing.allocator, french_test_fixture);
+    defer registry.deinit();
+    registry.wiki = "bewwiktionary";
+    registry.dump_date = "20261001";
+    registry.content_language = "bew";
+    _ = try std.fmt.hexToBytes(&registry.source_sha256,
+        "5f5568e8f33905dfaf58a1c3dcc8692d7b73e65d9d0240f4333f0ebb60193d48");
+    try std.testing.expect(registry.datedBewCaptionDisclosure());
+    try std.testing.expect(!registry.datedMkCaptionDisclosure());
+    registry.source_sha256[0] ^= 1;
+    try std.testing.expect(!registry.datedBewCaptionDisclosure());
+    registry.source_sha256[0] ^= 1;
+    registry.dump_date = "20261002";
+    try std.testing.expect(!registry.datedBewCaptionDisclosure());
+    registry.dump_date = "20261001"; registry.content_language = "fr";
+    try std.testing.expect(!registry.datedBewCaptionDisclosure());
+    registry.content_language = "bew"; registry.wiki = "mkwiktionary";
+    try std.testing.expect(!registry.datedBewCaptionDisclosure());
+    try std.testing.expect(!registry.datedMkCaptionDisclosure());
+    registry.content_language = "mk";
+    try std.testing.expect(registry.datedMkCaptionDisclosure());
 }
