@@ -8738,6 +8738,8 @@ const ContainerCascade = struct {
     subject: ContainerSubject = .other,
     possible_block_display: ?Priority = null,
     borders: BorderCascade = .{},
+    static_radius_px: ?f32 = null,
+    static_radius_standard: bool = false,
     column_alias_policy: ColumnAliasPolicy = .standard,
     custom_environment: ?CustomEnvironment = null,
     border_collapse_consumed: bool = false,
@@ -8985,6 +8987,32 @@ const ContainerCascade = struct {
             if (std.ascii.startsWithIgnoreCase(name, "background-")) {
                 self.unsafe = true; continue;
             }
+            // The initial ordinary DIV domain requires every radius declaration
+            // to agree. It does not choose among uncertain or conditional values.
+            const standard_radius = std.ascii.eqlIgnoreCase(name, "border-radius");
+            const vendor_radius = std.ascii.eqlIgnoreCase(name, "-moz-border-radius") or
+                std.ascii.eqlIgnoreCase(name, "-webkit-border-radius");
+            if (self.subject == .ordinary_div and (standard_radius or vendor_radius)) {
+                const known = ordinaryStaticRadiusPx(value);
+                if (uncertain_value or self.responsive or known == null or
+                    (self.static_radius_px != null and self.static_radius_px != known))
+                {
+                    self.unsafe = true;
+                } else {
+                    self.static_radius_px = known;
+                    self.static_radius_standard = self.static_radius_standard or standard_radius;
+                }
+                self.specified = true;
+                continue;
+            }
+            // Vendor corner longhands cannot evade the uniformity check.
+            if (self.subject == .ordinary_div and (std.ascii.startsWithIgnoreCase(name, "-moz-border") or
+                std.ascii.startsWithIgnoreCase(name, "-webkit-border")) and
+                std.ascii.findIgnoreCase(name, "radius") != null)
+            {
+                self.unsafe = true;
+                continue;
+            }
             if (std.ascii.eqlIgnoreCase(name, "border") or std.ascii.startsWithIgnoreCase(name, "border-")) {
                 self.borders.add(try borderUpdateIn(a, name, value, self.custom_environment, true), priority, uncertain_value or self.responsive);
                 self.specified = true;
@@ -9121,9 +9149,25 @@ const ContainerCascade = struct {
         // or flex cross-size interaction on the same owner.
         if (resolution.style.min_height != null and (resolution.style.columns != null or
             resolution.style.layout == .flex_row)) resolution.unresolved = true;
+        if (self.static_radius_px) |radius| {
+            resolution.style.corner_radius_px = radius;
+            if (!self.static_radius_standard or !types.validStaticRoundedContainerStyle(resolution.style))
+                resolution.unresolved = true;
+        }
         return resolution;
     }
 };
+
+// The first ordinary domain uses exact whole CSS pixels, with no silent
+// decimal rounding or conversion of percentages, lists or elliptical radii.
+fn ordinaryStaticRadiusPx(raw: []const u8) ?f32 {
+    if (std.mem.eql(u8, raw, "0")) return 0;
+    if (raw.len <= 2 or !std.ascii.eqlIgnoreCase(raw[raw.len - 2 ..], "px")) return null;
+    const digits = raw[0 .. raw.len - 2];
+    for (digits) |digit| if (!std.ascii.isDigit(digit)) return null;
+    const radius = std.fmt.parseInt(u24, digits, 10) catch return null;
+    return @floatFromInt(radius);
+}
 
 // Legacy engine aliases in retained source use the same compiled semantic
 // cascade slots. Do not drop a later valid prefixed winner or unsupported width.
@@ -9475,7 +9519,7 @@ fn containerBorderEqual(left: types.ContainerBorder, right: types.ContainerBorde
     };
 }
 fn containerStyleEqual(left: types.ContainerStyle, right: types.ContainerStyle) bool {
-    inline for (.{ "margins", "margin_values", "padding", "width", "float_side", "clear", "max_width", "box_sizing", "layout", "align_items", "flex_item", "line_height", "text_align", "height", "min_height", "columns", "flex_column_gap", "positioning" }) |field|
+    inline for (.{ "margins", "margin_values", "padding", "width", "float_side", "clear", "max_width", "box_sizing", "layout", "align_items", "flex_item", "line_height", "text_align", "height", "min_height", "columns", "flex_column_gap", "positioning", "corner_radius_px" }) |field|
         if (!std.meta.eql(@field(left, field), @field(right, field))) return false;
     if ((left.background == null) != (right.background == null) or (left.border == null) != (right.border == null)) return false;
     if (left.background) |color| if (!containerColorEqual(color, right.background.?)) return false;
@@ -19140,8 +19184,42 @@ pub fn resolveInlineContainerAlloc(a: std.mem.Allocator, css: []const u8) std.me
     return resolveInlineContainerWithInheritanceAlloc(a, css, false);
 }
 pub fn resolveInlineContainerWithInheritanceAlloc(a: std.mem.Allocator, css: []const u8, border_collapse_consumed: bool) std.mem.Allocator.Error!ContainerResolution {
+    return resolveInlineContainerForTagAlloc(a, css, border_collapse_consumed, false);
+}
+
+pub fn resolveInlineContainerForTagAlloc(a: std.mem.Allocator, css: []const u8, border_collapse_consumed: bool, ordinary_div: bool) std.mem.Allocator.Error!ContainerResolution {
     if (css.len > max_css_bytes) return .{ .unresolved = true };
-    return containerCascadeAt(a, &.{}, css, null, null, border_collapse_consumed);
+    return containerCascadeAtRoot(a, &.{}, css, null, null, border_collapse_consumed, null, if (ordinary_div) .ordinary_div else .other);
+}
+
+test "ordinary static DIV radius accepts agreeing Arminya declarations and refuses uncertainty" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const css = "padding:8px; background:#FFEEFF; color:#000; border:3px solid #FFDDFF; -moz-border-radius:10px; -webkit-border-radius:10px; border-radius:10px;";
+    const bare = try resolveInlineContainerForTagAlloc(a, css, false, true);
+    try std.testing.expect(!bare.unresolved and bare.style.positioning == null);
+    try std.testing.expectEqual(@as(?f32, 10), bare.style.corner_radius_px);
+    try std.testing.expectEqual(@as(f32, 8), bare.style.padding.?.top.value);
+    try std.testing.expectEqual(@as(f32, 3), bare.style.border.?.solid.width.value);
+    try std.testing.expect((try resolveInlineContainerAlloc(a, css)).unresolved);
+
+    var profile = try parseForTargetAlloc(a, "", .screen);
+    defer profile.deinit();
+    const div: TextElement = .{ .tag = "div" };
+    const scoped = try profile.resolveContainerIn(a, &div, css);
+    try std.testing.expect(!scoped.unresolved);
+    try std.testing.expectEqualDeep(bare.style, scoped.style);
+    for ([_][]const u8{
+        "border-radius:10px 4px", "border-radius:10px / 4px",
+        "border-radius:10%", "border-radius:var(--r)",
+        "-moz-border-radius:4px", "-webkit-border-top-left-radius:4px",
+        "display:grid", "position:relative",
+    }) |mutant| {
+        const invalid = try std.fmt.allocPrint(a, "{s}{s}", .{ css, mutant });
+        defer a.free(invalid);
+        try std.testing.expect((try resolveInlineContainerForTagAlloc(a, invalid, false, true)).unresolved);
+    }
 }
 
 test "recursive container cascade retains authored edges float and intrinsic width without inventing BFC" {

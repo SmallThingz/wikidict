@@ -49783,7 +49783,7 @@ pub const Renderer = struct {
             self.traceContainerQuery("profile", tag, box_node, scoped.custom_properties, consumed, result);
             return result;
         }
-        const result = try table_style_profile.resolveInlineContainerWithInheritanceAlloc(self.a, css, consumed);
+        const result = try table_style_profile.resolveInlineContainerForTagAlloc(self.a, css, consumed, tag.is("div"));
         self.traceContainerQuery("inline", tag, element, scoped.custom_properties, consumed, result);
         return result;
     }
@@ -49791,7 +49791,8 @@ pub const Renderer = struct {
     fn containerNeedsOwnedBox(value: presentation_types.ContainerStyle) bool {
         return value.overflow == .auto or value.overflow == .visible_x_clip_y or !presentation_types.legacyContainerStyleMarginsSupported(value) or value.positioning != null or value.columns != null or value.height != null or value.min_height != null or value.width != null or value.float_side != null or value.clear != null or value.max_width != null or
             value.box_sizing != null or value.layout != null or value.align_items != null or value.flex_item != null or
-            value.background != null or value.border != null or value.line_height != null or value.screen_max_width != null;
+            value.background != null or value.border != null or value.corner_radius_px != null or
+            value.line_height != null or value.screen_max_width != null;
     }
 
     fn normalizeContainerLength(value: anytype, scale: ?f32) bool {
@@ -68402,6 +68403,66 @@ const FormattingScopeTest = struct {
         return stored;
     }
 };
+test "ordinary Arminya DIV retains a static rounded owner through Stored readback" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Exact paired DIVs and children from p1761/r17662. Non-DIV transclusion
+    // directives precede these bytes in the dated template.
+    const source = "<div style=\"text-align:center; font-family:Sans; font-size:2em; \" class=\"plainlinks\"><div style=\"padding:8px; background:#FFEEFF; color:#000; border:3px solid #FFDDFF; -moz-border-radius:10px; -webkit-border-radius:10px; border-radius:10px;\">'''[[Aymara aru|AYMARA ARU]]'''\n</div></div>";
+    const Check = struct {
+        fn find(blocks: anytype) ?@TypeOf(blocks[0].container.?) {
+            for (blocks) |block| if (block.container) |box| {
+                if (box.style.corner_radius_px != null) return box;
+                if (find(box.blocks)) |child| return child;
+            };
+            return null;
+        }
+        fn body(box: anytype) !void {
+            const style = box.style;
+            try std.testing.expectEqual(@as(?f32, 10), style.corner_radius_px);
+            try std.testing.expect(style.positioning == null and style.translated_absolute == null);
+            try std.testing.expect(std.ascii.eqlIgnoreCase("#FFEEFF", style.background.?.rgb));
+            const border = style.border.?.solid;
+            try std.testing.expect(border.width.unit == .px and border.width.value == 3);
+            try std.testing.expect(std.ascii.eqlIgnoreCase("#FFDDFF", border.color.rgb));
+            inline for (.{ "top", "right", "bottom", "left" }) |side| {
+                const padding = @field(style.padding.?, side);
+                try std.testing.expect(padding.unit == .px and padding.value == 8);
+            }
+            try std.testing.expectEqual(@as(usize, 1), box.blocks.len);
+            const paragraph = box.blocks[0];
+            try std.testing.expect(paragraph.kind == .paragraph);
+            var links: usize = 0;
+            for (paragraph.spans) |span| {
+                if (span.kind != .link) continue;
+                links += 1;
+                try std.testing.expectEqualStrings("AYMARA ARU", span.text);
+                try std.testing.expectEqualStrings("Aymara aru", span.target);
+                try std.testing.expect(std.ascii.eqlIgnoreCase("#000000", span.foreground orelse ""));
+                try std.testing.expectEqual(@as(?f32, 2), span.font_scale);
+            }
+            try std.testing.expectEqual(@as(usize, 1), links);
+        }
+    };
+    var renderer: Renderer = .{ .a = a, .context = .{ .title = "Arminya" } };
+    const blocks = try renderer.renderBody(source);
+    try std.testing.expect(!renderer.fallbacks.unsupported_element);
+    try Check.body(Check.find(blocks) orelse return error.TestUnexpectedResult);
+    const stored = try FormattingScopeTest.encode(a, &renderer, blocks);
+    const roundtrip = Check.find(stored.entry.sections[0].blocks) orelse return error.TestUnexpectedResult;
+    try Check.body(roundtrip);
+
+    // Reject static-radius records with incompatible geometry at the same
+    // validation boundary used by encoding and decoding.
+    var invalid = roundtrip.style;
+    invalid.layout = .flex_row;
+    try std.testing.expect(!presentation_types.validContainerStyle(invalid));
+    invalid = roundtrip.style;
+    invalid.corner_radius_px = 0.5;
+    try std.testing.expect(!presentation_types.validContainerStyle(invalid));
+}
+
 test "French kobliha multiline inline qualifier keeps one complete definition example actions and codec" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

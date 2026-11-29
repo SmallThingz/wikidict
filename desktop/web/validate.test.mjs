@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {validate,safeURL,linkTargetParts,bookSourcesURL,isBookSourcesTitle} from './validate.js';
+import {validateContainerStyle,validate,safeURL,linkTargetParts,bookSourcesURL,isBookSourcesTitle} from './validate.js';
 const document = ()=>({schema:'dict.results.v1',entries:[{title:'cat',sections:[]}]});
 test('only compiled documents are accepted',()=>{assert.equal(validate(document()).entries[0].title,'cat');assert.throws(()=>validate({schema:'wikitext',entries:[]}));const bad=document();bad.entries[0].source='raw';assert.throws(()=>validate(bad));});
 test('nested legacy fields and executable URL schemes are rejected',()=>{const bad=document();bad.entries[0].media=[{content:'raw'}];assert.throws(()=>validate(bad));assert.equal(safeURL('javascript:alert(1)'),null);assert.equal(safeURL('data:text/html,hi'),null);assert.equal(safeURL('https://example.org/'),'https://example.org/');});
@@ -46,3 +46,27 @@ test('malformed-network-authority-refuses',()=>{for(const target of ['//','///ex
 test('backslash-controls-whitespace-refuse',()=>{for(const target of ['//'+String.fromCharCode(92)+'/example.org','//example.org/a'+String.fromCharCode(92)+'b','//example.org/a b','//example.org/'+String.fromCharCode(0),'//example.org/'+String.fromCharCode(10),'//example.org/'+String.fromCharCode(127)])assert.equal(safeURL(target,'ndswiktionary'),null);});
 test('ordinary-relative-and-non-http-refuse',()=>{for(const target of ['/a','a','../a','#part','javascript:alert(1)','data:text/plain,x','mailto:x@example.org'])assert.equal(safeURL(target,'ndswiktionary'),null);});
 test('existing-absolute-http-https-policy-preserved',()=>{for(const target of ['http://example.org/a?b#c','https://example.org/a','https://example.org:443/a'])assert.equal(safeURL(target),new URL(target).href);});
+
+
+test('Arminya paint retains its static uniform radius, border, padding and fill',()=>{
+  const px=value=>({unit:'px',value});
+  const style={
+    corner_radius_px:10,layout:'flow',text_align:'center',owner_font_scale:2,
+    padding:{top:px(8),right:px(8),bottom:px(8),left:px(8)},
+    background:{rgb:'#ffeeff'},border:{solid:{width:px(3),color:{rgb:'#ffddff'}}}
+  };
+  const check=s=>validateContainerStyle(s,{containerFonts:true,positioned:true});
+  check(style);
+  check({...style,corner_radius_px:0});
+  for(const changed of [
+    {corner_radius_px:0.5},{corner_radius_px:-1},{corner_radius_px:0x1000000},
+    {layout:'flex_row'},{positioning:'relative_auto'},{width:{length:px(10)}},
+    {padding:{...style.padding,top:{unit:'em',value:1}}},{background:{transparent:{}}},
+    {border:{solid:{width:{unit:'em',value:1},color:style.border.solid.color}}}
+  ])assert.throws(()=>check({...style,...changed}),/Invalid compiled container/);
+  for(const field of ['padding','background','border']){
+    const changed={...style};delete changed[field];
+    assert.throws(()=>check(changed),/Invalid compiled container/);
+  }
+  assert.throws(()=>validateContainerStyle(style),/Invalid compiled container/);
+});
