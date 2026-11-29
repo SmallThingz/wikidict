@@ -93,6 +93,12 @@ def simple_line(source, title, trail_rule=None, *, case_sensitive_titles=False):
                        or "''" in prefix or '://' in prefix):
             return None
         return source, ((url.start(), url.end(), url[0], 'external'),)
+    if '[' not in source:
+        if "''" in source or not PLAIN.fullmatch(source):
+            return None
+        if source in ('.', '...') or any(c.isalpha() for c in source):
+            return source, ()
+        return None
     parts, links = [], []
     end = offset = 0
     for match in LINK.finditer(source):
