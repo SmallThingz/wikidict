@@ -1301,6 +1301,7 @@ const OrdinaryLinkPaintBinding = struct {
     context: ?*const anyopaque,
     live_source: []const u8,
     live_token: []const u8,
+    interwiki: bool = false,
     emitted: bool = false,
 };
 
@@ -3251,6 +3252,33 @@ pub fn literalSourceLinkDestinationAlloc(a: A, ns: *const @import("namespace_reg
     const selected = try renderer.interwikiDestination(renderer.currentWikiTarget(title), 0);
     if (selected.target.len == 0 or renderer.fallbacks.any()) return null;
     return .{ .target = selected.target, .external = selected.external, .source_title = title };
+}
+
+
+// Narrow build-side source key, not a paint or HTTP authority. It is usable
+// only inside an already selected complete page issuer. Plain explicit labels
+// have no recursive markup/entity/trail normalization and own exactly one A.
+pub const OrdinaryInterwikiPaintSource = struct { target: []const u8, title: []const u8, label: []const u8 };
+pub fn ordinaryInterwikiPaintSourceAlloc(a: A, ns: *const @import("namespace_registry").Registry,
+    source: []const u8, token: []const u8, link_trail: ir.LinkTrail) Error!?OrdinaryInterwikiPaintSource
+{
+    const at = std.math.sub(usize, @intFromPtr(token.ptr), @intFromPtr(source.ptr)) catch return null;
+    if (token.len < 7 or token.len > 16384 or at > source.len or token.len > source.len - at or
+        !std.mem.eql(u8, token, source[at..][0..token.len]) or !starts(token, "[[")) return null;
+    const pair = syntax.balanced(token, 0) orelse return null;
+    if (pair.end != token.len) return null;
+    var parser: ir.InlineIterator = .{ .input = source[at..], .renderer_boundaries = true, .link_trail = link_trail };
+    const parsed = parser.next() orelse return null;
+    if (parsed.kind != .link or !parsed.link_has_pipe or parsed.link_empty_label or parsed.link_label_restored_close or
+        parsed.trail.len != 0 or parser.cursor != token.len or parsed.target.len == 0 or parsed.text.len == 0 or
+        std.mem.indexOfAny(u8, parsed.target, "<>{}[]&'|#\t\r\n\x0c\x00") != null or
+        std.mem.indexOfAny(u8, parsed.text, "<>{}[]&'|\t\r\n\x0c\x00") != null or
+        std.mem.trim(u8, parsed.text, " ").len != parsed.text.len or !std.unicode.utf8ValidateSlice(parsed.text)) return null;
+    // This maintained resolver returns external only for a selected Registry
+    // interwiki row; raw bracketed URLs and local namespace targets do not pass.
+    const resolved = (try literalSourceLinkDestinationAlloc(a, ns, parsed.target)) orelse return null;
+    if (!resolved.external or resolved.target.len == 0) return null;
+    return .{ .target = resolved.target, .title = resolved.source_title, .label = parsed.text };
 }
 
 pub fn figureObservationFileTargetAlloc(a: A, raw: []const u8, context: Context) Error!?[]const u8 {
@@ -12366,14 +12394,16 @@ pub const Renderer = struct {
         const sizing = self.context.figure_sizing orelse return null;
         const resolve = sizing.resolve_ordinary_link_paint_fn orelse return null;
         if (!self.wikiClassOrdinaryState() or self.typed_table_depth != 0 or self.table_viewport_cell_source != null or
-            self.figure_caption_depth != 0 or self.observed_figure_caption != null or self.ruby_depth != 0 or destination.external or destination.interwiki or
+            self.figure_caption_depth != 0 or self.observed_figure_caption != null or self.ruby_depth != 0 or
+            (destination.external != destination.interwiki) or
             original.link_paint != null or original.ordinary_link_paint != null or original.table_link_source != null or original.table_link_wrap != null or
             original.authored_link_font_override or original.cell_policy_inherited_font or original.kind != .text or original.provenance != .parsed or original.target.len != 0 or original.self_link_target != null or
             original.code or original.small or original.superscript or original.subscript or original.strike or original.underline or
             original.heading or original.image != null or original.preserve_whitespace or original.missing_nonaction or
             self.block_formatting.code or self.block_formatting.small or self.block_formatting.superscript or
             self.block_formatting.subscript or self.block_formatting.strike or self.block_formatting.underline) return null;
-        if (destination.target.len == 0 or try self.isSelfLink(destination.target)) return null;
+        if (destination.target.len == 0 or (!destination.external and try self.isSelfLink(destination.target)) or
+            (destination.interwiki and original.font_size_unknown)) return null;
         const tracked = self.inline_missing orelse return null;
         // This first producer adds no unknown/Missing normalization permission.
         if (!wikiClassCleanText(tracked) or !wikiClassContains(tracked.bytes, token)) return null;
@@ -12382,9 +12412,14 @@ pub const Renderer = struct {
         if (page.scope != selected.scope or page.source.ptr != selected.selected.ptr or page.source.len != selected.selected.len) return null;
         const mapped = self.ordinaryLinkOriginal(selected, token) orelse return null;
         const ns = self.context.namespace_catalog orelse return null;
+        const interwiki = if (destination.interwiki)
+            (try ordinaryInterwikiPaintSourceAlloc(self.a, ns, page.source, mapped.bytes, self.context.link_trail)) orelse return null
+            else null;
+        if (interwiki) |source_link| if (!std.mem.eql(u8, source_link.target, destination.target)) return null;
         const operation: OrdinaryLinkPaintOperation = .{ .source = page.source, .token = mapped.bytes,
             .target = destination.target, .title = self.context.title, .namespace_sha256 = ns.source_sha256, .scope = page.scope };
         const observed = (try resolve(sizing.ordinary_link_paint_ctx, self.a, operation)) orelse return null;
+        if (interwiki) |source_link| if (!std.mem.eql(u8, source_link.label, observed.label)) return null;
         const font = observed.font;
         if (observed.profile != self.context.table_styles or !presentation_types.validInlineFontSnapshot(font) or !presentation_types.validLinkPaint(observed.paint) or
             !font.font_normalized or font.font_scale == null or font.font_scale.? <= 0 or font.small or font.code or
@@ -12392,9 +12427,11 @@ pub const Renderer = struct {
             std.mem.indexOfAny(u8, observed.label, "<>&\t\r\n\x0c") != null) return null;
         const binding = try self.a.create(OrdinaryLinkPaintBinding);
         binding.* = .{ .operation = operation, .observation = observed, .resolver = resolve, .context = sizing.ordinary_link_paint_ctx,
-            .live_source = tracked.bytes, .live_token = token };
+            .live_source = tracked.bytes, .live_token = token, .interwiki = destination.interwiki };
         var result = original;
-        result.kind = .link; result.target = destination.target; result.self_link_target = null;
+        result.kind = if (destination.interwiki) .external_link else .link;
+        if (destination.interwiki) result.classes = if (result.classes.len == 0) "extiw" else try std.fmt.allocPrint(self.a, "{s} extiw", .{result.classes});
+        result.target = destination.target; result.self_link_target = null;
         result.link_paint = observed.paint; result.table_link_source = null; result.table_link_wrap = null;
         result.ordinary_link_paint = binding;
         result.foreground = observed.paint.normal.foreground; result.foreground_set = true;
@@ -12408,7 +12445,7 @@ pub const Renderer = struct {
 
     fn ordinaryPlainLinkPaintCurrent(self: *Renderer, style: Style, label: []const u8) Error!bool {
         const held = style.ordinary_link_paint orelse return false;
-        if (held.emitted or style.kind != .link or style.image != null or style.self_link_target != null or
+        if (held.emitted or style.kind != @as(@TypeOf(style.kind), if (held.interwiki) .external_link else .link) or style.image != null or style.self_link_target != null or
             style.table_link_source != null or style.table_link_wrap != null or !std.mem.eql(u8, style.target, held.operation.target) or
             !std.mem.eql(u8, label, held.observation.label) or !self.wikiClassOrdinaryState() or
             self.typed_table_depth != 0 or self.table_viewport_cell_source != null or self.figure_caption_depth != 0 or
@@ -12426,6 +12463,11 @@ pub const Renderer = struct {
             held.operation.scope != page.scope or held.operation.source.ptr != page.source.ptr or
             held.operation.source.len != page.source.len or !std.mem.eql(u8, held.operation.title, self.context.title) or
             !std.mem.eql(u8, &held.operation.namespace_sha256, &ns.source_sha256)) return false;
+        if (held.interwiki) {
+            const source_link = (try ordinaryInterwikiPaintSourceAlloc(self.a, ns, page.source, held.operation.token, self.context.link_trail)) orelse return false;
+            if (!std.mem.eql(u8, source_link.target, style.target) or !std.mem.eql(u8, source_link.label, label) or
+                !table_style_profile.Profile.hasClass(style.classes, "extiw")) return false;
+        }
         const live = (try held.resolver(held.context, self.a, held.operation)) orelse return false;
         const font = live.font;
         return live.profile == self.context.table_styles and live.profile == held.observation.profile and
@@ -42498,7 +42540,12 @@ pub const Renderer = struct {
                                 self.ordinary_action_group_pending = previous_group;
                             }
                             const action_style = try self.wikiLinkStyleIn(s, destination, input[token_start .. it.cursor - token.trail.len]);
-                            if (!token.link_has_pipe or generated_label) {
+                            if (destination.interwiki and action_style.ordinary_link_paint != null) {
+                                // Issuer proved the exact explicit label is one plain leaf.
+                                // Do not recursively replace its source domain before the
+                                // final currentness check in textRaw.
+                                try self.text(label_value, action_style);
+                            } else if (!token.link_has_pipe or generated_label) {
                                 // Decoded default and generated labels are title text, not another wikitext input.
                                 try self.text(label_value, action_style);
                             } else {
@@ -143578,4 +143625,102 @@ test "ordered responsive bands retain owner context and normalize borrowed lengt
         }
     };
     try std.testing.checkAllAllocationFailures(std.testing.allocator, Case.run, .{});
+}
+
+const InterwikiPlainPaintTest = struct {
+    const token = "[[:w:Wikipedia|Wikipedia]]";
+    const href = "https://id.wikipedia.org/wiki/Wikipedia";
+    const map = "w\t1\t0\t0\t0\thttps://id.wikipedia.org/wiki/$1\n";
+    source: []const u8,
+    profile: *const table_style_profile.Profile,
+    scope: *const table_style_profile.BoundedTextClassScope,
+    namespace: [32]u8,
+    mode: u8 = 0,
+    // Isolated producer transport, not a CSS or page issuer.
+    fn observe(raw: ?*const anyopaque, _: A, op: OrdinaryLinkPaintOperation) A.Error!?OrdinaryLinkPaintObservation {
+        const self: *const @This() = @ptrCast(@alignCast(raw orelse return null));
+        if (self.mode == 1 or op.source.ptr != self.source.ptr or op.source.len != self.source.len or
+            op.token.ptr != self.source.ptr or op.token.len != token.len or op.scope != self.scope or
+            !std.mem.eql(u8, op.target, href) or !std.mem.eql(u8, &op.namespace_sha256, &self.namespace)) return null;
+        const normal: presentation_types.LinkState = .{ .foreground = "#3366cc", .underline = false };
+        return .{ .profile = self.profile, .label = if (self.mode == 3) "Foreign" else "Wikipedia",
+            .font = .{ .font_scale = 1, .font_scale_basis = .normal_body, .font_normalized = self.mode != 2, .language = "id" },
+            .paint = .{ .normal = normal, .hover = .{ .foreground = "#3056a9", .underline = true },
+                .active = .{ .foreground = "#233566", .underline = true }, .hover_active = .{ .foreground = "#233566", .underline = true },
+                .visited = .{ .foreground = "#6a60b0", .underline = false }, .visited_hover = .{ .foreground = "#534fa3", .underline = true },
+                .visited_active = .{ .foreground = "#353262", .underline = true }, .visited_hover_active = .{ .foreground = "#353262", .underline = true },
+                .underline_on_focus = true } };
+    }
+};
+
+test "ID c plain interwiki paint emits one current external action and preserves ordinary black text" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
+    const T = InterwikiPlainPaintTest; const NS = @import("namespace_registry");
+    var ns = try NS.Registry.init(a, NS.english_test_fixture); defer ns.deinit(); try ns.attachInterwikiMap(T.map);
+    var profile = try table_style_profile.parseForTargetAlloc(a, "", .screen); defer profile.deinit();
+    var root: table_style_profile.TextElement = .{ .tag = "div", .classes = "mw-parser-output" };
+    var scope: table_style_profile.BoundedTextClassScope = .{ .root_tag = "div", .root_classes = "mw-parser-output",
+        .subtree_classes = "", .complete_ancestor_class_superset = "mw-parser-output", .page_styles = &profile, .page_style_root = &root };
+    const source = try a.dupe(u8, T.token ++ " bahasa Indonesia");
+    var owner: T = .{ .source = source, .profile = &profile, .scope = &scope, .namespace = ns.source_sha256 };
+    var renderer: Renderer = .{ .a = a, .content_root = .parser_output,
+        .inline_missing = .{ .bytes = source }, .bounded_text_class_scope = &scope, .bounded_text_class_source = source,
+        .context = .{ .title = "c", .namespace_catalog = &ns, .table_styles = &profile, .figure_sizing = .{
+            .resolve_fn = OrdinaryPlainPaintTransportTest.sizing, .text_class_scope = .{ .source = source, .scope = &scope },
+            .ordinary_link_paint_ctx = &owner, .resolve_ordinary_link_paint_fn = T.observe } } };
+    defer renderer.spans.deinit(a);
+    // Goes through the real piped-label dispatch, not just wikiLinkStyleIn.
+    try renderer.inlineTextWithMissing(.{ .bytes = source }, .{ .foreground = "#000000", .foreground_set = true }, 0);
+    try std.testing.expectEqual(@as(usize, 2), renderer.spans.items.len);
+    const action = renderer.spans.items[0]; const ordinary = renderer.spans.items[1];
+    try std.testing.expectEqual(@as(@TypeOf(action.kind), .external_link), action.kind);
+    try std.testing.expectEqualStrings("Wikipedia", action.text); try std.testing.expectEqualStrings(T.href, action.target);
+    try std.testing.expectEqualStrings("#3366cc", action.foreground.?);
+    try std.testing.expectEqualStrings("#3056a9", action.link_paint.?.hover.foreground);
+    try std.testing.expectEqualStrings("#353262", action.link_paint.?.visited_hover_active.foreground);
+    try std.testing.expect(table_style_profile.Profile.hasClass(action.classes, "extiw"));
+    try std.testing.expectEqualStrings(" bahasa Indonesia", ordinary.text);
+    try std.testing.expectEqualStrings("#000000", ordinary.foreground.?);
+    try std.testing.expect(ordinary.kind == .text and ordinary.target.len == 0 and ordinary.link_paint == null);
+}
+
+test "ID c plain interwiki paint refuses foreign ownership namespace labels font and revoked state" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
+    const T = InterwikiPlainPaintTest; const NS = @import("namespace_registry");
+    var ns = try NS.Registry.init(a, NS.english_test_fixture); defer ns.deinit(); try ns.attachInterwikiMap(T.map);
+    var profile = try table_style_profile.parseForTargetAlloc(a, "", .screen); defer profile.deinit();
+    var root: table_style_profile.TextElement = .{ .tag = "div", .classes = "mw-parser-output" };
+    var scope: table_style_profile.BoundedTextClassScope = .{ .root_tag = "div", .root_classes = "mw-parser-output",
+        .subtree_classes = "", .complete_ancestor_class_superset = "mw-parser-output", .page_styles = &profile, .page_style_root = &root };
+    const source = try a.dupe(u8, T.token);
+    var owner: T = .{ .source = source, .profile = &profile, .scope = &scope, .namespace = ns.source_sha256 };
+    var renderer: Renderer = .{ .a = a, .content_root = .parser_output,
+        .inline_missing = .{ .bytes = source }, .bounded_text_class_scope = &scope, .bounded_text_class_source = source,
+        .context = .{ .title = "c", .namespace_catalog = &ns, .table_styles = &profile, .figure_sizing = .{
+            .resolve_fn = OrdinaryPlainPaintTransportTest.sizing, .text_class_scope = .{ .source = source, .scope = &scope },
+            .ordinary_link_paint_ctx = &owner, .resolve_ordinary_link_paint_fn = T.observe } } };
+    const destination: Renderer.LinkDestination = .{ .target = T.href, .external = true, .interwiki = true };
+    const issued = (try renderer.ordinaryPlainLinkPaintStyle(.{}, destination, source)) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(try renderer.ordinaryPlainLinkPaintCurrent(issued, "Wikipedia"));
+    try std.testing.expect((try renderer.ordinaryPlainLinkPaintStyle(.{}, destination, try a.dupe(u8, source))) == null);
+    var wrong = destination; wrong.target = "https://id.wikipedia.org/wiki/Foreign";
+    try std.testing.expect((try renderer.ordinaryPlainLinkPaintStyle(.{}, wrong, source)) == null);
+    wrong = destination; wrong.interwiki = false;
+    try std.testing.expect((try renderer.ordinaryPlainLinkPaintStyle(.{}, wrong, source)) == null);
+    try std.testing.expect((try renderer.ordinaryPlainLinkPaintStyle(.{ .font_size_unknown = true }, destination, source)) == null);
+    for ([_]u8{ 1, 2, 3 }) |mode| {
+        owner.mode = mode;
+        try std.testing.expect((try renderer.ordinaryPlainLinkPaintStyle(.{}, destination, source)) == null);
+        try std.testing.expect(!try renderer.ordinaryPlainLinkPaintCurrent(issued, "Wikipedia"));
+    }
+    owner.mode = 0;
+    try ns.attachInterwikiMap("w\t1\t0\t0\t0\thttps://wrong.example/wiki/$1\n");
+    try std.testing.expect(!try renderer.ordinaryPlainLinkPaintCurrent(issued, "Wikipedia"));
+    try ns.attachInterwikiMap(T.map);
+    for ([_][]const u8{ "[[Wikipedia|Wikipedia]]", "[[:File:X|Wikipedia]]", "[https://id.wikipedia.org/wiki/Wikipedia Wikipedia]",
+        "[[:w:Wikipedia|<b>Wikipedia</b>]]", "[[:w:Wikipedia|''Wikipedia'']]", "[[:w:Wikipedia|Wiki&amp;pedia]]",
+        "[[:w:Wikipedia|[[Other]]]]", "[[:w:Wikipedia|]]", "[[:w:Wikipedia]]" }) |bad|
+        try std.testing.expect((try ordinaryInterwikiPaintSourceAlloc(a, &ns, bad, bad, .{})) == null);
+    var no_map = try NS.Registry.init(a, NS.english_test_fixture); defer no_map.deinit();
+    try std.testing.expect((try ordinaryInterwikiPaintSourceAlloc(a, &no_map, source, source, .{})) == null);
 }
