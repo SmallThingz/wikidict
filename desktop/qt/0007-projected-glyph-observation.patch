@@ -1,0 +1,137 @@
+diff --git a/src/gui/text/qtextdocumentlayout.cpp b/src/gui/text/qtextdocumentlayout.cpp
+--- a/src/gui/text/qtextdocumentlayout.cpp
++++ b/src/gui/text/qtextdocumentlayout.cpp
+@@ -3417,6 +3417,16 @@
+ QVariantMap QTextDocumentLayout::wikidictLogicalPosition(int position) const
+ {
+     Q_D(const QTextDocumentLayout);
++    // Optional diagnostics from this exact projected layout, never a second
++    // stock layout or an alternate input to native geometry.
++    const QVariant observeProperty = property("_wikidictObserveLogicalGlyphs");
++    const bool observeGlyphs = observeProperty.metaType().id() == QMetaType::Bool
++        && observeProperty.toBool();
++    const QPointer<QTextDocument> observedDocument(observeGlyphs ? document() : nullptr);
++    const QPointer<QAbstractTextDocumentLayout> observedLayout(
++        observeGlyphs ? document()->documentLayout() : nullptr);
++    const int observedRevision = observeGlyphs ? document()->revision() : -1;
++    const int observedCount = observeGlyphs ? document()->characterCount() : -1;
+     if (!d->logicalFlows.isEmpty() && document()->revision() != d->logicalFlowRevision)
+         return {{QStringLiteral("handled"), true}, {QStringLiteral("error"), 5}};
+     const auto sourceBlock = document()->findBlock(position);
+@@ -3490,6 +3500,26 @@
+     result.insert(QStringLiteral("last"), flow->lastPosition());
+     result.insert(QStringLiteral("logicalOwnerFirst"), flow->ownerFirstPosition());
+     result.insert(QStringLiteral("logicalOwnerLast"), flow->ownerLastPosition());
++    QVariantMap glyphObservation;
++    const QTextLayout *observedTextLayout = observeGlyphs ? flow->textLayout() : nullptr;
++    const int observedFirst = flow->firstPosition(), observedLast = flow->lastPosition();
++    if (observeGlyphs) {
++        glyphObservation = {
++            {QStringLiteral("schema"), QStringLiteral("wikidict.logical-glyph-observation/1")},
++            {QStringLiteral("status"), QStringLiteral("UNAVAILABLE")},
++            {QStringLiteral("reason"), QStringLiteral("unsupported_source_unit")},
++            {QStringLiteral("sourcePosition"), position},
++            {QStringLiteral("documentRevision"), observedRevision},
++            {QStringLiteral("ownerRevision"), flow->revisionNumber()},
++            {QStringLiteral("projectedPosition"), projected},
++            {QStringLiteral("ownerFirst"), observedFirst},
++            {QStringLiteral("ownerLast"), observedLast},
++            {QStringLiteral("sameOwnerAfterQuery"), false},
++            {QStringLiteral("runs"), QVariantList{}}
++        };
++        // Clipped/atomic/ruby/no-line paths remain explicit refusals.
++        result.insert(QStringLiteral("paintGlyphObservation"), glyphObservation);
++    }
+     const auto geometryReady = [](QTextFrame *frame, int sourcePosition) {
+         for (; frame; frame = frame->parentFrame()) {
+             const auto *fd = data(frame);
+@@ -3563,19 +3593,58 @@
+         const int start = text->isValidCursorPosition(projected) ? projected
+             : text->previousCursorPosition(projected, QTextLayout::SkipCharacters);
+         const int end = text->nextCursorPosition(start, QTextLayout::SkipCharacters);
+-        if (start >= line.textStart() && end <= line.textStart() + line.textLength()
+-            && start <= projected && end > projected) {
++        const bool wholeGrapheme = start >= line.textStart()
++            && end <= line.textStart() + line.textLength()
++            && start <= projected && end > projected;
++        if (wholeGrapheme) {
+             glyphFrom = start;
+             glyphLength = end - start;
+         }
+         bool hasGlyph = false;
+-        for (const QGlyphRun &run : line.glyphRuns(glyphFrom, glyphLength)) {
++        const auto geometryRuns = line.glyphRuns(glyphFrom, glyphLength);
++        for (const QGlyphRun &run : geometryRuns) {
+             const QRectF bounds = run.boundingRect();
+             if (!qIsFinite(bounds.left()) || !qIsFinite(bounds.right()))
+                 return {};
+             left = hasGlyph ? qMin(left, bounds.left()) : bounds.left();
+             right = hasGlyph ? qMax(right, bounds.right()) : bounds.right();
+             hasGlyph = true;
++        }
++        if (observeGlyphs) {
++            const auto &units = flow->sourceMap();
++            bool ordinaryText = wholeGrapheme && !flow->isRubyPosition(position) && projected >= 0
++                && projected < units.size() && glyphFrom >= 0 && glyphLength > 0
++                && glyphFrom + glyphLength <= units.size();
++            if (ordinaryText) {
++                const auto &unit = units.at(projected);
++                ordinaryText = unit.kind == QTextLogicalFlowProjection::Kind::Text
++                    && unit.first <= position && position < unit.last;
++                for (int i = glyphFrom; ordinaryText && i < glyphFrom + glyphLength; ++i)
++                    ordinaryText = units.at(i).kind == QTextLogicalFlowProjection::Kind::Text;
++            }
++            QVariantList nativeRuns;
++            bool finiteRuns = !geometryRuns.isEmpty() && geometryRuns.size() <= 32;
++            for (const QGlyphRun &run : geometryRuns) {
++                if (!finiteRuns) break;
++                const QRectF bounds = run.boundingRect();
++                finiteRuns = qIsFinite(bounds.x()) && qIsFinite(bounds.y())
++                    && qIsFinite(bounds.width()) && qIsFinite(bounds.height())
++                    && bounds.width() >= 0 && bounds.height() >= 0
++                    && run.positions().size() == run.glyphIndexes().size();
++                for (const QPointF &point : run.positions())
++                    finiteRuns = finiteRuns && qIsFinite(point.x()) && qIsFinite(point.y());
++                if (finiteRuns) nativeRuns.append(QVariant::fromValue(run));
++            }
++            if (ordinaryText && finiteRuns) {
++                glyphObservation.insert(QStringLiteral("status"), QStringLiteral("OBSERVED"));
++                glyphObservation.insert(QStringLiteral("reason"), QStringLiteral("projected_layout_runs"));
++                glyphObservation.insert(QStringLiteral("runs"), nativeRuns);
++                glyphObservation.insert(QStringLiteral("glyphFrom"), glyphFrom);
++                glyphObservation.insert(QStringLiteral("glyphLength"), glyphLength);
++                glyphObservation.insert(QStringLiteral("lineNumber"), line.lineNumber());
++            } else if (ordinaryText) {
++                glyphObservation.insert(QStringLiteral("reason"), QStringLiteral("no_or_invalid_native_runs"));
++            }
+         }
+         // Pending wrap spaces, TabOrObject and structural/no-run positions
+         // retain their caret cell, including zero width. No extent is invented.
+@@ -3634,6 +3703,27 @@
+         result.insert(QStringLiteral("languagePresent"), unit.languagePresent);
+         if (unit.languagePresent)
+             result.insert(QStringLiteral("language"), unit.language);
++    }
++    if (observeGlyphs) {
++        const bool sameOwner = observedDocument && observedLayout
++            && observedDocument == document() && observedLayout == this
++            && observedDocument->documentLayout() == observedLayout
++            && observedDocument->revision() == observedRevision
++            && observedDocument->characterCount() == observedCount
++            && flow->current() && flow->revisionNumber() == observedRevision
++            && d->logicalFlowRevision == observedRevision
++            && d->logicalFlowAt(position) == flow
++            && flow->textLayout() == observedTextLayout
++            && flow->toProjected(position) == projected
++            && flow->firstPosition() == observedFirst && flow->lastPosition() == observedLast
++            && !flow->isClippedSourcePosition(position);
++        glyphObservation.insert(QStringLiteral("sameOwnerAfterQuery"), sameOwner);
++        if (!sameOwner) {
++            glyphObservation.insert(QStringLiteral("status"), QStringLiteral("UNAVAILABLE"));
++            glyphObservation.insert(QStringLiteral("reason"), QStringLiteral("owner_changed"));
++            glyphObservation.insert(QStringLiteral("runs"), QVariantList{});
++        }
++        result.insert(QStringLiteral("paintGlyphObservation"), glyphObservation);
+     }
+     return result;
+ }

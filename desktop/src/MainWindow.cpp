@@ -1324,7 +1324,7 @@ public:
                 bar = new QScrollBar(Qt::Horizontal, viewport());
                 bar->setObjectName(QStringLiteral("readingLocalHorizontalScroll"));
                 bar->setAccessibleName(QStringLiteral("Scroll content horizontally"));
-                bar->setFocusPolicy(Qt::StrongFocus);
+                bar->setFocusPolicy(owner.value("principal_role") == QStringLiteral("wikidict.table-principal/1") ? Qt::NoFocus : Qt::StrongFocus);
                 // Values are physical document x coordinates, including RTL.
                 bar->setLayoutDirection(Qt::LeftToRight);
                 localScrollBars.insert(id, bar);
@@ -1334,6 +1334,8 @@ public:
                     self->moveLocalScrollport(bound, qreal(offset) / 64);
                 });
             }
+            if (!current() || !bar) return;
+            bar->setFocusPolicy(owner.value("principal_role") == QStringLiteral("wikidict.table-principal/1") ? Qt::NoFocus : Qt::StrongFocus);
             if (!current() || !bar) return;
             const bool signalsWereBlocked = bar->blockSignals(true);
             const auto restoreSignals = qScopeGuard([bar, signalsWereBlocked] { if (bar) bar->blockSignals(signalsWereBlocked); });
@@ -5201,15 +5203,21 @@ void MainWindow::reflowFigures(bool resizeDocument) {
         if (!document) return;
         const bool figures = hasFigure(hasFigure, document->rootFrame());
         const bool tables = SemanticHtml::hasTableBlockViewports(document);
+        const bool principals = SemanticHtml::hasTablePrincipals(document);
         const bool floatTables = SemanticHtml::hasTableFloatViewports(document);
         const bool containers = FlowConstruction::hasResponsiveContainers(document);
-        if (!figures && !tables && !floatTables && !containers) return;
+        if (!figures && !tables && !floatTables && !containers && !principals) return;
         if (!editDocumentFormats(reading_, [&] {
                 if (resizeDocument) {
                     CompiledContent::require(reading_->lineWrapMode() == QTextEdit::WidgetWidth);
                     // Match QTextEditPrivate::relayoutDocument for WidgetWidth,
                     // including its unconstrained page height and zero width.
                     document->setPageSize(QSize(reading_->viewport()->width(), -1));
+                }
+                if (principals) {
+                    CompiledContent::require(reading_->lineWrapMode() == QTextEdit::WidgetWidth);
+                    SemanticHtml::principalDocumentViewport(document);
+                    document->markContentsDirty(0, document->characterCount());
                 }
                 if (containers) FlowConstruction::reflowContainers(document, qreal(contentsRect().width()));
                 if (figures) SemanticFigure::reflow(document, contentsRect().width());
@@ -5634,6 +5642,11 @@ bool MainWindow::refreshReading() {
     beginEdit();
     FlowConstruction::translatedAtomicOwners(document, containers, true);
     if (FlowConstruction::hasResponsiveContainers(document)) FlowConstruction::reflowContainers(document, qreal(contentsRect().width()));
+    if (SemanticHtml::hasTablePrincipals(document)) {
+        CompiledContent::require(browser->lineWrapMode() == QTextEdit::WidgetWidth);
+        SemanticHtml::principalDocumentViewport(document);
+        CompiledContent::require(current());
+    }
     if (SemanticHtml::hasTableBlockViewports(document)) {
         SemanticHtml::reflowTableBlockViewports(document, qreal(contentsRect().width()));
         CompiledContent::require(current());
@@ -6292,13 +6305,19 @@ QString MainWindow::spansHtml(const QJsonArray &spans, qreal leftMargin, const Q
         QString out;
         for (const QJsonValue &value : parts) {
             const QJsonObject span = value.toObject();
+            const bool boxAudio = CompiledBoxAudio::requested(span);
+            if (boxAudio) CompiledBoxAudio::read(span);
             for (const char *owner : {"ruby", "inline_box_group", "inline_action_group", "inline_padding_group"})
-                if (InlineAudioControls::nestedAudio(span.value(QLatin1String(owner))))
+                if (!(boxAudio && QLatin1StringView(owner) == QLatin1StringView("inline_box_group"))
+                    && InlineAudioControls::nestedAudio(span.value(QLatin1String(owner))))
                     throw DictApiError("audio inside another inline owner is not supported");
-            if (InlineAudioControls::present(span)) {
+            if (boxAudio || InlineAudioControls::present(span)) {
                 if (zeroFontContext || !linkPaint.isEmpty() || reading_->document()->isLayoutEnabled())
                     throw DictApiError("audio outside owned ordinary Reading composition");
                 auto owner = span; owner.remove("audio_control"); owner.remove("link_paint");
+                // One source owner/one native slot. Paint is not an HTML wrapper,
+                // and the child normal-body font is not multiplied into the owner.
+                if (boxAudio) { owner.remove("inline_box_group"); owner.remove("background"); }
                 // AUDIO direction owns the playback controls, not source-less text isolation.
                 owner.remove("direction");
                 owner.insert("kind", "text"); owner.insert("target", ""); owner.insert("trail", "");
@@ -6750,6 +6769,7 @@ QString MainWindow::spansHtml(const QJsonArray &spans, qreal leftMargin, const Q
 }
 QString MainWindow::tableHtml(const QJsonObject &table, int depth, int tableDepth, const QString &inheritedBackground, const QString &location, const QString &inheritedAlignment, const QString &listMarker, FlowConstruction::RenderContext context) const {
     if (tableDepth > CompiledContent::maxTableDepth) throw DictApiError("nested table depth exceeds presentation limit");
+    SemanticHtml::principalSourceDomain(table);
     SemanticHtml::tableMinimumWidthPolicy(table, readingPointSize_);
     SemanticHtml::validateInlineTableDomain(table, tableDepth, context.contentDepth, context.inReference, context.inlineTableAudioOwners, context.inlineTableImageOwners);
     const auto viewport = SemanticHtml::tableBlockViewport(table);

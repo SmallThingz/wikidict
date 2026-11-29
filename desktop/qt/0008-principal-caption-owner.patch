@@ -1,0 +1,23 @@
+--- a/src/gui/text/qtextdocumentlayout.cpp
++++ b/src/gui/text/qtextdocumentlayout.cpp
+@@ -11680,8 +11680,19 @@
+                 } else {
+                     auto *table = next.atEnd() ? nullptr : qobject_cast<QTextTable *>(next.currentFrame());
+                     const auto blocks = wikidictTableCaptionBlocks(table);
++                    const bool principalRole = ownerFormat.hasProperty(WikidictTablePrincipal)
++                        || blockFormat.hasProperty(WikidictTablePrincipalCaption)
++                        || (table && table->format().hasProperty(WikidictTablePrincipalGrid));
++                    // A principal's own caption belongs to its authenticated sole
++                    // grid. It must not acquire a legacy margin/viewport role.
++                    const bool captionOwner = principalRole
++                        ? table && table->parentFrame() == owner
++                            && blockFormat.hasProperty(WikidictTablePrincipalCaption)
++                            && validateTablePrincipal(owner)
++                        : table && (table->format().hasProperty(WikidictTableAutoMargins)
++                            || wikidictTableViewportGrid(table));
+                     if (!table || !table->format().boolProperty(WikidictTableHasCaption)
+-                        || (!table->format().hasProperty(WikidictTableAutoMargins) && !wikidictTableViewportGrid(table)) || !blocks.contains(block)) {
++                        || !captionOwner || !blocks.contains(block)) {
+                         refuseParagraphBox(1, docPos); break;
+                     }
+                     if (!captions.contains(table)) {

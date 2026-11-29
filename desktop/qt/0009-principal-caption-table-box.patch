@@ -1,0 +1,37 @@
+--- a/src/gui/text/qtextdocumentlayout.cpp
++++ b/src/gui/text/qtextdocumentlayout.cpp
+@@ -9167,9 +9167,31 @@
+     auto *td = static_cast<QTextTableData *>(data(table));
+     if (format.hasProperty(WikidictTableHasCaption)) {
+         const auto marker = format.property(WikidictTableHasCaption);
+-        if (marker.metaType().id() != QMetaType::Bool || !marker.toBool()
+-            || (!format.hasProperty(WikidictTableAutoMargins) && !wikidictTableViewportGrid(frame))
+-            || wikidictTableCaptionBlocks(table).isEmpty()) return fail(1);
++        const auto blocks = wikidictTableCaptionBlocks(table);
++        if (marker.metaType().id() != QMetaType::Bool || !marker.toBool() || blocks.isEmpty())
++            return fail(1);
++        auto *owner = table->parentFrame();
++        bool principalRole = format.hasProperty(WikidictTablePrincipalGrid)
++            || (owner && owner->frameFormat().hasProperty(WikidictTablePrincipal));
++        for (const auto &block : blocks)
++            principalRole |= block.blockFormat().hasProperty(WikidictTablePrincipalCaption);
++        if (principalRole) {
++            // A principal caption uses its exact authenticated sole grid, not
++            // a manufactured legacy auto-margin or viewport-grid role.
++            if (!owner || !format.hasProperty(WikidictTablePrincipalGrid)
++                || !wikidictTablePrincipal(owner) || !validateTablePrincipal(owner)
++                || owner->childFrames().size() != 1 || owner->childFrames().first() != table
++                || blocks.size() != 1) return fail(1);
++            const auto block = blocks.first();
++            const auto spec = owner->frameFormat().property(WikidictTablePrincipal).toMap();
++            const auto caption = block.blockFormat().property(WikidictTablePrincipalCaption);
++            if (block.document() != document || document->frameAt(block.position()) != owner
++                || block.position() >= table->firstPosition()
++                || caption.metaType().id() != QMetaType::QByteArray || caption != spec.value("source")
++                || block.text() != spec.value("caption_text").toString()) return fail(1);
++        } else if (!format.hasProperty(WikidictTableAutoMargins) && !wikidictTableViewportGrid(frame)) {
++            return fail(1);
++        }
+     } else td->wikidictCaptionMinimum = QFixed();
+     if (td->wikidictContainingWidth >= 0) availableWidth = td->wikidictContainingWidth;
+     if (!validateTableMinimumWidth(frame, td->wikidictContainingWidth >= 0

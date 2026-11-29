@@ -5,6 +5,7 @@
 #include "MediaPanel.hpp"
 #include "SemanticHtml.hpp"
 #include "FlowConstruction.hpp"
+#include "CompiledBoxAudioPaint.hpp"
 
 #include <QApplication>
 #include <QAbstractTextDocumentLayout>
@@ -39,6 +40,7 @@ public:
         QTextCursor cursor;
         QJsonObject span;
         QPointer<QWidget> widget;
+        QPointer<CompiledBoxAudio::Paint> decoration;
         QSizeF size;
         int identity = -1;
         int sourceOrdinal = -1;
@@ -79,11 +81,14 @@ public:
         return false;
     }
     static QString marker(const QJsonObject &span, qreal normalPoints, int sourceOrdinal) {
-        if (!present(span) || !span.value("audio_control").isObject()
-            || span.value("kind") != QJsonValue("link") || !span.value("text").isString())
+        const bool boxAudio = CompiledBoxAudio::requested(span);
+        const auto child = CompiledBoxAudio::leaf(span);
+        if (!present(child) || !child.value("audio_control").isObject()
+            || child.value("kind") != QJsonValue("link") || !child.value("text").isString())
             throw DictApiError("invalid audio occurrence");
         for (const char *key : {"image", "ruby", "inline_box_group", "inline_action_group", "inline_padding_group", "link_paint"})
-            if (SemanticHtml::present(span.value(QLatin1String(key)))) throw DictApiError("unsupported audio inline owner");
+            if (!(boxAudio && QLatin1StringView(key) == QLatin1StringView("inline_box_group"))
+                && SemanticHtml::present(span.value(QLatin1String(key)))) throw DictApiError("unsupported audio inline owner");
         const auto bytes = QJsonDocument(QJsonArray{span, normalPoints, sourceOrdinal}).toJson(QJsonDocument::Compact);
         return QStringLiteral("<a href=\"%1:%2\">%3</a>").arg(QLatin1String(Scheme),
             QString::fromLatin1(bytes.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals)),
@@ -129,7 +134,10 @@ public:
         revision_ = -1; count_ = -1;
         formatting_ = false;
         ++generation_;
-        for (const auto &row : old) if (row.widget) {
+        for (const auto &row : old) {
+            if (row.decoration) { row.decoration->hide(); if (!self) return; }
+            if (row.decoration) row.decoration->deleteLater();
+            if (!row.widget) continue;
             if (media_) media_->retireAudioOccurrence(row.widget);
             if (!self) return;
             if (row.widget && viewport_ && viewport_->parentWidget() && (row.widget->hasFocus()
@@ -188,8 +196,10 @@ public:
                     if (format.hasProperty(property)) throw DictApiError("unsupported audio paint owner");
             }
             Occurrence row;
-            row.span = marker.data[0].toObject(); row.text = row.span.value("text").toString() + row.span.value("trail").toString();
-            const QString file = row.span.value("target").toString().mid(5);
+            row.span = marker.data[0].toObject();
+            const auto child = CompiledBoxAudio::leaf(row.span);
+            row.text = child.value("text").toString() + child.value("trail").toString();
+            const QString file = child.value("target").toString().mid(5);
             int matching = 0;
             for (const auto &raw : catalog) if (raw.toObject().value("file") == QJsonValue(file)) {
                 if (raw.toObject().value("kind") != QJsonValue("audio")) throw DictApiError("audio source has foreign media kind");
@@ -200,7 +210,10 @@ public:
             row.sourceOrdinal = marker.data[2].toInt();
             row.widget = media_->createAudioOccurrence(row.span, viewport_);
             bool retained = false;
-            const auto discard = qScopeGuard([&] { if (!retained && row.widget) row.widget->deleteLater(); });
+            const auto discard = qScopeGuard([&] {
+                if (!retained && row.decoration) row.decoration->deleteLater();
+                if (!retained && row.widget) row.widget->deleteLater();
+            });
             if (!same() || !row.widget) throw DictApiError("audio control construction refused");
             row.widget->hide(); if (!same() || !row.widget) throw DictApiError("stale audio control");
             const QPointer<QWidget> proxy(row.widget->focusProxy());
@@ -209,7 +222,7 @@ public:
             // focus policy. Preserve the native Play policy and native child order.
             row.widget->setFocusPolicy(proxy->focusPolicy());
             if (!same() || !row.widget || !proxy) throw DictApiError("stale audio focus policy");
-            if (row.span.value("audio_control").toObject().value("presentation") == QStringLiteral("phonos_button")) {
+            if (child.value("audio_control").toObject().value("presentation") == QStringLiteral("phonos_button")) {
                 auto labelFont = marker.format.font().resolve(document_->defaultFont());
                 labelFont.setWeight(QFont::Normal);
                 row.widget->setFont(labelFont);
@@ -218,7 +231,7 @@ public:
             row.widget->layout()->setSizeConstraint(QLayout::SetNoConstraint);
             row.widget->setMinimumSize(0, 0);
             if (!same() || !row.widget) throw DictApiError("stale audio allocation");
-            if (row.span.value("direction").toString().isEmpty()) {
+            if (child.value("direction").toString().isEmpty()) {
                 auto direction = marker.format.layoutDirection();
                 if (direction == Qt::LayoutDirectionAuto) direction = document_->findBlock(marker.position).blockFormat().layoutDirection();
                 if (direction == Qt::LayoutDirectionAuto) direction = document_->defaultTextOption().textDirection();
@@ -232,7 +245,7 @@ public:
             row.widget->setProperty("wikidict.audio.sourceOrdinal", row.sourceOrdinal);
             if (!same() || !row.widget) throw DictApiError("stale audio source identity");
             row.size = row.widget->sizeHint();
-            const auto policy = row.span.value("audio_control").toObject();
+            const auto policy = child.value("audio_control").toObject();
             const qreal scale = layout_->paintDevice() ? layout_->paintDevice()->logicalDpiY() / qreal(96) : qreal(1);
             const qreal em = marker.data[1].toDouble() * 96 / 72;
             const auto axis = [&](const QJsonValue &raw, bool width, qreal native) {
@@ -251,6 +264,15 @@ public:
                 || row.size.width() <= 0 || row.size.height() <= 0
                 || row.size.width() > QWIDGETSIZE_MAX || row.size.height() > QWIDGETSIZE_MAX) {
                 row.widget->deleteLater(); throw DictApiError("invalid native audio metrics");
+            }
+            if (CompiledBoxAudio::requested(row.span)) {
+                row.decoration = new CompiledBoxAudio::Paint(CompiledBoxAudio::read(row.span), viewport_);
+                row.decoration->allocation(row.size, scale, viewport_->devicePixelRatioF());
+                const QPointer<CompiledBoxAudio::Paint> decoration(row.decoration);
+                connect(row.widget, &QObject::destroyed, row.decoration, [decoration] {
+                    if (decoration) decoration->hide();
+                    if (decoration) decoration->deleteLater();
+                });
             }
             row.widget->setProperty("wikidict.audio.allocatedSize", row.size);
             for (auto *child : row.widget->findChildren<QWidget *>()) child->installEventFilter(this);
@@ -406,6 +428,25 @@ public:
             if (!row.bound) continue;
             if (!row.widget || !media_->audioOccurrenceCurrent(row.widget)) { retire(); return; }
             const auto rect = rectangle(row); if (!same() || !row.widget) return;
+            // Clip shadow/decoration by the same authenticated owner as the
+            // border box. Its larger paint bounds do not change native allocation.
+            if (CompiledBoxAudio::requested(row.span)) {
+                if (!row.decoration) { retire(); return; }
+                if (rect.isEmpty()) {
+                    row.decoration->hide();
+                    if (!same() || !row.decoration || !row.widget) return;
+                } else {
+                    const qreal scale = layout_->paintDevice() ? layout_->paintDevice()->logicalDpiY() / qreal(96) : qreal(1);
+                    row.decoration->allocation(row.size, scale, viewport_->devicePixelRatioF());
+                    QPainterPath paint; paint.addRect(row.decoration->bounds().translated(rect.topLeft()));
+                    paint = clip(row.cursor.position(), paint).translated(-rootOffset);
+                    if (!same() || !row.decoration || !row.widget) return;
+                    QPainterPath viewportPath; viewportPath.addRect(viewport_->rect());
+                    if (!row.decoration->place(rect.translated(-rootOffset), paint.intersected(viewportPath))) return;
+                    if (!same() || !row.decoration || !row.widget) return;
+                    row.decoration->raise(); if (!same() || !row.widget) return;
+                }
+            }
             QPainterPath path; path.addRect(rect); path = clip(row.cursor.position(), path).translated(-rootOffset);
             if (!same() || !row.widget) return;
             QPainterPath viewportPath; viewportPath.addRect(viewport_->rect()); path = path.intersected(viewportPath);
@@ -431,7 +472,10 @@ public:
         for (const auto &row : occurrences) {
             const int first = row.basePosition + extra, last = first + row.text.size();
             if (source < first) break;
-            if (source == first) return row.basePosition;
+            // An empty caption owns no source code unit. At an end edge,
+            // continue across every adjacent empty slot; do not stop after the
+            // first one. Nonempty legacy occurrences keep their old mapping.
+            if (source == first && (!row.text.isEmpty() || !after)) return row.basePosition;
             if (source < last) return row.basePosition + (after ? 1 : 0);
             extra += row.text.size() - 1;
         }
@@ -468,7 +512,7 @@ protected:
             for (const auto &row : rows) if (row.widget && watched == row.widget) {
                 const auto native = row.widget->sizeHint();
                 if (!self || !current() || !row.widget) return false;
-                auto size = row.size; const auto policy = row.span.value("audio_control").toObject();
+                auto size = row.size; const auto policy = CompiledBoxAudio::leaf(row.span).value("audio_control").toObject();
                 if (!SemanticHtml::present(policy.value("width"))) size.setWidth(native.width());
                 if (!SemanticHtml::present(policy.value("height"))) size.setHeight(native.height());
                 if (size != row.size && size.width() > 0 && size.height() > 0

@@ -344,6 +344,50 @@ inline constexpr int cellStylePolicyProperty = QTextFormat::UserProperty + 0x57d
 inline constexpr int cellWidthProperty = QTextFormat::UserProperty + 0x57db;
 inline constexpr int cellMinimumWidthProperty = QTextFormat::UserProperty + 0x57dc;
 inline constexpr int cellOpacityProperty = QTextFormat::UserProperty + 0x58f0;
+// Private allocation after property-inventory01: not a line-height/strut key.
+inline constexpr int cellBoxHeightProperty = QTextFormat::UserProperty + 0x5900;
+inline const QString cellBoxHeightCapability = QStringLiteral("wikidict.cell-box-height/1");
+inline void materializeCellBoxHeight(QTextDocument *document, QTextTable *table,
+                                     QTextTableCell cell, const QJsonValue &value, qreal bodyPoints) {
+    const auto source = CompiledContent::cellBoxHeight(value); // validate before capability
+    if (source.isEmpty()) return;
+    QPointer<QTextDocument> live(document);
+    QPointer<QTextTable> owner(table);
+    QPointer<QAbstractTextDocumentLayout> layout(document ? document->documentLayout() : nullptr);
+    const auto capability = layout ? layout->property("_wikidictCellBoxHeightCapability") : QVariant();
+    if (!live || !owner || !layout || owner->document() != live || live->documentLayout() != layout
+        || live->object(owner->objectIndex()) != owner || !cell.isValid()
+        || owner->cellAt(cell.row(), cell.column()) != cell
+        || capability.metaType().id() != QMetaType::QString || capability.toString() != cellBoxHeightCapability)
+        throw std::runtime_error("missing native cell box-height owner");
+    const qreal dpi = QFontMetricsF(QFont()).fontDpi();
+    const qreal bodyPixels = bodyPoints * dpi / 72.0;
+    if (!std::isfinite(bodyPoints) || bodyPoints <= 0 || !std::isfinite(dpi) || dpi <= 0
+        || !std::isfinite(bodyPixels) || bodyPixels <= 0)
+        throw std::runtime_error("invalid cell minimum body metric");
+    // CSS physical px stays fixed. Only already-normalized normal_body uses em.
+    const qreal minimum = source.value("value").toDouble()
+        * (source.value("font_scale_basis") == "normal_body" ? bodyPixels : 1.0);
+    if (!std::isfinite(minimum) || minimum < 0)
+        throw std::runtime_error("unrepresentable cell minimum");
+    auto format = cell.format().toTableCellFormat();
+    if (format.hasProperty(cellBoxHeightProperty)) throw std::runtime_error("duplicate cell minimum owner");
+    const int before = live->revision(), count = live->characterCount();
+    const int row = cell.row(), column = cell.column(), rows = cell.rowSpan(), columns = cell.columnSpan();
+    const QVariantMap descriptor{{"capability", cellBoxHeightCapability},
+        {"source", QJsonDocument(source).toJson(QJsonDocument::Compact)}, {"body_pixels", double(bodyPixels)},
+        {"minimum", double(minimum)}, {"table", owner->objectIndex()}, {"row", row}, {"column", column},
+        {"row_span", rows}, {"column_span", columns}};
+    format.setProperty(cellBoxHeightProperty, descriptor);
+    cell.setFormat(format);
+    if (!live || !owner || !layout || live->documentLayout() != layout || owner->document() != live
+        || live->object(owner->objectIndex()) != owner || live->characterCount() != count
+        || live->revision() < before || owner->cellAt(row, column) != cell
+        || cell.rowSpan() != rows || cell.columnSpan() != columns
+        || cell.format().property(cellBoxHeightProperty).toMap() != descriptor)
+        throw std::runtime_error("changed cell minimum owner during materialization");
+}
+
 inline constexpr int cellLineHeightProperty = QTextFormat::UserProperty + 0x57dd;
 inline constexpr int cellOwnerFontProperty = QTextFormat::UserProperty + 0x57f0;
 inline constexpr int tablePhysicalEdgesProperty = QTextFormat::UserProperty + 0x57de;
@@ -1076,6 +1120,391 @@ inline QJsonObject tableBlockViewport(const QJsonObject &table) {
     return policy;
 }
 
+// Independent source Table principal. No block_viewport metadata is minted.
+inline constexpr int tablePrincipalProperty = QTextFormat::UserProperty + 0x5901;
+inline constexpr int tablePrincipalGridProperty = QTextFormat::UserProperty + 0x5902;
+inline constexpr int tablePrincipalCaptionProperty = QTextFormat::UserProperty + 0x5903;
+inline const QString tablePrincipalCapability = QStringLiteral("wikidict.table-principal/1");
+
+inline QString principalCaptionText(const QJsonObject &table) {
+    // This first native domain admits an exact, single text caption. Rich
+    // caption blocks need their own completed owner association, not adjacency.
+    if (present(table.value("caption_blocks")) && (!table.value("caption_blocks").isArray()
+        || !table.value("caption_blocks").toArray().isEmpty()))
+        throw std::runtime_error("unsupported principal rich caption owner");
+    QString text;
+    for (const auto &value : CompiledContent::array(table.value("caption"))) {
+        const auto span = CompiledContent::object(value);
+        if (span.value("kind") != "text" && span.value("kind") != "link")
+            throw std::runtime_error("unsupported principal caption span");
+        for (const auto &key : {"text", "trail"})
+            if (present(span.value(QLatin1StringView(key))) && !span.value(QLatin1StringView(key)).isString())
+                throw std::runtime_error("invalid principal caption text");
+        text += span.value("text").toString() + span.value("trail").toString();
+    }
+    if (text.contains(QChar('\n')) || text.contains(QChar('\r')) || text.contains(QChar(0x2028))
+        || text.contains(QChar(0x2029)) || text.contains(QChar::ObjectReplacementCharacter))
+        throw std::runtime_error("unsupported principal multiline caption");
+    return text;
+}
+
+inline QJsonObject principalSourceDomain(const QJsonObject &table) {
+    const auto policy = CompiledContent::tablePrincipalViewport(table);
+    if (policy.isEmpty()) return {};
+    principalCaptionText(table);
+    // The semantic box owns the grid's existing cell geometry. A painted outer
+    // table box needs an explicit transfer of its paint to the principal; do
+    // not clip that paint as though it were merely grid content.
+    for (const auto &key : {"background", "border", "padding", "corner_radii", "vertical_align"})
+        if (present(table.value("style").toObject().value(QLatin1StringView(key))))
+            throw std::runtime_error("unsupported principal outer table paint");
+    return policy;
+}
+
+inline bool hasTablePrincipals(QTextDocument *document) {
+    const auto visit = [&](auto &&self, QTextFrame *frame) -> bool {
+        if (frame->frameFormat().hasProperty(tablePrincipalProperty)) return true;
+        for (auto *child : frame->childFrames()) if (self(self, child)) return true;
+        return false;
+    };
+    return document && visit(visit, document->rootFrame());
+}
+
+inline QVariantMap principalDocumentViewport(QTextDocument *document) {
+    QPointer<QTextDocument> live(document);
+    QPointer<QAbstractTextDocumentLayout> native(document ? document->documentLayout() : nullptr);
+    if (!live || !native || native->property("_wikidictTablePrincipalCapability") != tablePrincipalCapability)
+        throw std::runtime_error("missing independent principal layout");
+    const int revision = live->revision();
+    QVariantMap observation;
+    if (!QMetaObject::invokeMethod(native, "wikidictPrincipalViewport", Qt::DirectConnection,
+            Q_RETURN_ARG(QVariantMap, observation)) || !live || !native || live->documentLayout() != native
+        || live->revision() != revision || observation.value("revision") != revision
+        || observation.value("css_width").metaType().id() != QMetaType::Double
+        || !std::isfinite(observation.value("css_width").toDouble()) || observation.value("css_width").toDouble() < 0)
+        throw std::runtime_error("unbound principal document viewport");
+    return observation;
+}
+
+inline void materializeTablePrincipal(QTextDocument *document, QTextTable *table, const QJsonObject &metadata) {
+    const auto sourceTable = CompiledContent::object(metadata.value("principal_source"));
+    const auto policy = principalSourceDomain(sourceTable); // strict parsing before capability
+    if (policy.isEmpty() || !table || !document || metadata.value("indent").toInt() != 0
+        || present(metadata.value("list_marker")) || present(metadata.value("covered_cell")))
+        throw std::runtime_error("unsupported principal containing context");
+    const auto source = QJsonDocument(sourceTable).toJson(QJsonDocument::Compact);
+    QPointer<QTextDocument> live(document);
+    QPointer<QAbstractTextDocumentLayout> native(document->documentLayout());
+    QPointer<QTextTable> grid(table);
+    QPointer<QTextFrame> parent(table->parentFrame());
+    if (!native || native->property("_wikidictTablePrincipalCapability") != tablePrincipalCapability)
+        throw std::runtime_error("missing independent principal materializer");
+    if (!parent || grid->document() != document || document->object(grid->objectIndex()) != grid
+        || grid->format().position() != QTextFrameFormat::InFlow)
+        throw std::runtime_error("invalid principal grid custody");
+    const bool enabled = document->isLayoutEnabled(); document->setLayoutEnabled(false);
+    const auto restore = qScopeGuard([&] { if (live) live->setLayoutEnabled(enabled); });
+    QTextCursor transaction(document); transaction.beginEditBlock();
+    const auto finish = qScopeGuard([&] { if (live) transaction.endEditBlock(); });
+    const auto current = [&] { return live && native && grid && parent && live->documentLayout() == native
+        && grid->document() == live && live->object(grid->objectIndex()) == grid; };
+    if (!current()) throw std::runtime_error("replaced principal construction");
+    QList<QTextBlock> captions;
+    bool foundGrid = false;
+    for (auto it = parent->begin(); !it.atEnd(); ++it) {
+        if (it.currentFrame() == grid) { foundGrid = true; break; }
+        if (it.currentFrame()) { captions.clear(); continue; }
+        const auto block = it.currentBlock();
+        if (block.blockFormat().stringProperty(tableCaptionBlockProperty) == QStringLiteral("wikidict.table-caption/1"))
+            captions.append(block);
+        else if (block.length() != 1) captions.clear();
+    }
+    const QString expectedCaption = principalCaptionText(sourceTable);
+    if (!foundGrid || captions.size() != (expectedCaption.isEmpty() ? 0 : 1)
+        || (!captions.isEmpty() && captions.first().text() != expectedCaption))
+        throw std::runtime_error("unmatched principal source caption");
+    for (const auto &block : captions) for (auto it = block.begin(); !it.atEnd(); ++it)
+        if (it.fragment().charFormat().objectType() != QTextFormat::NoObject)
+            throw std::runtime_error("unsupported principal caption object");
+    int start = captions.isEmpty() ? grid->firstPosition() - 1 : captions.first().position();
+    for (auto *child : parent->childFrames())
+        if (child != grid && child->lastPosition() >= start && child->firstPosition() <= grid->lastPosition() + 1)
+            throw std::runtime_error("foreign principal child");
+    const auto captionFormat = captions.isEmpty() ? QTextBlockFormat() : captions.first().blockFormat();
+    const auto captionCharacter = captions.isEmpty() ? QTextCharFormat() : captions.first().charFormat();
+    QTextCursor captionCursor(document); captionCursor.setPosition(start); captionCursor.setKeepPositionOnInsert(false);
+    QTextCursor following(document); following.setPosition(grid->lastPosition() + 1);
+    const auto followingBlock = following.block();
+    if (!followingBlock.isValid() || followingBlock.position() != following.position() || following.currentFrame() != parent)
+        throw std::runtime_error("invalid principal following boundary");
+    const auto followingFormat = followingBlock.blockFormat(); const auto followingCharacter = followingBlock.charFormat();
+    const auto followingText = followingBlock.text(); const bool followingVisible = followingBlock.isVisible();
+    const int followingLines = followingBlock.lineCount(); const QPointer<QTextList> followingList(followingBlock.textList());
+    const bool followsList = followingList;
+    QTextFrameFormat box; box.setMargin(0); box.setBorder(0); box.setPadding(0);
+    box.setWidth(QTextLength(QTextLength::PercentageLength, 100));
+    box.setLayoutDirection(policy.value("containing_direction") == "rtl" ? Qt::RightToLeft : Qt::LeftToRight);
+    // Direction belongs to this physical containing box only. The grid format
+    // and every authored cell/span direction/font remain unchanged.
+    QTextCursor selection(document); selection.setPosition(start);
+    selection.setPosition(following.position(), QTextCursor::KeepAnchor);
+    QPointer<QTextFrame> owner(selection.insertFrame(box));
+    const auto bound = [&] { return current() && owner && owner->parentFrame() == parent
+        && grid->parentFrame() == owner && owner->childFrames().size() == 1 && owner->childFrames().first() == grid
+        && (!followsList || followingList); };
+    if (!bound() || following.position() != owner->lastPosition() || following.currentFrame() != owner
+        || following.block().length() != 1 || following.block().blockFormat() != followingFormat
+        || document->characterAt(following.position()) != QChar(0xfdd1))
+        throw std::runtime_error("invalid principal insertion boundary");
+    auto exterior = document->findBlock(owner->lastPosition() + 1);
+    if (!exterior.isValid() || exterior.position() != owner->lastPosition() + 1
+        || document->frameAt(exterior.position()) != parent || exterior.text() != followingText)
+        throw std::runtime_error("changed principal following source");
+    QTextCursor outside(exterior); outside.setBlockFormat(followingFormat);
+    if (!bound()) throw std::runtime_error("replaced principal following format");
+    outside.setBlockCharFormat(followingCharacter);
+    if (!bound()) throw std::runtime_error("replaced principal following strut");
+    exterior = outside.block(); exterior.setVisible(followingVisible); exterior.setLineCount(followingLines);
+    following.setBlockFormat(QTextBlockFormat());
+    if (!bound()) throw std::runtime_error("replaced principal trailing storage");
+    following.setBlockCharFormat(QTextCharFormat());
+    if (!bound() || outside.block().text() != followingText || outside.block().textList() != followingList.data())
+        throw std::runtime_error("changed principal exterior ownership");
+    if (!captions.isEmpty()) {
+        const auto prefix = document->findBlock(owner->firstPosition() - 1);
+        if (captionCursor.position() != owner->firstPosition() || captionCursor.currentFrame() != owner
+            || captionCursor.block().text() != expectedCaption || prefix.length() != 1
+            || prefix.blockFormat() != captionFormat || document->frameAt(prefix.position()) != parent)
+            throw std::runtime_error("changed principal caption insertion");
+        auto format = captionFormat; format.setProperty(tablePrincipalCaptionProperty, source);
+        captionCursor.setBlockFormat(format);
+        if (!bound()) throw std::runtime_error("replaced principal caption format");
+        captionCursor.setBlockCharFormat(captionCharacter);
+        if (!bound()) throw std::runtime_error("replaced principal caption strut");
+        QTextCursor prefixCursor(prefix); prefixCursor.setBlockFormat(QTextBlockFormat());
+        if (!bound()) throw std::runtime_error("replaced principal prefix");
+        auto storage = prefixCursor.block(); storage.setVisible(false); storage.setLineCount(0);
+    }
+    auto gridFormat = grid->format(); gridFormat.setMargin(0); // exact source physical0auto belongs to principal
+    gridFormat.setProperty(tablePrincipalGridProperty, source);
+    grid->setFormat(gridFormat);
+    if (!bound()) throw std::runtime_error("replaced principal grid format");
+    gridFormat.clearProperty(QTextFormat::ObjectIndex);
+    QVariantMap allocation{{"capability", tablePrincipalCapability}, {"source", source},
+        {"owner", owner->objectIndex()}, {"grid", grid->objectIndex()},
+        {"grid_format", QVariant::fromValue(QTextFormat(gridFormat))}, {"caption_text", expectedCaption}};
+    box.setProperty(tablePrincipalProperty, allocation); owner->setFrameFormat(box);
+    if (!bound()) throw std::runtime_error("replaced principal final owner");
+    for (auto it = owner->begin(); !it.atEnd(); ++it) {
+        auto block = it.currentBlock();
+        if (block.isValid() && !block.blockFormat().hasProperty(tablePrincipalCaptionProperty)) {
+            if (block.length() != 1) throw std::runtime_error("unowned principal text");
+            block.setVisible(false); block.setLineCount(0);
+        }
+    }
+}
+
+// A closed temporary-to-destination journal for the two new carriers only.
+// No descriptor may acquire a new native ID merely from refresh/revalidation.
+inline QTextFormat carrierWithoutIndex(QTextFormat format) {
+    format.clearProperty(QTextFormat::ObjectIndex); return format;
+}
+struct AuthoredCarrierCopy {
+    struct Frame { int id, first, last, parent; bool table; QTextFrameFormat format; };
+    struct Cell { int table, row, column, first, last, rows, columns; QTextCharFormat format; };
+    struct Storage { int position, owner; bool exterior; QTextBlockFormat block; QTextCharFormat character; };
+    QPointer<QTextDocument> source;
+    int revision = -1, count = 0;
+    QString raw;
+    QVector<Frame> frames;
+    QVector<Cell> cells;
+    QVector<Storage> storage;
+    bool empty() const { return frames.isEmpty() && cells.isEmpty(); }
+};
+
+inline AuthoredCarrierCopy captureAuthoredCarrierCopy(QTextDocument *document) {
+    AuthoredCarrierCopy proof; proof.source = document;
+    if (!document || document->isLayoutEnabled()) throw std::runtime_error("carrier copy source must stay unlaid out");
+    proof.revision = document->revision(); proof.count = document->characterCount();
+    QSet<int> recorded;
+    const auto record = [&](QTextFrame *frame) {
+        if (recorded.contains(frame->objectIndex())) return;
+        if (frame->document() != document || document->object(frame->objectIndex()) != frame)
+            throw std::runtime_error("foreign carrier copy source frame");
+        recorded.insert(frame->objectIndex());
+        proof.frames.append({frame->objectIndex(), frame->firstPosition(), frame->lastPosition(),
+            frame->parentFrame() ? frame->parentFrame()->objectIndex() : -1,
+            qobject_cast<QTextTable *>(frame) != nullptr, frame->frameFormat()});
+    };
+    const auto visit = [&](auto &&self, QTextFrame *frame) -> void {
+        if (frame->frameFormat().hasProperty(tablePrincipalProperty)) {
+            const auto spec = frame->frameFormat().property(tablePrincipalProperty).toMap();
+            auto *grid = frame->childFrames().size() == 1 ? qobject_cast<QTextTable *>(frame->childFrames().first()) : nullptr;
+            if (!grid || spec.value("owner") != frame->objectIndex() || spec.value("grid") != grid->objectIndex()
+                || spec.value("capability") != tablePrincipalCapability
+                || spec.value("source").metaType().id() != QMetaType::QByteArray
+                || grid->format().property(tablePrincipalGridProperty) != spec.value("source")
+                || carrierWithoutIndex(grid->format()) != spec.value("grid_format").value<QTextFormat>())
+                throw std::runtime_error("invalid carrier copy source principal");
+            const auto bytes = spec.value("source").toByteArray(); const auto source = QJsonDocument::fromJson(bytes);
+            if (!source.isObject() || source.toJson(QJsonDocument::Compact) != bytes || principalSourceDomain(source.object()).isEmpty())
+                throw std::runtime_error("invalid carrier copy principal source");
+            record(frame); record(grid);
+            if (!spec.value("caption_text").toString().isEmpty()) {
+                const auto prefix = document->findBlock(frame->firstPosition() - 1);
+                if (!prefix.isValid() || prefix.position() != frame->firstPosition() - 1
+                    || prefix.length() != 1 || prefix.isVisible() || prefix.lineCount() != 0
+                    || QTextCursor(prefix).currentFrame() != frame->parentFrame())
+                    throw std::runtime_error("unproven principal exterior storage");
+                proof.storage.append({prefix.position(), frame->objectIndex(), true, prefix.blockFormat(), prefix.charFormat()});
+            }
+            for (auto it = frame->begin(); !it.atEnd(); ++it) {
+                const auto block = it.currentBlock(); if (!block.isValid() || block.isVisible()) continue;
+                if (block.length() != 1 || block.lineCount() != 0 || !block.text().isEmpty()
+                    || block.blockFormat().hasProperty(tablePrincipalCaptionProperty) || QTextCursor(block).currentFrame() != frame)
+                    throw std::runtime_error("unproven principal copy storage");
+                proof.storage.append({block.position(), frame->objectIndex(), false, block.blockFormat(), block.charFormat()});
+            }
+        }
+        if (auto *table = qobject_cast<QTextTable *>(frame)) {
+            for (int row = 0; row < table->rows(); ++row) for (int column = 0; column < table->columns(); ++column) {
+                const auto cell = table->cellAt(row,column);
+                if (cell.row() != row || cell.column() != column || !cell.format().hasProperty(cellBoxHeightProperty)) continue;
+                const auto spec = cell.format().property(cellBoxHeightProperty).toMap();
+                if (spec.size() != 9 || spec.value("capability") != cellBoxHeightCapability
+                    || spec.value("table") != table->objectIndex() || spec.value("row") != row || spec.value("column") != column
+                    || spec.value("row_span") != cell.rowSpan() || spec.value("column_span") != cell.columnSpan())
+                    throw std::runtime_error("invalid carrier copy source cell minimum");
+                record(table); proof.cells.append({table->objectIndex(), row,column,cell.firstPosition(),cell.lastPosition(),
+                    cell.rowSpan(),cell.columnSpan(),cell.format()});
+            }
+        }
+        for (auto *child : frame->childFrames()) self(self,child);
+    };
+    visit(visit,document->rootFrame());
+    if (!proof.empty()) proof.raw = document->toRawText();
+    if (!proof.source || proof.source->revision() != proof.revision || proof.source->characterCount() != proof.count)
+        throw std::runtime_error("changed carrier copy source");
+    return proof;
+}
+
+inline void restoreAuthoredCarrierCopy(QTextDocument *document, int copiedAt, const AuthoredCarrierCopy &proof) {
+    if (proof.empty()) return;
+    QPointer<QTextDocument> live(document); QPointer<QAbstractTextDocumentLayout> layout(document ? document->documentLayout() : nullptr);
+    if (!live || !layout || live->isLayoutEnabled() || copiedAt < 0 || !proof.source
+        || proof.source->revision() != proof.revision || proof.source->characterCount() != proof.count
+        || proof.source->toRawText() != proof.raw || proof.raw.size() != proof.count - 1
+        || copiedAt > live->characterCount() - proof.raw.size() - 1
+        || live->toRawText().mid(copiedAt,proof.raw.size()) != proof.raw)
+        throw std::runtime_error("changed or unbound carrier copy range");
+    const int revision = live->revision(), count = live->characterCount(); const QString raw = live->toRawText();
+    const auto current = [&] { return live && layout && live->documentLayout() == layout && !live->isLayoutEnabled()
+        && live->revision() == revision && live->characterCount() == count && live->toRawText() == raw
+        && proof.source && proof.source->revision() == proof.revision && proof.source->characterCount() == proof.count
+        && proof.source->toRawText() == proof.raw; };
+    QHash<int,QPointer<QTextFrame>> mapped;
+    // Authenticate the entire selected graph and every cell before changing IDs.
+    for (const auto &saved : proof.frames) {
+        auto *original = qobject_cast<QTextFrame *>(proof.source->object(saved.id));
+        if (!original || original->firstPosition() != saved.first || original->lastPosition() != saved.last
+            || original->frameFormat() != saved.format) throw std::runtime_error("changed original carrier frame");
+        QPointer<QTextFrame> found; int matches = 0;
+        const auto find = [&](auto &&self,QTextFrame *frame) -> void {
+            if (frame->firstPosition() == copiedAt + saved.first && frame->lastPosition() == copiedAt + saved.last
+                && (qobject_cast<QTextTable *>(frame) != nullptr) == saved.table) { found = frame; ++matches; }
+            for (auto *child : frame->childFrames()) self(self,child);
+        };
+        find(find,live->rootFrame());
+        if (matches != 1 || !found || carrierWithoutIndex(found->frameFormat()) != carrierWithoutIndex(saved.format)
+            || live->object(found->objectIndex()) != found) throw std::runtime_error("unmatched copied carrier frame");
+        mapped.insert(saved.id,found);
+    }
+    for (const auto &saved : proof.frames) {
+        const auto frame = mapped.value(saved.id);
+        if (mapped.contains(saved.parent) && frame->parentFrame() != mapped.value(saved.parent))
+            throw std::runtime_error("changed copied carrier ancestry");
+        if (saved.format.hasProperty(tablePrincipalProperty)) {
+            const auto spec = saved.format.property(tablePrincipalProperty).toMap(); const auto grid = mapped.value(spec.value("grid").toInt());
+            if (!grid || frame->childFrames().size() != 1 || frame->childFrames().first() != grid
+                || layout->property("_wikidictTablePrincipalCapability") != tablePrincipalCapability)
+                throw std::runtime_error("unmatched copied principal grid");
+        }
+    }
+    for (const auto &saved : proof.cells) {
+        auto *old = qobject_cast<QTextTable *>(proof.source->object(saved.table));
+        auto *table = qobject_cast<QTextTable *>(mapped.value(saved.table).data());
+        if (!old || !table || old->cellAt(saved.row,saved.column).format() != saved.format)
+            throw std::runtime_error("changed original carrier cell");
+        const auto cell = table->cellAt(saved.row,saved.column);
+        if (!cell.isValid() || cell.firstPosition() != copiedAt + saved.first || cell.lastPosition() != copiedAt + saved.last
+            || cell.rowSpan() != saved.rows || cell.columnSpan() != saved.columns
+            || carrierWithoutIndex(cell.format()) != carrierWithoutIndex(saved.format)
+            || layout->property("_wikidictCellBoxHeightCapability") != cellBoxHeightCapability)
+            throw std::runtime_error("unmatched copied cell minimum");
+    }
+    for (const auto &saved : proof.storage) {
+        const auto block = live->findBlock(copiedAt + saved.position);
+        const auto owner = mapped.value(saved.owner);
+        if (!owner || (saved.exterior && block.position() != owner->firstPosition() - 1)
+            || !block.isValid() || block.position() != copiedAt + saved.position || block.length() != 1
+            || QTextCursor(block).currentFrame() != (saved.exterior ? owner->parentFrame() : owner.data())
+            || carrierWithoutIndex(block.blockFormat()) != carrierWithoutIndex(saved.block)
+            || carrierWithoutIndex(block.charFormat()) != carrierWithoutIndex(saved.character))
+            throw std::runtime_error("unmatched copied principal storage");
+    }
+    if (!current()) throw std::runtime_error("replaced carrier copy before binding");
+    for (const auto &saved : proof.cells) {
+        const auto pointer = mapped.value(saved.table); auto *table = qobject_cast<QTextTable *>(pointer.data());
+        if (!table) throw std::runtime_error("retired copied carrier table");
+        auto cell = table->cellAt(saved.row,saved.column); auto format = cell.format();
+        if (carrierWithoutIndex(format) != carrierWithoutIndex(saved.format))
+            throw std::runtime_error("changed copied cell before binding");
+        auto spec = format.property(cellBoxHeightProperty).toMap(); spec.insert("table",table->objectIndex());
+        format.setProperty(cellBoxHeightProperty,spec); cell.setFormat(format);
+        if (!current() || !pointer || pointer->document() != live || live->object(pointer->objectIndex()) != pointer
+            || table->cellAt(saved.row,saved.column).format() != format)
+            throw std::runtime_error("replaced copied cell binding");
+    }
+    for (const auto &saved : proof.frames) if (saved.format.hasProperty(tablePrincipalProperty)) {
+        const auto frame = mapped.value(saved.id); auto format = frame ? frame->frameFormat() : QTextFrameFormat();
+        if (!frame || carrierWithoutIndex(format) != carrierWithoutIndex(saved.format))
+            throw std::runtime_error("changed copied principal before binding");
+        auto spec = format.property(tablePrincipalProperty).toMap(); const auto grid = mapped.value(spec.value("grid").toInt());
+        if (!frame || !grid) throw std::runtime_error("retired copied principal");
+        spec.insert("owner",frame->objectIndex()); spec.insert("grid",grid->objectIndex());
+        format.setProperty(tablePrincipalProperty,spec); frame->setFrameFormat(format);
+        if (!current() || !frame || !grid || grid->parentFrame() != frame || frame->frameFormat() != format)
+            throw std::runtime_error("replaced copied principal binding");
+    }
+    for (const auto &saved : proof.storage) {
+        auto block = live->findBlock(copiedAt + saved.position); block.setVisible(false); block.setLineCount(0);
+    }
+    for (const auto &saved : proof.frames) {
+        const auto frame = mapped.value(saved.id); auto expected = saved.format;
+        if (!frame || live->object(frame->objectIndex()) != frame) throw std::runtime_error("retired carrier copy post frame");
+        if (expected.hasProperty(tablePrincipalProperty)) {
+            auto spec = expected.property(tablePrincipalProperty).toMap(); const auto grid = mapped.value(spec.value("grid").toInt());
+            if (!grid || grid->parentFrame() != frame) throw std::runtime_error("changed carrier copy post grid");
+            spec.insert("owner",frame->objectIndex()); spec.insert("grid",grid->objectIndex()); expected.setProperty(tablePrincipalProperty,spec);
+        }
+        if (carrierWithoutIndex(frame->frameFormat()) != carrierWithoutIndex(expected))
+            throw std::runtime_error("changed carrier copy post format");
+    }
+    for (const auto &saved : proof.cells) {
+        auto *table = qobject_cast<QTextTable *>(mapped.value(saved.table).data()); auto expected = saved.format;
+        if (!table) throw std::runtime_error("retired carrier copy post cell");
+        auto spec = expected.property(cellBoxHeightProperty).toMap(); spec.insert("table",table->objectIndex());
+        expected.setProperty(cellBoxHeightProperty,spec);
+        if (carrierWithoutIndex(table->cellAt(saved.row,saved.column).format()) != carrierWithoutIndex(expected))
+            throw std::runtime_error("changed carrier copy post cell format");
+    }
+    for (const auto &saved : proof.storage) {
+        const auto block = live->findBlock(copiedAt + saved.position);
+        if (block.isVisible() || block.lineCount() != 0) throw std::runtime_error("changed carrier copy storage flags");
+    }
+    if (!current()) throw std::runtime_error("changed copied carrier source after binding");
+}
+
 inline bool hasTableBlockViewports(const QTextDocument *document) {
     if (!document) return false;
     QVector<QTextFrame *> pending{document->rootFrame()};
@@ -1373,6 +1802,7 @@ inline QString tableStyleMarker(const QJsonObject &table, qreal containerPoints,
                                 const QString &listMarker = {}, int tableDepth = 1, qreal tableOriginPoints = -1,
                                 const QColor &ownerInk = {}, const QJsonArray &cellOwnerInks = {},
                                 const std::optional<TableCellLayers::FooterOverlap> &cover = {}) {
+    const auto principal = principalSourceDomain(table);
     const auto minimum = tableMinimumWidthPolicy(table, containerPoints);
     bool hasCell = false;
     for (const auto &row : table.value(QStringLiteral("rows")).toArray())
@@ -1392,7 +1822,7 @@ inline QString tableStyleMarker(const QJsonObject &table, qreal containerPoints,
         throw std::runtime_error("unsupported resolved table border owner");
     if (!floatViewport.isEmpty() && (indent != 0 || !listMarker.isEmpty() || tableDepth != 1))
         throw std::runtime_error("unsupported table float viewport containing context");
-    bool styled = !viewport.isEmpty() || !listMarker.isEmpty() || resetTextAlignment || present(table.value(QStringLiteral("style")))
+    bool styled = !principal.isEmpty() || !viewport.isEmpty() || !listMarker.isEmpty() || resetTextAlignment || present(table.value(QStringLiteral("style")))
         || (!hasCell && present(table.value(QStringLiteral("geometry"))));
     if (!styled) {
         for (const QJsonValue &row : table.value(QStringLiteral("rows")).toArray())
@@ -1420,6 +1850,8 @@ inline QString tableStyleMarker(const QJsonObject &table, qreal containerPoints,
                 styleColor(inks.at(cells.size()));
                 shape.insert(QStringLiteral("resolved_owner_ink"), inks.at(cells.size()));
             }
+            const auto boxHeight = CompiledContent::cellBoxHeight(cell.value(QStringLiteral("box_height")));
+            if (!boxHeight.isEmpty()) { shape.insert(QStringLiteral("box_height"), boxHeight); styled = true; }
             if (present(cell.value(QStringLiteral("style")))) { shape.insert(QStringLiteral("style"), cell.value(QStringLiteral("style"))); styled = true; }
             if (!viewport.isEmpty() || present(table.value(QStringLiteral("style")).toObject().value(QStringLiteral("corner_radii")))
                 || present(cell.value(QStringLiteral("style")).toObject().value(QStringLiteral("opacity"))))
@@ -1447,6 +1879,10 @@ inline QString tableStyleMarker(const QJsonObject &table, qreal containerPoints,
     if (resolvedBorders) metadata.insert(QStringLiteral("resolved_owner_ink"), ownerInk.name());
     if (!minimum.isEmpty()) metadata.insert(QStringLiteral("minimum_source"), table);
     metadata.insert(QStringLiteral("empty_nested"), tableDepth > 1);
+    if (!principal.isEmpty()) {
+        if (indent != 0 || !listMarker.isEmpty() || cover) throw std::runtime_error("unsupported principal table context");
+        metadata.insert(QStringLiteral("principal_source"), table);
+    }
     if (!viewport.isEmpty()) metadata.insert(QStringLiteral("block_viewport"), viewport);
     if (!floatViewport.isEmpty()) metadata.insert(QStringLiteral("float_viewport"), floatViewport);
     if (hasTableFlowStyle(table.value(QStringLiteral("style")).toObject())) {
@@ -2020,6 +2456,18 @@ inline void materializeTableBlockViewport(QTextDocument *document, QTextFrame *t
 
 inline void normalizeTables(QTextDocument *document, const QVector<TableInfo> &records, int expectedTables) {
     if (records.isEmpty()) return;
+    // Parse all new cell fields before any native capability negotiation.
+    bool needsCellBoxHeight = false;
+    for (const auto &record : records) {
+        if (present(record.value.value("principal_source")))
+            principalSourceDomain(CompiledContent::object(record.value.value("principal_source")));
+        for (const auto &row : record.value.value("rows").toArray())
+            for (const auto &cell : row.toArray())
+                needsCellBoxHeight |= !CompiledContent::cellBoxHeight(cell.toObject().value("box_height")).isEmpty();
+    }
+    if (needsCellBoxHeight && (!document || !document->documentLayout()
+        || document->documentLayout()->property("_wikidictCellBoxHeightCapability").toString() != cellBoxHeightCapability))
+        throw std::runtime_error("missing native cell box-height layout");
     for (const TableInfo &record : records)
         if (present(record.value.value(QStringLiteral("style")).toObject().value(QStringLiteral("min_width")))) {
             requireTableMinimumWidthLayout(document);
@@ -2503,6 +2951,7 @@ inline void normalizeTables(QTextDocument *document, const QVector<TableInfo> &r
                     cell.setFormat(cellFormat);
                 }
                 if (generatedZeroCellBorder) materializeZeroCellBorder(cell);
+                materializeCellBoxHeight(document, table, cell, expected.value(QStringLiteral("box_height")), points);
                 const QJsonObject cellStyle = typedStyle(expected.value(QStringLiteral("style")), {"border", "padding", "text_align", "border_edges", "letter_spacing", "width", "min_width", "vertical_align", "line_height", "opacity"});
                 if (cellStyle.isEmpty()) continue;
                 QTextTableCellFormat cellFormat = cell.format().toTableCellFormat();
@@ -2730,6 +3179,10 @@ inline void normalizeTables(QTextDocument *document, const QVector<TableInfo> &r
             throw std::runtime_error("unmapped table float viewport");
         materializeTableFloatViewport(document, table, record.value,
             record.value.value(QStringLiteral("container_points")).toDouble());
+    }
+    for (const auto &record : records) if (present(record.value.value("principal_source"))) {
+        if (record.ordinal < 0 || record.ordinal >= tables.size()) throw std::runtime_error("unmapped principal grid");
+        materializeTablePrincipal(document, tables[record.ordinal], record.value);
     }
     // Complete all existing cell/table normalization before wrapping; public
     // frame insertion retains table objects but changes their positions.
