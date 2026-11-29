@@ -8360,17 +8360,17 @@ const ContainerRule = struct {
     rank_unknown: bool = false,
 };
 
-fn containerViewportGroup(prelude: []const u8, parent: ContainerViewportCondition) ContainerViewportCondition {
-    if (parent == .unknown or !atRuleNamed(prelude, "media")) return .unknown;
+fn containerViewportGroup(prelude: []const u8, parent: ContainerViewportCondition, target: ReadingTarget) ContainerViewportCondition {
+    if (parent == .unknown or target == .print or !atRuleNamed(prelude, "media")) return .unknown;
     const text = trim(prelude[identifierEnd(prelude, 1)..]);
-    // Keep the explicit medium contract. Bare features, lists and modifiers
-    // do not borrow this finite max-width domain.
+    // A screen profile can also represent an unqualified literal max-width.
+    // Keep the explicit medium requirement for constant arithmetic.
     var medium_known = false;
     for ([_][]const u8{ "screen", "all" }) |medium| {
         if (text.len > medium.len and std.ascii.eqlIgnoreCase(text[0..medium.len], medium) and
             std.ascii.isWhitespace(text[medium.len])) medium_known = true;
     }
-    if (!medium_known) return .unknown;
+    if (!medium_known and (target != .screen or text.len == 0 or text[0] != '(')) return .unknown;
     const atom = observedFigureMediaAtom(prelude) orelse return .unknown;
     if (!std.ascii.eqlIgnoreCase(atom.name, "max-width")) return .unknown;
     const value = atom.value;
@@ -8383,7 +8383,7 @@ fn containerViewportGroup(prelude: []const u8, parent: ContainerViewportConditio
         // Reuse the existing dimension-checked constant width evaluator. The
         // new syntax is one closed calc of literal px/numbers only: no custom
         // environment, nested functions, escapes or relative-unit dependency.
-        if (value.len < 7 or !std.ascii.eqlIgnoreCase(value[0..5], "calc(") or value[value.len - 1] != ')') return .unknown;
+        if (!medium_known or value.len < 7 or !std.ascii.eqlIgnoreCase(value[0..5], "calc(") or value[value.len - 1] != ')') return .unknown;
         for (value[5..value.len - 1]) |byte| if (!std.ascii.isDigit(byte) and !std.ascii.isWhitespace(byte) and
             std.mem.indexOfScalar(u8, "+-*/.pPxX", byte) == null) return .unknown;
         const computed = figureComputedWidthPx(value, null);
@@ -8716,9 +8716,10 @@ fn containerAxisOverflow(value: []const u8) ?ContainerAxisOverflow {
     return null;
 }
 const ColumnAliasPolicy = enum { standard, webkit, moz, all };
+const ContainerSubject = enum { other, ordinary_div, responsive_flex_row };
 const ContainerCascade = struct {
     root_per_owner: ?f32 = null,
-    ordinary_div: bool = false,
+    subject: ContainerSubject = .other,
     possible_block_display: ?Priority = null,
     borders: BorderCascade = .{},
     column_alias_policy: ColumnAliasPolicy = .standard,
@@ -8734,7 +8735,12 @@ const ContainerCascade = struct {
     fn consider(self: *@This(), slot: ContainerSlot, value: ContainerValue, priority: Priority, uncertain: bool) void {
         const index = @intFromEnum(slot);
         if (self.slots[index]) |current| if (!priority.wins(current.priority)) return;
-        const supported_conditional = switch (slot) { .width, .max_width, .box_sizing, .line_height, .float_side, .clear => true, else => false };
+        const supported_conditional = switch (slot) {
+            .width, .max_width, .box_sizing, .line_height, .float_side, .clear => true,
+            .margin_top, .margin_right, .margin_bottom, .margin_left => self.subject != .other,
+            .layout => self.subject == .responsive_flex_row and value == .layout and value.layout == .flow,
+            else => false,
+        };
         self.slots[index] = .{ .value = if (uncertain or (self.responsive and !supported_conditional)) .unknown else value, .priority = priority };
         self.specified = true;
     }
@@ -8923,10 +8929,10 @@ const ContainerCascade = struct {
             if (std.ascii.eqlIgnoreCase(name, "display")) {
                 const selected: ContainerValue = if (std.ascii.eqlIgnoreCase(value, "block")) .{ .layout = .flow }
                     else if (std.ascii.eqlIgnoreCase(value, "flex")) .{ .layout = .flex_row } else .unknown;
-                // An optional block declaration only changes an ordinary DIV
-                // if it can replace a different authored display winner.
-                if (self.ordinary_div and selected == .layout and selected.layout == .flow and
-                    (uncertain_value or self.responsive))
+                // An optional block declaration affects a DIV only when it
+                // can replace a different authored display winner.
+                if (self.subject != .other and selected == .layout and selected.layout == .flow and
+                    (uncertain_value or (self.responsive and self.subject != .responsive_flex_row)))
                 {
                     if (self.possible_block_display == null or priority.wins(self.possible_block_display.?))
                         self.possible_block_display = priority;
@@ -9453,7 +9459,7 @@ fn containerBorderEqual(left: types.ContainerBorder, right: types.ContainerBorde
     };
 }
 fn containerStyleEqual(left: types.ContainerStyle, right: types.ContainerStyle) bool {
-    inline for (.{ "margins", "margin_values", "padding", "width", "float_side", "clear", "max_width", "box_sizing", "layout", "align_items", "flex_item", "line_height", "text_align", "height", "min_height", "columns", "positioning" }) |field|
+    inline for (.{ "margins", "margin_values", "padding", "width", "float_side", "clear", "max_width", "box_sizing", "layout", "align_items", "flex_item", "line_height", "text_align", "height", "min_height", "columns", "flex_column_gap", "positioning" }) |field|
         if (!std.meta.eql(@field(left, field), @field(right, field))) return false;
     if ((left.background == null) != (right.background == null) or (left.border == null) != (right.border == null)) return false;
     if (left.background) |color| if (!containerColorEqual(color, right.background.?)) return false;
@@ -9461,10 +9467,10 @@ fn containerStyleEqual(left: types.ContainerStyle, right: types.ContainerStyle) 
     return true;
 }
 fn containerCascadeAt(a: std.mem.Allocator, rules: []const ContainerRuleMatch, css: []const u8, screen_width: ?u32, environment: ?CustomEnvironment, border_collapse_consumed: bool) std.mem.Allocator.Error!ContainerResolution {
-    return containerCascadeAtRoot(a, rules, css, screen_width, environment, border_collapse_consumed, null, false);
+    return containerCascadeAtRoot(a, rules, css, screen_width, environment, border_collapse_consumed, null, .other);
 }
-fn containerCascadeAtRoot(a: std.mem.Allocator, rules: []const ContainerRuleMatch, css: []const u8, screen_width: ?u32, environment: ?CustomEnvironment, border_collapse_consumed: bool, root_per_owner: ?f32, ordinary_div: bool) std.mem.Allocator.Error!ContainerResolution {
-    var result = try containerCascadeAtAliases(a, rules, css, screen_width, .standard, environment, border_collapse_consumed, root_per_owner, ordinary_div);
+fn containerCascadeAtRoot(a: std.mem.Allocator, rules: []const ContainerRuleMatch, css: []const u8, screen_width: ?u32, environment: ?CustomEnvironment, border_collapse_consumed: bool, root_per_owner: ?f32, subject: ContainerSubject) std.mem.Allocator.Error!ContainerResolution {
+    var result = try containerCascadeAtAliases(a, rules, css, screen_width, .standard, environment, border_collapse_consumed, root_per_owner, subject);
     if (result.unresolved) return result;
     var aliases = hasColumnAlias(css);
     for (rules) |rule| aliases = aliases or hasColumnAlias(rule.css);
@@ -9472,7 +9478,7 @@ fn containerCascadeAtRoot(a: std.mem.Allocator, rules: []const ContainerRuleMatc
     // No engine family is implicit in a data-only native record. Admit only
     // an invariant result with neither, either, or both alias families active.
     inline for (.{ ColumnAliasPolicy.webkit, .moz, .all }) |policy| {
-        const alternative = try containerCascadeAtAliases(a, rules, css, screen_width, policy, environment, border_collapse_consumed, root_per_owner, ordinary_div);
+        const alternative = try containerCascadeAtAliases(a, rules, css, screen_width, policy, environment, border_collapse_consumed, root_per_owner, subject);
         result.specified = result.specified or alternative.specified;
         if (alternative.unresolved or !containerStyleEqual(result.style, alternative.style)) {
             result.unresolved = true;
@@ -9481,8 +9487,8 @@ fn containerCascadeAtRoot(a: std.mem.Allocator, rules: []const ContainerRuleMatc
     }
     return result;
 }
-fn containerCascadeAtAliases(a: std.mem.Allocator, rules: []const ContainerRuleMatch, css: []const u8, screen_width: ?u32, policy: ColumnAliasPolicy, environment: ?CustomEnvironment, border_collapse_consumed: bool, root_per_owner: ?f32, ordinary_div: bool) std.mem.Allocator.Error!ContainerResolution {
-    var cascade_value: ContainerCascade = .{ .column_alias_policy = policy, .root_per_owner = root_per_owner, .custom_environment = environment, .border_collapse_consumed = border_collapse_consumed, .ordinary_div = ordinary_div };
+fn containerCascadeAtAliases(a: std.mem.Allocator, rules: []const ContainerRuleMatch, css: []const u8, screen_width: ?u32, policy: ColumnAliasPolicy, environment: ?CustomEnvironment, border_collapse_consumed: bool, root_per_owner: ?f32, subject: ContainerSubject) std.mem.Allocator.Error!ContainerResolution {
+    var cascade_value: ContainerCascade = .{ .column_alias_policy = policy, .root_per_owner = root_per_owner, .custom_environment = environment, .border_collapse_consumed = border_collapse_consumed, .subject = subject };
     for (rules) |rule| {
         if (rule.rank_unknown) return .{ .unresolved = true };
         if (rule.viewport == .screen_max_width_px) {
@@ -10336,8 +10342,8 @@ pub const Profile = struct {
         const matched = try self.containerRuleMatchesIn(a, element);
         defer a.free(matched.rules);
         if (matched.unresolved) return .{ .unresolved = true };
-        const ordinary_div = std.ascii.eqlIgnoreCase(element.tag, "div");
-        var base = try containerCascadeAtRoot(a, matched.rules, css, null, environment, border_collapse_consumed, element.container_root_per_owner, ordinary_div);
+        const subject: ContainerSubject = if (std.ascii.eqlIgnoreCase(element.tag, "div")) .ordinary_div else .other;
+        var base = try containerCascadeAtRoot(a, matched.rules, css, null, environment, border_collapse_consumed, element.container_root_per_owner, subject);
         if (base.unresolved) return base;
         // Preserve the existing bounded selector/cascade work. Semantic changes
         // become the already represented descending viewport bands below.
@@ -10357,8 +10363,9 @@ pub const Profile = struct {
         var bands: std.ArrayList(types.ContainerScreenMaxWidth) = .empty;
         defer bands.deinit(a);
         var previous = base.style;
+        const band_subject: ContainerSubject = if (subject == .ordinary_div and base.style.layout == .flex_row) .responsive_flex_row else subject;
         for (thresholds[0..count]) |limit| {
-            const selected = try containerCascadeAtRoot(a, matched.rules, css, limit, environment, border_collapse_consumed, element.container_root_per_owner, ordinary_div);
+            const selected = try containerCascadeAtRoot(a, matched.rules, css, limit, environment, border_collapse_consumed, element.container_root_per_owner, band_subject);
             base.specified = base.specified or selected.specified;
             if (selected.unresolved) { base.unresolved = true; return base; }
             if (containerStyleEqual(previous, selected.style)) continue;
@@ -10381,9 +10388,30 @@ pub const Profile = struct {
             if (previous.clear != selected.style.clear)
                 responsive.clear = selected.style.clear orelse { base.unresolved = true; return base; };
             normalized.clear = previous.clear;
-            // No dynamic layout, padding, paint, font or unrepresented property
-            // is discarded by the band encoder. Alias and unknown checks above
-            // still execute independently in every selected interval.
+            if (!std.meta.eql(previous.margins, selected.style.margins) or
+                !std.meta.eql(previous.margin_values, selected.style.margin_values))
+            {
+                responsive.margins = selected.style.margin_values orelse numeric: {
+                    const margin_edges = selected.style.margins orelse { base.unresolved = true; return base; };
+                    break :numeric .{
+                        .top = .{ .length = margin_edges.top },
+                        .right = .{ .length = margin_edges.right },
+                        .bottom = .{ .length = margin_edges.bottom },
+                        .left = .{ .length = margin_edges.left },
+                    };
+                };
+            }
+            normalized.margins = previous.margins;
+            normalized.margin_values = previous.margin_values;
+            if (previous.layout != selected.style.layout) {
+                if (previous.layout != .flex_row or selected.style.layout != .flow) {
+                    base.unresolved = true;
+                    return base;
+                }
+                responsive.layout = .flow;
+            }
+            normalized.layout = previous.layout;
+            // Every other field must agree across the selected interval.
             if (!containerStyleEqual(previous, normalized) or !types.validContainerScreenMaxWidth(responsive) or
                 bands.items.len == types.max_container_screen_rules) { base.unresolved = true; return base; }
             try bands.append(a, responsive);
@@ -10391,9 +10419,13 @@ pub const Profile = struct {
         }
         if (bands.items.len != 0) {
             var responsive = bands.items[0];
-            if (bands.items.len > 1) responsive.following_rules = try a.dupe(types.ContainerScreenMaxWidth, bands.items[1..]);
-            if (!types.validContainerScreenMaxWidth(responsive)) { base.unresolved = true; return base; }
-            base.style.screen_max_width = responsive;
+            if (bands.items.len > 1) responsive.following_rules = bands.items[1..];
+            var style = base.style;
+            style.screen_max_width = responsive;
+            if (!types.validContainerStyle(style)) { base.unresolved = true; return base; }
+            if (responsive.following_rules.len != 0) style.screen_max_width.?.following_rules =
+                try a.dupe(types.ContainerScreenMaxWidth, responsive.following_rules);
+            base.style = style;
         }
         return base;
     }
@@ -14467,7 +14499,7 @@ const Builder = struct {
                         conditions[previous_conditions.len] = try self.a.dupe(u8, prelude);
                         self.container_conditions = conditions;
                     }
-                    self.container_viewport = if (self.reading_target == .print) .unknown else containerViewportGroup(prelude, previous_viewport);
+                    self.container_viewport = containerViewportGroup(prelude, previous_viewport, self.reading_target);
                     self.container_rank_unknown = previous_rank_unknown or atRuleNamed(prelude, "layer");
                     defer {
                         self.container_viewport = previous_viewport;
@@ -19414,6 +19446,120 @@ test "container responsive cascade retains source order important and inline pri
     try std.testing.expectEqual(@as(f32, 400), inline_important.style.width.?.length.value);
 }
 
+test "container responsive Indonesian Wikipedia stylesheet retains geometry at 600 and 601px" {
+    // Dated Template:wikipedia/style.css, page 270628, revision 1109060.
+    const css =
+        \\/* Style rightside box */
+        \\.responsive-box {
+        \\    float: right;
+        \\    display: flex;
+        \\    margin: 0 0 1em 1em;
+        \\  }
+        \\
+        \\@media (max-width: 600px) {
+        \\  .responsive-box {
+        \\    float: none;
+        \\    display: block;
+        \\    margin: 1em 0;
+        \\    width: 100%;
+        \\    max-width: 100%;
+        \\    box-sizing: border-box;
+        \\  }
+        \\}
+    ;
+    try std.testing.expectEqual(@as(usize, 286), css.len);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var profile = try parseForTargetAlloc(a, css, .screen);
+    defer profile.deinit();
+    const div: TextElement = .{ .tag = "div", .classes = "responsive-box", .ancestry_complete = true };
+    const result = try profile.resolveContainerIn(a, &div, "");
+    try std.testing.expect(result.specified and !result.unresolved and types.validContainerStyle(result.style));
+    const zero: types.StyleLength = .{ .unit = .px, .value = 0 };
+    const em: types.StyleLength = .{ .unit = .em, .value = 1 };
+    try std.testing.expectEqual(types.ContainerLayout.flex_row, result.style.layout.?);
+    try std.testing.expectEqual(types.TableFloatSide.right, result.style.float_side.?);
+    try std.testing.expectEqualDeep(types.StyleEdges{ .top = zero, .right = zero, .bottom = em, .left = em }, result.style.margins.?);
+    try std.testing.expect((try types.resolveContainerScreen(result.style, 601)) == null);
+    const narrow = (try types.resolveContainerScreen(result.style, 600)).?;
+    try std.testing.expectEqual(@as(u32, 600), narrow.max_width_px);
+    try std.testing.expectEqual(types.ContainerLayout.flow, narrow.layout.?);
+    try std.testing.expect(narrow.float_side.? == .none and narrow.box_sizing.? == .border_box);
+    try std.testing.expectEqualDeep(types.ContainerMargins{
+        .top = .{ .length = em },
+        .right = .{ .length = zero },
+        .bottom = .{ .length = em },
+        .left = .{ .length = zero },
+    }, narrow.margins.?);
+    const full: types.StyleWidth = .{ .unit = .percent, .value = 100 };
+    try std.testing.expectEqualDeep(full, narrow.width.?.length);
+    try std.testing.expectEqualDeep(full, narrow.max_width.?.length);
+}
+
+test "container responsive margins apply shorthand longhand and fixed auto resets in priority order" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const div: TextElement = .{ .tag = "div", .classes = "box", .ancestry_complete = true };
+    const css = ".box{margin:1em auto;margin-left:3px!important}" ++
+        "@media(max-width:600px){.box{margin:unset;margin-top:2px!important;margin-left:9px}}" ++
+        "@media(max-width:400px){.box{margin-right:auto}}" ++
+        ".box{margin-bottom:-1px}";
+    var profile = try parseForTargetAlloc(a, css, .screen);
+    defer profile.deinit();
+    const result = try profile.resolveContainerIn(a, &div, "margin-left:4px!important;margin-top:5px");
+    try std.testing.expect(!result.unresolved and result.style.margins == null);
+    const wide = result.style.margin_values.?;
+    try std.testing.expect(wide.right == .auto and wide.left.length.value == 4 and wide.top.length.value == 5 and wide.bottom.length.value == -1);
+    const middle = (try types.resolveContainerScreen(result.style, 600)).?.margins.?;
+    try std.testing.expect(middle.right.length.value == 0 and middle.left.length.value == 4 and middle.top.length.value == 2 and middle.bottom.length.value == -1);
+    const narrow = (try types.resolveContainerScreen(result.style, 400)).?.margins.?;
+    try std.testing.expect(narrow.right == .auto and narrow.left.length.value == 4 and narrow.top.length.value == 2 and narrow.bottom.length.value == -1);
+    const overridden = try profile.resolveContainerIn(a, &div, "margin:0!important");
+    try std.testing.expect(!overridden.unresolved and overridden.style.margin_values == null and overridden.style.screen_max_width == null);
+}
+
+test "container responsive flex flow preserves refusal for ambiguous or unrepresented changes" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const div: TextElement = .{ .tag = "div", .classes = "box", .ancestry_complete = true };
+    const base = ".box{display:flex;margin:1em}";
+    const flow = "@media(max-width:600px){.box{display:block;margin:0}}";
+    for ([_][]const u8{
+        base ++ "@media(max-width:600px){.box:hover{display:block;margin:0}}",
+        base ++ flow ++ "@media(max-width:600px){.box:hover{display:grid}}",
+        base ++ "@media(max-width:600.5px){.box{display:block;margin:0}}",
+        base ++ "@media(max-width:600px) and (prefers-color-scheme:dark){.box{display:block;margin:0}}",
+        base ++ flow ++ "@media(max-width:400px){.box{display:flex}}",
+        base ++ flow ++ "@media(max-width:400px){.box{display:grid}}",
+        base ++ "@media(max-width:600px){.box{display:contents}}",
+        base ++ "@media(max-width:600px){.box{display:block;margin:inherit}}",
+        base ++ "@media(max-width:600px){.box{display:block;padding:2px}}",
+        base ++ "@media(max-width:600px){.box{display:block;background-color:red}}",
+        base ++ ".box{align-items:center}" ++ flow,
+        base ++ ".box{column-count:2}" ++ flow,
+        base ++ ".box{column-gap:2px}" ++ flow,
+        base ++ ".box{-webkit-column-gap:2px}" ++ flow,
+    }) |css| {
+        var profile = try parseForTargetAlloc(a, css, .screen);
+        defer profile.deinit();
+        const result = try profile.resolveContainerIn(a, &div, "");
+        try std.testing.expect(result.unresolved and result.style.screen_max_width == null);
+    }
+
+    var profile = try parseForTargetAlloc(a, base ++ flow, .screen);
+    defer profile.deinit();
+    const overridden = try profile.resolveContainerIn(a, &div, "display:flex!important;margin:1em!important");
+    try std.testing.expect(!overridden.unresolved and overridden.style.screen_max_width == null);
+
+    // Foreground uses the independent text cascade, including its own refusal.
+    var paint = try parseForTargetAlloc(a, base ++ flow ++ "@media(max-width:600px){.box{color:red}}", .screen);
+    defer paint.deinit();
+    try std.testing.expect((try paint.resolveTextPaint(a, &div, "")).color.? == .unknown);
+}
+
 test "container responsive alternatives retain explicit resets and reject incompatible effective thresholds" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
     const a = arena.allocator();
@@ -21998,10 +22144,10 @@ test "base auto Container margin cascade preserves values resets and numeric old
     }
 }
 
-test "base auto margins preserve conditional selector reset and nonmargin uncertainty" {
+test "container auto margins preserve conditional selector reset and nonmargin uncertainty" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
     const node: TextElement = .{ .tag = "div", .classes = "box" };
-    for ([_][]const u8{ ".unknown .box{margin:auto!important}", "@media screen and (max-width:700px){.box{margin:auto!important}}", ".box:hover{margin:auto!important}" }) |css| {
+    for ([_][]const u8{ ".unknown .box{margin:auto!important}", "@media (max-width:700.5px){.box{margin:auto!important}}", ".box:hover{margin:auto!important}" }) |css| {
         var profile = try parseForTargetAlloc(a, css, .screen); defer profile.deinit();
         try std.testing.expect((try profile.resolveContainerIn(a, &node, "margin:0")).unresolved);
     }
@@ -22013,9 +22159,10 @@ test "base auto margins preserve conditional selector reset and nonmargin uncert
     try std.testing.expect(!overridden.unresolved and !zero.unresolved);
     try std.testing.expectEqualDeep(zero.style, overridden.style);
     try std.testing.expect(overridden.style.margins != null and overridden.style.margin_values == null and overridden.style.screen_max_width == null);
-    // Without the inline winner, the conditional margin difference remains
-    // outside this single-alternative projection and is still refused.
-    try std.testing.expect((try ordinary.resolveContainerIn(a, &node, "")).unresolved);
+    const responsive = try ordinary.resolveContainerIn(a, &node, "");
+    try std.testing.expect(!responsive.unresolved and responsive.style.margin_values == null);
+    const narrow = (try types.resolveContainerScreen(responsive.style, 700)).?.margins.?;
+    try std.testing.expect(narrow.top == .auto and narrow.right == .auto and narrow.bottom == .auto and narrow.left == .auto);
     for ([_][]const u8{ "margin:auto inherit", "margin:0 auto 0 auto 0", "margin:10% auto", "margin:var(--x)", "margin:calc(1px) auto", "margin:inherit", "margin:auto;all:initial", "margin:auto;padding:auto", "margin:auto;position:absolute", "margin:auto;display:grid", "margin:auto;margin-inline-start:2px" }) |css|
         try std.testing.expect((try resolveInlineContainerAlloc(a, css)).unresolved);
     // Existing Table and BlockStyle contracts receive no base auto capability.
@@ -24587,10 +24734,10 @@ test "container width media reuses constant arithmetic and keeps fractional unkn
         .{ .text = "@media screen and (max-width:719px)", .limit = 719 },
         .{ .text = "@media all and (max-width:calc(700px + 19px))", .limit = 719 },
     }) |case| {
-        const result = containerViewportGroup(case.text, .all);
+        const result = containerViewportGroup(case.text, .all, .screen);
         try std.testing.expectEqual(case.limit, result.screen_max_width_px);
-        try std.testing.expectEqual(@as(u32, 500), containerViewportGroup(case.text, .{ .screen_max_width_px = 500 }).screen_max_width_px);
-        try std.testing.expect(containerViewportGroup(case.text, .unknown) == .unknown);
+        try std.testing.expectEqual(@as(u32, 500), containerViewportGroup(case.text, .{ .screen_max_width_px = 500 }, .screen).screen_max_width_px);
+        try std.testing.expect(containerViewportGroup(case.text, .unknown, .screen) == .unknown);
     }
     for ([_][]const u8{
         "@media all and (max-width:calc(640px-1px))", "@media all and (max-width:calc(640px -1px))",
@@ -24598,11 +24745,14 @@ test "container width media reuses constant arithmetic and keeps fractional unkn
         "@media all and (max-width:calc(var(--limit,640px) - 1px))", "@media all and (max-width:calc(40em - 1px))",
         "@media all and (max-width:calc(640px - 1px)) and (prefers-color-scheme:dark)",
         "@media all and (max-width:calc(640px - 1px)),print", "@media not all and (max-width:639px)",
-        "@media only screen and (max-width:639px)", "@media (max-width:639px)", "@media print and (max-width:639px)",
+        "@media only screen and (max-width:639px)", "@media print and (max-width:639px)",
+        "@media (max-width:calc(640px - 1px))", "@media (max-width:639.5px)",
         "@media all and (min-width:639px)", "@media all and(max-width:639px)",
         "@media all and (max-width:calc(4294967296px - 0px))", "@media all and (max-width:calc(640px / 0))",
         "@media all and (max-width:var(--limit,639px))", "@media all and (max-width:639.5px)",
-    }) |condition| try std.testing.expect(containerViewportGroup(condition, .all) == .unknown);
+    }) |condition| try std.testing.expect(containerViewportGroup(condition, .all, .screen) == .unknown);
+    try std.testing.expect(containerViewportGroup("@media (max-width:639px)", .all, .unknown) == .unknown);
+    try std.testing.expect(containerViewportGroup("@media (max-width:639px)", .all, .print) == .unknown);
 }
 
 test "container responsive bands keep all head unknown property and capacity refusals without partial publication" {
@@ -24619,7 +24769,7 @@ test "container responsive bands keep all head unknown property and capacity ref
     try std.testing.expect(narrow.float_side.? == .none and narrow.clear.? == .none);
     const overriding = try reset.resolveContainerIn(a, &subject, "float:right!important;clear:both!important");
     try std.testing.expect(!overriding.unresolved and overriding.style.screen_max_width == null);
-    for ([_][]const u8{ "padding:2px", "margin-left:3px", "height:2px", "display:flex", "background:red", "float:var(--unknown)", "clear:inherit" }) |property| {
+    for ([_][]const u8{ "padding:2px", "margin-left:inherit", "height:2px", "display:flex", "background:red", "float:var(--unknown)", "clear:inherit" }) |property| {
         var bad = try parseForTargetAlloc(a, try std.fmt.allocPrint(a,
             ".box{{width:250px;float:right;clear:right}}@media all and (max-width:calc(640px - 1px)){{.box{{{s}}}}}", .{property}), .screen);
         defer bad.deinit();

@@ -49336,7 +49336,10 @@ pub const Renderer = struct {
             var retained = false;
             defer if (!retained) a.free(rules);
             for (rules) |*rule| {
-                var holder: presentation_types.ContainerStyle = .{ .screen_max_width = rule.* };
+                // A following flow band is valid only with its flex-row owner.
+                // Normalize a value copy so borrowed owner lengths stay untouched.
+                var holder = value.*;
+                holder.screen_max_width = rule.*;
                 if (!normalizeContainerStyle(&holder, scale)) return false;
                 rule.* = holder.screen_max_width.?;
             }
@@ -143264,4 +143267,42 @@ test "caption disclosure requires exact source title single caption and isolated
     try std.testing.expect(try renderer.wikiTableCaptionDisclosure(opening, literal, literal, table, true) == null);
     renderer.rejection_probe_scope = false; registry.table_caption_disclosure_labels = null;
     try std.testing.expect(try renderer.wikiTableCaptionDisclosure(opening, literal, literal, table, true) == null);
+}
+
+
+test "ordered responsive bands retain owner context and normalize borrowed lengths once" {
+    const Case = struct {
+        fn run(a: A) !void {
+            const zero: presentation_types.ContainerMargin = .{ .length = .{ .unit = .px, .value = 0 } };
+            const rules = [_]presentation_types.ContainerScreenMaxWidth{.{ .max_width_px = 600, .layout = .flow,
+                .width = .{ .length = .{ .unit = .em, .value = 2 } } }};
+            var style: presentation_types.ContainerStyle = .{ .layout = .flex_row,
+                .width = .{ .length = .{ .unit = .em, .value = 4 } },
+                .margins = presentation_types.StyleEdges.all(.{ .unit = .em, .value = 2 }),
+                .screen_max_width = .{ .max_width_px = 900, .margins = .{ .top = zero, .right = zero,
+                    .bottom = zero, .left = .{ .length = .{ .unit = .em, .value = 2 } } }, .following_rules = &rules } };
+            const borrowed = style;
+            try std.testing.expect(presentation_types.validContainerStyle(style));
+            try std.testing.expect(try Renderer.normalizeContainerStyleAlloc(a, &style, 0.75));
+            defer a.free(style.screen_max_width.?.following_rules);
+            try std.testing.expect(style.screen_max_width.?.following_rules.ptr != rules[0..].ptr);
+            try std.testing.expectEqual(@as(f32, 3), style.width.?.length.value);
+            try std.testing.expectEqual(@as(f32, 1.5), style.margins.?.left.value);
+            const wide = (try presentation_types.resolveContainerScreen(style, 601)).?;
+            try std.testing.expect(wide.layout == null);
+            try std.testing.expectEqual(@as(f32, 1.5), wide.margins.?.left.length.value);
+            const narrow = (try presentation_types.resolveContainerScreen(style, 600)).?;
+            try std.testing.expect(narrow.layout == .flow);
+            try std.testing.expectEqual(@as(f32, 1.5), narrow.width.?.length.value);
+            try std.testing.expectEqual(@as(f32, 1.5), narrow.margins.?.left.length.value);
+            try std.testing.expectEqual(@as(f32, 2), rules[0].width.?.length.value);
+            try std.testing.expectEqual(@as(f32, 4), borrowed.width.?.length.value);
+            var invalid = borrowed;
+            invalid.layout = .flow;
+            try std.testing.expect(!try Renderer.normalizeContainerStyleAlloc(a, &invalid, 0.75));
+            var unknown = borrowed;
+            try std.testing.expect(!try Renderer.normalizeContainerStyleAlloc(a, &unknown, null));
+        }
+    };
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, Case.run, .{});
 }
