@@ -12376,6 +12376,7 @@ fn disclosureBlocksContain(blocks: []const model.Block, depth: usize, work: *usi
 }
 fn disclosureTableContains(table: model.Table, depth: usize, work: *usize) anyerror!bool {
     if (depth >= 64) return error.InvalidPresentation;
+    if (table.caption_disclosure != null) return true;
     if (table.caption_blocks) |caption| if (try disclosureBlocksContain(caption, depth + 1, work)) return true;
     for (table.rows) |row| for (row.cells) |cell| {
         if (work.* == 0) return error.InvalidPresentation;
@@ -12595,7 +12596,7 @@ fn terminalDisclosureGeometryText(p: *PoemProjection, captions: *VisibleMediaCap
     }
 }
 
-fn disclosureControl(p: *PoemProjection, policy: ContainerTypes.ContainerDisclosure, path: DisclosurePath) !bool {
+fn disclosureControl(p: *PoemProjection, policy: anytype, path: DisclosurePath) !bool {
     const state = p.disclosures.?;
     const closed = state.closed(path, policy.initially_collapsed);
     const offset = p.frame.written().len;
@@ -12642,6 +12643,7 @@ fn disclosureBlockText(p: *PoemProjection, captions: *VisibleMediaCaptions, bloc
         .alignment_suppressed = true, .disclosure_body = .{ .captions = captions, .path = path } });
 }
 fn disclosureTableText(p: *PoemProjection, captions: *VisibleMediaCaptions, table: model.Table, color: bool, path: DisclosurePath) anyerror!void {
+    if (!ContainerTypes.validTableCaptionDisclosure(table)) return error.InvalidPresentation;
     const w = &p.frame.writer;
     // A table containing controls uses labelled logical cells, not invented
     // interactive grid geometry. Tables with no controls use the old grid.
@@ -12650,6 +12652,11 @@ fn disclosureTableText(p: *PoemProjection, captions: *VisibleMediaCaptions, tabl
     } else {
         try captions.emitSpans(w, table.caption, color, p);
         if (table.caption.len != 0) try w.writeByte('\n');
+    }
+    // The control follows the caption and owns the table path. Caption
+    // children keep their own paths and remain reachable in both states.
+    if (table.caption_disclosure) |policy| {
+        if (try disclosureControl(p, policy, path)) return;
     }
     for (table.rows, 0..) |row, r| for (row.cells, 0..) |cell, c| {
         try w.print("row {d}, cell {d} (colspan {d}, rowspan {d})\n", .{ r + 1, c + 1, cell.colspan, cell.rowspan });
@@ -13548,4 +13555,51 @@ test "TUI body links01 folded body reflow preserves typed focus and original byt
     _ = try entryTextFoldedProjected(&frame, entry, false, .{ .details = false, .collapse_other = true }, &.{}, 0, &p);
     links.end();
     try std.testing.expect(links.items.items.len == 0 and links.focused == null);
+}
+
+
+test "table caption controller keeps caption controls and gates all row controls across resize" {
+    const a = std.testing.allocator;
+    const nested = DisclosureInteractionTest.owner;
+    const table: model.Block = .{ .kind = .table, .table = .{
+        .caption_disclosure = .{ .initially_collapsed = true, .expand_label = "Tèmprakin", .collapse_label = "Gulung" },
+        .caption_blocks = &.{.{ .kind = .paragraph, .spans = &.{.{ .kind = .link, .text = "caption action", .target = "caption" }} }, nested},
+        .rows = &.{.{ .cells = &.{.{ .header = true, .spans = &.{.{ .text = "hidden header" }} },
+            .{ .blocks = &.{.{ .kind = .paragraph, .spans = &.{.{ .text = "hidden row" }} }, nested} }} }},
+    } };
+    try std.testing.expect(ContainerTypes.validTableCaptionDisclosure(table.table.?));
+    const before = try std.json.Stringify.valueAlloc(a, table, .{}); defer a.free(before);
+    const owner: DisclosurePath = .{ .section = 9, .block = 1 };
+    const caption_path = try owner.child(.table_caption, 1, 0);
+    const body_path = try (try owner.child(.table_cell, 0, 1)).child(.cell_block, 1, 0);
+    var state: DisclosureState = .{}; defer state.deinit(a);
+    for ([_]usize{100, 40, 100}, 0..) |width, step| {
+        const closed = step != 1;
+        const text = try DisclosureInteractionTest.render(a, &state, &.{table}, width); defer a.free(text);
+        try std.testing.expectEqual(@as(usize, if (closed) 2 else 3), state.visible.items.len);
+        try std.testing.expect(DisclosurePath.equal(caption_path, state.visible.items[0].path));
+        try std.testing.expect(DisclosurePath.equal(owner, state.visible.items[1].path));
+        try std.testing.expect(state.visible.items[0].offset < state.visible.items[1].offset);
+        if (!closed) try std.testing.expect(DisclosurePath.equal(body_path, state.visible.items[2].path));
+        try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, text, "caption action"));
+        try std.testing.expectEqual(@as(usize, if (closed) 0 else 1), std.mem.count(u8, text, "hidden header"));
+        try std.testing.expectEqual(@as(usize, if (closed) 0 else 1), std.mem.count(u8, text, "hidden row"));
+        const label = if (closed) "Tèmprakin" else "Gulung";
+        try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, text, label));
+        const label_offset = std.mem.indexOf(u8, text, label).?;
+        try std.testing.expect(std.mem.indexOf(u8, text, "caption action").? < label_offset);
+        if (!closed) try std.testing.expect(label_offset < std.mem.indexOf(u8, text, "hidden header").?);
+        if (step == 0) {
+            try std.testing.expect(state.move(true));
+            try std.testing.expect(state.isFocused(caption_path));
+            try std.testing.expect(state.move(true));
+        }
+        try std.testing.expect(state.isFocused(owner));
+        try std.testing.expect(try state.toggle(a));
+    }
+    // Caption controller remains navigable while the row controller vanishes.
+    try std.testing.expect(state.move(true));
+    try std.testing.expect(state.isFocused(caption_path));
+    const after = try std.json.Stringify.valueAlloc(a, table, .{}); defer a.free(after);
+    try std.testing.expectEqualStrings(before, after);
 }
