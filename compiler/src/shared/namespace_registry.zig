@@ -362,6 +362,13 @@ pub const Registry = struct {
             std.mem.eql(u8, &digest, &sha256Literal("01352a3d1a774c8cc08411f53c2921d94cef7a611fe4acda6c0490ea29bcd08f"));
     }
 
+    fn isCurrentTiFigureDefaults(self: *const Registry, digest: [32]u8) bool {
+        return std.mem.eql(u8, self.wiki, "tiwiktionary") and
+            std.mem.eql(u8, self.content_language, "ti") and std.mem.eql(u8, self.dump_date, "20261001") and
+            std.mem.eql(u8, &self.source_sha256, &sha256Literal("6c11b2e1915001bdec98888f5cc135033994c5aad74090ed76abe61de1025d29")) and
+            std.mem.eql(u8, &digest, &sha256Literal("eeeeb82c3c224ea9e22af450af6f9c2c7f83b460e78d084d5f37d8f8f6523930"));
+    }
+
     pub const ru_current_figure_core = "2cc57e980dd9a87e4317e8bc149645123deaaed3";
 
     pub fn isCurrentRuFigureDefaults(self: *const Registry, digest: [32]u8) bool {
@@ -384,7 +391,7 @@ pub const Registry = struct {
         if (self.isSelectedJpegFigureDefaults(digest)) return selected_jpeg_core;
         if (self.isCurrentOrFigureDefaults(digest)) return or_current_figure_core;
         if (self.isCurrentGomFigureDefaults(digest)) return gom_current_figure_core;
-        if (self.isCurrentIdFigureDefaults(digest) or self.isCurrentFyFigureDefaults(digest)) return id_current_figure_core;
+        if (self.isCurrentIdFigureDefaults(digest) or self.isCurrentFyFigureDefaults(digest) or self.isCurrentTiFigureDefaults(digest)) return id_current_figure_core;
         if (self.isCurrentRuFigureDefaults(digest)) return ru_current_figure_core;
         return null;
     }
@@ -1034,6 +1041,20 @@ test "figure defaults require the matching normal site capture explicit directio
         try std.testing.expectError(error.InvalidLanguageConversionProfile, registry.attachLanguageConversion(bad));
         try std.testing.expect(registry.figure_source_defaults == null);
     }
+}
+
+test "Tigrinya thumbnail defaults require the captured namespace and Figure snapshot" {
+    const a = std.testing.allocator;
+    var registry = try Registry.init(a, @embedFile("testdata/ti-figure-defaults/namespace-registry.tsv"));
+    defer registry.deinit();
+    const raw = @embedFile("testdata/ti-figure-defaults/figure-siteinfo.raw.json");
+    const defaults = (try registry.loadCurrentFigureDefaults(raw, true)).?;
+    try std.testing.expectEqual(@as(?u32, 250), defaults.default_thumbnail_width);
+    try std.testing.expect(!defaults.rtl);
+    try std.testing.expect(try registry.loadCurrentFigureDefaults(raw, false) == null);
+    try std.testing.expect(try registry.loadCurrentFigureDefaults(raw[0 .. raw.len - 1], true) == null);
+    registry.source_sha256[0] ^= 1;
+    try std.testing.expect(try registry.loadCurrentFigureDefaults(raw, true) == null);
 }
 
 test "Indonesian Figure defaults require exact edition namespace date and digest" {

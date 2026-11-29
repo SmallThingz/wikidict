@@ -810,5 +810,26 @@ class WestFrisianDefaultsTests(unittest.TestCase):
             render()
 
 
+class TigrinyaDefaultsTests(unittest.TestCase):
+    def test_dated_namespace_and_figure_response(self):
+        fixture = Path(__file__).resolve().parents[1] / 'src/shared/testdata/ti-figure-defaults'
+        raw = (fixture / 'figure-siteinfo.raw.json').read_bytes()
+        captured = s.evidence.decode(raw)
+        config = {key: captured[key] for key in
+                  ('wiki', 'date', 'content_language', 'namespace_registry_sha256', 'profile')}
+        response = {'query': captured['query']}
+        digest = captured['raw_response_sha256']
+        self.assertEqual(s.evidence.digest((fixture / 'namespace-registry.tsv').read_bytes()),
+                         captured['namespace_registry_sha256'])
+        self.assertEqual(s.render(response, config, captured['retrieved_utc'], digest), raw)
+        self.assertEqual(s.figure_thumbnail_width(response['query']), 250)
+        for key, value in (('wiki', 'fywiktionary'), ('date', '20260901'), ('content_language', 'vi'),
+                           ('namespace_registry_sha256', s.FY_FIGURE_NAMESPACE), ('profile', s.PROFILE)):
+            with self.subTest(field=key), self.assertRaises(ValueError):
+                s.render(response, {**config, key: value}, captured['retrieved_utc'], digest)
+        with self.assertRaises(ValueError):
+            s.render(response, config, captured['retrieved_utc'], s.FY_FIGURE_DEFAULTS[1])
+
+
 if __name__ == '__main__':
     unittest.main()
