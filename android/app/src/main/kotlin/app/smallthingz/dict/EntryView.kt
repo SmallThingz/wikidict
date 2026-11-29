@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
@@ -165,11 +166,15 @@ internal fun inheritedCellTextStyle(style: TextStyle): TextStyle {
     val density = LocalDensity.current
     return ownerStyle.copy(letterSpacing = with(density) { pixels.toSp() })
 }
+private class LocalFragmentScroll(val index: Int, val key: String, val completion: (LocalFragmentOutcome) -> Unit)
+
 internal class CellHeadingRequest(val path: String, val anchorMatch: HeadingAnchorSelection? = null,
     val externalRequest: EntryAnchorRequest? = null, val referenceIndex: Int? = null,
     val disclosureReveal: Boolean = false,
     val disclosureOwners: List<NativeContainerDisclosureOwner> = emptyList(),
-    val rowsHiddenMaxWidthPx: Long? = null)
+    val rowsHiddenMaxWidthPx: Long? = null,
+    val fragmentCompletion: ((LocalFragmentOutcome) -> Unit)? = null,
+    val noticeTarget: String? = null)
 
 internal fun referenceHeadingRequest(request: CellHeadingRequest?, referenceIndex: Int?,
     disclosureReferenceIndex: Int? = referenceIndex): CellHeadingRequest? = request?.takeIf {
@@ -192,9 +197,14 @@ private fun CellHeading(block: Block, path: String?, onLink: (EntryLink) -> Unit
         if (request != null && request.path == path) {
             if (request.anchorMatch?.revealTop != null) sourceReveal(request, null)
             else {
-                withFrameNanos { }
-                bringIntoView.bringIntoView()
-                reached(request)
+                try {
+                    withFrameNanos { }
+                    bringIntoView.bringIntoView()
+                    reached(request)
+                } catch (cancelled: CancellationException) {
+                    request.fragmentCompletion?.invoke(LocalFragmentOutcome.Cancelled)
+                    throw cancelled
+                }
             }
         }
     }
@@ -277,12 +287,51 @@ fun EntryView(entry: Entry, bookmarked: Boolean, onBookmark: () -> Unit, onLink:
         var referenceLayoutTarget by remember(disclosureNavigationKey) { mutableStateOf<Int?>(null) }
         val scroll = readingState?.scroll ?: rememberLazyListState()
         val documentScroll = readingState?.documentScroll ?: remember { NativeDocumentScrollState() }
+        val fragmentNavigation = remember(disclosureEpoch) { LocalFragmentNavigationState() }
+        var disclosureFragmentCompletion by remember(disclosureEpoch) {
+            mutableStateOf<((LocalFragmentOutcome) -> Unit)?>(null)
+        }
+        var citationFragmentCompletion by remember(disclosureNavigationKey) {
+            mutableStateOf<((LocalFragmentOutcome) -> Unit)?>(null)
+        }
+        var citationNoticeTarget by remember(disclosureNavigationKey) { mutableStateOf<String?>(null) }
+        var fragmentScroll by remember(disclosureEpoch) { mutableStateOf<LocalFragmentScroll?>(null) }
+        fun clearFragmentScroll() {
+            val previous = fragmentScroll
+            fragmentScroll = null
+            previous?.completion?.invoke(LocalFragmentOutcome.Cancelled)
+        }
+        DisposableEffect(disclosureEpoch) { onDispose { fragmentNavigation.cancel() } }
+        LaunchedEffect(fragmentScroll) {
+            val request = fragmentScroll ?: return@LaunchedEffect
+            try {
+                scroll.scrollToItem(request.index)
+                if (fragmentScroll === request) {
+                    val layout = scroll.layoutInfo
+                    val item = layout.visibleItemsInfo.singleOrNull { it.key == request.key }
+                    val revealed = item != null && item.size > 0 && item.offset >= layout.viewportStartOffset &&
+                        item.offset < layout.viewportEndOffset
+                    fragmentScroll = null
+                    request.completion(if (revealed) LocalFragmentOutcome.Revealed else LocalFragmentOutcome.Unavailable)
+                }
+            } catch (cancelled: CancellationException) {
+                if (fragmentScroll === request) {
+                    fragmentScroll = null
+                    request.completion(LocalFragmentOutcome.Cancelled)
+                }
+                throw cancelled
+            }
+        }
         val reportScroll by rememberUpdatedState(onScrollDirection)
         val threshold = with(LocalDensity.current) { 20.dp.toPx() }
-        val dockScroll = remember(scroll, threshold) {
+        val dockScroll = remember(scroll, threshold, disclosureEpoch) {
             object : NestedScrollConnection {
                 var movement = 0f
                 override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                    if (source == NestedScrollSource.UserInput && (consumed.x != 0f || consumed.y != 0f)) {
+                        fragmentNavigation.cancel()
+                        clearFragmentScroll()
+                    }
                     // Only actual finger-driven content movement counts, never relayout or overscroll.
                     if (source == NestedScrollSource.UserInput && consumed.y != 0f) {
                         if (movement * consumed.y < 0) movement = 0f
@@ -337,8 +386,6 @@ fun EntryView(entry: Entry, bookmarked: Boolean, onBookmark: () -> Unit, onLink:
         var cellHeadingRequest by remember(if (guardedSourceNavigation) disclosureEpoch else Unit) {
             mutableStateOf<CellHeadingRequest?>(null)
         }
-        var sourceRevealFailed by remember { mutableStateOf(false) }
-        var citationRevealFailed by remember { mutableStateOf(false) }
         val citationEnabled = entry.references.any { it.backlinks.isNotEmpty() }
         val citationLocations = remember(disclosureNavigationKey) { if (citationEnabled) citationDestinations(entry) else emptyMap() }
         val citationNavigation = remember(disclosureNavigationKey, readingState) { NativeCitationNavigation() }
@@ -348,9 +395,16 @@ fun EntryView(entry: Entry, bookmarked: Boolean, onBookmark: () -> Unit, onLink:
         val citationRequest = citationNavigation.request
         LaunchedEffect(citationNavigation, citationRequest, citationNavigation.revision, rowVisibilityViewport) {
             val request = citationRequest ?: return@LaunchedEffect
+            val fragmentCompletion = citationFragmentCompletion
+            val noticeTarget = citationNoticeTarget
+            fun completeFragment(outcome: LocalFragmentOutcome) {
+                if (citationFragmentCompletion === fragmentCompletion) citationFragmentCompletion = null
+                fragmentCompletion?.invoke(outcome)
+            }
             if (rowsHidden(citationLocations[request.marker.anchor]?.rowsHiddenMaxWidthPx)) {
                 if (citationNavigation.complete(request)) {
-                    citationRevealFailed = true
+                    fragmentNavigation.failCitation(noticeTarget)
+                    completeFragment(LocalFragmentOutcome.Refused)
                     request.externalRequest?.let(onAnchorConsumed)
                 }
                 return@LaunchedEffect
@@ -358,7 +412,8 @@ fun EntryView(entry: Entry, bookmarked: Boolean, onBookmark: () -> Unit, onLink:
             val currentOwner = citationNavigation.owner(request.marker)
             if (currentOwner == null && citationNavigation.failure(request.marker.anchor) != null) {
                 if (citationNavigation.complete(request)) {
-                    citationRevealFailed = true
+                    fragmentNavigation.failCitation(noticeTarget)
+                    completeFragment(LocalFragmentOutcome.Refused)
                     request.externalRequest?.let(onAnchorConsumed)
                 }
                 return@LaunchedEffect
@@ -369,7 +424,8 @@ fun EntryView(entry: Entry, bookmarked: Boolean, onBookmark: () -> Unit, onLink:
             if (citationNavigation.request === request) {
                 if (rowsHidden(citationLocations[request.marker.anchor]?.rowsHiddenMaxWidthPx)) {
                     if (citationNavigation.complete(request)) {
-                        citationRevealFailed = true
+                        fragmentNavigation.failCitation(noticeTarget)
+                        completeFragment(LocalFragmentOutcome.Refused)
                         request.externalRequest?.let(onAnchorConsumed)
                     }
                     return@LaunchedEffect
@@ -377,7 +433,10 @@ fun EntryView(entry: Entry, bookmarked: Boolean, onBookmark: () -> Unit, onLink:
                 val owner = citationNavigation.owner(request.marker) ?: return@LaunchedEffect
                 val completed: (Boolean) -> Unit = { success ->
                     if (citationNavigation.complete(request)) {
-                        citationRevealFailed = !success || rowsHidden(citationLocations[request.marker.anchor]?.rowsHiddenMaxWidthPx)
+                        val refused = !success || rowsHidden(citationLocations[request.marker.anchor]?.rowsHiddenMaxWidthPx)
+                        if (refused) fragmentNavigation.failCitation(noticeTarget)
+                        else if (fragmentCompletion == null) fragmentNavigation.clearCitation()
+                        completeFragment(if (refused) LocalFragmentOutcome.Refused else LocalFragmentOutcome.Revealed)
                         request.externalRequest?.let(onAnchorConsumed)
                     }
                 }
@@ -387,10 +446,17 @@ fun EntryView(entry: Entry, bookmarked: Boolean, onBookmark: () -> Unit, onLink:
             }
         }
         fun clearCitationRequest(replacingExternal: EntryAnchorRequest? = null) {
+            clearFragmentScroll()
+            disclosureFragmentCompletion?.invoke(LocalFragmentOutcome.Cancelled)
+            disclosureFragmentCompletion = null
+            citationFragmentCompletion?.invoke(LocalFragmentOutcome.Cancelled)
+            citationFragmentCompletion = null
+            citationNoticeTarget = null
             pendingDisclosureAnchor.value?.externalRequest?.takeIf { it !== replacingExternal }?.let(onAnchorConsumed)
             pendingDisclosureAnchor.value = null
             cellHeadingRequest?.takeIf { it.disclosureReveal || it.rowsHiddenMaxWidthPx != null }?.let { request ->
                 cellHeadingRequest = null
+                request.fragmentCompletion?.invoke(LocalFragmentOutcome.Cancelled)
                 request.externalRequest?.takeIf { it !== replacingExternal }?.let(onAnchorConsumed)
             }
             citationNavigation.clear()?.externalRequest?.takeIf { it !== replacingExternal }?.let(onAnchorConsumed)
@@ -400,20 +466,26 @@ fun EntryView(entry: Entry, bookmarked: Boolean, onBookmark: () -> Unit, onLink:
         fun clearHeadingRequest(replacingExternal: EntryAnchorRequest? = null) {
             val previous = cellHeadingRequest
             cellHeadingRequest = null
+            previous?.fragmentCompletion?.invoke(LocalFragmentOutcome.Cancelled)
             previous?.externalRequest?.takeIf { it !== replacingExternal }?.let(onAnchorConsumed)
         }
         fun jumpToAnchor(target: String, externalRequest: EntryAnchorRequest? = null,
-            afterDisclosure: Boolean = false): Boolean {
+            afterDisclosure: Boolean = false,
+            fragmentCompletion: ((LocalFragmentOutcome) -> Unit)? = null): Boolean {
+            fun result(outcome: LocalFragmentOutcome, accepted: Boolean): Boolean {
+                fragmentCompletion?.invoke(outcome)
+                return accepted
+            }
             referenceLayoutTarget = null
             clearCitationRequest(externalRequest)
-            citationRevealFailed = false
+            if (fragmentCompletion == null) fragmentNavigation.clearCitation()
             val citation = target.takeIf { it.startsWith("#") }?.substring(1)?.let(citationLocations::get)
             val destination = if (citation == null) headingDestination(entry, target) else null
             if (destination?.nativeNavigationUnavailable == true ||
                 rowsHidden(citation?.rowsHiddenMaxWidthPx ?: destination?.rowsHiddenMaxWidthPx)) {
                 clearHeadingRequest(externalRequest)
-                if (citation != null) citationRevealFailed = true else sourceRevealFailed = true
-                return false
+                if (citation != null) fragmentNavigation.failCitation(target) else fragmentNavigation.failSource(target)
+                return result(LocalFragmentOutcome.Refused, false)
             }
             val disclosureOwners = if (citation != null) disclosureIndex.enclosingSpan(
                 citation.span, citation.rowKey, citation.referenceIndex) else destination?.path?.let {
@@ -421,25 +493,28 @@ fun EntryView(entry: Entry, bookmarked: Boolean, onBookmark: () -> Unit, onLink:
             }.orEmpty()
             if (disclosureState.expandOwners(disclosureOwners)) {
                 clearHeadingRequest(externalRequest)
-                sourceRevealFailed = false
+                if (fragmentCompletion == null) fragmentNavigation.clearSource()
                 pendingDisclosureAnchor.value = NativeDisclosureAnchorRequest(target, externalRequest, disclosureOwners)
-                return true
+                disclosureFragmentCompletion = fragmentCompletion
+                return result(LocalFragmentOutcome.Pending, true)
             }
             if (citation != null) {
                 clearHeadingRequest(externalRequest)
-                sourceRevealFailed = false
-                if (!citation.graphical) { citationRevealFailed = true; return false }
+                if (fragmentCompletion == null) fragmentNavigation.clearSource()
+                if (!citation.graphical) { fragmentNavigation.failCitation(target); return result(LocalFragmentOutcome.Refused, false) }
                 citationFoldKeys(entry, citation).forEach { folded[it] = false }
                 val index = citationScrollIndex(entry, citation, folded.filterValues { it }.keys)
-                if (index == null) { citationRevealFailed = true; return false }
+                if (index == null) { fragmentNavigation.failCitation(target); return result(LocalFragmentOutcome.Refused, false) }
                 citationNavigation.start(citation.marker, externalRequest)
+                citationFragmentCompletion = fragmentCompletion
+                citationNoticeTarget = target
                 scroll.requestScrollToItem(index)
-                return true
+                return result(LocalFragmentOutcome.Pending, true)
             }
             val headingRow = entry.readingRows.firstOrNull { it.key == destination?.rowKey }
             val compiledHeading = destination?.compiledId == true
             clearHeadingRequest(externalRequest)
-            sourceRevealFailed = false
+            if (fragmentCompletion == null) fragmentNavigation.clearSource()
             // Authored heading IDs share the page namespace; generated references are a fallback.
             val referenceOrdinal = destination?.referenceIndex ?: if (compiledHeading) null else
                 referenceTargetIndex(entry, target)
@@ -459,42 +534,60 @@ fun EntryView(entry: Entry, bookmarked: Boolean, onBookmark: () -> Unit, onLink:
                     CellHeadingRequest("compiled-reference-$referenceOrdinal",
                         externalRequest = externalRequest.takeIf { afterDisclosure || destination?.rowsHiddenMaxWidthPx != null }, referenceIndex = referenceOrdinal,
                         disclosureReveal = afterDisclosure, disclosureOwners = if (afterDisclosure) disclosureOwners else emptyList(),
-                        rowsHiddenMaxWidthPx = destination?.rowsHiddenMaxWidthPx)
+                        rowsHiddenMaxWidthPx = destination?.rowsHiddenMaxWidthPx,
+                        fragmentCompletion = fragmentCompletion, noticeTarget = target)
                 else destination?.path?.let { CellHeadingRequest(it, destination.anchorMatch,
                     externalRequest = externalRequest.takeIf { afterDisclosure || destination.rowsHiddenMaxWidthPx != null },
                     referenceIndex = if (entry.referenceBatches != null || afterDisclosure || destination.rowsHiddenMaxWidthPx != null) destination.referenceIndex else null,
                     disclosureReveal = afterDisclosure, disclosureOwners = if (afterDisclosure) disclosureOwners else emptyList(),
-                        rowsHiddenMaxWidthPx = destination?.rowsHiddenMaxWidthPx) }
+                        rowsHiddenMaxWidthPx = destination?.rowsHiddenMaxWidthPx,
+                        fragmentCompletion = fragmentCompletion, noticeTarget = target) }
+                if (cellHeadingRequest == null && fragmentCompletion != null) {
+                    val key = if (referenceOrdinal != null) {
+                        if (entry.referenceBatches == null) "reference-${entry.references[referenceOrdinal].number}"
+                        else visibleEntryReadingRows(entry, folded.filterValues { it }.keys).firstOrNull {
+                            it.referenceIndex == referenceOrdinal || it.referenceBatch?.referenceIndices?.contains(referenceOrdinal) == true
+                        }?.key
+                    } else "references-heading"
+                    if (key == null) return result(LocalFragmentOutcome.Unavailable, false)
+                    fragmentScroll = LocalFragmentScroll(referenceIndex, key, fragmentCompletion)
+                }
                 // Apply the destination in the next remeasure, after References opens.
-                scroll.requestScrollToItem(referenceIndex)
+                if (fragmentCompletion == null || cellHeadingRequest != null)
+                    scroll.requestScrollToItem(referenceIndex)
             } else if (headingRow != null) {
                 val sectionKey = if (headingRow.heading != null) headingRow.key else headingRow.sectionKey
                 folded[sectionKey] = false
                 if (headingRow.heading == null && headingRow.meaningSection) folded[sectionKey + "-details"] = false
                 val headingIndex = visibleEntryReadingRows(entry, folded.filterValues { it }.keys)
                     .indexOfFirst { it.key == headingRow.key }
-                if (headingIndex < 0) return false
+                if (headingIndex < 0) return result(LocalFragmentOutcome.Unavailable, false)
                 val openedRows = visibleEntryReadingRows(entry, folded.filterValues { it }.keys)
                 val containingRun = floatBodyRuns(openedRows, entry.bodyAdjoining, entry.language).firstOrNull { headingIndex in it }
                 val match = destination?.anchorMatch
                 if (match?.revealTop != null && containingRun == null) {
-                    sourceRevealFailed = true
-                    return false
+                    fragmentNavigation.failSource(target)
+                    return result(LocalFragmentOutcome.Refused, false)
                 }
                 cellHeadingRequest = (destination?.path ?: headingRow.key.takeIf { containingRun != null })?.let {
                     CellHeadingRequest(it, match, externalRequest.takeIf { match?.revealTop != null || afterDisclosure || destination?.rowsHiddenMaxWidthPx != null },
                         disclosureReveal = afterDisclosure, disclosureOwners = if (afterDisclosure) disclosureOwners else emptyList(),
-                        rowsHiddenMaxWidthPx = destination?.rowsHiddenMaxWidthPx)
+                        rowsHiddenMaxWidthPx = destination?.rowsHiddenMaxWidthPx,
+                        fragmentCompletion = fragmentCompletion, noticeTarget = target)
                 }
-                scroll.requestScrollToItem((containingRun?.first ?: headingIndex) + entryReadingStartIndex(entry, folded.filterValues { it }.keys))
-            } else return false
-            return true
+                val scrollIndex = (containingRun?.first ?: headingIndex) + entryReadingStartIndex(entry, folded.filterValues { it }.keys)
+                if (cellHeadingRequest == null && fragmentCompletion != null)
+                    fragmentScroll = LocalFragmentScroll(scrollIndex, headingRow.key, fragmentCompletion)
+                else scroll.requestScrollToItem(scrollIndex)
+            } else return result(LocalFragmentOutcome.Unavailable, false)
+            return result(LocalFragmentOutcome.Pending, true)
         }
         DisposableEffect(disclosureEpoch, citationNavigation) {
             onDispose {
                 if (guardedSourceNavigation) {
                     val headingRequest = cellHeadingRequest
                     cellHeadingRequest = null
+                    headingRequest?.fragmentCompletion?.invoke(LocalFragmentOutcome.Cancelled)
                     headingRequest?.externalRequest?.let(onAnchorConsumed)
                     citationNavigation.clear()?.externalRequest?.let(onAnchorConsumed)
                 }
@@ -503,7 +596,8 @@ fun EntryView(entry: Entry, bookmarked: Boolean, onBookmark: () -> Unit, onLink:
         val hiddenRowHeading = cellHeadingRequest?.takeIf { rowsHidden(it.rowsHiddenMaxWidthPx) }
         LaunchedEffect(hiddenRowHeading) {
             if (hiddenRowHeading != null && cellHeadingRequest === hiddenRowHeading) {
-                sourceRevealFailed = true
+                fragmentNavigation.failSource(hiddenRowHeading.noticeTarget)
+                hiddenRowHeading.fragmentCompletion?.invoke(LocalFragmentOutcome.Refused)
                 clearHeadingRequest()
             }
         }
@@ -525,9 +619,13 @@ fun EntryView(entry: Entry, bookmarked: Boolean, onBookmark: () -> Unit, onLink:
             // the actual native owner after opening; existing reveal APIs own measured completion.
             withFrameNanos { }
             if (pendingDisclosureAnchor.value === request) {
+                val fragmentCompletion = disclosureFragmentCompletion
                 pendingDisclosureAnchor.value = null
+                disclosureFragmentCompletion = null
                 if (request.owners.all { disclosureState.isExpanded(it) })
-                    jumpToAnchor(request.target, request.externalRequest, afterDisclosure = true)
+                    jumpToAnchor(request.target, request.externalRequest, afterDisclosure = true,
+                        fragmentCompletion = fragmentCompletion)
+                else fragmentCompletion?.invoke(LocalFragmentOutcome.Cancelled)
                 request.externalRequest?.takeIf {
                     pendingDisclosureAnchor.value?.externalRequest !== it &&
                         cellHeadingRequest?.externalRequest !== it && citationNavigation.request?.externalRequest !== it
@@ -536,10 +634,20 @@ fun EntryView(entry: Entry, bookmarked: Boolean, onBookmark: () -> Unit, onLink:
         }
         val readerLink: (EntryLink) -> Unit = { target ->
             onNavigate()
-            if (target.local) jumpToAnchor("#${target.fragment}") else { clearCitationRequest(); onLink(target) }
+            if (target.local) {
+                val completion = if (target.fragment.isNotEmpty()) fragmentNavigation.begin("#${target.fragment}",
+                    if (citationLocations.containsKey(target.fragment)) LocalFragmentKind.Citation else LocalFragmentKind.Source) else null
+                if (completion == null) fragmentNavigation.cancel()
+                jumpToAnchor("#${target.fragment}", fragmentCompletion = completion)
+            } else {
+                fragmentNavigation.cancel()
+                clearCitationRequest()
+                onLink(target)
+            }
         }
         LaunchedEffect(if (guardedSourceNavigation) disclosureEpoch else entry.key, anchorRequest) {
             anchorRequest?.takeIf { it.entryKey == entry.key }?.let {
+                fragmentNavigation.cancel()
                 jumpToAnchor(it.target, it)
                 // Source positioning completes after its measured scroll (or explicit refusal).
                 // Missing and legacy fragments retain their existing one-shot behavior.
@@ -566,7 +674,8 @@ fun EntryView(entry: Entry, bookmarked: Boolean, onBookmark: () -> Unit, onLink:
         val revealSourceHeading: suspend (CellHeadingRequest, Float?) -> Unit = reveal@ { request, targetTop ->
             if (cellHeadingRequest !== request) return@reveal
             if (rowsHidden(request.rowsHiddenMaxWidthPx)) {
-                sourceRevealFailed = true
+                fragmentNavigation.failSource(request.noticeTarget)
+                request.fragmentCompletion?.invoke(LocalFragmentOutcome.Refused)
                 clearHeadingRequest()
                 return@reveal
             }
@@ -574,13 +683,21 @@ fun EntryView(entry: Entry, bookmarked: Boolean, onBookmark: () -> Unit, onLink:
             val outset = request.anchorMatch?.revealTop
             val delta = if (targetTop != null && coordinates?.isAttached == true && outset != null)
                 headingRevealScrollDelta(targetTop, coordinates.positionInWindow().y, outset, revealDensity) else null
+            var outcome = LocalFragmentOutcome.Cancelled
             try {
-                if (delta == null) sourceRevealFailed = true
-                else scroll.scrollBy(delta)
+                if (delta == null) {
+                    fragmentNavigation.failSource(request.noticeTarget)
+                    outcome = LocalFragmentOutcome.Refused
+                } else {
+                    val consumed = scroll.scrollBy(delta)
+                    outcome = if (request.fragmentCompletion == null || consumed == delta)
+                        LocalFragmentOutcome.Revealed else LocalFragmentOutcome.Unavailable
+                }
             } finally {
                 // A user scroll may cancel alignment; do not replay that source request later.
                 if (cellHeadingRequest === request) {
                     cellHeadingRequest = null
+                    request.fragmentCompletion?.invoke(outcome)
                     request.externalRequest?.let(onAnchorConsumed)
                 }
             }
@@ -593,13 +710,17 @@ fun EntryView(entry: Entry, bookmarked: Boolean, onBookmark: () -> Unit, onLink:
             LocalNativeCitationTargetAnchor provides citationNavigation.targetAnchor,
             LocalSourceHeadingReveal provides revealSourceHeading,
             LocalCellHeadingReached provides { request -> if (cellHeadingRequest === request) {
-                if (rowsHidden(request.rowsHiddenMaxWidthPx)) sourceRevealFailed = true
+                val refused = rowsHidden(request.rowsHiddenMaxWidthPx)
+                if (refused) fragmentNavigation.failSource(request.noticeTarget)
                 cellHeadingRequest = null
+                request.fragmentCompletion?.invoke(if (refused) LocalFragmentOutcome.Refused else LocalFragmentOutcome.Revealed)
                 request.externalRequest?.let(onAnchorConsumed)
             } }) {
         Column(Modifier.fillMaxSize()) {
-        if (sourceRevealFailed) Text(SourceHeadingRevealUnavailable, color = MaterialTheme.colorScheme.error)
-        if (citationRevealFailed) Text(CitationRevealUnavailable, color = MaterialTheme.colorScheme.error)
+        if (fragmentNavigation.sourceFailed) Text(SourceHeadingRevealUnavailable, color = MaterialTheme.colorScheme.error)
+        if (fragmentNavigation.citationFailed) Text(CitationRevealUnavailable, color = MaterialTheme.colorScheme.error)
+        if (fragmentNavigation.genericFailed && !fragmentNavigation.sourceFailed && !fragmentNavigation.citationFailed)
+            Text("Section could not be opened in this entry.", color = MaterialTheme.colorScheme.error)
         NativeDocumentScroll(documentScroll, enabled = remember(entry, disclosureIndex) {
             nativeDocumentScrollNeeded(entry) || disclosureIndex.owners.isNotEmpty()
         },
@@ -629,7 +750,7 @@ fun EntryView(entry: Entry, bookmarked: Boolean, onBookmark: () -> Unit, onLink:
                                 entry.readingRows.forEach { row -> row.heading?.let { section ->
                                     if (section.headingStyle != null || sectionInContents(section, entry.language)) DropdownMenuItem(text = { Text(section.title) }, onClick = {
                                         clearCitationRequest()
-                                        citationRevealFailed = false
+                                        fragmentNavigation.clearCitation()
                                         onNavigate()
                                         contents = false
                                         if (cellHeadingRequest?.anchorMatch?.revealTop != null) clearHeadingRequest()
