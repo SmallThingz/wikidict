@@ -144,3 +144,17 @@ test('record reads use UTF-8 order and logarithmic row probes', async () => {
     assert.ok(probes <= 11);
   }
 });
+
+test('exact lookup searches the sorted ordinary rows before alias overlays', async () => {
+  const records = Array.from({length: 1024}, (_, i) => ['word' + String(i).padStart(4, '0'), presentation()]);
+  const member = await dictionary('words', 'words.wikblb', dictionaryBlob(1, records));
+  const views = collections([member]);
+  let ordinaryScans = 0;
+  views[0].entries = new Proxy(views[0].entries, {get(entries, key) {
+    if (typeof key === 'string' && /^\d+$/.test(key)) ordinaryScans++;
+    return entries[key];
+  }});
+  assert.equal(exact(views, {title: 'word1023', context: 'words'}).dictionary, 'words');
+  assert.equal(exact(views, {title: 'missing', context: 'words'}), null);
+  assert.equal(ordinaryScans, 0);
+});
