@@ -67,6 +67,10 @@ ID_FIGURE_SNAPSHOT = '9c6c1c15ab73bdc67d818e1d6f6c0d8572518b7cd3e08f6d34f33f7dcd
 VI_FIGURE_CORE = '2cc57e980dd9a87e4317e8bc149645123deaaed3'
 VI_FIGURE_DEFAULTS = ('20261001', 'bde89ea61b54962848608e9380434b2717482199182fcf985db2410a26d4ef2e')
 VI_FIGURE_NAMESPACE = 'a574bc96b85652b6df6462f70bf90b142e3c15369e26041f8eb8e04b9bae562d'
+# Current West Frisian site defaults, bound to the retained same-response capture.
+FY_FIGURE_CORE = '2cc57e980dd9a87e4317e8bc149645123deaaed3'
+FY_FIGURE_DEFAULTS = ('20261001', '623b01b6b9c8df71794d3ac216f7351c1df9e0097b4eade4095ee640a6831781')
+FY_FIGURE_NAMESPACE = 'eac91b6cef25cd84d6479ea4a0061ca26c0d1a1154ffa1df7194a1dda50ea651'
 FIGURE_WMF5_CORE = '87f311882d8c84ec21e288d0bde8aa289df8dc56'
 FIGURE_WMF5_SCRIBUNTO = '25f7cdefa45a3b8417d7fa296f86b76537927f43'
 # Retained CSB response: current Figure defaults only, never main site-info.
@@ -219,14 +223,15 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
             not isinstance(result.get('defaultoptions'), dict) or
             result['defaultoptions'].get('thumbsize') != 1):
         raise ValueError('Unreviewed Indonesian Figure defaults')
-    if core == VI_FIGURE_CORE and wiki == 'viwiktionary' and (language != 'vi' or
-            (date, raw_sha) != VI_FIGURE_DEFAULTS or general.get('rtl') is not False or
-            general.get('server') != '//vi.wiktionary.org' or general.get('case') != 'case-sensitive' or
+    if core == VI_FIGURE_CORE and wiki in ('viwiktionary', 'fywiktionary') and (
+            language != wiki[:-len('wiktionary')] or (date, raw_sha) != file_defaults_observation(core, wiki) or
+            general.get('rtl') is not False or general.get('server') != f'//{language}.wiktionary.org' or
+            general.get('case') != 'case-sensitive' or
             general.get('generator') != 'MediaWiki 1.48.0-wmf.6' or
             general.get('thumblimits') != {'0': 180, '1': 250, '2': 400} or
             not isinstance(result.get('defaultoptions'), dict) or
             result['defaultoptions'].get('thumbsize') != 1):
-        raise ValueError('Unreviewed Vietnamese Figure defaults')
+        raise ValueError(f'Unreviewed Figure defaults for {wiki}')
     binding = file_defaults_observation(core, wiki)
     if binding is not None:
         reviewed_date, reviewed_sha = binding
@@ -248,6 +253,8 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
 
 
 def file_defaults_observation(core, wiki):
+    if core == FY_FIGURE_CORE and wiki == 'fywiktionary':
+        return FY_FIGURE_DEFAULTS
     if core == VI_FIGURE_CORE and wiki == 'viwiktionary':
         return VI_FIGURE_DEFAULTS
     if core == ID_FIGURE_CORE and wiki == 'idwiktionary':
@@ -292,6 +299,9 @@ def render(data, config, retrieved, raw_sha):
     if result['general']['git-hash'] == VI_FIGURE_CORE and config['wiki'] == 'viwiktionary' and (
             config['namespace_registry_sha256'] != VI_FIGURE_NAMESPACE):
         raise ValueError('Unreviewed Vietnamese Figure namespace registry')
+    if result['general']['git-hash'] == FY_FIGURE_CORE and config['wiki'] == 'fywiktionary' and (
+            config['namespace_registry_sha256'] != FY_FIGURE_NAMESPACE):
+        raise ValueError('Unreviewed West Frisian Figure namespace registry')
     return evidence.encoded({'schema': HEADER, **config, 'temporal_scope': 'current-api-observation',
         'retrieved_utc': retrieved, 'raw_response_sha256': raw_sha, 'query': result})
 
@@ -463,6 +473,11 @@ def revalidate(root, failure_sha256):
     return manifest
 
 
+def separate_writer_defaults(manifest):
+    return ((manifest['wiki'] == 'sdwiktionary' and manifest['core'] == SD_FIGURE_CORE)
+            or (manifest['wiki'] == 'fywiktionary' and manifest['core'] == FY_FIGURE_CORE))
+
+
 def verify(root, require_complete=True, *, embedded=False):
     root = Path(root)
     if root.is_symlink() or not root.is_dir():
@@ -474,8 +489,8 @@ def verify(root, require_complete=True, *, embedded=False):
             or manifest.get('scribunto') != scribunto_reference(manifest.get('core'))
             or manifest.get('temporal_scope') != 'current-api-observation' or manifest.get('dump_date') is not None):
         raise ValueError('Unreviewed site-info capture profile or producer')
-    if embedded and manifest['core'] == SD_FIGURE_CORE and manifest['wiki'] == 'sdwiktionary':
-        raise ValueError('Sindhi Figure defaults are scoped to the separate Writer defaults input')
+    if embedded and separate_writer_defaults(manifest):
+        raise ValueError('Figure defaults are scoped to the separate Writer defaults input')
     validate_producer_provenance(manifest)
     if require_complete and evidence.decode(evidence.small(root / COMPLETE, MAX_MANIFEST)) != {
             'schema': SCHEMA, 'manifest_sha256': evidence.digest(raw_manifest)}:
@@ -557,8 +572,8 @@ def validate_snapshot(path, wiki=None, date=None, *, file_defaults=False):
     if path.name != SNAPSHOT:
         raise ValueError('Unexpected site-info snapshot filename')
     manifest = verify(path.parent)
-    if manifest['core'] == SD_FIGURE_CORE and manifest['wiki'] == 'sdwiktionary':
-        raise ValueError('Sindhi Figure defaults are scoped to the separate Writer defaults input')
+    if separate_writer_defaults(manifest):
+        raise ValueError('Figure defaults are scoped to the separate Writer defaults input')
     defaults_only = (file_defaults_observation(manifest['core'], manifest['wiki']) is not None
                      or (manifest['core'] == SEPTEMBER_EN_CORE and manifest['profile'] == FIGURE_PROFILE))
     if defaults_only and not file_defaults:

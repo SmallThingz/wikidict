@@ -347,6 +347,21 @@ pub const Registry = struct {
             std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), "9c6c1c15ab73bdc67d818e1d6f6c0d8572518b7cd3e08f6d34f33f7dcde33254");
     }
 
+    fn sha256Literal(comptime hex: *const [64]u8) [32]u8 {
+        return comptime bytes: {
+            var out: [32]u8 = undefined;
+            _ = std.fmt.hexToBytes(&out, hex) catch unreachable;
+            break :bytes out;
+        };
+    }
+
+    pub fn isCurrentFyFigureDefaults(self: *const Registry, digest: [32]u8) bool {
+        return std.mem.eql(u8, self.wiki, "fywiktionary") and
+            std.mem.eql(u8, self.content_language, "fy") and std.mem.eql(u8, self.dump_date, "20261001") and
+            std.mem.eql(u8, &self.source_sha256, &sha256Literal("eac91b6cef25cd84d6479ea4a0061ca26c0d1a1154ffa1df7194a1dda50ea651")) and
+            std.mem.eql(u8, &digest, &sha256Literal("01352a3d1a774c8cc08411f53c2921d94cef7a611fe4acda6c0490ea29bcd08f"));
+    }
+
     /// Preserve the exact observed core without granting File handler authority.
     pub fn currentFigureDefaultsCore(self: *const Registry, digest: [32]u8, include_sql: bool) ?[]const u8 {
         if (self.isCurrentMonFigureDefaults(digest)) return mon_current_figure_core;
@@ -359,7 +374,7 @@ pub const Registry = struct {
         if (self.isSelectedJpegFigureDefaults(digest)) return selected_jpeg_core;
         if (self.isCurrentOrFigureDefaults(digest)) return or_current_figure_core;
         if (self.isCurrentGomFigureDefaults(digest)) return gom_current_figure_core;
-        if (self.isCurrentIdFigureDefaults(digest)) return id_current_figure_core;
+        if (self.isCurrentIdFigureDefaults(digest) or self.isCurrentFyFigureDefaults(digest)) return id_current_figure_core;
         return null;
     }
 

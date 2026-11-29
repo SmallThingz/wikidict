@@ -1,0 +1,28 @@
+# wikidict-namespace-registry-v1
+# wiki	fywiktionary
+# dump-date	20261001
+# content-language	fy
+-2	Media	Media	case-sensitive	0	0	0		compile_only	virtual_namespace
+-1	Wiki	Special	first-letter	0	0	0		compile_only	virtual_namespace
+0			case-sensitive	0	1	0		main	dictionary_entries
+1	Oerlis	Talk	case-sensitive	1	0	0		compile_only	discussion_namespace
+2	Meidogger	User	first-letter	1	0	0		compile_only	standard_build_input	Brûker
+3	Meidogger oerlis	User talk	first-letter	1	0	0		compile_only	discussion_namespace	Brûker oerlis
+4	Wikiwurdboek	Project	case-sensitive	1	0	0		compile_only	standard_build_input	WT	Wiktionary
+5	Wikiwurdboek oerlis	Project talk	case-sensitive	1	0	0		compile_only	discussion_namespace	Wiktionary talk
+6	Ofbyld	File	case-sensitive	0	0	0		compile_only	standard_build_input	Image
+7	Ofbyld oerlis	File talk	case-sensitive	1	0	0		compile_only	discussion_namespace	Image talk
+8	MediaWiki	MediaWiki	first-letter	1	0	0		compile_only	standard_build_input
+9	MediaWiki oerlis	MediaWiki talk	first-letter	1	0	0		compile_only	discussion_namespace
+10	Berjocht	Template	case-sensitive	1	0	0		compile_only	standard_build_input
+11	Berjocht oerlis	Template talk	case-sensitive	1	0	0		compile_only	discussion_namespace
+12	Hulp	Help	case-sensitive	1	0	0		compile_only	standard_build_input
+13	Hulp oerlis	Help talk	case-sensitive	1	0	0		compile_only	discussion_namespace
+14	Kategory	Category	case-sensitive	0	0	0		compile_only	standard_build_input
+15	Kategory oerlis	Category talk	case-sensitive	1	0	0		compile_only	discussion_namespace
+710	TimedText	TimedText	case-sensitive	0	0	0		compile_only	ancillary_site_input
+711	TimedText talk	TimedText talk	case-sensitive	0	0	0		compile_only	discussion_namespace
+828	Module	Module	case-sensitive	1	0	0		compile_only	standard_build_input
+829	Module talk	Module talk	case-sensitive	1	0	0		compile_only	discussion_namespace
+1728	Event	Event	case-sensitive	1	0	0		compile_only	ancillary_site_input
+1729	Event talk	Event talk	case-sensitive	1	0	0		compile_only	discussion_namespace

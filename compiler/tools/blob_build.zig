@@ -4499,7 +4499,8 @@ fn loadSiteMainPage(io: std.Io, a: std.mem.Allocator, root: []const u8, namespac
     if (schema != .string or !std.mem.eql(u8, schema.string, "wikidict.site-info.v2")) return null;
     const site = try parseSiteMainPage(a, bytes, namespaces);
     errdefer a.free(site.title);
-    if (namespaces.isCurrentSdFigureDefaults(site.digest)) return error.InvalidSiteMainPage;
+    if (namespaces.isCurrentSdFigureDefaults(site.digest) or
+        namespaces.isCurrentFyFigureDefaults(site.digest)) return error.InvalidSiteMainPage;
     try namespaces.attachLanguageConversion(bytes);
     return site;
 }
@@ -74413,6 +74414,37 @@ test "normal CSB Figure defaults preserve exact observed core without File autho
     var changed_digest = loaded.source_sha256;
     changed_digest[0] ^= 1;
     try std.testing.expect(ns.currentFigureDefaultsCore(changed_digest, true) == null);
+}
+
+test "West Frisian thumb defaults bind only the ordinary Writer figure input" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    const ns_bytes = @embedFile("testdata/fy-current-figure-defaults/namespace-registry.tsv");
+    const site_bytes = @embedFile("testdata/fy-current-figure-defaults/figure-siteinfo.raw.json");
+    var ns = try namespace_registry.Registry.init(a, ns_bytes);
+    defer ns.deinit();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+    try tmp.dir.writeFile(io, .{ .sub_path = "namespace-registry.tsv", .data = ns_bytes });
+    try std.testing.expect((try loadWriterFigureSite(io, a, root, null, &ns)) == null);
+    try tmp.dir.writeFile(io, .{ .sub_path = "figure-siteinfo.raw.json", .data = site_bytes });
+    const loaded = (try loadWriterFigureSite(io, a, root, null, &ns)) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("2cc57e980dd9a87e4317e8bc149645123deaaed3", loaded.core_revision);
+    try std.testing.expectEqual(@as(?u32, 250), loaded.source_context.defaults.default_thumbnail_width);
+    try std.testing.expect(!loaded.source_context.defaults.rtl);
+    try std.testing.expect(loaded.source_context.missing_media_profile == null);
+    try std.testing.expect(ns.figure_source_defaults == null);
+    try std.testing.expect(ns.currentFigureDefaultsCore(loaded.source_sha256, false) == null);
+    try tmp.dir.writeFile(io, .{ .sub_path = "namespace-siteinfo.raw.json", .data = site_bytes });
+    try std.testing.expectError(error.InvalidSiteMainPage, loadSiteMainPage(io, a, root, &ns));
+    const different = try std.mem.concat(a, u8, &.{ site_bytes, " " });
+    defer a.free(different);
+    try tmp.dir.writeFile(io, .{ .sub_path = "figure-siteinfo.raw.json", .data = different });
+    try std.testing.expectError(error.InvalidFigureSizingSource, loadWriterFigureSite(io, a, root, null, &ns));
+    ns.source_sha256[0] ^= 1;
+    try std.testing.expect(!ns.isCurrentFyFigureDefaults(loaded.source_sha256));
 }
 
 const CapturedNormalTextTest = struct {
