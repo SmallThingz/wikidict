@@ -40216,6 +40216,88 @@ pub fn hasInlineBoxCandidateAlloc(a: std.mem.Allocator, element: *const TextElem
     return selected.position or (selected.reset and try inlineBoxResetParentCandidateAlloc(a, element, null));
 }
 
+// Diagnostic replay only: candidates in the failed aggregate proof, not a
+// claimed CSS winner. No mutation of declarations, profile or return value.
+fn inlineBoxInheritedDiagnosticHex(comptime n: usize, bytes: []const u8) [n * 2]u8 {
+    var copy: [n]u8 = @splat(0);
+    const count = @min(n, bytes.len); @memcpy(copy[0..count], bytes[0..count]);
+    return std.fmt.bytesToHex(copy, .lower);
+}
+fn inlineBoxInheritedDiagnosticSelector(profile: *const Profile, rule: anytype) ?[]const u8 {
+    if (@TypeOf(rule) == ContainerRule) return if (rule.provenance) |p| p.selector else null;
+    if (@TypeOf(rule) == ObservedFigureRule) return rule.raw_selector;
+    var found: ?[]const u8 = null;
+    for (profile.observed_figure_rules) |observed| if (observed.order == rule.order and std.mem.eql(u8, observed.css, rule.css)) {
+        if (found != null) return null; // Ambiguous projections stay unjoined.
+        found = observed.raw_selector;
+    };
+    return found;
+}
+fn inlineBoxInheritedDiagnosticRule(a: std.mem.Allocator, css: []const u8, priority: Priority,
+    selector: ?[]const u8, family: []const u8, profile_depth: usize, rule_index: usize,
+    chain_index: usize, property: []const u8, emitted: *usize) void
+{
+    if (!@import("builtin").is_test) return;
+    if (css.len > 8192) {
+        emitted.* += 1;
+        std.debug.print("INLINE_IMAGE_INHERITED_CANDIDATE skipped_css_bytes={d} family={s} rule_index={d}\n", .{css.len, family, rule_index});
+        return;
+    }
+    var arena = std.heap.ArenaAllocator.init(a); defer arena.deinit();
+    var declarations: std.ArrayList(ObservedFigureDeclaration) = .empty;
+    appendObservedFigureDeclarations(arena.allocator(), &declarations, css, priority,
+        !priority.inline_style, !priority.inline_style, null, 0) catch |err| {
+        emitted.* += 1;
+        std.debug.print("INLINE_IMAGE_INHERITED_CANDIDATE diagnostic_error={s}\n", .{@errorName(err)}); return;
+    };
+    const shorthands: []const []const u8 = if (std.mem.eql(u8, property, "line-height")) &.{"font"} else &.{"text-decoration"};
+    for (declarations.items) |decl| {
+        if (!observedFigureDeclarationAffects(decl, property, shorthands)) continue;
+        if (emitted.* == 32) return;
+        emitted.* += 1;
+        const raw_selector = selector orelse "";
+        const selector_hex = inlineBoxInheritedDiagnosticHex(160, raw_selector);
+        const name_hex = inlineBoxInheritedDiagnosticHex(64, decl.name);
+        const raw_hex = inlineBoxInheritedDiagnosticHex(128, decl.raw);
+        std.debug.print("INLINE_IMAGE_INHERITED_CANDIDATE property={s} chain_index={d} profile_depth={d} family={s} rule_index={d} selector_joined={any} selector_bytes={d} selector_hex={s} name_bytes={d} name_hex={s} value_bytes={d} value_hex={s} order={d} specificity={d} important={any} inline={any} uncertain={any} rank_unknown={any} syntax_unknown={any}\n", .{
+            property, chain_index, profile_depth, family, rule_index, selector != null, raw_selector.len,
+            selector_hex[0..@min(raw_selector.len, 160) * 2], decl.name.len, name_hex[0..@min(decl.name.len, 64) * 2],
+            decl.raw.len, raw_hex[0..@min(decl.raw.len, 128) * 2], decl.priority.order, decl.priority.specificity,
+            decl.priority.important, decl.priority.inline_style, decl.uncertain, decl.rank_unknown, decl.syntax_unknown });
+    }
+}
+fn inlineBoxInheritedPropertyDiagnostic(profile: *const Profile, a: std.mem.Allocator,
+    css: []const u8, chain_index: usize, property: []const u8,
+    absence: ?InlineImageSourceAbsence, comptime clipped_absolute: bool) void
+{
+    if (!@import("builtin").is_test) return;
+    var emitted: usize = 0;
+    // Own inline declarations are always shown before the bounded rule pool.
+    inlineBoxInheritedDiagnosticRule(a, css, .{ .inline_style = true, .order = max_rules * 1024 },
+        null, "inline", 0, 0, chain_index, property, &emitted);
+    var current: ?*const Profile = profile;
+    var depth: usize = 0; var visited: usize = 0;
+    while (current) |selected| : (current = selected.page_style_parent) {
+        if (depth == 64) break;
+        inline for (.{ "container_rules", "figure_rules", "observed_figure_rules" }) |family| {
+            for (@field(selected, family), 0..) |rule, rule_index| {
+                if (emitted == 32 or visited == 4096) {
+                    std.debug.print("INLINE_IMAGE_INHERITED_CANDIDATE truncated=true emitted={d} visited={d}\n", .{emitted, visited}); return;
+                }
+                visited += 1;
+                if (!clipped_absolute) if (absence) |facts| {
+                    if (inlineBoxInheritedRuleAbsent(selected, rule, facts)) continue;
+                };
+                const specificity: u64 = if (@TypeOf(rule) == ObservedFigureRule) 0 else rule.selector.specificity;
+                inlineBoxInheritedDiagnosticRule(a, rule.css, .{ .specificity = specificity, .order = rule.order },
+                    inlineBoxInheritedDiagnosticSelector(selected, rule), family, depth, rule_index, chain_index, property, &emitted);
+            }
+        }
+        depth += 1;
+    }
+    std.debug.print("INLINE_IMAGE_INHERITED_CANDIDATE end=true emitted={d} visited={d} profile_limit={any}\n", .{emitted, visited, current != null});
+}
+
 fn inlineBoxSourceInheritedDefaultsCarrierIn(profile: *const Profile, a: std.mem.Allocator,
     chain: []const []const u8, own_environment: CustomEnvironment, comptime image_relative: bool,
     comptime clipped_absolute: bool, absence: ?InlineImageSourceAbsence,
@@ -40291,6 +40373,8 @@ fn inlineBoxSourceInheritedDefaultsCarrierIn(profile: *const Profile, a: std.mem
             if (position.unresolved or position.value == null or !std.ascii.eqlIgnoreCase(position.value.?, "static")) return false;
         }
         if (image_relative and !try inlineImageOccurrenceLineHeightNormal(a, local.items, environment)) {
+            if (@import("builtin").is_test and detail != null)
+                inlineBoxInheritedPropertyDiagnostic(profile, a, chain[index], index, "line-height", absence, clipped_absolute);
             inlineImageInheritedRejected(detail, .property, "line-height", index); return false;
         }
         if (image_relative) {
@@ -40310,18 +40394,8 @@ fn inlineBoxSourceInheritedDefaultsCarrierIn(profile: *const Profile, a: std.mem
             inlineImageInheritedRejected(detail, .property, motion_property, index); return false;
         }
         if (!try inlineBoxDecorationsAbsent(a, local.items, environment)) {
-            if (@import("builtin").is_test and detail != null) {
-                var emitted: usize = 0;
-                for (local.items) |declaration| {
-                    if (!observedFigureDeclarationAffects(declaration, "text-decoration-line", &.{"text-decoration"})) continue;
-                    if (emitted == 64) break;
-                    emitted += 1;
-                    std.debug.print("INLINE_BOX_INHERITED_DECL chain_index={d} order={d} name={s} raw={s} uncertain={any} rank_unknown={any} syntax_unknown={any}\n", .{
-                        index, declaration.priority.order, declaration.name[0..@min(declaration.name.len, 64)],
-                        declaration.raw[0..@min(declaration.raw.len, 128)], declaration.uncertain,
-                        declaration.rank_unknown, declaration.syntax_unknown });
-                }
-            }
+            if (@import("builtin").is_test and detail != null)
+                inlineBoxInheritedPropertyDiagnostic(profile, a, chain[index], index, "text-decoration-line", absence, clipped_absolute);
             inlineImageInheritedRejected(detail, .property, "text-decoration-line", index); return false;
         }
         const visible = try observedFigureKeyword(a, local.items, "visibility", &.{}, environment,
@@ -47481,4 +47555,34 @@ test "IT Angola203 root prefix binds the live Cite span outside nested owners" {
         const live_note = nested[nest.open.len..][0..note.len];
         try std.testing.expect(!disclosureOrdinaryPrefixWithOperands(nested, .{ .cite_note = live_note }));
     }
+}
+
+
+test "positioned image local absence retains sibling state host and unknown effects" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    const element: TextElement = .{ .tag = "span" };
+    const css = "position:relative;top:-1px;padding-right:0.4em;";
+    const facts: InlineImageSourceAbsence = .{ .classes = "mw-parser-output earlier Jpan usage-label-sense",
+        .local_ancestor_classes = "mw-parser-output", .no_sup_sub = true };
+    var positive = try parseForTargetAlloc(a, ".earlier{line-height:2}.Jpan{line-height:1}.usage-label-sense a{text-decoration:underline dotted}", .screen);
+    defer positive.deinit();
+    try std.testing.expect(try positive.relativeImageLayoutIn(a, &element, css, .{}, &.{css}, facts, null) != null);
+    var actual_ancestor = facts;
+    actual_ancestor.local_ancestor_classes = facts.classes;
+    try std.testing.expect(try positive.relativeImageLayoutIn(a, &element, css, .{}, &.{css}, actual_ancestor, null) == null);
+    for ([_][]const u8{
+        ".earlier + span{line-height:2}", ".earlier ~ span{line-height:2}",
+        "span:has(+ .earlier){line-height:2}", "span:hover{line-height:2}",
+        ":is(.earlier,span){line-height:2}", "@layer held{.earlier{line-height:2}}",
+        "html .earlier{line-height:2}", "body .earlier{line-height:2}",
+        "span:unsupported-pseudo{line-height:2}", ".earlier + span{text-decoration:underline}",
+        "span:hover{text-decoration:underline}",
+    }) |sheet| {
+        var guarded = try parseForTargetAlloc(a, sheet, .screen); defer guarded.deinit();
+        try std.testing.expect(try guarded.relativeImageLayoutIn(a, &element, css, .{}, &.{css}, facts, null) == null);
+    }
+    var empty = try parseForTargetAlloc(a, "", .screen); defer empty.deinit();
+    for ([_][]const u8{ "line-height:2", "text-decoration:underline" }) |ancestor_css|
+        try std.testing.expect(try empty.relativeImageLayoutIn(a, &element, css, .{}, &.{ css, ancestor_css }, facts, null) == null);
 }
