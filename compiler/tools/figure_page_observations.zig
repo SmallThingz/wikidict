@@ -5027,6 +5027,30 @@ fn ordinaryActionGroupLineHeightEqual(left: profile.AuthoredElementLineHeight, r
     };
 }
 
+
+// Exact observed A for the new plain interwiki domain. No href normalization,
+// arbitrary rel/class/role/inline style, child markup or inferred missing attr.
+fn ordinaryInterwikiPaintAnchor(a: A, expected: compiler.OrdinaryInterwikiPaintSource,
+    html: []const u8) !bool
+{
+    const tag = currentLiteralHtmlTagAt(html, 0) orelse return false;
+    if (!tag.is("a") or tag.closing or tag.self_closing) return false;
+    const pair = syntax.matchingTag(html, tag) orelse return false;
+    const close = currentLiteralHtmlTagAt(html, pair.inner_end) orelse return false;
+    if (pair.end != html.len or !close.closing or close.attrs.len != 0 or
+        !equal(html[tag.end..pair.inner_end], expected.label)) return false;
+    const attrs = inventory(a, tag) catch |err| switch (err) { error.OutOfMemory => return err, else => return false };
+    if (attrs.attributes.len != 3 and attrs.attributes.len != 4) return false;
+    for (attrs.attributes) |attr| if (!equal(attr.name, "href") and !equal(attr.name, "title") and
+        !equal(attr.name, "class") and !equal(attr.name, "rel")) return false;
+    // The supplied-HTML spelling may omit rel; if present its exact generated
+    // token is required. This is a concrete attribute inventory, no rel waiver.
+    if (attrs.get("rel")) |rel| if (!equal(rel, "mw:WikiLink/Interwiki")) return false;
+    return equal(attrs.get("href") orelse return false, expected.target) and
+        equal(attrs.get("title") orelse return false, expected.title) and
+        equal(attrs.get("class") orelse return false, "extiw");
+}
+
 const OrdinaryPlainLinkPage = struct {
     // Selection-owned storage outlives every temporary observation Renderer.
     // Callback allocators may be destroyed before final page compilation.
@@ -5307,17 +5331,35 @@ pub const SelectedPageStyles = struct {
         var parser: encoder.document_ir.InlineIterator = .{ .input = self.source[start..], .renderer_boundaries = true,
             .link_trail = owner.context.link_trail };
         const token = parser.next() orelse return null;
-        if (token.kind != .link or token.link_has_pipe or token.link_empty_label or token.link_label_restored_close or
+        if (token.kind != .link or token.link_empty_label or token.link_label_restored_close or
             token.trail.len != 0 or parser.cursor != operation.token.len or token.target.len == 0 or
             std.mem.indexOfAny(u8, token.target, "<>{}[]&'|#\t\r\n\x0c") != null) return null;
-        {
+        var validation = std.heap.ArenaAllocator.init(a); defer validation.deinit();
+        const interwiki = if (token.link_has_pipe)
+            (try compiler.ordinaryInterwikiPaintSourceAlloc(validation.allocator(), self.namespace_catalog,
+                self.source, operation.token, owner.context.link_trail)) orelse return null else null;
+        if (interwiki) |source_link| {
+            if (!equal(source_link.target, operation.target)) return null;
+            // Unique source occurrence plus unique captured A prevents a same
+            // label/href elsewhere from borrowing this new occurrence domain.
+            if (std.mem.indexOf(u8, self.source, operation.token) != start or
+                std.mem.indexOfPos(u8, self.source, start + operation.token.len, operation.token) != null) return null;
+            const image = self.scope.page_source_image orelse return null;
+            if (image.styles != self.styles or image.root != self.scope.page_style_root or
+                image.source.ptr != self.source.ptr or image.source.len != self.source.len or !profile.pageSourceImageCurrent(image)) return null;
+            try owner.prepare();
+            if (!owner.actionGroupContextsCurrent()) return null;
+            if (owner.focus_capture == null) try owner.captureFocus();
+            if (!owner.focusCurrent()) return null;
+        } else {
             // Canonical target validation does not escape. Release its temporary
             // strings before lookup, including the common cache-hit path.
-            var validation = std.heap.ArenaAllocator.init(a); defer validation.deinit();
             const destination = (try compiler.literalSourceLinkDestinationAlloc(validation.allocator(), self.namespace_catalog, token.target)) orelse return null;
             if (destination.external or !equal(destination.target, operation.target)) return null;
         }
-        for (owner.cache.items) |entry| if (equal(entry.token, operation.token) and equal(entry.target, operation.target)) return self.focusObservation(operation.token, entry.observation);
+        for (owner.cache.items) |entry| if (equal(entry.token, operation.token) and equal(entry.target, operation.target) and
+            (interwiki == null or (entry.token.ptr == operation.token.ptr and entry.token.len == operation.token.len)))
+            return self.focusObservation(operation.token, entry.observation);
         try owner.prepare();
         const contexts = owner.contexts orelse return null;
         const html = owner.html orelse return null;
@@ -5332,7 +5374,12 @@ pub const SelectedPageStyles = struct {
             if (node.inner_end == null) return null;
             const observed_pair = syntax.matchingTag(html, node.tag) orelse return null;
             if (observed_pair.inner_end != node.inner_end.? or node.start >= observed_pair.end or observed_pair.end > html.len) return null;
-            if (!try noteInlineCorrespondsIn(a, self.namespace_catalog, operation.token, html[node.start..observed_pair.end],
+            if (interwiki) |source_link| {
+                if (!try ordinaryInterwikiPaintAnchor(a, source_link, html[node.start..observed_pair.end])) {
+                    if (equal(node.attributes.get("href") orelse "", source_link.target)) return null;
+                    continue;
+                }
+            } else if (!try noteInlineCorrespondsIn(a, self.namespace_catalog, operation.token, html[node.start..observed_pair.end],
                 0, false, true, owner.context, null)) continue;
             if (node.first_child != null) return null;
             const text = (try noteInlineText(a, html[node.tag.end..observed_pair.inner_end])) orelse return null;
@@ -5345,7 +5392,7 @@ pub const SelectedPageStyles = struct {
             };
             matched += 1;
         }
-        if (matched == 0) return null;
+        if (matched == 0 or (interwiki != null and matched != 1)) return null;
         const value = agreed orelse return null;
         const result: compiler.OrdinaryLinkPaintObservation = .{ .profile = self.styles,
              .label = label orelse return null, .font = value.font, .paint = value.paint, .wrap = value.wrap };
@@ -36012,4 +36059,148 @@ test "normal Missing oldid imports inert Parsoid category links without admittin
     }) |rejected|
         try std.testing.expectError(invalid, appendObservedPageStylesForCaptureIn(a, &sources, rejected, false, false, true));
     try std.testing.expectEqual(@as(usize, 0), sources.items.len);
+}
+
+const InterwikiPlainIssuerTest = if (@import("builtin").is_test) struct {
+    const token = "[[:w:Wikipedia|Wikipedia]]";
+    const href = "https://id.wikipedia.org/wiki/Wikipedia";
+    // Exact retained c token/anchor spelling. The reduced graph and explicit
+    // font/offset declarations below isolate the generic issuer; they do NOT
+    // stand in for c's still-unissued complete normal Book/state/default proof.
+    const anchor = "<a rel=\"mw:WikiLink/Interwiki\" href=\"https://id.wikipedia.org/wiki/Wikipedia\" title=\"w:Wikipedia\" class=\"extiw\">Wikipedia</a>";
+    const css = "html,body{font-family:sans-serif;color:#000000}body{font-size:16px}" ++
+        "a{color:#36c;text-decoration:none;border-radius:2px}" ++
+        "a:visited{color:#6a60b0}a:visited:hover{color:#534fa3}a:visited:active{color:#353262}" ++
+        "a:hover{color:#3056a9;text-decoration:underline}a:active{color:#233566;text-decoration:underline}" ++
+        "a:focus{text-decoration:underline}:focus{outline-color:#36c}" ++
+        "a:focus-visible{outline:solid 2px #36c;outline-offset:0}";
+    fn make(a: A, ns: *namespaces.Registry, source: []const u8, link: []const u8, css_bytes: []const u8) !*SelectedPageStyles {
+        const styles = try a.create(profile.Profile); styles.* = try profile.parseForTargetAlloc(a, css_bytes, .screen);
+        const html = try std.fmt.allocPrint(a,
+            "<div class='mw-content-ltr mw-parser-output' lang='{s}' dir='ltr'><span>{s} <span class='lang'>bahasa Indonesia</span></span></div>",
+            .{ ns.content_language, link });
+        var observed: std.ArrayList(ObservedSiblingNode) = .empty;
+        _ = try observedTextClassScopeWithElements(a, ns, html, &observed);
+        const graph = try a.alloc(profile.ObservedStyleNode, observed.items.len + 2);
+        graph[0] = .{ .tag = "html", .parent = null, .attributes = &.{} };
+        graph[1] = .{ .tag = "body", .parent = 0, .attributes = &.{} };
+        for (observed.items, 0..) |node, index| graph[index + 2] = .{ .tag = node.tag.name,
+            .parent = if (node.parent) |parent| @intCast(parent + 2) else 1,
+            .attributes = try figureObservedAttributes(a, node.attributes), .has_text = figureObservedHasText(html, observed.items, index) };
+        const contexts = try a.alloc(profile.ObservedInlineLinkPaintContext, 2);
+        for (contexts) |*context| context.* = .{ .styles = styles, .nodes = graph, .root = 2 };
+        const outer = try a.alloc(OuterObservedNode, 2);
+        outer[0] = .{ .tag = "html", .attributes = .{ .attributes = &.{} } };
+        outer[1] = .{ .tag = "body", .attributes = .{ .attributes = &.{} } };
+        const stored = try a.create(PageStyleData);
+        stored.* = .{ .authored_sources = &.{}, .context_sources = &.{},
+            .page = .{ .namespace_id = 0, .page_id = 1158, .revision_id = 1273003, .title = "c", .raw_sha256 = "", .occurrences = &.{} },
+            .scope = .{ .root_tag = "div", .root_classes = "mw-content-ltr mw-parser-output", .subtree_classes = "mw-content-ltr mw-parser-output lang" },
+            .outer = .{ .classes = "", .ancestors = outer, .html_classes = "" }, .observed_nodes = observed.items, .observed_html = html };
+        const owner = try a.create(OrdinaryPlainLinkPage);
+        owner.* = .{ .allocator = a, .stored = stored, .parent = styles, .selected_profile = styles,
+            .context = .{ .title = "c", .namespace_catalog = ns }, .original_source = try a.dupe(u8, source),
+            .namespace_sha256 = ns.source_sha256, .contexts = contexts, .html = html };
+        try owner.captureActionGroupContexts();
+        const root = try a.create(profile.TextElement); root.* = .{ .tag = "div", .classes = "mw-content-ltr mw-parser-output" };
+        const image = try a.create(profile.PageSourceImage);
+        image.* = .{ .styles = styles, .root = root, .source = source, .snapshot = try a.dupe(u8, source) };
+        const selected = try a.create(SelectedPageStyles);
+        selected.* = .{ .ordinary_link_page = owner, .styles = styles,
+            .scope = .{ .root_tag = "div", .root_classes = "mw-content-ltr mw-parser-output", .subtree_classes = "mw-content-ltr mw-parser-output lang",
+                .page_styles = styles, .page_style_root = root, .page_source_image = image },
+            .source = source, .namespace_catalog = ns };
+        return selected;
+    }
+    fn operation(selected: *const SelectedPageStyles) compiler.OrdinaryLinkPaintOperation {
+        return .{ .source = selected.source, .token = selected.source[0..token.len], .target = href,
+            .title = "c", .namespace_sha256 = selected.namespace_catalog.source_sha256, .scope = &selected.scope };
+    }
+} else struct {};
+
+test "ID c interwiki retained spelling joins exact DOM and complete isolated paint states" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
+    const T = InterwikiPlainIssuerTest;
+    var ns = try namespaces.Registry.init(a, namespaces.english_test_fixture); defer ns.deinit();
+    try ns.attachInterwikiMap("w\t1\t0\t0\t0\thttps://id.wikipedia.org/wiki/$1\n");
+    const source = try a.dupe(u8, T.token ++ " bahasa Indonesia");
+    const selected = try T.make(a, &ns, source, T.anchor, T.css);
+    const op = T.operation(selected);
+    const value = (try SelectedPageStyles.ordinaryLinkPaint(selected, a, op)) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("Wikipedia", value.label);
+    try std.testing.expectEqualStrings("#3366cc", value.paint.normal.foreground);
+    try std.testing.expectEqualStrings("#3056a9", value.paint.hover.foreground);
+    try std.testing.expectEqualStrings("#233566", value.paint.hover_active.foreground);
+    try std.testing.expectEqualStrings("#6a60b0", value.paint.visited.foreground);
+    try std.testing.expectEqualStrings("#534fa3", value.paint.visited_hover.foreground);
+    try std.testing.expectEqualStrings("#353262", value.paint.visited_hover_active.foreground);
+    try std.testing.expectEqualDeep(value, (try SelectedPageStyles.ordinaryLinkPaint(selected, a, op)).?);
+    for (0..5) |mode| {
+        var wrong = op;
+        switch (mode) {
+            0 => wrong.token = try a.dupe(u8, op.token),
+            1 => wrong.source = try a.dupe(u8, source),
+            2 => wrong.target = "https://id.wikipedia.org/wiki/Foreign",
+            3 => wrong.namespace_sha256[0] ^= 1,
+            else => wrong.title = "Foreign",
+        }
+        try std.testing.expect((try SelectedPageStyles.ordinaryLinkPaint(selected, a, wrong)) == null);
+    }
+    // A cached issued result never outlives the actual selected source/HTML.
+    source[3] = 'x'; try std.testing.expect((try SelectedPageStyles.ordinaryLinkPaint(selected, a, op)) == null); source[3] = 'w';
+    try std.testing.expect((try SelectedPageStyles.ordinaryLinkPaint(selected, a, op)) != null);
+    const owner = selected.ordinary_link_page.?;
+    const html = @constCast(owner.html.?);
+    const href_at = std.mem.indexOf(u8, html, "id.wikipedia") orelse return error.TestUnexpectedResult;
+    html[href_at] = 'x';
+    try std.testing.expect((try SelectedPageStyles.ordinaryLinkPaint(selected, a, op)) == null);
+    html[href_at] = 'i';
+    try ns.attachInterwikiMap("w\t1\t0\t0\t0\thttps://wrong.example/wiki/$1\n");
+    try std.testing.expect((try SelectedPageStyles.ordinaryLinkPaint(selected, a, op)) == null);
+}
+
+test "ID c interwiki issuer rejects wrong anchors ambiguous occurrences and uncertain font state defaults" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
+    const T = InterwikiPlainIssuerTest;
+    var ns = try namespaces.Registry.init(a, namespaces.english_test_fixture); defer ns.deinit();
+    try ns.attachInterwikiMap("w\t1\t0\t0\t0\thttps://id.wikipedia.org/wiki/$1\n");
+    const source = try a.dupe(u8, T.token ++ " bahasa Indonesia");
+    const expected = (try compiler.ordinaryInterwikiPaintSourceAlloc(a, &ns, source, source[0..T.token.len], .{})) orelse return error.TestUnexpectedResult;
+    for ([_][]const u8{
+        "<a href='https://id.wikipedia.org/wiki/Foreign' title='w:Wikipedia' class='extiw'>Wikipedia</a>",
+        "<a href='https://id.wikipedia.org/wiki/Wikipedia' title='w:Wikipedia' class='extiw'><b>Wikipedia</b></a>",
+        "<a href='https://id.wikipedia.org/wiki/Wikipedia' title='w:Wikipedia' class='extiw' rel='mw:WikiLink'>Wikipedia</a>",
+        "<a href='https://id.wikipedia.org/wiki/Wikipedia' title='w:Wikipedia' class='extiw' style='color:black'>Wikipedia</a>",
+        "<a href='https://id.wikipedia.org/wiki/Wikipedia' title='w:Wikipedia' class='extiw' role='button'>Wikipedia</a>",
+    }) |html| try std.testing.expect(!try ordinaryInterwikiPaintAnchor(a, expected, html));
+    const duplicate_source = try std.mem.concat(a, u8, &.{source, " ", T.token});
+    const repeated = try T.make(a, &ns, duplicate_source, T.anchor, T.css);
+    try std.testing.expect((try SelectedPageStyles.ordinaryLinkPaint(repeated, a, T.operation(repeated))) == null);
+    const duplicate_anchor = try std.mem.concat(a, u8, &.{T.anchor, T.anchor});
+    const ambiguous = try T.make(a, &ns, source, duplicate_anchor, T.css);
+    try std.testing.expect((try SelectedPageStyles.ordinaryLinkPaint(ambiguous, a, T.operation(ambiguous))) == null);
+    // Complete-source missing var is guaranteed-invalid and inherits the
+    // known parent font. Authored outline initial computes none. Neither is
+    // an uncertain/default gap, so retain these supported results explicitly.
+    const baseline = try T.make(a, &ns, source, T.anchor, T.css);
+    const stable = (try SelectedPageStyles.ordinaryLinkPaint(baseline, a, T.operation(baseline))).?;
+    const missing_font = try T.make(a, &ns, source, T.anchor,
+        try std.mem.concat(a, u8, &.{T.css, "a{font-size:var(--unheld)}"}));
+    const inherited = (try SelectedPageStyles.ordinaryLinkPaint(missing_font, a, T.operation(missing_font))).?;
+    try std.testing.expectEqualDeep(stable.font, inherited.font);
+    try std.testing.expectEqualDeep(stable.paint, inherited.paint);
+    const reset_outline = try T.make(a, &ns, source, T.anchor,
+        try std.mem.concat(a, u8, &.{T.css, "a:focus-visible{outline:initial}"}));
+    const reset = (try SelectedPageStyles.ordinaryLinkPaint(reset_outline, a, T.operation(reset_outline))).?;
+    var reset_paint = stable.paint; reset_paint.focus_outline = null;
+    try std.testing.expectEqualDeep(stable.font, reset.font);
+    try std.testing.expectEqualDeep(reset_paint, reset.paint);
+    for ([_][]const u8{ "a:hover{font-weight:bold}", "a{font-size:env(unissued)}",
+        "a:hover{display:none}", "a{transition-duration:1s}", "a:focus-visible{outline-offset:env(unissued)}",
+        "@media(orientation:portrait){a{color:red}}" }) |extra| {
+        const altered = try T.make(a, &ns, source, T.anchor, try std.mem.concat(a, u8, &.{T.css, extra}));
+        try std.testing.expect((try SelectedPageStyles.ordinaryLinkPaint(altered, a, T.operation(altered))) == null);
+    }
+    const no_default = try T.make(a, &ns, source, T.anchor, "html,body{font-family:sans-serif;color:black}a{color:#36c}");
+    try std.testing.expect((try SelectedPageStyles.ordinaryLinkPaint(no_default, a, T.operation(no_default))) == null);
 }
