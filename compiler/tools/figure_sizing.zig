@@ -748,16 +748,56 @@ fn selectedSdJpeg(site: []const u8) ?[]const u8 {
 // This source scope does not admit 2cc57 as a general response epoch.
 const gom_current_core = namespaces.Registry.gom_current_figure_core;
 const id_current_core = namespaces.Registry.id_current_figure_core;
-const id_sql_title_count = 86_767;
-const id_sql_title_sha256 = "1d1d0b320960d8d5cb270a643f81f85c9e6e8c9bf901215ff6e2dd91ddf20d64";
-
 fn gomCurrent(core: []const u8, wiki: []const u8) bool {
     return equal(core, gom_current_core) and equal(wiki, "gomwiktionary");
 }
 
-fn idCurrent(core: []const u8, wiki: []const u8) bool {
-    return equal(core, id_current_core) and equal(wiki, "idwiktionary");
-}
+// Each inventory is the ordered File title sequence from the edition's
+// dated SQL. Its site binding selects the namespace and defaults snapshot.
+const SqlFileEdition = enum {
+    indonesian,
+    tigrinya,
+
+    fn select(core: []const u8, wiki: []const u8) ?SqlFileEdition {
+        if (!equal(core, id_current_core)) return null;
+        if (equal(wiki, "idwiktionary")) return .indonesian;
+        if (equal(wiki, "tiwiktionary")) return .tigrinya;
+        return null;
+    }
+
+    fn language(self: SqlFileEdition) []const u8 {
+        return switch (self) { .indonesian => "id", .tigrinya => "ti" };
+    }
+
+    fn titleCount(self: SqlFileEdition) u32 {
+        return switch (self) { .indonesian => 86_767, .tigrinya => 148 };
+    }
+
+    fn matchesHeader(self: SqlFileEdition, header: StreamHeader) bool {
+        return equal(header.content_language, self.language()) and header.records_count == self.titleCount() and
+            header.base_batches != 0 and header.observed_batches == 0;
+    }
+
+    fn titleHash(self: SqlFileEdition) [32]u8 {
+        return switch (self) {
+            .indonesian => comptime titleDigest("1d1d0b320960d8d5cb270a643f81f85c9e6e8c9bf901215ff6e2dd91ddf20d64"),
+            .tigrinya => comptime titleDigest("ee1ffe1ed0453dc4f937955a25360b64109e3e07e9b35d355b9ebbcae799c321"),
+        };
+    }
+
+    fn titleDigest(comptime hex: []const u8) [32]u8 {
+        var bytes: [32]u8 = undefined;
+        _ = std.fmt.hexToBytes(&bytes, hex) catch unreachable;
+        return bytes;
+    }
+
+    fn defaultsMatch(self: SqlFileEdition, ns: *const namespaces.Registry, digest: [32]u8) bool {
+        return switch (self) {
+            .indonesian => ns.isCurrentIdFigureDefaults(digest),
+            .tigrinya => ns.isCurrentTiFigureDefaults(digest),
+        };
+    }
+};
 const gom_raw_sha = "396f29f2ce051d33c54eca968a7faadf1eafbb8f01efaf6e9d518847af54d4a5";
 const gom_responses = [_]struct { titles: usize, sha: []const u8 }{
     .{ .titles = 50, .sha = "261d69151db07d650e38a16ab9364f8720316454d3154b45c014d19750cbee2f" },
@@ -765,7 +805,7 @@ const gom_responses = [_]struct { titles: usize, sha: []const u8 }{
     .{ .titles = 30, .sha = "ae50a2e87fed2683cab497ed9025ba4d82757b09e89ca7af431c83e223637bea" },
 };
 
-const ImageInfoScope = enum { ordinary, gom_current, rollout_base, mon_current, sql_current, it_current, id_current, selected_jpeg, sd_current_jpeg, svg_width, french_jpeg, hungarian_missing_ogg, greek_audio_ogg, vietnamese_svg };
+const ImageInfoScope = enum { ordinary, gom_current, rollout_base, mon_current, sql_current, it_current, dated_sql, selected_jpeg, sd_current_jpeg, svg_width, french_jpeg, hungarian_missing_ogg, greek_audio_ogg, vietnamese_svg };
 
 // These roles use only the file state or explicit thumbnail returned by
 // ImageInfo. The deployment does not supply general file or parser authority.
@@ -802,7 +842,7 @@ fn generalWithEpoch(value: Value, wiki: []const u8, language: []const u8, server
         !equal(try string(item, "generator"), "MediaWiki 1.48.0-wmf.5"))) return invalid;
     if (scope == .it_current and (!equal(core, it_current_core) or !equal(wiki, "itwiktionary") or
         !equal(language, "it") or !equal(try string(item, "generator"), "MediaWiki 1.48.0-wmf.6"))) return invalid;
-    if (scope == .id_current and (!idCurrent(core, wiki) or !equal(language, "id") or
+    if (scope == .dated_sql and (!equal(language, (SqlFileEdition.select(core, wiki) orelse return invalid).language()) or
         !equal(try string(item, "generator"), "MediaWiki 1.48.0-wmf.6"))) return invalid;
     if (scope == .gom_current and (!gomCurrent(core, wiki) or
         !equal(language, "gom") or !equal(try string(item, "generator"), "MediaWiki 1.48.0-wmf.6"))) return invalid;
@@ -811,7 +851,7 @@ fn generalWithEpoch(value: Value, wiki: []const u8, language: []const u8, server
         !equal(try string(item, "generator"), "MediaWiki 1.48.0-wmf.6"))) return invalid;
     if (scope == .sd_current_jpeg and ((!equal(core, selected_jpeg_core) and !equal(core, sd_local_antenna_core)) or !equal(wiki, "sdwiktionary") or
         !equal(try string(item, "generator"), "MediaWiki 1.48.0-wmf.6"))) return invalid;
-    if (scope == .rollout_base or scope == .mon_current or scope == .sql_current or scope == .it_current or scope == .id_current or scope == .gom_current or scope == .selected_jpeg or scope == .sd_current_jpeg or equal(core, wmf5_imageinfo_core)) {
+    if (scope == .rollout_base or scope == .mon_current or scope == .sql_current or scope == .it_current or scope == .dated_sql or scope == .gom_current or scope == .selected_jpeg or scope == .sd_current_jpeg or equal(core, wmf5_imageinfo_core)) {
         if (scope == .rollout_base and (!equal(core, wmf5_rollout_core) or
             (!equal(wiki, "dewiktionary") and !equal(wiki, "ruwiktionary") and !equal(wiki, "thwiktionary")) or
             !equal(try string(item, "generator"), "MediaWiki 1.48.0-wmf.5"))) return invalid;
@@ -875,11 +915,11 @@ const it_current_profile_strings = [_][2][]const u8{
     .{"main_config_schema_sha256", "f7cd22d03eafd54a2b7f280a9b57c37636b60c8d73b8bbf41472a032955e6657"},
 };
 fn profileString(core: []const u8, wiki: []const u8, key: []const u8, historical: []const u8) []const u8 {
-    const id = idCurrent(core, wiki);
-    if (id and equal(key, "wmf_common_sha256")) return "b179a762c5869e55c251998201f07ffb6b1e4331adaa9b02340903a91630ad0b";
-    if (id and equal(key, "wmf_initialise_sha256")) return "39e50380e08c90c98551aed4002aaa49eebe26b2cc0a012a30258fa9c267868e";
+    const dated_sql = SqlFileEdition.select(core, wiki) != null;
+    if (dated_sql and equal(key, "wmf_common_sha256")) return "b179a762c5869e55c251998201f07ffb6b1e4331adaa9b02340903a91630ad0b";
+    if (dated_sql and equal(key, "wmf_initialise_sha256")) return "39e50380e08c90c98551aed4002aaa49eebe26b2cc0a012a30258fa9c267868e";
     // The remaining handler and config-schema bytes match the reviewed WMF6 model.
-    if (equal(core, it_current_core) or id) for (it_current_profile_strings) |pair| {
+    if (equal(core, it_current_core) or dated_sql) for (it_current_profile_strings) |pair| {
         if (equal(key, pair[0])) return pair[1];
     };
     return historical;
@@ -985,13 +1025,13 @@ fn vietnameseDefaults(value: Value, core: []const u8) bool {
 fn profile(value: Value, site_bytes: []const u8, core: []const u8, wiki: []const u8, binding: ?OrdinaryImageInfoDefaults) !void {
     if (!d191Profile(core, value)) return invalid;
     const gom = gomCurrent(core, wiki);
-    const id = idCurrent(core, wiki);
-    if (equal(core, gom_current_core) and !gom and !id) return invalid;
+    const dated_sql = SqlFileEdition.select(core, wiki) != null;
+    if (equal(core, gom_current_core) and !gom and !dated_sql) return invalid;
     if (gom and !equal(try string(value, "observed_gom_dispatch_sha256"), "ce5410427992c40ddd6a05d9cfd72ac0045561d05070eceeb23f51e2c349104c")) return invalid;
     const gif = gifProfile(value);
     const webp = webpProfile(value);
     if (equal(core, it_current_core) and !webp) return invalid;
-    if (id and (!gif or webp)) return invalid;
+    if (dated_sql and (!gif or webp)) return invalid;
     if (equal(core, wmf5_imageinfo_core) != (binding != null)) return invalid;
     if (binding) |bound| {
         if (!equal(try string(value, "selected_defaults_sha256"), bound.selected) or
@@ -1348,14 +1388,14 @@ fn validateFileSource(a: A, doc: anytype, records_count: u64, batch_count: u64, 
     const it_current = equal(doc.core_revision, it_current_core) and !yi_empty;
     var current_scope: ImageInfoScope = .ordinary;
     const gom_current = gomCurrent(doc.core_revision, ns.wiki);
-    const id_current = idCurrent(doc.core_revision, ns.wiki);
-    if (equal(doc.core_revision, gom_current_core) and !gom_current and !id_current) return invalid;
-    if (id_current) {
+    const sql_edition = SqlFileEdition.select(doc.core_revision, ns.wiki);
+    if (equal(doc.core_revision, gom_current_core) and !gom_current and sql_edition == null) return invalid;
+    if (sql_edition) |edition| {
         const digest = defaults.sha256 orelse return invalid;
-        if (!contract or !epochs or records_count != id_sql_title_count or batch_count == 0 or
-            !equal(source_core, id_current_core) or !ns.isCurrentIdFigureDefaults(digest) or
+        if (!contract or !epochs or records_count != edition.titleCount() or batch_count == 0 or
+            !equal(source_core, id_current_core) or !edition.defaultsMatch(ns, digest) or
             !gifProfile(doc.source_profile) or webpProfile(doc.source_profile)) return invalid;
-        current_scope = .id_current;
+        current_scope = .dated_sql;
     }
     if (gom_current) {
         const digest = defaults.sha256 orelse return invalid;
@@ -1419,14 +1459,14 @@ fn validateFileSource(a: A, doc: anytype, records_count: u64, batch_count: u64, 
             !equal(try string(empty_general, "git-hash"), doc.core_revision)) return invalid;
         return null;
     }
-    if ((binding == null and !current and !current_jpeg and !it_current and !gom_current and !id_current and !acceptedResponseCore(doc.core_revision, epochs)) or !d191Profile(source_core, doc.source_profile)) return invalid;
+    if ((binding == null and !current and !current_jpeg and !it_current and !gom_current and sql_edition == null and !acceptedResponseCore(doc.core_revision, epochs)) or !d191Profile(source_core, doc.source_profile)) return invalid;
     if (current_scope == .sd_current_jpeg) {
         try sdJpegProfile(doc.source_profile, site, sdCatalogue(doc.raw_sha256, records_count, batch_count));
     } else try profile(doc.source_profile, site, doc.core_revision, ns.wiki, binding);
     if (webpProfile(doc.source_profile) and (!contract or !epochs)) return invalid;
     const gif = gifProfile(doc.source_profile);
     if ((equal(doc.core_revision, response_core) or registrationEpoch(doc.core_revision) or wmf4Epoch(doc.core_revision)) and !gif) return invalid;
-    if (gif and (!(binding != null or current or current_jpeg or it_current or gom_current or id_current or equal(doc.core_revision, current_core) or (epochs and responseEpoch(doc.core_revision))) or (!contract and !svgOccurrenceGenerator(doc.generator_sha256) and
+    if (gif and (!(binding != null or current or current_jpeg or it_current or gom_current or sql_edition != null or equal(doc.core_revision, current_core) or (epochs and responseEpoch(doc.core_revision))) or (!contract and !svgOccurrenceGenerator(doc.generator_sha256) and
         !equal(doc.generator_sha256, "7bce7ec0bd0acdf6a9d726ed50c1e85a64bc089731d0347d048f1787003d4c0b")))) return invalid;
     const server = try officialServer(a, ns.wiki);
     const site_query = try generalWithEpoch(registration, ns.wiki, ns.content_language, server, doc.core_revision, epochs, current_scope);
@@ -1463,15 +1503,15 @@ fn readStreamHeaders(a: A, temp: A, projection: *StreamInput, raw: *StreamInput)
         !equal(try string(header_value, "replay_contract"), replay_contract_v6) or
         header.records_count == 0 or header.base_batches == 0 or header.observed_batches != 0)) return invalid;
     const gom_current = gomCurrent(header.core_revision, header.wiki);
-    const id_current = idCurrent(header.core_revision, header.wiki);
-    if (equal(header.core_revision, gom_current_core) and !gom_current and !id_current) return invalid;
+    const sql_edition = SqlFileEdition.select(header.core_revision, header.wiki);
+    if (equal(header.core_revision, gom_current_core) and !gom_current and sql_edition == null) return invalid;
     if (gom_current and (!contract or
         !equal(try string(header_value, "replay_contract"), replay_contract_v6) or
         header.base_batches != gom_responses.len or header.observed_batches != 0)) return invalid;
-    if (id_current and (!contract or
-        !equal(try string(header_value, "replay_contract"), replay_contract_v6) or
-        !equal(header.content_language, "id") or header.records_count != id_sql_title_count or
-        header.base_batches == 0 or header.observed_batches != 0)) return invalid;
+    if (sql_edition) |edition| {
+        if (!contract or !equal(try string(header_value, "replay_contract"), replay_contract_v6) or
+            !edition.matchesHeader(header)) return invalid;
+    }
     const count_u64 = std.math.add(u64, header.base_batches, header.observed_batches) catch return invalid;
     const max_requests = std.math.mul(u64, header.base_batches, 50) catch return invalid;
     // Counts are bounded by the authenticated physical inputs, not an
@@ -2563,8 +2603,8 @@ pub const Registry = struct {
                 !equal(doc.records[0].mime, "image/jpeg") or !equal(doc.records[0].mediatype, "BITMAP"))) return invalid;
         }
         const gom_current = gomCurrent(doc.core_revision, ns.wiki);
-        const id_current = idCurrent(doc.core_revision, ns.wiki);
-        if ((gom_current or id_current) and !batches.streamed_v6) return invalid;
+        const sql_edition = SqlFileEdition.select(doc.core_revision, ns.wiki);
+        if ((gom_current or sql_edition != null) and !batches.streamed_v6) return invalid;
         const gif = !gom_current and gifProfile(doc.source_profile);
         const webp = webpProfile(doc.source_profile);
         const it_current = equal(doc.core_revision, it_current_core);
@@ -2582,7 +2622,7 @@ pub const Registry = struct {
         defer name_scratch.deinit();
         var declared_heights: std.StringHashMapUnmanaged(*const SvgHeightObservation) = .empty;
         var height_occurrences: std.StringHashMapUnmanaged(SvgHeightAuthority) = .empty;
-        var id_titles = std.crypto.hash.sha2.Sha256.init(.{});
+        var inventory_titles = std.crypto.hash.sha2.Sha256.init(.{});
         for (doc.records, 0..) |*fact, i| {
             location.* = .{ .stage = "fact", .record = i, .file = fact.requested_file };
 
@@ -2593,11 +2633,11 @@ pub const Registry = struct {
             const slot = try facts.getOrPut(arena.child_allocator, fact.requested_file);
             if (slot.found_existing) return invalid;
             slot.value_ptr.* = .{ .fact = fact };
-            if ((it_current or id_current) and
+            if ((it_current or sql_edition != null) and
                 (fact.observed_svg_width_px != null or fact.observed_batch != null or fact.observed_svg_heights != null)) return invalid;
-            if (id_current) {
-                id_titles.update(fact.requested_file);
-                id_titles.update("\n");
+            if (sql_edition != null) {
+                inventory_titles.update(fact.requested_file);
+                inventory_titles.update("\n");
             }
             if ((fact.observed_svg_width_px == null) != (fact.observed_batch == null)) return invalid;
             if (fact.observed_batch) |observed_batch| {
@@ -2621,10 +2661,10 @@ pub const Registry = struct {
                 }
             }
         }
-        if (id_current) {
+        if (sql_edition) |edition| {
             var inventory_digest: [32]u8 = undefined;
-            id_titles.final(&inventory_digest);
-            if (!equal(&std.fmt.bytesToHex(inventory_digest, .lower), id_sql_title_sha256)) return invalid;
+            inventory_titles.final(&inventory_digest);
+            if (!std.mem.eql(u8, &inventory_digest, &edition.titleHash())) return invalid;
         }
         var seen_count: usize = 0;
         var used_observations: std.StringHashMapUnmanaged(u32) = .empty;
@@ -2685,10 +2725,10 @@ pub const Registry = struct {
                 const expected = gom_responses[batch_index];
                 if (batch.requests.len != expected.titles or !digestMatches(batch.response, expected.sha)) return invalid;
                 break :scope .gom_current;
-            } else if (id_current) scope: {
-                if (!idCurrent(batch_core, ns.wiki) or supplement or batch.tiff_metadata_response != null or
+            } else if (sql_edition) |edition| scope: {
+                if (SqlFileEdition.select(batch_core, ns.wiki) != edition or supplement or batch.tiff_metadata_response != null or
                     (batch_index == 0 and !equal(batch.response, site))) return invalid;
-                break :scope .id_current;
+                break :scope .dated_sql;
             } else if (it_current) scope: {
                 if (!equal(batch_core, it_current_core) or supplement or batch.tiff_metadata_response != null or
                     (batch_index == 0 and !equal(batch.response, site))) return invalid;
@@ -9777,11 +9817,11 @@ test "Sindhi Figure catalogue replays the complete authenticated registry" {
 }
 
 test "Indonesian full SQL Figure epoch does not widen Goan source scope" {
-    try std.testing.expect(idCurrent(id_current_core, "idwiktionary"));
+    try std.testing.expectEqual(SqlFileEdition.indonesian, SqlFileEdition.select(id_current_core, "idwiktionary").?);
     try std.testing.expect(gomCurrent(gom_current_core, "gomwiktionary"));
     try std.testing.expect(!gomCurrent(id_current_core, "idwiktionary"));
-    try std.testing.expect(!idCurrent(gom_current_core, "gomwiktionary"));
-    try std.testing.expect(!idCurrent(it_current_core, "idwiktionary"));
+    try std.testing.expect(SqlFileEdition.select(gom_current_core, "gomwiktionary") == null);
+    try std.testing.expect(SqlFileEdition.select(it_current_core, "idwiktionary") == null);
     try std.testing.expectEqualStrings("b179a762c5869e55c251998201f07ffb6b1e4331adaa9b02340903a91630ad0b",
         profileString(id_current_core, "idwiktionary", "wmf_common_sha256", "legacy"));
     try std.testing.expectEqualStrings("legacy",
@@ -9800,7 +9840,7 @@ test "Indonesian full SQL Figure epoch does not widen Goan source scope" {
     const a = arena.allocator();
     const observed = try std.json.parseFromSliceLeaky(Value, a, site, .{});
     var source = try std.json.parseFromSliceLeaky(Value, a, source_profile, .{});
-    const query = try generalWithEpoch(observed, "idwiktionary", "id", "//id.wiktionary.org", id_current_core, true, .id_current);
+    const query = try generalWithEpoch(observed, "idwiktionary", "id", "//id.wiktionary.org", id_current_core, true, .dated_sql);
     const revisions = try mediaProfileSet(try field(source, "media_extensions"));
     const registered = try mediaRegistrationForCore(query, revisions, id_current_core);
     for (revisions, registered) |expected, actual| try std.testing.expectEqualStrings(expected, actual);
@@ -9809,4 +9849,39 @@ test "Indonesian full SQL Figure epoch does not widen Goan source scope" {
     try std.testing.expectError(invalid, profile(source, site, id_current_core, "gomwiktionary", null));
     try source.object.put(a, "kind", .{ .string = "wikimedia-imagehandler-v5" });
     try std.testing.expectError(invalid, profile(source, site, id_current_core, "idwiktionary", null));
+}
+
+test "Tigrinya dated SQL inventory uses its own titles language defaults and file registration" {
+    const edition = SqlFileEdition.select(id_current_core, "tiwiktionary").?;
+    try std.testing.expectEqual(SqlFileEdition.tigrinya, edition);
+    try std.testing.expect(SqlFileEdition.select(it_current_core, "tiwiktionary") == null);
+    try std.testing.expect(SqlFileEdition.select(id_current_core, "fywiktionary") == null);
+    var header: StreamHeader = undefined;
+    header.content_language = "ti";
+    header.records_count = 148;
+    header.base_batches = 3;
+    header.observed_batches = 0;
+    try std.testing.expect(edition.matchesHeader(header));
+    try std.testing.expect(!SqlFileEdition.indonesian.matchesHeader(header));
+    header.records_count -= 1;
+    try std.testing.expect(!edition.matchesHeader(header));
+    header.records_count += 1;
+    header.observed_batches = 1;
+    try std.testing.expect(!edition.matchesHeader(header));
+    header.observed_batches = 0;
+    header.content_language = "id";
+    try std.testing.expect(!edition.matchesHeader(header));
+
+    // Fields consumed from the retained Tigrinya ImageInfo registration.
+    const site =
+        \\{"query":{"general":{"wikiid":"tiwiktionary","server":"//ti.wiktionary.org","lang":"ti","git-hash":"2cc57e980dd9a87e4317e8bc149645123deaaed3","generator":"MediaWiki 1.48.0-wmf.6","case":"case-sensitive","thumblimits":{"0":180,"1":250,"2":400},"rtl":false},"extensions":[{"name":"PagedTiffHandler","type":"media","vcs-version":"0dd1254beafb560f2cd76923c1997fb7d4aacda8"},{"name":"TimedMediaHandler","type":"media","vcs-version":"8d9c271fb65e04e13a16acc5d5ed7da1cc51accc"},{"name":"PDF Handler","type":"media","vcs-version":"0ee572467a13edd54af80ab38fed86d71cab6ebf"},{"name":"3D","type":"media","vcs-version":"9d3ea849f1ebb3aafe7d4f75228d41ef018ea488"}]}}
+    ;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const observed = try std.json.parseFromSliceLeaky(Value, arena.allocator(), site, .{});
+    const query = try generalWithEpoch(observed, "tiwiktionary", "ti", "//ti.wiktionary.org", id_current_core, true, .dated_sql);
+    const expected = mediaVariant(id_current_core).?;
+    const registered = try mediaRegistrationForCore(query, expected, id_current_core);
+    for (registered, expected) |revision, wanted| try std.testing.expectEqualStrings(wanted, revision);
+    try std.testing.expectError(invalid, generalWithEpoch(observed, "idwiktionary", "id", "//id.wiktionary.org", id_current_core, true, .dated_sql));
 }
