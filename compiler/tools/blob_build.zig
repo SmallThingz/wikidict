@@ -9,6 +9,7 @@ const page_source_context = @import("page_source_context.zig");
 const source_internal_link = @import("source_internal_link.zig");
 const encoder = @import("encoder");
 const timed_audio_observation = @import("timed_audio_observation.zig");
+const selected_video = encoder.presentation_compile.selected_video_figure;
 const xml_decode = @import("xml_decode");
 const dump_source = @import("wikimedia_dump");
 const language_registry = @import("language_registry.zig");
@@ -50,6 +51,16 @@ extern "c" fn getenv(name: [*:0]const u8) ?[*:0]const u8;
 const ParentProfileStamp = diagnostics.PhaseStamp;
 const ParentPhaseTotals = diagnostics.PhaseTotals;
 
+const SelectedVideoInput = struct { path: []const u8, selection: selected_video.Selection };
+
+fn loadSelectedVideo(io: std.Io, a: std.mem.Allocator, input: SelectedVideoInput) !selected_video.Observation {
+    const held = if (captured_writer_inputs) |guards| try guards.hold(input.path, "selected-video-observation") else null;
+    var mapped = try mmapPathLimitWithInputs(io, input.path, 16 * 1024, captured_writer_inputs);
+    defer mapped.deinit();
+    if (captured_writer_inputs) |guards| if (held) |index| try guards.acceptBytes(index, mapped.bytes);
+    return selected_video.Observation.parse(a, mapped.bytes, input.selection);
+}
+
 const Options = struct {
     start_page: usize = 0,
     index_byte_offset: ?usize = null,
@@ -58,6 +69,7 @@ const Options = struct {
     figure_input_root: ?[]const u8 = null,
     figure_page_observations_snapshot: ?[]const u8 = null,
     timed_audio: ?struct { path: []const u8, sha256: [32]u8 } = null,
+    selected_video: ?SelectedVideoInput = null,
     workers: usize = 1,
     expansion_timeout_ms: ?u32 = null,
     now_unix: ?i64 = null,
@@ -3740,6 +3752,8 @@ const ExpansionSlot = struct {
     nah_measured_figures: ?NahMeasuredFigureRegistry = null,
     figure_defaults_sha256: ?[32]u8 = null,
     timed_audio: ?*const timed_audio_observation.Observation = null,
+    selected_video: ?*const selected_video.Observation = null,
+    video_completed: ?*bool = null,
     timed_audio_emitted: bool = false,
     prepared: ?encoder.blob_builder.PreparedPage = null,
     compile_failure: ?anyerror = null,
@@ -3810,6 +3824,17 @@ const ExpansionSlot = struct {
                 .revision_id = self.job.revision_id,
                 .title = self.job.title,
             }, self.job.source, expanded.source, &self.timed_audio_emitted, self.job.ns.kind == .language and
+                self.job.alias_record == null and !expanded.unsupported_parser_function) catch |err| {
+                self.compile_failure = err;
+                return;
+            };
+        }
+        if (self.selected_video) |observation| {
+            codes.selected_video = observation.bind(.{
+                .ordinal = self.job.ordinal, .index_offset = self.job.index_offset,
+                .page_id = self.job.page_id, .revision_id = self.job.revision_id, .title = self.job.title,
+            }, self.language_codes.namespace_catalog.?.source_sha256, self.job.source, expanded.source,
+                self.video_completed.?, self.job.ns.id == 0 and self.job.ns.kind == .language and
                 self.job.alias_record == null and !expanded.unsupported_parser_function) catch |err| {
                 self.compile_failure = err;
                 return;
@@ -3914,6 +3939,8 @@ const ExpansionSlot = struct {
         };
         if (codes.timed_audio != null and !self.timed_audio_emitted)
             self.compile_failure = error.TimedAudioObservationUnconsumed;
+        if (codes.selected_video != null and !self.video_completed.?.*)
+            self.compile_failure = error.VideoObservationUnconsumed;
     }
 
     fn commitExpanded(self: *ExpansionSlot, writer: *encoder.blob_builder.Writer, expanded: bundle_expander.Expansion, audit: ?*PresentationAudit, a: std.mem.Allocator) !bool {
@@ -4358,6 +4385,8 @@ const ExpansionPool = struct {
     nah_measured_figures: ?NahMeasuredFigureRegistry = null,
     figure_defaults_sha256: ?[32]u8 = null,
     timed_audio: ?*const timed_audio_observation.Observation = null,
+    selected_video: ?*const selected_video.Observation = null,
+    video_completed: ?*bool = null,
     site_mainpage: ?SiteMainPage = null,
     reviewed_nonlexical: ?*reviewed_nonlexical.Review = null,
     reviewed_dump_identity: ?PageIndexIdentity = null,
@@ -4475,6 +4504,8 @@ const ExpansionPool = struct {
                 slot.nah_measured_figures = self.nah_measured_figures;
                 slot.figure_defaults_sha256 = self.figure_defaults_sha256;
                 slot.timed_audio = self.timed_audio;
+                slot.selected_video = self.selected_video;
+                slot.video_completed = self.video_completed;
                 return slot;
             };
             if (try self.consumeReady(writer) != 0) continue;
@@ -4567,6 +4598,14 @@ fn parseOptions(args: []const []const u8) !Options {
             index += 1;
             if (index >= args.len or out.figure_page_observations_snapshot != null or !std.fs.path.isAbsolute(args[index])) return error.Usage;
             out.figure_page_observations_snapshot = args[index];
+        } else if (std.mem.eql(u8, arg, "--selected-video-observation")) {
+            if (args.len - index < 5 or out.selected_video != null or !std.fs.path.isAbsolute(args[index + 1])) return error.Usage;
+            out.selected_video = .{ .path = args[index + 1], .selection = .{
+                .packet = selected_video.hash(args[index + 2]) catch return error.Usage,
+                .capture_archive = selected_video.hash(args[index + 3]) catch return error.Usage,
+                .worker_archive = selected_video.hash(args[index + 4]) catch return error.Usage,
+            } };
+            index += 4;
         } else if (std.mem.eql(u8, arg, "--timed-audio-observation")) {
             if (args.len - index < 3 or out.timed_audio != null or !std.fs.path.isAbsolute(args[index + 1]))
                 return error.Usage;
@@ -4611,6 +4650,8 @@ fn parseOptions(args: []const []const u8) !Options {
         out.limit_pages != null or out.shard_pages != null or out.audit_presentation_errors or out.failure_receipt != null or
         out.indexed_output_args.len != 0 or out.now_unix == null or !std.fs.path.isAbsolute(args[2]))) return error.Usage;
     try validateIndexedOutputArguments(out);
+    if (out.selected_video != null and (out.workers != 1 or out.index_byte_offset == null or
+        out.audit_presentation_errors or out.reviewed_nonlexical != null)) return error.Usage;
     if (out.timed_audio != null and (out.indexed_output_args.len != 0 or out.workers != 1 or
         out.limit_pages != 1 or out.index_byte_offset == null or out.shard_pages != null or
         out.audit_presentation_errors or out.reviewed_nonlexical != null)) return error.Usage;
@@ -5986,6 +6027,9 @@ fn runBlobBuild(io: std.Io, a: std.mem.Allocator, args: []const []const u8, opti
     var namespaces = try namespace_registry.Registry.load(io, a, options.expander_root);
     defer namespaces.deinit();
     // Loaded once. The pool is joined before this immutable observation dies.
+    var video_observation: ?selected_video.Observation = if (options.selected_video) |input| try loadSelectedVideo(io, a, input) else null;
+    defer if (video_observation) |*observation| observation.deinit();
+    var video_completed = false;
     var timed_audio: ?timed_audio_observation.Observation = if (options.timed_audio) |input|
         try timed_audio_observation.Observation.load(io, a, input.path, input.sha256, &namespaces)
     else null;
@@ -6156,6 +6200,8 @@ fn runBlobBuild(io: std.Io, a: std.mem.Allocator, args: []const []const u8, opti
     var pool = try ExpansionPool.init(io, a, options.expander_root, worker_path, args[1], options.workers, if (audit) |value| value.context.now_unix else options.now_unix, options.expansion_timeout_ms orelse expansion_deadline.default_ms);
     defer pool.deinit();
     pool.timed_audio = if (timed_audio) |*observation| observation else null;
+    pool.selected_video = if (video_observation) |*observation| observation else null;
+    pool.video_completed = &video_completed;
     pool.profile_enabled = profile_enabled;
     for (pool.slots) |*slot| slot.profile_enabled = profile_enabled;
     pool.audit = audit;
@@ -6403,6 +6449,10 @@ fn runOrdinaryOutput(
     try pool.drain(&writer);
     if (options.timed_audio != null and !pool.slots[0].timed_audio_emitted)
         return error.TimedAudioObservationUnconsumed;
+    if (options.selected_video != null) {
+        const completed = pool.video_completed orelse return error.VideoObservationUnconsumed;
+        if (!completed.*) return error.VideoObservationUnconsumed;
+    }
     try checkReviewedDump(pool, dump);
     try book_inputs.verify();
     if (audit) |value| {
@@ -76918,4 +76968,135 @@ test "IT genuine libero compiles both languages and retains all six typed disclo
     checkpoint = "all six source disclosures present with typed controls and nonempty content";
     try std.testing.expectEqual(@as(usize, 6), total_disclosures);
     std.debug.print("IT_LIBERO_WHOLE_PAGE PASS records={d} typed_disclosures={d}\n", .{ page.records.items.len, total_disclosures });
+}
+
+
+// Portable ordinary producer control: the fixture supplies source and a real
+// dedicated FPO callback. It never constructs the renderer's native parent.
+const OrdinaryVideoFpoControl = struct {
+    const T = encoder.presentation_types;
+    const F = figure_page_observations.VideoTableOrdinaryFixture;
+    const Summary = struct { figures: usize = 0, static_owners: usize = 0, video: ?T.Figure = null };
+    fn noImage(_: ?*const anyopaque, _: std.mem.Allocator, _: []const u8,
+        _: T.FigureFormat, _: ?u32, _: ?u32) std.mem.Allocator.Error!?T.FigureSizingPolicy
+    { return null; }
+    fn compile(a: std.mem.Allocator, ns: *const namespace_registry.Registry, f: *F) ![]u8 {
+        const D = encoder.presentation_document;
+        const fragments = [_]D.SourceFragment{.{
+            .original_start = 0, .source = f.source, .whole_body = true,
+            .parser_output_range = .{ .page = f.source, .start = 0, .prepared = f.source,
+                .original_page = f.source, .selected_video = f.selected },
+        }};
+        const sizing: encoder.presentation_compile.FigureSizingSource = .{
+            .resolve_fn = noImage,
+            .text_class_scope = .{ .source = f.source, .scope = f.scope },
+            .video_figure_style_ctx = f.callback_ctx,
+            .resolve_video_figure_style_fn = f.callback,
+        };
+        return D.compileClassifiedWithHeadingAnchorsAndSourceMediaRootAlloc(
+            a, f.title, .language, "Indonesian", "id", D.MissingText.untracked(f.source),
+            null, .{}, ns, null, null, .{}, null, null, &fragments, null, &.{}, null,
+            f.styles, sizing, .parser_output);
+    }
+    fn figure(summary: *Summary, value: T.Figure) void {
+        summary.figures += 1;
+        if (value.content == .video) summary.video = value;
+        if (value.caption_blocks) |children| blocks(summary, children);
+    }
+    fn flow(summary: *Summary, parts: []const T.FlowPart) void {
+        for (parts) |part| switch (part.kind) {
+            .@"inline" => {},
+            .figure => if (part.figure) |value| { figure(summary, value); },
+            .scope => if (part.scope) |scope| { flow(summary, scope.parts); },
+        };
+    }
+    fn table(summary: *Summary, value: T.Table) void {
+        if (value.caption_blocks) |children| blocks(summary, children);
+        for (value.rows) |row| for (row.cells) |cell| {
+            if (cell.blocks) |children| blocks(summary, children);
+            if (cell.nested_table) |child| table(summary, child);
+        };
+    }
+    fn blocks(summary: *Summary, values: []const T.Block) void {
+        for (values) |block| {
+            if (T.contentBox(block)) |box| {
+                if (box.style.positioning == null and box.style.absolute_position == null and
+                    box.style.absolute_static == null and box.style.text_wrap == .normal and box.style.owner_font != null)
+                    summary.static_owners += 1;
+                blocks(summary, box.blocks);
+            }
+            if (block.figure) |value| figure(summary, value);
+            if (block.flow) |parts| flow(summary, parts);
+            if (block.table) |value| table(summary, value);
+        }
+    }
+    fn inspect(entry: T.Entry) Summary {
+        var summary: Summary = .{};
+        for (entry.sections) |section| blocks(&summary, section.blocks);
+        for (entry.references) |reference| if (reference.blocks) |children| { blocks(&summary, children); };
+        return summary;
+    }
+};
+
+test "Figure video ordinary dedicated FPO callback emits source-derived Table10 and exact readback" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespace_registry.Registry.init(a, @embedFile("testdata/id-swadesh-jawa/namespace-registry.tsv"));
+    defer ns.deinit();
+    const f = try figure_page_observations.videoTableOrdinaryFixtureForTest(a, &ns, .explicit_static);
+    try std.testing.expectError(error.UncompiledPresentation, OrdinaryVideoFpoControl.compile(a, &ns, f));
+    try std.testing.expect(!f.selected.completed.*);
+    const probe = f.currentCounts();
+    std.debug.print("VIDEO_FPO_PROBE counts={any}\n", .{probe});
+    try std.testing.expect(probe.probe_calls > 0 and probe.probe_matches == probe.probe_calls);
+    try std.testing.expect(probe.freezes == 0 and probe.grants == 0 and !probe.completed);
+    try f.armAfterProbe();
+    const payload = OrdinaryVideoFpoControl.compile(a, &ns, f) catch |err| {
+        std.debug.print("VIDEO_FPO_ARMED error={s} counts={any}\n", .{ @errorName(err), f.currentCounts() });
+        return err;
+    };
+    try std.testing.expect(f.selected.completed.*);
+    const issued = f.currentCounts();
+    try std.testing.expect(issued.armed_calls >= 2 and issued.freezes == 1 and issued.grants >= 2 and issued.completed);
+    try std.testing.expectEqualStrings("DPRb", payload[0..4]);
+    try std.testing.expectEqual(@as(u8, 1), payload[8]);
+    const codec = encoder.presentation_codec;
+    const stored = try codec.decodeAlloc(a, payload, f.title, .language, .{ .code = "id", .heading = "Indonesian" });
+    try std.testing.expectEqualSlices(u8, payload, try codec.encodeAlloc(a, stored));
+    const result = OrdinaryVideoFpoControl.inspect(stored.entry);
+    try std.testing.expectEqual(@as(usize, 1), result.figures);
+    try std.testing.expectEqual(@as(usize, 1), result.static_owners);
+    const figure = result.video orelse return error.TestExpectedEqual;
+    const video = figure.content.video;
+    try std.testing.expect(video.screen_max_width == null and video.layout != null);
+    const layout = video.layout.?.table;
+    try std.testing.expectEqualStrings(f.selected.file_action, video.action.target);
+    try std.testing.expectEqual(@as(u32, 4000), video.control.requested.end_ms);
+    try std.testing.expectEqual(@as(u32, 1817), video.control.observed.end_ms);
+    for ([_]encoder.presentation_types.VideoTableLayout.State{layout.wide, layout.narrow}) |state| {
+        try std.testing.expect(state.wrapper.width == .auto);
+        try std.testing.expect(state.media.width == .length);
+        try std.testing.expectEqual(.px, state.media.width.length.unit);
+        try std.testing.expectEqual(@as(f32, 250), state.media.width.length.value);
+        try std.testing.expect(state.media.height == .auto);
+    }
+    try std.testing.expect(layout.wide.caption_before == .empty_box and layout.narrow.caption_before == .absent);
+    try std.testing.expectEqual(@as(usize, 0), stored.entry.media.len);
+    try std.testing.expect(figure.caption.len != 0 and figure.caption_blocks == null);
+    for (figure.caption) |span| try std.testing.expect(span.font_scale == null and
+        span.font_family == null and span.font_features == null and span.inline_style == null);
+}
+
+test "Figure video font-only parent cannot borrow the dedicated FPO callback" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespace_registry.Registry.init(a, @embedFile("testdata/id-swadesh-jawa/namespace-registry.tsv"));
+    defer ns.deinit();
+    const f = try figure_page_observations.videoTableOrdinaryFixtureForTest(a, &ns, .font_only);
+    try std.testing.expectError(error.UncompiledPresentation, OrdinaryVideoFpoControl.compile(a, &ns, f));
+    try std.testing.expect(!f.selected.completed.*);
+    const refused = f.currentCounts();
+    try std.testing.expect(refused.freezes == 0 and refused.grants == 0 and !refused.completed);
 }

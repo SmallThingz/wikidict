@@ -52,6 +52,7 @@ pub const ScreenStyleArticle = struct {
 
 pub const LanguageCodes = struct {
     timed_audio: ?@import("presentation_compile.zig").SelectedTimedAudio = null,
+    selected_video: ?@import("presentation_compile.zig").SelectedVideoFigure = null,
     container_disclosures: ?*const @import("presentation_compile.zig").ContainerDisclosureSource = null,
     local_link_targets: ?@import("presentation_compile.zig").LocalLinkTargetSource = null,
     revision_exterior: ?struct { namespace_sha256: [32]u8, title: []const u8, raw: []const u8, expanded: []const u8, tags: []const []const u8 } = null,
@@ -6225,7 +6226,7 @@ fn processMain(
     const numbered = try checkedWriterNumbering(page_allocator, try presentation_document.preparePageExternalLinksWithMissingAlloc(page_allocator, raw_missing, .{
         .title = title,
         .observe_source_elements = observeSourceElements(codes.figure_sizing, raw_missing.bytes) or
-            indexed_box_selected or local_targets_selected or disclosure_selected or codes.timed_audio != null or
+            indexed_box_selected or local_targets_selected or disclosure_selected or codes.timed_audio != null or codes.selected_video != null or
                 selectedPhonosSourceCurrent(codes.table_styles, raw_missing),
         .container_disclosures = codes.container_disclosures,
         .local_link_targets = codes.local_link_targets,
@@ -6274,14 +6275,28 @@ fn processMain(
         occurrence.source = prepared_token;
         break :bound occurrence;
     } else null;
+    const selected_video = if (codes.selected_video) |selected| bound: {
+        const start = selected.offsetIn(source_raw) orelse return error.InvalidVideoObservationSource;
+        const offset = if (std.mem.eql(u8, source_raw, source)) start else projected: {
+            const proof = if (numbered.source_element_projection) |*value| value else return error.InvalidVideoObservationSource;
+            if (proof.original.bytes.ptr != source_raw.ptr or proof.original.bytes.len != source_raw.len or
+                proof.prepared.ptr != source.ptr or proof.prepared.len != source.len) return error.InvalidVideoObservationSource;
+            break :projected proof.preparedRange(start, selected.source.len) orelse return error.InvalidVideoObservationSource;
+        };
+        const prepared_token = source[offset..][0..selected.source.len];
+        if (!std.mem.eql(u8, prepared_token, selected.source)) return error.InvalidVideoObservationSource;
+        var occurrence = selected;
+        occurrence.source = prepared_token;
+        break :bound occurrence;
+    } else null;
     // Unpartitioned and unresolved whole-page paths retain the same complete
     // ordinary body range as the source-checked input.
     const whole_audio_fragment: [1]presentation_document.SourceFragment = .{.{
         .source = source, .original_start = 0, .missing = source_missing, .whole_body = true,
-        .parser_output_range = .{ .page = source, .start = 0, .prepared = source, .timed_audio = timed_audio },
+        .parser_output_range = .{ .page = source, .start = 0, .prepared = source, .timed_audio = timed_audio, .selected_video = selected_video },
     }};
     const whole_audio_fragments: []const presentation_document.SourceFragment =
-        if (timed_audio == null) &.{} else &whole_audio_fragment;
+        if (timed_audio == null and selected_video == null) &.{} else &whole_audio_fragment;
     // Only this complete final native page may issue a source class inventory.
     // Language-owner concatenation and Renderer fragment APIs cannot do so.
     // The Registry selected exact revision and both full-source digests.
@@ -6558,7 +6573,7 @@ fn processMain(
             null,
             codes.table_styles,
             codes.figure_sizing,
-            if (timed_audio == null) .unknown else .parser_output,
+            if (timed_audio == null and selected_video == null) .unknown else .parser_output,
         );
         try spools.appendLanguage(page_allocator, .{ .heading = "Unclassified", .code = "" }, title, payload);
         stats.language_records += 1;
@@ -7077,6 +7092,7 @@ fn processMain(
             if (fragment.parser_output_range) |*owned| {
                 if (owned.source_element_projection == null) break :root &.{};
                 owned.timed_audio = timed_audio;
+                owned.selected_video = selected_video;
             } else break :root &.{};
             break :root &root_table_fragment;
         };
@@ -7162,7 +7178,7 @@ fn processMain(
         const region = sizing.literal_region orelse break :start null;
         break :start region.navHeadRunStart(raw_missing, source_missing);
     } else null;
-    const needs_source_fragments = timed_audio != null or definition_run_start != null or nav_head_run_start != null or literal_prefix != null or selected_wrapped_heading or selected_inline or native_source_class_proof != null or final_source_projection != null or pre_observation.scopes.len != 0 or
+    const needs_source_fragments = timed_audio != null or selected_video != null or definition_run_start != null or nav_head_run_start != null or literal_prefix != null or selected_wrapped_heading or selected_inline or native_source_class_proof != null or final_source_projection != null or pre_observation.scopes.len != 0 or
         (if (codes.figure_sizing) |sizing| sizing.text_class_scope != null or sizing.resolve_image_map_no_link_fn != null else false) or
         (codes.table_styles != null and (heading_observation.page_root_wiki_table_openings.len != 0 or heading_observation.page_top_level_wiki_table_openings.len != 0 or heading_observation.page_static_paragraph_openings.len != 0 or heading_observation.page_static_example_openings.len != 0));
     const quote_cuts: PageQuoteCuts = if (needs_source_fragments)
@@ -7274,10 +7290,11 @@ fn processMain(
             }
             if (fragments.len != 0) page_allocator.free(fragments);
         }
-        if (codes.figure_sizing != null or codes.table_styles != null or local_targets_selected or timed_audio != null) for (fragments) |*fragment| {
+        if (codes.figure_sizing != null or codes.table_styles != null or local_targets_selected or timed_audio != null or selected_video != null) for (fragments) |*fragment| {
             bindOwnerRootTableSource(source, source_raw, heading_observation, fragment);
             if (fragment.parser_output_range) |*range| {
                 range.timed_audio = timed_audio;
+                range.selected_video = selected_video;
                 range.nav_head_run_start = nav_head_run_start;
                 range.definition_run_start = definition_run_start;
                 range.static_paragraph_original_prefix = paragraph_prefix;

@@ -370,7 +370,7 @@ const State = struct {
 
     fn mediaActionWith(self: *State, speech: bool, comptime start: anytype) !void {
         const kind: MediaJob.Kind = if (speech) .speech else .media;
-        if (self.media_job.kind() == kind) {
+        if (self.media_job.kind() == kind or (!speech and self.media_job.kind() == .video)) {
             self.media_job.cancel(self.io);
             self.notice = if (speech) "Speech stopped." else "Media request canceled.";
             return;
@@ -446,12 +446,20 @@ const State = struct {
         const result = self.media_job.poll(self.io) orelse return false;
         self.notice = if (result.err) |err| switch (err) {
             error.Canceled => "Media request canceled.",
-            error.FileNotFound => if (result.kind == .speech) "Install espeak-ng or espeak with an offline voice." else "Media needs curl and a desktop viewer (xdg-open).",
+            error.FileNotFound => switch (result.kind) {
+                .speech => "Install espeak-ng or espeak with an offline voice.",
+                .video => "Video requires curl, ffmpeg and ffplay for clips, or xdg-open for the source page.",
+                .media => "Media needs curl and a desktop viewer (xdg-open).",
+            },
             error.InvalidEditionScope => "Installed edition has no supported source wiki.",
             error.UnsupportedMedia => "This media format cannot be opened here; m tries the next item.",
             error.MediaNotFound => "This file is unavailable; m tries the next item.",
             else => if (result.kind == .speech) "Speech failed; check the installed offline voice." else "Media failed; check your connection or try the next item with m.",
-        } else if (result.kind == .speech) "Speech finished." else "Opened in desktop player; m opens the next item.";
+        } else switch (result.kind) {
+            .speech => "Speech finished.",
+            .video => "Video action completed.",
+            .media => "Opened in desktop player; m opens the next item.",
+        };
         return true;
     }
     fn libraryPageSize(self: State) usize {
@@ -533,6 +541,17 @@ const State = struct {
         switch (link.action) {
             .external => { self.notice = "External links are unavailable in this terminal"; return; },
             .media => { self.notice = "Media links cannot be opened from this list."; return; },
+            .video_source, .video_play => {
+                if (self.reading == null or !self.reading.?.data.allow_video) {
+                    self.notice = "Enable online video in Settings first.";
+                    return;
+                }
+                const video = link.video orelse return error.InvalidPresentation;
+                try self.media_job.start(self.io, self.a, .{ .video = .{ .root = self.db.root, .action = video } });
+                self.body_links_open = false;
+                self.notice = if (video == .play) "Playing video clip; m cancels." else "Opening the video source page.";
+                return;
+            },
             .internal => {},
         }
         if (link.language.len != 0) {
@@ -738,7 +757,7 @@ const State = struct {
             const r = self.reading.?;
             switch (event.key) {
                 .up => self.setting -|= 1,
-                .down => self.setting = @min(13, self.setting + 1),
+                .down => self.setting = @min(14, self.setting + 1),
                 .left, .right, .enter => {
                     const increase = event.key != .left;
                     switch (self.setting) {
@@ -777,6 +796,10 @@ const State = struct {
                             .all => if (increase) .history else .saved,
                             .history => if (increase) .saved else .all,
                             .saved => if (increase) .all else .history,
+                        },
+                        14 => {
+                            r.data.allow_video = !r.data.allow_video;
+                            if (!r.data.allow_video and self.media_job.kind() == .video) self.media_job.cancel(self.io);
                         },
                         else => {},
                     }
@@ -1311,7 +1334,7 @@ const State = struct {
             const r = self.reading.?;
             try self.put(w, 2, 3, sz.cols - 4, "Settings", p.accent);
             var buf: [128]u8 = undefined;
-            const labels = [_][]const u8{ "Atmosphere", "Supporting details", "Remember words", "Questions per round", "Pronunciation folded", "Etymology folded", "Other sections folded", "Examples & notes folded", "Clear history", "Online images", "Online audio", "Media cache (MiB)", "Dictionaries", "Study pool" };
+            const labels = [_][]const u8{ "Atmosphere", "Supporting details", "Remember words", "Questions per round", "Pronunciation folded", "Etymology folded", "Other sections folded", "Examples & notes folded", "Clear history", "Online images", "Online audio", "Media cache (MiB)", "Dictionaries", "Study pool", "Online video" };
             const visible = @max(1, (sz.rows -| 8) / 2);
             const begin = self.setting / visible * visible;
             for (labels[begin..@min(labels.len, begin + visible)], begin..) |label, i| {
@@ -1334,6 +1357,7 @@ const State = struct {
                         .history => "History",
                         .saved => "Saved words",
                     },
+                    14 => if (r.data.allow_video) "On" else "Off",
                     else => "Enter",
                 };
                 try self.put(w, row + 1, 5, sz.cols - 6, value, p.muted);
@@ -2964,6 +2988,7 @@ test "terminal English record in SD uses the installed image source and English 
                     try std.testing.expectEqualStrings("fixture", item.word);
                     speech += 1;
                 },
+                .video => return error.UnexpectedVideoRequest,
             }
         }
     };

@@ -1,4 +1,6 @@
+import {validateVideoTableLayout} from './video-table-layout.js';
 import {validateFontFamily} from './font-family.js';
+import {validateVideoContent,validateVideoEntry} from './video-content.js';
 import {validateContainerDisclosure} from './container-disclosure.js';
 const forbidden = new Set(['source','source_base64','payload_base64','unexpanded_templates','rendered_templates','expansion','deferred','content']);
 const kinds = new Set(['text','link','external_link','line_break']);
@@ -14,10 +16,19 @@ export function validateFigureIntrinsicSize(figure) {
 }
 export function validate(value) {
   if (!value || value.schema !== 'dict.results.v1' || !Array.isArray(value.entries)) throw Error('Unsupported dictionary package.');
-  let objects = 0;
+  let objects = 0;const closedVideoLayouts=new WeakSet();
   function visit(v, depth = 0) {
     if (depth > 64 || ++objects > 2000000) throw Error('Dictionary structure exceeds the reader limit.');
-    if (!v || typeof v !== 'object') return;
+    if (!v || typeof v !== 'object'||closedVideoLayouts.has(v)) return;
+    if(Object.hasOwn(v,'video_content')){
+      validateVideoContent(v.video_content);
+      if(Object.hasOwn(v.video_content,'layout')){
+        validateVideoTableLayout(v.video_content.layout,()=>{if(++objects>2000000)throw Error('Dictionary structure exceeds the reader limit.');});
+        // The closed generated-decoration enum content:empty_string is not
+        // an uncompiled content escape hatch. All state fields are validated.
+        closedVideoLayouts.add(v.video_content.layout);
+      }
+    }
     for (const [key, child] of Object.entries(v)) {
       if (forbidden.has(key)) throw Error(`Uncompiled field: ${key}`);
       if (key === 'spans' || key === 'display_title' || key === 'preamble_spans') {
@@ -30,6 +41,7 @@ export function validate(value) {
   }
   visit(value);
   for (const entry of value.entries) {
+    validateVideoEntry(entry);
     if (typeof entry.title !== 'string' || !Array.isArray(entry.sections)) throw Error('Invalid dictionary entry.');
     for (const section of entry.sections) if (typeof section.title !== 'string' || !Array.isArray(section.blocks)) throw Error('Invalid section.');
   }
@@ -125,7 +137,7 @@ export function validateInlineDestinationList(block){
 }
 export function validateInlineDestinationEntry(entry,owners){
  if(!owners.length)return;
- if(entry.presentation_version!=='DPRa')inlineDestinationError();
+ if(entry.presentation_version!=='DPRa'&&!(entry.presentation_version==='DPRb'&&((validateVideoEntry(entry)??0)&0x10000000)))inlineDestinationError();
  const sections=new Map((entry.sections||[]).map(section=>[section.blocks?.[0],section]));
  const reserved=new Set(),fresh=new Set();
  const visit=value=>{

@@ -2549,6 +2549,45 @@ pub fn FigureContentFor(comptime SpanType: type) type {
     return union(enum) {
         image: Image,
         missing: Missing,
+        video: Video,
+        pub const Video = struct {
+            action: SpanType,
+            control: VideoControl,
+            screen_max_width: ?VideoScreenMaxWidth = null,
+            layout: ?VideoLayout = null,
+            const Json = struct {
+                action: SpanType,
+                control: VideoControl,
+                screen_max_width: FigureJsonField(VideoScreenMaxWidth) = .{},
+                layout: FigureJsonField(VideoLayout) = .{},
+            };
+            pub fn jsonStringify(self: @This(), jw: anytype) !void {
+                try jw.beginObject();
+                try jw.objectField("action"); try jw.write(self.action);
+                try jw.objectField("control"); try jw.write(self.control);
+                if (self.screen_max_width) |screen| { try jw.objectField("screen_max_width"); try jw.write(screen); }
+                if (self.layout) |layout| { try jw.objectField("layout"); try jw.write(layout); }
+                try jw.endObject();
+            }
+            pub fn jsonParse(a: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) std.json.ParseError(@TypeOf(source.*))!@This() {
+                var strict = options; strict.ignore_unknown_fields = false; strict.duplicate_field_behavior = .@"error";
+                return fromJson(try std.json.innerParse(Json, a, source, strict));
+            }
+            pub fn jsonParseFromValue(a: std.mem.Allocator, source: std.json.Value, options: std.json.ParseOptions) std.json.ParseFromValueError!@This() {
+                var strict = options; strict.ignore_unknown_fields = false; strict.duplicate_field_behavior = .@"error";
+                return fromJson(try std.json.innerParseFromValue(Json, a, source, strict));
+            }
+            fn fromJson(value: Json) error{UnexpectedToken}!@This() {
+                const screen = if (value.screen_max_width.present) value.screen_max_width.value orelse return error.UnexpectedToken else null;
+                if (screen) |band| if (!validVideoScreenMaxWidth(band)) return error.UnexpectedToken;
+                const layout = if (value.layout.present) value.layout.value orelse return error.UnexpectedToken else null;
+                if (layout) |selected| {
+                    if (screen != null) return error.UnexpectedToken;
+                    switch (selected) { .table => |table| if (!table.valid()) return error.UnexpectedToken }
+                }
+                return .{ .action = value.action, .control = value.control, .screen_max_width = screen, .layout = layout };
+            }
+        };
         pub const Image = struct { span: SpanType, sizing: FigureSizingPolicy };
         /// Label inline-block content width. Em lengths are producer-resolved
         /// normal-body lengths, like caption_line_height; label scale is not reapplied.
@@ -2568,13 +2607,34 @@ pub fn FigureContentFor(comptime SpanType: type) type {
             }
         };
         pub fn span(self: @This()) SpanType {
-            return switch (self) { .image => |value| value.span, .missing => |value| value.label };
+            return switch (self) { .image => |value| value.span, .missing => |value| value.label, .video => |value| value.action };
         }
         pub fn spanPtr(self: *@This()) *SpanType {
-            return switch (self.*) { .image => |*value| &value.span, .missing => |*value| &value.label };
+            return switch (self.*) { .image => |*value| &value.span, .missing => |*value| &value.label, .video => |*value| &value.action };
         }
     };
 }
+/// One COMPLETE resolved narrow band on the same Figure owner. The bound
+/// is inclusive root CSS viewport width, never a containing-block/device width.
+pub const VideoScreenMaxWidth = struct {
+    max_width_px: u32,
+    float_side: ContainerFloatOverride,
+    margins: ContainerMargins,
+    clear: FigureClear,
+    pub fn applies(self: @This(), viewport_css_px: f64) bool {
+        return std.math.isFinite(viewport_css_px) and viewport_css_px >= 0 and
+            viewport_css_px <= @as(f64, @floatFromInt(self.max_width_px));
+    }
+};
+pub fn validVideoScreenMaxWidth(value: VideoScreenMaxWidth) bool {
+    // Reuse signed finite Container margin scalars. Zero threshold is meaningful.
+    return validContainerMargins(value.margins);
+}
+pub const video_figure = @import("video_figure.zig");
+pub const VideoTableLayout = @import("video_table_layout.zig").Schema(@This());
+/// Closed table-video Figure10 layout; independent of plain Figure9 geometry.
+pub const VideoLayout = union(enum) { table: VideoTableLayout.Layout };
+pub const VideoControl = video_figure.Control;
 pub const FigureContent = FigureContentFor(Span);
 
 // Preserve field presence separately from null for the strict legacy/missing XOR.
@@ -2826,6 +2886,7 @@ pub const Figure = struct {
         switch (self.content) {
             .image => |image| { try jw.objectField("image_span"); try jw.write(image.span); },
             .missing => |missing| { try jw.objectField("missing_content"); try jw.write(missing); },
+            .video => |value| { try jw.objectField("video_content"); try jw.write(value); },
         }
         inline for (@typeInfo(Figure).@"struct".field_names) |name| {
             if (comptime std.mem.eql(u8, name, "content")) continue;
@@ -2863,12 +2924,14 @@ pub const Figure = struct {
         return fromJson(try std.json.innerParseFromValue(FigureJson, a, source, strict));
     }
     fn fromJson(value: FigureJson) error{UnexpectedToken}!Figure {
-        if (value.image_span.present == value.missing_content.present or
+        if (@as(u8, @intFromBool(value.image_span.present)) + @intFromBool(value.missing_content.present) +
+            @intFromBool(value.video_content.present) != 1 or
             value.image_span.present != value.sizing.present) return error.UnexpectedToken;
         const content: FigureContent = if (value.image_span.present)
             .{ .image = .{ .span = value.image_span.value orelse return error.UnexpectedToken,
                 .sizing = value.sizing.value orelse return error.UnexpectedToken } }
-        else .{ .missing = value.missing_content.value orelse return error.UnexpectedToken };
+        else if (value.missing_content.present) .{ .missing = value.missing_content.value orelse return error.UnexpectedToken }
+        else .{ .video = value.video_content.value orelse return error.UnexpectedToken };
         var result: Figure = undefined;
         inline for (@typeInfo(Figure).@"struct".field_names) |name| {
             if (comptime std.mem.eql(u8, name, "content")) result.content = content
@@ -2884,6 +2947,7 @@ const FigureJson = struct {
     intrinsic_size: FigureJsonField(FigureIntrinsicSize) = .{},
     image_span: FigureJsonField(Span) = .{},
     missing_content: FigureJsonField(FigureContent.Missing) = .{},
+    video_content: FigureJsonField(FigureContent.Video) = .{},
     caption: []const Span = &.{},
     caption_text_align: ?CellTextAlign = null,
     /// Non-null is authoritative, including an explicitly empty caption.
@@ -4187,6 +4251,9 @@ pub fn validBodyTypography(value: BodyTypography) bool {
     return true;
 }
 pub const Entry = struct {
+    // Reader-derived capability metadata for DPRb only; absent on all older JSON.
+    presentation_version: ?[]const u8 = null,
+    presentation_features: ?u32 = null,
     organization: Layout = .{},
     title: []const u8,
     display_title: []const Span = &.{},
@@ -4205,7 +4272,8 @@ pub const Entry = struct {
     pub fn jsonStringify(self: Entry, jw: anytype) !void {
         try jw.beginObject();
         inline for (@typeInfo(Entry).@"struct".field_names) |name| {
-            if (comptime std.mem.eql(u8, name, "body_adjoining") or std.mem.eql(u8, name, "body_typography")) {
+            if (comptime std.mem.eql(u8, name, "body_adjoining") or std.mem.eql(u8, name, "body_typography") or
+                std.mem.eql(u8, name, "presentation_version") or std.mem.eql(u8, name, "presentation_features")) {
                 if (@field(self, name)) |present| {
                     try jw.objectField(name); try jw.write(present);
                 }
@@ -4634,6 +4702,7 @@ pub const DeepTableWork = struct {
     cell_box_height_found: bool = false,
     principal_viewport_found: bool = false,
     caption_disclosure_found: bool = false,
+    video_figures_found: bool = false,
     responsive_caption_table_found: bool = false,
     discover_caption_disclosure: bool = false,
     discover_responsive_caption_table: bool = false,
@@ -4833,6 +4902,11 @@ pub const DeepTableWork = struct {
         work.entry(display, sections, preamble, references) catch {};
         return work.image_occurrence_found;
     }
+    pub fn hasVideoFigures(display: anytype, sections: anytype, preamble: anytype, references: anytype) bool {
+        var work: DeepTableWork = .{};
+        work.entry(display, sections, preamble, references) catch {};
+        return work.video_figures_found;
+    }
     pub fn hasAudioControls(display: anytype, sections: anytype, preamble: anytype, references: anytype) bool {
         var work: DeepTableWork = .{ .discover_audio_control = true };
         work.entry(display, sections, preamble, references) catch {};
@@ -4866,6 +4940,16 @@ pub const DeepTableWork = struct {
         return work.inline_group_found;
     }
     fn figure(self: *DeepTableWork, value: anytype, table_depth: usize, content_depth: usize) Error!void {
+        if (value.content == .video) {
+            if (!validVideoFigureContent(value.content.video)) return error.InvalidPresentation;
+            self.video_figures_found = true;
+            try self.take(1 + value.content.video.control.sources.len);
+            if (value.content.video.screen_max_width != null) try self.take(1);
+            if (value.content.video.layout) |layout| {
+                if (!validVideoTableCarrier(value)) return error.InvalidPresentation;
+                try self.take(try videoTableWireItems(layout.table));
+            }
+        }
         const old_clipped = self.clipped_nonstatic_ancestor;
         if (comptime @hasField(@TypeOf(value), "table_caption_layout")) {
             if (value.table_caption_layout) |layout| {
@@ -5752,6 +5836,9 @@ pub fn validFigureMediaLayout(value: FigureMediaLayout) bool {
 fn validFigureMediaContent(media: FigureMediaLayout, content: anytype) bool {
     if (!validFigureMediaLayout(media)) return false;
     return switch (content) {
+        // First video capability owns ordinary Figure geometry, not an image
+        // description anchor or the independent table-caption layout domain.
+        .video => false,
         .missing => media.vertical_align == .baseline and media.max_width == null and
             media.positioning == null and media.after == null and media.focus_outline == null,
         .image => |image| blk: {
@@ -5876,6 +5963,131 @@ pub fn validMissingFigureContent(value: anytype) bool {
     if (comptime @hasField(@TypeOf(label), "background")) if (label.background) |color| if (!isCanonicalRgb(color)) return false;
     return true;
 }
+/// Finite playback content keeps its authored File action separate from the
+/// player. This validates semantic structure only; external source/effect and
+/// current Figure style authority remain producer obligations.
+
+/// Figure10 owns geometry in complete layout states. These neutral placeholders
+/// are a canonical storage tuple, NEVER evidence of observed source geometry.
+pub fn validVideoTableCarrier(value: anytype) bool {
+    if (value.content != .video or value.content.video.layout == null or
+        value.content.video.screen_max_width != null or value.format != .thumbnail or
+        value.placement != .none or value.clear != .none or value.caption_font_scale != 1 or
+        value.caption_line_height.unit != .px or @as(u32,@bitCast(value.caption_line_height.value)) != 0 or
+        value.frame_min_width != null) return false;
+    inline for (.{ "intrinsic_size", "table_caption_layout", "block_media_layout", "caption_text_align", "map_fallback", "deferred_geometry" }) |name|
+        if (comptime @hasField(@TypeOf(value),name)) if (@field(value,name)!=null) return false;
+    if (comptime @hasField(@TypeOf(value),"standalone_source_rtl")) if (value.standalone_source_rtl) return false;
+    inline for (.{ "margins", "image_insets", "caption_padding" }) |name|
+        inline for (.{ "top", "right", "bottom", "left" }) |side| {
+            const v=@field(@field(value,name),side);
+            if (v.unit!=.px or @as(u32,@bitCast(v.value))!=0) return false;
+        };
+    inline for (.{ "frame_background", "image_background", "caption_foreground", "caption_background" }) |name| {
+        const v=@field(value,name); if (v.kind!=.transparent or v.value!=null) return false;
+    }
+    inline for (.{ "frame_border", "image_border" }) |name| {
+        const v=@field(value,name); if (v.kind!=.none or v.width!=null or v.color!=null) return false;
+    }
+    return true;
+}
+pub fn validVideoTableWireLayout(layout: VideoTableLayout.Layout) bool {
+    if (!layout.valid()) return false;
+    // Initial Figure10 does not elect positioned-container capability from its
+    // own borders. A dashed edge therefore refuses even beside other carriers.
+    for ([_]VideoTableLayout.State{layout.wide,layout.narrow}) |state| {
+        inline for (.{ "wrapper", "holder", "media", "caption" }) |name| {
+            const box=@field(state,name);
+            if (box.font.metric.language.len>128) return false;
+            inline for (.{ "top", "right", "bottom", "left" }) |side|
+                if (@field(box.paint.borders,side)==.dashed) return false;
+        }
+        if (state.caption_before==.empty_box) {
+            const box=state.caption_before.empty_box;
+            if (box.font.metric.language.len>128) return false;
+            inline for (.{ "top", "right", "bottom", "left" }) |side|
+                if (@field(box.paint.borders,side)==.dashed) return false;
+        }
+    }
+    return true;
+}
+/// Validates the complete layout before inspecting optional font records.
+pub fn videoTableWireItems(layout: VideoTableLayout.Layout) error{InvalidPresentation}!usize {
+    if (!validVideoTableWireLayout(layout)) return error.InvalidPresentation;
+    var count:usize=1; // Layout
+    for ([_]VideoTableLayout.State{layout.wide,layout.narrow}) |state| {
+        count+=38; // State, four boxes, Before, 4*(Font+metric+family), 4*(Paint+4 edges)
+        inline for (.{ "wrapper", "holder", "media", "caption" }) |name| {
+            if (@field(state,name).font.metric.font_family.?==.stack)
+                count+=@field(state,name).font.metric.font_family.?.stack.names.len;
+        }
+        if (state.caption_before==.empty_box) {
+            count+=9; // generated box + Font/metric/family + Paint/edges
+            if (state.caption_before.empty_box.font.metric.font_family.?==.stack)
+                count+=state.caption_before.empty_box.font.metric.font_family.?.stack.names.len;
+        }
+    }
+    return count;
+}
+pub fn tableVideoFigure(action:Span,control:VideoControl,layout:VideoTableLayout.Layout,
+    caption:[]const Span,caption_blocks:?[]const Block) Figure
+{
+    const zero:StyleLength=.{.unit=.px,.value=0};
+    return .{.content=.{.video=.{.action=action,.control=control,.layout=.{.table=layout}}},
+        .caption=caption,.caption_blocks=caption_blocks,.format=.thumbnail,.placement=.none,.clear=.none,
+        .margins=.all(zero),.image_insets=.all(zero),.caption_padding=.all(zero),
+        .caption_font_scale=1,.caption_line_height=zero,
+        .frame_background=.{.kind=.transparent},.frame_border=.{.kind=.none},
+        .image_background=.{.kind=.transparent},.image_border=.{.kind=.none},
+        .caption_foreground=.{.kind=.transparent},.caption_background=.{.kind=.transparent}};
+}
+
+pub fn validVideoFigureContent(value: anytype) bool {
+    if (value.layout) |layout| {
+        if (value.screen_max_width != null) return false;
+        switch (layout) { .table => |table| if (!validVideoTableWireLayout(table)) return false }
+    }
+    if (value.screen_max_width) |screen| if (!validVideoScreenMaxWidth(screen)) return false;
+    const action = value.action;
+    if (!value.control.valid() or !std.mem.eql(u8, @tagName(action.kind), "link") or
+        !std.mem.startsWith(u8, action.target, "File:") or
+        !std.mem.eql(u8, action.text, action.target[5..]) or
+        !value.control.matchesFile(action.target[5..])) return false;
+    inline for (.{ "trail", "language", "classes", "direction", "explanation" }) |field| {
+        if (comptime @hasField(@TypeOf(action), field))
+            if (@field(action, field).len != 0) return false;
+    }
+    inline for (.{ "target_fragment", "tooltip", "foreground", "background", "font_scale",
+        "font_features", "font_family", "link_paint", "inline_style", "image", "ruby",
+        "inline_padding_group", "inline_action_group", "inline_box_group", "audio_control",
+        "clipped_absolute", "pending_figure", "pending_bidi_scope", "pending_container",
+        "generated_link", "ordinary_action_script", "ordinary_action_entity",
+        "ordinary_action_origin", "action_group_focus", "action_focus",
+        "external_literal_parameter", "static_frame_entity" }) |field| {
+        if (comptime @hasField(@TypeOf(action), field))
+            if (@field(action, field) != null) return false;
+    }
+    inline for (.{ "bold", "italic", "code", "small", "superscript", "subscript", "strike", "underline" }) |field| {
+        if (comptime @hasField(@TypeOf(action), field))
+            if (@field(action, field)) return false;
+    }
+    if (comptime @hasField(@TypeOf(action), "flags"))
+        if (!std.meta.eql(action.flags, @as(@TypeOf(action.flags), .{}))) return false;
+    if (comptime @hasField(@TypeOf(action), "font_scale_basis"))
+        if (action.font_scale_basis != .context) return false;
+    if (comptime @hasField(@TypeOf(action), "role"))
+        if (action.role != .normal) return false;
+    if (comptime @hasField(@TypeOf(action), "provenance"))
+        if (action.provenance != .parsed) return false;
+    inline for (.{ "generated_diagnostic", "self_link", "image_fields_compiled", "nonfloating_image",
+        "bidi_auto_excluded", "generated_bidi_boundary", "tooltip_set", "explanation_set",
+        "foreground_set", "font_scale_set", "font_size_unknown" }) |field| {
+        if (comptime @hasField(@TypeOf(action), field))
+            if (@field(action, field)) return false;
+    }
+    return true;
+}
+
 pub fn validFigure(value: Figure) bool {
     if (value.intrinsic_size) |size| {
         if (value.content != .image or value.table_caption_layout != null or value.block_media_layout != null) return false;
@@ -5889,6 +6101,10 @@ pub fn validFigure(value: Figure) bool {
     if (value.frame_min_width) |minimum| if (!validFigureFrameMinWidth(minimum)) return false;
     if (!validFigureGeometry(value) or (value.caption_blocks != null and value.caption.len != 0)) return false;
     switch (value.content) {
+        .video => |content| return value.format == .thumbnail and value.intrinsic_size == null and
+            value.table_caption_layout == null and value.block_media_layout == null and
+            validVideoFigureContent(content) and
+            (content.layout == null or validVideoTableCarrier(value)),
         .missing => |missing| return validMissingFigureContent(missing),
         .image => |content| {
             const image_span = content.span;
@@ -6680,6 +6896,27 @@ fn blockIndexValid(indices: []const usize, block_count: usize) bool {
     return true;
 }
 
+// DPRb reuses the existing DPRa word. Only the complete real descendant
+// census contributes; Table10 state fields have their own closed capability scope.
+pub fn videoPresentationFeatures(work: DeepTableWork, body_typography: bool) u32 {
+    return (if (work.container_owner_font_found) @as(u32, 1) else 0) |
+        (if (body_typography) @as(u32, 2) else 0) |
+        (if (work.inline_box_group_found) @as(u32, 4) else 0) |
+        (if (work.image_occurrence_found) @as(u32, 32) else 0) |
+        (if (work.clipped_absolute_found) @as(u32, 128) else 0) |
+        (if (work.positioned_container_found) @as(u32, 256) else 0) |
+        (if (work.table_min_width_found) @as(u32, 512) else 0) |
+        (if (work.column_layout_found) @as(u32, 4096) else 0) |
+        (if (work.audio_control_found) @as(u32, 8192) else 0) |
+        (if (work.ruby_annotation_margins_found) @as(u32, 0x40000) else 0) |
+        (if (work.resolved_style_border_found) @as(u32, 0x100000) else 0) |
+        (if (work.responsive_container_flow_found) responsive_container_flow_wire_feature else 0) |
+        (if (work.responsive_caption_table_found) @as(u32, 0x02000000) else 0) |
+        (if (work.source_anchor_found) @as(u32, 0x08000000) else 0) |
+        (if (work.inline_destination_found) @as(u32, 0x10000000) else 0) |
+        (if (work.caption_disclosure_found) @as(u32, 0x80000000) else 0);
+}
+
 pub fn validateStored(
     a: std.mem.Allocator,
     stored: Stored,
@@ -6690,10 +6927,20 @@ pub fn validateStored(
     if (!std.mem.eql(u8, stored.schema, schema)) return error.InvalidPresentation;
     const entry = stored.entry;
     var owner_work_checked = false;
-    if (DeepTableWork.hasImageOccurrences(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or entry.body_typography != null or DeepTableWork.hasClippedAbsolutes(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasInlineBoxGroups(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasContainerOwnerFonts(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasPositionedContainers(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasTablePolicyWork(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasResolvedStyleBorders(entry.display_title, entry.sections, entry.preamble_spans, entry.references)) {
+    const video_found = DeepTableWork.hasVideoFigures(entry.display_title, entry.sections, entry.preamble_spans, entry.references);
+    if ((entry.presentation_version != null) != (entry.presentation_features != null)) return error.InvalidPresentation;
+    if (entry.presentation_version) |version|
+        if (!std.mem.eql(u8, version, "DPRb") or !video_found) return error.InvalidPresentation;
+    if (video_found or DeepTableWork.hasImageOccurrences(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or entry.body_typography != null or DeepTableWork.hasClippedAbsolutes(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasInlineBoxGroups(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasContainerOwnerFonts(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasPositionedContainers(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasTablePolicyWork(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasResolvedStyleBorders(entry.display_title, entry.sections, entry.preamble_spans, entry.references)) {
         var work: DeepTableWork = .{};
         if (entry.body_typography) |body| work.bodyTypography(body) catch return error.InvalidPresentation;
         work.entry(entry.display_title, entry.sections, entry.preamble_spans, entry.references) catch return error.InvalidPresentation;
+        if (video_found != work.video_figures_found or
+            (video_found and (work.cell_box_height_found or work.principal_viewport_found or work.inline_box_phonos_found)))
+            return error.InvalidPresentation;
+        if (entry.presentation_features) |declared|
+            if (declared != videoPresentationFeatures(work, entry.body_typography != null))
+                return error.InvalidPresentation;
         owner_work_checked = true;
     }
     if (!std.mem.eql(u8, entry.title, expected_title) or entry.kind != expected_kind) return error.InvalidPresentation;
@@ -13410,4 +13657,137 @@ test "YI authored carrier01 principal owner physical margins inclusive threshold
     table.style = .{ .width = .{ .unit = .percent, .value = 100 } }; try std.testing.expect(!validTablePrincipalOwner(table)); table.style = null;
     p.narrow.margins.right = .{ .length = .{ .unit = .px, .value = 0 } }; try std.testing.expect(!validTablePrincipalOwner(table));
     p.narrow.margins.right = .auto; p.wide.overflow_x = .auto; try std.testing.expect(!validTablePrincipalOwner(table));
+}
+
+pub const VideoTableTest = struct {
+    const M = VideoTableLayout;
+    const zero: StyleLength = .{ .unit = .px, .value = 0 };
+    const edges: StyleEdges = .all(zero);
+    const margins: ContainerMargins = .{
+        .top = .{ .length = zero }, .right = .{ .length = zero },
+        .bottom = .{ .length = zero }, .left = .{ .length = zero },
+    };
+    const paint: M.Paint = .{ .foreground = .{ .rgb = "#202122" }, .background = .transparent,
+        .borders = .all(.none) };
+    const font: M.Font = .{
+        .metric = .{ .font_scale = 1, .font_scale_basis = .normal_body, .font_normalized = true,
+            .language = "id", .font_features = .normal, .font_family = .sans_serif },
+        .direction = .ltr, .line_height = .{ .multiplier = 1.4 },
+    };
+    // Synthetic semantic fixture only, never an issued c stylesheet observation.
+    pub fn state() M.State {
+        return .{
+            .wrapper = .{ .display = .table, .collapse = .collapse, .text_align = .center,
+                .font = font, .width = .auto, .max_width = .none, .min_width = zero,
+                .box_sizing = .content_box, .margins = margins, .padding = edges,
+                .float_side = .right, .clear = .right, .paint = paint },
+            .holder = .{ .display = .@"inline", .positioning = .static_flow, .vertical_align = .baseline,
+                .font = font, .margins = edges, .padding = edges, .paint = paint,
+                .containing_width = .figure_content_box },
+            .media = .{ .display = .@"inline", .vertical_align = .baseline, .font = font,
+                .width = .auto, .height = .auto,
+                .max_width = .{ .length = .{ .unit = .percent, .value = 100 } }, .max_height = .none,
+                .box_sizing = .content_box, .containing_width = .figure_content_box, .object_fit = .fill,
+                .margins = .all(.{ .unit = .px, .value = 3 }), .padding = edges, .paint = paint },
+            .caption = .{ .display = .table_caption, .side = .bottom, .width = .auto,
+                .max_width = .none, .box_sizing = .content_box, .text_align = .start,
+                .word_break = .break_word, .overflow_wrap = .normal, .white_space = .normal,
+                .font = font, .margins = margins, .padding = edges, .paint = paint },
+            .caption_before = .{ .empty_box = .{
+                .content = .empty_string, .display = .block, .positioning = .static_flow, .resource = .none,
+                .width = .{ .unit = .px, .value = 15 }, .height = .{ .unit = .px, .value = 11 },
+                .box_sizing = .content_box, .font = font, .margins = margins, .padding = edges,
+                .float_side = .right, .clear = .none, .paint = paint,
+            } },
+        };
+    }
+    pub fn layout() M.Layout {
+        const wide = state();
+        var narrow = wide;
+        narrow.wrapper.float_side = .none;
+        narrow.wrapper.margins.left = .auto;
+        narrow.wrapper.margins.right = .auto;
+        narrow.caption_before = .absent;
+        return .{ .wide = wide, .max_width_px = 639, .narrow = narrow };
+    }
+};
+test "video table semantic states preserve table sizing and conditional empty generated box" {
+    const M = VideoTableLayout;
+    const value = VideoTableTest.layout();
+    try std.testing.expect(value.valid());
+    try std.testing.expect((try value.at(639)).caption_before == .absent);
+    try std.testing.expect((try value.at(639.001)).caption_before == .empty_box);
+    try std.testing.expect((try value.at(640)).wrapper.width == .auto);
+    try std.testing.expect((try value.at(639)).wrapper.clear == .right);
+    try std.testing.expect((try value.at(639)).wrapper.margins.left == .auto);
+    try std.testing.expectError(error.InvalidPresentation, value.at(std.math.nan(f64)));
+    try std.testing.expectError(error.InvalidPresentation, value.at(-1));
+    try std.testing.expect(!M.sameExceptWrapperBand(value.wide, value.narrow));
+    const difference = value.difference();
+    try std.testing.expect(difference.wrapper and difference.caption_before);
+    try std.testing.expect(!difference.holder and !difference.media and !difference.caption);
+    try std.testing.expect(value.matches(639, value.wide, value.narrow));
+    try std.testing.expect(!value.matches(640, value.wide, value.narrow));
+    var changed = value.narrow;
+    changed.media.max_width = .none;
+    try std.testing.expect(!value.matches(639, value.wide, changed));
+    changed = value.narrow;
+    changed.media.height = .{ .length = .{ .unit = .px, .value = 141 } };
+    try std.testing.expect(!value.matches(639, value.wide, changed));
+    changed = value.narrow;
+    changed.caption.font.metric.font_scale = 0.884;
+    try std.testing.expect(!value.matches(639, value.wide, changed));
+    changed = value.wide;
+    changed.caption_before.empty_box.paint.background = .{ .rgb = "#ffffff" };
+    try std.testing.expect(!value.matches(639, changed, value.narrow));
+    changed = value.wide;
+    changed.caption_before.empty_box.width.value = 14;
+    try std.testing.expect(!value.matches(639, changed, value.narrow));
+    changed = value.wide;
+    changed.wrapper.float_side = .none;
+    changed.wrapper.margins.left = .auto;
+    try std.testing.expect(M.sameExceptWrapperBand(value.wide, changed));
+    changed.media.max_width = .none;
+    try std.testing.expect(!M.sameExceptWrapperBand(value.wide, changed));
+    changed = value.wide;
+    changed.holder.font.metric.font_scale_basis = .context;
+    try std.testing.expect(!M.validState(changed));
+    changed = value.wide;
+    changed.caption.padding.left.value = std.math.inf(f32);
+    try std.testing.expect(!M.validState(changed));
+    changed = value.wide;
+    changed.media.height = .{ .length = .{ .unit = .percent, .value = 100 } };
+    try std.testing.expect(!M.validState(changed));
+}
+test "video table semantic JSON rejects missing states unknown paint resource and implicit fonts" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    const M = VideoTableLayout;
+    const model = VideoTableTest.layout();
+    const json = try std.json.Stringify.valueAlloc(a, model, .{});
+    const decoded = try std.json.parseFromSliceLeaky(M.Layout, a, json, .{});
+    try std.testing.expect(@import("video_table_layout.zig").same(M.Layout, model, decoded));
+
+    var value = try std.json.parseFromSliceLeaky(std.json.Value, a, json, .{});
+    _ = value.object.swapRemove("narrow");
+    try std.testing.expectError(error.MissingField,
+        std.json.parseFromValueLeaky(M.Layout, a, value, .{}));
+    value = try std.json.parseFromSliceLeaky(std.json.Value, a, json, .{});
+    try value.object.put(a, "narrow", .null);
+    try std.testing.expectError(error.UnexpectedToken,
+        std.json.parseFromValueLeaky(M.Layout, a, value, .{}));
+    value = try std.json.parseFromSliceLeaky(std.json.Value, a, json, .{});
+    try value.object.put(a, "following_rules", .{ .array = std.json.Array.init(a) });
+    try std.testing.expectError(error.UnknownField,
+        std.json.parseFromValueLeaky(M.Layout, a, value, .{ .ignore_unknown_fields = true }));
+    value = try std.json.parseFromSliceLeaky(std.json.Value, a, json, .{});
+    const before = &value.object.getPtr("wide").?.object.getPtr("caption_before").?.object.getPtr("empty_box").?.object;
+    try before.put(a, "resource", .{ .string = "magnify_clip_ltr_v1" });
+    try std.testing.expectError(error.InvalidEnumTag,
+        std.json.parseFromValueLeaky(M.Layout, a, value, .{}));
+    value = try std.json.parseFromSliceLeaky(std.json.Value, a, json, .{});
+    const caption = &value.object.getPtr("wide").?.object.getPtr("caption").?.object;
+    _ = caption.swapRemove("font");
+    try std.testing.expectError(error.MissingField,
+        std.json.parseFromValueLeaky(M.Layout, a, value, .{}));
 }

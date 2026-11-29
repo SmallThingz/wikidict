@@ -2972,7 +2972,7 @@ fn checkLayoutGridRecord(h: *Harness, title: []const u8, value: encoder.presenta
         fn figure(harness: *Harness, value_figure: encoder.presentation_types.Figure, all: *std.ArrayList(u8), counts: *[6]usize, wanted: []const []const u8) anyerror!void {
             const content = switch (value_figure.content) {
                 .image => |image| image,
-                .missing => return error.MissingLayoutFigureImage,
+                .missing, .video => return error.MissingLayoutFigureImage,
             };
             const image = content.span.image orelse return error.MissingLayoutFigureImage;
             try harness.require(std.mem.eql(u8, image.file, "Cat.jpg") and image.width_px == 250 and image.height_px == null and

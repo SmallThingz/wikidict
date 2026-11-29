@@ -1,4 +1,6 @@
+import {readVideoTableLayout,neutralVideoTableFigure,validateVideoTableFigure} from './video-table-layout.js';
 import {validateFontFamily} from './font-family.js';
+import {validateVideoHeader,validateVideoContent,validateVideoEntry} from './video-content.js';
 // WIKBLB08 contains compiled semantic pages or typed DAL1 redirect envelopes.
 // A leading U+FEFF belongs to a compiled title or field, not a file BOM.
 import {validateDescriptionBody,validateDarkForeground,validateContainerBlock,validateCellMetrics,validateRuby,validateRubyOwner,validateRubySpan,validateActionGroupSpan,validateInlineBoxSpan,validateFigureIntrinsicSize,validateClippedSpan,validateAudioControl,validateWrappedHeading,validateTableDisclosure} from './validate.js';
@@ -31,13 +33,13 @@ const supportedWideFeatures=features=>(features&wideOnlyFeatures)!==0&&
   (features&~(0x2184|columnLayoutFeature|imageOccurrenceFeature|containerOwnerFontFeature|wideOnlyFeatures))===0&&
   (!(features&resolvedBorderFeature)||!!(features&0x100))&&
   (!(features&containerOwnerFontFeature)||!!(features&sourceAnchorFeature)&&!!(features&0x100));
-const magicStrings = new Set('23456789ABCDEFGHIJKLMPSVYZac'.split('').map(version=>'DPR'+version));
+const magicStrings = new Set('23456789ABCDEFGHIJKLMPSVYZabc'.split('').map(version=>'DPR'+version));
 const require = (ok, message='Invalid compiled dictionary') => { if (!ok) throw Error(message); };
 function presentationHeaderSize(magic) {
   if (magic === 'DPRY') return 5;
   if (magic === 'DPRZ') return 6;
   if (magic === 'DPRa') return 8;
-  if (magic === 'DPRc') return 9;
+  if (magic === 'DPRc' || magic === 'DPRb') return 9;
   return 4;
 }
 
@@ -56,6 +58,7 @@ function presentationFeatures(magic, header) {
   }
   const flags = view.getUint32(4, true);
   const unsupported = flags&sourceAnchorFeature?'Unsupported wide presentation features':'Unsupported responsive presentation features';
+  if(magic==='DPRb')return validateVideoHeader(flags,header[8]);
   if(magic==='DPRc'){
     const census=header[8];
     require(census!==0&&(census&~7)===0,'Invalid authored table feature word');
@@ -108,6 +111,7 @@ export function decode(bytes, metadata) {
   const rgb=()=>{if(!presence())return null;const value=string();require(value.length===7&&/^#[0-9a-f]{6}$/.test(value));return value;};
   const audioSpans=[], authoredPhonosChildren=new WeakSet();
   let phonosBoxEnabled=false,phonosBoxCount=0;
+  let videoFiguresEnabled=false,videoFigureCount=0;
   let namedSpanFontsEnabled=false,namedSpanFontCount=0;
   const namedSpanFontFamily=()=>{
     const kind=tag(['sans_serif','stack']);
@@ -589,17 +593,48 @@ export function decode(bytes, metadata) {
   };
   const figureColor=()=>{const kind=tag(['native_theme','transparent','rgb']);if(kind!=='rgb')return {kind};const value=string();require(/^#[0-9a-f]{6}$/.test(value));return {kind,value};};
   const figureBorder=()=>{const kind=tag(['none','solid']);return kind==='none'?{kind}:{kind,width:styleLength(),color:figureColor()};};
+  const videoControl=()=>{
+    charge();
+    const videoString=()=>{const n=u32();require(n>0&&n<=4096,'Invalid video string length');return text(n);};
+    const control={width_px:u32(),height_px:u32(),requested:{start_ms:u32(),end_ms:u32()},observed:{start_ms:u32(),end_ms:u32()},poster_url:videoString()};
+    const n=count(20);require(n>=1&&n<=8,'Invalid video source count');
+    control.sources=Array.from({length:n},()=>({url:videoString(),mime:videoString(),transcode_key:videoString(),width_px:u32(),height_px:u32()}));
+    return control;
+  };
   const figure=tableDepth=>{
     const figureTag=byte();
     if(figureTag===0)return null;
-    require(figureTag===1||figureTag===8);
+    if(figureTag===10){
+      require(videoFiguresEnabled,'Table video requires DPRb');charge();
+      const action=spanValue(),value=neutralVideoTableFigure();
+      value.caption=spans();
+      if(presence()){require(value.caption.length===0);value.caption_blocks=content(()=>list(blockMinimum(),()=>block(tableDepth)));}
+      const control=videoControl();
+      const layout=readVideoTableLayout({byte,u32,f32,charge,string:maximum=>{const n=u32();require(n<=maximum,'Video table string exceeds bound');return text(n);}});
+      value.video_content={action,control,layout};
+      validateVideoContent(value.video_content);validateVideoTableFigure(value);videoFigureCount++;return value;
+    }
+    require(figureTag===1||figureTag===8||(figureTag===9&&videoFiguresEnabled),'Unsupported figure discriminator');
     require(bytes.length-p>=123);
     const value={format:tag(['thumbnail','framed']),placement:tag(['none','center','float_left','float_right']),clear:tag(['none','left','right','both']),margins:edges(),image_insets:edges(),caption_padding:edges(),caption_font_scale:f32(),caption_line_height:styleLength(),frame_background:figureColor(),frame_border:figureBorder(),image_background:figureColor(),image_border:figureBorder(),caption_foreground:figureColor(),caption_background:figureColor()};
-    require(Number.isFinite(value.caption_font_scale)&&value.caption_font_scale>=0);charge();value.image_span=spanValue();value.caption=spans();
+    require(figureTag!==9||value.format==='thumbnail','Video figure requires thumbnail format');
+    require(Number.isFinite(value.caption_font_scale)&&value.caption_font_scale>=0);charge();
+    const action=spanValue();
+    if(figureTag!==9)value.image_span=action;
+    value.caption=spans();
     if(presence()){require(value.caption.length===0);value.caption_blocks=content(()=>list(blockMinimum(),()=>block(tableDepth)));}
     if(presence())value.caption_text_align=tag(['left','center','right']);
-    value.sizing=tag(['intrinsic','original_width_with_height_bound','requested_fit','requested_fit_cap_original_width']);
+    if(figureTag!==9)value.sizing=tag(['intrinsic','original_width_with_height_bound','requested_fit','requested_fit_cap_original_width']);
     if(presence()){value.frame_min_width=styleLength();require(value.frame_min_width.unit==='px');}
+    if(figureTag===9){
+      const control=videoControl();
+      value.video_content={action,control};
+      if(presence()){
+        charge();value.video_content.screen_max_width={max_width_px:u32(),float_side:tag(['none','left','right']),margins:containerMargins(),clear:tag(['none','left','right','both'])};
+      }
+      validateVideoContent(value.video_content);videoFigureCount++;
+      return value;
+    }
     if(figureTag===8){
       value.intrinsic_size={width_px:u32(),height_px:u32()};
       validateFigureIntrinsicSize(value);
@@ -686,7 +721,7 @@ export function decode(bytes, metadata) {
     }
     // Historical blocks can carry inert anchor metadata. The extended writers
     // require an advertised, validated source owner for a nonheading destination.
-    if((magic==='DPRY'||magic==='DPRZ'||magic==='DPRa'||magic==='DPRc')&&kind!=='heading'&&(value.anchor||value.anchor_fallback)){
+    if((magic==='DPRY'||magic==='DPRZ'||magic==='DPRa'||magic==='DPRb'||magic==='DPRc')&&kind!=='heading'&&(value.anchor||value.anchor_fallback)){
       require(sourceAnchorsEnabled,'Nonheading anchor without source anchor feature');
       validateSourceAnchor(value,sectionRoot);sourceAnchorCount++;
     }
@@ -706,17 +741,18 @@ export function decode(bytes, metadata) {
   const contentContext=value=>['list_item','definition','example','quotation','term','list_detail','indent'].includes(value.kind)||(value.kind==='paragraph'&&value.depth===0&&value.path==='');
   const magic=text(4);
   namedSpanFontsEnabled=magic==='DPRP';
+  videoFiguresEnabled=magic==='DPRb';
   require(magicStrings.has(magic),'Dictionary contains uncompiled records');
   const headerSize = presentationHeaderSize(magic);
   const features = headerSize > 4 ? presentationFeatures(magic, bytes) : 0;
   advance(headerSize - 4);
   if(magic==='DPRc'){cellBoxHeightsEnabled=!!(bytes[8]&1);principalViewportsEnabled=!!(bytes[8]&2);phonosBoxEnabled=!!(bytes[8]&4);}
-  tableCaptionDisclosureEnabled=magic==='DPRa'&&!!(features&tableCaptionDisclosureFeature);
+  tableCaptionDisclosureEnabled=(magic==='DPRa'||magic==='DPRb')&&!!(features&tableCaptionDisclosureFeature);
   if(magic==='DPRY'){
     inlineBoxGroups=!!(features&4);clippedEnabled=!!(features&128);
     imageOccurrences=!!(features&imageOccurrenceFeature);
   }
-  if(magic==='DPRZ'||magic==='DPRa'||magic==='DPRc'){
+  if(magic==='DPRZ'||magic==='DPRa'||magic==='DPRb'||magic==='DPRc'){
     responsiveFlowEnabled=!!(features&responsiveFlowFeature);
     sourceAnchorsEnabled=!!(features&sourceAnchorFeature);
     inlineDestinationsEnabled=!!(features&inlineDestinationFeature);
@@ -726,12 +762,13 @@ export function decode(bytes, metadata) {
     columnLayoutEnabled=!!(features&columnLayoutFeature);
     clippedEnabled=!!(features&128);
     positionedHeadings=!!(features&0x100);
-    disclosureButtonsEnabled=magic==='DPRa'&&positionedHeadings&&!!(features&resolvedBorderFeature);
+    disclosureButtonsEnabled=(magic==='DPRa'||magic==='DPRb')&&positionedHeadings&&!!(features&resolvedBorderFeature);
     inlineBoxGroups=!!(features&4);
     containerOwnerFonts=!!(features&containerOwnerFontFeature);
   }
-  actionGroupsEnabled=['DPRV','DPRY','DPRZ','DPRa','DPRc'].includes(magic);rubyEnabled=magic==='DPRS'||actionGroupsEnabled;containerFonts=magic==='DPRM'||namedSpanFontsEnabled||rubyEnabled;containers=magic==='DPRL'||containerFonts;inlineTableStyles=magic==='DPRK'||containers;rich=magic==='DPRJ'||inlineTableStyles;blockGeometry=magic==='DPRI'||rich;tooltips=magic==='DPRH'||blockGeometry;dynamicCatalogue=magic==='DPRG'||tooltips;componentTargets=magic==='DPRF'||dynamicCatalogue;aligned=magic==='DPRE'||componentTargets;imageBorder=magic==='DPRD'||aligned;referenceBlocks=magic==='DPRC'||imageBorder;based=magic==='DPRB'||referenceBlocks;scaled=magic==='DPRA'||based;referenceItems=magic==='DPR9'||scaled;ordered=magic==='DPR8'||referenceItems;nested=magic==='DPR7'||ordered;if(nested)budget=1<<20;painted=magic==='DPR6'||nested;anchored=magic==='DPR5'||painted;colored=magic==='DPR4'||anchored;explained=magic!=='DPR2';
+  actionGroupsEnabled=['DPRV','DPRY','DPRZ','DPRa','DPRb','DPRc'].includes(magic);rubyEnabled=magic==='DPRS'||actionGroupsEnabled;containerFonts=magic==='DPRM'||namedSpanFontsEnabled||rubyEnabled;containers=magic==='DPRL'||containerFonts;inlineTableStyles=magic==='DPRK'||containers;rich=magic==='DPRJ'||inlineTableStyles;blockGeometry=magic==='DPRI'||rich;tooltips=magic==='DPRH'||blockGeometry;dynamicCatalogue=magic==='DPRG'||tooltips;componentTargets=magic==='DPRF'||dynamicCatalogue;aligned=magic==='DPRE'||componentTargets;imageBorder=magic==='DPRD'||aligned;referenceBlocks=magic==='DPRC'||imageBorder;based=magic==='DPRB'||referenceBlocks;scaled=magic==='DPRA'||based;referenceItems=magic==='DPR9'||scaled;ordered=magic==='DPR8'||referenceItems;nested=magic==='DPR7'||ordered;if(nested)budget=1<<20;painted=magic==='DPR6'||nested;anchored=magic==='DPR5'||painted;colored=magic==='DPR4'||anchored;explained=magic!=='DPR2';
   const entry={...metadata,presentation_version:magic,display_title:spans(),sections:list(anchored?17:9,()=>({level:byte(),title:string(),anchor:anchored?string():'',anchor_fallback:anchored?string():'',blocks:list(blockMinimum(),()=>block(0,null,true))})),preamble_spans:spans()};
+  if(videoFiguresEnabled)entry.presentation_features=features;
   const childPath=(values,root)=>{
     const n=count(4);require(n<=16);let value=values[root];const path=[];
     for(let i=0;i<n;i++){const box=value.description_body?.box??value.container;require(box);const child=index(box.blocks.length);path.push(child);value=box.blocks[child];}
@@ -813,12 +850,12 @@ export function decode(bytes, metadata) {
     }
     if(clippedEnabled)require(clipCount>0,'Missing clipped absolute payload');
     if(inlineBoxGroups)require(boxCount>0,'Missing inline box payload');
-    else if(!namedSpanFontsEnabled&&!clippedEnabled&&!audioEnabled&&!positionedHeadings&&!columnLayoutEnabled&&!imageOccurrences&&!responsiveFlowEnabled&&!sourceAnchorsEnabled&&!inlineDestinationsEnabled&&!responsiveCaptionTablesEnabled&&!cellBoxHeightsEnabled&&!principalViewportsEnabled&&!tableCaptionDisclosureEnabled)require(actionGroupsEnabled?actionGroupCount>0:rubyCount>0,actionGroupsEnabled?'DPRV requires inline action payload':'DPRS requires ruby payload');
+    else if(!videoFiguresEnabled&&!namedSpanFontsEnabled&&!clippedEnabled&&!audioEnabled&&!positionedHeadings&&!columnLayoutEnabled&&!imageOccurrences&&!responsiveFlowEnabled&&!sourceAnchorsEnabled&&!inlineDestinationsEnabled&&!responsiveCaptionTablesEnabled&&!cellBoxHeightsEnabled&&!principalViewportsEnabled&&!tableCaptionDisclosureEnabled)require(actionGroupsEnabled?actionGroupCount>0:rubyCount>0,actionGroupsEnabled?'DPRV requires inline action payload':'DPRS requires ruby payload');
   }
-  const images=[];
+  const images=[];let inspectedVideo=0;
   const inspect=values=>{for(const span of values||[])if(span.image)images.push(span.image);};
   const inspectTable=value=>{inspect(value.caption);if(value.caption_blocks)inspectBlocks(value.caption_blocks);for(const row of value.rows)for(const cell of row.cells){inspect(cell.spans);if(cell.blocks)inspectBlocks(cell.blocks);if(cell.nested_table)inspectTable(cell.nested_table);}};
-  const inspectFigure=value=>{inspect([value.image_span]);inspect(value.caption);if(value.caption_blocks)inspectBlocks(value.caption_blocks);};
+  const inspectFigure=value=>{if(value.video_content){inspectedVideo++;inspect([value.video_content.action]);}else inspect([value.image_span]);inspect(value.caption);if(value.caption_blocks)inspectBlocks(value.caption_blocks);};
   const inspectFlow=parts=>{for(const part of parts){inspect(part.spans);if(part.figure)inspectFigure(part.figure);if(part.scope)inspectFlow(part.scope.parts);}};
   const inspectBlocks=values=>{for(const value of values){inspect(value.spans);if(value.table)inspectTable(value.table);if(value.figure)inspectFigure(value.figure);if(value.flow)inspectFlow(value.flow);const box=value.description_body?.box??value.container;if(box)inspectBlocks(box.blocks);}};
   inspect(entry.display_title);inspect(entry.preamble_spans);for(const section of entry.sections)inspectBlocks(section.blocks);for(const ref of entry.references){inspect(ref.spans);if(ref.blocks)inspectBlocks(ref.blocks);}
@@ -830,6 +867,8 @@ export function decode(bytes, metadata) {
     for(const item of catalogue.values())Object.freeze(item);
     for(const image of images){const item=catalogue.get(image.file);require(item?.multiplicity===1&&item.kind==='image','Invalid inline image catalog identity');}
   }
+  require(videoFiguresEnabled===(videoFigureCount>0)&&inspectedVideo===videoFigureCount,'Invalid video figure census');
+  if(videoFiguresEnabled)validateVideoEntry(entry);
   require(p===bytes.length,'Trailing presentation data');return entry;
 }
 

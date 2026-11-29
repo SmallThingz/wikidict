@@ -12459,6 +12459,7 @@ const RetainedNounSemanticProjection = struct {
     }
     fn figure(a: A, input: T.Figure) Error!wiki.Figure {
         const content: wiki.FigureContent = switch (input.content) {
+            .video => return error.InvalidProjection,
             .image => |item| .{ .image = .{ .span = try span(item.span), .sizing = item.sizing } },
             .missing => |item| .{ .missing = .{ .label = try span(item.label), .width = item.width, .line_height = item.line_height, .link_paint = item.link_paint } },
         };

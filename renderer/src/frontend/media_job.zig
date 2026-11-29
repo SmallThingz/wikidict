@@ -4,14 +4,16 @@
 
 const std = @import("std");
 const A = std.mem.Allocator;
+const reader_media = @import("reader_media.zig");
 
 pub const Request = union(enum) {
     speech: struct { word: []const u8, language: []const u8 },
+    video: struct { root: []const u8, action: reader_media.VideoAction },
     media: struct { root: []const u8, edition_scope: ?[]const u8, file: []const u8, image: bool, cache_mb: usize },
 };
 pub const Kind = std.meta.Tag(Request);
 pub const Result = struct { kind: Kind, err: ?anyerror = null };
-pub const Job = JobFor(@import("reader_media.zig"));
+pub const Job = JobFor(reader_media);
 
 fn JobFor(comptime media: type) type {
     return struct {
@@ -80,6 +82,10 @@ fn JobFor(comptime media: type) type {
                     .word = try a.dupe(u8, s.word),
                     .language = try a.dupe(u8, s.language),
                 } },
+                .video => |v| .{ .video = .{
+                    .root = try a.dupe(u8, v.root),
+                    .action = v.action.withUrl(try a.dupe(u8, v.action.url())),
+                } },
                 .media => |m| .{ .media = .{
                     .root = try a.dupe(u8, m.root),
                     .edition_scope = if (m.edition_scope) |scope| try a.dupe(u8, scope) else null,
@@ -105,6 +111,7 @@ fn JobFor(comptime media: type) type {
             try io.checkCancel();
             switch (request) {
                 .speech => |s| try media.speak(io, a, s.word, s.language),
+                .video => |v| try media.openVideo(io, a, v.root, v.action),
                 .media => |m| try media.open(io, a, m.root, m.edition_scope, m.file, m.image, m.cache_mb),
             }
         }
@@ -135,6 +142,13 @@ const Probe = struct {
         try wait(io);
         if (std.mem.eql(u8, word, "fail")) return error.FixtureFailure;
         if (!std.mem.eql(u8, word, "word") or !std.mem.eql(u8, language, "lang")) return error.BadSnapshot;
+    }
+
+    fn openVideo(io: std.Io, _: A, root: []const u8, action: reader_media.VideoAction) !void {
+        try wait(io);
+        if (!std.mem.eql(u8, root, "root") or action != .play or
+            !std.mem.eql(u8, action.play.url, "video-url") or action.play.start_ms != 1000 or action.play.end_ms != 1817)
+            return error.BadSnapshot;
     }
 
     fn open(io: std.Io, _: A, root: []const u8, edition_scope: ?[]const u8, file: []const u8, image: bool, cache_mb: usize) !void {
@@ -285,4 +299,22 @@ test "edition-bound media job owns copies through successful completion and canc
     job.cancel(io);
     try std.testing.expect(Probe.media_canceled.load(.acquire));
     try std.testing.expect(!Probe.active.load(.acquire) and job.kind() == null);
+}
+
+test "video job owns URL and retains the observed clip bounds" {
+    const io = std.testing.io;
+    const a = std.testing.allocator;
+    var job: ProbeJob = .{};
+    defer job.deinit(io);
+    Probe.reset();
+    var url = "video-url".*;
+    try job.start(io, a, .{ .video = .{ .root = "root", .action = .{ .play = .{
+        .url = &url, .start_ms = 1000, .end_ms = 1817,
+    } } } });
+    try waitForProbe(io);
+    @memset(&url, 'x');
+    Probe.released.store(true, .release);
+    const done = try waitForResult(&job, io);
+    try std.testing.expectEqual(Kind.video, done.kind);
+    try std.testing.expect(done.err == null);
 }

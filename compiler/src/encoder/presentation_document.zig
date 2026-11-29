@@ -51,6 +51,7 @@ pub const nativeSourceClassProofAlloc = compiler.nativeSourceClassProofAlloc;
 pub const nativeSourceClassRangeCurrent = compiler.nativeSourceClassRangeCurrent;
 pub const ParserOutputRange = struct {
     timed_audio: ?compiler.SelectedTimedAudio = null,
+    selected_video: ?compiler.SelectedVideoFigure = null,
     definition_original: ?[]const u8 = null,
     nav_head_run_start: ?usize = null,
     definition_run_start: ?usize = null,
@@ -1212,6 +1213,12 @@ const ValidateCompilerSpans = struct {
         if (!types.validFigureGeometry(value) or value.deferred_geometry != null or content_span.pending_figure != null or content_span.pending_bidi_scope != null or content_span.pending_container != null or
             (value.caption_blocks != null and value.caption.len != 0)) return error.UncompiledPresentation;
         switch (value.content) {
+            .video => |content| {
+                if (value.format != .thumbnail or value.intrinsic_size != null or value.map_fallback != null or
+                    value.table_caption_layout != null or value.block_media_layout != null or
+                    !types.validVideoFigureContent(content) or
+                    (content.layout != null and !types.validVideoTableCarrier(value))) return error.UncompiledPresentation;
+            },
             .image => |content| {
                 const image = content.span.image orelse return error.UncompiledPresentation;
                 if (content.span.text.len != 0 or !types.validFigureSizingContext(value.format, content.sizing, image.width_px, image.height_px)) return error.UncompiledPresentation;
@@ -1493,6 +1500,19 @@ fn bindFragmentTextClassScope(renderer: *compiler.Renderer, fragment: SourceFrag
             }
         }
     }
+    renderer.selected_video = null;
+    if (fragmentContentRoot(fragment, tracked) == .parser_output and !tracked.lost_missing_range and tracked.generated_source == null) {
+        if (fragment.parser_output_range.?.selected_video) |selected| {
+            if (selected.offsetIn(fragment.source)) |offset| {
+                const token = tracked.bytes[offset..][0..selected.source.len];
+                if (std.mem.eql(u8, token, selected.source)) {
+                    var bound = selected;
+                    bound.source = token;
+                    renderer.selected_video = bound;
+                }
+            }
+        }
+    }
     renderer.wrapped_heading_source = null;
     renderer.selected_inline_fragment = null;
     renderer.selected_phonos_source = null;
@@ -1704,17 +1724,23 @@ fn completeActionFocus(renderer: *compiler.Renderer, work: Work) !void {
 const CompleteSelectedTimedAudio = struct {
     fn block(_: *@This(), _: *compiler.Block) error{}!void {}
     fn spans(_: *@This(), values: []const compiler.Span) anyerror!void {
-        for (values) |span| if (span.selected_timed_audio_completion) |completed| {
-            if (completed.*) return error.TimedAudioObservationDuplicated;
-            completed.* = true;
-        };
+        for (values) |span| {
+            if (span.selected_timed_audio_completion) |completed| {
+                if (completed.*) return error.TimedAudioObservationDuplicated;
+                completed.* = true;
+            }
+            if (span.selected_video_completion) |completed| {
+                if (completed.*) return error.VideoObservationDuplicated;
+                completed.* = true;
+            }
+        }
     }
 };
 
 fn completeSelectedTimedAudio(work: Work, fragments: []const SourceFragment) !void {
     for (fragments) |fragment| {
         const range = fragment.parser_output_range orelse continue;
-        if (range.timed_audio == null) continue;
+        if (range.timed_audio == null and range.selected_video == null) continue;
         var context: CompleteSelectedTimedAudio = .{};
         var walk: CompilerWalk = .{};
         for (work.sections) |section| try walk.blocks(&context, section.blocks, 0);

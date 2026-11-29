@@ -55,6 +55,8 @@ const audio_control_feature: u16 = 8192;
 const z_high_features: u16 = positioned_containers_feature | table_min_width_feature | column_layout_feature | audio_control_feature;
 const positioned_containers_features: u16 = owner_geometry_features | z_high_features;
 pub const resolved_style_borders_magic = "DPRa";
+/// Closed video Figure capability; DPRc authored carriers are excluded.
+pub const video_figures_magic = "DPRb";
 /// Authored cell height, table principal viewport and ordinary Phonos box envelope.
 pub const authored_presentation_magic = "DPRc";
 // Older headers retain their own independent feature masks.
@@ -151,6 +153,7 @@ const no_index: u32 = std.math.maxInt(u32);
 const Encoder = struct {
     // Exact authored-envelope capability for an ordinary Phonos box.
     inline_box_audio_capability: bool = false,
+    video_figures_enabled: bool = false,
     allow_box_phonos_child: bool = false,
     a: A,
     version: Version = .plain,
@@ -998,8 +1001,171 @@ const Encoder = struct {
         if (self.remaining_items == 0) return error.PresentationTooLarge;
         self.remaining_items -= 1;
     }
+    fn videoScreen(self: *Encoder, screen: ?types.VideoScreenMaxWidth) !void {
+        if (!self.video_figures_enabled) return error.InvalidPresentation;
+        try self.byte(@intFromBool(screen != null));
+        if (screen) |value| {
+            if (!types.validVideoScreenMaxWidth(value)) return error.InvalidPresentation;
+            try self.chargeFigureContent();
+            try self.writeU32(value.max_width_px);
+            try self.enumByte(types.ContainerFloatOverride, value.float_side);
+            try self.containerMargins(value.margins);
+            try self.enumByte(types.FigureClear, value.clear);
+        }
+    }
+    fn videoControl(self: *Encoder, control: types.VideoControl) !void {
+        if (!self.video_figures_enabled or !control.valid()) return error.InvalidPresentation;
+        try self.chargeFigureContent(); // the Control record, independently of its action Span
+        try self.writeU32(control.width_px); try self.writeU32(control.height_px);
+        try self.writeU32(control.requested.start_ms); try self.writeU32(control.requested.end_ms);
+        try self.writeU32(control.observed.start_ms); try self.writeU32(control.observed.end_ms);
+        try self.string(control.poster_url);
+        try self.count(control.sources.len);
+        for (control.sources) |source| {
+            try self.string(source.url); try self.string(source.mime); try self.string(source.transcode_key);
+            try self.writeU32(source.width_px); try self.writeU32(source.height_px);
+        }
+    }
+    fn videoTablePaint(self:*Encoder,value:types.VideoTableLayout.Paint) error{OutOfMemory,InvalidPresentation,PresentationTooLarge,UncompiledTemplate}!void {
+        try self.chargeFigureContent();
+        try self.containerColor(value.foreground);
+        try self.containerColor(value.background);
+        try self.videoTableBorders(value.borders);
+    }
+    fn videoTableWrapper(self:*Encoder,value:types.VideoTableLayout.Wrapper) error{OutOfMemory,InvalidPresentation,PresentationTooLarge,UncompiledTemplate}!void {
+        try self.chargeFigureContent();
+        try self.enumByte(@FieldType(types.VideoTableLayout.Wrapper,"display"),value.display);
+        try self.enumByte(@FieldType(types.VideoTableLayout.Wrapper,"collapse"),value.collapse);
+        try self.enumByte(@FieldType(types.VideoTableLayout.Wrapper,"text_align"),value.text_align);
+        try self.videoTableFont(value.font);
+        try self.videoTableDimension(value.width);
+        try self.videoTableLimit(value.max_width);
+        try self.styleLength(value.min_width);
+        try self.enumByte(@FieldType(types.VideoTableLayout.Wrapper,"box_sizing"),value.box_sizing);
+        try self.containerMargins(value.margins);
+        try self.styleEdges(value.padding);
+        try self.enumByte(@FieldType(types.VideoTableLayout.Wrapper,"float_side"),value.float_side);
+        try self.enumByte(@FieldType(types.VideoTableLayout.Wrapper,"clear"),value.clear);
+        try self.videoTablePaint(value.paint);
+    }
+    fn videoTableHolder(self:*Encoder,value:types.VideoTableLayout.Holder) error{OutOfMemory,InvalidPresentation,PresentationTooLarge,UncompiledTemplate}!void {
+        try self.chargeFigureContent();
+        try self.enumByte(@FieldType(types.VideoTableLayout.Holder,"display"),value.display);
+        try self.enumByte(@FieldType(types.VideoTableLayout.Holder,"positioning"),value.positioning);
+        try self.enumByte(@FieldType(types.VideoTableLayout.Holder,"vertical_align"),value.vertical_align);
+        try self.videoTableFont(value.font);
+        try self.styleEdges(value.margins);
+        try self.styleEdges(value.padding);
+        try self.videoTablePaint(value.paint);
+        try self.enumByte(@FieldType(types.VideoTableLayout.Holder,"containing_width"),value.containing_width);
+    }
+    fn videoTableMedia(self:*Encoder,value:types.VideoTableLayout.Media) error{OutOfMemory,InvalidPresentation,PresentationTooLarge,UncompiledTemplate}!void {
+        try self.chargeFigureContent();
+        try self.enumByte(@FieldType(types.VideoTableLayout.Media,"display"),value.display);
+        try self.enumByte(@FieldType(types.VideoTableLayout.Media,"vertical_align"),value.vertical_align);
+        try self.videoTableFont(value.font);
+        try self.videoTableDimension(value.width);
+        try self.videoTableDimension(value.height);
+        try self.videoTableLimit(value.max_width);
+        try self.videoTableLimit(value.max_height);
+        try self.enumByte(@FieldType(types.VideoTableLayout.Media,"box_sizing"),value.box_sizing);
+        try self.enumByte(@FieldType(types.VideoTableLayout.Media,"containing_width"),value.containing_width);
+        try self.enumByte(@FieldType(types.VideoTableLayout.Media,"object_fit"),value.object_fit);
+        try self.styleEdges(value.margins);
+        try self.styleEdges(value.padding);
+        try self.videoTablePaint(value.paint);
+    }
+    fn videoTableCaption(self:*Encoder,value:types.VideoTableLayout.Caption) error{OutOfMemory,InvalidPresentation,PresentationTooLarge,UncompiledTemplate}!void {
+        try self.chargeFigureContent();
+        try self.enumByte(@FieldType(types.VideoTableLayout.Caption,"display"),value.display);
+        try self.enumByte(@FieldType(types.VideoTableLayout.Caption,"side"),value.side);
+        try self.videoTableDimension(value.width);
+        try self.videoTableLimit(value.max_width);
+        try self.enumByte(@FieldType(types.VideoTableLayout.Caption,"box_sizing"),value.box_sizing);
+        try self.enumByte(@FieldType(types.VideoTableLayout.Caption,"text_align"),value.text_align);
+        try self.enumByte(@FieldType(types.VideoTableLayout.Caption,"word_break"),value.word_break);
+        try self.enumByte(@FieldType(types.VideoTableLayout.Caption,"overflow_wrap"),value.overflow_wrap);
+        try self.enumByte(@FieldType(types.VideoTableLayout.Caption,"white_space"),value.white_space);
+        try self.videoTableFont(value.font);
+        try self.containerMargins(value.margins);
+        try self.styleEdges(value.padding);
+        try self.videoTablePaint(value.paint);
+    }
+    fn videoTableEmptyGeneratedBox(self:*Encoder,value:types.VideoTableLayout.EmptyGeneratedBox) error{OutOfMemory,InvalidPresentation,PresentationTooLarge,UncompiledTemplate}!void {
+        try self.chargeFigureContent();
+        try self.enumByte(@FieldType(types.VideoTableLayout.EmptyGeneratedBox,"content"),value.content);
+        try self.enumByte(@FieldType(types.VideoTableLayout.EmptyGeneratedBox,"display"),value.display);
+        try self.enumByte(@FieldType(types.VideoTableLayout.EmptyGeneratedBox,"positioning"),value.positioning);
+        try self.enumByte(@FieldType(types.VideoTableLayout.EmptyGeneratedBox,"resource"),value.resource);
+        try self.styleLength(value.width);
+        try self.styleLength(value.height);
+        try self.enumByte(@FieldType(types.VideoTableLayout.EmptyGeneratedBox,"box_sizing"),value.box_sizing);
+        try self.videoTableFont(value.font);
+        try self.containerMargins(value.margins);
+        try self.styleEdges(value.padding);
+        try self.enumByte(@FieldType(types.VideoTableLayout.EmptyGeneratedBox,"float_side"),value.float_side);
+        try self.enumByte(@FieldType(types.VideoTableLayout.EmptyGeneratedBox,"clear"),value.clear);
+        try self.videoTablePaint(value.paint);
+    }
+    fn videoTableState(self:*Encoder,value:types.VideoTableLayout.State) error{OutOfMemory,InvalidPresentation,PresentationTooLarge,UncompiledTemplate}!void {
+        try self.chargeFigureContent();
+        try self.videoTableWrapper(value.wrapper);
+        try self.videoTableHolder(value.holder);
+        try self.videoTableMedia(value.media);
+        try self.videoTableCaption(value.caption);
+        try self.videoTableBefore(value.caption_before);
+    }
+    fn videoTableLayout(self:*Encoder,value:types.VideoTableLayout.Layout) error{OutOfMemory,InvalidPresentation,PresentationTooLarge,UncompiledTemplate}!void {
+        try self.chargeFigureContent();
+        try self.videoTableState(value.wide);
+        try self.writeU32(value.max_width_px);
+        try self.videoTableState(value.narrow);
+    }
+
+    fn videoTableDimension(self:*Encoder,value:types.VideoTableLayout.Dimension) !void {
+        switch(value){.auto=>try self.byte(0),.length=>|v|{try self.byte(1);try self.styleWidth(v);}}
+    }
+    fn videoTableLimit(self:*Encoder,value:types.VideoTableLayout.Limit) !void {
+        switch(value){.none=>try self.byte(0),.length=>|v|{try self.byte(1);try self.styleWidth(v);}}
+    }
+    fn videoTableBefore(self:*Encoder,value:types.VideoTableLayout.Before) !void {
+        try self.chargeFigureContent();
+        switch(value){.absent=>try self.byte(0),.empty_box=>|v|{try self.byte(1);try self.videoTableEmptyGeneratedBox(v);}}
+    }
+    fn videoTableBorders(self:*Encoder,value:types.ContainerBorderEdges) !void {
+        inline for(.{"top","right","bottom","left"}) |side| {
+            try self.chargeFigureContent();
+            const edge=@field(value,side);
+            if(edge==.dashed) return error.InvalidPresentation;
+            try self.containerBorderEdge(edge);
+        }
+    }
+    fn videoTableFont(self:*Encoder,value:types.VideoTableLayout.Font) !void {
+        try self.chargeFigureContent();try self.chargeFigureContent();try self.chargeFigureContent();
+        const font=value.metric;
+        try self.writeU32(@bitCast(font.font_scale.?));
+        try self.enumByte(types.FontScaleBasis,font.font_scale_basis);
+        try self.byte(@intFromBool(font.bold));try self.byte(@intFromBool(font.italic));
+        try self.string(font.language);
+        try self.enumByte(types.FontFeaturePolicy,font.font_features.?);
+        try self.containerFontFamily(font.font_family.?);
+        try self.enumByte(types.BidiResolvedDirection,value.direction);
+        try self.containerLineHeight(value.line_height);
+    }
+    fn tableVideoFigure(self:*Encoder,value:anytype) error{OutOfMemory,InvalidPresentation,PresentationTooLarge,UncompiledTemplate}!void {
+        if(!self.video_figures_enabled or !types.validVideoTableCarrier(value) or
+            !types.validVideoFigureContent(value.content.video)) return error.InvalidPresentation;
+        if(value.caption_blocks!=null and value.caption.len!=0)return error.InvalidPresentation;
+        try self.byte(10);
+        try self.chargeFigureContent();try self.span(value.content.video.action);
+        try self.spans(value.caption);try self.captionBlocks(value.caption_blocks);
+        try self.videoControl(value.content.video.control);
+        try self.videoTableLayout(value.content.video.layout.?.table);
+    }
+
     fn figure(self: *Encoder, optional: anytype) error{OutOfMemory, InvalidPresentation, PresentationTooLarge, UncompiledTemplate}!void {
         const value = optional orelse { try self.byte(0); return; };
+        if (value.content == .video and value.content.video.layout != null) return self.tableVideoFigure(value);
         if (self.version != .image_maps and !hasKFields(self.version)) return error.InvalidPresentation;
         if (value.frame_min_width) |minimum| if (!types.validFigureFrameMinWidth(minimum)) return error.InvalidPresentation;
         if (!types.validFigureGeometry(value)) return error.InvalidPresentation;
@@ -1008,11 +1174,15 @@ const Encoder = struct {
         if ((caption_layout != null or block_layout != null) and self.version != .container_fonts) return error.InvalidPresentation;
         const intrinsic: ?types.FigureIntrinsicSize = if (comptime @hasField(@TypeOf(value), "intrinsic_size")) value.intrinsic_size else null;
         const missing = value.content == .missing;
+        const video = value.content == .video;
+        if (video and (!self.video_figures_enabled or value.format != .thumbnail or intrinsic != null or
+            caption_layout != null or block_layout != null)) return error.InvalidPresentation;
         if (intrinsic != null and (missing or caption_layout != null or block_layout != null)) return error.InvalidPresentation;
         const previous_paint = self.link_paint;
         defer self.link_paint = previous_paint;
         self.link_paint = if (caption_layout) |present_layout| present_layout.missing_link_paint else null;
         switch (value.content) {
+            .video => |content| if (!types.validVideoFigureContent(content)) return error.InvalidPresentation,
             .image => |content| {
                 const image = spanImage(content.span) orelse return error.InvalidPresentation;
                 if (intrinsic) |size| if (!types.validFigureIntrinsicSize(size, value.format, content.sizing, image)) return error.InvalidPresentation;
@@ -1025,7 +1195,7 @@ const Encoder = struct {
                 if (!hasKFields(self.version) or !types.validMissingFigureContent(content)) return error.InvalidPresentation;
             },
         }
-        try self.byte(if (intrinsic != null) @as(u8, 8) else if (block_layout != null) @as(u8, 7) else if (caption_layout != null) (if (missing) @as(u8, 6) else 5) else (if (missing) @as(u8, 2) else 1));
+        try self.byte(if (video) @as(u8, 9) else if (intrinsic != null) @as(u8, 8) else if (block_layout != null) @as(u8, 7) else if (caption_layout != null) (if (missing) @as(u8, 6) else 5) else (if (missing) @as(u8, 2) else 1));
         try self.enumByte(types.FigureFormat, value.format);
         try self.enumByte(types.FigurePlacement, value.placement);
         try self.enumByte(types.FigureClear, value.clear);
@@ -1052,7 +1222,7 @@ const Encoder = struct {
         if (comptime @hasField(@TypeOf(value), "caption_blocks")) try self.captionBlocks(value.caption_blocks) else try self.byte(0);
         const alignment: ?types.CellTextAlign = if (comptime @hasField(@TypeOf(value), "caption_text_align")) value.caption_text_align else null;
         try self.byte(@intFromBool(alignment != null)); if (alignment) |present| try self.enumByte(types.CellTextAlign, present);
-        if (!missing) try self.enumByte(types.FigureSizingPolicy, value.content.image.sizing);
+        if (value.content == .image) try self.enumByte(types.FigureSizingPolicy, value.content.image.sizing);
         try self.byte(@intFromBool(value.frame_min_width != null));
         if (value.frame_min_width) |minimum| try self.styleLength(minimum);
         if (caption_layout) |present| try self.tableCaptionLayout(present);
@@ -1060,6 +1230,11 @@ const Encoder = struct {
         if (intrinsic) |size| {
             try self.writeU32(size.width_px);
             try self.writeU32(size.height_px);
+        }
+        if (video) {
+            if (value.content.video.layout != null) return error.InvalidPresentation;
+            try self.videoControl(value.content.video.control);
+            try self.videoScreen(value.content.video.screen_max_width);
         }
     }
     fn captionBlocks(self: *Encoder, optional: anytype) error{OutOfMemory, InvalidPresentation, PresentationTooLarge, UncompiledTemplate}!void {
@@ -2185,6 +2360,7 @@ pub const TestContainerWidthObservation = if (@import("builtin").is_test) struct
 const Reader = struct {
     // Exact authored-envelope capability for an ordinary Phonos box.
     inline_box_audio_capability: bool = false,
+    video_figures_enabled: bool = false,
     allow_box_phonos_child: bool = false,
     a: A,
     version: Version = .plain,
@@ -3053,13 +3229,205 @@ const Reader = struct {
         self.remaining_items -= 1;
         if (self.metrics) |metrics| metrics.total_items = std.math.add(u64, metrics.total_items, 1) catch return error.InvalidPresentation;
     }
+    fn videoScreen(self: *Reader) error{OutOfMemory, InvalidPresentation}!?types.VideoScreenMaxWidth {
+        if (!self.video_figures_enabled) return error.InvalidPresentation;
+        if (!try self.presence()) return null;
+        try self.chargeFigureContent();
+        const value: types.VideoScreenMaxWidth = .{
+            .max_width_px = try self.readU32(),
+            .float_side = try self.enumValue(types.ContainerFloatOverride),
+            .margins = try self.containerMargins(),
+            .clear = try self.enumValue(types.FigureClear),
+        };
+        if (!types.validVideoScreenMaxWidth(value)) return error.InvalidPresentation;
+        return value;
+    }
+    fn videoControl(self: *Reader) error{OutOfMemory, InvalidPresentation}!types.VideoControl {
+        if (!self.video_figures_enabled) return error.InvalidPresentation;
+        try self.chargeFigureContent();
+        var control: types.VideoControl = .{
+            .width_px = try self.readU32(), .height_px = try self.readU32(),
+            .requested = .{ .start_ms = try self.readU32(), .end_ms = try self.readU32() },
+            .observed = .{ .start_ms = try self.readU32(), .end_ms = try self.readU32() },
+            .poster_url = try self.string(), .sources = &.{},
+        };
+        const source_count = try self.count(20);
+        if (source_count == 0 or source_count > 8) return error.InvalidPresentation;
+        const sources = try self.a.alloc(@import("video_figure.zig").Source, source_count);
+        for (sources) |*source| source.* = .{
+            .url = try self.string(), .mime = try self.string(), .transcode_key = try self.string(),
+            .width_px = try self.readU32(), .height_px = try self.readU32(),
+        };
+        control.sources = sources;
+        if (!control.valid()) return error.InvalidPresentation;
+        return control;
+    }
+    fn videoTablePaint(self:*Reader) error{OutOfMemory,InvalidPresentation}!types.VideoTableLayout.Paint {
+        try self.chargeFigureContent();
+        return .{
+            .foreground=try self.containerColor(),
+            .background=try self.containerColor(),
+            .borders=try self.videoTableBorders(),
+        };
+    }
+    fn videoTableWrapper(self:*Reader) error{OutOfMemory,InvalidPresentation}!types.VideoTableLayout.Wrapper {
+        try self.chargeFigureContent();
+        return .{
+            .display=try self.enumValue(@FieldType(types.VideoTableLayout.Wrapper,"display")),
+            .collapse=try self.enumValue(@FieldType(types.VideoTableLayout.Wrapper,"collapse")),
+            .text_align=try self.enumValue(@FieldType(types.VideoTableLayout.Wrapper,"text_align")),
+            .font=try self.videoTableFont(),
+            .width=try self.videoTableDimension(),
+            .max_width=try self.videoTableLimit(),
+            .min_width=try self.styleLength(),
+            .box_sizing=try self.enumValue(@FieldType(types.VideoTableLayout.Wrapper,"box_sizing")),
+            .margins=try self.containerMargins(),
+            .padding=try self.styleEdges(),
+            .float_side=try self.enumValue(@FieldType(types.VideoTableLayout.Wrapper,"float_side")),
+            .clear=try self.enumValue(@FieldType(types.VideoTableLayout.Wrapper,"clear")),
+            .paint=try self.videoTablePaint(),
+        };
+    }
+    fn videoTableHolder(self:*Reader) error{OutOfMemory,InvalidPresentation}!types.VideoTableLayout.Holder {
+        try self.chargeFigureContent();
+        return .{
+            .display=try self.enumValue(@FieldType(types.VideoTableLayout.Holder,"display")),
+            .positioning=try self.enumValue(@FieldType(types.VideoTableLayout.Holder,"positioning")),
+            .vertical_align=try self.enumValue(@FieldType(types.VideoTableLayout.Holder,"vertical_align")),
+            .font=try self.videoTableFont(),
+            .margins=try self.styleEdges(),
+            .padding=try self.styleEdges(),
+            .paint=try self.videoTablePaint(),
+            .containing_width=try self.enumValue(@FieldType(types.VideoTableLayout.Holder,"containing_width")),
+        };
+    }
+    fn videoTableMedia(self:*Reader) error{OutOfMemory,InvalidPresentation}!types.VideoTableLayout.Media {
+        try self.chargeFigureContent();
+        return .{
+            .display=try self.enumValue(@FieldType(types.VideoTableLayout.Media,"display")),
+            .vertical_align=try self.enumValue(@FieldType(types.VideoTableLayout.Media,"vertical_align")),
+            .font=try self.videoTableFont(),
+            .width=try self.videoTableDimension(),
+            .height=try self.videoTableDimension(),
+            .max_width=try self.videoTableLimit(),
+            .max_height=try self.videoTableLimit(),
+            .box_sizing=try self.enumValue(@FieldType(types.VideoTableLayout.Media,"box_sizing")),
+            .containing_width=try self.enumValue(@FieldType(types.VideoTableLayout.Media,"containing_width")),
+            .object_fit=try self.enumValue(@FieldType(types.VideoTableLayout.Media,"object_fit")),
+            .margins=try self.styleEdges(),
+            .padding=try self.styleEdges(),
+            .paint=try self.videoTablePaint(),
+        };
+    }
+    fn videoTableCaption(self:*Reader) error{OutOfMemory,InvalidPresentation}!types.VideoTableLayout.Caption {
+        try self.chargeFigureContent();
+        return .{
+            .display=try self.enumValue(@FieldType(types.VideoTableLayout.Caption,"display")),
+            .side=try self.enumValue(@FieldType(types.VideoTableLayout.Caption,"side")),
+            .width=try self.videoTableDimension(),
+            .max_width=try self.videoTableLimit(),
+            .box_sizing=try self.enumValue(@FieldType(types.VideoTableLayout.Caption,"box_sizing")),
+            .text_align=try self.enumValue(@FieldType(types.VideoTableLayout.Caption,"text_align")),
+            .word_break=try self.enumValue(@FieldType(types.VideoTableLayout.Caption,"word_break")),
+            .overflow_wrap=try self.enumValue(@FieldType(types.VideoTableLayout.Caption,"overflow_wrap")),
+            .white_space=try self.enumValue(@FieldType(types.VideoTableLayout.Caption,"white_space")),
+            .font=try self.videoTableFont(),
+            .margins=try self.containerMargins(),
+            .padding=try self.styleEdges(),
+            .paint=try self.videoTablePaint(),
+        };
+    }
+    fn videoTableEmptyGeneratedBox(self:*Reader) error{OutOfMemory,InvalidPresentation}!types.VideoTableLayout.EmptyGeneratedBox {
+        try self.chargeFigureContent();
+        return .{
+            .content=try self.enumValue(@FieldType(types.VideoTableLayout.EmptyGeneratedBox,"content")),
+            .display=try self.enumValue(@FieldType(types.VideoTableLayout.EmptyGeneratedBox,"display")),
+            .positioning=try self.enumValue(@FieldType(types.VideoTableLayout.EmptyGeneratedBox,"positioning")),
+            .resource=try self.enumValue(@FieldType(types.VideoTableLayout.EmptyGeneratedBox,"resource")),
+            .width=try self.styleLength(),
+            .height=try self.styleLength(),
+            .box_sizing=try self.enumValue(@FieldType(types.VideoTableLayout.EmptyGeneratedBox,"box_sizing")),
+            .font=try self.videoTableFont(),
+            .margins=try self.containerMargins(),
+            .padding=try self.styleEdges(),
+            .float_side=try self.enumValue(@FieldType(types.VideoTableLayout.EmptyGeneratedBox,"float_side")),
+            .clear=try self.enumValue(@FieldType(types.VideoTableLayout.EmptyGeneratedBox,"clear")),
+            .paint=try self.videoTablePaint(),
+        };
+    }
+    fn videoTableState(self:*Reader) error{OutOfMemory,InvalidPresentation}!types.VideoTableLayout.State {
+        try self.chargeFigureContent();
+        return .{
+            .wrapper=try self.videoTableWrapper(),
+            .holder=try self.videoTableHolder(),
+            .media=try self.videoTableMedia(),
+            .caption=try self.videoTableCaption(),
+            .caption_before=try self.videoTableBefore(),
+        };
+    }
+    fn videoTableLayout(self:*Reader) error{OutOfMemory,InvalidPresentation}!types.VideoTableLayout.Layout {
+        try self.chargeFigureContent();
+        return .{
+            .wide=try self.videoTableState(),
+            .max_width_px=try self.readU32(),
+            .narrow=try self.videoTableState(),
+        };
+    }
+
+    fn videoTableDimension(self:*Reader) !types.VideoTableLayout.Dimension {
+        return switch(try self.byte()){0=>.auto,1=>.{.length=try self.styleWidth()},else=>error.InvalidPresentation};
+    }
+    fn videoTableLimit(self:*Reader) !types.VideoTableLayout.Limit {
+        return switch(try self.byte()){0=>.none,1=>.{.length=try self.styleWidth()},else=>error.InvalidPresentation};
+    }
+    fn videoTableBefore(self:*Reader) error{OutOfMemory,InvalidPresentation}!types.VideoTableLayout.Before {
+        try self.chargeFigureContent();
+        return switch(try self.byte()){0=>.absent,1=>.{.empty_box=try self.videoTableEmptyGeneratedBox()},else=>error.InvalidPresentation};
+    }
+    fn videoTableBorders(self:*Reader) !types.ContainerBorderEdges {
+        var out:types.ContainerBorderEdges=undefined;
+        inline for(.{"top","right","bottom","left"}) |side| {
+            try self.chargeFigureContent();
+            const edge=try self.containerBorderEdge();
+            if(edge==.dashed)return error.InvalidPresentation;
+            @field(out,side)=edge;
+        }
+        return out;
+    }
+    fn videoTableFont(self:*Reader) !types.VideoTableLayout.Font {
+        try self.chargeFigureContent();try self.chargeFigureContent();try self.chargeFigureContent();
+        const scale:f32=@bitCast(try self.readU32());
+        const basis=try self.enumValue(types.FontScaleBasis);
+        const bold=try self.presence();const italic=try self.presence();
+        const language=try self.string();
+        const features=try self.enumValue(types.FontFeaturePolicy);
+        const family=try self.containerFontFamily();
+        return .{.metric=.{.font_scale=scale,.font_scale_basis=basis,.font_normalized=true,
+            .bold=bold,.italic=italic,.language=language,.font_features=features,.font_family=family},
+            .direction=try self.enumValue(types.BidiResolvedDirection),.line_height=try self.containerLineHeight()};
+    }
+    fn tableVideoFigure(self:*Reader) error{OutOfMemory,InvalidPresentation}!types.Figure {
+        if(!self.video_figures_enabled)return error.InvalidPresentation;
+        try self.chargeFigureContent();
+        const action=try self.span();
+        const caption=try self.spans();
+        const caption_blocks=try self.captionBlocks(caption.len);
+        const control=try self.videoControl();
+        const table_layout=try self.videoTableLayout();
+        const value=types.tableVideoFigure(action,control,table_layout,caption,caption_blocks);
+        if(!types.validFigure(value))return error.InvalidPresentation;
+        return value;
+    }
+
     fn figure(self: *Reader) error{OutOfMemory, InvalidPresentation}!?types.Figure {
         const tag = try self.byte();
         if (tag == 0) return null;
+        if (tag == 10) return try self.tableVideoFigure();
+        const video = tag == 9 and self.video_figures_enabled;
         const table_caption = tag == 5 or tag == 6;
         const block_media = tag == 7;
         const intrinsic = tag == 8 and (self.version == .image_maps or hasKFields(self.version));
-        if (tag != 1 and !intrinsic and !(tag == 2 and hasKFields(self.version)) and
+        if (tag != 1 and !video and !intrinsic and !(tag == 2 and hasKFields(self.version)) and
             !((table_caption or block_media) and self.version == .container_fonts)) return error.InvalidPresentation;
         const is_missing = tag == 2 or tag == 6;
         // The legacy image minimum remains unchanged. Missing has no image
@@ -3083,11 +3451,14 @@ const Reader = struct {
         const caption = try self.spans();
         const caption_blocks = try self.captionBlocks(caption.len);
         const caption_text_align: ?types.CellTextAlign = if (try self.presence()) try self.enumValue(types.CellTextAlign) else null;
+        const image_sizing: ?types.FigureSizingPolicy = if (!is_missing and !video) try self.enumValue(types.FigureSizingPolicy) else null;
+        const minimum = if (try self.presence()) try self.styleLength() else null;
         const content: types.FigureContent = if (missing) |present| .{ .missing = present }
-            else .{ .image = .{ .span = content_span, .sizing = try self.enumValue(types.FigureSizingPolicy) } };
+            else if (video) .{ .video = .{ .action = content_span, .control = try self.videoControl(), .screen_max_width = try self.videoScreen() } }
+            else .{ .image = .{ .span = content_span, .sizing = image_sizing.? } };
         const value: types.Figure = .{
             .content = content, .caption = caption, .caption_blocks = caption_blocks, .caption_text_align = caption_text_align,
-            .frame_min_width = if (try self.presence()) try self.styleLength() else null,
+            .frame_min_width = minimum,
             .table_caption_layout = if (table_caption) try self.tableCaptionLayout() else null,
             .block_media_layout = if (block_media) try self.figureBlockMediaLayout() else null,
             .intrinsic_size = if (intrinsic) .{ .width_px = try self.readU32(), .height_px = try self.readU32() } else null,
@@ -4280,7 +4651,7 @@ fn hasAnchors(sections: anytype, references: anytype) bool {
     return referenceBlocksHaveFeature(references, .anchors);
 }
 
-const TreeFeature = enum { deep_tables, ruby, text_flow, image_link_paint, rule_clear, intrinsic_tables, cell_owner_fonts, image_alignments, table_corners, responsive_table_scroll, responsive_table_clear, extended_font_families, inline_styles, rule_styles, m_span_fonts, css_pixel_fonts, static_posters, cell_min_width, container_fonts, containers, svg_languages, missing_figures, image_dark_mode_filters, inline_table_media, inline_table_style, table_box_style, rich_content, figures, image_maps, block_geometry, tooltips, explicit_targets, explanation, color, background, scale, body_scale, anchors, nested_tables, cell_blocks, styles, images, image_borders, block_layout };
+const TreeFeature = enum { video_figures, deep_tables, ruby, text_flow, image_link_paint, rule_clear, intrinsic_tables, cell_owner_fonts, image_alignments, table_corners, responsive_table_scroll, responsive_table_clear, extended_font_families, inline_styles, rule_styles, m_span_fonts, css_pixel_fonts, static_posters, cell_min_width, container_fonts, containers, svg_languages, missing_figures, image_dark_mode_filters, inline_table_media, inline_table_style, table_box_style, rich_content, figures, image_maps, block_geometry, tooltips, explicit_targets, explanation, color, background, scale, body_scale, anchors, nested_tables, cell_blocks, styles, images, image_borders, block_layout };
 
 fn rubyOwnerHasFeature(owner: types.RubyOwner, comptime feature: TreeFeature) bool {
     return switch (feature) {
@@ -4370,12 +4741,19 @@ fn localSpansHaveFeature(values: anytype, comptime feature: TreeFeature) bool {
 
 fn blocksHaveFeature(values: anytype, comptime feature: TreeFeature, table_depth: usize) bool { return contentBlocksHaveFeature(values, feature, table_depth, 0); }
 fn treeTableHasFeature(value: anytype, comptime feature: TreeFeature, table_depth: usize) bool { return contentTableHasFeature(value, feature, table_depth, 0); }
+fn hasVideoFigures(display: anytype, sections: anytype, preamble: anytype, references: anytype) bool {
+    if (treeSpansHaveFeature(display, .video_figures) or treeSpansHaveFeature(preamble, .video_figures)) return true;
+    for (sections) |section| if (blocksHaveFeature(section.blocks, .video_figures, 0)) return true;
+    return referenceBlocksHaveFeature(references, .video_figures);
+}
+
 fn figureHasFeature(figure: anytype, comptime feature: TreeFeature, table_depth: usize, content_depth: usize) bool {
     if (feature == .container_fonts) if (comptime @hasField(@TypeOf(figure), "table_caption_layout"))
         if (figure.table_caption_layout != null) return true;
     if (feature == .container_fonts) if (comptime @hasField(@TypeOf(figure), "block_media_layout"))
         if (figure.block_media_layout != null) return true;
     if (feature == .figures) return true;
+    if (feature == .video_figures and figure.content == .video) return true;
     if (feature == .missing_figures and figure.content == .missing) return true;
     const subject = [_]@TypeOf(figure.content.span()){figure.content.span()};
     if (treeSpansHaveFeature(&subject, feature)) return true;
@@ -4903,7 +5281,12 @@ fn inlineGroupPendingFeatures(work: DeepTableWork) u8 {
 
 pub fn encodeAlloc(a: A, stored: types.Stored) ![]u8 {
     if (!std.mem.eql(u8, stored.schema, types.schema)) return error.InvalidPresentation;
+    if ((stored.entry.presentation_version != null) != (stored.entry.presentation_features != null)) return error.InvalidPresentation;
+    if (stored.entry.presentation_version) |declared|
+        if (!std.mem.eql(u8, declared, video_figures_magic)) return error.InvalidPresentation;
     const body_typography = stored.entry.body_typography;
+    const video_required = hasVideoFigures(stored.entry.display_title, stored.entry.sections, stored.entry.preamble_spans, stored.entry.references);
+    if (stored.entry.presentation_version != null and !video_required) return error.InvalidPresentation;
     const body_required = body_typography != null;
     const w_required = DeepTableWork.hasContainerOwnerFonts(stored.entry.display_title, stored.entry.sections, stored.entry.preamble_spans, stored.entry.references);
     const box_required = DeepTableWork.hasInlineBoxGroups(stored.entry.display_title, stored.entry.sections, stored.entry.preamble_spans, stored.entry.references);
@@ -4927,7 +5310,7 @@ pub fn encodeAlloc(a: A, stored: types.Stored) ![]u8 {
     const audio_required = DeepTableWork.hasAudioControls(stored.entry.display_title, stored.entry.sections, stored.entry.preamble_spans, stored.entry.references);
     const resolved_style_borders_required = DeepTableWork.hasResolvedStyleBorders(stored.entry.display_title, stored.entry.sections, stored.entry.preamble_spans, stored.entry.references);
     const z_required = authored_tables_required or disclosure_required or caption_tables_required or inline_destinations_required or responsive_flow_required or source_anchors_required or resolved_style_borders_required or positioned_required or table_min_width_required or columns_required or audio_required;
-    const v_required = z_required or y_required or DeepTableWork.hasInlineActionGroups(stored.entry.display_title, stored.entry.sections, stored.entry.preamble_spans, stored.entry.references);
+    const v_required = video_required or z_required or y_required or DeepTableWork.hasInlineActionGroups(stored.entry.display_title, stored.entry.sections, stored.entry.preamble_spans, stored.entry.references);
     const u_required = v_required or DeepTableWork.hasInlinePaddingOrRubyMargins(stored.entry.display_title, stored.entry.sections, stored.entry.preamble_spans, stored.entry.references);
     const t_required = !u_required and hasDeepTables(stored.entry.sections, stored.entry.references);
     var ids = types.SourceAnchorDestinations.init(a);
@@ -4939,6 +5322,8 @@ pub fn encodeAlloc(a: A, stored: types.Stored) ![]u8 {
     const ruby_annotation_margins_required = work.ruby_annotation_margins_found;
     const phonos_required = work.inline_box_phonos_found;
     const authored_carriers_required = authored_tables_required or phonos_required;
+    if (video_required != work.video_figures_found) return error.InvalidPresentation;
+    if (video_required and authored_carriers_required) return error.UnsupportedPresentationVersion;
     const authored_census = authored_table_census |
         (if (phonos_required) authored_phonos_feature else @as(u8, 0));
     const a_required = authored_carriers_required or disclosure_required or caption_tables_required or inline_destinations_required or responsive_flow_required or source_anchors_required or resolved_style_borders_required or ruby_annotation_margins_required;
@@ -4972,11 +5357,11 @@ pub fn encodeAlloc(a: A, stored: types.Stored) ![]u8 {
     var inline_catalog: ?types.ImageCatalogIndex = null;
     defer if (inline_catalog) |*catalog| catalog.deinit(a);
     if (audio_required or hasInlineTableMedia(stored.entry.sections, stored.entry.references)) inline_catalog = try types.ImageCatalogIndex.init(a, stored.entry.media);
-    var encoder: Encoder = .{ .a = a, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = s_required or r_required or q_required or pending_features != 0, .capability_q = s_required or r_required or q_required, .capability_r = s_required or r_required, .capability_s = s_required, .capability_t = t_required, .capability_u = u_required, .capability_v = v_required or a_required, .capability_w = w_required, .positioned_containers_enabled = positioned_required, .table_min_width_enabled = table_min_width_required, .column_layout_enabled = columns_required, .resolved_style_borders_enabled = resolved_style_borders_required, .ruby_annotation_margins_enabled = ruby_annotation_margins_required, .responsive_container_flow_enabled = responsive_flow_required, .source_anchors_enabled = source_anchors_required, .inline_destinations_enabled = inline_destinations_required, .cell_box_heights_enabled = cell_heights_required, .principal_viewports_enabled = principal_required, .caption_disclosure_enabled = disclosure_required, .responsive_caption_tables_enabled = caption_tables_required, .body_typography_enabled = body_required, .inline_box_groups = box_required, .clipped_absolute_enabled = clipped_required, .image_occurrences = occurrence_required, .audio_controls = audio_required, .inline_box_audio_capability = phonos_required, .text_flow = pending_features & 16 != 0, .inline_media_catalog = if (inline_catalog) |*catalog| catalog else null };
+    var encoder: Encoder = .{ .a = a, .video_figures_enabled = video_required, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = s_required or r_required or q_required or pending_features != 0, .capability_q = s_required or r_required or q_required, .capability_r = s_required or r_required, .capability_s = s_required, .capability_t = t_required, .capability_u = u_required, .capability_v = v_required or a_required, .capability_w = w_required, .positioned_containers_enabled = positioned_required, .table_min_width_enabled = table_min_width_required, .column_layout_enabled = columns_required, .resolved_style_borders_enabled = resolved_style_borders_required, .ruby_annotation_margins_enabled = ruby_annotation_margins_required, .responsive_container_flow_enabled = responsive_flow_required, .source_anchors_enabled = source_anchors_required, .inline_destinations_enabled = inline_destinations_required, .cell_box_heights_enabled = cell_heights_required, .principal_viewports_enabled = principal_required, .caption_disclosure_enabled = disclosure_required, .responsive_caption_tables_enabled = caption_tables_required, .body_typography_enabled = body_required, .inline_box_groups = box_required, .clipped_absolute_enabled = clipped_required, .image_occurrences = occurrence_required, .audio_controls = audio_required, .inline_box_audio_capability = phonos_required, .text_flow = pending_features & 16 != 0, .inline_media_catalog = if (inline_catalog) |*catalog| catalog else null };
     defer encoder.deinit();
-    try encoder.out.appendSlice(a, if (authored_carriers_required) authored_presentation_magic else if (a_required) resolved_style_borders_magic else if (z_required) positioned_containers_magic else if (y_required) owner_geometry_magic else if (v_required) inline_action_groups_magic else if (u_required) inline_padding_groups_magic else if (t_required) deep_tables_magic else if (s_required) ruby_magic else if (r_required) intrinsic_table_magic else if (q_required) table_corners_magic else if (pending_features != 0) body_adjoining_magic else if (inline_styles) inline_styles_magic else if (rule_styles) rule_styles_magic else versionMagic(version));
-    if (a_required) {
-        const features = @as(u32, y_features) |
+    try encoder.out.appendSlice(a, if (video_required) video_figures_magic else if (authored_carriers_required) authored_presentation_magic else if (a_required) resolved_style_borders_magic else if (z_required) positioned_containers_magic else if (y_required) owner_geometry_magic else if (v_required) inline_action_groups_magic else if (u_required) inline_padding_groups_magic else if (t_required) deep_tables_magic else if (s_required) ruby_magic else if (r_required) intrinsic_table_magic else if (q_required) table_corners_magic else if (pending_features != 0) body_adjoining_magic else if (inline_styles) inline_styles_magic else if (rule_styles) rule_styles_magic else versionMagic(version));
+    if (video_required or a_required) {
+        const features = if (video_required) types.videoPresentationFeatures(work, body_required) else @as(u32, y_features) |
         (if (resolved_style_borders_required) resolved_style_borders_feature else @as(u32, 0)) |
         (if (ruby_annotation_margins_required) ruby_annotation_margins_feature else @as(u32, 0)) |
         (if (responsive_flow_required) responsive_container_flow_feature else @as(u32, 0)) |
@@ -4989,6 +5374,8 @@ pub fn encodeAlloc(a: A, stored: types.Stored) ![]u8 {
         (if (columns_required) @as(u32, column_layout_feature) else 0) |
         (if (audio_required) @as(u32, audio_control_feature) else 0);
         if (authored_carriers_required and !validAuthoredInheritedFeatures(features, authored_census)) return error.UnsupportedPresentationVersion;
+        if (stored.entry.presentation_features) |declared|
+            if (declared != features) return error.InvalidPresentation;
         try encoder.writeU32(features);
     } else if (z_required) try encoder.writeU16(@as(u16, y_features) |
         (if (positioned_required) positioned_containers_feature else @as(u16, 0)) |
@@ -4996,7 +5383,8 @@ pub fn encodeAlloc(a: A, stored: types.Stored) ![]u8 {
         (if (columns_required) column_layout_feature else @as(u16, 0)) |
         (if (audio_required) audio_control_feature else @as(u16, 0)))
     else if (y_required) try encoder.byte(y_features);
-    if (authored_carriers_required) try encoder.byte(authored_census);
+    if (video_required) try encoder.byte(1)
+    else if (authored_carriers_required) try encoder.byte(authored_census);
     try encoder.spans(stored.entry.display_title);
     try encoder.sections(stored.entry.sections);
     try encoder.spans(stored.entry.preamble_spans);
@@ -5040,6 +5428,7 @@ pub fn encodeBuildWithBodyTypographyAlloc(
     body_adjoining: ?types.BodyAdjoiningPolicy,
     body_typography: ?types.BodyTypography,
 ) ![]u8 {
+    const video_required = hasVideoFigures(display_title, sections, @as([]const types.Span, &.{}), references_value);
     const body_required = body_typography != null;
     const w_required = DeepTableWork.hasContainerOwnerFonts(display_title, sections, @as([]const types.Span, &.{}), references_value);
     const box_required = DeepTableWork.hasInlineBoxGroups(display_title, sections, @as([]const types.Span, &.{}), references_value);
@@ -5063,7 +5452,7 @@ pub fn encodeBuildWithBodyTypographyAlloc(
     const audio_required = DeepTableWork.hasAudioControls(display_title, sections, @as([]const types.Span, &.{}), references_value);
     const resolved_style_borders_required = DeepTableWork.hasResolvedStyleBorders(display_title, sections, @as([]const types.Span, &.{}), references_value);
     const z_required = authored_tables_required or disclosure_required or caption_tables_required or inline_destinations_required or responsive_flow_required or source_anchors_required or resolved_style_borders_required or positioned_required or table_min_width_required or columns_required or audio_required;
-    const v_required = z_required or y_required or DeepTableWork.hasInlineActionGroups(display_title, sections, @as([]const types.Span, &.{}), references_value);
+    const v_required = video_required or z_required or y_required or DeepTableWork.hasInlineActionGroups(display_title, sections, @as([]const types.Span, &.{}), references_value);
     const u_required = v_required or DeepTableWork.hasInlinePaddingOrRubyMargins(display_title, sections, @as([]const types.Span, &.{}), references_value);
     const t_required = !u_required and hasDeepTables(sections, references_value);
     var ids = types.SourceAnchorDestinations.init(a);
@@ -5075,6 +5464,8 @@ pub fn encodeBuildWithBodyTypographyAlloc(
     const ruby_annotation_margins_required = work.ruby_annotation_margins_found;
     const phonos_required = work.inline_box_phonos_found;
     const authored_carriers_required = authored_tables_required or phonos_required;
+    if (video_required != work.video_figures_found) return error.InvalidPresentation;
+    if (video_required and authored_carriers_required) return error.UnsupportedPresentationVersion;
     const authored_census = authored_table_census |
         (if (phonos_required) authored_phonos_feature else @as(u8, 0));
     const a_required = authored_carriers_required or disclosure_required or caption_tables_required or inline_destinations_required or responsive_flow_required or source_anchors_required or resolved_style_borders_required or ruby_annotation_margins_required;
@@ -5108,11 +5499,11 @@ pub fn encodeBuildWithBodyTypographyAlloc(
     var inline_catalog: ?types.ImageCatalogIndex = null;
     defer if (inline_catalog) |*catalog| catalog.deinit(a);
     if (audio_required or hasInlineTableMedia(sections, references_value)) inline_catalog = try types.ImageCatalogIndex.init(a, media_value);
-    var encoder: Encoder = .{ .a = a, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = s_required or r_required or q_required or pending_features != 0, .capability_q = s_required or r_required or q_required, .capability_r = s_required or r_required, .capability_s = s_required, .capability_t = t_required, .capability_u = u_required, .capability_v = v_required or a_required, .capability_w = w_required, .positioned_containers_enabled = positioned_required, .table_min_width_enabled = table_min_width_required, .column_layout_enabled = columns_required, .resolved_style_borders_enabled = resolved_style_borders_required, .ruby_annotation_margins_enabled = ruby_annotation_margins_required, .responsive_container_flow_enabled = responsive_flow_required, .source_anchors_enabled = source_anchors_required, .inline_destinations_enabled = inline_destinations_required, .cell_box_heights_enabled = cell_heights_required, .principal_viewports_enabled = principal_required, .caption_disclosure_enabled = disclosure_required, .responsive_caption_tables_enabled = caption_tables_required, .body_typography_enabled = body_required, .inline_box_groups = box_required, .clipped_absolute_enabled = clipped_required, .image_occurrences = occurrence_required, .audio_controls = audio_required, .inline_box_audio_capability = phonos_required, .text_flow = pending_features & 16 != 0, .inline_media_catalog = if (inline_catalog) |*catalog| catalog else null };
+    var encoder: Encoder = .{ .a = a, .video_figures_enabled = video_required, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = s_required or r_required or q_required or pending_features != 0, .capability_q = s_required or r_required or q_required, .capability_r = s_required or r_required, .capability_s = s_required, .capability_t = t_required, .capability_u = u_required, .capability_v = v_required or a_required, .capability_w = w_required, .positioned_containers_enabled = positioned_required, .table_min_width_enabled = table_min_width_required, .column_layout_enabled = columns_required, .resolved_style_borders_enabled = resolved_style_borders_required, .ruby_annotation_margins_enabled = ruby_annotation_margins_required, .responsive_container_flow_enabled = responsive_flow_required, .source_anchors_enabled = source_anchors_required, .inline_destinations_enabled = inline_destinations_required, .cell_box_heights_enabled = cell_heights_required, .principal_viewports_enabled = principal_required, .caption_disclosure_enabled = disclosure_required, .responsive_caption_tables_enabled = caption_tables_required, .body_typography_enabled = body_required, .inline_box_groups = box_required, .clipped_absolute_enabled = clipped_required, .image_occurrences = occurrence_required, .audio_controls = audio_required, .inline_box_audio_capability = phonos_required, .text_flow = pending_features & 16 != 0, .inline_media_catalog = if (inline_catalog) |*catalog| catalog else null };
     defer encoder.deinit();
-    try encoder.out.appendSlice(a, if (authored_carriers_required) authored_presentation_magic else if (a_required) resolved_style_borders_magic else if (z_required) positioned_containers_magic else if (y_required) owner_geometry_magic else if (v_required) inline_action_groups_magic else if (u_required) inline_padding_groups_magic else if (t_required) deep_tables_magic else if (s_required) ruby_magic else if (r_required) intrinsic_table_magic else if (q_required) table_corners_magic else if (pending_features != 0) body_adjoining_magic else if (inline_styles) inline_styles_magic else if (rule_styles) rule_styles_magic else versionMagic(version));
-    if (a_required) {
-        const features = @as(u32, y_features) |
+    try encoder.out.appendSlice(a, if (video_required) video_figures_magic else if (authored_carriers_required) authored_presentation_magic else if (a_required) resolved_style_borders_magic else if (z_required) positioned_containers_magic else if (y_required) owner_geometry_magic else if (v_required) inline_action_groups_magic else if (u_required) inline_padding_groups_magic else if (t_required) deep_tables_magic else if (s_required) ruby_magic else if (r_required) intrinsic_table_magic else if (q_required) table_corners_magic else if (pending_features != 0) body_adjoining_magic else if (inline_styles) inline_styles_magic else if (rule_styles) rule_styles_magic else versionMagic(version));
+    if (video_required or a_required) {
+        const features = if (video_required) types.videoPresentationFeatures(work, body_required) else @as(u32, y_features) |
         (if (resolved_style_borders_required) resolved_style_borders_feature else @as(u32, 0)) |
         (if (ruby_annotation_margins_required) ruby_annotation_margins_feature else @as(u32, 0)) |
         (if (responsive_flow_required) responsive_container_flow_feature else @as(u32, 0)) |
@@ -5132,7 +5523,8 @@ pub fn encodeBuildWithBodyTypographyAlloc(
         (if (columns_required) column_layout_feature else @as(u16, 0)) |
         (if (audio_required) audio_control_feature else @as(u16, 0)))
     else if (y_required) try encoder.byte(y_features);
-    if (authored_carriers_required) try encoder.byte(authored_census);
+    if (video_required) try encoder.byte(1)
+    else if (authored_carriers_required) try encoder.byte(authored_census);
     try encoder.spans(display_title);
     try encoder.sections(sections);
     try encoder.count(0); // no preamble is emitted by the bundle compiler
@@ -5185,6 +5577,8 @@ fn decodeImpl(
     if (payload.len < magic.len) return error.InvalidPresentation;
     const owner_geometry_header = std.mem.eql(u8, payload[0..magic.len], owner_geometry_magic);
     const authored_presentation_header = std.mem.eql(u8, payload[0..magic.len], authored_presentation_magic);
+    const video_header = std.mem.eql(u8, payload[0..magic.len], video_figures_magic);
+    if (video_header and (payload.len < 9 or payload[8] != 1)) return error.InvalidPresentation;
     const authored_census: u8 = if (authored_presentation_header) blk: {
         if (payload.len < 9 or payload[8] == 0 or payload[8] & ~authored_presentation_features != 0) return error.InvalidPresentation;
         break :blk payload[8];
@@ -5192,14 +5586,14 @@ fn decodeImpl(
     const cell_heights_enabled = authored_census & cell_box_height_feature != 0;
     const principal_enabled = authored_census & principal_viewport_feature != 0;
     const phonos_enabled = authored_census & authored_phonos_feature != 0;
-    const a_header = authored_presentation_header or std.mem.eql(u8, payload[0..magic.len], resolved_style_borders_magic);
+    const a_header = video_header or authored_presentation_header or std.mem.eql(u8, payload[0..magic.len], resolved_style_borders_magic);
     const z_header = a_header or std.mem.eql(u8, payload[0..magic.len], positioned_containers_magic);
     const z_features: u32 = if (a_header) blk: {
         if (payload.len < magic.len + 4) return error.InvalidPresentation;
         const flags = std.mem.readInt(u32, payload[magic.len..][0..4], .little);
         if (authored_presentation_header) {
             if (!validAuthoredInheritedFeatures(flags, authored_census)) return error.InvalidPresentation;
-        } else if (flags & a_high_features == 0 or flags & ~resolved_style_borders_features != 0) return error.InvalidPresentation;
+        } else if ((!video_header and flags & a_high_features == 0) or flags & ~resolved_style_borders_features != 0) return error.InvalidPresentation;
         break :blk flags;
     } else if (z_header) blk: {
         if (payload.len < magic.len + 2) return error.InvalidPresentation;
@@ -5244,7 +5638,7 @@ fn decodeImpl(
         if (std.mem.eql(u8, payload[0..3], "DPR")) return error.UnsupportedPresentationVersion;
         return error.InvalidPresentation;
     };
-    var reader: Reader = .{ .a = a, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = body_adjoining_header, .capability_q = ruby_header or intrinsic_header or table_corners_header, .capability_r = ruby_header or intrinsic_header, .capability_s = ruby_header, .capability_t = deep_tables_header, .capability_u = inline_groups_header, .capability_v = action_groups_header, .capability_w = owner_fonts_header, .positioned_containers_enabled = positioned_header, .table_min_width_enabled = table_min_width_header, .column_layout_enabled = column_layout_header, .resolved_style_borders_enabled = resolved_style_borders_enabled, .ruby_annotation_margins_enabled = ruby_annotation_margins_enabled, .responsive_container_flow_enabled = responsive_container_flow_enabled, .source_anchors_enabled = source_anchors_enabled, .inline_destinations_enabled = inline_destinations_enabled, .cell_box_heights_enabled = cell_heights_enabled, .principal_viewports_enabled = principal_enabled, .caption_disclosure_enabled = caption_disclosure_enabled, .responsive_caption_tables_enabled = responsive_caption_tables_enabled, .body_typography_enabled = body_typography_header, .inline_box_groups = inline_box_header, .clipped_absolute_enabled = clipped_absolute_header, .image_occurrences = image_occurrence_header, .audio_controls = audio_control_header, .inline_box_audio_capability = phonos_enabled, .bytes = payload, .pos = magic.len + @as(usize, @intFromBool(authored_presentation_header)) + (if (a_header) @as(usize, 4) else if (z_header) @as(usize, 2) else @as(usize, @intFromBool(owner_geometry_header))), .metrics = metrics };
+    var reader: Reader = .{ .a = a, .video_figures_enabled = video_header, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = body_adjoining_header, .capability_q = ruby_header or intrinsic_header or table_corners_header, .capability_r = ruby_header or intrinsic_header, .capability_s = ruby_header, .capability_t = deep_tables_header, .capability_u = inline_groups_header, .capability_v = action_groups_header, .capability_w = owner_fonts_header, .positioned_containers_enabled = positioned_header, .table_min_width_enabled = table_min_width_header, .column_layout_enabled = column_layout_header, .resolved_style_borders_enabled = resolved_style_borders_enabled, .ruby_annotation_margins_enabled = ruby_annotation_margins_enabled, .responsive_container_flow_enabled = responsive_container_flow_enabled, .source_anchors_enabled = source_anchors_enabled, .inline_destinations_enabled = inline_destinations_enabled, .cell_box_heights_enabled = cell_heights_enabled, .principal_viewports_enabled = principal_enabled, .caption_disclosure_enabled = caption_disclosure_enabled, .responsive_caption_tables_enabled = responsive_caption_tables_enabled, .body_typography_enabled = body_typography_header, .inline_box_groups = inline_box_header, .clipped_absolute_enabled = clipped_absolute_header, .image_occurrences = image_occurrence_header, .audio_controls = audio_control_header, .inline_box_audio_capability = phonos_enabled, .bytes = payload, .pos = magic.len + @as(usize, @intFromBool(authored_presentation_header or video_header)) + (if (a_header) @as(usize, 4) else if (z_header) @as(usize, 2) else @as(usize, @intFromBool(owner_geometry_header))), .metrics = metrics };
     const display_title = try reader.spans();
     const sections = try reader.sections();
     const preamble = try reader.spans();
@@ -5283,6 +5677,10 @@ fn decodeImpl(
             if (!inline_work.inline_action_group_found) return error.InvalidPresentation;
         } else if (!inline_work.inline_group_found) return error.InvalidPresentation;
     }
+    const video_found = hasVideoFigures(display_title, sections, preamble, references);
+    if (video_header != video_found or video_found != inline_work.video_figures_found) return error.InvalidPresentation;
+    if (video_header and (inline_work.cell_box_height_found or inline_work.principal_viewport_found or
+        inline_work.inline_box_phonos_found)) return error.InvalidPresentation;
     const additional_inline_features: u8 = if (inline_groups_header) inlineGroupPendingFeatures(inline_work) else 0;
     if (body_adjoining_header and pending_features != (pendingBodyFeatures(display_title, sections, preamble, references, body_adjoining) | additional_inline_features)) return error.InvalidPresentation;
     if (!ruby_header and !intrinsic_header and table_corners_header != (hasTableCorners(display_title, sections, preamble, references) or
@@ -5300,6 +5698,8 @@ fn decodeImpl(
         null;
     const language_code = if (expected_kind == .language) language_metadata.?.code else "";
     const stored: types.Stored = .{ .entry = .{
+        .presentation_version = if (video_header) video_figures_magic else null,
+        .presentation_features = if (video_header) z_features else null,
         .organization = layout,
         .title = title,
         .display_title = display_title,
@@ -21312,4 +21712,366 @@ test "caption disclosure does not widen authored DPRc inherited features" {
         mixed.entry.sections, mixed.entry.organization, mixed.entry.references, mixed.entry.media));
     for ([_]u8{1, 2, 3, 4, 5, 6, 7}) |census|
         try std.testing.expect(!validAuthoredInheritedFeatures(caption_disclosure_feature, census));
+}
+
+
+const VideoCodecFixture = struct {
+    fn make() types.Figure {
+        var figure = FigureCodecFixture.make(.{ .image = .{ .file = "old.png", .width_px = 250 } });
+        figure.content = .{ .video = .{
+            .action = .{ .kind = .link, .text = "C dalam BISINDO.webm", .target = "File:C dalam BISINDO.webm" },
+            .control = .{
+                .width_px = 250, .height_px = 141,
+                .requested = .{ .start_ms = 1000, .end_ms = 4000 },
+                .observed = .{ .start_ms = 1000, .end_ms = 1817 },
+                .poster_url = "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/84/C_dalam_BISINDO.webm/250px-seek%3D1-C_dalam_BISINDO.webm.jpg?utm_source=id.wiktionary.org&utm_campaign=parser",
+                .sources = &.{ .{
+                    .url = "https://upload.wikimedia.org/wikipedia/commons/transcoded/8/84/C_dalam_BISINDO.webm/C_dalam_BISINDO.webm.240p.vp9.webm#t=00:00:01,00:00:01.817",
+                    .mime = "video/webm; codecs=\"vp9, opus\"", .transcode_key = "240p.vp9.webm",
+                    .width_px = 426, .height_px = 240,
+                } },
+            },
+        } };
+        figure.caption = &.{.{ .text = "Bisindo huruf \"C\" " }};
+        return figure;
+    }
+    fn stored(a: A, blocks: []const types.Block) !types.Stored {
+        const sections = try a.alloc(types.Section, 1);
+        sections[0] = .{ .level = 2, .title = "body", .blocks = blocks };
+        return .{ .entry = .{ .title = "video", .kind = .supplemental,
+            .sections = sections } };
+    }
+};
+
+test "DPRb video traverses recursive owners and preserves source-fragment bounds and File action" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    const video = VideoCodecFixture.make();
+    const blocks = [_]types.Block{.{ .kind = .paragraph, .figure = video }};
+    const table: types.Table = .{ .rows = &.{.{ .cells = &.{.{ .blocks = &blocks }} }} };
+    var caption_owner = FigureCodecFixture.make(.{ .image = .{ .file = "old.png", .width_px = 250 } });
+    caption_owner.caption_blocks = &blocks;
+    const table_blocks = [_]types.Block{.{ .kind = .table, .table = table }};
+    const flow = [_]types.FlowPart{.{ .kind = .scope, .scope = .{
+        .mode = .isolate, .resolved_direction = .ltr,
+        .parts = &.{.{ .kind = .figure, .figure = video }},
+    } }};
+    const entries = [_]types.Stored{
+        try VideoCodecFixture.stored(a, &blocks),
+        try VideoCodecFixture.stored(a, &table_blocks),
+        try VideoCodecFixture.stored(a, &.{.{ .kind = .paragraph, .figure = caption_owner }}),
+        try VideoCodecFixture.stored(a, &.{.{ .kind = .paragraph, .flow = &flow }}),
+        .{ .entry = .{ .title = "video", .kind = .supplemental,
+            .references = &.{.{ .kind = .fragment, .number = 1, .group_number = null, .blocks = &table_blocks }} } },
+    };
+    for (entries, 0..) |source, index| {
+        var entry = source;
+        if (index == 2) entry.entry.media = &.{.{ .kind = .image, .file = "old.png", .caption = "" }};
+        const bytes = try encodeAlloc(a, entry);
+        try std.testing.expectEqualStrings("DPRb", bytes[0..4]);
+        try std.testing.expectEqual(@as(u8, 1), bytes[8]);
+        const decoded = try decodeAlloc(a, bytes, "video", .supplemental, null);
+        try std.testing.expectEqualStrings("DPRb", decoded.entry.presentation_version.?);
+        try std.testing.expectEqual(std.mem.readInt(u32, bytes[4..8], .little), decoded.entry.presentation_features.?);
+        try std.testing.expectEqualSlices(u8, bytes, try encodeAlloc(a, decoded));
+        try std.testing.expectEqualSlices(u8, bytes, try encodeBuildAlloc(a, entry.entry.display_title,
+            entry.entry.sections, entry.entry.organization, entry.entry.references, entry.entry.media));
+    }
+    try std.testing.expectEqual(@as(u32, 4000), video.content.video.control.requested.end_ms);
+    try std.testing.expectEqual(@as(u32, 1817), video.content.video.control.observed.end_ms);
+    try std.testing.expectEqualStrings("File:C dalam BISINDO.webm", video.content.span().target);
+}
+
+test "DPRb header tag source budgets and authored-carrier exclusion fail closed" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator(); const video = VideoCodecFixture.make();
+    const bytes = try encodeAlloc(a, try VideoCodecFixture.stored(a, &.{.{ .kind = .paragraph, .figure = video }}));
+    for ([_]u8{ 0, 2, 3, 255 }) |capability| {
+        const changed = try a.dupe(u8, bytes); changed[8] = capability;
+        try std.testing.expectError(error.InvalidPresentation, decodeAlloc(a, changed, "video", .supplemental, null));
+    }
+    for ([_][]const u8{ "DPRa", "DPRc", "DPRM" }) |old| {
+        const changed = try a.dupe(u8, bytes); @memcpy(changed[0..4], old);
+        try std.testing.expectError(error.InvalidPresentation, decodeAlloc(a, changed, "video", .supplemental, null));
+    }
+    const unknown = try a.dupe(u8, bytes);
+    std.mem.writeInt(u32, unknown[4..8], std.mem.readInt(u32, unknown[4..8], .little) | 0x800000, .little);
+    try std.testing.expectError(error.InvalidPresentation, decodeAlloc(a, unknown, "video", .supplemental, null));
+    for ([_]usize{ 4, 8, 9, bytes.len - 1 }) |n|
+        try std.testing.expectError(error.InvalidPresentation, decodeAlloc(a, bytes[0..n], "video", .supplemental, null));
+    var enc: Encoder = .{ .a = a, .version = .container_fonts, .video_figures_enabled = true };
+    defer enc.deinit();
+    try enc.videoControl(video.content.video.control);
+    var limited: Reader = .{ .a = a, .version = .container_fonts, .video_figures_enabled = true,
+        .bytes = enc.out.items, .remaining_items = 1 };
+    try std.testing.expectError(error.InvalidPresentation, limited.videoControl());
+    const excessive = try a.dupe(u8, enc.out.items);
+    const count_at = 28 + video.content.video.control.poster_url.len;
+    std.mem.writeInt(u32, excessive[count_at..][0..4], 9, .little);
+    var reader: Reader = .{ .a = a, .version = .container_fonts, .video_figures_enabled = true, .bytes = excessive };
+    try std.testing.expectError(error.InvalidPresentation, reader.videoControl());
+    const authored: types.Table = .{ .rows = &.{.{ .cells = &.{.{
+        .box_height = .{ .value = 20, .font_scale_basis = .css_px, .box_sizing = .content_box },
+        .blocks = &.{.{ .kind = .paragraph, .figure = video }},
+    }} }} };
+    try std.testing.expectError(error.UnsupportedPresentationVersion,
+        encodeAlloc(a, try VideoCodecFixture.stored(a, &.{.{ .kind = .table, .table = authored }})));
+    const caption: types.Table = .{ .caption_disclosure = .{
+        .initially_collapsed = true, .expand_label = "Open", .collapse_label = "Close" },
+        .caption = &.{.{ .text = "Caption" }},
+        .rows = &.{.{ .cells = &.{.{ .blocks = &.{.{ .kind = .paragraph, .figure = video }} }} }} };
+    const with_caption = try encodeAlloc(a, try VideoCodecFixture.stored(a, &.{.{ .kind = .table, .table = caption }}));
+    const round = try decodeAlloc(a, with_caption, "video", .supplemental, null);
+    try std.testing.expect(round.entry.sections[0].blocks[0].table.?.caption_disclosure != null);
+}
+
+test "VideoFigure JSON arm presence and independent File action are exact" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator(); const figure = VideoCodecFixture.make();
+    const json = try std.json.Stringify.valueAlloc(a, figure, .{});
+    var valid = try std.json.parseFromSlice(types.Figure, a, json, .{}); defer valid.deinit();
+    try std.testing.expectEqualDeep(figure, valid.value);
+    for ([_][]const u8{ "image_span", "missing_content", "sizing", "video_content" }) |field| {
+        var changed = try std.json.parseFromSlice(std.json.Value, a, json, .{}); defer changed.deinit();
+        try changed.value.object.put(a, field, .null);
+        try std.testing.expectError(error.UnexpectedToken, std.json.parseFromValue(types.Figure, a, changed.value, .{}));
+    }
+    var wrong = figure; wrong.content.video.action.target = "File:Other.webm";
+    try std.testing.expect(!types.validFigure(wrong));
+    wrong = figure; wrong.content.video.action.classes = "wikidict-media";
+    try std.testing.expect(!types.validFigure(wrong));
+    wrong = figure; wrong.content.video.action.italic = true;
+    try std.testing.expect(!types.validFigure(wrong));
+    wrong = figure; wrong.content.video.control.observed.end_ms = 4000;
+    try std.testing.expect(!types.validFigure(wrong));
+}
+
+test "DPRb leaves genuine retained c image missing absence bytes unchanged" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    const hex = "4450524d0000000003000000020a000000496e646f6e657369616e00000000000000000100000000000006000000010000000000001a00000046696c653a57696b6970656469612d6c6f676f2d76322e73766700000000000000005c00000077696b69646963742d6d656469612077696b69646963742d6d656469612d66696c652d35373639366236393730363536343639363132643663366636373666326437363332326537333736363720726573706f6e736976652d626f780000000000000000000000011500000057696b6970656469612d6c6f676f2d76322e7376670114000000000002000101000000633100000068747470733a2f2f69642e77696b6970656469612e6f72672f77696b692f69643a5370656369616c3a5365617263682f63000000000000000014000000726573706f6e736976652d626f78206578746977000000000000000000000000000000000004000000206469200000000000000000000000000e000000726573706f6e736976652d626f7800000000000000000000000000000200000900000057696b6970656469612700000068747470733a2f2f69642e77696b6970656469612e6f72672f77696b692f57696b697065646961000000000000000014000000726573706f6e736976652d626f78206578746977000000000000000000000000000000000001000000200000000000000000000000000e000000726573706f6e736976652d626f7800000000000000000000000000000000001000000062616861736120496e646f6e6573696100000000000000000000000013000000726573706f6e736976652d626f78206c616e67000000000000000000000000000000000000000000000000000000000000000000000000021000000042616861736120496e646f6e65736961100000004261686173615f496e646f6e657369610000000001000000090002010000000000001000000042616861736120496e646f6e65736961000000000000000000000000040000006c616e67000000000000000000000000000000000000000000000000100000004261686173615f496e646f6e657369610000000000000000030600000063205b69645d06000000635f5b69645d0a000000635f2e354269642e35440e0000000900030700000000000007000000202020202020200000000000000000000000001f00000068656164776f72642d777261707065722068656164776f72642d696e6e657200000000000000000000000000012b00000050656e6a61626172616e20756e74756b202263222064616c616d2062616861736120496e646f6e6573696100000001000000630000000000000000000000002d00000068656164776f72642d777261707065722068656164776f72642d696e6e65722068656164776f72642d7465787400000000000000000000013333b33f000000012b00000050656e6a61626172616e20756e74756b202263222064616c616d2062616861736120496e646f6e6573696100000001000000200000000000000000000000002d00000068656164776f72642d777261707065722068656164776f72642d696e6e65722068656164776f72642d7465787400000000000000000000000000012b00000050656e6a61626172616e20756e74756b202263222064616c616d2062616861736120496e646f6e65736961000020010000005b0000000000000000000000002d00000068656164776f72642d777261707065722068656164776f72642d696e6e65722068656164776f72642d74657874000000000000000001070000002338383838383800013333333f000000012b00000050656e6a61626172616e20756e74756b202263222064616c616d2062616861736120496e646f6e657369610000200200000069640000000000000000000000002d00000068656164776f72642d777261707065722068656164776f72642d696e6e65722068656164776f72642d74657874000000000000000001070000002338383838383800013333333f000000012b00000050656e6a61626172616e20756e74756b202263222064616c616d2062616861736120496e646f6e65736961000020010000005d0000000000000000000000002d00000068656164776f72642d777261707065722068656164776f72642d696e6e65722068656164776f72642d74657874000000000000000001070000002338383838383800013333333f000000012b00000050656e6a61626172616e20756e74756b202263222064616c616d2062616861736120496e646f6e657369610000000500000020202020200000000000000000000000001f00000068656164776f72642d777261707065722068656164776f72642d696e6e657200000000000000000000000000012b00000050656e6a61626172616e20756e74756b202263222064616c616d2062616861736120496e646f6e657369610000000000000000000006000000635f5b69645d0a000000635f2e354269642e3544000000000701000000000000010000003a00000000000000000000000000000000000000000100000001000011000000426973696e646f206875727566202243221900000046696c653a432064616c616d20424953494e444f2e7765626d00000000000000000e00000077696b69646963742d6d656469610000000000000000000000000000000000000000000000000000000000000000000000000d0000000000000000000000000000000000000000000000000000000002080100010000403f0000000000015c8f823e000000000002000002000000803f010700000023616161616161000000c03f0100000000000001000000000000060000004875727566200000000000000000000000000000000000000000000000000000010000c03f010000011000000048757275662064616c616d204c61746e00000000000000000000000000000000000000000000000000070000000000020b0000006875727566206b6563696c00000000000000000000000000000000000000000000000000000000000000000001000000200000000000000000000000000000000000000000000000000000000000000000010100000063000000000000000000000000140000006d772d73656c666c696e6b2073656c666c696e6b0000000000000000000000000000000000020000003b200000000000000000000000000000000000000000000000000000000000000000020b000000687572756620626573617200000000000000000000000000000000000000000000000000000000000000000001000000200000000000000000000000000000000000000000000000000000000000000100000100000043010000004300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002010004000000010000050000006875727566050000006875727566000000000000000000000000000000000000000000000000000000000008000000206b6574696761200000000000000000000000000000000000000000000000000000000000000100000f00000041626a616420496e646f6e657369610f00000041626a616420496e646f6e657369610000000000000000000000000000000000000000000000000000000000010000003b000000000000000000000000000000000000000000000000000000000000000100000023010000003100000000000000000000000000020100010000000000002b00000070656e616e6461206b657469676120646c2075727574616e20286d7574752c206e696c61692c206473622900000000000000000000000000000000000000000000000000000000000000010000002301000000320000000000000000000000000002010008000000010000000000000b00000054656d706c61743a4d757300000000000000004500000077696b69646963742d6d656469612077696b69646963742d6d656469612d66696c652d34643735373336393633363136633230366536663734363537333265373337363637000000000000000000000001110000004d75736963616c206e6f7465732e73766702100000000000000000010000002000000000000000000000000000000000000000000000000000000000000000000201000000280000000000000000000000002400000075736167652d6c6162656c2d73656e73652069622d62726163206c6162656c2d6272616300000000000000000000000000010d000000497374696c6168206d7573696b000102030000004d75730000000000000000000000002a00000075736167652d6c6162656c2d73656e73652069622d636f6e74656e74206c6162656c2d636f6e74656e7400000000000000000000000000010d000000497374696c6168206d7573696b00000201000000290000000000000000000000002400000075736167652d6c6162656c2d73656e73652069622d62726163206c6162656c2d6272616300000000000000000000000000010d000000497374696c6168206d7573696b000000010000002000000000000000000000000000000000000000000000000000000000000001000002000000c2b7190000004b617465676f72693a69643a497374696c6168206d7573696b000000000000000000000000000000000000000000000000000000000024000000206e6164612070657274616d6120646c2074616e676761206e6164612043206d61796f72000000000000000000000000000000000000000000000000000000000000000100000023010000003300000000000000000000000000020100030000000000003100000028646974756c697320646e67206875727566206b61706974616c29206c616d62616e672062696c616e67616e20313030200000000000000000000000000000000000000000000000000000000000000100000c000000616e676b6120526f6d6177690c000000616e676b6120526f6d6177690000000000000000000000000000000000000000000000000000000000010000003b000000000000000000000000000000000000000000000000000000000000000100000023010000003400000000000000000000000000020100010000000000004f00000028646974756c697320646e67206875727566206b61706974616c206265726761726973206174617329206c616d62616e672062696c616e67616e203130302e30303020616e676b6120526f6d6177690000000000000000000000000000000000000000000000000000000000000001000000230100000035000000000000000000000000000c00000000000000000000000000000001000000000001000000010000000001000100010700000023666466646664000000000001010000000c00000000000000000000000000000001000000000003000000010000000102000100010700000023636363636666000000000001020000000d000000000000000000000000000000000000000000000000000000008d200100000000000001ae47e13e000000000000000000000101c2f5a840000000ae47613f0300000005010001000000010000010000006c1500000054656d706c61743a416c6661626574204c6174696e000000000000000024000000706c61696e6c696e6b7320686c697374206e6176626172206d696e69206e762d766965770000000000000000000001ae47613f01000001110000004c696861742074656d706c617420696e6900010000002a00000000000000000000000000000000000501000100000001000001000000622100000050656d626963617261616e2054656d706c61743a416c6661626574204c6174696e000000000000000024000000706c61696e6c696e6b7320686c697374206e6176626172206d696e69206e762d74616c6b0000000000000000000001ae47613f01000001160000004469736b7573696b616e2074656d706c617420696e6900010000002a0000000000000000000000000000000000050100010000000200000100000073470000002f2f69642e77696b74696f6e6172792e6f72672f772f696e6465782e7068703f7469746c653d54656d706c61743a416c66616265745f4c6174696e26616374696f6e3d65646974000000000000000024000000706c61696e6c696e6b7320686c697374206e6176626172206d696e69206e762d656469740000000000000000000001ae47613f010000011300000053756e74696e672074656d706c617420696e6900010000002a00000000000000000000000000000000000000000300000000000007000000416c6661626574000000000000000000000000000000000000000000000000000001d9ce773f0100000000000002000000c2a0000000000000000000000000000000000000000000000000000001d9ce773f01000000000000050000004c6174696e000000000000000000000000000000000000000000000000000001d9ce773f01000000000000000000000000000000000000000000000000000104010100000000010001000000000000000001040101000000000200010000000000000001010000000d0000000000000000000000000000000000000000000000000000000002000100010000000001ae47613e010000000001ae47613eae47613f0100000000000033000000010000010000006101000000610000000000000000000000000000000000000000000001ae47613f010000000000000100000020000000000000000000000000000000000000000000000000000001ae47613f01000000010000010000006201000000620000000000000000000000000000000000000000000001ae47613f010000000000000100000020000000000000000000000000000000000000000000000000000001ae47613f010000000000010100000063000000000000000000000000140000006d772d73656c666c696e6b2073656c666c696e6b0000000000000000000001ae47613f010000000000000100000020000000000000000000000000000000000000000000000000000001ae47613f01000000010000010000006401000000640000000000000000000000000000000000000000000001ae47613f010000000000000100000020000000000000000000000000000000000000000000000000000001ae47613f01000000010000010000006501000000650000000000000000000000000000000000000000000001ae47613f010000000000000100000020000000000000000000000000000000000000000000000000000001ae47613f01000000010000010000006601000000660000000000000000000000000000000000000000000001ae47613f010000000000000100000020000000000000000000000000000000000000000000000000000001ae47613f01000000010000010000006701000000670000000000000000000000000000000000000000000001ae47613f010000000000000100000020000000000000000000000000000000000000000000000000000001ae47613f01000000010000010000006801000000680000000000000000000000000000000000000000000001ae47613f010000000000000100000020000000000000000000000000000000000000000000000000000001ae47613f01000000010000010000006901000000690000000000000000000000000000000000000000000001ae47613f010000000000000100000020000000000000000000000000000000000000000000000000000001ae47613f01000000010000010000006a010000006a0000000000000000000000000000000000000000000001ae47613f010000000000000100000020000000000000000000000000000000000000000000000000000001ae47613f01000000010000010000006b010000006b0000000000000000000000000000000000000000000001ae47613f010000000000000100000020000000000000000000000000000000000000000000000000000001ae47613f01000000010000010000006c010000006c0000000000000000000000000000000000000000000001ae47613f010000000000000100000020000000000000000000000000000000000000000000000000000001ae47613f01000000010000010000006d010000006d0000000000000000000000000000000000000000000001ae47613f010000000000000100000020000000000000000000000000000000000000000000000000000001ae47613f01000000010000010000006e010000006e0000000000000000000000000000000000000000000001ae47613f010000000000000100000020000000000000000000000000000000000000000000000000000001ae47613f01000000010000010000006f010000006f0000000000000000000000000000000000000000000001ae47613f010000000000000100000020000000000000000000000000000000000000000000000000000001ae47613f01000000010000010000007001000000700000000000000000000000000000000000000000000001ae47613f010000000000000100000020000000000000000000000000000000000000000000000000000001ae47613f01000000010000010000007101000000710000000000000000000000000000000000000000000001ae47613f010000000000000100000020000000000000000000000000000000000000000000000000000001ae47613f01000000010000010000007201000000720000000000000000000000000000000000000000000001ae47613f010000000000000100000020000000000000000000000000000000000000000000000000000001ae47613f01000000010000010000007301000000730000000000000000000000000000000000000000000001ae47613f010000000000000100000020000000000000000000000000000000000000000000000000000001ae47613f01000000010000010000007401000000740000000000000000000000000000000000000000000001ae47613f010000000000000100000020000000000000000000000000000000000000000000000000000001ae47613f01000000010000010000007501000000750000000000000000000000000000000000000000000001ae47613f010000000000000100000020000000000000000000000000000000000000000000000000000001ae47613f01000000010000010000007601000000760000000000000000000000000000000000000000000001ae47613f010000000000000100000020000000000000000000000000000000000000000000000000000001ae47613f01000000010000010000007701000000770000000000000000000000000000000000000000000001ae47613f010000000000000100000020000000000000000000000000000000000000000000000000000001ae47613f01000000010000010000007801000000780000000000000000000000000000000000000000000001ae47613f010000000000000100000020000000000000000000000000000000000000000000000000000001ae47613f01000000010000010000007901000000790000000000000000000000000000000000000000000001ae47613f010000000000000100000020000000000000000000000000000000000000000000000000000001ae47613f01000000010000010000007a010000007a0000000000000000000000000000000000000000000001ae47613f010000000000000000000000000000000000000000000101000000012700000000000000000000000000000000000000000001020000c842012000020000c84200000000000000000000000000010600000000400000000040000000004000000000400101c300070000002366646664666401000000803f0700000023616161616161000000803f000000803f000000803f000000803f03000000000000000000000000000801000200000000000000000000000000000000000000000000be00000077696b69646963742d6d656469612077696b69646963742d6d656469612d66696c652d34333666363436353738323036393633366636653230366136663735373236653631366332303633366636633666373232643730373236663637373236353733373336393736363532653733373636372073656374696f6e2d6865616465722073656374696f6e2d6865616465722d746f702073656374696f6e2d6865616465722d666f6f7465722073656374696f6e2d6865616465722d696d6700000000000000000000000128000000436f6465782069636f6e206a6f75726e616c20636f6c6f722d70726f67726573736976652e737667010c00000000000000000f00000042616361616e206c616e6a7574616e0000000000000000000000003700000073656374696f6e2d6865616465722073656374696f6e2d6865616465722d746f702073656374696f6e2d6865616465722d666f6f746572000000000000000000000000000000010000003b00000000000000000000000000000000000501000700000000000003000000e2809c00000000000000000000000000000000000000000000000000000000000002000001000000632900000068747470733a2f2f6b6262692e6b656d656e64696b6461736d656e2e676f2e69642f656e7472692f63000000000000000000000000000000000000000000000000000000000007000000e2809d206469200000000000000000000000000000000000000000000000000000000000000000021c0000004b616d75732042657361722042616861736120496e646f6e657369610000000000000000000000000000000000000000000000000000000000000000001c0000002c2065646973692056492028446172696e67292c204a616b61727461000000000000000000000000000000000000000000000000000000000000000000010000003a0000000000000000000000000000000000000000000000000000000000000000006d00000020426164616e2050656e67656d62616e67616e2064616e2050656d62696e61616e204261686173612c204b656d656e74657269616e2050656e646964696b616e2044617361722064616e204d656e656e6761682052657075626c696b20496e646f6e657369612c20323031362e00000000000000000000000000000000000000000000000000000000000000010000002a00000000000000000000000000000000000c000000000000000000000000000000010000000000020000000200000000010002000001000000000000000000000000000000000000000000008500000077696b69646963742d6d656469612077696b69646963742d6d656469612d66696c652d343536343639373432643636363936653634326437323635373036633631363336353265373337363637206e6f7072696e74206d61696e74656e616e63652d626f78206d61696e74656e616e63652d626f782d79656c6c6f77206e6f6d6f62696c6500000000000000000000000115000000456469742d66696e642d7265706c6163652e73766705320000000900000050656d61737469616e00000000000101000100000400000000000020000000497374696c616820696e69206d656d65726c756b616e2070656d61737469616e0000000000000000000000002e0000006e6f7072696e74206d61696e74656e616e63652d626f78206d61696e74656e616e63652d626f782d79656c6c6f77000000000000000000000000000000000201000000200000000000000000000000002e0000006e6f7072696e74206d61696e74656e616e63652d626f78206d61696e74656e616e63652d626f782d79656c6c6f7700000000000000000000000000000000021100000028696d706f722064617269204b424249290000000000000000000000002e0000006e6f7072696e74206d61696e74656e616e63652d626f78206d61696e74656e616e63652d626f782d79656c6c6f770000000000000000000000000000000000010000002e0000000000000000000000002e0000006e6f7072696e74206d61696e74656e616e63652d626f78206d61696e74656e616e63652d626f782d79656c6c6f7700000000000000000000000000000000010400010000000001000100000900000000000017000000546f6c6f6e672062616e74752074616d6261686b616e200000000000000000000000002e0000006e6f7072696e74206d61696e74656e616e63652d626f78206d61696e74656e616e63652d626f782d79656c6c6f7700000000000000000000000000000100001200000062756b7469206b657465726361746174616e2600000057696b696b616d75733a4b656c6179616b616e20656e747269234b657465726361746174616e00000000000000002e0000006e6f7072696e74206d61696e74656e616e63652d626f78206d61696e74656e616e63652d626f782d79656c6c6f770000000000000000000000000000000000300000002064616e207365737561696b616e20646566696e6973696e79612c206b656d756469616e2068617075732074656b73200000000000000000000000002e0000006e6f7072696e74206d61696e74656e616e63652d626f78206d61696e74656e616e63652d626f782d79656c6c6f770000000000000000000000000000000004010000007b0000000000000000000000002e0000006e6f7072696e74206d61696e74656e616e63652d626f78206d61696e74656e616e63652d626f782d79656c6c6f770000000000000000000000000000000004010000007b0000000000000000000000002e0000006e6f7072696e74206d61696e74656e616e63652d626f78206d61696e74656e616e63652d626f782d79656c6c6f770000000000000000000000000000010004030000007266760b00000054656d706c61743a72667600000000000000002e0000006e6f7072696e74206d61696e74656e616e63652d626f78206d61696e74656e616e63652d626f782d79656c6c6f770000000000000000000000000000000004010000007d0000000000000000000000002e0000006e6f7072696e74206d61696e74656e616e63652d626f78206d61696e74656e616e63652d626f782d79656c6c6f770000000000000000000000000000000004010000007d0000000000000000000000002e0000006e6f7072696e74206d61696e74656e616e63652d626f78206d61696e74656e616e63652d626f782d79656c6c6f770000000000000000000000000000000000010000002e0000000000000000000000002e0000006e6f7072696e74206d61696e74656e616e63652d626f78206d61696e74656e616e63652d626f782d79656c6c6f770000000000000000000000000000000000000000000000000000000000000000000000000000000300000000000000010000000200000000000000040000001500000057696b6970656469612d6c6f676f2d76322e737667001500000057696b6970656469612d6c6f676f2d76322e737667110000004d75736963616c206e6f7465732e73766700110000004d75736963616c206e6f7465732e73766728000000436f6465782069636f6e206a6f75726e616c20636f6c6f722d70726f67726573736976652e7376670028000000436f6465782069636f6e206a6f75726e616c20636f6c6f722d70726f67726573736976652e73766715000000456469742d66696e642d7265706c6163652e7376670015000000456469742d66696e642d7265706c6163652e737667";
+    var buffer: [10012]u8 = undefined;
+    const payload = try std.fmt.hexToBytes(&buffer, hex);
+    const stored = try decodeAlloc(a, payload, "c", .language, .{ .code = "id", .heading = "Indonesian" });
+    try std.testing.expect(stored.entry.presentation_version == null and stored.entry.presentation_features == null);
+    try std.testing.expectEqualSlices(u8, payload, try encodeAlloc(a, stored));
+}
+
+test "DPRb video band tail is strict and preserves root CSS fractional boundary and auto margins" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var video = VideoCodecFixture.make();
+    video.placement = .float_right; video.clear = .right;
+    const zero: types.ContainerMargin = .{ .length = .{ .unit = .px, .value = 0 } };
+    const band: types.VideoScreenMaxWidth = .{ .max_width_px = 639, .float_side = .none,
+        .margins = .{ .top = zero, .right = .auto, .bottom = zero, .left = .auto }, .clear = .none };
+    video.content.video.screen_max_width = band;
+    try std.testing.expect(band.applies(639) and band.applies(638.999));
+    try std.testing.expect(!band.applies(639.001) and !band.applies(640));
+    try std.testing.expect(!band.applies(-1) and !band.applies(std.math.nan(f64)));
+    var enc: Encoder = .{ .a = a, .version = .container_fonts, .video_figures_enabled = true };
+    defer enc.deinit();
+    try enc.videoScreen(band);
+    // 1 + u32 + Float.none + numeric px0 + auto + numeric px0 + auto + Clear.none.
+    const golden = [_]u8{ 1, 127, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 };
+    try std.testing.expectEqualSlices(u8, &golden, enc.out.items);
+    var reader: Reader = .{ .a = a, .version = .container_fonts, .video_figures_enabled = true, .bytes = enc.out.items };
+    try std.testing.expectEqualDeep(band, (try reader.videoScreen()).?);
+    try std.testing.expectEqual(enc.out.items.len, reader.pos);
+    for (0..golden.len) |end| {
+        var short: Reader = .{ .a = a, .version = .container_fonts, .video_figures_enabled = true, .bytes = golden[0..end] };
+        try std.testing.expectError(error.InvalidPresentation, short.videoScreen());
+    }
+    for ([_]u8{ 2, 127, 255 }) |tag| {
+        var bytes = golden; bytes[0] = tag;
+        var wrong: Reader = .{ .a = a, .version = .container_fonts, .video_figures_enabled = true, .bytes = &bytes };
+        try std.testing.expectError(error.InvalidPresentation, wrong.videoScreen());
+    }
+    var null_reader: Reader = .{ .a = a, .version = .container_fonts, .video_figures_enabled = true, .bytes = &.{0} };
+    try std.testing.expect(try null_reader.videoScreen() == null);
+    const stored = try VideoCodecFixture.stored(a, &.{.{ .kind = .paragraph, .figure = video }});
+    const bytes = try encodeAlloc(a, stored);
+    const decoded = try decodeAlloc(a, bytes, "video", .supplemental, null);
+    const actual = decoded.entry.sections[0].blocks[0].figure.?;
+    try std.testing.expectEqualDeep(video, actual);
+    try std.testing.expectEqual(.float_right, actual.placement);
+    try std.testing.expectEqual(.right, actual.clear);
+    try std.testing.expectEqual(.none, actual.content.video.screen_max_width.?.clear);
+    try std.testing.expectEqualSlices(u8, bytes, try encodeAlloc(a, decoded));
+    const json = try std.json.Stringify.valueAlloc(a, video, .{});
+    var parsed = try std.json.parseFromSlice(types.Figure, a, json, .{}); defer parsed.deinit();
+    try std.testing.expectEqualDeep(video, parsed.value);
+    var bad_json = try std.json.parseFromSlice(std.json.Value, a, json, .{}); defer bad_json.deinit();
+    const content = bad_json.value.object.getPtr("video_content").?;
+    const screen = content.object.getPtr("screen_max_width").?;
+    try screen.object.put(a, "width", .{ .string = "250px" });
+    try std.testing.expectError(error.UnknownField, std.json.parseFromValue(types.Figure, a, bad_json.value, .{}));
+    _ = screen.object.swapRemove("width");
+    _ = screen.object.swapRemove("clear");
+    try std.testing.expectError(error.MissingField, std.json.parseFromValue(types.Figure, a, bad_json.value, .{}));
+    try content.object.put(a, "screen_max_width", .null);
+    try std.testing.expectError(error.UnexpectedToken, std.json.parseFromValue(types.Figure, a, bad_json.value, .{}));
+    var invalid = video; invalid.content.video.screen_max_width.?.margins.top = .{ .length = .{ .unit = .em, .value = std.math.inf(f32) } };
+    try std.testing.expect(!types.validFigure(invalid));
+}
+
+test "Figure10 table video owns complete states without inherited positioned feature" {
+    var arena=std.heap.ArenaAllocator.init(std.testing.allocator);defer arena.deinit();
+    const a=arena.allocator();
+    const plain=VideoCodecFixture.make();
+    const layout=types.VideoTableTest.layout();
+    const table=types.tableVideoFigure(plain.content.video.action,plain.content.video.control,layout,
+        &.{.{.text="visible caption"}},null);
+    try std.testing.expect(types.validFigure(table));
+    const source=try VideoCodecFixture.stored(a, &.{.{.kind=.paragraph,.figure=table}});
+    const bytes=try encodeAlloc(a,source);
+    try std.testing.expectEqualStrings("DPRb",bytes[0..4]);
+    try std.testing.expectEqual(@as(u8,1),bytes[8]);
+    const flags=std.mem.readInt(u32,bytes[4..8],.little);
+    try std.testing.expectEqual(@as(u32,0),flags & positioned_containers_feature);
+    const decoded=try decodeAlloc(a,bytes,"video",.supplemental,null);
+    const figure=decoded.entry.sections[0].blocks[0].figure.?;
+    try std.testing.expect(types.validVideoTableCarrier(figure));
+    try std.testing.expect(@import("video_table_layout.zig").same(types.VideoTableLayout.Layout,
+        layout,figure.content.video.layout.?.table));
+    try std.testing.expect(figure.content.video.layout.?.table.wide.caption_before==.empty_box);
+    try std.testing.expect(figure.content.video.layout.?.table.narrow.caption_before==.absent);
+    try std.testing.expectEqualSlices(u8,bytes,try encodeAlloc(a,decoded));
+    try std.testing.expectEqualSlices(u8,bytes,try encodeBuildAlloc(a,source.entry.display_title,
+        source.entry.sections,source.entry.organization,source.entry.references,source.entry.media));
+    const json=try std.json.Stringify.valueAlloc(a,figure,.{});
+    const from_json=try std.json.parseFromSliceLeaky(types.Figure,a,json,.{});
+    try std.testing.expect(@import("video_table_layout.zig").same(types.VideoTableLayout.Layout,
+        layout,from_json.content.video.layout.?.table));
+    // Layout fields are data, not inherited A-family positioning or typography.
+    var changed=table;
+    changed.content.video.layout.?.table.narrow.media.max_width=.none;
+    changed.content.video.layout.?.table.narrow.media.height=.{.length=.{.unit=.px,.value=99}};
+    changed.content.video.layout.?.table.narrow.caption.font.metric.font_scale=0.884;
+    const changed_bytes=try encodeAlloc(a,try VideoCodecFixture.stored(a, &.{.{.kind=.paragraph,.figure=changed}}));
+    const changed_read=try decodeAlloc(a,changed_bytes,"video",.supplemental,null);
+    try std.testing.expect(!std.mem.eql(u8,bytes,changed_bytes));
+    try std.testing.expect(@import("video_table_layout.zig").same(types.VideoTableLayout.Layout,
+        changed.content.video.layout.?.table,changed_read.entry.sections[0].blocks[0].figure.?.content.video.layout.?.table));
+}
+
+test "Figure10 refuses nonneutral geometry dashed edges and malformed bounded wire" {
+    var arena=std.heap.ArenaAllocator.init(std.testing.allocator);defer arena.deinit();
+    const a=arena.allocator();const plain=VideoCodecFixture.make();
+    const table=types.tableVideoFigure(plain.content.video.action,plain.content.video.control,
+        types.VideoTableTest.layout(),&.{},null);
+    var bad=table;bad.placement=.float_right;try std.testing.expect(!types.validFigure(bad));
+    var invalid_layout=types.VideoTableTest.layout();
+    invalid_layout.wide.wrapper.font.metric.font_family=null;
+    try std.testing.expectError(error.InvalidPresentation,types.videoTableWireItems(invalid_layout));
+    inline for(.{"wide","narrow"}) |band| inline for(.{"wrapper","holder","media","caption"}) |owner| {
+        invalid_layout=types.VideoTableTest.layout();
+        @field(@field(invalid_layout,band),owner).font.metric.font_normalized=false;
+        try std.testing.expectError(error.InvalidPresentation,types.videoTableWireItems(invalid_layout));
+    };
+    invalid_layout=types.VideoTableTest.layout();
+    invalid_layout.wide.caption_before.empty_box.font.metric.font_normalized=false;
+    try std.testing.expectError(error.InvalidPresentation,types.videoTableWireItems(invalid_layout));
+    bad=table;bad.caption_text_align=.left;try std.testing.expect(!types.validFigure(bad));
+    bad=table;bad.margins.left.value=-0.0;try std.testing.expect(!types.validFigure(bad));
+    bad=table;bad.content.video.screen_max_width=.{.max_width_px=639,.float_side=.none,
+        .margins=types.VideoTableTest.layout().narrow.wrapper.margins,.clear=.right};
+    try std.testing.expect(!types.validFigure(bad));
+    bad=table;
+    bad.content.video.layout.?.table.wide.wrapper.paint.borders.left=.{.dashed=.{
+        .width=.{.unit=.px,.value=1},.color=.{.rgb="#aaaaaa"}}};
+    try std.testing.expect(bad.content.video.layout.?.table.valid());
+    try std.testing.expect(!types.validFigure(bad));
+    // A real old positioned carrier cannot authorize a table-owned dashed edge.
+    var enc:Encoder=.{.a=a,.version=.container_fonts,.video_figures_enabled=true,.capability_p=true,
+        .positioned_containers_enabled=true};
+    defer enc.deinit();
+    try std.testing.expectError(error.InvalidPresentation,enc.tableVideoFigure(bad));
+    try enc.figure(@as(?types.Figure,table));
+    try std.testing.expectEqual(@as(u8,10),enc.out.items[0]);
+    var plain_enc:Encoder=.{.a=a,.version=.container_fonts,.video_figures_enabled=true,.capability_p=true};
+    defer plain_enc.deinit();
+    try plain_enc.figure(@as(?types.Figure,plain));
+    try std.testing.expectEqual(@as(u8,9),plain_enc.out.items[0]);
+    for([_]u8{9,11,255})|tag|{
+        const changed=try a.dupe(u8,enc.out.items);changed[0]=tag;
+        var r:Reader=.{.a=a,.version=.container_fonts,.video_figures_enabled=true,.capability_p=true,.bytes=changed};
+        try std.testing.expectError(error.InvalidPresentation,r.figure());
+    }
+    var old:Reader=.{.a=a,.version=.container_fonts,.capability_p=true,.bytes=enc.out.items};
+    try std.testing.expectError(error.InvalidPresentation,old.figure());
+    for([_]usize{1,2,10,enc.out.items.len-1})|length|{
+        var r:Reader=.{.a=a,.version=.container_fonts,.video_figures_enabled=true,.capability_p=true,.bytes=enc.out.items[0..length]};
+        try std.testing.expectError(error.InvalidPresentation,r.figure());
+    }
+    var limited:Reader=.{.a=a,.version=.container_fonts,.video_figures_enabled=true,
+        .capability_p=true,.remaining_items=(try types.videoTableWireItems(table.content.video.layout.?.table))-1,.bytes=enc.out.items};
+    try std.testing.expectError(error.InvalidPresentation,limited.figure());
+    var border:Reader=.{.a=a,.version=.container_fonts,.video_figures_enabled=true,
+        .positioned_containers_enabled=false,.bytes=&.{4}};
+    try std.testing.expectError(error.InvalidPresentation,border.videoTableBorders());
+}
+
+test "Figure10 mixed recursive owners retain plain9 and reject deep authored carriers" {
+    var arena=std.heap.ArenaAllocator.init(std.testing.allocator);defer arena.deinit();
+    const a=arena.allocator();const plain=VideoCodecFixture.make();
+    const video=types.tableVideoFigure(plain.content.video.action,plain.content.video.control,
+        types.VideoTableTest.layout(),&.{},null);
+    const body=[_]types.Block{.{.kind=.paragraph,.figure=video},.{.kind=.paragraph,.figure=plain}};
+    var caption_owner=plain;caption_owner.caption=&.{};caption_owner.caption_blocks=&body;
+    const table:types.Table=.{.rows=&.{.{.cells=&.{.{.blocks=&body}}}}};
+    const flow=[_]types.FlowPart{.{.kind=.scope,.scope=.{
+        .mode=.isolate,.resolved_direction=.ltr,.parts=&.{.{.kind=.figure,.figure=video}}}}};
+    const entries=[_]types.Stored{
+        try VideoCodecFixture.stored(a, &body),
+        try VideoCodecFixture.stored(a, &.{.{.kind=.table,.table=table}}),
+        try VideoCodecFixture.stored(a, &.{.{.kind=.paragraph,.figure=caption_owner}}),
+        try VideoCodecFixture.stored(a, &.{.{.kind=.paragraph,.flow=&flow}}),
+        .{.entry=.{.title="video",.kind=.supplemental,.references=&.{.{
+            .kind=.fragment,.number=1,.group_number=null,.blocks=&body}}}},
+    };
+    for(entries)|entry|{
+        const bytes=try encodeAlloc(a,entry);
+        const decoded=try decodeAlloc(a,bytes,"video",.supplemental,null);
+        try std.testing.expectEqualSlices(u8,bytes,try encodeAlloc(a,decoded));
+    }
+    const authored:types.Table=.{.rows=&.{.{.cells=&.{.{
+        .box_height=.{.value=20,.font_scale_basis=.css_px,.box_sizing=.content_box},
+        .blocks=&body}}}}};
+    caption_owner.caption_blocks=&.{.{.kind=.table,.table=authored}};
+    try std.testing.expectError(error.UnsupportedPresentationVersion,
+        encodeAlloc(a,try VideoCodecFixture.stored(a, &.{.{.kind=.paragraph,.figure=caption_owner}})));
+}
+
+test "DPRb declared Stored feature word matches real census while undeclared producer infers" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const plain = VideoCodecFixture.make();
+    const table = types.tableVideoFigure(plain.content.video.action, plain.content.video.control,
+        types.VideoTableTest.layout(), &.{}, null);
+    for ([_]types.Figure{ plain, table }) |figure| {
+        const source = try VideoCodecFixture.stored(a, &.{.{ .kind = .paragraph, .figure = figure }});
+        try types.validateStored(a, source, "video", .supplemental, null);
+        try std.testing.expect(source.entry.presentation_version == null and source.entry.presentation_features == null);
+        const bytes = try encodeAlloc(a, source);
+        try std.testing.expectEqualSlices(u8, bytes, try encodeBuildAlloc(a, source.entry.display_title,
+            source.entry.sections, source.entry.organization, source.entry.references, source.entry.media));
+        const decoded = try decodeAlloc(a, bytes, "video", .supplemental, null);
+        try types.validateStored(a, decoded, "video", .supplemental, null);
+        const word = std.mem.readInt(u32, bytes[4..8], .little);
+        try std.testing.expectEqual(word, decoded.entry.presentation_features.?);
+        try std.testing.expectEqualSlices(u8, bytes, try encodeAlloc(a, decoded));
+        for ([_]u32{ word | 0x40000000, word ^ 256 }) |stale| {
+            var bad = decoded;
+            bad.entry.presentation_features = stale;
+            try std.testing.expectError(error.InvalidPresentation, types.validateStored(a, bad, "video", .supplemental, null));
+            try std.testing.expectError(error.InvalidPresentation, encodeAlloc(a, bad));
+        }
+        var inferred = decoded;
+        inferred.entry.presentation_version = null;
+        inferred.entry.presentation_features = null;
+        try types.validateStored(a, inferred, "video", .supplemental, null);
+        try std.testing.expectEqualSlices(u8, bytes, try encodeAlloc(a, inferred));
+    }
 }
