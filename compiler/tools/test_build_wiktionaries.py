@@ -18930,3 +18930,68 @@ class CompiledExpansionBoundaryTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+
+class BehaviorCaptureClosureTests(unittest.TestCase):
+    def test_behavior_capture_closure_preserves_embedded_provenance(self):
+        # This inventory fixture models file reads only, not capture issuance.
+        from unittest.mock import patch
+        from pathlib import Path
+        import json
+        root = Path("/virtual/vi-capture")
+        workspace = root.parent
+        provider = {
+            "behavior-switches.tsv": b"table",
+            "behavior-switches.manifest.json": b"{}",
+            "behavior-source-magic-words.manifest.json": b'{"version":1}',
+            "behavior-source-magic-words.raw.json": b"raw",
+            "behavior-source-magic-words.request.json": b"{}",
+            "behavior-source-magic-words.tsv": b"words",
+            "behavior-source-namespace-siteinfo.raw.json": b"namespace",
+            "behavior-source-namespace-capture.complete.json":
+                b'{"artifacts":{"unprefixed-original.xml":"source-hash"}}',
+            "behavior-source-namespace-registry.tsv": b"registry",
+            "behavior-source-namespace-registry.manifest.json": b"{}",
+        }
+        files = dict(provider)
+        files["capture.complete.json"] = b'{"artifacts":{}}'
+        files["unselected-obsolete.tar.gz"] = b"deliberately invalid gzip"
+        selected = {"behavior-switches": {"path": "vi-capture/behavior-switches.tsv"}}
+        reads = []
+
+        def present(path):
+            path = Path(path)
+            return path.parent == root and path.name in files
+
+        def metadata(path, limit=64 * 1024 * 1024):
+            path = Path(path)
+            self.assertEqual(path.parent, root)
+            raw = files[path.name]
+            self.assertLessEqual(len(raw), limit)
+            reads.append(path.name)
+            return json.loads(raw)
+
+        with patch.object(b.os.path, "lexists", side_effect=present), \
+                patch.object(b, "read_small_json", side_effect=metadata):
+            expected = set(provider) | {"capture.complete.json"}
+            self.assertEqual(b.exact_snapshot_capture_members(
+                root, workspace, selected, ()), expected)
+            self.assertNotIn("unselected-obsolete.tar.gz", reads)
+            self.assertNotIn("unprefixed-original.xml", reads)
+            for missing in ("behavior-source-magic-words.raw.json",
+                            "behavior-source-namespace-registry.tsv"):
+                saved = files.pop(missing)
+                with self.subTest(missing=missing), self.assertRaisesRegex(
+                        ValueError, "Missing snapshot capture reference"):
+                    b.exact_snapshot_capture_members(root, workspace, selected, ())
+                files[missing] = saved
+            saved = files["behavior-source-magic-words.manifest.json"]
+            files["behavior-source-magic-words.manifest.json"] = b'{"version":3}'
+            with self.assertRaisesRegex(ValueError, "version/profile"):
+                b.exact_snapshot_capture_members(root, workspace, selected, ())
+            files["behavior-source-magic-words.manifest.json"] = saved
+            files["image-options.tsv"] = b"image aliases"
+            files["image-options.manifest.json"] = b"{}"
+            self.assertEqual(b.exact_snapshot_capture_members(root, workspace,
+                {"image-options": {"path": "vi-capture/image-options.tsv"}}, ()),
+                expected | {"image-options.tsv", "image-options.manifest.json"})
