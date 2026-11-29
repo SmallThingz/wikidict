@@ -1021,8 +1021,9 @@ export function validateTablePrincipalViewport(table){
 
 // First-owned full-content heading DIV; generated IDs/fallbacks remain separate.
 export function validateHeadingContentDestinations(entry,legacyDestinationIds=null){
- const owners=new Set(entry.sections||[]),reserved=new Set(legacyDestinationIds||[]),fresh=new Set();
- if(![...owners].some(s=>Object.hasOwn(s,'heading_content_destination')))return fresh;
+ const sections=entry.sections||[],fresh=new Set();
+ if(!sections.some(section=>Object.hasOwn(section,'heading_content_destination')))return fresh;
+ const owners=new Set(sections),reserved=new Set(legacyDestinationIds||[]);
  let remaining=1<<22;
  const fail=()=>{throw Error('Invalid heading content destination');};
  // Unversioned direct JSON needs the renderer's actual legacy destination census.
@@ -1037,7 +1038,7 @@ export function validateHeadingContentDestinations(entry,legacyDestinationIds=nu
   for(const child of Object.values(value))visit(child,depth+1);
  };
  visit(entry);
- for(const section of owners){
+ for(const section of sections){
   if(!Object.hasOwn(section,'heading_content_destination'))continue;
   const id=section.heading_content_destination,b=section.blocks?.[0];
   if((entry.presentation_version!=null&&entry.presentation_version!=='DPRa')||
@@ -1048,8 +1049,14 @@ export function validateHeadingContentDestinations(entry,legacyDestinationIds=nu
      (b.anchor??'')!==(section.anchor??'')||(b.anchor_fallback??'')!==(section.anchor_fallback??'')||
      (b.path??'')!==''||(b.list_path??'')!==''||(b.number??'')!==''||b.inline_destinations?.length||
      ['feature','table','figure','flow','container','description_body','rule_style','column_break_inside','style','text_align'].some(key=>b[key]!=null)||
-     !Array.isArray(b.spans)||!b.spans.length)fail();
-  for(const span of b.spans.slice(0,-1)){
+     typeof section.title!=='string'||!section.title.length||!Array.isArray(b.spans)||b.spans.length<2)fail();
+  let offset=0;
+  for(let i=0;i<b.spans.length-1;i++){
+   const span=b.spans[i],text=span.text??'',trail=span.trail??'';
+   if(typeof text!=='string'||typeof trail!=='string'||!section.title.startsWith(text,offset))fail();
+   offset+=text.length;
+   if(!section.title.startsWith(trail,offset))fail();
+   offset+=trail.length;
    if(!['text','link','external_link'].includes(span.kind)||
       ['image','ruby','inline_padding_group','inline_action_group','inline_box_group','audio_control','clipped_absolute','inline_style'].some(key=>span[key]!=null))fail();
   }
@@ -1058,7 +1065,7 @@ export function validateHeadingContentDestinations(entry,legacyDestinationIds=nu
      inlineDestinationFlags.some(flag=>end[flag]!==undefined&&end[flag]!==false)||
      ['font_scale','font_family','font_features','image','ruby','inline_padding_group','inline_action_group','inline_box_group','audio_control','clipped_absolute','inline_style'].some(key=>end[key]!=null)||
      ['classes','language','direction'].some(key=>(end[key]??'')!==''))fail();
-  if(b.spans.slice(0,-1).map(s=>(s.text??'')+(s.trail??'')).join('')!==section.title)fail();
+  if(offset!==section.title.length)fail();
   fresh.add(id);
  }
  return fresh;
