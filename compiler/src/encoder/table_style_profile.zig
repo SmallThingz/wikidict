@@ -42469,7 +42469,16 @@ pub fn staticInlineOwnerRejection(profile: *const Profile, a: std.mem.Allocator,
     if (!std.ascii.eqlIgnoreCase(element.tag, "span") or !Profile.rubySourceDeclarationChainValid(element, css, chain)) return .source_chain_invalid;
     const absent = inlineBoxSourceAbsence(element);
     if (!try staticInlineDirectionDefaultsWithAbsenceAlloc(a, profile, chain, absent)) return .static_direction_defaults_rejected;
-    if (!try inlineBoxSourceInheritedDefaultsCarrierIn(profile, a, chain, environment, false, false, absent, null)) return .source_inherited_defaults_rejected;
+    if (@import("builtin").is_test) {
+        var source_detail: InlineImageOccurrenceSourceDetail = .{};
+        if (!try inlineBoxSourceInheritedDefaultsCarrierIn(profile, a, chain, environment, false, false, absent, &source_detail)) {
+            std.debug.print(
+                "STATIC_INLINE_INHERITED stage={s} property={s} chain_index={any} absence={any} local_classes={any}\n",
+                .{ @tagName(source_detail.stage), source_detail.property, source_detail.chain_index,
+                    absent != null, element.source_inline_box_ancestor_classes != null });
+            return .source_inherited_defaults_rejected;
+        }
+    } else if (!try inlineBoxSourceInheritedDefaultsCarrierIn(profile, a, chain, environment, false, false, absent, null)) return .source_inherited_defaults_rejected;
     var current: ?*const Profile = profile;
     var remaining: usize = 16;
     while (current) |sheet| : (current = sheet.page_style_parent) {
