@@ -341,25 +341,28 @@ def localized_language_codes(raw):
     lines = raw.decode('utf-8').splitlines()
     if not lines or lines[0] != '# wikidict-language-registry-v2' or '# mediawiki' not in lines:
         raise ValueError('Expected a v2 language registry with MediaWiki names')
-    claims = defaultdict(set)
+    # Each spelling needs only its sole owner, or None once two codes claim it.
+    claims = {}
     candidates = {}
     local_headings = defaultdict(set)
     local_aliases = defaultdict(set)
-    reviewed_aliases = defaultdict(set)
+    reviewed_aliases = []
     mediawiki = False
     for line in lines[1:]:
         fields = line.split('\t')
         if line in ('# mediawiki', '# iso-639-3'):
             mediawiki = line == '# mediawiki'
         elif fields[0] == '# reviewed-alias' and len(fields) == 5:
-            reviewed_aliases[fields[2]].add(fields[1])
+            reviewed_aliases.append((fields[2], fields[1]))
         elif fields[0] == '# local-heading' and len(fields) == 3:
             local_headings[fields[2]].add(fields[1])
         elif fields[0] == '# local-alias' and len(fields) == 3:
             local_aliases[fields[2]].add(fields[1])
         elif len(fields) >= 2 and not line.startswith('#'):
+            code = fields[0]
             for name in fields:
-                claims[name].add(fields[0])
+                if claims.setdefault(name, code) != code:
+                    claims[name] = None
             if mediawiki:
                 name = fields[1]
                 candidates[name] = (fields[0], name)
@@ -370,13 +373,15 @@ def localized_language_codes(raw):
     for spelling, owners in local_headings.items():
         # The native registry promotes an existing exact name. A local heading
         # cannot introduce a spelling or resolve conflicting owners.
-        if (len(owners) == 1 and spelling not in owners and claims.get(spelling) == owners
+        owner = claims.get(spelling)
+        if (owner is not None and spelling != owner and owners == {owner}
                 and local_aliases[spelling].issubset(owners)):
-            candidates[spelling] = (next(iter(owners)), spelling)
-    for spelling, owners in reviewed_aliases.items():
-        claims[spelling].update(owners)
+            candidates[spelling] = (owner, spelling)
+    for spelling, code in reviewed_aliases:
+        if claims.get(spelling) != code:
+            claims[spelling] = None
     return {spelling: code for spelling, (code, primary) in candidates.items()
-            if spelling and claims[spelling] == claims[primary] == {code}}
+            if spelling and claims[spelling] == claims[primary] == code}
 
 
 class SourceDefinitions:
