@@ -650,3 +650,8 @@ compiler/tools/testdata/it-libero-disclosure13/libero-expanded.wikitext -text wh
 
 # Preserve the exact dated violetto regression capture.
 compiler/src/encoder/testdata/it-violetto-disclosure191/expanded.wikitext -whitespace
+
+# Preserve dated West Frisian template data and the original Diling article.
+compiler/tools/testdata/fy-frr-heading/canonical-names.lua -text -whitespace
+compiler/tools/testdata/fy-frr-heading/code-to-canonical-name.lua -text -whitespace
+compiler/tools/testdata/fy-frr-heading/diling.wikitext -text -whitespace

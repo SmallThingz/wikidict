@@ -1596,6 +1596,7 @@ fn loadLanguageRegistry(io: std.Io, a: std.mem.Allocator, expander_root: []const
     }
     try loadSourceEquivalentLanguageTemplatesWithRows(io, a, expander_root, namespaces, &out, &template_rows);
     try template_rows.check();
+    try FryskFrrHeading.load(io, a, expander_root, namespaces, manifest.bytes, &out);
     return out;
 }
 
@@ -1801,6 +1802,80 @@ fn loadNamedLanguageModules(io: std.Io, a: std.mem.Allocator, root: []const u8, 
 // This role is a source-checked noun caller, not a language-name alias.
 // The full -fy- body exceeds the generic static-banner limit; only this bounded
 // five-provider contract reads it. A changed provider cannot inherit the role.
+
+const FryskFrrHeading = struct {
+    const namespace_digest: [32]u8 = .{ 0xea, 0xc9, 0x1b, 0x6c, 0xef, 0x25, 0xcd, 0x84, 0xd6, 0x47, 0x9e, 0xa4, 0xa0, 0x06, 0x1c, 0xa2, 0x6c, 0x0d, 0x1a, 0x11, 0x54, 0xff, 0xa1, 0xdf, 0x71, 0x94, 0xa1, 0xdd, 0xa5, 0x0e, 0xa6, 0x51 };
+    const Role = struct { name: []const u8, page: u64, revision: u64, bytes: usize, digest: []const u8 };
+    const modules = [_]Role{
+        .{ .name = "languages", .page = 20086, .revision = 139845, .bytes = 11390, .digest = "af929f79533ee36326c9a9cb5e4d9afb8ab7ca29f36335b6efbd201529edc1e5" },
+        .{ .name = "languages/data3/f", .page = 20141, .revision = 139192, .bytes = 7286, .digest = "df813f89d1ef9002bd46518fc5a5a272a7ebdcd1c49814929587f972a7c7eedf" },
+        .{ .name = "languages/code to canonical name", .page = 20133, .revision = 151945, .bytes = 192159, .digest = "c7566e542aadf7160d3107f6726d2c394fe5b15f7a93c129cf119e0d121f4f10" },
+        .{ .name = "languages/canonical names", .page = 20132, .revision = 138117, .bytes = 192327, .digest = "a672e4bffb2b9610790a0caec5e41e06e9d50d3b5b5e28fbd74b2fdca5ae4cde" },
+    };
+    fn context(ns: *const namespace_registry.Registry) bool {
+        return std.mem.eql(u8, ns.wiki, "fywiktionary") and std.mem.eql(u8, ns.dump_date, "20261001") and
+            std.mem.eql(u8, ns.content_language, "fy") and std.mem.eql(u8, &ns.source_sha256, &namespace_digest);
+    }
+    fn bound(registry: *const language_registry.Registry, namespaces: ?*const namespace_registry.Registry) bool {
+        const ns = namespaces orelse return false;
+        const proof = registry.source_frysk_frr_namespace orelse return false;
+        return context(ns) and std.mem.eql(u8, &proof, &namespace_digest);
+    }
+    fn load(io: std.Io, a: std.mem.Allocator, root: []const u8, ns: *const namespace_registry.Registry,
+        manifest: []const u8, registry: *language_registry.Registry) !void
+    {
+        registry.source_frysk_frr_namespace = null;
+        if (!context(ns) or !std.mem.eql(u8, registry.content_code orelse "", "fy")) return;
+        // Authenticate the positional getter/dispatcher, its selected data leaf,
+        // independent code-name map, and the existing reverse-map owner.
+        const Record = struct { page_id: u64, revision_id: u64 = 0, title: []const u8, model: []const u8 = "", sha256: []const u8 = "" };
+        for (modules) |role| {
+            const expected = try ns.normalizeTitle(a, role.name, 828, .literal);
+            defer a.free(expected);
+            var matched = false;
+            var lines = std.mem.splitScalar(u8, manifest, '\n');
+            while (lines.next()) |line| {
+                if (line.len == 0) continue;
+                const row = try std.json.parseFromSlice(Record, a, line, .{ .ignore_unknown_fields = true });
+                defer row.deinit();
+                const title = (try ns.normalizeModuleLoader(a, row.value.title)) orelse continue;
+                defer a.free(title);
+                if (!std.mem.eql(u8, title, expected)) continue;
+                if (matched) return error.DuplicateLanguageMetadataModule;
+                matched = true;
+                if (row.value.page_id != role.page or row.value.revision_id != role.revision or
+                    !std.mem.eql(u8, row.value.model, "Scribunto") or !std.mem.eql(u8, row.value.sha256, role.digest)) return;
+                const path = try std.fmt.allocPrint(a, "{s}/modules/{d}.lua", .{ root, role.page });
+                defer a.free(path);
+                const body = readLanguageMetadataSource(io, a, path, role.bytes + 1, role.digest) catch |err| switch (err) {
+                    error.FileNotFound => return,
+                    else => return err,
+                };
+                defer a.free(body);
+                if (body.len != role.bytes) return;
+            }
+            if (!matched) return;
+        }
+        const owner = registry.resolve("frr") orelse return;
+        const canonical = registry.resolveCanonicalName("North Frisian") orelse return;
+        if (!std.mem.eql(u8, owner.code, "frr") or !std.mem.eql(u8, owner.heading, "North Frisian") or
+            !std.mem.eql(u8, canonical.code, "frr")) return;
+        registry.source_frysk_frr_namespace = ns.source_sha256;
+    }
+    fn resolve(registry: *const language_registry.Registry, heading: []const u8) ?language_registry.Resolved {
+        const proof = registry.source_frysk_frr_namespace orelse return null;
+        if (!std.mem.eql(u8, &proof, &namespace_digest) or !std.mem.eql(u8, heading, "[[Noardfrysk]]") or
+            registry.isLanguageBoundary("Noardfrysk") or
+            !registry.sourceBannerLiteralCodeNameCompatible("frr", "Noardfrysk") or
+            !registry.sourceBannerLiteralCodeNameCompatible("frr", "North Frisian")) return null;
+        const owner = registry.resolve("frr") orelse return null;
+        const canonical = registry.resolveCanonicalName("North Frisian") orelse return null;
+        if (!std.mem.eql(u8, owner.code, "frr") or !std.mem.eql(u8, canonical.code, "frr") or
+            !std.mem.eql(u8, owner.heading, "North Frisian")) return null;
+        return owner;
+    }
+};
+
 const FryskNounBanner = struct {
     const Role = struct { name: []const u8, page: u64, revision: u64, digest: []const u8 };
     const templates = [_]Role{
@@ -3217,7 +3292,13 @@ fn languageCodes(registry: *const language_registry.Registry, namespaces: ?*cons
                 return .{ .code = owner.code, .heading = owner.heading };
             }
         }.resolve else null,
-        .source_linked_heading_fn = if (registry.source_linked_heading != null or registry.source_fixed_linked_tail != null or registry.source_parenthetical_linked_heading) struct {
+        .source_linked_heading_fn = if (FryskFrrHeading.bound(registry, namespaces)) struct {
+            fn resolve(raw: ?*const anyopaque, heading: []const u8) ?encoder.blob_builder.ResolvedLanguage {
+                const value: *const language_registry.Registry = @ptrCast(@alignCast(raw orelse return null));
+                const owner = FryskFrrHeading.resolve(value, heading) orelse value.sourceLinkedHeading(heading) orelse return null;
+                return .{ .code = owner.code, .heading = owner.heading };
+            }
+        }.resolve else if (registry.source_linked_heading != null or registry.source_fixed_linked_tail != null or registry.source_parenthetical_linked_heading) struct {
             fn resolve(raw: ?*const anyopaque, heading: []const u8) ?encoder.blob_builder.ResolvedLanguage {
                 const value: *const language_registry.Registry = @ptrCast(@alignCast(raw orelse return null));
                 const owner = value.sourceLinkedHeading(heading) orelse return null;
@@ -77633,4 +77714,325 @@ test "FY caller bound first heading preserves definitions forms and complete Wri
     const owned = try MgEqualsPrefixTest.entry(a, output, "Frysk", "peer boundary");
     for (owned.sections) |section| for (section.blocks) |block| for (block.spans) |span|
         try std.testing.expect(!std.mem.eql(u8, span.target, "foreign"));
+}
+
+// Portable exact dated fixtures and authored classifier expansions.
+// These tests use no workspace custody paths and do not launch a Worker.
+const FryskFrrHeadingTest = struct {
+    const namespace_bytes = @embedFile("testdata/fy-frr-heading/namespace-registry.tsv");
+    const providers = [_][]const u8{
+        @embedFile("testdata/fy-parameterized-banner01/languages.lua"),
+        @embedFile("testdata/fy-frr-heading/data3-f.lua"),
+        @embedFile("testdata/fy-frr-heading/code-to-canonical-name.lua"),
+        @embedFile("testdata/fy-frr-heading/canonical-names.lua"),
+    };
+    const grut = @embedFile("testdata/fy-frr-heading/grut.wikitext");
+    const diling = @embedFile("testdata/fy-frr-heading/diling.wikitext");
+    // These are authored classifier controls, not Worker-expanded responses.
+    const diling_control = "==[[Noardfrysk]]==\n=== Haadwurd ===\n#[[hjoed]]\n";
+    const grut_control = "==[[Frysk]]==\n=== Eigenskipswurd ===\n'''grut''' grutter grutst\n" ++
+        "# mear as [[normaal]] yn [[formaat]]\n# [[bewûnderensweardich]], [[goed]]\n" ++
+        "# [[machtig]], [[belangryk]]\n# [[folwoeksen]]\n\n== [[Noardfrysk]] ==\n* [[grut]]\n";
+    fn namespaceBytes() ![]const u8 {
+        try std.testing.expectEqual(@as(usize, 2027), namespace_bytes.len);
+        try std.testing.expect(FryskNounBanner.digestMatches(namespace_bytes,
+            "eac91b6cef25cd84d6479ea4a0061ca26c0d1a1154ffa1df7194a1dda50ea651"));
+        return namespace_bytes;
+    }
+    fn view(io: std.Io, a: std.mem.Allocator, custody: []const u8) ![]const u8 {
+        const input = try std.fs.path.join(a, &.{ custody, "input" });
+        try std.Io.Dir.cwd().createDirPath(io, try std.fs.path.join(a, &.{ input, "modules" }));
+        for (FryskFrrHeading.modules, providers) |role, body| {
+            try std.testing.expectEqual(role.bytes, body.len);
+            try std.testing.expect(FryskNounBanner.digestMatches(body, role.digest));
+            try std.Io.Dir.cwd().writeFile(io, .{
+                .sub_path = try std.fmt.allocPrint(a, "{s}/modules/{d}.lua", .{ input, role.page }),
+                .data = body,
+            });
+        }
+        try std.Io.Dir.cwd().writeFile(io, .{
+            .sub_path = try std.fs.path.join(a, &.{ input, "manifest.jsonl" }),
+            .data = try counterManifest(a, 0),
+        });
+        // Selected registry fixture, not a capture or full-edition provider.
+        // The authentic reverse-map module supplies the canonical headings.
+        try std.Io.Dir.cwd().writeFile(io, .{
+            .sub_path = try std.fs.path.join(a, &.{ input, "language-registry.tsv" }),
+            .data = "# content-language\tfy\n# mediawiki\nfy\tFrysk\nfrr\tNoard-Frysk\nen\tEnglish\n",
+        });
+        return input;
+    }
+    fn callback(codes: encoder.blob_builder.LanguageCodes, heading: []const u8) ?encoder.blob_builder.ResolvedLanguage {
+        const resolve = codes.source_linked_heading_fn orelse return null;
+        return resolve(codes.ctx, heading);
+    }
+    fn counterManifest(a: std.mem.Allocator, arm: usize) ![]u8 {
+        var out: std.ArrayList(u8) = .empty;
+        for (FryskFrrHeading.modules, 0..) |role, i| {
+            if (arm == i + 1) continue;
+            const row = try std.json.Stringify.valueAlloc(a, .{
+                .page_id = role.page, .revision_id = role.revision + @as(u64, @intFromBool(arm == i + 5)),
+                .title = try std.fmt.allocPrint(a, "Module:{s}", .{role.name}),
+                .model = "Scribunto", .sha256 = role.digest,
+            }, .{});
+            try out.appendSlice(a, row); try out.append(a, '\n');
+            if (arm == 9 and i == 0) {
+                try out.appendSlice(a, row); try out.append(a, '\n');
+            }
+        }
+        return out.toOwnedSlice(a);
+    }
+    fn save(io: std.Io, a: std.mem.Allocator, dir: []const u8, name: []const u8, value: anytype) !void {
+        try std.Io.Dir.cwd().writeFile(io, .{
+            .sub_path = try std.fs.path.join(a, &.{ dir, name }),
+            .data = try std.json.Stringify.valueAlloc(a, value, .{}),
+        });
+    }
+    fn stored(io: std.Io, a: std.mem.Allocator, output: []const u8, custody: []const u8,
+        heading: []const u8, title: []const u8, label: []const u8) !encoder.presentation_types.Stored
+    {
+        var name: [encoder.blob_catalog.language_blob_filename_len]u8 = undefined;
+        const path = try std.fs.path.join(a, &.{ output, encoder.blob_catalog.language_directory,
+            encoder.blob_catalog.languageBlobFilename(heading, &name) });
+        var mapped = try mmapPath(io, path); defer mapped.deinit();
+        // Decoded strings borrow payload/title/metadata; retain the complete
+        // backing bytes in this test arena through every caller assertion.
+        const stable_bytes = try a.dupe(u8, mapped.bytes);
+        const blob = try encoder.blob_format.inspect(stable_bytes);
+        var index = try blob.buildTrustedIndexAlloc(a); defer index.deinit(a);
+        const record = (try index.find(title)) orelse return error.TestUnexpectedResult;
+        const metadata = try blob.languageMetadata();
+        const value = try encoder.presentation_codec.decodeAlloc(a, record.payload, record.title, .language, metadata);
+        try save(io, a, custody, try std.fmt.allocPrint(a, "{s}.stored.json", .{label}), value);
+        const encoded = try encoder.presentation_codec.encodeAlloc(a, value);
+        try std.testing.expectEqualSlices(u8, record.payload, encoded);
+        const again = try encoder.presentation_codec.decodeAlloc(a, encoded, record.title, .language, metadata);
+        try std.testing.expectEqualDeep(value, again);
+        return value;
+    }
+    fn links(entry: encoder.presentation_types.Entry, target: []const u8) usize {
+        var count: usize = 0;
+        for (entry.sections) |section| for (section.blocks) |block| for (block.spans) |span| {
+            if (span.kind == .link and std.mem.eql(u8, span.target, target)) count += 1;
+        };
+        return count;
+    }
+    fn unknownPhase(a: std.mem.Allocator, text: []const u8) ![]u8 {
+        var hash: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(text, &hash, .{});
+        const hex = std.fmt.bytesToHex(hash, .lower);
+        const Range = struct { start: u32, end: u32, occurrence: u32 };
+        const Occurrence = struct { id: u32, title: []const u8 };
+        return std.json.Stringify.valueAlloc(a, .{
+            .schema = "wikidict.missing-dependency-phase.v1", .output_sha256 = hex[0..],
+            .display_title_sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            .occurrences = @as([]const Occurrence, &.{}),
+            .output = .{ .ranges = @as([]const Range, &.{}), .unknown = true },
+            .display_title = .{ .ranges = @as([]const Range, &.{}), .unknown = false },
+        }, .{});
+    }
+};
+
+test "FY portable dated frr providers preserve namespace and source refusals" {
+    const F = FryskFrrHeadingTest;
+    const io = std.testing.io;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespace_registry.Registry.init(a, try F.namespaceBytes()); defer ns.deinit();
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const custody = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const input = try F.view(io, a, custody);
+    var registry = try loadLanguageRegistry(io, a, input, &ns); defer registry.deinit();
+    try std.testing.expect(FryskFrrHeading.bound(&registry, &ns));
+    try std.testing.expect(registry.resolve("Noardfrysk") == null);
+    try std.testing.expect(registry.resolveTrusted("Noardfrysk") == null);
+    const counts = .{ registry.names.count(), registry.local_aliases.count(), registry.headings.count(), registry.codes.count() };
+    const codes = languageCodes(&registry, &ns);
+    const owner = F.callback(codes, "[[Noardfrysk]]") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("frr", owner.code);
+    try std.testing.expectEqualStrings("North Frisian", owner.heading);
+    for ([_][]const u8{ "Noardfrysk", "[[Noardfrysk|Noardfrysk]]",
+        "[[Wikiwurdboek:Noardfrysk|Noardfrysk]]", "[[Noard-Frysk]]", "[[noardfrysk]]", "x[[Noardfrysk]]" }) |text|
+        try std.testing.expect(F.callback(codes, text) == null);
+    try std.testing.expectEqualDeep(counts, .{ registry.names.count(), registry.local_aliases.count(), registry.headings.count(), registry.codes.count() });
+    // A foreign namespace must not reach this role through an otherwise armed
+    // linked-heading callback. Its pre-existing canonical formatter still works.
+    try registry.addSourceLinkedHeading(.{ .prefix = "Wikiwurdboek:", .suffix = "" });
+    var foreign = ns;
+    foreign.wiki = "enwiktionary";
+    foreign.content_language = "en";
+    const foreign_codes = languageCodes(&registry, &foreign);
+    try std.testing.expect(foreign_codes.source_linked_heading_fn != null);
+    try std.testing.expect(F.callback(foreign_codes, "[[Noardfrysk]]") == null);
+    try std.testing.expect(F.callback(foreign_codes, "[[Wikiwurdboek:North Frisian|North Frisian]]") != null);
+    const proof = registry.source_frysk_frr_namespace;
+    registry.source_frysk_frr_namespace = @as([32]u8, @splat(0));
+    try std.testing.expect(F.callback(languageCodes(&registry, &ns), "[[Noardfrysk]]") == null);
+    registry.source_frysk_frr_namespace = null;
+    try std.testing.expect(F.callback(languageCodes(&registry, &ns), "[[Noardfrysk]]") == null);
+    for (1..9) |arm| {
+        registry.source_frysk_frr_namespace = proof;
+        try FryskFrrHeading.load(io, a, input, &ns, try F.counterManifest(a, arm), &registry);
+        try std.testing.expect(registry.source_frysk_frr_namespace == null);
+    }
+    registry.source_frysk_frr_namespace = proof;
+    try std.testing.expectError(error.DuplicateLanguageMetadataModule,
+        FryskFrrHeading.load(io, a, input, &ns, try F.counterManifest(a, 9), &registry));
+    try std.testing.expect(registry.source_frysk_frr_namespace == null);
+    registry.source_frysk_frr_namespace = proof;
+    try FryskFrrHeading.load(io, a, custody, &ns, try F.counterManifest(a, 0), &registry);
+    try std.testing.expect(registry.source_frysk_frr_namespace == null);
+    // Keep the helper's actual digest error, including exact-size mutations.
+    // Restore every fixture before trying the next independent counter.
+    for (FryskFrrHeading.modules, F.providers, 0..) |role, bytes, index| {
+        const path = try std.fmt.allocPrint(a, "{s}/modules/{d}.lua", .{ input, role.page });
+        const changed = try a.dupe(u8, bytes);
+        changed[0] ^= 1;
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = changed });
+        registry.source_frysk_frr_namespace = proof;
+        try std.testing.expectError(error.LanguageSourceIdentityMismatch,
+            FryskFrrHeading.load(io, a, input, &ns, try F.counterManifest(a, 0), &registry));
+        try std.testing.expect(registry.source_frysk_frr_namespace == null);
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = F.providers[index] });
+    }
+    registry.source_frysk_frr_namespace = proof;
+    try FryskFrrHeading.load(io, a, input, &foreign, try F.counterManifest(a, 0), &registry);
+    try std.testing.expect(registry.source_frysk_frr_namespace == null);
+    try FryskFrrHeading.load(io, a, input, &ns, try F.counterManifest(a, 0), &registry);
+    try std.testing.expect(FryskFrrHeading.bound(&registry, &ns));
+    try registry.addLocalAlias("Noardfrysk", "en");
+    try std.testing.expect(F.callback(languageCodes(&registry, &ns), "[[Noardfrysk]]") == null);
+    try registry.addLocalAlias("Noardfrysk", "frr");
+    try std.testing.expect(F.callback(languageCodes(&registry, &ns), "[[Noardfrysk]]") == null);
+    try std.testing.expectEqualStrings("North Frisian", registry.resolve("frr").?.heading);
+}
+
+test "FY portable physical Noardfrysk H2 preserves complete Stored section ownership" {
+    const F = FryskFrrHeadingTest;
+    const io = std.testing.io;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqual(@as(usize, 92), F.diling.len);
+    try std.testing.expect(FryskNounBanner.digestMatches(F.diling, "fd540bdc8c211e3bb70e15fd510460df9592c8dc938006d803369b08f3c08adc"));
+    try std.testing.expectEqual(@as(usize, 960), F.grut.len);
+    try std.testing.expect(FryskNounBanner.digestMatches(F.grut, "f0e846fb5a9e8fee80c237ad2a171c7cf5b29cc1455d1c443f6bb05567b24abe"));
+    try std.testing.expect(std.mem.startsWith(u8, F.grut, "==[[Frysk]]==\n"));
+    try std.testing.expect(std.mem.indexOf(u8, F.grut, "{{xy-adj|grut|grutter|grutst}}") != null);
+    try std.testing.expect(std.mem.indexOf(u8, F.grut, "\n== [[Noardfrysk]] ==\n* [[grut]]") != null);
+    var ns = try namespace_registry.Registry.init(a, try F.namespaceBytes()); defer ns.deinit();
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const custody = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const input = try F.view(io, a, custody);
+    var registry = try loadLanguageRegistry(io, a, input, &ns); defer registry.deinit();
+    const codes = languageCodes(&registry, &ns);
+    const fy = registry.resolveTrusted("Frysk") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("fy", fy.code);
+    const output = try std.fs.path.join(a, &.{ custody, "dictionary" });
+    var writer = try encoder.blob_builder.Writer.init(io, a, output); defer writer.deinit();
+    writer.language_codes = codes;
+    try writer.addExpandedPage(a, .{ .id = 0, .kind = .language }, "diling", F.diling_control, F.diling, null);
+    try writer.addExpandedPage(a, .{ .id = 0, .kind = .language }, "grut", F.grut_control, F.grut, null);
+    try writer.addPage(a, .{ .id = 0, .kind = .language }, "headingless", "[[Noardfrysk]]\n#[[hjoed]]\n", null);
+    try writer.addPage(a, .{ .id = 0, .kind = .language }, "plain", "==Noardfrysk==\n#[[hjoed]]\n", null);
+    try writer.addPage(a, .{ .id = 0, .kind = .language }, "piped", "==[[Noardfrysk|Noardfrysk]]==\n#[[hjoed]]\n", null);
+    try writer.addPage(a, .{ .id = 0, .kind = .language }, "H3", "===[[Noardfrysk]]===\n#[[hjoed]]\n", null);
+    const unknown = try F.unknownPhase(a, F.diling_control);
+    try writer.addExpandedPageWithReasonsAndPhases(a, .{ .id = 0, .kind = .language }, "unknown", F.diling_control, F.diling, null, &.{}, null, unknown);
+    const stats = try writer.finish(codes);
+    try F.save(io, a, custody, "writer-stats.json", stats);
+    const diling = try F.stored(io, a, output, custody, "North Frisian", "diling", "diling");
+    try std.testing.expectEqualStrings("frr", diling.entry.language_code);
+    try std.testing.expectEqual(@as(usize, 1), F.links(diling.entry, "hjoed"));
+    try std.testing.expectEqual(@as(usize, 1), F.links(diling.entry, "Noardfrysk"));
+    var nouns: usize = 0;
+    var definitions: usize = 0;
+    for (diling.entry.sections) |section| {
+        if (section.level == 3 and std.mem.eql(u8, section.title, "Haadwurd")) nouns += 1;
+        for (section.blocks) |block| if (block.kind == .definition) {
+            var text: std.ArrayList(u8) = .empty;
+            for (block.spans) |span| { try text.appendSlice(a, span.text); try text.appendSlice(a, span.trail); }
+            try std.testing.expectEqualStrings("hjoed", text.items);
+            definitions += 1;
+        };
+    }
+    try std.testing.expectEqual(@as(usize, 1), nouns);
+    try std.testing.expectEqual(@as(usize, 1), definitions);
+    const grut_fy = try F.stored(io, a, output, custody, fy.heading, "grut", "grut-fy");
+    const grut_frr = try F.stored(io, a, output, custody, "North Frisian", "grut", "grut-frr");
+    try std.testing.expectEqualStrings("fy", grut_fy.entry.language_code);
+    try std.testing.expectEqualStrings("frr", grut_frr.entry.language_code);
+    var fy_text: std.ArrayList(u8) = .empty;
+    var frr_text: std.ArrayList(u8) = .empty;
+    for (grut_fy.entry.sections) |section| for (section.blocks) |block| {
+        for (block.spans) |span| { try fy_text.appendSlice(a, span.text); try fy_text.appendSlice(a, span.trail); }
+        try fy_text.append(a, '\n');
+    };
+    for (grut_frr.entry.sections) |section| for (section.blocks) |block| {
+        for (block.spans) |span| { try frr_text.appendSlice(a, span.text); try frr_text.appendSlice(a, span.trail); }
+        try frr_text.append(a, '\n');
+    };
+    try std.testing.expect(std.mem.indexOf(u8, fy_text.items, "grut grutter grutst") != null);
+    try std.testing.expect(std.mem.indexOf(u8, frr_text.items, "grutter") == null);
+    try std.testing.expect(std.mem.indexOf(u8, frr_text.items, "grutst") == null);
+    for ([_][]const u8{ "normaal", "formaat", "bewûnderensweardich", "goed", "machtig", "belangryk", "folwoeksen" }) |target| {
+        try std.testing.expectEqual(@as(usize, 1), F.links(grut_fy.entry, target));
+        try std.testing.expectEqual(@as(usize, 0), F.links(grut_frr.entry, target));
+    }
+    // The maintained Stored contract renders same-page links as bold text.
+    // Keep the lexical self-link distinct from the navigable heading link.
+    try std.testing.expectEqual(@as(usize, 0), F.links(grut_frr.entry, "grut"));
+    try std.testing.expectEqual(@as(usize, 0), F.links(grut_fy.entry, "grut"));
+    try std.testing.expectEqual(@as(usize, 1), F.links(grut_frr.entry, "Noardfrysk"));
+    try std.testing.expectEqual(@as(usize, 0), F.links(grut_fy.entry, "Noardfrysk"));
+    var selflinks: [2]usize = @splat(0);
+    for ([_]encoder.presentation_types.Entry{ grut_fy.entry, grut_frr.entry }, 0..) |entry, which| {
+        for (entry.sections) |section| for (section.blocks) |block| {
+            for (block.spans) |span| {
+                try std.testing.expect(!std.mem.eql(u8, span.target, "grut"));
+                if (!std.mem.eql(u8, span.text, "grut") or
+                    !std.mem.eql(u8, span.classes, "mw-selflink selflink")) continue;
+                try std.testing.expectEqual(@as(usize, 1), which);
+                try std.testing.expectEqual(@as(u8, 2), section.level);
+                try std.testing.expectEqualStrings("Noardfrysk", section.title);
+                try std.testing.expectEqual(.list_item, block.kind);
+                try std.testing.expectEqual(@as(u8, 1), block.depth);
+                try std.testing.expect(span.kind == .text and span.target.len == 0 and span.bold);
+                var visible: std.ArrayList(u8) = .empty;
+                for (block.spans) |part| { try visible.appendSlice(a, part.text); try visible.appendSlice(a, part.trail); }
+                try std.testing.expectEqualStrings("grut", visible.items);
+                selflinks[which] += 1;
+            }
+        };
+    }
+    try std.testing.expectEqual([2]usize{ 0, 1 }, selflinks);
+    for ([_][]const u8{ "headingless", "plain", "piped", "H3", "unknown" }) |title| {
+        const refused = try F.stored(io, a, output, custody, "Unclassified", title, title);
+        try std.testing.expectEqualStrings("", refused.entry.language_code);
+    }
+    // Exercise the foreign-namespace veto through the normal physical-H2
+    // Writer route while another linked role keeps that callback armed.
+    try registry.addSourceLinkedHeading(.{ .prefix = "Wikiwurdboek:", .suffix = "" });
+    var foreign = ns;
+    foreign.wiki = "enwiktionary";
+    foreign.content_language = "en";
+    const foreign_codes = languageCodes(&registry, &foreign);
+    try std.testing.expect(foreign_codes.source_linked_heading_fn != null);
+    const foreign_output = try std.fs.path.join(a, &.{ custody, "foreign-dictionary" });
+    var foreign_writer = try encoder.blob_builder.Writer.init(io, a, foreign_output);
+    defer foreign_writer.deinit();
+    foreign_writer.language_codes = foreign_codes;
+    try foreign_writer.addExpandedPage(a, .{ .id = 0, .kind = .language }, "foreign", F.diling_control, F.diling, null);
+    _ = try foreign_writer.finish(foreign_codes);
+    const foreign_stored = try F.stored(io, a, foreign_output, custody, "Unclassified", "foreign", "foreign");
+    try std.testing.expectEqualStrings("", foreign_stored.entry.language_code);
+    try F.save(io, a, custody, "assertions.json", .{
+        .diling_page = @as(u64, 4408), .diling_revision = @as(u64, 127712),
+        .diling_ordinal = @as(u64, 2377), .owner = "frr", .canonical = "North Frisian",
+        .visible_heading = "Noardfrysk", .diling_definition = "hjoed",
+        .full_stored_roundtrip = true, .grut_sections_separated = true,
+        .full_raw_sources_pinned = true, .authored_classifier_expansions = true,
+        .genuine_worker_output = false, .original_grut_table_warning_resolved = false,
+        .original_grut_warning_attribution = false, .whole_grant = false,
+    });
+    std.debug.print("FY frr physical H2: complete Stored/Diling/grut split; authored classifier controls; original table warning unresolved\n", .{});
 }

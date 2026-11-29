@@ -1,0 +1,48 @@
+==[[Frysk]]==
+* '''grut'''<br />
+<br />
+{{xy-adj|grut|grutter|grutst}}
+{{-adjadv-}}
+# mear as [[normaal]] yn [[formaat]]
+# [[bewûnderensweardich]], [[goed]]
+#:''Foarbyld'': Hij wie in '''grut''' man.
+# [[machtig]], [[belangryk]]
+# [[folwoeksen]]
+#:''Foarbyld'': '''grutte''' minsken en bern
+
+{{-phono-}}
+* {{IPA|ɡrøt}}
+
+{{-etymo-}}
+* Aldfrysk ''grāt'', fan Oergermaansk *''grautaz''. Lyksa Ingelsk ''great'' ‘geweldich’, Platdútsk ''groot'' en Dútsk ''groß''.
+
+{{-relat-}}
+* {{anton|lyts}}
+
+{{-trans-}}
+{{(}}
+*{{ar}}: {{t|ar|كَبِير|tr=kabīr}}
+*{{da|stor}}
+*{{de|groß}}
+*{{fr|grand}}
+*{{en|big|large}}
+*{{it|grande|grosso}}
+*{{nl|groot}}
+*{{nds|groot}}
+*{{pl|duży}}
+*{{es|grande}}
+*{{th}}: {{t|th|ใหญ่|tr=yài}}
+*{{tr|büyük}}
+{{)}}
+
+
+== [[Noardfrysk]] ==
+* [[grut]]
+
+
+
+[[Kategory:Wurden yn it Frysk]]
+[[Kategory:Wurden yn it Noardfrysk]]
+[[Kategory:Stavering 1980]]
+[[Kategory:Stavering 2015]]
+[[Kategory:Swadesh-list yn it Frysk]]
