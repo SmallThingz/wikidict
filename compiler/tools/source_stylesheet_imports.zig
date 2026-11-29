@@ -1151,6 +1151,33 @@ fn validateIdWmf6RootFontObservation(a: A, ns: anytype, observation: IdWmf6RootF
         !std.mem.eql(u8, general.case, "case-sensitive")) return error.InvalidStylesheetImports;
 }
 
+fn idWmf6AncestorAttribute(node: styles.ObservedStyleNode, name: []const u8) ![]const u8 {
+    var selected: ?[]const u8 = null;
+    for (node.attributes) |attribute| {
+        if (!std.ascii.eqlIgnoreCase(attribute.name, name)) continue;
+        if (selected != null) return error.InvalidStylesheetImports;
+        selected = attribute.value;
+    }
+    return selected orelse "";
+}
+
+// Only the freshly validated FPO path can discharge ancestor-class absence.
+// Equality covers every ordered CSS-relevant tuple; snapshot opening offsets
+// and raw attributes are still checked by buildCustomContext before return.
+fn requireIdWmf6AncestorSequence(ancestors: anytype, nodes: []const styles.ObservedStyleNode) !void {
+    if (ancestors.len < 2 or ancestors.len > 32 or ancestors.len != nodes.len)
+        return error.InvalidStylesheetImports;
+    for (ancestors, nodes, 0..) |ancestor, node, i| {
+        const parent: ?u32 = if (i == 0) null else @intCast(i - 1);
+        if (node.parent != parent or ancestor.root != (i == 0) or
+            !std.mem.eql(u8, ancestor.tag, node.tag) or
+            !std.mem.eql(u8, ancestor.classes, try idWmf6AncestorAttribute(node, "class")) or
+            !std.mem.eql(u8, ancestor.id, try idWmf6AncestorAttribute(node, "id")) or
+            !std.mem.eql(u8, ancestor.inline_css, try idWmf6AncestorAttribute(node, "style")))
+            return error.InvalidStylesheetImports;
+    }
+}
+
 /// Separately selected constructor after the caller authenticates the new
 /// observation. No incoming Joined/profile or mutable currentness claim is
 /// accepted. The returned profile is constructed from these exact inputs and
@@ -1175,10 +1202,10 @@ pub fn joinIndexedIdWmf6RootFontAlloc(a: A, root_css: []const u8, snapshot: []co
         !std.mem.eql(u8, value.generator, "MediaWiki 1.48.0-wmf.6") or
         !std.mem.eql(u8, value.skin, "vector-2022") or value.dark != null or
         !std.mem.eql(u8, value.temporal_scope, custom_temporal_scope)) return error.InvalidStylesheetImports;
-    // This is the only profile constructor. Its complete lexical/custom
-    // environment and the metric below have one authenticated source graph.
-    var joined = try buildCustomContext(a, root_css, snapshot, .screen, value, false);
-    errdefer joined.profile.deinit();
+    // Bound the unconstructed snapshot before the selected FPO validation.
+    // buildCustomContext retains all original hash/UTF8/opening checks.
+    if (value.page_html.len > 1024 * 1024 or value.sources.len == 0 or value.sources.len > 32 or
+        value.ancestors.len < 2 or value.ancestors.len > 32) return error.InvalidStylesheetImports;
     const ref = (try titles.lookup(page_index, value.page_title)) orelse return error.InvalidStylesheetImports;
     const dump = @import("wikimedia_dump");
     const at = dump.pageRowRefOffset(ref);
@@ -1198,6 +1225,11 @@ pub fn joinIndexedIdWmf6RootFontAlloc(a: A, root_css: []const u8, snapshot: []co
         observation.reviewed_defaults_sha256) catch |err| switch (err) {
         error.OutOfMemory => return err, else => return error.InvalidStylesheetImports,
     };
+    // FPO authenticated this complete physical path and stylesheet order.
+    // Join every snapshot ancestor before constructing the only returned owner.
+    try requireIdWmf6AncestorSequence(value.ancestors, nodes);
+    var joined = try buildCustomContext(a, root_css, snapshot, .screen, value, true);
+    errdefer joined.profile.deinit();
     sources[value.sources.len] = .{ .css = root_css, .base_url = "" };
     var full = try styles.parseSourcesForTargetAlloc(sa, sources, .screen);
     defer full.deinit();
@@ -1788,4 +1820,131 @@ test "ID WMF6 root font observation requires exact core bytes and refuses genera
     var crossed = ns;
     crossed.dump_date = "20260901";
     try std.testing.expectError(error.InvalidStylesheetImports, validateIdWmf6RootFontObservation(a, &crossed, observation));
+}
+
+const IdWmf6AncestorFixture = struct {
+    // Exact CSS-relevant nine-node path projected from retained Kamus75 HTML
+    // 0ba288fbd5f9519497c65a4a5294f79b09b404712832ed71d4bfa5bf73643898.
+    // Portable operand controls, not a substitute for full capture authentication.
+    const day = [_]styles.CustomElement{
+        .{ .tag = "html", .root = true, .classes = "client-nojs vector-feature-language-in-header-enabled vector-feature-language-in-main-menu-disabled vector-feature-language-in-main-page-header-disabled vector-feature-page-tools-pinned-disabled vector-feature-toc-pinned-clientpref-1 vector-feature-main-menu-pinned-disabled vector-feature-limited-width-clientpref-1 vector-feature-limited-width-content-enabled vector-feature-custom-font-size-clientpref-1 vector-feature-appearance-pinned-clientpref-1 skin-theme-clientpref-day vector-sticky-header-enabled vector-toc-available skin-thumbsize-clientpref-standard skin-underline-clientpref-browser" },
+        .{ .tag = "body", .classes = "mediawiki ltr sitedir-ltr mw-hide-empty-elt action-view skin-vector-2022 ns-0 ns-subject mw-editable page-kamus rootpage-kamus skin--responsive skin-vector skin-vector-search-vue" },
+        .{ .tag = "div", .classes = "mw-page-container" },
+        .{ .tag = "div", .classes = "mw-page-container-inner" },
+        .{ .tag = "div", .classes = "mw-content-container" },
+        .{ .tag = "main", .classes = "mw-body", .id = "content" },
+        .{ .tag = "div", .classes = "vector-body", .id = "bodyContent" },
+        .{ .tag = "div", .classes = "mw-body-content", .id = "mw-content-text" },
+        .{ .tag = "div", .classes = "mw-content-ltr mw-parser-output" },
+    };
+    // The relevant declarations/selectors from retained Common c94c;
+    // formatting is compacted solely for this portable semantic control.
+    const palette =
+        ":root,html,body,.vector-body{--faded-font:#333}" ++
+        ".skin-theme-clientpref-night,.skin-theme-clientpref-night body," ++
+        ".skin-theme-clientpref-night .vector-body{--faded-font:#E0E0E0}";
+
+    fn nodes(a: A, path: []const styles.CustomElement) ![]styles.ObservedStyleNode {
+        const result = try a.alloc(styles.ObservedStyleNode, path.len);
+        for (path, result, 0..) |element, *node, i| {
+            const attributes = try a.alloc(styles.FigureObservedAttribute, 3);
+            attributes[0] = .{ .name = "class", .value = element.classes };
+            attributes[1] = .{ .name = "id", .value = element.id };
+            attributes[2] = .{ .name = "style", .value = element.inline_css };
+            node.* = .{ .tag = element.tag, .attributes = attributes,
+                .parent = if (i == 0) null else @intCast(i - 1) };
+        }
+        return result;
+    }
+
+    fn profile(a: A, path: []const styles.CustomElement, css: []const u8, complete: bool) !styles.Profile {
+        var result = try styles.parseForTargetAlloc(a, "", .screen);
+        errdefer result.deinit();
+        try styles.attachCustomProperties(&result, &.{.{ .css = css, .base_url = "" }},
+            .{ .ancestors = path, .ancestor_path_complete = complete });
+        return result;
+    }
+};
+
+test "ID WMF6 custom ancestry requires the exact ordered retained day sequence" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const F = IdWmf6AncestorFixture;
+    const path = F.day[0..];
+    const observed = try F.nodes(a, path);
+    try requireIdWmf6AncestorSequence(path, observed);
+    try std.testing.expectError(error.InvalidStylesheetImports,
+        requireIdWmf6AncestorSequence(path, observed[0 .. observed.len - 1]));
+    {
+        const changed = try a.dupe(styles.ObservedStyleNode, observed);
+        const saved = changed[2];
+        changed[2] = changed[3];
+        changed[3] = saved;
+        try std.testing.expectError(error.InvalidStylesheetImports, requireIdWmf6AncestorSequence(path, changed));
+    }
+    {
+        const changed = try a.dupe(styles.ObservedStyleNode, observed);
+        changed[3].parent = 1;
+        try std.testing.expectError(error.InvalidStylesheetImports, requireIdWmf6AncestorSequence(path, changed));
+    }
+    for ([_]usize{ 0, 1, 2 }) |field| {
+        const changed = try F.nodes(a, path);
+        const attributes = try a.dupe(styles.FigureObservedAttribute, changed[6].attributes);
+        attributes[field].value = "changed";
+        changed[6].attributes = attributes;
+        try std.testing.expectError(error.InvalidStylesheetImports, requireIdWmf6AncestorSequence(path, changed));
+    }
+    {
+        const changed = try a.dupe(styles.CustomElement, path);
+        changed[6].classes = "vector-body skin-theme-clientpref-night";
+        try std.testing.expectError(error.InvalidStylesheetImports, requireIdWmf6AncestorSequence(changed, observed));
+    }
+    {
+        const changed = try a.dupe(styles.CustomElement, path);
+        changed[0].root = false;
+        try std.testing.expectError(error.InvalidStylesheetImports, requireIdWmf6AncestorSequence(changed, observed));
+    }
+    {
+        const changed = try F.nodes(a, path);
+        const attributes = try a.alloc(styles.FigureObservedAttribute, 4);
+        @memcpy(attributes[0..3], changed[6].attributes);
+        attributes[3] = .{ .name = "CLASS", .value = path[6].classes };
+        changed[6].attributes = attributes;
+        try std.testing.expectError(error.InvalidStylesheetImports, requireIdWmf6AncestorSequence(path, changed));
+    }
+}
+
+test "ID WMF6 custom ancestry resolves day faded font without excluding night or unknown selectors" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const F = IdWmf6AncestorFixture;
+    try requireIdWmf6AncestorSequence(F.day[0..], try F.nodes(a, &F.day));
+    var day = try F.profile(a, &F.day, F.palette, true);
+    defer day.deinit();
+    const known = try styles.customColorValue(a, day.custom_properties.?.root_environment, "var(--faded-font,#333)");
+    try std.testing.expect(known == .known);
+    try std.testing.expectEqualStrings("#333", known.known);
+    // Legacy incomplete ancestry must retain its prior uncertainty.
+    var legacy = try F.profile(a, &F.day, F.palette, false);
+    defer legacy.deinit();
+    try std.testing.expect((try styles.customColorValue(a, legacy.custom_properties.?.root_environment,
+        "var(--faded-font,#333)")) == .unknown);
+
+    const night_path = try a.dupe(styles.CustomElement, &F.day);
+    night_path[0].classes = "client-nojs skin-theme-clientpref-night";
+    try requireIdWmf6AncestorSequence(night_path, try F.nodes(a, night_path));
+    var night = try F.profile(a, night_path, F.palette, true);
+    defer night.deinit();
+    // A present necessary ancestor does not prove the complex selector matched.
+    // It must not be excluded to recover the day default or the var fallback.
+    try std.testing.expect((try styles.customColorValue(a, night.custom_properties.?.root_environment,
+        "var(--faded-font,#333)")) == .unknown);
+
+    var unknown = try F.profile(a, &F.day,
+        ":root{--faded-font:#333}:has(.unobserved) body{--faded-font:#E0E0E0}", true);
+    defer unknown.deinit();
+    try std.testing.expect((try styles.customColorValue(a, unknown.custom_properties.?.root_environment,
+        "var(--faded-font,#333)")) == .unknown);
 }
