@@ -5,14 +5,15 @@ import {readFile} from 'node:fs/promises';
 import {entryClue,hitKey,refreshSavedClue} from './preview.js';
 
 const source=await readFile(new URL('app.js',import.meta.url),'utf8');
-const openSource=source.match(/async function open\(hit,fragment\)\{[\s\S]*?(?=async function openLink\()/)?.[0];
-assert.ok(openSource,'Execute the actual application open flow');
+const openStart=source.indexOf('async function open('),openEnd=source.indexOf('async function openLink(',openStart);
+assert.ok(openStart>=0&&openEnd>openStart,'Execute the actual application open flow');
+const openSource=source.slice(openStart,openEnd);
 const hit={dictionary:'control',title:'next excerpt'},entry={title:hit.title,sections:[]};
 
 function fixture({saved=[],enabled=true}={}){
  const calls=[],save=Promise.withResolvers(),entered=Promise.withResolvers();
  const previous={title:'previous excerpt'},previousHit={dictionary:'control',title:previous.title};
- const context={renderVersion:0,current:previous,currentHit:previousHit,
+ const context={renderVersion:0,readingTrail:[],current:previous,currentHit:previousHit,
   status:(...args)=>calls.push(['status',...args]),readForView:async()=>entry,
   clue:entryClue,key:hitKey,refreshSavedClue,
   state:{settings:{historyLimit:enabled?100:0},saved,history:[]},
