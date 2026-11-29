@@ -4,7 +4,7 @@ import {decode} from './blob.js';
 import {validateHeadingContentDestinations} from './validate.js';
 import {renderEntry} from './renderer.js';
 // Constructed capability controls, not source-page or browser qualification.
-function wire(id='toc'){
+function wire(id='toc',title='Title',includeText=true){
  const out=[];const byte=n=>out.push(n);
  const u32=n=>{const b=Buffer.alloc(4);b.writeUInt32LE(n);out.push(...b);};
  const text=s=>{const b=Buffer.from(s);u32(b.length);out.push(...b);};
@@ -13,8 +13,8 @@ function wire(id='toc'){
   for(let i=0;i<9;i++)byte(0);
  };
  out.push(...Buffer.from('DPRa'));u32(0x40000000);
- u32(0);u32(1);byte(1);text('Title');text('Title');text('');text(id);u32(1);
- byte(9);byte(0);byte(1);u32(2);span('Title');span('\n',3);
+ u32(0);u32(1);byte(1);text(title);text('Title');text('');text(id);u32(1);
+ byte(9);byte(0);byte(1);u32(includeText?2:1);if(includeText)span(title);span('\n',3);
  byte(0);text('');text('');byte(0);text('Title');text('');
  byte(0);byte(0);byte(0);byte(0);
  u32(0);u32(0);u32(0);u32(0);u32(0);byte(0);
@@ -34,6 +34,22 @@ test('heading content destination wire preserves separate identity and exact cap
  }
  assert.throws(()=>decode(data.subarray(0,-1),metadata));
  const trailing=Buffer.concat([data,Buffer.from([0])]);assert.throws(()=>decode(trailing,metadata));
+});
+test('heading content destination requires visible title content before the closing break',()=>{
+ for(const includeText of [true,false]){
+  assert.throws(()=>decode(wire('toc','',includeText),metadata),/Invalid heading content destination/);
+ }
+ const entry=decode(wire('toc','𐌰ies'),metadata);
+ const [run,end]=entry.sections[0].blocks[0].spans;
+ entry.sections[0].blocks[0].spans=[{...run,text:'𐌰',trail:'i'},{...run,text:'e',trail:'s'},end];
+ assert.deepEqual([...validateHeadingContentDestinations(entry)],['toc']);
+ entry.sections[0].blocks[0].spans[1].trail='x';
+ assert.throws(()=>validateHeadingContentDestinations(entry),/Invalid heading content destination/);
+});
+test('heading content destination rejects a repeated section object',()=>{
+ const entry=decode(wire(),metadata);
+ entry.sections.push(entry.sections[0]);
+ assert.throws(()=>validateHeadingContentDestinations(entry),/Invalid heading content destination/);
 });
 test('heading content destination refuses malformed source-owner shapes before renderer effects',()=>{
  const entry=decode(wire(),metadata),original=structuredClone(entry);

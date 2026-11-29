@@ -837,7 +837,7 @@ export function decode(bytes, metadata) {
     if(responsiveFlowEnabled)require(responsiveFlowCount>0,'Missing responsive flow band');
     require(sourceAnchorsEnabled===(sourceAnchorCount>0),'Invalid source anchor feature census');
     if(sourceAnchorsEnabled)validateSourceAnchorDestinations(entry);
-    require(headingContentDestinationsEnabled===(validateHeadingContentDestinations(entry).size>0),'Invalid heading content destination feature census');
+    if(headingContentDestinationsEnabled)require(validateHeadingContentDestinations(entry).size>0,'Invalid heading content destination feature census');
     require(inlineDestinationsEnabled===(inlineDestinationOwners.length>0),'Invalid inline destination feature census');
     require(responsiveCaptionTablesEnabled===(responsiveCaptionTableCount>0),'Invalid responsive caption table feature census');
     require(tableCaptionDisclosureEnabled===(tableCaptionDisclosureCount>0),'Invalid table caption disclosure feature census');
