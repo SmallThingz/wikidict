@@ -1459,6 +1459,7 @@ inline QVector<Owner> expand(QTextDocument *document, QVector<QPointer<QTextFram
                     == QStringLiteral("wikidict.container-text-wrap/1"));
             QPointer<QTextTable> containingTable(insertion.currentTable());
             int sourceRow = -1, sourceColumn = -1;
+            bool directOrdinaryCell = false;
             if (containingTable) {
                 const auto cell = containingTable->cellAt(insertion.position());
                 const auto captionContent = [&] {
@@ -1556,6 +1557,9 @@ inline QVector<Owner> expand(QTextDocument *document, QVector<QPointer<QTextFram
                     return true;
                 };
                 CompiledContent::require((columns || positioned || absolute || relativeOwner || captionContent() || typedCell() || ordinaryCell()) && cell.isValid());
+                directOrdinaryCell = format.hasProperty(containerAutoMarginsProperty)
+                    && parent.data() == containingTable.data() && containingTable->parentFrame() == document->rootFrame()
+                    && ordinaryCell();
                 sourceRow = cell.row(); sourceColumn = cell.column();
             }
             if (intrinsicImage) {
@@ -1619,6 +1623,18 @@ inline QVector<Owner> expand(QTextDocument *document, QVector<QPointer<QTextFram
                 const auto direction = insertion.blockFormat().layoutDirection();
                 format.setLayoutDirection(direction == Qt::LayoutDirectionAuto
                     ? document->defaultTextOption().textDirection() : direction);
+                // In an ordinary auto-width block with no width constraint, both
+                // horizontal auto margins use zero. The cell supplies the width.
+                // Keep the numeric adjoining policy, direction and compiled source.
+                if (directOrdinaryCell && !format.hasProperty(containerFlexProperty)
+                    && shape.size() == 1 + int(shape.contains(QStringLiteral("text_align")))) {
+                    const QJsonObject automatic{{"auto", QJsonObject{}}};
+                    const QJsonObject zero{{"length", QJsonObject{{"unit", "px"}, {"value", 0}}}};
+                    const QJsonObject stretch{{"top", zero}, {"right", automatic},
+                                              {"bottom", zero}, {"left", automatic}};
+                    if (shape.value(QStringLiteral("margin_values")) == stretch)
+                        format.clearProperty(containerAutoMarginsProperty);
+                }
             }
             if (format.hasProperty(containerFlexProperty))
                 CompiledContent::require(layout->property("_wikidictContainerFlexCapability").toString()
@@ -1722,13 +1738,14 @@ inline QVector<Owner> expand(QTextDocument *document, QVector<QPointer<QTextFram
                 // creates child frames for inline images (including Flow ORCs);
                 // their existing image/Flow validators retain that ownership.
                 const bool viewport = candidate->frameFormat().hasProperty(SemanticHtml::tableViewportProperty);
+                const bool principal = candidate->frameFormat().hasProperty(SemanticHtml::tablePrincipalProperty);
                 if (viewport) {
                     // A source caption may still contain its authenticated Flow
                     // image frame in this temporary document. Final reflow and
                     // native validation require the expanded one-grid shape.
                     SemanticHtml::tableViewportConstructionGrid(candidate);
                 }
-                if (!viewport && !qobject_cast<QTextTable *>(candidate)
+                if (!viewport && !principal && !qobject_cast<QTextTable *>(candidate)
                     && !candidate->frameFormat().hasProperty(SemanticHtml::tableBoxOwnerProperty)) continue;
                 CompiledContent::require(candidate->parentFrame() == temporaryRoot);
                 directTables.append(candidate);
@@ -1782,6 +1799,7 @@ inline QVector<Owner> expand(QTextDocument *document, QVector<QPointer<QTextFram
                     viewport->firstPosition(), viewport->lastPosition(), block.blockFormat(), block.charFormat(),
                     blockParent->frameFormat(), viewport->frameFormat()});
             }
+            const auto carrierCopy = SemanticHtml::captureAuthoredCarrierCopy(&temporary);
             const int copiedAt = marker.selectionStart();
             const QTextDocumentFragment fragment(&temporary);
             if (fragment.isEmpty()) marker.removeSelectedText(); else marker.insertFragment(fragment);
@@ -1790,7 +1808,7 @@ inline QVector<Owner> expand(QTextDocument *document, QVector<QPointer<QTextFram
             const auto copiedSource = document->toRawText();
             const int copiedCount = document->characterCount();
             int copiedRevision = document->revision();
-            if (!viewportStorage.isEmpty()) {
+            if (!viewportStorage.isEmpty() || !carrierCopy.empty()) {
                 // Qt attaches copied frame markers only at the outer edit end.
                 // Keep layout disabled while our caller commits its own edit;
                 // authenticate the now-current hierarchy before restoring flags.
@@ -1837,6 +1855,7 @@ inline QVector<Owner> expand(QTextDocument *document, QVector<QPointer<QTextFram
                 SemanticHtml::tableViewportConstructionGrid(viewport);
                 block.setVisible(false); block.setLineCount(0);
             }
+            SemanticHtml::restoreAuthoredCarrierCopy(document, copiedAt, carrierCopy);
             CompiledContent::require(document->toRawText() == copiedSource && document->characterCount() == copiedCount
                 && document->revision() == copiedRevision);
             QTextCursor first = frame->firstCursorPosition();
@@ -1904,11 +1923,32 @@ inline QVector<Owner> expand(QTextDocument *document, QVector<QPointer<QTextFram
             containers->append(frame);
             continue;
         }
+        const auto carrierCopy = SemanticHtml::captureAuthoredCarrierCopy(&temporary);
+        const int carrierCopiedAt = insertion.selectionStart();
         const QTextDocumentFragment fragment(&temporary);
         // Qt skips empty fragments before replacing the selected placeholder.
         if (fragment.isEmpty()) insertion.removeSelectedText();
         else insertion.insertFragment(fragment);
         CompiledContent::require(guard);
+        if (!carrierCopy.empty()) {
+            // Complete only this owned structural copy, then authenticate its
+            // exact ranges/formats before reanchoring document-local IDs.
+            const auto copiedSource = document->toRawText();
+            const int copiedCount = document->characterCount(), copiedRevision = document->revision();
+            CompiledContent::require(copiedRevision < std::numeric_limits<int>::max());
+            const auto sameCopy = [&](int revision) {
+                return guard && layout && document->documentLayout() == layout && !document->isLayoutEnabled()
+                    && document->toRawText() == copiedSource && document->characterCount() == copiedCount
+                    && document->revision() == revision;
+            };
+            finished = true; transaction.endEditBlock();
+            CompiledContent::require(sameCopy(copiedRevision));
+            if (afterCopiedFrames) { afterCopiedFrames(); CompiledContent::require(sameCopy(copiedRevision + 1)); }
+            transaction.joinPreviousEditBlock(); finished = false;
+            CompiledContent::require(sameCopy(copiedRevision + 1));
+            SemanticHtml::restoreAuthoredCarrierCopy(document, carrierCopiedAt, carrierCopy);
+            CompiledContent::require(sameCopy(copiedRevision + 1));
+        }
         owner.last = insertion;
         owner.last.clearSelection(); owner.last.movePosition(QTextCursor::EndOfBlock);
         // Restore the outer role at position zero as well as nonzero insertions.

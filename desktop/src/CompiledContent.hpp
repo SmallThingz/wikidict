@@ -2,6 +2,7 @@
 
 #include <QtGui/private/qtextinlinebox_p.h>
 #include "CompiledDisclosureModel.hpp"
+#include "CompiledBoxAudio.hpp"
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QStringList>
@@ -40,7 +41,8 @@ inline void requireSupportedFinalYGeometry(const QJsonValue &value) {
         } else if (value.isObject()) {
             const auto object = value.toObject();
             const auto group = object.value("inline_box_group");
-            const bool tree = present(group) && (sourceSpan || QCompiledInlineBox::sourceRangeRecipe(object));
+            const bool tree = present(group) && !CompiledBoxAudio::requested(object)
+                && (sourceSpan || QCompiledInlineBox::sourceRangeRecipe(object));
             if (present(group) && !tree) inlineBoxGroup(object);
             for (auto it = object.begin(); it != object.end(); ++it) {
                 if (tree && it.key() == QStringLiteral("inline_box_group")) {
@@ -298,6 +300,10 @@ inline bool nonbreakingSwatch(const QJsonObject &span, const QJsonObject &group)
 }
 
 inline QJsonObject inlineBoxGroup(const QJsonObject &span) {
+    if (CompiledBoxAudio::requested(span)) {
+        CompiledBoxAudio::read(span);
+        return span.value("inline_box_group").toObject();
+    }
     if (QCompiledInlineBox::sourceRangeRecipe(span)) return span.value("inline_box_group").toObject();
     if (hasNestedPitchChildren(span)) {
         require(nestedPitchSource(span));
@@ -1094,7 +1100,7 @@ inline std::optional<CompiledDisclosure::Model> tableCaptionDisclosure(const QJs
     const QStringList fields{"initially_collapsed", "expand_label", "collapse_label"};
     const auto policy = CompiledDisclosure::containerObject(value, fields, fields);
     require(policy.value("initially_collapsed").isBool());
-    for (const auto *key : {"disclosure", "caption_viewport", "rows_hidden_max_width_px", "block_viewport", "float_viewport"})
+    for (const auto *key : {"disclosure", "caption_viewport", "rows_hidden_max_width_px", "block_viewport", "float_viewport", "principal_viewport"})
         require(!present(table.value(QLatin1StringView(key))));
     const auto display = table.value("style").toObject().value("display");
     require(!present(display) || display == QStringLiteral("table"));
@@ -1153,7 +1159,8 @@ inline void visitSpanLeaves(const QJsonArray &spans, Context context,
             local.language = languageForSpan(span, inherited);
             if (present(span.value("inline_box_group"))) {
                 require(depth < 16);
-                const bool tree = sourceSpans || QCompiledInlineBox::sourceRangeRecipe(span);
+                const bool tree = !CompiledBoxAudio::requested(span)
+                    && (sourceSpans || QCompiledInlineBox::sourceRangeRecipe(span));
                 const auto group = tree ? span.value("inline_box_group").toObject() : inlineBoxGroup(span);
                 self(self, group.value("spans").toArray(), local, depth + 1, rubyDepth, budget, visitLeaf, text, probing, tree);
                 continue;
@@ -1230,6 +1237,85 @@ inline void visitSpanLeaves(const QJsonArray &spans, Context context,
     walk(walk, spans, context, context.contentDepth, 0, remaining, visitLeaf, text, false);
 }
 
+// Authored table semantic carriers. Wire framing/duplicate JSON keys remain the
+// matching producer/FFI responsibility; this walk checks semantic ownership.
+inline double authoredCellMinimumNumber(const QJsonValue &value) {
+    require(value.isDouble());
+    const double number = value.toDouble();
+    require(std::isfinite(number) && number >= 0 && !std::signbit(number)
+        && number <= std::numeric_limits<float>::max());
+    return number;
+}
+inline QJsonObject cellBoxHeight(const QJsonValue &value) {
+    if (!present(value)) return {};
+    const QStringList keys{"value", "font_scale_basis", "box_sizing"};
+    const auto policy = containerObject(value, keys, keys);
+    authoredCellMinimumNumber(policy.value("value"));
+    require(policy.value("font_scale_basis") == "normal_body" || policy.value("font_scale_basis") == "css_px");
+    require(policy.value("box_sizing") == "content_box" || policy.value("box_sizing") == "border_box");
+    return policy;
+}
+inline QJsonObject tablePrincipalViewport(const QJsonObject &table) {
+    const auto value = table.value("principal_viewport");
+    if (!present(value)) return {};
+    const QStringList keys{"max_viewport_width_px", "containing_direction", "language", "narrow", "wide"};
+    const auto policy = containerObject(value, keys, keys);
+    const double threshold = authoredCellMinimumNumber(policy.value("max_viewport_width_px"));
+    require(threshold >= 1 && threshold <= 16777216 && std::floor(threshold) == threshold);
+    require(policy.value("containing_direction") == "ltr" || policy.value("containing_direction") == "rtl");
+    const auto language = policy.value("language");
+    require(language.isString() && !language.toString().isEmpty() && language.toString().isValidUtf16()
+        && language.toString().toUtf8().size() <= 1024);
+    const auto box = [&](const QJsonValue &value, bool narrow) {
+        const QStringList fields{"display", "width", "max_width", "overflow_x", "overflow_y", "box_sizing", "margins"};
+        const auto state = containerObject(value, fields, fields);
+        require(state.value("display") == (narrow ? "block" : "table")
+            && state.value("width") == (narrow ? "fit_content" : "auto")
+            && state.value("max_width") == (narrow ? "containing_100_percent" : "none")
+            && state.value("overflow_x") == (narrow ? "auto" : "visible")
+            && state.value("overflow_y") == (narrow ? "auto" : "visible")
+            && state.value("box_sizing") == "border_box");
+        const QStringList sides{"top", "right", "bottom", "left"};
+        const auto margins = containerObject(state.value("margins"), sides, sides);
+        for (const auto &side : {"right", "left"}) {
+            const auto tagged = containerObject(margins.value(QLatin1StringView(side)), {"auto"}, {"auto"});
+            require(containerObject(tagged.value("auto"), {}).isEmpty());
+        }
+        for (const auto &side : {"top", "bottom"}) {
+            const auto tagged = containerObject(margins.value(QLatin1StringView(side)), {"length"}, {"length"});
+            const auto length = containerObject(tagged.value("length"), {"unit", "value"}, {"unit", "value"});
+            require(length.value("unit") == "px" && authoredCellMinimumNumber(length.value("value")) == 0);
+        }
+    };
+    box(policy.value("narrow"), true); box(policy.value("wide"), false);
+    for (const auto &key : {"block_viewport", "float_viewport", "caption_viewport", "rows_hidden_max_width_px", "disclosure"})
+        require(!present(table.value(QLatin1StringView(key))));
+    const auto geometry = table.value("geometry"), style = table.value("style");
+    require(!present(geometry) || geometry.isObject()); require(!present(style) || style.isObject());
+    require(!present(geometry.toObject().value("width")));
+    for (const auto &key : {"width", "min_width", "margins", "margin_values", "containing_direction", "display", "float_side", "clear"})
+        require(!present(style.toObject().value(QLatin1StringView(key))));
+    bool hasCell = false;
+    for (const auto &row : array(table.value("rows")))
+        hasCell |= !array(object(row).value("cells")).isEmpty();
+    require(hasCell);
+    return policy;
+}
+inline QJsonObject tablePrincipalBox(const QJsonObject &table, qreal documentCssViewport) {
+    require(std::isfinite(documentCssViewport) && documentCssViewport >= 0);
+    const auto policy = tablePrincipalViewport(table);
+    if (policy.isEmpty()) return {};
+    return policy.value(documentCssViewport <= policy.value("max_viewport_width_px").toDouble() ? "narrow" : "wide").toObject();
+}
+inline void requireNativeTablePrincipalOwner(const QJsonObject &table) {
+    // The present block-viewport protocol requires an anonymous frame plus an
+    // authored grid direction. This carrier supplies neither. No capability is
+    // advertised until an independent principal owner is implemented.
+    if (!tablePrincipalViewport(table).isEmpty())
+        throw std::runtime_error("unsupported independent table principal viewport");
+}
+
+
 template <typename Visitor> class Walker {
 public:
     Walker(Visitor &visitor, TableSpans tableSpans) : visit_(visitor), tableSpans_(tableSpans) {}
@@ -1296,10 +1382,12 @@ public:
     }
     void table(const QJsonObject &value, Depth depth, Context context = {}) {
         tableCaptionDisclosure(value);
+        tablePrincipalViewport(value);
         caption(value, depth, context);
         for (const QJsonValue &row : array(value.value(QStringLiteral("rows")))) {
             for (const QJsonValue &cellValue : array(object(row).value(QStringLiteral("cells")))) {
                 const QJsonObject cell = object(cellValue);
+                cellBoxHeight(cell.value(QStringLiteral("box_height")));
                 const QJsonArray spans = array(cell.value(QStringLiteral("spans")));
                 const QJsonValue owned = cell.value(QStringLiteral("blocks"));
                 const QJsonValue nested = cell.value(QStringLiteral("nested_table"));

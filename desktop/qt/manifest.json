@@ -296,6 +296,76 @@
           "bytes": 1468
         }
       ]
+    },
+    {
+      "file": "0006-authored-table-carriers.patch",
+      "sha256": "69df5045a16ae811b63cf105de59c91ba1ef77028f8f99c64ae8378e2f69f812",
+      "bytes": 42176,
+      "files": [
+        {
+          "path": "src/gui/text/qtextdocumentlayout.cpp",
+          "new_file": false,
+          "upstream_sha256": "4afdc7f52bf21543af6ad78bc187c2bcc36b86e1bce6d75345cf6ad87889d88f",
+          "qualified_sha256": "65a565d21c71fa2c95f13685847e78f45b3b2d676ed05f417ebbe053d262b76e",
+          "bytes": 1024978
+        },
+        {
+          "path": "src/gui/text/qtextdocumentlayout_p.h",
+          "new_file": false,
+          "upstream_sha256": "1df5878c425bfabc09868db11fd5ea9b06ccb062620e510c9fc495f1989bafbb",
+          "qualified_sha256": "b327567e7ed3e7a53d0ea366cab02b24c483a1c15da91db3b40a19017ab62430",
+          "bytes": 5430
+        },
+        {
+          "path": "src/gui/text/qtextformat.cpp",
+          "new_file": false,
+          "upstream_sha256": "4696488de74a523de4103cf5881c2b345efc9d02a9a8bb2cddea10ab3ab1a9a4",
+          "qualified_sha256": "1feb95fd4f8d8abeba8566e826cb19db9806c7b159e75af9a761a26de6b6e31f",
+          "bytes": 117162
+        }
+      ]
+    },
+    {
+      "file": "0007-projected-glyph-observation.patch",
+      "sha256": "d0f1c92e8b97924ab8feb84287ceddba867a2cfa3b313d6e6ba13b0c20aeeefd",
+      "bytes": 8276,
+      "files": [
+        {
+          "path": "src/gui/text/qtextdocumentlayout.cpp",
+          "new_file": false,
+          "upstream_sha256": "65a565d21c71fa2c95f13685847e78f45b3b2d676ed05f417ebbe053d262b76e",
+          "qualified_sha256": "abe73dffdd8e013485e21e4f7c9e2c98b1e8129b87092283fea8ba2ba57d575e",
+          "bytes": 1030600
+        }
+      ]
+    },
+    {
+      "file": "0008-principal-caption-owner.patch",
+      "sha256": "55555b02bbf1b963b89ab47755cd89de246a491fb151dbf0d4fef2c0314310e7",
+      "bytes": 1650,
+      "files": [
+        {
+          "path": "src/gui/text/qtextdocumentlayout.cpp",
+          "new_file": false,
+          "upstream_sha256": "abe73dffdd8e013485e21e4f7c9e2c98b1e8129b87092283fea8ba2ba57d575e",
+          "qualified_sha256": "e5455669c65eb0915e137becef247ae1d70710792d040daf952c649c24288315",
+          "bytes": 1031383
+        }
+      ]
+    },
+    {
+      "file": "0009-principal-caption-table-box.patch",
+      "sha256": "42b94ef1281be36258f9f5043be270016c4e81c4e12d52c554f0330e1ebc6d6f",
+      "bytes": 2525,
+      "files": [
+        {
+          "path": "src/gui/text/qtextdocumentlayout.cpp",
+          "new_file": false,
+          "upstream_sha256": "e5455669c65eb0915e137becef247ae1d70710792d040daf952c649c24288315",
+          "qualified_sha256": "fbb62268b74a5f07cd4fce332a8173782a24248051add2303e962d5bdee4e984",
+          "bytes": 1032868
+        }
+      ]
     }
   ],
   "qualification": {

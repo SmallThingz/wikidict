@@ -476,7 +476,9 @@ public:
 };
 
 // AUDIO paint belongs to one source occurrence, never the file catalogue.
-QJsonObject audioControl(const QJsonObject &span) {
+QJsonObject audioControl(const QJsonObject &source) {
+    const bool boxAudio = CompiledBoxAudio::requested(source);
+    const auto span = CompiledBoxAudio::leaf(source);
     const auto value = span.value(QStringLiteral("audio_control"));
     if (!value.isObject()) throw std::runtime_error("missing audio control owner");
     const auto control = value.toObject();
@@ -490,7 +492,7 @@ QJsonObject audioControl(const QJsonObject &span) {
     if (presentation == QStringLiteral("phonos_button")
         && (CompiledContent::present(control.value(QStringLiteral("width")))
             || CompiledContent::present(control.value(QStringLiteral("height")))
-            || span.value(QStringLiteral("text")).toString().isEmpty()
+            || (!boxAudio && span.value(QStringLiteral("text")).toString().isEmpty())
             || span.value(QStringLiteral("tooltip")).toString().isEmpty()))
         throw std::runtime_error("invalid compact audio presentation");
     for (const auto &axis : {"width", "height"}) {
@@ -527,8 +529,9 @@ QJsonObject audioControl(const QJsonObject &span) {
     return control;
 }
 
-QString audioFile(const QJsonObject &span) {
-    audioControl(span);
+QString audioFile(const QJsonObject &source) {
+    audioControl(source);
+    const auto span = CompiledBoxAudio::leaf(source);
     const QString target = span.value(QStringLiteral("target")).toString();
     if (span.value(QStringLiteral("kind")) != QStringLiteral("link")
         || !target.startsWith(QStringLiteral("File:")) || target.size() <= 5
@@ -622,7 +625,8 @@ public:
     }
     QSize sizeHint() const override {
         const auto fm = fontMetrics();
-        return QSize(em() + cssPixels(2) + fm.horizontalAdvance(caption_), qMax(cssPixels(22), fm.height()));
+        return QSize(em() + (caption_.isEmpty() ? 0 : cssPixels(2) + fm.horizontalAdvance(caption_)),
+                     qMax(cssPixels(22), fm.height()));
     }
 protected:
     void paintEvent(QPaintEvent *) override {
@@ -689,14 +693,26 @@ public:
         : QWidget(parent), source(std::move(span)), controller(owner) {
         const QString file = audioFile(source);
         const auto control = audioControl(source);
-        if (source.value(QStringLiteral("direction")) == QStringLiteral("ltr")) setLayoutDirection(Qt::LeftToRight);
-        else if (source.value(QStringLiteral("direction")) == QStringLiteral("rtl")) setLayoutDirection(Qt::RightToLeft);
+        const auto child = CompiledBoxAudio::leaf(source);
+        if (child.value(QStringLiteral("direction")) == QStringLiteral("ltr")) setLayoutDirection(Qt::LeftToRight);
+        else if (child.value(QStringLiteral("direction")) == QStringLiteral("rtl")) setLayoutDirection(Qt::RightToLeft);
         setObjectName(QStringLiteral("readingAudioOccurrence"));
         setProperty("wikidict.audio.source", QVariant::fromValue(source));
         auto *row = new QHBoxLayout(this); row->setContentsMargins(0, 0, 0, 0);
+        if (CompiledBoxAudio::requested(source)) {
+            const auto box = CompiledBoxAudio::read(source);
+            const qreal scale = logicalDpiY() / qreal(96);
+            const auto margin = [&](qreal padding) {
+                const qreal value = (padding + box.borderWidth) * scale;
+                CompiledBoxAudio::need(std::isfinite(value) && value >= 0 && value <= QWIDGETSIZE_MAX / 4);
+                return qCeil(value);
+            };
+            row->setContentsMargins(margin(box.padding.left()), margin(box.padding.top()),
+                                    margin(box.padding.right()), margin(box.padding.bottom()));
+        }
         if (control.value(QStringLiteral("presentation")) == QStringLiteral("phonos_button")) {
-            button = new PhonosButton(source.value(QStringLiteral("text")).toString(),
-                source.value(QStringLiteral("tooltip")).toString(), this);
+            button = new PhonosButton(child.value(QStringLiteral("text")).toString(),
+                child.value(QStringLiteral("tooltip")).toString(), this);
             row->addWidget(button);
         } else {
             button = new QPushButton(QStringLiteral("Play recording"), this);
@@ -777,7 +793,11 @@ struct MediaPanel::Impl {
                 audioFile(span); result.append(span);
             };
             const auto literal = [](const QString &) {};
-            const auto skip = [](const QJsonObject &) { return false; };
+            const auto skip = [&](const QJsonObject &span) {
+                if (!CompiledBoxAudio::requested(span)) return false;
+                // Bind the complete declaring owner, not a detached empty child.
+                audioFile(span); result.append(span); return true;
+            };
             CompiledContent::visitSpanLeaves(values, context, leaf, literal, skip);
         };
         CompiledContent::Walker walker(spans, CompiledContent::TableSpans::VisibleBody);

@@ -1,0 +1,589 @@
+diff --git a/src/gui/text/qtextdocumentlayout.cpp b/src/gui/text/qtextdocumentlayout.cpp
+--- a/src/gui/text/qtextdocumentlayout.cpp
++++ b/src/gui/text/qtextdocumentlayout.cpp
+@@ -33,6 +33,8 @@
+ #include <qdebug.h>
+ #include <qvarlengtharray.h>
+ #include <limits.h>
++#include <limits>
++#include <cmath>
+ #include <qbasictimer.h>
+ #include "private/qfunctions_p.h"
+ #include <qloggingcategory.h>
+@@ -237,6 +239,7 @@
+ static constexpr int WikidictBodyTypography = QTextFormat::UserProperty + 0x5830;
+ static constexpr int WikidictCellOpacity = QTextFormat::UserProperty + 0x58f0;
+ static constexpr int WikidictCellLineHeight = QTextFormat::UserProperty + 0x57dd;
++static constexpr int WikidictCellBoxHeight = QTextFormat::UserProperty + 0x5900;
+ static constexpr int WikidictContainerMinimumHeight = QTextFormat::UserProperty + 0x57e7;
+ static constexpr int WikidictContainerPhysicalEdges = QTextFormat::UserProperty + 0x57e8;
+ static constexpr int WikidictContainerMargins = QTextFormat::UserProperty + 0x57e9;
+@@ -269,6 +272,31 @@
+         for (const auto c : part) if (!letter(c) && !(c >= QChar('0') && c <= QChar('9'))) return false;
+     }
+     return true;
++}
++
++static constexpr int WikidictTablePrincipal = QTextFormat::UserProperty + 0x5901;
++static constexpr int WikidictTablePrincipalGrid = QTextFormat::UserProperty + 0x5902;
++static constexpr int WikidictTablePrincipalCaption = QTextFormat::UserProperty + 0x5903;
++static bool wikidictTablePrincipal(const QTextFrame *frame)
++{ return frame && frame->frameFormat().hasProperty(WikidictTablePrincipal); }
++static qreal wikidictPrincipalCssViewport(const QTextFrame *frame)
++{
++    const auto *document = frame->document(); const auto *device = document->documentLayout()->paintDevice();
++    const qreal scale = device ? qreal(device->logicalDpiY()) / qt_defaultDpi() : 1;
++    return qIsFinite(scale) && scale > 0 ? document->pageSize().width() / scale : -1;
++}
++static bool wikidictPrincipalActive(const QTextFrame *frame)
++{
++    if (!wikidictTablePrincipal(frame)) return false;
++    const auto source = QJsonDocument::fromJson(frame->frameFormat().property(WikidictTablePrincipal).toMap().value("source").toByteArray()).object();
++    const qreal width = wikidictPrincipalCssViewport(frame);
++    return qIsFinite(width) && width >= 0 && width <= source.value("principal_viewport").toObject().value("max_viewport_width_px").toDouble(-1);
++}
++static QVariantMap wikidictPrincipalSizing(const QTextFrame *frame)
++{
++    // Resolved geometry arguments only, never a substitute source protocol.
++    return {{"border_box", true}, {"max_width", wikidictPrincipalActive(frame)
++        ? QVariantMap{{"unit", QStringLiteral("percent")}, {"value", 100.0}} : QVariantMap()}};
+ }
+ 
+ static bool wikidictTableViewport(const QTextFrame *frame)
+@@ -900,6 +928,7 @@
+     qreal wikidictScrollMinimum = 0;
+     qreal wikidictScrollMaximum = 0;
+     bool wikidictScrollport = false;
++    qreal wikidictPrincipalContainingWidth = -1;
+     bool wikidictClipHorizontal = false;
+     bool wikidictClipVertical = false;
+     bool wikidictScrollInitialized = false;
+@@ -2135,6 +2164,7 @@
+     bool positionAbsoluteContainer(QTextFrame *frame, QTextLayoutStruct *parentFlow, int layoutFrom, int layoutTo);
+     bool positionTranslatedContainer(QTextFrame *frame, QTextLayoutStruct *parentFlow, int layoutFrom, int layoutTo);
+     bool validateTableViewport(QTextFrame *frame);
++    bool validateTablePrincipal(QTextFrame *frame);
+     QList<WikidictFloatExclusion> floatExclusions(const QTextLayoutStruct *flow,
+                                                 int before = INT_MAX, bool inherited = true) const;
+     bool clearFloats(QTextLayoutStruct *flow, int clear, int before, QFixed margin = QFixed());
+@@ -2357,6 +2387,40 @@
+     return true;
+ }
+ 
++QVariantMap QTextDocumentLayout::wikidictPrincipalViewport() const
++{
++    Q_D(const QTextDocumentLayout);
++    if (d->insideDocumentChange || data(document()->rootFrame())->currentLayoutStruct) return {};
++    const qreal width = wikidictPrincipalCssViewport(document()->rootFrame());
++    if (!qIsFinite(width) || width < 0 || document()->pageSize().height() > 0) return {};
++    return {{"revision", document()->revision()}, {"css_width", double(width)},
++        {"document_width", document()->pageSize().width()}, {"device_scale", d->scaleToDevice(1)}};
++}
++
++QVariantMap QTextDocumentLayout::wikidictPrincipalGeometry(int owner) const
++{
++    Q_D(const QTextDocumentLayout);
++    if (!d->docPrivate->canLayout() || d->insideDocumentChange || data(document()->rootFrame())->currentLayoutStruct) return {};
++    d->ensureLayoutFinished();
++    auto *frame = qobject_cast<QTextFrame *>(document()->object(owner));
++    if (!wikidictTablePrincipal(frame) || d->paragraphBoxError || frame->childFrames().size() != 1) return {};
++    const auto *fd = data(frame); const qreal scale = d->scaleToDevice(1);
++    if (fd->layoutDirty || fd->sizeDirty || !qIsFinite(scale) || scale <= 0 || fd->wikidictPrincipalContainingWidth < 0) return {};
++    QVariantList captions;
++    for (auto it = frame->begin(); !it.atEnd(); ++it) {
++        const auto block = it.currentBlock();
++        if (block.isValid() && block.blockFormat().hasProperty(WikidictTablePrincipalCaption))
++            captions.append(QVariantMap{{"first", block.position()}, {"length", block.length() - 1}, {"text", block.text()}});
++    }
++    return {{"owner", owner}, {"first", frame->firstPosition()}, {"last", frame->lastPosition()},
++        {"revision", document()->revision()}, {"source", frame->frameFormat().property(WikidictTablePrincipal).toMap().value("source")},
++        {"document_css_width", wikidictPrincipalCssViewport(frame)}, {"containing_css_width", fd->wikidictPrincipalContainingWidth / scale},
++        {"narrow", wikidictPrincipalActive(frame)}, {"border_box", d->frameBoundingRectInternal(frame)},
++        {"grid", frame->childFrames().first()->objectIndex()}, {"grid_extent", d->frameBoundingRectInternal(frame->childFrames().first())},
++        {"captions", captions}, {"minimum", fd->wikidictScrollMinimum}, {"maximum", fd->wikidictScrollMaximum},
++        {"offset", fd->wikidictScrollOffset}};
++}
++
+ QVariantList QTextDocumentLayout::wikidictScrollports() const
+ {
+     Q_D(const QTextDocumentLayout);
+@@ -2403,6 +2467,14 @@
+             {QStringLiteral("bar_clip"), barClip},
+             {QStringLiteral("minimum"), fd->wikidictScrollMinimum}, {QStringLiteral("maximum"), fd->wikidictScrollMaximum},
+             {QStringLiteral("offset"), fd->wikidictScrollOffset}});
++        if (wikidictTablePrincipal(frame)) {
++            auto value = result.last().toMap();
++            value.insert("principal_role", QStringLiteral("wikidict.table-principal/1"));
++            value.insert("source", frame->frameFormat().property(WikidictTablePrincipal).toMap().value("source"));
++            value.insert("document_css_width", wikidictPrincipalCssViewport(frame));
++            value.insert("grid_extent", d->frameBoundingRectInternal(frame->childFrames().first()));
++            result.last() = value;
++        }
+         if (d->hasRoundedScrollClip(frame)) {
+             auto value = result.last().toMap();
+             value.insert(QStringLiteral("clip_path"), QVariant::fromValue(d->scrollClipPath(frame)));
+@@ -6956,6 +7028,7 @@
+         && frame->frameFormat().stringProperty(WikidictTableBoxOwner) == QStringLiteral("wikidict.table-box/1")
+         && !frame->frameFormat().hasProperty(WikidictTableViewport)
+         && !frame->frameFormat().hasProperty(WikidictTableViewportGrid)
++        && !frame->frameFormat().hasProperty(WikidictTablePrincipalGrid)
+         && !frame->frameFormat().hasProperty(WikidictTableFloatViewport)
+         && !frame->frameFormat().hasProperty(WikidictContainerFlex)
+         && !frame->frameFormat().hasProperty(WikidictContainerFlexItem)
+@@ -7914,13 +7987,82 @@
+             ++rowCellCount;
+ 
+             const QFixed width = td->cellWidth(c, cspan) - widthPadding;
++            const int cellMinimumRevision = document->revision();
+             QTextLayoutStruct layoutStruct = layoutCell(table, cell, width,
+                                                        layoutFrom, layoutTo,
+                                                        td, absoluteTableY,
+                                                        /*withPageBreaks =*/true);
++            // A cell minimum constrains allocation only. Intrinsic layoutStruct.y
++            // remains unchanged for text metrics and the later vertical-align pass.
++            qint64 minimumAllocation = 0;
++            const auto minimumRaw = cell.format().property(WikidictCellBoxHeight);
++            if (minimumRaw.isValid()) {
++                const auto fail = [&] { refuseParagraphBox(1, cell.firstPosition()); };
++                const auto spec = minimumRaw.toMap();
++                const auto number = [](const QVariant &value) {
++                    return value.metaType().id() == QMetaType::Double && qIsFinite(value.toDouble())
++                        && value.toDouble() >= 0 && !std::signbit(value.toDouble());
++                };
++                const auto integer = [&](const char *name, int expected) {
++                    const auto value = spec.value(QLatin1StringView(name));
++                    return value.metaType().id() == QMetaType::Int && value.toInt() == expected;
++                };
++                if (minimumRaw.metaType().id() != QMetaType::QVariantMap || spec.size() != 9
++                    || spec.value("capability").metaType().id() != QMetaType::QString
++                    || spec.value("capability").toString() != QStringLiteral("wikidict.cell-box-height/1")
++                    || spec.value("source").metaType().id() != QMetaType::QByteArray
++                    || !number(spec.value("minimum")) || !number(spec.value("body_pixels"))
++                    || spec.value("body_pixels").toDouble() <= 0
++                    || !integer("table", table->objectIndex()) || !integer("row", r) || !integer("column", c)
++                    || !integer("row_span", rspan) || !integer("column_span", cspan)
++                    || table->document() != document || document->object(table->objectIndex()) != table
++                    || table->cellAt(r, c) != cell || document->revision() != cellMinimumRevision
++                    || td->borderCell != 0) {
++                    // Separate legacy HTML borderCell is outside cellRect. Its
++                    // additional box accounting is not attributed to this CSS carrier.
++                    fail(); return QRectF();
++                }
++                QJsonParseError parseError;
++                const auto encoded = spec.value("source").toByteArray();
++                const auto parsed = QJsonDocument::fromJson(encoded, &parseError);
++                const auto source = parsed.object();
++                const auto amount = source.value("value");
++                const auto basis = source.value("font_scale_basis"), sizing = source.value("box_sizing");
++                if (parseError.error != QJsonParseError::NoError || !parsed.isObject()
++                    || parsed.toJson(QJsonDocument::Compact) != encoded || source.size() != 3
++                    || !amount.isDouble() || !qIsFinite(amount.toDouble()) || amount.toDouble() < 0
++                    || std::signbit(amount.toDouble()) || amount.toDouble() > std::numeric_limits<float>::max()
++                    || (basis != QStringLiteral("normal_body") && basis != QStringLiteral("css_px"))
++                    || (sizing != QStringLiteral("content_box") && sizing != QStringLiteral("border_box"))) {
++                    fail(); return QRectF();
++                }
++                const qreal resolved = amount.toDouble()
++                    * (basis == QStringLiteral("normal_body") ? spec.value("body_pixels").toDouble() : 1.0);
++                const qreal scaled = resolved * td->deviceScale;
++                if (!qIsFinite(resolved) || resolved != spec.value("minimum").toDouble()
++                    || !qIsFinite(scaled) || scaled < 0 || scaled > qreal(QFIXED_MAX)) {
++                    fail(); return QRectF();
++                }
++                if (scaled > 0) {
++                    // Ceiling prevents quantization from violating the minimum.
++                    minimumAllocation = qint64(std::ceil(scaled * 64.0));
++                    if (sizing == QStringLiteral("content_box"))
++                        minimumAllocation += qint64(topPadding.value()) + bottomPadding.value();
++                    if (minimumAllocation < 0 || minimumAllocation > qint64(QFIXED_MAX) * 64) {
++                        fail(); return QRectF();
++                    }
++                    if (!checkParagraphBoxExtent(minimumAllocation, cell.firstPosition())) return QRectF();
++                }
++            }
+             const qint64 paddedHeight = qint64(layoutStruct.y.value()) + bottomPadding.value() + topPadding.value();
+-            // QFixed::round rounds to a whole pixel; check that result too.
+-            const qint64 roundedHeight = (paddedHeight + 32) & ~qint64(63);
++            // Preserve legacy nearest-pixel allocation, but never round a new
++            // minimum downward. Borders already occur in top/bottomPadding.
++            const qint64 roundedHeight = minimumRaw.isValid()
++                ? qMax((paddedHeight + 32) & ~qint64(63), (minimumAllocation + 63) & ~qint64(63))
++                : (paddedHeight + 32) & ~qint64(63);
++            if (minimumRaw.isValid() && (paddedHeight < 0 || roundedHeight > qint64(QFIXED_MAX) * 64)) {
++                refuseParagraphBox(4, cell.firstPosition()); return QRectF();
++            }
+             if (paragraphBoxError
+                 || !checkParagraphBoxExtent(paddedHeight, cell.firstPosition())
+                 || !checkParagraphBoxExtent(roundedHeight, cell.firstPosition())
+@@ -7929,7 +8071,8 @@
+                 || !checkParagraphBoxExtent(roundedHeight + dropDistance.value(), cell.firstPosition()))
+                 return QRectF();
+ 
+-            const QFixed height = (layoutStruct.y + bottomPadding + topPadding).round();
++            const QFixed height = minimumRaw.isValid() ? QFixed::fromFixed(int(roundedHeight))
++                : (layoutStruct.y + bottomPadding + topPadding).round();
+ 
+             if (rspan > 1)
+                 heightToDistribute[c] = height + dropDistance;
+@@ -8866,6 +9009,10 @@
+                     || !qIsFinite(scaleToDevice(edges.width[side])) || scaleToDevice(edges.width[side]) >= QFIXED_MAX) return failResolved();
+             }
+         }
++    }
++    if (format.hasProperty(WikidictTablePrincipalGrid)
++        && (!wikidictTablePrincipal(frame->parentFrame()) || !validateTablePrincipal(frame->parentFrame()))) {
++        refuseParagraphBox(1, frame->firstPosition()); return false;
+     }
+     if (format.hasProperty(WikidictTableViewportGrid)
+         && (!wikidictTableViewportGrid(frame) || !validateTableViewport(frame->parentFrame()))) {
+@@ -9711,7 +9858,7 @@
+     }
+     if (fformat.hasProperty(WikidictContainerFlex))
+         return layoutFrame(f, layoutFrom, layoutTo, flexContainerWidth(f, QFixed::fromReal(maximumWidth)), height, parentY);
+-    if (wikidictIntrinsicSizedTableViewport(f))
++    if (wikidictIntrinsicSizedTableViewport(f) || wikidictTablePrincipal(f))
+         return layoutFrame(f, layoutFrom, layoutTo, containerFitWidth(f, QFixed::fromReal(maximumWidth)), height, parentY);
+     QFixed width = intrinsicFitContext(f) && fformat.width().type() == QTextLength::PercentageLength
+         ? QFixed(QFIXED_MAX) : QFixed::fromReal(fformat.width().value(maximumWidth));
+@@ -9816,7 +9963,7 @@
+             refuseParagraphBox(2, f->firstPosition()); return QRectF();
+         }
+     }
+-    fd->wikidictScrollport = f->frameFormat().hasProperty(WikidictContainerScrollport) || wikidictTableViewportActive(f);
++    fd->wikidictScrollport = f->frameFormat().hasProperty(WikidictContainerScrollport) || wikidictTableViewportActive(f) || wikidictPrincipalActive(f);
+     if (!fd->wikidictScrollport) {
+         fd->wikidictScrollMinimum = fd->wikidictScrollMaximum = 0;
+         fd->wikidictScrollViewport = fd->wikidictScrollContents = QRectF();
+@@ -10181,7 +10328,7 @@
+         maxChildFrameWidth = qMax(maxChildFrameWidth, cd->size.width);
+     }
+ 
+-    if (fd->wikidictScrollport || fd->wikidictClipHorizontal || wikidictFixedContainerFloat(f) || wikidictIntrinsicSizedTableViewport(f) || wikidictFlexRow(f) || wikidictFlexItem(f) || wikidictSectionHeading(f)) {
++    if (fd->wikidictScrollport || fd->wikidictClipHorizontal || wikidictFixedContainerFloat(f) || wikidictIntrinsicSizedTableViewport(f) || wikidictTablePrincipal(f) || wikidictFlexRow(f) || wikidictFlexItem(f) || wikidictSectionHeading(f)) {
+         // A local BFC contains its actual owned float boxes, without inheriting
+         // or exporting an ancestor's exclusion list.
+         for (const auto &exclusion : floatExclusions(&layoutStruct, INT_MAX, false)) {
+@@ -10197,7 +10344,7 @@
+     }
+ 
+     // Inline overflow is ink, not permission to widen an ordinary flow owner.
+-    QFixed actualWidth = (wikidictPlainContainer(f) || wikidictTableViewportActive(f) || wikidictIntrinsicSizedTableViewport(f) || tableCaptionRole == QStringLiteral("image") || blockMedia) ? qMax(QFixed(), newContentsWidth)
++    QFixed actualWidth = (wikidictPlainContainer(f) || wikidictTableViewportActive(f) || wikidictIntrinsicSizedTableViewport(f) || wikidictTablePrincipal(f) || tableCaptionRole == QStringLiteral("image") || blockMedia) ? qMax(QFixed(), newContentsWidth)
+         : qMax(newContentsWidth, qMax(maxChildFrameWidth, layoutStruct.contentsWidth));
+     fd->contentsWidth = actualWidth;
+     if (newContentsWidth <= 0) { // nowrap layout?
+@@ -10245,7 +10392,7 @@
+     if (fit != wikidictFitIntrinsic.cend() && !wikidictFitMeasuring.contains(f)) {
+         // Publish intrinsic contributions independently of this assigned width.
+         // A percentage cap is cyclic here; only a definite cap constrains MIN/MAX.
+-        const auto policy = wikidictIntrinsicSizedTableViewport(f)
++        const auto policy = wikidictTablePrincipal(f) ? wikidictPrincipalSizing(f) : wikidictIntrinsicSizedTableViewport(f)
+             ? (wikidictTableViewportActive(f) ? f->frameFormat().property(WikidictTableViewport).toMap() : QVariantMap())
+             : f->frameFormat().property(WikidictContainerAutoMargins).toMap();
+         const auto maximum = policy.value(QStringLiteral("max_width")).toMap();
+@@ -10285,11 +10432,11 @@
+     }
+     if (fd->wikidictScrollport) {
+         const QFixed external = adjoiningMargin(f, 1) + adjoiningMargin(f, 3);
+-        if (wikidictTableViewportActive(f)) {
++        if (wikidictTableViewportActive(f) || wikidictPrincipalActive(f)) {
+             // A non-replaced cyclic percentage behaves as its initial value
+             // only for intrinsic contribution. Keep the anonymous grid's real
+             // MIN/MAX here; final allocation still resolves the percentage.
+-            const auto policy = f->frameFormat().property(WikidictTableViewport).toMap();
++            const auto policy = wikidictTablePrincipal(f) ? wikidictPrincipalSizing(f) : f->frameFormat().property(WikidictTableViewport).toMap();
+             const bool borderBox = policy.value(QStringLiteral("border_box")).toBool();
+             const auto contribution = [&](QFixed intrinsic) {
+                 qreal used = intrinsic == QFixed(QFIXED_MAX) ? qreal(QFIXED_MAX)
+@@ -10753,7 +10900,7 @@
+ 
+     QTextBlockFormat previousBlockFormat = previousIt.currentBlock().blockFormat();
+     const bool adjoining = adjoiningContainersPresent && (layoutStruct->frame == document->rootFrame()
+-        || wikidictPlainContainer(layoutStruct->frame) || wikidictTableViewport(layoutStruct->frame)
++        || wikidictPlainContainer(layoutStruct->frame) || wikidictTableViewport(layoutStruct->frame) || wikidictTablePrincipal(layoutStruct->frame)
+         || qobject_cast<QTextTable *>(layoutStruct->frame));
+     WikidictMarginCursor marginCursor; marginCursor.bottom = layoutStruct->y;
+     if (adjoining && wikidictPlainContainer(layoutStruct->frame)) {
+@@ -11029,10 +11176,10 @@
+                 layoutStruct->fullLayout = true;
+             }
+ 
+-            const bool ordinaryContainer = (wikidictPlainContainer(c) || wikidictTableViewport(c))
++            const bool ordinaryContainer = (wikidictPlainContainer(c) || wikidictTableViewport(c) || wikidictTablePrincipal(c))
+                 && !fformat.hasProperty(QTextFormat::UserProperty + 0x57e5);
+             const bool localScrollport = ordinaryContainer
+-                && (wikidictMaxContent(fformat) || fformat.hasProperty(WikidictContainerScrollport) || wikidictTableViewportActive(c) || wikidictIntrinsicTableViewport(c) || wikidictFlexRow(c) || wikidictSectionHeading(c));
++                && (wikidictMaxContent(fformat) || fformat.hasProperty(WikidictContainerScrollport) || wikidictTableViewportActive(c) || wikidictIntrinsicTableViewport(c) || wikidictTablePrincipal(c) || wikidictFlexRow(c) || wikidictSectionHeading(c));
+             if (!validatePlainContainer(c)) break;
+             if (ordinaryContainer) {
+                 if (!adjoiningChild && !(adjoiningAtomic && wikidictTableViewport(c)) && !clearFloats(layoutStruct,
+@@ -11059,7 +11206,7 @@
+                     // floats never become exclusions in its own text flow.
+                     const qint64 minimum = qint64(adjoiningInset(c, 1).value()) + adjoiningInset(c, 3).value()
+                         + adjoiningMargin(c, 1).value() + adjoiningMargin(c, 3).value()
+-                        + (wikidictTableViewport(c) ? 0 : QFixed(1).value());
++                        + ((wikidictTableViewport(c) || wikidictTablePrincipal(c)) ? 0 : QFixed(1).value());
+                     if (!checkParagraphBoxExtent(minimum, c->firstPosition())) break;
+                     if (right - left < QFixed::fromFixed(int(minimum))) {
+                         const auto next = findY(layoutStruct->y, layoutStruct, QFixed::fromFixed(int(minimum)), c->firstPosition());
+@@ -11099,9 +11246,10 @@
+                     }
+                     pos.x = fformat.layoutDirection() == Qt::RightToLeft
+                         ? right - adjoiningMargin(c, 1) - adjoiningChildWidth : left + adjoiningMargin(c, 3);
+-                    if (fformat.hasProperty(WikidictContainerAutoMargins) || wikidictTableViewportActive(c) || fformat.hasProperty(WikidictContainerFlex)) {
++                    if (fformat.hasProperty(WikidictContainerAutoMargins) || wikidictTableViewportActive(c) || wikidictTablePrincipal(c) || fformat.hasProperty(WikidictContainerFlex)) {
+                         auto autos = fformat.property(wikidictTableViewportActive(c) ? WikidictTableViewport : WikidictContainerAutoMargins)
+                             .toMap().value(QStringLiteral("autos")).toList();
++                        if (wikidictTablePrincipal(c)) autos = QVariantList{false, true, false, true};
+                         if (fformat.hasProperty(WikidictContainerFlex)) {
+                             WikidictFlexStyle style;
+                             if (!wikidictFlexStyle(c, &style)) { refuseParagraphBox(1, c->firstPosition()); break; }
+@@ -13258,6 +13406,125 @@
+     }
+ }
+ 
++// Independent principal owner. Old table viewport validation is not widened.
++bool QTextDocumentLayoutPrivate::validateTablePrincipal(QTextFrame *frame)
++{
++    const auto fail = [&] { refuseParagraphBox(1, frame->firstPosition()); return false; };
++    const auto format = frame->frameFormat(); const auto raw = format.property(WikidictTablePrincipal);
++    const auto spec = raw.toMap();
++    if (raw.metaType().id() != QMetaType::QVariantMap || spec.size() != 6
++        || spec.value("capability") != QStringLiteral("wikidict.table-principal/1")
++        || spec.value("source").metaType().id() != QMetaType::QByteArray
++        || spec.value("owner").metaType().id() != QMetaType::Int || spec.value("owner").toInt() != frame->objectIndex()
++        || spec.value("grid").metaType().id() != QMetaType::Int
++        || spec.value("grid_format").metaType().id() != QMetaType::QTextFormat
++        || spec.value("caption_text").metaType().id() != QMetaType::QString
++        || !frame->parentFrame() || qobject_cast<QTextTable *>(frame) || frame->document() != document
++        || document->object(frame->objectIndex()) != frame || document->pageSize().height() > 0
++        || frame->childFrames().size() != 1 || !qIsFinite(wikidictPrincipalCssViewport(frame))
++        || wikidictPrincipalCssViewport(frame) < 0) return fail();
++    auto *grid = qobject_cast<QTextTable *>(frame->childFrames().first());
++    if (!grid || grid->objectIndex() != spec.value("grid").toInt() || grid->parentFrame() != frame
++        || grid->document() != document || document->object(grid->objectIndex()) != grid) return fail();
++    const auto bytes = spec.value("source").toByteArray(); QJsonParseError error;
++    const auto decoded = QJsonDocument::fromJson(bytes, &error); const auto source = decoded.object();
++    if (error.error != QJsonParseError::NoError || !decoded.isObject()
++        || decoded.toJson(QJsonDocument::Compact) != bytes) return fail();
++    const auto absent = [](const QJsonValue &v) { return v.isNull() || v.isUndefined(); };
++    const auto policy = source.value("principal_viewport").toObject();
++    const auto threshold = policy.value("max_viewport_width_px");
++    if (!source.value("principal_viewport").isObject() || policy.size() != 5 || !threshold.isDouble()
++        || !qIsFinite(threshold.toDouble()) || threshold.toDouble() < 1 || threshold.toDouble() > 16777216
++        || std::floor(threshold.toDouble()) != threshold.toDouble()
++        || (policy.value("containing_direction") != "ltr" && policy.value("containing_direction") != "rtl")
++        || !policy.value("language").isString() || policy.value("language").toString().isEmpty()
++        || !policy.value("language").toString().isValidUtf16() || policy.value("language").toString().toUtf8().size() > 1024)
++        return fail();
++    const QJsonObject margins{{"top", QJsonObject{{"length", QJsonObject{{"unit", "px"}, {"value", 0}}}}},
++        {"bottom", QJsonObject{{"length", QJsonObject{{"unit", "px"}, {"value", 0}}}}},
++        {"left", QJsonObject{{"auto", QJsonObject{}}}}, {"right", QJsonObject{{"auto", QJsonObject{}}}}};
++    for (bool narrow : {false, true}) {
++        const auto value = policy.value(narrow ? "narrow" : "wide");
++        const QJsonObject expected{{"display", narrow ? "block" : "table"}, {"width", narrow ? "fit_content" : "auto"},
++            {"max_width", narrow ? "containing_100_percent" : "none"}, {"overflow_x", narrow ? "auto" : "visible"},
++            {"overflow_y", narrow ? "auto" : "visible"}, {"box_sizing", "border_box"}, {"margins", margins}};
++        if (!value.isObject() || value.toObject() != expected) return fail();
++        for (const auto &side : {"top", "bottom"})
++            if (std::signbit(value.toObject().value("margins").toObject().value(QLatin1StringView(side))
++                    .toObject().value("length").toObject().value("value").toDouble())) return fail();
++    }
++    for (const auto &key : {"block_viewport", "float_viewport", "caption_viewport", "rows_hidden_max_width_px", "disclosure"})
++        if (!absent(source.value(QLatin1StringView(key)))) return fail();
++    if ((!absent(source.value("geometry")) && !source.value("geometry").isObject())
++        || (!absent(source.value("style")) && !source.value("style").isObject())
++        || !absent(source.value("geometry").toObject().value("width"))) return fail();
++    for (const auto &key : {"width", "min_width", "margins", "margin_values", "containing_direction", "display",
++                           "float_side", "clear", "background", "border", "padding", "corner_radii", "vertical_align"})
++        if (!absent(source.value("style").toObject().value(QLatin1StringView(key)))) return fail();
++    const auto blocks = source.value("caption_blocks");
++    if (!absent(blocks) && (!blocks.isArray() || !blocks.toArray().isEmpty())) return fail();
++    QString caption;
++    if (!absent(source.value("caption")) && !source.value("caption").isArray()) return fail();
++    for (const auto &v : source.value("caption").toArray()) {
++        if (!v.isObject()) return fail(); const auto span = v.toObject();
++        if (span.value("kind") != "text" && span.value("kind") != "link") return fail();
++        if ((!absent(span.value("text")) && !span.value("text").isString())
++            || (!absent(span.value("trail")) && !span.value("trail").isString())) return fail();
++        caption += span.value("text").toString() + span.value("trail").toString();
++    }
++    if (caption != spec.value("caption_text").toString() || caption.contains(QChar('\n')) || caption.contains(QChar('\r'))
++        || caption.contains(QChar(0x2028)) || caption.contains(QChar(0x2029)) || caption.contains(QChar::ObjectReplacementCharacter)) return fail();
++    QTextFrameFormat expected; expected.setMargin(0); expected.setBorder(0); expected.setPadding(0);
++    expected.setWidth(QTextLength(QTextLength::PercentageLength, 100));
++    expected.setLayoutDirection(policy.value("containing_direction") == "rtl" ? Qt::RightToLeft : Qt::LeftToRight);
++    auto actual = format; actual.clearProperty(QTextFormat::ObjectIndex); actual.clearProperty(WikidictTablePrincipal);
++    if (actual != expected) return fail();
++    auto gridFormat = grid->format(); gridFormat.clearProperty(QTextFormat::ObjectIndex);
++    if (gridFormat != spec.value("grid_format").value<QTextFormat>()
++        || gridFormat.property(WikidictTablePrincipalGrid) != spec.value("source")
++        || gridFormat.property(WikidictTablePrincipalGrid).metaType().id() != QMetaType::QByteArray
++        || gridFormat.position() != QTextFrameFormat::InFlow || gridFormat.width().type() != QTextLength::VariableLength
++        || gridFormat.leftMargin() != 0 || gridFormat.rightMargin() != 0 || gridFormat.topMargin() != 0 || gridFormat.bottomMargin() != 0
++        || gridFormat.hasProperty(WikidictTableViewportGrid) || gridFormat.hasProperty(WikidictTableFloatViewport)) return fail();
++    const auto rows = source.value("rows").toArray();
++    if (!source.value("rows").isArray() || rows.size() != grid->rows() || rows.isEmpty()) return fail();
++    for (int row = 0; row < grid->rows(); ++row) {
++        if (!rows[row].isObject() || !rows[row].toObject().value("cells").isArray()) return fail();
++        const auto cells = rows[row].toObject().value("cells").toArray(); int index = 0;
++        for (int column = 0; column < grid->columns(); ++column) {
++            const auto cell = grid->cellAt(row, column);
++            if (cell.row() != row || cell.column() != column) continue;
++            if (index >= cells.size() || !cells[index].isObject()) return fail();
++            const auto sourceCell = cells[index++].toObject();
++            for (const auto &key : {"rowspan", "colspan"}) {
++                const auto value = sourceCell.value(QLatin1StringView(key)); const double n = value.isUndefined() ? 1 : value.toDouble(-1);
++                if ((!value.isUndefined() && !value.isDouble()) || !qIsFinite(n) || n < 1 || n > 100 || std::floor(n) != n) return fail();
++            }
++            const int declaredRows = sourceCell.value("rowspan").toInt(1), declaredColumns = sourceCell.value("colspan").toInt(1);
++            if (cell.rowSpan() != qMin(declaredRows, grid->rows() - row) || cell.columnSpan() != declaredColumns) return fail();
++        }
++        if (index != cells.size()) return fail();
++    }
++    int captionCount = 0;
++    for (auto it = frame->begin(); !it.atEnd(); ++it) {
++        if (it.currentFrame()) { if (it.currentFrame() != grid) return fail(); continue; }
++        const auto block = it.currentBlock(); if (!block.isValid()) continue;
++        if (block.blockFormat().hasProperty(WikidictTablePrincipalCaption)) {
++            if (block.position() >= grid->firstPosition() || !block.isVisible() || block.text() != caption || caption.isEmpty()
++                || block.blockFormat().property(WikidictTablePrincipalCaption).metaType().id() != QMetaType::QByteArray
++                || block.blockFormat().property(WikidictTablePrincipalCaption) != spec.value("source")
++                || block.blockFormat().stringProperty(WikidictTableCaptionBlock) != QStringLiteral("wikidict.table-caption/1")) return fail();
++            for (auto fragment = block.begin(); !fragment.atEnd(); ++fragment)
++                if (fragment.fragment().charFormat().objectType() != QTextFormat::NoObject) return fail();
++            ++captionCount;
++        } else if (block.length() != 1 || block.isVisible()) return fail();
++    }
++    if (captionCount != (caption.isEmpty() ? 0 : 1)) return fail();
++    if (wikidictPrincipalActive(frame) && (!qIsFinite(scrollportGutter) || scrollportGutter < 0 || scrollportGutter >= QFIXED_MAX / 8
++        || !q_func()->property("_wikidictScrollportWidgetOwner").toBool())) return fail();
++    return true;
++}
++
+ bool QTextDocumentLayoutPrivate::validateTableViewport(QTextFrame *frame)
+ {
+     if (!validateTableCorners(frame)) return false;
+@@ -14652,6 +14919,7 @@
+ 
+ bool QTextDocumentLayoutPrivate::validatePlainContainer(QTextFrame *frame)
+ {
++    if (wikidictTablePrincipal(frame)) return validateTablePrincipal(frame);
+     const auto format = frame->frameFormat();
+     if (format.hasProperty(QTextFormat::UserProperty + 0x5807)
+         && (format.hasProperty(WikidictContainerFlex) || wikidictTableViewport(frame))) {
+@@ -15011,7 +15279,8 @@
+                 continue;
+             }
+             valid = valid && (wikidictPlainContainer(parent) || qobject_cast<QTextTable *>(parent)
+-                    || (wikidictTableViewport(parent) && validateTableViewport(parent)))
++                    || (wikidictTableViewport(parent) && validateTableViewport(parent))
++                    || (wikidictTablePrincipal(parent) && validateTablePrincipal(parent)))
+                 && (parent->frameFormat().position() == QTextFrameFormat::InFlow || wikidictFixedContainerFloat(parent)
+                     || (wikidictAbsoluteContext(frame) && qobject_cast<QTextTable *>(parent)
+                         && (parent->frameFormat().position() == QTextFrameFormat::FloatLeft
+@@ -15174,7 +15443,8 @@
+                     || (extensionScope && qobject_cast<QTextTable *>(parent)
+                         && (parentFormat.position() == QTextFrameFormat::FloatLeft || parentFormat.position() == QTextFrameFormat::FloatRight)))
+                 && (wikidictPlainContainer(parent) || qobject_cast<QTextTable *>(parent)
+-                    || (wikidictTableViewport(parent) && validateTableViewport(parent)));
++                    || (wikidictTableViewport(parent) && validateTableViewport(parent))
++                    || (wikidictTablePrincipal(parent) && validateTablePrincipal(parent)));
+         }
+         for (auto it = frame->begin(); !it.atEnd(); ++it) {
+             const auto block = it.currentBlock(); if (!block.isValid() || !block.isVisible()) continue;
+@@ -15228,7 +15498,7 @@
+ {
+     auto *fd = data(frame);
+     const auto format = frame->frameFormat();
+-    const auto policy = wikidictIntrinsicSizedTableViewport(frame)
++    const auto policy = wikidictTablePrincipal(frame) ? wikidictPrincipalSizing(frame) : wikidictIntrinsicSizedTableViewport(frame)
+         ? (wikidictTableViewportActive(frame) ? format.property(WikidictTableViewport).toMap() : QVariantMap())
+         : format.property(WikidictContainerAutoMargins).toMap();
+     const QFixed edges = adjoiningInset(frame, 1) + adjoiningInset(frame, 3);
+@@ -15269,7 +15539,7 @@
+     // only stretch availability follows the interval assigned beside floats.
+     QFixed maximumBasis = wikidictPairedTableViewport(frame)
+         ? data(frame->parentFrame())->contentsWidth : available;
+-    if (wikidictIntrinsicTableViewport(frame) || wikidictMaxContent(format)) {
++    if (wikidictIntrinsicTableViewport(frame) || wikidictTablePrincipal(frame) || wikidictMaxContent(format)) {
+         // A nested source Table's containing block is its current cell/flow
+         // interval, not the entire parent QTextTable's contents width. The
+         // assigned float band remains the separate `available` argument.
+@@ -15280,6 +15550,8 @@
+         maximumBasis = QFixed::fromFixed(int(extent));
+     }
+     const bool intrinsic = intrinsicFitContext(frame) || available == QFixed(QFIXED_MAX);
++    if (wikidictTablePrincipal(frame) && !intrinsic)
++        fd->wikidictPrincipalContainingWidth = maximumBasis.toReal();
+     const qint64 stretch = intrinsic ? measured.second.value()
+         : qMax(qint64(edges.value()), qint64(available.value()) - external);
+     if (!checkParagraphBoxExtent(stretch, frame->firstPosition())) return {};
+@@ -15303,7 +15575,7 @@
+     const auto format = frame->frameFormat();
+     const auto margins = format.property(WikidictContainerMargins).toMap();
+     if (format.hasProperty(WikidictContainerFlex)) return flexContainerWidth(frame, available);
+-    if (wikidictMaxContent(format) || wikidictIntrinsicSizedTableViewport(frame) || format.property(WikidictContainerAutoMargins).toMap().value(QStringLiteral("width")).toMap()
++    if (wikidictMaxContent(format) || wikidictIntrinsicSizedTableViewport(frame) || wikidictTablePrincipal(frame) || format.property(WikidictContainerAutoMargins).toMap().value(QStringLiteral("width")).toMap()
+             .value(QStringLiteral("unit")) == QStringLiteral("fit_content"))
+         return containerFitWidth(frame, available);
+     if (wikidictTableViewport(frame) && !wikidictTableViewportActive(frame)) return available;
+@@ -15355,7 +15627,7 @@
+         const auto format = frame->frameFormat();
+         if (format.position() == QTextFrameFormat::InFlow
+             && (format.hasProperty(WikidictTableBoxOwner)
+-                || wikidictTableViewport(frame)
++                || wikidictTableViewport(frame) || wikidictTablePrincipal(frame)
+                 || format.stringProperty(QTextFormat::UserProperty + 0x57a0) == QStringLiteral("wikidict.figure-layout/1"))) {
+             const qreal top = wikidictTableViewportActive(frame) ? adjoiningMargin(frame, 0).toReal() : scaleToDevice(format.topMargin());
+             const qreal bottom = wikidictTableViewportActive(frame) ? adjoiningMargin(frame, 2).toReal() : scaleToDevice(format.bottomMargin());
+@@ -15747,6 +16019,8 @@
+     setProperty("_wikidictTableFloatViewportCapability", QStringLiteral("wikidict.table-float-viewport/1"));
+     setProperty("_wikidictCellStyleLayoutCapability", QStringLiteral("wikidict.cell-style/1"));
+     setProperty("_wikidictCellLineHeightCapability", QStringLiteral("wikidict.cell-line-height/1"));
++    setProperty("_wikidictCellBoxHeightCapability", QStringLiteral("wikidict.cell-box-height/1"));
++    setProperty("_wikidictTablePrincipalCapability", QStringLiteral("wikidict.table-principal/1"));
+     setProperty("_wikidictCellPreferredWidthCapability", QStringLiteral("wikidict.cell-preferred-width/1"));
+     setProperty("_wikidictCellMinimumWidthCapability", QStringLiteral("wikidict.cell-minimum-width/1"));
+     setProperty("_wikidictEmptyTableLayoutCapability", QStringLiteral("wikidict.empty-table/1"));
+@@ -16021,12 +16295,12 @@
+             || frame->frameFormat().hasProperty(QTextFormat::UserProperty + 0x57e6)
+             || frame->frameFormat().hasProperty(WikidictContainerMinimumHeight)
+             || frame->frameFormat().hasProperty(WikidictContainerPhysicalEdges)
+-            || frame->frameFormat().hasProperty(WikidictContainerMargins) || wikidictTableViewport(frame)) return true;
++            || frame->frameFormat().hasProperty(WikidictContainerMargins) || wikidictTableViewport(frame) || wikidictTablePrincipal(frame)) return true;
+         for (QTextFrame *child : frame->childFrames()) if (visit(visit, child)) return true;
+         return false;
+     };
+     const auto containsAdjoining = [&](auto &&visit, QTextFrame *frame) -> bool {
+-        if (frame->frameFormat().hasProperty(WikidictContainerMargins) || wikidictTableViewport(frame)) return true;
++        if (frame->frameFormat().hasProperty(WikidictContainerMargins) || wikidictTableViewport(frame) || wikidictTablePrincipal(frame)) return true;
+         for (auto *child : frame->childFrames()) if (visit(visit, child)) return true;
+         return false;
+     };
+diff --git a/src/gui/text/qtextdocumentlayout_p.h b/src/gui/text/qtextdocumentlayout_p.h
+--- a/src/gui/text/qtextdocumentlayout_p.h
++++ b/src/gui/text/qtextdocumentlayout_p.h
+@@ -66,6 +66,8 @@
+     Q_INVOKABLE QVariantMap wikidictLogicalSelection(int first, int last) const;
+     Q_INVOKABLE bool wikidictConfigureScrollports(double gutter);
+     Q_INVOKABLE QVariantList wikidictScrollports() const;
++    Q_INVOKABLE QVariantMap wikidictPrincipalViewport() const;
++    Q_INVOKABLE QVariantMap wikidictPrincipalGeometry(int owner) const;
+     Q_INVOKABLE bool wikidictScrollportOffset(int owner, int first, int revision, double offset);
+     Q_INVOKABLE QVariantMap wikidictScrollClip(int position) const;
+     Q_INVOKABLE bool wikidictRevealScrollPosition(int position);
+diff --git a/src/gui/text/qtextformat.cpp b/src/gui/text/qtextformat.cpp
+--- a/src/gui/text/qtextformat.cpp
++++ b/src/gui/text/qtextformat.cpp
+@@ -170,7 +170,9 @@
+             return false;
+         // Owned policies validate nested metatypes. QVariant's coercive
+         // equality must not intern malformed values as valid typed policies.
+-        if (key == QTextFormat::UserProperty + 0x57f1
++        if (key == QTextFormat::UserProperty + 0x5901
++            || key == QTextFormat::UserProperty + 0x5900
++            || key == QTextFormat::UserProperty + 0x57f1
+             || key == QTextFormat::UserProperty + 0x57f5 || key == QTextFormat::UserProperty + 0x57f6
+             || key == QTextFormat::UserProperty + 0x57f7 || key == QTextFormat::UserProperty + 0x57f9
+             || key == QTextFormat::UserProperty + 0x57fa
