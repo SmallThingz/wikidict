@@ -784,5 +784,31 @@ class VietnameseDefaultsBindingTests(unittest.TestCase):
                              '2026-11-27T19:50:42+00:00', raw_sha)
 
 
+class WestFrisianDefaultsTests(unittest.TestCase):
+    def test_retained_frisian_response_is_bound_to_the_figure_role(self):
+        fixture = Path(__file__).parent / 'testdata/fy-current-figure-defaults'
+        raw = (fixture / 'figure-siteinfo.raw.json').read_bytes()
+        captured = s.evidence.decode(raw)
+        config = {key: captured[key] for key in
+                  ('wiki', 'date', 'content_language', 'namespace_registry_sha256', 'profile')}
+        self.assertEqual(config['namespace_registry_sha256'],
+                         s.evidence.digest((fixture / 'namespace-registry.tsv').read_bytes()))
+        response = {'query': captured['query']}
+        def render(**changes):
+            return s.render(response, {**config, **changes}, captured['retrieved_utc'],
+                            captured['raw_response_sha256'])
+        self.assertEqual(render(), raw)
+        self.assertEqual(s.figure_thumbnail_width(response['query']), 250)
+        for key, value in (('wiki', 'viwiktionary'), ('content_language', 'vi'), ('date', '20260901'),
+                           ('profile', s.PROFILE), ('namespace_registry_sha256', s.VI_FIGURE_NAMESPACE)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                render(**{key: value})
+        with self.assertRaises(ValueError):
+            s.render(response, config, captured['retrieved_utc'], s.VI_FIGURE_DEFAULTS[1])
+        response['query']['defaultoptions']['thumbsize'] = 0
+        with self.assertRaises(ValueError):
+            render()
+
+
 if __name__ == '__main__':
     unittest.main()
