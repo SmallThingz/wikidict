@@ -21,7 +21,7 @@ function darkReadingInk(foreground,background){
   return '#'+mix(low).map(channel=>channel.toString(16).padStart(2,'0')).join('');
 }
 import {safeURL,linkTargetParts,bookSourcesURL,validateDescriptionBody,validateDarkForeground,validateContainerBlock,validateCellMetrics,validateRuby,validateRubyOwner,validateRubySpan,validateActionGroupSpan,validateInlineBoxSpan,validateFigureIntrinsicSize,validateClippedSpan,validateAudioControl,validateWrappedHeading,validateTableDisclosure,validateTableCaptionDisclosure} from './validate.js';
-import {validateColumnBreakInside,validateSourceAnchor,validateSourceAnchorDestinations} from './validate.js';
+import {validateColumnBreakInside,validateSourceAnchor,validateSourceAnchorDestinations,validateHeadingContentDestinations} from './validate.js';
 import {validateInlineDestinationList,validateInlineDestinationEntry} from './validate.js';
 import {validateResponsiveCaptionTable,validateCellBoxHeight,validateTablePrincipalViewport} from './validate.js';
 import {containerDisclosureItems,installContainerDisclosure} from './container-disclosure.js';
@@ -783,6 +783,7 @@ function validateRichEntry(entry){
   const blocks=(values,tableDepth=0,depth=0,inReference=false,parentStyle=null,sectionRoot=false)=>{
     if(depth>16)richError();
     for(const block of array(values)){
+      if(Object.hasOwn(block,"heading_content_destination"))richError();
       validateColumnBreakInside(block);
       const destinations=validateInlineDestinationList(block);charge(destinations.length);
       if(destinations.length)inlineOwners.push(block);
@@ -1613,6 +1614,7 @@ export function sectionHeadingCompanion(section){
   const first=section.blocks?.[0];
   if(!section.title||!first||first.kind!=='heading'||first.level!==section.level)return null;
   if(first.text_align!=null)return null;
+  if(section.heading_content_destination)return first;
   if(first.inline_destinations?.length)return first; // Already validated exact untrimmed title/run ownership.
   let navigable=false,explained=false,styledText=false,visual=false,label='';
   for(const span of first.spans||[]){
@@ -1629,8 +1631,10 @@ export function sectionHeadingCompanion(section){
   return (navigable||explained||styledText||visual||first.depth>0)&&trimmed===section.title?first:null;
 }
 export function renderEntry(entry, onLink, settings = {}, mediaView = () => null, inlineImage = () => {}, imageActionURL = () => null) {
+  const legacy=legacyDestinations(entry);
+  const headingContentDestinations=validateHeadingContentDestinations(entry,legacy.values());
   const sourceAnchors=validateRichEntry(entry);
-  const fragment = document.createDocumentFragment(), references = new Map(), legacy = legacyDestinations(entry);
+  const fragment = document.createDocumentFragment(), references = new Map();
   let hasTableFloat=false;
   const inspectTableFloat=table=>{
     if(table.style?.float_side!=null){if(!['left','right'].includes(table.style.float_side))throw Error('Invalid table float side');hasTableFloat=true;}
@@ -1645,6 +1649,7 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
   if(hasTableFloat)fragment.append(root);
   const authoredDestinations = new Set();
   const observeDestination=value=>{for(const id of [value.anchor,value.anchor_fallback,legacy.get(value)])if(id)authoredDestinations.add(id);};
+  for(const id of headingContentDestinations)authoredDestinations.add(id);
   const observeBlock=block=>{if(sourceAnchors||block.kind==='heading')observeDestination(block);for(const value of block.inline_destinations||[])authoredDestinations.add(value.id);};
   for(const section of entry.sections){observeDestination(section);visitBlocks(section.blocks,observeBlock);}
   for(const ref of entry.references||[]){
@@ -1696,7 +1701,7 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
   const title = node('h1'); title.append(entry.display_title?.length?spans(entry.display_title,followLink,false,explanations):document.createTextNode(entry.title)); root.append(title);
   if(entry.redirect){const r=entry.redirect;root.append(node('p',(r.followed?'Redirected from '+r.source_title+' to ':'Redirect to ')+r.target_title+(r.fragment?'#'+r.fragment:''),'entry-redirect'));}
   if(entry.alias&&entry.redirect?.followed){const a=entry.alias;root.append(node('p','Redirect to '+a.target_title+(a.fragment?'#'+a.fragment:''),'entry-alias'));}
-  function fold(title, open=false, rich=null, depth=0, level=0, normalizedEmphasis=false, destinations=[]) {
+  function fold(title, open=false, rich=null, depth=0, level=0, normalizedEmphasis=false, destinations=[],contentDestination=null) {
     const el=node('details'),summary=node('summary',rich?null:title);el.open=open;
     if(rich){const authoredLevel=Number.isInteger(level)&&level>=1&&level<=6;
       const label=node(authoredLevel?'h'+level:'span',null,'heading-label');
@@ -1704,7 +1709,9 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
       if(authoredLevel)label.setAttribute('aria-label',inlineText(rich,'\n').trim());
       if(depth>0){label.style.display='inline-block';label.style.marginInlineStart=`${Math.min(depth,8)*.45}rem`;}
       const starts=destinations.length?[]:null;
-      label.append(spans(rich,followLink,!!starts,explanations,true,null,null,null,normalizedEmphasis,starts));
+      const content=spans(contentDestination?rich.slice(0,-1):rich,followLink,!!starts,explanations,true,null,null,null,normalizedEmphasis,starts);
+      if(contentDestination){const owner=node('div',null,'heading-content-destination');owner.id=contentDestination;owner.append(content);label.append(owner);}
+      else label.append(content);
       if(starts){
         const mapped=new Map();
         for(const value of destinations){const text=starts[value.before_run];if(!text||text.nodeType!==3||!text.length)throw Error('Missing inline destination run');mapped.set(value.id,text);}
@@ -1720,7 +1727,7 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
     const meaning=section.blocks.some(containsDefinition);
     const expanded=meaning || (section.title.startsWith('Pronunciation')?!settings.collapsePronunciation:section.title.startsWith('Etymology')?!settings.collapseEtymology:!settings.collapseOtherSections);
     const companion=sectionHeadingCompanion(section);
-    const el=fold(section.title===entry.language?'Overview':section.title||'Notes',expanded,companion?.spans,companion?.depth,section.level,!!section.heading_style?.font,companion?.inline_destinations);
+    const el=fold(section.title===entry.language?'Overview':section.title||'Notes',expanded,companion?.spans,companion?.depth,section.level,!!section.heading_style?.font,companion?.inline_destinations,section.heading_content_destination);
     if(section.heading_style){
       validateWrappedHeading(section);
       applyWrappedHeading(el.querySelector('summary'),section.heading_style);

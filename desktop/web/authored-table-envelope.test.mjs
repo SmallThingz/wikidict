@@ -10,9 +10,9 @@ function header(version, features, census) {
   return bytes;
 }
 
-test('authored table envelope refuses private version, unknown features and invalid census', () => {
+test('authored table envelope refuses unknown version, unknown features and invalid census', () => {
   const metadata = {title:'control', kind:'supplemental'};
-  assert.throws(() => decode(header('DPRb', 0, 1), metadata), /uncompiled records/);
+  assert.throws(() => decode(header('DPRx', 0, 1), metadata), /uncompiled records/);
   for (const features of [1, 0x9000, 0x01001000, 0x80001000]) {
     assert.throws(() => decode(header('DPRc', features, 1), metadata), /unsupported authored table inherited features/i);
   }

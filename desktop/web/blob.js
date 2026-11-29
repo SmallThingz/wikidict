@@ -4,7 +4,7 @@ import {validateVideoHeader,validateVideoContent,validateVideoEntry} from './vid
 // WIKBLB08 contains compiled semantic pages or typed DAL1 redirect envelopes.
 // A leading U+FEFF belongs to a compiled title or field, not a file BOM.
 import {validateDescriptionBody,validateDarkForeground,validateContainerBlock,validateCellMetrics,validateRuby,validateRubyOwner,validateRubySpan,validateActionGroupSpan,validateInlineBoxSpan,validateFigureIntrinsicSize,validateClippedSpan,validateAudioControl,validateWrappedHeading,validateTableDisclosure} from './validate.js';
-import {validateColumnBreakInside,validateSourceAnchor,validateSourceAnchorDestinations} from './validate.js';
+import {validateColumnBreakInside,validateSourceAnchor,validateSourceAnchorDestinations,validateHeadingContentDestinations} from './validate.js';
 import {validateInlineDestinationList,validateInlineDestinationEntry} from './validate.js';
 import {validateResponsiveCaptionTable,validateTableCaptionDisclosure,validateCellBoxHeight,validateTablePrincipalViewport} from './validate.js';
 import {validateContainerDisclosureButton} from './container-disclosure.js';
@@ -22,11 +22,12 @@ const resolvedBorderFeature=0x100000;
 const responsiveFlowFeature=0x01000000;
 const sourceAnchorFeature=0x08000000;
 const inlineDestinationFeature=0x10000000;
+const headingContentDestinationFeature=0x40000000;
 const responsiveCaptionTableFeature=0x02000000;
 // Provisional allocations for this private decoder mirror.
 const tableCaptionDisclosureFeature=0x80000000;
 const tableCaptionDisclosureFlag=0x40;
-const wideOnlyFeatures=resolvedBorderFeature|responsiveFlowFeature|sourceAnchorFeature|inlineDestinationFeature|responsiveCaptionTableFeature|tableCaptionDisclosureFeature;
+const wideOnlyFeatures=resolvedBorderFeature|responsiveFlowFeature|sourceAnchorFeature|inlineDestinationFeature|headingContentDestinationFeature|responsiveCaptionTableFeature|tableCaptionDisclosureFeature;
 const supportedExtendedFeatures=features=>(features&~(0x2184|columnLayoutFeature|imageOccurrenceFeature|containerOwnerFontFeature))===0&&
   (features&(0x2100|columnLayoutFeature))!==0&&(!(features&containerOwnerFontFeature)||!!(features&0x100));
 const supportedWideFeatures=features=>(features&wideOnlyFeatures)!==0&&
@@ -126,7 +127,7 @@ export function decode(bytes, metadata) {
   let columnLayoutEnabled=false,columnLayoutFound=false;
   let audioEnabled=false,positionedHeadings=false,positionedBody=false,containerOwnerFonts=false,containerOwnerFontCount=0;
   let sourceAnchorsEnabled=false,sourceAnchorCount=0;
-  let inlineDestinationsEnabled=false;
+  let inlineDestinationsEnabled=false,headingContentDestinationsEnabled=false;
   let responsiveCaptionTablesEnabled=false,responsiveCaptionTableCount=0;
   let tableCaptionDisclosureEnabled=false,tableCaptionDisclosureCount=0;
   let disclosureButtonsEnabled=false,disclosureButtonCount=0;
@@ -756,6 +757,7 @@ export function decode(bytes, metadata) {
     responsiveFlowEnabled=!!(features&responsiveFlowFeature);
     sourceAnchorsEnabled=!!(features&sourceAnchorFeature);
     inlineDestinationsEnabled=!!(features&inlineDestinationFeature);
+    headingContentDestinationsEnabled=magic==='DPRa'&&!!(features&headingContentDestinationFeature);
     responsiveCaptionTablesEnabled=!!(features&responsiveCaptionTableFeature);
     imageOccurrences=!!(features&imageOccurrenceFeature);
     audioEnabled=!!(features&0x2000);
@@ -767,7 +769,11 @@ export function decode(bytes, metadata) {
     containerOwnerFonts=!!(features&containerOwnerFontFeature);
   }
   actionGroupsEnabled=['DPRV','DPRY','DPRZ','DPRa','DPRb','DPRc'].includes(magic);rubyEnabled=magic==='DPRS'||actionGroupsEnabled;containerFonts=magic==='DPRM'||namedSpanFontsEnabled||rubyEnabled;containers=magic==='DPRL'||containerFonts;inlineTableStyles=magic==='DPRK'||containers;rich=magic==='DPRJ'||inlineTableStyles;blockGeometry=magic==='DPRI'||rich;tooltips=magic==='DPRH'||blockGeometry;dynamicCatalogue=magic==='DPRG'||tooltips;componentTargets=magic==='DPRF'||dynamicCatalogue;aligned=magic==='DPRE'||componentTargets;imageBorder=magic==='DPRD'||aligned;referenceBlocks=magic==='DPRC'||imageBorder;based=magic==='DPRB'||referenceBlocks;scaled=magic==='DPRA'||based;referenceItems=magic==='DPR9'||scaled;ordered=magic==='DPR8'||referenceItems;nested=magic==='DPR7'||ordered;if(nested)budget=1<<20;painted=magic==='DPR6'||nested;anchored=magic==='DPR5'||painted;colored=magic==='DPR4'||anchored;explained=magic!=='DPR2';
-  const entry={...metadata,presentation_version:magic,display_title:spans(),sections:list(anchored?17:9,()=>({level:byte(),title:string(),anchor:anchored?string():'',anchor_fallback:anchored?string():'',blocks:list(blockMinimum(),()=>block(0,null,true))})),preamble_spans:spans()};
+  const entry={...metadata,presentation_version:magic,display_title:spans(),sections:list((anchored?17:9)+(headingContentDestinationsEnabled?4:0),()=>{
+    const section={level:byte(),title:string(),anchor:anchored?string():'',anchor_fallback:anchored?string():''};
+    if(headingContentDestinationsEnabled){const id=string();if(id){charge();section.heading_content_destination=id;}}
+    section.blocks=list(blockMinimum(),()=>block(0,null,true));return section;
+  }),preamble_spans:spans()};
   if(videoFiguresEnabled)entry.presentation_features=features;
   const childPath=(values,root)=>{
     const n=count(4);require(n<=16);let value=values[root];const path=[];
@@ -831,6 +837,7 @@ export function decode(bytes, metadata) {
     if(responsiveFlowEnabled)require(responsiveFlowCount>0,'Missing responsive flow band');
     require(sourceAnchorsEnabled===(sourceAnchorCount>0),'Invalid source anchor feature census');
     if(sourceAnchorsEnabled)validateSourceAnchorDestinations(entry);
+    require(headingContentDestinationsEnabled===(validateHeadingContentDestinations(entry).size>0),'Invalid heading content destination feature census');
     require(inlineDestinationsEnabled===(inlineDestinationOwners.length>0),'Invalid inline destination feature census');
     require(responsiveCaptionTablesEnabled===(responsiveCaptionTableCount>0),'Invalid responsive caption table feature census');
     require(tableCaptionDisclosureEnabled===(tableCaptionDisclosureCount>0),'Invalid table caption disclosure feature census');
@@ -850,7 +857,7 @@ export function decode(bytes, metadata) {
     }
     if(clippedEnabled)require(clipCount>0,'Missing clipped absolute payload');
     if(inlineBoxGroups)require(boxCount>0,'Missing inline box payload');
-    else if(!videoFiguresEnabled&&!namedSpanFontsEnabled&&!clippedEnabled&&!audioEnabled&&!positionedHeadings&&!columnLayoutEnabled&&!imageOccurrences&&!responsiveFlowEnabled&&!sourceAnchorsEnabled&&!inlineDestinationsEnabled&&!responsiveCaptionTablesEnabled&&!cellBoxHeightsEnabled&&!principalViewportsEnabled&&!tableCaptionDisclosureEnabled)require(actionGroupsEnabled?actionGroupCount>0:rubyCount>0,actionGroupsEnabled?'DPRV requires inline action payload':'DPRS requires ruby payload');
+    else if(!videoFiguresEnabled&&!namedSpanFontsEnabled&&!clippedEnabled&&!audioEnabled&&!positionedHeadings&&!columnLayoutEnabled&&!imageOccurrences&&!responsiveFlowEnabled&&!sourceAnchorsEnabled&&!inlineDestinationsEnabled&&!headingContentDestinationsEnabled&&!responsiveCaptionTablesEnabled&&!cellBoxHeightsEnabled&&!principalViewportsEnabled&&!tableCaptionDisclosureEnabled)require(actionGroupsEnabled?actionGroupCount>0:rubyCount>0,actionGroupsEnabled?'DPRV requires inline action payload':'DPRS requires ruby payload');
   }
   const images=[];let inspectedVideo=0;
   const inspect=values=>{for(const span of values||[])if(span.image)images.push(span.image);};
