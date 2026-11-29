@@ -6371,6 +6371,42 @@ class LoopMessageSelectionTests(unittest.TestCase):
         with patch.object(b,'PROJECT',self.project):
             return b.resolve_edition_snapshot_options(self.manifest,self.groups,self.downloads)[(self.wiki,self.date)]['auxiliary_snapshots']
 
+    def test_batch_compiles_ready_edition_after_missing_registry(self):
+        missing_wiki = 'otherwiktionary'
+        missing = {**self.item, 'wiki': missing_wiki,
+                   'name': self.item['name'].replace(self.wiki, missing_wiki),
+                   'url': self.item['url'].replace(self.wiki, missing_wiki)}
+        manifest = {**self.manifest, 'files': [missing, self.item]}
+        (self.downloads / 'manifest.json').write_text(json.dumps(manifest))
+        argv = ['build_wiktionaries.py', '--resource-mode=watchdog', '--downloads', str(self.downloads),
+                '--output', str(self.project / 'output'), '--threads', '1', '--jobs', '1']
+        stdout = io.StringIO()
+        with patch.object(b, 'PROJECT', self.project), patch.object(sys, 'argv', argv), \
+             patch.object(b, 'safe_worker_budget', return_value=1), patch.object(b, 'build') as build, \
+             contextlib.redirect_stdout(stdout), self.assertRaisesRegex(SystemExit, '1 editions failed'):
+            b.main()
+        build.assert_called_once()
+        self.assertEqual(build.call_args.args[0], [self.item])
+        self.assertEqual(build.call_args.kwargs['auxiliary_snapshots']['namespace-registry'], self.namespace)
+        self.assertIn(f'Missing namespace registry for {missing_wiki}/{self.date}', stdout.getvalue())
+
+
+    def test_partial_interwiki_capture_never_enters_batch(self):
+        (self.root / 'interwiki-map.tsv').write_text('partial')
+        failures = {}
+        with patch.object(b, 'PROJECT', self.project):
+            result = b.resolve_edition_snapshot_options(self.manifest, self.groups, self.downloads,
+                                                        input_failures=failures)
+        self.assertEqual(result, {})
+        self.assertEqual(failures, {(self.wiki, self.date): 'Uncommitted interwiki snapshot'})
+
+    def test_invalid_shared_registry_inventory_rejects_entire_batch(self):
+        manifest = {**self.manifest, 'language_registries': self.manifest['language_registries'] * 2}
+        failures = {}
+        with self.assertRaisesRegex(ValueError, 'Duplicate language registry identity'):
+            b.resolve_edition_snapshot_options(manifest, self.groups, self.downloads, input_failures=failures)
+        self.assertEqual(failures, {})
+
     def test_retained_source_resolves_unchanged_workspace_captures_with_full_validation(self):
         expected=self.resolve()
         source=self.project/'.tmp/retained';source.mkdir(parents=True)
