@@ -4871,11 +4871,12 @@ pub const Expander = struct {
         const depth = categoryTreeArg(args, "depth") orelse "1";
         const hideprefix = categoryTreeArg(args, "hideprefix") orelse "categories";
         const hideroot = categoryTreeArg(args, "hideroot") orelse "off";
+        const hide_root = std.ascii.eqlIgnoreCase(hideroot, "on");
         const showcount = categoryTreeArg(args, "showcount") orelse "off";
         const class_name = categoryTreeClass(categoryTreeArg(args, "class"));
         if ((!std.ascii.eqlIgnoreCase(hideprefix, "always") and
             !std.ascii.eqlIgnoreCase(hideprefix, "categories")) or
-            !std.ascii.eqlIgnoreCase(hideroot, "off") or
+            (!hide_root and !std.ascii.eqlIgnoreCase(hideroot, "off")) or
             (!std.ascii.eqlIgnoreCase(showcount, "on") and !std.ascii.eqlIgnoreCase(showcount, "off")) or
             (categoryTreeArg(args, "class") != null and class_name == null))
             return error.UnsupportedCategoryTreeOptions;
@@ -4892,6 +4893,8 @@ pub const Expander = struct {
             return self.missingCategoryTree(display, mode, mode_arg != null or type_arg != null, hideprefix, showcount, namespace_ids, class_name);
 
         if (std.mem.eql(u8, depth, "0")) {
+            // Hidden-root depth zero has different child-node state upstream.
+            if (hide_root) return error.UnsupportedCategoryTreeOptions;
             // Collapsed-root counts are independent of child namespace filters.
             const stats_get = self.provider.category_stats orelse return error.NotImplemented;
             const stats = (try stats_get(self.provider.ctx, category)) orelse
@@ -4964,9 +4967,19 @@ pub const Expander = struct {
         // Further depth cannot expand a complete list of ordinary page leaves.
         // Both independently derived inputs must agree before reusing the depth-one path.
         if (deeper) {
-            if (!complete_leaf) return error.UnsupportedCategoryTreeOptions;
-            for (members) |title| if (namespace_lib.ofTitle(self.runtime, title).id == 14)
-                return error.UnsupportedCategoryTreeOptions;
+            const registry = self.runtime.namespace_catalog.?;
+            // The reviewed Indonesian production configuration caps pages mode
+            // at one. A hidden root renders its immediate children at depth 0.
+            const capped_hidden_pages = hide_root and
+                std.mem.eql(u8, registry.wiki, "idwiktionary") and
+                std.mem.eql(u8, registry.dump_date, "20261001") and
+                std.mem.eql(u8, registry.content_language, "id") and
+                std.mem.eql(u8, &std.fmt.bytesToHex(registry.source_sha256, .lower), "cffb635401039a36753b9e11d7c101631f238460578c5d6ca6bcabda8c54e082");
+            if (!capped_hidden_pages) {
+                if (!complete_leaf) return error.UnsupportedCategoryTreeOptions;
+                for (members) |title| if (namespace_lib.ofTitle(self.runtime, title).id == 14)
+                    return error.UnsupportedCategoryTreeOptions;
+            }
         }
         if (namespace_ids.len != 0 and !main_only and !complete_members) {
             // Captured pages are capped before filtering, but MediaWiki filters
@@ -5001,19 +5014,22 @@ pub const Expander = struct {
             try out.appendSlice(a, value);
             try out.append(a, '"');
         }
-        try out.appendSlice(a, "><div class=\"CategoryTreeSection\"><div class=\"CategoryTreeItem\"><span class=\"CategoryTreeBullet\">►</span> [[:Category:");
-        try out.appendSlice(a, display);
-        try out.append(a, '|');
-        try out.appendSlice(a, display);
-        try out.appendSlice(a, "]]");
-        if (std.ascii.eqlIgnoreCase(showcount, "on")) {
-            try out.appendSlice(a, " <span class=\"CategoryTreeCount\">(");
-            const count_text = try std.fmt.allocPrint(a, "{d}", .{page_count});
-            defer a.free(count_text);
-            try out.appendSlice(a, count_text);
-            try out.appendSlice(a, ")</span>");
+        try out.append(a, '>');
+        if (!hide_root) {
+            try out.appendSlice(a, "<div class=\"CategoryTreeSection\"><div class=\"CategoryTreeItem\"><span class=\"CategoryTreeBullet\">►</span> [[:Category:");
+            try out.appendSlice(a, display);
+            try out.append(a, '|');
+            try out.appendSlice(a, display);
+            try out.appendSlice(a, "]]");
+            if (std.ascii.eqlIgnoreCase(showcount, "on")) {
+                try out.appendSlice(a, " <span class=\"CategoryTreeCount\">(");
+                const count_text = try std.fmt.allocPrint(a, "{d}", .{page_count});
+                defer a.free(count_text);
+                try out.appendSlice(a, count_text);
+                try out.appendSlice(a, ")</span>");
+            }
+            try out.appendSlice(a, "</div><div class=\"CategoryTreeChildren\" style=\"display:block\">");
         }
-        try out.appendSlice(a, "</div><div class=\"CategoryTreeChildren\" style=\"display:block\">");
         // MediaWiki applies its SQL limit before placing subcategories ahead of pages.
         for ([_]bool{ true, false }) |categories| {
             for (members) |title| {
@@ -5063,7 +5079,8 @@ pub const Expander = struct {
                 try out.appendSlice(a, "</div><div class=\"CategoryTreeChildren\" style=\"display:none\"></div></div>");
             }
         }
-        try out.appendSlice(a, "</div></div></div>");
+        if (!hide_root) try out.appendSlice(a, "</div></div>");
+        try out.appendSlice(a, "</div>");
         return out.toOwnedSlice(a);
     }
 
@@ -8110,6 +8127,70 @@ test "CategoryTree namespace filters retain qualified titles and resolve aliases
     const missing = try expander.expandFragment(page, "{{#categorytree:Probe|type=pages|namespaces=Reko -}}", 1_670_803_200);
     try std.testing.expect(std.mem.indexOf(u8, missing, "&quot;namespaces&quot;:[0,118]") != null);
     try std.testing.expect(std.mem.indexOf(u8, missing, "not found") != null);
+}
+
+test "CategoryTree hidden root retains only its filtered children" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var registry = try rt.namespace_registry.Registry.init(a, CategoryTreeNamespaceFixture.registry_text);
+    defer registry.deinit();
+    var runtime = try rt.Context.init(a, 24);
+    defer runtime.deinit();
+    runtime.namespace_catalog = &registry;
+    try rt.bindGlobalTable(&runtime, null, 0);
+    try stdlib.install(&runtime);
+    var source: CategoryTreeNamespaceFixture = .{
+        .members = &.{ "main", "Talk:excluded", "Category:Child", "Reconstruction:term" },
+        .count = 4,
+        .subcats = 1,
+    };
+    var expander = Expander{ .runtime = &runtime, .env_slot = 0, .string_slot = 18, .mw_slot = 23, .provider = .{
+        .ctx = &source,
+        .get = TestProvider.get,
+        .exists = CategoryTreeNamespaceFixture.exists,
+        .category_tree = CategoryTreeNamespaceFixture.tree,
+        .category_stats = CategoryTreeNamespaceFixture.stats,
+    } };
+    const plain = "{{#categorytree:Probe|depth=1|namespaces=0 14|hideroot=on|showcount=on}}";
+    const deeper = "{{#categorytree:Probe|depth=3|namespaces=0 14|hideroot=on|showcount=on}}";
+    const hidden = try expander.expandFragment("Page", plain, 0);
+    try std.testing.expect(std.mem.startsWith(u8, hidden, "<div class=\"CategoryTreeTag\"><div class=\"CategoryTreeSection\">"));
+    try std.testing.expect(std.mem.indexOf(u8, hidden, "[[:Category:Probe") == null);
+    try std.testing.expect(std.mem.indexOf(u8, hidden, "Talk:excluded") == null);
+    try std.testing.expect(std.mem.indexOf(u8, hidden, "Reconstruction:term") == null);
+    try std.testing.expect(std.mem.indexOf(u8, hidden, "[[:Category:Child|Child]] <span class=\"CategoryTreeCount\">(4)</span>").? <
+        std.mem.indexOf(u8, hidden, "[[main]]").?);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, hidden, "CategoryTreeCount"));
+    const shown = try expander.expandFragment("Page", "{{#categorytree:Probe|depth=1|namespaces=0 14|hideroot=off|showcount=on}}", 0);
+    try std.testing.expect(std.mem.indexOf(u8, shown, "[[:Category:Probe|Probe]]") != null);
+    const all = try expander.expandFragment("Page", "{{#categorytree:Probe|mode=pages|depth=1|hideroot=on|hideprefix=always}}", 0);
+    try std.testing.expect(std.mem.indexOf(u8, all, "[[Talk:excluded|excluded]]") != null);
+    try std.testing.expect(std.mem.indexOf(u8, all, "CategoryTreeCount") == null);
+    try std.testing.expectError(error.UnsupportedCategoryTreeOptions, expander.expandFragment("Page", deeper, 0));
+    registry.wiki = "idwiktionary";
+    registry.content_language = "id";
+    try std.testing.expectError(error.UnsupportedCategoryTreeOptions, expander.expandFragment("Page", deeper, 0));
+    _ = try std.fmt.hexToBytes(&registry.source_sha256, "cffb635401039a36753b9e11d7c101631f238460578c5d6ca6bcabda8c54e082");
+    try std.testing.expectEqualStrings(hidden, try expander.expandFragment("Page", deeper, 0));
+    expander.provider.category_tree = null;
+    try std.testing.expectError(error.NotImplemented, expander.expandFragment("Page", deeper, 0));
+    expander.provider.category_tree = CategoryTreeNamespaceFixture.tree;
+    registry.dump_date = "20261002";
+    try std.testing.expectError(error.UnsupportedCategoryTreeOptions, expander.expandFragment("Page", deeper, 0));
+    registry.dump_date = "20261001";
+    try std.testing.expectError(error.UnsupportedCategoryTreeOptions, expander.expandFragment("Page", "{{#categorytree:Probe|depth=3|namespaces=0 14|hideroot=off}}", 0));
+    try std.testing.expectError(error.UnsupportedCategoryTreeOptions, expander.expandFragment("Page", "{{#categorytree:Probe|depth=0|namespaces=0 14|hideroot=on}}", 0));
+    try std.testing.expectError(error.UnsupportedCategoryTreeOptions, expander.expandFragment("Page", "{{#categorytree:Probe|depth=1|namespaces=0 14|hideroot=bogus}}", 0));
+    try std.testing.expectError(error.UnsupportedCategoryTreeOptions, expander.expandFragment("Page", "{{#categorytree:Probe|mode=parents|depth=1|hideroot=on}}", 0));
+    source.present = false;
+    const missing = try expander.expandFragment("Page", plain, 0);
+    try std.testing.expect(std.mem.indexOf(u8, missing, "CategoryTreeNotice") != null);
+    source.present = true;
+    source.members = &.{};
+    source.count = 0;
+    source.subcats = 0;
+    try std.testing.expectEqualStrings("<div class=\"CategoryTreeTag\"></div>", try expander.expandFragment("Page", deeper, 0));
 }
 
 test "CategoryTree namespace filtering refuses truncated capture ambiguity" {
