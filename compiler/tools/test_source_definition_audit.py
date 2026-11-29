@@ -129,6 +129,20 @@ class SourceDefinitionTests(unittest.TestCase):
             with self.subTest(markup=markup):
                 self.assertEqual(list(definitions(markup + '\n' + source, 'one', {'Polisc'})), [])
 
+    def test_inuktitut_canonical_spelling_and_conflicting_claims(self):
+        registry = Path(__file__).parent / 'testdata' / 'iu-category-banner' / 'registry.tsv'
+        raw = registry.read_bytes()
+        label = 'ᐃᓄᒃᑎᑐᑦ / inuktitut'
+        names = localized_language_codes(raw)
+        self.assertEqual(names[label], 'iu')
+        self.assertNotIn('ᐃᓄᒃᑎᑐᑦ', names)
+
+        # A repeated claim by the original owner cannot clear a conflict.
+        for codes in (('ike-cans', 'iu'), ('iu', 'ike-cans')):
+            directives = ''.join(f'# reviewed-alias\t{code}\t{label}\trole\tdigest\n'
+                                 for code in codes)
+            self.assertNotIn(label, localized_language_codes(raw + directives.encode()))
+
     def test_localized_name_requires_one_owner_across_registry_sections(self):
         header = '# wikidict-language-registry-v2\n# mediawiki\n'
         raw = header + 'aa\tOne\taa\nfr\tfrançais\tFrench\n# iso-639-3\nzz\tTwo\tOne\n'
