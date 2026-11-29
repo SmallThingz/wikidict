@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QString>
+#include <QJsonValue>
 #include <stdexcept>
 
 #include "dict.h"
@@ -30,6 +31,7 @@ public:
     DictApi &operator=(const DictApi &) = delete;
 
     void requirePresentationCapability(const QByteArray &presentation);
+    static void requireJsonPresentationCapability(const QJsonValue &value);
     void validateRecord(const QByteArray &header, const QByteArray &title, const QByteArray &payload);
     void select(const QString &language, const QString &kind);
     QByteArray search(const QString &query, qsizetype limit = 40, qsizetype offset = 0);

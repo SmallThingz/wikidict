@@ -1973,6 +1973,13 @@ fn figureTableCaptionRefusal(w: *std.Io.Writer, projection: ?*PoemProjection, co
     };
     try terminalGeometryRefusal(w, null);
 }
+fn videoFigureLead(w: *std.Io.Writer, figure: @import("blob_encoder").presentation_types.Figure) !void {
+    if (!@import("blob_encoder").presentation_types.validFigure(figure)) return error.InvalidPresentation;
+    if (figure.content.video.screen_max_width != null or figure.content.video.layout != null) return error.UnsupportedVideoGeometry;
+    try w.writeAll("[video clip] ");
+    try terminalText(w, figure.content.video.action.text);
+}
+
 fn figureText(w: *std.Io.Writer, figure: anytype, color: bool, projection: ?*PoemProjection, context: BlockDisplayContext, ordinary: bool) anyerror!void {
     // The terminal preserves every semantic child/action but has no table
     // caption border, cyclic image-cap or generated-float pixel projection.
@@ -1985,8 +1992,9 @@ fn figureText(w: *std.Io.Writer, figure: anytype, color: bool, projection: ?*Poe
         try figureTableCaptionRefusal(w, projection, context);
     };
     const style = context.cell_style orelse CellDisplayStyle{};
-    try spansTextDisplayWithPaint(w, &.{figure.content.span()}, color, projection, false, style.background, style.header, null,
-        spanPaintWithReport(null, context.container_report orelse style.container_report));
+    if (figure.content == .video) try videoFigureLead(w, figure) else
+        try spansTextDisplayWithPaint(w, &.{figure.content.span()}, color, projection, false, style.background, style.header, null,
+            spanPaintWithReport(null, context.container_report orelse style.container_report));
     const paint = spanPaintWithReport(try figureValueCaptionPaint(figure, style.background), context.container_report orelse style.container_report);
     if (figure.caption_blocks) |blocks| {
         if (figure.caption.len != 0) return error.InvalidPresentation;
@@ -12673,7 +12681,8 @@ fn disclosureTableText(p: *PoemProjection, captions: *VisibleMediaCaptions, tabl
 fn disclosureFigureText(p: *PoemProjection, captions: *VisibleMediaCaptions, figure: ContainerTypes.Figure, color: bool, path: DisclosurePath) anyerror!void {
     // Preserve the real image/action and authored caption blocks. The separate
     // fallback above explicitly declines graphical caption placement.
-    try captions.emitSpans(&p.frame.writer, &.{figure.content.span()}, color, p);
+    if (figure.content == .video) try videoFigureLead(&p.frame.writer, figure)
+    else try captions.emitSpans(&p.frame.writer, &.{figure.content.span()}, color, p);
     try p.frame.writer.writeByte('\n');
     if (figure.caption_blocks) |caption| try disclosureChildren(p, captions, caption, color, path, .figure_caption)
     else try captions.emitSpans(&p.frame.writer, figure.caption, color, p);

@@ -2,6 +2,10 @@
 
 #include <QByteArray>
 #include <QString>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
+#include <QVector>
 #include <string_view>
 #include <mutex>
 #include <optional>
@@ -65,6 +69,8 @@ QByteArray DictApi::take(dict_buffer &buffer) {
 }
 
 void DictApi::requirePresentationCapability(const QByteArray &presentation) {
+    if (presentation.startsWith(QByteArrayLiteral("DPRb")))
+        throw DictApiError("This reader does not yet support video Figures.", DICT_INTERNAL_ERROR, false, true);
     if (!presentation.startsWith(QByteArrayLiteral("DPRN"))) return;
     // DictApi calls the normally linked core; that mapping remains loaded for
     // this process. Key the cached answer to its resolved validation function,
@@ -100,7 +106,33 @@ void DictApi::requirePresentationCapability(const QByteArray &presentation) {
         throw DictApiError("This dictionary requires a newer reader with authored separator support.", DICT_INTERNAL_ERROR, false, true);
 }
 
+void DictApi::requireJsonPresentationCapability(const QJsonValue &value) {
+    // The newly linked core may decode DPRb. This UI still has no faithful
+    // VideoFigure rendering/control resource, including aliases and nested
+    // content. Refuse at both response and direct-JSON entry boundaries.
+    QVector<QJsonValue> pending{value};
+    qsizetype visited = 0;
+    while (!pending.isEmpty()) {
+        if (++visited > 1000000)
+            throw DictApiError("Invalid compiled entry structure.", DICT_INTERNAL_ERROR, true, false);
+        const auto current = pending.takeLast();
+        if (current.isObject()) {
+            const auto object = current.toObject();
+            if (object.contains(QStringLiteral("video_content")) ||
+                object.value(QStringLiteral("presentation_version")).toString() == QStringLiteral("DPRb"))
+                throw DictApiError("This reader does not yet support video Figures.", DICT_INTERNAL_ERROR, false, true);
+            for (auto it = object.begin(); it != object.end(); ++it) pending.append(it.value());
+        } else if (current.isArray()) {
+            for (const auto &child : current.toArray()) pending.append(child);
+        }
+        if (pending.size() > 1000000)
+            throw DictApiError("Invalid compiled entry structure.", DICT_INTERNAL_ERROR, true, false);
+    }
+}
+
 void DictApi::validateRecord(const QByteArray &header, const QByteArray &title, const QByteArray &payload) {
+    if (payload.startsWith(QByteArrayLiteral("DPRb")))
+        throw DictApiError("This reader does not yet support video Figures.", DICT_INTERNAL_ERROR, false, true);
     const auto status = static_cast<dict_status>(dict_validate_record(
         handle_, reinterpret_cast<const uint8_t *>(header.constData()), static_cast<size_t>(header.size()),
         title.constData(), static_cast<size_t>(title.size()),
@@ -145,13 +177,17 @@ QByteArray DictApi::lookup(const QString &query) {
     const auto status = static_cast<dict_status>(dict_lookup_json(
         handle_, text.constData(), static_cast<size_t>(text.size()), &buffer));
     check(status, "lookup", true);
-    return take(buffer);
+    const auto result = take(buffer);
+    requireJsonPresentationCapability(QJsonDocument::fromJson(result).object());
+    return result;
 }
 QByteArray DictApi::random() {
     dict_buffer buffer{};
     const auto status = static_cast<dict_status>(dict_random_json(handle_, &buffer));
     check(status, "random", true);
-    return take(buffer);
+    const auto result = take(buffer);
+    requireJsonPresentationCapability(QJsonDocument::fromJson(result).object());
+    return result;
 }
 
 QByteArray DictApi::languages() {

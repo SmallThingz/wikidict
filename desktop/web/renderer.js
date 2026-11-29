@@ -1,3 +1,5 @@
+import {validateVideoTableLayout,validateVideoTableFigure} from './video-table-layout.js';
+import {tableVideoFigureView,validateVideoTableWebLayout} from './video-table-view.js';
 import {fontFamilyCSS,validateFontFamily} from './font-family.js';
 const canonicalRGB=value=>typeof value==='string'&&value.length===7&&/^#[0-9a-f]{6}$/.test(value);
 const rgbBytes=color=>[1,3,5].map(at=>parseInt(color.slice(at,at+2),16));
@@ -24,7 +26,8 @@ import {validateInlineDestinationList,validateInlineDestinationEntry} from './va
 import {validateResponsiveCaptionTable,validateCellBoxHeight,validateTablePrincipalViewport} from './validate.js';
 import {containerDisclosureItems,installContainerDisclosure} from './container-disclosure.js';
 import {previewBlocks,inlineText} from './preview.js';
-import {figureImageSize,audioControlView} from './media.js';
+import {figureImageSize,audioControlView,videoControlView} from './media.js';
+import {validateVideoContent,validateVideoEntry} from './video-content.js';
 const node = (tag, text, cls) => { const el = document.createElement(tag); if (text != null) el.textContent = text; if (cls) el.className = cls; return el; };
 let explanationSequence = 0;
 // Data-only destinations refer to existing text nodes; they add no DOM box or focus target.
@@ -602,7 +605,7 @@ function destination(el, value, legacy = '') {
 }
 function legacyDestinations(entry) {
   const candidates = [], counts = new Map();
-  if (['DPR5','DPR6','DPR7','DPR8','DPR9','DPRA','DPRB','DPRC','DPRD','DPRE','DPRF','DPRG','DPRH','DPRI','DPRJ','DPRK','DPRL','DPRM','DPRS','DPRV','DPRY','DPRZ','DPRa','DPRc'].includes(entry.presentation_version)) return new Map();
+  if (['DPR5','DPR6','DPR7','DPR8','DPR9','DPRA','DPRB','DPRC','DPRD','DPRE','DPRF','DPRG','DPRH','DPRI','DPRJ','DPRK','DPRL','DPRM','DPRS','DPRV','DPRY','DPRZ','DPRa','DPRb','DPRc'].includes(entry.presentation_version)) return new Map();
   const add = (value, label) => {
     if (value.anchor || value.anchor_fallback) return;
     const id = label.replaceAll(' ','_');
@@ -635,6 +638,8 @@ function richBorder(value){richObject(value,['kind','width','color'],['kind']);i
 function figureColor(value,fallback){return value.kind==='native_theme'?fallback:value.kind==='transparent'?'transparent':value.value;}
 function figureBorder(value){return value.kind==='none'?'none':styleLength(value.width)+' solid '+figureColor(value.color,'var(--muted)');}
 function validateRichEntry(entry){
+  const videoFeatures=validateVideoEntry(entry),videoVersion=entry.presentation_version==='DPRb';
+  const videoFeature=bit=>videoVersion&&!!(videoFeatures&bit);
   let remaining=1<<20,mapStrings=32*1024*1024;
   let sourceAnchors=false,authoredCarrierCount=0;
   const inlineOwners=[];
@@ -689,12 +694,28 @@ function validateRichEntry(entry){
   const spanList=values=>{for(const value of array(values||[]))span(value);};
   const caption=(value,tableDepth,depth,inReference)=>{if(value.caption_blocks!=null){if(value.caption?.length)richError();blocks(value.caption_blocks,tableDepth,depth+1,inReference);}else spanList(value.caption);};
   const figure=(value,tableDepth,depth,inReference)=>{
-    const required=['image_span','format','sizing','placement','clear','margins','image_insets','caption_padding','caption_font_scale','caption_line_height','frame_background','frame_border','image_background','image_border','caption_foreground','caption_background'];
-    richObject(value,[...required,'caption','caption_blocks','caption_text_align','frame_min_width','intrinsic_size'],required);span(value.image_span);if(!value.image_span.image)richError();
-    if(Object.hasOwn(value,'intrinsic_size'))validateFigureIntrinsicSize(value);
+    const video=Object.hasOwn(value,'video_content');
+    const common=['format','placement','clear','margins','image_insets','caption_padding','caption_font_scale','caption_line_height','frame_background','frame_border','image_background','image_border','caption_foreground','caption_background'];
+    const required=[...common,...(video?['video_content']:['image_span','sizing'])];
+    richObject(value,[...required,'caption','caption_blocks','caption_text_align','frame_min_width',...(video?[]:['intrinsic_size'])],required);
+    if(video){
+      if(!videoVersion||value.format!=='thumbnail')richError();
+      validateVideoContent(value.video_content);charge(2+value.video_content.control.sources.length+(Object.hasOwn(value.video_content,'screen_max_width')?1:0));
+      if(Object.hasOwn(value.video_content,'layout')){
+        validateVideoTableFigure(value);validateVideoTableLayout(value.video_content.layout,()=>charge(1));
+        validateVideoTableWebLayout(value.video_content.layout);
+      }
+      // Centered common Figures currently need an outer wrapper. The video band
+      // deliberately admits only the same Figure owner; do not silently coerce.
+      if(value.video_content.screen_max_width&&value.placement==='center')richError();
+      span(value.video_content.action);
+    }else{
+      span(value.image_span);if(!value.image_span.image)richError();
+      if(Object.hasOwn(value,'intrinsic_size'))validateFigureIntrinsicSize(value);
+      const image=value.image_span.image;
+      if(!(value.sizing==='intrinsic'?value.format==='framed':value.sizing==='original_width_with_height_bound'?value.format==='framed'&&image.height_px!=null:['requested_fit','requested_fit_cap_original_width'].includes(value.sizing)&&value.format==='thumbnail'&&image.width_px!=null))richError();
+    }
     if(!['thumbnail','framed'].includes(value.format)||!['none','center','float_left','float_right'].includes(value.placement)||!['none','left','right','both'].includes(value.clear))richError();
-    const image=value.image_span.image;
-    if(!(value.sizing==='intrinsic'?value.format==='framed':value.sizing==='original_width_with_height_bound'?value.format==='framed'&&image.height_px!=null:['requested_fit','requested_fit_cap_original_width'].includes(value.sizing)&&value.format==='thumbnail'&&image.width_px!=null))richError();
     if(value.frame_min_width!=null)richLength(value.frame_min_width,['px']);
     for(const key of ['margins','image_insets','caption_padding'])richEdges(value[key]);
     for(const key of ['frame_background','image_background','caption_foreground','caption_background'])richColor(value[key]);
@@ -731,11 +752,11 @@ function validateRichEntry(entry){
     }
     if(value.disclosure!=null){validateTableDisclosure(value);charge(1+value.rows.length);}
     if(Object.hasOwn(value,'caption_disclosure')){
-      if(value.caption_disclosure==null||entry.presentation_version!=='DPRa')richError();
+      if(value.caption_disclosure==null||(entry.presentation_version!=='DPRa'&&!videoFeature(0x80000000)))richError();
       validateTableCaptionDisclosure(value);charge();
     }
     if(Object.hasOwn(value,'caption_viewport')){
-      if(value.caption_viewport==null||entry.presentation_version!=='DPRa')richError();
+      if(value.caption_viewport==null||(entry.presentation_version!=='DPRa'&&!videoFeature(0x02000000)))richError();
       validateResponsiveCaptionTable(value);charge();
       const names=value.caption_viewport.caption_box.line.strut.owner_font.font_family?.stack?.names;
       if(names)charge(names.length);
@@ -766,15 +787,15 @@ function validateRichEntry(entry){
       const destinations=validateInlineDestinationList(block);charge(destinations.length);
       if(destinations.length)inlineOwners.push(block);
       spanList(block.spans);const owner=richListKinds.has(block.kind)||(block.kind==='paragraph'&&!(block.depth||0)&&!block.list_path);
-      if(['DPRa','DPRc'].includes(entry.presentation_version)&&block.kind!=='heading'&&(block.anchor||block.anchor_fallback)){
-        if(entry.presentation_version==='DPRc')richError();
+      if(['DPRa','DPRb','DPRc'].includes(entry.presentation_version)&&block.kind!=='heading'&&(block.anchor||block.anchor_fallback)){
+        if(entry.presentation_version==='DPRc'||videoVersion&&!videoFeature(0x08000000))richError();
         validateSourceAnchor(block,sectionRoot);sourceAnchors=true;
       }
       if(block.description_body!=null){validateDescriptionBody(block);blocks(block.description_body.box.blocks,tableDepth,depth+1,inReference);}
       if(block.kind==='container'||block.container!=null){
         const version=entry.presentation_version;
-        const positioned=version==='DPRZ'||version==='DPRa'||version==='DPRc';
-        validateContainerBlock(block,{containerFonts:positioned||['DPRM','DPRS','DPRV','DPRY'].includes(version),positioned,parentStyle,containerDisclosureButtons:version==='DPRa'});
+        const positioned=version==='DPRZ'||version==='DPRa'||version==='DPRc'||videoFeature(0x100);
+        validateContainerBlock(block,{containerFonts:positioned||videoVersion||['DPRM','DPRS','DPRV','DPRY'].includes(version),positioned,parentStyle,containerDisclosureButtons:version==='DPRa'||videoFeature(0x100000)});
         if(block.container.disclosure!=null)charge(containerDisclosureItems(block.container));
         blocks(block.container.blocks,tableDepth,depth+1,inReference,block.container.style);
       }
@@ -845,27 +866,47 @@ function mappedImage(el,image,onLink,explanations){
   }
   return wrap;
 }
+let videoFigureSequence=0;
 function figureView(value,onLink,explanations,context={}){
+  if(value.video_content&&Object.hasOwn(value.video_content,'layout')){
+    return tableVideoFigureView(value,()=>{
+      const fragment=document.createDocumentFragment();
+      const captionExplanations={...explanations,captionInk:'var(--wikidict-table-video-caption-ink)'};
+      if(value.caption_blocks!=null)appendBlocks(fragment,value.caption_blocks,block=>blockView(block,onLink,captionExplanations,'',{...context,background:null,caption:true}),explanations?.sourceAnchors);
+      else fragment.append(spans(value.caption,onLink,false,captionExplanations));
+      for(const block of fragment.querySelectorAll('.block')){block.style.fontSize='inherit';block.style.lineHeight='inherit';}
+      return fragment;
+    },explanations.videoControl);
+  }
   const frame=node('figure',null,'compiled-figure');frame.style.cssText='display:flow-root;box-sizing:content-box;width:max-content;max-width:none;overflow-wrap:anywhere;';
   styleEdges(frame,'margin',value.margins);frame.style.clear=value.clear;frame.style.background=figureColor(value.frame_background,'var(--surface)');frame.style.border=figureBorder(value.frame_border);
   if(value.frame_min_width!=null)frame.style.minWidth=styleLength(value.frame_min_width);
   if(value.placement.startsWith('float_'))frame.style.cssFloat=value.placement.slice(6);
   const imageBox=node('div',null,'compiled-figure-image');imageBox.style.cssText='box-sizing:content-box;width:max-content;line-height:0;';styleEdges(imageBox,'margin',value.image_insets);imageBox.style.background=figureColor(value.image_background,'var(--bg)');imageBox.style.border=figureBorder(value.image_border);
-  const imageExplanations={...explanations,figureSizing:value.sizing,figureIntrinsicSize:value.intrinsic_size,figureImage:true};imageBox.append(spans([value.image_span],onLink,false,imageExplanations,false,context.background));frame.append(imageBox);
-  const image=imageBox.querySelector('img');
+  const video=value.video_content!=null;
+  if(video)imageBox.append(explanations.videoControl(value.video_content));
+  else{
+    const imageExplanations={...explanations,figureSizing:value.sizing,figureIntrinsicSize:value.intrinsic_size,figureImage:true};
+    imageBox.append(spans([value.image_span],onLink,false,imageExplanations,false,context.background));
+  }
+  frame.append(imageBox);
+  const image=video?null:imageBox.querySelector('img');
   // The image, not an unbreakable caption, owns the frame width. The authored
   // physical minimum remains a separate content-box floor.
   const size=()=>{
     if(!frame.isConnected)return;
     // An unloaded image is replaced by a small status icon. A width-only
     // requested fit already determines the image width without fetching it.
-    const spec=value.image_span.image;
-    const knownWidth=image.hidden&&value.sizing==='requested_fit'&&spec.width_px!=null&&spec.height_px==null;
-    imageBox.style.width=knownWidth?image.style.width:'max-content';
+    if(video)imageBox.style.width=value.video_content.control.width_px+'px';
+    else{
+      const spec=value.image_span.image;
+      const knownWidth=image.hidden&&value.sizing==='requested_fit'&&spec.width_px!=null&&spec.height_px==null;
+      imageBox.style.width=knownWidth?image.style.width:'max-content';
+    }
     const css=getComputedStyle(imageBox),box=imageBox.getBoundingClientRect();
     frame.style.width=(box.width+parseFloat(css.marginLeft)+parseFloat(css.marginRight))+'px';
   };
-  image.addEventListener('wikidict-image-geometry',size);queueMicrotask(size);
+  image?.addEventListener('wikidict-image-geometry',size);queueMicrotask(size);
   const hasCaption=value.caption_blocks!=null?value.caption_blocks.length>0:value.caption?.length>0;
   if(hasCaption||Object.values(value.caption_padding).some(v=>v.value!==0)){
     const caption=node('figcaption');caption.style.cssText='display:block;box-sizing:border-box;overflow-wrap:anywhere;';styleEdges(caption,'padding',value.caption_padding);caption.style.background=figureColor(value.caption_background,'var(--surface)');caption.style.color=figureColor(value.caption_foreground,'var(--fg)');caption.style.fontSize=`calc(var(--wikidict-normal-body-size) * ${value.caption_font_scale})`;caption.style.lineHeight=styleLength(value.caption_line_height);if(value.caption_text_align!=null)caption.style.textAlign=value.caption_text_align;
@@ -876,6 +917,21 @@ function figureView(value,onLink,explanations,context={}){
     const captionExplanations={...explanations,captionInk};
     if(value.caption_blocks!=null)appendBlocks(caption,value.caption_blocks,block=>blockView(block,onLink,captionExplanations,'',{...context,background:null,caption:true}),explanations?.sourceAnchors);else caption.append(spans(value.caption,onLink,false,captionExplanations));
     for(const block of caption.querySelectorAll('.block')){block.style.fontSize='inherit';block.style.lineHeight='inherit';}frame.append(caption);
+  }
+  if(video&&Object.hasOwn(value.video_content,'screen_max_width')){
+    const band=value.video_content.screen_max_width;
+    const identity='video-'+(++videoFigureSequence);frame.dataset.videoLayout=identity;
+    const declarations=['float:'+band.float_side,'clear:'+band.clear];
+    for(const side of ['top','right','bottom','left']){
+      const margin=band.margins[side];
+      declarations.push('margin-'+side+':'+(Object.hasOwn(margin,'auto')?'auto':styleLength(margin.length,true)));
+    }
+    // CSS media queries use inclusive, fractional root CSS viewport semantics.
+    // Inline wide values resume automatically outside the band; no wrapper,
+    // inherited reset, doubled margins or integer innerWidth rounding.
+    const sheet=node('style');
+    sheet.textContent='@media (max-width:'+band.max_width_px+'px){figure[data-video-layout="'+identity+'"]{'+declarations.map(value=>value+'!important').join(';')+'}}';
+    frame.append(sheet);
   }
   if(value.placement==='center'){
     // Center the margin box without replacing either authored physical margin.
@@ -1580,8 +1636,9 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
     if(table.style?.float_side!=null){if(!['left','right'].includes(table.style.float_side))throw Error('Invalid table float side');hasTableFloat=true;}
     for(const row of table.rows||[])for(const cell of row.cells||[])if(cell.nested_table)inspectTableFloat(cell.nested_table);
   };
-  const flowFloat=parts=>parts.some(part=>part.figure?.placement?.startsWith('float_')||(part.scope&&flowFloat(part.scope.parts)));
-  const inspectFloat=block=>{if(block.table)inspectTableFloat(block.table);if(block.container||block.figure?.placement?.startsWith('float_')||(block.flow&&flowFloat(block.flow)))hasTableFloat=true;};
+  const figureFloats=value=>value?.placement?.startsWith('float_')||!!(value?.video_content?.layout&&[value.video_content.layout.table.wide,value.video_content.layout.table.narrow].some(state=>state.wrapper.float_side!=='none'));
+  const flowFloat=parts=>parts.some(part=>figureFloats(part.figure)||(part.scope&&flowFloat(part.scope.parts)));
+  const inspectFloat=block=>{if(block.table)inspectTableFloat(block.table);if(block.container||figureFloats(block.figure)||(block.flow&&flowFloat(block.flow)))hasTableFloat=true;};
   for(const section of entry.sections)visitBlocks(section.blocks,inspectFloat);
   for(const ref of entry.references||[])if(Array.isArray(ref.blocks))visitBlocks(ref.blocks,inspectFloat);
   const root=hasTableFloat?node('div',null,'compiled-table-flow'):fragment;
@@ -1605,7 +1662,7 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
     mediaOwners.set(mediaOwnerPrefix+hex,media.file);
   }
   const darkSurface=globalThis.getComputedStyle?.(document.documentElement).getPropertyValue('--wikidict-dark-reading-surface').trim();
-  const explanations={sourceAnchors,legacyAudioControlSpan:span=>legacyAudioControlSpan(span,audioKinds),authoredPhonos:entry.presentation_version==='DPRc',tableCategories:new Map(),exteriorBoxes:[],inlineImage,imageActionURL,audioControl:(span,label)=>audioControlView(span,label,settings,entry.source_edition),sourceEdition:entry.source_edition,darkReadingSurface:canonicalRGB(darkSurface)?darkSurface:null,isMediaExplanation(span){
+  const explanations={sourceAnchors,videoControl:(value,mount)=>videoControlView(value,settings,entry.source_edition,mount),legacyAudioControlSpan:span=>legacyAudioControlSpan(span,audioKinds),authoredPhonos:entry.presentation_version==='DPRc',tableCategories:new Map(),exteriorBoxes:[],inlineImage,imageActionURL,audioControl:(span,label)=>audioControlView(span,label,settings,entry.source_edition),sourceEdition:entry.source_edition,darkReadingSurface:canonicalRGB(darkSurface)?darkSurface:null,isMediaExplanation(span){
     if(span.kind!=='link'||span.image)return false;
     const tokens=poemTokens(span),owners=tokens.filter(token=>token.startsWith(mediaOwnerPrefix));
     // Match the compiled media catalog, not an ordinary File link or a legacy abbreviation.
@@ -1697,7 +1754,7 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
   }
   const canonicalImageFiles=new Set();
   const imageSpans=values=>{for(const span of values||[])if(span.image)canonicalImageFiles.add(span.image.file);};
-  const imageFigure=value=>{imageSpans([value.image_span]);if(value.caption_blocks!=null)imageBlocks(value.caption_blocks);else imageSpans(value.caption);};
+  const imageFigure=value=>{if(value.image_span)imageSpans([value.image_span]);if(value.caption_blocks!=null)imageBlocks(value.caption_blocks);else imageSpans(value.caption);};
   const imageFlow=parts=>{for(const part of parts){imageSpans(part.spans);if(part.figure)imageFigure(part.figure);if(part.scope)imageFlow(part.scope.parts);}};
   const imageTable=value=>{if(value.caption_blocks!=null)imageBlocks(value.caption_blocks);else imageSpans(value.caption);for(const row of value.rows||[])for(const cell of row.cells||[]){imageSpans(cell.spans);if(cell.blocks)imageBlocks(cell.blocks);if(cell.nested_table)imageTable(cell.nested_table);}};
   const imageBlocks=values=>{for(const block of values||[]){imageSpans(block.spans);if(block.table)imageTable(block.table);if(block.figure)imageFigure(block.figure);if(block.flow)imageFlow(block.flow);const box=block.description_body?.box??block.container;if(box)imageBlocks(box.blocks);}};

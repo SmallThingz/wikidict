@@ -39117,6 +39117,111 @@ pub fn resolveObservedFixedInlineBoxWithEntity(a: std.mem.Allocator, context: Au
     return .{ .text = text, .box = box };
 }
 
+// Explicit authored static DIVs can own a complete source-derived font without
+// creating a positioned containing block. This is a closed neutral geometry arm;
+// absent/reset position does not elect it, and every declaration keeps custody.
+fn positionedContainerExplicitStatic(a: std.mem.Allocator, node: PositionedContainerPathNode) !bool {
+    const candidates = try observedFigurePropertyCandidates(a, node.declarations, "position", &.{});
+    defer a.free(candidates);
+    if (candidates.len == 0) return false;
+    for (candidates) |candidate| {
+        if (candidate.uncertain or candidate.rank_unknown or candidate.syntax_unknown or
+            !std.ascii.eqlIgnoreCase(candidate.name, "position") or
+            !std.ascii.eqlIgnoreCase(trim(candidate.raw), "static")) return false;
+    }
+    return true;
+}
+
+fn positionedContainerStaticFontGeometry(a: std.mem.Allocator, node: PositionedContainerPathNode,
+    inherited: PositionedContainerInherited, diagnostic: ?*PositionedContainerQueryDiagnostic) !?types.ContainerStyle
+{
+    if (!try positionedContainerExplicitStatic(a, node))
+        return positionedContainerQueryRefusal(types.ContainerStyle, diagnostic, .geometry_position, node.tag, "position", null);
+    const font = inherited.font orelse
+        return positionedContainerQueryRefusal(types.ContainerStyle, diagnostic, .geometry_font, node.tag, null, null);
+    const metric = inherited.metric orelse
+        return positionedContainerQueryRefusal(types.ContainerStyle, diagnostic, .geometry_font, node.tag, "font-size", null);
+    if (!types.validContainerOwnerFont(font) or !font.font_normalized or
+        font.font_family == null or font.font_features == null or font.language.len == 0 or
+        !metric.isValid() or metric.basis == .context or metric.value == null)
+        return positionedContainerQueryRefusal(types.ContainerStyle, diagnostic, .geometry_font, node.tag, null, null);
+    const line_height = inherited.line_height orelse
+        return positionedContainerQueryRefusal(types.ContainerStyle, diagnostic, .line_height, node.tag, "line-height", null);
+    const direction = inherited.direction orelse
+        return positionedContainerQueryRefusal(types.ContainerStyle, diagnostic, .direction, node.tag, "direction", null);
+    // ContainerStyle has no direction field. Keep this successor LTR-only;
+    // a resolved RTL value needs a separately represented direction owner.
+    if (!std.ascii.eqlIgnoreCase(direction, "ltr"))
+        return positionedContainerQueryRefusal(types.ContainerStyle, diagnostic, .direction, node.tag, "direction", null);
+    const alignment = inherited.alignment orelse
+        return positionedContainerQueryRefusal(types.ContainerStyle, diagnostic, .alignment, node.tag, "text-align", null);
+    const wrap = inherited.wrap orelse
+        return positionedContainerQueryRefusal(types.ContainerStyle, diagnostic, .wrap, node.tag, "white-space", null);
+    if (!std.ascii.eqlIgnoreCase(wrap, "normal"))
+        return positionedContainerQueryRefusal(types.ContainerStyle, diagnostic, .wrap, node.tag, "white-space", null);
+    var used = try ObservedFigurePropertyUse.init(a, node.declarations);
+    defer used.deinit(a);
+    used.customEnvironment();
+    if (!try used.staticMotion(a, node.environment))
+        return positionedContainerQueryRefusal(types.ContainerStyle, diagnostic, .geometry_motion, node.tag, null, null);
+    for ([_][]const u8{ "font-size", "font-family", "font-weight", "font-style", "font-feature-settings",
+        "-moz-font-feature-settings", "-webkit-font-feature-settings", "line-height",
+        "text-align", "direction", "white-space", "position" }) |property|
+        used.property(property, if (std.mem.startsWith(u8, property, "font-") or
+            std.mem.eql(u8, property, "line-height")) &.{"font"} else &.{});
+    for (authored_inherited_neutral) |item|
+        used.property(item.property, if (item.shorthand) |value| &.{value} else &.{});
+    inline for (.{
+        .{ "display", "block" }, .{ "overflow", "visible" }, .{ "overflow-x", "visible" }, .{ "overflow-y", "visible" },
+        .{ "float", "none" }, .{ "clear", "none" }, .{ "z-index", "auto" }, .{ "box-sizing", "content-box" },
+        .{ "min-width", "auto" }, .{ "min-height", "auto" }, .{ "max-width", "none" }, .{ "max-height", "none" },
+        .{ "background", "transparent" }, .{ "background-color", "transparent" }, .{ "background-image", "none" },
+        .{ "box-shadow", "none" }, .{ "transform", "none" }, .{ "perspective", "none" },
+        .{ "filter", "none" }, .{ "backdrop-filter", "none" }, .{ "clip", "auto" }, .{ "clip-path", "none" },
+        .{ "opacity", "1" }, .{ "contain", "none" }, .{ "isolation", "auto" }, .{ "mix-blend-mode", "normal" },
+        .{ "will-change", "auto" }, .{ "zoom", "1" }, .{ "unicode-bidi", "normal" }, .{ "content", "normal" },
+    }) |pair| {
+        const value = try observedFigureKeyword(a, node.declarations, pair[0], &.{}, node.environment,
+            &.{pair[1]}, pair[1], pair[1], false, pair[1]);
+        if (value.unresolved or value.value == null or !std.ascii.eqlIgnoreCase(value.value.?, pair[1]))
+            return positionedContainerQueryRefusal(types.ContainerStyle, diagnostic, .geometry_keyword, node.tag, pair[0], null);
+        used.property(pair[0], &.{});
+    }
+    const rtl = std.ascii.eqlIgnoreCase(direction, "rtl");
+    const padding = try observedFigureEdges(a, node.declarations, node.environment, true, rtl, 1, null);
+    const margins = try observedFigureEdges(a, node.declarations, node.environment, false, rtl, 1, null);
+    if (padding.unresolved or margins.unresolved)
+        return positionedContainerQueryRefusal(types.ContainerStyle, diagnostic,
+            if (padding.unresolved) .geometry_padding else .geometry_margin, node.tag, null, null);
+    if (padding.value) |values| {
+        const fixed = observedFigureFixedEdges(values) orelse return null;
+        if (!observedFigureEdgesZero(fixed)) return null;
+    }
+    if (margins.value) |values| {
+        const fixed = observedFigureFixedEdges(values) orelse return null;
+        if (!observedFigureEdgesZero(fixed)) return null;
+    }
+    const borders = (try inlineBoxBorders(a, node.declarations, node.environment, false, false)) orelse return null;
+    inline for (.{ "top", "right", "bottom", "left" }) |side|
+        if (@field(borders, side) != .none) return null;
+    used.boxEdges(true); used.boxEdges(false); used.borderEdges();
+    inline for (.{ "left", "top", "right", "bottom", "width", "height" }, 0..) |property, index| {
+        const aliases: []const []const u8 = if (index < 4)
+            &.{ "inset", "inset-inline", "inset-block", "inset-inline-start", "inset-inline-end", "inset-block-start", "inset-block-end" }
+            else &.{};
+        const value = try observedFigureComputedLength(a, node.declarations, property, aliases,
+            node.environment, 1, "auto", .automatic, .automatic, false, index < 4);
+        if (value != .automatic)
+            return positionedContainerQueryRefusal(types.ContainerStyle, diagnostic, .geometry_required_length, node.tag, property, null);
+        used.property(property, aliases);
+    }
+    if (!used.complete())
+        return positionedContainerQueryRefusal(types.ContainerStyle, diagnostic, .geometry_unconsumed, node.tag, null, null);
+    const result: types.ContainerStyle = .{ .owner_font = font,
+        .line_height = line_height, .text_align = alignment, .text_wrap = .normal, .overflow = .visible };
+    return if (types.validContainerStyle(result)) result else null;
+}
+
 fn positionedContainerGeometry(a: std.mem.Allocator, node: PositionedContainerPathNode,
     inherited: PositionedContainerInherited, absolute: bool, diagnostic: ?*PositionedContainerQueryDiagnostic) !?types.ContainerStyle
 {
@@ -39327,6 +39432,14 @@ fn positionedContainerTextPath(comptime Result: type, a: std.mem.Allocator, prof
         return fixedInlineBoxFromPath(a, path[0..count], parent);
     } else {
         const position = (try positionedContainerKeyword(a, path[count - 1], "position", &.{}, &.{ "static", "relative", "absolute" }, "static", "static", false)) orelse return positionedContainerQueryRefusal(Result, diagnostic, .geometry_position, path[count - 1].tag, "position", null);
+        if (std.ascii.eqlIgnoreCase(position, "static")) {
+            const own = path[count - 1];
+            if (!try positionedContainerExplicitStatic(a, own))
+                return positionedContainerQueryRefusal(Result, diagnostic, .geometry_position, own.tag, "position", null);
+            const inherited = (try positionedContainerInheritance(a, path[0..count], inherited_font, diagnostic)) orelse return null;
+            const neutral = (try positionedContainerStaticFontGeometry(a, own, inherited, diagnostic)) orelse return null;
+            return .{ .specified = true, .positioning_specified = true, .style = neutral };
+        }
         const containing = if (std.ascii.eqlIgnoreCase(position, "relative")) count - 1 else if (std.ascii.eqlIgnoreCase(position, "absolute") and count >= 2) count - 2 else return positionedContainerQueryRefusal(Result, diagnostic, .source_path_shape, path[count - 1].tag, "position", null);
         return positionedContainerFromPath(a, path[0..count], containing, inherited_font, diagnostic);
     }
@@ -47721,4 +47834,1234 @@ test "positioned image uncertain names shorthands and ancestors retain refusal" 
         var profile = try parseForTargetAlloc(a, sheet, .screen); defer profile.deinit();
         try std.testing.expect(try profile.relativeImageLayoutIn(a, &element, css, .{}, &.{css}, null, null) == null);
     }
+}
+
+// Video-table observation is a value query, never a source/occurrence issuer.
+// FPO supplies an immutable, physically closed FIGURE subtree plus its complete
+// HTML-to-parent path and selected ordered Profile. No image/missing adapter.
+pub const VideoTableObservedContext = struct {
+    styles: *const Profile,
+    ua_styles: *const Profile,
+    nodes: []const ObservedStyleNode,
+    root: u32,
+    frame: u32,
+    holder: u32,
+    video: u32,
+    caption: u32,
+    sources: []const u32,
+    dimension_defaults: ?VideoTableDimensionDefaults = null,
+};
+/// FPO-issued binding of the HTML VIDEO dimension-attribute pixel mapping to
+/// this exact observed node and complete current UA/default environment.
+/// A Profile alone does not issue this mapping; null keeps the role unbound.
+pub const VideoTableDimensionDefaults = struct {
+    ua_styles: *const Profile,
+    video: *const ObservedStyleNode,
+};
+pub const VideoTableObservedControl = struct {
+    width: u32,
+    height: u32,
+    native_parent_font: ObservedVideoTable.Font,
+};
+const ObservedVideoTable = types.VideoTableLayout;
+pub const VideoTableObservedState = struct {
+    state: ObservedVideoTable.State,
+    parent_font: ObservedVideoTable.Font,
+    root_font: ObservedVideoTable.Font,
+    source_root_scale: f32,
+};
+const VideoObservedNode = struct {
+    source: ObservedFigureComputedNode,
+    font: types.FigureMediaStrut,
+    family: []const u8,
+    line: ObservedFigureLineHeight,
+    foreground: ?types.FigureColor,
+    background: ?types.FigureColor,
+    graphic_none: bool,
+    display: ?[]const u8,
+    text_align: ?[]const u8,
+    word_break: ?[]const u8,
+    overflow_wrap: ?[]const u8,
+    white_space: ?[]const u8,
+};
+fn videoObservedContextValid(c: VideoTableObservedContext) bool {
+    if (!observedStyleGraphValid(c.styles, c.nodes, c.root) or c.styles.globally_unresolved or
+        c.ua_styles == c.styles or c.ua_styles.reading_target != .screen or c.ua_styles.globally_unresolved or
+        c.nodes.len > 128 or c.frame >= c.nodes.len or c.frame <= c.root or c.caption >= c.nodes.len or
+        c.holder >= c.nodes.len or c.video >= c.nodes.len) return false;
+    const defaults = c.dimension_defaults orelse return false;
+    if (defaults.ua_styles != c.ua_styles or defaults.video != &c.nodes[c.video]) return false;
+    if (!std.ascii.eqlIgnoreCase(c.nodes[c.frame].tag, "figure") or
+        !std.ascii.eqlIgnoreCase(c.nodes[c.holder].tag, "span") or
+        !std.ascii.eqlIgnoreCase(c.nodes[c.video].tag, "video") or
+        !std.ascii.eqlIgnoreCase(c.nodes[c.caption].tag, "figcaption") or
+        c.nodes[c.holder].parent != c.frame or c.nodes[c.video].parent != c.holder or
+        c.nodes[c.caption].parent != c.frame or c.holder >= c.caption or
+        c.nodes[c.frame].has_text != false or c.nodes[c.holder].has_text != false or
+        c.nodes[c.video].has_text != false or c.nodes[c.caption].has_text != true) return false;
+    // This API accepts one closed plain-text caption, not a projection of rich
+    // children. Missing child inventories are FPO issuance failures, not facts
+    // which this shape check can create.
+    var sources: usize = 0;
+    for (c.nodes, 0..) |n, i| {
+        if (i < c.frame) {
+            if (i != 0 and n.parent != @as(u32, @intCast(i - 1))) return false;
+        } else if (i == c.frame) {
+            if (n.parent != @as(u32, @intCast(i - 1))) return false;
+        } else if (i != c.holder and i != c.video and i != c.caption) {
+            if (!std.ascii.eqlIgnoreCase(n.tag, "source") or n.parent != c.video or
+                n.empty != true or n.has_text != false or i >= c.caption or
+                observedFigureAttribute(n, "src") == null or observedFigureAttribute(n, "type") == null) return false;
+            if (sources >= c.sources.len or c.sources[sources] != i) return false;
+            sources += 1;
+        }
+        for (n.attributes) |attr| {
+            if (std.ascii.eqlIgnoreCase(attr.name, "hidden") or
+                std.ascii.eqlIgnoreCase(attr.name, "contenteditable") or
+                std.ascii.eqlIgnoreCase(attr.name, "inert") or
+                std.ascii.eqlIgnoreCase(attr.name, "align")) return false;
+        }
+    }
+    return sources != 0 and sources <= 16 and sources == c.sources.len;
+}
+fn videoObservedKeyword(a: std.mem.Allocator, node: ObservedFigureComputedNode,
+    name: []const u8, allowed: []const []const u8, initial: []const u8,
+    inherited: ?[]const u8, inherits: bool, absent: ?[]const u8) !?[]const u8
+{
+    const q = try observedFigureKeyword(a, node.declarations, name, &.{}, node.environment,
+        allowed, initial, inherited, inherits, absent);
+    return if (q.unresolved) null else q.value;
+}
+fn videoObservedIs(a: std.mem.Allocator, use: *ObservedFigurePropertyUse,
+    node: ObservedFigureComputedNode, name: []const u8, expected: []const u8, initial: []const u8) !bool
+{
+    use.property(name, &.{});
+    return try observedFigureKeywordIs(a, node, name, &.{}, expected, initial);
+}
+fn videoObservedNoGraphic(a: std.mem.Allocator, node: ObservedFigureComputedNode, parent_none: bool) !bool {
+    const candidates = try observedFigurePropertyCandidates(a, node.declarations, "background-image", &.{"background"});
+    defer a.free(candidates);
+    for (candidates) |candidate| {
+        if (candidate.syntax_unknown) return false;
+        const resolved = try customColorValue(a, node.environment, candidate.raw);
+        const raw = switch (resolved) { .unknown => return false, .invalid => "initial", .known => |v| trim(v) };
+        if (std.ascii.eqlIgnoreCase(raw, "initial") or std.ascii.eqlIgnoreCase(raw, "unset") or
+            std.ascii.eqlIgnoreCase(raw, "none")) continue;
+        if (std.ascii.eqlIgnoreCase(raw, "inherit")) {
+            if (!parent_none) return false;
+            continue;
+        }
+        if (std.ascii.eqlIgnoreCase(candidate.name, "background") and (try figureColor(a, raw)) != null) continue;
+        return false;
+    }
+    return true;
+}
+fn videoObservedDefaultDisplay(tag: []const u8) ?[]const u8 {
+    for ([_][]const u8{ "html", "body", "div", "main", "section", "article", "aside", "nav", "header", "footer", "figure", "figcaption" }) |t|
+        if (std.ascii.eqlIgnoreCase(tag, t)) return "block";
+    if (std.ascii.eqlIgnoreCase(tag, "span") or std.ascii.eqlIgnoreCase(tag, "video")) return "inline";
+    if (std.ascii.eqlIgnoreCase(tag, "source")) return "none";
+    return null;
+}
+fn videoObservedNodes(a: std.mem.Allocator, c: VideoTableObservedContext,
+    viewport: f64) !?struct { nodes: []const VideoObservedNode, fonts: ObservedFigureFonts }
+{
+    const evaluation: ObservedFigureEvaluation = .{ .viewport_width = viewport };
+    const computed = try a.alloc(ObservedFigureComputedNode, c.nodes.len);
+    for (c.nodes, computed, 0..) |n, *out, i| {
+        const d = (try observedStyleNodeDeclarations(a, c.styles, c.nodes, @intCast(i), null, null, evaluation)) orelse return null;
+        const parent_env: CustomEnvironment = if (n.parent) |p| computed[p].environment else .{ .complete = true };
+        out.* = .{ .index = @intCast(i), .declarations = d.items,
+            .environment = try observedFigureCustomEnvironment(a, d.items, parent_env, true) };
+        if (n.custom_environment) |issued| for (issued.values) |binding| {
+            if (binding.value != .unknown and !sameObservedCustomValue(binding.value, out.environment.get(binding.name))) return null;
+        };
+    }
+    // Existing machinery establishes the actual parser-root normalization.
+    // A second feature query starts at CSS initial 'normal', not an unknown
+    // native default. It uses exactly the same declarations and custom values.
+    const fonts = (try observedStyleComputedFonts(a, c.nodes, c.root, computed, null, null)) orelse return null;
+    const result = try a.alloc(VideoObservedNode, computed.len);
+    for (computed, result, 0..) |node, *out, i| {
+        const parent: ?VideoObservedNode = if (c.nodes[i].parent) |p| result[p] else null;
+        var font = observedFigureFontAt(fonts, @intCast(i)) orelse return null;
+        const features = try observedFigureFontFeatures(a, node, if (parent) |p| p.font.font_features else .normal);
+        if (features.unresolved or features.value == null) return null;
+        font.font_features = features.value;
+        const foreground = try observedFigureColor(a, node.declarations, "color", node.environment,
+            if (parent) |p| p.foreground else null, if (parent) |p| p.foreground else null);
+        const background = try observedFigureColor(a, node.declarations, "background-color", node.environment,
+            if (parent) |p| p.background else null, foreground.value);
+        const display_initial = videoObservedDefaultDisplay(c.nodes[i].tag) orelse return null;
+        out.* = .{
+            .source = node, .font = font, .family = fonts.nodes[i].family orelse "",
+            .line = try observedFigureLineHeight(a, node, if (parent) |p| p.line else .normal, font.font_scale),
+            .foreground = if (foreground.unresolved) null else foreground.value,
+            .background = if (background.unresolved) null else background.value,
+            .graphic_none = try videoObservedNoGraphic(a, node, if (parent) |p| p.graphic_none else true),
+            .display = try videoObservedKeyword(a, node, "display", &.{ "none", "contents", "block", "flow-root", "inline", "inline-block", "flex", "inline-flex", "grid", "inline-grid", "table", "inline-table", "table-caption", "list-item" },
+                "inline", if (parent) |p| p.display else null, false, display_initial),
+            .text_align = try videoObservedKeyword(a, node, "text-align", &.{"start","end","left","right","center"},
+                "start", if (parent) |p| p.text_align else "start", true, if (parent) |p| p.text_align else "start"),
+            .word_break = try videoObservedKeyword(a, node, "word-break", &.{"normal","break-all","keep-all","break-word"},
+                "normal", if (parent) |p| p.word_break else "normal", true, if (parent) |p| p.word_break else "normal"),
+            .overflow_wrap = try videoObservedKeyword(a, node, "overflow-wrap", &.{"normal","break-word","anywhere"},
+                "normal", if (parent) |p| p.overflow_wrap else "normal", true, if (parent) |p| p.overflow_wrap else "normal"),
+            .white_space = try videoObservedKeyword(a, node, "white-space", &.{"normal"},
+                "normal", if (parent) |p| p.white_space else "normal", true, if (parent) |p| p.white_space else "normal"),
+        };
+    }
+    return .{ .nodes = result, .fonts = fonts };
+}
+fn videoObservedFont(a: std.mem.Allocator, node: VideoObservedNode) !?ObservedVideoTable.Font {
+    const family = (try fontFamilyRequestAlloc(a, node.family, false)) orelse return null;
+    const line: types.ContainerLineHeight = switch (node.line) {
+        .unknown => return null, .normal => .normal,
+        .length => |v| .{ .length = v },
+        .factor => |v| blk: {
+            if (!std.math.isFinite(v) or v < 0 or v > std.math.floatMax(f32)) return null;
+            const n: f32 = @floatCast(v);
+            if (v != 0 and n == 0) return null;
+            break :blk .{ .multiplier = n };
+        },
+    };
+    const metric: types.InlineFontSnapshot = .{
+        .font_scale = node.font.font_scale, .font_scale_basis = .normal_body, .font_normalized = true,
+        .font_family = family, .font_features = node.font.font_features,
+        .language = try a.dupe(u8, node.font.language), .bold = node.font.bold, .italic = node.font.italic,
+    };
+    if (!types.validContainerOwnerFont(metric) or metric.font_scale.? <= 0 or metric.font_features == null or
+        metric.language.len == 0 or !types.validContainerLineHeight(line)) return null;
+    return .{ .metric = metric, .direction = node.font.direction, .line_height = line };
+}
+fn videoObservedColor(a: std.mem.Allocator, color: types.FigureColor) !?types.ContainerColor {
+    return switch (color.kind) {
+        .native_theme => null,
+        .transparent => .transparent,
+        .rgb => .{ .rgb = try a.dupe(u8, color.value.?) },
+    };
+}
+fn videoObservedPaint(a: std.mem.Allocator, n: VideoObservedNode) !?ObservedVideoTable.Paint {
+    const border = (try observedFigureBorders(a, n.source.declarations, n.source.environment, n.font.font_scale)) orelse return null;
+    var paint_edges: types.ContainerBorderEdges = undefined;
+    inline for (.{ "top", "right", "bottom", "left" }) |edge| {
+        @field(paint_edges, edge) = switch (@field(border, edge)) {
+            .none => .none, .hidden => .hidden,
+            .solid => |v| .{ .solid = .{ .width = v.width, .color = (try videoObservedColor(a, v.color)) orelse return null } },
+            .dotted => |v| .{ .dotted = .{ .width = v.width, .color = (try videoObservedColor(a, v.color)) orelse return null } },
+        };
+    }
+    return .{ .foreground = (try videoObservedColor(a, n.foreground orelse return null)) orelse return null,
+        .background = (try videoObservedColor(a, n.background orelse return null)) orelse return null, .borders = paint_edges };
+}
+const VideoObservedDimension = union(enum) { auto, none, length: types.StyleWidth };
+fn videoObservedDimension(a: std.mem.Allocator, n: VideoObservedNode, property: []const u8,
+    initial: VideoObservedDimension, allow_percent: bool, root_scale: f32) !?VideoObservedDimension
+{
+    return videoObservedDimensionWithHint(a, n, property, initial, null, allow_percent, root_scale);
+}
+fn videoObservedDimensionWithHint(a: std.mem.Allocator, n: VideoObservedNode, property: []const u8,
+    initial: VideoObservedDimension, hint: ?types.StyleWidth, allow_percent: bool,
+    root_scale: f32) !?VideoObservedDimension
+{
+    const candidates = try observedFigurePropertyCandidates(a, n.source.declarations, property, &.{});
+    defer a.free(candidates);
+    var definite = false;
+    for (candidates) |candidate| definite = definite or !candidate.uncertain;
+    // A hint is only the no-author-declaration branch, below all authored
+    // declarations. CSS initial/unset and guaranteed-invalid substitution
+    // still select the CSS initial value, never the attribute fallback.
+    var selected: ?VideoObservedDimension = if (definite) null else if (hint) |v| .{ .length = v } else initial;
+    for (candidates) |candidate| {
+        if (candidate.syntax_unknown or (hint != null and candidate.rank_unknown)) return null;
+        const resolved = try customColorValue(a, n.source.environment, candidate.raw);
+        const raw = switch (resolved) { .unknown => return null, .invalid => "unset", .known => |v| trim(v) };
+        const value: VideoObservedDimension = if (std.ascii.eqlIgnoreCase(raw, "initial") or std.ascii.eqlIgnoreCase(raw, "unset")) initial
+            else if (std.ascii.eqlIgnoreCase(candidate.name, property)) blk: {
+                if (std.ascii.eqlIgnoreCase(raw, "auto") and initial == .auto) break :blk .auto;
+                if (std.ascii.eqlIgnoreCase(raw, "none") and initial == .none) break :blk .none;
+                var width = styleWidth(raw) orelse root: {
+                    const rem = containerRootRelativeEdge(raw, root_scale, false) orelse return null;
+                    break :root types.StyleWidth{ .unit = if (rem.unit == .px) .px else .em, .value = rem.value };
+                };
+                if (!allow_percent and width.unit == .percent) return null;
+                if (width.unit == .em and !std.ascii.endsWithIgnoreCase(raw, "rem")) width.value *= n.font.font_scale;
+                if (!types.validStyleWidth(width)) return null;
+                break :blk .{ .length = width };
+            } else return null;
+        if (selected) |prior| {
+            if (!observedFigureDataEqual(VideoObservedDimension, prior, value, 0)) return null;
+        } else selected = value;
+    }
+    return selected;
+}
+fn videoObservedSize(a: std.mem.Allocator, use: *ObservedFigurePropertyUse, n: VideoObservedNode,
+    property: []const u8, percent: bool, root_scale: f32) !?ObservedVideoTable.Dimension
+{
+    use.property(property, &.{});
+    const value = (try videoObservedDimension(a, n, property, .auto, percent, root_scale)) orelse return null;
+    return switch (value) { .auto => .auto, .length => |v| .{ .length = v }, .none => null };
+}
+fn videoObservedMediaSize(a: std.mem.Allocator, use: *ObservedFigurePropertyUse,
+    c: VideoTableObservedContext, n: VideoObservedNode, property: []const u8,
+    percent: bool, root_scale: f32) !?ObservedVideoTable.Dimension
+{
+    const defaults = c.dimension_defaults orelse return null;
+    if (defaults.ua_styles != c.ua_styles or c.video >= c.nodes.len or
+        defaults.video != &c.nodes[c.video] or n.source.index != c.video or
+        (!std.mem.eql(u8, property, "width") and !std.mem.eql(u8, property, "height"))) return null;
+    const pixels = videoObservedDimensionPixels(c.nodes[c.video], property) orelse return null;
+    use.property(property, &.{});
+    const hint: types.StyleWidth = .{ .unit = .px, .value = @floatFromInt(pixels) };
+    const value = (try videoObservedDimensionWithHint(a, n, property, .auto, hint, percent, root_scale)) orelse return null;
+    return switch (value) { .auto => .auto, .length => |v| .{ .length = v }, .none => null };
+}
+fn videoObservedLimit(a: std.mem.Allocator, use: *ObservedFigurePropertyUse, n: VideoObservedNode,
+    property: []const u8, percent: bool, root_scale: f32) !?ObservedVideoTable.Limit
+{
+    use.property(property, &.{});
+    const value = (try videoObservedDimension(a, n, property, .none, percent, root_scale)) orelse return null;
+    return switch (value) { .none => .none, .length => |v| .{ .length = v }, .auto => null };
+}
+fn videoObservedLength(a: std.mem.Allocator, use: *ObservedFigurePropertyUse, n: VideoObservedNode,
+    property: []const u8, root_scale: f32) !?types.StyleLength
+{
+    use.property(property, &.{});
+    const value = (try videoObservedDimension(a, n, property, .{ .length = .{ .unit = .px, .value = 0 } }, false, root_scale)) orelse return null;
+    if (value != .length) return null;
+    return .{ .unit = if (value.length.unit == .px) .px else .em, .value = value.length.value };
+}
+fn videoObservedEdges(a: std.mem.Allocator, use: *ObservedFigurePropertyUse, n: VideoObservedNode,
+    padding: bool, root_scale: f32) !?types.ContainerMargins
+{
+    if (padding) use.boxEdges(true) else use.boxEdges(false);
+    const result = try observedEdgesWithRoot(a, n.source.declarations, n.source.environment, padding,
+        n.font.direction == .rtl, n.font.font_scale, null, root_scale);
+    return if (result.unresolved) null else result.value;
+}
+fn videoObservedEnum(comptime T: type, raw: []const u8) ?T {
+    inline for (@typeInfo(T).@"enum".field_names) |name| {
+        if (name.len == raw.len) {
+            var equal = true;
+            for (name, raw) |a, b| if ((if (a == '_') @as(u8, '-') else a) != std.ascii.toLower(b)) { equal = false; break; };
+            if (equal) return @field(T, name);
+        }
+    }
+    return null;
+}
+fn videoObservedOwnEnum(comptime T: type, a: std.mem.Allocator, use: *ObservedFigurePropertyUse,
+    n: VideoObservedNode, property: []const u8, allowed: []const []const u8, initial: []const u8) !?T
+{
+    use.property(property, &.{});
+    const raw = (try videoObservedKeyword(a, n.source, property, allowed, initial, null, false, initial)) orelse return null;
+    return videoObservedEnum(T, raw);
+}
+// Unrepresented inherited text effects must stay inert along the real path;
+// a descendant's text-decoration:none cannot erase an ancestor decoration.
+fn videoObservedPathInert(a: std.mem.Allocator, c: VideoTableObservedContext,
+    nodes: []const VideoObservedNode, subject: u32) !bool
+{
+    var at: ?u32 = subject;
+    while (at) |i| {
+        const n = nodes[i];
+        if (!try observedFigureStaticMotion(a, n.source.declarations, n.source.environment)) return false;
+        const inherited_noops = .{
+            .{ "visibility", "visible" }, .{ "writing-mode", "horizontal-tb" },
+            .{ "text-transform", "none" }, .{ "letter-spacing", "normal" }, .{ "word-spacing", "normal" },
+        };
+        inline for (inherited_noops) |q| {
+            const value = try observedFigureKeyword(a, n.source.declarations, q[0], &.{},
+                n.source.environment, &.{q[1]}, q[1], q[1], true, q[1]);
+            if (value.unresolved or !std.mem.eql(u8, value.value.?, q[1])) return false;
+        }
+        const decoration = try observedFigureKeyword(a, n.source.declarations, "text-decoration-line", &.{"text-decoration"},
+            n.source.environment, &.{"none"}, "none", null, false, "none");
+        if (decoration.unresolved or !std.mem.eql(u8, decoration.value.?, "none")) return false;
+        const indent = try observedFigureComputedLength(a, n.source.declarations, "text-indent", &.{},
+            n.source.environment, n.font.font_scale, "", .{ .known = .{ .unit = .px, .value = 0 } },
+            .{ .known = .{ .unit = .px, .value = 0 } }, true, true);
+        if (indent != .known or indent.known.value != 0) return false;
+        // Ancestor layers are not smuggled into the table model.
+        inline for (.{ .{ "opacity", "1" }, .{ "transform", "none" }, .{ "filter", "none" },
+            .{ "mix-blend-mode", "normal" }, .{ "clip-path", "none" } }) |q|
+            if (!try observedFigureKeywordIs(a, n.source, q[0], &.{}, q[1], q[1])) return false;
+        if (i <= c.frame and (n.display == null or std.mem.eql(u8, n.display.?, "none") or
+            std.mem.eql(u8, n.display.?, "contents"))) return false;
+        at = c.nodes[i].parent;
+    }
+    return true;
+}
+fn videoObservedCommon(a: std.mem.Allocator, use: *ObservedFigurePropertyUse,
+    n: VideoObservedNode) !bool
+{
+    use.customEnvironment();
+    if (!try use.staticMotion(a, n.source.environment) or !n.graphic_none) return false;
+    inline for (.{ "font-size", "font-weight", "font-style", "font-family", "font-variant", "font-stretch",
+        "font-size-adjust", "font-feature-settings", "-moz-font-feature-settings",
+        "-webkit-font-feature-settings", "font-variation-settings", "line-height" }) |p| use.property(p, &.{"font"});
+    inline for (.{ "direction", "color", "display", "text-align", "word-break", "overflow-wrap", "white-space",
+        "visibility", "writing-mode", "text-transform", "letter-spacing", "word-spacing", "text-indent" }) |p| use.property(p, &.{});
+    use.property("text-decoration-line", &.{"text-decoration"});
+    use.property("background-color", &.{"background"}); use.property("background-image", &.{"background"});
+    use.borderEdges();
+    if (n.white_space == null or n.text_align == null or n.word_break == null or n.overflow_wrap == null) return false;
+    const noops = .{
+        .{ "position", "static" }, .{ "z-index", "auto" }, .{ "opacity", "1" },
+        .{ "transform", "none" }, .{ "filter", "none" }, .{ "box-shadow", "none" },
+        .{ "text-shadow", "none" }, .{ "overflow-x", "visible" }, .{ "overflow-y", "visible" },
+        .{ "clip-path", "none" }, .{ "contain", "none" }, .{ "isolation", "auto" },
+        .{ "mix-blend-mode", "normal" }, .{ "unicode-bidi", "normal" },
+        .{ "border-image-source", "none" },
+    };
+    inline for (noops) |q| {
+        const sh: []const []const u8 = if (std.mem.startsWith(u8, q[0], "overflow-")) &.{"overflow"} else &.{};
+        use.property(q[0], sh);
+        if (!try observedFigureKeywordIs(a, n.source, q[0], sh, q[1], q[1])) return false;
+    }
+    const radius = try observedFigureUniformRadius(a, n.source.declarations, n.source.environment, n.font.font_scale);
+    if (radius != .known or radius.known.value != 0) return false;
+    inline for (.{ "border-radius", "border-top-left-radius", "border-top-right-radius",
+        "border-bottom-left-radius", "border-bottom-right-radius" }) |p| use.property(p, &.{});
+    return true;
+}
+const VideoObservedPseudoKind = enum { absent, empty_block };
+fn videoObservedPseudoKind(a: std.mem.Allocator, use: *ObservedFigurePropertyUse,
+    node: ObservedFigureComputedNode) !?VideoObservedPseudoKind
+{
+    use.property("content", &.{});
+    const content = (try videoObservedKeyword(a, node, "content", &.{"normal","none","''","\"\""},
+        "normal", null, false, "normal")) orelse return null;
+    if (std.mem.eql(u8, content, "normal") or std.mem.eql(u8, content, "none")) return .absent;
+    use.property("display", &.{}); use.property("position", &.{}); use.property("float", &.{});
+    const display = (try videoObservedKeyword(a, node, "display", &.{"inline","block"}, "inline", null, false, "inline")) orelse return null;
+    const position = (try videoObservedKeyword(a, node, "position", &.{"static"}, "static", null, false, "static")) orelse return null;
+    const floated = (try videoObservedKeyword(a, node, "float", &.{"none","left","right"}, "none", null, false, "none")) orelse return null;
+    if (!std.mem.eql(u8, position, "static")) return null;
+    // CSS computed-display blockification, after all coupled values resolved.
+    const block = std.mem.eql(u8, display, "block") or
+        (std.mem.eql(u8, display, "inline") and !std.mem.eql(u8, floated, "none"));
+    return if (block) .empty_block else null;
+}
+fn videoObservedPseudoSource(a: std.mem.Allocator, c: VideoTableObservedContext, parent: VideoObservedNode,
+    owner: u32, pseudo: GeneratedFigurePseudo, viewport: f64) !?ObservedFigureComputedNode
+{
+    const d = (try observedStyleNodeDeclarations(a, c.styles, c.nodes, owner, null, pseudo,
+        .{ .viewport_width = viewport })) orelse return null;
+    return .{ .index = owner, .declarations = d.items,
+        .environment = try observedFigureCustomEnvironment(a, d.items, parent.source.environment, true) };
+}
+fn videoObservedPseudoNode(a: std.mem.Allocator, parent: VideoObservedNode,
+    node: ObservedFigureComputedNode, fonts: ObservedFigureFonts) !?VideoObservedNode
+{
+    const root_font = observedFigureFontAt(fonts, 0) orelse return null;
+    // Empty generated content has no lang/dir attributes of its own.
+    const font = (try observedFigureOwnFontInWithWitness(a,
+        .{ .tag = "span", .attributes = &.{}, .parent = null }, node, parent.font,
+        1 / fonts.source_root_scale, root_font.font_scale, false, null)) orelse return null;
+    const foreground = try observedFigureColor(a, node.declarations, "color", node.environment, parent.foreground, parent.foreground);
+    const background = try observedFigureColor(a, node.declarations, "background-color", node.environment, parent.background, foreground.value);
+    var result = parent;
+    result.source = node; result.font = font;
+    result.line = try observedFigureLineHeight(a, node, parent.line, font.font_scale);
+    result.foreground = if (foreground.unresolved) null else foreground.value;
+    result.background = if (background.unresolved) null else background.value;
+    result.graphic_none = try videoObservedNoGraphic(a, node, parent.graphic_none);
+    // These are still independently resolved on a present empty box. Their
+    // actual values are retained where the semantic arm has a field.
+    result.text_align = try videoObservedKeyword(a, node, "text-align", &.{"start","end","left","right","center"},
+        "start", parent.text_align, true, parent.text_align);
+    result.word_break = try videoObservedKeyword(a, node, "word-break", &.{"normal","break-all","keep-all","break-word"},
+        "normal", parent.word_break, true, parent.word_break);
+    result.overflow_wrap = try videoObservedKeyword(a, node, "overflow-wrap", &.{"normal","break-word","anywhere"},
+        "normal", parent.overflow_wrap, true, parent.overflow_wrap);
+    result.white_space = try videoObservedKeyword(a, node, "white-space", &.{"normal"},
+        "normal", parent.white_space, true, parent.white_space);
+    return result;
+}
+fn videoObservedBefore(a: std.mem.Allocator, c: VideoTableObservedContext, nodes: []const VideoObservedNode,
+    fonts: ObservedFigureFonts, viewport: f64, root_scale: f32) !?ObservedVideoTable.Before
+{
+    const source = (try videoObservedPseudoSource(a, c, nodes[c.caption], c.caption, .before, viewport)) orelse return null;
+    var use = try ObservedFigurePropertyUse.init(a, source.declarations); defer use.deinit(a);
+    const kind = (try videoObservedPseudoKind(a, &use, source)) orelse return null;
+    if (kind == .absent) return .absent;
+    const n = (try videoObservedPseudoNode(a, nodes[c.caption], source, fonts)) orelse return null;
+    if (!try videoObservedCommon(a, &use, n)) return null;
+    // Inherited inert properties are already proved on the caption. Own
+    // overrides cannot create an unrepresented effect on the generated box.
+    inline for (.{ .{ "visibility", "visible" }, .{ "writing-mode", "horizontal-tb" },
+        .{ "text-transform", "none" }, .{ "letter-spacing", "normal" }, .{ "word-spacing", "normal" } }) |q| {
+        const v = try observedFigureKeyword(a, n.source.declarations, q[0], &.{}, n.source.environment,
+            &.{q[1]}, q[1], q[1], true, q[1]);
+        if (v.unresolved) return null;
+    }
+    const width_value = (try videoObservedSize(a, &use, n, "width", false, root_scale)) orelse return null;
+    const height_value = (try videoObservedSize(a, &use, n, "height", false, root_scale)) orelse return null;
+    if (width_value != .length or height_value != .length) return null;
+    const width: types.StyleLength = .{ .unit = if (width_value.length.unit == .px) .px else .em, .value = width_value.length.value };
+    const height: types.StyleLength = .{ .unit = if (height_value.length.unit == .px) .px else .em, .value = height_value.length.value };
+    const decoration = try observedFigureKeyword(a, source.declarations, "text-decoration-line", &.{"text-decoration"},
+        source.environment, &.{"none"}, "none", null, false, "none");
+    if (decoration.unresolved) return null;
+    const indent = try observedFigureComputedLength(a, source.declarations, "text-indent", &.{}, source.environment,
+        n.font.font_scale, "", .{ .known = .{ .unit = .px, .value = 0 } }, .{ .known = .{ .unit = .px, .value = 0 } }, true, true);
+    if (indent != .known or indent.known.value != 0) return null;
+    const box = (try videoObservedOwnEnum(types.ContainerBoxSizing, a, &use, n, "box-sizing",
+        &.{"content-box","border-box"}, "content-box")) orelse return null;
+    const margins = (try videoObservedEdges(a, &use, n, false, root_scale)) orelse return null;
+    const padding = observedFigureFixedEdges((try videoObservedEdges(a, &use, n, true, root_scale)) orelse return null) orelse return null;
+    const floated = (try videoObservedOwnEnum(types.ContainerFloatOverride, a, &use, n, "float", &.{"none","left","right"}, "none")) orelse return null;
+    const clear = (try videoObservedOwnEnum(types.FigureClear, a, &use, n, "clear", &.{"none","left","right","both"}, "none")) orelse return null;
+    const font = (try videoObservedFont(a, n)) orelse return null;
+    const paint = (try videoObservedPaint(a, n)) orelse return null;
+    if (!use.complete()) return null;
+    return .{ .empty_box = .{ .content = .empty_string, .display = .block, .positioning = .static_flow,
+        .resource = .none, .width = width, .height = height, .box_sizing = box, .font = font,
+        .margins = margins, .padding = padding, .float_side = floated, .clear = clear, .paint = paint } };
+}
+fn videoObservedOtherPseudos(a: std.mem.Allocator, c: VideoTableObservedContext,
+    nodes: []const VideoObservedNode, viewport: f64) !bool
+{
+    // The table owns only caption::before. Markers and unknown pseudo kinds
+    // remain unrepresented; before/after must prove no generated box.
+    for (nodes, 0..) |n, i| {
+        for ([_]GeneratedFigurePseudo{ .before, .after, .marker, .other }) |pseudo| {
+            if (i == c.caption and pseudo == .before) continue;
+            const d = (try observedStyleNodeDeclarations(a, c.styles, c.nodes, @intCast(i), null, pseudo,
+                .{ .viewport_width = viewport })) orelse return false;
+            if (pseudo == .marker or pseudo == .other) {
+                if (d.items.len != 0) return false;
+                continue;
+            }
+            const env = try observedFigureCustomEnvironment(a, d.items, n.source.environment, true);
+            const content = try observedFigureKeyword(a, d.items, "content", &.{}, env,
+                &.{"normal","none"}, "normal", null, false, "normal");
+            if (content.unresolved) return false;
+        }
+    }
+    return true;
+}
+
+fn videoObservedAxisDefaults(a: std.mem.Allocator, use: *ObservedFigurePropertyUse,
+    n: VideoObservedNode, root_scale: f32, comptime width: bool, comptime height: bool) !bool
+{
+    inline for (.{ .{ "width", "min-width", "max-width", width }, .{ "height", "min-height", "max-height", height } }) |axis| {
+        if (!axis[3]) continue;
+        const size = (try videoObservedSize(a, use, n, axis[0], false, root_scale)) orelse return false;
+        const low = (try videoObservedLength(a, use, n, axis[1], root_scale)) orelse return false;
+        const high = (try videoObservedLimit(a, use, n, axis[2], false, root_scale)) orelse return false;
+        if (size != .auto or low.value != 0 or high != .none) return false;
+    }
+    return true;
+}
+// FIGURE's UA margin is not CSS initial zero. Require an authored winner for
+// each edge; do not invent a browser margin baseline when an edge is absent.
+fn videoObservedFigureMarginsAuthored(a: std.mem.Allocator, n: VideoObservedNode) !bool {
+    inline for (.{ "top", "right", "bottom", "left" }, 0..) |edge, i| {
+        const logical: []const u8 = switch (i) { 0 => "margin-block-start", 2 => "margin-block-end",
+            1 => if (n.font.direction == .rtl) "margin-inline-start" else "margin-inline-end",
+            3 => if (n.font.direction == .rtl) "margin-inline-end" else "margin-inline-start", else => unreachable };
+        const axis: []const u8 = if (i == 0 or i == 2) "margin-block" else "margin-inline";
+        const property = "margin-" ++ edge;
+        const candidates = try observedFigurePropertyCandidates(a, n.source.declarations, property, &.{ "margin", logical, axis });
+        defer a.free(candidates);
+        var definite = false;
+        for (candidates) |candidate| definite = definite or (!candidate.uncertain and !candidate.syntax_unknown and !candidate.rank_unknown);
+        if (!definite) return false;
+    }
+    return true;
+}
+fn videoObservedUnfloated(a: std.mem.Allocator, use: *ObservedFigurePropertyUse, n: VideoObservedNode) !bool {
+    return try videoObservedIs(a, use, n.source, "float", "none", "none") and
+        try videoObservedIs(a, use, n.source, "clear", "none", "none");
+}
+fn videoObservedAlign(n: VideoObservedNode) ?ObservedVideoTable.Align {
+    return videoObservedEnum(ObservedVideoTable.Align, n.text_align orelse return null);
+}
+
+// Until a separately represented outer-box bridge is supplied, do not erase
+// authored ancestor geometry/paint. The initial domain is a neutral ordinary
+// block shell whose inherited font/text cascade is still fully computed.
+fn videoObservedAncestorBoxes(a: std.mem.Allocator, c: VideoTableObservedContext,
+    nodes: []const VideoObservedNode, root_scale: f32) !bool
+{
+    for (nodes[0..c.frame]) |n| {
+        var use = try ObservedFigurePropertyUse.init(a, n.source.declarations); defer use.deinit(a);
+        if (!try videoObservedCommon(a, &use, n) or
+            !try videoObservedAxisDefaults(a, &use, n, root_scale, true, true) or
+            !try videoObservedUnfloated(a, &use, n) or
+            !try videoObservedIs(a, &use, n.source, "box-sizing", "content-box", "content-box")) return false;
+        const display = n.display orelse return false;
+        if (!std.mem.eql(u8, display, "block") and !std.mem.eql(u8, display, "flow-root")) return false;
+        const margins = observedFigureFixedEdges((try videoObservedEdges(a, &use, n, false, root_scale)) orelse return false) orelse return false;
+        const padding = observedFigureFixedEdges((try videoObservedEdges(a, &use, n, true, root_scale)) orelse return false) orelse return false;
+        if (!observedFigureEdgesZero(margins) or !observedFigureEdgesZero(padding)) return false;
+        const background = n.background orelse return false;
+        if (background.kind != .transparent) return false;
+        const border = (try observedFigureBorders(a, n.source.declarations, n.source.environment, n.font.font_scale)) orelse return false;
+        inline for (.{ "top", "right", "bottom", "left" }) |edge| if (@field(border, edge) != .none) return false;
+        if (!use.complete()) return false;
+    }
+    return true;
+}
+fn videoObservedDimensionPixels(node: ObservedStyleNode, name: []const u8) ?u32 {
+    const raw = observedFigureAttribute(node, name) orelse return null;
+    if (raw.len == 0 or raw.len > 10) return null;
+    for (raw) |b| if (!std.ascii.isDigit(b)) return null;
+    const value = std.fmt.parseInt(u32, raw, 10) catch return null;
+    if (value == 0 or value > 16_777_216) return null;
+    return value;
+}
+fn videoObservedDimensionAttribute(node: ObservedStyleNode, name: []const u8, expected: u32) bool {
+    return (videoObservedDimensionPixels(node, name) orelse return false) == expected;
+}
+/// Allocations belong to a caller-owned arena; returned strings are copied into
+/// it. Input graph/Profile need remain immutable only during the call. Passing
+/// this context proves no source freshness, election, owner range or ancestry:
+/// the FPO issuer must bind those operands before exposing the result to PC.
+pub fn resolveObservedVideoTableState(a: std.mem.Allocator, profile: *const Profile,
+    c: VideoTableObservedContext, control: VideoTableObservedControl, viewport: f64) !?VideoTableObservedState
+{
+    if (c.styles != profile or !videoObservedContextValid(c) or !std.math.isFinite(viewport) or viewport < 0 or
+        !videoObservedDimensionAttribute(c.nodes[c.video], "width", control.width) or
+        !videoObservedDimensionAttribute(c.nodes[c.video], "height", control.height) or
+        !types.validContainerOwnerFont(control.native_parent_font.metric) or
+        !control.native_parent_font.metric.font_normalized) return null;
+    const resolved = (try videoObservedNodes(a, c, viewport)) orelse return null;
+    const nodes = resolved.nodes;
+    const fonts = resolved.fonts;
+    if (!try videoObservedUaCompatible(a, c, nodes, viewport)) return null;
+    const root_scale = (observedFigureFontAt(fonts, 0) orelse return null).font_scale;
+    if (!std.math.isFinite(root_scale) or root_scale <= 0 or
+        !try videoObservedAncestorBoxes(a, c, nodes, root_scale)) return null;
+    const parent = c.nodes[c.frame].parent orelse return null;
+    // Ordinary block flow only. Flex/grid item auto minima and another table's
+    // anonymous containment are not inferred from a generic native parent.
+    const parent_display = nodes[parent].display orelse return null;
+    if (!std.mem.eql(u8, parent_display, "block") and !std.mem.eql(u8, parent_display, "flow-root")) return null;
+    const parent_font = (try videoObservedFont(a, nodes[parent])) orelse return null;
+    if (!observedFigureDataEqual(ObservedVideoTable.Font, parent_font, control.native_parent_font, 0)) return null;
+    const root_font = (try videoObservedFont(a, nodes[c.root])) orelse return null;
+    if (!try videoObservedPathInert(a, c, nodes, c.caption) or
+        !try videoObservedPathInert(a, c, nodes, c.video) or
+        !try videoObservedOtherPseudos(a, c, nodes, viewport)) return null;
+    // Non-rendering SOURCE leaves contribute media election outside TSP. No
+    // authored display/content layer may disappear from this closed role.
+    for (c.sources) |index| {
+        const n = nodes[index];
+        var use = try ObservedFigurePropertyUse.init(a, n.source.declarations); defer use.deinit(a);
+        use.customEnvironment();
+        if (!try videoObservedIs(a, &use, n.source, "display", "none", "none") or !use.complete()) return null;
+    }
+    const w = nodes[c.frame]; const h = nodes[c.holder];
+    if (!try videoObservedFigureMarginsAuthored(a, w)) return null;
+    const m = nodes[c.video]; const q = nodes[c.caption];
+    var wu = try ObservedFigurePropertyUse.init(a, w.source.declarations); defer wu.deinit(a);
+    var hu = try ObservedFigurePropertyUse.init(a, h.source.declarations); defer hu.deinit(a);
+    var mu = try ObservedFigurePropertyUse.init(a, m.source.declarations); defer mu.deinit(a);
+    var qu = try ObservedFigurePropertyUse.init(a, q.source.declarations); defer qu.deinit(a);
+    if (!try videoObservedCommon(a, &wu, w) or !try videoObservedCommon(a, &hu, h) or
+        !try videoObservedCommon(a, &mu, m) or !try videoObservedCommon(a, &qu, q)) return null;
+    if (w.display == null or !std.mem.eql(u8, w.display.?, "table") or
+        h.display == null or !std.mem.eql(u8, h.display.?, "inline") or
+        m.display == null or !std.mem.eql(u8, m.display.?, "inline") or
+        q.display == null or !std.mem.eql(u8, q.display.?, "table-caption")) return null;
+    if (!try videoObservedIs(a, &wu, w.source, "border-collapse", "collapse", "separate") or
+        !try videoObservedIs(a, &wu, w.source, "table-layout", "auto", "auto") or
+        !try videoObservedIs(a, &qu, q.source, "caption-side", "bottom", "top") or
+        !try videoObservedUnfloated(a, &hu, h) or !try videoObservedUnfloated(a, &mu, m) or
+        !try videoObservedUnfloated(a, &qu, q) or
+        !try videoObservedAxisDefaults(a, &wu, w, root_scale, false, true) or
+        !try videoObservedAxisDefaults(a, &hu, h, root_scale, true, true) or
+        !try videoObservedAxisDefaults(a, &qu, q, root_scale, false, true) or
+        !try videoObservedIs(a, &hu, h.source, "box-sizing", "content-box", "content-box") or
+        !try videoObservedIs(a, &mu, m.source, "object-fit", "fill", "fill") or
+        !try videoObservedIs(a, &mu, m.source, "object-position", "50% 50%", "50% 50%")) return null;
+    // The exact VIDEO attributes supply lower-priority dimensional hints.
+    // Authored auto/reset stays auto. Wrapper geometry never takes this path.
+    const media_min_width = (try videoObservedLength(a, &mu, m, "min-width", root_scale)) orelse return null;
+    const media_min_height = (try videoObservedLength(a, &mu, m, "min-height", root_scale)) orelse return null;
+    const caption_min = (try videoObservedLength(a, &qu, q, "min-width", root_scale)) orelse return null;
+    if (media_min_width.value != 0 or media_min_height.value != 0 or caption_min.value != 0) return null;
+    const state: ObservedVideoTable.State = .{
+        .wrapper = .{ .display = .table, .collapse = .collapse, .text_align = videoObservedAlign(w) orelse return null,
+            .font = (try videoObservedFont(a, w)) orelse return null,
+            .width = (try videoObservedSize(a, &wu, w, "width", true, root_scale)) orelse return null,
+            .max_width = (try videoObservedLimit(a, &wu, w, "max-width", true, root_scale)) orelse return null,
+            .min_width = (try videoObservedLength(a, &wu, w, "min-width", root_scale)) orelse return null,
+            .box_sizing = (try videoObservedOwnEnum(types.ContainerBoxSizing, a, &wu, w, "box-sizing", &.{"content-box","border-box"}, "content-box")) orelse return null,
+            .margins = (try videoObservedEdges(a, &wu, w, false, root_scale)) orelse return null,
+            .padding = observedFigureFixedEdges((try videoObservedEdges(a, &wu, w, true, root_scale)) orelse return null) orelse return null,
+            .float_side = (try videoObservedOwnEnum(types.ContainerFloatOverride, a, &wu, w, "float", &.{"none","left","right"}, "none")) orelse return null,
+            .clear = (try videoObservedOwnEnum(types.FigureClear, a, &wu, w, "clear", &.{"none","left","right","both"}, "none")) orelse return null,
+            .paint = (try videoObservedPaint(a, w)) orelse return null },
+        .holder = .{ .display = .@"inline", .positioning = .static_flow,
+            .vertical_align = (try videoObservedOwnEnum(types.InlineBoxVerticalAlign, a, &hu, h, "vertical-align", &.{"baseline","middle"}, "baseline")) orelse return null,
+            .font = (try videoObservedFont(a, h)) orelse return null,
+            .margins = observedFigureFixedEdges((try videoObservedEdges(a, &hu, h, false, root_scale)) orelse return null) orelse return null,
+            .padding = observedFigureFixedEdges((try videoObservedEdges(a, &hu, h, true, root_scale)) orelse return null) orelse return null,
+            .paint = (try videoObservedPaint(a, h)) orelse return null, .containing_width = .figure_content_box },
+        .media = .{ .display = .@"inline",
+            .vertical_align = (try videoObservedOwnEnum(types.InlineBoxVerticalAlign, a, &mu, m, "vertical-align", &.{"baseline","middle"}, "baseline")) orelse return null,
+            .font = (try videoObservedFont(a, m)) orelse return null,
+            .width = (try videoObservedMediaSize(a, &mu, c, m, "width", true, root_scale)) orelse return null,
+            .height = (try videoObservedMediaSize(a, &mu, c, m, "height", false, root_scale)) orelse return null,
+            .max_width = (try videoObservedLimit(a, &mu, m, "max-width", true, root_scale)) orelse return null,
+            .max_height = (try videoObservedLimit(a, &mu, m, "max-height", false, root_scale)) orelse return null,
+            .box_sizing = (try videoObservedOwnEnum(types.ContainerBoxSizing, a, &mu, m, "box-sizing", &.{"content-box","border-box"}, "content-box")) orelse return null,
+            .containing_width = .figure_content_box, .object_fit = .fill,
+            .margins = observedFigureFixedEdges((try videoObservedEdges(a, &mu, m, false, root_scale)) orelse return null) orelse return null,
+            .padding = observedFigureFixedEdges((try videoObservedEdges(a, &mu, m, true, root_scale)) orelse return null) orelse return null,
+            .paint = (try videoObservedPaint(a, m)) orelse return null },
+        .caption = .{ .display = .table_caption, .side = .bottom,
+            .width = (try videoObservedSize(a, &qu, q, "width", true, root_scale)) orelse return null,
+            .max_width = (try videoObservedLimit(a, &qu, q, "max-width", true, root_scale)) orelse return null,
+            .box_sizing = (try videoObservedOwnEnum(types.ContainerBoxSizing, a, &qu, q, "box-sizing", &.{"content-box","border-box"}, "content-box")) orelse return null,
+            .text_align = videoObservedAlign(q) orelse return null,
+            .word_break = videoObservedEnum(@FieldType(ObservedVideoTable.Caption,"word_break"), q.word_break.?) orelse return null,
+            .overflow_wrap = videoObservedEnum(@FieldType(ObservedVideoTable.Caption,"overflow_wrap"), q.overflow_wrap.?) orelse return null,
+            .white_space = .normal, .font = (try videoObservedFont(a, q)) orelse return null,
+            .margins = (try videoObservedEdges(a, &qu, q, false, root_scale)) orelse return null,
+            .padding = observedFigureFixedEdges((try videoObservedEdges(a, &qu, q, true, root_scale)) orelse return null) orelse return null,
+            .paint = (try videoObservedPaint(a, q)) orelse return null },
+        .caption_before = (try videoObservedBefore(a, c, nodes, fonts, viewport, root_scale)) orelse return null,
+    };
+    if (!wu.complete() or !hu.complete() or !mu.complete() or !qu.complete() or !ObservedVideoTable.validState(state)) return null;
+    return .{ .state = state, .parent_font = parent_font, .root_font = root_font, .source_root_scale = fonts.source_root_scale };
+}
+
+// Profile has no general origin-rank slot. Do not merge UA rules into the
+// author cascade as if specificity alone ordered them. This finite guard
+// admits a UA declaration only when author origin definitely replaces the
+// whole affected property, or its literal equals the baseline already used
+// below. UA !important/unknown/custom effects refuse. FPO must independently
+// bind the complete selected UA sheet inventory; an empty synthetic Profile
+// is useful in controls, never evidence about a browser.
+fn videoObservedUaAuthorReplaces(ua: ObservedFigureDeclaration, author: []const ObservedFigureDeclaration) bool {
+    for (author) |decl| {
+        if (decl.syntax_unknown or decl.rank_unknown or decl.uncertain) continue;
+        if (std.ascii.eqlIgnoreCase(decl.name, ua.name)) return true;
+        inline for (.{ "margin", "padding" }) |prefix| {
+            if (std.ascii.eqlIgnoreCase(decl.name, prefix)) {
+                inline for (.{
+                    "top", "right", "bottom", "left", "block", "inline",
+                    "block-start", "block-end", "inline-start", "inline-end",
+                }) |edge| if (std.ascii.eqlIgnoreCase(ua.name, prefix ++ "-" ++ edge)) return true;
+            }
+        }
+        if (std.ascii.eqlIgnoreCase(decl.name, "background")) {
+            inline for (.{
+                "background-color", "background-image", "background-position", "background-size",
+                "background-repeat", "background-origin", "background-clip", "background-attachment",
+            }) |property| if (std.ascii.eqlIgnoreCase(ua.name, property)) return true;
+        }
+        if (std.ascii.eqlIgnoreCase(decl.name, "font")) {
+            inline for (.{
+                "font-style", "font-weight", "font-size", "font-family", "font-stretch", "font-variant", "line-height",
+            }) |property| if (std.ascii.eqlIgnoreCase(ua.name, property)) return true;
+        }
+    }
+    return false;
+}
+fn videoObservedUaBaseline(tag: []const u8, pseudo: ?GeneratedFigurePseudo,
+    property: []const u8, raw: []const u8) bool
+{
+    if (std.ascii.eqlIgnoreCase(property, "display"))
+        return std.ascii.eqlIgnoreCase(trim(raw), if (pseudo != null) "inline" else videoObservedDefaultDisplay(tag) orelse return false);
+    // Do not silently turn inherit/initial/revert/custom substitution into a
+    // literal UA proof. This list intentionally contains only exact baselines.
+    const scalar = .{
+        .{ "position", "static" }, .{ "float", "none" }, .{ "clear", "none" },
+        .{ "object-fit", "fill" }, .{ "object-position", "50% 50%" }, .{ "vertical-align", "baseline" },
+        .{ "box-sizing", "content-box" }, .{ "width", "auto" }, .{ "height", "auto" },
+        .{ "max-width", "none" }, .{ "max-height", "none" },
+        .{ "text-decoration", "none" }, .{ "text-decoration-line", "none" },
+        .{ "unicode-bidi", "normal" },
+        .{ "opacity", "1" }, .{ "transform", "none" }, .{ "filter", "none" },
+        .{ "overflow", "visible" }, .{ "overflow-x", "visible" }, .{ "overflow-y", "visible" },
+        .{ "background-color", "transparent" }, .{ "background-image", "none" },
+    };
+    inline for (scalar) |pair| if (std.ascii.eqlIgnoreCase(property, pair[0]))
+        return std.ascii.eqlIgnoreCase(trim(raw), pair[1]);
+    return false;
+}
+fn videoObservedUaCompatible(a: std.mem.Allocator, c: VideoTableObservedContext,
+    nodes: []const VideoObservedNode, viewport: f64) !bool
+{
+    for (c.nodes, 0..) |node, i| {
+        for ([_]?GeneratedFigurePseudo{ null, .before, .after, .marker, .other }) |pseudo| {
+            const ua = (try observedStyleNodeDeclarations(a, c.ua_styles, c.nodes, @intCast(i), null, pseudo,
+                .{ .viewport_width = viewport })) orelse return false;
+            const author = if (pseudo == null) nodes[i].source.declarations else
+                ((try observedStyleNodeDeclarations(a, c.styles, c.nodes, @intCast(i), null, pseudo,
+                    .{ .viewport_width = viewport })) orelse return false).items;
+            for (ua.items) |decl| {
+                // Generic collection also sees the element's author inline
+                // attribute. It belongs exclusively to the author query.
+                if (decl.priority.inline_style) continue;
+                if (decl.syntax_unknown or decl.rank_unknown or decl.uncertain or decl.priority.important or
+                    std.mem.startsWith(u8, decl.name, "--") or std.ascii.eqlIgnoreCase(decl.name, "all")) return false;
+                // The authenticated VIDEO attribute mapping is above normal
+                // UA width/height, below every authored declaration. Important,
+                // uncertain and unknown-origin UA declarations already refuse.
+                if (pseudo == null and i == c.video and
+                    (std.ascii.eqlIgnoreCase(decl.name, "width") or std.ascii.eqlIgnoreCase(decl.name, "height"))) {
+                    const axis: []const u8 = if (std.ascii.eqlIgnoreCase(decl.name, "width")) "width" else "height";
+                    if (c.dimension_defaults != null and videoObservedDimensionPixels(node, axis) != null) continue;
+                }
+                if (videoObservedUaAuthorReplaces(decl, author)) continue;
+                if (!videoObservedUaBaseline(node.tag, pseudo, decl.name, decl.raw)) return false;
+            }
+        }
+    }
+    return true;
+}
+fn videoObservedStateEqual(a: VideoTableObservedState, b: VideoTableObservedState) bool {
+    const pair: ObservedVideoTable.Layout = .{ .wide = a.state, .narrow = a.state, .max_width_px = 0 };
+    return pair.matches(0, b.state, b.state) and a.source_root_scale == b.source_root_scale and
+        observedFigureDataEqual(ObservedVideoTable.Font, a.root_font, b.root_font, 0) and
+        observedFigureDataEqual(ObservedVideoTable.Font, a.parent_font, b.parent_font, 0);
+}
+fn videoObservedBoundaries(a: std.mem.Allocator, c: VideoTableObservedContext) !?[]const f64 {
+    var values: std.ArrayList(f64) = .empty;
+    for ([_]*const Profile{ c.styles, c.ua_styles }) |profile| {
+        for (profile.observed_figure_rules) |rule| {
+            if (observedFigureConditions(rule, .{}) == .no) continue;
+            var possible = false;
+            for (c.nodes, 0..) |_, index| {
+                for ([_]?GeneratedFigurePseudo{ null, .before, .after, .marker, .other }) |pseudo| {
+                    if (observedStyleRuleMatch(rule, c.nodes, null, @intCast(index), pseudo, .{}) != .no) { possible = true; break; }
+                }
+                if (possible) break;
+            }
+            if (!possible) continue;
+            for (rule.conditions) |condition| {
+                const atom = observedFigureMediaAtom(condition) orelse continue;
+                if (!std.ascii.eqlIgnoreCase(atom.name, "min-width") and !std.ascii.eqlIgnoreCase(atom.name, "max-width")) continue;
+                const bound = figureComputedWidthPx(atom.value, null);
+                // Unparsed predicates remain unknown in every actual query.
+                if (bound != .known) continue;
+                if (!std.math.isFinite(bound.known) or bound.known < 0) return null;
+                if (std.mem.indexOfScalar(f64, values.items, bound.known) == null) {
+                    if (values.items.len == 64) return null;
+                    try values.append(a, bound.known);
+                }
+            }
+    }
+    }
+    var i: usize = 1;
+    while (i < values.items.len) : (i += 1) {
+        const value = values.items[i]; var j = i;
+        while (j > 0 and values.items[j - 1] > value) : (j -= 1) values.items[j] = values.items[j - 1];
+        values.items[j] = value;
+    }
+    return try values.toOwnedSlice(a);
+}
+/// Complete one-band table lowering. All candidate boundaries, exact endpoints
+/// and intervening intervals are checked; there is no two-screenshot shortcut.
+/// Unknown interaction/media selectors remain unknown cascade candidates.
+/// Only a wide empty generated box and narrow absent box are admitted initially.
+pub fn resolveVideoTableLayout(a: std.mem.Allocator, profile: *const Profile,
+    contexts: []const VideoTableObservedContext, control: VideoTableObservedControl) !?ObservedVideoTable.Layout
+{
+    if (contexts.len == 0 or contexts.len > 4) return null;
+    var selected: ?ObservedVideoTable.Layout = null;
+    var selected_origin: ?VideoTableObservedState = null;
+    for (contexts) |context| {
+        if (context.styles != profile or !videoObservedContextValid(context)) return null;
+        const boundaries = (try videoObservedBoundaries(a, context)) orelse return null;
+        if (boundaries.len == 0) return null;
+        const upper = boundaries[boundaries.len - 1] + 1;
+        if (!std.math.isFinite(upper) or upper <= boundaries[boundaries.len - 1]) return null;
+        const wide = (try resolveObservedVideoTableState(a, profile, context, control, upper)) orelse return null;
+        if (wide.state.caption_before != .empty_box) return null;
+        var above = wide;
+        var changed: ?struct { bound: u32, value: VideoTableObservedState } = null;
+        var i = boundaries.len;
+        while (i != 0) {
+            i -= 1;
+            const edge = boundaries[i];
+            const lower = if (i == 0) 0 else boundaries[i - 1];
+            const midpoint = lower + (edge - lower) / 2;
+            if (edge != 0 and (midpoint <= lower or midpoint >= edge)) return null;
+            const exact = (try resolveObservedVideoTableState(a, profile, context, control, edge)) orelse return null;
+            const below = if (edge == 0) exact else
+                (try resolveObservedVideoTableState(a, profile, context, control, midpoint)) orelse return null;
+            if (videoObservedStateEqual(exact, above) and videoObservedStateEqual(below, above)) continue;
+            if (changed != null or !videoObservedStateEqual(exact, below) or
+                @floor(edge) != edge or edge > std.math.maxInt(u32) or below.state.caption_before != .absent or
+                wide.source_root_scale != below.source_root_scale or
+                !observedFigureDataEqual(ObservedVideoTable.Font, wide.root_font, below.root_font, 0)) return null;
+            changed = .{ .bound = @intFromFloat(edge), .value = below }; above = below;
+        }
+        const narrow = changed orelse return null;
+        // Include zero itself, not only the first positive-width interval.
+        const zero = (try resolveObservedVideoTableState(a, profile, context, control, 0)) orelse return null;
+        if (!videoObservedStateEqual(zero, narrow.value)) return null;
+        const layout: ObservedVideoTable.Layout = .{ .wide = wide.state, .narrow = narrow.value.state, .max_width_px = narrow.bound };
+        if (!layout.valid()) return null;
+        if (selected) |prior| {
+            if (!prior.matches(layout.max_width_px, layout.wide, layout.narrow) or
+                !videoObservedStateEqual(selected_origin.?, wide)) return null;
+        } else { selected = layout; selected_origin = wide; }
+    }
+    return selected;
+}
+
+// Synthetic source controls only. These are not supplied c observations and
+// cannot authorize any page, media election, external packet or native run.
+const VideoObservedTest = struct {
+    const css =
+        "html{font-family:sans-serif;color:#202122}" ++
+        "figure{display:table;border-collapse:collapse;text-align:center;line-height:0;float:right;clear:right;margin:0.5em 0 1.3em 1.4em;background-color:#f8f9fa}" ++
+        "video{height:auto;max-width:100%;margin:3px;background-color:#fff;border:0}" ++
+        "figcaption{display:table-caption;caption-side:bottom;text-align:start;line-height:1.4em;font-size:88.4%;padding:0 6px 6px;background-color:inherit;word-break:break-word}" ++
+        "figcaption::before{content:'';width:15px;height:11px;margin-left:3px;float:right}" ++
+        "@media screen and (max-width:639px){figure{float:none;margin:0 auto}figcaption::before{content:none}}";
+    const nodes = [_]ObservedStyleNode{
+        .{ .tag = "html", .attributes = &.{.{ .name = "lang", .value = "id" }}, .parent = null },
+        .{ .tag = "body", .attributes = &.{}, .parent = 0 },
+        .{ .tag = "div", .attributes = &.{.{ .name = "class", .value = "mw-parser-output" }}, .parent = 1 },
+        .{ .tag = "figure", .attributes = &.{}, .parent = 2, .has_text = false },
+        .{ .tag = "span", .attributes = &.{}, .parent = 3, .has_text = false },
+        .{ .tag = "video", .attributes = &.{ .{ .name = "width", .value = "250" }, .{ .name = "height", .value = "141" },
+            .{ .name = "controls", .value = "" } }, .parent = 4, .has_text = false },
+        .{ .tag = "source", .attributes = &.{ .{ .name = "src", .value = "a.webm" }, .{ .name = "type", .value = "video/webm" } }, .parent = 5, .has_text = false, .empty = true },
+        .{ .tag = "source", .attributes = &.{ .{ .name = "src", .value = "b.webm" }, .{ .name = "type", .value = "video/webm" } }, .parent = 5, .has_text = false, .empty = true },
+        .{ .tag = "source", .attributes = &.{ .{ .name = "src", .value = "c.webm" }, .{ .name = "type", .value = "video/webm" } }, .parent = 5, .has_text = false, .empty = true },
+        .{ .tag = "source", .attributes = &.{ .{ .name = "src", .value = "d.webm" }, .{ .name = "type", .value = "video/webm" } }, .parent = 5, .has_text = false, .empty = true },
+        .{ .tag = "figcaption", .attributes = &.{}, .parent = 3, .has_text = true },
+    };
+    const control: VideoTableObservedControl = .{ .width = 250, .height = 141,
+        .native_parent_font = .{ .metric = .{ .font_scale = 1, .font_scale_basis = .normal_body,
+            .font_normalized = true, .font_family = .sans_serif, .font_features = .normal, .language = "id" },
+            .direction = .ltr, .line_height = .normal } };
+    fn ua(a: std.mem.Allocator) !Profile {
+        return parseForTargetAlloc(a, "html,body,div,figure,figcaption{display:block}figure{margin:1em 40px}span,video{display:inline}source{display:none}video{object-fit:fill}", .screen);
+    }
+    fn context(profile: *const Profile, ua_profile: *const Profile) VideoTableObservedContext {
+        return .{ .styles = profile, .ua_styles = ua_profile, .nodes = &nodes, .root = 2, .frame = 3, .holder = 4,
+            .video = 5, .caption = 10, .sources = &.{ 6, 7, 8, 9 },
+            .dimension_defaults = .{ .ua_styles = ua_profile, .video = &nodes[5] } };
+    }
+};
+test "video table observed source derives both complete states and generated blockification" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ua = try VideoObservedTest.ua(a); defer ua.deinit();
+    var profile = try parseForTargetAlloc(a, VideoObservedTest.css, .screen); defer profile.deinit();
+    const c = VideoObservedTest.context(&profile, &ua);
+    const layout = (try resolveVideoTableLayout(a, &profile, &.{c}, VideoObservedTest.control)).?;
+    try std.testing.expectEqual(@as(u32, 639), layout.max_width_px);
+    try std.testing.expect(layout.valid() and layout.wide.caption_before == .empty_box and layout.narrow.caption_before == .absent);
+    const before = layout.wide.caption_before.empty_box;
+    try std.testing.expectEqual(.block, before.display);
+    try std.testing.expectEqual(.right, before.float_side);
+    try std.testing.expectEqualDeep(types.StyleLength{ .unit = .px, .value = 15 }, before.width);
+    try std.testing.expectEqualDeep(types.StyleLength{ .unit = .px, .value = 11 }, before.height);
+    try std.testing.expect(before.font.metric.font_normalized and before.font.metric.font_features == .normal);
+    try std.testing.expect(layout.wide.wrapper.width == .auto and layout.narrow.wrapper.width == .auto);
+    try std.testing.expectEqualDeep(types.StyleWidth{ .unit = .px, .value = 250 }, layout.wide.media.width.length);
+    try std.testing.expectEqualDeep(layout.wide.media.width, layout.narrow.media.width);
+    try std.testing.expect(layout.wide.media.height == .auto and layout.narrow.media.height == .auto);
+    try std.testing.expectEqualDeep(types.StyleWidth{ .unit = .percent, .value = 100 }, layout.wide.media.max_width.length);
+    try std.testing.expectEqual(.right, layout.wide.wrapper.clear);
+    try std.testing.expectEqual(.right, layout.narrow.wrapper.clear);
+    try std.testing.expect(layout.narrow.wrapper.margins.left == .auto and layout.narrow.wrapper.margins.right == .auto);
+    try std.testing.expectEqual(.none, layout.narrow.wrapper.float_side);
+    const at_edge = (try resolveObservedVideoTableState(a, &profile, c, VideoObservedTest.control, 639)).?;
+    const after_edge = (try resolveObservedVideoTableState(a, &profile, c, VideoObservedTest.control, 639.25)).?;
+    try std.testing.expect(layout.matches(639, after_edge.state, at_edge.state));
+    var scaled = try parseForTargetAlloc(a, VideoObservedTest.css ++ "html{font-size:125%}", .screen); defer scaled.deinit();
+    const scaled_state = (try resolveObservedVideoTableState(a, &scaled, VideoObservedTest.context(&scaled, &ua), VideoObservedTest.control, 800)).?;
+    try std.testing.expectApproxEqAbs(@as(f32, 1.25), scaled_state.source_root_scale, 0.00001);
+    try std.testing.expectApproxEqAbs(@as(f32, 1), scaled_state.root_font.metric.font_scale.?, 0.00001);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.884), scaled_state.state.caption.font.metric.font_scale.?, 0.00001);
+    var varied = try parseForTargetAlloc(a, VideoObservedTest.css ++ "@media screen and (max-width:639px){video{max-width:90%;margin:7px}}", .screen); defer varied.deinit();
+    const varied_layout = (try resolveVideoTableLayout(a, &varied, &.{VideoObservedTest.context(&varied, &ua)}, VideoObservedTest.control)).?;
+    try std.testing.expectEqual(@as(f32, 100), varied_layout.wide.media.max_width.length.value);
+    try std.testing.expectEqual(@as(f32, 90), varied_layout.narrow.media.max_width.length.value);
+    try std.testing.expectEqualDeep(types.StyleLength{ .unit = .px, .value = 7 }, varied_layout.narrow.media.margins.left);
+}
+test "video table observed source refuses unrepresented effects and mismatched operands" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ua = try VideoObservedTest.ua(a); defer ua.deinit();
+    const negatives = [_][]const u8{
+        "figure{transform:scale(2)}", "body{zoom:2}", "body{padding:1px}", "span{position:relative}", "video{object-fit:contain}",
+        "video{width:1vw}", "figcaption{font-size:13px}", "figcaption{opacity:0.5}",
+        "figcaption::before{position:relative}", "figcaption::before{float:none}",
+        "figcaption::before{display:contents}", "figcaption::before{background-image:url(icon.svg)}",
+        "figcaption::before{font-feature-settings:'liga' 0}",
+        "figcaption::before{text-indent:3px}", "figcaption::before{mystery-effect:paint}",
+        "video:hover{width:300px}", "source{display:block}",
+        "@media screen and (min-width:900px){video{max-width:90%}}",
+        "@media screen and (max-width:639px){html{font-size:125%}}",
+        "@media screen and (max-width:639.5px){figure{clear:both}}",
+    };
+    for (negatives) |extra| {
+        const css = try std.mem.concat(a, u8, &.{VideoObservedTest.css, extra});
+        var profile = try parseForTargetAlloc(a, css, .screen); defer profile.deinit();
+        try std.testing.expect(try resolveVideoTableLayout(a, &profile, &.{VideoObservedTest.context(&profile, &ua)}, VideoObservedTest.control) == null);
+    }
+    var profile = try parseForTargetAlloc(a, VideoObservedTest.css, .screen); defer profile.deinit();
+    var other = try parseForTargetAlloc(a, VideoObservedTest.css, .screen); defer other.deinit();
+    const c = VideoObservedTest.context(&profile, &ua);
+    try std.testing.expect(try resolveVideoTableLayout(a, &other, &.{c}, VideoObservedTest.control) == null);
+    var unknown_ua = try parseForTargetAlloc(a, "video{object-fit:contain}", .screen); defer unknown_ua.deinit();
+    var wrong_ua = c; wrong_ua.ua_styles = &unknown_ua;
+    wrong_ua.dimension_defaults = .{ .ua_styles = &unknown_ua, .video = &VideoObservedTest.nodes[5] };
+    try std.testing.expect(try resolveVideoTableLayout(a, &profile, &.{wrong_ua}, VideoObservedTest.control) == null);
+    var important_ua = try parseForTargetAlloc(a, "video{display:inline!important}", .screen); defer important_ua.deinit();
+    wrong_ua.ua_styles = &important_ua;
+    wrong_ua.dimension_defaults = .{ .ua_styles = &important_ua, .video = &VideoObservedTest.nodes[5] };
+    try std.testing.expect(try resolveVideoTableLayout(a, &profile, &.{wrong_ua}, VideoObservedTest.control) == null);
+    var inherited_ua = try parseForTargetAlloc(a, "video{font-style:normal}", .screen); defer inherited_ua.deinit();
+    wrong_ua.ua_styles = &inherited_ua;
+    wrong_ua.dimension_defaults = .{ .ua_styles = &inherited_ua, .video = &VideoObservedTest.nodes[5] };
+    try std.testing.expect(try resolveVideoTableLayout(a, &profile, &.{wrong_ua}, VideoObservedTest.control) == null);
+    var wrong = c; wrong.sources = &.{ 7, 6, 8, 9 };
+    try std.testing.expect(try resolveVideoTableLayout(a, &profile, &.{wrong}, VideoObservedTest.control) == null);
+    wrong = c; wrong.sources = &.{ 6, 7, 8 };
+    try std.testing.expect(try resolveVideoTableLayout(a, &profile, &.{wrong}, VideoObservedTest.control) == null);
+    wrong = c; wrong.frame = 999;
+    try std.testing.expect(try resolveVideoTableLayout(a, &profile, &.{wrong}, VideoObservedTest.control) == null);
+    var changed = VideoObservedTest.nodes; changed[5].tag = "img"; wrong = c; wrong.nodes = &changed;
+    wrong.dimension_defaults = .{ .ua_styles = &ua, .video = &changed[5] };
+    try std.testing.expect(try resolveVideoTableLayout(a, &profile, &.{wrong}, VideoObservedTest.control) == null);
+    var control = VideoObservedTest.control; control.width = 251;
+    try std.testing.expect(try resolveVideoTableLayout(a, &profile, &.{c}, control) == null);
+    control = VideoObservedTest.control; control.native_parent_font.metric.font_normalized = false;
+    try std.testing.expect(try resolveVideoTableLayout(a, &profile, &.{c}, control) == null);
+    control = VideoObservedTest.control; control.native_parent_font.metric.font_family = null;
+    try std.testing.expect(try resolveVideoTableLayout(a, &profile, &.{c}, control) == null);
+}
+test "video table pseudo normal and none suppress box while present box retains all property custody" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ua = try VideoObservedTest.ua(a); defer ua.deinit();
+    for ([_][]const u8{ "normal", "none" }) |content| {
+        const extra = try std.fmt.allocPrint(a, "figcaption::before{{content:{s};font-size:var(--unknown);background-image:url(unissued.svg)}}", .{content});
+        var profile = try parseForTargetAlloc(a, try std.mem.concat(a, u8, &.{VideoObservedTest.css, extra}), .screen); defer profile.deinit();
+        const state = (try resolveObservedVideoTableState(a, &profile, VideoObservedTest.context(&profile, &ua), VideoObservedTest.control, 800)).?;
+        try std.testing.expect(state.state.caption_before == .absent);
+    }
+    const changed_css = VideoObservedTest.css ++ "figcaption::before{display:block;float:none;color:#123456;background-color:#abcdef;font-size:120%;padding:2px;border:1px solid #fedcba}";
+    var changed = try parseForTargetAlloc(a, changed_css, .screen); defer changed.deinit();
+    const state = (try resolveObservedVideoTableState(a, &changed, VideoObservedTest.context(&changed, &ua), VideoObservedTest.control, 800)).?;
+    const b = state.state.caption_before.empty_box;
+    try std.testing.expectEqual(.none, b.float_side);
+    try std.testing.expectEqualStrings("#123456", b.paint.foreground.rgb);
+    try std.testing.expectEqualStrings("#abcdef", b.paint.background.rgb);
+    try std.testing.expectEqualStrings("#fedcba", b.paint.borders.top.solid.color.rgb);
+    try std.testing.expect(b.font.metric.font_normalized and b.font.metric.font_scale.? > state.state.caption.font.metric.font_scale.?);
+    try std.testing.expectEqualDeep(types.StyleLength{ .unit = .px, .value = 2 }, b.padding.top);
+}
+
+test "video table VIDEO dimension hints are below authored dimensions" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ua = try VideoObservedTest.ua(a); defer ua.deinit();
+    var base = try parseForTargetAlloc(a, VideoObservedTest.css, .screen); defer base.deinit();
+    const c = VideoObservedTest.context(&base, &ua);
+    const layout = (try resolveVideoTableLayout(a, &base, &.{c}, VideoObservedTest.control)).?;
+    for ([_]ObservedVideoTable.State{ layout.wide, layout.narrow }) |state| {
+        try std.testing.expect(state.wrapper.width == .auto);
+        try std.testing.expectEqualDeep(types.StyleWidth{ .unit = .px, .value = 250 }, state.media.width.length);
+        try std.testing.expect(state.media.height == .auto);
+    }
+    for ([_][]const u8{ "auto", "initial", "unset", "var(--absent)", "var(--cycle)" }) |value| {
+        const css = try std.mem.concat(a, u8, &.{ VideoObservedTest.css, "video{--cycle:var(--cycle);width:", value, "}" });
+        var authored = try parseForTargetAlloc(a, css, .screen); defer authored.deinit();
+        const both = (try resolveVideoTableLayout(a, &authored, &.{VideoObservedTest.context(&authored, &ua)}, VideoObservedTest.control)).?;
+        try std.testing.expect(both.wide.media.width == .auto and both.narrow.media.width == .auto);
+    }
+    for ([_]struct { raw: []const u8, pixels: f32 }{ .{ .raw = "0", .pixels = 0 }, .{ .raw = "17px", .pixels = 17 } }) |value| {
+        const css = try std.mem.concat(a, u8, &.{ VideoObservedTest.css, "video{width:", value.raw, "}" });
+        var authored = try parseForTargetAlloc(a, css, .screen); defer authored.deinit();
+        const both = (try resolveVideoTableLayout(a, &authored, &.{VideoObservedTest.context(&authored, &ua)}, VideoObservedTest.control)).?;
+        try std.testing.expectEqualDeep(types.StyleWidth{ .unit = .px, .value = value.pixels }, both.wide.media.width.length);
+        try std.testing.expectEqualDeep(both.wide.media.width, both.narrow.media.width);
+    }
+    const removed = "height:auto;";
+    const at = std.mem.indexOf(u8, VideoObservedTest.css, removed).?;
+    const css = try std.mem.concat(a, u8, &.{ VideoObservedTest.css[0..at], VideoObservedTest.css[at + removed.len..] });
+    var no_height = try parseForTargetAlloc(a, css, .screen); defer no_height.deinit();
+    const height = (try resolveVideoTableLayout(a, &no_height, &.{VideoObservedTest.context(&no_height, &ua)}, VideoObservedTest.control)).?;
+    try std.testing.expectEqualDeep(types.StyleWidth{ .unit = .px, .value = 141 }, height.wide.media.height.length);
+    try std.testing.expectEqualDeep(height.wide.media.height, height.narrow.media.height);
+    var nodes = VideoObservedTest.nodes;
+    nodes[5].attributes = &.{ .{ .name = "width", .value = "321" }, .{ .name = "height", .value = "143" }, .{ .name = "controls", .value = "" } };
+    var other = VideoObservedTest.context(&no_height, &ua); other.nodes = &nodes;
+    other.dimension_defaults = .{ .ua_styles = &ua, .video = &nodes[5] };
+    var control = VideoObservedTest.control; control.width = 321; control.height = 143;
+    const dimensions = (try resolveVideoTableLayout(a, &no_height, &.{other}, control)).?;
+    try std.testing.expectEqualDeep(types.StyleWidth{ .unit = .px, .value = 321 }, dimensions.wide.media.width.length);
+    try std.testing.expectEqualDeep(types.StyleWidth{ .unit = .px, .value = 143 }, dimensions.wide.media.height.length);
+    // Normal UA dimensions are below the explicit HTML mapping; importance is
+    // a different origin ordering and remains refused by the bounded role.
+    var ua_width = try parseForTargetAlloc(a, "video{width:17px;height:19px}", .screen); defer ua_width.deinit();
+    const lower = (try resolveVideoTableLayout(a, &base, &.{VideoObservedTest.context(&base, &ua_width)}, VideoObservedTest.control)).?;
+    try std.testing.expectEqualDeep(layout.wide.media.width, lower.wide.media.width);
+    try std.testing.expect(lower.wide.media.height == .auto);
+}
+test "video table VIDEO dimension hints require exact node and default bindings" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ua = try VideoObservedTest.ua(a); defer ua.deinit();
+    var author = try parseForTargetAlloc(a, VideoObservedTest.css, .screen); defer author.deinit();
+    const c = VideoObservedTest.context(&author, &ua);
+    var wrong = c; wrong.dimension_defaults = null;
+    try std.testing.expect(try resolveVideoTableLayout(a, &author, &.{wrong}, VideoObservedTest.control) == null);
+    wrong = c; wrong.dimension_defaults = .{ .ua_styles = &author, .video = &VideoObservedTest.nodes[5] };
+    try std.testing.expect(try resolveVideoTableLayout(a, &author, &.{wrong}, VideoObservedTest.control) == null);
+    wrong = c; wrong.dimension_defaults = .{ .ua_styles = &ua, .video = &VideoObservedTest.nodes[4] };
+    try std.testing.expect(try resolveVideoTableLayout(a, &author, &.{wrong}, VideoObservedTest.control) == null);
+    var nodes = VideoObservedTest.nodes;
+    wrong = c; wrong.nodes = &nodes;
+    wrong.dimension_defaults = .{ .ua_styles = &ua, .video = &nodes[5] };
+    nodes[5].attributes = &.{ .{ .name = "height", .value = "141" }, .{ .name = "controls", .value = "" } };
+    try std.testing.expect(try resolveVideoTableLayout(a, &author, &.{wrong}, VideoObservedTest.control) == null);
+    nodes[5].attributes = &.{ .{ .name = "width", .value = "250" }, .{ .name = "controls", .value = "" } };
+    try std.testing.expect(try resolveVideoTableLayout(a, &author, &.{wrong}, VideoObservedTest.control) == null);
+    nodes[5].attributes = &.{ .{ .name = "width", .value = "0" }, .{ .name = "height", .value = "141" } };
+    try std.testing.expect(try resolveVideoTableLayout(a, &author, &.{wrong}, VideoObservedTest.control) == null);
+    var important = try parseForTargetAlloc(a, "video{width:auto!important}", .screen); defer important.deinit();
+    wrong = VideoObservedTest.context(&author, &important);
+    try std.testing.expect(try resolveVideoTableLayout(a, &author, &.{wrong}, VideoObservedTest.control) == null);
+}
+test "video table VIDEO dimension hints refuse unknown and unproved resets" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ua = try VideoObservedTest.ua(a); defer ua.deinit();
+    for ([_][]const u8{
+        "video{width:revert}", "video{width:revert-layer}", "video{width:inherit}",
+        "video{width:env(unissued)}", "video{width:1vw}", "video{all:unset}",
+        "video:hover{width:auto}",
+    }) |extra| {
+        const css = try std.mem.concat(a, u8, &.{ VideoObservedTest.css, extra });
+        var author = try parseForTargetAlloc(a, css, .screen); defer author.deinit();
+        try std.testing.expect(try resolveVideoTableLayout(a, &author,
+            &.{VideoObservedTest.context(&author, &ua)}, VideoObservedTest.control) == null);
+    }
+}
+
+/// Source value query for the dedicated FPO video callback. This does not
+/// certify that a native parent corresponds to this physical source parent.
+/// FPO must bind that relation and compare metric with operation.native_font;
+/// direction/line_height are derived here, never filled from Style defaults.
+pub fn deriveObservedVideoTableParentFont(a: std.mem.Allocator, selected_profile: *const Profile,
+    context: VideoTableObservedContext, viewport_css_px: f64) !?types.VideoTableLayout.Font
+{
+    if (context.styles != selected_profile or !videoObservedContextValid(context) or
+        !std.math.isFinite(viewport_css_px) or viewport_css_px < 0) return null;
+    const resolved = (try videoObservedNodes(a, context, viewport_css_px)) orelse return null;
+    const root = observedFigureFontAt(resolved.fonts, 0) orelse return null;
+    if (!std.math.isFinite(root.font_scale) or root.font_scale <= 0 or
+        !try videoObservedUaCompatible(a, context, resolved.nodes, viewport_css_px) or
+        !try videoObservedAncestorBoxes(a, context, resolved.nodes, root.font_scale) or
+        !try videoObservedPathInert(a, context, resolved.nodes, context.caption) or
+        !try videoObservedPathInert(a, context, resolved.nodes, context.video)) return null;
+    const parent = context.nodes[context.frame].parent orelse return null;
+    return try videoObservedFont(a, resolved.nodes[parent]);
+}
+
+/// Cascade/value adapter only: the FPO video role must authenticate the current
+/// insertion, selected occurrence, ordered origins and source/native parent
+/// correspondence before exposing this result through its callback.
+/// Each arm keeps its own author Profile; no profile pointers are relabelled.
+pub fn resolveVideoTableLayoutForNativeFont(a: std.mem.Allocator,
+    contexts: []const VideoTableObservedContext, width: u32, height: u32,
+    native_font: types.InlineFontSnapshot) !?types.VideoTableLayout.Layout
+{
+    if (contexts.len == 0 or contexts.len > 4 or width == 0 or height == 0 or
+        !types.validContainerOwnerFont(native_font) or !native_font.font_normalized) return null;
+    var selected: ?types.VideoTableLayout.Layout = null;
+    var selected_origin: ?VideoTableObservedState = null;
+    for (contexts) |context| {
+        // Zero is a source evaluation point, not an assumed native viewport.
+        // The complete resolver below requires the same parent font throughout
+        // every sampled interval/boundary in both author and UA profiles.
+        const parent = (try deriveObservedVideoTableParentFont(a, context.styles, context, 0)) orelse return null;
+        if (!observedFigureDataEqual(types.InlineFontSnapshot, parent.metric, native_font, 0)) return null;
+        const control: VideoTableObservedControl = .{
+            .width = width, .height = height, .native_parent_font = parent,
+        };
+        const one = [_]VideoTableObservedContext{context};
+        const layout = (try resolveVideoTableLayout(a, context.styles, &one, control)) orelse return null;
+        const origin = (try resolveObservedVideoTableState(a, context.styles, context, control, 0)) orelse return null;
+        if (selected) |prior| {
+            if (!prior.matches(layout.max_width_px, layout.wide, layout.narrow) or
+                !videoObservedStateEqual(selected_origin.?, origin)) return null;
+        } else {
+            selected = layout;
+            selected_origin = origin;
+        }
+    }
+    return selected;
+}
+
+const ExplicitStaticFontDivTest = struct {
+    const font_css = "display:block;font-size:medium;font-family:sans-serif;font-weight:normal;font-style:normal;" ++
+        "font-feature-settings:normal;line-height:normal;direction:ltr;text-align:start;white-space:normal";
+    const css = "position:static;" ++ font_css;
+    fn element(inline_css: []const u8) TextElement {
+        return .{ .tag = "div", .language = "id", .observed_inline_style = inline_css,
+            .observed_custom_environment = .{ .complete = true } };
+    }
+};
+test "explicit static source DIV derives complete neutral font owner" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator(); const T = ExplicitStaticFontDivTest;
+    var styles = try parseForTargetAlloc(a, "", .screen); defer styles.deinit();
+    var element = T.element(T.css);
+    const result = (try styles.resolvePositionedContainerIn(a, &element, T.css, null, null)) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(result.specified and result.positioning_specified and !result.unresolved);
+    try std.testing.expect(types.validContainerStyle(result.style));
+    try std.testing.expect(types.containerStyleRequiresPositionedCapability(result.style));
+    try std.testing.expect(result.style.positioning == null);
+    const font = result.style.owner_font orelse return error.TestUnexpectedResult;
+    try std.testing.expect(font.font_normalized and font.font_family != null and font.font_features != null);
+    try std.testing.expectEqual(.normal_body, font.font_scale_basis);
+    try std.testing.expectEqual(@as(?f32, 1), font.font_scale);
+    try std.testing.expectEqualStrings("id", font.language);
+    try std.testing.expectEqualDeep(@as(types.ContainerLineHeight, .normal), result.style.line_height.?);
+    try std.testing.expectEqual(.normal, result.style.text_wrap.?);
+    try std.testing.expectEqual(.left, result.style.text_align.?);
+    try std.testing.expect(result.style.absolute_position == null and result.style.width == null and result.style.height == null);
+    const relative_css = T.css ++ ";font-size:125%;line-height:1.5";
+    element = T.element(relative_css);
+    const relative = (try styles.resolvePositionedContainerIn(a, &element, relative_css, null, font)) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(?f32, 1.25), relative.style.owner_font.?.font_scale);
+    try std.testing.expectEqual(.left, relative.style.text_align.?);
+    try std.testing.expectEqualDeep(types.ContainerLineHeight{ .multiplier = 1.5 }, relative.style.line_height.?);
+}
+test "explicit static source DIV refuses absent authority incomplete font and nonneutral properties" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator(); const T = ExplicitStaticFontDivTest;
+    var styles = try parseForTargetAlloc(a, "", .screen); defer styles.deinit();
+    var absent = T.element(T.font_css);
+    try std.testing.expect(try styles.resolvePositionedContainerIn(a, &absent, T.font_css, null, null) == null);
+    for ([_][]const u8{
+        ";position:initial", ";position:unset", ";position:revert", ";position:var(--missing)",
+        ";font-family:initial", ";font-feature-settings:inherit", ";font-size:inherit", ";font-weight:inherit",
+        ";line-height:inherit", ";direction:inherit", ";direction:rtl", ";text-align:inherit", ";white-space:inherit",
+        ";display:inline", ";width:0", ";height:1px", ";min-width:1px", ";max-height:2px",
+        ";left:0", ";inset-inline-start:1px", ";float:right", ";clear:both", ";white-space:nowrap",
+        ";margin:1px", ";padding:1px", ";border:1px solid black", ";border:hidden", ";background:red",
+        ";background-image:url(x)", ";overflow:hidden", ";transform:translateX(0)", ";opacity:.5",
+        ";animation-name:move", ";visibility:hidden", ";color:red", ";unrepresented-property:1",
+    }) |suffix| {
+        const css = try std.mem.concat(a, u8, &.{ T.css, suffix });
+        var element = T.element(css);
+        try std.testing.expect(try styles.resolvePositionedContainerIn(a, &element, css, null, null) == null);
+    }
+    var no_language = T.element(T.css); no_language.language = null;
+    try std.testing.expect(try styles.resolvePositionedContainerIn(a, &no_language, T.css, null, null) == null);
+    var alternative = T.element(T.css ++ ";font-size:large");
+    var selected = T.element(T.css); selected.alternative_ancestry = &alternative;
+    try std.testing.expect(try styles.resolvePositionedContainerIn(a, &selected, T.css, null, null) == null);
+    var conditional = try parseForTargetAlloc(a, "@media screen and (max-width:639px){div{font-size:120%!important}}", .screen);
+    defer conditional.deinit(); selected.alternative_ancestry = null;
+    try std.testing.expect(try conditional.resolvePositionedContainerIn(a, &selected, T.css, null, null) == null);
 }

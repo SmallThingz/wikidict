@@ -3,9 +3,10 @@ const std = @import("std");
 const model = @import("model.zig");
 const T = @import("blob_encoder").presentation_types;
 const disclosure = @import("disclosure_state.zig");
+const reader_media = @import("reader_media.zig");
 const A = std.mem.Allocator;
 
-pub const Field = enum { block_spans, table_caption, cell_spans, figure_content, figure_caption, flow_spans };
+pub const Field = enum { block_spans, table_caption, cell_spans, figure_content, figure_caption, flow_spans, figure_video };
 pub const Identity = struct {
     path: disclosure.Path,
     field: Field,
@@ -16,7 +17,7 @@ pub const Identity = struct {
         return disclosure.Path.equal(a.path, b.path) and a.field == b.field and a.span == b.span and a.leaf == b.leaf;
     }
 };
-pub const Action = enum { internal, external, media };
+pub const Action = enum { internal, external, media, video_source, video_play };
 pub const Occurrence = struct {
     id: Identity,
     label: []const u8,
@@ -24,6 +25,7 @@ pub const Occurrence = struct {
     language: []const u8,
     fragment: ?[]const u8,
     action: Action,
+    video: ?reader_media.VideoAction = null,
 };
 pub const max_links = 4096;
 pub const max_owned_bytes = 2 * 1024 * 1024;
@@ -164,9 +166,40 @@ pub const State = struct {
             }
         };
     }
+    fn observeVideo(self: *State, path: disclosure.Path, value: T.Figure) !void {
+        if (self.media_query != null) return;
+        if (!T.validFigure(value)) return error.InvalidPresentation;
+        const video = value.content.video;
+        if (video.screen_max_width != null or video.layout != null) return error.UnsupportedVideoGeometry;
+        const a = (if (self.arena) |*arena| arena.allocator() else return error.InvalidPresentation);
+        const actions = try reader_media.videoActions(a, video.control);
+        const label = try std.fmt.allocPrint(a, "Open source file: {s}", .{video.action.text});
+        try self.appendVideo(a, .{ .path = path, .field = .figure_content, .span = 0, .leaf = 0 },
+            label, video.action.target, actions.source, .video_source);
+        try self.appendVideo(a, .{ .path = path, .field = .figure_video, .span = 0, .leaf = 0 },
+            "Play video clip", video.action.target, actions.play, .video_play);
+    }
+
+    fn appendVideo(self: *State, a: A, id: Identity, label: []const u8, target: []const u8, video: reader_media.VideoAction, tag: Action) !void {
+        if (!self.charge()) return;
+        const size = label.len + target.len + video.url().len;
+        if (self.items.items.len == max_links or size > max_owned_bytes - self.owned_bytes) {
+            self.refuse();
+            return;
+        }
+        for (self.items.items) |old| if (Identity.equal(old.id, id)) return error.InvalidPresentation;
+        try self.items.append(a, .{
+            .id = id, .label = label, .target = try a.dupe(u8, target),
+            .language = "", .fragment = null, .action = tag,
+            .video = video.withUrl(try a.dupe(u8, video.url())),
+        });
+        self.owned_bytes += size;
+    }
+
     fn figure(self: *State, value: T.Figure, path: disclosure.Path, controls: *const disclosure.State) anyerror!void {
         if (!self.charge()) return;
-        try self.spans(&.{value.content.span()}, path, .figure_content);
+        if (value.content == .video) try self.observeVideo(path, value)
+        else try self.spans(&.{value.content.span()}, path, .figure_content);
         if (value.caption_blocks) |blocks| {
             for (blocks, 0..) |child, i| try self.block(child, try path.child(.figure_caption, i, 0), controls);
         } else try self.spans(value.caption, path, .figure_caption);

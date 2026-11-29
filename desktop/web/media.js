@@ -1,4 +1,6 @@
+import {consumeVideoTableMount} from './video-table-view.js';
 import {safeURL,linkTargetParts} from './validate.js';
+import {validateVideoContent} from './video-content.js';
 const CACHE='wikidict-media-v1';
 let activeMedia=0;
 const mediaWaiters=[];
@@ -365,4 +367,185 @@ export function canonicalImageURL(info,canonicalFile){
   u.searchParams.sort();
  }
  return original.href===thumbnail.href?info.url:fallback;
+}
+
+// Video uses its own explicit policy and the source-bound URI list. It never
+// enters the legacy image/audio catalogue resolver or a current metadata API.
+export function videoControlView(content,settings,edition,mount=null){
+  validateVideoContent(content);
+  if(Object.hasOwn(content,'layout'))consumeVideoTableMount(mount,content);
+  else if(mount)throw Error('Unexpected table projection for plain video');
+  const control=content.control,enabled=settings.allowVideo===true;
+  const sourcePage=inlineImageActionURL(content.action.target,edition,null);
+  if(!sourcePage)throw Error('Video source edition is unavailable.');
+  const root=mount?.figure??document.createElement('div'),video=document.createElement('video');
+  const activate=document.createElement('button'),status=document.createElement('span');
+  const file=document.createElement('a');
+  if(!mount){
+    root.className='compiled-video-control';
+    root.style.cssText='display:block;line-height:normal;';
+    root.style.width=control.width_px+'px';
+  }
+  video.width=control.width_px;video.height=control.height_px;
+  if(!mount){
+    video.style.cssText='display:block;max-width:none;object-fit:contain;';
+    video.style.width=control.width_px+'px';video.style.height=control.height_px+'px';
+  }
+  video.controls=true;video.preload='none';video.autoplay=false;video.loop=false;
+  video.playsInline=true;video.tabIndex=-1;
+  video.setAttribute('aria-label',content.action.text);
+  video.setAttribute('aria-disabled','true');
+  activate.type='button';activate.textContent='Load video';activate.disabled=!enabled;
+  status.setAttribute('role','status');status.className='video-control-status';
+  file.textContent=content.action.text;file.href=sourcePage;
+  file.target='_blank';file.rel='noopener noreferrer';file.className='compiled-video-file-action';
+  file.style.display='block';
+  if(mount){
+    // Reader actions are fixed out of table flow. They do not become a media
+    // wrapper, a table cell, or an intrinsic-width contribution to the Figure.
+    const actions=document.createElement('div');actions.className='compiled-video-reader-actions';
+    actions.setAttribute('role','group');actions.setAttribute('aria-label','Video actions');
+    actions.style.cssText='position:fixed;inset:auto auto 1rem 1rem;z-index:20;max-width:calc(100vw - 2rem);box-sizing:border-box;padding:.5rem;background:var(--surface);color:var(--fg);border:1px solid var(--muted);font:normal 1rem/1.4 sans-serif;text-align:start;white-space:normal;';
+    actions.hidden=true;actions.append(activate,status,file);mount.holder.append(video);root.append(actions);
+    const show=()=>{actions.hidden=false;},hide=()=>{if(!root.contains(document.activeElement))actions.hidden=true;};
+    root.addEventListener('pointerenter',show);root.addEventListener('pointerleave',hide);
+    root.addEventListener('focusin',show);root.addEventListener('focusout',()=>queueMicrotask(hide));
+    video.addEventListener('click',()=>{show();if(!ready)load();});
+    video.addEventListener('keydown',event=>{
+      if(!ready&&(event.key==='Enter'||event.key===' ')){event.preventDefault();show();load();}
+    });
+    mount.video=video;
+  }else root.append(video,activate,status,file);
+  const start=control.observed.start_ms/1000,end=control.observed.end_ms/1000;
+  let abort=null,timeout=null,observer=null,objects=[],selected=null,ready=false,removed=false,loading=false,frame=null;
+  const visible=()=>root.isConnected&&root.getClientRects().length>0;
+  function state(name,message=''){
+    root.dataset.mediaState=name;status.textContent=message;
+    activate.hidden=ready;activate.disabled=!enabled||name==='loading';
+    activate.textContent=name==='error'?'Retry video':name==='loading'?'Loading video…':'Load video';
+    video.setAttribute('aria-disabled',String(!ready));video.tabIndex=ready||mount?0:-1;
+  }
+  function cancelFrame(){
+    if(frame!==null){video.cancelVideoFrameCallback?.(frame);frame=null;}
+  }
+  function release(){
+    abort?.abort();abort=null;clearTimeout(timeout);timeout=null;
+    loading=false;ready=false;selected=null;cancelFrame();video.pause();
+    video.removeAttribute('src');video.removeAttribute('poster');video.load();
+    for(const object of objects)URL.revokeObjectURL(object);objects=[];
+  }
+  function failed(message='Video unavailable. Activate to retry.'){
+    release();if(!removed)state('error',message);
+  }
+  function boundary(){
+    if(!ready||!visible()){video.pause();return;}
+    if(video.currentTime<start){video.currentTime=start;return;}
+    if(video.currentTime>=end){video.pause();if(video.currentTime!==end)video.currentTime=end;state('ended','Clip ended.');}
+  }
+  function watchFrame(){
+    cancelFrame();
+    if(ready&&!video.paused&&!video.ended&&typeof video.requestVideoFrameCallback==='function'){
+      frame=video.requestVideoFrameCallback(()=>{frame=null;boundary();if(!video.paused)watchFrame();});
+    }
+  }
+  async function load(){
+    if(!enabled||loading||abort||ready||removed||!visible())return;
+    if(!observer){
+      observer=new MutationObserver(()=>{
+        if(!root.isConnected){removed=true;observer.disconnect();release();}
+        else if(!visible()&&(loading||abort||ready||objects.length)){release();state('ready');}
+      });
+      observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','open','style','class']});
+    }
+    const request=new AbortController();abort=request;loading=true;
+    timeout=setTimeout(()=>failed('Video loading timed out. Activate to retry.'),120000);state('loading');
+    try{
+      const result=await videoResources(control,video,request.signal);
+      if(request.signal.aborted||abort!==request||!visible())return;
+      selected=result.source;
+      const object=URL.createObjectURL(result.video),poster=URL.createObjectURL(result.poster);
+      objects.push(object,poster);
+      // The native media fragment and event guards enforce the retained interval.
+      // observed is not claimed to be the duration of the downloaded resource.
+      video.src=object+'#t='+start+','+end;video.poster=poster;
+      video.load();
+    }catch(error){
+      if(abort===request&&!removed)failed(error?.name==='AbortError'?'Video loading stopped. Activate to retry.':undefined);
+    }finally{
+      if(abort===request)abort=null;
+    }
+  }
+  video.addEventListener('loadedmetadata',()=>{
+    if(!selected||removed)return;
+    if(!Number.isFinite(video.duration)||video.duration<end||video.videoWidth!==selected.width_px||video.videoHeight!==selected.height_px){
+      failed('Video metadata differs from the dictionary.');return;
+    }
+    clearTimeout(timeout);timeout=null;loading=false;ready=true;video.currentTime=start;state('ready');
+    if(document.activeElement===activate)video.focus({preventScroll:true});
+  });
+  video.addEventListener('play',()=>{
+    if(!ready||!visible()){video.pause();return;}
+    if(video.currentTime<start||video.currentTime>=end)video.currentTime=start;
+    state('playing');watchFrame();
+  });
+  video.addEventListener('playing',()=>{boundary();watchFrame();});
+  video.addEventListener('timeupdate',boundary);
+  video.addEventListener('seeking',boundary);
+  video.addEventListener('pause',()=>{cancelFrame();if(ready)state(video.currentTime>=end?'ended':'paused');});
+  video.addEventListener('ended',()=>{cancelFrame();if(ready)state('ended','Clip ended.');});
+  video.addEventListener('error',()=>{if(selected)failed();});
+  activate.addEventListener('click',load);
+  state(enabled?'ready':'disabled',enabled?'':'Enable online video in Settings.');
+  return root;
+}
+function acquireVideo(signal){
+  if(signal.aborted)return Promise.reject(new DOMException('Video loading stopped','AbortError'));
+  if(activeMedia<4){activeMedia++;return Promise.resolve();}
+  return new Promise((resolve,reject)=>{
+    const queued=()=>{signal.removeEventListener('abort',cancel);resolve();};
+    const cancel=()=>{
+      const index=mediaWaiters.indexOf(queued);
+      if(index>=0){mediaWaiters.splice(index,1);reject(new DOMException('Video loading stopped','AbortError'));}
+    };
+    mediaWaiters.push(queued);signal.addEventListener('abort',cancel,{once:true});
+  });
+}
+async function videoResources(control,video,signal){
+  await acquireVideo(signal);
+  // One user request has an aggregate 50MiB limit, including its JPEG poster
+  // and any failed candidate. Nothing enters the persistent image/audio cache.
+  let remaining=50*1024*1024;
+  async function read(url,mime,maximum=remaining){
+    if(signal.aborted)throw new DOMException('Video loading stopped','AbortError');
+    const response=await fetch(url,{signal,redirect:'error',credentials:'omit',referrerPolicy:'no-referrer'});
+    const type=(response.headers.get('content-type')||'').split(';',1)[0].trim().toLowerCase();
+    const declared=Number(response.headers.get('content-length'));
+    if(!response.ok||type!==mime||!response.body||declared>Math.min(remaining,maximum)){
+      await response.body?.cancel();throw Error('Video resource unavailable');
+    }
+    const reader=response.body.getReader(),parts=[];let bytes=0;
+    try{
+      while(true){
+        if(signal.aborted)throw new DOMException('Video loading stopped','AbortError');
+        const item=await reader.read();if(item.done)break;
+        bytes+=item.value.byteLength;remaining-=item.value.byteLength;
+        if(bytes>maximum||remaining<0)throw Error('Video resource too large');
+        parts.push(item.value);
+      }
+    }finally{await reader.cancel();}
+    if(bytes===0)throw Error('Empty video resource');
+    return new Blob(parts,{type:mime});
+  }
+  try{
+    if(signal.aborted)throw new DOMException('Video loading stopped','AbortError');
+    let source=null,body=null;
+    for(const candidate of control.sources){
+      if(!video.canPlayType(candidate.mime))continue;
+      try{body=await read(candidate.url,candidate.mime.split(';',1)[0]);source=candidate;break;}
+      catch(error){if(signal.aborted||remaining<=0)throw error;}
+    }
+    if(!source)throw Error('No supported video resource');
+    const poster=await read(control.poster_url,'image/jpeg',4*1024*1024);
+    return {source,video:body,poster};
+  }finally{releaseMedia();}
 }

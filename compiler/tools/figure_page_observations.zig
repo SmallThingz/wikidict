@@ -5282,6 +5282,7 @@ fn fixedAtomOperationRanges(source: []const u8, owner: []const u8) ?FixedAtomOpe
 }
 
 pub const SelectedPageStyles = struct {
+    video_table_page: ?*const SelectedVideoTablePage = null,
     fixed_inline_box_page: ?FixedAtomPageStyleBinding = null,
     ordinary_link_page: ?*OrdinaryPlainLinkPage = null,
     inline_missing: []const InlineMissingProof = &.{},
@@ -5929,6 +5930,15 @@ pub const SelectedPageStyles = struct {
         result.observe = prefixTable;
         result.preflight_scope = prefixPreflight;
         return result;
+    }
+    pub fn videoTableStyle(raw: ?*const anyopaque, a: A, operation: compiler.VideoFigureStyleOperation) A.Error!?compiler.VideoFigureStyleObservation {
+        const self: *const SelectedPageStyles = @ptrCast(@alignCast(raw orelse return null));
+        const selected = self.video_table_page orelse return null;
+        return selected.observe(a, self.source, self.styles, &self.scope,
+            self.namespace_catalog.source_sha256, operation) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return null,
+        };
     }
     pub fn figureStyle(raw: ?*const anyopaque, a: A, operation: compiler.FigureStyleOperation) A.Error!?compiler.FigureStyleObservation {
         const self: *const SelectedPageStyles = @ptrCast(@alignCast(raw orelse return null));
@@ -36203,4 +36213,714 @@ test "ID c interwiki issuer rejects wrong anchors ambiguous occurrences and unce
     }
     const no_default = try T.make(a, &ns, source, T.anchor, "html,body{font-family:sans-serif;color:black}a{color:#36c}");
     try std.testing.expect((try SelectedPageStyles.ordinaryLinkPaint(no_default, a, T.operation(no_default))) == null);
+}
+
+const VideoTableTypes = encoder.presentation_types;
+const VideoTableControl = VideoTableTypes.video_figure.Control;
+
+// Dedicated compiler-only role. Its future Book issuer must join externally
+// selected packet/archive/Worker identities, exact page/raw/expanded bytes,
+// current insertion ancestry, complete author+UA/default inventories, and the
+// actual source-parent/native-parent relation. No existing image/plain wrapper
+// path constructs it. All Profile pointees and source-handle pointees remain
+// immutable in the selected Book arena for the lifetime of this record.
+const CurrentVideoTableInsertionArm = struct {
+    context: profile.VideoTableObservedContext,
+    html: []const u8,
+    frame_start: usize,
+    frame_end: usize,
+};
+const CurrentVideoTableInsertion = struct {
+    title: []const u8,
+    namespace_sha256: [32]u8,
+    page_id: u64,
+    revision_id: u64,
+    raw_sha256: [32]u8,
+    expanded_sha256: [32]u8,
+    packet_sha256: [32]u8,
+    capture_archive_sha256: [32]u8,
+    worker_archive_sha256: [32]u8,
+    source: []const u8,
+    selected: compiler.SelectedVideoFigure,
+    native_parent: compiler.Style,
+    public_profile: *const profile.Profile,
+    scope: *const profile.BoundedTextClassScope,
+    arms: [2]CurrentVideoTableInsertionArm,
+};
+const FrozenVideoTableArm = struct {
+    live: CurrentVideoTableInsertionArm,
+    frozen_html: []const u8,
+    frozen_context: profile.VideoTableObservedContext,
+    author: *const profile.Profile,
+    ua: *const profile.Profile,
+};
+fn videoTableValueEqual(comptime T: type, left: T, right: T, depth: usize) bool {
+    if (depth > 32) return false;
+    return switch (@typeInfo(T)) {
+        .@"struct" => blk: {
+            inline for (@typeInfo(T).@"struct".field_names) |name| {
+                if (!videoTableValueEqual(@FieldType(T, name), @field(left, name), @field(right, name), depth + 1)) break :blk false;
+            }
+            break :blk true;
+        },
+        .@"union" => |u| blk: {
+            if (u.tag_type == null) break :blk false;
+            if (std.meta.activeTag(left) != std.meta.activeTag(right)) break :blk false;
+            switch (std.meta.activeTag(left)) {
+                inline else => |tag| break :blk videoTableValueEqual(@FieldType(T, @tagName(tag)),
+                    @field(left, @tagName(tag)), @field(right, @tagName(tag)), depth + 1),
+            }
+        },
+        .optional => |o| if (left) |value| if (right) |other|
+            videoTableValueEqual(o.child, value, other, depth + 1) else false else right == null,
+        .array => |array| blk: {
+            for (left, right) |one, two| if (!videoTableValueEqual(array.child, one, two, depth + 1)) break :blk false;
+            break :blk true;
+        },
+        .pointer => |p| if (p.size == .slice) blk: {
+            if (left.len != right.len) break :blk false;
+            for (left, right) |one, two| if (!videoTableValueEqual(p.child, one, two, depth + 1)) break :blk false;
+            break :blk true;
+        } else left == right,
+        .float => @as(@Int(.unsigned, @bitSizeOf(T)), @bitCast(left)) ==
+            @as(@Int(.unsigned, @bitSizeOf(T)), @bitCast(right)),
+        else => std.meta.eql(left, right),
+    };
+}
+fn videoTableCloneValue(comptime T: type, a: A, value: T, depth: usize) error{OutOfMemory, InvalidVideoTableSource}!T {
+    if (depth > 32) return error.InvalidVideoTableSource;
+    return switch (@typeInfo(T)) {
+        .@"struct" => blk: {
+            var out = value;
+            inline for (@typeInfo(T).@"struct".field_names) |name| {
+                @field(out, name) = try videoTableCloneValue(@FieldType(T, name), a, @field(value, name), depth + 1);
+            }
+            break :blk out;
+        },
+        .@"union" => |u| blk: {
+            if (u.tag_type == null) return error.InvalidVideoTableSource;
+            switch (std.meta.activeTag(value)) {
+                inline else => |tag| break :blk @unionInit(T, @tagName(tag),
+                    try videoTableCloneValue(@FieldType(T, @tagName(tag)), a, @field(value, @tagName(tag)), depth + 1)),
+            }
+        },
+        .optional => |o| if (value) |child| try videoTableCloneValue(o.child, a, child, depth + 1) else null,
+        .array => |array| blk: {
+            var out = value;
+            for (&out, value) |*one, two| one.* = try videoTableCloneValue(array.child, a, two, depth + 1);
+            break :blk out;
+        },
+        .pointer => |p| if (p.size == .slice) blk: {
+            const out = try a.alloc(p.child, value.len);
+            for (out, value) |*one, two| one.* = try videoTableCloneValue(p.child, a, two, depth + 1);
+            break :blk out;
+        } else value, // Source handles: retain identity, never dereference an op stack.
+        else => value,
+    };
+}
+fn videoTablePhysicalStart(html: []const u8, wanted: usize) bool {
+    if (wanted >= html.len) return false;
+    var at: usize = 0;
+    while (at < wanted) {
+        if (std.mem.startsWith(u8, html[at..], "<!--")) {
+            const end = std.mem.indexOfPos(u8, html, at + 4, "-->") orelse return false;
+            if (std.mem.indexOf(u8, html[at + 4..end], "<!--") != null or
+                std.mem.indexOf(u8, html[at + 4..end], "--!>") != null) return false;
+            at = end + 3;
+        } else if (html[at] == '<') {
+            const tag = currentLiteralHtmlTagAt(html, at) orelse return false;
+            if (tag.end <= at) return false;
+            at = tag.end;
+            if (!tag.closing and (tag.is("script") or tag.is("plaintext") or tag.is("template"))) return false;
+            if (!tag.closing and (tag.is("style") or tag.is("textarea") or tag.is("title") or tag.is("xmp"))) {
+                while (at < wanted) : (at += 1) {
+                    if (!std.mem.startsWith(u8, html[at..], "</")) continue;
+                    const close = currentLiteralHtmlTagAt(html, at) orelse continue;
+                    if (!close.closing or !std.ascii.eqlIgnoreCase(close.name, tag.name)) continue;
+                    at = close.end; break;
+                } else return false;
+            }
+        } else at += 1;
+        if (at > wanted) return false;
+    }
+    return at == wanted and html[at] == '<';
+}
+fn videoTableSpace(html: []const u8, at: *usize) void {
+    while (at.* < html.len and htmlClassSpace(html[at.*])) at.* += 1;
+}
+fn videoTableOpening(a: A, html: []const u8, at: *usize, expected: profile.FigureObservedNode) !?Inventory {
+    videoTableSpace(html, at);
+    const tag = currentLiteralHtmlTagAt(html, at.*) orelse return null;
+    if (tag.closing or !std.ascii.eqlIgnoreCase(tag.name, expected.tag) or
+        ((tag.self_closing or html[tag.end - 2] == '/') and !tag.is("source"))) return null;
+    const inv = try inventoryReturnedMode(a, tag, false, false, true);
+    if (inv.attributes.len != expected.attributes.len) return null;
+    for (inv.attributes, expected.attributes) |one, two| {
+        if (!std.ascii.eqlIgnoreCase(one.name, two.name) or !equal(one.value, two.value) or
+            std.ascii.startsWithIgnoreCase(one.name, "on")) return null;
+    }
+    at.* = tag.end;
+    return inv;
+}
+fn videoTableClosing(html: []const u8, at: *usize, name: []const u8) bool {
+    videoTableSpace(html, at);
+    const tag = currentLiteralHtmlTagAt(html, at.*) orelse return false;
+    if (!tag.closing or tag.self_closing or html[tag.end - 2] == '/' or !std.ascii.eqlIgnoreCase(tag.name, name) or
+        std.mem.trim(u8, tag.attrs, " \t\r\n").len != 0) return false;
+    at.* = tag.end; return true;
+}
+fn videoTableAttributesWithin(inv: Inventory, allowed: []const []const u8) bool {
+    for (inv.attributes) |attribute| {
+        var found = false;
+        for (allowed) |name| if (std.ascii.eqlIgnoreCase(attribute.name, name)) { found = true; break; };
+        if (!found) return false;
+    }
+    return true;
+}
+fn videoTablePixels(inv: Inventory, name: []const u8, expected: u32) bool {
+    const raw = inv.get(name) orelse return false;
+    if (raw.len == 0 or raw.len > 10 or expected == 0) return false;
+    for (raw) |byte| if (!std.ascii.isDigit(byte)) return false;
+    return (std.fmt.parseInt(u32, raw, 10) catch return false) == expected;
+}
+fn videoTableArmCurrent(a: A, arm: FrozenVideoTableArm, control: VideoTableControl, caption: []const u8) !bool {
+    const live = arm.live; const c = live.context;
+    if (!equal(live.html, arm.frozen_html) or c.styles != arm.author or c.ua_styles != arm.ua or
+        !videoTableValueEqual(profile.VideoTableObservedContext, c, arm.frozen_context, 0) or
+        c.frame >= c.nodes.len or c.holder >= c.nodes.len or c.video >= c.nodes.len or c.caption >= c.nodes.len or
+        live.frame_start >= live.frame_end or live.frame_end > live.html.len or
+        !videoTablePhysicalStart(live.html, live.frame_start) or c.sources.len != control.sources.len) return false;
+    const html = live.html[0..live.frame_end];
+    var at = live.frame_start;
+    const frame = (try videoTableOpening(a, html, &at, c.nodes[c.frame])) orelse return false;
+    if (!videoTableAttributesWithin(frame, &.{ "class", "style", "typeof" }) or
+        !equal(frame.get("typeof") orelse return false, "mw:File/Thumb")) return false;
+    const holder = (try videoTableOpening(a, html, &at, c.nodes[c.holder])) orelse return false;
+    if (!videoTableAttributesWithin(holder, &.{ "class", "style" })) return false;
+    const media = (try videoTableOpening(a, html, &at, c.nodes[c.video])) orelse return false;
+    if (!videoTableAttributesWithin(media, &.{ "id", "class", "style", "width", "height", "controls", "preload", "poster", "data-mw-tmh" }) or
+        !videoTablePixels(media, "width", control.width_px) or !videoTablePixels(media, "height", control.height_px) or
+        !equal(media.get("controls") orelse return false, "") or !equal(media.get("preload") orelse return false, "none") or
+        !equal(media.get("poster") orelse return false, control.poster_url)) return false;
+    for (c.sources, control.sources) |index, source| {
+        if (index >= c.nodes.len) return false;
+        const inv = (try videoTableOpening(a, html, &at, c.nodes[index])) orelse return false;
+        if (!videoTableAttributesWithin(inv, &.{ "src", "type", "data-width", "data-height", "data-transcodekey" }) or
+            !equal(inv.get("src") orelse return false, source.url) or !equal(inv.get("type") orelse return false, source.mime) or
+            !equal(inv.get("data-transcodekey") orelse return false, source.transcode_key) or
+            !videoTablePixels(inv, "data-width", source.width_px) or !videoTablePixels(inv, "data-height", source.height_px)) return false;
+    }
+    if (!videoTableClosing(html, &at, "video") or !videoTableClosing(html, &at, "span")) return false;
+    const caption_attrs = (try videoTableOpening(a, html, &at, c.nodes[c.caption])) orelse return false;
+    if (!videoTableAttributesWithin(caption_attrs, &.{ "class", "style" })) return false;
+    const close = std.mem.indexOfScalarPos(u8, html, at, '<') orelse return false;
+    const text_value = (try noteInlineText(a, html[at..close])) orelse return false;
+    if (!equal(text_value, caption)) return false;
+    at = close;
+    return videoTableClosing(html, &at, "figcaption") and videoTableClosing(html, &at, "figure") and at == live.frame_end;
+}
+
+// This record has no generic Book/CLI issuer. freeze consumes the dedicated
+// current-insertion role after authentication, not a packet boolean or a set
+// of self-selected hashes. Tests construct a synthetic role explicitly.
+const SelectedVideoTablePage = struct {
+    role: CurrentVideoTableInsertion,
+    source_snapshot: []const u8,
+    control_snapshot: []const u8,
+    parent_snapshot: compiler.Style,
+    scope_snapshot: profile.BoundedTextClassScope,
+    arms: [2]FrozenVideoTableArm,
+    fn freeze(a: A, issued: CurrentVideoTableInsertion) !SelectedVideoTablePage {
+        if (issued.page_id == 0 or issued.revision_id == 0 or issued.title.len == 0 or
+            issued.selected.completed.* or !issued.selected.control.valid()) return error.InvalidVideoTableSource;
+        var expanded_sha256: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(issued.source, &expanded_sha256, .{});
+        if (!std.meta.eql(expanded_sha256, issued.expanded_sha256)) return error.InvalidVideoTableSource;
+        _ = issued.selected.offsetIn(issued.source) orelse return error.InvalidVideoTableSource;
+        const caption = try issued.selected.captionIn(issued.selected.source);
+        if (std.mem.indexOfAny(u8, caption, "<>&[]{}\r\n\t") != null or
+            std.mem.indexOf(u8, caption, "''") != null) return error.InvalidVideoTableSource;
+        var result: SelectedVideoTablePage = .{
+            .role = issued, .source_snapshot = try a.dupe(u8, issued.source),
+            .control_snapshot = try std.json.Stringify.valueAlloc(a, issued.selected.control, .{}),
+            .parent_snapshot = try videoTableCloneValue(compiler.Style, a, issued.native_parent, 0),
+            .scope_snapshot = try videoTableCloneValue(profile.BoundedTextClassScope, a, issued.scope.*, 0),
+            .arms = undefined,
+        };
+        result.role.title = try a.dupe(u8, issued.title);
+        result.role.selected.file_action = try a.dupe(u8, issued.selected.file_action);
+        for (&result.arms, issued.arms) |*arm, live| {
+            arm.* = .{ .live = live, .frozen_html = try a.dupe(u8, live.html),
+                .frozen_context = try videoTableCloneValue(profile.VideoTableObservedContext, a, live.context, 0),
+                .author = live.context.styles, .ua = live.context.ua_styles };
+            if (!try videoTableArmCurrent(a, arm.*, issued.selected.control, caption)) return error.InvalidVideoTableSource;
+        }
+        return result;
+    }
+    fn observe(self: *const SelectedVideoTablePage, a: A, source: []const u8,
+        styles: *const profile.Profile, scope: *const profile.BoundedTextClassScope,
+        namespace_sha256: [32]u8, operation: compiler.VideoFigureStyleOperation) !?compiler.VideoFigureStyleObservation
+    {
+        const issued = self.role;
+        if (operation.source.ptr != source.ptr or operation.source.len != source.len or
+            source.ptr != issued.source.ptr or source.len != issued.source.len or !equal(source, self.source_snapshot) or
+            operation.scope != scope or scope != issued.scope or styles != issued.public_profile or scope.page_styles != styles or
+            !videoTableValueEqual(profile.BoundedTextClassScope, scope.*, self.scope_snapshot, 0) or !equal(operation.title, issued.title) or
+            !std.meta.eql(operation.namespace_sha256, issued.namespace_sha256) or
+            !std.meta.eql(namespace_sha256, issued.namespace_sha256) or
+            operation.selected.completed != issued.selected.completed or operation.selected.completed.* or
+            operation.token.ptr != issued.selected.source.ptr or operation.token.len != issued.selected.source.len or
+            operation.selected.source.ptr != operation.token.ptr or operation.selected.source.len != operation.token.len or
+            !std.mem.startsWith(u8, issued.selected.file_action, "File:") or
+            !equal(operation.file, issued.selected.file_action[5..]) or !equal(operation.selected.file_action, issued.selected.file_action) or
+            !videoTableValueEqual(compiler.Style, operation.native_parent, self.parent_snapshot, 0)) return null;
+        const offset = operation.selected.offsetIn(source) orelse return null;
+        if (offset != (issued.selected.offsetIn(source) orelse return null)) return null;
+        const caption = try operation.selected.captionIn(source[offset..][0..operation.token.len]);
+        if (caption.ptr != operation.caption.ptr or caption.len != operation.caption.len) return null;
+        if (!equal(try std.json.Stringify.valueAlloc(a, operation.selected.control, .{}), self.control_snapshot) or
+            !equal(try std.json.Stringify.valueAlloc(a, issued.selected.control, .{}), self.control_snapshot)) return null;
+        var contexts: [2]profile.VideoTableObservedContext = undefined;
+        for (self.arms, &contexts) |arm, *context| {
+            if (!try videoTableArmCurrent(a, arm, operation.selected.control, caption)) return null;
+            context.* = arm.live.context;
+        }
+        const layout = (try profile.resolveVideoTableLayoutForNativeFont(a, &contexts,
+            operation.selected.control.width_px, operation.selected.control.height_px, operation.native_font)) orelse return null;
+        return .{ .profile = styles, .layout = layout };
+    }
+};
+
+
+/// Test-only portable fixture. It creates no production insertion authority.
+/// Source/HTML/graph/Profile pointees stay immutable in the fixture arena.
+/// The ordinary compiler owns every native Style/font operand; this factory
+/// never accepts one, copies a literal one, or reuses a first-run parent.
+pub const VideoTableOrdinaryFixtureMode = enum { explicit_static, font_only };
+pub const VideoTableOrdinaryFixtureCounts = struct {
+    probe_calls: usize = 0,
+    probe_matches: usize = 0,
+    armed_calls: usize = 0,
+    freezes: usize = 0,
+    grants: usize = 0,
+    refusals: usize = 0,
+    completed: bool = false,
+};
+pub const VideoTableOrdinaryFixture = struct {
+    source: []const u8,
+    selected: compiler.SelectedVideoFigure,
+    title: []const u8,
+    styles: *const profile.Profile,
+    scope: *const profile.BoundedTextClassScope,
+    callback_ctx: *const anyopaque,
+    callback: *const fn (?*const anyopaque, A, compiler.VideoFigureStyleOperation) A.Error!?compiler.VideoFigureStyleObservation,
+
+    allocator: A,
+    owner: *SelectedPageStyles,
+    root: *const profile.TextElement,
+    root_snapshot: profile.TextElement,
+    scope_snapshot: profile.BoundedTextClassScope,
+    source_snapshot: []const u8,
+    selection_snapshot: compiler.SelectedVideoFigure,
+    namespace_sha256: [32]u8,
+    arms: [2]CurrentVideoTableInsertionArm,
+    arm_snapshots: [2]profile.VideoTableObservedContext,
+    html_snapshot: []const u8,
+    phase: enum { probe, armed, frozen, failed } = .probe,
+    counts: VideoTableOrdinaryFixtureCounts = .{},
+
+    const font_css = "display:block;font-size:medium;font-family:sans-serif;font-weight:normal;font-style:normal;" ++
+        "font-feature-settings:normal;line-height:normal;direction:ltr;text-align:left;white-space:normal";
+    const static_css = "position:static;" ++ font_css;
+    const root_open = "<div class=\"mw-parser-output\">";
+    const root_close = "</div>";
+    const page_head = "<html lang=\"id\"><head><style>";
+    const page_body = "</style></head><body>";
+    const page_end = "</body></html>";
+    const author_css = VideoTableCallbackTest.css ++
+        "html{font-size:medium;font-weight:normal;font-style:normal;font-feature-settings:normal;line-height:normal;direction:ltr;text-align:start;white-space:normal}";
+    const ua_css = "html,body,div,figure,figcaption{display:block}figure{margin:1em 40px}span,video{display:inline}source{display:none}video{object-fit:fill}";
+
+    pub fn currentCounts(self: *const VideoTableOrdinaryFixture) VideoTableOrdinaryFixtureCounts {
+        var result = self.counts;
+        result.completed = self.selected.completed.*;
+        return result;
+    }
+    fn inputsCurrent(self: *const VideoTableOrdinaryFixture) bool {
+        if (self.selected.source.ptr != self.selection_snapshot.source.ptr or
+            self.selected.source.len != self.selection_snapshot.source.len or
+            self.selected.completed != self.selection_snapshot.completed or
+            !equal(self.selected.file_action, self.selection_snapshot.file_action) or
+            !videoTableValueEqual(VideoTableControl, self.selected.control, self.selection_snapshot.control, 0) or
+            !std.meta.eql(self.owner.namespace_catalog.source_sha256, self.namespace_sha256) or
+            self.owner.source.ptr != self.source.ptr or self.owner.source.len != self.source.len or
+            !equal(self.source, self.source_snapshot) or self.owner.styles != self.styles or
+            self.scope != &self.owner.scope or self.scope.page_styles != self.styles or
+            self.scope.page_style_root != self.root or
+            !videoTableValueEqual(profile.TextElement, self.root.*, self.root_snapshot, 0) or
+            !videoTableValueEqual(profile.BoundedTextClassScope, self.scope.*, self.scope_snapshot, 0)) return false;
+        for (self.arms, self.arm_snapshots) |arm, snapshot| {
+            if (!equal(arm.html, self.html_snapshot) or
+                !videoTableValueEqual(profile.VideoTableObservedContext, arm.context, snapshot, 0)) return false;
+        }
+        return true;
+    }
+    fn operationCurrent(self: *const VideoTableOrdinaryFixture, op: compiler.VideoFigureStyleOperation) bool {
+        if (!self.inputsCurrent() or self.selected.completed.* or op.selected.completed != self.selected.completed or
+            op.source.ptr != self.source.ptr or op.source.len != self.source.len or
+            op.token.ptr != self.selected.source.ptr or op.token.len != self.selected.source.len or
+            op.selected.source.ptr != op.token.ptr or op.selected.source.len != op.token.len or
+            op.scope != self.scope or !equal(op.title, self.title) or
+            !std.meta.eql(op.namespace_sha256, self.owner.namespace_catalog.source_sha256) or
+            !equal(op.selected.file_action, self.selected.file_action) or
+            !videoTableValueEqual(VideoTableControl, op.selected.control, self.selected.control, 0)) return false;
+        // Ordinary operation.file omits File:, while the selected action keeps it.
+        if (!std.mem.startsWith(u8, self.selected.file_action, "File:") or
+            !equal(op.file, self.selected.file_action["File:".len..])) return false;
+        const caption = self.selected.captionIn(self.selected.source) catch return false;
+        return op.caption.ptr == caption.ptr and op.caption.len == caption.len;
+    }
+    /// The caller has just observed an ordinary compilation refuse with zero
+    /// completion. Arming grants nothing and stores no first-run Style/pointers.
+    pub fn armAfterProbe(self: *VideoTableOrdinaryFixture) !void {
+        if (!@import("builtin").is_test or self.phase != .probe or
+            self.counts.probe_matches == 0 or self.counts.probe_matches != self.counts.probe_calls or
+            self.selected.completed.* or self.owner.video_table_page != null or !self.inputsCurrent())
+            return error.InvalidVideoTableSource;
+        self.phase = .armed;
+    }
+    fn observeArmed(self: *VideoTableOrdinaryFixture, a: A,
+        op: compiler.VideoFigureStyleOperation) !?compiler.VideoFigureStyleObservation
+    {
+        if (self.phase != .armed and self.phase != .frozen) return null;
+        if (!self.operationCurrent(op)) return null;
+        if (self.phase == .armed) {
+            // Compare the actual second-run native metric to both independent
+            // source cascades before freezing any raw parent from that run.
+            const contexts = [_]profile.VideoTableObservedContext{ self.arms[0].context, self.arms[1].context };
+            _ = (try profile.resolveVideoTableLayoutForNativeFont(a, &contexts,
+                self.selected.control.width_px, self.selected.control.height_px, op.native_font)) orelse return null;
+            var source_sha256: [32]u8 = undefined;
+            std.crypto.hash.sha2.Sha256.hash(self.source, &source_sha256, .{});
+            const issued: CurrentVideoTableInsertion = .{
+                .title = self.title, .namespace_sha256 = self.owner.namespace_catalog.source_sha256,
+                .page_id = 1, .revision_id = 2, .raw_sha256 = source_sha256, .expanded_sha256 = source_sha256,
+                // Synthetic test labels only; they authenticate no external page.
+                .packet_sha256 = @splat(13), .capture_archive_sha256 = @splat(14),
+                .worker_archive_sha256 = @splat(15),
+                .source = self.source, .selected = self.selected, .native_parent = op.native_parent,
+                .public_profile = self.styles, .scope = self.scope, .arms = self.arms,
+            };
+            const retained = try self.allocator.create(SelectedVideoTablePage);
+            retained.* = try SelectedVideoTablePage.freeze(self.allocator, issued);
+            self.owner.video_table_page = retained;
+            self.phase = .frozen;
+            self.counts.freezes += 1;
+        }
+        // Requery always runs the original dedicated issuer and its complete
+        // TSP lowering; no cached Layout or parent/font replacement is returned.
+        return SelectedPageStyles.videoTableStyle(self.owner, a, op);
+    }
+    fn observe(raw: ?*const anyopaque, a: A, op: compiler.VideoFigureStyleOperation)
+        A.Error!?compiler.VideoFigureStyleObservation
+    {
+        const self: *VideoTableOrdinaryFixture = @ptrCast(@alignCast(@constCast(raw orelse return null)));
+        if (!@import("builtin").is_test) return null;
+        if (self.phase == .probe) {
+            self.counts.probe_calls += 1;
+            if (self.operationCurrent(op)) self.counts.probe_matches += 1;
+            self.counts.refusals += 1;
+            return null;
+        }
+        self.counts.armed_calls += 1;
+        const result = self.observeArmed(a, op) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => null,
+        };
+        if (result != null) self.counts.grants += 1 else {
+            self.counts.refusals += 1;
+            if (self.phase == .armed) self.phase = .failed;
+        }
+        return result;
+    }
+};
+
+/// Build the actual authored DIV in the wiki source, full HTML and both graphs.
+/// Root and all dimensions/source indexes are final before the first PC probe.
+pub fn videoTableOrdinaryFixtureForTest(a: A, ns: *const namespaces.Registry,
+    mode: VideoTableOrdinaryFixtureMode) !*VideoTableOrdinaryFixture
+{
+    if (!@import("builtin").is_test) return error.InvalidVideoTableSource;
+    const T = VideoTableOrdinaryFixture;
+    const own_css = if (mode == .explicit_static) T.static_css else T.font_css;
+    const opening = try std.fmt.allocPrint(a, "<div lang=\"id\" dir=\"ltr\" style=\"{s}\">", .{own_css});
+    const source = try std.mem.concat(a, u8, &.{ opening, "\nbefore\n",
+        VideoTableCallbackTest.source_token, "\nafter\n</div>" });
+    const old_html = VideoTableCallbackTest.html_text;
+    const figure_start = std.mem.indexOf(u8, old_html, "<figure").?;
+    const figure_end = std.mem.indexOf(u8, old_html, "</figure>").? + "</figure>".len;
+    const html = try std.mem.concat(a, u8, &.{ T.page_head, T.author_css, T.page_body, T.root_open,
+        opening, "\nbefore\n", old_html[figure_start..figure_end], "\nafter\n</div>", T.root_close, T.page_end });
+    const nodes = try a.alloc(profile.FigureObservedNode, 9);
+    @memcpy(nodes[0..3], VideoTableCallbackTest.node_values[0..3]);
+    const attributes = try a.dupe(profile.FigureObservedAttribute, &.{
+        .{ .name = "lang", .value = "id" }, .{ .name = "dir", .value = "ltr" }, .{ .name = "style", .value = own_css },
+    });
+    nodes[3] = .{ .tag = "div", .attributes = attributes, .parent = 2, .has_text = true };
+    for (VideoTableCallbackTest.node_values[3..], nodes[4..]) |node, *out| {
+        out.* = node;
+        out.parent = if (node.parent) |parent| parent + 1 else null;
+    }
+    const first = try a.create(profile.Profile);
+    first.* = try profile.parseForTargetAlloc(a, T.author_css, .screen);
+    const second = try a.create(profile.Profile);
+    second.* = try profile.parseForTargetAlloc(a, T.author_css, .screen);
+    const ua = try a.create(profile.Profile);
+    ua.* = try profile.parseForTargetAlloc(a, T.ua_css, .screen);
+    const root = try a.create(profile.TextElement);
+    // Physical parser-root identity only. No complete ancestry flags are forged.
+    root.* = .{ .tag = "div", .classes = "mw-parser-output" };
+    const owner = try a.create(SelectedPageStyles);
+    owner.* = .{ .styles = first, .scope = .{ .page_styles = first, .page_style_root = root,
+        .root_tag = "div", .root_classes = "mw-parser-output", .subtree_classes = "" },
+        .source = source, .namespace_catalog = ns, .video_table_page = null };
+    // Test-only full generated graph and authored source supply absence tokens.
+    var fixture_classes: std.ArrayList(u8) = .empty;
+    defer fixture_classes.deinit(a);
+    for (nodes) |node| for (node.attributes) |attribute| {
+        if (equal(attribute.name, "class")) try appendOuterClasses(a, &fixture_classes, attribute.value);
+    };
+    owner.scope.complete_ancestor_class_superset = try completeObservedTextClassSuperset(a,
+        owner.scope, fixture_classes.items, source);
+    const completed = try a.create(bool); completed.* = false;
+    const token_start = opening.len + "\nbefore\n".len;
+    const selected: compiler.SelectedVideoFigure = .{
+        .source = source[token_start..][0..VideoTableCallbackTest.source_token.len],
+        .file_action = "File:Example.webm", .control = VideoTableCallbackTest.control, .completed = completed,
+    };
+    var arms: [2]CurrentVideoTableInsertionArm = undefined;
+    for (&arms, [_]*const profile.Profile{ first, second }) |*arm, styles| {
+        arm.* = .{ .context = .{ .styles = styles, .ua_styles = ua, .nodes = nodes,
+            .root = 2, .frame = 4, .holder = 5, .video = 6, .caption = 8, .sources = &.{7},
+            .dimension_defaults = .{ .ua_styles = ua, .video = &nodes[6] } },
+            .html = html, .frame_start = std.mem.indexOf(u8, html, "<figure").?,
+            .frame_end = std.mem.indexOf(u8, html, "</figure>").? + "</figure>".len };
+    }
+    var selection_snapshot = selected;
+    selection_snapshot.control = try videoTableCloneValue(VideoTableControl, a, selected.control, 0);
+    selection_snapshot.file_action = try a.dupe(u8, selected.file_action);
+    const result = try a.create(T);
+    result.* = .{ .source = source, .selected = selected, .title = "Synthetic video", .styles = first,
+        .scope = &owner.scope, .callback_ctx = result, .callback = T.observe,
+        .allocator = a, .owner = owner, .root = root,
+        .root_snapshot = try videoTableCloneValue(profile.TextElement, a, root.*, 0),
+        .scope_snapshot = try videoTableCloneValue(profile.BoundedTextClassScope, a, owner.scope, 0),
+        .source_snapshot = try a.dupe(u8, source), .selection_snapshot = selection_snapshot,
+        .namespace_sha256 = ns.source_sha256, .arms = arms, .arm_snapshots = undefined,
+        .html_snapshot = try a.dupe(u8, html) };
+    for (&result.arm_snapshots, arms) |*snapshot, arm|
+        snapshot.* = try videoTableCloneValue(profile.VideoTableObservedContext, a, arm.context, 0);
+    return result;
+}
+
+const VideoTableCallbackTest = struct {
+    const source_token = "[[File:Example.webm|thumb|250px|start=1|end=4|Caption ]]";
+    const source_text = "before " ++ source_token ++ " after";
+    const source_url = "https://upload.wikimedia.org/wikipedia/commons/transcoded/0/00/Example.webm/Example.webm.240p.vp9.webm#t=00:00:01,00:00:01.817";
+    const poster = "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/00/Example.webm/250px-seek%3D1-Example.webm.jpg?utm_source=id.wiktionary.org&utm_campaign=parser";
+    const html_text = "<div class=\"mw-parser-output\">before <figure typeof=\"mw:File/Thumb\"><span>" ++
+        "<video width=\"250\" height=\"141\" controls=\"\" preload=\"none\" poster=\"https://thumb.wikimedia.org/wikipedia/commons/thumb/0/00/Example.webm/250px-seek%3D1-Example.webm.jpg?utm_source=id.wiktionary.org&amp;utm_campaign=parser\">" ++
+        "<source src=\"" ++ source_url ++ "\" type=\"video/webm; codecs=&quot;vp9, opus&quot;\" data-width=\"426\" data-height=\"240\" data-transcodekey=\"240p.vp9.webm\">" ++
+        "</video></span><figcaption>Caption </figcaption></figure> after</div>";
+    const css = "html{font-family:sans-serif;color:#202122}" ++
+        "figure{display:table;border-collapse:collapse;text-align:center;line-height:0;float:right;clear:right;margin:0.5em 0 1.3em 1.4em;background-color:#f8f9fa}" ++
+        "video{height:auto;max-width:100%;margin:3px;background-color:#fff;border:0}" ++
+        "figcaption{display:table-caption;caption-side:bottom;text-align:start;line-height:1.4em;font-size:88.4%;padding:0 6px 6px;background-color:inherit;word-break:break-word}" ++
+        "figcaption::before{content:'';width:15px;height:11px;margin-left:3px;float:right}" ++
+        "@media screen and (max-width:639px){figure{float:none;margin:0 auto}figcaption::before{content:none}}";
+    const control: VideoTableControl = .{ .width_px = 250, .height_px = 141,
+        .requested = .{ .start_ms = 1000, .end_ms = 4000 }, .observed = .{ .start_ms = 1000, .end_ms = 1817 },
+        .poster_url = poster, .sources = &.{.{ .url = source_url, .mime = "video/webm; codecs=\"vp9, opus\"",
+            .transcode_key = "240p.vp9.webm", .width_px = 426, .height_px = 240 }} };
+    const node_values = [_]profile.FigureObservedNode{
+        .{ .tag = "html", .attributes = &.{.{ .name = "lang", .value = "id" }}, .parent = null },
+        .{ .tag = "body", .attributes = &.{}, .parent = 0 },
+        .{ .tag = "div", .attributes = &.{.{ .name = "class", .value = "mw-parser-output" }}, .parent = 1 },
+        .{ .tag = "figure", .attributes = &.{.{ .name = "typeof", .value = "mw:File/Thumb" }}, .parent = 2, .has_text = false },
+        .{ .tag = "span", .attributes = &.{}, .parent = 3, .has_text = false },
+        .{ .tag = "video", .attributes = &.{ .{ .name = "width", .value = "250" }, .{ .name = "height", .value = "141" },
+            .{ .name = "controls", .value = "" }, .{ .name = "preload", .value = "none" }, .{ .name = "poster", .value = poster } }, .parent = 4, .has_text = false },
+        .{ .tag = "source", .attributes = &.{ .{ .name = "src", .value = source_url }, .{ .name = "type", .value = "video/webm; codecs=\"vp9, opus\"" },
+            .{ .name = "data-width", .value = "426" }, .{ .name = "data-height", .value = "240" },
+            .{ .name = "data-transcodekey", .value = "240p.vp9.webm" } }, .parent = 5, .has_text = false, .empty = true },
+        .{ .tag = "figcaption", .attributes = &.{}, .parent = 3, .has_text = true },
+    };
+    page: SelectedVideoTablePage,
+    operation: compiler.VideoFigureStyleOperation,
+    source: []u8,
+    html: []u8,
+    nodes: []profile.FigureObservedNode,
+    scope: *profile.BoundedTextClassScope,
+    styles: *profile.Profile,
+    ua: *profile.Profile,
+    completed: *bool,
+    fn create(a: A, extra: []const u8) !*VideoTableCallbackTest {
+        const self = try a.create(VideoTableCallbackTest);
+        const source = try a.dupe(u8, source_text);
+        const html = try a.dupe(u8, html_text);
+        const nodes = try a.dupe(profile.FigureObservedNode, &node_values);
+        const completed = try a.create(bool); completed.* = false;
+        const first = try a.create(profile.Profile);
+        first.* = try profile.parseForTargetAlloc(a, try std.mem.concat(a, u8, &.{ css, extra }), .screen);
+        const second = try a.create(profile.Profile);
+        second.* = try profile.parseForTargetAlloc(a, try std.mem.concat(a, u8, &.{ css, extra }), .screen);
+        const ua = try a.create(profile.Profile);
+        ua.* = try profile.parseForTargetAlloc(a, "html,body,div,figure,figcaption{display:block}figure{margin:1em 40px}span,video{display:inline}source{display:none}video{object-fit:fill}", .screen);
+        const scope = try a.create(profile.BoundedTextClassScope);
+        scope.* = .{ .page_styles = first, .root_tag = "div", .root_classes = "mw-parser-output", .subtree_classes = "" };
+        const token = source["before ".len..][0..source_token.len];
+        const selected: compiler.SelectedVideoFigure = .{ .source = token, .file_action = "File:Example.webm", .control = control, .completed = completed };
+        const native_parent: compiler.Style = .{ .language = "id", .font_scale = 1, .font_scale_basis = .normal_body,
+            .font_family = .sans_serif, .font_features = .normal };
+        var arms: [2]CurrentVideoTableInsertionArm = undefined;
+        for (&arms, [_]*const profile.Profile{ first, second }) |*arm, styles| {
+            arm.* = .{ .context = .{ .styles = styles, .ua_styles = ua, .nodes = nodes,
+                .root = 2, .frame = 3, .holder = 4, .video = 5, .caption = 7, .sources = &.{6},
+                .dimension_defaults = .{ .ua_styles = ua, .video = &nodes[5] } },
+                .html = html, .frame_start = std.mem.indexOf(u8, html, "<figure").?,
+                .frame_end = std.mem.indexOf(u8, html, "</figure>").? + "</figure>".len };
+        }
+        var expanded_sha256: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(source, &expanded_sha256, .{});
+        // Synthetic source role only; these identifiers issue no real page.
+        const issued: CurrentVideoTableInsertion = .{ .title = "Synthetic video", .namespace_sha256 = @splat(11),
+            .page_id = 1, .revision_id = 2, .raw_sha256 = @splat(12), .expanded_sha256 = expanded_sha256, .packet_sha256 = @splat(13),
+            .capture_archive_sha256 = @splat(14), .worker_archive_sha256 = @splat(15),
+            .source = source, .selected = selected, .native_parent = native_parent,
+            .public_profile = first, .scope = scope, .arms = arms };
+        self.* = .{ .page = try SelectedVideoTablePage.freeze(a, issued),
+            .operation = .{ .source = source, .token = token, .caption = try selected.captionIn(token),
+                .file = selected.file_action[5..], .selected = selected, .title = issued.title,
+                .namespace_sha256 = issued.namespace_sha256, .scope = scope, .native_parent = native_parent,
+                .native_font = .{ .font_scale = 1, .font_scale_basis = .normal_body, .font_normalized = true,
+                    .font_family = .sans_serif, .font_features = .normal, .language = "id" } },
+            .source = source, .html = html, .nodes = nodes, .scope = scope, .styles = first, .ua = ua, .completed = completed };
+        return self;
+    }
+    fn observe(self: *const VideoTableCallbackTest, a: A, operation: compiler.VideoFigureStyleOperation) A.Error!?compiler.VideoFigureStyleObservation {
+        return self.page.observe(a, self.source, self.styles, self.scope, self.page.role.namespace_sha256, operation) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory, else => return null,
+        };
+    }
+};
+test "video table dedicated FPO callback joins exact occurrence and complete source arms" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    const f = try VideoTableCallbackTest.create(a, "");
+    try std.testing.expect(f.page.arms[0].author != f.page.arms[1].author);
+    const value = (try f.observe(a, f.operation)).?;
+    try std.testing.expect(value.profile == f.styles and value.layout.valid());
+    try std.testing.expectEqual(@as(u32, 639), value.layout.max_width_px);
+    try std.testing.expect(value.layout.wide.wrapper.width == .auto and value.layout.narrow.wrapper.width == .auto);
+    try std.testing.expectEqualDeep(VideoTableTypes.StyleWidth{ .unit = .px, .value = 250 }, value.layout.wide.media.width.length);
+    try std.testing.expect(value.layout.wide.media.height == .auto and value.layout.wide.caption_before == .empty_box and
+        value.layout.narrow.caption_before == .absent);
+    const again = (try f.observe(a, f.operation)).?;
+    try std.testing.expect(value.layout.matches(again.layout.max_width_px, again.layout.wide, again.layout.narrow));
+    const explicit = try VideoTableCallbackTest.create(a, "html{direction:rtl;line-height:2}");
+    const parent = (try profile.deriveObservedVideoTableParentFont(a, explicit.styles, explicit.page.arms[0].live.context, 0)).?;
+    try std.testing.expectEqual(.rtl, parent.direction);
+    try std.testing.expectEqualDeep(VideoTableTypes.ContainerLineHeight{ .multiplier = 2 }, parent.line_height);
+    const from_source = (try explicit.observe(a, explicit.operation)).?;
+    try std.testing.expectEqual(.rtl, from_source.layout.wide.wrapper.font.direction);
+    try std.testing.expect(try SelectedPageStyles.videoTableStyle(null, a, f.operation) == null);
+}
+test "video table dedicated FPO callback refuses stale bindings graph and font" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    const f = try VideoTableCallbackTest.create(a, "");
+    var op = f.operation; op.source = try a.dupe(u8, op.source);
+    try std.testing.expect(try f.observe(a, op) == null);
+    op = f.operation; op.token = try a.dupe(u8, op.token);
+    try std.testing.expect(try f.observe(a, op) == null);
+    op = f.operation; op.caption = try a.dupe(u8, op.caption);
+    try std.testing.expect(try f.observe(a, op) == null);
+    op = f.operation; op.namespace_sha256[0] ^= 1;
+    try std.testing.expect(try f.observe(a, op) == null);
+    op = f.operation; op.title = "Other video";
+    try std.testing.expect(try f.observe(a, op) == null);
+    op = f.operation; op.file = "File:Other.webm";
+    try std.testing.expect(try f.observe(a, op) == null);
+    op = f.operation; op.native_parent.bold = true;
+    try std.testing.expect(try f.observe(a, op) == null);
+    op = f.operation; op.native_font.font_normalized = false;
+    try std.testing.expect(try f.observe(a, op) == null);
+    op = f.operation; op.native_font.font_family = null;
+    try std.testing.expect(try f.observe(a, op) == null);
+    op = f.operation; op.selected.control.observed.end_ms = 4000;
+    try std.testing.expect(try f.observe(a, op) == null);
+    const other_scope = f.scope.*; op = f.operation; op.scope = &other_scope;
+    try std.testing.expect(try f.observe(a, op) == null);
+    f.scope.root_classes = "changed";
+    try std.testing.expect(try f.observe(a, f.operation) == null);
+    f.scope.root_classes = "mw-parser-output";
+    f.source[0] ^= 1;
+    try std.testing.expect(try f.observe(a, f.operation) == null);
+    f.source[0] ^= 1;
+    const saved = f.nodes[5].tag; f.nodes[5].tag = "img";
+    try std.testing.expect(try f.observe(a, f.operation) == null);
+    f.nodes[5].tag = saved;
+    f.html[0] ^= 1;
+    try std.testing.expect(try f.observe(a, f.operation) == null);
+    f.html[0] ^= 1;
+    const defaults = f.page.arms[1].live.context.dimension_defaults;
+    f.page.arms[1].live.context.dimension_defaults = null;
+    try std.testing.expect(try f.observe(a, f.operation) == null);
+    f.page.arms[1].live.context.dimension_defaults = defaults;
+    const order = f.page.arms[1].live.context.sources;
+    f.page.arms[1].live.context.sources = &.{};
+    try std.testing.expect(try f.observe(a, f.operation) == null);
+    f.page.arms[1].live.context.sources = order;
+    f.completed.* = true;
+    try std.testing.expect(try f.observe(a, f.operation) == null);
+    f.completed.* = false;
+    try std.testing.expect(try f.observe(a, f.operation) != null);
+    for ([_][]const u8{ "<!--<figure></figure>-->", "<div title=\"<figure>\"></div>", "<style>x{content:'<figure>'}</style>",
+        "<script>let x='<figure>'</script>" }) |html| {
+        try std.testing.expect(!videoTablePhysicalStart(html, std.mem.indexOf(u8, html, "<figure>").?));
+    }
+    const real = "<div title=\"one > two\"></div><figure></figure>";
+    try std.testing.expect(videoTablePhysicalStart(real, std.mem.lastIndexOf(u8, real, "<figure>").?));
+}
+
+/// Synthetic dedicated-issuer seam for one composed ordinary-PC control.
+/// The caller supplies its maintained ordinary native parent and real test
+/// namespace Registry. No real page can be issued through this test-only API.
+pub const VideoTableSyntheticProducerFixture = struct {
+    source: []const u8,
+    selected: compiler.SelectedVideoFigure,
+    title: []const u8,
+    styles: *const profile.Profile,
+    scope: *const profile.BoundedTextClassScope,
+    native_parent: compiler.Style,
+    callback_ctx: *const anyopaque,
+    callback: *const fn (?*const anyopaque, A, compiler.VideoFigureStyleOperation) A.Error!?compiler.VideoFigureStyleObservation,
+};
+pub fn videoTableSyntheticProducerFixtureForTest(a: A, ns: *const namespaces.Registry,
+    ordinary_native_parent: compiler.Style) !VideoTableSyntheticProducerFixture
+{
+    if (!@import("builtin").is_test) return error.InvalidVideoTableSource;
+    const fixture = try VideoTableCallbackTest.create(a, "");
+    const owner = try a.create(SelectedPageStyles);
+    owner.* = .{ .styles = fixture.styles, .scope = fixture.scope.*, .source = fixture.source,
+        .namespace_catalog = ns, .video_table_page = null };
+    var issued = fixture.page.role;
+    issued.namespace_sha256 = ns.source_sha256;
+    issued.native_parent = ordinary_native_parent;
+    issued.scope = &owner.scope;
+    fixture.page = try SelectedVideoTablePage.freeze(a, issued);
+    owner.video_table_page = &fixture.page;
+    return .{ .source = fixture.source, .selected = issued.selected, .title = issued.title,
+        .styles = fixture.styles, .scope = &owner.scope, .native_parent = ordinary_native_parent,
+        .callback_ctx = owner, .callback = SelectedPageStyles.videoTableStyle };
 }

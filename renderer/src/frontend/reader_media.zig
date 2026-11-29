@@ -342,6 +342,126 @@ fn cachePresent(io: std.Io, path: []const u8) !bool {
     return true;
 }
 
+pub const VideoClip = struct { url: []const u8, start_ms: u32, end_ms: u32 };
+pub const VideoAction = union(enum) {
+    play: VideoClip,
+    source: []const u8,
+
+    pub fn url(self: VideoAction) []const u8 {
+        return switch (self) { .play => |clip| clip.url, .source => |page| page };
+    }
+
+    pub fn withUrl(self: VideoAction, owned_url: []const u8) VideoAction {
+        return switch (self) {
+            .play => |clip| .{ .play = .{ .url = owned_url, .start_ms = clip.start_ms, .end_ms = clip.end_ms } },
+            .source => .{ .source = owned_url },
+        };
+    }
+};
+
+const video_upload = "https://upload.wikimedia.org/wikipedia/commons/transcoded/";
+const video_page = "https://commons.wikimedia.org/wiki/File:";
+
+/// Call after validFigure, which binds the authored File action to every source filename.
+/// Returned playback URL borrows control; the source-page URL belongs to the caller's arena.
+pub fn videoActions(a: A, control: @import("blob_encoder").presentation_types.VideoControl) !struct { play: VideoAction, source: VideoAction } {
+    if (!control.valid()) return error.InvalidPresentation;
+    var source = control.sources[0];
+    for (control.sources) |candidate| {
+        const vp9 = std.mem.startsWith(u8, candidate.mime, "video/webm;");
+        const selected_vp9 = std.mem.startsWith(u8, source.mime, "video/webm;");
+        if ((vp9 and !selected_vp9) or (vp9 == selected_vp9 and candidate.height_px < source.height_px))
+            source = candidate;
+    }
+    const hash = std.mem.indexOfScalar(u8, source.url, '#') orelse return error.InvalidPresentation;
+    const url = source.url[0..hash];
+    var path = std.mem.splitScalar(u8, url[video_upload.len..], '/');
+    _ = path.next();
+    _ = path.next();
+    const file = path.next() orelse return error.InvalidPresentation;
+    return .{
+        .play = .{ .play = .{ .url = url, .start_ms = control.observed.start_ms, .end_ms = control.observed.end_ms } },
+        .source = .{ .source = try std.fmt.allocPrint(a, video_page ++ "{s}", .{file}) },
+    };
+}
+
+pub fn openVideo(io: std.Io, a: A, root: []const u8, action: VideoAction) !void {
+    try openVideoWithCommand(command, io, a, root, action);
+}
+
+fn openVideoWithCommand(comptime execute: anytype, io: std.Io, a: A, root: []const u8, action: VideoAction) !void {
+    try io.checkCancel();
+    switch (action) {
+        .source => |url| {
+            if (!std.mem.startsWith(u8, url, video_page)) return error.UnsupportedMedia;
+            const result = try execute(io, a, &.{ "xdg-open", url });
+            a.free(result);
+        },
+        .play => |clip| {
+            if (!std.mem.startsWith(u8, clip.url, video_upload) or clip.end_ms <= clip.start_ms or
+                std.mem.indexOfAny(u8, clip.url, "?#") != null) return error.UnsupportedMedia;
+            const duration = clip.end_ms - clip.start_ms;
+            // The maintained command runner has a 45-second deadline.
+            if (duration > 30_000) return error.UnsupportedMedia;
+            const directory = try std.fs.path.join(a, &.{ root, cache_subdirectory });
+            defer a.free(directory);
+            try std.Io.Dir.cwd().createDirPath(io, directory);
+            var nonce: [16]u8 = undefined;
+            io.random(&nonce);
+            const path = try std.fmt.allocPrint(a, "{s}/video-{s}.part", .{ directory, std.fmt.bytesToHex(nonce, .lower) });
+            defer a.free(path);
+            const staging = try std.Io.Dir.cwd().createFile(io, path, .{ .exclusive = true, .permissions = .fromMode(0o600) });
+            staging.close(io);
+            defer {
+                const protection = io.swapCancelProtection(.blocked);
+                defer _ = io.swapCancelProtection(protection);
+                std.Io.Dir.cwd().deleteFile(io, path) catch {};
+            }
+            const status = try execute(io, a, &.{
+                "curl", "--disable", "--fail", "--silent", "--globoff", "--path-as-is",
+                "--proto", "=https", "--max-time", "40", "--max-filesize",
+                std.fmt.comptimePrint("{d}", .{max_media_bytes}), "--write-out", "%{http_code}",
+                "--output", path, "--", clip.url,
+            });
+            defer a.free(status);
+            if (!std.mem.eql(u8, status, "200") or !try cachePresent(io, path)) return error.MediaActionFailed;
+            try io.checkCancel();
+            var start: [24]u8 = undefined;
+            var length: [24]u8 = undefined;
+            const input_format = if (std.mem.endsWith(u8, clip.url, ".vp9.webm")) "matroska"
+                else if (std.mem.endsWith(u8, clip.url, ".mpeg4.mov")) "mov" else return error.UnsupportedMedia;
+            const output = try std.fmt.allocPrint(a, "{s}.clip.part", .{path});
+            defer a.free(output);
+            const output_file = try std.Io.Dir.cwd().createFile(io, output, .{ .exclusive = true, .permissions = .fromMode(0o600) });
+            output_file.close(io);
+            defer {
+                const protection = io.swapCancelProtection(.blocked);
+                defer _ = io.swapCancelProtection(protection);
+                std.Io.Dir.cwd().deleteFile(io, output) catch {};
+            }
+            // Re-encode with accurate input seeking. The player receives only the extracted clip.
+            const extraction = try execute(io, a, &.{
+                "ffmpeg", "-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file",
+                "-accurate_seek", "-ss", try videoSeconds(&start, clip.start_ms), "-f", input_format, "-i", path,
+                "-t", try videoSeconds(&length, duration), "-map", "0:v:0", "-map", "0:a:0?",
+                "-c:v", "libvpx-vp9", "-c:a", "libopus", "-fs", std.fmt.comptimePrint("{d}", .{max_media_bytes}),
+                "-f", "webm", output,
+            });
+            a.free(extraction);
+            if (!try cachePresent(io, output)) return error.MediaActionFailed;
+            try io.checkCancel();
+            const result = try execute(io, a, &.{
+                "ffplay", "-autoexit", "-loglevel", "error", "-protocol_whitelist", "file", "-f", "matroska", "-i", output,
+            });
+            a.free(result);
+        },
+    }
+}
+
+fn videoSeconds(buffer: []u8, ms: u32) ![]const u8 {
+    return std.fmt.bufPrint(buffer, "{d}.{d:0>3}", .{ ms / 1000, ms % 1000 });
+}
+
 pub fn open(io: std.Io, a: A, root: []const u8, edition_scope: ?[]const u8, file: []const u8, image: bool, mb: usize) !void {
     try openWithCommand(command, io, a, root, edition_scope, file, image, mb);
 }
@@ -888,4 +1008,36 @@ test "canonical image rejects missing and invalid editions before external actio
 
 fn openWithCommandMustRefuseScope(comptime execute: anytype, io: std.Io, a: A, root: []const u8, scope: ?[]const u8) !void {
     try std.testing.expectError(error.InvalidEditionScope, openWithCommand(execute, io, a, root, scope, "needle.jpg", true, 0));
+}
+
+test "terminal video selection separates the elected clip from the source page" {
+    const T = @import("blob_encoder").presentation_types;
+    const allocator = std.testing.allocator;
+    const control: T.VideoControl = .{
+        .width_px = 250, .height_px = 141,
+        .requested = .{ .start_ms = 1000, .end_ms = 4000 },
+        .observed = .{ .start_ms = 1000, .end_ms = 1817 },
+        .poster_url = "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/84/C_dalam_BISINDO.webm/250px-seek%3D1-C_dalam_BISINDO.webm.jpg?utm_source=id.wiktionary.org&utm_campaign=parser",
+        .sources = &.{
+            .{ .url = "https://upload.wikimedia.org/wikipedia/commons/transcoded/8/84/C_dalam_BISINDO.webm/C_dalam_BISINDO.webm.1080p.vp9.webm#t=00:00:01,00:00:01.817", .mime = "video/webm; codecs=\"vp9, opus\"", .transcode_key = "1080p.vp9.webm", .width_px = 1920, .height_px = 1080 },
+            .{ .url = "https://upload.wikimedia.org/wikipedia/commons/transcoded/8/84/C_dalam_BISINDO.webm/C_dalam_BISINDO.webm.240p.vp9.webm#t=00:00:01,00:00:01.817", .mime = "video/webm; codecs=\"vp9, opus\"", .transcode_key = "240p.vp9.webm", .width_px = 426, .height_px = 240 },
+            .{ .url = "https://upload.wikimedia.org/wikipedia/commons/transcoded/8/84/C_dalam_BISINDO.webm/C_dalam_BISINDO.webm.360p.mpeg4.mov#t=00:00:01,00:00:01.817", .mime = "video/quicktime; codecs=\"mp4v\"", .transcode_key = "360p.mpeg4.mov", .width_px = 640, .height_px = 360 },
+            .{ .url = "https://upload.wikimedia.org/wikipedia/commons/transcoded/8/84/C_dalam_BISINDO.webm/C_dalam_BISINDO.webm.480p.vp9.webm#t=00:00:01,00:00:01.817", .mime = "video/webm; codecs=\"vp9, opus\"", .transcode_key = "480p.vp9.webm", .width_px = 854, .height_px = 480 },
+        },
+    };
+    const pair = try videoActions(allocator, control);
+    defer allocator.free(pair.source.source);
+    try std.testing.expectEqualStrings("https://commons.wikimedia.org/wiki/File:C_dalam_BISINDO.webm", pair.source.source);
+    try std.testing.expectEqualStrings("https://upload.wikimedia.org/wikipedia/commons/transcoded/8/84/C_dalam_BISINDO.webm/C_dalam_BISINDO.webm.240p.vp9.webm", pair.play.play.url);
+    try std.testing.expectEqual(@as(u32, 1000), pair.play.play.start_ms);
+    try std.testing.expectEqual(@as(u32, 1817), pair.play.play.end_ms);
+    var malformed = control;
+    malformed.observed.end_ms = malformed.requested.end_ms;
+    try std.testing.expectError(error.InvalidPresentation, videoActions(allocator, malformed));
+}
+
+test "terminal video clock keeps the observed start and delta exactly" {
+    var buffer: [24]u8 = undefined;
+    try std.testing.expectEqualStrings("1.000", try videoSeconds(&buffer, 1000));
+    try std.testing.expectEqualStrings("0.817", try videoSeconds(&buffer, 1817 - 1000));
 }

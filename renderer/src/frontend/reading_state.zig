@@ -13,6 +13,7 @@ pub const Data = struct {
     details: bool = false,
     allow_images: bool = false,
     allow_audio: bool = false,
+    allow_video: bool = false,
     media_cache_mb: usize = 100,
     collapse_pronunciation: bool = true,
     collapse_etymology: bool = true,

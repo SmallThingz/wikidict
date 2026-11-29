@@ -16,6 +16,8 @@ const hieroglyphs = @import("hieroglyph_unicode.zig");
 const A = std.mem.Allocator;
 const table_style_profile = @import("table_style_profile.zig");
 const presentation_types = @import("blob_encoder").presentation_types;
+pub const selected_video_figure = @import("selected_video_figure.zig");
+pub const SelectedVideoFigure = selected_video_figure.Bound;
 pub const citation_state = @import("presentation_citations.zig");
 pub const CitationPlan = citation_state.Plan;
 
@@ -845,6 +847,27 @@ pub fn imageMapNoLinkSource(input: []const u8) ?ImageMapNoLinkSource {
     return null;
 }
 
+
+/// A distinct source operation for the externally elected VIDEO occurrence.
+/// The issuer must join this exact insertion and both complete style states;
+/// image sizing, plain wrapper observations and packet booleans do not grant it.
+pub const VideoFigureStyleOperation = struct {
+    source: []const u8,
+    token: []const u8,
+    caption: []const u8,
+    file: []const u8,
+    selected: SelectedVideoFigure,
+    title: []const u8,
+    namespace_sha256: [32]u8,
+    scope: *const table_style_profile.BoundedTextClassScope,
+    native_parent: Style,
+    native_font: presentation_types.InlineFontSnapshot,
+};
+pub const VideoFigureStyleObservation = struct {
+    profile: *const table_style_profile.Profile,
+    layout: presentation_types.VideoTableLayout.Layout,
+};
+
 pub const FigureStyleOperation = struct {
     layout_kind: table_style_profile.FigureObservedLayoutKind = .table_caption,
     source: []const u8,
@@ -1672,6 +1695,8 @@ pub const FigureSizingSource = struct {
 
     table_containing_direction: ?TableContainingDirectionSource = null,
     table_float_source: ?TableContainingDirectionSource = null,
+    video_figure_style_ctx: ?*const anyopaque = null,
+    resolve_video_figure_style_fn: ?*const fn (?*const anyopaque, A, VideoFigureStyleOperation) A.Error!?VideoFigureStyleObservation = null,
     figure_style_ctx: ?*const anyopaque = null,
     resolve_inline_missing_fn: ?*const fn (?*const anyopaque, A, InlineMissingOperation) A.Error!?InlineMissingObservation = null,
     resolve_figure_style_fn: ?*const fn (?*const anyopaque, A, FigureStyleOperation) A.Error!?FigureStyleObservation = null,
@@ -2363,6 +2388,7 @@ pub const Span = struct {
     audio_control: ?presentation_types.AudioControl = null,
     // Build-time identity of the selected occurrence. Never serialized.
     selected_timed_audio_completion: ?*bool = null,
+    selected_video_completion: ?*bool = null,
     // Build-only proof from isolated attribute parsing; never serialized.
     image_fields_compiled: bool = false,
     // Build-only figure boundary from a recognized nonfloating image option.
@@ -10228,6 +10254,7 @@ pub const Renderer = struct {
     phonos_box_source_owner: ?[]const u8 = null,
     selected_thumbnail_quote_source: ?*const QuoteSourceMap = null,
     selected_timed_audio: ?SelectedTimedAudio = null,
+    selected_video: ?SelectedVideoFigure = null,
     wrapped_heading_source: ?[]const u8=null,
     heading_source: ?[]const u8 = null,
     page_root_wiki_table_openings: ?*std.ArrayList(usize) = null,
@@ -18281,6 +18308,164 @@ pub const Renderer = struct {
             .tooltip_set = true, .flags = .{ .superscript = true } };
         return spans;
     }
+
+    fn selectedVideoUnavailable(self: *const Renderer, stage: []const u8) Error {
+        if (self.context.table_viewport_trace) diagnostics.logLine("presentation selected_video_refusal stage={s}", .{stage});
+        return error.UncompiledPresentation;
+    }
+
+    fn emitSelectedVideoFigure(self: *Renderer, tracked: MissingText, start: usize, end: usize,
+        file_name: []const u8, has_trail: bool, parent: Style) Error!bool
+    {
+        const selected = self.selected_video orelse return false;
+        if (self.context.observe_structure_only) return false;
+        const token = tracked.bytes[start..end];
+        const issued = self.registeredOriginalInterval(token, selected.source) orelse return false;
+        if (issued.ptr != selected.source.ptr or issued.len != selected.source.len) return false;
+        // A selected but unsupported occurrence is a refusal, never the legacy
+        // filename-only media fallback. Completion is marked only by the final
+        // document traversal after the pending Figure has actually been emitted.
+        // Ordinary DIV line-height observation also installs cell_line_context.
+        // Refuse real table/cell ownership, not that generic ancestor observation.
+        if (selected.completed.* or !selected.control.valid() or
+            self.content_root != .parser_output or self.in_reference or self.in_template_literal_scope or
+            self.parsed_pre or self.pre_block or self.poem_depth != 0 or self.figure_caption_depth != 0 or
+            self.inline_image_attribute or self.typed_table_depth != 0 or self.inline_table_boundaries != null or
+            self.table_viewport_cell_source != null or self.retained_cell_body_source != null or
+            (if (self.cell_line_context) |cell| cell.cell_policy_active else false) or self.bidi_scope_depth != 0 or
+            !self.blockMediaEmissionAllowed(parent) or !fixedInlineBoxPlainStyle(parent) or
+            has_trail or tracked.lost_missing_range or tracked.generated_source != null or
+            !ordinaryNormalizationRange(tracked, start, end))
+            return self.selectedVideoUnavailable("occurrence_context");
+        const sizing = self.context.figure_sizing orelse return self.selectedVideoUnavailable("sizing_source");
+        const resolve = sizing.resolve_video_figure_style_fn orelse return self.selectedVideoUnavailable("issuer_callback");
+        const issuer = sizing.video_figure_style_ctx orelse return self.selectedVideoUnavailable("issuer_context");
+        const page = self.pageStyleDomain() orelse return self.selectedVideoUnavailable("page_domain");
+        const domain = self.figureStyleSourceDomain() orelse return self.selectedVideoUnavailable("figure_domain");
+        if (domain.scope != page.scope or domain.selected.ptr != page.source.ptr or
+            domain.selected.len != page.source.len) return self.selectedVideoUnavailable("scope_source_join");
+        const original = self.figureStyleOriginalSlice(domain, token) orelse return self.selectedVideoUnavailable("original_slice");
+        if (!std.mem.eql(u8, original, issued)) return self.selectedVideoUnavailable("original_binding");
+        const original_caption = selected.captionIn(original) catch return self.selectedVideoUnavailable("original_caption");
+        const caption = selected.captionIn(token) catch return self.selectedVideoUnavailable("local_caption");
+        // Initial source domain is a plain caption. It still passes the ordinary
+        // tracked caption compiler below; unsupported markup is not flattened.
+        if (!observedReadyCaptionPlainText(caption)) return self.selectedVideoUnavailable("plain_caption");
+        const file = (try self.resolvedMediaFile(file_name)) orelse return self.selectedVideoUnavailable("resolved_file");
+        if (!std.mem.startsWith(u8, selected.file_action, "File:") or
+            !std.mem.eql(u8, selected.file_action[5..], file) or
+            !selected.control.matchesFile(file)) return self.selectedVideoUnavailable("file_binding");
+        const ns = self.context.namespace_catalog orelse return self.selectedVideoUnavailable("namespace");
+        const native_font = self.fixedInlineBoxNativeFont(self.bodyFormattingStyle(parent)) orelse
+            return self.selectedVideoUnavailable("native_parent_font");
+        const operation: VideoFigureStyleOperation = .{
+            .source = page.source, .token = original, .caption = original_caption,
+            .file = file, .selected = selected, .title = self.context.title,
+            .namespace_sha256 = ns.source_sha256, .scope = page.scope,
+            .native_parent = parent, .native_font = native_font,
+        };
+        const source_image = try self.a.dupe(u8, page.source);
+        const token_image = try self.a.dupe(u8, token);
+        const scope_image = page.scope.*;
+        const namespace_image = ns.source_sha256;
+        const title_image = try self.a.dupe(u8, self.context.title);
+        const control_image = try std.json.Stringify.valueAlloc(self.a, selected.control, .{});
+        const observed = (try resolve(issuer, self.a, operation)) orelse return self.selectedVideoUnavailable("issuer_refused");
+        if (observed.profile != self.context.table_styles or
+            !presentation_types.validVideoTableWireLayout(observed.layout))
+            return self.selectedVideoUnavailable("layout");
+        const layout_image = try std.json.Stringify.valueAlloc(self.a, observed.layout, .{});
+        const caption_tracked = try missingSlice(self.a, tracked, caption);
+        if (!QuoteSourceMap.cleanLocal(caption_tracked)) return self.selectedVideoUnavailable("caption_tracking");
+        var caption_blocks: ?[]const Block = null;
+        // Table10 owns the complete caption font in each layout state.
+        // The ordinary literal leaf must inherit that owner at read time;
+        // the enclosing body font is not a second caption authority.
+        const caption_spans = capture_caption: {
+            const body_font = self.body_language_direction;
+            self.body_language_direction = null;
+            defer self.body_language_direction = body_font;
+            break :capture_caption try self.captureMediaCaption(caption, .{
+            .mode = .spans, .tracked = caption_tracked, .style = .{}, .figure_blocks = &caption_blocks,
+            // Same maintained caption path used for a complete observed plain
+            // leaf. The dedicated issuer owns its DOM text and complete CSS;
+            // observedReadyCaptionPlainText above excludes parse-time effects.
+                .observed_literal_text = true,
+            });
+        };
+        // TSP's current caption graph is text-only. Do not accept a compiler
+        // action/style side effect that its observed leaf inventory cannot own.
+        if (caption_blocks != null or caption_spans.len == 0) return self.selectedVideoUnavailable("caption_shape");
+        for (caption_spans) |span| {
+            var plain_span: Span = .{ .text = span.text };
+            plain_span.provenance = span.provenance;
+            if (span.provenance != .parsed or !sameFigurePreparationValue(span, plain_span))
+                return self.selectedVideoUnavailable("caption_span");
+        }
+        if (!std.mem.eql(u8, try plainText(self.a, caption_spans), caption))
+            return self.selectedVideoUnavailable("caption_text");
+        const current = self.pageStyleDomain() orelse return self.selectedVideoUnavailable("current_page");
+        if (current.scope != page.scope or current.source.ptr != page.source.ptr or
+            current.source.len != page.source.len or
+            !sameFigurePreparationValue(scope_image, page.scope.*) or
+            !std.meta.eql(namespace_image, ns.source_sha256) or
+            !std.mem.eql(u8, source_image, page.source) or !std.mem.eql(u8, token_image, token) or
+            !std.mem.eql(u8, control_image, try std.json.Stringify.valueAlloc(self.a, selected.control, .{})) or
+            selected.completed.*) return self.selectedVideoUnavailable("current_source_snapshot");
+        const active_sizing = self.context.figure_sizing orelse return self.selectedVideoUnavailable("current_sizing");
+        const active_selected = self.selected_video orelse return self.selectedVideoUnavailable("current_selected");
+        if (active_sizing.video_figure_style_ctx != issuer or active_sizing.resolve_video_figure_style_fn != resolve or
+            active_selected.source.ptr != selected.source.ptr or active_selected.source.len != selected.source.len or
+            active_selected.completed != selected.completed or
+            !std.mem.eql(u8, active_selected.file_action, selected.file_action) or
+            !std.mem.eql(u8, title_image, self.context.title) or
+            !std.mem.eql(u8, control_image, try std.json.Stringify.valueAlloc(self.a, active_selected.control, .{})))
+            return self.selectedVideoUnavailable("current_binding");
+        const reissued = (try resolve(issuer, self.a, operation)) orelse return self.selectedVideoUnavailable("issuer_requery");
+        if (reissued.profile != observed.profile or
+            !std.mem.eql(u8, layout_image, try std.json.Stringify.valueAlloc(self.a, reissued.layout, .{})) or
+            !std.mem.eql(u8, source_image, page.source) or !std.mem.eql(u8, token_image, token) or
+            !std.mem.eql(u8, control_image, try std.json.Stringify.valueAlloc(self.a, selected.control, .{})))
+            return self.selectedVideoUnavailable("requery_snapshot");
+        const final_page = self.pageStyleDomain() orelse return self.selectedVideoUnavailable("final_page");
+        const final_sizing = self.context.figure_sizing orelse return self.selectedVideoUnavailable("final_sizing");
+        const final_selected = self.selected_video orelse return self.selectedVideoUnavailable("final_selected");
+        if (final_page.scope != page.scope or final_page.source.ptr != page.source.ptr or
+            final_page.source.len != page.source.len or
+            !sameFigurePreparationValue(scope_image, page.scope.*) or
+            !std.meta.eql(namespace_image, ns.source_sha256) or self.context.namespace_catalog != ns or
+            self.context.table_styles != observed.profile or
+            final_sizing.video_figure_style_ctx != issuer or final_sizing.resolve_video_figure_style_fn != resolve or
+            final_selected.source.ptr != selected.source.ptr or final_selected.source.len != selected.source.len or
+            final_selected.completed != selected.completed or selected.completed.* or
+            !std.mem.eql(u8, title_image, self.context.title) or
+            !std.mem.eql(u8, final_selected.file_action, selected.file_action) or
+            !std.mem.eql(u8, control_image, try std.json.Stringify.valueAlloc(self.a, final_selected.control, .{})))
+            return self.selectedVideoUnavailable("final_binding");
+        const action: Span = .{ .kind = .link, .text = try self.a.dupe(u8, file),
+            .target = try self.a.dupe(u8, selected.file_action),
+            .selected_video_completion = selected.completed };
+        const zero: presentation_types.StyleLength = .{ .unit = .px, .value = 0 };
+        const figure = try self.a.create(Figure);
+        figure.* = .{
+            .content = .{ .video = .{ .action = action, .control = selected.control,
+                .layout = .{ .table = reissued.layout } } },
+            .caption = caption_spans, .format = .thumbnail, .placement = .none, .clear = .none,
+            .margins = .all(zero), .image_insets = .all(zero), .caption_padding = .all(zero),
+            .caption_font_scale = 1, .caption_line_height = zero,
+            .frame_background = .{ .kind = .transparent }, .frame_border = .{ .kind = .none },
+            .image_background = .{ .kind = .transparent }, .image_border = .{ .kind = .none },
+            .caption_foreground = .{ .kind = .transparent }, .caption_background = .{ .kind = .transparent },
+        };
+        if (!presentation_types.validVideoFigureContent(figure.content.video) or
+            !presentation_types.validVideoTableCarrier(figure.*))
+            return self.selectedVideoUnavailable("carrier");
+        var owner = action;
+        owner.pending_figure = figure;
+        try self.spans.append(self.a, owner);
+        return true;
+    }
+
     fn emitSelectedTimedAudio(self: *Renderer, tracked: MissingText, start: usize, end: usize,
         file_name: []const u8, options: []const u8, has_trail: bool, style: Style, media_style: Style) Error!bool
     {
@@ -20355,6 +20540,9 @@ pub const Renderer = struct {
                 switch (figure.content) {
                     .image => if (content_span.image == null or content_span.text.len != 0) return self.figureUnavailable(),
                     .missing => if (content_span.image != null or content_span.text.len == 0 or figure.map_fallback != null) return self.figureUnavailable(),
+                    .video => if (!presentation_types.validVideoFigureContent(figure.content.video) or figure.map_fallback != null or
+                        (figure.content.video.layout != null and !presentation_types.validVideoTableCarrier(figure)))
+                        return self.figureUnavailable(),
                 }
                 if (!self.spend()) return error.RenderLimit;
                 try parts.append(self.a, .{ .kind = .figure, .figure = figure });
@@ -42414,6 +42602,8 @@ pub const Renderer = struct {
                         // Latch before every context-dependent File choice or
                         // attribute fallback. Unsupported potential block media
                         // cannot escape a page-wide Ready delegation obligation.
+                        if (token.link_has_pipe and try self.emitSelectedVideoFigure(prepared_missing,
+                            token_start, it.cursor - trail.len, file_name, trail.len != 0, s)) continue;
                         const block_ready_owed = try self.closedReadyBlockMediaOwed(input[token_start .. it.cursor - trail.len]);
                         const block_potential = self.potentialBlockMediaOptions(if (token.link_has_pipe) token.text else "", file_name);
                         if (self.inline_image_attribute) {
@@ -92386,6 +92576,7 @@ const FigureProducerTest = struct {
     fn countFigure(figure: anytype) anyerror!usize {
         try std.testing.expect(presentation_types.validFigureGeometry(figure));
         switch (figure.content) {
+            .video => |video| try std.testing.expect(presentation_types.validVideoFigureContent(video)),
             .image => |image| try std.testing.expect(image.span.image != null),
             .missing => |missing| {
                 try std.testing.expect(presentation_types.validMissingFigureContent(missing));
@@ -143993,4 +144184,151 @@ test "ID c plain interwiki paint refuses foreign ownership namespace labels font
         try std.testing.expect((try ordinaryInterwikiPaintSourceAlloc(a, &ns, bad, bad, .{})) == null);
     var no_map = try NS.Registry.init(a, NS.english_test_fixture); defer no_map.deinit();
     try std.testing.expect((try ordinaryInterwikiPaintSourceAlloc(a, &no_map, source, source, .{})) == null);
+}
+
+const SelectedVideoEmitterTest = struct {
+    const filename = "C dalam BISINDO.webm";
+    const token = "[[File:" ++ filename ++ "|thumb|250px|start=1|end=4|Caption]]";
+    // Synthetic issuer plumbing fixture. It supplies no retained c authority.
+    const Owner = struct {
+        source: []u8, profile: *const table_style_profile.Profile,
+        scope: *const table_style_profile.BoundedTextClassScope,
+        ns: [32]u8, token_start: usize = 0, calls: usize = 0, refuse: bool = false, mutate: bool = false,
+    };
+    fn control() presentation_types.VideoControl {
+        return .{
+            .width_px = 250, .height_px = 141,
+            .requested = .{ .start_ms = 1000, .end_ms = 4000 },
+            .observed = .{ .start_ms = 1000, .end_ms = 1817 },
+            .poster_url = "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/84/C_dalam_BISINDO.webm/250px-seek%3D1-C_dalam_BISINDO.webm.jpg?utm_source=id.wiktionary.org&utm_campaign=parser",
+            .sources = &.{.{
+                .url = "https://upload.wikimedia.org/wikipedia/commons/transcoded/8/84/C_dalam_BISINDO.webm/C_dalam_BISINDO.webm.240p.vp9.webm#t=00:00:01,00:00:01.817",
+                .mime = "video/webm; codecs=\"vp9, opus\"", .transcode_key = "240p.vp9.webm",
+                .width_px = 426, .height_px = 240,
+            }},
+        };
+    }
+    fn resolve(raw: ?*const anyopaque, _: A, operation: VideoFigureStyleOperation) A.Error!?VideoFigureStyleObservation {
+        const owner: *Owner = @ptrCast(@alignCast(@constCast(raw orelse return null)));
+        owner.calls += 1;
+        if (owner.refuse or operation.source.ptr != owner.source.ptr or operation.source.len != owner.source.len or
+            operation.token.ptr != owner.source[owner.token_start..].ptr or operation.token.len != token.len or
+            !std.mem.eql(u8, operation.token, token) or !std.mem.eql(u8, operation.caption, "Caption") or
+            !std.mem.eql(u8, operation.file, filename) or !std.mem.eql(u8, operation.title, "synthetic-video") or
+            operation.scope != owner.scope or !std.meta.eql(operation.namespace_sha256, owner.ns) or
+            operation.native_font.font_scale != 1 or operation.native_font.font_scale_basis != .normal_body or
+            !operation.native_font.font_normalized or operation.native_font.font_family == null)
+            return null;
+        if (owner.mutate) owner.source[owner.source.len - 3] = 'x';
+        return .{ .profile = owner.profile, .layout = presentation_types.VideoTableTest.layout() };
+    }
+    fn parent() Style {
+        return .{ .font_scale = 1, .font_scale_basis = .normal_body, .font_scale_set = true,
+            .font_features = .normal, .font_family = .sans_serif, .language = "id", .direction = "ltr" };
+    }
+    fn renderer(a: A, owner: *Owner, ns: *@import("namespace_registry").Registry, completed: *bool) Renderer {
+        var sizing = FigureProducerTest.sizing_source;
+        sizing.video_figure_style_ctx = owner; sizing.resolve_video_figure_style_fn = resolve;
+        sizing.text_class_scope = .{ .source = owner.source, .scope = owner.scope };
+        return .{ .a = a, .context = .{
+            .title = "synthetic-video", .namespace_catalog = ns, .table_styles = owner.profile,
+            .figure_sizing = sizing, .external_links_prepared = true, .table_viewport_trace = true,
+        }, .content_root = .parser_output, .bounded_text_class_scope = owner.scope,
+            .bounded_text_class_source = owner.source,
+            .selected_video = .{ .source = owner.source[owner.token_start..][0..token.len], .file_action = "File:" ++ filename,
+                .control = control(), .completed = completed } };
+    }
+};
+
+test "selected video ordinary Figure emission keeps source File caption and distinct clips through DPRb" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try FigureProducerTest.namespaces(a, false);
+    var profile = try table_style_profile.parseAlloc(a, "");
+    var root: table_style_profile.TextElement = .{ .tag = "div" };
+    var scope: table_style_profile.BoundedTextClassScope = .{
+        .root_tag = "div", .root_classes = "", .subtree_classes = "",
+        .complete_ancestor_class_superset = "", .page_styles = &profile, .page_style_root = &root,
+    };
+    const prefix = "Introductory text.\n\n";
+    const fixtures = [_]struct { source: []const u8, token_start: usize }{
+        .{ .source = SelectedVideoEmitterTest.token, .token_start = 0 },
+        .{ .source = prefix ++ SelectedVideoEmitterTest.token ++ "\n\nFollowing text.", .token_start = prefix.len },
+    };
+    for (fixtures) |fixture| {
+        const source = try a.dupe(u8, fixture.source);
+        var owner: SelectedVideoEmitterTest.Owner = .{ .source = source, .profile = &profile, .scope = &scope, .ns = ns.source_sha256, .token_start = fixture.token_start };
+        var completed = false;
+        var renderer = SelectedVideoEmitterTest.renderer(a, &owner, &ns, &completed);
+        const blocks = try renderer.renderBodyWithLanguageDirection(source, SelectedVideoEmitterTest.parent());
+        const figure = try FigureProducerTest.find(blocks);
+        try std.testing.expectEqual(@as(usize, 1), try FigureProducerTest.countFigures(blocks));
+        try std.testing.expect(figure.content == .video and figure.content.video.layout != null);
+        try std.testing.expectEqualStrings("File:" ++ SelectedVideoEmitterTest.filename, figure.content.video.action.target);
+        try std.testing.expectEqualStrings("Caption", try plainText(a, figure.caption));
+        for (figure.caption) |span| {
+            try std.testing.expect(span.font_scale == null and span.font_family == null and
+                span.font_features == null and span.inline_style == null);
+        }
+        if (fixture.token_start != 0) {
+            var ordinary_text: usize = 0;
+            for (blocks) |block| {
+                if (block.figure != null) continue;
+                for (block.spans) |span| if (std.mem.trim(u8, span.text, " \t\r\n").len != 0) {
+                    ordinary_text += 1;
+                    try std.testing.expect(span.font_scale == 1 and span.font_features == .normal);
+                    try std.testing.expect(presentation_types.sameFontFamilyRequest(span.font_family, .sans_serif));
+                };
+            }
+            try std.testing.expect(ordinary_text >= 2);
+        }
+        try std.testing.expectEqual(@as(u32, 4000), figure.content.video.control.requested.end_ms);
+        try std.testing.expectEqual(@as(u32, 1817), figure.content.video.control.observed.end_ms);
+        try std.testing.expectEqual(@as(usize, 0), renderer.media.items.len);
+        try std.testing.expect(!completed and figure.content.video.action.selected_video_completion == &completed);
+        try std.testing.expectEqual(@as(usize, 2), owner.calls);
+        const bytes = try CenteredImageTest.encoded(a, &renderer, blocks);
+        try std.testing.expectEqualStrings("DPRb", bytes[0..4]);
+        const codec = @import("blob_encoder").presentation_codec;
+        const stored = try codec.decodeAlloc(a, bytes, "video", .language, .{ .code = "id", .heading = "Indonesian" });
+        try std.testing.expectEqualSlices(u8, bytes, try codec.encodeAlloc(a, stored));
+    }
+}
+
+test "selected video issuer refusal mutation and unowned context cannot fall through to file-only success" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try FigureProducerTest.namespaces(a, false);
+    var profile = try table_style_profile.parseAlloc(a, "");
+    var root: table_style_profile.TextElement = .{ .tag = "div" };
+    var scope: table_style_profile.BoundedTextClassScope = .{
+        .root_tag = "div", .root_classes = "", .subtree_classes = "",
+        .complete_ancestor_class_superset = "", .page_styles = &profile, .page_style_root = &root,
+    };
+    for (0..5) |case| {
+        const source = try a.dupe(u8, SelectedVideoEmitterTest.token);
+        var owner: SelectedVideoEmitterTest.Owner = .{
+            .source = source, .profile = &profile, .scope = &scope, .ns = ns.source_sha256,
+            .refuse = case == 0, .mutate = case == 1,
+        };
+        var completed = false;
+        var renderer = SelectedVideoEmitterTest.renderer(a, &owner, &ns, &completed);
+        var hints: SemanticHints = .{ .figure_blocks = true };
+        renderer.semantic_capture = &hints; renderer.body_depth = 1;
+        if (case == 2) renderer.in_reference = true;
+        if (case == 3) renderer.context.figure_sizing.?.resolve_video_figure_style_fn = null;
+        if (case == 4) renderer.selected_video.?.control.requested.end_ms = 3999;
+        try std.testing.expectError(error.UncompiledPresentation,
+            renderer.emitSelectedVideoFigure(MissingText.untracked(source), 0, source.len,
+                SelectedVideoEmitterTest.filename, false, SelectedVideoEmitterTest.parent()));
+        try std.testing.expect(renderer.spans.items.len == 0 and renderer.media.items.len == 0 and !completed);
+    }
+    const source = try a.dupe(u8, SelectedVideoEmitterTest.token);
+    const detached = try a.dupe(u8, source);
+    var owner: SelectedVideoEmitterTest.Owner = .{ .source = source, .profile = &profile, .scope = &scope, .ns = ns.source_sha256 };
+    var completed = false;
+    var renderer = SelectedVideoEmitterTest.renderer(a, &owner, &ns, &completed);
+    try std.testing.expect(!try renderer.emitSelectedVideoFigure(MissingText.untracked(detached), 0, detached.len,
+        SelectedVideoEmitterTest.filename, false, SelectedVideoEmitterTest.parent()));
+    try std.testing.expect(owner.calls == 0 and renderer.spans.items.len == 0 and !completed);
 }
