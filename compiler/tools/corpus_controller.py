@@ -2439,8 +2439,12 @@ def selected_phase_editions(editions, phase, defer_english=False, manifest=None)
         require(len(editions) == len(set(editions)) and isinstance(manifest, dict)
                 and isinstance(manifest.get('files'), list), 'All-edition scheduling requires the selected manifest')
         from build_wiktionaries import smallest_first_group_key
-        groups = [(edition, [item for item in manifest['files'] if item['wiki'] == edition]) for edition in editions]
-        selected = [edition for edition, items in sorted(groups, key=smallest_first_group_key)]
+        groups = {edition: [] for edition in editions}
+        for item in manifest['files']:
+            group = groups.get(item['wiki'])
+            if group is not None:
+                group.append(item)
+        selected = [edition for edition, items in sorted(groups.items(), key=smallest_first_group_key)]
     else:
         selected = list(PILOT) if phase == 'pilot' else [x for x in edition_order(editions) if x not in PILOT]
     return [x for x in selected if not (defer_english and x == 'enwiktionary')]
