@@ -3238,13 +3238,13 @@ def resolve_language_message_snapshot_options(root, edition, date, namespace, sn
         return verified(generation)
 
 
-def resolve_edition_snapshot_options(manifest, groups, downloads, overrides=None, *, workspace=None, metadata_network='offline', figure_reuse_batches=(), language_message_api_sources=None, exact_snapshot_selection=False, _figure_raw_storage=None, _staged_capture=None):
+def resolve_edition_snapshot_options(manifest, groups, downloads, overrides=None, *, workspace=None, metadata_network='offline', figure_reuse_batches=(), language_message_api_sources=None, exact_snapshot_selection=False, _figure_raw_storage=None, _staged_capture=None, input_failures=None):
     """Resolve each edition independently; never reuse another edition's captures."""
     workspace=PROJECT if workspace is None else workspace
     if metadata_network not in ('offline', 'allow'):
         raise ValueError('Invalid metadata network policy')
-    captures=manifest.get('auxiliary_capture_roots',{})
-    if not isinstance(captures,dict):raise ValueError('Invalid auxiliary capture roots')
+    capture_roots=manifest.get('auxiliary_capture_roots',{})
+    if not isinstance(capture_roots,dict):raise ValueError('Invalid auxiliary capture roots')
     derived_paths=derived_registry_paths(manifest,downloads)
     records=manifest.get('language_registries',[])
     if not isinstance(records,list):raise ValueError('Invalid language registry inventory')
@@ -3261,11 +3261,11 @@ def resolve_edition_snapshot_options(manifest, groups, downloads, overrides=None
         if all(name in (overrides or {}) for name in names):
             return {}
         return discover_auxiliary_generation(root, directory, names, edition, date)
-    for edition,date in groups:
+    def resolve_one(edition, date):
         with build_phase(edition,date,'selected_snapshot_resolution',scope='pre_edition'):
             snapshots={}
             captured=(_staged_capture[1] if _staged_capture is not None and _staged_capture[0]==edition
-                      else captures.get(edition))
+                      else capture_roots.get(edition))
             if captured is not None:
                 if not isinstance(captured,str) or Path(captured).is_absolute() or '..' in Path(captured).parts:raise ValueError('Unsafe auxiliary capture root')
                 root=(workspace/captured).resolve(strict=True)
@@ -3393,7 +3393,7 @@ def resolve_edition_snapshot_options(manifest, groups, downloads, overrides=None
                         raise ValueError('Stored Figure gzip selection changed during validation')
             else:
                 verified_auxiliary_hashes(snapshots, edition, date, captured_selection=selection)
-            result[(edition,date)]={'auxiliary_snapshots':snapshots}
+            options={'auxiliary_snapshots':snapshots}
             if captured is not None:
                 triple=[root/name for name in ('interwiki-map.tsv','interwiki-map.raw.json','interwiki-map.provenance.json')]
                 present=[p.exists() or p.is_symlink() for p in triple]
@@ -3405,7 +3405,16 @@ def resolve_edition_snapshot_options(manifest, groups, downloads, overrides=None
                 interwiki=read_small_json(root/'interwiki-map.provenance.json')
                 if interwiki.get('raw_sha256')!=capture['artifacts']['namespace-siteinfo.raw.json'] or interwiki.get('retrieved_utc')!=capture.get('retrieved_utc') or interwiki.get('source_url')!=capture.get('siteinfo_source_url') or interwiki.get('kind')!='current-siteinfo-interwikimap' or 'dump_date' not in interwiki:raise ValueError('Interwiki API observation mismatch')
                 if interwiki.get('tsv_bytes')!=path.stat().st_size or interwiki.get('raw_bytes')!=(root/'interwiki-map.raw.json').stat().st_size:raise ValueError('Interwiki artifact size mismatch')
-                result[(edition,date)]['interwiki_snapshot']=path
+                options['interwiki_snapshot']=path
+            return options
+
+    for key in groups:
+        try:
+            result[key] = resolve_one(*key)
+        except (ValueError, OSError) as error:
+            if input_failures is None:
+                raise
+            input_failures[key] = str(error)
     return result
 
 
@@ -11167,7 +11176,7 @@ def build_groups(groups, downloads, output, zig, threads, jobs, expansion_worker
     if type(adaptive_workers) is not bool or (adaptive_workers and (cpu_admission!='load' or expansion_workers is not None or llvm_workers is not None)):
         raise ValueError('Automatic worker reduction requires load admission and implicit expansion workers')
     if cpu_admission=='affinity':validate_affinity_workers(threads,jobs,expansion_workers,llvm_workers)
-    pending=sorted(groups.items(), key=smallest_first_group_key)
+    pending=deque(sorted(groups.items(), key=smallest_first_group_key))
     failures=[]
     admission_workers=threads if expansion_workers is None or expansion_workers>MAX_PIPELINE_WORKERS else max(threads,expansion_workers)
     admission_workers=max(admission_workers,llvm_workers or threads)
@@ -11188,7 +11197,7 @@ def build_groups(groups, downloads, output, zig, threads, jobs, expansion_worker
                     break
                 if admission_deadline is not None and time.monotonic() >= admission_deadline:
                     break
-                key,group=pending.pop(0)
+                key,group=pending.popleft()
                 options={}
                 options.update(shard_page_options(shard_pages))
                 if reviewed_nonlexical_review is not None:options['reviewed_nonlexical_review']=reviewed_nonlexical_review
@@ -11560,7 +11569,10 @@ def run_main(p, a, resources):
     if a.staged_input_root is not None: options['staged_input_root']=a.staged_input_root.absolute()
     if a.extraction_cache_root is not None: options['extraction_cache_root']=a.extraction_cache_root.absolute()
     if a.interwiki_map_snapshot: options['interwiki_snapshot']=a.interwiki_map_snapshot.resolve()
+    input_failures = {}
     snapshot_options = {}
+    if len(groups) > 1:
+        snapshot_options['input_failures'] = input_failures
     if figure_raw_storage:
         snapshot_options['_figure_raw_storage'] = figure_raw_storage
     if staged_capture is not None:
@@ -11600,12 +11612,20 @@ def run_main(p, a, resources):
     # The maintained checkout's normal build recipe embeds this authority.
     # An external tooling projection is not evidence for a historical Writer.
     ordinary_source_root=(PROJECT if _PYTHON_TOOLING is None and PROJECT==_script_source_root() else None)
-    try:
-        for value in options['edition_options'].values():
-            registry=value.get('auxiliary_snapshots',{}).get('language-registry')
-            if registry is not None:
-                validate_writer_reviewed_alias_markers(registry,retained_roles,ordinary_source_root=ordinary_source_root)
-    except (ValueError,OSError) as error:p.error(str(error))
+    for key, value in options['edition_options'].items():
+        registry = value.get('auxiliary_snapshots', {}).get('language-registry')
+        if registry is not None:
+            try:
+                validate_writer_reviewed_alias_markers(registry, retained_roles, ordinary_source_root=ordinary_source_root)
+            except (ValueError, OSError) as error:
+                if len(groups) == 1:
+                    p.error(str(error))
+                input_failures[key] = str(error)
+    if input_failures:
+        groups = {key: group for key, group in groups.items() if key not in input_failures}
+        for key, reason in input_failures.items():
+            options['edition_options'].pop(key, None)
+            print(f'FAILED {key}: {reason}', flush=True)
     if retained_roles is not None:
         for value in options['edition_options'].values():value['retained_roles']=retained_roles
     if a.interwiki_map_snapshot:
@@ -11616,7 +11636,8 @@ def run_main(p, a, resources):
         except (ValueError,OSError) as error:p.error(str(error))
     failures=build_groups(groups,a.downloads.resolve(),a.output.resolve(),a.zig,a.threads,a.jobs,
                           None if a.expansion_workers is None else expansion_workers,**options,**shard_page_options(a.shard_pages))
-    if failures:raise SystemExit(f'{len(failures)} editions failed or were not started; no incomplete editions were published')
+    if failures or input_failures:
+        raise SystemExit(f'{len(failures) + len(input_failures)} editions failed or were not started; no incomplete editions were published')
 def cli():
     from build_resource_limits import ContainmentUnavailable, inside_envelope, inside_watchdog, supervise, supervise_watchdog
     try:
