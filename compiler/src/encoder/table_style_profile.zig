@@ -8292,6 +8292,11 @@ const ContainerSelector = struct {
     }
 
     fn match(self: @This(), element: *const TextElement) ContainerSelectorMatch {
+        // A captured physical subject with a complete ancestor inventory can
+        // also rule out the exact inner-control pseudo on a non-control host.
+        if (self.control_pseudo_host and element.physical_ancestry_complete and
+            element.complete_ancestor_classes != null and element.complete_ancestor_ids != null and
+            knownNonControlHost(element.tag)) return .no;
         if (self.adjacent_sibling) |adjacent| if (element.source_sibling_scope) |scope| {
             if (!adjacent.subject.matches(element)) return .no;
             const source = element.source_sibling_source orelse return .unknown;
@@ -8403,6 +8408,12 @@ fn containerViewportGroup(prelude: []const u8, parent: ContainerViewportConditio
 pub const ObservedLiteralScreenBox = struct {
     box: ContainerResolution,
     table_collapse: ?BorderCollapseState,
+};
+
+pub const IndexedArticleBox = struct {
+    source: []const u8,
+    opening: []const u8,
+    geometry: types.ContainerStyle,
 };
 
 pub const ContainerResolution = struct {
@@ -9848,6 +9859,7 @@ pub const Profile = struct {
     // Selected views borrow both this immutable page profile and their global
     // parent. No selected view owns or deinitializes either arena.
     page_style_parent: ?*const Profile = null,
+    indexed_article_box: ?IndexedArticleBox = null,
     custom_properties: ?*const CustomProfile = null,
     arena: std.heap.ArenaAllocator,
     sources: []const SourceRange = &.{},
@@ -16720,7 +16732,13 @@ pub fn intersectCustomEnvironmentsAlloc(a: std.mem.Allocator, left: CustomEnviro
     return .{ .values = try values.toOwnedSlice(a), .complete = complete };
 }
 pub const CustomElement = struct { tag: []const u8, classes: []const u8 = "", id: []const u8 = "", root: bool = false, inline_css: []const u8 = "" };
-pub const CustomContext = struct { dark: ?bool = null, ancestors: []const CustomElement };
+pub const CustomContext = struct {
+    dark: ?bool = null,
+    ancestors: []const CustomElement,
+    // The issuer matched every opening to the live parser-root stack.
+    // Used solely to rule out absent required ancestor classes.
+    ancestor_path_complete: bool = false,
+};
 const CustomRule = struct { selector: DisplaySelector, root_only: bool, root_predicate_unresolved: bool = false, css: []const u8, order: u32 };
 const CustomWinner = struct { name: []const u8, raw: []const u8, unknown: bool, priority: Priority, state: enum { fresh, visiting, done } = .fresh, cyclic: bool = false, value: CustomValue = .unknown };
 pub const CustomProfile = struct {
@@ -16740,6 +16758,12 @@ pub const CustomProfile = struct {
     }
 
     pub fn element(self: *const CustomProfile, a: std.mem.Allocator, parent: CustomEnvironment, element_value: CustomElement, inline_css: []const u8) !CustomEnvironment {
+        return self.elementWithAncestors(a, parent, element_value, inline_css, null);
+    }
+
+    fn elementWithAncestors(self: *const CustomProfile, a: std.mem.Allocator, parent: CustomEnvironment,
+        element_value: CustomElement, inline_css: []const u8, ancestors: ?[]const CustomElement) !CustomEnvironment
+    {
         var winners: std.ArrayList(CustomWinner) = .empty;
         defer winners.deinit(a);
         var complete = parent.complete and !self.is_opaque;
@@ -16748,6 +16772,13 @@ pub const CustomProfile = struct {
             if (rule.selector.tag) |tag| if (!std.ascii.eqlIgnoreCase(tag, element_value.tag)) continue;
             if (rule.selector.id) |id| if (!std.mem.eql(u8, id, element_value.id)) continue;
             for (rule.selector.classes) |required| if (!Profile.hasClass(element_value.classes, self.classes[required])) continue :rules;
+            if (ancestors) |path| {
+                for (rule.selector.necessary_ancestor_classes) |required| {
+                    for (path) |ancestor| {
+                        if (Profile.hasClass(ancestor.classes, required)) break;
+                    } else continue :rules;
+                }
+            }
             try customDeclarations(a, &winners, rule.css, rule.selector.uncertain, .{ .specificity = rule.selector.specificity, .order = rule.order }, &complete);
         }
         try customDeclarations(a, &winners, inline_css, false, .{ .inline_style = true, .order = max_rules * 1024 }, &complete);
@@ -17001,7 +17032,8 @@ pub fn attachCustomProperties(profile: *Profile, sources: []const Source, contex
     var environment: CustomEnvironment = .{ .complete = !builder.is_opaque };
     for (context.ancestors, 0..) |element_value, i| {
         if (i != 0 and element_value.root) return error.InvalidStyleProfile;
-        environment = try result.element(a, environment, element_value, element_value.inline_css);
+        const ancestors = if (context.ancestor_path_complete) context.ancestors[0..i] else null;
+        environment = try result.elementWithAncestors(a, environment, element_value, element_value.inline_css, ancestors);
     }
     result.root_environment = environment;
     profile.custom_properties = result;
@@ -36138,6 +36170,7 @@ pub fn resolveObservedRichInlineLinkOwnerStyleWithScripts(a: std.mem.Allocator, 
 }
 
 const ObservedStyleInventoryData = struct {
+    indexed_article_box: ?IndexedArticleBox,
     reading_target: ReadingTarget,
     notice_icon_alignment: ?types.CellTextAlign,
     selected_root_per_body: ?f32,
@@ -36191,7 +36224,7 @@ fn observedStyleInventoryData(styles: *const Profile) ObservedStyleInventoryData
             if (!@hasField(ObservedStyleInventoryData, name)) @compileError("Profile semantic field missing from inventory snapshot");
         }
     }
-    return .{ .reading_target = styles.reading_target, .notice_icon_alignment = styles.notice_icon_alignment, .selected_root_per_body = styles.selected_root_per_body,
+    return .{ .indexed_article_box = styles.indexed_article_box, .reading_target = styles.reading_target, .notice_icon_alignment = styles.notice_icon_alignment, .selected_root_per_body = styles.selected_root_per_body,
         .selected_phonos = styles.selected_phonos,
         .selected_terms = styles.selected_terms,
         .selected_descriptions = styles.selected_descriptions,
@@ -36236,6 +36269,11 @@ pub const ObservedStyleInventorySnapshot = struct {
                 const prior = @field(self.original, name); const value = @field(present, name);
                 if (prior.ptr != value.ptr or prior.len != value.len) return false;
             }
+        }
+        if (self.original.indexed_article_box) |prior| {
+            const value = present.indexed_article_box orelse return false;
+            if (prior.source.ptr != value.source.ptr or prior.source.len != value.source.len or
+                prior.opening.ptr != value.opening.ptr or prior.opening.len != value.opening.len) return false;
         }
         if (self.original.custom_data) |prior| {
             const value = present.custom_data orelse return false;

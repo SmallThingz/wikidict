@@ -1552,11 +1552,19 @@ fn bindFragmentSourceElements(renderer: *compiler.Renderer, fragment: SourceFrag
     renderer.selected_thumbnail_binding = null;
     renderer.table_direction_binding = null;
     renderer.container_disclosure_binding = null;
+    renderer.indexed_article_box_binding = null;
     if (fragmentContentRoot(fragment, tracked) != .parser_output) return;
     const range = fragment.parser_output_range.?;
     const projection = range.source_element_projection orelse return;
-    if (projection.prepared.ptr == range.page.ptr and projection.prepared.len == range.page.len)
+    if (projection.prepared.ptr == range.page.ptr and projection.prepared.len == range.page.len) {
         bindContainerDisclosureProjection(renderer, projection, tracked, range.start);
+        if (renderer.context.table_styles) |styles| if (styles.indexed_article_box) |box| {
+            const original = projection.original;
+            if (original.bytes.ptr == box.source.ptr and original.bytes.len == box.source.len and
+                !tracked.unknown and !original.unknown and std.mem.eql(u8, tracked.bytes, fragment.source))
+                renderer.indexed_article_box_binding = .{ .projection = projection, .owner = tracked, .page_start = range.start };
+        };
+    }
     if (renderer.context.local_link_targets) |selected| {
         if (projection.prepared.ptr == range.page.ptr and projection.prepared.len == range.page.len and
             projection.original.bytes.ptr == selected.source.ptr and projection.original.bytes.len == selected.source.len and
