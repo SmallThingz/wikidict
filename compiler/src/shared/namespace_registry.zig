@@ -362,7 +362,7 @@ pub const Registry = struct {
             std.mem.eql(u8, &digest, &sha256Literal("01352a3d1a774c8cc08411f53c2921d94cef7a611fe4acda6c0490ea29bcd08f"));
     }
 
-    fn isCurrentTiFigureDefaults(self: *const Registry, digest: [32]u8) bool {
+    pub fn isCurrentTiFigureDefaults(self: *const Registry, digest: [32]u8) bool {
         return std.mem.eql(u8, self.wiki, "tiwiktionary") and
             std.mem.eql(u8, self.content_language, "ti") and std.mem.eql(u8, self.dump_date, "20261001") and
             std.mem.eql(u8, &self.source_sha256, &sha256Literal("6c11b2e1915001bdec98888f5cc135033994c5aad74090ed76abe61de1025d29")) and

@@ -1080,19 +1080,22 @@ class SrImageInfoBindingTests(unittest.TestCase):
 
 
 
-class IndonesianFigureReplayTests(unittest.TestCase):
+class Wmf6FigureReplayChecks:
     def setUp(self):
         # Reuse the maintained namespace builder; the smaller registry is explicitly synthetic.
-        self.namespace = (registry_bytes().replace(b'arwiktionary', b'idwiktionary')
-                          .replace(b'# content-language\tar\n', b'# content-language\tid\n')
-                          .replace('ملف'.encode(), b'Berkas'))
+        self.namespace = (registry_bytes().replace(b'arwiktionary', self.wiki.encode())
+                          .replace(b'# content-language\tar\n', f'# content-language\t{self.language}\n'.encode())
+                          .replace('ملف'.encode(), self.file_namespace.encode()))
         self.namespace_sha = figure.digest(self.namespace)
+        self.source_binding = figure.CURRENT_SQL_FILE_BINDINGS[self.wiki]
         selected = patch.dict(figure.CURRENT_SQL_FILE_BINDINGS,
-                              idwiktionary=(self.namespace_sha, site.ID_FIGURE_SNAPSHOT))
+                              {self.wiki: (self.namespace_sha, self.defaults_sha)})
         selected.start()
         self.addCleanup(selected.stop)
-        self.title = 'Berkas:Scope-control-missing.png'
+        self.title = f'{self.file_namespace}:Scope-control-missing.png'
         self.response = site_tests.indonesian_figure_response()
+        self.response['query']['general'].update(wikiid=self.wiki, lang=self.language,
+                                                 server=f'//{self.language}.wiktionary.org')
         self.response['query']['extensions'] = [
             {'name': name, 'type': 'media', 'vcs-version': revision}
             for name, revision in figure.ID_FIGURE_PROFILE['media_extensions'].items()]
@@ -1107,7 +1110,7 @@ class IndonesianFigureReplayTests(unittest.TestCase):
         args = dict(has_batches=True, record_limit=1, profile_kind=figure.FIGURE_PROFILE_V4,
                     allow_compatible_epochs=True, current_file_supplements=True)
         return figure.file_records([self.batch if batch is None else batch], self.namespace,
-                                   'idwiktionary', options.pop('date', '20261001'),
+                                   self.wiki, options.pop('date', '20261001'),
                                    self.raw if site_raw is None else site_raw, **(args | options))
 
     def test_first_batch_requires_byte_identical_registration_including_whitespace(self):
@@ -1134,21 +1137,25 @@ class IndonesianFigureReplayTests(unittest.TestCase):
         self.assertEqual(site.ID_FIGURE_CORE, core)
         media = figure.ID_FIGURE_PROFILE['media_extensions']
         self.assertEqual(figure.figure_profile(core, figure.FIGURE_PROFILE_V4, media,
-                                               wiki='idwiktionary'), figure.ID_FIGURE_PROFILE)
-        for wiki in ('gomwiktionary', 'itwiktionary', None):
+                                               wiki=self.wiki), figure.ID_FIGURE_PROFILE)
+        self.assertTrue(figure.bound_file_core(core, core, None, wiki=self.wiki))
+        self.assertFalse(figure.bound_file_core(core, figure.FIGURE_CURRENT_CORE, None, wiki=self.wiki))
+        self.assertFalse(figure.bound_file_core(core, core, b'other defaults', wiki=self.wiki))
+        for wiki in ('gomwiktionary', 'fywiktionary', 'viwiktionary', 'itwiktionary', None):
             with self.subTest(wiki=wiki), self.assertRaises(ValueError):
                 figure.figure_profile(core, figure.FIGURE_PROFILE_V4, media, wiki=wiki)
+            self.assertFalse(figure.bound_file_core(core, core, None, wiki=wiki))
         for kind in (figure.FIGURE_PROFILE_V3, figure.FIGURE_PROFILE_V5):
             with self.subTest(kind=kind), self.assertRaises(ValueError):
-                figure.figure_profile(core, kind, media, wiki='idwiktionary')
+                figure.figure_profile(core, kind, media, wiki=self.wiki)
         for registration in ({}, dict(media, TimedMediaHandler='0' * 40)):
             with self.subTest(registration=registration), self.assertRaises(ValueError):
-                figure.figure_profile(core, figure.FIGURE_PROFILE_V4, registration, wiki='idwiktionary')
+                figure.figure_profile(core, figure.FIGURE_PROFILE_V4, registration, wiki=self.wiki)
         gom = copy.deepcopy(self.response)
         gom['query']['general'].update(wikiid='gomwiktionary', lang='gom', server='//gom.wiktionary.org')
         raw = figure.encoded(gom)
-        namespace = self.namespace.replace(b'idwiktionary', b'gomwiktionary').replace(
-            b'# content-language\tid\n', b'# content-language\tgom\n')
+        namespace = self.namespace.replace(self.wiki.encode(), b'gomwiktionary').replace(
+            f'# content-language\t{self.language}\n'.encode(), b'# content-language\tgom\n')
         with self.assertRaises(ValueError):
             figure.file_records([dict(self.batch, response=raw.decode())], namespace,
                                 'gomwiktionary', '20261001', raw, has_batches=True, record_limit=1,
@@ -1162,58 +1169,129 @@ class IndonesianFigureReplayTests(unittest.TestCase):
             with self.subTest(options=options), self.assertRaises(ValueError):
                 self.replay(**options)
         with patch.dict(figure.CURRENT_SQL_FILE_BINDINGS,
-                        idwiktionary=('0' * 64, site.ID_FIGURE_SNAPSHOT)):
+                        {self.wiki: ('0' * 64, self.defaults_sha)}):
             with self.assertRaisesRegex(ValueError, 'full-inventory Figure replay scope'):
                 self.replay()
 
     def test_full_sql_plan_rejects_partial_count_and_observed_supplements(self):
-        self.assertEqual(figure.ID_SQL_TITLE_COUNT, 86767)
-        self.assertEqual(figure.ID_SQL_TITLE_SHA256,
-                         '1d1d0b320960d8d5cb270a643f81f85c9e6e8c9bf901215ff6e2dd91ddf20d64')
-        plan = dict(wiki='idwiktionary', date='20261001', figure_profile=figure.FIGURE_PROFILE_V4,
-                    replay_contract=figure.REPLAY_CONTRACT, metadata_mode='full', records_count=86767,
+        binding = figure.WMF6_SQL_INVENTORIES[self.wiki]
+        self.assertEqual((binding.title_count, binding.title_sha256), self.full_titles)
+        plan = dict(wiki=self.wiki, date='20261001', figure_profile=figure.FIGURE_PROFILE_V4,
+                    replay_contract=figure.REPLAY_CONTRACT, metadata_mode='full', records_count=binding.title_count,
                     namespace_registry_sha256=self.namespace_sha,
-                    defaults={site.SNAPSHOT: site.ID_FIGURE_SNAPSHOT}, query_inputs=[], observed_batches=0)
+                    defaults={site.SNAPSHOT: self.defaults_sha}, query_inputs=[], observed_batches=0)
         self.assertTrue(figure.current_sql_file_plan(plan))
         for key, value in (('wiki', 'gomwiktionary'), ('date', '20261002'),
-                           ('records_count', 86766), ('metadata_mode', 'lean-tiff-v1'),
+                           ('figure_profile', figure.FIGURE_PROFILE_V3),
+                           ('replay_contract', figure.REPLAY_CONTRACT_V4),
+                           ('records_count', binding.title_count - 1), ('metadata_mode', 'lean-tiff-v1'),
                            ('query_inputs', ['selected']), ('observed_batches', 1),
                            ('observed_defaults_response_sha256', '0' * 64),
-                           ('defaults', {site.SNAPSHOT: '0' * 64}),
+                           ('defaults', {site.SNAPSHOT: self.other_defaults_sha}),
                            ('namespace_registry_sha256', '0' * 64)):
             with self.subTest(field=key):
                 self.assertFalse(figure.current_sql_file_plan(dict(plan, **{key: value})))
-        self.assertFalse(figure.current_sql_file_plan(dict(plan, metadata_mode='lean-tiff-v1'),
-                                                      mode='lean-tiff-v1'))
+        for mode in ('lean-tiff-v1', figure.MATERIALIZED_HTTP_MODE):
+            with self.subTest(mode=mode):
+                self.assertFalse(figure.current_sql_file_plan(dict(plan, metadata_mode=mode), mode=mode))
 
     def test_sql_inventory_checks_ordered_title_bytes_not_just_count(self):
-        # Project only count/title digest to three names; all dated/source/namespace gates stay real.
-        # This is a validator control, not a claim to possess the 86,767-title inventory.
-        titles = ['Berkas:Alpha.png', 'Berkas:École.svg', 'Berkas:Zulu.jpg']
+        # Use three portable names with the normal namespace and SQL binding checks.
+        binding = figure.WMF6_SQL_INVENTORIES[self.wiki]
+        titles = [f'{self.file_namespace}:{name}' for name in ('Alpha.png', 'École.svg', 'Zulu.jpg')]
         expected_sha = figure.digest(('\n'.join(titles) + '\n').encode())
-        inventory = dict(schema=figure.INVENTORY_SCHEMA, wiki='idwiktionary', date='20261001',
-                         namespace_registry_sha256=site.ID_FIGURE_NAMESPACE,
-                         dumpstatus_sha256=figure.ID_SQL_DUMPSTATUS_SHA256,
+        inventory = dict(schema=figure.INVENTORY_SCHEMA, wiki=self.wiki, date='20261001',
+                         namespace_registry_sha256=self.namespace_sha,
+                         dumpstatus_sha256=binding.dumpstatus_sha256,
                          imagelinks_mode='il_target_id-to-linktarget-namespace6',
-                         sources=[dict(name=k, sha256=v) for k, v in figure.ID_SQL_SOURCES.items()],
+                         sources=[dict(name=name, sha256=sha) for name, sha in binding.sources.items()],
                          titles=titles)
-        with patch.object(figure, 'ID_SQL_TITLE_COUNT', 3), patch.object(figure, 'ID_SQL_TITLE_SHA256', expected_sha):
-            figure.require_id_sql_inventory(inventory, [])
-            changes = [('titles', titles[::-1]), ('titles', [*titles[:-1], 'Berkas:Other.jpg']),
-                       ('titles', [titles[0], 'Berkas:E\u0301cole.svg', titles[2]]), ('titles', titles[:-1]),
-                       ('wiki', 'gomwiktionary'), ('date', '20261002'), ('schema', 'other'),
+        portable = binding._replace(title_count=len(titles), title_sha256=expected_sha)
+        with patch.dict(figure.WMF6_SQL_INVENTORIES, {self.wiki: portable}):
+            figure.require_wmf6_sql_inventory(self.wiki, inventory, [])
+            changes = [('titles', titles[::-1]), ('titles', [*titles[:-1], f'{self.file_namespace}:Other.jpg']),
+                       ('titles', [titles[0], titles[1].replace('É', 'E\u0301'), titles[2]]),
+                       ('titles', titles[:-1]), ('wiki', 'gomwiktionary'), ('date', '20261002'),
+                       ('schema', figure.SELECTED_PAGE_INVENTORY_SCHEMA),
                        ('namespace_registry_sha256', '0' * 64), ('dumpstatus_sha256', '0' * 64),
                        ('imagelinks_mode', 'ordinary'),
                        ('sources', [dict(row, sha256='0' * 64) for row in inventory['sources']]),
                        ('sources', inventory['sources'][:-1])]
             for key, value in changes:
-                with self.subTest(field=key, value=value), self.assertRaisesRegex(ValueError, 'exact full dated SQL title inventory'):
-                    figure.require_id_sql_inventory(dict(inventory, **{key: value}), [])
+                with self.subTest(field=key), self.assertRaisesRegex(ValueError, 'exact full dated SQL title inventory'):
+                    figure.require_wmf6_sql_inventory(self.wiki, dict(inventory, **{key: value}), [])
             with self.assertRaisesRegex(ValueError, 'exact full dated SQL title inventory'):
-                figure.require_id_sql_inventory(inventory, [('titles', 'selected')])
-            with patch.object(figure, 'ID_SQL_TITLE_SHA256', figure.digest('\n'.join(titles).encode())):
+                figure.require_wmf6_sql_inventory(self.wiki, inventory, [('titles', 'selected')])
+            unterminated = portable._replace(title_sha256=figure.digest('\n'.join(titles).encode()))
+            with patch.dict(figure.WMF6_SQL_INVENTORIES, {self.wiki: unterminated}):
                 with self.assertRaisesRegex(ValueError, 'exact full dated SQL title inventory'):
-                    figure.require_id_sql_inventory(inventory, [])
+                    figure.require_wmf6_sql_inventory(self.wiki, inventory, [])
+
+    def test_imageinfo_later_batches_require_same_deployment_and_media(self):
+        title = f'{self.file_namespace}:Other.png'
+        later = copy.deepcopy(self.response)
+        later['query']['pages'][0]['title'] = title
+
+        def replay(data):
+            batch = dict(requests=[title], response=figure.encoded(data).decode())
+            return figure.file_records([self.batch, batch], self.namespace, self.wiki, '20261001',
+                                       self.raw, has_batches=True, record_limit=2,
+                                       profile_kind=figure.FIGURE_PROFILE_V4, allow_compatible_epochs=True,
+                                       current_file_supplements=True)
+
+        self.assertEqual(replay(later)['base_batches'], 2)
+        changed_core = copy.deepcopy(later)
+        changed_core['query']['general']['git-hash'] = figure.FIGURE_WMF5_ROLLOUT_CORE
+        with self.assertRaisesRegex(ValueError, 'full-inventory Figure source version changed'):
+            replay(changed_core)
+        changed_media = copy.deepcopy(later)
+        changed_media['query']['extensions'][0]['vcs-version'] = '0' * 40
+        with self.assertRaisesRegex(ValueError, 'handler or media registration'):
+            replay(changed_media)
+
+
+    def test_raw_stream_requires_exact_full_title_digest_and_v6_role(self):
+        binding = figure.WMF6_SQL_INVENTORIES[self.wiki]
+        portable = binding._replace(title_count=1, title_sha256=figure.digest((self.title + '\n').encode()))
+        header = dict(schema=figure.RAW_STREAM_SCHEMA, wiki=self.wiki, core_revision=site.ID_FIGURE_CORE,
+                      namespace_registry_sha256=self.namespace_sha, records_count=1,
+                      base_batches=1, observed_batches=0)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'figure-raw.jsonl'
+            path.write_bytes(figure.stream_encoded(header) + figure.raw_record_encoded(self.batch, encoding=None))
+
+            def replay(*, v6=True):
+                return figure.figure_stream_document(path, self.namespace, self.wiki, '20261001', self.raw,
+                    profile_kind=figure.FIGURE_PROFILE_V4, current_file_supplements=v6)
+
+            with self.assertRaisesRegex(ValueError, 'needs the full v6 base stream'):
+                replay()
+            with patch.dict(figure.WMF6_SQL_INVENTORIES, {self.wiki: portable}):
+                self.assertEqual(replay()['records_count'], 1)
+                with self.assertRaisesRegex(ValueError, 'needs the full v6 base stream'):
+                    replay(v6=False)
+            wrong_digest = portable._replace(title_sha256='0' * 64)
+            with patch.dict(figure.WMF6_SQL_INVENTORIES, {self.wiki: wrong_digest}):
+                with self.assertRaisesRegex(ValueError, 'stream differs from the reviewed title inventory'):
+                    replay()
+
+
+class IndonesianFigureReplayTests(Wmf6FigureReplayChecks, unittest.TestCase):
+    wiki, language, file_namespace = 'idwiktionary', 'id', 'Berkas'
+    defaults_sha = site.ID_FIGURE_SNAPSHOT
+    other_defaults_sha = 'eeeeb82c3c224ea9e22af450af6f9c2c7f83b460e78d084d5f37d8f8f6523930'
+    full_titles = (86_767, '1d1d0b320960d8d5cb270a643f81f85c9e6e8c9bf901215ff6e2dd91ddf20d64')
+
+
+class TigrinyaFigureReplayTests(Wmf6FigureReplayChecks, unittest.TestCase):
+    wiki, language, file_namespace = 'tiwiktionary', 'ti', 'ፋይል'
+    defaults_sha = 'eeeeb82c3c224ea9e22af450af6f9c2c7f83b460e78d084d5f37d8f8f6523930'
+    other_defaults_sha = site.ID_FIGURE_SNAPSHOT
+    full_titles = (148, 'ee1ffe1ed0453dc4f937955a25360b64109e3e07e9b35d355b9ebbcae799c321')
+
+    def test_maintained_defaults_and_namespace_bindings(self):
+        self.assertEqual(self.source_binding, (
+            '6c11b2e1915001bdec98888f5cc135033994c5aad74090ed76abe61de1025d29', self.defaults_sha))
 
 
 if __name__ == '__main__':
