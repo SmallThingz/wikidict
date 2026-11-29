@@ -6498,6 +6498,25 @@ fn validMaxContentContainer(value: ContainerStyle) bool {
     return true;
 }
 
+/// Initial static rounded shape. Radius owns paint only and introduces no
+/// positioning, containing scope or layout change.
+pub fn validStaticRoundedContainerStyle(value: ContainerStyle) bool {
+    const radius = value.corner_radius_px orelse return false;
+    if (!std.math.isFinite(radius) or radius < 0 or @floor(radius) != radius or radius > @as(f32, 16777215)) return false;
+    if (value.layout != null and value.layout != .flow) return false;
+    const pad = value.padding orelse return false;
+    const fill = value.background orelse return false;
+    const stroke = value.border orelse return false;
+    if (fill != .rgb or stroke != .solid or stroke.solid.color != .rgb or stroke.solid.width.unit != .px) return false;
+    inline for (.{ "top", "right", "bottom", "left" }) |side| if (@field(pad, side).unit != .px) return false;
+    inline for (@typeInfo(ContainerStyle).@"struct".field_names) |field| {
+        if (comptime @hasField(@TypeOf(.{ .corner_radius_px = {}, .layout = {}, .text_align = {},
+            .padding = {}, .background = {}, .border = {}, .owner_font_scale = {} }), field)) continue;
+        if (@field(value, field) != null) return false;
+    }
+    return true;
+}
+
 pub fn validContainerStyle(value: ContainerStyle) bool {
     if ((value.layout == .ordered_list) != (value.ordered_marker_weight != null)) return false;
     if (value.layout == .ordered_list and !orderedListBoxStyle(value,true)) return false;
@@ -6524,9 +6543,10 @@ pub fn validContainerStyle(value: ContainerStyle) bool {
         }
     }
     if (value.corner_radius_px) |radius| {
-        if (!std.math.isFinite(radius) or radius < 0 or (value.translated_absolute == null and value.positioning == null)) return false;
+        if (!std.math.isFinite(radius) or radius < 0) return false;
+        if (value.translated_absolute == null and value.positioning == null and !validStaticRoundedContainerStyle(value)) return false;
     }
-    if (value.corner_radius_px != null and value.translated_absolute == null) {
+    if (value.corner_radius_px != null and value.translated_absolute == null and value.positioning != null) {
         if (value.positioning != .relative_auto or value.text_align != .center or value.owner_font == null or
             value.background == null or value.background.? != .rgb or value.padding == null or
             value.border == null or value.border.? != .solid or value.border.?.solid.width.unit != .px or value.border.?.solid.color != .rgb) return false;
