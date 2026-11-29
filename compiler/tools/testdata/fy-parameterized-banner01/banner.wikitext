@@ -1,0 +1,180 @@
+{{#ifeq:{{{1| }}}| |== [[Wikiwurdboek:{{fy|html=0}}|{{fy|html=0}}]] ==|{{#if:{{{-|}}}||== [[Wikiwurdboek:{{fy|html=0}}|{{fy|html=0}}]] ==}}
+{{#if:{{{1|}}}|{{-{{{1}}}-}}}}
+* {{#switch: {{{1|}}}
+| adjek | adjec | adjcom | adjsup = {{Trefwurd|fy|{{{1}}}|head={{{tref|{{{head|}}}}}}<!--
+
+-->|g={{#switch:{{{2}}}|m|f|n|?={{{2}}}|#default=n}}<!--
+-->|g2={{#switch:{{{g2}}}|f|n={{{g2}}}}}<!--
+-->|g3={{#switch:{{{g3}}}|n={{{g3}}}}}<!--
+
+-->|{{#ifeq:{{{adv|}}}|0||teffens bywurdlike bepaling}}<!--
+-->|<!--
+
+-->|{{#ifeq:{{{3|}}}|-|gjin bûging}}<!--
+-->|<!--
+
+-->|{{#ifeq:{{{3|}}}|-||bûging}}<!--
+-->|{{#if:{{{3|}}}|{{{3}}}|{{PAGENAME}}e}}<!--
+
+-->|{{#if:{{{frm2|}}}|of}}<!--
+-->|{{{frm2}}}<!--
+
+-->|cat2={{#switch:{{{1}}}|adjcom|adjsup=Eigenskipswurdfoarmen}}<!--
+-->|cat3={{#ifeq:{{{adv|}}}|0||Bywurdlik brûkte eigenskipswurden}}<!--
+
+-->}}
+| adjfrm | adjcomfrm | adjsupfrm = {{Trefwurd|fy|{{{1}}}|head={{{tref|{{{head|}}}}}}<!--
+
+-->|g={{#switch:{{{2}}}|m|c|?={{{2}}}|#default=c}}<!--
+-->|g2={{#switch:{{{g2}}}|f={{{g2}}}}}<!--
+-->|g3={{#switch:{{{g3}}}|n={{{g3}}}}}<!--
+
+-->|cat2=Eigenskipswurdfoarmen<!--
+
+-->}}
+| adjpart | adjcompart = {{Trefwurd|fy|{{{1}}}|head={{{tref|{{{head|}}}}}}<!--
+
+-->|g=n<!--
+
+-->|{{#ifeq:{{{adv|}}}|0||teffens bywurdlike bepaling}}<!--
+-->|<!--
+
+-->|cat2=Eigenskipswurdfoarmen<!--
+-->|cat3={{#ifeq:{{{adv|}}}|0||Bywurdlik brûkte eigenskipswurden}}<!--
+
+-->}}
+| advfrm | interj | proverb | verbum | verbfrm = {{Trefwurd|fy|{{{1}}}|head={{{tref|{{{head|}}}}}}}}
+| fraze | phras | phrase = {{meta-fraze|head={{{tref|{{{head|{{{2|}}}}}}}}}|lang=fy|sc=}}
+| konjun | conjun | conjunc | parti | prepo = {{Trefwurd|fy|{{{1}}}|head={{{tref|{{{head|}}}}}}<!--
+
+-->|{{{omsk|{{{desc|}}}}}}<!--
+-->|<!--
+
+-->}}
+| adverb | artik | artic | nûmer | numer | telwd | pronom | pronoun = {{Trefwurd|fy|{{{1}}}|head={{{tref|{{{head|}}}}}}<!--
+
+-->|{{{omsk|{{{desc|}}}}}}<!--
+-->|<!--
+
+-->|{{{2|}}}<!--
+-->|{{{3|}}}<!--
+
+-->|{{{4|}}}<!--
+-->|{{{5|}}}<!--
+
+-->|{{{6|}}}<!--
+-->|{{{7|}}}<!--
+
+-->|{{{8|}}}<!--
+-->|{{{9|}}}<!--
+
+-->|{{{10|}}}<!--
+-->|{{{11|}}}<!--
+
+-->|{{{12|}}}<!--
+-->|{{{13|}}}<!--
+
+-->|{{{14|}}}<!--
+-->|{{{15|}}}<!--
+
+-->|{{{16|}}}<!--
+-->|{{{17|}}}<!--
+
+-->}}
+| substpl | nammepl | nomenpl = {{Trefwurd|fy|{{{1}}}|head={{{tref|{{{head|}}}}}}<!--
+
+-->|cat2=Haadwurdmeartallen<!--
+-->|cat3=Haadwurdfoarmen<!--
+
+-->}}
+| substdim = {{Trefwurd|fy|{{{1}}}|head={{{tref|{{{head|}}}}}}<!--
+
+-->|g=n<!--
+
+-->|{{#ifeq:{{{2}}}|-|gjin meartal}}<!--
+-->|<!--
+
+-->|{{#switch:{{{2|}}}|-|=|#default=meartal}}<!--
+-->|{{{2}}}<!--
+-->|f2accel=p-form-of<!--
+-->|{{#if:{{{pl2|}}}|of}}<!--
+-->|{{{pl2}}}<!--
+-->|{{#if:{{{pl3|}}}|of}}<!--
+-->|{{{pl3}}}<!--
+
+-->|cat2=Haadwurdfoarmen<!--
+
+-->}}
+| #default = {{Trefwurd|fy|{{{1|}}}|head={{{tref|{{{head|}}}}}}<!-- Foar abbrev, acron, namme/nomen, subst, ...
+
+	It Skiermûntseagersk hat m/f.
+-->|g={{#switch:{{{2}}}|m|f|c|n|p|?|={{{2}}}|#default={{#ifeq:{{{1|}}}|subst|?}}}}<!--
+-->|g2={{#switch:{{{g2}}}|m|f|c|n|p={{{g2}}}}}<!--
+-->|g3={{#switch:{{{g3}}}|m|f|c|n|p={{{g3}}}}}<!--
+
+-->|{{#ifeq:{{{3}}}|-|{{#ifeq:{{{1|}}}|subst|gjin meartal}}}}<!--
+-->|<!--
+
+-->|{{#switch:{{{3|}}}|-|=|#default=meartal}}<!--
+-->|{{{3}}}<!--
+-->|f2accel=p-form-of<!--
+-->|{{#if:{{{pl2|}}}|of}}<!--
+-->|{{{pl2}}}<!--
+-->|{{#if:{{{pl3|}}}|of}}<!--
+-->|{{{pl3}}}<!--
+
+-->|{{#ifeq:{{{4}}}|-|{{#ifeq:{{{1|}}}|subst|gjin ferlytsingswurd}}}}<!--
+-->|<!--
+
+-->|{{#switch:{{{4|}}}|-|=|#default=ferlytsingswurd}}<!--
+-->|{{{4}}}<!--
+-->|{{#if:{{{dim2|}}}|of}}<!--
+-->|{{{dim2}}}<!--
+-->|{{#if:{{{dim3|}}}|of}}<!--
+-->|{{{dim3}}}<!--
+
+-->|cat2={{#switch:{{{1|}}}|acron=Ofkoartingen|namme|nomen=Haadwurden}}<!--
+-->|cat3={{{cat2|}}}<!--
+-->|cat4={{#switch:{{{cat2|}}}|Akronimen=Ofkoartingen|Nammen=Haadwurden}}<!--
+
+-->}}<!--
+
+-->{{#switch:{{{cat2}}}|Haadwurdferlytsingen|Haadwurdmeartallen={{Rubryk|fy|Haadwurdfoarmen|stav=0}}}}<!--
+
+-->{{#switch:{{{2}}}|p={{Rubryk|fy|Pluralia tantum|stav=0}}}}<!--
+-->{{#switch:{{{g2}}}|p={{Rubryk|fy|Pluralia tantum|stav=0}}}}<!--
+-->{{#switch:{{{g3}}}|p={{Rubryk|fy|Pluralia tantum|stav=0}}}}<!--
+
+-->}}<!-- ein switch/wurdsoarte
+
+-->{{#if:{{{stav|}}}|<!--
+
+-->{{#switch: {{MultiReplace|{{{stav}}}|^0$||^1?2?3?4?5?$|}}<!--
+-->| = <!--
+
+	Sj. https://fy.wikipedia.org/wiki/Fryske_stavering
+-->{{MultiReplace|{{MultiReplace|{{{stav}}}|.*[^045]$|%0X|.*|%0Y}}<!--
+-->|0|<!--
+-->|1|&nbsp;{{stav.17e}}{{kategorisearje|fy|Fryske stavering 17e iuw}}<!--
+-->|2|&nbsp;{{stav.1879}}{{kategorisearje|fy|Fryske stavering 1879}}<!--
+-->|3|&nbsp;{{stav.1945}}{{kategorisearje|fy|Fryske stavering 1945}}<!--
+-->|4|&nbsp;{{stav.1980}}{{kategorisearje|fy|Fryske stavering 1980}}<!--
+-->|5|&nbsp;{{stav.2015}}{{kategorisearje|fy|Fryske stavering 2015}}<!--
+-->|X|&#32;{{termlebel|fy|stavering âld|{{{leb|}}}|{{{leb2|}}}|{{{leb3|}}}}}<!--
+-->|Y|{{#if:{{{leb|{{{leb2|{{{leb3|}}}}}}}}}|&#32;{{termlebel|fy|{{{leb|}}}|{{{leb2|}}}|{{{leb3|}}}}}}}<!--
+-->}}<!--
+
+-->| #default = <strong class="error">Flater yn Berjocht:-fy-: De wearde "{{{stav}}}" is net jildich.</strong>{{#if:{{NAMESPACE}}||[[Kategory:Siden mei berjochtflaters]][[Kategory:Siden mei berjochtflaters/-fy-]]}}<!--
+-->}}<!--
+
+	Standert at der neat oanjûn is. Net feroarje sûnder earst de siden oan te passen!
+-->|&nbsp;{{stav.1980}}{{kategorisearje|fy|Fryske stavering 1980}}&nbsp;{{stav.2015}}{{kategorisearje|fy|Fryske stavering 2015}}{{#if:{{NAMESPACE}}||[[Kategory:Taalseksjes mei ûnderstelde staveringsrubriken]][[Kategory:Taalseksjes mei ûnderstelde staveringsrubriken/fy]]}}{{#if:{{{leb|{{{leb2|{{{leb3|}}}}}}}}}|&#32;{{termlebel|fy|{{{leb|}}}|{{{leb2|}}}|{{{leb3|}}}}}}}<!--
+
+-->}}<!-- ein if/stav
+
+-->}}__NOEDITSECTION__<!-- ein ifeq/Wikiwurdboek
+
+--><noinclude>
+
+[[Kategory:Taalkoppen|fy]]
+</noinclude>

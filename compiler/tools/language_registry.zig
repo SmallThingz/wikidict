@@ -109,6 +109,7 @@ pub const Registry = struct {
     reviewed_catalogues: std.StringHashMapUnmanaged([]const ReviewedRecord) = .empty,
     reviewed_varieties: std.StringHashMapUnmanaged(void) = .empty,
     source_banners: std.StringHashMapUnmanaged(?SourceLanguageBanner) = .empty,
+    source_frysk_noun_namespace: ?[32]u8 = null,
     source_static_support: std.StringHashMapUnmanaged(?SourceStaticSupport) = .empty,
     source_equals_labels: std.StringHashMapUnmanaged(?[]const u8) = .empty,
     source_mon_equals_paragraph: bool = false,
