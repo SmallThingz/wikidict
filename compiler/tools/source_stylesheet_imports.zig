@@ -1113,6 +1113,100 @@ pub fn bindIndexedCustomRootFont(a: A, profile: *styles.Profile, root_css: []con
     }
 }
 
+
+/// Explicit input to a separately selected ID root-font-only path. Hashes are
+/// pins from the caller's authenticated capture graph, not origin proofs made
+/// by this struct. The caller must retain the fresh raw site-info HTTP triple,
+/// its source/observation join, and the separate native-HTML/CSS generation.
+/// The defaults digest selects the historical reviewed policy only; it cannot
+/// substitute for the new raw observation or grant any other Figure role.
+pub const IdWmf6RootFontObservation = struct {
+    reviewed_defaults_sha256: [32]u8,
+    siteinfo_raw: []const u8,
+    siteinfo_sha256: [64]u8,
+    stylesheet_snapshot_sha256: [64]u8,
+};
+
+fn validateIdWmf6RootFontObservation(a: A, ns: anytype, observation: IdWmf6RootFontObservation) !void {
+    if (!ns.isCurrentIdFigureDefaults(observation.reviewed_defaults_sha256)) return error.InvalidStylesheetImports;
+    const core = ns.currentFigureDefaultsCore(observation.reviewed_defaults_sha256, true) orelse return error.InvalidStylesheetImports;
+    if (!std.mem.eql(u8, core, "2cc57e980dd9a87e4317e8bc149645123deaaed3") or
+        observation.siteinfo_raw.len == 0 or observation.siteinfo_raw.len > 1024 * 1024 or
+        !std.mem.eql(u8, &sha256(observation.siteinfo_raw), &observation.siteinfo_sha256)) return error.InvalidStylesheetImports;
+    const Response = struct { query: struct { general: struct {
+        wikiid: []const u8, lang: []const u8, server: []const u8,
+        generator: []const u8, @"git-hash": []const u8, @"git-branch": []const u8,
+        rtl: bool, case: []const u8,
+    } } };
+    const parsed = std.json.parseFromSlice(Response, a, observation.siteinfo_raw, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
+        error.OutOfMemory => return err, else => return error.InvalidStylesheetImports,
+    };
+    defer parsed.deinit();
+    const general = parsed.value.query.general;
+    if (!std.mem.eql(u8, general.wikiid, "idwiktionary") or !std.mem.eql(u8, general.lang, "id") or
+        !std.mem.eql(u8, general.server, "//id.wiktionary.org") or
+        !std.mem.eql(u8, general.generator, "MediaWiki 1.48.0-wmf.6") or
+        !std.mem.eql(u8, general.@"git-hash", core) or
+        !std.mem.eql(u8, general.@"git-branch", "wmf/1.48.0-wmf.6") or general.rtl or
+        !std.mem.eql(u8, general.case, "case-sensitive")) return error.InvalidStylesheetImports;
+}
+
+/// Separately selected constructor after the caller authenticates the new
+/// observation. No incoming Joined/profile or mutable currentness claim is
+/// accepted. The returned profile is constructed from these exact inputs and
+/// receives its metric before exposure. The caller owns this single result.
+/// The legacy binder stays intact; no phonos, descriptions, terms, headings,
+/// paint values, or body-equivalence proof is issued here.
+pub fn joinIndexedIdWmf6RootFontAlloc(a: A, root_css: []const u8, snapshot: []const u8,
+    namespaces: anytype, page_index: []const u8, titles: anytype, observation: IdWmf6RootFontObservation) !Joined
+{
+    if (snapshot.len > max_snapshot_bytes or
+        !std.mem.eql(u8, &sha256(snapshot), &observation.stylesheet_snapshot_sha256)) return error.InvalidStylesheetImports;
+    try validateIdWmf6RootFontObservation(a, namespaces, observation);
+    const parsed = try std.json.parseFromSlice(CustomSnapshot, a, snapshot, .{});
+    defer parsed.deinit();
+    const value = parsed.value;
+    const root: Root = .{ .wiki = namespaces.wiki, .dump_date = namespaces.dump_date,
+        .namespace_sha256 = "cffb635401039a36753b9e11d7c101631f238460578c5d6ca6bcabda8c54e082",
+        .page_id = 9841, .revision_id = 1461245 };
+    if (!std.mem.eql(u8, value.schema, custom_schema) or !matchesCustomRoot(value, root, &sha256(root_css)) or
+        !std.mem.eql(u8, &sha256(root_css), "c94c6f82363ace5b7ac8fc39335ad44eef9f9c0e5674b2f9cbcf73a8ffe0041e") or
+        !std.mem.eql(u8, value.page_title, "kamus") or
+        !std.mem.eql(u8, value.generator, "MediaWiki 1.48.0-wmf.6") or
+        !std.mem.eql(u8, value.skin, "vector-2022") or value.dark != null or
+        !std.mem.eql(u8, value.temporal_scope, custom_temporal_scope)) return error.InvalidStylesheetImports;
+    // This is the only profile constructor. Its complete lexical/custom
+    // environment and the metric below have one authenticated source graph.
+    var joined = try buildCustomContext(a, root_css, snapshot, .screen, value, false);
+    errdefer joined.profile.deinit();
+    const ref = (try titles.lookup(page_index, value.page_title)) orelse return error.InvalidStylesheetImports;
+    const dump = @import("wikimedia_dump");
+    const at = dump.pageRowRefOffset(ref);
+    if (at >= page_index.len or (at != 0 and page_index[at - 1] != '\n')) return error.InvalidStylesheetImports;
+    const end = std.mem.indexOfScalarPos(u8, page_index, at, '\n') orelse page_index.len;
+    const row = try dump.parsePageIndexLine(titles.kind, page_index[at..end]);
+    if (row.ns != 0 or row.page_id != 883 or row.revision_id != 1117726 or !row.has_source or row.redirect != null or
+        !std.mem.eql(u8, row.content_model, "wikitext") or !std.mem.eql(u8, row.title, value.page_title)) return error.InvalidStylesheetImports;
+    try requireArticleUrl(a, namespaces.wiki, row.revision_id, value);
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const sa = arena.allocator();
+    const sources = try sa.alloc(styles.Source, value.sources.len + 1);
+    for (value.sources, 0..) |leaf, i| sources[i] = .{ .css = leaf.css, .base_url = leaf.url };
+    const nodes = @import("figure_page_observations.zig").selectedIdWmf6RootFontAncestors(sa, namespaces,
+        value.page_html, value.page_url, sources[0..value.sources.len], row.page_id, row.revision_id, row.title,
+        observation.reviewed_defaults_sha256) catch |err| switch (err) {
+        error.OutOfMemory => return err, else => return error.InvalidStylesheetImports,
+    };
+    sources[value.sources.len] = .{ .css = root_css, .base_url = "" };
+    var full = try styles.parseSourcesForTargetAlloc(sa, sources, .screen);
+    defer full.deinit();
+    const ratio = (try styles.selectedPageRootPerBody(sa, &full, nodes)) orelse return joined;
+    const custom = joined.profile.custom_properties orelse return error.InvalidStylesheetImports;
+    @constCast(custom).font_article = .{ .page_id = row.page_id, .revision_id = row.revision_id, .root_per_body = ratio };
+    return joined;
+}
+
 pub fn joinIndexedAbsentCustomAlloc(a: A, snapshot_bytes: []const u8, target: styles.ReadingTarget, namespaces: anytype, page_index: []const u8, titles: anytype) !Joined {
     if (target != .screen or snapshot_bytes.len > max_snapshot_bytes) return error.InvalidStylesheetImports;
     const parsed = try std.json.parseFromSlice(AbsentCustomSnapshot, a, snapshot_bytes, .{});
@@ -1654,4 +1748,44 @@ test "indexed article wrapper checks active sheets ancestor authority and inline
     for (unsupported) |item| {
         if (item.container) |box| try std.testing.expect(box.style.layout != .flex_row);
     }
+}
+
+
+test "ID WMF6 root font observation requires exact core bytes and refuses generator-only authority" {
+    const a = std.testing.allocator;
+    var ns = try @import("namespace_registry").Registry.init(a, @embedFile("testdata/id-swadesh-jawa/namespace-registry.tsv"));
+    defer ns.deinit();
+    var defaults: [32]u8 = undefined;
+    _ = try std.fmt.hexToBytes(&defaults, "9c6c1c15ab73bdc67d818e1d6f6c0d8572518b7cd3e08f6d34f33f7dcde33254");
+    // Synthetic semantic control only: not a fresh HTTP or full binding proof.
+    const raw =
+        \\{"query":{"general":{"wikiid":"idwiktionary","lang":"id","server":"//id.wiktionary.org","generator":"MediaWiki 1.48.0-wmf.6","git-hash":"2cc57e980dd9a87e4317e8bc149645123deaaed3","git-branch":"wmf/1.48.0-wmf.6","rtl":false,"case":"case-sensitive"}}}
+    ;
+    const observation: IdWmf6RootFontObservation = .{ .reviewed_defaults_sha256 = defaults, .siteinfo_raw = raw,
+        .siteinfo_sha256 = sha256(raw), .stylesheet_snapshot_sha256 = sha256("unissued snapshot") };
+    try validateIdWmf6RootFontObservation(a, &ns, observation);
+    var wrong_pin = observation;
+    wrong_pin.siteinfo_sha256[0] ^= 1;
+    try std.testing.expectError(error.InvalidStylesheetImports, validateIdWmf6RootFontObservation(a, &ns, wrong_pin));
+    for ([_][2][]const u8{
+        .{ "2cc57e980dd9a87e4317e8bc149645123deaaed3", "0000000000000000000000000000000000000000" },
+        .{ "MediaWiki 1.48.0-wmf.6", "MediaWiki 1.48.0-wmf.5" },
+        .{ "MediaWiki 1.48.0-wmf.6", "MediaWiki 1.48.0-wmf.7" },
+        .{ "idwiktionary", "gomwiktionary" },
+        .{ "//id.wiktionary.org", "//gom.wiktionary.org" },
+        .{ "\"lang\":\"id\"", "\"lang\":\"gom\"" },
+        .{ "\"rtl\":false", "\"rtl\":true" },
+        .{ "\"git-hash\"", "\"unproved-core\"" },
+    }) |pair| {
+        const changed = try std.mem.replaceOwned(u8, a, raw, pair[0], pair[1]);
+        defer a.free(changed);
+        try std.testing.expect(!std.mem.eql(u8, changed, raw));
+        var crossed = observation;
+        crossed.siteinfo_raw = changed;
+        crossed.siteinfo_sha256 = sha256(changed);
+        try std.testing.expectError(error.InvalidStylesheetImports, validateIdWmf6RootFontObservation(a, &ns, crossed));
+    }
+    var crossed = ns;
+    crossed.dump_date = "20260901";
+    try std.testing.expectError(error.InvalidStylesheetImports, validateIdWmf6RootFontObservation(a, &crossed, observation));
 }
