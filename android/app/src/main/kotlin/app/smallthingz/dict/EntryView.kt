@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.input.nestedscroll.*
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.focus.FocusDirection
@@ -48,6 +49,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.collectionInfo
 import androidx.compose.ui.semantics.collectionItemInfo
@@ -1056,7 +1060,7 @@ private fun tableHasMinimumWidth(table: Table): Boolean {
 }
 
 private fun tableLayoutFeature(table: Table, feature: Feature?): Feature? =
-    feature?.takeUnless { table.disclosure != null || tableHasMinimumWidth(table) || nativeTableHasRowVisibility(table) || nativeHasCellOpacity(table) || nativeHasCellForeground(table) || nativeHasResolvedTableBorders(table) }
+    feature?.takeUnless { table.captionDisclosure != null || table.disclosure != null || tableHasMinimumWidth(table) || nativeTableHasRowVisibility(table) || nativeHasCellOpacity(table) || nativeHasCellForeground(table) || nativeHasResolvedTableBorders(table) }
 
 @Composable
 private fun TableCaptionContext(table: Table, content: @Composable () -> Unit) {
@@ -1067,6 +1071,60 @@ private fun TableCaptionContext(table: Table, content: @Composable () -> Unit) {
             WithoutBodyTypography(content)
         }
     } else WithoutBodyTypography(content)
+}
+
+private class CaptionTablePresentation(val source: Table, val expanded: MutableState<Boolean>,
+    val projection: NativeTableRowProjection)
+private val LocalCaptionTablePresentation = compositionLocalOf<CaptionTablePresentation?> { null }
+
+@Composable
+private fun captionTableRowProjection(table: Table, viewport: Double): NativeTableRowProjection {
+    val caption = LocalCaptionTablePresentation.current?.takeIf { it.source === table }
+    return caption?.projection ?: remember(rememberNativeTableBorderSourceKey(table), viewport) {
+        nativeTableRowProjection(table, viewport)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OrdinaryTableCaption(table: Table, semanticPath: String, onLink: (EntryLink) -> Unit): Boolean {
+    val caption: @Composable () -> Unit = {
+        if (table.captionBlocks != null) FloatBlockSequence(table.captionBlocks, onLink, "$semanticPath/caption",
+            gapDp = 6f, trailingGap = false)
+        else if (table.caption.isNotEmpty()) StyledText(table.caption, onLink = onLink)
+    }
+    val policy = table.captionDisclosure
+    if (policy == null) {
+        TableCaptionContext(table, caption)
+        return true
+    }
+
+    val presentation = checkNotNull(LocalCaptionTablePresentation.current)
+    check(presentation.source === table)
+    val expanded = presentation.expanded.value
+    val label = if (expanded) policy.collapseLabel else policy.expandLabel
+    val toggle: @Composable () -> Unit = {
+        Box(Modifier.clickable(role = Role.Button) { presentation.expanded.value = !presentation.expanded.value }
+            .semantics {
+                contentDescription = label
+                stateDescription = if (expanded) "Expanded" else "Collapsed"
+            }) {
+            Text("[$label]", Modifier.clearAndSetSemantics {}, color = MaterialTheme.colorScheme.primary,
+                style = inheritedContainerBodyStyle())
+        }
+    }
+    TableCaptionContext(table) {
+        if (table.captionBlocks == null) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                caption()
+                toggle()
+            }
+        } else TableContentColumn(Modifier, 0.dp) {
+            caption()
+            toggle()
+        }
+    }
+    return expanded
 }
 
 @Composable
@@ -1219,6 +1277,21 @@ private fun TableMinimumContainingWidth(content: @Composable () -> Unit) {
 
 @Composable
 private fun TableView(table: Table, onLink: (EntryLink) -> Unit, path: String = "root", nested: Boolean = false, semanticPath: String = "") {
+  val captionPolicy = table.captionDisclosure
+  if (captionPolicy != null && LocalCaptionTablePresentation.current?.source !== table) {
+      val expanded = rememberSaveable(NativeDelegatedTableIdentity(table), semanticPath) {
+          mutableStateOf(!captionPolicy.initiallyCollapsed)
+      }
+      val viewport = tableDocumentViewportCssWidth()
+      val projection = remember(NativeDelegatedTableIdentity(table), viewport, expanded.value) {
+          nativeCaptionTableRowProjection(table, viewport, expanded.value)
+      }
+      CompositionLocalProvider(LocalCaptionTablePresentation provides
+          CaptionTablePresentation(table, expanded, projection)) {
+          TableView(table, onLink, path, nested, semanticPath)
+      }
+      return
+  }
   table.disclosure?.let { policy ->
       val context = LocalContext.current
       val visit = LocalTableVisibilityVisit.current ?: remember(rememberNativeTableBorderSourceKey(table), context) {
@@ -1236,7 +1309,11 @@ private fun TableView(table: Table, onLink: (EntryLink) -> Unit, path: String = 
   }
   val resolvedBorderFailure = nativeTableResolvedBorderFailure(table)
   if (resolvedBorderFailure != null) {
-      UnavailableAnonymousGrid(table, onLink, path, semanticPath, null, null,
+      if (table.captionDisclosure != null) TableContentColumn(Modifier, 6.dp) {
+          OrdinaryTableCaption(table, semanticPath, onLink)
+          UnavailableAnonymousGrid(table, onLink, path, semanticPath, null, null,
+              resolvedBorderFailure, showWarning = true)
+      } else UnavailableAnonymousGrid(table, onLink, path, semanticPath, null, null,
           resolvedBorderFailure, showWarning = true)
       return
   }
@@ -1293,7 +1370,13 @@ private fun TableView(table: Table, onLink: (EntryLink) -> Unit, path: String = 
       val retained = remember(rememberNativeTableBorderSourceKey(table)) { Block("table", 0, emptyList(), table = table) }
       val reader = FigureReaderContext(LocalEntryMedia.current, LocalReaderSettings.current,
           LocalEntryEdition.current, onLink, table)
-      UnavailableAnonymousContent(retained, Modifier, "Numeric corner-table margins outside the responsive block are unavailable.",
+      val reason = "Numeric corner-table margins outside the responsive block are unavailable."
+      if (table.captionDisclosure != null) TableContentColumn(Modifier, 6.dp) {
+          if (OrdinaryTableCaption(table, semanticPath, onLink))
+              UnavailableAnonymousContent(retained, Modifier, reason,
+                  inheritedContainerBodyStyle(), reader, reasonVisible = true)
+          else Text(reason)
+      } else UnavailableAnonymousContent(retained, Modifier, reason,
           inheritedContainerBodyStyle(), reader, reasonVisible = true)
       return
   }
@@ -1310,6 +1393,7 @@ private fun TableView(table: Table, onLink: (EntryLink) -> Unit, path: String = 
       return
   }
   val rootViewportCssWidth = tableDocumentViewportCssWidth()
+  val rowProjection = captionTableRowProjection(table, rootViewportCssWidth)
   val phaseObserver = LocalTablePhaseObserver.current
   val window = LocalWindowInfo.current.containerSize
   val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -1329,12 +1413,13 @@ private fun TableView(table: Table, onLink: (EntryLink) -> Unit, path: String = 
     val density = LocalDensity.current
     val fontPixels = with(density) { MaterialTheme.typography.bodyLarge.fontSize.toPx() }
     var decorationProjection by remember(rememberNativeTableBorderSourceKey(table), density.density, fontPixels, decorationWidth, decorationHeight) { mutableDoubleStateOf(1.0) }
-    val natural = remember(rememberNativeTableBorderSourceKey(table), rootViewportCssWidth, density.density, fontPixels, decorationProjection, decorationWidth, decorationHeight, phaseObserver, rtl) {
+    val natural = remember(rememberNativeTableBorderSourceKey(table), rowProjection, rootViewportCssWidth, density.density, fontPixels, decorationProjection, decorationWidth, decorationHeight, phaseObserver, rtl) {
       observeTablePhase(phaseObserver, TablePhase.Preparation) {
-        tableRenderMetrics(table, with(density) { 136.dp.roundToPx() }, with(density) { 10.dp.roundToPx() },
+        tableRenderMetricsWithProjection(table, with(density) { 136.dp.roundToPx() }, with(density) { 10.dp.roundToPx() },
             with(density) { 40.dp.roundToPx() }, density.density, containerFontPixels = fontPixels,
             decorationScale = decorationProjection, decorationViewportWidth = decorationWidth,
-            decorationViewportHeight = decorationHeight, rtl = rtl, rootViewportCssWidth = rootViewportCssWidth)
+            decorationViewportHeight = decorationHeight, rtl = rtl, rootViewportCssWidth = rootViewportCssWidth,
+            rowProjection = rowProjection)
       }
     }
     val margin = natural?.style?.margins.takeUnless { LocalFloatMarginsConsumed.current }
@@ -1343,11 +1428,7 @@ private fun TableView(table: Table, onLink: (EntryLink) -> Unit, path: String = 
             right = margin.right.toDp(), bottom = margin.bottom.toDp())
     }
     Column((if (inline) Modifier else Modifier.fillMaxWidth()).then(marginModifier), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        TableCaptionContext(table) {
-        if (table.captionBlocks != null) FloatBlockSequence(table.captionBlocks, onLink, "$semanticPath/caption",
-            gapDp = 6f, trailingGap = false)
-        else if (table.caption.isNotEmpty()) StyledText(table.caption, onLink = onLink)
-        }
+        if (!OrdinaryTableCaption(table, semanticPath, onLink)) return@Column
         if (nested || LocalNativeContainerScrollport.current) BoxWithConstraints(if (inline) Modifier else Modifier.fillMaxWidth()) {
             TableGridView(table, onLink, path, constraints.maxWidth.takeIf { constraints.hasBoundedWidth }, semanticPath,
                 natural, decorationProjection, { decorationProjection = 0.0 })
@@ -1437,7 +1518,7 @@ private fun TallOrdinaryTable(table: Table, onLink: (EntryLink) -> Unit, path: S
         items(bands.size, key = { bands[it].firstRow }) { index ->
             val band = bands[index]
             val source = remember(owner, band) {
-                table.copy(caption = emptyList(), captionBlocks = null,
+                table.copy(caption = emptyList(), captionBlocks = null, captionDisclosure = null,
                     rows = table.rows.subList(band.firstRow.coerceAtMost(table.rows.size), band.endRow.coerceAtMost(table.rows.size)))
             }
             val localGrid = remember(grid, band) { band.grid(grid) }
@@ -1565,10 +1646,11 @@ private fun AutoMarginTableView(table: Table, onLink: (EntryLink) -> Unit, path:
     val density = LocalDensity.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val rootViewportCssWidth = tableDocumentViewportCssWidth()
+    val projection = captionTableRowProjection(table, rootViewportCssWidth)
     val bodyPixels = with(density) { MaterialTheme.typography.bodyLarge.fontSize.toPx() }
-    val natural = remember(rememberNativeTableBorderSourceKey(table), rootViewportCssWidth, density.density, bodyPixels, rtl) {
-        tableRenderMetrics(table, 1, with(density) { 10.dp.roundToPx() },
-            with(density) { 40.dp.roundToPx() }, density.density, containerFontPixels = bodyPixels, rtl = rtl, rootViewportCssWidth = rootViewportCssWidth)
+    val natural = remember(rememberNativeTableBorderSourceKey(table), projection, rootViewportCssWidth, density.density, bodyPixels, rtl) {
+        tableRenderMetricsWithProjection(table, 1, with(density) { 10.dp.roundToPx() },
+            with(density) { 40.dp.roundToPx() }, density.density, containerFontPixels = bodyPixels, rtl = rtl, rootViewportCssWidth = rootViewportCssWidth, rowProjection = projection)
     }
     val lineHeight = tableLineHeightPixels(table)
     val marginValues = checkNotNull(table.style?.marginValues)
@@ -1578,13 +1660,9 @@ private fun AutoMarginTableView(table: Table, onLink: (EntryLink) -> Unit, path:
     val hasCaption = table.captionBlocks?.isNotEmpty() == true || table.caption.isNotEmpty()
     val scrolling = table.style?.isInline != true && !nested && !LocalNativeContainerScrollport.current
     CompositionLocalProvider(LocalTableContentWidths provides true, LocalTableLineHeightPixels provides lineHeight) {
-        TableMarginBorderBox(table, captionMinimum, hasCaption, with(density) { 6.dp.roundToPx() }, scrolling, fixed) {
+        TableMarginBorderBox(table, captionMinimum, hasCaption, if (projection.rowsHidden) 0 else with(density) { 6.dp.roundToPx() }, scrolling, fixed) {
             if (hasCaption) TableContentColumn(Modifier, 0.dp) {
-                TableCaptionContext(table) {
-                if (table.captionBlocks != null) FloatBlockSequence(table.captionBlocks, onLink, "$semanticPath/caption",
-                    gapDp = 6f, trailingGap = false)
-                else StyledText(table.caption, onLink = onLink)
-                }
+                OrdinaryTableCaption(table, semanticPath, onLink)
             }
             TableGridView(table, onLink, path, null, semanticPath, natural, 1.0, { },
                 contentWidths = true, captionMinimumWidth = captionMinimum)
@@ -1599,11 +1677,12 @@ private fun ContentSizedTableView(table: Table, onLink: (EntryLink) -> Unit, pat
     val density = LocalDensity.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val rootViewportCssWidth = tableDocumentViewportCssWidth()
+    val projection = captionTableRowProjection(table, rootViewportCssWidth)
     val bodyPixels = with(density) { MaterialTheme.typography.bodyLarge.fontSize.toPx() }
-    val natural = remember(rememberNativeTableBorderSourceKey(table), rootViewportCssWidth, density.density, bodyPixels, rtl) {
+    val natural = remember(rememberNativeTableBorderSourceKey(table), projection, rootViewportCssWidth, density.density, bodyPixels, rtl) {
         // This prepares decoration only. Content widths come from the real cells below.
-        tableRenderMetrics(table, 1, with(density) { 10.dp.roundToPx() },
-            with(density) { 40.dp.roundToPx() }, density.density, containerFontPixels = bodyPixels, rtl = rtl, rootViewportCssWidth = rootViewportCssWidth)
+        tableRenderMetricsWithProjection(table, 1, with(density) { 10.dp.roundToPx() },
+            with(density) { 40.dp.roundToPx() }, density.density, containerFontPixels = bodyPixels, rtl = rtl, rootViewportCssWidth = rootViewportCssWidth, rowProjection = projection)
     }
     val lineHeight = tableLineHeightPixels(table)
     if (table.style?.minWidth == null && !table.hasNativeCellOpacity() && lineHeight != null && (!lineHeight.isFinite() || lineHeight <= 0f || lineHeight > TablePixelLimit)) {
@@ -1636,11 +1715,7 @@ private fun ContentSizedTableView(table: Table, onLink: (EntryLink) -> Unit, pat
                 }
             }
         } else TableContentColumn(marginModifier, 6.dp) {
-            TableCaptionContext(table) {
-            if (table.captionBlocks != null) FloatBlockSequence(table.captionBlocks, onLink, "$semanticPath/caption",
-                gapDp = 6f, trailingGap = false)
-            else if (table.caption.isNotEmpty()) StyledText(table.caption, onLink = onLink)
-            }
+            if (!OrdinaryTableCaption(table, semanticPath, onLink)) return@TableContentColumn
             TableContentViewport(scrolling = !nested && !LocalNativeContainerScrollport.current) {
                 TableGridView(table, onLink, path, null, semanticPath, natural, 1.0, { }, contentWidths = true)
             }
@@ -1653,7 +1728,7 @@ private fun UnavailableAnonymousGrid(table: Table, onLink: (EntryLink) -> Unit, 
     semanticPath: String, cells: List<CaptionCellSlot>?, sink: SelectionGeometrySink?, reason: String,
     refuseIntrinsicQueries: Boolean = false, showWarning: Boolean = false) {
     val rootViewportCssWidth = tableDocumentViewportCssWidth()
-    val projection = remember(rememberNativeTableBorderSourceKey(table), rootViewportCssWidth) { nativeTableRowProjection(table, rootViewportCssWidth) }
+    val projection = captionTableRowProjection(table, rootViewportCssWidth)
     val bodyGeometry = remember(rememberNativeTableBorderSourceKey(table), projection.rowsHidden) { arrayOfNulls<FloatTextGeometry>(1) }
     val retainCellPaint = LocalNativeCellForeground.current != null || remember(rememberNativeTableBorderSourceKey(table)) { nativeHasCellForeground(table) }
     val inheritedBackground = LocalAuthoredBackground.current
@@ -1676,7 +1751,7 @@ private fun UnavailableAnonymousGrid(table: Table, onLink: (EntryLink) -> Unit, 
             LocalFloatMarginsConsumed provides false, LocalNativeTableMarginMeasureInput provides null,
             LocalNativeDelegatedTable provides null, LocalNativeDelegatedCell provides null,
             LocalTableLineHeightPixels provides null, LocalTableBlockLayoutFailure provides null) {
-        if (cells != null && sink != null) {
+        if (!projection.rowsHidden && cells != null && sink != null) {
             val parts: List<@Composable (SelectionGeometrySink) -> Unit> = cells.mapIndexed { index, slot ->
                 { cellSink -> retainedCell(projection.grid.cells[index].cell) { slot.content(cellSink) } }
             }
@@ -1717,7 +1792,7 @@ private fun UnavailableAnonymousGrid(table: Table, onLink: (EntryLink) -> Unit, 
             val width = maxOf(warning.width, body.width)
             val height = nativeUnavailableGridHeight(constraints, width,
                 warning.measuredHeight.toLong() + body.measuredHeight)
-            if (cells != null && sink != null) {
+            if (!projection.rowsHidden && cells != null && sink != null) {
                 val exact = bodyGeometry[0]?.takeIf { it.width == body.measuredWidth && it.height == body.measuredHeight }
                 val status = NativeSemanticGroup(warning.measuredWidth, warning.measuredHeight, emptyList(),
                     extraNodes = listOf(FloatInteractionNode(0, FloatInteractionKind.MARKER, 0, 0,
@@ -1774,9 +1849,10 @@ private fun TableGridView(table: Table, onLink: (EntryLink) -> Unit, path: Strin
     val resolvedWidthReference = widthInput?.value ?: widthReference
     val phaseObserver = LocalTablePhaseObserver.current
     val rootViewportCssWidth = tableDocumentViewportCssWidth()
-    val projection = remember(rememberNativeTableBorderSourceKey(table), rootViewportCssWidth, phaseObserver, bandGrid) {
+    val selectedProjection = captionTableRowProjection(table, rootViewportCssWidth)
+    val projection = remember(rememberNativeTableBorderSourceKey(table), selectedProjection, phaseObserver, bandGrid) {
         observeTablePhase(phaseObserver, TablePhase.Preparation) {
-            if (bandGrid == null) nativeTableRowProjection(table, rootViewportCssWidth)
+            if (bandGrid == null) selectedProjection
             else NativeTableRowProjection(table, bandGrid, false)
         }
     }
@@ -3090,20 +3166,21 @@ internal fun NativeFloatBlockContext(blocks: List<Block>, onLink: (EntryLink) ->
                 NativeFixedMarginTableInput(checkNotNull(table), floatViewport.containingDirection)
             val fixedTable = if (floatViewport == null || pairedTable != null) null else
                 NativeFixedMarginTableInput(checkNotNull(table), floatViewport.containingDirection)
+            val captionProjection = LocalCaptionTablePresentation.current?.takeIf { it.source === table }?.projection
             fun natural(originalWidth: Int): TableRenderMetrics? = table?.let {
-                tableRenderMetrics(it, with(density) { 136.dp.roundToPx() }, with(density) { 10.dp.roundToPx() },
+                tableRenderMetricsWithProjection(it, with(density) { 136.dp.roundToPx() }, with(density) { 10.dp.roundToPx() },
                     if (table.blockViewport != null && floatViewport != null) 0 else with(density) { 40.dp.roundToPx() }, density.density,
                     containerFontPixels = if (floatViewport != null || cornerFocusTable || intrinsicTable != null) normalBodyPixels else fontPixels,
                     decorationViewportWidth = originalWidth, decorationViewportHeight = windowHeight,
                     rtl = (floatViewport?.gridDirection ?: table.blockViewport?.gridDirection.takeIf { cornerFocusTable || intrinsicTable != null })
                         ?.let { it == TableContainingDirection.Rtl } ?: rtl,
                     marginsConsumed = floatViewport != null || cornerFocusTable || intrinsicTable != null,
-                    rootViewportCssWidth = documentViewport)
+                    rootViewportCssWidth = documentViewport, rowProjection = captionProjection)
             }
             val child = nativeTableBodyAdjoiningSpec(block, bodyAdjoining,
                 leaf.rootIndex != null && !leaf.inContainer, NativeFloatContextSpec.Child(index, { originalWidth ->
                 if (!nativeTableAdmitted || table == null || tableFeature != null || table.style?.isInline == true) originalWidth else {
-                    val metrics = natural(originalWidth)?.let { tableMetricsInWidth(table, it, nativeTableRowProjection(table, documentViewport).grid.columns, originalWidth) }
+                    val metrics = natural(originalWidth)?.let { tableMetricsInWidth(table, it, (captionProjection ?: nativeTableRowProjection(table, documentViewport)).grid.columns, originalWidth) }
                     val margins = if (!externalMargins) metrics?.style?.margins?.horizontal ?: 0 else 0
                     val markerWidth = if (block.kind == "list_item") with(density) { 28.dp.roundToPx() } else 0
                     val width = metrics?.let { it.width.toLong() + margins + markerWidth + (blockIndentDp(block) * density.density).toInt() }

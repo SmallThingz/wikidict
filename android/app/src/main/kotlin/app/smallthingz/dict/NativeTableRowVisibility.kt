@@ -35,3 +35,11 @@ internal fun nativeTableHasRowVisibility(table: Table): Boolean {
     }.table(table)
     return found
 }
+
+/** Caption state selects physical rows without changing the original Table or its policies. */
+internal fun nativeCaptionTableRowProjection(table: Table, rootViewportCssWidth: Double,
+    expanded: Boolean): NativeTableRowProjection {
+    require(table.captionDisclosure != null) { "Caption row projection requires its source policy" }
+    val original = nativeTableRowProjection(table, rootViewportCssWidth)
+    return if (expanded) original else NativeTableRowProjection(table, TableGrid(emptyList(), 0, 0), true)
+}

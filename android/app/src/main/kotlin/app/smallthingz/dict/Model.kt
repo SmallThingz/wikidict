@@ -1308,10 +1308,21 @@ data class TableDisclosure(val headerRow: Int, val headerCell: Int, val rowModes
     }
 }
 
+/** One caption-end control for all physical rows; source rows and header flags stay intact. */
+data class TableCaptionDisclosure(val initiallyCollapsed: Boolean, val expandLabel: String, val collapseLabel: String) {
+    init {
+        require(listOf(expandLabel, collapseLabel).all { label -> label.isNotEmpty() &&
+            validPresentationString(label) && label.none { it.code < 0x20 || it.code == 0x7f } }) {
+            "Invalid table caption disclosure label"
+        }
+    }
+}
+
 data class Table(val caption: List<Span>, val rows: List<List<Cell>>, val geometry: TableGeometry? = null,
     val style: TableStyle? = null, val captionBlocks: List<Block>? = null,
     val blockViewport: TableBlockViewport? = null, val floatViewport: TableFloatViewport? = null,
-    val rowsHiddenMaxWidthPx: Long? = null, val disclosure: TableDisclosure? = null) {
+    val rowsHiddenMaxWidthPx: Long? = null, val disclosure: TableDisclosure? = null,
+    val captionDisclosure: TableCaptionDisclosure? = null) {
     init {
         disclosure?.let { policy ->
             require(policy.rowModes.size == rows.size && rows[policy.headerRow].getOrNull(policy.headerCell)?.header == true &&
@@ -1319,6 +1330,7 @@ data class Table(val caption: List<Span>, val rows: List<List<Cell>>, val geomet
                 "Invalid disclosure table or original header cell"
             }
         }
+        validateCaptionDisclosure()
         validateRowsHiddenPolicy()
         validateResolvedBorderOwners()
         require(style?.minWidth == null || blockViewport == null && floatViewport == null) { "Responsive tables cannot carry minimum width" }
@@ -1382,6 +1394,16 @@ data class Table(val caption: List<Span>, val rows: List<List<Cell>>, val geomet
 }
 
 /** Each ordinary Table is an independent border owner, including an ordinary nested Table. */
+/** Rechecked by the shared visitor so a mutable source list cannot invalidate the owner later. */
+private fun Table.validateCaptionDisclosure() {
+    if (captionDisclosure == null) return
+    require(disclosure == null && rowsHiddenMaxWidthPx == null && blockViewport == null &&
+        floatViewport == null && style?.isInline != true) { "Conflicting table caption disclosure owner" }
+    val rich = captionBlocks
+    require((if (rich == null) caption.isNotEmpty() else caption.isEmpty() && rich.isNotEmpty()) &&
+        rows.any { it.isNotEmpty() }) { "Table caption disclosure requires a real caption and physical cells" }
+}
+
 private fun Table.validateResolvedBorderOwners() {
     var resolved = style?.border is StyleBorder.ResolvedEdges
     var mergedCell = false
@@ -1822,8 +1844,10 @@ internal class PresentationSpanVisitor(private val visit: (List<Span>, Boolean) 
     }
     fun table(value: Table, tableDepth: Int = 1, contentDepth: Int = 0): Unit = withoutRelativeContainer {
         require(tableDepth <= MaxTableDepth) { "Table nesting is too deep" }
+        value.validateCaptionDisclosure()
         value.validateRowsHiddenPolicy()
         value.validateResolvedBorderOwners()
+        if (value.captionDisclosure != null) charge(1)
         if (value.rowsHiddenMaxWidthPx != null) charge(1)
         onTable(value, tableDepth, contentDepth)
         val rich = value.captionBlocks

@@ -120,6 +120,18 @@ internal fun tableRenderMetrics(table: Table, preferredColumnWidth: Int, default
                                 decorationViewportWidth: Int? = null, decorationViewportHeight: Int? = null,
                                 rtl: Boolean = false, anonymousGridStyle: TableStyle? = null, marginsConsumed: Boolean = false,
                                 rootViewportCssWidth: Double? = null): TableRenderMetrics? {
+    return tableRenderMetricsWithProjection(table, preferredColumnWidth, defaultPadding, defaultMinRowHeight,
+        cssPixelScale, depth, containerFontPixels, decorationScale, decorationViewportWidth,
+        decorationViewportHeight, rtl, anonymousGridStyle, marginsConsumed, rootViewportCssWidth, null)
+}
+
+internal fun tableRenderMetricsWithProjection(table: Table, preferredColumnWidth: Int, defaultPadding: Int,
+                                defaultMinRowHeight: Int, cssPixelScale: Float, depth: Int = 1,
+                                containerFontPixels: Float? = null, decorationScale: Double = 1.0,
+                                decorationViewportWidth: Int? = null, decorationViewportHeight: Int? = null,
+                                rtl: Boolean = false, anonymousGridStyle: TableStyle? = null, marginsConsumed: Boolean = false,
+                                rootViewportCssWidth: Double? = null,
+                                rowProjection: NativeTableRowProjection?): TableRenderMetrics? {
     val anonymous = anonymousGridStyle != null
     if ((table.blockViewport != null || table.floatViewport != null) && table.style?.minWidth != null) return null
     val pairedViewport = table.blockViewport != null && table.floatViewport != null
@@ -156,7 +168,9 @@ internal fun tableRenderMetrics(table: Table, preferredColumnWidth: Int, default
     // Absent intrinsic-table hints do not acquire the ordinary reader's cell-padding default.
     val padding = if (anonymous && !separateCornerGrid && !intrinsicGrid || intrinsicTable && geometry == null) 0
         else geometry?.cellPadding?.let { pixels(it.toLong()) ?: return null } ?: defaultPadding
-    val projection = runCatching { nativeTableRowProjection(table, rootViewportCssWidth) }.getOrNull() ?: return null
+    if (rowProjection != null && rowProjection.source !== table) return null
+    val projection = rowProjection
+        ?: runCatching { nativeTableRowProjection(table, rootViewportCssWidth) }.getOrNull() ?: return null
     val grid = projection.grid
     val style = if (anonymous || tableHasOwnStyle(table)) {
         val font = containerFontPixels ?: return null
@@ -256,7 +270,7 @@ internal fun tableRenderMetrics(table: Table, preferredColumnWidth: Int, default
     }
     if (width > TablePixelLimit) return null
     return TableRenderMetrics(column, padding, spacing, border, minRowHeight, width.toInt(), extraColumns, style,
-        outerBorder = outerBorder, rowsHidden = projection.rowsHidden, rowVisibility = table.rowsHiddenMaxWidthPx != null)
+        outerBorder = outerBorder, rowsHidden = projection.rowsHidden, rowVisibility = table.rowsHiddenMaxWidthPx != null || projection.rowsHidden)
 }
 
 /** Percent widths use the allocated containing cell, and never shrink stored child grids. */
