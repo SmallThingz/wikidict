@@ -24,10 +24,30 @@ pub const Registry = struct {
         if (id.len == 0 or !try self.insertExisting(a, id)) return error.InvalidPresentation;
     }
 
-    pub fn containsExisting(self: *Registry, id: []const u8) bool {
-        var keys = self.used.keyIterator();
-        while (keys.next()) |key| if (std.ascii.eqlIgnoreCase(key.*, id)) return true;
-        return false;
+    // Stored keys are already ASCII-lowercase. Hash a borrowed query with the
+    // same Wyhash as StringHashMap. Long IDs use bounded stack space.
+    const FoldedLookup = struct {
+        pub fn hash(_: @This(), id: []const u8) u64 {
+            var scratch: [128]u8 = undefined;
+            if (id.len <= scratch.len)
+                return std.hash_map.hashString(std.ascii.lowerString(&scratch, id));
+            var hasher = std.hash.Wyhash.init(0);
+            var rest = id;
+            while (rest.len != 0) {
+                const count = @min(rest.len, scratch.len);
+                hasher.update(std.ascii.lowerString(&scratch, rest[0..count]));
+                rest = rest[count..];
+            }
+            return hasher.final();
+        }
+
+        pub fn eql(_: @This(), id: []const u8, key: []const u8) bool {
+            return std.ascii.eqlIgnoreCase(id, key);
+        }
+    };
+
+    pub fn containsExisting(self: *const Registry, id: []const u8) bool {
+        return self.used.containsAdapted(id, FoldedLookup{});
     }
 
     fn insertExisting(self: *Registry, a: A, id: []const u8) !bool {
@@ -246,4 +266,27 @@ test "authored block destinations are unique and reserve generated heading ident
     const generated = try ids.heading(a, "Translations-Q30");
     defer a.free(generated);
     try std.testing.expectEqualStrings("Translations-Q30_2", generated);
+}
+
+test "observed heading lookup retains folded identity across hash block boundaries" {
+    const a = std.testing.allocator;
+    var registry: Registry = .{};
+    defer registry.deinit(a);
+    const source: [448]u8 = @splat('T');
+    var missing = source;
+    missing[0] = 'X';
+    var folded: [source.len]u8 = undefined;
+    _ = std.ascii.lowerString(&folded, &source);
+    for ([_]usize{ 1, 15, 16, 17, 47, 48, 49, 127, 128, 129, 143, 144, 145, 255, 256, 257, source.len }) |len| {
+        try registry.reserveUniqueExisting(a, source[0..len]);
+        try std.testing.expect(registry.containsExisting(source[0..len]));
+        try std.testing.expect(registry.containsExisting(folded[0..len]));
+        try std.testing.expect(!registry.containsExisting(missing[0..len]));
+    }
+    try registry.reserveUniqueExisting(a, "Étymologie");
+    try std.testing.expect(registry.containsExisting("ÉTYMOLOGIE"));
+    try std.testing.expect(!registry.containsExisting("étymologie"));
+    const empty = try registry.heading(a, "");
+    defer a.free(empty);
+    try std.testing.expect(registry.containsExisting(""));
 }
