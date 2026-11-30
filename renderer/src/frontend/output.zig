@@ -1253,6 +1253,8 @@ const CellDisplayStyle = struct {
     container_flex_item: bool = false,
     container_budget: ?*usize = null, background: ?[3]u8 = null, header: bool = false, foreground: ?[3]u8 = null, content_depth: usize = 0, caption_paint: bool = false };
 const TableRenderContext = struct {
+    // Scheme travels independently of optional inherited paint and scratch projections.
+    dark_theme: ?bool = null,
     // Only the first narrow-table fallback owns the cell frame and wrapping.
     stacked_tables: bool = false,
     table_calls: ?*usize = null,
@@ -1423,12 +1425,28 @@ fn tableStackedText(w: *std.Io.Writer, table: model.Table, color: bool, columns:
     try w.print("end table depth {d}\n", .{table_depth});
 }
 
+// Issuer05 keeps day in Cell.background and alternate presence separate from RGB.
+// Unknown screen theme omits conditional cell paint, like paired span ink. It
+// must not turn an unresolved owned background into inherited paint.
+fn terminalCellBackground(cell: ContainerTypes.Cell, dark: ?bool, inherited: ?[3]u8) error{InvalidPresentation}!?[3]u8 {
+    const paint = if (cell.style) |style| style.background_alternates else ContainerTypes.CellBackgroundAlternates{};
+    const day = canonicalRgb(cell.background);
+    if (!paint.valid() or (paint.present() and day == null)) return error.InvalidPresentation;
+    if (paint.states & 1 != 0) {
+        const selected = dark orelse return null;
+        if (selected) return .{ @truncate(paint.dark >> 16), @truncate(paint.dark >> 8), @truncate(paint.dark) };
+    }
+    // Print is retained and validated but is not a terminal screen mode.
+    return day orelse inherited;
+}
+
 fn tableCellText(w: *std.Io.Writer, cell: @import("blob_encoder").presentation_types.Cell, color: bool, columns: ?usize, table_depth: usize, inherited: ?CellDisplayStyle) anyerror!void {
     return tableCellTextProjected(w, cell, color, columns, table_depth, inherited, null, .{});
 }
 fn tableCellTextProjected(w: *std.Io.Writer, cell: @import("blob_encoder").presentation_types.Cell, color: bool, columns: ?usize, table_depth: usize, inherited: ?CellDisplayStyle, alignment_points: ?*BlockAlignments, render_context: TableRenderContext) anyerror!void {
     const style: CellDisplayStyle = .{
-        .background = canonicalRgb(cell.background) orelse if (inherited) |value| value.background else null,
+        .background = try terminalCellBackground(cell, render_context.dark_theme orelse if (inherited) |value| value.container_dark else null,
+            if (inherited) |value| value.background else null),
         .header = cell.header or if (inherited) |value| value.header else false,
         .foreground = if (inherited) |value| value.foreground else null,
         .content_depth = if (inherited) |value| value.content_depth else 0,
@@ -1436,7 +1454,7 @@ fn tableCellTextProjected(w: *std.Io.Writer, cell: @import("blob_encoder").prese
         .container_budget = if (inherited) |value| value.container_budget else null,
         .container_projected = if (inherited) |value| value.container_projected else false,
         .container_viewport = if (inherited) |value| value.container_viewport else null,
-        .container_dark = if (inherited) |value| value.container_dark else null,
+        .container_dark = render_context.dark_theme orelse if (inherited) |value| value.container_dark else null,
         .container_report = if (inherited) |value| value.container_report else null,
         .container_line_height = if (inherited) |value| value.container_line_height else null,
         .container_alignment = if (inherited) |value| value.container_alignment else null,
@@ -1537,7 +1555,10 @@ fn terminalPreferredColumns(cells: []const @import("blob_encoder").presentation_
     return true;
 }
 
-fn tableTextWidthInContextIndented(w: *std.Io.Writer, table: model.Table, color: bool, projection: ?*PoemProjection, maximum: ?usize, parent_depth: usize, inherited: ?CellDisplayStyle, indentation: usize, render_context: TableRenderContext) anyerror!void {
+fn tableTextWidthInContextIndented(w: *std.Io.Writer, table: model.Table, color: bool, projection: ?*PoemProjection, maximum: ?usize, parent_depth: usize, inherited: ?CellDisplayStyle, indentation: usize, inherited_render_context: TableRenderContext) anyerror!void {
+    var render_context = inherited_render_context;
+    if (render_context.dark_theme == null) render_context.dark_theme = if (projection) |p| p.dark_theme else null;
+    if (render_context.dark_theme == null) render_context.dark_theme = if (inherited) |value| value.container_dark else null;
     if (render_context.table_calls) |calls| calls.* += 1;
     if (parent_depth >= @import("blob_encoder").presentation_types.max_table_depth) return error.InvalidPresentation;
     // This table printer preserves complete cell content but has no authored
@@ -1666,7 +1687,7 @@ fn tableTextWidthInContextIndented(w: *std.Io.Writer, table: model.Table, color:
             var available: usize = overhead * (colspan - 1);
             for (widths.items[column..][0..colspan]) |width| available += width;
             if (needed > available) widths.items[column + colspan - 1] += needed - available;
-            try cells.append(a, .{ .source = cell, .row = r, .column = column, .colspan = colspan, .rowspan = rowspan, .text = owned, .lines = lines.items, .natural_width = needed, .alignments = alignments.points.items, .background = canonicalRgb(cell.background) orelse if (surface) |value| value.background else null });
+            try cells.append(a, .{ .source = cell, .row = r, .column = column, .colspan = colspan, .rowspan = rowspan, .text = owned, .lines = lines.items, .natural_width = needed, .alignments = alignments.points.items, .background = try terminalCellBackground(cell, render_context.dark_theme, if (surface) |value| value.background else null) });
             column += colspan;
         }
     }
@@ -2907,6 +2928,7 @@ fn blocksTextInContext(w: *std.Io.Writer, blocks: []const model.Block, color: bo
         if (context.container_dark == null) context.container_dark = p.dark_theme;
         if (context.container_report == null) context.container_report = p.float_flow;
     }
+    if (context.table_render.dark_theme == null) context.table_render.dark_theme = context.container_dark;
 
     var local_ordinal: usize = 0;
     const ordinal = context.ordinal orelse &local_ordinal;
@@ -13610,5 +13632,109 @@ test "table caption controller keeps caption controls and gates all row controls
     try std.testing.expect(state.move(true));
     try std.testing.expect(state.isFocused(caption_path));
     const after = try std.json.Stringify.valueAlloc(a, table, .{}); defer a.free(after);
+    try std.testing.expectEqualStrings(before, after);
+}
+
+test "terminal cell alternate selector keeps black absence unknown and inactive channels distinct" {
+    const T = ContainerTypes;
+    const white: ?[3]u8 = .{ 255, 255, 255 };
+    const black: ?[3]u8 = .{ 0, 0, 0 };
+    const inherited: ?[3]u8 = .{ 18, 52, 86 };
+    var cell: T.Cell = .{ .background = "#ffffff", .spans = &.{},
+        .style = .{ .background_alternates = T.CellBackgroundAlternates.init(0, 0x123456) } };
+    try std.testing.expectEqualDeep(white, try terminalCellBackground(cell, false, inherited));
+    try std.testing.expectEqualDeep(black, try terminalCellBackground(cell, true, inherited));
+    try std.testing.expect((try terminalCellBackground(cell, null, inherited)) == null);
+    cell.style.?.background_alternates = T.CellBackgroundAlternates.init(null, 0);
+    for ([_]?bool{ false, true, null }) |scheme|
+        try std.testing.expectEqualDeep(white, try terminalCellBackground(cell, scheme, inherited));
+    cell.style = null; cell.background = null;
+    try std.testing.expectEqualDeep(inherited, try terminalCellBackground(cell, true, inherited));
+    cell.background = "#000000";
+    try std.testing.expectEqualDeep(black, try terminalCellBackground(cell, null, inherited));
+    cell.style = .{ .background_alternates = .{ .states = 1, .reserved = 1 } };
+    try std.testing.expectError(error.InvalidPresentation, terminalCellBackground(cell, false, inherited));
+    cell.style.?.background_alternates = .{ .states = 2, .dark = 1 };
+    try std.testing.expectError(error.InvalidPresentation, terminalCellBackground(cell, false, inherited));
+    cell.style.?.background_alternates = T.CellBackgroundAlternates.init(0, null);
+    cell.background = null;
+    try std.testing.expectError(error.InvalidPresentation, terminalCellBackground(cell, true, inherited));
+    cell.background = "#FFFFFF";
+    try std.testing.expectError(error.InvalidPresentation, terminalCellBackground(cell, true, inherited));
+}
+
+test "terminal cell alternatives carry through grid list nested ordered and stacked source routes" {
+    const a = std.testing.allocator;
+    const T = ContainerTypes;
+    const table: model.Table = .{ .rows = &.{.{ .cells = &.{
+        .{ .spans = &.{.{ .kind = .link, .text = "PAINT", .target = "Sun" }}, .background = "#ffffff",
+            .style = .{ .background_alternates = T.CellBackgroundAlternates.init(0, 0x123456) } },
+    } }} };
+    const legacy: model.Table = .{ .rows = &.{.{ .cells = &.{.{ .spans = &.{}, .nested_table = table }} }} };
+    const ordered: model.Table = .{ .rows = &.{.{ .cells = &.{.{ .spans = &.{},
+        .blocks = &.{.{ .kind = .table, .table = table }} }} }} };
+    const before = try std.json.Stringify.valueAlloc(a, .{ table, legacy, ordered }, .{}); defer a.free(before);
+    for (0..5) |route| for ([_]?bool{ false, true, null, false }) |scheme| {
+        const selected = if (route == 2) legacy else if (route == 3) ordered else table;
+        const block: model.Block = .{ .kind = if (route == 1) .list_item else .table, .table = selected };
+        var plain: std.Io.Writer.Allocating = .init(a); defer plain.deinit();
+        var colored: std.Io.Writer.Allocating = .init(a); defer colored.deinit();
+        for ([_]bool{ false, true }) |color| {
+            const out = if (color) &colored else &plain;
+            var lines: std.ArrayList(terminal.PoemLine) = .empty; defer lines.deinit(a);
+            var projection: PoemProjection = .{ .frame = out, .allocator = a, .lines = &lines,
+                .table_columns = 40, .dark_theme = scheme };
+            if (route == 4) {
+                try tableTextWidthInContext(&out.writer, selected, color, &projection, 40, 0, null,
+                    .{ .stacked_tables = true });
+            } else try blocksTextProjected(&out.writer, &.{block}, color, &projection);
+        }
+        const visible = try NarrowTableTest.plain(a, colored.written()); defer a.free(visible);
+        try std.testing.expectEqualStrings(plain.written(), visible);
+        try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, visible, "PAINT"));
+        try std.testing.expect(std.mem.indexOfScalar(u8, plain.written(), 0x1b) == null);
+        const at = std.mem.indexOf(u8, colored.written(), "PAINT") orelse return error.TestUnexpectedResult;
+        const paint = TypedColorOutputTest.at(colored.written(), at);
+        if (scheme) |dark| {
+            const bg: [3]u8 = if (dark) .{ 0, 0, 0 } else .{ 255, 255, 255 };
+            try std.testing.expectEqualDeep(@as(?[3]u8, contrastForeground(bg)), paint.foreground);
+            if (route != 4) try std.testing.expectEqualDeep(@as(?[3]u8, bg), paint.background);
+        } else {
+            try std.testing.expect(paint.background == null);
+            try std.testing.expect(std.mem.indexOf(u8, colored.written(), "\x1b[48;2;255;255;255m") == null);
+            try std.testing.expect(std.mem.indexOf(u8, colored.written(), "\x1b[48;2;0;0;0m") == null);
+        }
+        try std.testing.expect(std.mem.indexOf(u8, colored.written(), "\x1b[48;2;18;52;86m") == null);
+    };
+    try std.testing.expectEqualStrings("Sun", table.rows[0].cells[0].spans[0].target);
+    const after = try std.json.Stringify.valueAlloc(a, .{ table, legacy, ordered }, .{}); defer a.free(after);
+    try std.testing.expectEqualStrings(before, after);
+}
+
+test "terminal cell alternate paint preserves issuer05 wire and source JSON" {
+    const a = std.testing.allocator;
+    const T = ContainerTypes;
+    const codec = @import("blob_encoder").presentation_codec;
+    const entry: model.Entry = .{ .title = "synthetic terminal alternate paint", .kind = .supplemental,
+        .sections = &.{.{ .level = 2, .title = "body", .blocks = &.{.{ .kind = .table,
+            .table = .{ .rows = &.{.{ .cells = &.{.{ .spans = &.{.{ .text = "body" }},
+                .background = "#ffffff", .style = .{ .background_alternates = T.CellBackgroundAlternates.init(0, 0x123456) } }} }} },
+        }} }} };
+    const before = try std.json.Stringify.valueAlloc(a, entry, .{}); defer a.free(before);
+    const bytes = try codec.encodeAlloc(a, T.Stored{ .entry = entry }); defer a.free(bytes);
+    try std.testing.expectEqualStrings("DPRd", bytes[0..4]);
+    try std.testing.expectEqual(@as(u8, 1), bytes[4]);
+    var arena = std.heap.ArenaAllocator.init(a); defer arena.deinit();
+    const decoded = try codec.decodeAlloc(arena.allocator(), bytes, entry.title, .supplemental, null);
+    for ([_]?bool{ false, true, null }) |scheme| {
+        var out: std.Io.Writer.Allocating = .init(a); defer out.deinit();
+        var lines: std.ArrayList(terminal.PoemLine) = .empty; defer lines.deinit(a);
+        var projection: PoemProjection = .{ .frame = &out, .allocator = a, .lines = &lines,
+            .table_columns = 40, .dark_theme = scheme };
+        try entryTextWithDetailsProjected(&out.writer, decoded.entry, true, true, &projection);
+    }
+    const recoded = try codec.encodeAlloc(a, decoded); defer a.free(recoded);
+    try std.testing.expectEqualSlices(u8, bytes, recoded);
+    const after = try std.json.Stringify.valueAlloc(a, decoded.entry, .{}); defer a.free(after);
     try std.testing.expectEqualStrings(before, after);
 }
