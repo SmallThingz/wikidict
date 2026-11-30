@@ -70,11 +70,13 @@ def file_sha(path):
 
 
 def unescape(value):
+    if "\\" not in value:
+        return value
     return re.sub(r'\\([tnr\\])', lambda m: {'t': '\t', 'n': '\n', 'r': '\r', '\\': '\\'}[m[1]], value)
 
 
-def row(fields, ordinal, index_offset):
-    return dict(index_offset=index_offset, offset=int(fields[0]), length=int(fields[1]), title=unescape(fields[2].decode()),
+def row(fields, ordinal, index_offset, title):
+    return dict(index_offset=index_offset, offset=int(fields[0]), length=int(fields[1]), title=title,
                 page_id=int(fields[4]), revision=int(fields[5]), timestamp=fields[6].decode(),
                 namespace=int(fields[9]), ordinal=ordinal, decode=fields[11] == b'1')
 
@@ -91,24 +93,32 @@ def select_pages(index, count, seed, titles):
             index_offset = next_index_offset
             next_index_offset += len(line)
             if line.startswith(b'#'):
-                if b'v2' in line:
+                if line.rstrip(b'\r\n') in (b'# dict-page-index-v2\tmultistream-bz2',
+                                              b'# dict-page-index-v3\tmultistream-zstd'):
                     raise ValueError('Compressed page index unsupported; use raw XML and its index')
                 continue
             if not line.strip():
                 continue
             fields = line.rstrip(b'\n').split(b'\t')
-            if len(fields) != 12:
+            if len(fields) == 14:
+                proof, size = fields[12:]
+                if (proof != b'mw-export-0.11-single-main-wikitext-v1'
+                        or fields[8] != b'wikitext' or fields[10] != b'1'
+                        or len(size) > 20 or not size.isdigit()
+                        or (len(size) > 1 and size.startswith(b'0')) or int(size) >= 1 << 64):
+                    raise ValueError(f'Invalid revision size proof at ordinal {ordinal}')
+            elif len(fields) != 12:
                 raise ValueError(f'Invalid index at ordinal {ordinal}')
-            if fields[9] in (b'10', b'828'):
-                revisions[unescape(fields[2].decode())] = int(fields[5])
             decoded_title = unescape(fields[2].decode())
+            if fields[9] in (b'10', b'828'):
+                revisions[decoded_title] = int(fields[5])
             if decoded_title in wanted:
-                targets[decoded_title] = row(fields, ordinal, index_offset)
+                targets[decoded_title] = row(fields, ordinal, index_offset, decoded_title)
             if fields[9] == b'0' and fields[8] == b'wikitext' and not fields[3] and fields[10] == b'1':
                 population += 1
                 slot = population - 1 if population <= count else rng.randrange(population)
                 if slot < count:
-                    item = row(fields, ordinal, index_offset)
+                    item = row(fields, ordinal, index_offset, decoded_title)
                     if slot == len(selected):
                         selected.append(item)
                     else:
