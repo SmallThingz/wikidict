@@ -7,7 +7,7 @@ The repository was reconciled by fast-forward to 46d86a6ef31173158d787d6c8de956d
 | Checkpoint | Included source | Qualification status |
 | --- | --- | --- |
 | [TI06 hello](ti06-hello-unrun/README.md) | Four pinned source/config files, reversible correction splices | 53 native controls and lifecycle fakes UNRUN; 469 unqualified |
-| [TI bold field](ti-bold-field-unrun/README.md) | Product patch/inverse and qualification source fragments | UNRUN; positive payload-equality review issue remains open |
+| [TI bold field](ti-bold-field-unrun/README.md) and [owner comparison successor](ti-bold-field-owner-compare-unrun/README.md) | Product patch/inverse and qualification source fragments; reviewed owner comparison correction | UNRUN; successor checks root metadata and complete body conservation |
 | [Lingala](lingala-fixed46d-life02/README.md) | Controller/patch source segments, child/stage/supervisor, controls and config | Native UNARMED/UNRUN; 31 unresolved; whole880 unqualified |
 | [Qt Bridge14](qt-bridge14/README.md) | Operator, launcher, runner, controls, config and plain product/test source | PREPARED_UNRUN; allocation, fit and exact Python decoder compatibility unestablished |
 | [Android](android-dprcd-unrun-02cb2fa535ea/README.md) | 12 production and 9 test Kotlin files, including the corrected late-failure control | 17 selectors UNCOMPILED/UNRUN; recovered source03, not frozen05 |

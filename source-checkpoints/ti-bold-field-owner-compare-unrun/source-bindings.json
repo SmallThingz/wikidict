@@ -1,0 +1,137 @@
+{
+  "schema": "ti.bold-field.owner-comparison.source-review.v1",
+  "status": "SOURCE_REVIEW_ACCEPTED_UNRUN",
+  "repository": "SmallThingz/wikidict",
+  "review_base": "46d86a6ef31173158d787d6c8de956dcd521ee46",
+  "prior_checkpoint_commit": "cef91e4da6c706431acd47128cb2859c34f926ab",
+  "prior_fragment": {
+    "path": "source-checkpoints/ti-bold-field-unrun/blob_build.qualification.append.zig",
+    "bytes": 25493,
+    "sha256": "4675c3b82de43b27d20a6fa84b08a0f068ca99394d3ca884dbebda7f9ec0ba28"
+  },
+  "reviewed_source_pins": [
+    {
+      "path": "compiler/src/encoder/blob_builder.zig",
+      "bytes": 1909187,
+      "sha256": "6d68e711f98c244c03af8c64aa27a472bf7af86b147edd19b8adf38973161d64"
+    },
+    {
+      "path": "compiler/src/encoder/presentation_document.zig",
+      "bytes": 1473004,
+      "sha256": "d71729f86dcc3a21b4662b04e3ccee4b8c3e75dd72fe83f7a3ad46891ded55b6"
+    },
+    {
+      "path": "compiler/src/encoder/presentation_layout.zig",
+      "bytes": 1266907,
+      "sha256": "c7b89273371761392dbcde22bf91cd6d604c9c1df95bd539e5de7adbc881b2c9"
+    },
+    {
+      "path": "renderer/src/format/presentation_codec.zig",
+      "bytes": 1651955,
+      "sha256": "dca31023c382717a47cee97c56f910d2d3a563482c75e77393c3ca433847924d"
+    },
+    {
+      "path": "renderer/src/format/presentation_types.zig",
+      "bytes": 907649,
+      "sha256": "ff17e707258927e0fe4a9b32937f41ed7f91a4656019f07575978376a2c217fe"
+    }
+  ],
+  "physical_source_matches_review_base": true,
+  "finding": "Positive ownership change changes Builder root.title, which is serialized by Encoder.sections; equal full payload bytes are not the intended invariant.",
+  "construction_chain": [
+    {
+      "path": "compiler/src/encoder/blob_builder.zig",
+      "line": 7422,
+      "detail": "Chosen language supplies the heading/code to presentation compilation; TI candidate does not supply classified_owner."
+    },
+    {
+      "path": "compiler/src/encoder/presentation_document.zig",
+      "line": 1823,
+      "detail": "Builder root.title receives the chosen language heading."
+    },
+    {
+      "path": "compiler/src/encoder/presentation_document.zig",
+      "line": 2594,
+      "detail": "Synthetic Unclassified flag and selected language reach semantic layout."
+    },
+    {
+      "path": "compiler/src/encoder/presentation_layout.zig",
+      "line": 3194,
+      "detail": "Layout construction must remain conserved for the exact heading-free single-translation fixtures."
+    },
+    {
+      "path": "renderer/src/format/presentation_codec.zig",
+      "line": 2098,
+      "detail": "Encoder.sections serializes section level and title before section blocks."
+    },
+    {
+      "path": "renderer/src/format/presentation_codec.zig",
+      "line": 5795,
+      "detail": "Decoder keeps parsed sections/layout and takes entry language/code from the record metadata."
+    }
+  ],
+  "execution_claims": {
+    "parse": false,
+    "compile": false,
+    "tests": false,
+    "worker": false,
+    "native": false,
+    "fit": false,
+    "queue": false
+  },
+  "remaining_execution_contract": "Exact selected heading overlays, physical source/runtime/helper inventory, retained worker provenance, owned locks, current fit, and existing execution authorization remain unresolved/held as described in the prior checkpoint.",
+  "review_findings": {
+    "positive_records": "The accepted candidate has key=ትግርኛ/code=ti; the withheld baseline has key=Unclassified/code=empty. Each decodes with its own metadata.",
+    "positive_root": "Exactly one level-2 root; expected title per side; empty anchor, anchor_fallback and heading_content_destination; null heading_style.",
+    "positive_layout": {
+      "lexemes": [],
+      "other_sections": [
+        0
+      ]
+    },
+    "allowed_decoded_differences": [
+      "entry.language",
+      "entry.language_code",
+      "entry.sections[0].title"
+    ],
+    "forbidden_normalizations": [
+      "organization",
+      "entire section replacement",
+      "body/spans",
+      "references",
+      "media",
+      "typography",
+      "routing fields"
+    ],
+    "negative_and_generic": "Full original payload byte equality and unchanged key/code remain required.",
+    "review_status": "Owner, Parent and independent reviewer agree on the supplied source correction; compilation and assertion outcomes remain UNRUN."
+  },
+  "successor_fragment": {
+    "path": "blob_build.qualification.append.zig",
+    "bytes": 28670,
+    "sha256": "62511499855792567c543c940122bebfc94114b04c8d66da299f7188f7600544"
+  },
+  "composition": {
+    "method": "JavaScript UTF-8 source text replacement and SHA-256; no target code execution",
+    "splices": 3,
+    "inverse_equal": true,
+    "other_source_preserved": true
+  },
+  "product_candidate_unchanged": {
+    "bytes": 4782,
+    "sha256": "c2377066359e3ed3d4bab5211272a351007edc81d7e12766b2e40a7ab75df3a2"
+  },
+  "selectors_unchanged": [
+    "TI bold-field indexed Worker both authentic colon forms and full-body conservation",
+    "TI bold-field indexed Worker Lomi direct refusal and peer-body conservation",
+    "TI bold-field derived refusals genuine Registry and synthetic old generic conservation"
+  ],
+  "validation": {
+    "source_review": true,
+    "unique_text_splices": 3,
+    "exact_inverse": true,
+    "utf8_sha256": true,
+    "target_execution": false
+  },
+  "prior_composed_tools_pin_obsolete_for_successor": true
+}
