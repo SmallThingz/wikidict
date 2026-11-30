@@ -994,6 +994,16 @@ class SelectedSunStandaloneSvgTests(unittest.TestCase):
         self.assertEqual(observed.validate_document(observed.encoded(doc), namespace, defaults), doc)
 
 class RootOnlyObservationTests(unittest.TestCase):
+ def test_swati_table_parent_starts_after_an_authored_two_reference_note(self):
+  suffix = b'====Letifananako====\n<div align="center">\n{| class="toccolours"\n'
+  for marker in (b':[1]:', b':[1, 2]:'):
+   source = b'====Bona====\n' + marker + b' [[Example]]\n' + suffix
+   self.assertEqual(observed.table_root_source_parent(source, source.index(b'{|')), {'align': 'center'})
+  for marker in (b':[1,2]:', b':[1, x]:', b':[1, 2, 3]:', b':[1234567890, 2]:'):
+   source = b'====Bona====\n' + marker + b' [[Example]]\n' + suffix
+   with self.subTest(marker=marker), self.assertRaises(ValueError):
+    observed.table_root_source_parent(source, source.index(b'{|'))
+
  def test_saved_aragonese_sun_table_and_closed_heading_parent(self):
   folder = Path(__file__).parent / 'testdata/an-planet-table'
   namespace = (folder.parent / 'an-decimal-noun/namespace-registry.tsv').read_bytes()

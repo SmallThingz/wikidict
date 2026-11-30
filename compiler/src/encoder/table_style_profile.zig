@@ -25495,9 +25495,16 @@ fn tableRootStaticFocusAttributesIn(context: TableContainingDirectionContext, su
         } else {
             if (owner.attributes.len != 3) return false;
             const section = observedFigureAttribute(owner, "data-mw-section-id") orelse return false;
-            if (section.len == 0 or (section.len > 1 and section[0] == '0')) return false;
-            for (section) |byte| if (!std.ascii.isDigit(byte)) return false;
-            _ = std.fmt.parseInt(u64, section, 10) catch return false;
+            // Parsoid's direct uneditable section retains the same closed,
+            // noninteractive attribute contract as an ordinary generated section.
+            if (std.mem.eql(u8, section, "-1")) {
+                if (owner.parent != context.root or context.root >= context.nodes.len or
+                    !std.mem.eql(u8, observedFigureAttribute(context.nodes[context.root], "lang") orelse "", "ss")) return false;
+            } else {
+                if (section.len == 0 or (section.len > 1 and section[0] == '0')) return false;
+                for (section) |byte| if (!std.ascii.isDigit(byte)) return false;
+                _ = std.fmt.parseInt(u64, section, 10) catch return false;
+            }
             const id = observedFigureAttribute(owner, "id") orelse return false;
             if (id.len == 0 or id.len > 256) return false;
             for (id) |byte| if (!std.ascii.isAlphanumeric(byte) and std.mem.indexOfScalar(u8, "_.:-", byte) == null) return false;
