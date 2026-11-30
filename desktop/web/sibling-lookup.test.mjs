@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {collections, exact} from './library.js';
+import {collections, exact, exactWithFragment} from './library.js';
 
 // Every member and row below is synthetic. Publication basenames are computed
 // from those language labels to exercise the normal collection validation.
@@ -87,4 +87,31 @@ test('origin alias overlays retain their owner, raw key and selected context', (
   const hit = exact(collections([sibling, origin, aliases]), {context: 'origin', title: 'Authored alias'});
   assert.deepEqual([hit.dictionary, hit.context, hit.raw_key, hit.kind],
     ['aliases', 'origin', '1\talias', 'language']);
+});
+
+test('an authored section fragment selects the same-publication language that owns it', async () => {
+  const shared = [{title: 'shared'}];
+  const origin = member('origin', shared, {language: 'Amharic'});
+  const sibling = member('sibling', shared, {language: 'Tigrinya'});
+  const foreign = member('foreign', shared, {edition: 'amwiktionary'});
+  const newer = member('newer', shared, {date: '20261002'});
+  const views = collections([foreign, newer, sibling, origin]);
+  const requests = [];
+  const read = async hit => {
+    requests.push(hit.dictionary);
+    return {sections: hit.dictionary === 'origin'
+      ? [{anchor: 'Amharic', blocks: [{anchor: 'sense-1'}]}]
+      : [{anchor: 'Tigrinya_(ti)'}, {anchor: 'sense-1'}]};
+  };
+  const args = {context: 'origin', title: 'shared'};
+  assert.equal((await exactWithFragment(views, {...args, fragment: 'Tigrinya (ti)'}, read)).dictionary, 'sibling');
+  assert.deepEqual(requests.splice(0), ['origin', 'sibling']);
+  assert.equal((await exactWithFragment(views, {...args, fragment: 'Amharic'}, read)).dictionary, 'origin');
+  assert.deepEqual(requests.splice(0), ['origin']);
+  assert.equal((await exactWithFragment(views, {...args, fragment: 'sense-1'}, read)).dictionary, 'origin');
+  assert.deepEqual(requests.splice(0), ['origin']);
+  assert.equal((await exactWithFragment(views, {...args, fragment: 'unknown'}, read)).dictionary, 'origin');
+  assert.deepEqual(requests.splice(0), ['origin', 'sibling']);
+  assert.equal((await exactWithFragment(views, args, read)).dictionary, 'origin');
+  assert.deepEqual(requests, []);
 });

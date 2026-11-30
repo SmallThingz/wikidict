@@ -115,22 +115,52 @@ function exactInView(view, title) {
   }
   return null;
 }
-export function exact(views, args) {
+function* exactMatches(views, args) {
   let origin, edition;
   if (args.context) {
     origin = views.find(view => view.context.id === args.context);
-    if (!origin) return null;
+    if (!origin) return;
     const local = exactInView(origin, args.title);
-    if (local) return local;
+    if (local) yield local;
     edition = group(origin.context);
-    if (!edition) return null;
+    if (!edition) return;
   }
   for (const view of views) {
     if (origin && (view === origin || group(view.context) !== edition)) continue;
     const hit = exactInView(view, args.title);
-    if (hit) return hit;
+    if (hit) yield hit;
   }
-  return null;
+}
+export function exact(views, args) {
+  return exactMatches(views, args).next().value ?? null;
+}
+export async function exactWithFragment(views, args, read) {
+  const matches = exactMatches(views, args);
+  const first = matches.next().value ?? null;
+  if (!first || !args.fragment || !args.context) return first;
+  const second = matches.next().value;
+  if (!second) return first;
+
+  // Several language records can share a title in one dated publication.
+  // Preserve the current record when it owns the destination or none can
+  // establish a section match.
+  const normalized = args.fragment.replaceAll(' ', '_');
+  const matchesId = id => id === args.fragment || id === normalized;
+  const ownsHeading = value =>
+    [value.anchor, value.anchor_fallback, value.heading_content_destination].some(matchesId);
+  function ownsDestination(value) {
+    if (!value || typeof value !== 'object') return false;
+    if (ownsHeading(value) || value.inline_destinations?.some(destination => matchesId(destination.id))) return true;
+    return Object.values(value).some(ownsDestination);
+  }
+  async function ownsSection(hit) {
+    return (await read(hit)).sections.some(ownsHeading);
+  }
+  const preferred = await read(first);
+  if (ownsDestination(preferred.sections) || ownsDestination(preferred.references)) return first;
+  if (await ownsSection(second)) return second;
+  for (const hit of matches) if (await ownsSection(hit)) return hit;
+  return first;
 }
 export function random(views) {
   const total=views.reduce((n,v)=>n+v.entries.length,0);if(!total)return null;
