@@ -1268,6 +1268,8 @@ test "normal text complete link comparison refuses target-position conversion an
 
 
 pub const TableContainingDirectionSource = struct {
+    // Exact authored header range, independently joined to a unique captured TH.
+    observe_cell_paint: ?*const fn (?*const anyopaque, A, []const u8, []const u8) A.Error!?table_style_profile.ObservedCellPaint = null,
     // A root-language receipt conveys no table observation or parent CSS.
     root_language_only: bool = false,
     source_root_language: ?*const SourceRootLanguageProof = null,
@@ -29901,7 +29903,24 @@ pub const Renderer = struct {
         return self.negativePaintQueryTokens(complete, node, true);
     }
 
-    fn resolvedCellStyle(self: *Renderer, tag: syntax.Tag, fallback: ?[]const u8, inherited_alignment: ?presentation_types.CellTextAlign, computed_font: Style, native: CellNativeContext, weight_consumed: bool, cell_ancestor_id_superset: ?[]const u8, defer_cell_height: bool) Error!table_style_profile.CellResolution {
+    pub fn applySourceCellPaint(self: *Renderer, tag: syntax.Tag, cell: *table_style_profile.CellResolution) Error!bool {
+        if (!tag.is("th") or tag.end != 0 or tag.closing or tag.self_closing or tag.html_pre or
+            self.typed_table_depth > 1 or self.table_style_unresolved) return false;
+        const selected = self.tableDirectionSource() orelse return false;
+        if (!selected.root_only) return false;
+        const callback = selected.observe_cell_paint orelse return false;
+        const original = self.tableDirectionOriginal(std.mem.trim(u8, tag.attrs, " \t\r")) orelse return false;
+        const paint = (try callback(selected.context, self.a, selected.source, original)) orelse return false;
+        if (!presentation_types.isCanonicalRgb(paint.day) or !paint.alternatives.valid()) return false;
+        var style = cell.style orelse presentation_types.CellStyle{};
+        style.background_alternates = paint.alternatives;
+        if (!presentation_types.validCellStyle(style)) return false;
+        cell.style = style;
+        cell.background = paint.day; cell.background_specified = true;
+        return true;
+    }
+
+    pub fn resolvedCellStyle(self: *Renderer, tag: syntax.Tag, fallback: ?[]const u8, inherited_alignment: ?presentation_types.CellTextAlign, computed_font: Style, native: CellNativeContext, weight_consumed: bool, cell_ancestor_id_superset: ?[]const u8, defer_cell_height: bool) Error!table_style_profile.CellResolution {
         const profile = self.context.table_styles orelse {
             const basis = if (self.resolved_legacy_table_border) self.resolvedLegacyBorderBasis(computed_font, 1, .cell) else null;
             var resolved = try table_style_profile.resolveInlineCellWithLegacyBorderBasisAlloc(self.a, try self.semanticAttribute(tag, "align"), try self.semanticAttribute(tag, "valign"), try self.semanticAttribute(tag, "width"), (try self.semanticAttribute(tag, "style")) orelse "", basis);
@@ -29947,6 +29966,7 @@ pub const Renderer = struct {
             resolved.padding_basis_unresolved = true;
         }
         self.fallbacks.unresolved_table_style = self.fallbacks.unresolved_table_style or self.traceUnresolvedTableStyle(resolved.unresolved, "resolvedCellStyle.2", tag.attrs);
+        _ = try self.applySourceCellPaint(tag, &resolved);
         if (!resolved.background_specified) resolved.background = fallback;
         inheritCellAlignment(&resolved, inherited_alignment);
         return resolved;

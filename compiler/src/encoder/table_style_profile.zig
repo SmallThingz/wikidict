@@ -3705,6 +3705,7 @@ fn observedFigureOtherPseudoEffectsWithWitness(context: FigureObservedContext, o
     return false;
 }
 const ObservedFigureEvaluation = struct {
+    reading_target: ReadingTarget = .screen,
     disclosure_font_path: ?[]const DisclosureFontShellStep = null,
     disclosure: ?DisclosureEvaluation = null,
     selected_heading_language: bool = false,
@@ -3875,13 +3876,17 @@ fn observedFigureCondition(prelude: []const u8, evaluation: ObservedFigureEvalua
     }
     if (!atRuleNamed(prelude, "media")) return .unknown;
     const text = trim(prelude[identifierEnd(prelude, 1)..]);
-    if (std.ascii.eqlIgnoreCase(text, "screen") or std.ascii.eqlIgnoreCase(text, "all")) return .known;
-    if (std.ascii.eqlIgnoreCase(text, "print")) return .no;
+    if (evaluation.reading_target == .unknown) return .unknown;
+    if (readingMediaApplies(evaluation.reading_target, prelude)) |applies| return if (applies) .known else .no;
     const atom = observedFigureMediaAtom(prelude) orelse return .unknown;
     const name = atom.name; const value = atom.value;
     if (std.ascii.eqlIgnoreCase(name, "prefers-color-scheme")) {
-        const dark = evaluation.prefers_dark orelse return .unknown;
         if (!std.ascii.eqlIgnoreCase(value, "dark") and !std.ascii.eqlIgnoreCase(value, "light")) return .unknown;
+        // The parsed single color-scheme atom proves this is a screen-only
+        // query, not a comma-separated media list or an unknown condition.
+        if (evaluation.reading_target == .print and text.len > 6 and
+            std.ascii.eqlIgnoreCase(text[0..6], "screen") and std.ascii.isWhitespace(text[6])) return .no;
+        const dark = evaluation.prefers_dark orelse return .unknown;
         return if (dark == std.ascii.eqlIgnoreCase(value, "dark")) .known else .no;
     }
     if (std.ascii.eqlIgnoreCase(name, "prefers-reduced-motion")) {
@@ -49189,3 +49194,50 @@ test "explicit static source DIV refuses absent authority incomplete font and no
     defer conditional.deinit(); selected.alternative_ancestry = null;
     try std.testing.expect(try conditional.resolvePositionedContainerIn(a, &selected, T.css, null, null) == null);
 }
+
+/// One actual cell's background, with unknown state/viewport dependencies left
+/// unresolved. This grants neither layout nor inventory/media coverage.
+pub fn observedCellBackgroundMode(a: std.mem.Allocator, styles: *const Profile,
+    nodes: []const ObservedStyleNode, root: u32, subject: u32, dark: bool) !?types.FigureColor
+{
+    if ((styles.reading_target != .screen and styles.reading_target != .print) or
+        styles.globally_unresolved or nodes.len == 0 or nodes.len > 65_536 or
+        root == 0 or root >= nodes.len or !observedStyleNodesValid(nodes) or
+        !std.ascii.eqlIgnoreCase(nodes[0].tag, "html") or nodes[0].parent != null or
+        !std.ascii.eqlIgnoreCase(nodes[root].tag, "div") or
+        !Profile.hasClass(observedFigureAttribute(nodes[root], "class") orelse "", "mw-parser-output") or
+        subject >= nodes.len or (!std.ascii.eqlIgnoreCase(nodes[subject].tag, "th") and
+        !std.ascii.eqlIgnoreCase(nodes[subject].tag, "td"))) return null;
+    var chain: [512]u32 = undefined; var count: usize = 0; var next: ?u32 = subject;
+    var owns_root = false;
+    while (next) |index| {
+        if (count == chain.len or index >= nodes.len) return null;
+        chain[count] = index; count += 1; owns_root = owns_root or index == root;
+        next = nodes[index].parent;
+    }
+    if (!owns_root or count == 0 or chain[count-1] != 0 or
+        !std.ascii.eqlIgnoreCase(nodes[0].tag, "html")) return null;
+    // Deliberately no fixed width, interaction or source-default color. Any
+    // competing unresolved condition must survive the maintained cascade.
+    const evaluation: ObservedFigureEvaluation = .{ .prefers_dark = dark, .reading_target = styles.reading_target };
+    var environment: CustomEnvironment = .{ .complete = true };
+    while (count != 0) {
+        count -= 1;
+        var declarations = (try observedStyleNodeDeclarationsWithLanguage(a, styles,
+            nodes, chain[count], null, null, evaluation, true)) orelse return null;
+        defer declarations.deinit(a);
+        environment = try observedFigureCustomEnvironment(a, declarations.items, environment, true);
+        if (!try observedFigureStaticMotion(a, declarations.items, environment)) return null;
+    }
+    var declarations = (try observedStyleNodeDeclarationsWithLanguage(a, styles,
+        nodes, subject, null, null, evaluation, true)) orelse return null;
+    defer declarations.deinit(a);
+    const color = try observedFigureColor(a, declarations.items, "background-color", environment, null, null);
+    if (color.unresolved) return null;
+    return color.value;
+}
+
+pub const ObservedCellPaint = struct {
+    day: []const u8,
+    alternatives: types.CellBackgroundAlternates,
+};

@@ -2,6 +2,10 @@ const std = @import("std");
 const format = @import("blob_format.zig");
 const types = @import("presentation_types.zig");
 const A = std.mem.Allocator;
+// Orthogonal envelope: preserve every inner format's feature/census restrictions.
+// Flag1 means at least one cell carries alternate resolved RGB paint.
+const cell_paint_magic = "DPRd";
+const cell_paint_feature: u8 = 1;
 
 pub const magic = "DPR2";
 pub const explained_magic = "DPR3";
@@ -187,6 +191,8 @@ const Encoder = struct {
     inline_destinations_enabled: bool = false,
     heading_content_destinations_enabled: bool = false,
     cell_box_heights_enabled: bool = false,
+    cell_paint_enabled: bool = false,
+    cell_paint_found: bool = false,
     principal_viewports_enabled: bool = false,
     responsive_caption_tables_enabled: bool = false,
     caption_disclosure_enabled: bool = false,
@@ -1363,7 +1369,7 @@ const Encoder = struct {
             try self.byte(0);
             return;
         };
-        if (!types.validCellStyle(value) or ((value.width != null or value.min_width != null or value.vertical_align != null or value.line_height != null or value.opacity != null) and self.version != .container_fonts)) return error.InvalidPresentation;
+        if (value.background_alternates.present() or !types.validCellStyle(value) or ((value.width != null or value.min_width != null or value.vertical_align != null or value.line_height != null or value.opacity != null) and self.version != .container_fonts)) return error.InvalidPresentation;
         try self.byte(1);
         const flags: u8 = @as(u8, @intFromBool(value.border != null)) |
             (@as(u8, @intFromBool(value.padding != null)) << 1) |
@@ -1440,15 +1446,28 @@ const Encoder = struct {
         if (value.min_width) |width| try self.styleWidth(width);
     }
     fn cell(self: *Encoder, value: anytype) error{ OutOfMemory, InvalidPresentation, PresentationTooLarge, UncompiledTemplate }!void {
+        const style: ?types.CellStyle = if (comptime @hasField(@TypeOf(value), "style")) value.style else null;
+        const paint: types.CellBackgroundAlternates = if (style) |st| st.background_alternates else .{};
+        if (!paint.valid() or (paint.present() and (!self.cell_paint_enabled or !hasRgb(self.version) or !hasReferenceBlockFields(self.version)))) return error.InvalidPresentation;
+        if (style) |st| if (!types.validCellStyle(st)) return error.InvalidPresentation;
         try self.byte(@intFromBool(value.header));
         try self.writeU16(value.colspan);
         try self.writeU16(value.rowspan);
         if (hasRgb(self.version)) {
             const background: ?[]const u8 = if (comptime @hasField(@TypeOf(value), "background")) value.background else null;
-            try self.byte(@intFromBool(background != null));
+            if (paint.present() and background == null) return error.InvalidPresentation;
+            // Historical0/1 are unchanged;2/3/4 carry dark/print/both.
+            try self.byte(if (paint.present()) @as(u8, paint.states) + 1 else @intFromBool(background != null));
             if (background) |color| {
                 if (!types.isCanonicalRgb(color)) return error.InvalidPresentation;
                 try self.string(color);
+                inline for (.{ "dark", "print" }, 0..) |name, i| {
+                    if (paint.states & (@as(u2, 1) << i) != 0) {
+                        const rgb = @field(paint, name);
+                        try self.byte(@truncate(rgb >> 16)); try self.byte(@truncate(rgb >> 8)); try self.byte(@truncate(rgb));
+                    }
+                }
+                if (paint.present()) self.cell_paint_found = true;
             }
         }
         try self.spans(value.spans);
@@ -1469,8 +1488,12 @@ const Encoder = struct {
             } else try self.byte(0);
         }
         if (hasReferenceBlockFields(self.version)) {
-            const style: ?types.CellStyle = if (comptime @hasField(@TypeOf(value), "style")) value.style else null;
-            try self.cellStyle(style);
+            var ordinary_style = style;
+            if (ordinary_style) |*st| {
+                st.background_alternates = .{};
+                if (!types.validCellStyle(st.*)) ordinary_style = null;
+            }
+            try self.cellStyle(ordinary_style);
         }
         const box_height: ?types.CellBoxHeight = if (comptime @hasField(@TypeOf(value), "box_height")) value.box_height else null;
         if (box_height != null and !self.cell_box_heights_enabled) return error.InvalidPresentation;
@@ -2401,6 +2424,8 @@ const Reader = struct {
     inline_destinations_enabled: bool = false,
     heading_content_destinations_enabled: bool = false,
     cell_box_heights_enabled: bool = false,
+    cell_paint_enabled: bool = false,
+    cell_paint_found: bool = false,
     principal_viewports_enabled: bool = false,
     responsive_caption_tables_enabled: bool = false,
     caption_disclosure_enabled: bool = false,
@@ -3654,14 +3679,28 @@ const Reader = struct {
         return value;
     }
     fn cell(self: *Reader) error{ OutOfMemory, InvalidPresentation }!types.Cell {
+        var paint: types.CellBackgroundAlternates = .{};
         var value: types.Cell = .{
             .header = try self.presence(),
             .colspan = try self.readU16(),
             .rowspan = try self.readU16(),
-            .background = if (hasRgb(self.version) and try self.presence()) background: {
-                const value = try self.string();
-                if (!types.isCanonicalRgb(value)) return error.InvalidPresentation;
-                break :background value;
+            .background = if (hasRgb(self.version)) background: {
+                const tag = try self.byte();
+                if (tag == 0) break :background null;
+                if (tag > 4 or (tag > 1 and (!self.cell_paint_enabled or !hasReferenceBlockFields(self.version)))) return error.InvalidPresentation;
+                const color = try self.string();
+                if (!types.isCanonicalRgb(color)) return error.InvalidPresentation;
+                if (tag > 1) {
+                    paint.states = @intCast(tag - 1);
+                    inline for (.{ "dark", "print" }, 0..) |name, i| {
+                        if (paint.states & (@as(u2, 1) << i) != 0) {
+                            const high: u24 = try self.byte(); const mid: u24 = try self.byte(); const low: u24 = try self.byte();
+                            @field(paint, name) = (high << 16) | (mid << 8) | low;
+                        }
+                    }
+                    self.cell_paint_found = true;
+                }
+                break :background color;
             } else null,
             .spans = try self.spans(),
         };
@@ -3672,6 +3711,10 @@ const Reader = struct {
             value.blocks = try self.blocks();
         }
         if (hasReferenceBlockFields(self.version)) value.style = try self.cellStyle();
+        if (paint.present()) {
+            var style = value.style orelse types.CellStyle{};
+            style.background_alternates = paint; value.style = style;
+        }
         if (self.cell_box_heights_enabled and try self.presence()) value.box_height = try self.cellBoxHeight();
         return value;
     }
@@ -5380,8 +5423,11 @@ pub fn encodeAlloc(a: A, stored: types.Stored) ![]u8 {
     var inline_catalog: ?types.ImageCatalogIndex = null;
     defer if (inline_catalog) |*catalog| catalog.deinit(a);
     if (audio_required or hasInlineTableMedia(stored.entry.sections, stored.entry.references)) inline_catalog = try types.ImageCatalogIndex.init(a, stored.entry.media);
-    var encoder: Encoder = .{ .a = a, .video_figures_enabled = video_required, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = s_required or r_required or q_required or pending_features != 0, .capability_q = s_required or r_required or q_required, .capability_r = s_required or r_required, .capability_s = s_required, .capability_t = t_required, .capability_u = u_required, .capability_v = v_required or a_required, .capability_w = w_required, .positioned_containers_enabled = positioned_required, .table_min_width_enabled = table_min_width_required, .column_layout_enabled = columns_required, .resolved_style_borders_enabled = resolved_style_borders_required, .ruby_annotation_margins_enabled = ruby_annotation_margins_required, .responsive_container_flow_enabled = responsive_flow_required, .source_anchors_enabled = source_anchors_required, .inline_destinations_enabled = inline_destinations_required, .heading_content_destinations_enabled = heading_content_destinations_required, .cell_box_heights_enabled = cell_heights_required, .principal_viewports_enabled = principal_required, .caption_disclosure_enabled = disclosure_required, .responsive_caption_tables_enabled = caption_tables_required, .body_typography_enabled = body_required, .inline_box_groups = box_required, .clipped_absolute_enabled = clipped_required, .image_occurrences = occurrence_required, .audio_controls = audio_required, .inline_box_audio_capability = phonos_required, .text_flow = pending_features & 16 != 0, .inline_media_catalog = if (inline_catalog) |*catalog| catalog else null };
+    var encoder: Encoder = .{ .a = a, .cell_paint_enabled = container_layouts.cell_background_alternates, .video_figures_enabled = video_required, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = s_required or r_required or q_required or pending_features != 0, .capability_q = s_required or r_required or q_required, .capability_r = s_required or r_required, .capability_s = s_required, .capability_t = t_required, .capability_u = u_required, .capability_v = v_required or a_required, .capability_w = w_required, .positioned_containers_enabled = positioned_required, .table_min_width_enabled = table_min_width_required, .column_layout_enabled = columns_required, .resolved_style_borders_enabled = resolved_style_borders_required, .ruby_annotation_margins_enabled = ruby_annotation_margins_required, .responsive_container_flow_enabled = responsive_flow_required, .source_anchors_enabled = source_anchors_required, .inline_destinations_enabled = inline_destinations_required, .heading_content_destinations_enabled = heading_content_destinations_required, .cell_box_heights_enabled = cell_heights_required, .principal_viewports_enabled = principal_required, .caption_disclosure_enabled = disclosure_required, .responsive_caption_tables_enabled = caption_tables_required, .body_typography_enabled = body_required, .inline_box_groups = box_required, .clipped_absolute_enabled = clipped_required, .image_occurrences = occurrence_required, .audio_controls = audio_required, .inline_box_audio_capability = phonos_required, .text_flow = pending_features & 16 != 0, .inline_media_catalog = if (inline_catalog) |*catalog| catalog else null };
     defer encoder.deinit();
+    if (encoder.cell_paint_enabled) {
+        try encoder.out.appendSlice(a, cell_paint_magic); try encoder.byte(cell_paint_feature);
+    }
     try encoder.out.appendSlice(a, if (video_required) video_figures_magic else if (authored_carriers_required) authored_presentation_magic else if (a_required) resolved_style_borders_magic else if (z_required) positioned_containers_magic else if (y_required) owner_geometry_magic else if (v_required) inline_action_groups_magic else if (u_required) inline_padding_groups_magic else if (t_required) deep_tables_magic else if (s_required) ruby_magic else if (r_required) intrinsic_table_magic else if (q_required) table_corners_magic else if (pending_features != 0) body_adjoining_magic else if (inline_styles) inline_styles_magic else if (rule_styles) rule_styles_magic else versionMagic(version));
     if (video_required or a_required) {
         const features = if (video_required) types.videoPresentationFeatures(work, body_required) else @as(u32, y_features) |
@@ -5420,6 +5466,7 @@ pub fn encodeAlloc(a: A, stored: types.Stored) ![]u8 {
         if (pending_features & 2 != 0) try encoder.sectionHeadingStyles(stored.entry.sections);
     }
     if (body_typography) |body| try encoder.bodyTypography(body);
+    if (encoder.cell_paint_enabled != encoder.cell_paint_found) return error.InvalidPresentation;
     return encoder.out.toOwnedSlice(a);
 }
 
@@ -5527,8 +5574,11 @@ pub fn encodeBuildWithBodyTypographyAlloc(
     var inline_catalog: ?types.ImageCatalogIndex = null;
     defer if (inline_catalog) |*catalog| catalog.deinit(a);
     if (audio_required or hasInlineTableMedia(sections, references_value)) inline_catalog = try types.ImageCatalogIndex.init(a, media_value);
-    var encoder: Encoder = .{ .a = a, .video_figures_enabled = video_required, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = s_required or r_required or q_required or pending_features != 0, .capability_q = s_required or r_required or q_required, .capability_r = s_required or r_required, .capability_s = s_required, .capability_t = t_required, .capability_u = u_required, .capability_v = v_required or a_required, .capability_w = w_required, .positioned_containers_enabled = positioned_required, .table_min_width_enabled = table_min_width_required, .column_layout_enabled = columns_required, .resolved_style_borders_enabled = resolved_style_borders_required, .ruby_annotation_margins_enabled = ruby_annotation_margins_required, .responsive_container_flow_enabled = responsive_flow_required, .source_anchors_enabled = source_anchors_required, .inline_destinations_enabled = inline_destinations_required, .heading_content_destinations_enabled = heading_content_destinations_required, .cell_box_heights_enabled = cell_heights_required, .principal_viewports_enabled = principal_required, .caption_disclosure_enabled = disclosure_required, .responsive_caption_tables_enabled = caption_tables_required, .body_typography_enabled = body_required, .inline_box_groups = box_required, .clipped_absolute_enabled = clipped_required, .image_occurrences = occurrence_required, .audio_controls = audio_required, .inline_box_audio_capability = phonos_required, .text_flow = pending_features & 16 != 0, .inline_media_catalog = if (inline_catalog) |*catalog| catalog else null };
+    var encoder: Encoder = .{ .a = a, .cell_paint_enabled = container_layouts.cell_background_alternates, .video_figures_enabled = video_required, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = s_required or r_required or q_required or pending_features != 0, .capability_q = s_required or r_required or q_required, .capability_r = s_required or r_required, .capability_s = s_required, .capability_t = t_required, .capability_u = u_required, .capability_v = v_required or a_required, .capability_w = w_required, .positioned_containers_enabled = positioned_required, .table_min_width_enabled = table_min_width_required, .column_layout_enabled = columns_required, .resolved_style_borders_enabled = resolved_style_borders_required, .ruby_annotation_margins_enabled = ruby_annotation_margins_required, .responsive_container_flow_enabled = responsive_flow_required, .source_anchors_enabled = source_anchors_required, .inline_destinations_enabled = inline_destinations_required, .heading_content_destinations_enabled = heading_content_destinations_required, .cell_box_heights_enabled = cell_heights_required, .principal_viewports_enabled = principal_required, .caption_disclosure_enabled = disclosure_required, .responsive_caption_tables_enabled = caption_tables_required, .body_typography_enabled = body_required, .inline_box_groups = box_required, .clipped_absolute_enabled = clipped_required, .image_occurrences = occurrence_required, .audio_controls = audio_required, .inline_box_audio_capability = phonos_required, .text_flow = pending_features & 16 != 0, .inline_media_catalog = if (inline_catalog) |*catalog| catalog else null };
     defer encoder.deinit();
+    if (encoder.cell_paint_enabled) {
+        try encoder.out.appendSlice(a, cell_paint_magic); try encoder.byte(cell_paint_feature);
+    }
     try encoder.out.appendSlice(a, if (video_required) video_figures_magic else if (authored_carriers_required) authored_presentation_magic else if (a_required) resolved_style_borders_magic else if (z_required) positioned_containers_magic else if (y_required) owner_geometry_magic else if (v_required) inline_action_groups_magic else if (u_required) inline_padding_groups_magic else if (t_required) deep_tables_magic else if (s_required) ruby_magic else if (r_required) intrinsic_table_magic else if (q_required) table_corners_magic else if (pending_features != 0) body_adjoining_magic else if (inline_styles) inline_styles_magic else if (rule_styles) rule_styles_magic else versionMagic(version));
     if (video_required or a_required) {
         const features = if (video_required) types.videoPresentationFeatures(work, body_required) else @as(u32, y_features) |
@@ -5565,6 +5615,7 @@ pub fn encodeBuildWithBodyTypographyAlloc(
         if (pending_features & 2 != 0) try encoder.sectionHeadingStyles(sections);
     }
     if (body_typography) |body| try encoder.bodyTypography(body);
+    if (encoder.cell_paint_enabled != encoder.cell_paint_found) return error.InvalidPresentation;
     return encoder.out.toOwnedSlice(a);
 }
 
@@ -5597,12 +5648,19 @@ pub fn decodeWithMetricsAlloc(
 
 fn decodeImpl(
     a: A,
-    payload: []const u8,
+    input_payload: []const u8,
     expected_title: []const u8,
     expected_kind: format.BlobKind,
     language_metadata: ?format.LanguageMetadata,
     metrics: ?*DecodeMetrics,
 ) !types.Stored {
+    var payload = input_payload;
+    const cell_paint_header = std.mem.startsWith(u8, payload, cell_paint_magic);
+    if (cell_paint_header) {
+        if (payload.len < 5 or payload[4] != cell_paint_feature) return error.InvalidPresentation;
+        payload = payload[5..];
+        if (std.mem.startsWith(u8, payload, cell_paint_magic)) return error.InvalidPresentation;
+    }
     if (payload.len < magic.len) return error.InvalidPresentation;
     const owner_geometry_header = std.mem.eql(u8, payload[0..magic.len], owner_geometry_magic);
     const authored_presentation_header = std.mem.eql(u8, payload[0..magic.len], authored_presentation_magic);
@@ -5671,7 +5729,7 @@ fn decodeImpl(
         if (std.mem.eql(u8, payload[0..3], "DPR")) return error.UnsupportedPresentationVersion;
         return error.InvalidPresentation;
     };
-    var reader: Reader = .{ .a = a, .video_figures_enabled = video_header, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = body_adjoining_header, .capability_q = ruby_header or intrinsic_header or table_corners_header, .capability_r = ruby_header or intrinsic_header, .capability_s = ruby_header, .capability_t = deep_tables_header, .capability_u = inline_groups_header, .capability_v = action_groups_header, .capability_w = owner_fonts_header, .positioned_containers_enabled = positioned_header, .table_min_width_enabled = table_min_width_header, .column_layout_enabled = column_layout_header, .resolved_style_borders_enabled = resolved_style_borders_enabled, .ruby_annotation_margins_enabled = ruby_annotation_margins_enabled, .responsive_container_flow_enabled = responsive_container_flow_enabled, .source_anchors_enabled = source_anchors_enabled, .inline_destinations_enabled = inline_destinations_enabled, .heading_content_destinations_enabled = heading_content_destinations_enabled, .cell_box_heights_enabled = cell_heights_enabled, .principal_viewports_enabled = principal_enabled, .caption_disclosure_enabled = caption_disclosure_enabled, .responsive_caption_tables_enabled = responsive_caption_tables_enabled, .body_typography_enabled = body_typography_header, .inline_box_groups = inline_box_header, .clipped_absolute_enabled = clipped_absolute_header, .image_occurrences = image_occurrence_header, .audio_controls = audio_control_header, .inline_box_audio_capability = phonos_enabled, .bytes = payload, .pos = magic.len + @as(usize, @intFromBool(authored_presentation_header or video_header)) + (if (a_header) @as(usize, 4) else if (z_header) @as(usize, 2) else @as(usize, @intFromBool(owner_geometry_header))), .metrics = metrics };
+    var reader: Reader = .{ .a = a, .cell_paint_enabled = cell_paint_header, .video_figures_enabled = video_header, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = body_adjoining_header, .capability_q = ruby_header or intrinsic_header or table_corners_header, .capability_r = ruby_header or intrinsic_header, .capability_s = ruby_header, .capability_t = deep_tables_header, .capability_u = inline_groups_header, .capability_v = action_groups_header, .capability_w = owner_fonts_header, .positioned_containers_enabled = positioned_header, .table_min_width_enabled = table_min_width_header, .column_layout_enabled = column_layout_header, .resolved_style_borders_enabled = resolved_style_borders_enabled, .ruby_annotation_margins_enabled = ruby_annotation_margins_enabled, .responsive_container_flow_enabled = responsive_container_flow_enabled, .source_anchors_enabled = source_anchors_enabled, .inline_destinations_enabled = inline_destinations_enabled, .heading_content_destinations_enabled = heading_content_destinations_enabled, .cell_box_heights_enabled = cell_heights_enabled, .principal_viewports_enabled = principal_enabled, .caption_disclosure_enabled = caption_disclosure_enabled, .responsive_caption_tables_enabled = responsive_caption_tables_enabled, .body_typography_enabled = body_typography_header, .inline_box_groups = inline_box_header, .clipped_absolute_enabled = clipped_absolute_header, .image_occurrences = image_occurrence_header, .audio_controls = audio_control_header, .inline_box_audio_capability = phonos_enabled, .bytes = payload, .pos = magic.len + @as(usize, @intFromBool(authored_presentation_header or video_header)) + (if (a_header) @as(usize, 4) else if (z_header) @as(usize, 2) else @as(usize, @intFromBool(owner_geometry_header))), .metrics = metrics };
     const display_title = try reader.spans();
     const sections = try reader.sections();
     const preamble = try reader.spans();
@@ -5726,6 +5784,7 @@ fn decodeImpl(
         hasRuleClearStyles(sections, references) or hasImageLinkPaint(display_title, sections, preamble, references))) return error.InvalidPresentation;
     if (!inline_groups_header and !deep_tables_header and ruby_header != hasRuby(display_title, sections, preamble, references)) return error.InvalidPresentation;
     if (!inline_groups_header and deep_tables_header != hasDeepTables(sections, references)) return error.InvalidPresentation;
+    if (cell_paint_header != reader.cell_paint_found) return error.InvalidPresentation;
     if (reader.pos != payload.len) return error.InvalidPresentation;
 
     const title = expected_title;
