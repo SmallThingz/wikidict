@@ -14,8 +14,8 @@ const edges=(unit,value)=>cat(...Array.from({length:4},()=>len(unit,value)));
 const solid=()=>cat([1],len(0,1),str('#aaaaaa'));
 const tableStyle=()=>cat([1,15],str('#f9f9f9'),solid(),[1],edges(0,10));
 const cellStyle=()=>cat([1,7],solid(),edges(1,.2),[1]);
-function wire({cell=cellStyle(),table=tableStyle(),magic='DPRC'}={}){
- const c=cat([1,1,0,1,0,0],u(0),[0,0],cell);
+function wire({cell=cellStyle(),table=tableStyle(),magic='DPRC',paint=[0],contents=u(0)}={}){
+ const c=cat([1,1,0,1,0],paint,contents,[0,0],cell);
  const t=cat([1,0],u(0),u(1),u(1),c,table);
  const b=cat([12,0,0],u(0),[0],str(''),str(''),t,str(''),str(''),magic==='DPRE'?[0]:[]);
  const section=cat([2],str('S'),str('S'),str(''),u(1),b);
@@ -240,4 +240,57 @@ test('recognized H through M, P and S headers reject incompatible G bodies; unsu
     const bytes=fragmentWire({magic:'DPRG'});Buffer.from('DPR'+version).copy(bytes,0);assert.throws(()=>decode(bytes,{}));
     await assert.rejects(()=>buildIndex(new RawSource(new Blob([dictionaryBlob(7,[['Future',bytes]])]))));
   }
+});
+
+test('cell paint indexes the inner header and preserves each RGB state and ordinary style', async () => {
+  const envelope = Buffer.from('DPRd\x01','binary');
+  const day = str('#e8eeff');
+  for (const [tag, colors, expected] of [
+    [2, [0,0,0], {dark:0}],
+    [3, [255,255,255], {print:0xffffff}],
+    [4, [27,34,61,241,244,253], {dark:0x1b223d,print:0xf1f4fd}]
+  ]) {
+    const inner = wire({paint:cat([tag],day,colors)});
+    const payload = cat(envelope,inner);
+    const source = new RawSource(new Blob([dictionaryBlob(7,[['Sun',payload]])]));
+    const index = await buildIndex(source);
+    const row = index.rows[0];
+    const entry = decode(await source.read(row.offset,row.length), index.metadata);
+    const cell = entry.sections[0].blocks[0].table.rows[0].cells[0];
+    assert.equal(entry.presentation_version,'DPRC');
+    assert.equal(cell.background,'#e8eeff');
+    assert.deepEqual(cell.style.background_alternates,expected);
+    assert.equal(cell.style.text_align,'center');
+    assert.throws(() => decode(inner,{}));
+  }
+
+  for (const paint of [cat([5],day),cat([2],str('#E8EEFF'),[0,0,0]),cat([4],day,[1,2])]) {
+    assert.throws(() => decode(cat(envelope,wire({paint})),{}));
+  }
+  for (const payload of [cat(envelope,wire()),cat(envelope,envelope,wire()),cat(Buffer.from('DPRd\x02','binary'),wire())]) {
+    assert.throws(() => decode(payload,{}));
+  }
+  for (const inner of ['DPRa','DPRc']) {
+    const source = new RawSource(new Blob([dictionaryBlob(7,[['Sun',cat(envelope,Buffer.from(inner))]])]));
+    await assert.rejects(()=>buildIndex(source), /Truncated presentation header/);
+  }
+});
+
+test('a page-creation record containing cell paint validates both feature censuses',async()=>{
+  const form = cat([0,0,0],...Array.from({length:7},()=>str('')),[0,0,0,0,1],
+    str('https://ti.wiktionary.org/w/index.php'),str('Create'),u(24),[0]);
+  const paint=cat([2],str('#e8eeff'),[27,34,61]);
+  const cellRecord=wire({paint,contents:cat(u(1),form)});
+  const create=Buffer.from('DPRe\x01','binary'), alt=Buffer.from('DPRd\x01','binary');
+  const good=cat(create,alt,cellRecord);
+  const source=new RawSource(new Blob([dictionaryBlob(7,[['Create',good]])]));
+  const {rows}=await buildIndex(source);
+  const cell=decode(await source.read(rows[0].offset,rows[0].length),{}).sections[0].blocks[0].table.rows[0].cells[0];
+  assert.equal(cell.spans[0].inputbox_create.button_label,'Create');
+  assert.equal(cell.style.background_alternates.dark,0x1b223d);
+  for(const bad of [cat(alt,create,cellRecord),cat(create,create,alt,cellRecord),cat(alt,alt,cellRecord)]){
+    await assert.rejects(buildIndex(new RawSource(new Blob([dictionaryBlob(7,[['Create',bad]])]))));
+    assert.throws(()=>decode(bad,{}));
+  }
+  assert.throws(()=>decode(cat(create,alt,wire({paint})),{}), /Empty page-creation envelope/);
 });

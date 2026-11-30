@@ -11,6 +11,31 @@ const contrastInk=background=>{
   const light=luminance(rgbBytes(background));
   return (light+.05)/.05>=1.05/(light+.05)?'#000000':'#ffffff';
 };
+// Nested transparent cells use the nearest painted cell's resolved contrast.
+const alternateCellSurface = Symbol('alternate cell background');
+function surfaceInk(surface) {
+  if (surface === alternateCellSurface) return 'var(--wikidict-cell-ink)';
+  return canonicalRGB(surface) ? contrastInk(surface) : null;
+}
+function setCellPaint(element, day, alternates) {
+  if (!canonicalRGB(day) || !alternates || typeof alternates !== 'object' || Array.isArray(alternates))
+    throw Error('Invalid cell background alternates');
+  const keys = Object.keys(alternates);
+  if ((alternates.dark == null && alternates.print == null) || keys.some(key => key !== 'dark' && key !== 'print'))
+    throw Error('Invalid cell background alternates');
+  function color(value) {
+    if (!Number.isInteger(value) || value < 0 || value > 0xffffff)
+      throw Error('Invalid alternate cell RGB');
+    return '#' + value.toString(16).padStart(6, '0');
+  }
+  const dark = alternates.dark == null ? day : color(alternates.dark);
+  const print = alternates.print == null ? day : color(alternates.print);
+  element.classList.add('compiled-cell-paint');
+  element.style.setProperty('--wikidict-cell-screen', 'light-dark(' + day + ', ' + dark + ')');
+  element.style.setProperty('--wikidict-cell-screen-ink', 'light-dark(' + contrastInk(day) + ', ' + contrastInk(dark) + ')');
+  element.style.setProperty('--wikidict-cell-print', print);
+  element.style.setProperty('--wikidict-cell-print-ink', contrastInk(print));
+}
 function darkReadingInk(foreground,background){
   const source=rgbBytes(foreground),minimum=4.5*(luminance(rgbBytes(background))+.05)-.05;
   if(luminance(source)>=minimum||minimum>1)return null;
@@ -410,7 +435,7 @@ export function spans(values = [], onLink = () => {}, preserve = false, explanat
     i=end;
   }
   const inkFor=span=>canonicalRGB(span.foreground)?span.foreground:
-    explanations?.captionInk??(canonicalRGB(span.background)?contrastInk(span.background):canonicalRGB(cellBackground)?contrastInk(cellBackground):null);
+    explanations?.captionInk??(canonicalRGB(span.background)?contrastInk(span.background):surfaceInk(cellBackground));
   const colorSpan=(el,span)=>{
     validateDarkForeground(span);
     const ink=inkFor(span);
@@ -929,7 +954,7 @@ function figureView(value,onLink,explanations,context={}){
     // Keep inherited authored ink inside anchors, where the global link palette
     // would otherwise replace it. Only native ink may adapt to an authored surface.
     const surface=value.caption_background.kind==='rgb'?value.caption_background.value:value.caption_background.kind==='transparent'?(value.frame_background.kind==='rgb'?value.frame_background.value:value.frame_background.kind==='transparent'?context.background:null):null;
-    const captionInk=value.caption_foreground.kind==='native_theme'?(canonicalRGB(surface)?contrastInk(surface):null):figureColor(value.caption_foreground,null);
+    const captionInk=value.caption_foreground.kind==='native_theme'?surfaceInk(surface):figureColor(value.caption_foreground,null);
     const captionExplanations={...explanations,captionInk};
     if(value.caption_blocks!=null)appendBlocks(caption,value.caption_blocks,block=>blockView(block,onLink,captionExplanations,'',{...context,background:null,caption:true}),explanations?.sourceAnchors);else caption.append(spans(value.caption,onLink,false,captionExplanations));
     for(const block of caption.querySelectorAll('.block')){block.style.fontSize='inherit';block.style.lineHeight='inherit';}frame.append(caption);
@@ -1021,7 +1046,7 @@ function applyTableStyle(el,value){
 }
 function applyCellStyle(el,value){
   const s=styleObject(value);if(!s)return;
-  for(const key of Object.keys(s))if(!['border','padding','text_align','width','min_width','vertical_align','line_height'].includes(key))throw Error('Invalid cell style field');
+  for(const key of Object.keys(s))if(!['border','padding','text_align','width','min_width','vertical_align','line_height','background_alternates'].includes(key))throw Error('Invalid cell style field');
   validateCellMetrics(s);
   if(s.border!=null)applyStyleBorder(el,s.border);
   if(s.padding!=null)styleEdges(el,'padding',s.padding);
@@ -1252,7 +1277,11 @@ function tableView(value,onLink,explanations,depth=1,inheritedBackground=null){
     const td=node(cell.header?'th':'td');td.colSpan=cell.colspan||1;td.rowSpan=cell.rowspan||1;
     if(border!==null)td.style.border=border+'px solid currentColor';if(padding!==null)td.style.padding=padding+'px';
     applyCellStyle(td,cell.style);applyCellBoxHeight(td,cell.box_height);
-    const effectiveBackground=canonicalRGB(cell.background)?cell.background:tableBackground;
+    let effectiveBackground=canonicalRGB(cell.background)?cell.background:tableBackground;
+    if (cell.style && Object.hasOwn(cell.style, 'background_alternates')) {
+      setCellPaint(td, cell.background, cell.style.background_alternates);
+      effectiveBackground = alternateCellSurface;
+    }
     // The new owner paints its own wide/narrow background once; retain only
     // genuinely authored cell backgrounds, not copies of the wide owner paint.
     if(canonicalRGB(effectiveBackground)&&(!value.caption_viewport||canonicalRGB(cell.background)))td.style.backgroundColor=effectiveBackground;
