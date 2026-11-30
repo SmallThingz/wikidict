@@ -83,7 +83,7 @@ export function collections(dictionaries) {
     const sourceEdition=group(view.context)?.split('/')[0]||null;
     view.hits=view.entries.map(({owner,row})=>{
       const hit=makeHit(owner,row,view.context,sourceEdition);
-      hit.normalized=row.title.toLocaleLowerCase();
+      hit.normalized=row.title.toLowerCase();
       return hit;
     });
     view.hits.sort((a,b)=>a.normalized<b.normalized?-1:a.normalized>b.normalized?1:0);
@@ -91,7 +91,7 @@ export function collections(dictionaries) {
   return views;
 }
 export function search(views,query,limit=80) {
-  const q=query.toLocaleLowerCase(),result=[];
+  const q=query.toLowerCase(),result=[];
   for(const view of views){
     const rows=view.hits;let lo=0,hi=rows.length;
     while(lo<hi){const mid=(lo+hi)>>>1;if(rows[mid].normalized<q)lo=mid+1;else hi=mid;}
