@@ -188,6 +188,15 @@ if(BUILD_TESTING)
     set_tests_properties(native-reader-ux PROPERTIES
         WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;DICT_TEST_ROOT=${CMAKE_SOURCE_DIR}/tests/fixtures")
+    add_executable(dict-cell-paint-tests ../tests/CellPaintTest.cpp)
+    set_target_properties(dict-cell-paint-tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    target_compile_features(dict-cell-paint-tests PRIVATE cxx_std_20)
+    target_compile_options(dict-cell-paint-tests PRIVATE -Wall -Wextra -Wpedantic)
+    target_include_directories(dict-cell-paint-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(dict-cell-paint-tests PRIVATE Qt6::Widgets)
+    add_test(NAME native-cell-paint COMMAND dict-cell-paint-tests)
+    set_tests_properties(native-cell-paint PROPERTIES WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+        TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     # Focused disclosure regression: reuse the product, not the large reader test TU.
     add_executable(dict-disclosure-tests ../tests/DisclosureContinuityTest.cpp)
     set_target_properties(dict-disclosure-tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)

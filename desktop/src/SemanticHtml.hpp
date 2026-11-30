@@ -310,6 +310,45 @@ inline QColor styleColor(const QJsonValue &value) {
     if (!valid) throw std::runtime_error("invalid style color");
     return QColor(text);
 }
+
+inline constexpr char imageDarkThemeProperty[] = "wikidict.image.effectiveDarkTheme";
+enum class CellPaintMode : quint8 { Light, Dark, Print };
+
+// The producer supplies resolved RGB values. Missing alternates retain the day
+// value; the reader never derives a palette or treats unknown input as fallback.
+inline QJsonValue cellBackground(const QJsonObject &cell, CellPaintMode mode) {
+    const auto day = cell.value(QStringLiteral("background"));
+    const auto style = cell.value(QStringLiteral("style")).toObject();
+    if (!style.contains(QStringLiteral("background_alternates"))) return day;
+    styleColor(day);
+    const auto value = style.value(QStringLiteral("background_alternates"));
+    if (!value.isObject()) throw std::runtime_error("invalid cell paint alternatives");
+    const auto alternates = value.toObject();
+    const bool hasDark = alternates.contains(QStringLiteral("dark"));
+    const bool hasPrint = alternates.contains(QStringLiteral("print"));
+    if (alternates.isEmpty() || alternates.size() != int(hasDark) + int(hasPrint))
+        throw std::runtime_error("unknown or empty cell paint alternatives");
+    const auto rgb = [](const QJsonValue &v) -> quint32 {
+        const double n = v.toDouble(-1);
+        if (!v.isDouble() || !std::isfinite(n) || n < 0 || n > 0xffffff || std::floor(n) != n)
+            throw std::runtime_error("invalid alternate cell RGB");
+        return quint32(n);
+    };
+    const quint32 dark = hasDark ? rgb(alternates.value(QStringLiteral("dark"))) : 0;
+    const quint32 print = hasPrint ? rgb(alternates.value(QStringLiteral("print"))) : 0;
+    if ((mode == CellPaintMode::Dark && hasDark) || (mode == CellPaintMode::Print && hasPrint)) {
+        const quint32 selected = mode == CellPaintMode::Dark ? dark : print;
+        return QStringLiteral("#%1").arg(selected, 6, 16, QChar('0'));
+    }
+    return day;
+}
+inline CellPaintMode cellPaintMode(const QTextDocument *document) {
+    const auto value = document->property(imageDarkThemeProperty);
+    if (value.isValid() && value.metaType().id() != QMetaType::Bool)
+        throw std::runtime_error("invalid resolved document color scheme");
+    return value.toBool() ? CellPaintMode::Dark : CellPaintMode::Light;
+}
+
 inline qreal styleLengthUnits(const QJsonValue &value, const QTextDocument *document, qreal containerPoints) {
     const QJsonObject length = value.toObject();
     const QString unit = length.value(QStringLiteral("unit")).toString();
@@ -1840,6 +1879,7 @@ inline QString tableStyleMarker(const QJsonObject &table, qreal containerPoints,
             throw std::runtime_error("missing resolved cell owner ink");
         for (const QJsonValue &cellValue : rowValue.toObject().value(QStringLiteral("cells")).toArray()) {
             const QJsonObject cell = cellValue.toObject();
+            (void)cellBackground(cell, CellPaintMode::Light); // Validate every supplied alternate.
             QJsonObject shape{{"rowspan", compiledTableSpan(cell.value(QStringLiteral("rowspan")))},
                 {"colspan", compiledTableSpan(cell.value(QStringLiteral("colspan")))}};
             if (resolvedBorders) {
@@ -1854,7 +1894,8 @@ inline QString tableStyleMarker(const QJsonObject &table, qreal containerPoints,
             if (!boxHeight.isEmpty()) { shape.insert(QStringLiteral("box_height"), boxHeight); styled = true; }
             if (present(cell.value(QStringLiteral("style")))) { shape.insert(QStringLiteral("style"), cell.value(QStringLiteral("style"))); styled = true; }
             if (!viewport.isEmpty() || present(table.value(QStringLiteral("style")).toObject().value(QStringLiteral("corner_radii")))
-                || present(cell.value(QStringLiteral("style")).toObject().value(QStringLiteral("opacity"))))
+                || present(cell.value(QStringLiteral("style")).toObject().value(QStringLiteral("opacity")))
+                || cell.value(QStringLiteral("style")).toObject().contains(QStringLiteral("background_alternates")))
                 shape.insert(QStringLiteral("background"), cell.value(QStringLiteral("background")).isUndefined()
                 ? QJsonValue(QJsonValue::Null) : cell.value(QStringLiteral("background")));
             if (present(cell.value(QStringLiteral("style")).toObject().value(QStringLiteral("line_height")))) {
@@ -2939,22 +2980,25 @@ inline void normalizeTables(QTextDocument *document, const QVector<TableInfo> &r
                     else cellFormat.clearProperty(pairedTableEmptyCellProperty);
                     cell.setFormat(cellFormat);
                 }
+                const auto selectedBackground = cellBackground(expected, cellPaintMode(document));
                 if (format.hasProperty(tableCornerRadiiProperty)) {
                     // HTML import can copy a Table background into cells. Keep
                     // authored cell paint, including an explicit equal color.
                     if (!expected.contains(QStringLiteral("background")))
                         throw std::runtime_error("missing source cell background identity");
                     auto cellFormat = cell.format().toTableCellFormat();
-                    const auto background = expected.value(QStringLiteral("background"));
+                    const auto background = selectedBackground;
                     if (present(background)) cellFormat.setBackground(styleColor(background));
                     else cellFormat.clearBackground();
                     cell.setFormat(cellFormat);
                 }
                 if (generatedZeroCellBorder) materializeZeroCellBorder(cell);
                 materializeCellBoxHeight(document, table, cell, expected.value(QStringLiteral("box_height")), points);
-                const QJsonObject cellStyle = typedStyle(expected.value(QStringLiteral("style")), {"border", "padding", "text_align", "border_edges", "letter_spacing", "width", "min_width", "vertical_align", "line_height", "opacity"});
+                const QJsonObject cellStyle = typedStyle(expected.value(QStringLiteral("style")), {"border", "padding", "text_align", "border_edges", "letter_spacing", "width", "min_width", "vertical_align", "line_height", "opacity", "background_alternates"});
                 if (cellStyle.isEmpty()) continue;
                 QTextTableCellFormat cellFormat = cell.format().toTableCellFormat();
+                if (cellStyle.contains(QStringLiteral("background_alternates")))
+                    cellFormat.setBackground(styleColor(selectedBackground));
                 const auto opacity = cellStyle.value(QStringLiteral("opacity"));
                 if (present(opacity)) {
                     if (!opacity.isDouble() || !std::isfinite(opacity.toDouble()) || opacity.toDouble() < 0 || opacity.toDouble() > 1
@@ -2962,7 +3006,7 @@ inline void normalizeTables(QTextDocument *document, const QVector<TableInfo> &r
                         throw std::runtime_error("invalid or unsupported cell opacity");
                     if (!expected.contains(QStringLiteral("background"))) throw std::runtime_error("missing cell background ownership");
                     if (opacity.toDouble() < 1) {
-                        const auto source = expected.value(QStringLiteral("background"));
+                        const auto source = selectedBackground;
                         if (present(source)) cellFormat.setBackground(styleColor(source)); else cellFormat.clearBackground();
                     }
                     cellFormat.setProperty(cellOpacityProperty, opacity.toDouble());
@@ -3219,7 +3263,6 @@ inline void registerInlineTableOwners(QTextDocument *document) {
 }
 
 inline const QString inlineImageScheme = QStringLiteral("wikidict-inline-image");
-inline constexpr char imageDarkThemeProperty[] = "wikidict.image.effectiveDarkTheme";
 inline constexpr int inlineImageAlignmentProperty = QTextFormat::UserProperty + 0x5811;
 inline constexpr int inlineImageStateProperty = QTextFormat::UserProperty + 0x5744;
 inline constexpr int inlineImageStatusProperty = inlineImageStateProperty + 1;

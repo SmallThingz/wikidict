@@ -6891,7 +6891,8 @@ QString MainWindow::tableHtml(const QJsonObject &table, int depth, int tableDept
             const int rowspan = covered && rowIndex == covered->lowerRow && cellIndex == covered->lowerCell
                 ? covered->exposedRows() : declaredRows;
             QString style = QStringLiteral("border:%1px solid %2").arg(border).arg(palette().color(QPalette::Mid).name());
-            const QJsonValue backgroundValue = cell.value(QStringLiteral("background"));
+            const QJsonValue backgroundValue = SemanticHtml::cellBackground(cell,
+                SemanticHtml::cellPaintMode(reading_->document()));
             const QString background = backgroundValue.toString();
             bool canonicalBackground = backgroundValue.isString() && background.size() == 7 && background.startsWith(QChar('#'));
             for (const QChar digit : background.mid(1))
@@ -6905,7 +6906,7 @@ QString MainWindow::tableHtml(const QJsonObject &table, int depth, int tableDept
                 style += QStringLiteral(";color:") + backgroundInk(effectiveBackground);
                 cellOwnerInk = QColor(backgroundInk(effectiveBackground));
             }
-            const QJsonObject cellStyle = SemanticHtml::typedStyle(cell.value(QStringLiteral("style")), {"border", "padding", "text_align", "border_edges", "letter_spacing", "width", "min_width", "vertical_align", "line_height", "opacity"});
+            const QJsonObject cellStyle = SemanticHtml::typedStyle(cell.value(QStringLiteral("style")), {"border", "padding", "text_align", "border_edges", "letter_spacing", "width", "min_width", "vertical_align", "line_height", "opacity", "background_alternates"});
             if (context.tableAuthoredInk.isValid() && cellOwnerInk != context.tableAuthoredInk && currentColorBorder(cellStyle))
                 throw DictApiError("unsupported authored cell owner contrast");
             const auto cellLine = SemanticHtml::cellLineHeight(cellStyle.value(QStringLiteral("line_height")), readingPointSize_, reading_->document());
