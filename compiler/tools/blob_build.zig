@@ -1512,6 +1512,9 @@ fn loadLanguageRegistry(io: std.Io, a: std.mem.Allocator, expander_root: []const
     if (snapshot) |bytes| {
         defer a.free(bytes);
         try out.addTsv(bytes);
+        var snapshot_sha256: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(bytes, &snapshot_sha256, .{});
+        out.source_snapshot_sha256 = snapshot_sha256;
     }
 
     const manifest_path = try std.fs.path.join(a, &.{ expander_root, "manifest.jsonl" });
@@ -2713,7 +2716,8 @@ fn loadSourceLanguageBannersWithRows(io: std.Io, a: std.mem.Allocator, root: []c
             std.mem.eql(u8, namespaces.content_language, "lo") and parenthetical_title.id == 10 and
             registry.isLaoCodeTemplate(parenthetical_title.text);
         const ti_dated = parenthetical_title.id == 10 and source_language_banner.tigrinyaDatedTemplate(namespaces, parenthetical_title.text);
-        if (et_literal or ts_english or lo_literal or ti_dated) {
+        const iu_dated = parenthetical_title.id == 10 and source_language_banner.inuktitutDatedTemplate(namespaces, parenthetical_title.text);
+        if (et_literal or ts_english or lo_literal or ti_dated or iu_dated) {
             if (literal_template_seen.contains(parenthetical_title.text)) return error.DuplicateLanguageTemplateSource;
             const key = try a.dupe(u8, parenthetical_title.text);
             literal_template_seen.put(a, key, {}) catch |err| { a.free(key); return err; };
@@ -2843,7 +2847,11 @@ fn loadSourceLanguageBannersWithRows(io: std.Io, a: std.mem.Allocator, root: []c
                 (std.mem.eql(u8, code, "de") and row.page_id == 1726 and row.revision_id == 76799) or
                 (std.mem.eql(u8, code, "nci") and row.page_id == 4392 and row.revision_id == 74855);
             const switches = if (behavior) |*value| value else null;
-            const declared_banner = if (ti_dated) dated: {
+            const declared_banner = if (iu_dated) dated: {
+                if (!std.mem.eql(u8, row.content_model, "wikitext")) break :dated null;
+                break :dated source_language_banner.inuktitutDatedHeading(decoded orelse raw, namespaces, switches,
+                    registry, code, row.page_id, row.revision_id);
+            } else if (ti_dated) dated: {
                 if (!std.mem.eql(u8, row.content_model, "wikitext")) break :dated null;
                 break :dated source_language_banner.tigrinyaDatedHeading(decoded orelse raw, namespaces, switches,
                     registry, code, row.page_id, row.revision_id);
@@ -3351,6 +3359,12 @@ fn languageCodes(registry: *const language_registry.Registry, namespaces: ?*cons
                 return value.matchesSourceLanguageBanner(code_value, heading, level);
             }
         }.matches,
+        .source_banner_snapshot_owner_fn = if (registry.sourceBannerSnapshotOwner("iu", "''[[ᐃᓄᒃᑎᑐᑦ]]''", 2) != null) struct {
+            fn owner(raw: ?*const anyopaque, code_value: []const u8, heading: []const u8, level: u8) ?[]const u8 {
+                const value: *const language_registry.Registry = @ptrCast(@alignCast(raw orelse return null));
+                return value.sourceBannerSnapshotOwner(code_value, heading, level);
+            }
+        }.owner else null,
         .source_banner_boundary_fn = struct {
             fn matches(raw: ?*const anyopaque, code_value: []const u8, heading: []const u8, level: u8) bool {
                 const value: *const language_registry.Registry = @ptrCast(@alignCast(raw orelse return false));
@@ -78158,4 +78172,211 @@ test "FY portable physical Noardfrysk H2 preserves complete Stored section owner
         .original_grut_warning_attribution = false, .whole_grant = false,
     });
     std.debug.print("FY frr physical H2: complete Stored/Diling/grut split; authored classifier controls; original table warning unresolved\n", .{});
+}
+
+const IuDatedOwnerTest = struct {
+    const F = IuCategoryBannerTest;
+    const label = "ᐃᓄᒃᑎᑐᑦ";
+    const heading = "''[[ᐃᓄᒃᑎᑐᑦ]]''";
+    const paired = @embedFile("testdata/iu-dated-owner/paired.wikitext");
+    const plain = [_][]const u8{
+        @embedFile("testdata/iu-dated-owner/plain-1.wikitext"),
+        @embedFile("testdata/iu-dated-owner/plain-2.wikitext"),
+        @embedFile("testdata/iu-dated-owner/plain-3.wikitext"),
+        @embedFile("testdata/iu-dated-owner/plain-4.wikitext"),
+        @embedFile("testdata/iu-dated-owner/plain-5.wikitext"),
+    };
+    const headingless = @embedFile("testdata/iu-dated-owner/headingless.wikitext");
+    const Arm = enum { exact, page, revision, body, model, role, duplicate };
+    fn absent(io: std.Io, a: std.mem.Allocator, root: []const u8, registry: *const language_registry.Registry, code: []const u8, title: []const u8) !void {
+        const entry=GaHtmlLanguageBoundaryFixture.entry(io,a,root,registry.resolve(code).?.heading,title) catch |err| switch(err) {
+            error.FileNotFound=>return,
+            else=>return err,
+        };
+        try std.testing.expect(entry==null);
+    }
+    fn install(io: std.Io, a: std.mem.Allocator, root: []const u8, arm: Arm) !void {
+        try DvShyOwnerTest.file(io, a, root, "manifest.jsonl", "");
+        try DvShyOwnerTest.file(io, a, root, "language-registry.tsv", F.registry_source);
+        const pid: u64 = if (arm == .page) 2010 else 2009;
+        const rid: u64 = if (arm == .revision) 9684 else 9683;
+        const title = if (arm == .role) "Template:unrelated" else "Template:-iu-";
+        const model = if (arm == .model) "Scribunto" else "wikitext";
+        const body = if (arm == .body) F.iu ++ " " else F.iu;
+        const rows = try std.fmt.allocPrint(a, "0\t0\t{s}\t\t{d}\t{d}\t2026-10-01T00:00:00Z\tA\t{s}\t10\t1\t0\n1\t0\tTemplate:-en-\t\t2005\t9670\t2026-10-01T00:00:00Z\tA\twikitext\t10\t1\t0\n{s}",
+            .{title, pid, rid, model, if (arm == .duplicate) "2\t0\tTemplate:-iu-\t\t9999\t9999\t2026-10-01T00:00:00Z\tA\tScribunto\t10\t1\t0\n" else ""});
+        try DvShyOwnerTest.file(io, a, root, "page-index.tsv", rows);
+        var store = try dump_source.TemplateSourceWriter.init(io, a, root); defer store.deinit();
+        try store.append(0, pid, rid, body); try store.append(1, 2005, 9670, F.en);
+        if (arm == .duplicate) try store.append(2, 9999, 9999, "return {}");
+        try store.finish(try std.fs.path.join(a, &.{root, "page-index.tsv"}));
+    }
+    fn phase(a: std.mem.Allocator, source: []const u8, unknown: bool, crossed: bool) ![]const u8 {
+        var hash: [32]u8 = undefined; std.crypto.hash.sha2.Sha256.hash(source, &hash, .{});
+        const hex = std.fmt.bytesToHex(hash, .lower);
+        const at: u32 = @intCast(std.mem.indexOf(u8, source, "==").?);
+        const Range = struct { start: u32, end: u32, occurrence: u32 };
+        const ranges = [_]Range{.{.start=at, .end=at+2, .occurrence=1}};
+        const Occurrence = struct { id: u32, title: []const u8 };
+        const occurrences = [_]Occurrence{.{.id=1, .title="unknown-provider"}};
+        return std.json.Stringify.valueAlloc(a, .{
+            .schema="wikidict.missing-dependency-phase.v1", .output_sha256=hex[0..],
+            .display_title_sha256="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            .occurrences=if(crossed) occurrences[0..] else occurrences[0..0],
+            .output=.{.ranges=if(crossed) ranges[0..] else ranges[0..0], .unknown=unknown},
+            .display_title=.{.ranges=ranges[0..0], .unknown=false},
+        }, .{});
+    }
+};
+
+test "IU dated owner authenticates role and preserves registry conflict vetoes" {
+    const F=IuDatedOwnerTest; const io=std.testing.io;
+    var arena=std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a=arena.allocator();
+    var ns=try namespace_registry.Registry.init(a,F.F.ns_source); defer ns.deinit();
+    try TpiStaticCategoryOwnerTest.hash(F.F.iu,"232ca9f5dc9a36c94cdd6d32b4b89ea3cb6f810f099bd3f6ebd3d8a0b2adab08");
+    try TpiStaticCategoryOwnerTest.hash(F.paired,"7f6b4157ddde6dbe6705e45cf7c51fc23ca455c1e3c2e576daf303d5074a3a88");
+    for (std.meta.tags(F.Arm)) |arm| {
+        var tmp=std.testing.tmpDir(.{}); defer tmp.cleanup();
+        const root=try tmp.dir.realPathFileAlloc(io,".",a); try F.install(io,a,root,arm);
+        if(arm==.duplicate) { try std.testing.expectError(error.DuplicateLanguageTemplateSource,loadLanguageRegistry(io,a,root,&ns)); continue; }
+        var registry=try loadLanguageRegistry(io,a,root,&ns); defer registry.deinit();
+        try std.testing.expectEqual(arm==.exact,registry.matchesSourceLanguageBanner("iu",F.heading,2));
+        try std.testing.expectEqualStrings("ike-cans",registry.resolve(F.label).?.code);
+        try std.testing.expect(registry.resolveTrusted(F.label)==null);
+        if(arm!=.exact) continue;
+        try std.testing.expectEqualStrings("ike-cans",registry.sourceBannerSnapshotOwner("iu",F.heading,2).?);
+        try std.testing.expect(registry.sourceBannerSnapshotOwner("iu",F.heading,3)==null);
+        try std.testing.expect(registry.sourceBannerSnapshotOwner("en",F.heading,2)==null);
+        const old_date=ns.dump_date; ns.dump_date="20260901";
+        try std.testing.expect(source_language_banner.inuktitutDatedHeading(F.F.iu,&ns,null,&registry,"iu",2009,9683)==null); ns.dump_date=old_date;
+        const old_wiki=ns.wiki; ns.wiki="enwiktionary";
+        try std.testing.expect(!source_language_banner.inuktitutDatedTemplate(&ns,"-iu-")); ns.wiki=old_wiki;
+        const old_ns_sha=ns.source_sha256; ns.source_sha256[0]^=1;
+        try std.testing.expect(!source_language_banner.inuktitutDatedTemplate(&ns,"-iu-")); ns.source_sha256=old_ns_sha;
+        try std.testing.expect(!source_language_banner.inuktitutDatedTemplate(&ns,"-en-"));
+        const digest=registry.source_snapshot_sha256; registry.source_snapshot_sha256=null;
+        try std.testing.expect(!registry.matchesSourceLanguageBanner("iu",F.heading,2)); registry.source_snapshot_sha256=digest;
+        registry.source_snapshot_sha256.?[0]^=1;
+        try std.testing.expect(!registry.matchesSourceLanguageBanner("iu",F.heading,2)); registry.source_snapshot_sha256=digest;
+        // Each independently added ownership veto disables the dated exception.
+        const ra=registry.arena.allocator();
+        try registry.local_aliases.put(ra,F.label,"en");
+        try std.testing.expect(!registry.matchesSourceLanguageBanner("iu",F.heading,2)); _=registry.local_aliases.remove(F.label);
+        try registry.reviewed_aliases.put(ra,F.label,"en");
+        try std.testing.expect(!registry.matchesSourceLanguageBanner("iu",F.heading,2)); _=registry.reviewed_aliases.remove(F.label);
+        try registry.strong_names.put(ra,F.label,{});
+        try std.testing.expect(!registry.matchesSourceLanguageBanner("iu",F.heading,2)); _=registry.strong_names.remove(F.label);
+        try registry.trusted_names.put(ra,F.label,{});
+        try std.testing.expect(!registry.matchesSourceLanguageBanner("iu",F.heading,2)); _=registry.trusted_names.remove(F.label);
+        try registry.autonym_headings.put(ra,F.label,"ike-cans");
+        try std.testing.expect(registry.resolveTrusted(F.label)!=null);
+        try std.testing.expect(!registry.matchesSourceLanguageBanner("iu",F.heading,2)); _=registry.autonym_headings.remove(F.label);
+        try registry.language_boundaries.put(ra,F.label,{});
+        try std.testing.expect(!registry.matchesSourceLanguageBanner("iu",F.heading,2)); _=registry.language_boundaries.remove(F.label);
+        try std.testing.expect(registry.matchesSourceLanguageBanner("iu",F.heading,2));
+        const proof=source_language_banner.inuktitutDatedHeading(F.F.iu,&ns,null,&registry,"iu",2009,9683).?;
+        // An independently admissible contradictory boundary leaves a tombstone.
+        var boundary=proof; boundary.authority=.category_declaration; boundary.heading="other";
+        try registry.addSourceLanguageBoundary("iu",boundary);
+        try registry.addSourceLanguageBanner("iu",proof);
+        try std.testing.expect(!registry.matchesSourceLanguageBanner("iu",F.heading,2));
+        try std.testing.expect(!registry.matchesSourceLanguageBoundary("iu",F.heading,2));
+    }
+}
+
+test "IU dated owner separates authentic dual body and leaves plain headings unowned" {
+    const F=IuDatedOwnerTest; const io=std.testing.io;
+    var arena=std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a=arena.allocator();
+    var ns=try namespace_registry.Registry.init(a,F.F.ns_source); defer ns.deinit();
+    var tmp=std.testing.tmpDir(.{}); defer tmp.cleanup(); const root=try tmp.dir.realPathFileAlloc(io,".",a);
+    try F.install(io,a,root,.exact); var registry=try loadLanguageRegistry(io,a,root,&ns); defer registry.deinit();
+    const codes=languageCodes(&registry,&ns); const output=try std.fs.path.join(a,&.{root,"blobs"});
+    var writer=try encoder.blob_builder.Writer.init(io,a,output); defer writer.deinit(); writer.language_codes=codes;
+    // Exact complete source providers instantiated in their main-namespace branch.
+    // This deterministic fixture is not a captured expanded-page claim.
+    const body=try F.F.expanded(a,try F.F.expanded(a,F.paired,"iu",F.F.iu),"en",F.F.en);
+    try writer.addExpandedPage(a,.{.id=0,.kind=.language},"Inuktitut",body,F.paired,null);
+    for(F.plain,0..) |raw,i| try writer.addExpandedPage(a,.{.id=0,.kind=.language},try std.fmt.allocPrint(a,"plain-{d}",.{i}),raw,raw,null);
+    try writer.addExpandedPage(a,.{.id=0,.kind=.language},"headingless",F.headingless,F.headingless,null);
+    _=try writer.finish(codes);
+    for([_][]const u8{"iu","en"}) |code| {
+        const owner=registry.resolve(code).?.heading;
+        const entry=try GaHtmlLanguageBoundaryFixture.requiredEntry(io,a,output,owner,"Inuktitut");
+        try std.testing.expectEqualStrings(code,entry.language_code);
+        try std.testing.expectEqualStrings(if(std.mem.eql(u8,code,"iu")) F.label else "ᖃᓪᓗᓈᑎᑐᑦ",entry.sections[0].title);
+        var definitions:usize=0;
+        for(entry.sections) |section| for(section.blocks) |block| if(block.kind==.definition) {
+            definitions+=1; try std.testing.expectEqualStrings("#",block.list_path);
+            try std.testing.expectEqual(@as(usize,1),block.spans.len);
+            try std.testing.expectEqualStrings(F.label,block.spans[0].text);
+            try std.testing.expectEqualStrings(F.label,block.spans[0].target);
+        };
+        try std.testing.expectEqual(@as(usize,1),definitions);
+    }
+    for(0..5) |i| {
+        const entry=try GaHtmlLanguageBoundaryFixture.requiredEntry(io,a,output,"Unclassified",try std.fmt.allocPrint(a,"plain-{d}",.{i}));
+        try std.testing.expectEqualStrings("",entry.language_code);
+        for([_][]const u8{"iu","ike-cans"}) |code| try F.absent(io,a,output,&registry,code,try std.fmt.allocPrint(a,"plain-{d}",.{i}));
+    }
+    const entry=try GaHtmlLanguageBoundaryFixture.requiredEntry(io,a,output,"Unclassified","headingless");
+    try std.testing.expectEqualStrings("",entry.language_code);
+    try F.absent(io,a,output,&registry,"iu","headingless");
+    try F.absent(io,a,output,&registry,"ike-cans","headingless");
+    try std.testing.expectEqualStrings("ike-cans",registry.resolve(F.label).?.code);
+}
+
+test "IU dated owner requires clean singleton root and isolates an unowned peer" {
+    const F=IuDatedOwnerTest; const io=std.testing.io;
+    var arena=std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a=arena.allocator();
+    var ns=try namespace_registry.Registry.init(a,F.F.ns_source); defer ns.deinit();
+    var tmp=std.testing.tmpDir(.{}); defer tmp.cleanup(); const root=try tmp.dir.realPathFileAlloc(io,".",a);
+    try F.install(io,a,root,.exact); var registry=try loadLanguageRegistry(io,a,root,&ns); defer registry.deinit();
+    const codes=languageCodes(&registry,&ns); const output=try std.fs.path.join(a,&.{root,"blobs"});
+    var writer=try encoder.blob_builder.Writer.init(io,a,output); defer writer.deinit(); writer.language_codes=codes;
+    // Scoped first-region slice of the authenticated paired page, plus explicit
+    // mutations below. These are controls, not invented original pages.
+    const raw=F.paired[0..std.mem.indexOf(u8,F.paired,"----").?];
+    const body=try F.F.expanded(a,raw,"iu",F.F.iu);
+    try writer.addExpandedPage(a,.{.id=0,.kind=.language},"singleton",body,raw,null);
+    try writer.addExpandedPageWithReasonsAndPhases(a,.{.id=0,.kind=.language},"unknown",body,raw,null,&.{},null,try F.phase(a,body,true,false));
+    try writer.addExpandedPageWithReasonsAndPhases(a,.{.id=0,.kind=.language},"tainted",body,raw,null,&.{},null,try F.phase(a,body,false,true));
+    try writer.addExpandedPage(a,.{.id=0,.kind=.language},"wrong-caller",body,"{{-en-}}\n# [[ᐃᓄᒃᑎᑐᑦ]]",null);
+    try writer.addExpandedPage(a,.{.id=0,.kind=.language},"nested",try std.mem.concat(a,u8,&.{"<div>\n",body,"\n</div>"}),raw,null);
+    try writer.addExpandedPage(a,.{.id=0,.kind=.language},"malformed",try std.mem.replaceOwned(u8,a,body,"== ''[[","=== ''[["),raw,null);
+    const peer="\n== [[ᐃᓄᒃᑎᑐᑦ]] ==\n# [[unowned-target]]";
+    try writer.addExpandedPage(a,.{.id=0,.kind=.language},"peer",try std.mem.concat(a,u8,&.{body,peer}),try std.mem.concat(a,u8,&.{raw,peer}),null);
+    _=try writer.finish(codes);
+    const owner=registry.resolve("iu").?.heading;
+    const entry=GaHtmlLanguageBoundaryFixture.requiredEntry(io,a,output,owner,"singleton") catch |err| { std.debug.print("IU missing singleton owner: {s}\n", .{@errorName(err)}); return err; };
+    try std.testing.expectEqualStrings("iu",entry.language_code);
+    // The retained provider contributes a heading link as well as the one
+    // definition link. Check their physical kinds instead of counting both
+    // as definitions.
+    var definitions:usize=0; var heading_targets:usize=0;
+    for(entry.sections) |section| for(section.blocks) |block| {
+        if(block.kind==.definition) {
+            definitions+=1;
+            try std.testing.expectEqualStrings("#",block.list_path);
+            try std.testing.expectEqual(@as(usize,1),block.spans.len);
+            try std.testing.expectEqualStrings(F.label,block.spans[0].text);
+            try std.testing.expectEqualStrings(F.label,block.spans[0].target);
+        }
+        if(block.kind==.heading) for(block.spans) |span| {
+            if(std.mem.eql(u8,span.target,F.label)) heading_targets+=1;
+        };
+    };
+    try std.testing.expectEqual(@as(usize,1),definitions);
+    try std.testing.expectEqual(@as(usize,1),heading_targets);
+    try std.testing.expectEqual(@as(usize,2),GaHtmlLanguageBoundaryFixture.targetCount(entry,F.label));
+    for([_][]const u8{"unknown","tainted","wrong-caller","nested","malformed"}) |title| {
+        const refused=GaHtmlLanguageBoundaryFixture.requiredEntry(io,a,output,"Unclassified",title) catch |err| { std.debug.print("IU missing refused case {s}: {s}\n", .{title,@errorName(err)}); return err; };
+        try std.testing.expectEqualStrings("",refused.language_code);
+        try F.absent(io,a,output,&registry,"iu",title);
+        try F.absent(io,a,output,&registry,"ike-cans",title);
+    }
+    try F.absent(io,a,output,&registry,"en","wrong-caller");
+    const own=GaHtmlLanguageBoundaryFixture.requiredEntry(io,a,output,owner,"peer") catch |err| { std.debug.print("IU missing first peer owner: {s}\n", .{@errorName(err)}); return err; };
+    try std.testing.expectEqual(@as(usize,0),GaHtmlLanguageBoundaryFixture.targetCount(own,"unowned-target"));
+    const other=GaHtmlLanguageBoundaryFixture.requiredEntry(io,a,output,"Unclassified","peer") catch |err| { std.debug.print("IU missing unowned peer: {s}\n", .{@errorName(err)}); return err; };
+    try std.testing.expectEqual(@as(usize,1),GaHtmlLanguageBoundaryFixture.targetCount(other,"unowned-target"));
 }

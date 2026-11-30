@@ -73,7 +73,7 @@ pub const SourceLanguageBannerPrefix = struct {
 
 pub const SourceLanguageBanner = struct {
     heading: []const u8, level: u8, target: []const u8, label: []const u8,
-    authority: enum { known_names, literal_code, category_declaration, paired_first_category } = .known_names,
+    authority: enum { known_names, literal_code, category_declaration, dated_iu_category, paired_first_category } = .known_names,
     // Exact static transclusion bytes before this provider's own heading.
     emitted_prefix: ?SourceLanguageBannerPrefix = null,
 };
@@ -109,6 +109,8 @@ pub const Registry = struct {
     reviewed_catalogues: std.StringHashMapUnmanaged([]const ReviewedRecord) = .empty,
     reviewed_varieties: std.StringHashMapUnmanaged(void) = .empty,
     source_banners: std.StringHashMapUnmanaged(?SourceLanguageBanner) = .empty,
+    // Identity of the actual initial TSV, cleared by any subsequent TSV import.
+    source_snapshot_sha256: ?[32]u8 = null,
     source_frysk_noun_namespace: ?[32]u8 = null,
     source_frysk_frr_namespace: ?[32]u8 = null,
     source_static_support: std.StringHashMapUnmanaged(?SourceStaticSupport) = .empty,
@@ -384,7 +386,30 @@ pub const Registry = struct {
         }
         return found or !require_known;
     }
+    // A dated provider owns only its paired source banner. The captured
+    // untrusted ike-cans alias remains intact for every ordinary lookup.
+    fn datedIuBannerAllowed(self: *const Registry, code_value: []const u8, proof: SourceLanguageBanner) bool {
+        const digest = self.source_snapshot_sha256 orelse return false;
+        const label = "ᐃᓄᒃᑎᑐᑦ";
+        if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), "4821403bb2b49b3215416fbe9ad2bf7281ada2f5540c2f62a289d50a5195b7e3") or
+            !std.mem.eql(u8, self.content_code orelse "", "iu") or !self.codes.contains("iu") or
+            !std.mem.eql(u8, code_value, "iu") or proof.level != 2 or
+            !std.mem.eql(u8, proof.heading, "''[[ᐃᓄᒃᑎᑐᑦ]]''") or
+            !std.mem.eql(u8, proof.target, label) or !std.mem.eql(u8, proof.label, label)) return false;
+        const captured_owner = self.names.get(label) orelse return false;
+        if (!std.mem.eql(u8, captured_owner, "ike-cans") or self.ambiguous.contains(label) or
+            self.resolveTrusted(label) != null or self.trusted_names.contains(label) or self.strong_names.contains(label) or
+            self.isLanguageBoundary(label) or self.isLanguageBoundary(code_value)) return false;
+        if (self.local_aliases.get(label)) |candidate| {
+            const owner = candidate orelse return false;
+            if (!std.mem.eql(u8, owner, code_value)) return false;
+        }
+        if (self.reviewed_aliases.get(label)) |owner| if (!std.mem.eql(u8, owner, code_value)) return false;
+        return true;
+    }
+
     fn sourceBannerNamesAllowed(self: *const Registry, code_value: []const u8, proof: SourceLanguageBanner) bool {
+        if (proof.authority == .dated_iu_category) return self.datedIuBannerAllowed(code_value, proof);
         const require_known = proof.authority == .known_names;
         return self.sourceBannerNameAllowed(code_value, proof.target, require_known) and
             self.sourceBannerNameAllowed(code_value, proof.label, require_known);
@@ -402,7 +427,8 @@ pub const Registry = struct {
     }
     pub fn matchesSourceLanguageBoundary(self: *const Registry, code_value: []const u8, heading: []const u8, level: u8) bool {
         const proof = (self.source_banners.get(code_value) orelse return false) orelse return false;
-        return proof.authority == .category_declaration and proof.level == level and std.mem.eql(u8, proof.heading, heading);
+        return (proof.authority == .category_declaration or proof.authority == .dated_iu_category) and
+            proof.level == level and std.mem.eql(u8, proof.heading, heading);
     }
     fn retainSourceLanguageBanner(self: *Registry, code_value: []const u8, proof: SourceLanguageBanner) !void {
         if (self.source_banners.getPtr(code_value)) |stored| {
@@ -583,6 +609,11 @@ pub const Registry = struct {
     pub fn matchesSourceLanguageBanner(self: *const Registry, code_value: []const u8, heading: []const u8, level: u8) bool {
         const proof = (self.source_banners.get(code_value) orelse return false) orelse return false;
         return proof.authority != .paired_first_category and self.bannerHeadingMatches(proof, code_value, heading, level);
+    }
+
+    pub fn sourceBannerSnapshotOwner(self: *const Registry, code_value: []const u8, heading: []const u8, level: u8) ?[]const u8 {
+        const proof = (self.source_banners.get(code_value) orelse return null) orelse return null;
+        return if (proof.authority == .dated_iu_category and self.bannerHeadingMatches(proof, code_value, heading, level)) "ike-cans" else null;
     }
 
     fn bannerHeadingMatches(self: *const Registry, proof: SourceLanguageBanner, code_value: []const u8, heading: []const u8, level: u8) bool {
@@ -1029,6 +1060,7 @@ pub const Registry = struct {
     /// Merge CODE<TAB>PREFERRED_NAME<TAB>ALIAS... rows.
     /// The optional comment "# content-language<TAB>CODE" selects the edition fallback.
     pub fn addTsv(self: *Registry, source: []const u8) !void {
+        self.source_snapshot_sha256 = null;
         var preferred_upper: ?PreferredUpper = null;
         defer if (preferred_upper) |*mapper| mapper.deinit();
         var reserve_lines = std.mem.splitScalar(u8, source, '\n');

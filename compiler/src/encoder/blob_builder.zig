@@ -82,6 +82,8 @@ pub const LanguageCodes = struct {
         resolve: *const fn (?*const anyopaque, []const u8, []const u8, u8) ?ResolvedLanguage,
     } = null,
     source_banner_boundary_fn: ?*const fn (?*const anyopaque, []const u8, []const u8, u8) bool = null,
+    // A selected dated declaration may rebut only its authenticated snapshot alias.
+    source_banner_snapshot_owner_fn: ?*const fn (?*const anyopaque, []const u8, []const u8, u8) ?[]const u8 = null,
     source_banner_prefix_fn: ?*const fn (?*const anyopaque, []const u8, []const u8, u8, []const u8) bool = null,
     source_equals_fn: ?*const fn (?*const anyopaque, []const u8) ?[]const u8 = null,
     source_static_support_fn: ?*const fn (?*const anyopaque, []const u8) bool = null,
@@ -2921,7 +2923,11 @@ fn sourceBannerPartitionWithPrelude(codes: LanguageCodes, original: []const u8, 
         const owned = matches(codes.ctx, code, heading.title, heading.level);
         const boundary = if (codes.source_banner_boundary_fn) |f| f(codes.ctx, code, heading.title, heading.level) else false;
         if (!owned and !boundary) return false;
-        if (owned) if (boundaryLanguage(codes, expanded)) |other| if (!std.mem.eql(u8, other.code, code) or !std.mem.eql(u8, other.heading, owner.heading)) return false;
+        if (owned) if (boundaryLanguage(codes, expanded)) |other| {
+            if (std.mem.eql(u8, other.code, code)) {
+                if (!std.mem.eql(u8, other.heading, owner.heading)) return false;
+            } else if (!sourceBannerSnapshotConflict(codes, authored, expanded, other.code)) return false;
+        };
         if (first_code) |first| distinct = distinct or !std.mem.eql(u8, first, code) else first_code = code;
     }
     return distinct and raw_cursor == original.len and cursor == source.bytes.len;
@@ -3045,6 +3051,18 @@ fn sourceBannerPairMatches(codes: LanguageCodes, raw: language_source.Section, r
     const line = rendered.source[0 .. std.mem.indexOfScalar(u8, rendered.source, '\n') orelse rendered.source.len];
     const heading = blobs.wikitext_syntax.controlHeading(line, null) orelse return false;
     return std.mem.eql(u8, rendered.heading, heading.title) and matches(codes.ctx, raw.heading, heading.title, heading.level);
+}
+
+fn sourceBannerSnapshotOwner(codes: LanguageCodes, raw: language_source.Section, rendered: language_source.Section) ?[]const u8 {
+    if (!sourceBannerPairMatches(codes, raw, rendered)) return null;
+    const owner = codes.source_banner_snapshot_owner_fn orelse return null;
+    const line = rendered.source[0 .. std.mem.indexOfScalar(u8, rendered.source, '\n') orelse rendered.source.len];
+    const heading = blobs.wikitext_syntax.controlHeading(line, null) orelse return null;
+    return owner(codes.ctx, raw.heading, heading.title, heading.level);
+}
+
+fn sourceBannerSnapshotConflict(codes: LanguageCodes, raw: language_source.Section, rendered: language_source.Section, other_code: []const u8) bool {
+    return std.mem.eql(u8, sourceBannerSnapshotOwner(codes, raw, rendered) orelse return false, other_code);
 }
 
 fn sourceBannerBoundaryOnly(codes: LanguageCodes, raw: language_source.Section, rendered: language_source.Section) bool {
@@ -4227,6 +4245,9 @@ fn languageSections(source: []const u8, context: *const LanguageMarkers) languag
                     // even when a local name is absent or collides in the registry.
                     for (markers.expanded_sections) |section| {
                         if (corroboratedAnHyphenMarker(markers.codes.*, .{ .heading = value, .source = "", .hyphen_marker = true }, section)) return true;
+                        if (boundaryLanguage(markers.codes.*, section)) |owner| {
+                            if (sourceBannerSnapshotConflict(markers.codes.*, .{ .heading = value, .source = "", .hyphen_marker = true }, section, owner.code)) return true;
+                        }
                     }
                     return false;
                 }
@@ -6526,7 +6547,7 @@ fn processMain(
         codes.image_options,
         reference_context,
         poem_phase,
-        codes.source_equals_fn != null or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_parameterized_banner != null or codes.source_headword_fn != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
+        codes.source_banner_snapshot_owner_fn != null or codes.source_equals_fn != null or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_parameterized_banner != null or codes.source_headword_fn != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
     )
     else
         null;
@@ -6816,6 +6837,9 @@ fn processMain(
     const finnish_category_page = raw_aligned and raw_source != null and !raw_conflicts.present and !sections.mixed_levels and
         finnishLiteralCategoryPage(codes, title, raw_source.?, raw_sections.items) and literalAliasPairCandidate(codes, page_sections.items);
     const literal_alias_candidate = !raw_aligned and raw_source != null and literalAliasPairCandidate(codes, page_sections.items);
+    const dated_banner_candidate = raw_source != null and !raw_conflicts.present and !sections.mixed_levels and
+        raw_sections.items.len != 0 and page_sections.items.len != 0 and
+        sourceBannerSnapshotOwner(codes, raw_sections.items[0], page_sections.items[0]) != null;
     const heading_observation = early_heading_observation orelse try presentation_document.observeHeadingAnchorsWithWikiScopeAlloc(
         heading_arena.allocator(),
         title,
@@ -6826,7 +6850,7 @@ fn processMain(
         codes.image_options,
         reference_context,
         poem_phase,
-        equals_prefix_candidate or literal_alias_candidate or finnish_category_page or template_peer_candidate or simple_pos_candidate != null or source_category_candidate or calibrated_peer_candidate or linked_peer_candidate or headword_candidate or sr_mul_candidate or direct_leading_candidate or codes.source_naslov_noun or codes.source_numbered_pos[0] or codes.source_numbered_pos[1] or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_parameterized_banner != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
+        dated_banner_candidate or equals_prefix_candidate or literal_alias_candidate or finnish_category_page or template_peer_candidate or simple_pos_candidate != null or source_category_candidate or calibrated_peer_candidate or linked_peer_candidate or headword_candidate or sr_mul_candidate or direct_leading_candidate or codes.source_naslov_noun or codes.source_numbered_pos[0] or codes.source_numbered_pos[1] or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_parameterized_banner != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
     );
 
     var raw_heading_proof: PageRawHeadingProof = .{ .a = heading_arena.allocator(), .codes = codes, .title = title, .raw = raw_source };
@@ -6843,7 +6867,7 @@ fn processMain(
     };
 
 
-    if ((codes.source_linked_heading_fn != null or codes.source_nom_label_fn != null or codes.source_parameterized_banner != null) and heading_observation.page_wiki_scope_complete)
+    if ((dated_banner_candidate or codes.source_linked_heading_fn != null or codes.source_nom_label_fn != null or codes.source_parameterized_banner != null) and heading_observation.page_wiki_scope_complete)
         simpleApplyRootScope(source, page_sections.items, heading_observation.page_wiki_openings);
 
     if ((source_category_candidate or calibrated_peer_candidate or linked_peer_candidate or direct_leading_candidate) and heading_observation.page_wiki_scope_complete) {
@@ -6963,6 +6987,8 @@ fn processMain(
                 fallbacks.unresolved_language_heading = true;
             } else if (!std.mem.eql(u8, raw_language.code, rendered_language.code) and
                 !corroboratedEqualsDeclaration(codes, raw_sections.items[index], section, raw_language.code, rendered_language.code) and
+                !(complete_source_banners and std.mem.eql(u8, raw_sections.items[index].heading, raw_language.code) and
+                    sourceBannerSnapshotConflict(codes, raw_sections.items[index], section, rendered_language.code)) and
                 !corroboratedAnHyphenMarker(codes, raw_sections.items[index], section))
             {
                 resolved = null;
@@ -7015,7 +7041,14 @@ fn processMain(
                     !source_missing.unknown and !source_missing.lost_missing_range and
                     sourceBannerDeclaredPrelude(codes, raw_sections.items[0], section, std.mem.trim(u8, page_prefix, " \t\r\n")) and
                     calibratedBoundaryRangesClean(source_missing, 0, page_prefix.len) and sourceCategoryHeaderRangesClean(source_missing, section);
-                resolved = rawPrefixBannerLanguage(codes, raw, raw_sections.items, page_sections.items, paired_prefix);
+                const dated_banner = raw_sections.items.len != 0 and
+                    sourceBannerSnapshotOwner(codes, raw_sections.items[0], section) != null;
+                const dated_scope_clean = !dated_banner or
+                    (heading_observation.page_wiki_scope_complete and section.root_wiki_heading and
+                        !source_missing.unknown and !source_missing.lost_missing_range and
+                        calibratedBoundaryRangesClean(source_missing, 0, page_prefix.len) and
+                        sourceCategoryHeaderRangesClean(source_missing, section));
+                if (dated_scope_clean) resolved = rawPrefixBannerLanguage(codes, raw, raw_sections.items, page_sections.items, paired_prefix);
                 source_banner_scoped_owner = resolved != null and raw_sections.items.len != 0 and
                     (paired_prefix or sourceBannerPairMatches(codes, raw_sections.items[0], section));
             }

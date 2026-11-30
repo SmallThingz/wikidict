@@ -54,6 +54,26 @@ pub fn parse(source: []const u8, ns: *const namespaces.Registry, behavior: ?*con
 }
 
 
+// The dated IU provider explicitly names iu despite an untrusted snapshot
+// alias naming ike-cans. Only this selected source role can own that banner;
+// the same label authored as an ordinary H2 receives no new authority.
+pub fn inuktitutDatedTemplate(ns: *const namespaces.Registry, role: []const u8) bool {
+    return std.mem.eql(u8, ns.wiki, "iuwiktionary") and std.mem.eql(u8, ns.content_language, "iu") and
+        std.mem.eql(u8, ns.dump_date, "20261001") and std.mem.eql(u8, role, "-iu-") and
+        std.mem.eql(u8, &std.fmt.bytesToHex(ns.source_sha256, .lower), "e725f1fa7326980c8885ae8602eed7947ba84d98732c520cb753dc100bc55e4d");
+}
+
+pub fn inuktitutDatedHeading(source: []const u8, ns: *const namespaces.Registry, behavior: ?*const Behavior,
+    registry: *const languages.Registry, code: []const u8, page: u64, revision: u64) ?languages.SourceLanguageBanner
+{
+    if (!inuktitutDatedTemplate(ns, "-iu-") or !std.mem.eql(u8, code, "iu") or
+        page != 2009 or revision != 9683 or source.len != 135 or
+        !categoryRoleHash(source, "232ca9f5dc9a36c94cdd6d32b4b89ea3cb6f810f099bd3f6ebd3d8a0b2adab08")) return null;
+    var proof = categoryLinkedBoundary(source, ns, behavior, registry, code) orelse return null;
+    proof.authority = .dated_iu_category;
+    return proof;
+}
+
 // These dated Tigrinya templates have a static H2 form whose neutral wrappers
 // and, for -mul-, lack of a literal code do not match the general banner parser.
 // The indexed title, page/revision, and complete decoded declaration are joint
