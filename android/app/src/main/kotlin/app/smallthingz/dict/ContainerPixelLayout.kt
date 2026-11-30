@@ -116,7 +116,7 @@ internal fun containerFlexMeasure(style: ContainerStyle, containingWidth: Float,
 internal fun containerFlexMeasure(resolved: ContainerViewportStyle, containingWidth: Float, intrinsic: ContainerWidths,
     density: Float, normalBodyFont: Float): ContainerFlexWidth {
     val style = resolved.box
-    val box = containerBoxWidth(resolved.copy(box = style.copy(maxWidth = ContainerMaxWidth.None)), containingWidth,
+    val box = containerBoxWidth(resolved.copy(box = style.copy(maxWidth = ContainerMaxWidth.None, cornerRadiusPx = null)), containingWidth,
         intrinsic, density, normalBodyFont, flexItem = true)
     val edges = box.borderBox - box.content
     fun width(value: StyleWidth): Float = value.value * when (value.unit) {

@@ -954,6 +954,13 @@ internal fun NativeFloatContextLayout(
                             val id = (leaves[index] as NativeFloatContextSpec.Child).id
                             geometry.children.singleOrNull { it.id == id }?.let(commit)
                         }
+                        // Prepare paint-only radii at the solved ordinary border box, while
+                        // failures still enter the existing retained-body fallback.
+                        decorated.forEach { part ->
+                            geometry.ordinaryBounds[part.id]?.takeUnless { it.isEmpty }?.let { box ->
+                                checkNotNull(part.decoration).prepareCorners(box)
+                            }
+                        }
                         try { Constraints.fixed(width, geometry.height) }
                         catch (_: IllegalArgumentException) { throw UnsupportedFloatLayout("Context exceeds the native Compose measurement range") }
                         val mediaIndices = mediaSlots.map { it.index }.filter { geometry.positionedGroupsAtSource(it).isNotEmpty() }

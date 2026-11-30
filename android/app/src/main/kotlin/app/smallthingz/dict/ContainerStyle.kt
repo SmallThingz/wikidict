@@ -209,8 +209,25 @@ data class ContainerStyle(val margins: ContainerMarginEdges? = null, val padding
     val marginValues: ContainerMargins? = null, val fontFamily: ContainerFontFamily? = null,
     val positionedScope: PositionedScope? = null, val ownerFont: InlineFontSnapshot? = null,
     val absolutePosition: ContainerAbsolutePosition? = null, val textWrap: TextWrap? = null,
-    val absoluteStatic: ContainerAbsoluteStaticPosition? = null) {
+    val absoluteStatic: ContainerAbsoluteStaticPosition? = null, val cornerRadiusPx: Float? = null) {
     init {
+        cornerRadiusPx?.let { radius ->
+            require(radius.isFinite() && radius >= 0f && radius <= 16777215f &&
+                kotlin.math.floor(radius) == radius) { "Invalid static Container corner radius" }
+            require((layout == null || layout == ContainerLayout.Flow) &&
+                padding != null && listOf(padding.top, padding.right, padding.bottom, padding.left)
+                    .all { it.unit == StyleLengthUnit.Px } &&
+                background is ContainerColor.Rgb && border is ContainerBorder.Solid &&
+                border.width.unit == StyleLengthUnit.Px && border.color is ContainerColor.Rgb &&
+                margins == null && width == null && floatSide == null && clear == null &&
+                maxWidth == null && boxSizing == null && alignItems == null && flexItem == null &&
+                lineHeight == null && screenMaxWidth == null && overflow == null && height == null &&
+                columns == null && positioning == null && minHeight == null && marginValues == null &&
+                fontFamily == null && positionedScope == null && ownerFont == null &&
+                absolutePosition == null && textWrap == null && absoluteStatic == null) {
+                "Unsupported static rounded Container style"
+            }
+        }
         if (layout == ContainerLayout.FlexColumn) {
             require(height == null && minHeight == null && columns == null &&
                 (overflow == null || overflow == ContainerOverflow.Visible)) {
@@ -371,7 +388,7 @@ internal data class ContainerViewportStyle(val box: ContainerStyle, val margins:
         box.layout == ContainerLayout.FlexRow || box.layout == ContainerLayout.FlexColumn || box.overflow == ContainerOverflow.Auto ||
         box.overflow == ContainerOverflow.Hidden || box.columns != null
 }
-internal fun ContainerStyle.requiresPositionedContainers(): Boolean = absolutePosition != null || absoluteStatic != null || textWrap != null ||
+internal fun ContainerStyle.requiresPositionedContainers(): Boolean = cornerRadiusPx != null || absolutePosition != null || absoluteStatic != null || textWrap != null ||
     ownerFont != null && positioning == ContainerPositioning.RelativeAuto
 
 enum class ContainerDisclosureFocusMode { AuthoredNone, UaAuto }
