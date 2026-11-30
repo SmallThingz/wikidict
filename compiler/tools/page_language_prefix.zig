@@ -302,7 +302,8 @@ pub fn parseSelectedGetOldidWithGeneratorAlloc(a: A, bytes: []const u8, page_id:
 // Current table identity includes the complete anonymous Vector prelude and
 // the wiki's cookie. The caller still joins the URL, occurrence and CSS.
 pub fn parseCurrentTableWmf6Alloc(a: A, bytes: []const u8, page_id: u64, revision_id: u64, title: []const u8, wiki: []const u8) !Observation {
-    if (!std.mem.eql(u8, wiki, "yiwiktionary") and !std.mem.eql(u8, wiki, "sswiktionary")) return invalid;
+    if (!std.mem.eql(u8, wiki, "yiwiktionary") and !std.mem.eql(u8, wiki, "sswiktionary") and
+        !std.mem.eql(u8, wiki, "tiwiktionary")) return invalid;
     return parseForSelectedPage(a, bytes, page_id, revision_id, title,
         .{ .namespace_id = 0, .title = title, .selected_get_wiki = wiki, .selected_get_generator = .wmf6 });
 }

@@ -1612,12 +1612,15 @@ def table_root_opening_attributes(text, name):
     return parser.attributes
 
 
+WMF6_TABLE_WIKIS = ('yiwiktionary', 'sswiktionary', 'tiwiktionary')
+
+
 def table_root_configuration(text, html_classes, *, current_table_wiki=None):
     # Exact non-selected prelude inventory from page_language_prefix.zig.
     marker = text.find('RLCONF=')
     if marker < 0: raise ValueError('Missing table configuration')
     if current_table_wiki is not None:
-        if current_table_wiki not in ('yiwiktionary', 'sswiktionary'):
+        if current_table_wiki not in WMF6_TABLE_WIKIS:
             raise ValueError('Unreviewed current table wiki')
         lead = 'client-nojs '
         if (not isinstance(html_classes, str) or not html_classes.startswith(lead) or
@@ -1683,7 +1686,7 @@ def table_root_configuration(text, html_classes, *, current_table_wiki=None):
     return value
 
 
-def table_root_source_parent(source, start):
+def table_root_source_parent(source, start, *, wiki=None):
     # Conservative native-equivalent prefix custody, not a general HTML parser.
     prefix = source[:start].decode()
     def heading_boundaries():
@@ -1717,16 +1720,18 @@ def table_root_source_parent(source, start):
 
     class SourcePrefix(HTMLParser):
         def __init__(self):
-            super().__init__(convert_charrefs=True); self.stack = []; self.nodes = 0; self.offsets = [0]
+            super().__init__(convert_charrefs=True); self.stack = []; self.nodes = 0; self.offsets = [0]; self.banner_line = None
             self.offsets += [i + 1 for i, ch in enumerate(prefix) if ch == '\n']
         def heading_boundaries(self):
             if not hasattr(self, 'boundaries'): self.boundaries = heading_boundaries()
             return self.boundaries
         def handle_starttag(self, tag, attrs):
             self.nodes += 1
-            if tag not in {'span','ul','li','div','h3','sub'} or self.nodes > 16384 or len(self.stack) >= 128:
+            line, col = self.getpos()
+            banner_child = tag == 'big' and self.banner_line == line
+            if (tag not in {'span','ul','li','div','h3','sub'} and not banner_child) or self.nodes > 16384 or len(self.stack) >= 128:
                 raise ValueError('Unsupported table source prefix owner')
-            opening = self.get_starttag_text(); line, col = self.getpos()
+            opening = self.get_starttag_text()
             at = self.offsets[line - 1] + col
             values = dict(attrs)
             if len(values) != len(attrs) or len(attrs) > 64 or any(value is None for _, value in attrs):
@@ -1737,6 +1742,13 @@ def table_root_source_parent(source, start):
             # cannot contribute an active ancestor to the selected table.
             heading_div = (tag == 'div' and not self.stack and col == 1 and
                            re.fullmatch(r'=<div id="toc" class="toccolours" *>[^<>]+</div>=(?:__NOTOC__ __NOEDITSECTION__)?', prefix[line_start:line_end]))
+            if tag == 'div' and wiki == 'tiwiktionary' and not self.stack and col == 2:
+                # A complete closed heading precedes the table in the expanded page.
+                # Its formatting cannot become the parent of a later table.
+                banner = re.fullmatch(r'==<div id="toc" class="toccolours" ><big><big><big> ([a-zA-Z0-9 \u0080-\U0010ffff-]+) </big></big></big></div>==', prefix[line_start:line_end])
+                if banner and banner[1].strip(' '):
+                    self.banner_line = line
+                    heading_div = True
             if tag == 'h3':
                 if self.stack or col != 2 or not re.fullmatch(r'==<h3>[^<>]+</h3>==', prefix[line_start:line_end], re.I):
                     raise ValueError('Unproved closed HTML heading')
@@ -1815,7 +1827,7 @@ def validate_table_roots(roots, doc, defaults):
         if ((start and source[start - 1:start] != b'\n') or source[start:start + 2] != b'{|' or source.find(b'\n', start) != end):
             raise ValueError('Table source interval is not one complete opening line')
         table_attrs = table_root_opening_attributes('<table ' + source[start + 2:end].decode() + '>', 'table')
-        source_parent = table_root_source_parent(source, start)
+        source_parent = table_root_source_parent(source, start, wiki=doc['wiki'])
         header_start = end + 1
         header_end = source.find(b'\n', header_start)
         header = source[header_start:header_end]
@@ -1862,7 +1874,7 @@ def validate_table_roots(roots, doc, defaults):
                 if tag == 'head' and (self.path != ['html'] or attrs or self.head_closed): raise ValueError('Invalid table HEAD')
                 if tag == 'body':
                     if self.body_end is not None or not self.head_closed or self.path != ['html']: raise ValueError('Invalid table BODY')
-                    if doc['wiki'] in ('yiwiktionary', 'sswiktionary') and self.generators != ['MediaWiki 1.48.0-wmf.6']:
+                    if doc['wiki'] in WMF6_TABLE_WIKIS and self.generators != ['MediaWiki 1.48.0-wmf.6']:
                         raise ValueError('Unproved current table configuration generator')
                     self.body_end = at + len(self.get_starttag_text())
                 if tag == 'meta' and self.path == ['html', 'head'] and values.get('name') == 'generator':
@@ -1902,7 +1914,7 @@ def validate_table_roots(roots, doc, defaults):
                         if len(parents) > 32: raise ValueError('Too many generated table section ancestors')
                         for depth, (parent_tag, parent_attrs) in enumerate(parents):
                             section_id = parent_attrs.get('data-mw-section-id') or ''
-                            uneditable_root = doc['wiki'] == 'sswiktionary' and depth == 0
+                            uneditable_root = doc['wiki'] in ('sswiktionary', 'tiwiktionary') and depth == 0
                             if (parent_tag != 'section' or set(parent_attrs) != {'data-mw-section-id', 'id', 'aria-labelledby'} or
                                     (section_id == '-1' and not uneditable_root)):
                                 raise ValueError('Unproved generated table section ancestor')
@@ -1936,7 +1948,7 @@ def validate_table_roots(roots, doc, defaults):
                     marker = text.find('RLCONF=')
                     if marker >= 0:
                         if attrs or not direct: raise ValueError('Unproved table configuration script')
-                        current_wiki = doc['wiki'] if doc['wiki'] in ('yiwiktionary', 'sswiktionary') else None
+                        current_wiki = doc['wiki'] if doc['wiki'] in WMF6_TABLE_WIKIS else None
                         self.configs.append(table_root_configuration(text, self.html_classes, current_table_wiki=current_wiki))
                 if self.body_end is None:
                     if not self.path or self.path[-1] != tag: raise ValueError('Unbalanced table head')

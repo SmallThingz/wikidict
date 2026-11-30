@@ -993,6 +993,29 @@ class SelectedSunStandaloneSvgTests(unittest.TestCase):
         del root['standalone_svg']
         self.assertEqual(observed.validate_document(observed.encoded(doc), namespace, defaults), doc)
 
+
+class TigrinyaPlanetTableTests(unittest.TestCase):
+    def test_sun_table_root_requires_the_closed_tigrinya_banner(self):
+        fixtures = Path(__file__).parent / 'testdata'
+        planet = fixtures / 'ti-planet-table'
+        snapshot = gzip.decompress((planet / 'sun-observations.json.gz').read_bytes())
+        namespace = (fixtures / 'ti-heading-owners' / 'namespace-registry.tsv').read_bytes()
+        defaults = (planet / 'figure-siteinfo.raw.json').read_bytes()
+        root, = observed.validate_document(snapshot, namespace, defaults)['table_roots']
+        self.assertEqual((root['title'], root['page_id'], root['revision_id']), ('☉', 3311, 9248))
+        source = root['source'].encode()
+        start = root['source_table']['start']
+        self.assertEqual(observed.table_root_source_parent(source, start, wiki='tiwiktionary'), {'align': 'center'})
+        with self.assertRaises(ValueError):
+            observed.table_root_source_parent(source, start, wiki='sswiktionary')
+        for before, after in ((b'<big><big><big>', b'<big><big><big dir="rtl">'),
+                              (b'</big></big></big></div>==', b'</big></big></div>==')):
+            with self.subTest(before=before):
+                self.assertEqual(source.count(before), 1)
+                changed = source.replace(before, after)
+                with self.assertRaises(ValueError):
+                    observed.table_root_source_parent(changed, changed.index(b'{|'), wiki='tiwiktionary')
+
 class RootOnlyObservationTests(unittest.TestCase):
  def test_swati_table_parent_starts_after_an_authored_two_reference_note(self):
   suffix = b'====Letifananako====\n<div align="center">\n{| class="toccolours"\n'
