@@ -29937,6 +29937,8 @@ pub const Renderer = struct {
             inheritCellAlignment(&resolved, inherited_alignment);
             if (computed_font.font_scale_basis == .css_px and resolved.line_height == null and !(native.cell_policy_active and native.inherited_height != null)) resolved.unresolved = true;
             self.fallbacks.unresolved_table_style = self.fallbacks.unresolved_table_style or self.traceUnresolvedTableStyle(resolved.unresolved, "resolvedCellStyle.1", tag.attrs);
+            // Authenticated per-cell paint does not require an article CSS profile.
+            _ = try self.applySourceCellPaint(tag, &resolved);
             return resolved;
         };
         const ancestor_scope = profile.ancestorScope(self.table_css_ancestor_classes);
