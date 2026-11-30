@@ -369,6 +369,13 @@ pub const Registry = struct {
             std.mem.eql(u8, &digest, &sha256Literal("eeeeb82c3c224ea9e22af450af6f9c2c7f83b460e78d084d5f37d8f8f6523930"));
     }
 
+    pub fn isCurrentRoaFigureDefaults(self: *const Registry, digest: [32]u8) bool {
+        return std.mem.eql(u8, self.wiki, "roa_rupwiktionary") and
+            std.mem.eql(u8, self.content_language, "rup") and std.mem.eql(u8, self.dump_date, "20261001") and
+            std.mem.eql(u8, &self.source_sha256, &sha256Literal("63ca4ebafa2b121d758c65092c12bbff728d9fc0f9fcce77e521421954f298c8")) and
+            std.mem.eql(u8, &digest, &sha256Literal("fd59dc42e199444176cbeec481df1bff9f42dc5f3ea24a67ead3037e1d90c437"));
+    }
+
     pub const ru_current_figure_core = "2cc57e980dd9a87e4317e8bc149645123deaaed3";
 
     pub fn isCurrentRuFigureDefaults(self: *const Registry, digest: [32]u8) bool {
@@ -391,7 +398,7 @@ pub const Registry = struct {
         if (self.isSelectedJpegFigureDefaults(digest)) return selected_jpeg_core;
         if (self.isCurrentOrFigureDefaults(digest)) return or_current_figure_core;
         if (self.isCurrentGomFigureDefaults(digest)) return gom_current_figure_core;
-        if (self.isCurrentIdFigureDefaults(digest) or self.isCurrentFyFigureDefaults(digest) or self.isCurrentTiFigureDefaults(digest)) return id_current_figure_core;
+        if (self.isCurrentIdFigureDefaults(digest) or self.isCurrentFyFigureDefaults(digest) or self.isCurrentTiFigureDefaults(digest) or self.isCurrentRoaFigureDefaults(digest)) return id_current_figure_core;
         if (self.isCurrentRuFigureDefaults(digest)) return ru_current_figure_core;
         return null;
     }
@@ -1226,4 +1233,29 @@ test "caption disclosure registry identity preserves exact dated BEW and MK scop
     try std.testing.expect(!registry.datedMkCaptionDisclosure());
     registry.content_language = "mk";
     try std.testing.expect(registry.datedMkCaptionDisclosure());
+}
+
+
+test "Aromanian Figure defaults bind rup language dated namespace and exact observation" {
+    const a = std.testing.allocator;
+    var registry = try Registry.init(a, @embedFile("testdata/roa-figure-defaults/namespace-registry.tsv"));
+    defer registry.deinit();
+    const raw = @embedFile("testdata/roa-figure-defaults/figure-siteinfo.raw.json");
+    const defaults = (try registry.loadCurrentFigureDefaults(raw, true)).?;
+    try std.testing.expectEqual(@as(?u32, 250), defaults.default_thumbnail_width);
+    try std.testing.expect(!defaults.rtl);
+    try std.testing.expect(try registry.loadCurrentFigureDefaults(raw, false) == null);
+    try std.testing.expect(try registry.loadCurrentFigureDefaults(raw[0 .. raw.len - 1], true) == null);
+    try std.testing.expect(registry.figure_source_defaults == null);
+    registry.content_language = "roa_rup";
+    try std.testing.expect(try registry.loadCurrentFigureDefaults(raw, true) == null);
+    registry.content_language = "rup";
+    registry.dump_date = "20260901";
+    try std.testing.expect(try registry.loadCurrentFigureDefaults(raw, true) == null);
+    registry.dump_date = "20261001";
+    registry.wiki = "tiwiktionary";
+    try std.testing.expect(try registry.loadCurrentFigureDefaults(raw, true) == null);
+    registry.wiki = "roa_rupwiktionary";
+    registry.source_sha256[0] ^= 1;
+    try std.testing.expect(try registry.loadCurrentFigureDefaults(raw, true) == null);
 }

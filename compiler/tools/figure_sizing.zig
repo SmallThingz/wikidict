@@ -757,20 +757,22 @@ fn gomCurrent(core: []const u8, wiki: []const u8) bool {
 const SqlFileEdition = enum {
     indonesian,
     tigrinya,
+    aromanian,
 
     fn select(core: []const u8, wiki: []const u8) ?SqlFileEdition {
         if (!equal(core, id_current_core)) return null;
         if (equal(wiki, "idwiktionary")) return .indonesian;
         if (equal(wiki, "tiwiktionary")) return .tigrinya;
+        if (equal(wiki, "roa_rupwiktionary")) return .aromanian;
         return null;
     }
 
     fn language(self: SqlFileEdition) []const u8 {
-        return switch (self) { .indonesian => "id", .tigrinya => "ti" };
+        return switch (self) { .indonesian => "id", .tigrinya => "ti", .aromanian => "rup" };
     }
 
     fn titleCount(self: SqlFileEdition) u32 {
-        return switch (self) { .indonesian => 86_767, .tigrinya => 148 };
+        return switch (self) { .indonesian => 86_767, .tigrinya => 148, .aromanian => 205 };
     }
 
     fn matchesHeader(self: SqlFileEdition, header: StreamHeader) bool {
@@ -782,6 +784,7 @@ const SqlFileEdition = enum {
         return switch (self) {
             .indonesian => comptime titleDigest("1d1d0b320960d8d5cb270a643f81f85c9e6e8c9bf901215ff6e2dd91ddf20d64"),
             .tigrinya => comptime titleDigest("ee1ffe1ed0453dc4f937955a25360b64109e3e07e9b35d355b9ebbcae799c321"),
+            .aromanian => comptime titleDigest("8605cea5f4dc6c9a3f27ae6a4bb98c34dd64c6e74fa2dd4bfc99b7cc05532c77"),
         };
     }
 
@@ -795,6 +798,7 @@ const SqlFileEdition = enum {
         return switch (self) {
             .indonesian => ns.isCurrentIdFigureDefaults(digest),
             .tigrinya => ns.isCurrentTiFigureDefaults(digest),
+            .aromanian => ns.isCurrentRoaFigureDefaults(digest),
         };
     }
 };
@@ -858,7 +862,8 @@ fn generalWithEpoch(value: Value, wiki: []const u8, language: []const u8, server
         const rtl = try field(item, "rtl");
         const limits = try field(item, "thumblimits");
         if (scope == .ordinary and ordinaryImageInfoDefaults(wiki) == null) return invalid;
-        if (!epochs or !std.mem.endsWith(u8, wiki, "wiktionary") or !equal(wiki[0 .. wiki.len - "wiktionary".len], language) or
+        if (!epochs or !std.mem.endsWith(u8, wiki, "wiktionary") or
+            (scope != .dated_sql and !equal(wiki[0 .. wiki.len - "wiktionary".len], language)) or
             !equal(try string(item, "case"), "case-sensitive") or
             rtl != .bool or rtl.bool != (scope == .sd_current_jpeg) or
             limits != .object or limits.object.count() != 3 or try positive(limits, "0") != 180 or
@@ -2981,7 +2986,7 @@ pub const Registry = struct {
                     proof.value_ptr.* = if (proof.found_existing) proof.value_ptr.* and proven else proven;
                 }
                 if (!eligible and !default_page) continue;
-                const jpeg_epoch = scope == .it_current or scope == .sd_current_jpeg or sr_jpeg_epoch or equal(batch_core, current_core) or (epochs and responseEpoch(batch_core)) or
+                const jpeg_epoch = scope == .dated_sql or scope == .it_current or scope == .sd_current_jpeg or sr_jpeg_epoch or equal(batch_core, current_core) or (epochs and responseEpoch(batch_core)) or
                     (italian_wmf5_document and equal(batch_core, wmf5_imageinfo_core) and scope == .ordinary);
                 if ((jpeg_epoch or italian_wmf5_document) and equal(fact.mime, "image/jpeg")) {
                     // Keep every IT alias in the existing AND proof, even if
@@ -9884,4 +9889,85 @@ test "Tigrinya dated SQL inventory uses its own titles language defaults and fil
     const registered = try mediaRegistrationForCore(query, expected, id_current_core);
     for (registered, expected) |revision, wanted| try std.testing.expectEqualStrings(wanted, revision);
     try std.testing.expectError(invalid, generalWithEpoch(observed, "idwiktionary", "id", "//id.wiktionary.org", id_current_core, true, .dated_sql));
+}
+
+
+test "Aromanian SQL Figure inventory retains exact titles and rup registration" {
+    const edition = SqlFileEdition.select(id_current_core, "roa_rupwiktionary").?;
+    try std.testing.expectEqual(SqlFileEdition.aromanian, edition);
+    try std.testing.expectEqualStrings("rup", edition.language());
+    try std.testing.expect(SqlFileEdition.select(it_current_core, "roa_rupwiktionary") == null);
+    var header: StreamHeader = undefined;
+    header.content_language = "rup";
+    header.records_count = 205;
+    header.base_batches = 5;
+    header.observed_batches = 0;
+    try std.testing.expect(edition.matchesHeader(header));
+    try std.testing.expect(!SqlFileEdition.tigrinya.matchesHeader(header));
+    header.records_count -= 1;
+    try std.testing.expect(!edition.matchesHeader(header));
+    header.records_count += 1;
+    header.observed_batches = 1;
+    try std.testing.expect(!edition.matchesHeader(header));
+    header.observed_batches = 0;
+    header.content_language = "roa_rup";
+    try std.testing.expect(!edition.matchesHeader(header));
+    try std.testing.expectEqualSlices(u8, &SqlFileEdition.titleDigest("8605cea5f4dc6c9a3f27ae6a4bb98c34dd64c6e74fa2dd4bfc99b7cc05532c77"), &edition.titleHash());
+
+    // Consumed fields from complete current ImageInfo response 3bb9f4fc2f3f08108256fcf95df1b05fa4dccf571e17982a48ea5be27dc14761.
+    const site =
+        \\{"query":{"general":{"wikiid":"roa_rupwiktionary","server":"//roa-rup.wiktionary.org","lang":"rup","git-hash":"2cc57e980dd9a87e4317e8bc149645123deaaed3","generator":"MediaWiki 1.48.0-wmf.6","case":"case-sensitive","thumblimits":{"0":180,"1":250,"2":400},"rtl":false},"extensions":[{"name":"3D","type":"media","vcs-version":"9d3ea849f1ebb3aafe7d4f75228d41ef018ea488"},{"name":"PDF Handler","type":"media","vcs-version":"0ee572467a13edd54af80ab38fed86d71cab6ebf"},{"name":"PagedTiffHandler","type":"media","vcs-version":"0dd1254beafb560f2cd76923c1997fb7d4aacda8"},{"name":"TimedMediaHandler","type":"media","vcs-version":"8d9c271fb65e04e13a16acc5d5ed7da1cc51accc"}]}}
+    ;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const observed = try std.json.parseFromSliceLeaky(Value, arena.allocator(), site, .{});
+    const query = try generalWithEpoch(observed, "roa_rupwiktionary", "rup", "//roa-rup.wiktionary.org", id_current_core, true, .dated_sql);
+    try std.testing.expectError(invalid, generalWithEpoch(observed, "roa_rupwiktionary", "rup", "//roa-rup.wiktionary.org", id_current_core, true, .ordinary));
+    const expected = mediaVariant(id_current_core).?;
+    const registered = try mediaRegistrationForCore(query, expected, id_current_core);
+    for (registered, expected) |revision, wanted| try std.testing.expectEqualStrings(wanted, revision);
+    try std.testing.expectError(invalid, generalWithEpoch(observed, "roa_rupwiktionary", "roa_rup", "//roa-rup.wiktionary.org", id_current_core, true, .dated_sql));
+    try std.testing.expectError(invalid, generalWithEpoch(observed, "roa_rupwiktionary", "rup", "//rup.wiktionary.org", id_current_core, true, .dated_sql));
+    try std.testing.expectError(invalid, generalWithEpoch(observed, "tiwiktionary", "ti", "//ti.wiktionary.org", id_current_core, true, .dated_sql));
+}
+
+test "Aromanian dated SQL catalogue clamps authenticated unrotated JPEG width" {
+    const a = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(a); defer arena.deinit();
+    const temp = arena.allocator();
+    var ns = try namespaces.Registry.init(a, @embedFile("testdata/roa-rup-static-banner/namespace-registry.tsv"));
+    defer ns.deinit();
+    // Independently observed defaults already admitted by the exact namespace registry.
+    var defaults_sha: [32]u8 = undefined;
+    _ = try std.fmt.hexToBytes(&defaults_sha, "fd59dc42e199444176cbeec481df1bff9f42dc5f3ea24a67ead3037e1d90c437");
+    const core = ns.currentFigureDefaultsCore(defaults_sha, true) orelse return error.MissingAromanianDefaults;
+    const fixture = "testdata/roa-figure-catalogue/";
+    const projection_bytes = @embedFile(fixture ++ "figure-sizing.json");
+    const raw_bytes = @embedFile(fixture ++ "figure-sizing.raw.json");
+    // The site operand is the byte-exact first batch response, not a second capture.
+    var lines = std.mem.splitScalar(u8, raw_bytes, '\n');
+    _ = lines.next() orelse return error.MissingCatalogueHeader;
+    const first = try rawStreamRecordValue(temp, lines.next() orelse return error.MissingCatalogueBatch, true);
+    const site = try string(first, "response");
+    var p: StreamTestSource.Slice = .{ .bytes = projection_bytes };
+    var r: StreamTestSource.Slice = .{ .bytes = raw_bytes };
+    var projection = p.input(); var raw = r.input();
+    var registry = try Registry.initStreamWithDefaults(a, &projection, &raw, site, &ns,
+        .{ .core = core, .sha256 = defaults_sha });
+    defer registry.deinit();
+    // Dated rungâ p4060/r13909 requests 500px from this 400x271 shared JPEG.
+    // Full normal replay must admit all 205 ordered SQL facts before resolution.
+    const file = " Image: Lawine.jpg";
+    try std.testing.expectEqual(@as(?u32, 400), try Registry.resolveWidthLimit(&registry, a, file, .thumbnail));
+    const axes = (try Registry.resolveIntrinsicSize(&registry, a, file)) orelse return error.MissingLawineAxes;
+    try std.testing.expectEqual(@as(u32, 400), axes.width_px);
+    try std.testing.expectEqual(@as(u32, 271), axes.height_px);
+    try std.testing.expectEqual(@as(?types.FigureSizingPolicy, null), try Registry.resolve(&registry, a, file, .thumbnail, 500, null));
+    try std.testing.expectEqual(@as(?types.FigureSizingPolicy, .requested_fit), try Registry.resolve(&registry, a, file, .thumbnail, 400, null));
+    try std.testing.expectEqual(@as(?u32, null), try Registry.resolveWidthLimit(&registry, a, file, .framed));
+    for ([_][]const u8{ "Sterkebak.jpg", "Wiki.png", "Wikimania 2022 Vector (2022) Presentation.pdf" }) |unsupported| {
+        try std.testing.expectEqual(@as(?u32, null), try Registry.resolveWidthLimit(&registry, a, unsupported, .thumbnail));
+        try std.testing.expectEqual(@as(?types.FigureSizingPolicy, null), try Registry.resolve(&registry, a, unsupported, .thumbnail, 250, null));
+        try std.testing.expect((try Registry.resolveIntrinsicSize(&registry, a, unsupported)) == null);
+    }
 }
