@@ -1,0 +1,241 @@
+{
+  "artifacts": {
+    "dump-siteinfo.xml": "c1d4919428f2172ce5d497c56bfd767691954e2a436766efac73ebe93c40bf07",
+    "header-source.json": "f3684bf460cd49112243c93d00d22ad3f3ee94c5da0042baa285dfaa20debf1e",
+    "namespace-siteinfo.raw.json": "fa3ffdf9a6f33fe330fcc8b54dacbb80b39b5c254c370b0138979eeaa13eed50",
+    "namespace.request.json": "4a9e9282cb1b459f2cfac15d6c927ced16a6a6560187684b6968d0d3231bc4b6",
+    "pagetable-dumpstatus.raw.json": "523e458972a46575460434fa528dac92c267823eabfb31d3e552a2d0a4a11466"
+  },
+  "collector": {
+    "bytes": 16129,
+    "path": "/workspace/wikidict/.tmp/zh-current-generation-helper01/zh193-capture01/ordinary-writer01/shared-refresh19/official-custody21/page-sql-virtual24/behavior-capture31/qualify_behavior.py",
+    "physical": [
+      27,
+      981,
+      33152,
+      16129,
+      1795904930790705984,
+      1795904930790705984
+    ],
+    "sha256": "80a7323efa3359bbaeec9e0a03b2e57cca4cba35ccd3630c3eab5e25a8accd77"
+  },
+  "collector_schema": "wikidict.zh.namespace-current-api-dated-header.v1",
+  "date": "20261001",
+  "dated_header": {
+    "appended_xml_closer": "\\n</mediawiki>\\n",
+    "full_xml_copy": false,
+    "source": {
+      "bytes": 34895606,
+      "md5": "2e3698d506bfabebdd71cc8b23280b4b",
+      "path": "/workspace/wikidict/.tmp/zh-current-generation-helper01/zh193-capture01/ordinary-writer01/shared-refresh19/official-custody21/dated-source-mirror01/zhwiktionary/20261001/zhwiktionary-20261001-pages-meta-current1.xml-p3000001p3541108.bz2",
+      "role": "metacurrentdump",
+      "sha1": "f2bc642d4acc6808f0f254fc1dc326ab0b7f71f4",
+      "sha256": "ba854dd5c8e79630a5d0d38f8c7abb50a79701c9f4038e1f4f718161de9caa1d"
+    },
+    "source_post": [
+      27,
+      174563,
+      33024,
+      34895606,
+      1795792924588836334,
+      1795792924604836217
+    ],
+    "xml_prefix_bytes": 3063,
+    "xml_prefix_sha256": "c36d86ca37d26a572520faccb50a4fe9bd4c2494c54732b46984b8351370fee6"
+  },
+  "dump_namespace_inventory": [
+    {
+      "case": "case-sensitive",
+      "id": -2,
+      "name": "Media"
+    },
+    {
+      "case": "first-letter",
+      "id": -1,
+      "name": "Special"
+    },
+    {
+      "case": "case-sensitive",
+      "id": 0,
+      "name": ""
+    },
+    {
+      "case": "case-sensitive",
+      "id": 1,
+      "name": "Talk"
+    },
+    {
+      "case": "first-letter",
+      "id": 2,
+      "name": "User"
+    },
+    {
+      "case": "first-letter",
+      "id": 3,
+      "name": "User talk"
+    },
+    {
+      "case": "case-sensitive",
+      "id": 4,
+      "name": "Wiktionary"
+    },
+    {
+      "case": "case-sensitive",
+      "id": 5,
+      "name": "Wiktionary talk"
+    },
+    {
+      "case": "case-sensitive",
+      "id": 6,
+      "name": "File"
+    },
+    {
+      "case": "case-sensitive",
+      "id": 7,
+      "name": "File talk"
+    },
+    {
+      "case": "first-letter",
+      "id": 8,
+      "name": "MediaWiki"
+    },
+    {
+      "case": "first-letter",
+      "id": 9,
+      "name": "MediaWiki talk"
+    },
+    {
+      "case": "first-letter",
+      "id": 10,
+      "name": "Template"
+    },
+    {
+      "case": "first-letter",
+      "id": 11,
+      "name": "Template talk"
+    },
+    {
+      "case": "case-sensitive",
+      "id": 12,
+      "name": "Help"
+    },
+    {
+      "case": "case-sensitive",
+      "id": 13,
+      "name": "Help talk"
+    },
+    {
+      "case": "case-sensitive",
+      "id": 14,
+      "name": "Category"
+    },
+    {
+      "case": "case-sensitive",
+      "id": 15,
+      "name": "Category talk"
+    },
+    {
+      "case": "case-sensitive",
+      "id": 100,
+      "name": "Appendix"
+    },
+    {
+      "case": "case-sensitive",
+      "id": 101,
+      "name": "Appendix talk"
+    },
+    {
+      "case": "case-sensitive",
+      "id": 102,
+      "name": "Transwiki"
+    },
+    {
+      "case": "case-sensitive",
+      "id": 103,
+      "name": "Transwiki talk"
+    },
+    {
+      "case": "case-sensitive",
+      "id": 106,
+      "name": "Rhymes"
+    },
+    {
+      "case": "case-sensitive",
+      "id": 107,
+      "name": "Rhymes talk"
+    },
+    {
+      "case": "case-sensitive",
+      "id": 110,
+      "name": "Thesaurus"
+    },
+    {
+      "case": "case-sensitive",
+      "id": 111,
+      "name": "Thesaurus talk"
+    },
+    {
+      "case": "case-sensitive",
+      "id": 114,
+      "name": "Citations"
+    },
+    {
+      "case": "case-sensitive",
+      "id": 115,
+      "name": "Citations talk"
+    },
+    {
+      "case": "case-sensitive",
+      "id": 118,
+      "name": "Reconstruction"
+    },
+    {
+      "case": "case-sensitive",
+      "id": 119,
+      "name": "Reconstruction talk"
+    },
+    {
+      "case": "case-sensitive",
+      "id": 710,
+      "name": "TimedText"
+    },
+    {
+      "case": "case-sensitive",
+      "id": 711,
+      "name": "TimedText talk"
+    },
+    {
+      "case": "first-letter",
+      "id": 828,
+      "name": "Module"
+    },
+    {
+      "case": "first-letter",
+      "id": 829,
+      "name": "Module talk"
+    },
+    {
+      "case": "case-sensitive",
+      "id": 1728,
+      "name": "Event"
+    },
+    {
+      "case": "case-sensitive",
+      "id": 1729,
+      "name": "Event talk"
+    }
+  ],
+  "namespace_mismatches": [],
+  "retrieved_utc": "2026-11-28T22:28:51.815335+00:00",
+  "siteinfo_source_url": "https://zh.wiktionary.org/w/api.php?action=query&meta=siteinfo&siprop=general%7Cnamespaces%7Cnamespacealiases&format=json&formatversion=2&maxlag=5",
+  "siteinfo_temporal_scope": "current at retrieval; not historical API state",
+  "source_xml": {
+    "date": "20261001",
+    "name": "zhwiktionary-20261001-pages-meta-current1.xml-p3000001p3541108.bz2",
+    "sha1": "f2bc642d4acc6808f0f254fc1dc326ab0b7f71f4",
+    "size": 34895606,
+    "url": "https://dumps.wikimedia.org/zhwiktionary/20261001/zhwiktionary-20261001-pages-meta-current1.xml-p3000001p3541108.bz2",
+    "wiki": "zhwiktionary"
+  },
+  "wiki": "zhwiktionary"
+}
