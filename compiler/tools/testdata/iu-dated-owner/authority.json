@@ -1,0 +1,102 @@
+{
+  "schema": "wikidict.iu-dated-owner-fixtures.v1",
+  "edition": "iuwiktionary",
+  "date": "20261001",
+  "source": {
+    "locator": ".tmp/finite-next-small-source01/iu-tn/iuwiktionary-20261001-pages-meta-current.xml.bz2",
+    "bytes": 242457,
+    "sha256": "9e79326a6bdf32f21c5db498d6a82fec385cf77068fc306e52a5b461559c52e2"
+  },
+  "fixtures": {
+    "paired.wikitext": {
+      "title": "Inuktitut",
+      "namespace": 0,
+      "page_id": 2939,
+      "revision_id": 11118,
+      "bytes": 72,
+      "sha256": "7f6b4157ddde6dbe6705e45cf7c51fc23ca455c1e3c2e576daf303d5074a3a88"
+    },
+    "plain-1.wikitext": {
+      "title": "ᓂᓴ",
+      "namespace": 0,
+      "page_id": 3292,
+      "revision_id": 10875,
+      "bytes": 358,
+      "sha256": "fbd20271faa2fdd7ea0082f518a9b90629af534cef4e241e14188fd00f468fe7"
+    },
+    "plain-2.wikitext": {
+      "title": "ᐃᑎᖅ",
+      "namespace": 0,
+      "page_id": 3293,
+      "revision_id": 10877,
+      "bytes": 241,
+      "sha256": "6e537c512e7576ee08b17c72bb22332f69c85dd7cc06d719e20ef9aa35b1cad8"
+    },
+    "plain-3.wikitext": {
+      "title": "ᓄᖅᑲᖓᔪᑦ",
+      "namespace": 0,
+      "page_id": 3295,
+      "revision_id": 10883,
+      "bytes": 162,
+      "sha256": "4f44fc3ec841ec5edb81de8a70bac8183042412f1b94a6917dbb565079ab8d17"
+    },
+    "plain-4.wikitext": {
+      "title": "ᐅᖁᒪᐃᓪᓕᓗᓂ",
+      "namespace": 0,
+      "page_id": 3312,
+      "revision_id": 10996,
+      "bytes": 439,
+      "sha256": "5293da703538e8dd3c0736eec93ecfb8ddc2059a70271c3535093a8447a877ae"
+    },
+    "plain-5.wikitext": {
+      "title": "Ainngmka",
+      "namespace": 0,
+      "page_id": 3323,
+      "revision_id": 11070,
+      "bytes": 68,
+      "sha256": "dba94b4fcd7293189220d1ce09a1e6be7842cbdea70ed27140cd42194d449c42"
+    },
+    "headingless.wikitext": {
+      "title": "yimommaingga",
+      "namespace": 0,
+      "page_id": 3324,
+      "revision_id": 11071,
+      "bytes": 243,
+      "sha256": "2df0b8dd57c522c96952c87812fc32433fdbafe2f6ac0e1f0fdb18b2669861a0"
+    }
+  },
+  "provider": {
+    "title": "Template:-iu-",
+    "namespace": 10,
+    "page_id": 2009,
+    "revision_id": 9683,
+    "bytes": 135,
+    "sha256": "232ca9f5dc9a36c94cdd6d32b4b89ea3cb6f810f099bd3f6ebd3d8a0b2adab08",
+    "fixture": "../iu-category-banner/iu-template.wikitext"
+  },
+  "registry": {
+    "fixture": "../iu-category-banner/registry.tsv",
+    "bytes": 161768,
+    "sha256": "4821403bb2b49b3215416fbe9ad2bf7281ada2f5540c2f62a289d50a5195b7e3"
+  },
+  "namespace": {
+    "fixture": "../iu-category-banner/namespace.tsv",
+    "bytes": 2073,
+    "sha256": "e725f1fa7326980c8885ae8602eed7947ba84d98732c520cb753dc100bc55e4d"
+  },
+  "construction": {
+    "paired_body": "Instantiates exact retained static iu/en provider main-namespace branches using the existing test helper; not a captured expanded-page fixture.",
+    "singleton": "First source region sliced from paired.wikitext; an explicit boundary control, not an original whole page.",
+    "plain_and_headingless": "Original dated source bytes; no dated banner authority is assigned."
+  },
+  "scope": {
+    "literal_iu_call_pages_in_source": 73,
+    "empty_prefix": 26,
+    "nonempty_prefix": 47,
+    "plain_h2_controls": 5,
+    "headingless_controls": 1,
+    "all_entry_fidelity_qualified": false,
+    "global_label_owner_changed": false,
+    "remaining": "The 47 nonempty-prefix pages and other rendered bodies require their own coverage. Focused tests do not grant the complete edition."
+  }
+}

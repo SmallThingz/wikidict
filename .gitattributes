@@ -655,3 +655,6 @@ compiler/src/encoder/testdata/it-violetto-disclosure191/expanded.wikitext -white
 compiler/tools/testdata/fy-frr-heading/canonical-names.lua -text -whitespace
 compiler/tools/testdata/fy-frr-heading/code-to-canonical-name.lua -text -whitespace
 compiler/tools/testdata/fy-frr-heading/diling.wikitext -text -whitespace
+
+# Preserve original dated Inuktitut source bytes, including authored whitespace.
+compiler/tools/testdata/iu-dated-owner/*.wikitext -text -whitespace
