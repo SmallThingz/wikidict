@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {collections, exact, exactWithFragment} from './library.js';
+import {collections, exact, exactWithFragment, search} from './library.js';
 
 // Every member and row below is synthetic. Publication basenames are computed
 // from those language labels to exercise the normal collection validation.
@@ -114,4 +114,20 @@ test('an authored section fragment selects the same-publication language that ow
   assert.deepEqual(requests.splice(0), ['origin', 'sibling']);
   assert.equal((await exactWithFragment(views, args, read)).dictionary, 'origin');
   assert.deepEqual(requests, []);
+});
+
+test('prefix search uses Unicode default lowercase across reader locales', t => {
+  // Model the default locale of a Turkish browser while using the real ICU mapping.
+  const localeLower = String.prototype.toLocaleLowerCase;
+  t.mock.method(String.prototype, 'toLocaleLowerCase', function (locales) {
+    return localeLower.call(this, locales ?? 'tr');
+  });
+  const memberRows = ['IÑĠIQ', 'iñġiq', 'ıñġıq'].map(title => ({title}));
+  const views = collections([member('ik', memberRows, {edition: 'ikwiktionary'})]);
+  for (const prefix of ['IÑĠ', 'iñġ']) {
+    assert.deepEqual(search(views, prefix).map(hit => hit.title), ['IÑĠIQ', 'iñġiq']);
+  }
+  assert.deepEqual(search(views, 'ı').map(hit => hit.title), ['ıñġıq']);
+  assert.equal(exact(views, {title: 'Iñġiq'}), null);
+  assert.equal(exact(views, {title: 'iñġiq'}).title, 'iñġiq');
 });
