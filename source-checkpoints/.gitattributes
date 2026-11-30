@@ -4,3 +4,4 @@ ti-bold-field-unrun/candidate.patch whitespace=-blank-at-eol
 ti-bold-field-unrun/candidate.inverse.patch whitespace=-blank-at-eol
 ti06-hello-unrun/source/prepare.py whitespace=-blank-at-eof
 qt-bridge14/product/bridge.patch whitespace=-blank-at-eol
+qt-bridge14/product/owner-whitespace/bridge.patch whitespace=-blank-at-eol

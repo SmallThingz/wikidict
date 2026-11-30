@@ -1,0 +1,88 @@
+{
+  "schema": "wikidict.qt.owner-whitespace-source-successor.v1",
+  "status": "SOURCE_REVIEWED_UNRUN",
+  "predecessor": "../source-bindings.json",
+  "files": {
+    "bridge.patch": {
+      "bytes": 24747,
+      "sha256": "3672f4447aee8f87ef65ac5d158ddc6685c99230d610e38553620013065c38b6"
+    },
+    "HeadingBridge13Test.cpp": {
+      "bytes": 70077,
+      "sha256": "42908496c6032ede1a01141b309f5842dcb32996d8317d27f72eb741db91d2fb"
+    }
+  },
+  "owner_authored_patch": {
+    "bytes": 24761,
+    "sha256": "6e8bff69f5559f3e397e861535caf1a272f8f97015466841eec2707876a62272"
+  },
+  "packaging_correction": {
+    "added": "new file mode 100644",
+    "new_header_bytes_unchanged": true,
+    "main_code_unchanged": true,
+    "old_path": "/dev/null"
+  },
+  "product": {
+    "base": {
+      "bytes": 539106,
+      "sha256": "dedac7e1e8bbae0bba98dce6921822251642201d2d4e58d101e55d47359d89db"
+    },
+    "prior_main": {
+      "bytes": 547803,
+      "sha256": "969933b9db354f305358c8b2d31727a8f9a60cac08b63865b3f4524a9d7fa62b"
+    },
+    "successor_main": {
+      "bytes": 547825,
+      "sha256": "45880cc3e4eadd673b9fd8beca89933883d3313762f573cefe930ef47f4e4476"
+    },
+    "header": {
+      "bytes": 7388,
+      "sha256": "73313307dd74fdcab52e808efa7e8b09e44a5628353655c4a4569e5417e2259a"
+    },
+    "after_extraction": {
+      "bytes": 20201,
+      "sha256": "5bc0d919c2ea3d5092f776581200db0ca0b1426ada7d2df52b2eeb7cbd1d91e3"
+    },
+    "hunks": {
+      "desktop/src/MainWindow.cpp": 13,
+      "desktop/src/HeadingContentDestinations.hpp": 1
+    },
+    "full_product_inverse": true,
+    "sole_product_change": "one early return after structural LF removal",
+    "driver_matches_product": true,
+    "execution": false
+  },
+  "controls": {
+    "existing_accepted_cases": "original spans minus exactly one structural LF",
+    "additional_combinations": 4,
+    "checks": [
+      "exact authored edge spans",
+      "font-family preservation",
+      "array and entry immutability",
+      "unchanged non-owner legacy compaction",
+      "malformed final LF refusal"
+    ],
+    "execution": "UNRUN"
+  },
+  "independent_review": {
+    "owner": "Ohm",
+    "reviewer": "Noether",
+    "scope": "product source and actual proposed assertions",
+    "accepted": true,
+    "native": false
+  },
+  "verification": {
+    "source_text_forward_inverse": true,
+    "complete_product_pins": true,
+    "driver_after_extraction": true,
+    "git_apply_check": true,
+    "target_execution": 0,
+    "mocks": 0,
+    "compiler": 0,
+    "native": 0,
+    "fit": 0,
+    "queue": 0,
+    "canonical_writes": 0,
+    "qualification_plan_rebound": false
+  }
+}
