@@ -379,7 +379,10 @@ export function spans(values = [], onLink = () => {}, preserve = false, explanat
   values.forEach(value=>{if(value.clipped_absolute!=null)validateClippedSpan(value);if(value.inline_action_group!=null)validateActionGroupSpan(value);if(value.inline_box_group!=null)validateInlineBoxSpan(value,explanations?.authoredPhonos===true);semanticFontSize(value,rubyFontContext);if(value.ruby!=null){validateRubySpan(value);validateRuby(value.ruby);}if(value.image&&(value.text!==''||(value.trail??'')!==''||!['text','link','external_link'].includes(value.kind)||(value.kind==='text'?!!value.target:!value.target)))throw Error('Invalid inline image action');});
   const blank=value=>!(value||'').includes('\u00a0')&&!(value||'').trim();
   for(const span of values){
-    if(span.kind==='line_break' && !span.trail && (!compact.length||compact.at(-1).kind==='line_break'))continue;
+    if (span.kind === 'line_break' && !span.trail) {
+      // The encoder stores a newline for an authored break and can emit empty layout separators.
+      if (!compact.length || (span.text !== '\n' && compact.at(-1).kind === 'line_break')) continue;
+    }
     if(!span.inputbox_create&&!span.clipped_absolute&&!span.ruby&&!span.image&&!span.inline_box_group&&!scaled(span)&&!canonicalRGB(span.background)&&span.kind==='text'&&blank(span.text)&&blank(span.trail)&&(!compact.length||compact.at(-1).kind==='line_break'))continue;
     compact.push(span);
   }
