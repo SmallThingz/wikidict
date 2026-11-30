@@ -53,6 +53,56 @@ pub fn parse(source: []const u8, ns: *const namespaces.Registry, behavior: ?*con
     var value = result; value.emitted_prefix = declared.emitted_prefix; return value;
 }
 
+
+// These dated Tigrinya templates have a static H2 form whose neutral wrappers
+// and, for -mul-, lack of a literal code do not match the general banner parser.
+// The indexed title, page/revision, and complete decoded declaration are joint
+// authority. No independently authored lookalike can register a language.
+const tigrinya_declarations = .{
+    .{ "-am-", 2545, 5861, "c82e685c1b7f0411ce434c17d8d6c18337a61e7568147e24a06f1b9672acaedd", "ኣምሓረኛ" },
+    .{ "-cs-", 3150, 7833, "d998738c2348a1d93e73e4738aee6145b48a572d8c798ecb852ddf8fdf72fe95", "ቼክኛ" },
+    .{ "-ms-", 3160, 7858, "60e4f88d270a21b6a03c482f991427305025bf7236a0a33374726ca0c3e4d52c", "ማላይኛ" },
+    .{ "-mul-", 3309, 9241, "bb9aa015b56605888945662b54d97f247195dd7cd5db8273f40bdb8bbe628153", "ዓለም-ለኻዊ" },
+};
+
+pub fn tigrinyaDatedTemplate(ns: *const namespaces.Registry, role: []const u8) bool {
+    if (!std.mem.eql(u8, ns.wiki, "tiwiktionary") or !std.mem.eql(u8, ns.content_language, "ti") or
+        !std.mem.eql(u8, ns.dump_date, "20261001")) return false;
+    inline for (tigrinya_declarations) |selected|
+        if (std.mem.eql(u8, role, selected[0])) return true;
+    return false;
+}
+
+pub fn tigrinyaDatedHeading(source: []const u8, ns: *const namespaces.Registry, behavior: ?*const Behavior,
+    registry: *const languages.Registry, code: []const u8, page: u64, revision: u64) ?languages.SourceLanguageBanner
+{
+    if (source.len > 4096 or !registry.codes.contains(code)) return null;
+    inline for (tigrinya_declarations) |selected| {
+        const role = selected[0];
+        if (std.mem.eql(u8, code, role[1 .. role.len - 1])) {
+            if (!tigrinyaDatedTemplate(ns, role) or page != selected[1] or revision != selected[2] or
+                !categoryRoleHash(source, selected[3]) or
+                !registry.sourceBannerLiteralCodeNameCompatible(code, selected[4])) return null;
+            const opening = "<includeonly>";
+            const closing = "</includeonly>";
+            const end = std.mem.indexOf(u8, source, closing) orelse return null;
+            const category = source[opening.len..end];
+            if (!hiddenCategory(category, ns, behavior)) return null;
+            const tail = source[end + closing.len ..];
+            const heading_start = (std.mem.indexOfScalar(u8, tail, '\n') orelse return null) + 1;
+            const remaining = tail[heading_start..];
+            const heading_end = @min(std.mem.indexOfScalar(u8, remaining, '\n') orelse remaining.len,
+                std.mem.indexOf(u8, remaining, "<noinclude>") orelse remaining.len);
+            const line = tail[heading_start..][0..heading_end];
+            const heading = syntax.controlHeading(line, null) orelse return null;
+            if (heading.level != 2 or containsControl(behavior, heading.title)) return null;
+            return .{ .heading = heading.title, .level = heading.level, .target = selected[4], .label = selected[4],
+                .authority = .literal_code, .emitted_prefix = .{ .category = category, .suffix = tail[0 .. heading_start - 1] } };
+        }
+    }
+    return null;
+}
+
 // A literal Nahuatl Wiktionary -code- provider emits a hidden category and
 // an H2 after DEFAULTSORT. Authenticate the complete emitted first prefix as
 // well as the heading. Neither the heading alone nor the sort key grants ownership.

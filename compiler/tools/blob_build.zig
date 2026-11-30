@@ -2712,7 +2712,8 @@ fn loadSourceLanguageBannersWithRows(io: std.Io, a: std.mem.Allocator, root: []c
         const lo_literal = std.mem.eql(u8, namespaces.wiki, "lowiktionary") and
             std.mem.eql(u8, namespaces.content_language, "lo") and parenthetical_title.id == 10 and
             registry.isLaoCodeTemplate(parenthetical_title.text);
-        if (et_literal or ts_english or lo_literal) {
+        const ti_dated = parenthetical_title.id == 10 and source_language_banner.tigrinyaDatedTemplate(namespaces, parenthetical_title.text);
+        if (et_literal or ts_english or lo_literal or ti_dated) {
             if (literal_template_seen.contains(parenthetical_title.text)) return error.DuplicateLanguageTemplateSource;
             const key = try a.dupe(u8, parenthetical_title.text);
             literal_template_seen.put(a, key, {}) catch |err| { a.free(key); return err; };
@@ -2841,7 +2842,12 @@ fn loadSourceLanguageBannersWithRows(io: std.Io, a: std.mem.Allocator, root: []c
             const reviewed_nah_provider = (std.mem.eql(u8, code, "es") and row.page_id == 1696 and row.revision_id == 76846) or
                 (std.mem.eql(u8, code, "de") and row.page_id == 1726 and row.revision_id == 76799) or
                 (std.mem.eql(u8, code, "nci") and row.page_id == 4392 and row.revision_id == 74855);
-            const declared_banner = source_language_banner.parse(decoded orelse raw, namespaces, if (behavior) |*value| value else null, registry, code) orelse
+            const switches = if (behavior) |*value| value else null;
+            const declared_banner = if (ti_dated) dated: {
+                if (!std.mem.eql(u8, row.content_model, "wikitext")) break :dated null;
+                break :dated source_language_banner.tigrinyaDatedHeading(decoded orelse raw, namespaces, switches,
+                    registry, code, row.page_id, row.revision_id);
+            } else source_language_banner.parse(decoded orelse raw, namespaces, switches, registry, code) orelse
                 if (reviewed_nah_provider and std.mem.eql(u8, row.content_model, "wikitext"))
                     source_language_banner.nahDefaultsortHeading(decoded orelse raw, namespaces, if (behavior) |*value| value else null, registry, code)
                 else null;
@@ -9825,6 +9831,123 @@ test "GOR indexed literal alias preserves ordinary aliases conflicts and edition
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ root, "language-registry.tsv" }), .data = "# content-language\ten\n# mediawiki\ngor\tBahasa Hulontalo\nen\tEnglish\n" });
     var foreign = try loadLanguageRegistry(io, a, root, &namespaces); defer foreign.deinit();
     try std.testing.expect(foreign.resolveTrusted("bahasa Hulontalo") == null);
+}
+
+
+test "Tigrinya dated owners conserve both Bet definitions and real missing templates" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const indexed = try std.fs.path.join(a, &.{ root, "page-index.tsv" });
+    var ns = try namespace_registry.Registry.init(a, @embedFile("testdata/ti-heading-owners/namespace-registry.tsv"));
+    defer ns.deinit();
+    try tmp.dir.writeFile(io, .{ .sub_path = "manifest.jsonl", .data = "" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "language-registry.tsv", .data =
+        "# wikidict-language-registry-v2\n# content-language\tti\n# mediawiki\n" ++
+        "ti\tትግርኛ\tti\tTigrinya\ttir\nam\tኣምሓርኛ\tአማርኛ\tam\tAmharic\tamh\n" ++
+        "cs\tቸክኛ\tČeština\tčeština\tcs\tCzech\tces\tcze\nms\tማላይኛ\tBahasa Melayu\tms\tMalay (macrolanguage)\tmsa\tmay\n" ++
+        "en\tእንግሊዝኛ\tEnglish\ten\teng\n# iso-639-3\nmul\tMultiple languages\tmul\n" });
+    const Evidence = struct { code: []const u8, page: u64, rev: u64, body: []const u8 };
+    const manifests = [_]Evidence{
+        .{ .code = "ti", .page = 2544, .rev = 5536, .body = @embedFile("testdata/ti-heading-owners/ti.wikitext") },
+        .{ .code = "am", .page = 2545, .rev = 5861, .body = @embedFile("testdata/ti-heading-owners/am.wikitext") },
+        .{ .code = "cs", .page = 3150, .rev = 7833, .body = @embedFile("testdata/ti-heading-owners/cs.wikitext") },
+        .{ .code = "ms", .page = 3160, .rev = 7858, .body = @embedFile("testdata/ti-heading-owners/ms.wikitext") },
+        .{ .code = "mul", .page = 3309, .rev = 9241, .body = @embedFile("testdata/ti-heading-owners/mul.wikitext") },
+    };
+    var rows: std.Io.Writer.Allocating = .init(a);
+    defer rows.deinit();
+    var templates = try dump_source.TemplateSourceWriter.init(io, a, root);
+    defer templates.deinit();
+    for (manifests, 0..) |entry, ordinal| {
+        try rows.writer.print("0\t0\tሞደል:-{s}-\t\t{d}\t{d}\t2026-10-01T00:00:00Z\tA\twikitext\t10\t1\t0\n", .{ entry.code, entry.page, entry.rev });
+        try templates.append(ordinal, entry.page, entry.rev, entry.body);
+    }
+    try tmp.dir.writeFile(io, .{ .sub_path = "page-index.tsv", .data = rows.written() });
+    try templates.finish(indexed);
+    var langs = try loadLanguageRegistry(io, a, root, &ns);
+    defer langs.deinit();
+    const codes = languageCodes(&langs, &ns);
+    for (manifests[1..]) |entry| {
+        errdefer std.debug.print("Tigrinya dated single owner refused {s}\n", .{entry.code});
+        const proof = source_language_banner.tigrinyaDatedHeading(entry.body, &ns, null, &langs, entry.code, entry.page, entry.rev) orelse return error.TestUnexpectedResult;
+        try std.testing.expect(langs.matchesSourceLanguageBanner(entry.code, proof.heading, 2));
+        try std.testing.expect(!langs.matchesSourceLanguageBanner(entry.code, proof.heading, 1));
+        try std.testing.expect(source_language_banner.tigrinyaDatedHeading(entry.body, &ns, null, &langs, entry.code, entry.page, entry.rev + 1) == null);
+        try std.testing.expect(source_language_banner.tigrinyaDatedHeading(entry.body, &ns, null, &langs, "fr", entry.page, entry.rev) == null);
+        const changed = try std.mem.concat(a, u8, &.{ entry.body, "unexpected emitted content" });
+        try std.testing.expect(source_language_banner.tigrinyaDatedHeading(changed, &ns, null, &langs, entry.code, entry.page, entry.rev) == null);
+        const emitted = try std.fmt.allocPrint(a, "{s}{s}\n=={s}==\n# Definition marker\n", .{proof.emitted_prefix.?.category, proof.emitted_prefix.?.suffix, proof.heading});
+        const raw_single = try std.mem.concat(a, u8, &.{ "{{-", entry.code, "-}}\n# Definition marker\n" });
+        var single: encoder.blob_builder.PreparedPage = .{ .ns = .{ .id = 0, .kind = .language }, .title = "single" };
+        try single.compileWithPhasesAndRoot(a, codes, emitted, raw_single, null, null, null, null, .parser_output);
+        try std.testing.expectEqual(@as(usize, 1), single.records.items.len);
+        try std.testing.expectEqualStrings(entry.code, single.records.items[0].language_code);
+    }
+    const raw = @embedFile("testdata/ti-heading-owners/bet-raw.wikitext");
+    const expanded = @embedFile("testdata/ti-heading-owners/bet-expanded.wikitext");
+    const missing = @embedFile("testdata/ti-heading-owners/bet-missing-dependency.json");
+    var page: encoder.blob_builder.PreparedPage = .{ .ns = .{ .id = 0, .kind = .language }, .title = "ቤት" };
+    try page.compileWithPhasesAndRoot(a, codes, expanded, raw, null, null, missing, null, .parser_output);
+    errdefer std.debug.print("Bet owners {d}, missing template {}, missing heading {}, unresolved heading {}\n", .{
+        page.records.items.len, page.fallbacks.missing_template, page.fallbacks.missing_language_heading, page.fallbacks.unresolved_language_heading,
+    });
+    try std.testing.expect(page.fallbacks.missing_template);
+    try std.testing.expect(!page.fallbacks.missing_language_heading and !page.fallbacks.unresolved_language_heading);
+    try std.testing.expectEqual(@as(usize, 2), page.records.items.len);
+    var found_ti = false;
+    var found_am = false;
+    for (page.records.items) |record| {
+        const is_ti = std.mem.eql(u8, record.language_code, "ti");
+        const is_am = std.mem.eql(u8, record.language_code, "am");
+        try std.testing.expect(is_ti or is_am);
+        if (is_ti) { try std.testing.expect(!found_ti); found_ti = true; }
+        if (is_am) { try std.testing.expect(!found_am); found_am = true; }
+        const decoded = try encoder.presentation_codec.decodeAlloc(a, record.payload, "ቤት", .language, .{ .heading = record.key, .code = record.language_code });
+        errdefer std.debug.print("Bet definition owner {s}\n", .{record.language_code});
+        var definitions: usize = 0;
+        var native_definition = false;
+        var amharic_definition = false;
+        for (decoded.entry.sections) |section| for (section.blocks) |block| {
+            if (block.kind != .definition) continue;
+            definitions += 1;
+            for (block.spans) |span| {
+                native_definition = native_definition or std.mem.eql(u8, span.text, "...");
+                amharic_definition = amharic_definition or
+                    (span.kind == .link and std.mem.eql(u8, span.text, "ቤት") and
+                    (std.mem.eql(u8, span.target, "ቤት#ትግርኛ (ti)") or
+                        (std.mem.eql(u8, span.target, "ቤት") and std.mem.eql(u8, span.target_fragment orelse "", "ትግርኛ (ti)"))));
+            }
+        };
+        try std.testing.expectEqual(@as(usize, 1), definitions);
+        try std.testing.expectEqual(is_ti, native_definition);
+        try std.testing.expectEqual(is_am, amharic_definition);
+        if (is_ti) {
+            try std.testing.expect(std.mem.indexOf(u8, record.payload, "maison") != null);
+            try std.testing.expect(std.mem.indexOf(u8, record.payload, "بيت") != null);
+        } else {
+            try std.testing.expect(std.mem.indexOf(u8, record.payload, "maison") == null);
+            try std.testing.expect(std.mem.indexOf(u8, record.payload, "بيت") == null);
+        }
+    }
+    try std.testing.expect(found_ti and found_am);
+
+    const mismatched = try std.mem.replaceOwned(u8, a, raw, "{{-am-}}", "{{-cs-}}");
+    const wrong_category = try std.mem.replaceOwned(u8, a, expanded, "[[Category:ናይ ኣምሓረኛ ቛንቋ]]", "[[Category:Another category]]");
+    for ([_]struct { raw: []const u8, expanded: []const u8 }{
+        .{ .raw = mismatched, .expanded = expanded },
+        .{ .raw = raw, .expanded = wrong_category },
+    }) |bad| {
+        var refused: encoder.blob_builder.PreparedPage = .{ .ns = .{ .id = 0, .kind = .language }, .title = "ቤት" };
+        try refused.compileWithPhasesAndRoot(a, codes, bad.expanded, bad.raw, null, null, null, null, .parser_output);
+        try std.testing.expect(refused.fallbacks.unresolved_language_heading);
+        try std.testing.expectEqual(@as(usize, 1), refused.records.items.len);
+        try std.testing.expectEqualStrings("Unclassified", refused.records.items[0].key);
+    }
 }
 
 test "Zulu indexed code templates route real language headings and retain their noun definitions" {
