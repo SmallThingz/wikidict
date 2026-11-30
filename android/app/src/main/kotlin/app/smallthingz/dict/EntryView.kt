@@ -881,7 +881,7 @@ fun EntryView(entry: Entry, bookmarked: Boolean, onBookmark: () -> Unit, onLink:
                                 val headingStyle = if (row.meaningSection) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium
                                 if (richHeading == null) Text(label, Modifier.weight(1f).semantics { heading() }, style = headingStyle)
                                 else CompositionLocalProvider(LocalCellTextAlign provides (richHeading.textAlign?.composeAlign() ?: LocalCellTextAlign.current)) {
-                                    StyledText(richHeading.spans, Modifier.weight(1f).semantics { heading() }, style = headingStyle, onLink = readerLink)
+                                    StyledText(section.headingDisplaySpans(richHeading), Modifier.weight(1f).semantics { heading() }, style = headingStyle, onLink = readerLink)
                                 }
                                 if (row.meaningSection && section.blocks.any { it !== richHeading && it.kind !in setOf("definition", "blank") }) {
                                     IconToggleButton(checked = folded[row.key + "-details"] != true, onCheckedChange = { folded[row.key + "-details"] = !it }) {

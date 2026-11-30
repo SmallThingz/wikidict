@@ -115,3 +115,8 @@ checks. The old private `DPR!` envelope is rejected. Eight value/geometry and
 six synthetic private-Reader controls accompany this complete-entry control.
 These fixtures qualify decoder/model behavior; they do not establish browser
 UA appearance, font identity, Android rendering, or whole-edition acceptance.
+
+`za-cungzcoj.dpra` is the 1,235-byte presentation of `Cungzcoj` from the
+2026-10-01 Zhuang edition, in the Vahcuengh shard. Its authored `toc` destination
+and the two generated heading IDs belong to the same section. Payload SHA-256
+`22b6d17adefbdb2f10d9720fc37605eff4fe7d016834daa15046c3c51e5e6cde`.

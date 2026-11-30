@@ -251,6 +251,9 @@ private class CitationNavigationValidation {
         if (anchor.isNotEmpty()) reserved += anchor
         if (fallback.isNotEmpty()) reserved += fallback
     }
+    fun reserveHeadingContent(id: String) {
+        require(reserved.add(id)) { "Heading content destination collides with another destination" }
+    }
     fun reference(value: Reference) {
         if (!references.add(value.number)) duplicateReference = true
     }
@@ -786,7 +789,7 @@ enum class ImageMapDescription { None, TopRight, BottomRight, BottomLeft, TopLef
 data class ImageMap(val description: ImageMapDescription, val regions: List<ImageMapRegion>,
     val defaultAction: ImageMapAction? = null)
 
-internal fun validPresentationString(value: String): Boolean {
+internal fun validPresentationString(value: String, maxBytes: Int = 32 * 1024 * 1024): Boolean {
     var bytes = 0L
     var index = 0
     while (index < value.length) {
@@ -801,7 +804,7 @@ internal fun validPresentationString(value: String): Boolean {
             char.code < 0x800 -> 2
             else -> 3
         }
-        if (bytes > 32L * 1024 * 1024) return false
+        if (bytes > maxBytes) return false
     }
     return true
 }
@@ -1995,10 +1998,42 @@ data class SectionHeadingStyle(val box: ContainerStyle, val font: InlineFontSnap
             (font.fontFamily == null || font.fontFamily == box.fontFamily)) { "Invalid heading owner font" }
     }
 }
+private fun Span.hasHeadingContentLayout() = image != null || ruby != null || inlinePaddingGroup != null ||
+    inlineActionGroup != null || inlineBoxGroup != null || audioControl != null || clippedAbsolute != null || inlineStyle != null
+
+private fun Span.isHeadingContentBoundary() = kind == "line_break" && text == "\n" && target.isEmpty() &&
+    trail.isEmpty() && !bold && !italic && !code && !small && !superscript && !subscript && !strike && !underline &&
+    classes.isEmpty() && language.isEmpty() && direction.isEmpty() && fontScale == null && fontFamily == null &&
+    fontFeatures == null && !hasHeadingContentLayout()
+
 data class Section(val level: Int, val title: String, val blocks: List<Block>, val anchor: String = "",
-    val anchorFallback: String = "", val headingStyle: SectionHeadingStyle? = null) {
+    val anchorFallback: String = "", val headingStyle: SectionHeadingStyle? = null,
+    val headingContentDestination: String = "") {
     init {
         validatePositionedRootBlocks(blocks)
+        if (headingContentDestination.isNotEmpty()) {
+            require(headingContentDestination.none { it <= ' ' || it == '\u007f' } &&
+                validPresentationString(headingContentDestination, 255)) { "Invalid heading content ID" }
+            val block = blocks.firstOrNull()
+            require(level in 1..6 && title.isNotEmpty() && headingStyle == null && block != null &&
+                block.kind == "heading" && block.depth == 0 && block.level == level &&
+                block.anchor == anchor && block.anchorFallback == anchorFallback &&
+                block.listPath.isEmpty() && block.number.isEmpty() && block.textAlign == null &&
+                block.feature == null && block.style == null && block.ruleStyle == null && block.table == null &&
+                block.figure == null && block.flow == null && block.contentBox == null && block.columnBreakInside == null &&
+                block.spans.size >= 2 && block.spans.last().isHeadingContentBoundary()) { "Invalid heading content owner" }
+            var offset = 0
+            for (i in 0 until block.spans.lastIndex) {
+                val span = block.spans[i]
+                require((span.kind == "text" || span.kind == "link" || span.kind == "external_link") &&
+                    !span.hasHeadingContentLayout() &&
+                    title.startsWith(span.text, offset)) { "Invalid heading content text" }
+                offset += span.text.length
+                require(title.startsWith(span.trail, offset)) { "Invalid heading content link trail" }
+                offset += span.trail.length
+            }
+            require(offset == title.length) { "Incomplete heading content text" }
+        }
         if (headingStyle != null) {
             headingStyle.anchorReveal?.let { reveal ->
                 require(anchor.isNotEmpty() && (reveal.fallbackTop != null) == anchorFallback.isNotEmpty() &&
@@ -2312,6 +2347,9 @@ internal fun rasterImageOccurrences(entry: Entry): List<RasterImageOccurrence> =
         reference.backlinks.forEach { citations.backlink(reference, it); visitor.backlink(it) }
         val blocks = reference.blocks
         if (blocks == null) visitor.spans(reference.spans) else visitor.blocks(blocks)
+    }
+    for (section in entry.sections) {
+        if (section.headingContentDestination.isNotEmpty()) citations.reserveHeadingContent(section.headingContentDestination)
     }
     citations.finish()
     visitor.referenceBatches(entry.referenceBatches)
