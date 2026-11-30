@@ -21322,6 +21322,7 @@ fn tableRootParentContainerAlloc(a: A, ns: *const namespaces.Registry, input: Ra
 }
 
 const PreparedTableRoot = struct {
+    cell_paint: ?TableRootCellPaint = null,
     input: RawTableRoot,
     standalone_svg: ?compiler.StandaloneSvgSource,
     contexts: []const profile.TableContainingDirectionContext,
@@ -21704,7 +21705,8 @@ fn preparedTableRootAlloc(a: A, ns: *const namespaces.Registry, input: RawTableR
             parent_index, table_index, contexts[0], root.sources) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory, else => null,
             }) else null;
-    return .{ .input = input, .contexts = contexts, .standalone_svg = try sunStandaloneSvg(a, ns, input),
+    return .{ .cell_paint = tableRootCellPaintAlloc(a, ns, input, root.nodes, nodes.items, table_index, styles) catch |err| switch (err) { error.OutOfMemory => return err, else => null },
+        .input = input, .contexts = contexts, .standalone_svg = try sunStandaloneSvg(a, ns, input),
         .parent_container = parent_container, .parent = if (parents.len == 1) .{
         .start = @intFromPtr(parents[0].opening.ptr) - @intFromPtr(input.source.ptr),
         .end = @intFromPtr(parents[0].opening.ptr) - @intFromPtr(input.source.ptr) + parents[0].opening.len } else null };
@@ -21726,6 +21728,15 @@ fn selectedTableRootAlloc(a: A, selected: *const PreparedTableRoot, source: []co
                 operation.element.ptr != self.source[parent.start..].ptr or operation.element.len != parent.end - parent.start) return null;
             return .{ .context = parent.context, .element = parent.element, .environment = parent.environment };
         }
+        fn paint(raw: ?*const anyopaque, _: A, whole: []const u8, attributes: []const u8) A.Error!?profile.ObservedCellPaint {
+            const self: *const @This() = @ptrCast(@alignCast(raw orelse return null));
+            const held = self.selected.cell_paint orelse return null;
+            if (whole.ptr != self.source.ptr or whole.len != self.source.len or !equal(whole, self.selected.input.source) or
+                held.start >= held.end or held.end > whole.len) return null;
+            const own = whole[held.start..held.end];
+            if (attributes.ptr != own.ptr or attributes.len != own.len) return null;
+            return held.paint;
+        }
         fn observe(raw: ?*const anyopaque, alloc: A, whole: []const u8, at: usize) A.Error!?compiler.TableContainingDirectionObservation {
             const self: *const @This() = @ptrCast(@alignCast(raw orelse return null));
             if (whole.ptr != self.source.ptr or whole.len != self.source.len or at != self.selected.input.source_table.start) return null;
@@ -21736,6 +21747,7 @@ fn selectedTableRootAlloc(a: A, selected: *const PreparedTableRoot, source: []co
     };
     const bound = try a.create(Bound); bound.* = .{ .source = source, .selected = selected };
     return .{ .root_only = true, .source = source, .context = bound, .observe = Bound.observe,
+        .observe_cell_paint = if (selected.cell_paint != null) Bound.paint else null,
         .observe_parent_container = if (selected.parent_container != null) Bound.container else null };
 }
 
@@ -37407,4 +37419,81 @@ test "Tigrinya indexed inline SVG axes on the checkout Sun fixture" {
     rows[canonical_row].file_timestamp = timestamp;
     bounds[canonical_row] = .png;
     try std.testing.expect((try prepareTiInlineSvgAxes(a, input, input.source, &files)) == null);
+}
+
+const TableRootCellPaint = struct { start: usize, end: usize, paint: profile.ObservedCellPaint };
+
+fn tableRootHeaderAttributes(source: []const u8, table: usize) ?struct { start: usize, end: usize } {
+    var start = (std.mem.indexOfScalarPos(u8, source, table, '\n') orelse return null) + 1;
+    var end = std.mem.indexOfScalarPos(u8, source, start, '\n') orelse return null;
+    if (std.mem.startsWith(u8, source[start..end], "|-")) {
+        start = end + 1; end = std.mem.indexOfScalarPos(u8, source, start, '\n') orelse return null;
+    }
+    if (start >= end or source[start] != '!' or std.mem.startsWith(u8, source[start..end], "!!")) return null;
+    const split = std.mem.indexOfScalar(u8, source[start..end], '|') orelse return null;
+    const attrs = std.mem.trim(u8, source[start+1..start+split], " \t\r");
+    if (attrs.len == 0) return null;
+    return .{ .start = @intFromPtr(attrs.ptr)-@intFromPtr(source.ptr), .end = @intFromPtr(attrs.ptr)-@intFromPtr(source.ptr)+attrs.len };
+}
+
+fn rootCellColorSame(left: encoder.presentation_types.FigureColor, right: encoder.presentation_types.FigureColor) bool {
+    return left.kind == right.kind and (left.kind != .rgb or equal(left.value.?, right.value.?));
+}
+
+// Called only after the existing complete receipt and unique source/table/TH
+// signature joins. It retains actual body siblings; outer siblings stay unknown.
+fn tableRootCellPaintAlloc(a: A, ns: *const namespaces.Registry, input: RawTableRoot,
+    ancestors: []const profile.ObservedStyleNode, nodes: []const ObservedSiblingNode,
+    table: usize, screen: *const profile.Profile) !?TableRootCellPaint
+{
+    const range = tableRootHeaderAttributes(input.source, input.source_table.start) orelse return null;
+    var row = nodes[table].first_child orelse return null;
+    if (nodes[row].tag.is("tbody")) row = nodes[row].first_child orelse return null;
+    if (!nodes[row].tag.is("tr")) return null;
+    const header = nodes[row].first_child orelse return null;
+    if (!nodes[header].tag.is("th") or nodes[header].first_child != null) return null;
+    const graph = (try observedArticleStyleNodes(a, ancestors, nodes)) orelse return null;
+    const schemes = (try selectedArticleSchemeNodes(a, input.response, ns.wiki, graph)) orelse return null;
+    const root: u32 = @intCast(ancestors.len-1);
+    const subject: u32 = @intCast(ancestors.len-1+header);
+    // The real preference bootstrap proves these selectors. OS preference
+    // resolves through the same authored -os selector, never guessed RGB.
+    var automatic = try a.dupe(profile.ObservedStyleNode, schemes.day);
+    const attrs = try a.dupe(profile.FigureObservedAttribute, automatic[0].attributes);
+    var changed = false;
+    for (attrs) |*attr| if (equal(attr.name, "class")) {
+        const token = "skin-theme-clientpref-day";
+        const at = std.mem.indexOf(u8, attr.value, token) orelse return null;
+        if (std.mem.indexOfPos(u8, attr.value, at+token.len, token) != null) return null;
+        attr.value = try std.mem.concat(a, u8, &.{attr.value[0..at], "skin-theme-clientpref-os", attr.value[at+token.len..]});
+        changed = true;
+    };
+    if (!changed) return null;
+    automatic[0].attributes = attrs;
+    var print = try profile.parseSourcesForTargetAlloc(a, screen.retained_sources, .print);
+    defer print.deinit();
+    const day = (try profile.observedCellBackgroundMode(a, screen, schemes.day, root, subject, false)) orelse return null;
+    const night = (try profile.observedCellBackgroundMode(a, screen, schemes.night, root, subject, true)) orelse return null;
+    const printed = (try profile.observedCellBackgroundMode(a, &print, schemes.day, root, subject, false)) orelse return null;
+    const screen_graphs = [_][]const profile.ObservedStyleNode{schemes.day, schemes.night, automatic, automatic};
+    const screen_dark = [_]bool{true, false, false, true};
+    const expected = [_]encoder.presentation_types.FigureColor{day, night, day, night};
+    for (screen_graphs, screen_dark, expected) |selected, dark, want| {
+        const actual = (try profile.observedCellBackgroundMode(a, screen, selected, root, subject, dark)) orelse return null;
+        if (!rootCellColorSame(actual, want)) return null;
+    }
+    // Print must be independent of both explicit root scheme and OS scheme.
+    for ([_][]const profile.ObservedStyleNode{schemes.day, schemes.night, automatic}) |selected| {
+        for ([_]bool{false, true}) |dark| {
+            const actual = (try profile.observedCellBackgroundMode(a, &print, selected, root, subject, dark)) orelse return null;
+            if (!rootCellColorSame(actual, printed)) return null;
+        }
+    }
+    if (day.kind != .rgb or night.kind != .rgb or printed.kind != .rgb) return null;
+    const daylight = day.value orelse return null;
+    const night_rgb = std.fmt.parseInt(u24, (night.value orelse return null)[1..], 16) catch return null;
+    const print_rgb = std.fmt.parseInt(u24, (printed.value orelse return null)[1..], 16) catch return null;
+    return .{ .start = range.start, .end = range.end, .paint = .{ .day = try a.dupe(u8, daylight),
+        .alternatives = .init(if (rootCellColorSame(day, night)) null else night_rgb,
+            if (rootCellColorSame(day, printed)) null else print_rgb) } };
 }

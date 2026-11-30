@@ -1779,7 +1779,47 @@ pub const CellLineHeight = struct {
     height: CellLineHeightValue,
 };
 
+/// Resolved source paint only. Absence is not CSS var() fallback evidence.
+/// Six RGB bytes plus presence bits; black remains distinct from absence.
+/// Day RGB stays in Cell.background. Readers select dark/print only when present.
+pub const CellBackgroundAlternates = packed struct(u64) {
+    dark: u24 = 0,
+    print: u24 = 0,
+    states: u2 = 0,
+    reserved: u14 = 0,
+
+    pub fn init(dark: ?u24, print: ?u24) @This() {
+        return .{ .dark = dark orelse 0, .print = print orelse 0,
+            .states = @as(u2, @intFromBool(dark != null)) | (@as(u2, @intFromBool(print != null)) << 1) };
+    }
+    pub fn present(self: @This()) bool { return self.states != 0; }
+    pub fn valid(self: @This()) bool {
+        return self.reserved == 0 and (self.states & 1 != 0 or self.dark == 0) and
+            (self.states & 2 != 0 or self.print == 0);
+    }
+    pub fn jsonStringify(self: @This(), jw: anytype) !void {
+        try jw.beginObject();
+        if (self.states & 1 != 0) { try jw.objectField("dark"); try jw.write(@as(u32, self.dark)); }
+        if (self.states & 2 != 0) { try jw.objectField("print"); try jw.write(@as(u32, self.print)); }
+        try jw.endObject();
+    }
+    const JsonFields = struct { dark: ?u24 = null, print: ?u24 = null };
+    pub fn jsonParse(a: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) std.json.ParseError(@TypeOf(source.*))!@This() {
+        var strict = options; strict.ignore_unknown_fields = false; strict.duplicate_field_behavior = .@"error";
+        return fromJson(try std.json.innerParse(JsonFields, a, source, strict));
+    }
+    pub fn jsonParseFromValue(a: std.mem.Allocator, source: std.json.Value, options: std.json.ParseOptions) std.json.ParseFromValueError!@This() {
+        var strict = options; strict.ignore_unknown_fields = false; strict.duplicate_field_behavior = .@"error";
+        return fromJson(try std.json.innerParseFromValue(JsonFields, a, source, strict));
+    }
+    fn fromJson(v: JsonFields) error{UnexpectedToken}!@This() {
+        if (v.dark == null and v.print == null) return error.UnexpectedToken;
+        return init(v.dark, v.print);
+    }
+};
+
 pub const CellStyle = struct {
+    background_alternates: CellBackgroundAlternates = .{},
     border: ?StyleBorder = null,
     padding: ?StyleEdges = null,
     text_align: ?CellTextAlign = null,
@@ -1802,7 +1842,12 @@ pub const CellStyle = struct {
 fn writeOptionalStyleFields(value: anytype, jw: anytype) !void {
     try jw.beginObject();
     inline for (@typeInfo(@TypeOf(value)).@"struct".field_names) |name| {
-        if (@field(value, name)) |present| {
+        if (comptime std.mem.eql(u8, name, "background_alternates")) {
+            if (@field(value, name).present()) {
+                try jw.objectField(name);
+                try jw.write(@field(value, name));
+            }
+        } else if (@field(value, name)) |present| {
             try jw.objectField(name);
             try jw.write(present);
         }
@@ -4787,6 +4832,7 @@ pub const DeepTableWork = struct {
     table_min_width_found: bool = false,
     discover_table_min_width: bool = false,
     cell_box_height_found: bool = false,
+    cell_background_alternates_found: bool = false,
     principal_viewport_found: bool = false,
     caption_disclosure_found: bool = false,
     video_figures_found: bool = false,
@@ -4952,7 +4998,7 @@ pub const DeepTableWork = struct {
     pub fn hasTablePolicyWork(display: anytype, sections: anytype, preamble: anytype, references: anytype) bool {
         var work: DeepTableWork = .{ .discover_table_min_width = true, .discover_table_rows_visibility = true, .discover_responsive_caption_table = true, .discover_caption_disclosure = true };
         work.entry(display, sections, preamble, references) catch {};
-        return work.table_min_width_found or work.table_rows_visibility_found or work.responsive_caption_table_found or work.cell_box_height_found or work.principal_viewport_found or work.caption_disclosure_found;
+        return work.table_min_width_found or work.table_rows_visibility_found or work.responsive_caption_table_found or work.cell_background_alternates_found or work.cell_box_height_found or work.principal_viewport_found or work.caption_disclosure_found;
     }
     pub fn hasTableMinWidths(display: anytype, sections: anytype, preamble: anytype, references: anytype) bool {
         var work: DeepTableWork = .{ .discover_table_min_width = true };
@@ -4966,12 +5012,13 @@ pub const DeepTableWork = struct {
             if (!validStyleWidth(minimum)) return error.InvalidPresentation;
         }
     }
-    pub fn containerLayouts(display: anytype, sections: anytype, preamble: anytype, references: anytype) struct { positioned: bool, column_layout: bool, responsive_flow: bool, source_anchor: bool, inline_destination: bool, heading_content_destination: bool, responsive_caption_table: bool, cell_box_height: bool, principal_viewport: bool, caption_disclosure: bool } {
+    pub fn containerLayouts(display: anytype, sections: anytype, preamble: anytype, references: anytype) struct { positioned: bool, column_layout: bool, responsive_flow: bool, source_anchor: bool, inline_destination: bool, heading_content_destination: bool, responsive_caption_table: bool, cell_background_alternates: bool, cell_box_height: bool, principal_viewport: bool, caption_disclosure: bool } {
         var work: DeepTableWork = .{};
         work.entry(display, sections, preamble, references) catch {};
         return .{ .positioned = work.positioned_container_found, .column_layout = work.column_layout_found,
             .responsive_flow = work.responsive_container_flow_found ,
             .source_anchor = work.source_anchor_found, .inline_destination = work.inline_destination_found, .heading_content_destination = work.heading_content_destination_found, .responsive_caption_table = work.responsive_caption_table_found,
+            .cell_background_alternates = work.cell_background_alternates_found,
             .cell_box_height = work.cell_box_height_found, .principal_viewport = work.principal_viewport_found, .caption_disclosure = work.caption_disclosure_found };
     }
     pub fn hasPositionedContainers(display: anytype, sections: anytype, preamble: anytype, references: anytype) bool {
@@ -5252,8 +5299,15 @@ pub const DeepTableWork = struct {
                     try self.take(1);
                     if (!validCellBoxHeight(height)) return error.InvalidPresentation;
                 };
-                if (comptime @hasField(@TypeOf(cell), "style")) if (cell.style) |style|
+                if (comptime @hasField(@TypeOf(cell), "style")) if (cell.style) |style| {
+                    if (!style.background_alternates.valid()) return error.InvalidPresentation;
+                    if (style.background_alternates.present()) {
+                        self.cell_background_alternates_found = true;
+                        if (comptime !@hasField(@TypeOf(cell), "background")) return error.InvalidPresentation;
+                        if (cell.background == null or !isCanonicalRgb(cell.background.?)) return error.InvalidPresentation;
+                    }
                     try self.resolvedStyleBorder(style.border);
+                };
                 try self.spans(cell.spans, content_depth, 0);
                 if (comptime @hasField(@TypeOf(cell), "blocks")) if (cell.blocks) |children|
                     try self.blocks(children, table_depth, content_depth, false);
@@ -5823,9 +5877,10 @@ pub fn validCellLineHeight(value: CellLineHeight) bool {
 }
 
 pub fn validCellStyle(value: CellStyle) bool {
+    if (!value.background_alternates.valid()) return false;
     if (value.width) |width| if (!validStyleWidth(width)) return false;
     if (value.min_width) |width| if (!validStyleLength(width)) return false;
-    if (value.border == null and value.padding == null and value.text_align == null and value.min_width == null and value.vertical_align == null and value.width == null and value.line_height == null and value.opacity == null) return false;
+    if (value.border == null and value.padding == null and value.text_align == null and value.min_width == null and value.vertical_align == null and value.width == null and value.line_height == null and value.opacity == null and !value.background_alternates.present()) return false;
     if (value.opacity) |alpha| if (!std.math.isFinite(alpha) or alpha < 0 or alpha > 1) return false;
     if (value.border) |border| if (!validBorder(border)) return false;
     if (value.padding) |padding| if (!validStyleEdges(padding)) return false;
@@ -6343,7 +6398,10 @@ fn validateTable(table: Table, depth: usize, media: *ImageValidation) Validation
         if (cell.background) |background| if (!isCanonicalRgb(background)) return error.InvalidPresentation;
         if (cell.style) |style| if (styleBorderHasResolvedEdges(style.border) and
             !media.resolved_style_border_work_checked) return error.InvalidPresentation;
-        if (cell.style) |style| if (!validCellStyle(style)) return error.InvalidPresentation;
+        if (cell.style) |style| {
+            if (!validCellStyle(style)) return error.InvalidPresentation;
+            if (style.background_alternates.present() and cell.background == null) return error.InvalidPresentation;
+        }
         if (cell.blocks) |blocks| {
             if (cell.spans.len != 0 or cell.nested_table != null) return error.InvalidPresentation;
             for (blocks) |block| try validateBlock(block, depth, media);
