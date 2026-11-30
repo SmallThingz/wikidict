@@ -41,6 +41,25 @@ try{
     return [inner.rows[0].cells[0],inner.rows[0].cells[1],body].map(cell=>getComputedStyle(cell).padding);
   });
   assert.deepEqual(padding,['1px','1px','0px'],'native cell padding and compiled zero override');
+  const borders=await page.evaluate(()=>{
+    const outer=document.querySelector('table');
+    const inner=outer.querySelector('table');
+    const bottomEdges=table=>Array.from(table.rows[0].cells,cell=>{
+      const style=getComputedStyle(cell);
+      return [style.borderBottomStyle,style.borderBottomWidth];
+    });
+    return {
+      innerModel:getComputedStyle(inner).borderCollapse,
+      innerSpacing:getComputedStyle(inner).borderSpacing,
+      innerEdges:bottomEdges(inner),
+      outerModel:getComputedStyle(outer).borderCollapse,
+      outerEdges:bottomEdges(outer)
+    };
+  });
+  assert.deepEqual(borders,{
+    innerModel:'separate',innerSpacing:'2px',innerEdges:[['none','0px'],['none','0px']],
+    outerModel:'collapse',outerEdges:[['solid','1px'],['none','0px']]
+  },'unadorned tables and authored cell borders');
   await page.setContent('<style>'+css+'</style><main></main>');
   await page.addScriptTag({content:bundle.outputFiles[0].text});
   const ink=await page.evaluate(()=>{
