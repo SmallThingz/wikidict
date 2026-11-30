@@ -17632,3 +17632,83 @@ test "Inupiaq retained sibling banner fragments choose source order before inver
     try std.testing.expectEqualStrings("toc",source_order[0].heading_content_destination);
     try std.testing.expectEqualStrings("",source_order[1].heading_content_destination);
 }
+
+test "IK sombra dated heading wrappers preserve spaced text and first owner across split" {
+    var arena=std.heap.ArenaAllocator.init(std.testing.allocator);defer arena.deinit();const a=arena.allocator();
+    // Exact dated p2227/r5389 and p2092/r4957 heading lines. This tests the
+    // heading projection; the normal p2301/r6351 regression follows separately.
+    const pt="==<div id=\"toc\" class=\"toccolours\" ><big><big><big> Portuguese <small><small><small>'''(Please translate \"Portuguese\" [http://ik.wiktionary.org/w/index.php?title=Template:-pt-&action=edit here])'''</small></small></small> </big></big></big></div>==\n";
+    const es="==<div id=\"toc\" class=\"toccolours\" ><big><big><big> Spanish <small><small><small>'''(Please translate \"Spanish\" [http://ik.wiktionary.org/w/index.php?title=Template:-es-&action=edit here])'''</small></small></small> </big></big></big></div>==\n";
+    const source=pt++"* taġġaq\n"++es++"* taġġaq\n";
+    const tracked=MissingText.untracked(source);
+    const observed=try observeHeadingAnchorsAlloc(a,"sombra",tracked,.{},null,null,null,.{},null);
+    try std.testing.expectEqual(@as(usize,2),observed.items.len);
+    try std.testing.expectEqualStrings("toc",observed.items[0].heading_content_destination);
+    try std.testing.expectEqualStrings("",observed.items[1].heading_content_destination);
+    const cuts=[_]usize{0,pt.len+"* taġġaq\n".len,source.len};
+    const names=[_][]const u8{"Portuguese","Spanish"};
+    const codes=[_][]const u8{"pt","es"};
+    for(0..2)|i|{
+        const owner=try missing_dependency.slice(a,tracked,cuts[i],cuts[i+1]);
+        const projection=[_]HeadingSourceRange{.{.owner_start=0,.page_start=cuts[i],.len=owner.bytes.len}};
+        const payload=try compileReportedWithReferencesAndPhasesFragmentsAndHeadingAnchorsAlloc(a,"sombra",.language,names[i],codes[i],owner,null,.{},null,null,null,.{},null,null,&.{},&observed,&projection);
+        const decoded=try codec.decodeAlloc(a,payload,"sombra",.language,.{.heading=names[i],.code=codes[i]});
+        const section=decoded.entry.sections[0];
+        try std.testing.expectEqualStrings(if(i==0)"toc" else "",section.heading_content_destination);
+        try std.testing.expect(section.anchor.len!=0 and !std.mem.eql(u8,section.anchor,"toc"));
+        try std.testing.expectEqualStrings(if(i==0)"Portuguese (Please translate \"Portuguese\" here)" else "Spanish (Please translate \"Spanish\" here)",section.title);
+        const spans=section.blocks[0].spans;
+        try std.testing.expectEqualStrings(if(i==0)" Portuguese " else " Spanish ",spans[0].text);
+        try std.testing.expectEqualStrings(" ",spans[spans.len-2].text);
+        var links:usize=0;
+        for(spans)|span|if(span.kind==.external_link){
+            links+=1;try std.testing.expectEqualStrings("here",span.text);
+            try std.testing.expectEqualStrings(if(i==0)"http://ik.wiktionary.org/w/index.php?title=Template:-pt-&action=edit" else "http://ik.wiktionary.org/w/index.php?title=Template:-es-&action=edit",span.target);
+        };
+        try std.testing.expectEqual(@as(usize,1),links);
+        try std.testing.expectEqualSlices(u8,payload,try codec.encodeAlloc(a,decoded));
+    }
+}
+
+test "heading destination title projection keeps internal bytes and rejects structural counterexamples" {
+    var arena=std.heap.ArenaAllocator.init(std.testing.allocator);defer arena.deinit();const a=arena.allocator();
+    var spans=[_]types.Span{
+        .{.text=" \t\u{a0}",.classes="toccolours"},
+        .{.kind=.link,.text="Alpha",.target="Alpha",.trail="  Beta"},
+        .{.text="\u{a0}\r "},
+        .{.kind=.line_break,.text="\n"},
+    };
+    var blocks=[_]types.Block{.{.kind=.heading,.level=2,.anchor="Alpha_Beta",.spans=&spans}};
+    var sections=[_]types.Section{.{.level=2,.title="Alpha  Beta",.anchor="Alpha_Beta",.blocks=&blocks,.heading_content_destination="toc"}};
+    var stored:types.Stored=.{.entry=.{.kind=.supplemental,.title="entry",.sections=&sections}};
+    const payload=try codec.encodeAlloc(a,stored);
+    const decoded=try codec.decodeAlloc(a,payload,"entry",.supplemental,null);
+    try std.testing.expectEqualDeep(spans[0],decoded.entry.sections[0].blocks[0].spans[0]);
+    try std.testing.expectEqualDeep(spans[1],decoded.entry.sections[0].blocks[0].spans[1]);
+    try std.testing.expectEqualSlices(u8,payload,try codec.encodeAlloc(a,decoded));
+    for([_][]const u8{"Alpha Beta","Alpha  Beto","Alpha  Beta!"," Alpha  Beta"})|wrong|{
+        sections[0].title=wrong;
+        try std.testing.expectError(error.InvalidPresentation,codec.encodeAlloc(a,stored));
+    }
+    sections[0].title="Alpha  Beta";
+    sections[0].heading_content_destination="Alpha_Beta";
+    try std.testing.expectError(error.InvalidPresentation,codec.encodeAlloc(a,stored));
+    sections[0].heading_content_destination="toc";
+    spans[3].bold=true;
+    try std.testing.expectError(error.InvalidPresentation,codec.encodeAlloc(a,stored));
+    spans[3].bold=false;
+    blocks[0].depth=1;
+    try std.testing.expectError(error.InvalidPresentation,codec.encodeAlloc(a,stored));
+    blocks[0].depth=0;
+    const duplicate=[_]types.Section{sections[0],sections[0]};
+    stored.entry.sections=&duplicate;
+    try std.testing.expectError(error.InvalidPresentation,codec.encodeAlloc(a,stored));
+    stored.entry.sections=&sections;
+    // Preserve the prior exact nonempty whitespace-title contract.
+    const whitespace=[_]types.Span{.{.text=" \t",.classes="toccolours"},.{.kind=.line_break,.text="\n"}};
+    blocks[0].spans=&whitespace;sections[0].title=" \t";
+    const blank=try codec.encodeAlloc(a,stored);
+    const blank_decoded=try codec.decodeAlloc(a,blank,"entry",.supplemental,null);
+    try std.testing.expectEqualStrings(" \t",blank_decoded.entry.sections[0].title);
+    try std.testing.expectEqualSlices(u8,blank,try codec.encodeAlloc(a,blank_decoded));
+}

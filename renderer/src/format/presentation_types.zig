@@ -4132,6 +4132,50 @@ pub const heading_content_destination_feature: u32 = 0x40000000;
 pub fn headingContentDestination(section: anytype) []const u8 {
     return if (comptime @hasField(@TypeOf(section), "heading_content_destination")) section.heading_content_destination else "";
 }
+fn headingTextMatchesTitle(block: anytype, title: []const u8, trim_edges: bool) bool {
+    var total: usize = 0;
+    var first: ?usize = null;
+    var last: usize = 0;
+    for (block.spans[0 .. block.spans.len - 1]) |span| {
+        const trail: []const u8 = if (comptime @hasField(@TypeOf(span), "trail")) span.trail else "";
+        for ([_][]const u8{ span.text, trail }) |text| {
+            const end = std.math.add(usize, total, text.len) catch return false;
+            var i: usize = 0;
+            while (i < text.len) {
+                const nbsp = text[i] == 0xc2 and i + 1 < text.len and text[i + 1] == 0xa0;
+                const width: usize = if (nbsp) 2 else 1;
+                const edge_space = nbsp or std.mem.indexOfScalar(u8, " \t\r\n", text[i]) != null;
+                if (!edge_space) {
+                    if (first == null) first = total + i;
+                    last = total + i + width;
+                }
+                i += width;
+            }
+            total = end;
+        }
+    }
+    const start: usize = if (trim_edges) first orelse total else 0;
+    const end: usize = if (trim_edges) (if (first == null) total else last) else total;
+    if (end - start != title.len) return false;
+    var cursor: usize = 0;
+    var offset: usize = 0;
+    for (block.spans[0 .. block.spans.len - 1]) |span| {
+        const trail: []const u8 = if (comptime @hasField(@TypeOf(span), "trail")) span.trail else "";
+        for ([_][]const u8{ span.text, trail }) |text| {
+            const piece_end = cursor + text.len;
+            const lo = @max(cursor, start);
+            const hi = @min(piece_end, end);
+            if (lo < hi) {
+                const part = text[lo - cursor .. hi - cursor];
+                if (!std.mem.eql(u8, part, title[offset..][0..part.len])) return false;
+                offset += part.len;
+            }
+            cursor = piece_end;
+        }
+    }
+    return offset == title.len;
+}
+
 pub fn validHeadingContentDestination(section: anytype) bool {
     const id = headingContentDestination(section);
     if (id.len == 0) return true;
@@ -4144,7 +4188,6 @@ pub fn validHeadingContentDestination(section: anytype) bool {
         inlineDestinations(block).len!=0 or block.spans.len<2) return false;
     inline for(.{"figure","flow","container","description_body","rule_style","column_break_inside","style","text_align"})|name|
         if(comptime @hasField(@TypeOf(block),name)){if(@field(block,name)!=null)return false;};
-    var offset:usize=0;
     for(block.spans,0..)|span,i|{
         const kind=@tagName(span.kind);
         inline for (.{"image","ruby","inline_padding_group","inline_action_group","inline_box_group","audio_control","clipped_absolute","inline_style"}) |name|
@@ -4161,13 +4204,10 @@ pub fn validHeadingContentDestination(section: anytype) bool {
                 if(comptime @hasField(@TypeOf(span),name)){if(@field(span,name).len!=0)return false;};
         }else{
             if(!std.mem.eql(u8,kind,"text") and !std.mem.eql(u8,kind,"link") and !std.mem.eql(u8,kind,"external_link"))return false;
-            for([_][]const u8{span.text,trail})|text|{
-                if(text.len>section.title.len-offset or !std.mem.eql(u8,text,section.title[offset..][0..text.len]))return false;
-                offset+=text.len;
-            }
+
         }
     }
-    return offset==section.title.len;
+    return headingTextMatchesTitle(block, section.title, false) or headingTextMatchesTitle(block, section.title, true);
 }
 pub const Section = struct {
     level: u8,
