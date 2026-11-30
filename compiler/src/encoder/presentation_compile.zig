@@ -52283,6 +52283,50 @@ pub const Renderer = struct {
         }
         return result;
     }
+    // Some wiki tables repeat the same opening attributes after a second
+    // {| on the opening line. The closed collapsed grid uses the table's
+    // explicit solid paint for rules=all.
+    fn repeatedWikiRulesBorder(opening: syntax.Tag, outer: ?presentation_types.TableStyle) ?presentation_types.StyleBorder {
+        if (!std.ascii.eqlIgnoreCase(opening.attr("rules") orelse return null, "all")) return null;
+        const repeat = std.mem.indexOf(u8, opening.attrs, "{|") orelse return null;
+        const attrs = trim(opening.attrs[0..repeat]);
+        if (!std.mem.eql(u8, attrs, trim(opening.attrs[repeat + 2 ..])) or
+            !htmlNestedAttributes(attrs, &.{ "style", "cellpadding", "rules" })) return null;
+        const style = outer orelse return null;
+        if (style.collapse != .collapse) return null;
+        const border = style.border orelse return null;
+        if (border != .solid or border.solid.width.unit != .px or border.solid.width.value != 1) return null;
+        return border;
+    }
+
+    fn wikiRulesCellHasNoBorderOverride(attrs: ?[]const u8, content_bytes: []const u8) bool {
+        if (attrs) |value| if (!htmlNestedAttributes(value, &.{ "bgcolor", "colspan", "width" })) return false;
+        if (std.mem.indexOf(u8, content_bytes, "{|") != null) return false;
+        var pos: usize = 0;
+        while (std.mem.indexOfScalarPos(u8, content_bytes, pos, '<')) |index| {
+            const tag = syntax.tagAt(content_bytes, index) orelse return false;
+            if (!tag.is("br") or tag.closing or tag.attrs.len != 0) return false;
+            pos = tag.end;
+        }
+        return true;
+    }
+
+    fn applyWikiRulesBorder(self: *Renderer, border: presentation_types.StyleBorder, rows: []Row) Error!void {
+        for (rows) |row| for (row.cells) |cell| {
+            if (cell.style_unresolved or cell.style_font_unresolved or cell.nested_table != null or
+                (if (cell.style) |cell_style| cell_style.border != null else false)) return;
+        };
+        for (rows) |*row| {
+            const cells = try self.a.dupe(Cell, row.cells);
+            for (cells) |*cell| {
+                var cell_style = cell.style orelse presentation_types.CellStyle{};
+                cell_style.border = border;
+                cell.style = cell_style;
+            }
+            row.cells = cells;
+        }
+    }
+
     fn htmlNestedCellAttributesWithStyles(tag: syntax.Tag, typed_styles: bool) bool {
         if (!htmlNestedAttributes(tag.attrs, if (typed_styles) &.{ "colspan", "rowspan", "style", "class", "bgcolor", "align" } else &.{ "colspan", "rowspan", "style", "align" })) return false;
         inline for (.{ "colspan", "rowspan" }) |name| {
@@ -53551,6 +53595,12 @@ pub const Renderer = struct {
         var has_caption = false;
         var multiple_captions = false;
         var recovered_html_caption = false;
+        // Without an external stylesheet, the active wiki row and cell
+        // attributes establish whether the legacy border has a competitor.
+        var rules_border = if (self.context.table_styles == null and self.context.text_paint_styles == null and
+            self.typed_table_depth == 1 and viewport == null and !resolved.unresolved and
+            resolved.block_viewport == null and resolved.float_viewport == null and resolved.principal_viewport == null)
+            repeatedWikiRulesBorder(opening, resolved.style) else null;
         var pos = start;
         var body_end = input.len;
         var completed_close: ?[]const u8 = null;
@@ -53567,6 +53617,8 @@ pub const Renderer = struct {
             const full_line = trim(structural_line);
             const html_row_close = if (nested_tables == 0) wikiTableCellBeforeHtmlRowClose(full_line) else null;
             const line = html_row_close orelse full_line;
+            if (rules_border != null and (html_row_close != null or structural_line.ptr != raw_line.ptr or
+                line.len == 0 or (line[0] != '|' and line[0] != '!'))) rules_border = null;
             pos = if (end < input.len) end + 1 else end;
             if (nested_tables == 0 and current != null and !caption_pending) {
                 if (wikiCellHtmlTableEnd(input, line_start)) |child_end| {
@@ -53618,6 +53670,7 @@ pub const Renderer = struct {
                         pos = @intFromPtr(line.ptr) - @intFromPtr(input.ptr) + 2;
                     break;
                 }
+                if (rules_border != null and trim(line[2..]).len != 0) rules_border = null;
                 const row_tag: syntax.Tag = .{ .name = "tr", .attrs = try self.wikiTableViewAttrs(line[2..]), .end = 0, .closing = false, .self_closing = false };
                 row_css_ancestors = try self.cssClassesWith(self.table_css_ancestor_classes, row_tag);
                 row_hidden = if (viewport != null) false else try self.htmlDisplayNone(row_tag);
@@ -53682,6 +53735,7 @@ pub const Renderer = struct {
                         wikiCellDelimiterWithScan(line, "||", offset, &cell_delimiter_scan, &cell_delimiter_no_more_nowiki_close) orelse line.len;
                     const physical = line[offset..split_at];
                     var content = try self.cellContent(physical);
+                    if (rules_border != null and !wikiRulesCellHasNoBorderOverride(content.attrs, content.text)) rules_border = null;
                     const tail_at = if (row_hidden or !wikiClassContains(physical, content.text)) null else wikiLiteralCellsSuffix(content.text);
                     const literal_tail = if (tail_at) |begin| content.text[begin..] else "";
                     const wiki_end = if (tail_at != null) @intFromPtr(literal_tail.ptr) - @intFromPtr(line.ptr) else split_at;
@@ -53900,6 +53954,10 @@ pub const Renderer = struct {
                 return self.containerUnavailableAt("generic_disclosure_eof_table_shape", source[opening_start..]);
         } else if (body_end == input.len) self.fallbacks.malformed_table = true;
         try self.resolveZeroRowspans(rows.items, 0);
+        if (rules_border) |border| {
+            if (completed_close != null and !self.truncated and !self.fallbacks.malformed_table and !hidden_rows and !has_caption and fostered.items.len == 0)
+                try self.applyWikiRulesBorder(border, rows.items);
+        }
         var geometry = legacyTableGeometry(opening) orelse TableGeometry{};
         if (resolved.width_specified) geometry.width = null;
         if (resolved.cell_spacing) |spacing| geometry.cell_spacing = spacing;
