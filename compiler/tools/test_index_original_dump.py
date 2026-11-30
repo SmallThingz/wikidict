@@ -62,6 +62,24 @@ class CountOnlyXmlFrames(unittest.TestCase):
                     counted = self.outcome(chunks, materialize=False, part_boundary=part)
                     self.assertEqual(materialized | {'frames': [None] * len(materialized['frames'])}, counted)
 
+    def test_feed_copies_complete_pages_at_hard_limit_and_target(self):
+        small = b'<page>x</page>'
+        large = b'<page>' + b'y' * 63 + b'</page>'
+        state = XmlFrames(80, 97, 'source')
+        self.assertEqual(list(state.feed(small)), [])
+        self.assertEqual(list(state.feed(small + large + small + b'tail')),
+                         [small * 2, large + small])
+        self.assertEqual(list(state.finish()), [b'tail'])
+        self.assertEqual(state.pages, 4)
+
+    def test_completed_pages_survive_unexpected_close_in_same_chunk(self):
+        page = b'<page>x</page>'
+        state = XmlFrames(80, 97, 'source')
+        with self.assertRaisesRegex(ValueError, 'Unexpected XML page close'):
+            list(state.feed(page * 2 + b'</page>'))
+        self.assertEqual(state.batch, page * 2)
+        self.assertEqual((state.pages, state.batch_size), (2, 2 * len(page)))
+
     def test_count_only_keeps_no_materialized_batch(self):
         state = XmlFrames(20, 100, 'source', materialize=False)
         for raw in (b'<page>a</page>', b'<page>b</page>', b'tail'):

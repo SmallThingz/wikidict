@@ -3942,31 +3942,41 @@ class XmlFrames:
         self.batch_size = 0
         return frame
 
+    def _append_completed(self, start, end):
+        if self.batch is not None and start < end:
+            self.batch.extend(memoryview(self.pending)[start:end])
+
     def feed(self, chunk):
         self.xml_bytes += len(chunk)
         opening, closing = b'<page>', b'</page>'
         scan = max(0, len(self.pending) - len(closing) + 1)
         self.pending.extend(chunk)
         consumed = 0
-        while (end := self.pending.find(closing, scan)) >= 0:
-            start = self.pending.find(opening, consumed, end)
-            if start < 0:
-                if self.part_boundary:
-                    raise SplitXmlPage(self.source)
-                raise ValueError(f'Unexpected XML page close: {self.source}')
-            cut = end + len(closing)
-            size = cut - consumed
-            if size > self.limit:
-                raise ValueError(f'XML page exceeds bounded Zstandard member: {self.source}')
-            if self.batch_size + size > self.limit:
-                yield self._take()
-            if self.batch is not None:
-                self.batch.extend(memoryview(self.pending)[consumed:cut])
-            self.batch_size += size
-            consumed = scan = cut
-            self.pages += 1
-            if self.batch_size >= self.target:
-                yield self._take()
+        batch_start = 0
+        try:
+            while (end := self.pending.find(closing, scan)) >= 0:
+                start = self.pending.find(opening, consumed, end)
+                if start < 0:
+                    if self.part_boundary:
+                        raise SplitXmlPage(self.source)
+                    raise ValueError(f'Unexpected XML page close: {self.source}')
+                cut = end + len(closing)
+                size = cut - consumed
+                if size > self.limit:
+                    raise ValueError(f'XML page exceeds bounded Zstandard member: {self.source}')
+                if self.batch_size + size > self.limit:
+                    self._append_completed(batch_start, consumed)
+                    batch_start = consumed
+                    yield self._take()
+                self.batch_size += size
+                consumed = scan = cut
+                self.pages += 1
+                if self.batch_size >= self.target:
+                    self._append_completed(batch_start, consumed)
+                    batch_start = consumed
+                    yield self._take()
+        finally:
+            self._append_completed(batch_start, consumed)
         del self.pending[:consumed]
         if len(self.pending) > self.limit:
             raise ValueError(f'Unterminated or oversized XML page: {self.source}')
