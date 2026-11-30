@@ -1333,6 +1333,7 @@ fn attachFigurePageObservationWithNah(a: std.mem.Allocator, codes: *encoder.blob
         };
     };
     const sizing_source = if (codes.figure_sizing) |*value| value else return;
+    sizing_source.inline_svg_axes = null;
     sizing_source.selected_default_thumbnails = null;
     sizing_source.default_thumbnail_page = if (namespace_id == 0 and sizing_source.default_thumbnail_file_fn != null) expanded else null;
     sizing_source.standalone_figure_caption = null;
@@ -1379,8 +1380,9 @@ fn attachFigurePageObservationWithNah(a: std.mem.Allocator, codes: *encoder.blob
         title, raw, expanded, selected_defaults);
     sizing_source.standalone_svg = observations.selectStandaloneSvg(namespaces, namespace_id, page_id, revision_id,
         title, raw, expanded, selected_defaults);
-    const table_root = try observations.selectTableRoot(a, namespaces, namespace_id, page_id, revision_id,
+    const table_selection = try observations.selectTableRootAndInlineSvgAxes(a, namespaces, namespace_id, page_id, revision_id,
         title, raw, expanded, selected_defaults);
+    const table_root = if (table_selection) |table| table.direction else null;
     if (table_root != null and sizing_source.table_containing_direction != null) return error.InvalidFigurePageObservations;
     const selected = try observations.select(a, namespaces, namespace_id, page_id, revision_id, title, raw, expanded,
         selected_defaults, defaults.defaults.default_thumbnail_width orelse return, .{
@@ -1411,6 +1413,7 @@ fn attachFigurePageObservationWithNah(a: std.mem.Allocator, codes: *encoder.blob
     if (prefix_table != null and (table_root != null or sizing_source.table_containing_direction != null))
         return error.InvalidFigurePageObservations;
     // Commit only after all selection and identity checks succeed.
+    if (table_selection) |table| sizing_source.inline_svg_axes = table.inline_svg_axes;
     if (table_root) |root| sizing_source.table_containing_direction = root
     else if (prefix_table) |root| sizing_source.table_containing_direction = root;
     if (sizing_source.table_containing_direction == null) {

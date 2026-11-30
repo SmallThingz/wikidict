@@ -6704,9 +6704,9 @@ pub const Book = struct {
         };
         return null;
     }
-    pub fn selectTableRoot(self: *const Book, a: A, ns: *const namespaces.Registry, namespace_id: i32,
+    fn matchingTableRoot(self: *const Book, ns: *const namespaces.Registry, namespace_id: i32,
         page_id: u64, revision_id: u64, title: []const u8, raw: []const u8, expanded: []const u8,
-        defaults_sha256: [32]u8) !?compiler.TableContainingDirectionSource
+        defaults_sha256: [32]u8) ?*const PreparedTableRoot
     {
         if (!std.mem.eql(u8, &self.namespace_sha256, &ns.source_sha256) or
             !std.mem.eql(u8, &self.defaults_sha256, &defaults_sha256)) return null;
@@ -6715,10 +6715,36 @@ pub const Book = struct {
             if (input.namespace_id != namespace_id or input.page_id != page_id or input.revision_id != revision_id or
                 !equal(input.title, title)) continue;
             if (!digestMatches(raw, input.raw_sha256) or !equal(expanded, input.source)) return null;
-            return try selectedTableRootAlloc(a, root, expanded);
+            return root;
         }
         return null;
     }
+
+    pub fn selectTableRoot(self: *const Book, a: A, ns: *const namespaces.Registry, namespace_id: i32,
+        page_id: u64, revision_id: u64, title: []const u8, raw: []const u8, expanded: []const u8,
+        defaults_sha256: [32]u8) !?compiler.TableContainingDirectionSource
+    {
+        const root = self.matchingTableRoot(ns, namespace_id, page_id, revision_id, title, raw, expanded, defaults_sha256) orelse return null;
+        return try selectedTableRootAlloc(a, root, expanded);
+    }
+
+    pub const TableRootSelection = struct {
+        direction: compiler.TableContainingDirectionSource,
+        inline_svg_axes: ?compiler.InlineSvgAxesIndex = null,
+    };
+
+    pub fn selectTableRootAndInlineSvgAxes(self: *const Book, a: A, ns: *const namespaces.Registry, namespace_id: i32,
+        page_id: u64, revision_id: u64, title: []const u8, raw: []const u8, expanded: []const u8,
+        defaults_sha256: [32]u8) A.Error!?TableRootSelection
+    {
+        const root = self.matchingTableRoot(ns, namespace_id, page_id, revision_id, title, raw, expanded, defaults_sha256) orelse return null;
+        const direction = try selectedTableRootAlloc(a, root, expanded);
+        const axes = if (ns.isCurrentTiFigureDefaults(defaults_sha256))
+            if (self.file_registry) |files| try prepareTiInlineSvgAxes(a, root.input, expanded, files) else null
+        else null;
+        return .{ .direction = direction, .inline_svg_axes = axes };
+    }
+
     pub fn selectPageStyles(self: *const Book, a: A, ns: *const namespaces.Registry, namespace_id: i32,
         page_id: u64, revision_id: u64, title: []const u8, raw: []const u8, expanded: []const u8,
         defaults_sha256: [32]u8, parent: *const profile.Profile) !?*const SelectedPageStyles
@@ -21302,6 +21328,112 @@ const PreparedTableRoot = struct {
     parent: ?struct { start: usize, end: usize },
     parent_container: ?TableRootParentContainer = null,
 };
+// The shared exact source and observed table contain 29 linked SVGs
+// with observed display and logical axes of 16 px. File metadata must
+// independently prove both axes for each of these exact operations.
+fn tiInlineSvgTable(input: RawTableRoot, expanded: []const u8) ?[]const u8 {
+    if (expanded.len > 4096) return null;
+    const source_start = input.source_table.start;
+    if (source_start >= expanded.len) return null;
+    const source_stop = std.mem.indexOfPos(u8, expanded, source_start, "\n|}") orelse return null;
+    const source_table = expanded[source_start .. source_stop + "\n|}".len];
+    if (!digestMatches(source_table, "b1099cd87ee100449fc0e0c443d41f422a201580bb8afbc95b427495a465206d")) return null;
+    const observed_start = input.observed_table.start;
+    if (observed_start >= input.response.len) return null;
+    const observed_stop = std.mem.indexOfPos(u8, input.response, observed_start, "</table>") orelse return null;
+    const observed_table = input.response[observed_start .. observed_stop + "</table>".len];
+    if (!digestMatches(observed_table, "0463037971b9189642d2fd5699b3326ad89e8ec79807bc5ff2398a15987393f0")) return null;
+    return source_table;
+}
+
+const inline_svg_markup = "[[Image:";
+
+fn tiInlineSvgToken(source: []const u8, start: usize) ?struct { token: []const u8, authored: []const u8 } {
+    const operation = source[start..][0..@min(source.len - start, 128)];
+    const close = std.mem.indexOf(u8, operation, "]]") orelse return null;
+    if (close <= inline_svg_markup.len) return null;
+    const body = operation[2..close];
+    if (std.mem.indexOfAny(u8, body, "[]\r\n") != null) return null;
+    const bar = std.mem.indexOfScalar(u8, body, '|') orelse return null;
+    if (bar <= "Image:".len) return null;
+    const options = body[bar + 1 ..];
+    if (!std.mem.startsWith(u8, options, "link=") or options.len == "link=".len or
+        std.mem.indexOfScalar(u8, options, '|') != null) return null;
+    return .{ .token = operation[0 .. close + 2], .authored = body[0..bar] };
+}
+
+const TiInlineSvgTokenOrder = struct {
+    source: []const u8,
+    occurrences: []const compiler.InlineSvgAxesIndex.Occurrence,
+
+    fn token(self: @This(), index: u8) []const u8 {
+        const entry = self.occurrences[index];
+        return self.source[entry.start..][0..entry.len];
+    }
+
+    fn less(self: @This(), left: u8, right: u8) bool {
+        return std.mem.order(u8, self.token(left), self.token(right)) == .lt;
+    }
+
+    fn sourceStart(self: @This(), order: []const u8, bytes: []const u8) ?u16 {
+        var lo: usize = 0;
+        var hi = order.len;
+        while (lo < hi) {
+            const mid = lo + (hi - lo) / 2;
+            const index = order[mid];
+            switch (std.mem.order(u8, self.token(index), bytes)) {
+                .lt => lo = mid + 1,
+                .gt => hi = mid,
+                .eq => return self.occurrences[index].start,
+            }
+        }
+        return null;
+    }
+};
+
+fn prepareTiInlineSvgAxes(a: A, input: RawTableRoot, expanded: []const u8, files: *const sizing.Registry) A.Error!?compiler.InlineSvgAxesIndex {
+    const table = tiInlineSvgTable(input, expanded) orelse return null;
+    const axes: encoder.presentation_types.FigureIntrinsicSize = .{ .width_px = 16, .height_px = 16 };
+    const table_start = input.source_table.start;
+    var occurrences: [29]compiler.InlineSvgAxesIndex.Occurrence = undefined;
+    var order: [occurrences.len]u8 = undefined;
+    var count: usize = 0;
+    var cursor: usize = 0;
+    while (std.mem.indexOfPos(u8, table, cursor, inline_svg_markup)) |start| {
+        if (count == occurrences.len) return null;
+        const part = tiInlineSvgToken(table, start) orelse return null;
+        const offset = std.math.cast(u16, table_start + start) orelse return null;
+        const len = std.math.cast(u8, part.token.len) orelse return null;
+        const file = (try files.observedInlineSvgFile(a, part.authored)) orelse return null;
+        if (!std.meta.eql(file.axes, axes)) return null;
+        occurrences[count] = .{ .start = offset, .len = len, .file = file.file };
+        order[count] = @intCast(count);
+        count += 1;
+        cursor = start + part.token.len;
+    }
+    if (count != occurrences.len) return null;
+
+    // Keep rendering's index in source order. Use a separate bounded order
+    // to compare token bytes without allocating a lookup table.
+    const tokens: TiInlineSvgTokenOrder = .{ .source = expanded, .occurrences = &occurrences };
+    std.mem.sort(u8, &order, tokens, TiInlineSvgTokenOrder.less);
+    for (order[0 .. order.len - 1], order[1..]) |left, right| {
+        if (equal(tokens.token(left), tokens.token(right))) return null;
+    }
+
+    // Scan the complete page once for duplicate byte occurrences, including
+    // source outside the table, even when the parser would ignore it.
+    cursor = 0;
+    while (std.mem.indexOfPos(u8, expanded, cursor, inline_svg_markup)) |start| {
+        cursor = start + inline_svg_markup.len;
+        const part = tiInlineSvgToken(expanded, start) orelse continue;
+        const expected = tokens.sourceStart(&order, part.token) orelse continue;
+        if (start != expected) return null;
+    }
+    return .{ .source = expanded, .axes = axes,
+        .occurrences = try a.dupe(compiler.InlineSvgAxesIndex.Occurrence, &occurrences) };
+}
+
 const TableRootSignature = struct { table: Inventory, row: Inventory, header: Inventory, text: []const u8 };
 fn sameTableRootSignature(left: TableRootSignature, right: TableRootSignature) bool {
     return sameSiblingAttributes(left.table, right.table) and sameSiblingAttributes(left.row, right.row) and
@@ -37172,4 +37304,107 @@ test "Tigrinya table ancestry consumes only a closed heading and complete indent
     const ascii = ":[1, 2]:";
     try std.testing.expectEqual(@as(?usize, ascii.len), tableDirectionNoteEnd(ascii, 1, true));
     try std.testing.expectEqual(@as(?usize, ascii.len), tableDirectionNoteEnd(ascii, 1, false));
+}
+
+test "Tigrinya indexed inline SVG axes on the checkout Sun fixture" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, @embedFile("testdata/ti-heading-owners/namespace-registry.tsv"));
+    defer ns.deinit();
+    var stream: std.Io.Reader = .fixed(@embedFile("testdata/ti-planet-table/sun-observations.json.gz"));
+    var inflater: std.compress.flate.Decompress = .init(&stream, .gzip, &.{});
+    const snapshot = try inflater.reader.allocRemaining(a, .limited(1024 * 1024));
+    try std.testing.expect(inflater.err == null and inflater.state == .end);
+    const doc = try std.json.parseFromSliceLeaky(Document, a, snapshot, .{});
+    const input = (doc.table_roots orelse return error.TestUnexpectedResult)[0];
+    const table = tiInlineSvgTable(input, input.source) orelse return error.TestUnexpectedResult;
+    const defaults = Testing.hash(@embedFile("testdata/ti-planet-table/figure-siteinfo.raw.json"));
+
+    // Use controlled Registry rows for the renderer regression. The fixture
+    // independently binds the original page, expanded operation and HTML.
+    const canonical_hygiea = "ፋይል:Hygiea symbol (fixed width).svg";
+    const requested_hygiea = "ፋይል:Hygiea astrological symbol (fixed width).svg";
+    var rows: [30]sizing.Record = undefined;
+    const fixture = struct {
+        fn file(name: []const u8) sizing.Record {
+            return .{ .canonical_file = name, .file_sha1 = "controlled-svg-version",
+                .file_timestamp = "2026-09-01T00:00:00Z", .original_width = 16, .original_height = 16,
+                .format = .thumbnail, .width_px = 16, .height_px = null,
+                .sizing = .requested_fit, .proof_kind = "controlled-validator-file-row" };
+        }
+        fn less(_: void, left: sizing.Record, right: sizing.Record) bool {
+            return std.mem.order(u8, left.canonical_file, right.canonical_file) == .lt;
+        }
+    };
+    rows[0] = fixture.file(canonical_hygiea);
+    var next: usize = 1;
+    var at: usize = 0;
+    while (std.mem.indexOfPos(u8, table, at, inline_svg_markup)) |start| {
+        const token = tiInlineSvgToken(table, start) orelse return error.TestUnexpectedResult;
+        try std.testing.expect(next < rows.len);
+        rows[next] = fixture.file(try ns.normalizeTitle(a, token.authored, 6, .any));
+        next += 1;
+        at = start + token.token.len;
+    }
+    try std.testing.expectEqual(rows.len, next);
+    std.mem.sort(sizing.Record, &rows, {}, fixture.less);
+    var resolved: [rows.len][]const u8 = undefined;
+    var bounds: [rows.len]std.meta.Elem(@FieldType(sizing.Registry, "height_bound_records")) = @splat(.svg_redundant_height);
+    var canonical: ?usize = null;
+    for (&rows, &resolved, 0..) |row, *target, i| {
+        target.* = if (equal(row.canonical_file, requested_hygiea)) canonical_hygiea else row.canonical_file;
+        if (equal(row.canonical_file, canonical_hygiea)) canonical = i;
+    }
+    var files: sizing.Registry = .{ .arena = std.heap.ArenaAllocator.init(a), .namespace_catalog = &ns,
+        .records = &rows, .file_authority = true, .resolved_files = &resolved, .height_bound_records = &bounds };
+    defer files.deinit();
+    var book = try Book.init(a, snapshot, &ns, &files, defaults, 250);
+    defer book.deinit();
+    const raw = @embedFile("testdata/ti-planet-table/sun.wikitext");
+    const selected = (try book.selectTableRootAndInlineSvgAxes(a, &ns, 0, 3311, 9248, "☉", raw, input.source, defaults)) orelse
+        return error.TestUnexpectedResult;
+    const index = selected.inline_svg_axes orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(usize, 29), index.occurrences.len);
+    try std.testing.expect(@FieldType(compiler.InlineSvgAxesIndex.Occurrence, "start") == u16);
+    try std.testing.expect(@FieldType(compiler.InlineSvgAxesIndex.Occurrence, "len") == u8);
+    try std.testing.expectEqual(@as(u32, 16), index.axes.width_px);
+    try std.testing.expectEqual(@as(u32, 16), index.axes.height_px);
+
+    const missing: compiler.MissingText = .untracked(input.source);
+    const projection: compiler.SourceElementProjection = .{ .original = missing, .prepared = input.source,
+        .copies = &.{.{ .original_start = 0, .prepared_start = 0, .len = input.source.len }} };
+    const binding: compiler.TableDirectionRangeBinding = .{ .projection = &projection, .owner = missing, .page_start = 0 };
+    const ctx: compiler.Context = .{ .title = input.title, .namespace_catalog = &ns,
+        .figure_sizing = .{ .ctx = &files, .resolve_fn = sizing.Registry.resolveWriter,
+            .resolve_canonical_file_fn = sizing.Registry.resolveCanonicalFile, .table_containing_direction = selected.direction,
+            .inline_svg_axes = index } };
+    var renderer: compiler.Renderer = .{ .a = a, .context = ctx,
+        .content_root = .parser_output, .table_direction_binding = binding };
+    const blocks = try renderer.renderBody(table);
+    const compiled = blocks[0].table orelse return error.TestUnexpectedResult;
+    var images: usize = 0;
+    var aliases: usize = 0;
+    for (compiled.rows) |row| for (row.cells) |cell| for (cell.spans) |span| if (span.image) |image| {
+        try std.testing.expectEqual(@as(?u32, 16), image.width_px);
+        try std.testing.expectEqual(@as(?u32, 16), image.height_px);
+        if (equal(image.file, ns.ofTitle(canonical_hygiea).text)) aliases += 1;
+        images += 1;
+    };
+    try std.testing.expectEqual(@as(usize, 29), images);
+    try std.testing.expectEqual(@as(usize, 1), aliases);
+
+    const icon = index.occurrences[0];
+    const token = index.source[icon.start..][0..icon.len];
+    try std.testing.expect(index.axesFor(token, icon.file) != null);
+    try std.testing.expect(index.axesFor(try a.dupe(u8, token), icon.file) == null);
+    const duplicated = try std.mem.concat(a, u8, &.{ input.source, "\n<nowiki>", token, "</nowiki>" });
+    try std.testing.expect((try prepareTiInlineSvgAxes(a, input, duplicated, &files)) == null);
+    const canonical_row = canonical orelse return error.TestUnexpectedResult;
+    const timestamp = rows[canonical_row].file_timestamp;
+    rows[canonical_row].file_timestamp = "2026-09-02T00:00:00Z";
+    try std.testing.expect((try prepareTiInlineSvgAxes(a, input, input.source, &files)) == null);
+    rows[canonical_row].file_timestamp = timestamp;
+    bounds[canonical_row] = .png;
+    try std.testing.expect((try prepareTiInlineSvgAxes(a, input, input.source, &files)) == null);
 }
