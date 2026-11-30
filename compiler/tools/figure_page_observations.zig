@@ -12895,6 +12895,28 @@ const SourceRootTableAnchor = struct {
     opening_start: usize, opening_end: usize, anchor_start: usize, anchor_end: usize,
     cell_ordinal: usize = 0, eligible: bool = false, actual_root: bool = false,
 };
+// A variable in a literal header color is part of its occurrence signature.
+// Keep its full spelling for comparison with the observed TH. The style
+// profile owns the cascade and resolution of this value.
+fn literalTableHeaderStyle(style: []const u8) bool {
+    var declarations = std.mem.splitScalar(u8, style, ';');
+    while (declarations.next()) |raw| {
+        const declaration = std.mem.trim(u8, raw, " ");
+        if (siblingLiteralAttribute("style", declaration)) continue;
+        const colon = std.mem.indexOfScalar(u8, declaration, ':') orelse return false;
+        if (!equal(std.mem.trim(u8, declaration[0..colon], " "), "background-color")) return false;
+        const value = std.mem.trim(u8, declaration[colon + 1 ..], " ");
+        if (!std.mem.startsWith(u8, value, "var(--") or value[value.len - 1] != ')') return false;
+        const comma = std.mem.indexOfScalar(u8, value, ',') orelse return false;
+        if (comma <= 6 or !std.ascii.isAlphabetic(value[6])) return false;
+        for (value[6..comma]) |byte| if (!std.ascii.isAlphanumeric(byte) and byte != '-') return false;
+        const color = std.mem.trim(u8, value[comma + 1 .. value.len - 1], " ");
+        if ((color.len != 4 and color.len != 7) or color[0] != '#') return false;
+        for (color[1..]) |byte| if (!std.ascii.isHex(byte)) return false;
+    }
+    return true;
+}
+
 fn rootTableAttributes(a: A, attrs: []const u8) !?Inventory {
     return rootTableAttributesIn(a, attrs, false);
 }
@@ -12904,6 +12926,10 @@ fn rootTableAttributesIn(a: A, attrs: []const u8, comptime header: bool) !?Inven
     const tag = syntax.tagAt(synthetic, 0) orelse return null;
     const parsed = inventory(a, tag) catch |err| switch (err) { error.OutOfMemory => return error.OutOfMemory, else => return null };
     for (parsed.attributes) |attribute| {
+        if (header and std.ascii.eqlIgnoreCase(attribute.name, "style")) {
+            if (!literalTableHeaderStyle(attribute.value)) return null;
+            continue;
+        }
         if (siblingLiteralAttribute(attribute.name, attribute.value)) continue;
         if (header and (std.ascii.eqlIgnoreCase(attribute.name, "colspan") or std.ascii.eqlIgnoreCase(attribute.name, "rowspan"))) {
             if (attribute.value.len == 0) return null;
@@ -12918,6 +12944,9 @@ fn rootTableAttributesIn(a: A, attrs: []const u8, comptime header: bool) !?Inven
     return parsed;
 }
 fn rootTableLiteralText(a: A, raw: []const u8) !?[]const u8 {
+    return rootTableLiteralTextIn(a, raw, false);
+}
+fn rootTableLiteralTextIn(a: A, raw: []const u8, comptime header: bool) !?[]const u8 {
     if (raw.len == 0 or raw.len > 4096 or std.mem.indexOfAny(u8, raw, "<>[]{}'\r\n\x00") != null) return null;
     const decoded = decodedAttribute(a, raw) catch |err| switch (err) { error.OutOfMemory => return error.OutOfMemory, else => return null };
     // This is an occurrence signature only. MediaWiki's literal typography
@@ -12932,7 +12961,11 @@ fn rootTableLiteralText(a: A, raw: []const u8) !?[]const u8 {
         } else { try signature.append(a, decoded[at]); at += 1; }
     }
     const normalized = try signature.toOwnedSlice(a);
-    for (normalized) |byte| {
+    for (normalized, 0..) |byte, i| {
+        // An internal label separator followed by a space is literal text in
+        // a TH. A leading indent or a scheme delimiter is outside this form.
+        if (header and byte == ':' and i > 0 and normalized[i - 1] != ' ' and
+            i + 2 < normalized.len and normalized[i + 1] == ' ') continue;
         if (byte >= 0x80 or std.ascii.isAlphabetic(byte) or std.mem.indexOfScalar(u8, " .,;!?()-", byte) != null) continue;
         return null;
     }
@@ -12941,7 +12974,7 @@ fn rootTableLiteralText(a: A, raw: []const u8) !?[]const u8 {
     while (points.nextCodepoint()) |point| if (point >= 0x80 and
         (point < 0xa0 or point == 0x2028 or point == 0x2029 or (point >= 0xfdd0 and point <= 0xfdef) or
             point & 0xffff == 0xfffe or point & 0xffff == 0xffff)) return null;
-    var words = std.mem.tokenizeAny(u8, normalized, " .,;!?()-");
+    var words = std.mem.tokenizeAny(u8, normalized, if (header) " .,:;!?()-" else " .,;!?()-");
     while (words.next()) |word| for ([_][]const u8{ "ISBN", "RFC", "PMID" }) |magic|
         if (word.len >= magic.len and std.ascii.eqlIgnoreCase(word[0..magic.len], magic)) return null;
     return normalized;
@@ -20955,19 +20988,32 @@ fn admittedTableDirectionRootAlloc(a: A, ns: *const namespaces.Registry, bytes: 
 pub const TableDirectionLocalParent = struct { opening: []const u8, tag: []const u8, attributes: []const profile.FigureObservedAttribute };
 // A source definition/example can start with one or two numeric references.
 // Only the complete indented note token is neutral to the ancestry scanner.
-fn tableDirectionNoteEnd(source: []const u8, at: usize) ?usize {
+fn tableDirectionNoteEnd(source: []const u8, at: usize, ethiopic: bool) ?usize {
     if (at == 0 or source[at - 1] != ':' or (at != 1 and source[at - 2] != '\n')) return null;
     var end = at + 1;
     while (end < source.len and std.ascii.isDigit(source[end])) : (end += 1) {}
     if (end == at + 1 or end - at > 10) return null;
-    if (std.mem.startsWith(u8, source[end..], ", ")) {
-        end += 2;
+    const ethiopic_pair = ethiopic and std.mem.startsWith(u8, source[end..], "፣ ");
+    const ascii_pair = std.mem.startsWith(u8, source[end..], ", ");
+    if (ethiopic_pair or ascii_pair) {
+        end += if (ethiopic_pair) @as(usize, "፣ ".len) else ", ".len;
         const second = end;
         while (end < source.len and std.ascii.isDigit(source[end])) : (end += 1) {}
         if (end == second or end - second > 9) return null;
     }
-    if (!std.mem.startsWith(u8, source[end..], "]:")) return null;
-    return end + 2;
+    if (!ethiopic_pair and std.mem.startsWith(u8, source[end..], "]:")) return end + 2;
+    if (ethiopic and !ascii_pair and std.mem.startsWith(u8, source[end..], "]፤")) return end + "]፤".len;
+    return null;
+}
+
+fn tableDirectionClosedTigrinyaHeading(line: []const u8) bool {
+    const opening = "==<div id=\"toc\" class=\"toccolours\" ><big><big><big> ";
+    const closing = " </big></big></big></div>==";
+    if (line.len <= opening.len + closing.len or !std.mem.startsWith(u8, line, opening) or
+        !std.mem.endsWith(u8, line, closing)) return false;
+    const label = line[opening.len .. line.len - closing.len];
+    for (label) |c| if (c < 0x80 and !std.ascii.isAlphanumeric(c) and c != ' ' and c != '-') return false;
+    return std.mem.trim(u8, label, " ").len != 0;
 }
 
 fn tableDirectionPlainHeading(line: []const u8) bool {
@@ -20983,6 +21029,7 @@ fn tableDirectionPlainHeading(line: []const u8) bool {
 }
 
 fn tableDirectionNoSourceStyles(a: A, ns: *const namespaces.Registry, source: []const u8) !bool {
+    const ethiopic = equal(ns.wiki, "tiwiktionary");
     var at: usize = 0;
     while (at < source.len) {
         if (std.mem.startsWith(u8, source[at..], "<!--")) {
@@ -20990,7 +21037,7 @@ fn tableDirectionNoSourceStyles(a: A, ns: *const namespaces.Registry, source: []
             continue;
         }
         if (source[at] == '[') {
-            if (tableDirectionNoteEnd(source, at)) |end| { at = end; continue; }
+            if (tableDirectionNoteEnd(source, at, ethiopic)) |end| { at = end; continue; }
             at = (try authoredElementLinkEnd(a, ns, source, at, 0)) orelse return false;
             continue;
         }
@@ -21025,6 +21072,7 @@ fn tableDirectionLocalParentsInnerAlloc(a: A, ns: *const namespaces.Registry, so
         if (!table.is("table") or table.closing or table.self_closing) return null;
     }
     if (!try tableDirectionNoSourceStyles(a, ns, source)) return null;
+    const ethiopic = equal(ns.wiki, "tiwiktionary");
     const Open = struct { tag: syntax.Tag, start: usize };
     var stack: [128]Open = undefined; var depth: usize = 0;
     var table_depths: [64]usize = undefined; var tables: usize = 0;
@@ -21040,6 +21088,11 @@ fn tableDirectionLocalParentsInnerAlloc(a: A, ns: *const namespaces.Registry, so
         if (at == 0 or source[at - 1] == '\n') {
             if (tables == 0 and depth == 0 and !bold and !italic and source[at] == '=') {
                 const eol = std.mem.indexOfScalarPos(u8, source, at, '\n') orelse return null;
+                if (ethiopic and tableDirectionClosedTigrinyaHeading(source[at..eol])) {
+                    at = eol + 1;
+                    after_heading = at;
+                    continue;
+                }
                 if (tableDirectionPlainHeading(source[at..eol])) after_heading = eol + 1;
             }
             var begin = at;
@@ -21061,7 +21114,7 @@ fn tableDirectionLocalParentsInnerAlloc(a: A, ns: *const namespaces.Registry, so
             }
         }
         if (source[at] == '[') {
-            if (tableDirectionNoteEnd(source, at)) |end| { at = end; continue; }
+            if (tableDirectionNoteEnd(source, at, ethiopic)) |end| { at = end; continue; }
             const end = (try authoredElementLinkEnd(a, ns, source, at, 0)) orelse return null;
             if (end > opening_start) return null;
             at = end; continue;
@@ -21272,7 +21325,7 @@ fn sourceTableRootSignature(a: A, source: []const u8, at: usize) !?TableRootSign
     if (!std.mem.startsWith(u8, header, "!") or std.mem.startsWith(u8, header, "!!")) return null;
     const split = std.mem.indexOfScalar(u8, header, '|') orelse return null;
     const attributes = (try rootTableAttributesIn(a, header[1..split], true)) orelse return null;
-    const text = (try rootTableLiteralText(a, std.mem.trim(u8, header[split + 1..], " \t\r"))) orelse return null;
+    const text = (try rootTableLiteralTextIn(a, std.mem.trim(u8, header[split + 1..], " \t\r"), true)) orelse return null;
     return .{ .table = table, .row = row, .header = attributes, .text = text };
 }
 fn observedTableRootSignature(a: A, html: []const u8, nodes: []const ObservedSiblingNode, index: usize) !?TableRootSignature {
@@ -21285,7 +21338,7 @@ fn observedTableRootSignature(a: A, html: []const u8, nodes: []const ObservedSib
     const header = nodes[row.first_child orelse return null];
     if (!header.tag.is("th") or header.first_child != null) return null;
     const end = header.inner_end orelse return null;
-    const text = (try rootTableLiteralText(a, std.mem.trim(u8, html[header.tag.end..end], " \t\r\n"))) orelse return null;
+    const text = (try rootTableLiteralTextIn(a, std.mem.trim(u8, html[header.tag.end..end], " \t\r\n"), true)) orelse return null;
     return .{ .table = table.attributes, .row = row.attributes, .header = header.attributes, .text = text };
 }
 fn literalTableRootParent(attributes: Inventory) bool {
@@ -21380,8 +21433,8 @@ fn preparedTableRootAlloc(a: A, ns: *const namespaces.Registry, input: RawTableR
     const root_start = outer.root_start orelse return invalid;
     const root_open_end = outer.root_open_end orelse return invalid;
     const prefix = @import("page_language_prefix.zig");
-    const swati = equal(ns.wiki, "sswiktionary");
-    const root = if (equal(ns.wiki, "yiwiktionary") or swati) selected: {
+    const uneditable_root_section = equal(ns.wiki, "sswiktionary") or equal(ns.wiki, "tiwiktionary");
+    const root = if (equal(ns.wiki, "yiwiktionary") or uneditable_root_section) selected: {
         _ = prefix.parseCurrentTableWmf6Alloc(a, input.response[0..root_open_end],
             input.page_id, input.revision_id, input.title, ns.wiki) catch |err| switch (err) { error.OutOfMemory => return err, else => return invalid };
         break :selected try admittedTableDirectionRootAlloc(a, ns, input.response, outer, input.styles);
@@ -21410,7 +21463,7 @@ fn preparedTableRootAlloc(a: A, ns: *const namespaces.Registry, input: RawTableR
             if (!tag.closing) {
                 if (tag.is("style") or tag.is("base")) return invalid;
                 const inv = try outerInventory(a, tag);
-                if (tag.is("link") and (part.ptr != body.ptr or !tableRootCategoryLink(inv))) return invalid;
+                if (tag.is("link") and (part.ptr != body.ptr or (!tableRootCategoryLink(inv) and !tableRootTigrinyaBannerCategory(ns, input.source, inv)))) return invalid;
                 if (profile.Profile.hasClass(inv.get("class") orelse "", "mw-parser-output") and
                     !(part.ptr == body.ptr and at == 0)) return invalid;
                 if (tag.is("script")) { at = try outerRawTextEnd(part, tag); continue; }
@@ -21480,9 +21533,9 @@ fn preparedTableRootAlloc(a: A, ns: *const namespaces.Registry, input: RawTableR
         if (section_parent >= nodes.items.len or section_count == section_path.len) return invalid;
         const node = nodes.items[section_parent];
         if (!node.tag.is("section")) return invalid;
-        // Parsoid can wrap a transcluded SS heading in an uneditable section.
+        // Parsoid wraps transcluded Swati and Tigrinya headings in uneditable sections.
         // Only a direct parser-root child with the existing structural inventory qualifies.
-        if (swati and node.parent == 0 and equal(node.attributes.get("data-mw-section-id") orelse "", "-1")) {
+        if (uneditable_root_section and node.parent == 0 and equal(node.attributes.get("data-mw-section-id") orelse "", "-1")) {
             if (node.attributes.attributes.len != 3 or node.attributes.get("aria-labelledby") == null) return invalid;
             try currentLiteralSection(node.attributes);
         } else if (!tableRootGeneratedSection(node.attributes)) return invalid;
@@ -21812,6 +21865,35 @@ test "actual FR table placement projection preserves complete two owner bodies a
 
 // Parsoid category metadata is not a stylesheet. No other LINK relation or
 // additional attribute is admitted by this finite selected-table body contract.
+// The TI multilingual banner emits its category on the transclusion's first
+// node. It can identify an inert category LINK only inside the parser output.
+fn tableRootTigrinyaBannerCategory(ns: *const namespaces.Registry, source: []const u8, inv: Inventory) bool {
+    if (inv.attributes.len != 6 or !equal(ns.wiki, "tiwiktionary") or
+        !equal(inv.get("rel") orelse return false, "mw:PageProp/Category") or
+        !equal(inv.get("typeof") orelse return false, "mw:Transclusion")) return false;
+    const about = inv.get("about") orelse return false;
+    if (about.len <= 4 or !std.mem.startsWith(u8, about, "#mwt")) return false;
+    for (about[4..]) |c| if (!std.ascii.isDigit(c)) return false;
+    const id = inv.get("id") orelse return false;
+    if (id.len <= 2 or !std.mem.startsWith(u8, id, "mw")) return false;
+    for (id[2..]) |c| if (!std.ascii.isAlphanumeric(c) and c != '_' and c != '-') return false;
+    const metadata = "{\"parts\":[{\"template\":{\"target\":{\"wt\":\"-mul-\",\"href\":\"./ሞደል:-mul-\"},\"params\":{},\"i\":0}}]}";
+    if (!equal(inv.get("data-mw") orelse return false, metadata)) return false;
+
+    const href = inv.get("href") orelse return false;
+    if (!std.mem.startsWith(u8, href, "./") or !std.mem.startsWith(u8, source, "[[")) return false;
+    const line_end = std.mem.indexOfScalar(u8, source, '\n') orelse return false;
+    const suffix = "]]__NOEDITSECTION__";
+    if (line_end <= 2 + suffix.len or !std.mem.endsWith(u8, source[0..line_end], suffix)) return false;
+    const authored = ns.ofTitle(source[2 .. line_end - suffix.len]);
+    const captured = ns.ofTitle(href[2..]);
+    if (authored.id != 14 or captured.id != 14 or authored.text.len == 0 or
+        !equal(authored.text, captured.text) or std.mem.indexOfAny(u8, authored.text, "[]{}|#<>\r\n\t") != null) return false;
+    const following = source[line_end + 1 ..];
+    const end = std.mem.indexOfScalar(u8, following, '\n') orelse following.len;
+    return tableDirectionClosedTigrinyaHeading(following[0..end]);
+}
+
 fn tableRootCategoryLink(inventory_value: Inventory) bool {
     const href = inventory_value.get("href") orelse return false;
     if (!equal(inventory_value.get("rel") orelse "", "mw:PageProp/Category") or
@@ -36995,4 +37077,99 @@ test "ID WMF6 root font selection keeps exact namespace article and legacy defau
     const hu = @embedFile("testdata/selected-get-wmf6-01/hu.prefix.html");
     const prefix = @import("page_language_prefix.zig");
     try std.testing.expectError(error.InvalidPageLanguagePrefix, prefix.parseSelectedGetOldidAlloc(a, hu, 609, 3518053, 0, "víz", "huwiktionary"));
+}
+
+test "Tigrinya Sun joins its authored planet table to the two observed sections" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, @embedFile("testdata/ti-heading-owners/namespace-registry.tsv"));
+    defer ns.deinit();
+
+    var compressed: std.Io.Reader = .fixed(@embedFile("testdata/ti-planet-table/sun-observations.json.gz"));
+    var inflater: std.compress.flate.Decompress = .init(&compressed, .gzip, &.{});
+    const snapshot = try inflater.reader.allocRemaining(a, .limited(1024 * 1024));
+    try std.testing.expect(inflater.err == null and inflater.state == .end);
+    const doc = try std.json.parseFromSliceLeaky(Document, a, snapshot, .{ .allocate = .alloc_always });
+    const roots = doc.table_roots orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(usize, 1), roots.len);
+    const category_start = std.mem.indexOf(u8, roots[0].response, "<link rel=\"mw:PageProp/Category\"") orelse return error.TestUnexpectedResult;
+    const category_tag = syntax.tagAt(roots[0].response, category_start) orelse return error.TestUnexpectedResult;
+    const category = roots[0].response[category_start..category_tag.end];
+    const attributes = try outerInventory(a, category_tag);
+    try std.testing.expect(tableRootTigrinyaBannerCategory(&ns, roots[0].source, attributes));
+    var foreign = ns;
+    foreign.wiki = "sswiktionary";
+    try std.testing.expect(!tableRootTigrinyaBannerCategory(&foreign, roots[0].source, attributes));
+    try std.testing.expect(!tableRootTigrinyaBannerCategory(&ns, "[[Category:Other]]__NOEDITSECTION__\n", attributes));
+    for ([_][2][]const u8{
+        .{ "mw:PageProp/Category", "mw:PageProp/Category stylesheet" },
+        .{ "./መደብ:", "./ሞደል:" },
+        .{ "./መደብ:", "https://example.org/መደብ:" },
+        .{ "#mwt1", "#mwt?" },
+        .{ "mw:Transclusion", "mw:Extension" },
+        .{ "\"params\":{}", "\"params\":{\"1\":{}}" },
+        .{ " data-mw=", " style=\"display:block\" data-mw=" },
+    }) |mutation| {
+        try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, category, mutation[0]));
+        const changed = try std.mem.replaceOwned(u8, a, category, mutation[0], mutation[1]);
+        const tag = syntax.tagAt(changed, 0) orelse return error.TestUnexpectedResult;
+        try std.testing.expect(!tableRootTigrinyaBannerCategory(&ns, roots[0].source, try outerInventory(a, tag)));
+    }
+    const header = "! style=\"background-color: var(--paper, #f1f4fd);color:inherit\" | Bodies: signs";
+    const table = try std.mem.concat(a, u8, &.{ "{|\n", header, "\n|}\n" });
+    const signature = (try sourceTableRootSignature(a, table, 0)) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("Bodies: signs", signature.text);
+    try std.testing.expectEqualStrings("background-color: var(--paper, #f1f4fd);color:inherit", signature.header.get("style").?);
+    for ([_][2][]const u8{
+        .{ "--paper", "--x)" }, .{ "#f1f4fd", "url(x)" }, .{ "#f1f4fd", "#f1Z" },
+        .{ "color:inherit", "color:url(x)" }, .{ "Bodies: signs", "https://site" },
+        .{ "Bodies: signs", ": label" }, .{ "Bodies: signs", "Bodies: ISBN １２" },
+    }) |mutation| {
+        const changed = try std.mem.replaceOwned(u8, a, table, mutation[0], mutation[1]);
+        try std.testing.expect((try sourceTableRootSignature(a, changed, 0)) == null);
+    }
+    var files = try Testing.registry(a, &ns, doc);
+    defer files.deinit();
+    const defaults = Testing.hash(@embedFile("testdata/ti-planet-table/figure-siteinfo.raw.json"));
+    var book = try Book.init(a, snapshot, &ns, &files, defaults, 250);
+    defer book.deinit();
+    const raw = @embedFile("testdata/ti-planet-table/sun.wikitext");
+    const expanded = roots[0].source;
+    const offset = roots[0].source_table.start;
+    const selected = (try book.selectTableRoot(a, &ns, 0, 3311, 9248, "☉", raw, expanded, defaults)) orelse return error.TestUnexpectedResult;
+    const observation = (try selected.observe(selected.context, a, expanded, offset)) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(usize, 1), observation.parents.len);
+    try std.testing.expectEqualStrings("<div align=\"center\">", observation.parents[0]);
+    try std.testing.expectEqual(@as(usize, 1), observation.contexts.len);
+    const ctx = observation.contexts[0];
+    const div = ctx.nodes[ctx.nodes[ctx.table].parent.?];
+    const near = ctx.nodes[div.parent.?];
+    const far = ctx.nodes[near.parent.?];
+    try std.testing.expectEqualStrings("section", near.tag);
+    try std.testing.expectEqualStrings("section", far.tag);
+    try std.testing.expectEqual(@as(?u32, ctx.root), far.parent);
+    try std.testing.expect((try book.selectTableRoot(a, &ns, 0, 3311, 9249, "☉", raw, expanded, defaults)) == null);
+    try std.testing.expect((try selected.observe(selected.context, a, expanded, offset + 1)) == null);
+}
+
+test "Tigrinya table ancestry consumes only a closed heading and complete indented reference" {
+    const heading = "==<div id=\"toc\" class=\"toccolours\" ><big><big><big> ዓለም-ለኻዊ </big></big></big></div>==";
+    try std.testing.expect(tableDirectionClosedTigrinyaHeading(heading));
+    for ([_][]const u8{
+        "==<div id=\"toc\" class=\"toccolours\" ><big><big><big> ''ዓለም'' </big></big></big></div>==",
+        "==<div id=\"toc\" class=\"toccolours\" ><big><big><big> __NOTOC__ </big></big></big></div>==",
+        "==<div id=\"toc\" class=\"toccolours\" ><big><big dir=\"rtl\"><big> ዓለም </big></big></big></div>==",
+        "==<div id=\"toc\" class=\"toccolours\" ><big><big><big> ዓለም </big></big></div>==",
+    }) |invalid_heading| try std.testing.expect(!tableDirectionClosedTigrinyaHeading(invalid_heading));
+
+    for ([_][]const u8{ ":[1]፤", ":[1፣ 2]፤" }) |marker| {
+        try std.testing.expectEqual(@as(?usize, marker.len), tableDirectionNoteEnd(marker, 1, true));
+        try std.testing.expect(tableDirectionNoteEnd(marker, 1, false) == null);
+    }
+    for ([_][]const u8{ ":[1, 2]፤", ":[1፣ 2]:", ":[1፣2]፤", ":[1፣ x]፤", ":[1234567890]፤" }) |bad|
+        try std.testing.expect(tableDirectionNoteEnd(bad, 1, true) == null);
+    const ascii = ":[1, 2]:";
+    try std.testing.expectEqual(@as(?usize, ascii.len), tableDirectionNoteEnd(ascii, 1, true));
+    try std.testing.expectEqual(@as(?usize, ascii.len), tableDirectionNoteEnd(ascii, 1, false));
 }
