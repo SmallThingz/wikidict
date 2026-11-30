@@ -596,6 +596,8 @@ Set `EDITION_DIR` to the edition's dated output directory containing `complete.j
 and `languages.tsv`. A build with `--out data/dictionaries` writes to
 `data/dictionaries/<wiki>/<dump-date>/`.
 
+The October 2026 [build ledger](compiler/docs/wiktionary-builds.tsv) tracks all 198 editions from smallest to largest by compressed dump size. The [compiled languages](compiler/docs/compiled-languages.tsv) list records each complete build. The [zero-error editions](compiler/docs/compiled-editions.tsv) list gives the all-entry verification scope and publication hash, including which editions had no lexical entries.
+
 For the locally built October 2026 corpus, `data/corpus-campaign-current01/local-editions.tsv`
 lists each edition's status, output directory relative to the checkout, and SHA-256
 of `complete.json`. Use a `built` row to read entries. An `empty` row has a complete
