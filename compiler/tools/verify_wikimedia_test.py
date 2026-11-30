@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
+import urllib.parse
 from email.utils import formatdate
 from unittest import mock
 from types import SimpleNamespace
@@ -43,6 +44,22 @@ class VerifyWikimediaTest(unittest.TestCase):
             clock.return_value += 45
             self.assertEqual(api.call(title='second'), {'ok': 1})
             self.assertEqual(fetch.call_count, 3)
+
+    def test_api_language_scopes_expansion_parsing_and_cached_results(self):
+        endpoint = 'https://example.invalid/api'
+        with mock.patch('verify_wikimedia.urllib.request.urlopen',
+                        side_effect=lambda *args, **kwargs: self.api_response({'parse': {}})) as fetch:
+            for language in ('fy', 'en', None):
+                api = API(endpoint, self.root, 0, 2, 'offline-test', language)
+                for action in ('expandtemplates', 'parse'):
+                    api.call(action=action, title='hûn')
+                    params = urllib.parse.parse_qs(fetch.call_args.args[0].data.decode())
+                    self.assertEqual(params.get('uselang'), [language] if language else None)
+            api.call(action='query', titles='hûn')
+            self.assertNotIn('uselang', urllib.parse.parse_qs(fetch.call_args.args[0].data.decode()))
+            english = API(endpoint, self.root, 0, 2, 'offline-test')
+            english.call(action='parse', title='hûn')
+            self.assertEqual(fetch.call_count, 7)
 
     @staticmethod
     def api_response(data, headers=None):
@@ -295,6 +312,44 @@ class VerifyWikimediaTest(unittest.TestCase):
         self.assertEqual(a[1]['word99']['ordinal'], 99)
         self.assertEqual(a[2]['Module:M'], 202)
         self.assertTrue(any(p['ordinal'] > 50 for p in a[0]))
+
+    def test_corpus_only_uses_local_titles_and_refuses_empty_coverage(self):
+        from verify_wikimedia import main
+
+        title = 'hûn'
+        source = '[[hûn]]'
+        raw = source.encode()
+        dump = self.root / 'dump.xml'
+        dump.write_bytes(raw)
+        (self.root / 'manifest.jsonl').write_text('')
+        index = self.root / 'page-index.tsv'
+        index.write_text(f'0\t{len(raw)}\t{title}\t\t1643\t155355\tdate\tuser\twikitext\t0\t1\t0\n')
+        for samples, titles, expected_count, expected_missing, status in [
+            (1, [title, title], 1, [], 0),
+            (0, [title], 1, [], 0),
+            (1, ['absent'], 1, ['absent'], 1),
+            (0, [], 0, [], 1),
+        ]:
+            with self.subTest(samples=samples, titles=titles):
+                report = self.root / f'report-{samples}-{len(titles)}'
+                argv = ['verify_wikimedia', '--corpus-only', '--uselang', 'fy', '--endpoint', 'https://fy.example.invalid/w/api.php',
+                        '--root', str(self.root), '--dump', str(dump), '--worker', str(dump),
+                        '--report', str(report), '--samples', str(samples)]
+                for requested in titles:
+                    argv.extend(['--title', requested])
+                with mock.patch.object(sys, 'argv', argv), mock.patch('verify_wikimedia.API') as api, \
+                        mock.patch('verify_wikimedia.NativeWorker') as worker, mock.patch('builtins.print'):
+                    worker.return_value.expand.return_value = (source, '')
+                    api.return_value.call.return_value = {'expandtemplates': {'wikitext': source}}
+                    self.assertEqual(main(), status)
+                    self.assertEqual(worker.return_value.expand.call_count, expected_count)
+                    self.assertEqual(api.return_value.call.call_count, expected_count)
+                result = json.loads((report / 'report.json').read_text())
+                self.assertEqual(result['requested_titles'], list(dict.fromkeys(titles)))
+                self.assertEqual(result['missing_targets'], expected_missing)
+                self.assertEqual([case['page']['title'] for case in result['results']], [title] * expected_count)
+                self.assertTrue(result['corpus_only'])
+                self.assertEqual(result['api_language'], 'fy')
 
     def test_mixed_revision_size_proofs_preserve_raw_coordinates(self):
         index = self.root / 'index'

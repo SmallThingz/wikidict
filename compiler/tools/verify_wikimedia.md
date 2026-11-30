@@ -10,6 +10,8 @@ python -B tools/verify_wikimedia.py \
   --report data/wikimedia-check --samples 32 --seed 20260922
 ```
 
+For another edition, pass its Action API URL with `--endpoint` and select `--corpus-only`. The API uses the endpoint’s default interface language unless you select one with `--uselang`, for example `--uselang fy`. This mode compares the edition’s sampled pages and any `--title` entries. A title selected both ways is compared once. Missing requested titles and empty selections leave the run unverified.
+
 Use a new report directory for each run. `--cache PATH` reuses recorded API responses, including their timestamps. The checker honors `Retry-After` across all cases in a run, including HTTP 200 responses with a `maxlag` error. When more than 30 seconds remain, it records uncached comparisons as deferred and continues with local and cached evidence. The report preserves the failure for each affected case. Exit zero means every selected case passed. Run `python -B tools/verify_wikimedia_test.py` for offline protocol, sampling, normalization and classification tests.
 
 Exact expanded text is checked first. Differences are compared as rendered DOM tokens, including whitespace, attributes and categories. The presentation oracle parses the original page source: reparsing the output of `expandtemplates` can introduce fragment-context tracking categories. Unresolved local template syntax cannot receive a rendered-equivalence pass because the remote parser might repair it.
