@@ -1,0 +1,87 @@
+{
+  "schema": "wikidict.zu-linked-owner-fixtures.v2",
+  "edition": "zuwiktionary",
+  "date": "20261001",
+  "source": {
+    "locator": "zuwiktionary-20261001-pages-meta-current.xml.bz2",
+    "bytes": 371060,
+    "sha256": "33525bd2e00a05cefd03e4b3b9be43f314a55810d69a97501c002eb59689c39a"
+  },
+  "fixtures": {
+    "pes.wikitext": {
+      "title": "pes",
+      "namespace": 0,
+      "page_id": 3523,
+      "revision_id": 12529,
+      "bytes": 223,
+      "sha256": "04763eeff7e6fb5cfb4cdf6791e50bbfdf454849ec663aae33b97bf0c6406f4a"
+    },
+    "hebrew.wikitext": {
+      "title": "אפרטהייד",
+      "namespace": 0,
+      "page_id": 4020,
+      "revision_id": 13240,
+      "bytes": 156,
+      "sha256": "db124de74c3be6a0152b9a8ae3fcb0f16b4753f64d67d6c7cc948e115c6b9b1e"
+    },
+    "hak.wikitext": {
+      "title": "hak",
+      "namespace": 0,
+      "page_id": 4652,
+      "revision_id": 14374,
+      "bytes": 99,
+      "sha256": "bb63c7bacf3f1b74702bb7d899d2511681786321732d1464bad5c2d25150bf04"
+    },
+    "sa.wikitext": {
+      "title": "sa",
+      "namespace": 0,
+      "page_id": 4653,
+      "revision_id": 14375,
+      "bytes": 100,
+      "sha256": "d927fae763188982a9125fae6d06f2a4b14a4f6464cf098c7c4084f25dc63001"
+    }
+  },
+  "capabilities": {
+    "derived-namespace-registry.tsv": {
+      "bytes": 268,
+      "sha256": "4f996578fbb010f5676fe40525e36029ecb56a57d6bb5d537ba8baa5291045a6",
+      "scope": "Derived isolated capability: wiki, language, main/Template/Category names and case agree with dump siteinfo. Three-row subset, roles/reasons and other flags are test choices, not original namespace-registry bytes or complete site configuration."
+    },
+    "controlled-language-registry.tsv": {
+      "bytes": 126,
+      "sha256": "8b2e0ca9894f3453ab70beb685153763ab8b333e27a7b63e5f2248f28eb20251",
+      "scope": "Constructed isolated capability: cs/sk/he/diq/hak/en/zu resolver rows test exact registered-code ownership and conflicts. No original language-registry recovery, category-to-ISO inference or global alias grant."
+    },
+    "controlled-interwiki-map.tsv": {
+      "bytes": 257,
+      "sha256": "d4566fad7d8aede6424ed4be6f37f29680ef507631d4a6c7957e65d3677eaffd",
+      "scope": "Constructed isolated capability: language flags, magic and cs/sk/he/diq/en HTTPS destination templates test unchanged normal renderer output only. Not the original interwiki map; XML does not establish these URLs."
+    }
+  },
+  "original_auxiliaries": {
+    "status": "UNHELD",
+    "recorded_metadata": {
+      "locator": "edition-pilot/zuwiktionary/complete.json",
+      "bytes": 76030,
+      "sha256": "5f31c03f6363818c91441af5ae4b4ce251c04b7d216fec3d0cb88c5ddbdd39b4"
+    },
+    "sha256": {
+      "language-registry.tsv": "6bf6a150ccba2d5a31844dd668e3224722d14504513a04b9ebf41260985782d8",
+      "namespace-registry.tsv": "b90652dd5d31764d727a7b87f0fb7d7d635ebf7d5950e36da60d0888af9e4fd8",
+      "interwiki-map.tsv": "dd125fc1255531045efc17000754915f6c9933b4f4354626890bec90cbb105cf"
+    },
+    "scope": "Recorded original hash facts only. The three capability fixtures above do not replace or authenticate these unheld bodies."
+  },
+  "construction": {
+    "pages": "Original revision/text UTF-8 bytes with XML entity decoding only; no template expansion or fallback reconstruction.",
+    "controls": "Explicit mutations of these source bytes and isolated capabilities. They are not additional original pages or normal captures.",
+    "declaration": "Self-link target equals page title and displayed code matches the registered declaration. Hebrew bold niqqud is preserved independently; hak and sa declare diq. Categories do not choose the language."
+  },
+  "scope": {
+    "original_pages": 4,
+    "expected_language_records": 5,
+    "source_owner_grammar": "ZU-only paired literal H2/Ibizo/declaration with a closed direct-definition region and optional category tail. Both root observations, clean full-region provenance, blank first prefixes, known-support veto and ownership conflict checks are required. Only a newly supplied owner gains the sibling non-inheritance fence.",
+    "generated_link_negative": "Malformed token=diq/argument=diq provenance refusal only; valid generated-range overlap is not covered. Separate in-bounds missing-dependency overlap is a distinct control.",
+    "limits": "Four-page source-owner and controlled-capability scope only. No original normal URL-map, current normal-capture, runtime qualification or whole-edition credit; other ZU regions remain outside this fixture set."
+  }
+}

@@ -78380,3 +78380,257 @@ test "IU dated owner requires clean singleton root and isolates an unowned peer"
     const other=GaHtmlLanguageBoundaryFixture.requiredEntry(io,a,output,"Unclassified","peer") catch |err| { std.debug.print("IU missing unowned peer: {s}\n", .{@errorName(err)}); return err; };
     try std.testing.expectEqual(@as(usize,1),GaHtmlLanguageBoundaryFixture.targetCount(other,"unowned-target"));
 }
+
+
+// The page bytes are verbatim original XML. These small namespace, language,
+// and interwiki inputs are explicitly isolated capabilities, not the unheld
+// original auxiliary TSVs. Real URL-map/whole-edition authority is unclaimed.
+const ZuLinkedOwnerTest = struct {
+    const Access = encoder.blob_builder.ZuluLinkedOwnerTestAccess;
+    const ns_source = @embedFile("testdata/zu-linked-owner/derived-namespace-registry.tsv");
+    const registry_source = @embedFile("testdata/zu-linked-owner/controlled-language-registry.tsv");
+    const interwiki_source = @embedFile("testdata/zu-linked-owner/controlled-interwiki-map.tsv");
+    const pes = @embedFile("testdata/zu-linked-owner/pes.wikitext");
+    const hebrew = @embedFile("testdata/zu-linked-owner/hebrew.wikitext");
+    const hak = @embedFile("testdata/zu-linked-owner/hak.wikitext");
+    const sa = @embedFile("testdata/zu-linked-owner/sa.wikitext");
+
+    fn load(io: std.Io, a: std.mem.Allocator, root: []const u8, ns: *namespace_registry.Registry) !language_registry.Registry {
+        try DvShyOwnerTest.file(io, a, root, "manifest.jsonl", "");
+        try DvShyOwnerTest.file(io, a, root, "language-registry.tsv", registry_source);
+        return loadLanguageRegistry(io, a, root, ns);
+    }
+    fn absent(io: std.Io, a: std.mem.Allocator, output: []const u8, heading: []const u8, title: []const u8) !void {
+        const found = GaHtmlLanguageBoundaryFixture.entry(io, a, output, heading, title) catch |err| switch (err) {
+            error.FileNotFound => return,
+            else => return err,
+        };
+        try std.testing.expect(found == null);
+    }
+    fn prepare(a: std.mem.Allocator, codes: encoder.blob_builder.LanguageCodes, title: []const u8,
+        raw: []const u8, body: []const u8) !encoder.blob_builder.PreparedPage
+    {
+        var page: encoder.blob_builder.PreparedPage = .{ .ns = .{ .id = 0, .kind = .language }, .title = title };
+        try page.compileWithPhasesAndRoot(a, codes, body, raw, null, null, null, null, .parser_output);
+        return page;
+    }
+    fn unowned(page: encoder.blob_builder.PreparedPage) !void {
+        try std.testing.expect(page.records.items.len != 0);
+        for (page.records.items) |record| {
+            try std.testing.expectEqualStrings("", record.language_code);
+            try std.testing.expectEqualStrings("Unclassified", record.key);
+        }
+    }
+    fn entry(a: std.mem.Allocator, page: encoder.blob_builder.PreparedPage, code: []const u8) !encoder.presentation_types.Entry {
+        var selected: ?encoder.presentation_types.Entry = null;
+        for (page.records.items) |record| if (std.mem.eql(u8, record.language_code, code)) {
+            try std.testing.expect(selected == null);
+            selected = (try encoder.presentation_codec.decodeAlloc(a, record.payload, record.title, .language,
+                .{ .heading = record.key, .code = record.language_code })).entry;
+        };
+        return selected orelse error.MissingExpectedZuluOwner;
+    }
+    fn noCode(page: encoder.blob_builder.PreparedPage, code: []const u8) !void {
+        for (page.records.items) |record| try std.testing.expect(!std.mem.eql(u8, record.language_code, code));
+    }
+    fn direct(codes: encoder.blob_builder.LanguageCodes, title: []const u8, raw: []const u8,
+        source: Access.Source, raw_roots: []const usize, output_roots: []const usize) ?encoder.blob_builder.ResolvedLanguage
+    {
+        const end = std.mem.indexOfScalar(u8, raw, '\n') orelse raw.len;
+        const label = std.mem.trim(u8, raw[2 .. end - 2], " \t");
+        return Access.owner(codes, title, raw, source, .{ .heading = label, .source = raw },
+            .{ .heading = label, .source = source.bytes }, raw_roots, output_roots);
+    }
+};
+
+test "ZU literal self-link owns four dated pages without changing their links" {
+    const F = ZuLinkedOwnerTest;
+    const io = std.testing.io;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup(); const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    var ns = try namespace_registry.Registry.init(a, F.ns_source); defer ns.deinit();
+    try ns.attachInterwikiMap(F.interwiki_source);
+    var registry = try F.load(io, a, root, &ns); defer registry.deinit();
+    const codes = languageCodes(&registry, &ns);
+    const output = try std.fs.path.join(a, &.{ root, "blobs" });
+    var writer = try encoder.blob_builder.Writer.init(io, a, output); defer writer.deinit(); writer.language_codes = codes;
+    const pages = [_]struct { title: []const u8, body: []const u8, sha: []const u8 }{
+        .{ .title = "pes", .body = F.pes, .sha = "04763eeff7e6fb5cfb4cdf6791e50bbfdf454849ec663aae33b97bf0c6406f4a" },
+        .{ .title = "אפרטהייד", .body = F.hebrew, .sha = "db124de74c3be6a0152b9a8ae3fcb0f16b4753f64d67d6c7cc948e115c6b9b1e" },
+        .{ .title = "hak", .body = F.hak, .sha = "bb63c7bacf3f1b74702bb7d899d2511681786321732d1464bad5c2d25150bf04" },
+        .{ .title = "sa", .body = F.sa, .sha = "d927fae763188982a9125fae6d06f2a4b14a4f6464cf098c7c4084f25dc63001" },
+    };
+    for (pages) |page| {
+        try TpiStaticCategoryOwnerTest.hash(page.body, page.sha);
+        try writer.addExpandedPage(a, .{ .id = 0, .kind = .language }, page.title, page.body, page.body, null);
+    }
+    const stats = try writer.finish(codes);
+    try std.testing.expectEqual(@as(usize, 4), stats.main_pages);
+    try std.testing.expectEqual(@as(usize, 5), stats.language_records);
+    const expected = [_]struct { title: []const u8, code: []const u8, heading: []const u8, display: []const u8, definition: []const u8, url: []const u8 }{
+        .{ .title = "pes", .code = "cs", .heading = "IsiCzech", .display = "pes", .definition = "inja", .url = "https://cs.wiktionary.org/wiki/pes" },
+        .{ .title = "pes", .code = "sk", .heading = "IsiSlovak", .display = "pes", .definition = "inja", .url = "https://sk.wiktionary.org/wiki/pes" },
+        .{ .title = "אפרטהייד", .code = "he", .heading = "IsiHebheru", .display = "אָפַּרְטְהַיְד", .definition = "uhlelo lobandlululo", .url = "https://he.wiktionary.org/wiki/%D7%90%D7%A4%D7%A8%D7%98%D7%94%D7%99%D7%99%D7%93" },
+        .{ .title = "hak", .code = "diq", .heading = "IsZaza", .display = "hak", .definition = "iqanda", .url = "https://diq.wiktionary.org/wiki/hak" },
+        .{ .title = "sa", .code = "diq", .heading = "IsZaza", .display = "sa", .definition = "ihhabhula", .url = "https://diq.wiktionary.org/wiki/sa" },
+    };
+    for (expected) |item| {
+        const stored = try GaHtmlLanguageBoundaryFixture.requiredEntry(io, a, output, registry.resolve(item.code).?.heading, item.title);
+        try std.testing.expectEqualStrings(item.code, stored.language_code);
+        var headings: usize = 0; var definitions: usize = 0; var actions: usize = 0; var bold: usize = 0;
+        for (stored.sections) |section| {
+            if (std.mem.eql(u8, section.title, item.heading)) headings += 1;
+            for (section.blocks) |block| {
+                if (block.kind == .definition) {
+                    definitions += 1;
+                    try std.testing.expectEqualStrings("#", block.list_path);
+                    try std.testing.expectEqual(@as(usize, 1), block.spans.len);
+                    try std.testing.expectEqual(.link, block.spans[0].kind);
+                    try std.testing.expectEqualStrings(item.definition, block.spans[0].text);
+                    try std.testing.expectEqualStrings(item.definition, block.spans[0].target);
+                }
+                for (block.spans) |span| {
+                    if (span.bold and std.mem.eql(u8, span.text, item.display)) bold += 1;
+                    if (span.kind == .external_link) {
+                        actions += 1;
+                        try std.testing.expectEqualStrings(item.url, span.target);
+                        try std.testing.expectEqualStrings(try std.fmt.allocPrint(a, "({s})", .{item.code}), span.text);
+                    }
+                }
+            }
+        }
+        try std.testing.expectEqual(@as(usize, 1), headings);
+        try std.testing.expectEqual(@as(usize, 1), definitions);
+        try std.testing.expectEqual(@as(usize, 1), actions);
+        try std.testing.expectEqual(@as(usize, 1), bold);
+        try F.absent(io, a, output, "Unclassified", item.title);
+    }
+    try F.absent(io, a, output, registry.resolve("hak").?.heading, "hak");
+    // No global alias was installed by processing any of these source regions.
+    for ([_][]const u8{ "IsiCzech", "IsiSlovak", "IsiHebheru", "IsZaza" }) |label|
+        try std.testing.expect(registry.resolve(label) == null);
+}
+
+test "ZU literal self-link refuses taint conflict prefix and same-H2 double declaration" {
+    const F = ZuLinkedOwnerTest; const io = std.testing.io;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup(); const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    var ns = try namespace_registry.Registry.init(a, F.ns_source); defer ns.deinit();
+    var registry = try F.load(io, a, root, &ns); defer registry.deinit();
+    const codes = languageCodes(&registry, &ns);
+    const roots = [_]usize{ 0, std.mem.indexOf(u8, F.hak, "=== Ibizo ===").? };
+    var source: F.Access.Source = .{ .bytes = F.hak };
+    // No interwiki map is fabricated as owner authority; this direct positive
+    // proves only source declaration, not the eventual emitted URL.
+    try std.testing.expectEqualStrings("diq", F.direct(codes, "hak", F.hak, source, &roots, &roots).?.code);
+    source.unknown = true;
+    try std.testing.expect(F.direct(codes, "hak", F.hak, source, &roots, &roots) == null); source.unknown = false;
+    source.lost_missing_range = true;
+    try std.testing.expect(F.direct(codes, "hak", F.hak, source, &roots, &roots) == null); source.lost_missing_range = false;
+    const code_at: u32 = @intCast(std.mem.indexOf(u8, F.hak, ":diq:").? + 1);
+    source.ranges = &.{.{ .start = code_at, .end = code_at + 3, .occurrence = 1 }};
+    try std.testing.expect(F.direct(codes, "hak", F.hak, source, &roots, &roots) == null); source.ranges = &.{};
+    source.literal_curly_ranges = &.{.{ .start = code_at, .end = code_at + 3 }};
+    try std.testing.expect(F.direct(codes, "hak", F.hak, source, &roots, &roots) == null); source.literal_curly_ranges = &.{};
+    const bound: F.Access.GeneratedLink.Bound = .{ .root = F.hak, .start = code_at, .end = code_at + 3,
+        .value = .{ .token = "diq", .argument = "diq", .target = "Special:Booksources/diq", .label = "diq" } };
+    source.generated_source = F.hak;
+    source.generated_links = &.{.{ .start = code_at, .end = code_at + 3, .bound = &bound }};
+    try std.testing.expect(F.direct(codes, "hak", F.hak, source, &roots, &roots) == null);
+    source.generated_links = &.{}; source.generated_source = null;
+    try std.testing.expect(F.direct(codes, "hak", F.hak, source, roots[1..], &roots) == null);
+    try std.testing.expect(F.direct(codes, "hak", F.hak, source, &roots, roots[0..1]) == null);
+    try std.testing.expect(F.direct(codes, "other", F.hak, source, &roots, &roots) == null);
+    const held_wiki = ns.wiki; ns.wiki = "enwiktionary";
+    try std.testing.expect(F.direct(codes, "hak", F.hak, source, &roots, &roots) == null); ns.wiki = held_wiki;
+    const held_language = ns.content_language; ns.content_language = "en";
+    try std.testing.expect(F.direct(codes, "hak", F.hak, source, &roots, &roots) == null); ns.content_language = held_language;
+    // Explicit ambiguity and an independently Trusted contradictory owner both veto.
+    try registry.ambiguous.put(registry.arena.allocator(), "IsZaza", {});
+    try std.testing.expectEqualStrings("", F.direct(codes, "hak", F.hak, source, &roots, &roots).?.code);
+    _ = registry.ambiguous.remove("IsZaza");
+    try registry.addSourceTemplateLabel("IsZaza", "en");
+    try std.testing.expectEqualStrings("en", registry.resolveTrusted("IsZaza").?.code);
+    try std.testing.expectEqualStrings("", F.direct(codes, "hak", F.hak, source, &roots, &roots).?.code);
+    try F.unowned(try F.prepare(a, codes, "hak", F.hak, F.hak));
+    // Use a fresh normal callback registry after the intentional conflict.
+    var clean = try F.load(io, a, root, &ns); defer clean.deinit(); const normal = languageCodes(&clean, &ns);
+    const prefix = try std.mem.concat(a, u8, &.{ "# [[unowned-prefix]]\n", F.hak });
+    const prefix_page = try F.prepare(a, normal, "hak", prefix, prefix);
+    try F.unowned(prefix_page);
+    try std.testing.expectEqual(@as(usize, 1), GaHtmlLanguageBoundaryFixture.targetCount(try F.entry(a, prefix_page, ""), "unowned-prefix"));
+    const merged = try std.mem.replaceOwned(u8, a, F.pes, "== IsiSlovak ==\n", "");
+    try F.unowned(try F.prepare(a, normal, "pes", merged, merged));
+    const wrong_target = try std.mem.replaceOwned(u8, a, F.hak, ":diq:hak|", ":diq:other|");
+    try F.unowned(try F.prepare(a, normal, "hak", wrong_target, wrong_target));
+    const wrong_label = try std.mem.replaceOwned(u8, a, F.hak, "(diq)", "(he)");
+    try F.unowned(try F.prepare(a, normal, "hak", wrong_label, wrong_label));
+    const output_drift = try std.mem.replaceOwned(u8, a, F.hak, ":diq:hak|(diq)", ":he:hak|(he)");
+    try F.unowned(try F.prepare(a, normal, "hak", F.hak, output_drift));
+    const nested = try std.mem.concat(a, u8, &.{ "<div>\n", F.hak, "\n</div>" });
+    try F.unowned(try F.prepare(a, normal, "hak", nested, nested));
+    for ([_][]const u8{ "Translations", "Etymology", "Etymology 2", "Noun" }) |label| {
+        const support = try std.mem.replaceOwned(u8, a, F.hak, "IsZaza", label);
+        try F.unowned(try F.prepare(a, normal, "hak", support, support));
+    }
+}
+
+test "ZU literal self-link isolates a missing sibling declaration and preserves existing owners" {
+    const F = ZuLinkedOwnerTest; const io = std.testing.io;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup(); const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    var ns = try namespace_registry.Registry.init(a, F.ns_source); defer ns.deinit();
+    try ns.attachInterwikiMap(F.interwiki_source);
+    var registry = try F.load(io, a, root, &ns); defer registry.deinit(); const codes = languageCodes(&registry, &ns);
+    const missing_peer = try std.mem.replaceOwned(u8, a, F.pes, " [[:sk:pes|(sk)]]", "");
+    const separated = try F.prepare(a, codes, "pes", missing_peer, missing_peer);
+    try std.testing.expectEqual(@as(usize, 2), separated.records.items.len);
+    const cs = try F.entry(a, separated, "cs"); const unknown = try F.entry(a, separated, "");
+    try F.noCode(separated, "sk");
+    try std.testing.expectEqual(@as(usize, 1), GaHtmlLanguageBoundaryFixture.targetCount(cs, "inja"));
+    try std.testing.expectEqual(@as(usize, 1), GaHtmlLanguageBoundaryFixture.targetCount(unknown, "inja"));
+    const first = F.pes[0..std.mem.indexOf(u8, F.pes, "== IsiSlovak ==").?];
+    const support = try std.mem.concat(a, u8, &.{ first,
+        "== Translations ==\n=== Ibizo ===\n'''pes''' [[:diq:pes|(diq)]]\n# [[unowned-target]]\n" });
+    const support_page = try F.prepare(a, codes, "pes", support, support);
+    try F.noCode(support_page, "diq");
+    try std.testing.expectEqual(@as(usize, 0), GaHtmlLanguageBoundaryFixture.targetCount(try F.entry(a, support_page, "cs"), "unowned-target"));
+    try std.testing.expectEqual(@as(usize, 1), GaHtmlLanguageBoundaryFixture.targetCount(try F.entry(a, support_page, ""), "unowned-target"));
+    // An existing independently Trusted owner remains ordinary; only the new
+    // source role's immediate unresolved successor uses its non-inheritance fence.
+    try registry.addSourceTemplateLabel("IsiNgisi", "en");
+    const existing = "== IsiNgisi ==\n=== Ibizo ===\n'''plan''' [[:en:plan|(en)]]\n# [[icebo]]\n";
+    const old_page = try F.prepare(a, codes, "plan", existing, existing);
+    try std.testing.expectEqual(@as(usize, 1), old_page.records.items.len);
+    try std.testing.expectEqual(@as(usize, 1), GaHtmlLanguageBoundaryFixture.targetCount(try F.entry(a, old_page, "en"), "icebo"));
+    // Regression: an already Trusted same-code self-link is not a new
+    // scoped grant. Its ordinary unknown sibling must stay with English.
+    const ordinary_peer = "== Unknown support ==\n# [[ordinary-continuation]]\n";
+    const existing_with_peer = try std.mem.concat(a, u8, &.{ existing, ordinary_peer });
+    const continued = try F.prepare(a, codes, "plan", existing_with_peer, existing_with_peer);
+    try std.testing.expectEqual(@as(usize, 1), continued.records.items.len);
+    const continued_en = try F.entry(a, continued, "en");
+    try std.testing.expectEqual(@as(usize, 1), GaHtmlLanguageBoundaryFixture.targetCount(continued_en, "icebo"));
+    try std.testing.expectEqual(@as(usize, 1), GaHtmlLanguageBoundaryFixture.targetCount(continued_en, "ordinary-continuation"));
+    try F.noCode(continued, "");
+    // The same independently Trusted self-link must reset an active fence
+    // from the preceding newly-owned cs region, without transferring its body.
+    const existing_pes = try std.mem.replaceOwned(u8, a, existing, "plan", "pes");
+    const scoped_then_trusted = try std.mem.concat(a, u8, &.{ first, existing_pes, ordinary_peer });
+    const reset = try F.prepare(a, codes, "pes", scoped_then_trusted, scoped_then_trusted);
+    try std.testing.expectEqual(@as(usize, 2), reset.records.items.len);
+    const reset_en = try F.entry(a, reset, "en"); const reset_cs = try F.entry(a, reset, "cs");
+    try std.testing.expectEqual(@as(usize, 1), GaHtmlLanguageBoundaryFixture.targetCount(reset_en, "icebo"));
+    try std.testing.expectEqual(@as(usize, 1), GaHtmlLanguageBoundaryFixture.targetCount(reset_en, "ordinary-continuation"));
+    try std.testing.expectEqual(@as(usize, 1), GaHtmlLanguageBoundaryFixture.targetCount(reset_cs, "inja"));
+    try std.testing.expectEqual(@as(usize, 0), GaHtmlLanguageBoundaryFixture.targetCount(reset_cs, "icebo"));
+    try std.testing.expectEqual(@as(usize, 0), GaHtmlLanguageBoundaryFixture.targetCount(reset_cs, "ordinary-continuation"));
+    try F.noCode(reset, "");
+    const mixed = try std.mem.concat(a, u8, &.{ first,
+        "== IsiNgisi ==\n# [[ordinary-English]]\n== Unknown support ==\n# [[ordinary-continuation]]\n" });
+    const mixed_page = try F.prepare(a, codes, "pes", mixed, mixed);
+    const preserved = try F.entry(a, mixed_page, "en");
+    try std.testing.expectEqual(@as(usize, 1), GaHtmlLanguageBoundaryFixture.targetCount(preserved, "ordinary-English"));
+    try std.testing.expectEqual(@as(usize, 1), GaHtmlLanguageBoundaryFixture.targetCount(preserved, "ordinary-continuation"));
+    try std.testing.expectEqual(@as(usize, 0), GaHtmlLanguageBoundaryFixture.targetCount(try F.entry(a, mixed_page, "cs"), "ordinary-continuation"));
+}

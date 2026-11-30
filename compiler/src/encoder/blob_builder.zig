@@ -2554,6 +2554,142 @@ const SourceHeadword = struct {
     }
 };
 
+// A ZU literal noun declaration owns its complete paired H2 region only.
+// Its registered code is source language evidence, not interwiki URL authority.
+// The ordinary link renderer and captured namespace/interwiki map are untouched.
+const ZuluSelfLink = struct {
+    pub const Source = MissingText;
+    pub const GeneratedLink = missing_dependency.generated_link;
+    const Shape = struct { code: []const u8, noun_at: usize };
+    const max_region_bytes = 16 * 1024;
+
+    fn enabled(codes: LanguageCodes) bool {
+        const ns = codes.namespace_catalog orelse return false;
+        return std.mem.eql(u8, ns.wiki, "zuwiktionary") and std.mem.eql(u8, ns.content_language, "zu");
+    }
+
+    fn plain(bytes: []const u8) bool {
+        if (bytes.len == 0 or !std.unicode.utf8ValidateSlice(bytes) or
+            !std.mem.eql(u8, bytes, std.mem.trim(u8, bytes, " \t\r\n")) or
+            std.mem.indexOfAny(u8, bytes, "{}[]<>&|=\"':/#%\\_") != null) return false;
+        for (bytes) |byte| if (byte < 0x20 or byte == 0x7f) return false;
+        return true;
+    }
+
+    fn nextNonblank(source: []const u8, cursor: *usize) ?struct { at: usize, line: []const u8 } {
+        while (cursor.* < source.len) {
+            const at = cursor.*;
+            const end = SourceHeadword.lineEnd(source, at);
+            cursor.* = SourceHeadword.afterLine(source, at);
+            const line = std.mem.trimEnd(u8, source[at..end], "\r");
+            if (std.mem.trim(u8, line, " \t").len != 0) return .{ .at = at, .line = line };
+        }
+        return null;
+    }
+
+    // Deliberately closed grammar: one Ibizo and one literal declaration,
+    // followed only by direct noun definitions and hidden category lines.
+    // A second H3/declaration (including a deleted peer H2) cannot be absorbed.
+    fn shape(codes: LanguageCodes, title: []const u8, section: language_source.Section) ?Shape {
+        const ns = codes.namespace_catalog orelse return null;
+        if (section.source.len > max_region_bytes or !plain(title) or ns.ofTitle(title).id != 0) return null;
+        const label = literalL2Name(section) orelse return null;
+        if (!plain(label) or knownOuterSupportOrPos(label)) return null;
+        var at = SourceHeadword.afterLine(section.source, 0);
+        const noun = nextNonblank(section.source, &at) orelse return null;
+        const h3 = blobs.wikitext_syntax.controlHeading(noun.line, null) orelse return null;
+        if (h3.level != 3 or !std.mem.eql(u8, h3.title, "Ibizo")) return null;
+        const declaration = (nextNonblank(section.source, &at) orelse return null).line;
+        if (!std.mem.startsWith(u8, declaration, "'''")) return null;
+        const bold_end = std.mem.indexOfPos(u8, declaration, 3, "'''") orelse return null;
+        // Hebrew niqqud is preserved: bold display is not title identity.
+        if (!plain(declaration[3..bold_end])) return null;
+        const suffix = declaration[bold_end + 3 ..];
+        if (!std.mem.startsWith(u8, suffix, " [[:") or !std.mem.endsWith(u8, suffix, ")]]")) return null;
+        const code_end = std.mem.indexOfScalarPos(u8, suffix, 4, ':') orelse return null;
+        const code = suffix[4..code_end];
+        if (code.len < 2 or code.len > 3) return null;
+        for (code) |byte| if (byte < 'a' or byte > 'z') return null;
+        const target_end = std.mem.indexOfPos(u8, suffix, code_end + 1, "|(") orelse return null;
+        if (!std.mem.eql(u8, suffix[code_end + 1 .. target_end], title) or
+            !std.mem.eql(u8, suffix[target_end + 2 .. suffix.len - 3], code)) return null;
+        // A namespace alias with the same spelling must not be treated as the
+        // source's remote-language declaration. No destination is synthesized.
+        if (ns.byName(code) != null) return null;
+        var definitions: usize = 0;
+        var categories = false;
+        while (nextNonblank(section.source, &at)) |row| {
+            const line = row.line;
+            if (std.mem.startsWith(u8, line, "# [[") and std.mem.endsWith(u8, line, "]]")) {
+                if (categories) return null;
+                const target = line[4 .. line.len - 2];
+                if (!plain(target) or ns.ofTitle(target).id != 0) return null;
+                definitions += 1;
+            } else if (std.mem.startsWith(u8, line, "[[") and std.mem.endsWith(u8, line, "]]")) {
+                const target = line[2 .. line.len - 2];
+                const category = ns.ofTitle(target);
+                const colon = std.mem.indexOfScalar(u8, target, ':') orelse return null;
+                if (category.id != 14 or !plain(target[0..colon]) or !plain(category.text) or
+                    !std.mem.eql(u8, category.text, target[colon + 1 ..])) return null;
+                categories = true;
+            } else return null;
+        }
+        if (definitions == 0) return null;
+        return .{ .code = code, .noun_at = noun.at };
+    }
+
+    // This is only an allocation-cost hint. Unknown headings must still request
+    // the normal expanded root observation; no code is resolved here.
+    fn candidate(codes: LanguageCodes, sections: []const language_source.Section) bool {
+        if (!enabled(codes) or sections.len == 0) return false;
+        for (sections) |section| if (literalL2Name(section) != null and
+            std.mem.indexOf(u8, section.source, " [[:") != null and
+            std.mem.indexOf(u8, section.source, "Ibizo") != null) return true;
+        return false;
+    }
+
+    pub fn owner(codes: LanguageCodes, title: []const u8, raw_page: []const u8, source: MissingText,
+        raw: language_source.Section, rendered: language_source.Section,
+        raw_roots: []const usize, rendered_roots: []const usize) ?ResolvedLanguage
+    {
+        if (!enabled(codes) or source.unknown or source.lost_missing_range or
+            !std.mem.eql(u8, raw.heading, rendered.heading) or
+            !std.mem.eql(u8, raw.source, rendered.source)) return null;
+        missing_dependency.generated_link.validateRanges(source.bytes, source.generated_source, source.generated_links) catch return null;
+        const raw_start = SourceHeadword.offset(raw_page, raw.source) orelse return null;
+        const output_start = SourceHeadword.offset(source.bytes, rendered.source) orelse return null;
+        if (!SourceHeadword.clean(source, rendered.source)) return null;
+        const declaration = shape(codes, title, rendered) orelse return null;
+        if (!SourceHeadword.root(raw_roots, raw_start) or !SourceHeadword.root(rendered_roots, output_start) or
+            !SourceHeadword.root(raw_roots, raw_start + declaration.noun_at) or
+            !SourceHeadword.root(rendered_roots, output_start + declaration.noun_at)) return null;
+        const selected = codes.resolve(declaration.code) orelse return null;
+        if (!std.mem.eql(u8, selected.code, declaration.code) or codes.isLanguageBoundary(declaration.code)) return null;
+        const label = rendered.heading;
+        if (codes.isLanguageBoundary(label)) return .{ .code = "", .heading = "Unclassified" };
+        if (codes.resolveStrong(label) orelse codes.resolveTrusted(label)) |other|
+            if (!std.mem.eql(u8, other.code, selected.code)) return .{ .code = "", .heading = "Unclassified" };
+        return selected;
+    }
+
+    // The first region must itself qualify, and both prefixes must be blank.
+    // Thus pending source or singleton preserve_prefix can never acquire a
+    // later declaration's language. Every later region is checked separately.
+    fn firstOwner(codes: LanguageCodes, title: []const u8, raw_page: []const u8, source: MissingText,
+        raw: language_source.Section, rendered: language_source.Section,
+        raw_roots: []const usize, rendered_roots: []const usize) ?ResolvedLanguage
+    {
+        const raw_start = SourceHeadword.offset(raw_page, raw.source) orelse return null;
+        const output_start = SourceHeadword.offset(source.bytes, rendered.source) orelse return null;
+        if (std.mem.trim(u8, raw_page[0..raw_start], " \t\r\n").len != 0 or
+            std.mem.trim(u8, source.bytes[0..output_start], " \t\r\n").len != 0) return null;
+        return owner(codes, title, raw_page, source, raw, rendered, raw_roots, rendered_roots);
+    }
+};
+
+// Direct taint/range controls use the production helper, only in test builds.
+pub const ZuluLinkedOwnerTestAccess = if (@import("builtin").is_test) ZuluSelfLink else struct {};
+
 // A weak registry name still needs authored language evidence. When an
 // unrelated template adds a page heading, pair only this unique literal L2;
 // never lend a different region's raw body through positional alignment.
@@ -6831,6 +6967,8 @@ fn processMain(
         }
         break :blk false;
     };
+    const zulu_link_candidate = raw_aligned and raw_source != null and !raw_conflicts.present and !sections.mixed_levels and
+        ZuluSelfLink.candidate(codes, raw_sections.items);
     const simple_pos_candidate = if (early_heading_observation == null and std.mem.eql(u8, source, source_raw))
         simpleEnglishPosCandidate(codes, raw_sections.items, page_sections.items, raw_aligned and !sections.mixed_levels and !raw_conflicts.present)
     else null;
@@ -6850,7 +6988,7 @@ fn processMain(
         codes.image_options,
         reference_context,
         poem_phase,
-        dated_banner_candidate or equals_prefix_candidate or literal_alias_candidate or finnish_category_page or template_peer_candidate or simple_pos_candidate != null or source_category_candidate or calibrated_peer_candidate or linked_peer_candidate or headword_candidate or sr_mul_candidate or direct_leading_candidate or codes.source_naslov_noun or codes.source_numbered_pos[0] or codes.source_numbered_pos[1] or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_parameterized_banner != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
+        zulu_link_candidate or dated_banner_candidate or equals_prefix_candidate or literal_alias_candidate or finnish_category_page or template_peer_candidate or simple_pos_candidate != null or source_category_candidate or calibrated_peer_candidate or linked_peer_candidate or headword_candidate or sr_mul_candidate or direct_leading_candidate or codes.source_naslov_noun or codes.source_numbered_pos[0] or codes.source_numbered_pos[1] or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_parameterized_banner != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
     );
 
     var raw_heading_proof: PageRawHeadingProof = .{ .a = heading_arena.allocator(), .codes = codes, .title = title, .raw = raw_source };
@@ -6891,6 +7029,16 @@ fn processMain(
         if (observed) |proof| if (proof.page_wiki_scope_complete) {
             simpleApplyRootScope(raw, raw_sections.items, proof.page_wiki_openings);
         };
+    };
+
+    const zulu_raw_observation: ?presentation_document.HeadingObservation = if (zulu_link_candidate and heading_observation.page_wiki_scope_complete)
+        try raw_heading_proof.get()
+    else null;
+    const zulu_first_owner: ?ResolvedLanguage = zulu: {
+        const proof = zulu_raw_observation orelse break :zulu null;
+        if (!proof.page_wiki_scope_complete or raw_sections.items.len == 0 or page_sections.items.len == 0) break :zulu null;
+        break :zulu ZuluSelfLink.firstOwner(codes, title, raw_source.?, source_missing, raw_sections.items[0], page_sections.items[0],
+            proof.page_wiki_all_openings, heading_observation.page_wiki_all_openings);
     };
 
     const headword_raw_observation: ?presentation_document.HeadingObservation = if (headword_candidate and heading_observation.page_wiki_scope_complete)
@@ -7071,6 +7219,23 @@ fn processMain(
                     headword_scoped_owner = declared.code.len != 0;
                 }
                 if (declared.code.len == 0) fallbacks.unresolved_language_heading = true;
+            }
+        }
+        if (zulu_first_owner != null) {
+            const declared = if (index == 0) zulu_first_owner else
+                ZuluSelfLink.owner(codes, title, raw_source.?, source_missing, raw_sections.items[index], section,
+                    zulu_raw_observation.?.page_wiki_all_openings, heading_observation.page_wiki_all_openings);
+            if (declared) |owner| {
+                if (resolved) |other| {
+                    if (!std.mem.eql(u8, other.code, owner.code)) {
+                        resolved = .{ .code = "", .heading = "Unclassified" };
+                        fallbacks.unresolved_language_heading = true;
+                    }
+                } else {
+                    resolved = owner;
+                    headword_scoped_owner = owner.code.len != 0;
+                }
+                if (owner.code.len == 0) fallbacks.unresolved_language_heading = true;
             }
         }
         if (raw_aligned and resolved != null and

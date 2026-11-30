@@ -1,0 +1,7 @@
+# wikidict-namespace-registry-v1
+# wiki	zuwiktionary
+# dump-date	20261001
+# content-language	zu
+0			case-sensitive	0	1	0		main	entries
+10	Template	Template	case-sensitive	1	0	0		compile_only	templates
+14	Category	Category	case-sensitive	0	0	0		compile_only	categories
