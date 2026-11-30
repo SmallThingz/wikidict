@@ -125,6 +125,20 @@ class OriginalXmlParts(unittest.TestCase):
         self.assertEqual(desc['xml_bytes'], sum(map(len, raw)))
         self.assertEqual(self.index(bz2.compress(b''))['blocks'], [])
 
+    def test_markers_are_scanned_once_across_buffered_blocks_and_streams(self):
+        from unittest.mock import patch
+        import index_original_dump as module
+
+        raw = bytes(range(128)) * 2500
+        member = bz2.compress(raw, compresslevel=1)
+        packed = member + bz2.compress(b'') + member
+        self.assertLess(len(packed), module.CHUNK)
+        with patch.object(module, '_markers', wraps=module._markers) as scan:
+            desc = self.index(packed)
+        self.assertEqual(scan.call_count, 1)
+        self.assertGreater(len(desc['blocks']), 4)
+        self.assertEqual(desc['xml_bytes'], len(raw) * 2)
+
     def test_changed_input_digest_or_length(self):
         packed = bz2.compress(b'content')
         self.path.write_bytes(packed)

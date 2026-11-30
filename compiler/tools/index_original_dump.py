@@ -77,6 +77,9 @@ class _ArchiveWindow:
         self.base = 0
         self.sha1 = hashlib.sha1()
         self.eof = False
+        # Consuming a block slides the window; absolute offsets keep the remaining hits valid.
+        self.marker_offsets = deque()
+        self.next_marker_bit = 0
 
     def fill(self, minimum):
         while len(self.data) < minimum and not self.eof:
@@ -93,9 +96,19 @@ class _ArchiveWindow:
         self.base += count
 
     def next_block(self, bit, level, pool):
-        scan = bit + 80
+        first_end = bit + 80
+        base_bit = self.base * 8
         while True:
-            for end in _markers(self.data, scan):
+            start = max(first_end, self.next_marker_bit - base_bit)
+            window_bits = len(self.data) * 8
+            if start + 48 <= window_bits:
+                self.marker_offsets.extend(base_bit + at for at in _markers(self.data, start))
+                # Markers crossing the end of this read need their first 47 bits on the next scan.
+                self.next_marker_bit = base_bit + window_bits - 47
+            while self.marker_offsets:
+                end = self.marker_offsets.popleft() - base_bit
+                if end < first_end:
+                    continue
                 if pool is not None:
                     packed = bytes(memoryview(self.data)[:(end + 7) // 8])
                     return end, pool.submit(decode_block, packed, bit, end - bit, level)
@@ -108,8 +121,6 @@ class _ArchiveWindow:
                 return end, raw
             if self.eof or len(self.data) > MAX_PACKED_BLOCK + 7:
                 raise ValueError('No valid end for bzip2 block')
-            # Six trailing bytes can overlap the next read at any bit alignment.
-            scan = max(scan, len(self.data) * 8 - 47)
             self.fill(len(self.data) + 1)
 
 
