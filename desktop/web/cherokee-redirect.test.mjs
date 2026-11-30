@@ -1,0 +1,71 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {buildIndex} from './blob.js';
+import {openSource} from './xz.js';
+import {collections, exact, readEntry} from './library.js';
+
+const fixtures = [
+  ['unclassified', '1372a3810da5224a8d1007de41ff5f9bc16030f824f09ed65e954e00a1ade1a6', 'ce11146ae96dc59d247d4dbd36b9162eba77d40eb6bba52e936072f75ee3911a'],
+  ['english', 'a63b467cfe34b2b81bf4eda43f46823b638c6a991826756b803c86bb22eea3cf', '02bf63c6f22891dd26b69fc71cfec79c8d5bd9dad7c805123d421dd72ddc0171'],
+  ['aliases', 'aliases', 'bcb8c77ae938fe9c95c4a43f22d259662bdac9ee6263bf89e7b7e3fd35a133e3'],
+];
+const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+async function dictionaries() {
+  return Promise.all(fixtures.map(async ([id, stem, digest]) => {
+    const bytes = await readFile(new URL(`./testdata/chr-redirect/${stem}.wikblb.xz`, import.meta.url));
+    assert.equal(sha(bytes), digest);
+    const source = await openSource(new Blob([bytes]));
+    return {id, name: `chrwiktionary-20261001-${stem}.wikblb.xz`, source, ...await buildIndex(source)};
+  }));
+}
+const read = (all, hit) => readEntry(all, hit, (d, row) => d.source.read(row.offset, row.length));
+function links(value, out = []) {
+  if (!value || typeof value !== 'object') return out;
+  if (value.kind === 'link') out.push(value);
+  for (const child of Object.values(value)) if (child && typeof child === 'object') links(child, out);
+  return out;
+}
+
+test('authentic Cherokee redirect link opens the exact lowercase English sibling', async () => {
+  const all = await dictionaries(), views = collections(all);
+  const hit = exact(views, {title: 'Abandon', context: 'unclassified'});
+  assert.deepEqual([hit.dictionary, hit.context, hit.raw_key], ['aliases', 'unclassified', '1\tAbandon']);
+  const alias = await read(all, hit);
+  assert.equal(alias.title, 'Abandon');
+  assert.equal(alias.navigation_context, 'unclassified');
+  assert.equal(alias.redirect.followed, false);
+  assert.equal(alias.alias.target_title, 'abandon');
+  const link = links(alias).find(value => value.text === 'abandon');
+  assert.equal(link?.target, 'abandon');
+
+  // This is the same exact lookup the app issues when the authored link is
+  // activated. The selected language has no target; the sibling does.
+  const target = exact(views, {title: link.target, context: alias.navigation_context});
+  assert.deepEqual([target.dictionary, target.context, target.title], ['english', 'english', 'abandon']);
+  const entry = await readEntry(all, target, async (owner, row) => {
+    assert.equal(owner.id, 'english');
+    assert.deepEqual([row.offset, row.length], [5786, 1430]);
+    const bytes = await owner.source.read(row.offset, row.length);
+    assert.equal(sha(bytes), '55f3fabedd5abe31c2520b76a39485c5aed518951b43a95b298fcc97d2e610b7');
+    return bytes;
+  });
+  assert.equal(entry.language_code, 'en');
+  assert.equal(entry.source_title, 'abandon');
+  assert.ok(links(entry).some(value => value.target === 'ᏗᏲᎯᏍᏗ'));
+  assert.ok(links(entry).some(value => value.target === 'abuse' && value.text === 'ᏗᏲᎯᏍᏗ'));
+});
+
+test('authentic Cherokee redirect does not invent a missing or differently dated target', async () => {
+  const all = await dictionaries();
+  for (const members of [all.filter(d => d.id !== 'english'), all.map(d => d.id === 'english'
+    ? {...d, name: d.name.replace('20261001', '20261002')} : d)]) {
+    const views = collections(members);
+    const alias = await read(members, exact(views, {title: 'Abandon', context: 'unclassified'}));
+    assert.equal(alias.title, 'Abandon');
+    assert.equal(alias.redirect.followed, false);
+    assert.equal(exact(views, {title: 'abandon', context: alias.navigation_context}), null);
+  }
+  assert.equal(exact(collections(all), {title: 'ABANDON', context: 'unclassified'}), null);
+});
