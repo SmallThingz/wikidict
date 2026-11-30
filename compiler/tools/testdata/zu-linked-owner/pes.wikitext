@@ -1,0 +1,17 @@
+== IsiCzech ==
+
+=== Ibizo ===
+
+'''pes''' [[:cs:pes|(cs)]]
+
+# [[inja]]
+
+== IsiSlovak ==
+=== Ibizo ===
+
+'''pes''' [[:sk:pes|(sk)]]
+# [[inja]]
+
+[[Category:Amagama IsiCzech]]
+[[Category:Amagama IsiSlovak]]
+[[Category:Isilwane]]
