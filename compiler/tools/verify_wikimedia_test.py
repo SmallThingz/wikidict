@@ -296,6 +296,41 @@ class VerifyWikimediaTest(unittest.TestCase):
         self.assertEqual(a[2]['Module:M'], 202)
         self.assertTrue(any(p['ordinal'] > 50 for p in a[0]))
 
+    def test_mixed_revision_size_proofs_preserve_raw_coordinates(self):
+        index = self.root / 'index'
+        legacy = b'0\t3\told\t\t1\t2\ttime\tuser\twikitext\t0\t1\t0\n'
+        prefix = b'3\t7\tx\\ty\t\t3\t4\ttime\tuser\twikitext\t0\t1\t1'
+        proof = b'\tmw-export-0.11-single-main-wikitext-v1\t'
+        proved = prefix + proof + b'3\n'
+        index.write_bytes(legacy + proved)
+        selected, targets, _, population = select_pages(index, 2, 42, ['x\ty'])
+        self.assertEqual(population, 2)
+        self.assertEqual(selected[1], targets['x\ty'])
+        self.assertEqual((selected[1]['ordinal'], selected[1]['index_offset'], selected[1]['offset'],
+                          selected[1]['length']), (1, len(legacy), 3, 7))
+        for size in (b'0', b'18446744073709551615'):
+            index.write_bytes(prefix + proof + size)
+            self.assertEqual(select_pages(index, 1, 42, [])[3], 1)
+        for invalid in (proof, proof + b'+1', proof + b'01', proof + b'18446744073709551616',
+                        b'\twrong\t1', proof + b'1\textra', b'\t3'):
+            with self.subTest(suffix=invalid):
+                index.write_bytes(legacy + prefix + invalid)
+                with self.assertRaisesRegex(ValueError, 'ordinal 1'):
+                    select_pages(index, 0, 42, [])
+        for field, other in ((8, b'Scribunto'), (10, b'0')):
+            fields = prefix.split(b'\t')
+            fields[field] = other
+            index.write_bytes(b'\t'.join(fields) + proof + b'1')
+            with self.assertRaisesRegex(ValueError, 'revision size proof'):
+                select_pages(index, 0, 42, [])
+
+    def test_compressed_offsets_are_rejected_for_raw_dumps(self):
+        index = self.root / 'index'
+        for header in (b'# dict-page-index-v2\tmultistream-bz2', b'# dict-page-index-v3\tmultistream-zstd'):
+            index.write_bytes(header + b'\n')
+            with self.assertRaisesRegex(ValueError, 'Compressed page index'):
+                select_pages(index, 0, 42, [])
+
     def test_xml_decoding_is_single_pass(self):
         dump = self.root / 'dump.xml'
         raw = b'&amp;lt; &lt;nowiki&gt; &#xE9;'
