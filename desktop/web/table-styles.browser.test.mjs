@@ -14,7 +14,7 @@ try{
   const edges=(unit,value)=>Object.fromEntries(['top','right','bottom','left'].map(k=>[k,{unit,value}]));
   const border={solid:{width:{unit:'px',value:1},color:'#aaaaaa'}};
   const text=text=>({kind:'text',text});
-  const child={kind:'table',spans:[],table:{caption:[text('Nested')],rows:[{cells:[{spans:[text('Inherited surface')],colspan:1,rowspan:1}]}]}};
+  const child={kind:'table',spans:[],table:{caption:[text('Nested')],rows:[{cells:[{spans:[text('Inherited surface')],colspan:1,rowspan:1},{header:true,spans:[text('Nested header')]}]}]}};
   const table={kind:'table',spans:[],table:{style:{background:'#f9f9f9',border,collapse:'collapse',margins:edges('px',10)},caption:[],rows:[{cells:[{header:true,background:'#f2f2f2',style:{border,padding:edges('em',.2),text_align:'center'},spans:[text('Četiri')],colspan:1,rowspan:1},{style:{border:{none:{}},padding:edges('px',0),text_align:'left'},spans:[],blocks:[child],colspan:1,rowspan:1}]}]}};
   document.querySelector('main').append(Renderer.renderEntry({title:'Styles',sections:[],references:[{number:1,group_number:1,spans:[],blocks:[table]}]},()=>{},{}));
   const t=document.querySelector('table'),th=t.querySelector('th'),td=t.querySelector('td'),nested=td.querySelector('table');
@@ -34,6 +34,13 @@ try{
     return [header,header.querySelector('span'),nestedBody].map(el=>getComputedStyle(el).fontWeight);
   });
   assert.deepEqual(weights,['700','700','400'],'compiled table header and body weights');
+  const padding=await page.evaluate(()=>{
+    const outer=document.querySelector('table');
+    const body=outer.rows[0].cells[1];
+    const inner=body.querySelector('table');
+    return [inner.rows[0].cells[0],inner.rows[0].cells[1],body].map(cell=>getComputedStyle(cell).padding);
+  });
+  assert.deepEqual(padding,['1px','1px','0px'],'native cell padding and compiled zero override');
   await page.setContent('<style>'+css+'</style><main></main>');
   await page.addScriptTag({content:bundle.outputFiles[0].text});
   const ink=await page.evaluate(()=>{
