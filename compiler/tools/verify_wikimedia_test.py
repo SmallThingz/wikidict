@@ -312,6 +312,35 @@ class VerifyWikimediaTest(unittest.TestCase):
         self.assertTrue(unresolved_syntax('{{x}}'))
         self.assertFalse(unresolved_syntax('<nowiki>{{literal}}</nowiki>'))
 
+    def test_equal_body_compares_display_title_before_acceptance(self):
+        case = dict(page=dict(title='cat', revision=42), source='source', independent=True, expected_error=False)
+        for i, (local, properties, status) in enumerate([
+            ('', {}, 'exact_match'),
+            ('<i>cat</i>', {'displaytitle': '<i>cat</i>'}, 'exact_match'),
+            ('', {'displaytitle': '<i>cat</i>'}, 'expansion_mismatch'),
+            ('<i>cat</i>', {}, 'expansion_mismatch'),
+            ('', {'displaytitle': ''}, 'expansion_mismatch'),
+        ]):
+            with self.subTest(local=local, properties=properties):
+                worker, api = mock.Mock(), mock.Mock()
+                worker.expand.return_value = ('body', local)
+                api.call.return_value = {'expandtemplates': {'wikitext': 'body', 'properties': properties}}
+                result = compare(case, worker, api, self.root / str(i), False)
+                self.assertEqual(result['status'], status)
+                self.assertEqual(result['oracle_display_title'], properties.get('displaytitle'))
+                api.parse.assert_not_called()
+
+    def test_different_title_markup_requires_render_comparison(self):
+        case = dict(page=dict(title='cat', revision=42), source='source', independent=True, expected_error=False)
+        worker, api = mock.Mock(), mock.Mock()
+        worker.expand.return_value = ('body', "''cat''")
+        api.call.return_value = {'expandtemplates': {'wikitext': 'body', 'properties': {'displaytitle': '<i>cat</i>'}}}
+        for i, (rendered, status) in enumerate([('<i>cat</i>', 'render_equivalent'), ('cat', 'expansion_mismatch')]):
+            api.parse.side_effect = [{'text': 'body', 'displaytitle': '<i>cat</i>'}, {'text': 'body', 'displaytitle': rendered}]
+            result = compare(case, worker, api, self.root / str(i), True)
+            self.assertEqual(result['status'], status)
+            self.assertEqual(api.parse.call_args_list[-2:], [mock.call('cat', 'source'), mock.call('cat', "{{DISPLAYTITLE:''cat''}}\nbody")])
+
     def test_server_cannot_rescue_unexpanded_local_template(self):
         class Worker:
             def expand(self, page, source):

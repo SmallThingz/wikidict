@@ -407,15 +407,20 @@ def compare(case, worker, api, directory, render):
         response = api.call(action='expandtemplates', title=page['title'], revid=page['revision'], text=source,
                             prop='wikitext|properties|volatile', uselang='en')
         write_json(directory / 'oracle.json', response)
-        oracle = response['expandtemplates']['wikitext']
+        expansion = response['expandtemplates']
+        oracle = expansion['wikitext']
+        oracle_title = expansion.get('properties', {}).get('displaytitle')
         (directory / 'oracle.wiki').write_text(oracle)
-        result.update(oracle_sha256=sha(oracle.encode()), oracle_error_markup=has_error(oracle),
-                      oracle_volatile=response['expandtemplates'].get('volatile', False))
-        if local == oracle:
-            result['status'] = 'matching_error' if has_error(local) and not case['expected_error'] else 'exact_match'
+        same_body = local == oracle
+        result.update(oracle_display_title=oracle_title, oracle_volatile=expansion.get('volatile', False),
+                      oracle_sha256=result['local_sha256'] if same_body else sha(oracle.encode()),
+                      oracle_error_markup=result['local_error_markup'] if same_body else has_error(oracle))
+        if same_body and (display or None) == oracle_title:
+            result['status'] = 'matching_error' if result['local_error_markup'] and not case['expected_error'] else 'exact_match'
             return result
-        (directory / 'expansion.diff').write_text(''.join(difflib.unified_diff(
-            oracle.splitlines(keepends=True), local.splitlines(keepends=True), fromfile='wikimedia', tofile='local')))
+        if not same_body:
+            (directory / 'expansion.diff').write_text(''.join(difflib.unified_diff(
+                oracle.splitlines(keepends=True), local.splitlines(keepends=True), fromfile='wikimedia', tofile='local')))
         result['status'] = 'expansion_mismatch'
         result['unresolved_syntax'] = unresolved_syntax(local)
         if render:
