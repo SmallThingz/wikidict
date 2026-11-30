@@ -2927,6 +2927,118 @@ fn sourceBannerPartitionWithPrelude(codes: LanguageCodes, original: []const u8, 
     return distinct and raw_cursor == original.len and cursor == source.bytes.len;
 }
 
+
+fn tigrinyaDatedH2Code(code: []const u8) bool {
+    return std.mem.eql(u8, code, "am") or std.mem.eql(u8, code, "cs") or
+        std.mem.eql(u8, code, "ms") or std.mem.eql(u8, code, "mul");
+}
+
+const TigrinyaBannerPartitions = struct {
+    authored: []language_source.Section,
+    rendered: []language_source.Section,
+};
+
+fn tigrinyaBannerPrefix(codes: LanguageCodes, source: MissingText, code: []const u8,
+    heading: []const u8, level: u8, opening: usize, first: bool) bool
+{
+    const matches = codes.source_banner_prefix_fn orelse return false;
+    if (first) return calibratedBoundaryRangesClean(source, 0, opening) and
+        (matches(codes.ctx, code, heading, level, source.bytes[0..opening]) or
+            matches(codes.ctx, code, heading, level, std.mem.trim(u8, source.bytes[0..opening], " \t\r\n")));
+    // Subsequent declarations are preceded by their emitted category/control,
+    // and an H1 can also have a leading break. Never search other body text.
+    var start = opening;
+    for (0..2) |_| {
+        if (start == 0 or source.bytes[start - 1] != '\n') return false;
+        start = if (std.mem.lastIndexOfScalar(u8, source.bytes[0 .. start - 1], '\n')) |before| before + 1 else 0;
+        if (calibratedBoundaryRangesClean(source, start, opening) and
+            matches(codes.ctx, code, heading, level, std.mem.trim(u8, source.bytes[start..opening], " \t\r\n"))) return true;
+    }
+    return false;
+}
+
+// The generic iterator lets a different level split only when the heading is
+// independently named. Tigrinya's authenticated decorated H1 and H2 are peers.
+// Prove the whole ordered partition before substituting its physical regions;
+// a code-shaped invocation, an unpaired heading, or missing boundary evidence
+// cannot change ownership by itself.
+fn tigrinyaMixedBannerPartitions(a: std.mem.Allocator, codes: LanguageCodes, original: []const u8, source: MissingText, attempted: *bool) !?TigrinyaBannerPartitions {
+    const ns = codes.namespace_catalog orelse return null;
+    if (!std.mem.eql(u8, ns.wiki, "tiwiktionary") or !std.mem.eql(u8, ns.content_language, "ti") or
+        !std.mem.eql(u8, ns.dump_date, "20261001")) return null;
+    const matches = codes.source_banner_fn orelse return null;
+    var authored: std.ArrayList(language_source.Section) = .empty;
+    defer authored.deinit(a);
+    var raw = language_source.Iterator.init(original);
+    const PhysicalHeading = struct {
+        fn accepts(_: ?*const anyopaque, _: []const u8) bool {
+            return true;
+        }
+    };
+    raw.all_heading_levels = true;
+    raw.heading_filter = .{ .ctx = null, .accepts = PhysicalHeading.accepts };
+    while (raw.next()) |section| {
+        if (!section.hyphen_marker) {
+            if (boundaryLanguage(codes, section) != null) return null;
+            continue;
+        }
+        if (authored.items.len == 64) return null;
+        const offset = @intFromPtr(section.source.ptr) - @intFromPtr(original.ptr);
+        if (!language_source.outsideNestedOrOpaque(original, offset)) return null;
+        if (authored.items.len == 0 and std.mem.trim(u8, original[0..offset], " \t\r\n").len != 0) return null;
+        try authored.append(a, section);
+    }
+    var h1 = false;
+    var h2 = false;
+    for (authored.items) |section| {
+        h1 = h1 or std.mem.eql(u8, section.heading, "ti") or std.mem.eql(u8, section.heading, "en");
+        h2 = h2 or tigrinyaDatedH2Code(section.heading);
+    }
+    if (!h1 or !h2) return null;
+    attempted.* = true;
+    if (source.unknown or source.lost_missing_range) return null;
+    var rendered: std.ArrayList(language_source.Section) = .empty;
+    defer rendered.deinit(a);
+    var expanded = language_source.Iterator.init(source.bytes);
+    expanded.all_heading_levels = true;
+    expanded.heading_filter = raw.heading_filter;
+    var first_level: ?u8 = null;
+    var mixed = false;
+    while (expanded.next()) |section| {
+        const line = section.source[0 .. std.mem.indexOfScalar(u8, section.source, '\n') orelse section.source.len];
+        const heading = blobs.wikitext_syntax.controlHeading(line, null) orelse continue;
+        if (heading.level != 1 and heading.level != 2) continue;
+        if (!std.mem.startsWith(u8, heading.title, "<div id=\"toc\" class=\"toccolours\"")) {
+            if (boundaryLanguage(codes, section) != null) return null;
+            continue;
+        }
+        if (rendered.items.len == authored.items.len) return null;
+        const code = authored.items[rendered.items.len].heading;
+        if (!matches(codes.ctx, code, heading.title, heading.level)) return null;
+        const offset = @intFromPtr(section.source.ptr) - @intFromPtr(source.bytes.ptr);
+        if (!language_source.outsideNestedOrOpaque(source.bytes, offset) or
+            !sourceCategoryHeaderRangesClean(source, section) or
+            !tigrinyaBannerPrefix(codes, source, code, heading.title, heading.level, offset, rendered.items.len == 0)) return null;
+        if (first_level) |level| mixed = mixed or level != heading.level else first_level = heading.level;
+        try rendered.append(a, section);
+    }
+    if (!mixed or rendered.items.len != authored.items.len) return null;
+    for ([_]struct { sections: []language_source.Section, bytes: []const u8 }{
+        .{ .sections = authored.items, .bytes = original }, .{ .sections = rendered.items, .bytes = source.bytes },
+    }) |partition| {
+        for (partition.sections, 0..) |*section, i| {
+            const start = @intFromPtr(section.source.ptr) - @intFromPtr(partition.bytes.ptr);
+            const end = if (i + 1 < partition.sections.len)
+                @intFromPtr(partition.sections[i + 1].source.ptr) - @intFromPtr(partition.bytes.ptr) else partition.bytes.len;
+            section.source = partition.bytes[start..end];
+        }
+    }
+    if (!sourceBannerPartition(codes, original, source, authored.items, rendered.items)) return null;
+    const raw_owned = try authored.toOwnedSlice(a);
+    errdefer a.free(raw_owned);
+    return .{ .authored = raw_owned, .rendered = try rendered.toOwnedSlice(a) };
+}
+
 fn sourceBannerPairMatches(codes: LanguageCodes, raw: language_source.Section, rendered: language_source.Section) bool {
     if (!raw.hyphen_marker or rendered.hyphen_marker) return false;
     const matches = codes.source_banner_fn orelse return false;
@@ -2986,6 +3098,10 @@ fn rawPrefixBannerLanguage(codes: LanguageCodes, raw: []const u8, raw_sections: 
     const heading = parsed.title;
     if (heading.len > 4096 or !std.mem.eql(u8, heading, section.heading)) return null;
     if (paired_prefix) return canonical;
+    if (codes.namespace_catalog) |ns| {
+        if (std.mem.eql(u8, ns.wiki, "tiwiktionary") and std.mem.eql(u8, ns.dump_date, "20261001") and
+            tigrinyaDatedH2Code(canonical.code)) return null;
+    }
     // This exact root invocation must have an authenticated literal template
     // banner proof. No ordinary alias or code-shaped POS name is promoted.
     if (codes.source_banner_fn) |matches| if (matches(codes.ctx, canonical.code, heading, parsed.level)) {
@@ -6477,6 +6593,19 @@ fn processMain(
         while (raw_it.next()) |section| try appendClassifiedSection(page_allocator, codes, &raw_sections, &owned_headings, section);
         raw_conflicts = rawTemplateCodeConflicts(codes, conflict_iterator, raw_sections.items);
     }
+    var paired_tigrinya_levels = false;
+    var attempted_tigrinya_levels = false;
+    if (raw_source) |original| {
+        if (!raw_conflicts.present) {
+            if (try tigrinyaMixedBannerPartitions(page_allocator, codes, original, source_missing, &attempted_tigrinya_levels)) |paired| {
+                raw_sections.deinit(page_allocator);
+                raw_sections = std.ArrayList(language_source.Section).fromOwnedSlice(paired.authored);
+                page_sections.deinit(page_allocator);
+                page_sections = std.ArrayList(language_source.Section).fromOwnedSlice(paired.rendered);
+                paired_tigrinya_levels = true;
+            }
+        }
+    }
     const missing_equals_candidate = raw_source != null and page_sections.items.len != 0 and
         raw_sections.items.len > page_sections.items.len and
         missingEqualsPartitionCandidate(codes, raw_sections.items, source);
@@ -6490,9 +6619,10 @@ fn processMain(
     const raw_count_before_coalescing = raw_sections.items.len;
     if (raw_source) |raw| coalesceCorroboratedAnRawRegions(codes, raw, &raw_sections, page_sections.items);
     var raw_aligned = raw_sections.items.len != 0 and raw_sections.items.len == page_sections.items.len;
-    var complete_source_banners = raw_aligned and raw_source != null and !raw_conflicts.present and !sections.mixed_levels and
-        raw_count_before_coalescing == raw_sections.items.len and
-        sourceBannerPartition(codes, raw_source.?, source_missing, raw_sections.items, page_sections.items);
+    var complete_source_banners = paired_tigrinya_levels or
+        (raw_aligned and raw_source != null and !raw_conflicts.present and !sections.mixed_levels and
+            raw_count_before_coalescing == raw_sections.items.len and
+            sourceBannerPartition(codes, raw_source.?, source_missing, raw_sections.items, page_sections.items));
     var unowned_banner_prelude = false;
     const banner_prelude_candidate = candidate: {
         if (!raw_aligned or raw_source == null or raw_conflicts.present or sections.mixed_levels or
@@ -6548,8 +6678,8 @@ fn processMain(
 
     // A hidden conflicting call or changed correspondence cannot lend another
     // region's owner. Preserve the entire typed page as unresolved data instead.
-    const unpaired_collision = raw_conflicts.present and
-        (raw_conflicts.unemitted or !raw_aligned or raw_count_before_coalescing != raw_sections.items.len);
+    const unpaired_collision = (attempted_tigrinya_levels and !paired_tigrinya_levels) or
+        (raw_conflicts.present and (raw_conflicts.unemitted or !raw_aligned or raw_count_before_coalescing != raw_sections.items.len));
     // Without a source certificate the endpoint of this explicit leading
     // declaration is unproved. Retain the complete page rather than attach a
     // guessed first region to the next recognized owner.
