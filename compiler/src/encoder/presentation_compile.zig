@@ -11610,6 +11610,62 @@ pub const Renderer = struct {
 
     // This is an operation completion check, after the complete authored label
     // and trail have emitted. It cannot turn several native runs into one A.
+    // Complete one already parsed local link token. Never merge neighboring
+    // source actions merely because they resolve to the same target.
+    fn finishAuthoredLinkTrail(self: *Renderer, source: []const u8, destination: LinkDestination, first: usize) Error!bool {
+        if (destination.external or destination.interwiki or destination.target.len == 0 or
+            first >= self.spans.items.len or self.spans.items.len - first < 2 or self.spans.items.len - first > 128)
+            return false;
+        const tracked = self.inline_missing orelse return false;
+        if (!wikiClassCleanText(tracked) or !wikiClassContains(tracked.bytes, source)) return false;
+        var iterator: ir.InlineIterator = .{ .input = source, .renderer_boundaries = true, .link_trail = self.context.link_trail };
+        const parsed = iterator.next() orelse return false;
+        if (parsed.kind != .link or parsed.trail.len == 0 or iterator.cursor != source.len or
+            !starts(source, "[[") or parsed.link_label_restored_close) return false;
+        const last = self.spans.items[self.spans.items.len - 1];
+        if (!std.mem.eql(u8, last.text, parsed.trail)) return false;
+        for (self.spans.items[first..]) |span| {
+            if (span.kind != .link or !std.mem.eql(u8, span.target, destination.target) or span.self_link or
+                span.provenance != .parsed or span.generated_link != null or span.generated_diagnostic or
+                span.external_literal_parameter != null or span.ordinary_action_origin != null or
+                span.ordinary_action_script != null or span.ordinary_action_entity != null or
+                span.action_focus != null or span.action_group_focus != null or span.link_paint != null or
+                span.image != null or span.ruby != null or span.inline_padding_group != null or
+                span.inline_action_group != null or span.inline_box_group != null or span.pending_figure != null or
+                span.pending_container != null or span.pending_bidi_scope != null or span.captured_bidi_scope != null or
+                span.target_fragment != null or span.font_size_unknown or
+                std.mem.indexOfAny(u8, span.text, "\r\n\t\x0c") != null) return false;
+        }
+        var reference_span = last;
+        reference_span.text = "";
+        var equal = true;
+        var authored_trail_text: std.ArrayList(u8) = .empty;
+        defer authored_trail_text.deinit(self.a);
+        for (self.spans.items[first..]) |span| {
+            var compared = span;
+            compared.text = "";
+            equal = equal and sameFigurePreparationValue(reference_span, compared);
+            try authored_trail_text.appendSlice(self.a, span.text);
+        }
+        var owner = last;
+        if (equal) {
+            owner.text = try self.a.dupe(u8, authored_trail_text.items);
+        } else {
+            const children = try self.a.dupe(Span, self.spans.items[first..]);
+            for (children) |*child| { child.kind = .text; child.target = ""; }
+            const group = try self.a.create(presentation_types.InlineActionGroup(Span));
+            group.* = .{ .spans = children };
+            owner.text = "";
+            owner.inline_action_group = group;
+            owner.flags.underline = false;
+            owner.flags.strike = false;
+            presentation_types.validateInlineActionGroupTree(owner, 0, 0) catch return error.UncompiledPresentation;
+        }
+        self.spans.shrinkRetainingCapacity(first);
+        try self.spans.append(self.a, owner);
+        return true;
+    }
+
     fn completeSingleSpanActionFocus(self: *Renderer, source: []const u8,
         destination: LinkDestination, first: usize) Error!void
     {
@@ -34926,6 +34982,10 @@ pub const Renderer = struct {
     // recognizes internal links before apostrophe formatting, so these visible
     // doubles must not become deferred link syntax after span concatenation.
     fn formattingBracketBodyPosition(input: []const u8, at: usize) bool {
+        return bracketBodyPosition(input, at, false);
+    }
+
+    fn bracketBodyPosition(input: []const u8, at: usize, allow_nested_single: bool) bool {
         if (at > input.len or at > 4096) return false;
         var stack: [max_depth + 1][]const u8 = undefined;
         var depth: usize = 0;
@@ -34939,6 +34999,15 @@ pub const Renderer = struct {
                 continue;
             }
             if (input[cursor] == '[') {
+                // Only the nested-literal issuer opts in, after its clean
+                // tracked-source checks. Each preceding sibling must prove
+                // the same complete bounded shape before the walk advances.
+                if (allow_nested_single) {
+                    if (nestedSingleBracketSyntaxEnd(input[0..at], cursor)) |literal_end| {
+                        cursor = literal_end;
+                        continue;
+                    }
+                }
                 var links: ir.InlineIterator = .{ .input = input[cursor..at], .renderer_boundaries = true };
                 const token = links.next() orelse return false;
                 if (token.kind != .external_link or links.cursor > at - cursor) return false;
@@ -37680,6 +37749,60 @@ pub const Renderer = struct {
         return true;
     }
 
+    // Complete nested single-bracket punctuation; this proves only syntax.
+    // The issuing caller separately binds the clean source range and ancestry.
+    fn nestedSingleBracketSyntaxEnd(raw: []const u8, start: usize) ?usize {
+        if (start >= raw.len or raw[start] != '[' or (start > 0 and raw[start - 1] == '[')) return null;
+        var level: usize = 0;
+        var nested = false;
+        var at = start;
+        while (at < raw.len and at - start < 256) : (at += 1) {
+            const ch = raw[at];
+            if (std.mem.indexOfScalar(u8, "{}<>&|\"/:\\\r\n\t", ch) != null or
+                (ch == '\'' and at + 1 < raw.len and raw[at + 1] == '\'')) return null;
+            if (ch == '[') {
+                if (at + 1 >= raw.len or raw[at + 1] == '[' or raw[at + 1] == ']' or level == 8) return null;
+                level += 1;
+                nested = nested or level > 1;
+            } else if (ch == ']') {
+                if (level == 0) return null;
+                level -= 1;
+                if (level == 0) {
+                    if (!nested or (at + 1 < raw.len and raw[at + 1] == ']')) return null;
+                    return at + 1;
+                }
+            }
+        }
+        return null;
+    }
+
+    // Balanced nested single brackets are authored punctuation, not an
+    // incomplete [[ link. Issue only for this unchanged ordinary text range.
+    fn nestedSingleBracketEnd(self: *const Renderer, tracked: MissingText, raw: []const u8, start: usize, style: Style) ?usize {
+        if (!wikiClassCleanText(tracked) or !self.interruptedBodyTargetDomain() or
+            style.provenance != .parsed or style.kind != .text or style.target.len != 0 or
+            style.self_link_target != null or style.image != null or style.missing_nonaction or
+            style.code or style.preserve_whitespace or self.inline_image_attribute or
+            self.navigation_target_probe != null) return null;
+        const end = nestedSingleBracketSyntaxEnd(raw, start) orelse return null;
+        const base = @intFromPtr(tracked.bytes.ptr);
+        const ptr = @intFromPtr(raw.ptr);
+        if (ptr < base or ptr - base > tracked.bytes.len or raw.len > tracked.bytes.len - (ptr - base)) return null;
+        const first = ptr - base + start;
+        if (!bracketBodyPosition(tracked.bytes, first, true)) return null;
+        var domain = self.inline_source_domain orelse return null;
+        var remaining: usize = max_depth + 1;
+        while (true) {
+            if (remaining == 0) return null;
+            remaining -= 1;
+            const root = @intFromPtr(domain.source.ptr);
+            if (ptr < root or ptr - root > domain.source.len or raw.len > domain.source.len - (ptr - root) or
+                !bracketBodyPosition(domain.source, ptr - root + start, true)) return null;
+            domain = domain.parent orelse break;
+        }
+        return end;
+    }
+
     fn malformedPlain(self: *Renderer, tracked: MissingText, raw: []const u8, style: Style, entity_tail: []const u8, depth: usize, preceding_action_end: ?usize) Error!?usize {
         if (style.provenance != .parsed) return null;
         const Candidate = struct { start: usize, template: bool, pipe: bool = false, name: bool = false };
@@ -37688,6 +37811,23 @@ pub const Renderer = struct {
         var recovered = false;
         var at: usize = 0;
         while (at < raw.len) {
+            if (candidate == null and raw[at] == '[') {
+                if (self.nestedSingleBracketEnd(tracked, raw, at, style)) |end| {
+                    _ = try self.plainWithMagicLinks(raw[emitted..at], style, "");
+                    var text_start = at;
+                    for (at..end) |index| {
+                        if (raw[index] != '[' and raw[index] != ']') continue;
+                        _ = try self.plainWithMagicLinks(raw[text_start..index], style, "");
+                        try self.protectedLiteral(raw[index .. index + 1], style);
+                        text_start = index + 1;
+                    }
+                    _ = try self.plainWithMagicLinks(raw[text_start..end], style, "");
+                    at = end;
+                    emitted = end;
+                    recovered = true;
+                    continue;
+                }
+            }
             if (candidate) |current| {
                 const close: []const u8 = if (current.template) "}}" else "]]";
                 if (starts(raw[at..], close)) {
@@ -42842,7 +42982,10 @@ pub const Renderer = struct {
                             }
                             if (!try self.finishOrdinaryActionGroup(&group_pending, action_first) and
                                 !try self.finishNativeInterwikiAction(input[token_start..it.cursor], native_group_source, s, action_style, destination, action_first))
+                            {
+                                _ = try self.finishAuthoredLinkTrail(input[token_start..it.cursor], destination, action_first);
                                 try self.completeSingleSpanActionFocus(input[token_start..it.cursor], destination, action_first);
+                            }
                         } else {
                             try self.inlineTextWithMissing(try missingSlice(self.a, prepared_missing, label_value), s, depth + 1);
                             try self.text(trail, s);
@@ -56676,13 +56819,24 @@ test "wiki link trails stay linked while hidden category trails remain visible" 
     var r: Renderer = .{ .a = a, .context = .{} };
     const spans = try r.parseSpans("[[cat]]s [[Category:Animals]]tail [[:Category:Animals]]s", .{});
     try std.testing.expectEqualStrings("cats tail Category:Animalss", try flattened(a, spans));
-    var linked_s: usize = 0;
+    const labels = [_][]const u8{ "cats", "Category:Animalss" };
+    const targets = [_][]const u8{ "cat", "Category:Animals" };
+    var actions: usize = 0;
     var plain_tail = false;
     for (spans) |span| {
-        if (std.mem.eql(u8, span.text, "s") and span.kind == .link) linked_s += 1;
-        if (std.mem.eql(u8, span.text, "tail") and span.kind == .text) plain_tail = true;
+        if (span.kind == .link) {
+            try std.testing.expect(actions < labels.len);
+            try std.testing.expectEqualStrings(labels[actions], span.text);
+            try std.testing.expectEqualStrings(targets[actions], span.target);
+            try std.testing.expectEqualDeep(SpanFlags{}, span.flags);
+            actions += 1;
+        }
+        if (std.mem.eql(u8, span.text, "tail") and span.kind == .text) {
+            try std.testing.expectEqualStrings("", span.target);
+            plain_tail = true;
+        }
     }
-    try std.testing.expectEqual(@as(usize, 2), linked_s);
+    try std.testing.expectEqual(labels.len, actions);
     try std.testing.expect(plain_tail);
 }
 
@@ -56743,7 +56897,14 @@ test "pipe trick strips syntactic colon prefixes and final disambiguators" {
         .{ .source = "[[R&amp;amp;D (term)|]]", .label = "R&amp;D", .target = "R&amp;D (term)" },
     };
     const inherited_styles = [_]Style{ .{}, .{ .bold = true, .italic = true, .small = true, .language = "fr", .direction = "rtl" } };
-    const GeneratedSection = struct { level: u8 = 2, title: []const u8 = "English", blocks: []const Block };
+    const GeneratedSection = struct {
+        level: u8 = 2,
+        title: []const u8 = "English",
+        blocks: []const Block,
+        heading_style: ?presentation_types.SectionHeadingStyle = null,
+        anchor: []const u8 = "",
+        anchor_fallback: []const u8 = "",
+    };
     const generated_blob = @import("blob_encoder");
     for (generated_cases) |case| for (inherited_styles) |inherited_style| {
         const generated_spans = try r.parseSpans(case.source, inherited_style);
@@ -56762,7 +56923,7 @@ test "pipe trick strips syntactic colon prefixes and final disambiguators" {
     // Unhandled raw shapes remain visible here and fail the document guard.
     const invalid_links = [_]struct { source: []const u8, visible: []const u8, target: []const u8 = "", label: []const u8 = "", bold: bool = false, italic: bool = false, link_spans: usize = 1 }{
         .{ .source = "[[[[taking]]]]", .visible = "taking [malformed link]", .target = "taking", .label = "taking" },
-        .{ .source = "'''[[[[taking]]s]]'''", .visible = "takings [malformed link]", .target = "taking", .label = "takings", .bold = true, .link_spans = 2 },
+        .{ .source = "'''[[[[taking]]s]]'''", .visible = "takings [malformed link]", .target = "taking", .label = "takings", .bold = true, .link_spans = 1 },
         .{ .source = "[[[[bacterium]]]]", .visible = "bacterium [malformed link]", .target = "bacterium", .label = "bacterium" },
         .{ .source = "[[[[planer]]]]", .visible = "planer [malformed link]", .target = "planer", .label = "planer" },
         .{ .source = "[[[[smithy]]]]", .visible = "smithy [malformed link]", .target = "smithy", .label = "smithy" },
@@ -68452,7 +68613,14 @@ const FormattingScopeTest = struct {
         try std.testing.expectEqual(needle.len, checked);
     }
     fn encode(a: A, r: *Renderer, blocks: []const Block) !@import("blob_encoder").presentation_types.Stored {
-        const Section = struct { level: u8 = 2, title: []const u8 = "English", blocks: []const Block };
+        const Section = struct {
+            level: u8 = 2,
+            title: []const u8 = "English",
+            blocks: []const Block,
+            heading_style: ?presentation_types.SectionHeadingStyle = null,
+            anchor: []const u8 = "",
+            anchor_fallback: []const u8 = "",
+        };
         const sections = [_]Section{.{ .blocks = blocks }};
         const blob = @import("blob_encoder");
         const bytes = try blob.presentation_codec.encodeBuildAlloc(a, &[_]Span{}, &sections, blob.presentation_types.Layout{}, try r.finishReferences(), r.media.items);
@@ -74287,9 +74455,9 @@ test "raw malformed source diagnostics preserve surrounding words and independen
     const a = arena.allocator();
     const cases = [_]struct { source: []const u8, visible: []const u8, actions: usize }{
         .{ .source = "before {Wendung|en|run}} after", .visible = "before [malformed template] after", .actions = 0 },
-        .{ .source = "[rīmcræftig]] (cræftig in [[rīmung]]e)", .visible = "rīmcræftig [malformed link] (cræftig in rīmunge)", .actions = 2 },
+        .{ .source = "[rīmcræftig]] (cræftig in [[rīmung]]e)", .visible = "rīmcræftig [malformed link] (cræftig in rīmunge)", .actions = 1 },
         .{ .source = "([[[[irregular]]]])", .visible = "(irregular [malformed link])", .actions = 1 },
-        .{ .source = "'''[[[[taking]]s]]'''", .visible = "takings [malformed link]", .actions = 2 },
+        .{ .source = "'''[[[[taking]]s]]'''", .visible = "takings [malformed link]", .actions = 1 },
         .{ .source = "[[prefix [[taking]] suffix]]", .visible = "prefix taking suffix [malformed link]", .actions = 1 },
         .{ .source = "[[[[taking]]|label]]", .visible = "taking|label [malformed link]", .actions = 1 },
         .{ .source = "[[Engle]] [[-", .visible = "Engle [malformed link] -", .actions = 1 },
@@ -74306,7 +74474,18 @@ test "raw malformed source diagnostics preserve surrounding words and independen
         var actions: usize = 0;
         for (spans) |item| {
             try std.testing.expect(item.flags.small);
-            if (item.kind == .link) actions += 1;
+            if (item.kind == .link) {
+                actions += 1;
+                if (std.mem.eql(u8, case.source, "[rīmcræftig]] (cræftig in [[rīmung]]e)")) {
+                    try std.testing.expectEqualStrings("rīmung", item.target);
+                    try std.testing.expectEqualStrings("rīmunge", item.text);
+                }
+                if (std.mem.eql(u8, case.source, "'''[[[[taking]]s]]'''")) {
+                    try std.testing.expectEqualStrings("taking", item.target);
+                    try std.testing.expectEqualStrings("takings", item.text);
+                    try std.testing.expect(item.flags.bold);
+                }
+            }
             if (std.mem.indexOf(u8, item.text, "[malformed") != null) {
                 try std.testing.expect(item.kind == .text);
                 try std.testing.expectEqualStrings("", item.target);
@@ -78845,7 +79024,7 @@ test "authored linked angle forms preserve only opening provenance and child act
         .{ .source = "''<[[nissart]] nissarda>''", .visible = "<nissart nissarda>", .target = "nissart", .label = "nissart", .italic = true },
         .{ .source = "<[[Target|label]]>", .visible = "<label>", .target = "Target", .label = "label" },
         .{ .source = "<b><[[Target|''label'']] suffix></b>", .visible = "<label suffix>", .target = "Target", .label = "label", .italic = true, .bold = true },
-        .{ .source = "<[[Target]]s suffix>", .visible = "<Targets suffix>", .target = "Target", .label = "Targets", .links = 2 },
+        .{ .source = "<[[Target]]s suffix>", .visible = "<Targets suffix>", .target = "Target", .label = "Targets", .links = 1 },
     };
     for (cases) |case| {
         errdefer std.debug.print("linked angle source: {s}\n", .{case.source});
@@ -82143,9 +82322,9 @@ test "standalone refused list roots preserve literal bytes independent blocks an
     var opens: usize = 0;
     var closes: usize = 0;
     var orphan: usize = 0;
-    // Compiler spans retain the label and source link trail separately.
-    // Assert each exact typed slice, rather than treating spans as link roots.
-    const action_labels = [_][]const []const u8{ &.{ "A", "x" }, &.{"B"} };
+    // Each complete authored link token owns one action including its trail.
+    // Literal refused roots remain separate, non-action spans.
+    const action_labels = [_][]const []const u8{ &.{"Ax"}, &.{"B"} };
     var actions: [2]usize = .{ 0, 0 };
     for (blocks, kinds, labels) |block_value, kind, label| {
         try std.testing.expectEqual(kind, block_value.kind);
@@ -82170,7 +82349,7 @@ test "standalone refused list roots preserve literal bytes independent blocks an
     try std.testing.expectEqualStrings("1", blocks[0].number);
     try std.testing.expect(blocks[0].depth == 1);
     try std.testing.expectEqualStrings("*", blocks[4].list_path);
-    try std.testing.expectEqual([_]usize{ 2, 1 }, actions);
+    try std.testing.expectEqual([_]usize{ 1, 1 }, actions);
     try std.testing.expectEqual(@as(usize, 2), opens);
     try std.testing.expectEqual(@as(usize, 1), closes);
     try std.testing.expectEqual(@as(usize, 1), orphan);
@@ -90275,20 +90454,26 @@ test "generic title strings normalize newlines respect link label boundaries and
             line_count += 1; try std.testing.expectEqualStrings("a\nb\nc", span.tooltip orelse return error.TestUnexpectedResult);
         } else if (std.mem.eql(u8, span.target, "Target")) {
             try std.testing.expectEqual(ir.InlineKind.link, span.kind);
-            if (std.mem.eql(u8, span.text, "s")) {
-                // Linker::splitTrail keeps the suffix inside the anchor, but
-                // outside the authored titled child span.
-                trail_count += 1;
-                try std.testing.expect(span.tooltip == null);
-            } else {
-                label_count += 1; try std.testing.expectEqualStrings("label", span.text);
-                try std.testing.expectEqualStrings("label & <literal>", span.tooltip orelse return error.TestUnexpectedResult);
-            }
+            // One source action retains the titled label and untitled trail
+            // as distinct child runs without two navigation owners.
+            try std.testing.expectEqualStrings("", span.text);
+            try std.testing.expect(span.tooltip == null);
+            const group = span.inline_action_group orelse return error.TestUnexpectedResult;
+            try std.testing.expectEqual(@as(usize, 2), group.spans.len);
+            for (group.spans) |child| try std.testing.expect(child.kind == .text and child.target.len == 0);
+            try std.testing.expectEqualStrings("label", group.spans[0].text);
+            try std.testing.expectEqualStrings("label & <literal>", group.spans[0].tooltip orelse return error.TestUnexpectedResult);
+            try std.testing.expectEqualStrings("s", group.spans[1].text);
+            try std.testing.expect(group.spans[1].tooltip == null);
+            label_count += 1;
+            trail_count += 1;
         } else try std.testing.expect(span.tooltip == null);
     }
     try std.testing.expectEqual(@as(usize, 1), line_count);
     try std.testing.expectEqual(@as(usize, 1), label_count);
     try std.testing.expectEqual(@as(usize, 1), trail_count);
+    const blocks = [_]Block{.{ .kind = .paragraph, .spans = spans }};
+    try FigureProducerTest.roundtrip(a, &renderer, &blocks);
     var malformed: Renderer = .{ .a = a, .context = .{} };
     for (try malformed.parseSpans("<span title='interrupted>literal</span>", .{})) |span| try std.testing.expect(span.tooltip == null);
 }
@@ -91732,7 +91917,14 @@ const CenteredImageTest = struct {
         return span;
     }
     fn encoded(a: A, renderer: *Renderer, blocks: []const Block) ![]u8 {
-        const Section = struct { level: u8 = 2, title: []const u8 = "English", blocks: []const Block };
+        const Section = struct {
+            level: u8 = 2,
+            title: []const u8 = "English",
+            blocks: []const Block,
+            heading_style: ?presentation_types.SectionHeadingStyle = null,
+            anchor: []const u8 = "",
+            anchor_fallback: []const u8 = "",
+        };
         const sections = [_]Section{.{ .blocks = blocks }};
         return @import("blob_encoder").presentation_codec.encodeBuildAlloc(a, &[_]Span{}, &sections, presentation_types.Layout{}, renderer.refs.items, renderer.media.items);
     }
@@ -139220,13 +139412,11 @@ test "HSB authored italic caption inventory preserves original language links tr
     const blocks = try renderer.renderBody(caption);
     const spans = try FigureProducerTest.bodySpans(a, blocks);
     try std.testing.expectEqualStrings("Pomnik na maćeršćinu (ana dili) w Nachčivanje, Azerbajdźanje", try plainText(a, spans));
-    // The unchanged native emitter retains a default label and its authored
-    // link trail as separate runs carrying the same action and style.
+    // Each authored link token keeps its label and trail in one action.
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, caption, "[[Nachčivan]]je"));
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, caption, "[[Azerbajdźan]]je"));
-    const targets = [_][]const u8{ "pomnik", "na", "ana dili#azerbajdźanšćina", "w", "Nachčivan", "Nachčivan", "Azerbajdźan", "Azerbajdźan" };
-    const linked_texts = [_][]const u8{ "Pomnik", "na", "ana dili", "w", "Nachčivan", "je", "Azerbajdźan", "je" };
-    var previous_link: ?Span = null;
+    const targets = [_][]const u8{ "pomnik", "na", "ana dili#azerbajdźanšćina", "w", "Nachčivan", "Azerbajdźan" };
+    const linked_texts = [_][]const u8{ "Pomnik", "na", "ana dili", "w", "Nachčivanje", "Azerbajdźanje" };
     var links: usize = 0; var bold = false; var az = false;
     for (spans) |span| {
         if (span.target.len != 0) {
@@ -139234,12 +139424,13 @@ test "HSB authored italic caption inventory preserves original language links tr
             try std.testing.expectEqualStrings(targets[links], span.target);
             try std.testing.expectEqualStrings(linked_texts[links], span.text);
             try std.testing.expectEqual(@as(@TypeOf(span.kind), .link), span.kind);
-            if (links == 5 or links == 7) {
-                var expected_trail = previous_link orelse return error.TestUnexpectedResult;
-                expected_trail.text = "je";
-                try std.testing.expectEqualDeep(expected_trail, span);
+            if (links == 4 or links == 5) {
+                try std.testing.expectEqualDeep(SpanFlags{}, span.flags);
+                try std.testing.expectEqualStrings("", span.language);
+                try std.testing.expectEqualStrings("", span.classes);
+                try std.testing.expectEqualStrings("", span.direction);
+                try std.testing.expect(span.font_scale == null and span.foreground == null and span.background == null);
             }
-            previous_link = span;
             links += 1;
         }
         if (std.mem.eql(u8, span.text, "maćeršćinu")) { try std.testing.expect(span.flags.bold); bold = true; }
@@ -144450,4 +144641,46 @@ test "selected video issuer refusal mutation and unowned context cannot fall thr
     try std.testing.expect(!try renderer.emitSelectedVideoFigure(MissingText.untracked(detached), 0, detached.len,
         SelectedVideoEmitterTest.filename, false, SelectedVideoEmitterTest.parent()));
     try std.testing.expect(owner.calls == 0 and renderer.spans.items.len == 0 and !completed);
+}
+
+test "ROA nested literal bracket authority refuses borrowed and nonbody inputs" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const source = "[ol['nâ]]k";
+    const domain: InlineSourceDomain = .{ .source = source, .parent = null };
+    var renderer: Renderer = .{ .a = a, .context = .{}, .inline_source_domain = &domain };
+    const tracked = MissingText.untracked(source);
+    try std.testing.expectEqual(@as(?usize, source.len - 1), renderer.nestedSingleBracketEnd(tracked, source, 0, .{}));
+    try std.testing.expect(renderer.nestedSingleBracketEnd(tracked, try a.dupe(u8, source), 0, .{}) == null);
+    const repeated = "[ol['nâ]]k [ol['nâ]]k";
+    const repeated_domain: InlineSourceDomain = .{ .source = repeated, .parent = null };
+    renderer.inline_source_domain = &repeated_domain;
+    try std.testing.expectEqual(@as(?usize, 10), renderer.nestedSingleBracketEnd(.untracked(repeated), repeated, 0, .{}));
+    try std.testing.expectEqual(@as(?usize, 22), renderer.nestedSingleBracketEnd(.untracked(repeated), repeated, 12, .{}));
+    const bad_prefix = "[rīmcræftig]] [ol['nâ]]k";
+    const bad_prefix_domain: InlineSourceDomain = .{ .source = bad_prefix, .parent = null };
+    renderer.inline_source_domain = &bad_prefix_domain;
+    const bad_start = std.mem.lastIndexOf(u8, bad_prefix, "[ol[") orelse return error.TestUnexpectedResult;
+    try std.testing.expect(renderer.nestedSingleBracketEnd(.untracked(bad_prefix), bad_prefix, bad_start, .{}) == null);
+    renderer.inline_source_domain = &domain;
+    for ([_]MissingText{
+        .{ .bytes = source, .unknown = true },
+        .{ .bytes = source, .lost_missing_range = true },
+        .{ .bytes = source, .ranges = &.{.{ .start = 1, .end = 2, .occurrence = 1 }} },
+        .{ .bytes = source, .literal_curly_ranges = &.{.{ .start = 1, .end = 2 }} },
+    }) |bad| try std.testing.expect(renderer.nestedSingleBracketEnd(bad, source, 0, .{}) == null);
+    for ([_]Style{
+        .{ .kind = .link, .target = "Parent" }, .{ .kind = .external_link, .target = "https://example.test" },
+        .{ .code = true }, .{ .preserve_whitespace = true }, .{ .missing_nonaction = true },
+        .{ .provenance = .protected_literal }, .{ .provenance = .entity_literal },
+    }) |bad| try std.testing.expect(renderer.nestedSingleBracketEnd(tracked, source, 0, bad) == null);
+    for ([_][]const u8{
+        "[rīmcræftig]]", "[[Target]]", "[[[[Target]]]]", "[a[b]]]", "[a[https://example.test]]",
+        "[a[{{missing}}]]", "[a[&#91;]]", "[a[''formatted'']]", "[a[b\nc]]",
+    }) |bad| {
+        const bad_domain: InlineSourceDomain = .{ .source = bad, .parent = null };
+        renderer.inline_source_domain = &bad_domain;
+        try std.testing.expect(renderer.nestedSingleBracketEnd(.untracked(bad), bad, 0, .{}) == null);
+    }
 }
