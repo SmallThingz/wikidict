@@ -1,0 +1,11 @@
+{
+  "edition": "tiwiktionary",
+  "date": "20261001",
+  "page": 3311,
+  "revision": 9248,
+  "title": "\u2609",
+  "wire_sha256": "70ed92ab3d23cfccc834ec139425d2b21636d1988851b961eb5ec3204d02c291",
+  "native_source_base": "b2ea813073a188385c96a8334d4bb06327cf6c86",
+  "native_qualified_patch_sha256": "a78c221b57c6caf8a8bd257bc034727565045a72955d326095c38ec52e3f8f4f",
+  "scope": "Native codec exchange retaining Sun content, adding source heading destination with principal viewport. Reader control only; no whole-publication claim."
+}
