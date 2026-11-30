@@ -32,7 +32,12 @@ try {
     layout.append(spans([separator, {kind: 'text', text: 'a'}, separator, separator,
       {kind: 'text', text: 'b'}, separator]));
     main.append(layout);
+    const authored = {kind: 'line_break', text: '\n', trail: ''};
+    const boundary = document.createElement('p');
+    boundary.append(spans([authored, {kind: 'text', text: 'edge'}, authored, separator]));
+    main.append(boundary);
     return {
+      boundaryBreaks: boundary.querySelectorAll('br').length,
       text: paragraph.innerText,
       breaks: paragraph.querySelectorAll('br').length,
       layoutText: layout.innerText,
@@ -42,6 +47,7 @@ try {
   assert.deepEqual(result, {
     text: 'ትግርኛ: ቀዳም\n\nተርጓሚ\nእንግሊዝኛ: Saturday',
     breaks: 3,
+    boundaryBreaks: 2,
     layoutText: 'a\nb',
   });
 } finally {

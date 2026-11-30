@@ -379,14 +379,21 @@ export function spans(values = [], onLink = () => {}, preserve = false, explanat
   values.forEach(value=>{if(value.clipped_absolute!=null)validateClippedSpan(value);if(value.inline_action_group!=null)validateActionGroupSpan(value);if(value.inline_box_group!=null)validateInlineBoxSpan(value,explanations?.authoredPhonos===true);semanticFontSize(value,rubyFontContext);if(value.ruby!=null){validateRubySpan(value);validateRuby(value.ruby);}if(value.image&&(value.text!==''||(value.trail??'')!==''||!['text','link','external_link'].includes(value.kind)||(value.kind==='text'?!!value.target:!value.target)))throw Error('Invalid inline image action');});
   const blank=value=>!(value||'').includes('\u00a0')&&!(value||'').trim();
   for(const span of values){
-    if (span.kind === 'line_break' && !span.trail) {
-      // The encoder stores a newline for an authored break and can emit empty layout separators.
-      if (!compact.length || (span.text !== '\n' && compact.at(-1).kind === 'line_break')) continue;
-    }
+    // A newline is an explicit break; an empty layout separator can be compacted.
+    if (span.kind === 'line_break' && span.text !== '\n' && !span.trail &&
+        (!compact.length || compact.at(-1).kind === 'line_break')) continue;
     if(!span.inputbox_create&&!span.clipped_absolute&&!span.ruby&&!span.image&&!span.inline_box_group&&!scaled(span)&&!canonicalRGB(span.background)&&span.kind==='text'&&blank(span.text)&&blank(span.trail)&&(!compact.length||compact.at(-1).kind==='line_break'))continue;
     compact.push(span);
   }
-  while(compact.length&&!compact.at(-1).inputbox_create&&!compact.at(-1).clipped_absolute&&!compact.at(-1).ruby&&!compact.at(-1).image&&!compact.at(-1).inline_action_group&&!compact.at(-1).inline_box_group&&!scaled(compact.at(-1))&&!canonicalRGB(compact.at(-1).background)&&((compact.at(-1).kind==='line_break'&&blank(compact.at(-1).trail))||(blank(compact.at(-1).text)&&blank(compact.at(-1).trail))))compact.pop();
+  while (compact.length) {
+    const last = compact.at(-1);
+    if (last.inputbox_create || last.clipped_absolute || last.ruby || last.image || last.inline_box_group ||
+        last.inline_action_group || scaled(last) || canonicalRGB(last.background)) break;
+    if (last.kind === 'line_break') {
+      if (last.text === '\n' || !blank(last.trail)) break;
+    } else if (!blank(last.text) || !blank(last.trail)) break;
+    compact.pop();
+  }
   const visible = preserve||explanations?.preserveFlowSpacing?values:compact, described = new Map();
   for (let i=0;i<visible.length;) {
     const explanation=visible[i].explanation;
