@@ -275,9 +275,10 @@ def decode_reply(payload):
 
 
 class API:
-    def __init__(self, endpoint, cache, interval, timeout, user_agent):
+    def __init__(self, endpoint, cache, interval, timeout, user_agent, language='en'):
         self.endpoint, self.cache = endpoint, cache
         self.interval, self.timeout, self.user_agent = interval, timeout, user_agent
+        self.language = language
         self.last = 0.0
         self.retry_at = 0.0
         cache.mkdir(parents=True, exist_ok=True)
@@ -302,6 +303,8 @@ class API:
         self.retry_at = time.monotonic() + delay
 
     def call(self, **params):
+        if params.get('action') in ('expandtemplates', 'parse') and self.language:
+            params['uselang'] = self.language
         params.update(format='json', formatversion=2, maxlag=5)
         encoded = urllib.parse.urlencode(params).encode()
         key = sha(self.endpoint.encode() + b'\0' + encoded)
@@ -350,7 +353,7 @@ class API:
     def parse(self, title, source):
         return self.call(action='parse', title=title, text=source, contentmodel='wikitext',
                          prop='text|templates|categories|displaytitle', disablelimitreport=1,
-                         disableeditsection=1, uselang='en')['parse']
+                         disableeditsection=1)['parse']
 
 
 class HTMLTokens(HTMLParser):
@@ -415,7 +418,7 @@ def compare(case, worker, api, directory, render):
         (directory / 'local.wiki').write_text(local)
         result['stage'] = 'oracle'
         response = api.call(action='expandtemplates', title=page['title'], revid=page['revision'], text=source,
-                            prop='wikitext|properties|volatile', uselang='en')
+                            prop='wikitext|properties|volatile')
         write_json(directory / 'oracle.json', response)
         expansion = response['expandtemplates']
         oracle = expansion['wikitext']
@@ -452,7 +455,7 @@ def compare(case, worker, api, directory, render):
         if result['status'] == 'expansion_mismatch' and not case['independent']:
             result['stage'] = 'dependencies'
             dependency_parse = api.call(action='parse', title=page['title'], text=source, contentmodel='wikitext',
-                                        prop='templates', uselang='en')['parse']
+                                        prop='templates')['parse']
             write_json(directory / 'dependencies.json', dependency_parse)
             result['dependencies'] = [t['title'] for t in dependency_parse.get('templates', [])]
         result['stage'] = 'complete'
@@ -492,25 +495,29 @@ def run(args):
     if args.dump.suffix != '.xml':
         raise ValueError('Use the raw .xml dump matching this expander')
     args.report.mkdir(parents=True, exist_ok=False)
-    titles = list(dict.fromkeys(['cat'] + DEFAULT_TITLES + args.title))
+    titles = list(dict.fromkeys(args.title if args.corpus_only else DEFAULT_TITLES + args.title))
     print('Selecting reproducible corpus sample...', flush=True)
     random_pages, targets, revisions, population = select_pages(args.root / 'page-index.tsv', args.samples, args.seed, titles)
-    if 'cat' not in targets:
-        raise ValueError('The corpus must contain cat for contextual edge probes')
     cases = []
-    for name, source, independent, expected_error in PROBES:
-        cases.append(dict(name='probe-' + name, kind='edge-probe', page=targets['cat'], source=source,
-                          independent=independent, expected_error=expected_error))
+    if not args.corpus_only:
+        if 'cat' not in targets:
+            raise ValueError('The corpus must contain cat for contextual edge probes')
+        for name, source, independent, expected_error in PROBES:
+            cases.append(dict(name='probe-' + name, kind='edge-probe', page=targets['cat'], source=source,
+                              independent=independent, expected_error=expected_error))
     for page in sorted(random_pages, key=lambda p: p['ordinal']):
         cases.append(dict(name=f"random-{page['ordinal']}", kind='random-page', page=page,
                           source=source_at(args.dump, page), independent=False, expected_error=False))
-    for title in DEFAULT_TITLES + args.title:
-        if title in targets and not any(c['kind'] == 'targeted-page' and c['page']['title'] == title for c in cases):
+    sampled_ordinals = {page['ordinal'] for page in random_pages} if args.corpus_only else set()
+    for title in titles:
+        if title in targets and targets[title]['ordinal'] not in sampled_ordinals:
             page = targets[title]
             cases.append(dict(name=f"target-{page['ordinal']}", kind='targeted-page', page=page,
                               source=source_at(args.dump, page), independent=False, expected_error=False))
+    language = args.uselang if args.corpus_only else args.uselang or 'en'
     now = int(time.time())
     provenance = dict(methodology_version=2, started_at=utc(), endpoint=args.endpoint, seed=args.seed, population=population,
+                      corpus_only=args.corpus_only, requested_titles=titles, api_language=language,
                       sampling='uniform reservoir: main namespace, wikitext, nonredirect, has source',
                       samples_requested=args.samples, samples_selected=len(random_pages), cases=len(cases),
                       missing_targets=[t for t in titles if t not in targets], pinned_local_time=now,
@@ -522,7 +529,7 @@ def run(args):
                               'Rendered comparison uses Wikimedia, not the shipped blob reader.',
                               'Current dependency revisions are checked after expansion; edits during the run remain possible.'])
     write_json(args.report / 'manifest.json', {**provenance, 'cases': [{k: v for k, v in c.items() if k != 'source'} for c in cases]})
-    api = API(args.endpoint, args.cache or args.report / 'api-cache', args.interval, args.api_timeout, args.user_agent)
+    api = API(args.endpoint, args.cache or args.report / 'api-cache', args.interval, args.api_timeout, args.user_agent, language)
     results = []
     with (args.report / 'worker.log').open('wb') as log, (args.report / 'results.jsonl').open('w') as journal:
         worker = NativeWorker(args.worker, args.root, args.dump, now, args.local_timeout, log)
@@ -543,7 +550,7 @@ def run(args):
         dependency_error = f'{type(error).__name__}: {error}'
     counts = collections.Counter(r['status'] for r in results)
     passed = sum(counts[k] for k in ('exact_match', 'render_equivalent'))
-    state = 'passed_sample' if passed == len(cases) and not provenance['missing_targets'] and not dependency_error else 'not_verified'
+    state = 'passed_sample' if cases and passed == len(cases) and not provenance['missing_targets'] and not dependency_error else 'not_verified'
     summary = dict(**provenance, finished_at=utc(), state=state, counts=counts, dependency_error=dependency_error, results=results)
     write_json(args.report / 'report.json', summary)
     rows = ['# Wikimedia differential verification', '', f"Result: **{state}**. Seed: `{args.seed}`. Random sampling population: {population:,}.", '',
@@ -567,7 +574,10 @@ def main():
     parser.add_argument('--samples', type=int, default=32)
     parser.add_argument('--seed', type=int, default=20260922)
     parser.add_argument('--title', action='append', default=[])
+    parser.add_argument('--corpus-only', action='store_true',
+                        help='Compare sampled entries and requested titles without the English probe suite')
     parser.add_argument('--endpoint', default='https://en.wiktionary.org/w/api.php')
+    parser.add_argument('--uselang', help='Interface language for MediaWiki expansion and parsing')
     parser.add_argument('--cache', type=Path)
     parser.add_argument('--interval', type=float, default=1.0)
     parser.add_argument('--api-timeout', type=float, default=45)
