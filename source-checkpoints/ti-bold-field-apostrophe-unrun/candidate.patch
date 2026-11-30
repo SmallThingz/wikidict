@@ -1,0 +1,91 @@
+--- a/compiler/src/encoder/blob_builder.zig
++++ b/compiler/src/encoder/blob_builder.zig
+@@ -4968,6 +4968,80 @@
+     const expanded_owner = plainBoldPrefixOwner(codes, source) orelse return null;
+     if (!std.mem.eql(u8, raw_owner.code, expanded_owner.code)) return null;
+     return raw_owner;
++}
++
++// An explicit headword field and one complete translation block.
++// The edition gates this authored grammar; the trusted field supplies its owner.
++// Category-bearing, linked, templated and peer-block forms remain outside it.
++const TigrinyaSingleTranslationField = struct {
++    fn afterLabel(text: []const u8, labels: []const []const u8) ?[]const u8 {
++        for (labels) |label| {
++            if (!std.mem.startsWith(u8, text, label)) continue;
++            const rest = text[label.len..];
++            if (rest.len == 0 or (rest[0] != ' ' and rest[0] != '\t')) return null;
++            return rest;
++        }
++        return null;
++    }
++
++    fn afterBreaks(text: []const u8) ?[]const u8 {
++        var rest = text;
++        var observed_break = false;
++        while (rest.len != 0) {
++            if (std.mem.indexOfScalar(u8, " \t\r\n", rest[0]) != null) {
++                observed_break = observed_break or rest[0] == '\n';
++                rest = rest[1..];
++                continue;
++            }
++            const width = for ([_][]const u8{ "<br>", "<br/>", "<br />" }) |token| {
++                if (std.mem.startsWith(u8, rest, token)) break token.len;
++            } else 0;
++            if (width == 0) break;
++            observed_break = true;
++            rest = rest[width..];
++        }
++        return if (observed_break) rest else null;
++    }
++
++    fn matches(title: []const u8, text: []const u8) bool {
++        if (title.len == 0 or std.mem.indexOfAny(u8, title, "'{}[]<>|=\x00\r\n") != null) return false;
++        const field = afterLabel(text, &.{ "'''ትግርኛ''':", "'''ትግርኛ:'''" }) orelse return false;
++        const end = std.mem.indexOfAny(u8, field, "<\r\n") orelse return false;
++        if (!std.mem.eql(u8, std.mem.trim(u8, field[0..end], " \t"), title)) return false;
++        const marker = "'''''ተርጓሚ'''''";
++        const translation = afterBreaks(field[end..]) orelse return false;
++        if (!std.mem.startsWith(u8, translation, marker)) return false;
++        const labelled = afterBreaks(translation[marker.len..]) orelse return false;
++        const translated = afterLabel(labelled, &.{ "'''እንግሊዝኛ''':", "'''እንግሊዝኛ:'''" }) orelse return false;
++        const gloss = std.mem.trim(u8, translated, " \t\r\n");
++        // Consume the entire body. Even an unrecognized peer label cannot hide
++        // beyond the first translation, and categories never grant this owner.
++        if (gloss.len == 0 or std.mem.indexOfAny(u8, gloss, "{}[]<>|=\x00\r\n") != null or
++            std.mem.indexOf(u8, gloss, "----") != null) return false;
++        // An isolated ASCII word apostrophe is text, not quote markup.
++        // Keep quote runs, edge quotes and quoted peer labels outside this arm.
++        for (gloss, 0..) |byte, at| {
++            if (byte != '\'') continue;
++            if (at == 0 or at + 1 == gloss.len or
++                !std.ascii.isAlphabetic(gloss[at - 1]) or !std.ascii.isAlphabetic(gloss[at + 1])) return false;
++        }
++        return true;
++    }
++};
++
++fn unsectionedTigrinyaSingleTranslationLanguage(codes: LanguageCodes, title: []const u8, raw_source: ?[]const u8, source: MissingText) ?ResolvedLanguage {
++    const ns = codes.namespace_catalog orelse return null;
++    if (!std.mem.eql(u8, ns.wiki, "tiwiktionary") or !std.mem.eql(u8, ns.content_language, "ti") or
++        !std.mem.eql(u8, ns.dump_date, "20261001")) return null;
++    const raw = raw_source orelse return null;
++    if (source.unknown or source.lost_missing_range or source.ranges.len != 0 or source.literal_curly_ranges.len != 0 or
++        source.generated_links.len != 0 or source.generated_source != null or !std.mem.eql(u8, raw, source.bytes)) return null;
++    if (!TigrinyaSingleTranslationField.matches(title, raw)) return null;
++    const owner = plainBoldPrefixAuthority(codes, "ትግርኛ") orelse return null;
++    const target = plainBoldPrefixAuthority(codes, "እንግሊዝኛ") orelse return null;
++    if (!std.mem.eql(u8, owner.code, "ti") or !std.mem.eql(u8, owner.heading, "ትግርኛ") or
++        !std.mem.eql(u8, target.code, "en") or !std.mem.eql(u8, target.heading, "እንግሊዝኛ")) return null;
++    return owner;
+ }
+ 
+ fn unsectionedLanguage(codes: LanguageCodes, source: []const u8) ?ResolvedLanguage {
+@@ -7366,6 +7440,7 @@
+                 tsongaLabelledHeadword(codes, title, raw_source, source_missing) orelse
+                 unsectionedPairedOrthographyLanguage(codes, raw_source, source_missing) orelse
+                 unsectionedPlainBoldPrefixLanguage(codes, raw_source, source) orelse
++                unsectionedTigrinyaSingleTranslationLanguage(codes, title, raw_source, source_missing) orelse
+                 category: {
+                     const resolved = unsectionedLanguage(codes, raw_source orelse source);
+                     if (resolved) |proved| {
