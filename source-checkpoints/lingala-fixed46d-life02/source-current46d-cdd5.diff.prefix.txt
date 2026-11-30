@@ -1,0 +1,55 @@
+--- a/compiler/src/encoder/presentation_compile.zig
++++ b/compiler/src/encoder/presentation_compile.zig
+@@ -42347,7 +42347,7 @@
+                             try self.diagnosticText("[missing parameter]", s);
+                         }
+                     }
+-                } else {
++                } else if (!try self.emptyTemplateLiteral(prepared_missing, it.cursor, pair.end, s)) {
+                     try self.resolveTemplate(body, s, depth);
+                 }
+                 it.cursor = pair.end;
+@@ -43246,6 +43246,29 @@
+         }
+         return true;
+     }
++    // Exact empty, complete source transclusion: keep the existing unresolved
++    // diagnostic while preserving its authored delimiters as non-action text.
++    // This does not admit whitespace names, arguments or computed templates.
++    fn emptyTemplateLiteral(self: *Renderer, tracked: MissingText, start: usize, end: usize, style: Style) Error!bool {
++        if (tracked.unknown or tracked.lost_missing_range or start > end or end > tracked.bytes.len or end - start != 4 or
++            !std.mem.eql(u8, tracked.bytes[start..end], "{{}}") or
++            (start != 0 and tracked.bytes[start - 1] == '{') or
++            (end < tracked.bytes.len and tracked.bytes[end] == '}') or
++            style.provenance != .parsed or style.kind != .text or style.target.len != 0 or
++            style.self_link_target != null or style.missing_nonaction or style.image != null or
++            style.code or style.preserve_whitespace or self.in_template_literal_scope or
++            self.body_link_target.len != 0 or self.pre_block or self.parsed_pre or self.block_formatting.code or
++            self.inline_image_attribute or self.explicit_wiki_label != null or
++            self.navigation_target_probe != null or self.in_reference) return false;
++        for (tracked.ranges) |range| if (range.start < end and range.end > start) return false;
++        for (tracked.literal_curly_ranges) |range| if (range.start < end and range.end > start) return false;
++        for (tracked.generated_links) |range| if (range.start < end and range.end > start) return false;
++        self.unresolved_templates += 1;
++        self.fallbacks.missing_template = true;
++        self.fallbacks.literal_markup = true;
++        try self.protectedLiteral(tracked.bytes[start..end], style);
++        return true;
++    }
+     fn resolveTemplate(self: *Renderer, body: []const u8, style: Style, depth: usize) Error!void {
+         const previous_literal_scope = self.in_template_literal_scope;
+         self.in_template_literal_scope = true;
+@@ -144768,3 +144791,276 @@
+         try std.testing.expect(renderer.nestedSingleBracketEnd(.untracked(bad), bad, 0, .{}) == null);
+     }
+ }
++
++// One new scoped regression: LN p2300/r10881 line10; static dated ar inclusion.
++// No whole expansion, Worker, browser, or prior mwasi selector is exercised.
++test "Lingala dated setembe ar row joins original DPR5 and space-only pair" {
++    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
++    defer arena.deinit();
++    const a = arena.allocator();
++    const document = @import("presentation_document.zig");
++    const codec = @import("blob_encoder").presentation_codec;
++    const title = "sɛtɛ́mbɛ";

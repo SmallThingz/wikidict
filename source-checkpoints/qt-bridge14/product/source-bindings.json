@@ -1,0 +1,279 @@
+{
+  "schema": "wikidict.qt.product-source-checkpoint.v1",
+  "status": "UNCOMPILED_UNRUN",
+  "base": "6b64455cb1fc4dea5226f32e2745e73df1af5f0f",
+  "bridge": {
+    "schema": "ohm.qt.heading-caption-path-successor.v1",
+    "base": "6b64455cb1fc4dea5226f32e2745e73df1af5f0f",
+    "patch_pin": [
+      24738,
+      "86e022c372e608947fb9db49c2a89a2889e7224c7687371373739f3fa6848e37"
+    ],
+    "leaves": [
+      {
+        "path": "desktop/src/MainWindow.cpp",
+        "post": [
+          547803,
+          "969933b9db354f305358c8b2d31727a8f9a60cac08b63865b3f4524a9d7fa62b"
+        ],
+        "pre": [
+          539106,
+          "dedac7e1e8bbae0bba98dce6921822251642201d2d4e58d101e55d47359d89db"
+        ]
+      },
+      {
+        "path": "desktop/src/HeadingContentDestinations.hpp",
+        "post": [
+          7388,
+          "73313307dd74fdcab52e808efa7e8b09e44a5628353655c4a4569e5417e2259a"
+        ],
+        "pre": null
+      }
+    ]
+  },
+  "driver_pin": [
+    67495,
+    "c32c22acdf75f2580989490ca9716eda3485993e703f779f52aa3caecf85df2a"
+  ],
+  "paint": {
+    "path": "desktop/tests/CellPaintTest.cpp",
+    "base_pin": [
+      11473,
+      "823d8e8dedaf944848aa34dad0b843192c0685f9c8cff14a74d7103dce379544"
+    ],
+    "prefix_pin": {
+      "bytes": 17,
+      "sha256": "a66dde44c41bb12c79d972e222df7ae4de3cd865c1a3cadc247e335c789b7d30"
+    },
+    "observer_pin": {
+      "bytes": 505,
+      "sha256": "a6a796455881574c53499e139c8c9cab416d17924f857bde3f115b1c64d54007"
+    },
+    "observer_byte_offset": 11165,
+    "post_pin": [
+      11995,
+      "8ef4fd500c3e5912337f8472c335e109f2179f12b4d84487f7c4769a4fdbdf68"
+    ]
+  },
+  "source_posts": {
+    "desktop/src/AudioPlaybackStartup.hpp": {
+      "bytes": 612,
+      "sha256": "cc8ce7e502baafde9e8d41791400a5f3cfd803f6bfa7cafe471a3b6922546570"
+    },
+    "desktop/src/CompiledBoxAudio.hpp": {
+      "bytes": 8673,
+      "sha256": "8af8373b1d8153ce795312ad1d0fc6a444dccf8f2903d06747ac801de0ef54e7"
+    },
+    "desktop/src/CompiledBoxAudioPaint.hpp": {
+      "bytes": 7086,
+      "sha256": "27956b9b3ec70d273d120f5e42aa39bd5b521c30bb2369e52bdbbd895a401830"
+    },
+    "desktop/src/CompiledClippedAbsolute.hpp": {
+      "bytes": 4991,
+      "sha256": "b0dbadd291af3c88c01a5f7273913331ae22a31088f705488246ddc2ee04ba17"
+    },
+    "desktop/src/CompiledContent.hpp": {
+      "bytes": 97442,
+      "sha256": "b110d65f894a975fe27de47b492fb727fd1c6c3ace71d9b96d6763ed45ddd018"
+    },
+    "desktop/src/CompiledDisclosure.hpp": {
+      "bytes": 15844,
+      "sha256": "e086672f2e8964672221b914e7d8a37ae7ea2dedd80de01366407788d2016c12"
+    },
+    "desktop/src/CompiledDisclosureHost.hpp": {
+      "bytes": 36076,
+      "sha256": "7528b51bf40301263b4c661ce08482ba5ac0354f53ecc980f433c35f3da6762c"
+    },
+    "desktop/src/CompiledDisclosureModel.hpp": {
+      "bytes": 14822,
+      "sha256": "e6f389a5ff7cd1e03c5d1ae9333057ebf93c97768e95bc82bccd511839f545d2"
+    },
+    "desktop/src/CompiledImageMap.hpp": {
+      "bytes": 8957,
+      "sha256": "724127f0c8cc8bb9c09f88b7bc0b99be3cb0ac2313fbaf3cbd218f6e15069821"
+    },
+    "desktop/src/CompiledInlineAction.hpp": {
+      "bytes": 26159,
+      "sha256": "9da5391910d5b7f7438339b1d388e5b995fa307a45baa7a3d1d0fc4b8bab8f22"
+    },
+    "desktop/src/CompiledInlineBox.hpp": {
+      "bytes": 31110,
+      "sha256": "f7027414f9c56530888e10feafe68d30e074292bc960bc572dde62408a54311b"
+    },
+    "desktop/src/CompiledReferences.hpp": {
+      "bytes": 18274,
+      "sha256": "fa1a8bd79fa5daf45903421d27da4a6398d94ee6a03099059d9df24a12f6c896"
+    },
+    "desktop/src/CompiledRuby.hpp": {
+      "bytes": 48446,
+      "sha256": "d30b33aed16959330f8dec551f19412d1f11b8ba89cbf29e0b7ccd895062462d"
+    },
+    "desktop/src/CompiledRubyFont.hpp": {
+      "bytes": 12295,
+      "sha256": "d939a93b9c1e837e333f0ef16056a3fc3c190933d93f692df4bbef7a8098d266"
+    },
+    "desktop/src/DescriptionBody.hpp": {
+      "bytes": 3778,
+      "sha256": "dbe164ab46c7cc8b5125e5f643985f19e491646f5eb72ea956d7e4022f6bb0c0"
+    },
+    "desktop/src/DictApi.cpp": {
+      "bytes": 9757,
+      "sha256": "ba6ed6b3d7604e9791fcdb0fd82f98c0a3c9c2b4c9fba4faed22ce0dcf60b178"
+    },
+    "desktop/src/DictApi.hpp": {
+      "bytes": 2071,
+      "sha256": "5133d5f0641bb8f6805fa02f01159ff987fe1b4fdd30ad8cb87dd12b191afb09"
+    },
+    "desktop/src/FigureSizing.hpp": {
+      "bytes": 6275,
+      "sha256": "d8a17b465903999c653f67c1cd3bb9a5611954103bd82de83b7ba11e4411a465"
+    },
+    "desktop/src/FlowConstruction.hpp": {
+      "bytes": 166901,
+      "sha256": "77fa244b1fcdc353ed6bf3db1ad82897bcaa3f0eea163e33fd8466d9adca8aeb"
+    },
+    "desktop/src/HeadingContentDestinations.hpp": {
+      "bytes": 7388,
+      "sha256": "73313307dd74fdcab52e808efa7e8b09e44a5628353655c4a4569e5417e2259a"
+    },
+    "desktop/src/InlineAudioControls.hpp": {
+      "bytes": 33202,
+      "sha256": "7c30aeb2b6c56581ba96005f39f596683e042973ed4c3c9d700ac303196902f8"
+    },
+    "desktop/src/InlineVectorImages.hpp": {
+      "bytes": 37588,
+      "sha256": "9afc2046dca9db0d9032866270e845837e375ed2508a29612dd08a67cc713dc0"
+    },
+    "desktop/src/LearningStore.cpp": {
+      "bytes": 10879,
+      "sha256": "4a8da5ab2dc7cadf84a6a0d04f672cfb6a1dbb00835fb254f6057a747776a857"
+    },
+    "desktop/src/LearningStore.hpp": {
+      "bytes": 1966,
+      "sha256": "fdf2cb533428134443e0c473c155f65f3ed4d2399c1ed4f9789a7c68aaaf1e1f"
+    },
+    "desktop/src/LibraryDialog.cpp": {
+      "bytes": 35620,
+      "sha256": "5f0c885d262b180831c39d255f88571a6e29bfc6841615e5f632b70b956564f4"
+    },
+    "desktop/src/LibraryDialog.hpp": {
+      "bytes": 3108,
+      "sha256": "0979a24814e52385cf01cf255883088b3ecc280a7881b4d5e6705dc5b2753b2d"
+    },
+    "desktop/src/LibraryStore.cpp": {
+      "bytes": 43889,
+      "sha256": "de854920b5c2914d4c1640713e87dc8685aad352d1ea9812df2af80de6613351"
+    },
+    "desktop/src/LibraryStore.hpp": {
+      "bytes": 2407,
+      "sha256": "d529020c440ed70dff871fe9e51d1d08038d584bac5d1d31930965d1a4af4fbd"
+    },
+    "desktop/src/LibraryStoreRecovery_p.hpp": {
+      "bytes": 291,
+      "sha256": "9ba655b2a8f5376b75d7b594b696f6f8e217ea84dd7583844865a65333afbe4f"
+    },
+    "desktop/src/LogicalFlow.hpp": {
+      "bytes": 11506,
+      "sha256": "c5e645883be9fed75759b55f364b10d7790459e77c5017e497c62e9d64fbf061"
+    },
+    "desktop/src/MainWindow.cpp": {
+      "bytes": 547803,
+      "sha256": "969933b9db354f305358c8b2d31727a8f9a60cac08b63865b3f4524a9d7fa62b"
+    },
+    "desktop/src/MainWindow.hpp": {
+      "bytes": 9445,
+      "sha256": "e476da1802af562c0020bc9e273b3839d6222e43f180851a405313710a478682"
+    },
+    "desktop/src/MediaPanel.cpp": {
+      "bytes": 122384,
+      "sha256": "3f1c5ceaa3c296d13a9bed30e74b9f80afc36605146ba737f3c3808e729f97c9"
+    },
+    "desktop/src/MediaPanel.hpp": {
+      "bytes": 2198,
+      "sha256": "a5faded096e058570a282037bc7e5af95b72553b828d59e30c87b7aa5d48c9b5"
+    },
+    "desktop/src/MissingFigurePaint.hpp": {
+      "bytes": 7856,
+      "sha256": "e8eb4f76e9e3cc4dc48ffcee00f2fba6a8542132d6df82b6f3a51c2821d4b4ad"
+    },
+    "desktop/src/ParagraphBox.hpp": {
+      "bytes": 5170,
+      "sha256": "bbfc057636e30d985db0a8dcb68a8a9023eef36623b187a21262c358d14005f7"
+    },
+    "desktop/src/ParagraphProjection.hpp": {
+      "bytes": 21241,
+      "sha256": "50993983a44c0d2d13b1a4af9e3bcaefa1ecc4ce473aae0de26856cf600be098"
+    },
+    "desktop/src/ReferencePolicy.hpp": {
+      "bytes": 4541,
+      "sha256": "3412ad029088638c87bf43d35963556d32add9aa6a75d29546cb076c7e03c145"
+    },
+    "desktop/src/ReferenceRendering.hpp": {
+      "bytes": 6885,
+      "sha256": "7ca30807fe08fd95e0e53d72a6e7f30cbd5dd08836e6b3f99c7482c4f59ef19b"
+    },
+    "desktop/src/SectionHeading.hpp": {
+      "bytes": 9524,
+      "sha256": "1ae10c1ef0096ee20a9405f250bb4542a2e7557f1540beda3268cd8aadcf9a7f"
+    },
+    "desktop/src/SemanticFigure.hpp": {
+      "bytes": 105689,
+      "sha256": "a372053ff93cf34432c90731926bb9c97db987a315f97fe83d97f892d4893d70"
+    },
+    "desktop/src/SemanticHtml.hpp": {
+      "bytes": 316901,
+      "sha256": "d531f8d1a6bac97c0c863eee51bdc68f7a5b4018274a9e7a66124c3c3b412c3d"
+    },
+    "desktop/src/SvgRasterIdentity.hpp": {
+      "bytes": 7468,
+      "sha256": "1bc1b0d72b9fa76b4d3fd7c294acb71d28656aec130c191102f98195e440a5f9"
+    },
+    "desktop/src/TableCellLayers.hpp": {
+      "bytes": 4965,
+      "sha256": "3204923c7e16a495fbb49dd79aac5c3b3767675110bd215653ddf32b58466e19"
+    },
+    "desktop/src/main.cpp": {
+      "bytes": 2395,
+      "sha256": "fe9dd1d3350b35a9f74e4ce1796fd113726c04f84117c215be21bd04b0f60ace"
+    },
+    "desktop/tests/CellPaintTest.cpp": {
+      "bytes": 11995,
+      "sha256": "8ef4fd500c3e5912337f8472c335e109f2179f12b4d84487f7c4769a4fdbdf68"
+    },
+    "desktop/tests/HeadingBridge13Test.cpp": {
+      "bytes": 67495,
+      "sha256": "c32c22acdf75f2580989490ca9716eda3485993e703f779f52aa3caecf85df2a"
+    },
+    "renderer/src/ffi/dict.h": {
+      "bytes": 2392,
+      "sha256": "43d2fb9c5726f522f5e0e20b705969cd5430b75137ed935b505c47467746bb99"
+    }
+  },
+  "source_predecessors": {
+    "bridge83": [
+      16071,
+      "83e48677de48182cc8db4c7e6e7b70d7edd419946943f1fb5eec2ea2f1a6540c"
+    ],
+    "bridge91": [
+      23414,
+      "91df08cc5f9a7b344e5e8bd7127937d330a5d3a21177b1a71f3e4b314fdc3d15"
+    ],
+    "capsule_d2": [
+      43086,
+      "d2a3dd6c0ea1934838554740c9d57d4e87406b18fc6de547480a89ed869f3e28"
+    ],
+    "operator_d252": [
+      19619,
+      "d252208b8160bd70ff74c8f884d58f249546e9e242a614def0731562859bb73e"
+    ]
+  },
+  "scope": {
+    "FFI": "No dynamic FFI or dictionaries needed. The unchanged 2392/43d2 header is selected for MainWindow syntax only; retained FFI08 stays untouched.",
+    "MainWindow": "complete changed TU syntax and -M closure; no object/native app build",
+    "future_claim": "Only actually passed changed-scope controls; Qt12 remains bound to d258/gen11.",
+    "native_controls": "Eight exact title/LF cases, four generated route variants (valid slash and exact collision), font-family structural LF display-copy/single-line Qt geometry counter, legacy comparisons, four heading_style ltr/rtl+wrapped controls, and current160-assertion cell paint suite. Full MainWindow syntax plus all three actual -M closures. No all148 replay. Four additional Table/Figure caption-empty-path variants, valid phantom-ID and caption-only-title positives, and actual caption-container collision negatives/noncolliding slash positives. Figure content-depth source mirror checked.",
+    "new_current_graph": "Exact6b644 Qt graph +91df08 successor; aeca42b changes only unrelated frontend/output.zig according to Parent, no native retag.",
+    "old148_replay": false,
+    "whole_current_client_qualification": false
+  }
+}

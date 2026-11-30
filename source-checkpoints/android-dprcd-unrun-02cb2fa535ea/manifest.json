@@ -1,0 +1,363 @@
+{
+  "candidate_identity": "Recovered source03 successor with reviewed RTL and late-failure controls; not frozen05",
+  "census": {
+    "production": 12,
+    "selectors": 17,
+    "source_bytes": 929462,
+    "tests": 9,
+    "total": 21
+  },
+  "holds": {
+    "build": true,
+    "device": true,
+    "fit": true,
+    "native": true,
+    "qualification": true
+  },
+  "label": "DPRc-DPRd principal and Figure-caption source checkpoint — UNCOMPILED_UNRUN",
+  "limitations": [
+    "Source checkpoints confer no compiled, runtime, ABI or rendering qualification.",
+    "Late-failure coverage uses constructed child policies.",
+    "No canonical files, Git state or existing artifacts were changed in this handoff."
+  ],
+  "ownership": {
+    "checkout_or_remote_join_performed": false,
+    "known_source_conflict": false,
+    "parent_reconciliation_required": true
+  },
+  "provenance": {
+    "accepted_source03_raw": {
+      "bytes": 328757,
+      "sha256": "edf056ca49baa78ad2cc8e10c325a2c8d2b7def3417688cc357c50e16a08f654"
+    },
+    "corrected_test": {
+      "bytes": 16978,
+      "sha256": "99dc708ebd288cc9ae1f6e05a857d2fd6d2eb858a3d42d794bb0f20803540e79"
+    },
+    "current_complete_packet_raw": {
+      "bytes": 2035053,
+      "sha256": "9988cf6408e5b34475a6376fa94b3d9172f36ee79a5764e4b009bbd878153590"
+    }
+  },
+  "publication_scope": "Plain Kotlin source checkpoint only. Parent is sole Git writer.",
+  "schema": "android-source-checkpoint-v1",
+  "selected_methods": [
+    "app.smallthingz.dict.PrincipalViewportAndCellPaintModelTest#principalBoxesUseActualInclusiveViewportAndRejectAlteredPolicy",
+    "app.smallthingz.dict.PrincipalViewportAndCellPaintModelTest#principalOwnerRetainsOriginalSemanticsAndRejectsCompetingOwners",
+    "app.smallthingz.dict.PrincipalViewportAndCellPaintModelTest#alternatePaintPreservesBlackPresenceAndCanonicalDayOwnership",
+    "app.smallthingz.dict.PrincipalViewportAndCellPaintDecoderTest#principalArmPreservesBoxesHeadingAndColumnCensuses",
+    "app.smallthingz.dict.PrincipalViewportAndCellPaintDecoderTest#paintEnvelopeUsesBigEndianChannelsAndPreservesOldCellStyle",
+    "app.smallthingz.dict.PrincipalViewportAndCellPaintDecoderTest#oldTagsStayOldAndEmptyRepeatedUnknownEnvelopesRemainRefused",
+    "app.smallthingz.dict.PrincipalTableAllocationTest#rawIntrinsicsStayIndependentUntilSameSourceParentAllocation",
+    "app.smallthingz.dict.PrincipalTableAllocationTest#principalPublicationCannotSurviveRefusalRebindingOrForeignSource",
+    "app.smallthingz.dict.PrincipalTableAllocationTest#fractionalPaddingScrollUsesExactPhysicalEndpoints",
+    "app.smallthingz.dict.NativeCellBackgroundTest#readerModeKeepsBlackPresencePrintAndOriginalContrastOwnersDistinct",
+    "app.smallthingz.dict.NativeCellBackgroundTest#alternatesPreserveGridDimensionsOpacityAndNestedSourceIdentity",
+    "app.smallthingz.dict.NativeCellBackgroundThemePaintTest#sameOriginalTableRepaintsAndRecomputesTextWhenReaderThemeChanges",
+    "app.smallthingz.dict.NativeTablePrincipalPaintTest#relocatedCollapsedOuterWinnerRequiresFreshCellIntrinsicAllocation",
+    "app.smallthingz.dict.NativeTablePrincipalPaintTest#stationaryFramePreparesOriginalBorderAndPaddingOnceBeforePaint",
+    "app.smallthingz.dict.NativeTablePrincipalViewportPaintTest#productionPrincipalKeepsStationaryEdgesAndSwitchesToWideVisibleOverflow",
+    "app.smallthingz.dict.NativeRtlFigureCaptionRecoveryTest#rtlRichCaptionCrossesClipAndRestoresFreshWidePlacementAndHits",
+    "app.smallthingz.dict.NativePrincipalLateFailureRecoveryTest#lateRefusalsRetainObtainedChildrenAndNeverPublishFallback"
+  ],
+  "source_files": [
+    {
+      "action": "replace_after_exact_base_join",
+      "base": {
+        "bytes": 104573,
+        "sha256": "ae3297f960a050634eca72daab5fe18d79a072ad4891b503c8d14ede35b604a9"
+      },
+      "path": "android/app/src/main/kotlin/app/smallthingz/dict/BlobDecoder.kt",
+      "post": {
+        "bytes": 108402,
+        "sha256": "380189e9c4f10cdb6522d4a1403f212285221c291e5073d8bc7095c7145144f6"
+      },
+      "role": "production"
+    },
+    {
+      "action": "replace_after_exact_base_join",
+      "base": {
+        "bytes": 264851,
+        "sha256": "2a2118da22c2f92a5cb1f3c15ab2d275f541a06121548828f8d300e1495e2678"
+      },
+      "path": "android/app/src/main/kotlin/app/smallthingz/dict/EntryView.kt",
+      "post": {
+        "bytes": 272595,
+        "sha256": "eb3a31e5b2234f0104813ee428e94f3e6c0123f794c1572ae1fe48d97ab2cb9a"
+      },
+      "role": "production"
+    },
+    {
+      "action": "replace_after_exact_base_join",
+      "base": {
+        "bytes": 156808,
+        "sha256": "b78038e69ed8cd9baf9528a46b73f7cde6fed2f9d1b18f60b97b4bce094f4920"
+      },
+      "path": "android/app/src/main/kotlin/app/smallthingz/dict/Model.kt",
+      "post": {
+        "bytes": 161139,
+        "sha256": "5f0addc7e0bc47320767065d5aefe87ecbbb42c98708d3d96d8394fe2314baa5"
+      },
+      "role": "production"
+    },
+    {
+      "action": "new_source",
+      "base": null,
+      "path": "android/app/src/main/kotlin/app/smallthingz/dict/NativeCellBackground.kt",
+      "post": {
+        "bytes": 873,
+        "sha256": "0293cff3f5e6527656a63fc664d9b7394b292bb6fa30da4267143f4a5b4dc6fb"
+      },
+      "role": "production"
+    },
+    {
+      "action": "replace_after_exact_base_join",
+      "base": {
+        "bytes": 119430,
+        "sha256": "6b84d1edb0c99ff413bde1482c9dfc5d48c7f05eee83e87c2cdd03050cf1af2e"
+      },
+      "path": "android/app/src/main/kotlin/app/smallthingz/dict/NativeFloatContextLayout.kt",
+      "post": {
+        "bytes": 120810,
+        "sha256": "5d5a3d21c0fe804e0737e4aef0b55643767757a0880a5b07374f79cb872824c0"
+      },
+      "role": "production"
+    },
+    {
+      "action": "new_source",
+      "base": null,
+      "path": "android/app/src/main/kotlin/app/smallthingz/dict/NativeTablePrincipalPaint.kt",
+      "post": {
+        "bytes": 11545,
+        "sha256": "4bc323273fd859a60c7338ebcdb61c34f376adf6e4b830c2b456df47fb910fbf"
+      },
+      "role": "production"
+    },
+    {
+      "action": "unchanged_source_context",
+      "base": {
+        "bytes": 45055,
+        "sha256": "71be99320ab17d1f379c3d62b72a0ce87f09e443c8c7c7345b567343ad5b8471"
+      },
+      "path": "android/app/src/main/kotlin/app/smallthingz/dict/ReadingLayout.kt",
+      "post": {
+        "bytes": 45055,
+        "sha256": "71be99320ab17d1f379c3d62b72a0ce87f09e443c8c7c7345b567343ad5b8471"
+      },
+      "role": "production"
+    },
+    {
+      "action": "new_source",
+      "base": null,
+      "path": "android/app/src/main/kotlin/app/smallthingz/dict/SelectionPrincipalViewportTable.kt",
+      "post": {
+        "bytes": 13056,
+        "sha256": "82c88518682898da7d33e1cf177420ac0162b94ab5f8c3ca093f2b538f88c588"
+      },
+      "role": "production"
+    },
+    {
+      "action": "replace_after_exact_base_join",
+      "base": {
+        "bytes": 20516,
+        "sha256": "027e0168111547b9b358104084fad2a8d261690c90bbf8dea5adb7b3530752e0"
+      },
+      "path": "android/app/src/main/kotlin/app/smallthingz/dict/TableAutoMarginLayout.kt",
+      "post": {
+        "bytes": 21897,
+        "sha256": "35e13fed70345b50cdba3ba88614a44895fddf688ac461ae26aaa7c12572337d"
+      },
+      "role": "production"
+    },
+    {
+      "action": "unchanged_source_context",
+      "base": {
+        "bytes": 6351,
+        "sha256": "21abeff4b6d9f6b76bd3e9440ad609d695c8dd3aaa279f5ff88f870eaeee313d"
+      },
+      "path": "android/app/src/main/kotlin/app/smallthingz/dict/TableDisclosure.kt",
+      "post": {
+        "bytes": 6351,
+        "sha256": "21abeff4b6d9f6b76bd3e9440ad609d695c8dd3aaa279f5ff88f870eaeee313d"
+      },
+      "role": "production"
+    },
+    {
+      "action": "replace_after_exact_base_join",
+      "base": {
+        "bytes": 33354,
+        "sha256": "4a97285bb1de813460591617bb595f41691d29017b770656f19b2143ef456578"
+      },
+      "path": "android/app/src/main/kotlin/app/smallthingz/dict/TablePixelLayout.kt",
+      "post": {
+        "bytes": 33505,
+        "sha256": "3e302485efc3dbe1ecba723d362a4bfa1ec906cf5de26d64f943b5fe4f9a94d8"
+      },
+      "role": "production"
+    },
+    {
+      "action": "new_source",
+      "base": null,
+      "path": "android/app/src/main/kotlin/app/smallthingz/dict/TablePrincipalViewportLayout.kt",
+      "post": {
+        "bytes": 31556,
+        "sha256": "813d57698843092c52ea135861c1f45a273aa2f7b8cc7431339483f8d15694ec"
+      },
+      "role": "production"
+    },
+    {
+      "action": "new_source",
+      "base": null,
+      "path": "android/app/src/test/kotlin/app/smallthingz/dict/NativeCellBackgroundTest.kt",
+      "post": {
+        "bytes": 5102,
+        "sha256": "16c1e441fb356c8af358fc991c6e74932de59ff7daad37604f74ecba83532755"
+      },
+      "role": "test"
+    },
+    {
+      "action": "new_source",
+      "base": null,
+      "path": "android/app/src/test/kotlin/app/smallthingz/dict/NativeCellBackgroundThemePaintTest.kt",
+      "post": {
+        "bytes": 10792,
+        "sha256": "68813ee60661ace472041b53b978733c7d879d10983fb38be819b2889d0053cd"
+      },
+      "role": "test"
+    },
+    {
+      "action": "new_source",
+      "base": null,
+      "path": "android/app/src/test/kotlin/app/smallthingz/dict/NativePrincipalLateFailureRecoveryTest.kt",
+      "post": {
+        "bytes": 16978,
+        "sha256": "99dc708ebd288cc9ae1f6e05a857d2fd6d2eb858a3d42d794bb0f20803540e79"
+      },
+      "role": "test"
+    },
+    {
+      "action": "new_source",
+      "base": null,
+      "path": "android/app/src/test/kotlin/app/smallthingz/dict/NativeRtlFigureCaptionRecoveryTest.kt",
+      "post": {
+        "bytes": 27412,
+        "sha256": "185b6e06808f443d03d6393b63e1e308038e586f6783d52423f8ca73cab6ef8f"
+      },
+      "role": "test"
+    },
+    {
+      "action": "new_source",
+      "base": null,
+      "path": "android/app/src/test/kotlin/app/smallthingz/dict/NativeTablePrincipalPaintTest.kt",
+      "post": {
+        "bytes": 7289,
+        "sha256": "0fef5439271ce9799fc2dd24498b28e0de7bb403038cbca25ede056eb16eec1d"
+      },
+      "role": "test"
+    },
+    {
+      "action": "new_source",
+      "base": null,
+      "path": "android/app/src/test/kotlin/app/smallthingz/dict/NativeTablePrincipalViewportPaintTest.kt",
+      "post": {
+        "bytes": 14261,
+        "sha256": "7c5c6168e5ca88a87bd8d83307dbc604cd71dc8a851fa8f27838a16730f97dda"
+      },
+      "role": "test"
+    },
+    {
+      "action": "new_source",
+      "base": null,
+      "path": "android/app/src/test/kotlin/app/smallthingz/dict/PrincipalTableAllocationTest.kt",
+      "post": {
+        "bytes": 6866,
+        "sha256": "14d5a10439915af4770992407faab3a179d5c986a05ba152160b505c30d28a9e"
+      },
+      "role": "test"
+    },
+    {
+      "action": "new_source",
+      "base": null,
+      "path": "android/app/src/test/kotlin/app/smallthingz/dict/PrincipalViewportAndCellPaintDecoderTest.kt",
+      "post": {
+        "bytes": 8909,
+        "sha256": "7a3eb2de56187f3fb1b65b7bbb44876fcc42ce18db60b026abc993b9eec8575a"
+      },
+      "role": "test"
+    },
+    {
+      "action": "new_source",
+      "base": null,
+      "path": "android/app/src/test/kotlin/app/smallthingz/dict/PrincipalViewportAndCellPaintModelTest.kt",
+      "post": {
+        "bytes": 5069,
+        "sha256": "59073bdc2d7d7608b1b5ba05e02bbdf5a551c608fb4355609c7fe67ec499d6c6"
+      },
+      "role": "test"
+    }
+  ],
+  "source_not_included": {
+    "excluded_non_source": [
+      "Binary fixtures including the Sun DPR payload",
+      "APKs, compiled classes, donor archives, native binaries and releases",
+      "Evidence, recovery/source transport archives, readback receipts and captures",
+      "Credentials, media and dependency caches"
+    ],
+    "not_part_of_this_candidate": [
+      "Native/build/device qualification drivers, selector bridge and runtime admission configuration",
+      "Historical graph constructors, donor helpers and operator source",
+      "Project build configuration changes"
+    ],
+    "unavailable_source": [
+      {
+        "bytes": 84626,
+        "name": "Frozen05 run01.py",
+        "reason": "Exact bytes unavailable; this source03 successor does not claim frozen05 identity.",
+        "sha256_prefix": "81f2dd"
+      }
+    ],
+    "unchanged_repository_dependencies": [
+      {
+        "bytes": 35539,
+        "path": "android/app/src/main/kotlin/app/smallthingz/dict/FloatTextGeometry.kt",
+        "sha256": "0f9d611bd96b10eca6f02b3133f93cb3d30e64ad8e93469d0fdb907f80166d88"
+      },
+      {
+        "bytes": 12077,
+        "path": "android/app/src/main/kotlin/app/smallthingz/dict/NativeTableViewportGeometry.kt",
+        "sha256": "a68136351246a11bd02f7bdb432fa3a9981bfd4677a63e05ae470ee6f1335868"
+      },
+      {
+        "bytes": 62413,
+        "path": "android/app/src/main/kotlin/app/smallthingz/dict/TableBlockViewportLayout.kt",
+        "sha256": "ed448572f0c89879a71c2f0f33b2f3fd945c133eea5b0224d77943e612ca33cd"
+      },
+      {
+        "bytes": 67222,
+        "path": "android/app/src/main/kotlin/app/smallthingz/dict/FigureAdapter.kt",
+        "sha256": "8b8f01da79a899b62d0051bd4d6f1191b99772126ea52184994a7f08625648fa"
+      },
+      {
+        "bytes": 4054,
+        "path": "android/app/src/main/kotlin/app/smallthingz/dict/AnonymousFlowContent.kt",
+        "sha256": "f5af747428e3afedb854fbe83ed30a6518a16b646823d5522189348f8c4c0cf0"
+      },
+      {
+        "bytes": 110481,
+        "path": "android/app/src/main/kotlin/app/smallthingz/dict/NativeFloatTextView.kt",
+        "sha256": "3f2a09f9bfbea364dabe41808633ece443275f6ee32aedf0aa4b455049b71c99"
+      },
+      {
+        "bytes": 15293,
+        "path": "android/app/src/main/kotlin/app/smallthingz/dict/NativeSemanticGroup.kt",
+        "sha256": "1f6e7570da4cd5d99cf323f9fda54d0f4ae433166e86633bd689c0c1bededcef"
+      },
+      {
+        "bytes": 631,
+        "path": "android/app/src/main/kotlin/app/smallthingz/dict/NativeTextCaret.kt",
+        "sha256": "15b7f51ed1b08ff7b2e28d74ef4e0cea36ddb128f0e7548ce1f0f1ad92830dc0"
+      }
+    ]
+  },
+  "status": "UNCOMPILED_UNRUN"
+}

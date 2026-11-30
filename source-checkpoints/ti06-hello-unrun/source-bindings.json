@@ -1,0 +1,498 @@
+{
+  "schema": "wikidict.ti.post-restoration-source-checkpoint.v1",
+  "status": "SOURCE_ONLY_UNRUN",
+  "head": "46d86a6ef31173158d787d6c8de956dcd521ee46",
+  "sources": {
+    "qualify.py": {
+      "bytes": 24574,
+      "sha256": "8dacd23c8bcc2300e4cc2f94be9e277557bee313367f44ffad00f0146e1ca884"
+    },
+    "prepare.py": {
+      "bytes": 12255,
+      "sha256": "d6573db421b48e48633980a73721f212a1a9f4fd864acc4664c91f2487032c50"
+    },
+    "tests.zig": {
+      "bytes": 20038,
+      "sha256": "51e6e372137338ea8074455dfbcbb07a8b8f80b07c184578496d2c9291ba0e38"
+    },
+    "freeze.json": {
+      "bytes": 4092,
+      "sha256": "c213598178d8145a4b6111d70cbf926f16d5d554f8b3e15b31e5c6a8e6582b73"
+    }
+  },
+  "predecessor": {
+    "qualify.py": {
+      "bytes": 24521,
+      "sha256": "ef43fa02977be7b5fdd23554825bceaccb9701fbce2568ddff6ddb36b9701f13"
+    },
+    "prepare.py": {
+      "bytes": 12255,
+      "sha256": "d6573db421b48e48633980a73721f212a1a9f4fd864acc4664c91f2487032c50"
+    },
+    "tests.zig": {
+      "bytes": 20038,
+      "sha256": "51e6e372137338ea8074455dfbcbb07a8b8f80b07c184578496d2c9291ba0e38"
+    },
+    "freeze.json": {
+      "bytes": 4092,
+      "sha256": "c0a32216ab47bc748ada901d5f05e3594c2dcc2e5104a32f313bfb412590904f"
+    }
+  },
+  "forward_splices": [
+    {
+      "path": "qualify.py",
+      "offset": 13059,
+      "remove": "   try:os.set_blocking(1,blocking)\n",
+      "insert": "   try:os.set_blocking(1,blocking);ok=ok and time.monotonic()<deadline\n"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 20729,
+      "remove": " def blocking(fd,value):\n  if case=='restore' and value:error()\n",
+      "insert": " def blocking(fd,value):\n  nonlocal ticks\n  if case=='restore' and value:error()\n  if case=='late_restore' and value:ticks+=3\n"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 22180,
+      "remove": "  for case in json.loads(n['frozen'])['lifecycle_cases']:\n",
+      "insert": "  for case in (*json.loads(n['frozen'])['lifecycle_cases'],'late_restore'):\n"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 22970,
+      "remove": "   if case=='write':assert json.loads(output)['terminal']['exit']==0 and result==1\n",
+      "insert": "   if case in ('write','late_restore'):assert json.loads(output)['terminal']['exit']==0 and result==1\n"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 24460,
+      "remove": "original",
+      "insert": "saved"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 24107,
+      "remove": "handles",
+      "insert": "fds"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 23763,
+      "remove": "handles",
+      "insert": "fds"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 23193,
+      "remove": "output",
+      "insert": "wire"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 23027,
+      "remove": "output",
+      "insert": "wire"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 22963,
+      "remove": "output",
+      "insert": "wire"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 22872,
+      "remove": "output",
+      "insert": "wire"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 22319,
+      "remove": "ticks",
+      "insert": "now"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 22303,
+      "remove": "handles",
+      "insert": "fds"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 22288,
+      "remove": "output",
+      "insert": "wire"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 20846,
+      "remove": "ticks",
+      "insert": "now"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 20765,
+      "remove": "ticks",
+      "insert": "now"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 20692,
+      "remove": "output",
+      "insert": "wire"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 20640,
+      "remove": "ticks",
+      "insert": "now"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 20589,
+      "remove": "ticks",
+      "insert": "now"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 20520,
+      "remove": "handles",
+      "insert": "fds"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 20466,
+      "remove": "handles",
+      "insert": "fds"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 20298,
+      "remove": "handles",
+      "insert": "fds"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 20286,
+      "remove": "handles",
+      "insert": "fds"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 20225,
+      "remove": "handles",
+      "insert": "fds"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 20216,
+      "remove": "handles",
+      "insert": "fds"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 19737,
+      "remove": "ticks",
+      "insert": "now"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 19697,
+      "remove": "ticks",
+      "insert": "now"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 19609,
+      "remove": "ticks",
+      "insert": "now"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 19561,
+      "remove": "ticks",
+      "insert": "now"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 19553,
+      "remove": "ticks",
+      "insert": "now"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 18750,
+      "remove": "ticks",
+      "insert": "now"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 18739,
+      "remove": "handles",
+      "insert": "fds"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 18720,
+      "remove": "output",
+      "insert": "wire"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 18676,
+      "remove": "original",
+      "insert": "saved"
+    },
+    {
+      "path": "freeze.json",
+      "offset": 385,
+      "remove": "{\"bytes\":24521,\"sha256\":\"ef43fa02977be7b5fdd23554825bceaccb9701fbce2568ddff6ddb36b9701f13\"}",
+      "insert": "{\"bytes\":24574,\"sha256\":\"8dacd23c8bcc2300e4cc2f94be9e277557bee313367f44ffad00f0146e1ca884\"}"
+    }
+  ],
+  "inverse_splices": [
+    {
+      "path": "freeze.json",
+      "offset": 385,
+      "remove": "{\"bytes\":24574,\"sha256\":\"8dacd23c8bcc2300e4cc2f94be9e277557bee313367f44ffad00f0146e1ca884\"}",
+      "insert": "{\"bytes\":24521,\"sha256\":\"ef43fa02977be7b5fdd23554825bceaccb9701fbce2568ddff6ddb36b9701f13\"}"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 18676,
+      "remove": "saved",
+      "insert": "original"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 18720,
+      "remove": "wire",
+      "insert": "output"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 18739,
+      "remove": "fds",
+      "insert": "handles"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 18750,
+      "remove": "now",
+      "insert": "ticks"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 19553,
+      "remove": "now",
+      "insert": "ticks"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 19561,
+      "remove": "now",
+      "insert": "ticks"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 19609,
+      "remove": "now",
+      "insert": "ticks"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 19697,
+      "remove": "now",
+      "insert": "ticks"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 19737,
+      "remove": "now",
+      "insert": "ticks"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 20216,
+      "remove": "fds",
+      "insert": "handles"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 20225,
+      "remove": "fds",
+      "insert": "handles"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 20286,
+      "remove": "fds",
+      "insert": "handles"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 20298,
+      "remove": "fds",
+      "insert": "handles"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 20466,
+      "remove": "fds",
+      "insert": "handles"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 20520,
+      "remove": "fds",
+      "insert": "handles"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 20589,
+      "remove": "now",
+      "insert": "ticks"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 20640,
+      "remove": "now",
+      "insert": "ticks"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 20692,
+      "remove": "wire",
+      "insert": "output"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 20765,
+      "remove": "now",
+      "insert": "ticks"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 20846,
+      "remove": "now",
+      "insert": "ticks"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 22288,
+      "remove": "wire",
+      "insert": "output"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 22303,
+      "remove": "fds",
+      "insert": "handles"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 22319,
+      "remove": "now",
+      "insert": "ticks"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 22872,
+      "remove": "wire",
+      "insert": "output"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 22963,
+      "remove": "wire",
+      "insert": "output"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 23027,
+      "remove": "wire",
+      "insert": "output"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 23193,
+      "remove": "wire",
+      "insert": "output"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 23763,
+      "remove": "fds",
+      "insert": "handles"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 24107,
+      "remove": "fds",
+      "insert": "handles"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 24460,
+      "remove": "saved",
+      "insert": "original"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 22970,
+      "remove": "   if case in ('write','late_restore'):assert json.loads(output)['terminal']['exit']==0 and result==1\n",
+      "insert": "   if case=='write':assert json.loads(output)['terminal']['exit']==0 and result==1\n"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 22180,
+      "remove": "  for case in (*json.loads(n['frozen'])['lifecycle_cases'],'late_restore'):\n",
+      "insert": "  for case in json.loads(n['frozen'])['lifecycle_cases']:\n"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 20729,
+      "remove": " def blocking(fd,value):\n  nonlocal ticks\n  if case=='restore' and value:error()\n  if case=='late_restore' and value:ticks+=3\n",
+      "insert": " def blocking(fd,value):\n  if case=='restore' and value:error()\n"
+    },
+    {
+      "path": "qualify.py",
+      "offset": 13059,
+      "remove": "   try:os.set_blocking(1,blocking);ok=ok and time.monotonic()<deadline\n",
+      "insert": "   try:os.set_blocking(1,blocking)\n"
+    }
+  ],
+  "splice_semantics": "Apply each list in its listed order. Offsets are UTF-8 byte offsets in the current intermediate file. Require the exact remove bytes before every splice; verify full post pins afterward. Both modified files are ASCII.",
+  "accounting": {
+    "logical_bytes": 60959,
+    "source_allowance": 65536,
+    "conditional_4096_file_allocations": {
+      "qualify.py": 24576,
+      "prepare.py": 12288,
+      "tests.zig": 20480,
+      "freeze.json": 4096
+    },
+    "conditional_root": 4096,
+    "conditional_total": 65536,
+    "actual_allocated_bytes": null,
+    "qualifier_block_headroom": 2,
+    "freeze_block_headroom": 4,
+    "durable_cap": 2097152,
+    "closing_reserve": 32768,
+    "other_profile_floor_peer_native_budgets": "unchanged"
+  },
+  "preserved": {
+    "predecessor_packet": "immutable",
+    "prepare_and_native_tests": "byte-identical",
+    "restore_exception_poll_write_and_prior_fake_cases": true,
+    "native_controls": "53_UNRUN",
+    "lifecycle_fakes": "UNRUN",
+    "fallback_boundary": "469_UNQUALIFIED",
+    "all_existing_holds": true
+  },
+  "source_not_included": [
+    "Borrowed immutable issuer08/ZU/retained-runtime/helper bodies remain external pinned dependencies; no copies included.",
+    "No standalone hello8680/7b485 or selected heading2793/b862 patch files were emitted. Unchanged hello insertion source and pre/post bindings remain in prepare.py; retained heading composition remains its pinned dependency.",
+    "Earlier drafts remain preserved in RAM and are not overwritten."
+  ]
+}

@@ -1,0 +1,6 @@
+# These review files preserve authenticated source bytes. A unified-diff blank
+# context line contains one space; the preparer has a pinned final blank line.
+ti-bold-field-unrun/candidate.patch whitespace=-blank-at-eol
+ti-bold-field-unrun/candidate.inverse.patch whitespace=-blank-at-eol
+ti06-hello-unrun/source/prepare.py whitespace=-blank-at-eof
+qt-bridge14/product/bridge.patch whitespace=-blank-at-eol

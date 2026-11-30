@@ -1,0 +1,139 @@
+{
+  "schema": "ln.code-only.checkpoint-map.v1",
+  "status": "CODE_SYNC_ELIGIBLE_NATIVE_UNARMED",
+  "proposed_directory": "source-checkpoints/lingala-fixed46d-life02",
+  "files": {
+    "controller-source.py.prefix.txt": {
+      "bytes": 2894,
+      "sha256": "7fb359ee200209f0db34f67f131f81bcde1ac5e973e070324c81466a4cde1a15"
+    },
+    "controller-source.py.suffix.txt": {
+      "bytes": 60841,
+      "sha256": "622bf4b411d40d76133e19b0db98ed423c97d5a5857bfbb747fc2d65181c3d0d"
+    },
+    "source-current46d-cdd5.diff.prefix.txt": {
+      "bytes": 3265,
+      "sha256": "a49e5371d1c87e2179d403d0cbd4355eeee3dd9ec89d4ad98787c05eb979bc7b"
+    },
+    "source-current46d-cdd5.diff.suffix.txt": {
+      "bytes": 15734,
+      "sha256": "d83ae67ebc6bbca50b655d234f6ec20ac00c9949565a17a9342081a86e7b6794"
+    },
+    "child.py": {
+      "bytes": 13877,
+      "sha256": "4433433aa536e8514483c108cade8e6b487342a91e16c4e714db5b112e6e84a9"
+    },
+    "source-stage.py": {
+      "bytes": 2846,
+      "sha256": "43a437502b425930dfc8f779930ed99e96c4dab7d102bacfda97dcbb72d5d8a5"
+    },
+    "namespace-supervisor.py": {
+      "bytes": 8086,
+      "sha256": "60b31ea9e814131fab6a538542f1dc9cd353333eab63f0e3c7185879e193190e"
+    },
+    "mock_fault_controls.py": {
+      "bytes": 39461,
+      "sha256": "0fa11dd1d629ebcdeaa3e712d7fb1b6af92fdd27270cab341e9ae0445e6e4e47"
+    },
+    "static-plan.json": {
+      "bytes": 7168,
+      "sha256": "9592c419da0b02d68937b89389af21d9cdc927aadfbe168c55480e5676567233"
+    },
+    "release-entry.diff": {
+      "bytes": 1617,
+      "sha256": "6ff28e63a547d28280b9460fe2d584c13b496ff9ac09193f49ce9c22119ffd04"
+    },
+    "source-bindings.json": {
+      "bytes": 2266,
+      "sha256": "1f1ae3bc2761743e8cfe07123b43156f35b4495961da06d9cc2443c17b9fe1a4"
+    },
+    "README.md": {
+      "bytes": 1686,
+      "sha256": "771194eb312420fbeeb8114bb5f29faba2db84e92917fa6143ad41afdb9df0ea"
+    }
+  },
+  "segments": [
+    {
+      "path": "controller-source.py.prefix.txt",
+      "origin": "controller-source.py",
+      "start": 0,
+      "end": 2894,
+      "bytes": 2894,
+      "sha256": "7fb359ee200209f0db34f67f131f81bcde1ac5e973e070324c81466a4cde1a15"
+    },
+    {
+      "path": "controller-source.py.suffix.txt",
+      "origin": "controller-source.py",
+      "start": 17903,
+      "end": 78744,
+      "bytes": 60841,
+      "sha256": "622bf4b411d40d76133e19b0db98ed423c97d5a5857bfbb747fc2d65181c3d0d"
+    },
+    {
+      "path": "source-current46d-cdd5.diff.prefix.txt",
+      "origin": "source-current46d-cdd5.diff",
+      "start": 0,
+      "end": 3265,
+      "bytes": 3265,
+      "sha256": "a49e5371d1c87e2179d403d0cbd4355eeee3dd9ec89d4ad98787c05eb979bc7b"
+    },
+    {
+      "path": "source-current46d-cdd5.diff.suffix.txt",
+      "origin": "source-current46d-cdd5.diff",
+      "start": 8926,
+      "end": 24660,
+      "bytes": 15734,
+      "sha256": "d83ae67ebc6bbca50b655d234f6ec20ac00c9949565a17a9342081a86e7b6794"
+    }
+  ],
+  "reconstruction": [
+    {
+      "origin": "controller-source.py",
+      "bytes": 78744,
+      "sha256": "2b4db84bb03230853ca82d825fabe1ac334883613c88dec7f8c7271f29d318ea",
+      "order": [
+        "controller-source.py.prefix.txt",
+        "EXCLUDED_PRIVATE_PAYLOAD",
+        "controller-source.py.suffix.txt"
+      ]
+    },
+    {
+      "origin": "source-current46d-cdd5.diff",
+      "bytes": 24660,
+      "sha256": "cdd5f71599b8e1a903f8ce5106f7df9b2d8981d5a1b6e1a6fed75ce94dfb26a1",
+      "order": [
+        "source-current46d-cdd5.diff.prefix.txt",
+        "EXCLUDED_PRIVATE_PAYLOAD",
+        "source-current46d-cdd5.diff.suffix.txt"
+      ]
+    }
+  ],
+  "excluded": [
+    {
+      "origin": "controller-source.py",
+      "start": 2894,
+      "end": 17903,
+      "bytes": 15009,
+      "sha256": "eb941a24abcc9ae93233f055cc9083368fc38f4d9a82618e4fb91dc3ed203bdc",
+      "reason": "Compressed candidate package; excluded from code-only Git sync."
+    },
+    {
+      "origin": "source-current46d-cdd5.diff",
+      "start": 3265,
+      "end": 8926,
+      "bytes": 5661,
+      "sha256": "daf544d0ff598be6a415a826f81ab75e037a1fc2d41e1ec7fa3e130e37603948",
+      "reason": "Encoded old DPR5 binary reader fixture; excluded from code-only Git sync."
+    }
+  ],
+  "ownership": "LN source lane; Parent sole Git writer; no known exact source ownership conflict",
+  "actions_this_turn": {
+    "filesystem_reads": 0,
+    "writes": 0,
+    "processes": 0,
+    "tests": 0,
+    "native": 0,
+    "fit": 0,
+    "queue": 0
+  }
+}
