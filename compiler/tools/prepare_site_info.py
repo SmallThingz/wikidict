@@ -74,6 +74,10 @@ FY_FIGURE_NAMESPACE = 'eac91b6cef25cd84d6479ea4a0061ca26c0d1a1154ffa1df7194a1dda
 # Tigrinya uses the reviewed WMF6 defaults and its own dated namespace.
 TI_FIGURE_DEFAULTS = ('20261001', '0a71428209112d0428962e2523cff95d0e0690e8461bb382dbac07e9781914e1')
 TI_FIGURE_NAMESPACE = '6c11b2e1915001bdec98888f5cc135033994c5aad74090ed76abe61de1025d29'
+# Exact Aromanian defaults from one retained current observation. The dated
+# namespace and body remain independent of this Figure-only source role.
+ROA_FIGURE_NAMESPACE = '63ca4ebafa2b121d758c65092c12bbff728d9fc0f9fcce77e521421954f298c8'
+ROA_FIGURE_DEFAULTS = ('20261001', 'fde61e7f00c6a1db92f8a80331b6fe08fffc157b9500313be27f725a65d5f97d')
 FIGURE_WMF5_CORE = '87f311882d8c84ec21e288d0bde8aa289df8dc56'
 FIGURE_WMF5_SCRIBUNTO = '25f7cdefa45a3b8417d7fa296f86b76537927f43'
 # Retained CSB response: current Figure defaults only, never main site-info.
@@ -235,6 +239,15 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
             not isinstance(result.get('defaultoptions'), dict) or
             result['defaultoptions'].get('thumbsize') != 1):
         raise ValueError(f'Unreviewed Figure defaults for {wiki}')
+    if core == ID_FIGURE_CORE and wiki == 'roa_rupwiktionary' and (
+            language != 'rup' or profile != FIGURE_PROFILE or
+            (date, raw_sha) != ROA_FIGURE_DEFAULTS or general.get('rtl') is not False or
+            general.get('server') != '//roa-rup.wiktionary.org' or general.get('case') != 'case-sensitive' or
+            general.get('generator') != 'MediaWiki 1.48.0-wmf.6' or
+            general.get('thumblimits') != {'0': 180, '1': 250, '2': 400} or
+            not isinstance(result.get('defaultoptions'), dict) or
+            result['defaultoptions'].get('thumbsize') != 1):
+        raise ValueError('Unreviewed Aromanian Figure defaults')
     binding = file_defaults_observation(core, wiki)
     if binding is not None:
         reviewed_date, reviewed_sha = binding
@@ -256,6 +269,8 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
 
 
 def file_defaults_observation(core, wiki):
+    if core == ID_FIGURE_CORE and wiki == 'roa_rupwiktionary':
+        return ROA_FIGURE_DEFAULTS
     if core == ID_FIGURE_CORE and wiki == 'tiwiktionary':
         return TI_FIGURE_DEFAULTS
     if core == FY_FIGURE_CORE and wiki == 'fywiktionary':
@@ -310,6 +325,9 @@ def render(data, config, retrieved, raw_sha):
     if (config['wiki'] == 'tiwiktionary' and result['general']['git-hash'] == ID_FIGURE_CORE
             and config['namespace_registry_sha256'] != TI_FIGURE_NAMESPACE):
         raise ValueError('Unreviewed Tigrinya Figure namespace registry')
+    if (config['wiki'] == 'roa_rupwiktionary' and result['general']['git-hash'] == ID_FIGURE_CORE
+            and config['namespace_registry_sha256'] != ROA_FIGURE_NAMESPACE):
+        raise ValueError('Unreviewed Aromanian Figure namespace registry')
     return evidence.encoded({'schema': HEADER, **config, 'temporal_scope': 'current-api-observation',
         'retrieved_utc': retrieved, 'raw_response_sha256': raw_sha, 'query': result})
 

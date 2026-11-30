@@ -336,6 +336,7 @@ MON_CURRENT_DEFAULTS_SHA = '4835a6193e22b52a58ad189058ccc887b4d76a34065d3c016b49
 # Same-deployment File ImageInfo for a full dated SQL inventory. The first
 # response, all ordinary rows, and the site's own defaults must share one core.
 CURRENT_SQL_FILE_BINDINGS = {
+    'roa_rupwiktionary': (site_info.ROA_FIGURE_NAMESPACE, 'fd59dc42e199444176cbeec481df1bff9f42dc5f3ea24a67ead3037e1d90c437'),
     'idwiktionary': (site_info.ID_FIGURE_NAMESPACE, site_info.ID_FIGURE_SNAPSHOT),
     'tiwiktionary': (site_info.TI_FIGURE_NAMESPACE,
         'eeeeb82c3c224ea9e22af450af6f9c2c7f83b460e78d084d5f37d8f8f6523930'),
@@ -356,6 +357,11 @@ class ExactSqlInventory(NamedTuple):
 # These editions share the WMF6 handler deployment, with independent
 # whole-inventory bindings for each dated source and ordered title stream.
 WMF6_SQL_INVENTORIES = {
+    'roa_rupwiktionary': ExactSqlInventory(
+        205,
+        '8605cea5f4dc6c9a3f27ae6a4bb98c34dd64c6e74fa2dd4bfc99b7cc05532c77',
+        '13fcfddbec35f29edfa17caa3a1d6dd5dd65cb2dc93cd295b313ba0b1628bba8',
+        {'roa_rupwiktionary-20261001-image.sql.gz': '22a1c15b97faa124348f2d490784f0e48a62be7371f3650c4b0b66e28bbad495', 'roa_rupwiktionary-20261001-imagelinks.sql.gz': 'd068a6a5cc50789f2665a37b6ac04fed9714d8c141b4a0ebd733083dbaf427fe', 'roa_rupwiktionary-20261001-linktarget.sql.gz': 'e877b82f0215c63d0e10e5d7050cfe981d1c3c8784b263b1ab7fd6b0c621a7fc'}),
     'idwiktionary': ExactSqlInventory(
         86_767,
         '1d1d0b320960d8d5cb270a643f81f85c9e6e8c9bf901215ff6e2dd91ddf20d64',
@@ -875,7 +881,8 @@ def _figure_site_registration(site, general, wiki, approved, *, scoped_file_obse
     if _figure_media_extensions(site) != approved['media_extensions']:
         raise ValueError('Unreviewed media registration set or version')
     if other.get('git-hash') == site_info.ID_FIGURE_CORE and (
-            wiki not in WMF6_SQL_INVENTORIES or other.get('lang') != wiki.removesuffix('wiktionary') or
+            wiki not in WMF6_SQL_INVENTORIES or
+            other.get('lang') != ('rup' if wiki == 'roa_rupwiktionary' else wiki.removesuffix('wiktionary')) or
             other.get('rtl') is not False or
             other.get('case') != 'case-sensitive' or other.get('generator') != 'MediaWiki 1.48.0-wmf.6' or
             other.get('thumblimits') != {'0': 180, '1': 250, '2': 400}):
