@@ -22,7 +22,7 @@ internal fun containerFlexIntrinsicContribution(resolved: ContainerViewportStyle
     val maxWidth = (style.maxWidth as? ContainerMaxWidth.Length)?.takeIf { it.value.unit != StyleWidthUnit.Percent }
     val available = if (maximum) intrinsic.maximum else intrinsic.minimum
     val selected = resolved.copy(box = style.copy(width = definite ?: ContainerWidth.Auto,
-        maxWidth = maxWidth ?: ContainerMaxWidth.None, floatSide = null))
+        maxWidth = maxWidth ?: ContainerMaxWidth.None, floatSide = null, cornerRadiusPx = null))
     val own = if (definite == null) ContainerWidths(available, available) else intrinsic
     return containerBoxWidth(selected, 0f, own, density, normalBodyFont, flexItem = true).marginBox
 }

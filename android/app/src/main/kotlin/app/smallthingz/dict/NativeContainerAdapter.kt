@@ -346,6 +346,10 @@ private fun supportedNativeContainerSpec(id: Int, resolved: ContainerViewportSty
     val stroke = description?.let { before ->
         NativeDescriptionStroke(length(before.top), length(before.bottom), length(before.left), length(before.width), checkNotNull(color(before.fill)))
     }
+    val corners = style.cornerRadiusPx?.let { radius ->
+        val px = StyleLength(StyleLengthUnit.Px, radius)
+        nativeTableCornerRadii(TableCornerRadii(px, px, px, px), density)
+    }
     val decoration = NativeContainerDecoration(color(style.background), null, 0f,
         listOf(borderSides.top, borderSides.right, borderSides.bottom, borderSides.left).mapIndexed { index, edge ->
             val ink = when (edge) {
@@ -354,7 +358,7 @@ private fun supportedNativeContainerSpec(id: Int, resolved: ContainerViewportSty
                 is ContainerBorderEdge.Dotted -> color(edge.color)
             }
             NativeContainerPaintEdge(edgeWidths[index], ink, edge is ContainerBorderEdge.Dotted)
-        }, descriptionStroke = stroke).takeIf { it.descriptionStroke != null || it.background != null || it.edges!!.any { edge -> edge.color != null && edge.width > 0f } }
+        }, nativeCorners = corners, descriptionStroke = stroke).takeIf { it.descriptionStroke != null || it.background != null || it.edges!!.any { edge -> edge.color != null && edge.width > 0f } }
     val relativeAuto = style.positioning == ContainerPositioning.RelativeAuto
     if (relativeAuto && positioned == null && (flexItem || (style.layout == ContainerLayout.FlexRow || style.layout == ContainerLayout.FlexColumn) || style.floatSide != null ||
             style.columns != null || ordinaryHidden == null && absoluteContainingBlock == null && children.any { it !is NativeFloatContextSpec.Text }))

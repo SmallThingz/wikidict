@@ -1205,7 +1205,7 @@ object BlobDecoder {
                 if (flags and 8388608 != 0) positionedScope() else null,
                 if (flags and 16777216 != 0) containerOwnerFont() else null)
             val oldStyle = if (positionedContainers) {
-                val extension = byte().also { require(it and (if (readDisclosure != null) 15 else 7) == it) { "Unknown positioned Container extension" } }
+                val extension = byte().also { require(it and (if (readDisclosure != null) 31 else 7) == it) { "Unknown positioned Container extension" } }
                 val position = if (extension and 1 != 0)
                     ContainerAbsolutePosition(containerMarginLength(), containerMarginLength()) else null
                 val wrap = if (extension and 2 != 0) when (byte()) {
@@ -1216,7 +1216,11 @@ object BlobDecoder {
                 val static = if (extension and 4 != 0) ContainerAbsoluteStaticPosition(
                     ContainerStaticDirection.entries.getOrNull(byte()) ?: error("Unknown static Container direction")) else null
                 if (extension and 8 != 0) checkNotNull(readDisclosure).invoke(containerDisclosure())
-                base.copy(absolutePosition = position, textWrap = wrap, absoluteStatic = static)
+                val radius = if (extension and 16 != 0) {
+                    require(byte() == 2) { "Unsupported Container shape" }
+                    buffer.float
+                } else null
+                base.copy(absolutePosition = position, textWrap = wrap, absoluteStatic = static, cornerRadiusPx = radius)
             } else base
             val style = extendedColumns?.let { (count, gap) ->
                 val extension = byte().also { require(it in 1..3) { "Unknown column extension fields" } }

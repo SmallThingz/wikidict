@@ -20,7 +20,7 @@ internal fun containerFlexColumnMeasure(resolved: ContainerViewportStyle, contai
     val box = when {
         stretch -> containerBoxWidth(resolved, containingWidth, ContainerWidths(0f, available),
             density, normalBodyFont, flexItem = true)
-        autoWidth -> containerBoxWidth(resolved.copy(box = style.copy(width = ContainerWidth.FitContent)),
+        autoWidth -> containerBoxWidth(resolved.copy(box = style.copy(width = ContainerWidth.FitContent, cornerRadiusPx = null)),
             containingWidth, intrinsic, density, normalBodyFont, flexItem = true)
         else -> raw
     }
