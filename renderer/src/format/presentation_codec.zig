@@ -83,8 +83,13 @@ const responsive_caption_table_feature: u32 = 0x02000000;
 const caption_disclosure_feature: u32 = 0x80000000;
 const table_caption_disclosure_flag: u8 = 0x40;
 const table_caption_viewport_flag: u8 = 0x80;
-const a_high_features: u32 = resolved_style_borders_feature | ruby_annotation_margins_feature | responsive_container_flow_feature | source_anchor_feature | inline_destination_feature | responsive_caption_table_feature | caption_disclosure_feature;
+const heading_content_destination_feature = types.heading_content_destination_feature;
+const previous_a_high_features: u32 = resolved_style_borders_feature | ruby_annotation_margins_feature | responsive_container_flow_feature | source_anchor_feature | inline_destination_feature | responsive_caption_table_feature | caption_disclosure_feature;
+const a_high_features: u32 = previous_a_high_features | heading_content_destination_feature;
 comptime {
+    if (@popCount(heading_content_destination_feature)!=1 or
+        (heading_content_destination_feature & (@as(u32,positioned_containers_features)|previous_a_high_features))!=0)
+        @compileError("Invalid heading content destination allocation");
     if (@popCount(caption_disclosure_feature) != 1 or
         (caption_disclosure_feature & (@as(u32, positioned_containers_features) | resolved_style_borders_feature |
             ruby_annotation_margins_feature | responsive_container_flow_feature | source_anchor_feature |
@@ -176,6 +181,7 @@ const Encoder = struct {
     responsive_container_flow_enabled: bool = false,
     source_anchors_enabled: bool = false,
     inline_destinations_enabled: bool = false,
+    heading_content_destinations_enabled: bool = false,
     cell_box_heights_enabled: bool = false,
     principal_viewports_enabled: bool = false,
     responsive_caption_tables_enabled: bool = false,
@@ -2071,6 +2077,12 @@ const Encoder = struct {
                 try self.string(anchorValue(section));
                 try self.string(fallbackValue(section));
             }
+            const content_destination=types.headingContentDestination(section);
+            if (content_destination.len!=0 and (!self.heading_content_destinations_enabled or !types.validHeadingContentDestination(section))) return error.InvalidPresentation;
+            if (self.heading_content_destinations_enabled) {
+                if(content_destination.len!=0) try self.chargeFigureContent();
+                try self.string(content_destination);
+            }
             try self.count(section.blocks.len);
             for (section.blocks) |block_value| try self.block(block_value);
         }
@@ -2383,6 +2395,7 @@ const Reader = struct {
     responsive_container_flow_enabled: bool = false,
     source_anchors_enabled: bool = false,
     inline_destinations_enabled: bool = false,
+    heading_content_destinations_enabled: bool = false,
     cell_box_heights_enabled: bool = false,
     principal_viewports_enabled: bool = false,
     responsive_caption_tables_enabled: bool = false,
@@ -4254,7 +4267,7 @@ const Reader = struct {
         return out;
     }
     fn sections(self: *Reader) ![]const types.Section {
-        const len = try self.count(if (hasAnchorFields(self.version)) 17 else 9);
+        const len = try self.count((if (hasAnchorFields(self.version)) @as(usize,17) else 9) + 4 * @as(usize,@intFromBool(self.heading_content_destinations_enabled)));
         const out = try self.a.alloc(types.Section, len);
         for (out) |*section| {
             section.heading_style = null;
@@ -4262,6 +4275,8 @@ const Reader = struct {
             section.title = try self.string();
             section.anchor = if (hasAnchorFields(self.version)) try self.string() else "";
             section.anchor_fallback = if (hasAnchorFields(self.version)) try self.string() else "";
+            section.heading_content_destination = if (self.heading_content_destinations_enabled) try self.string() else "";
+            if(section.heading_content_destination.len!=0) try self.chargeFigureContent();
             const block_len = try self.count((if ((self.version == .image_maps or hasKFields(self.version))) 29 else if ((self.version == .block_geometry or (self.version == .image_maps or hasKFields(self.version)))) 27 else if ((self.version == .block_layout or (self.version == .explicit_targets or (self.version == .dynamic_catalog or (self.version == .tooltips or (self.version == .block_geometry or (self.version == .image_maps or hasKFields(self.version)))))))) 26 else if (hasAnchorFields(self.version)) 25 else @as(usize, 17)) + 4 * @as(usize, @intFromBool(self.inline_destinations_enabled)));
             const block_values = try self.a.alloc(types.Block, block_len);
             for (block_values) |*block_value| block_value.* = try self.block();
@@ -5299,6 +5314,7 @@ pub fn encodeAlloc(a: A, stored: types.Stored) ![]u8 {
     const responsive_flow_required = container_layouts.responsive_flow;
     const source_anchors_required = container_layouts.source_anchor;
     const inline_destinations_required = container_layouts.inline_destination;
+    const heading_content_destinations_required = container_layouts.heading_content_destination;
     const caption_tables_required = container_layouts.responsive_caption_table;
     const cell_heights_required = container_layouts.cell_box_height;
     const principal_required = container_layouts.principal_viewport;
@@ -5309,13 +5325,13 @@ pub fn encodeAlloc(a: A, stored: types.Stored) ![]u8 {
     const table_min_width_required = DeepTableWork.hasTableMinWidths(stored.entry.display_title, stored.entry.sections, stored.entry.preamble_spans, stored.entry.references);
     const audio_required = DeepTableWork.hasAudioControls(stored.entry.display_title, stored.entry.sections, stored.entry.preamble_spans, stored.entry.references);
     const resolved_style_borders_required = DeepTableWork.hasResolvedStyleBorders(stored.entry.display_title, stored.entry.sections, stored.entry.preamble_spans, stored.entry.references);
-    const z_required = authored_tables_required or disclosure_required or caption_tables_required or inline_destinations_required or responsive_flow_required or source_anchors_required or resolved_style_borders_required or positioned_required or table_min_width_required or columns_required or audio_required;
+    const z_required = authored_tables_required or disclosure_required or caption_tables_required or inline_destinations_required or heading_content_destinations_required or responsive_flow_required or source_anchors_required or resolved_style_borders_required or positioned_required or table_min_width_required or columns_required or audio_required;
     const v_required = video_required or z_required or y_required or DeepTableWork.hasInlineActionGroups(stored.entry.display_title, stored.entry.sections, stored.entry.preamble_spans, stored.entry.references);
     const u_required = v_required or DeepTableWork.hasInlinePaddingOrRubyMargins(stored.entry.display_title, stored.entry.sections, stored.entry.preamble_spans, stored.entry.references);
     const t_required = !u_required and hasDeepTables(stored.entry.sections, stored.entry.references);
     var ids = types.SourceAnchorDestinations.init(a);
     defer ids.deinit();
-    var work: DeepTableWork = .{ .destinations = if (source_anchors_required or inline_destinations_required) &ids else null };
+    var work: DeepTableWork = .{ .destinations = if (source_anchors_required or inline_destinations_required or heading_content_destinations_required) &ids else null };
     if (body_typography) |body| try work.bodyTypography(body);
     if (u_required or t_required) try work.entry(stored.entry.display_title, stored.entry.sections, stored.entry.preamble_spans, stored.entry.references);
     try ids.finish();
@@ -5323,10 +5339,11 @@ pub fn encodeAlloc(a: A, stored: types.Stored) ![]u8 {
     const phonos_required = work.inline_box_phonos_found;
     const authored_carriers_required = authored_tables_required or phonos_required;
     if (video_required != work.video_figures_found) return error.InvalidPresentation;
+    if (heading_content_destinations_required and (video_required or authored_carriers_required)) return error.UnsupportedPresentationVersion;
     if (video_required and authored_carriers_required) return error.UnsupportedPresentationVersion;
     const authored_census = authored_table_census |
         (if (phonos_required) authored_phonos_feature else @as(u8, 0));
-    const a_required = authored_carriers_required or disclosure_required or caption_tables_required or inline_destinations_required or responsive_flow_required or source_anchors_required or resolved_style_borders_required or ruby_annotation_margins_required;
+    const a_required = authored_carriers_required or disclosure_required or caption_tables_required or inline_destinations_required or heading_content_destinations_required or responsive_flow_required or source_anchors_required or resolved_style_borders_required or ruby_annotation_margins_required;
     const y_features: u8 = (if (work.container_owner_font_found) owner_font_feature else @as(u8, 0)) |
         (if (body_required) body_typography_feature else @as(u8, 0)) |
         (if (work.inline_box_group_found) inline_box_feature else @as(u8, 0)) |
@@ -5337,6 +5354,7 @@ pub fn encodeAlloc(a: A, stored: types.Stored) ![]u8 {
         responsive_flow_required != work.responsive_container_flow_found or
         source_anchors_required != work.source_anchor_found or
         inline_destinations_required != work.inline_destination_found or
+        heading_content_destinations_required != work.heading_content_destination_found or
         cell_heights_required != work.cell_box_height_found or principal_required != work.principal_viewport_found or
         disclosure_required != work.caption_disclosure_found or
         caption_tables_required != work.responsive_caption_table_found or
@@ -5357,7 +5375,7 @@ pub fn encodeAlloc(a: A, stored: types.Stored) ![]u8 {
     var inline_catalog: ?types.ImageCatalogIndex = null;
     defer if (inline_catalog) |*catalog| catalog.deinit(a);
     if (audio_required or hasInlineTableMedia(stored.entry.sections, stored.entry.references)) inline_catalog = try types.ImageCatalogIndex.init(a, stored.entry.media);
-    var encoder: Encoder = .{ .a = a, .video_figures_enabled = video_required, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = s_required or r_required or q_required or pending_features != 0, .capability_q = s_required or r_required or q_required, .capability_r = s_required or r_required, .capability_s = s_required, .capability_t = t_required, .capability_u = u_required, .capability_v = v_required or a_required, .capability_w = w_required, .positioned_containers_enabled = positioned_required, .table_min_width_enabled = table_min_width_required, .column_layout_enabled = columns_required, .resolved_style_borders_enabled = resolved_style_borders_required, .ruby_annotation_margins_enabled = ruby_annotation_margins_required, .responsive_container_flow_enabled = responsive_flow_required, .source_anchors_enabled = source_anchors_required, .inline_destinations_enabled = inline_destinations_required, .cell_box_heights_enabled = cell_heights_required, .principal_viewports_enabled = principal_required, .caption_disclosure_enabled = disclosure_required, .responsive_caption_tables_enabled = caption_tables_required, .body_typography_enabled = body_required, .inline_box_groups = box_required, .clipped_absolute_enabled = clipped_required, .image_occurrences = occurrence_required, .audio_controls = audio_required, .inline_box_audio_capability = phonos_required, .text_flow = pending_features & 16 != 0, .inline_media_catalog = if (inline_catalog) |*catalog| catalog else null };
+    var encoder: Encoder = .{ .a = a, .video_figures_enabled = video_required, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = s_required or r_required or q_required or pending_features != 0, .capability_q = s_required or r_required or q_required, .capability_r = s_required or r_required, .capability_s = s_required, .capability_t = t_required, .capability_u = u_required, .capability_v = v_required or a_required, .capability_w = w_required, .positioned_containers_enabled = positioned_required, .table_min_width_enabled = table_min_width_required, .column_layout_enabled = columns_required, .resolved_style_borders_enabled = resolved_style_borders_required, .ruby_annotation_margins_enabled = ruby_annotation_margins_required, .responsive_container_flow_enabled = responsive_flow_required, .source_anchors_enabled = source_anchors_required, .inline_destinations_enabled = inline_destinations_required, .heading_content_destinations_enabled = heading_content_destinations_required, .cell_box_heights_enabled = cell_heights_required, .principal_viewports_enabled = principal_required, .caption_disclosure_enabled = disclosure_required, .responsive_caption_tables_enabled = caption_tables_required, .body_typography_enabled = body_required, .inline_box_groups = box_required, .clipped_absolute_enabled = clipped_required, .image_occurrences = occurrence_required, .audio_controls = audio_required, .inline_box_audio_capability = phonos_required, .text_flow = pending_features & 16 != 0, .inline_media_catalog = if (inline_catalog) |*catalog| catalog else null };
     defer encoder.deinit();
     try encoder.out.appendSlice(a, if (video_required) video_figures_magic else if (authored_carriers_required) authored_presentation_magic else if (a_required) resolved_style_borders_magic else if (z_required) positioned_containers_magic else if (y_required) owner_geometry_magic else if (v_required) inline_action_groups_magic else if (u_required) inline_padding_groups_magic else if (t_required) deep_tables_magic else if (s_required) ruby_magic else if (r_required) intrinsic_table_magic else if (q_required) table_corners_magic else if (pending_features != 0) body_adjoining_magic else if (inline_styles) inline_styles_magic else if (rule_styles) rule_styles_magic else versionMagic(version));
     if (video_required or a_required) {
@@ -5367,6 +5385,7 @@ pub fn encodeAlloc(a: A, stored: types.Stored) ![]u8 {
         (if (responsive_flow_required) responsive_container_flow_feature else @as(u32, 0)) |
         (if (source_anchors_required) source_anchor_feature else @as(u32, 0)) |
         (if (inline_destinations_required) inline_destination_feature else @as(u32, 0)) |
+        (if (heading_content_destinations_required) heading_content_destination_feature else @as(u32, 0)) |
         (if (disclosure_required) caption_disclosure_feature else @as(u32, 0)) |
         (if (caption_tables_required) responsive_caption_table_feature else @as(u32, 0)) |
         (if (positioned_required) @as(u32, positioned_containers_feature) else 0) |
@@ -5441,6 +5460,7 @@ pub fn encodeBuildWithBodyTypographyAlloc(
     const responsive_flow_required = container_layouts.responsive_flow;
     const source_anchors_required = container_layouts.source_anchor;
     const inline_destinations_required = container_layouts.inline_destination;
+    const heading_content_destinations_required = container_layouts.heading_content_destination;
     const caption_tables_required = container_layouts.responsive_caption_table;
     const cell_heights_required = container_layouts.cell_box_height;
     const principal_required = container_layouts.principal_viewport;
@@ -5451,13 +5471,13 @@ pub fn encodeBuildWithBodyTypographyAlloc(
     const table_min_width_required = DeepTableWork.hasTableMinWidths(display_title, sections, @as([]const types.Span, &.{}), references_value);
     const audio_required = DeepTableWork.hasAudioControls(display_title, sections, @as([]const types.Span, &.{}), references_value);
     const resolved_style_borders_required = DeepTableWork.hasResolvedStyleBorders(display_title, sections, @as([]const types.Span, &.{}), references_value);
-    const z_required = authored_tables_required or disclosure_required or caption_tables_required or inline_destinations_required or responsive_flow_required or source_anchors_required or resolved_style_borders_required or positioned_required or table_min_width_required or columns_required or audio_required;
+    const z_required = authored_tables_required or disclosure_required or caption_tables_required or inline_destinations_required or heading_content_destinations_required or responsive_flow_required or source_anchors_required or resolved_style_borders_required or positioned_required or table_min_width_required or columns_required or audio_required;
     const v_required = video_required or z_required or y_required or DeepTableWork.hasInlineActionGroups(display_title, sections, @as([]const types.Span, &.{}), references_value);
     const u_required = v_required or DeepTableWork.hasInlinePaddingOrRubyMargins(display_title, sections, @as([]const types.Span, &.{}), references_value);
     const t_required = !u_required and hasDeepTables(sections, references_value);
     var ids = types.SourceAnchorDestinations.init(a);
     defer ids.deinit();
-    var work: DeepTableWork = .{ .destinations = if (source_anchors_required or inline_destinations_required) &ids else null };
+    var work: DeepTableWork = .{ .destinations = if (source_anchors_required or inline_destinations_required or heading_content_destinations_required) &ids else null };
     if (body_typography) |body| try work.bodyTypography(body);
     if (u_required or t_required) try work.entry(display_title, sections, @as([]const types.Span, &.{}), references_value);
     try ids.finish();
@@ -5465,10 +5485,11 @@ pub fn encodeBuildWithBodyTypographyAlloc(
     const phonos_required = work.inline_box_phonos_found;
     const authored_carriers_required = authored_tables_required or phonos_required;
     if (video_required != work.video_figures_found) return error.InvalidPresentation;
+    if (heading_content_destinations_required and (video_required or authored_carriers_required)) return error.UnsupportedPresentationVersion;
     if (video_required and authored_carriers_required) return error.UnsupportedPresentationVersion;
     const authored_census = authored_table_census |
         (if (phonos_required) authored_phonos_feature else @as(u8, 0));
-    const a_required = authored_carriers_required or disclosure_required or caption_tables_required or inline_destinations_required or responsive_flow_required or source_anchors_required or resolved_style_borders_required or ruby_annotation_margins_required;
+    const a_required = authored_carriers_required or disclosure_required or caption_tables_required or inline_destinations_required or heading_content_destinations_required or responsive_flow_required or source_anchors_required or resolved_style_borders_required or ruby_annotation_margins_required;
     const y_features: u8 = (if (work.container_owner_font_found) owner_font_feature else @as(u8, 0)) |
         (if (body_required) body_typography_feature else @as(u8, 0)) |
         (if (work.inline_box_group_found) inline_box_feature else @as(u8, 0)) |
@@ -5479,6 +5500,7 @@ pub fn encodeBuildWithBodyTypographyAlloc(
         responsive_flow_required != work.responsive_container_flow_found or
         source_anchors_required != work.source_anchor_found or
         inline_destinations_required != work.inline_destination_found or
+        heading_content_destinations_required != work.heading_content_destination_found or
         cell_heights_required != work.cell_box_height_found or principal_required != work.principal_viewport_found or
         disclosure_required != work.caption_disclosure_found or
         caption_tables_required != work.responsive_caption_table_found or
@@ -5499,7 +5521,7 @@ pub fn encodeBuildWithBodyTypographyAlloc(
     var inline_catalog: ?types.ImageCatalogIndex = null;
     defer if (inline_catalog) |*catalog| catalog.deinit(a);
     if (audio_required or hasInlineTableMedia(sections, references_value)) inline_catalog = try types.ImageCatalogIndex.init(a, media_value);
-    var encoder: Encoder = .{ .a = a, .video_figures_enabled = video_required, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = s_required or r_required or q_required or pending_features != 0, .capability_q = s_required or r_required or q_required, .capability_r = s_required or r_required, .capability_s = s_required, .capability_t = t_required, .capability_u = u_required, .capability_v = v_required or a_required, .capability_w = w_required, .positioned_containers_enabled = positioned_required, .table_min_width_enabled = table_min_width_required, .column_layout_enabled = columns_required, .resolved_style_borders_enabled = resolved_style_borders_required, .ruby_annotation_margins_enabled = ruby_annotation_margins_required, .responsive_container_flow_enabled = responsive_flow_required, .source_anchors_enabled = source_anchors_required, .inline_destinations_enabled = inline_destinations_required, .cell_box_heights_enabled = cell_heights_required, .principal_viewports_enabled = principal_required, .caption_disclosure_enabled = disclosure_required, .responsive_caption_tables_enabled = caption_tables_required, .body_typography_enabled = body_required, .inline_box_groups = box_required, .clipped_absolute_enabled = clipped_required, .image_occurrences = occurrence_required, .audio_controls = audio_required, .inline_box_audio_capability = phonos_required, .text_flow = pending_features & 16 != 0, .inline_media_catalog = if (inline_catalog) |*catalog| catalog else null };
+    var encoder: Encoder = .{ .a = a, .video_figures_enabled = video_required, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = s_required or r_required or q_required or pending_features != 0, .capability_q = s_required or r_required or q_required, .capability_r = s_required or r_required, .capability_s = s_required, .capability_t = t_required, .capability_u = u_required, .capability_v = v_required or a_required, .capability_w = w_required, .positioned_containers_enabled = positioned_required, .table_min_width_enabled = table_min_width_required, .column_layout_enabled = columns_required, .resolved_style_borders_enabled = resolved_style_borders_required, .ruby_annotation_margins_enabled = ruby_annotation_margins_required, .responsive_container_flow_enabled = responsive_flow_required, .source_anchors_enabled = source_anchors_required, .inline_destinations_enabled = inline_destinations_required, .heading_content_destinations_enabled = heading_content_destinations_required, .cell_box_heights_enabled = cell_heights_required, .principal_viewports_enabled = principal_required, .caption_disclosure_enabled = disclosure_required, .responsive_caption_tables_enabled = caption_tables_required, .body_typography_enabled = body_required, .inline_box_groups = box_required, .clipped_absolute_enabled = clipped_required, .image_occurrences = occurrence_required, .audio_controls = audio_required, .inline_box_audio_capability = phonos_required, .text_flow = pending_features & 16 != 0, .inline_media_catalog = if (inline_catalog) |*catalog| catalog else null };
     defer encoder.deinit();
     try encoder.out.appendSlice(a, if (video_required) video_figures_magic else if (authored_carriers_required) authored_presentation_magic else if (a_required) resolved_style_borders_magic else if (z_required) positioned_containers_magic else if (y_required) owner_geometry_magic else if (v_required) inline_action_groups_magic else if (u_required) inline_padding_groups_magic else if (t_required) deep_tables_magic else if (s_required) ruby_magic else if (r_required) intrinsic_table_magic else if (q_required) table_corners_magic else if (pending_features != 0) body_adjoining_magic else if (inline_styles) inline_styles_magic else if (rule_styles) rule_styles_magic else versionMagic(version));
     if (video_required or a_required) {
@@ -5509,6 +5531,7 @@ pub fn encodeBuildWithBodyTypographyAlloc(
         (if (responsive_flow_required) responsive_container_flow_feature else @as(u32, 0)) |
         (if (source_anchors_required) source_anchor_feature else @as(u32, 0)) |
         (if (inline_destinations_required) inline_destination_feature else @as(u32, 0)) |
+        (if (heading_content_destinations_required) heading_content_destination_feature else @as(u32, 0)) |
         (if (disclosure_required) caption_disclosure_feature else @as(u32, 0)) |
         (if (caption_tables_required) responsive_caption_table_feature else @as(u32, 0)) |
         (if (positioned_required) @as(u32, positioned_containers_feature) else 0) |
@@ -5616,6 +5639,8 @@ fn decodeImpl(
     const responsive_container_flow_enabled = a_header and z_features & responsive_container_flow_feature != 0;
     const source_anchors_enabled = a_header and z_features & source_anchor_feature != 0;
     const inline_destinations_enabled = a_header and z_features & inline_destination_feature != 0;
+    const heading_content_destinations_enabled = a_header and z_features & heading_content_destination_feature != 0;
+    if (heading_content_destinations_enabled and (video_header or authored_presentation_header)) return error.InvalidPresentation;
     const caption_disclosure_enabled = a_header and z_features & caption_disclosure_feature != 0;
     const responsive_caption_tables_enabled = a_header and z_features & responsive_caption_table_feature != 0;
     const owner_fonts_header = y_features & owner_font_feature != 0;
@@ -5638,7 +5663,7 @@ fn decodeImpl(
         if (std.mem.eql(u8, payload[0..3], "DPR")) return error.UnsupportedPresentationVersion;
         return error.InvalidPresentation;
     };
-    var reader: Reader = .{ .a = a, .video_figures_enabled = video_header, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = body_adjoining_header, .capability_q = ruby_header or intrinsic_header or table_corners_header, .capability_r = ruby_header or intrinsic_header, .capability_s = ruby_header, .capability_t = deep_tables_header, .capability_u = inline_groups_header, .capability_v = action_groups_header, .capability_w = owner_fonts_header, .positioned_containers_enabled = positioned_header, .table_min_width_enabled = table_min_width_header, .column_layout_enabled = column_layout_header, .resolved_style_borders_enabled = resolved_style_borders_enabled, .ruby_annotation_margins_enabled = ruby_annotation_margins_enabled, .responsive_container_flow_enabled = responsive_container_flow_enabled, .source_anchors_enabled = source_anchors_enabled, .inline_destinations_enabled = inline_destinations_enabled, .cell_box_heights_enabled = cell_heights_enabled, .principal_viewports_enabled = principal_enabled, .caption_disclosure_enabled = caption_disclosure_enabled, .responsive_caption_tables_enabled = responsive_caption_tables_enabled, .body_typography_enabled = body_typography_header, .inline_box_groups = inline_box_header, .clipped_absolute_enabled = clipped_absolute_header, .image_occurrences = image_occurrence_header, .audio_controls = audio_control_header, .inline_box_audio_capability = phonos_enabled, .bytes = payload, .pos = magic.len + @as(usize, @intFromBool(authored_presentation_header or video_header)) + (if (a_header) @as(usize, 4) else if (z_header) @as(usize, 2) else @as(usize, @intFromBool(owner_geometry_header))), .metrics = metrics };
+    var reader: Reader = .{ .a = a, .video_figures_enabled = video_header, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = body_adjoining_header, .capability_q = ruby_header or intrinsic_header or table_corners_header, .capability_r = ruby_header or intrinsic_header, .capability_s = ruby_header, .capability_t = deep_tables_header, .capability_u = inline_groups_header, .capability_v = action_groups_header, .capability_w = owner_fonts_header, .positioned_containers_enabled = positioned_header, .table_min_width_enabled = table_min_width_header, .column_layout_enabled = column_layout_header, .resolved_style_borders_enabled = resolved_style_borders_enabled, .ruby_annotation_margins_enabled = ruby_annotation_margins_enabled, .responsive_container_flow_enabled = responsive_container_flow_enabled, .source_anchors_enabled = source_anchors_enabled, .inline_destinations_enabled = inline_destinations_enabled, .heading_content_destinations_enabled = heading_content_destinations_enabled, .cell_box_heights_enabled = cell_heights_enabled, .principal_viewports_enabled = principal_enabled, .caption_disclosure_enabled = caption_disclosure_enabled, .responsive_caption_tables_enabled = responsive_caption_tables_enabled, .body_typography_enabled = body_typography_header, .inline_box_groups = inline_box_header, .clipped_absolute_enabled = clipped_absolute_header, .image_occurrences = image_occurrence_header, .audio_controls = audio_control_header, .inline_box_audio_capability = phonos_enabled, .bytes = payload, .pos = magic.len + @as(usize, @intFromBool(authored_presentation_header or video_header)) + (if (a_header) @as(usize, 4) else if (z_header) @as(usize, 2) else @as(usize, @intFromBool(owner_geometry_header))), .metrics = metrics };
     const display_title = try reader.spans();
     const sections = try reader.sections();
     const preamble = try reader.spans();
@@ -5651,7 +5676,9 @@ fn decodeImpl(
     if (pending_features & 2 != 0) try reader.sectionHeadingStyles(sections);
     const body_typography: ?types.BodyTypography = if (body_typography_header) try reader.bodyTypography() else null;
     const body_adjoining: ?types.BodyAdjoiningPolicy = if (pending_features & 1 != 0) .ordinary else null;
-    var inline_work: DeepTableWork = .{};
+    var content_destination_ids=types.SourceAnchorDestinations.init(a);
+    defer content_destination_ids.deinit();
+    var inline_work: DeepTableWork = .{.destinations=if(heading_content_destinations_enabled) &content_destination_ids else null};
     if (inline_groups_header) {
         if (body_typography) |body| inline_work.bodyTypography(body) catch return error.InvalidPresentation;
         inline_work.entry(display_title, sections, preamble, references) catch return error.InvalidPresentation;
@@ -5669,6 +5696,7 @@ fn decodeImpl(
                 responsive_container_flow_enabled != inline_work.responsive_container_flow_found or
                 source_anchors_enabled != inline_work.source_anchor_found or
                 inline_destinations_enabled != inline_work.inline_destination_found or
+                heading_content_destinations_enabled != inline_work.heading_content_destination_found or
                 cell_heights_enabled != inline_work.cell_box_height_found or principal_enabled != inline_work.principal_viewport_found or
                 caption_disclosure_enabled != inline_work.caption_disclosure_found or
                 responsive_caption_tables_enabled != inline_work.responsive_caption_table_found or
@@ -5677,6 +5705,7 @@ fn decodeImpl(
             if (!inline_work.inline_action_group_found) return error.InvalidPresentation;
         } else if (!inline_work.inline_group_found) return error.InvalidPresentation;
     }
+    try content_destination_ids.finish();
     const video_found = hasVideoFigures(display_title, sections, preamble, references);
     if (video_header != video_found or video_found != inline_work.video_figures_found) return error.InvalidPresentation;
     if (video_header and (inline_work.cell_box_height_found or inline_work.principal_viewport_found or
@@ -22074,4 +22103,32 @@ test "DPRb declared Stored feature word matches real census while undeclared pro
         try types.validateStored(a, inferred, "video", .supplemental, null);
         try std.testing.expectEqualSlices(u8, bytes, try encodeAlloc(a, inferred));
     }
+}
+
+test "heading content destination has exact capability census collision and old byte controls" {
+    var arena=std.heap.ArenaAllocator.init(std.testing.allocator);defer arena.deinit();const a=arena.allocator();
+    const spans=[_]types.Span{.{.kind=.text,.text="Title",.font_scale=1.2,.classes="toccolours"},.{.kind=.line_break,.text="\n"}};
+    const blocks=[_]types.Block{.{.kind=.heading,.level=1,.anchor="Title",.spans=&spans}};
+    var sections=[_]types.Section{.{.level=1,.title="Title",.anchor="Title",.blocks=&blocks,.heading_content_destination="toc"}};
+    var stored:types.Stored=.{.entry=.{.kind=.supplemental,.title="entry",.sections=&sections}};
+    const payload=try encodeAlloc(a,stored);
+    const result=try decodeAlloc(a,payload,"entry",.supplemental,null);
+    try std.testing.expectEqualStrings("toc",result.entry.sections[0].heading_content_destination);
+    try std.testing.expectEqualSlices(u8,payload,try encodeAlloc(a,result));
+    const word=std.mem.readInt(u32,payload[4..8],.little);
+    for([_]u32{word&~heading_content_destination_feature,word|0x00800000})|bad|{
+        const bytes=try a.dupe(u8,payload);std.mem.writeInt(u32,bytes[4..8],bad,.little);
+        try std.testing.expectError(error.InvalidPresentation,decodeAlloc(a,bytes,"entry",.supplemental,null));
+    }
+    sections[0].heading_content_destination="Title";
+    try std.testing.expectError(error.InvalidPresentation,encodeAlloc(a,stored));
+    sections[0].heading_content_destination="";
+    const old_payload=try encodeAlloc(a,stored);
+    try std.testing.expect(!std.mem.eql(u8,old_payload[0..4],"DPRa"));
+    const old_decoded=try decodeAlloc(a,old_payload,"entry",.supplemental,null);
+    try std.testing.expectEqual(@as(usize,0),old_decoded.entry.sections[0].heading_content_destination.len);
+    try std.testing.expectEqualSlices(u8,old_payload,try encodeAlloc(a,old_decoded));
+    const duplicate=[_]types.Section{result.entry.sections[0],result.entry.sections[0]};
+    stored.entry.sections=&duplicate;
+    try std.testing.expectError(error.InvalidPresentation,encodeAlloc(a,stored));
 }

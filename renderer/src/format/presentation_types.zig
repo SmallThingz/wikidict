@@ -4128,8 +4128,50 @@ pub const Block = struct {
         try jw.endObject();
     }
 };
+pub const heading_content_destination_feature: u32 = 0x40000000;
+pub fn headingContentDestination(section: anytype) []const u8 {
+    return if (comptime @hasField(@TypeOf(section), "heading_content_destination")) section.heading_content_destination else "";
+}
+pub fn validHeadingContentDestination(section: anytype) bool {
+    const id = headingContentDestination(section);
+    if (id.len == 0) return true;
+    if (!validInlineDestinationId(id) or section.level<1 or section.level>6 or section.title.len==0 or
+        section.heading_style != null or section.blocks.len==0) return false;
+    const block=section.blocks[0];
+    if(!std.mem.eql(u8,@tagName(block.kind),"heading") or block.level!=section.level or block.depth!=0 or
+        block.list_path.len!=0 or block.number.len!=0 or block.feature!=null or block.table!=null or
+        !std.mem.eql(u8,block.anchor,section.anchor) or !std.mem.eql(u8,block.anchor_fallback,section.anchor_fallback) or
+        inlineDestinations(block).len!=0 or block.spans.len<2) return false;
+    inline for(.{"figure","flow","container","description_body","rule_style","column_break_inside","style","text_align"})|name|
+        if(comptime @hasField(@TypeOf(block),name)){if(@field(block,name)!=null)return false;};
+    var offset:usize=0;
+    for(block.spans,0..)|span,i|{
+        const kind=@tagName(span.kind);
+        inline for (.{"image","ruby","inline_padding_group","inline_action_group","inline_box_group","audio_control","clipped_absolute","inline_style"}) |name|
+            if (comptime @hasField(@TypeOf(span),name)) { if (@field(span,name)!=null) return false; };
+        const trail:[]const u8=if(comptime @hasField(@TypeOf(span),"trail"))span.trail else "";
+        if(i+1==block.spans.len){
+            // The ordinary inline DIV parser emitted this closing block boundary.
+            // A reader renders one real DIV instead of an extra trailing BR.
+            if(!std.mem.eql(u8,kind,"line_break") or !std.mem.eql(u8,span.text,"\n") or span.target.len!=0 or trail.len!=0)return false;
+            inline for(comptime std.meta.tags(RubyFallbackDecoration.Field))|flag|if(RubyFallbackDecoration.flag(span,flag))return false;
+            inline for(.{"font_scale","font_family","font_features"})|name|
+                if(comptime @hasField(@TypeOf(span),name)){if(@field(span,name)!=null)return false;};
+            inline for(.{"classes","language","direction"})|name|
+                if(comptime @hasField(@TypeOf(span),name)){if(@field(span,name).len!=0)return false;};
+        }else{
+            if(!std.mem.eql(u8,kind,"text") and !std.mem.eql(u8,kind,"link") and !std.mem.eql(u8,kind,"external_link"))return false;
+            for([_][]const u8{span.text,trail})|text|{
+                if(text.len>section.title.len-offset or !std.mem.eql(u8,text,section.title[offset..][0..text.len]))return false;
+                offset+=text.len;
+            }
+        }
+    }
+    return offset==section.title.len;
+}
 pub const Section = struct {
     level: u8,
+    heading_content_destination: []const u8 = "",
     title: []const u8,
     anchor: []const u8 = "",
     anchor_fallback: []const u8 = "",
@@ -4138,6 +4180,10 @@ pub const Section = struct {
     pub fn jsonStringify(self: Section, jw: anytype) !void {
         try jw.beginObject();
         inline for (@typeInfo(Section).@"struct".field_names) |name| {
+            if (comptime std.mem.eql(u8,name,"heading_content_destination")) {
+                if (self.heading_content_destination.len != 0) { try jw.objectField(name); try jw.write(self.heading_content_destination); }
+                continue;
+            }
             if (comptime std.mem.eql(u8, name, "heading_style")) {
                 if (self.heading_style) |present| { try jw.objectField(name); try jw.write(present); }
             } else { try jw.objectField(name); try jw.write(@field(self, name)); }
@@ -4696,6 +4742,7 @@ pub const DeepTableWork = struct {
     responsive_container_flow_found: bool = false,
     source_anchor_found: bool = false,
     inline_destination_found: bool = false,
+    heading_content_destination_found: bool = false,
     discover_positioned_container: bool = false,
     table_min_width_found: bool = false,
     discover_table_min_width: bool = false,
@@ -4879,12 +4926,12 @@ pub const DeepTableWork = struct {
             if (!validStyleWidth(minimum)) return error.InvalidPresentation;
         }
     }
-    pub fn containerLayouts(display: anytype, sections: anytype, preamble: anytype, references: anytype) struct { positioned: bool, column_layout: bool, responsive_flow: bool, source_anchor: bool, inline_destination: bool, responsive_caption_table: bool, cell_box_height: bool, principal_viewport: bool, caption_disclosure: bool } {
+    pub fn containerLayouts(display: anytype, sections: anytype, preamble: anytype, references: anytype) struct { positioned: bool, column_layout: bool, responsive_flow: bool, source_anchor: bool, inline_destination: bool, heading_content_destination: bool, responsive_caption_table: bool, cell_box_height: bool, principal_viewport: bool, caption_disclosure: bool } {
         var work: DeepTableWork = .{};
         work.entry(display, sections, preamble, references) catch {};
         return .{ .positioned = work.positioned_container_found, .column_layout = work.column_layout_found,
             .responsive_flow = work.responsive_container_flow_found ,
-            .source_anchor = work.source_anchor_found, .inline_destination = work.inline_destination_found, .responsive_caption_table = work.responsive_caption_table_found,
+            .source_anchor = work.source_anchor_found, .inline_destination = work.inline_destination_found, .heading_content_destination = work.heading_content_destination_found, .responsive_caption_table = work.responsive_caption_table_found,
             .cell_box_height = work.cell_box_height_found, .principal_viewport = work.principal_viewport_found, .caption_disclosure = work.caption_disclosure_found };
     }
     pub fn hasPositionedContainers(display: anytype, sections: anytype, preamble: anytype, references: anytype) bool {
@@ -5181,6 +5228,13 @@ pub const DeepTableWork = struct {
         try self.spans(display, 0, 0);
         try self.take(sections.len);
         for (sections) |section| {
+            const destination = headingContentDestination(section);
+            if (destination.len != 0) {
+                self.heading_content_destination_found = true;
+                try self.take(1);
+                if (!validHeadingContentDestination(section)) return error.InvalidPresentation;
+                if (self.destinations) |ids| ids.add(destination,true);
+            }
             if (section.blocks.len != 0 and inlineDestinations(section.blocks[0]).len != 0 and !validInlineDestinationSection(section)) return error.InvalidPresentation;
             if (self.destinations) |ids| {
                 if (comptime @hasField(@TypeOf(section), "anchor")) ids.add(section.anchor, false);
@@ -5202,6 +5256,7 @@ pub const DeepTableWork = struct {
             self.clipped_nonstatic_ancestor = false;
             try self.blocks(section.blocks, 0, 0, true);
         }
+        if(self.heading_content_destination_found and (self.video_figures_found or self.cell_box_height_found or self.principal_viewport_found or self.inline_box_phonos_found))return error.InvalidPresentation;
         try self.spans(preamble, 0, 0);
         try self.take(references.len);
         for (references) |reference| {
@@ -5215,6 +5270,7 @@ pub const DeepTableWork = struct {
             if (comptime @hasField(@TypeOf(reference), "blocks")) if (reference.blocks) |children|
                 try self.blocks(children, 0, 0, false);
         }
+        if(self.heading_content_destination_found and (self.video_figures_found or self.cell_box_height_found or self.principal_viewport_found or self.inline_box_phonos_found))return error.InvalidPresentation;
     }
 };
 
@@ -6951,6 +7007,7 @@ pub fn validateStored(
     if ((entry.presentation_version != null) != (entry.presentation_features != null)) return error.InvalidPresentation;
     if (entry.presentation_version) |version|
         if (!std.mem.eql(u8, version, "DPRb") or !video_found) return error.InvalidPresentation;
+    if (video_found) for (entry.sections) |section| { if (section.heading_content_destination.len != 0) return error.InvalidPresentation; };
     if (video_found or DeepTableWork.hasImageOccurrences(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or entry.body_typography != null or DeepTableWork.hasClippedAbsolutes(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasInlineBoxGroups(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasContainerOwnerFonts(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasPositionedContainers(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasTablePolicyWork(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasResolvedStyleBorders(entry.display_title, entry.sections, entry.preamble_spans, entry.references)) {
         var work: DeepTableWork = .{};
         if (entry.body_typography) |body| work.bodyTypography(body) catch return error.InvalidPresentation;
@@ -7006,11 +7063,14 @@ pub fn validateStored(
         } else try validateSpanColors(reference.spans, &media);
     }
     media.in_reference = false;
+    var has_heading_content_destination = false;
     for (entry.sections) |section| {
+        has_heading_content_destination = has_heading_content_destination or section.heading_content_destination.len != 0;
+        if (!validHeadingContentDestination(section)) return error.InvalidPresentation;
         if (section.heading_style) |style| if (!validSectionHeadingStyle(style) or !validSectionHeadingCompanion(section)) return error.InvalidPresentation;
         for (section.blocks) |block| try validateBlock(block, 0, &media);
     }
-    if (media.has_source_anchor or media.has_inline_destination) {
+    if (media.has_source_anchor or media.has_inline_destination or has_heading_content_destination) {
         var ids = SourceAnchorDestinations.init(a);
         defer ids.deinit();
         var work: DeepTableWork = .{ .destinations = &ids };

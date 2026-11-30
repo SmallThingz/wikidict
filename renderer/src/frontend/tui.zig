@@ -153,6 +153,8 @@ const State = struct {
     section_indices: std.ArrayList(usize) = .empty,
     section_offset: usize = 0,
     jump_section: bool = false,
+    // Own the fragment across BodyLinkState arena resets and record decoding.
+    pending_heading: ?struct { record: usize, fragment: []u8 } = null,
     fold_word: ?usize = null,
     disclosures: output.DisclosureState = .{},
     body_links: output.BodyLinkState = .{},
@@ -185,7 +187,12 @@ const State = struct {
     format_theme: ?Theme = null,
     screen: term.Size = .{},
 
+    fn clearPendingHeading(self: *State) void {
+        if (self.pending_heading) |pending| self.a.free(pending.fragment);
+        self.pending_heading = null;
+    }
     fn deinit(self: *State) void {
+        self.clearPendingHeading();
         self.media_job.deinit(self.io);
         if (self.label_owned) self.a.free(self.label);
         for (self.library_names.items) |name| self.a.free(name);
@@ -214,6 +221,7 @@ const State = struct {
             (self.nav == .learn and self.reading != null and self.reading.?.data.study_pool != .all);
     }
     fn navigate(self: *State, page_name: Page) !void {
+        self.clearPendingHeading();
         self.body_links_open = false;
         if (page_name == .library) try self.loadLibrary() else self.startup_library = false;
         self.notice = "";
@@ -475,6 +483,7 @@ const State = struct {
         if (self.focus == .entry) self.scroll = if (down) @min(self.scroll +| amount, self.rows.len -| self.bodyHeight()) else self.scroll -| amount else self.selected = if (down) @min(self.selected +| amount, self.count() -| 1) else self.selected -| amount;
     }
     fn changed(self: *State) !void {
+        self.clearPendingHeading();
         self.nav = .search;
         self.notice = "";
         self.filtered.clearRetainingCapacity();
@@ -562,38 +571,48 @@ const State = struct {
                 self.notice = "Open the target language in Library (L)."; return;
             }
         }
-        if (link.target.len == 0) { self.notice = "Anchor scrolling is unavailable"; return; }
+        if (link.target.len == 0 and (link.fragment == null or self.count() == 0)) return;
         if (link.target.len > self.query.len) { self.notice = "This link is too long for search."; return; }
         // No new URL/namespace/# parsing: the exact target uses the maintained store lookup.
-        const index = (try self.db.find(link.target)) orelse {
-            self.notice = "Linked entry is not installed in this dictionary."; return;
-        };
-        const has_fragment = link.fragment != null;
-        @memcpy(self.query[0..link.target.len], link.target);
-        self.len = link.target.len;
-        self.cursor = self.len;
-        try self.changed();
-        if (self.folded_search) {
-            // changed() normalizes a typed query. A link is an exact source target:
-            // preserve that record through the maintained folded-search promotion.
-            self.exact_title_index = index;
-            self.filtered.clearRetainingCapacity();
-            try self.filtered.append(self.a, index);
-            self.selected = 0;
-        } else {
-            // Store.find and prefix share exact byte ordering, including aliases.
-            // Use the literal prefix even when changed() treated whitespace as empty.
-            self.range = try self.db.prefix(self.query[0..self.len]);
-            self.selected = index - self.range.start;
+        const index = if (link.target.len == 0) self.recordIndex(self.selected) else
+            (try self.db.find(link.target)) orelse {
+                self.notice = "Linked entry is not installed in this dictionary."; return;
+            };
+        var pending: @TypeOf(self.pending_heading) = if (link.fragment) |fragment|
+            .{ .record = index, .fragment = try self.a.dupe(u8, fragment) } else null;
+        defer if (pending) |owned| self.a.free(owned.fragment);
+        const same_entry = pending != null and self.count() != 0 and index == self.recordIndex(self.selected);
+        if (!same_entry) {
+            @memcpy(self.query[0..link.target.len], link.target);
+            self.len = link.target.len;
+            self.cursor = self.len;
+            try self.changed();
+            if (self.folded_search) {
+                // changed() normalizes a typed query. A link is an exact source target:
+                // preserve that record through the maintained folded-search promotion.
+                self.exact_title_index = index;
+                self.filtered.clearRetainingCapacity();
+                try self.filtered.append(self.a, index);
+                self.selected = 0;
+            } else {
+                // Store.find and prefix share exact byte ordering, including aliases.
+                // Use the literal prefix even when changed() treated whitespace as empty.
+                self.range = try self.db.prefix(self.query[0..self.len]);
+                self.selected = index - self.range.start;
+            }
+            self.disclosures.reset();
+            self.fold_word = null;
+            self.loaded = null;
+            try self.openSelected();
         }
+        self.clearPendingHeading();
+        self.pending_heading = pending;
+        pending = null;
         self.body_links.reset();
         self.body_links_open = false;
-        self.disclosures.reset();
         self.jump_disclosure = false;
-        self.fold_word = null;
-        self.loaded = null;
-        try self.openSelected();
-        if (has_fragment) self.notice = "Entry opened. Anchor scrolling is unavailable";
+        // Reformat even a same-entry jump; retain its scroll if the ID is absent.
+        self.format_width = 0;
     }
     fn bodyLinkKey(self: *State, event: term.Event) !bool {
         if (self.focus != .entry or self.nav == .learn or self.nav == .settings or self.nav == .library or self.help or event.pasted) return false;
@@ -1072,6 +1091,8 @@ const State = struct {
     }
     fn prepare(self: *State, width: usize) !void {
         const index: ?usize = if (self.count() == 0) null else self.recordIndex(self.selected);
+        if (self.pending_heading) |pending| if (index != pending.record) self.clearPendingHeading();
+        var jump_top = false;
         if (index != self.fold_word) {
             self.expanded.clearRetainingCapacity();
             self.section = 0;
@@ -1084,7 +1105,7 @@ const State = struct {
         if (index == null or index != self.loaded or self.text.len == 0 or self.format_width != width or self.format_theme != self.theme) {
             const preserve_scroll = index != null and index == self.loaded and self.text.len != 0;
             const previous_scroll = self.scroll;
-            if (self.format_width != width and self.disclosures.focused != null) self.jump_disclosure = true;
+            if (self.pending_heading == null and self.format_width != width and self.disclosures.focused != null) self.jump_disclosure = true;
             self.disclosures.begin();
             self.body_links.begin(self.a);
             var formatted: std.Io.Writer.Allocating = .init(self.a);
@@ -1107,6 +1128,7 @@ const State = struct {
                     self.section = 0;
                     self.section_offset = 0;
                     self.jump_section = false;
+                    self.clearPendingHeading();
                     try output.terminalText(&formatted.writer, try self.db.titleAt(i));
                     try formatted.writer.writeAll("\n\n");
                     try formatted.writer.writeAll("This entry's presentation could not be read.\n\nPress Esc to go back or / to search.");
@@ -1161,6 +1183,26 @@ const State = struct {
                     for (doc.entry.sections, 0..) |section, s| if (output.foldedSectionVisible(section)) try self.section_indices.append(self.a, s);
                     self.section_count = self.section_indices.items.len;
                     self.section = @min(self.section, self.section_count -| 1);
+                    if (self.pending_heading) |pending| {
+                        defer self.clearPendingHeading();
+                        self.jump_section = false;
+                        self.notice = "";
+                        if (pending.fragment.len == 0) {
+                            jump_top = true;
+                        } else {
+                            for (self.section_indices.items, 0..) |source_index, visible_index| {
+                                const section = doc.entry.sections[source_index];
+                                if (std.mem.eql(u8, pending.fragment, section.anchor) or
+                                    std.mem.eql(u8, pending.fragment, section.anchor_fallback) or
+                                    std.mem.eql(u8, pending.fragment, enc.presentation_types.headingContentDestination(section))) {
+                                    self.section = visible_index;
+                                    self.jump_section = true;
+                                    break;
+                                }
+                            }
+                            if (!self.jump_section) self.notice = "Heading is not present in this entry.";
+                        }
+                    }
                     if (self.nav == .learn and self.answered) try formatted.writer.writeAll("Space: next word\n\n");
                     if (self.nav == .learn and meaning == null) try formatted.writer.writeAll("Unscored entry: no structured meaning.\nc Cards   n Skip   Esc search\n\n");
                     if (!preserve_scroll and self.focus == .entry) if (self.reading) |r| {
@@ -1257,6 +1299,7 @@ const State = struct {
             }
             self.jump_disclosure = false;
         }
+        if (jump_top) self.scroll = 0;
     }
     fn put(self: State, w: *std.Io.Writer, row: usize, col: usize, cells: usize, text: []const u8, style: []const u8) !void {
         return self.putLine(w, row, col, cells, text, style, .clip);
@@ -3361,4 +3404,214 @@ test "TUI body links01 exact literal selection survives folded search and alias 
             try std.testing.expect(doc.entry.redirect.?.followed);
         }
     };
+}
+
+
+const HeadingFragmentTest = struct {
+    fn key(state: *State, byte: u8) !void {
+        _ = try state.key(.{ .key = .text, .bytes = .{ byte, 0, 0, 0 }, .len = 1 });
+    }
+    fn follow(state: *State, occurrence: usize, width: usize) !void {
+        try key(state, 'l');
+        _ = try state.key(.{ .key = .home });
+        for (0..occurrence) |_| _ = try state.key(.{ .key = .down });
+        _ = try state.key(.{ .key = .enter });
+        try std.testing.expect(!state.body_links_open);
+        try state.prepare(width);
+        try std.testing.expect(state.pending_heading == null);
+    }
+    fn sectionRow(state: *const State) usize {
+        if (state.row_origins.len != 0)
+            return @min(output.flowRowForOffset(state.row_origins, state.section_offset), state.rows.len -| state.bodyHeight());
+        var result: usize = 0;
+        for (state.rows, 0..) |row, i| {
+            const offset = @intFromPtr(row.bytes.ptr) - @intFromPtr(state.text.ptr);
+            if (offset > state.section_offset) break;
+            result = @min(i, state.rows.len -| state.bodyHeight());
+        }
+        return result;
+    }
+    fn payload(a: std.mem.Allocator, title: []const u8) ![]u8 {
+        const spans = [_]model.Span{
+            .{ .kind = .link, .text = "primary", .target = "", .target_fragment = "Target_名前" },
+            .{ .kind = .link, .text = "fallback", .target = "", .target_fragment = "Target_.E5.90.8D.E5.89.8D" },
+            .{ .kind = .link, .text = "authored", .target = "Alpha", .target_fragment = "toc" },
+            .{ .kind = .link, .text = "sibling missing", .target = "", .target_fragment = "sibling-only" },
+            .{ .kind = .link, .text = "filtered title", .target = "", .target_fragment = "Hidden" },
+            .{ .kind = .link, .text = "top", .target = "", .target_fragment = "" },
+            .{ .kind = .link, .text = "cross", .target = "Beta", .target_fragment = "Target_名前" },
+            .{ .kind = .link, .text = "cross missing", .target = "Alpha", .target_fragment = "sibling-only" },
+        };
+        const lines = "SCROLL_LINE 012345678901234567890123456789\n" ++ "SCROLL_LINE 012345678901234567890123456789\n" ++ "SCROLL_LINE 012345678901234567890123456789\n" ++ "SCROLL_LINE 012345678901234567890123456789\n" ++ "SCROLL_LINE 012345678901234567890123456789\n" ++ "SCROLL_LINE 012345678901234567890123456789\n" ++ "SCROLL_LINE 012345678901234567890123456789\n" ++ "SCROLL_LINE 012345678901234567890123456789\n" ++ "SCROLL_LINE 012345678901234567890123456789\n" ++ "SCROLL_LINE 012345678901234567890123456789\n" ++ "SCROLL_LINE 012345678901234567890123456789\n" ++ "SCROLL_LINE 012345678901234567890123456789\n" ++ "SCROLL_LINE 012345678901234567890123456789\n" ++ "SCROLL_LINE 012345678901234567890123456789\n" ++ "SCROLL_LINE 012345678901234567890123456789\n" ++ "SCROLL_LINE 012345678901234567890123456789\n" ++ "SCROLL_LINE 012345678901234567890123456789\n" ++ "SCROLL_LINE 012345678901234567890123456789\n" ++ "SCROLL_LINE 012345678901234567890123456789\n" ++ "SCROLL_LINE 012345678901234567890123456789\n" ++ "SCROLL_LINE 012345678901234567890123456789\n" ++ "SCROLL_LINE 012345678901234567890123456789\n" ++ "SCROLL_LINE 012345678901234567890123456789\n" ++ "SCROLL_LINE 012345678901234567890123456789\n";
+        return enc.presentation_codec.encodeAlloc(a, .{ .entry = .{
+            .title = title, .kind = .citations, .sections = &.{
+                .{ .level = 2, .title = "Hidden", .blocks = &.{} },
+                .{ .level = 2, .title = "Intro", .anchor = "intro", .blocks = &.{
+                    .{ .kind = .paragraph, .spans = &spans },
+                    .{ .kind = .table, .table = .{ .rows = &.{
+                        .{ .cells = &.{.{ .spans = &.{.{ .text = "FLOAT_ONE" }} }} },
+                        .{ .cells = &.{.{ .spans = &.{.{ .text = "FLOAT_TWO" }} }} },
+                    }, .geometry = .{ .width = .{ .unit = .px, .value = 250 } },
+                        .style = .{ .float_side = .right } } },
+                    .{ .kind = .paragraph, .spans = &.{.{ .text = lines }} },
+                } },
+                .{ .level = 2, .title = "Target", .anchor = "Target_名前",
+                    .anchor_fallback = "Target_.E5.90.8D.E5.89.8D", .heading_content_destination = "toc",
+                    .blocks = &.{
+                        .{ .kind = .heading, .level = 2, .anchor = "Target_名前",
+                            .anchor_fallback = "Target_.E5.90.8D.E5.89.8D",
+                            .spans = &.{ .{ .text = "Target" }, .{ .kind = .line_break, .text = "\n" } } },
+                        .{ .kind = .paragraph, .spans = &.{.{ .text = "TARGET_BODY" }} },
+                    } },
+                .{ .level = 2, .title = "Tail", .anchor = "tail",
+                    .blocks = &.{.{ .kind = .paragraph, .spans = &.{.{ .text = lines }} }} },
+            },
+        } });
+    }
+    fn write(a: std.mem.Allocator, root: []const u8) ![]const u8 {
+        const alpha = try payload(a, "Alpha"); defer a.free(alpha);
+        const beta = try payload(a, "Beta"); defer a.free(beta);
+        const bytes = try enc.blob_format.buildAlloc(a, .citations, "", &.{
+            .{ .title = "Alpha", .payload = alpha }, .{ .title = "Beta", .payload = beta },
+        });
+        defer a.free(bytes);
+        const path = try store.pathAlloc(a, root, .citations, "");
+        errdefer a.free(path);
+        try std.Io.Dir.cwd().createDirPath(std.testing.io, std.fs.path.dirname(path).?);
+        try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = path, .data = bytes });
+        return path;
+    }
+};
+
+test "TUI heading fragments follow keyboard primary fallback authored cross entry and missing IDs" {
+    const a = std.testing.allocator;
+    const F = HeadingFragmentTest;
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path}); defer a.free(root);
+    const path = try F.write(a, root); defer a.free(path);
+    var db: store.Store = .{ .file = try @import("blob_storage").File.open(std.testing.io, a, path), .allocator = a };
+    defer db.file.deinit();
+    var reading = ReadingState.init(a); defer reading.deinit();
+    try reading.load(std.testing.io, root, "test");
+    reading.data.history_limit = 0;
+    var state: State = .{ .io = std.testing.io, .a = a, .db = &db, .reading = &reading,
+        .label = "test", .theme = .terminal, .color = false, .details = true,
+        .screen = .{ .cols = 56, .rows = 18 } };
+    defer state.deinit();
+    try state.insert("Alpha"); try state.openSelected(); try state.prepare(52);
+    try std.testing.expectEqualSlices(usize, &.{ 1, 2, 3 }, state.section_indices.items);
+    try std.testing.expect(state.row_origins.len != 0);
+    try state.disclosures.toggled.append(a, .{ .section = 1, .block = 0 });
+    for (0..3) |occurrence| {
+        try F.follow(&state, occurrence, 52);
+        try std.testing.expectEqual(@as(usize, 1), state.section);
+        try std.testing.expectEqual(F.sectionRow(&state), state.scroll);
+        try std.testing.expect(state.scroll > 0 and state.notice.len == 0);
+        try std.testing.expectEqual(@as(usize, 1), state.disclosures.toggled.items.len);
+        try F.key(&state, '['); try state.prepare(52);
+        try std.testing.expectEqual(@as(usize, 0), state.section);
+    }
+    for ([_]usize{ 3, 4 }) |occurrence| {
+        state.scroll = 2;
+        try F.follow(&state, occurrence, 52);
+        try std.testing.expectEqualStrings("Heading is not present in this entry.", state.notice);
+        try std.testing.expectEqual(@as(usize, 0), state.section);
+        try std.testing.expectEqual(@as(usize, 2), state.scroll);
+    }
+    // Explicit empty fragment goes to the top without manufacturing an ID.
+    state.scroll = 3;
+    try F.follow(&state, 5, 52);
+    try std.testing.expectEqual(@as(usize, 0), state.scroll);
+    try std.testing.expectEqualStrings("", state.notice);
+    // Pending fragment survives the source link arena reset and target decoding.
+    try F.follow(&state, 6, 52);
+    try std.testing.expectEqualStrings("Beta", state.query[0..state.len]);
+    try std.testing.expectEqual(@as(usize, 1), state.section);
+    try std.testing.expectEqual(F.sectionRow(&state), state.scroll);
+    try std.testing.expectEqual(@as(usize, 0), state.disclosures.toggled.items.len);
+    // Resize and scrolling remain normal controls, with no stale pending jump.
+    _ = try state.key(.{ .key = .page_down }); const moved = state.scroll;
+    try state.prepare(52); try std.testing.expectEqual(moved, state.scroll);
+    state.screen = .{ .cols = 40, .rows = 18 }; try state.prepare(36);
+    try std.testing.expectEqual(@min(moved, state.rows.len -| state.bodyHeight()), state.scroll);
+    try F.key(&state, '['); try state.prepare(36);
+    try F.follow(&state, 0, 36);
+    try std.testing.expectEqual(F.sectionRow(&state), state.scroll);
+    try F.key(&state, 'e'); try state.prepare(36);
+    try std.testing.expect(std.mem.indexOf(u8, state.text, "TARGET_BODY") == null);
+    try F.key(&state, 'e'); try state.prepare(36);
+    try std.testing.expect(std.mem.indexOf(u8, state.text, "TARGET_BODY") != null);
+    try F.key(&state, '['); try state.prepare(36);
+    try F.follow(&state, 7, 36);
+    try std.testing.expectEqualStrings("Alpha", state.query[0..state.len]);
+    try std.testing.expectEqualStrings("Heading is not present in this entry.", state.notice);
+    // Changing the search before a pending jump is prepared releases its ownership.
+    try F.key(&state, 'l'); _ = try state.key(.{ .key = .home }); _ = try state.key(.{ .key = .enter });
+    try std.testing.expect(state.pending_heading != null);
+    try state.navigate(.search);
+    try std.testing.expect(state.pending_heading == null);
+}
+
+test "TUI heading fragments retained Zhuang author owner and absent sibling IDs" {
+    const a = std.testing.allocator;
+    const F = HeadingFragmentTest;
+    const Row = struct { title: []const u8, code: []const u8, payload_b64: []const u8 };
+    const Packet = struct { payloads: []const Row };
+    const packet = try std.json.parseFromSlice(Packet, a, @embedFile("za-heading-fragments-payloads.json"),
+        .{ .ignore_unknown_fields = true }); defer packet.deinit();
+    const generated = [_][]const u8{ "Vahcuengh_(za)", "Fazyij_(fr)", "Yinghyij_(en)", "Dutch_(nl)" };
+    try std.testing.expectEqual(@as(usize, 4), packet.value.payloads.len);
+    for (packet.value.payloads, generated, 0..) |row, primary, which| {
+        var arena = std.heap.ArenaAllocator.init(a); defer arena.deinit();
+        const fixture = arena.allocator();
+        const raw = try fixture.alloc(u8, try std.base64.standard.Decoder.calcSizeForSlice(row.payload_b64));
+        try std.base64.standard.Decoder.decode(raw, row.payload_b64);
+        const source = try enc.presentation_codec.encodeAlloc(fixture, .{ .entry = .{
+            .title = "ZZ links", .kind = .language, .language = row.code, .language_code = row.code,
+            .sections = &.{.{ .level = 2, .title = "Links", .blocks = &.{.{ .kind = .paragraph, .spans = &.{
+                .{ .kind = .link, .text = "generated", .target = row.title, .target_fragment = primary },
+                .{ .kind = .link, .text = "author", .target = row.title, .target_fragment = "toc" },
+            } }} }},
+        } });
+        const metadata = try enc.blob_format.buildLanguageMetadataAlloc(fixture, row.code, row.code);
+        const bytes = try enc.blob_format.buildAlloc(fixture, .language, metadata, &.{
+            .{ .title = row.title, .payload = raw }, .{ .title = "ZZ links", .payload = source },
+        });
+        var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+        const root = try std.fmt.allocPrint(fixture, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+        const path = try std.fmt.allocPrint(fixture, "{s}/sample", .{root});
+        try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = path, .data = bytes });
+        var db: store.Store = .{ .file = try @import("blob_storage").File.open(std.testing.io, a, path), .allocator = a };
+        defer db.file.deinit();
+        var reading = ReadingState.init(a); defer reading.deinit();
+        try reading.load(std.testing.io, root, row.code); reading.data.history_limit = 0;
+        for (0..2) |occurrence| {
+            var state: State = .{ .io = std.testing.io, .a = a, .db = &db, .reading = &reading,
+                .label = row.code, .theme = .terminal, .color = false, .details = true,
+                .screen = .{ .cols = 40, .rows = 16 } };
+            defer state.deinit();
+            try state.insert("ZZ links"); try state.openSelected(); try state.prepare(36);
+            try F.follow(&state, occurrence, 36);
+            try std.testing.expectEqualStrings(row.title, state.query[0..state.len]);
+            if (occurrence == 1 and which >= 2) {
+                try std.testing.expectEqualStrings("Heading is not present in this entry.", state.notice);
+            } else {
+                try std.testing.expectEqualStrings("", state.notice);
+                try std.testing.expectEqual(F.sectionRow(&state), state.scroll);
+                var record = try db.recordAlloc(a, state.recordIndex(state.selected)); defer record.deinit();
+                var doc = (try state.decodeEntry(&record)) orelse return error.TestUnexpectedResult; defer doc.deinit();
+                const section = doc.entry.sections[state.section_indices.items[state.section]];
+                try std.testing.expectEqualStrings(primary, section.anchor);
+                if (occurrence == 1) try std.testing.expectEqualStrings("toc", section.heading_content_destination);
+            }
+        }
+    }
+}
+
+test "TUI heading fragments marked normal CLI fixture" {
+    const a = std.testing.allocator;
+    const root = ".zig-cache/heading-fragment-fixture";
+    const path = try HeadingFragmentTest.write(a, root); defer a.free(path);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = root ++ "/.reader-fixture",
+        .data = "synthetic terminal heading-fragment keyboard fixture\n" });
 }
