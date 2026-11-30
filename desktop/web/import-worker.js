@@ -1,7 +1,7 @@
 import {sha256} from '@noble/hashes/sha2.js';
 import {openSource} from './xz.js';
 import {buildIndex} from './blob.js';
-import {collections,search,exact,random,readEntry,validatePublicationName,publicationGroup} from './library.js';
+import {collections,search,exactWithFragment,random,readEntry,validatePublicationName,publicationGroup} from './library.js';
 const dbp=new Promise((resolve,reject)=>{const r=indexedDB.open('wikidict-binary',1);r.onupgradeneeded=()=>{r.result.createObjectStore('dictionaries',{keyPath:'id'});r.result.createObjectStore('state');};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
 async function dbcall(store,mode,fn){const db=await dbp;return new Promise((resolve,reject)=>{const t=db.transaction(store,mode),r=fn(t.objectStore(store));t.oncomplete=()=>resolve(r.result);t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error||Error('Storage transaction failed'));});}
 const loaded=new Map();
@@ -9,6 +9,9 @@ let catalog,views;
 async function library(){if(!catalog)catalog=await dbcall('dictionaries','readonly',s=>s.getAll());return catalog;}
 async function selections(){if(!views)views=collections(await library());return views;}
 async function source(id){let value=loaded.get(id);if(!value){const data=await dbcall('dictionaries','readonly',s=>s.get(id));if(!data)throw Error('Dictionary was removed');value={...data,source:await openSource(data.file)};loaded.set(id,value);}return value;}
+async function readHit(hit){
+  return readEntry(await library(),hit,async(d,row)=>(await source(d.id)).source.read(row.offset,row.length));
+}
 async function action(type,args){switch(type){
  case 'list':return (await library()).map(({id,name,file,metadata,rows})=>({id,name,bytes:file.size,count:rows.length,...metadata,source_edition:publicationGroup(name)?.split('/')[0]||null}));
  case 'import':{
@@ -23,8 +26,8 @@ async function action(type,args){switch(type){
  }
  case 'remove':catalog=null;views=null;loaded.delete(args.id);await dbcall('dictionaries','readwrite',s=>s.delete(args.id));return true;
  case 'search':return search(await selections(),args.query);
- case 'exact':return exact(await selections(),args);
- case 'read':return readEntry(await library(),args,async(d,row)=>(await source(d.id)).source.read(row.offset,row.length));
+ case 'exact':return exactWithFragment(await selections(),args,readHit);
+ case 'read':return readHit(args);
  case 'random':return random(await selections());
  case 'state':return await dbcall('state','readonly',s=>s.get('learning')) || {};
  case 'saveState':await dbcall('state','readwrite',s=>s.put(args,'learning'));return true;
