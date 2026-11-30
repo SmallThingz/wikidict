@@ -26,6 +26,14 @@ try{
   assert.equal(result.header.background,'rgb(242, 242, 242)');assert.match(result.headerUnit,/var\(--wikidict-normal-body-size\)/);assert.equal(result.header.padding,'4px');assert.equal(result.header.align,'center');
  assert.equal(result.cell.padding,'0px');assert.equal(result.cell.border,'none');assert.equal(result.cell.align,'left');assert.equal(result.nestedColor,'rgb(0, 0, 0)');assert.equal(result.invalid,4);
   const css=await readFile(new URL('./style.css',import.meta.url),'utf8');
+  await page.addStyleTag({content:css});
+  const weights=await page.evaluate(()=>{
+    const table=document.querySelector('table');
+    const header=table.rows[0].cells[0];
+    const nestedBody=table.rows[0].cells[1].querySelector('td span');
+    return [header,header.querySelector('span'),nestedBody].map(el=>getComputedStyle(el).fontWeight);
+  });
+  assert.deepEqual(weights,['700','700','400'],'compiled table header and body weights');
   await page.setContent('<style>'+css+'</style><main></main>');
   await page.addScriptTag({content:bundle.outputFiles[0].text});
   const ink=await page.evaluate(()=>{
