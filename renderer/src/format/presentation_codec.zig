@@ -67,6 +67,10 @@ const authored_phonos_feature: u8 = 4;
 const authored_presentation_features: u8 = cell_box_height_feature | principal_viewport_feature | authored_phonos_feature;
 
 fn validAuthoredInheritedFeatures(features: u32, census: u8) bool {
+    // The heading destination field may accompany a principal viewport
+    // under its existing bit. Other authored combinations stay closed.
+    if (features & heading_content_destination_feature != 0)
+        return census == principal_viewport_feature and features == heading_content_destination_feature;
     const phonos_features = if (census & authored_phonos_feature != 0) authored_phonos_inherited_features else 0;
     return features & ~@as(u32, column_layout_feature) == phonos_features;
 }
@@ -5339,7 +5343,8 @@ pub fn encodeAlloc(a: A, stored: types.Stored) ![]u8 {
     const phonos_required = work.inline_box_phonos_found;
     const authored_carriers_required = authored_tables_required or phonos_required;
     if (video_required != work.video_figures_found) return error.InvalidPresentation;
-    if (heading_content_destinations_required and (video_required or authored_carriers_required)) return error.UnsupportedPresentationVersion;
+    if (heading_content_destinations_required and (video_required or cell_heights_required or phonos_required))
+        return error.UnsupportedPresentationVersion;
     if (video_required and authored_carriers_required) return error.UnsupportedPresentationVersion;
     const authored_census = authored_table_census |
         (if (phonos_required) authored_phonos_feature else @as(u8, 0));
@@ -5485,7 +5490,8 @@ pub fn encodeBuildWithBodyTypographyAlloc(
     const phonos_required = work.inline_box_phonos_found;
     const authored_carriers_required = authored_tables_required or phonos_required;
     if (video_required != work.video_figures_found) return error.InvalidPresentation;
-    if (heading_content_destinations_required and (video_required or authored_carriers_required)) return error.UnsupportedPresentationVersion;
+    if (heading_content_destinations_required and (video_required or cell_heights_required or phonos_required))
+        return error.UnsupportedPresentationVersion;
     if (video_required and authored_carriers_required) return error.UnsupportedPresentationVersion;
     const authored_census = authored_table_census |
         (if (phonos_required) authored_phonos_feature else @as(u8, 0));
@@ -5640,7 +5646,9 @@ fn decodeImpl(
     const source_anchors_enabled = a_header and z_features & source_anchor_feature != 0;
     const inline_destinations_enabled = a_header and z_features & inline_destination_feature != 0;
     const heading_content_destinations_enabled = a_header and z_features & heading_content_destination_feature != 0;
-    if (heading_content_destinations_enabled and (video_header or authored_presentation_header)) return error.InvalidPresentation;
+    if (heading_content_destinations_enabled and
+        (video_header or (authored_presentation_header and authored_census != principal_viewport_feature)))
+        return error.InvalidPresentation;
     const caption_disclosure_enabled = a_header and z_features & caption_disclosure_feature != 0;
     const responsive_caption_tables_enabled = a_header and z_features & responsive_caption_table_feature != 0;
     const owner_fonts_header = y_features & owner_font_feature != 0;
@@ -22131,4 +22139,53 @@ test "heading content destination has exact capability census collision and old 
     const duplicate=[_]types.Section{result.entry.sections[0],result.entry.sections[0]};
     stored.entry.sections=&duplicate;
     try std.testing.expectError(error.InvalidPresentation,encodeAlloc(a,stored));
+}
+
+test "Tigrinya heading and principal viewport use the exact inherited heading bit" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const spans = [_]types.Span{
+        .{ .kind = .text, .text = "Title", .font_scale = 1.2, .classes = "toccolours" },
+        .{ .kind = .line_break, .text = "\n" },
+    };
+    const principal = YiAuthoredCarrier01.policy();
+    var cells = [_]types.Cell{.{ .spans = &.{.{ .text = "Body" }} }};
+    const rows = [_]types.Row{.{ .cells = &cells }};
+    const blocks = [_]types.Block{
+        .{ .kind = .heading, .level = 2, .anchor = "Title", .spans = &spans },
+        .{ .kind = .table, .table = .{ .rows = &rows, .principal_viewport = &principal } },
+    };
+    var sections = [_]types.Section{.{
+        .level = 2, .title = "Title", .anchor = "Title",
+        .blocks = &blocks, .heading_content_destination = "toc",
+    }};
+    const stored: types.Stored = .{ .entry = .{ .kind = .supplemental, .title = "entry", .sections = &sections } };
+    try types.validateStored(a, stored, "entry", .supplemental, null);
+    const encoded = try encodeBuildAlloc(a, stored.entry.display_title, stored.entry.sections,
+        stored.entry.organization, stored.entry.references, stored.entry.media);
+    try std.testing.expectEqualSlices(u8, "DPRc\x00\x00\x00\x40\x02", encoded[0..9]);
+    const decoded = try decodeAlloc(a, encoded, "entry", .supplemental, null);
+    try std.testing.expectEqualStrings("toc", decoded.entry.sections[0].heading_content_destination);
+    try std.testing.expectEqualDeep(principal, decoded.entry.sections[0].blocks[1].table.?.principal_viewport.?.*);
+    try std.testing.expectEqualSlices(u8, encoded, try encodeAlloc(a, decoded));
+
+    const bad = try a.dupe(u8, encoded);
+    for ([_]u8{ 0, 1, 3, 4, 5, 6, 7, 0x82 }) |census| {
+        bad[8] = census;
+        try std.testing.expectError(error.InvalidPresentation, decodeAlloc(a, bad, "entry", .supplemental, null));
+    }
+    @memcpy(bad, encoded);
+    for ([_]u32{ 0, 0x02000000, 0x42000000, 0x40001000, 0x40800000 }) |word| {
+        std.mem.writeInt(u32, bad[4..8], word, .little);
+        try std.testing.expectError(error.InvalidPresentation, decodeAlloc(a, bad, "entry", .supplemental, null));
+    }
+
+    sections[0].heading_content_destination = "Title";
+    try std.testing.expectError(error.InvalidPresentation, encodeAlloc(a, stored));
+    sections[0].heading_content_destination = "toc";
+    cells[0].box_height = .{ .value = 4, .font_scale_basis = .css_px, .box_sizing = .border_box };
+    try std.testing.expectError(error.InvalidPresentation, encodeAlloc(a, stored));
+    try std.testing.expectError(error.InvalidPresentation, encodeBuildAlloc(a, stored.entry.display_title,
+        stored.entry.sections, stored.entry.organization, stored.entry.references, stored.entry.media));
 }

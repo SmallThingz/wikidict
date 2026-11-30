@@ -1032,6 +1032,38 @@ function headingEdgeSpace(code){
  return code===32||code===9||code===13||code===10||code===160;
 }
 
+
+// Count only semantic tables: unrelated JSON fields cannot advertise a viewport.
+function headingPrincipalViewport(entry){
+ let found=false,remaining=1<<22;
+ const take=depth=>{if(depth>256||--remaining<0)throw Error('Invalid heading content destination');};
+ const table=(value,depth)=>{
+  if(!value)return;
+  take(depth);
+  if(value.principal_viewport!=null){validateTablePrincipalViewport(value);found=true;}
+  blocks(value.caption_blocks,depth+1);
+  for(const row of value.rows||[])for(const cell of row.cells||[]){
+   blocks(cell.blocks,depth+1);table(cell.nested_table,depth+1);
+  }
+ };
+ const figure=(value,depth)=>{if(value)blocks(value.caption_blocks,depth+1);};
+ const flow=(parts,depth)=>{
+  take(depth);
+  for(const part of parts||[]){figure(part.figure,depth+1);if(part.scope)flow(part.scope.parts,depth+1);}
+ };
+ const blocks=(values,depth)=>{
+  take(depth);
+  for(const value of values||[]){
+   table(value.table,depth+1);figure(value.figure,depth+1);
+   if(value.flow)flow(value.flow,depth+1);
+   blocks((value.description_body?.box??value.container)?.blocks,depth+1);
+  }
+ };
+ for(const section of entry.sections||[])blocks(section.blocks,0);
+ for(const reference of entry.references||[])blocks(reference.blocks,0);
+ return found;
+}
+
 // First-owned full-content heading DIV; generated IDs/fallbacks remain separate.
 export function validateHeadingContentDestinations(entry,legacyDestinationIds=null){
  const sections=entry.sections||[],fresh=new Set();
@@ -1046,15 +1078,31 @@ export function validateHeadingContentDestinations(entry,legacyDestinationIds=nu
   if(!value||typeof value!=='object')return;
   if(depth>256||--remaining<0)fail();
   if(Object.hasOwn(value,'heading_content_destination')&&!owners.has(value))fail();
+  // This DPRc pair has no inherited feature bits beyond heading destinations.
+  // Ordinary flow, count-only columns and media catalogue rows remain legacy data.
+  if(entry.presentation_version==='DPRc'&&(value.box_height!=null||value.video_content!=null||
+     value.column_break_inside!=null||value.columns?.width!=null||value.audio_control!=null||
+     value.inline_box_group!=null||value.clipped_absolute!=null||value.occurrence_layout!=null||
+     (value.screen_max_width!=null&&responsiveFlow(value))))fail();
+  if(entry.presentation_version==='DPRc'){
+   const style=value.container?.style,viewport=value.block_viewport;
+   if((value===entry&&value.body_typography!=null)||value.description_body!=null||
+      value.inline_style?.dark_foreground!=null||value.heading_style?.wrappers!=null||
+      style&&(style.owner_font!=null||style.layout==='flex_column'||style.layout==='ordered_list'||
+        style.width?.max_content!=null||style.corner_radius_px!=null)||
+      viewport&&(viewport.box_style?.min_width!=null||viewport.grid_style?.min_width!=null||
+        viewport.box_style?.border?.resolved_edges!=null||viewport.grid_style?.border?.resolved_edges!=null))fail();
+  }
   for(const key of ['anchor','anchor_fallback'])if(value[key])reserved.add(value[key]);
   for(const x of value.inline_destinations||[])reserved.add(x.id);
   for(const child of Object.values(value))visit(child,depth+1);
  };
  visit(entry);
+ if(entry.presentation_version==='DPRc'&&!headingPrincipalViewport(entry))fail();
  for(const section of sections){
   if(!Object.hasOwn(section,'heading_content_destination'))continue;
   const id=section.heading_content_destination,b=section.blocks?.[0];
-  if((entry.presentation_version!=null&&entry.presentation_version!=='DPRa')||
+  if((entry.presentation_version!=null&&entry.presentation_version!=='DPRa'&&entry.presentation_version!=='DPRc')||
      typeof id!=='string'||!id||/[\x00-\x20\x7f\ud800-\udfff]/u.test(id)||fragmentUtf8.encode(id).length>255||
      reserved.has(id)||fresh.has(id)||section.heading_style!=null||
      !Number.isInteger(section.level)||section.level<1||section.level>6||

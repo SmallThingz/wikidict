@@ -5296,7 +5296,9 @@ pub const DeepTableWork = struct {
             self.clipped_nonstatic_ancestor = false;
             try self.blocks(section.blocks, 0, 0, true);
         }
-        if(self.heading_content_destination_found and (self.video_figures_found or self.cell_box_height_found or self.principal_viewport_found or self.inline_box_phonos_found))return error.InvalidPresentation;
+        if (self.heading_content_destination_found and
+            (self.video_figures_found or self.cell_box_height_found or self.inline_box_phonos_found))
+            return error.InvalidPresentation;
         try self.spans(preamble, 0, 0);
         try self.take(references.len);
         for (references) |reference| {
@@ -5310,7 +5312,9 @@ pub const DeepTableWork = struct {
             if (comptime @hasField(@TypeOf(reference), "blocks")) if (reference.blocks) |children|
                 try self.blocks(children, 0, 0, false);
         }
-        if(self.heading_content_destination_found and (self.video_figures_found or self.cell_box_height_found or self.principal_viewport_found or self.inline_box_phonos_found))return error.InvalidPresentation;
+        if (self.heading_content_destination_found and
+            (self.video_figures_found or self.cell_box_height_found or self.inline_box_phonos_found))
+            return error.InvalidPresentation;
     }
 };
 

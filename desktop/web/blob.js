@@ -64,7 +64,9 @@ function presentationFeatures(magic, header) {
   if(magic==='DPRc'){
     const census=header[8];
     require(census!==0&&(census&~7)===0,'Invalid authored table feature word');
-    require((flags&~columnLayoutFeature)===((census&4)?0x2004:0),'Unsupported authored table inherited features');
+    require(flags&headingContentDestinationFeature
+      ?flags===headingContentDestinationFeature&&census===2
+      :(flags&~columnLayoutFeature)===((census&4)?0x2004:0),'Unsupported authored table inherited features');
   }else require(magic === 'DPRa' && supportedWideFeatures(flags), unsupported);
   return flags;
 }
@@ -810,7 +812,7 @@ export function decode(bytes, metadata) {
     responsiveFlowEnabled=!!(features&responsiveFlowFeature);
     sourceAnchorsEnabled=!!(features&sourceAnchorFeature);
     inlineDestinationsEnabled=!!(features&inlineDestinationFeature);
-    headingContentDestinationsEnabled=magic==='DPRa'&&!!(features&headingContentDestinationFeature);
+    headingContentDestinationsEnabled=(magic==='DPRa'||magic==='DPRc')&&!!(features&headingContentDestinationFeature);
     responsiveCaptionTablesEnabled=!!(features&responsiveCaptionTableFeature);
     imageOccurrences=!!(features&imageOccurrenceFeature);
     audioEnabled=!!(features&0x2000);
