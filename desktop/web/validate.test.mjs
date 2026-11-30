@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {validateContainerStyle,validate,safeURL,linkTargetParts,bookSourcesURL,isBookSourcesTitle} from './validate.js';
+import {validateContainerStyle,validate,safeURL,linkTargetParts,sourceSpecialPageURL,isSourceSpecialPageTitle} from './validate.js';
 const document = ()=>({schema:'dict.results.v1',entries:[{title:'cat',sections:[]}]});
 test('only compiled documents are accepted',()=>{assert.equal(validate(document()).entries[0].title,'cat');assert.throws(()=>validate({schema:'wikitext',entries:[]}));const bad=document();bad.entries[0].source='raw';assert.throws(()=>validate(bad));});
 test('nested legacy fields and executable URL schemes are rejected',()=>{const bad=document();bad.entries[0].media=[{content:'raw'}];assert.throws(()=>validate(bad));assert.equal(safeURL('javascript:alert(1)'),null);assert.equal(safeURL('data:text/html,hi'),null);assert.equal(safeURL('https://example.org/'),'https://example.org/');});
@@ -24,17 +24,17 @@ test('compiled target components distinguish legacy split, literal whole title a
 });
 test('canonical Booksources uses exact title and separate fragment at the known source edition',()=>{
  const title='Special:Booksources/978#/%?&Ω',base='https://de.wiktionary.org/wiki/'+encodeURIComponent(title);
- assert.equal(bookSourcesURL(title,'dewiktionary',''),base);
- assert.equal(bookSourcesURL(title,'dewiktionary','Part#/%?&Ω'),base+'#'+encodeURIComponent('Part#/%?&Ω'));
- assert.equal(bookSourcesURL('Special:Booksources/978#tail','dewiktionary'), 'https://de.wiktionary.org/wiki/'+encodeURIComponent('Special:Booksources/978')+'#tail');
- for(const edition of [null,'','Unknown','https://example.org'])assert.equal(bookSourcesURL(title,edition,''),null);
- for(const target of ['Special:BookSources/9788323999997','Special:booksources/9788323999997','Special:Booksources/'])assert.equal(bookSourcesURL(target,'dewiktionary',''),null);
- assert.equal(isBookSourcesTitle(title),true);assert.equal(isBookSourcesTitle('Special:BookSources/9788323999997'),false);
+ assert.equal(sourceSpecialPageURL(title,'dewiktionary',''),base);
+ assert.equal(sourceSpecialPageURL(title,'dewiktionary','Part#/%?&Ω'),base+'#'+encodeURIComponent('Part#/%?&Ω'));
+ assert.equal(sourceSpecialPageURL('Special:Booksources/978#tail','dewiktionary'), 'https://de.wiktionary.org/wiki/'+encodeURIComponent('Special:Booksources/978')+'#tail');
+ for(const edition of [null,'','Unknown','https://example.org'])assert.equal(sourceSpecialPageURL(title,edition,''),null);
+ for(const target of ['Special:BookSources/9788323999997','Special:booksources/9788323999997','Special:Booksources/'])assert.equal(sourceSpecialPageURL(target,'dewiktionary',''),null);
+ assert.equal(isSourceSpecialPageTitle(title),true);assert.equal(isSourceSpecialPageTitle('Special:BookSources/9788323999997'),false);
 });
 
 test('explicit unavailable source editions do not become a current edition or poison literal lookup',()=>{
- const special='Special:Booksources/978#literal';for(const edition of [undefined,null,'']){assert.equal(bookSourcesURL(special,edition,''),null);assert.deepEqual(linkTargetParts('Page#literal',''),{title:'Page#literal',fragment:''});}
- assert.equal(bookSourcesURL(special,'mgwiktionary',''),'https://mg.wiktionary.org/wiki/'+encodeURIComponent(special));
+ const special='Special:Booksources/978#literal';for(const edition of [undefined,null,'']){assert.equal(sourceSpecialPageURL(special,edition,''),null);assert.deepEqual(linkTargetParts('Page#literal',''),{title:'Page#literal',fragment:''});}
+ assert.equal(sourceSpecialPageURL(special,'mgwiktionary',''),'https://mg.wiktionary.org/wiki/'+encodeURIComponent(special));
 });
 
 // Scheme-relative external destinations retain their authored authority.
@@ -69,4 +69,17 @@ test('Arminya paint retains its static uniform radius, border, padding and fill'
     assert.throws(()=>check(changed),/Invalid compiled container/);
   }
   assert.throws(()=>validateContainerStyle(style),/Invalid compiled container/);
+});
+
+test('a published prefix index links to the original source edition', () => {
+  const title = 'Special:Prefixindex/ሀ';
+  const url = 'https://ti.wiktionary.org/wiki/' + encodeURIComponent(title);
+  assert.equal(isSourceSpecialPageTitle(title), true);
+  assert.equal(sourceSpecialPageURL(title, 'tiwiktionary', ''), url);
+  assert.equal(sourceSpecialPageURL(title + '#overview', 'tiwiktionary'), url + '#overview');
+  assert.equal(sourceSpecialPageURL(title, 'tiwiktionary', 'ሀ/../#'), url + '#' + encodeURIComponent('ሀ/../#'));
+  assert.equal(sourceSpecialPageURL(title, null), null);
+  assert.equal(sourceSpecialPageURL(title, 'not.tiwiktionary'), null);
+  assert.equal(sourceSpecialPageURL('Special:Prefixindex/', 'tiwiktionary'), null);
+  assert.equal(sourceSpecialPageURL('Special:Other/ሀ', 'tiwiktionary'), null);
 });

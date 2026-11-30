@@ -15,7 +15,7 @@ const backSource=source.slice(backStart,backEnd);
 const renderer=await readFile(new URL('renderer.js',import.meta.url),'utf8');
 const validate=await readFile(new URL('validate.js',import.meta.url),'utf8');
 const cut=(s,a,b)=>{const i=s.indexOf(a),j=s.indexOf(b,i);assert.ok(i>=0&&j>i);return s.slice(i,j).replaceAll('export ','');};
-const localSource=cut(validate,'export function linkTargetParts','\nexport const isBookSourcesTitle')+'\n'+cut(renderer,'export function revealFragment','\nfunction destination(')+'\n'+cut(source,'const status=','\n// Invoke the action')+'\n'+cut(source,'async function performAction','\n// Only obsolete')+'\n'+cut(source,'async function openLink','\nfunction speak');
+const localSource=cut(validate,'export function linkTargetParts','\nconst sourceSpecialPages')+'\n'+cut(renderer,'export function revealFragment','\nfunction destination(')+'\n'+cut(source,'const status=','\n// Invoke the action')+'\n'+cut(source,'async function performAction','\n// Only obsolete')+'\n'+cut(source,'async function openLink','\nfunction speak');
 const hit=title=>({dictionary:'controlled',context:'controlled',title});
 const entry=title=>({title,sections:[]});
 
@@ -91,7 +91,7 @@ bounded('real local-fragment intent owns focus during pending Back restoration',
    scrollIntoView:()=>run.calls.push(['local-scroll']),focus:()=>run.calls.push(['local-focus'])},nodes=[target];
   Object.assign(run.context,{entryView:root,$:id=>{assert.equal(id,'status');return statusNode;},
    inlineDestinationOwners:owners,revealTableRow:new WeakMap(),exteriorBoxes:new WeakMap(),
-   getComputedStyle:()=>({direction:'rtl'}),isBookSourcesTitle:()=>false});
+   getComputedStyle:()=>({direction:'rtl'}),isSourceSpecialPageTitle:()=>false});
   let actual=localSource;
   if(kind==='predecessor'){const branch='else if(anchor){++renderVersion;';assert.equal(actual.split(branch).length,2);actual=actual.replace(branch,'else if(anchor){');}
   vm.runInContext(actual+'\nthis.setStatus=status;',run.context);
