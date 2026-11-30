@@ -859,7 +859,7 @@ pub const DisplayTitle = struct {
 
 const heading_ids = @import("presentation_heading_anchors.zig");
 pub const HeadingSourceRange = struct { owner_start: usize, page_start: usize, len: usize };
-pub const HeadingAnchor = struct { source_offset: usize, anchor: []const u8, anchor_fallback: []const u8 = "" };
+pub const HeadingAnchor = struct { source_offset: usize, anchor: []const u8, anchor_fallback: []const u8 = "", heading_content_destination: []const u8 = "" };
 pub const HeadingObservation = struct {
     items: []const HeadingAnchor = &.{},
     page_html_openings: []const usize = &.{},
@@ -877,6 +877,7 @@ pub const HeadingObservation = struct {
 };
 
 const WorkSection = struct {
+    heading_content_destination: []const u8 = "",
     heading_style: ?types.SectionHeadingStyle = null,
     expected_heading_pair: @FieldType(compiler.Block,"expected_heading_pair") = null,
     is_heading: bool = false,
@@ -1176,8 +1177,31 @@ const AssignHeadings = struct {
     a: A,
     registry: *heading_ids.Registry,
     observation: ?*const HeadingObservation,
+    content_source: ?MissingText = null,
     projection: []const HeadingSourceRange,
     fn spans(_: *@This(), _: []const compiler.Span) anyerror!void {}
+    fn contentDestination(self:*@This(),source_offset:?usize) ![]const u8 {
+        const observation=self.observation orelse return "";
+        const owner=self.content_source orelse return error.InvalidHeadingProjection;
+        const local=source_offset orelse return error.InvalidHeadingProjection;
+        for(self.projection)|range|{
+            if(local>=range.owner_start and local-range.owner_start<range.len){
+                const page=std.math.add(usize,range.page_start,local-range.owner_start) catch return error.InvalidHeadingProjection;
+                for(observation.items)|item|if(item.source_offset==page){
+                    if(item.heading_content_destination.len==0)return "";
+                    if(owner.unknown or owner.lost_missing_range or owner.ranges.len!=0)return error.InvalidHeadingProjection;
+                    const page_source=observation.page_html_source orelse return error.InvalidHeadingProjection;
+                    const original=(try @import("heading_content_destinations.zig").candidate(page_source,page)) orelse return error.InvalidHeadingProjection;
+                    const current=(try @import("heading_content_destinations.zig").candidate(owner.bytes,local)) orelse return error.InvalidHeadingProjection;
+                    const length=original.end-page;
+                    if(!std.mem.eql(u8,item.heading_content_destination,original.id) or current.end-local!=length or length>range.len-(local-range.owner_start) or
+                        !std.mem.eql(u8,page_source[page..original.end],owner.bytes[local..current.end]))return error.InvalidHeadingProjection;
+                    return item.heading_content_destination;
+                };
+            }
+        }
+        return error.InvalidHeadingProjection;
+    }
     fn identity(self: *@This(), source_offset: ?usize, authored_id: []const u8, text: []const u8) !heading_ids.Ids {
         if (self.observation) |observation| {
             const local = source_offset orelse return error.InvalidHeadingProjection;
@@ -1200,6 +1224,7 @@ const AssignHeadings = struct {
         const ids = try self.identity(value.heading_source_offset, value.heading_authored_id, try compiler.plainText(self.a, value.spans));
         value.anchor = ids.anchor;
         value.anchor_fallback = ids.anchor_fallback;
+        if ((try self.contentDestination(value.heading_source_offset)).len!=0) return error.UncompiledPresentation;
     }
 };
 
@@ -1967,6 +1992,7 @@ pub fn observeHeadingAnchorsWithWikiScopeAlloc(a: A, title: []const u8, source: 
         if (section.is_heading) try observe.add(section.heading_source_offset, section.heading_authored_id, section.title_spans);
         try walk.blocks(&observe, section.blocks, 0);
     }
+    try @import("heading_content_destinations.zig").assign(a,source,result.items);
     return .{ .items = try result.toOwnedSlice(a), .page_html_openings = work.page_html_openings, .page_wiki_openings = work.page_wiki_openings, .page_wiki_content_openings = work.page_wiki_content_openings, .page_wiki_all_openings = work.page_wiki_all_openings, .page_wiki_rule_openings = work.page_wiki_rule_openings, .page_root_wiki_table_openings = work.page_root_wiki_table_openings, .page_static_paragraph_openings = work.page_static_paragraph_openings, .page_static_example_openings = work.page_static_example_openings, .page_top_level_wiki_table_openings = work.page_top_level_wiki_table_openings, .page_wiki_scope_complete = observe_wiki_scope and !work.fallbacks.render_limit, .page_html_source = source.bytes };
 }
 
@@ -2501,7 +2527,7 @@ pub fn compileClassifiedWithHeadingAnchorsAndSourceMediaRootAlloc(
                 return error.UncompiledPresentation;
         }
     };
-    var assign: AssignHeadings = .{ .a = a, .registry = &heading_registry, .observation = heading_observation, .projection = heading_projection };
+    var assign: AssignHeadings = .{ .a = a, .registry = &heading_registry, .observation = heading_observation, .content_source = source, .projection = heading_projection };
     var heading_walk: CompilerWalk = .{};
     for (@constCast(work.sections)) |*section| {
         // The shared registry follows section headings and cell blocks in source order.
@@ -2513,6 +2539,7 @@ pub fn compileClassifiedWithHeadingAnchorsAndSourceMediaRootAlloc(
             }
             section.anchor = identity.anchor;
             section.anchor_fallback = identity.anchor_fallback;
+            section.heading_content_destination = try assign.contentDestination(section.heading_source_offset);
         }
         try heading_walk.blocks(&assign, section.blocks, 0);
     }
@@ -2554,7 +2581,7 @@ pub fn compileClassifiedWithHeadingAnchorsAndSourceMediaRootAlloc(
                 navigable = true;
             }
         }
-        if (section.heading_style != null or visual_image or navigable or explained or advised or styled_self or styled or section.title_depth != 0 or section.title_list_path.len != 0) {
+        if (section.heading_content_destination.len!=0 or section.heading_style != null or visual_image or navigable or explained or advised or styled_self or styled or section.title_depth != 0 or section.title_list_path.len != 0) {
             const blocks = try a.alloc(compiler.Block, section.blocks.len + 1);
             blocks[0] = .{ .kind = .heading, .spans = section.title_spans, .level = section.level, .depth = section.title_depth, .list_path = section.title_list_path, .anchor = section.anchor, .anchor_fallback = section.anchor_fallback };
             @memcpy(blocks[1..], section.blocks);
@@ -17491,4 +17518,117 @@ test "Italia default map thumbnail keeps prefix probing separate from final sizi
     try std.testing.expectEqual(types.FigureFormat.thumbnail, figure.format);
     try std.testing.expectEqual(@as(?u32, 250), figure.content.image.span.image.?.width_px);
     try std.testing.expectEqualStrings(file, figure.content.image.span.image.?.file);
+}
+
+fn captureHeadingDestinationTestPayload(a:A,title:[]const u8,code:[]const u8,payload:[]const u8) !void {
+    const enabled=getenv("WIKIDICT_HEADING_DESTINATION_CAPTURE") orelse return;
+    if(!std.mem.eql(u8,std.mem.span(enabled),"1"))return;
+    const buffer=try a.alloc(u8,std.base64.standard.Encoder.calcSize(payload.len));
+    const encoded=std.base64.standard.Encoder.encode(buffer,payload);
+    std.debug.print("ZA_DESTINATION_PAYLOAD\t{s}\t{s}\t{s}\n",.{title,code,encoded});
+}
+
+const za_destination_audaihleihya = "[[Category:Vahcuengh]]__NOEDITSECTION__\x0a<br>\x0a=<div id=\"toc\" class=\"toccolours\" ><big>[[Vahcuengh]] <small><small>(za)</small></small></big></div>=\x0a'''Audaihleihya'''\x0a\x0a#...\x0a \x0a*[[Vahgun]]: [[\xe6\xbe\xb3\xe6\xb4\xb2]] ([[\xc3\x80ozh\xc5\x8du]]), [[\xe6\xbe\xb3\xe5\xa4\xa7\xe5\x88\xa9\xe4\xba\x9a]] ([[\xe6\xbe\xb3\xe5\xa4\xa7\xe5\x88\xa9\xe4\xba\x9e]], [[A\xc3\xb2d\xc3\xa0l\xc3\xacy\xc3\xa0]]) \x0a*[[Dwzyij]]: [[Australien]]  \x0a*[[Fazyij]]: [[Australie]] \x0a*[[Sihbanhyazyij]]: [[Australia]]\x0a*[[Vahdai]]: [[\xe0\xb8\xad\xe0\xb8\xad\xe0\xb8\xaa\xe0\xb9\x80\xe0\xb8\x95\xe0\xb8\xa3\xe0\xb9\x80\xe0\xb8\xa5\xe0\xb8\xb5\xe0\xb8\xa2]] (\xc3\xa0\xc3\xa0wtdraelia)\x0a*[[Yinghyij]]: [[Australia]]\x0a\x0a[[ko:Audaihleihya]]\x0a[[lb:Audaihleihya]]\x0a[[sv:Audaihleihya]]";
+const za_destination_canton = "[[Category:Fazyij]]__NOEDITSECTION__\x0a<br>\x0a=<div id=\"toc\" class=\"toccolours\" ><big>[[Fazyij]] <small><small>(fr)</small></small></big></div>=\x0a'''Canton'''\x0a\x0a#[[Gvangjcouh]]\x0a\x0a[[Category:Yinghyij]]__NOEDITSECTION__\x0a<br>\x0a=<div id=\"toc\" class=\"toccolours\" ><big>[[Yinghyij]] <small><small>(en)</small></small></big></div>=\x0a'''Canton'''\x0a\x0a#[[Gvangjcouh]]\x0a\x0a[[Category:Dutch]]__NOEDITSECTION__\x0a<br>\x0a=<div id=\"toc\" class=\"toccolours\" ><big>[[Dutch]] <small><small>(nl)</small></small></big></div>=\x0a<!-- please translate! -->\x0a'''Canton'''\x0a\x0a#[[Gvangjcouh]]\x0a\x0a[[en:Canton]]\x0a[[et:Canton]]\x0a[[fr:Canton]]\x0a[[gl:Canton]]\x0a[[hu:Canton]]\x0a[[mg:Canton]]\x0a[[ru:Canton]]\x0a[[uk:Canton]]\x0a[[zh:Canton]]";
+
+test "dated Zhuang inner author destination preserves generated heading and first whole-page owner" {
+    var arena=std.heap.ArenaAllocator.init(std.testing.allocator);defer arena.deinit();const a=arena.allocator();
+    const source=MissingText.untracked(za_destination_audaihleihya);
+    const observed=try observeHeadingAnchorsAlloc(a,"Audaihleihya",source,.{},null,null,null,.{},null);
+    const projection=[_]HeadingSourceRange{.{.owner_start=0,.page_start=0,.len=source.bytes.len}};
+    const bytes=try compileReportedWithReferencesAndPhasesFragmentsAndHeadingAnchorsAlloc(a,"Audaihleihya",.language,"Vahcuengh","za",source,null,.{},null,null,null,.{},null,null,&.{},&observed,&projection);
+    try captureHeadingDestinationTestPayload(a,"Audaihleihya","za",bytes);
+    const decoded=try codec.decodeAlloc(a,bytes,"Audaihleihya",.language,.{.heading="Vahcuengh",.code="za"});
+    var count:usize=0;
+    for(decoded.entry.sections)|section|if(section.heading_content_destination.len!=0){
+        count+=1;
+        try std.testing.expectEqualStrings("toc",section.heading_content_destination);
+        try std.testing.expectEqualStrings("Vahcuengh_(za)",section.anchor);
+        try std.testing.expectEqualStrings("Vahcuengh_.28za.29",section.anchor_fallback);
+        try std.testing.expectEqualStrings("Vahcuengh (za)",section.title);
+        try std.testing.expect(types.validHeadingContentDestination(section));
+    };
+    try std.testing.expectEqual(@as(usize,1),count);
+    try std.testing.expectEqualStrings("DPRa",bytes[0..4]);
+    try std.testing.expect(std.mem.readInt(u32,bytes[4..8],.little)&types.heading_content_destination_feature!=0);
+    const canton=MissingText.untracked(za_destination_canton);
+    const all=try observeHeadingAnchorsAlloc(a,"Canton",canton,.{},null,null,null,.{},null);
+    try std.testing.expectEqual(@as(usize,3),all.items.len);
+    const names=[_] []const u8{"Fazyij_(fr)","Yinghyij_(en)","Dutch_(nl)"};
+    for(all.items,names,0..)|item,name,i|{
+        try std.testing.expectEqualStrings(name,item.anchor);
+        try std.testing.expectEqualStrings(if(i==0)"toc" else "",item.heading_content_destination);
+    }
+    const cuts=[_]usize{0,std.mem.indexOf(u8,canton.bytes,"[[Category:Yinghyij]]").?,std.mem.indexOf(u8,canton.bytes,"[[Category:Dutch]]").?,canton.bytes.len};
+    const languages=[_][]const u8{"Fazyij","Yinghyij","Dutch"};
+    const codes=[_][]const u8{"fr","en","nl"};
+    for(0..3)|i|{
+        const owner=MissingText.untracked(canton.bytes[cuts[i]..cuts[i+1]]);
+        const range=[_]HeadingSourceRange{.{.owner_start=0,.page_start=cuts[i],.len=owner.bytes.len}};
+        const payload=try compileReportedWithReferencesAndPhasesFragmentsAndHeadingAnchorsAlloc(a,"Canton",.language,languages[i],codes[i],owner,null,.{},null,null,null,.{},null,null,&.{},&all,&range);
+        try captureHeadingDestinationTestPayload(a,"Canton",codes[i],payload);
+        const record=try codec.decodeAlloc(a,payload,"Canton",.language,.{.heading=languages[i],.code=codes[i]});
+        var found:usize=0;
+        for(record.entry.sections)|section|{if(section.heading_content_destination.len!=0)found+=1;}
+        try std.testing.expectEqual(@as(usize,if(i==0)1 else 0),found);
+    }
+}
+test "heading content destination refuses unproved owner collision taint and projection changes" {
+    var arena=std.heap.ArenaAllocator.init(std.testing.allocator);defer arena.deinit();const a=arena.allocator();
+    const good="=<div id='toc' class='toccolours'><big>[[French]]</big></div>=\n# value";
+    const Heading=struct {source_offset:usize,anchor:[]const u8,anchor_fallback:[]const u8="",heading_content_destination:[]const u8=""};
+    const helper=@import("heading_content_destinations.zig");
+    for([_] []const u8{
+        "=<div id='toc' style='display:none'><big>French</big></div>=\n",
+        "=<div id='toc' id='other'>French</div>=\n",
+        "=<div id='toc'>French</div> suffix=\n",
+        "=<div id='toc'><div>French</div></div>=\n",
+        "=<div id='toc'><span id='other'>French</span></div>=\n",
+    })|source|{
+        var items=[_]Heading{.{.source_offset=1,.anchor="French"}};
+        try std.testing.expectError(error.UncompiledPresentation,helper.assign(a,MissingText.untracked(source),&items));
+    }
+    var items=[_]Heading{.{.source_offset=1,.anchor="toc"}};
+    try std.testing.expectError(error.UncompiledPresentation,helper.assign(a,MissingText.untracked(good),&items));
+    for(0..2)|i|{
+        items[0].anchor="French";
+        var tainted=MissingText.untracked(good);
+        if(i==0)tainted.unknown=true else tainted.lost_missing_range=true;
+        try std.testing.expectError(error.UncompiledPresentation,helper.assign(a,tainted,&items));
+    }
+    const prefix="<div id='toc'>outside</div>\n";
+    const collision=prefix++good;
+    items[0].source_offset=prefix.len+1;
+    try std.testing.expectError(error.UncompiledPresentation,helper.assign(a,MissingText.untracked(collision),&items));
+    const observed=try observeHeadingAnchorsAlloc(a,"entry",MissingText.untracked(good),.{},null,null,null,.{},null);
+    const changed="=<div id='bad' class='toccolours'><big>[[French]]</big></div>=\n# value";
+    const projection=[_]HeadingSourceRange{.{.owner_start=0,.page_start=0,.len=changed.len}};
+    try std.testing.expectError(error.InvalidHeadingProjection,compileReportedWithReferencesAndPhasesFragmentsAndHeadingAnchorsAlloc(a,"entry",.language,"French","fr",MissingText.untracked(changed),null,.{},null,null,null,.{},null,null,&.{},&observed,&projection));
+}
+
+const ik_sombra_destination_fragments = "==<div id=\"toc\" class=\"toccolours\" ><big><big><big> Portuguese <small><small><small>'''(Please translate \"Portuguese\" [http://ik.wiktionary.org/w/index.php?title=Template:-pt-&action=edit here])'''</small></small></small> </big></big></big></div>==\x0a==<div id=\"toc\" class=\"toccolours\" ><big><big><big> Spanish <small><small><small>'''(Please translate \"Spanish\" [http://ik.wiktionary.org/w/index.php?title=Template:-es-&action=edit here])'''</small></small></small> </big></big></big></div>==\x0a";
+
+test "Inupiaq retained sibling banner fragments choose source order before inverse shard order" {
+    var arena=std.heap.ArenaAllocator.init(std.testing.allocator);defer arena.deinit();const a=arena.allocator();
+    // Source p2301/r6351: pt before es. Published physical order is es m4/o18
+    // before pt m9/o2. The normal oldid witness has only pt's actual id=toc.
+    // Exact dated template bodies: pt p2227/r5389, es p2092/r4957; only their
+    // literal heading lines are used here. Other source templates are not replayed.
+    const source=MissingText.untracked(ik_sombra_destination_fragments);
+    const es_start=std.mem.indexOfScalar(u8,source.bytes,'\n').?+1;
+    const Heading=struct {source_offset:usize,anchor:[]const u8,anchor_fallback:[]const u8="",heading_content_destination:[]const u8=""};
+    var reversed=[_]Heading{
+        .{.source_offset=es_start+2,.anchor="Spanish_(Please_translate_\"Spanish\"_here)"},
+        .{.source_offset=2,.anchor="Portuguese_(Please_translate_\"Portuguese\"_here)"},
+    };
+    try @import("heading_content_destinations.zig").assign(a,source,&reversed);
+    try std.testing.expectEqualStrings("",reversed[0].heading_content_destination);
+    try std.testing.expectEqualStrings("toc",reversed[1].heading_content_destination);
+    // Reordering consumers must not change the owner or manufacture a second ID.
+    var source_order=[_]Heading{reversed[1],reversed[0]};
+    source_order[0].heading_content_destination="";
+    source_order[1].heading_content_destination="";
+    try @import("heading_content_destinations.zig").assign(a,source,&source_order);
+    try std.testing.expectEqualStrings("toc",source_order[0].heading_content_destination);
+    try std.testing.expectEqualStrings("",source_order[1].heading_content_destination);
 }
