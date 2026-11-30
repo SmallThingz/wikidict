@@ -19,8 +19,8 @@ object BlobDecoder {
         val ownerGeometry = magicVersion == 89 || extendedFeatures
         val ownerGeometryFlags = if (cellForegroundHeader) r.u32().also {
             // Retain the implemented lower-word union; held Figure capabilities stay unknown.
-            // Caption disclosure uses global bit 31; no other high-bit allocation.
-            require(it and 0x807f0000L != 0L && it and 0x807ff3ffL == it &&
+            // Bits 30 and 31 carry heading destinations and caption disclosures.
+            require(it and 0xc07f0000L != 0L && it and 0xc07ff3ffL == it &&
                 (it and 0x4a0000L == 0L || it and 4L != 0L) &&
                 (it and 32768L == 0L || it and 16384L != 0L && it and 1L != 0L)) {
                 "Invalid wide presentation feature flags"
@@ -90,12 +90,22 @@ object BlobDecoder {
         r.cellBlocks = version >= 56
         if (r.nestedTables) r.remainingItems = 1 shl 20
         val display = r.spans()
-        val sections = List(r.count(if (r.anchors) 17 else 9)) {
+        val headingDestinations = ownerGeometryFlags and (1 shl 30) != 0
+        var foundHeadingDestination = false
+        val sections = List(r.count(if (headingDestinations) 21 else if (r.anchors) 17 else 9)) {
             val level = r.byte(); val name = r.string()
             val anchor = if (r.anchors) r.string() else ""
             val fallback = if (r.anchors) r.string() else ""
-            Section(level, name, List(r.count(r.minimumBlockBytes)) { r.block() }, anchor, fallback)
+            val destination = if (headingDestinations) r.string(maxBytes = 255) else ""
+            if (destination.isNotEmpty()) {
+                require(r.remainingItems > 0) { "Heading destination exceeds the item budget" }
+                r.remainingItems--
+                foundHeadingDestination = true
+            }
+            Section(level, name, List(r.count(r.minimumBlockBytes)) { r.block() }, anchor, fallback,
+                headingContentDestination = destination)
         }
+        require(foundHeadingDestination == headingDestinations) { "Heading destination feature does not match payload" }
         val preamble = r.spans()
         // Preserve typed etymology ownership while retaining the authored section order.
         val etymologySections = mutableSetOf<Int>()
@@ -334,8 +344,8 @@ object BlobDecoder {
             val n = u32(); require(n <= remainingItems && n <= buffer.remaining() / minBytes)
             remainingItems -= n.toInt(); return n.toInt()
         }
-        fun string(mapString: Boolean = false): String {
-            val n = u32(); require(n <= 32*1024*1024 && n <= buffer.remaining())
+        fun string(mapString: Boolean = false, maxBytes: Int = 32 * 1024 * 1024): String {
+            val n = u32(); require(n <= maxBytes && n <= buffer.remaining())
             if (mapString) { require(n <= remainingMapStringBytes); remainingMapStringBytes -= n }
             if (n == 0L) return ""
             val slice = buffer.slice(); slice.limit(n.toInt()); buffer.position(buffer.position() + n.toInt())

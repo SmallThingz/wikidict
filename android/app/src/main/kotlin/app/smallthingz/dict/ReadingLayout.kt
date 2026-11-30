@@ -197,13 +197,13 @@ internal fun sectionInContents(section: Section, language: String?): Boolean =
     section.title.isNotBlank() && (section.title != language || section.anchor.isNotEmpty() || section.anchorFallback.isNotEmpty())
 
 internal fun sectionHeadingVisible(section: Section, language: String?): Boolean =
-    section.headingStyle != null || sectionInContents(section, language) ||
+    section.headingContentDestination.isNotEmpty() || section.headingStyle != null || sectionInContents(section, language) ||
         (section.title.isNotBlank() && section.blocks.any { it.kind != "blank" })
 
 /** The first typed heading may carry actions, span presentation, or explicit nesting metadata. */
 internal fun sectionHeadingCompanion(section: Section): Block? {
     // Typed headings validate this exact companion, including a plain or whitespace-only title.
-    if (section.headingStyle != null) return section.blocks.first()
+    if (section.headingStyle != null || section.headingContentDestination.isNotEmpty()) return section.blocks.first()
     val block = section.blocks.firstOrNull() ?: return null
     // Blank labels have no header affordance; leave their blocks in the visible body.
     if (section.title.isBlank() || block.kind != "heading" || block.level != section.level) return null
@@ -221,6 +221,10 @@ internal fun sectionHeadingCompanion(section: Section): Block? {
         .trim(' ', '\t', '\r', '\n', '\u00a0')
     return block.takeIf { label == section.title }
 }
+
+/** The final break in a content-owner heading closes the source DIV. */
+internal fun Section.headingDisplaySpans(companion: Block): List<Span> =
+    if (headingContentDestination.isEmpty()) companion.spans else companion.spans.subList(0, companion.spans.lastIndex)
 
 /** Presentation-only rows. No source parsing: explicit semantic breaks are layout boundaries. */
 data class ReadingRow(val key: String, val heading: Section? = null, val block: Block? = null, val compact: Boolean = false, val sectionKey: String = "", val meaningSection: Boolean = false, val headingBlock: Block? = null, val etymologySection: Boolean = false, val reference: Reference? = null, val referenceIndex: Int? = null, val referenceBatch: ReferenceBatchPlacement? = null)
@@ -511,13 +515,13 @@ internal fun blockIndentDp(block: Block): Int =
     (if (block.kind == "heading") block.depth else block.depth - 1).coerceIn(0, 8) * 7
 
 /** A nested destination is owned by one lazy row and an authored-index path, never pixels. */
-internal enum class HeadingAnchorKind { Primary, Fallback }
+internal enum class HeadingAnchorKind { Primary, Fallback, Content }
 internal data class HeadingAnchorSelection(val id: String, val kind: HeadingAnchorKind, val revealTop: StyleLength?)
 internal data class HeadingDestination(val rowKey: String, val path: String?, val compiledId: Boolean,
     val referenceIndex: Int? = null, val anchorMatch: HeadingAnchorSelection? = null,
     val rowsHiddenMaxWidthPx: Long? = null, val nativeNavigationUnavailable: Boolean = false)
 private data class HeadingCandidate(val destination: HeadingDestination, val anchor: String, val fallback: String,
-    val label: String, val reveal: HeadingAnchorReveal? = null)
+    val label: String, val reveal: HeadingAnchorReveal? = null, val contentId: String = "")
 
 /** Only the selected source outset participates; text zoom and UI insets are not source lengths. */
 internal fun headingRevealScrollDelta(targetTop: Float, viewportTop: Float, outset: StyleLength,
@@ -594,8 +598,8 @@ internal fun headingDestination(entry: Entry, target: String): HeadingDestinatio
     }
     entry.readingRows.forEach { row ->
         row.heading?.let { heading -> headings.add(HeadingCandidate(HeadingDestination(row.key, null,
-            heading.anchor.isNotEmpty() || heading.anchorFallback.isNotEmpty()), heading.anchor, heading.anchorFallback,
-            heading.title, heading.headingStyle?.anchorReveal)) }
+            heading.anchor.isNotEmpty() || heading.anchorFallback.isNotEmpty() || heading.headingContentDestination.isNotEmpty()),
+            heading.anchor, heading.anchorFallback, heading.title, heading.headingStyle?.anchorReveal, heading.headingContentDestination)) }
         row.block?.let { includeContent(row.key, listOf(it to row.key)) }
     }
     entry.references.forEachIndexed { index, reference ->
@@ -608,6 +612,7 @@ internal fun headingDestination(entry: Entry, target: String): HeadingDestinatio
     val fragment = target.substring(1)
     fun matches(value: String) = headings.mapNotNull { candidate ->
         val selected = when {
+            value == fragment && candidate.contentId == value -> HeadingAnchorSelection(value, HeadingAnchorKind.Content, null)
             candidate.anchor.isNotEmpty() && candidate.anchor == value -> HeadingAnchorSelection(
                 candidate.anchor, HeadingAnchorKind.Primary, candidate.reveal?.primaryTop)
             candidate.fallback.isNotEmpty() && candidate.fallback == value -> HeadingAnchorSelection(
