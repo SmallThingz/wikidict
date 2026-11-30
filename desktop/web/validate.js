@@ -1025,6 +1025,11 @@ export function validateTablePrincipalViewport(table){
   if(!Array.isArray(table.rows)||!table.rows.some(row=>Array.isArray(row.cells)&&row.cells.length))authoredCarrierError();
 }
 
+// The compiler preserves source runs and may trim these five edge spaces from a section title.
+function headingEdgeSpace(code){
+ return code===32||code===9||code===13||code===10||code===160;
+}
+
 // First-owned full-content heading DIV; generated IDs/fallbacks remain separate.
 export function validateHeadingContentDestinations(entry,legacyDestinationIds=null){
  const sections=entry.sections||[],fresh=new Set();
@@ -1056,13 +1061,22 @@ export function validateHeadingContentDestinations(entry,legacyDestinationIds=nu
      (b.path??'')!==''||(b.list_path??'')!==''||(b.number??'')!==''||b.inline_destinations?.length||
      ['feature','table','figure','flow','container','description_body','rule_style','column_break_inside','style','text_align'].some(key=>b[key]!=null)||
      typeof section.title!=='string'||!section.title.length||!Array.isArray(b.spans)||b.spans.length<2)fail();
+  const title=section.title;
+  const trimEdges=!headingEdgeSpace(title.charCodeAt(0))&&!headingEdgeSpace(title.charCodeAt(title.length-1));
   let offset=0;
   for(let i=0;i<b.spans.length-1;i++){
    const span=b.spans[i],text=span.text??'',trail=span.trail??'';
-   if(typeof text!=='string'||typeof trail!=='string'||!section.title.startsWith(text,offset))fail();
-   offset+=text.length;
-   if(!section.title.startsWith(trail,offset))fail();
-   offset+=trail.length;
+   if(typeof text!=='string'||typeof trail!=='string')fail();
+   for(const part of [text,trail]){
+    if(title.startsWith(part,offset)){offset+=part.length;continue;}
+    if(!trimEdges)fail();
+    for(let j=0;j<part.length;j++){
+     const code=part.charCodeAt(j);
+     if((offset===0||offset===title.length)&&headingEdgeSpace(code))continue;
+     if(code!==title.charCodeAt(offset))fail();
+     offset++;
+    }
+   }
    if(!['text','link','external_link'].includes(span.kind)||
       ['image','ruby','inline_padding_group','inline_action_group','inline_box_group','audio_control','clipped_absolute','inline_style'].some(key=>span[key]!=null))fail();
   }

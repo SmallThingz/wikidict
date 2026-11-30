@@ -99,3 +99,26 @@ test('heading content destination rejects legacy synthesized collisions before e
  assert.deepEqual([...validateHeadingContentDestinations(direct(),[])],['toc']);
  assert.throws(()=>validateHeadingContentDestinations(direct(),['toc']),/Invalid heading content destination/);
 });
+
+test('dated Inupiaq heading destinations preserve source-edge spacing across runs',()=>{
+ const title='Icelandic (Please translate "Icelandic" here)';
+ const entry=decode(wire('toc',title),metadata), section=entry.sections[0];
+ const [plain,end]=section.blocks[0].spans;
+ const runs=section.blocks[0].spans=[
+  {...plain,text:' Icelandic '},{...plain,text:'(Please translate "Icelandic" '},
+  {...plain,kind:'external_link',text:'here',target:'https://ik.wiktionary.org/'},
+  {...plain,text:')'},{...plain,text:' '},end,
+ ];
+ assert.deepEqual([...validateHeadingContentDestinations(entry)],['toc']);
+ runs[0].text='\t\r\n\u00a0 Icelandic ';
+ runs[3].text='';runs[3].trail=')\u00a0';
+ assert.deepEqual([...validateHeadingContentDestinations(entry)],['toc']);
+ for(const wrong of [title.replace(' (','  ('),title+' ',title.replace('here','there')]){
+  section.title=wrong;
+  assert.throws(()=>validateHeadingContentDestinations(entry),/Invalid heading content destination/);
+ }
+ section.title=title;runs[0].text='\u2003Icelandic ';
+ assert.throws(()=>validateHeadingContentDestinations(entry),/Invalid heading content destination/);
+ section.title=' \t';section.blocks[0].spans=[{...plain,text:' \t'},end];
+ assert.deepEqual([...validateHeadingContentDestinations(entry)],['toc']);
+});
