@@ -170,11 +170,13 @@ export function linkTargetParts(target,targetFragment){
  if(targetFragment!=null)return {title:target,fragment:targetFragment};
  const hash=target.indexOf('#');return {title:hash<0?target:target.slice(0,hash),fragment:hash<0?undefined:target.slice(hash+1)};
 }
-export const isBookSourcesTitle=title=>typeof title==='string'&&title.startsWith('Special:Booksources/')&&title.length>'Special:Booksources/'.length;
-export function bookSourcesURL(target,sourceEdition,targetFragment){
+const sourceSpecialPages = ['Special:Booksources/', 'Special:Prefixindex/'];
+export const isSourceSpecialPageTitle = title => typeof title === 'string' &&
+  sourceSpecialPages.some(page => title.startsWith(page) && title.length > page.length);
+export function sourceSpecialPageURL(target,sourceEdition,targetFragment){
  if(typeof target!=='string')return null;
  const {title,fragment}=linkTargetParts(target,targetFragment);
- if(!isBookSourcesTitle(title))return null;
+ if(!isSourceSpecialPageTitle(title))return null;
  const edition=/^[a-z0-9_-]+wiktionary$/.test(sourceEdition||'')?sourceEdition.slice(0,-10).replaceAll('_','-'):null;
  if(!edition)return null;
  const suffix=fragment===undefined||(targetFragment!=null&&fragment==='')?'':'#'+encodeURIComponent(fragment);

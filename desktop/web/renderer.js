@@ -20,7 +20,7 @@ function darkReadingInk(foreground,background){
   while(low<high){const mid=(low+high)>>1;if(luminance(mix(mid))>=minimum)high=mid;else low=mid+1;}
   return '#'+mix(low).map(channel=>channel.toString(16).padStart(2,'0')).join('');
 }
-import {safeURL,linkTargetParts,bookSourcesURL,validateDescriptionBody,validateDarkForeground,validateContainerBlock,validateCellMetrics,validateRuby,validateRubyOwner,validateRubySpan,validateActionGroupSpan,validateInlineBoxSpan,validateFigureIntrinsicSize,validateClippedSpan,validateAudioControl,validateWrappedHeading,validateTableDisclosure,validateTableCaptionDisclosure} from './validate.js';
+import {safeURL,linkTargetParts,sourceSpecialPageURL,validateDescriptionBody,validateDarkForeground,validateContainerBlock,validateCellMetrics,validateRuby,validateRubyOwner,validateRubySpan,validateActionGroupSpan,validateInlineBoxSpan,validateFigureIntrinsicSize,validateClippedSpan,validateAudioControl,validateWrappedHeading,validateTableDisclosure,validateTableCaptionDisclosure} from './validate.js';
 import {validateColumnBreakInside,validateSourceAnchor,validateSourceAnchorDestinations,validateHeadingContentDestinations} from './validate.js';
 import {validateInlineDestinationList,validateInlineDestinationEntry} from './validate.js';
 import {validateResponsiveCaptionTable,validateCellBoxHeight,validateTablePrincipalViewport} from './validate.js';
@@ -468,7 +468,7 @@ export function spans(values = [], onLink = () => {}, preserve = false, explanat
       annotation.append(el);el=annotation;
     }
     const imageURL=span.image&&span.kind==='link'?safeURL(span.target_fragment==null?explanations?.imageActionURL?.(span.target):explanations?.imageActionURL?.(span.target,span.target_fragment)):null;
-    const sourceURL=span.kind==='link'?safeURL(bookSourcesURL(span.target,explanations?.sourceEdition,span.target_fragment)):null;
+    const sourceURL=span.kind==='link'?safeURL(sourceSpecialPageURL(span.target,explanations?.sourceEdition,span.target_fragment)):null;
     const audioSpan=span.audio_control?span:explanations?.legacyAudioControlSpan?.(span);
     if(audioSpan){
       el=explanations.audioControl(audioSpan,el);
