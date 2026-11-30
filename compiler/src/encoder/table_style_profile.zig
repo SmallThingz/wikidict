@@ -25495,11 +25495,12 @@ fn tableRootStaticFocusAttributesIn(context: TableContainingDirectionContext, su
         } else {
             if (owner.attributes.len != 3) return false;
             const section = observedFigureAttribute(owner, "data-mw-section-id") orelse return false;
-            // Parsoid's direct uneditable section retains the same closed,
-            // noninteractive attribute contract as an ordinary generated section.
+            // Swati and Tigrinya Parsoid captures have the same direct,
+            // uneditable parser-root section and closed focus attributes.
             if (std.mem.eql(u8, section, "-1")) {
-                if (owner.parent != context.root or context.root >= context.nodes.len or
-                    !std.mem.eql(u8, observedFigureAttribute(context.nodes[context.root], "lang") orelse "", "ss")) return false;
+                if (owner.parent != context.root or context.root >= context.nodes.len) return false;
+                const language = observedFigureAttribute(context.nodes[context.root], "lang") orelse return false;
+                if (!std.mem.eql(u8, language, "ss") and !std.mem.eql(u8, language, "ti")) return false;
             } else {
                 if (section.len == 0 or (section.len > 1 and section[0] == '0')) return false;
                 for (section) |byte| if (!std.ascii.isDigit(byte)) return false;
@@ -25658,6 +25659,44 @@ const RootAncestorSelectorProofTest = struct {
     }
     const css = ":focus{outline-color:var(--outline-color-progressive--focus,#36c)}:lang(vi-Hani){font-family:'Nom Na Tong',serif}";
 };
+
+test "direct Tigrinya and Swati uneditable table sections preserve static focus" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var styles = try parseForTargetAlloc(arena.allocator(), RootAncestorSelectorProofTest.css, .screen);
+    defer styles.deinit();
+
+    var nodes = RootAncestorSelectorProofTest.nodes();
+    var root_attrs = [_]FigureObservedAttribute{
+        .{ .name = "class", .value = "mw-parser-output" },
+        .{ .name = "lang", .value = "ti" },
+    };
+    nodes[2].attributes = &root_attrs;
+    var section_attrs = RootAncestorSelectorProofTest.section_attributes;
+    section_attrs[0].value = "-1";
+    nodes[3].attributes = &section_attrs;
+
+    const context: TableContainingDirectionContext = .{ .styles = &styles, .nodes = &nodes, .root = 2, .table = 5 };
+    const domain = try tableRootSourceFocusDomain(arena.allocator(), context);
+    try std.testing.expect(domain.contains(&styles, &nodes, 3));
+    root_attrs[1].value = "ss";
+    try std.testing.expect(domain.contains(&styles, &nodes, 3));
+    root_attrs[1].value = "en";
+    try std.testing.expect(!domain.contains(&styles, &nodes, 3));
+    nodes[2].attributes = root_attrs[0..1];
+    try std.testing.expect(!domain.contains(&styles, &nodes, 3));
+
+    nodes[2].attributes = &root_attrs;
+    root_attrs[1].value = "ti";
+    nodes[3].parent = 1;
+    try std.testing.expect(!domain.contains(&styles, &nodes, 3));
+    nodes[3].parent = 2;
+    section_attrs[2].value = "two headings";
+    try std.testing.expect(!domain.contains(&styles, &nodes, 3));
+    section_attrs[2] = RootAncestorSelectorProofTest.section_attributes[2];
+    section_attrs[0].value = "-2";
+    try std.testing.expect(!domain.contains(&styles, &nodes, 3));
+}
 
 test "root generated ancestor focus proof keeps complete attributes editability and box refusals" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
