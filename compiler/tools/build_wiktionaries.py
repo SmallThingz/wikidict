@@ -4300,8 +4300,11 @@ def inspect_page_index(path, shard_pages=None):
             digest.update(block)
             # Ordinary blocks need a count, without a separate allocation for each row.
             rows = block.count(b'\n') + (not block.endswith(b'\n'))
-            if (rows <= (-count) % interval and not block.startswith((b'\n', b'#')) and b'\n\n' not in block
+            rows_to_shard_end = interval - count % interval
+            if (rows <= rows_to_shard_end and not block.startswith((b'\n', b'#')) and b'\n\n' not in block
                     and (b'#' not in block or b'\n#' not in block)):
+                if rows_to_shard_end == interval:
+                    offsets[count] = offset if count else 0
                 count += rows
             else:
                 position = offset

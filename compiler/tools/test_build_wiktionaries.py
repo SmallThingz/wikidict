@@ -2622,6 +2622,17 @@ class BuildTest(PreparedToolsFixture):
             path.write_bytes(data+b'd\n')
             with self.assertRaisesRegex(ValueError,'changed'): b.require_index_identity(path,result)
 
+    def test_clean_page_index_block_at_shard_start(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(b, 'MAX_PAGE_INDEX_LINE_BYTES', 8):
+            path = Path(tmp) / 'page-index.tsv'
+            # The first shard includes the preamble. Later offsets start on actual data rows.
+            data = b'#header\n' + b'a\n' * 4 + b'b\n' * 4 + b'c'
+            path.write_bytes(data)
+            index = b.inspect_page_index(path, shard_pages=4)
+            self.assertEqual(index['rows'], 9)
+            self.assertEqual(index['offsets'], {0: 0, 4: data.index(b'b\n'), 8: data.index(b'c')})
+            self.assertEqual(index['sha256'], hashlib.sha256(data).hexdigest())
+
     def test_page_index_blocks_preserve_shard_offsets_and_line_limit(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(b, 'MAX_PAGE_INDEX_LINE_BYTES', 8):
             path = Path(tmp) / 'page-index.tsv'
