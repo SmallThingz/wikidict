@@ -2663,6 +2663,87 @@ def validate_capture_artifacts(root, record, required=()):
             raise ValueError('Missing or changed capture artifact: '+name)
 
 
+def _category_tree_siteinfo_matches(record, capture, capture_root):
+    """Bind an explicitly selected element to its unchanged captured wrapper."""
+    expected = capture['artifacts']['dump-siteinfo.xml']
+    form = record.get('dump_siteinfo_form')
+    if 'dump_siteinfo_form' not in record:
+        return record.get('dump_siteinfo_sha256') == expected
+    if (form != 'siteinfo-element-v1' or capture_root is None
+            or record.get('source_xml') != capture.get('source_xml')):
+        return False
+    from xml.parsers import expat
+
+    def stamp(info):
+        return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid,
+                info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+    def read_bound(path, limit):
+        before = _figure_replay_identity(path)
+        with path.open('rb') as stream:
+            info = os.fstat(stream.fileno())
+            if stamp(info) != before[2] or info.st_size > limit:
+                raise ValueError('Changed or oversized captured header')
+            raw = stream.read(limit + 1)
+            if len(raw) != info.st_size or stamp(os.fstat(stream.fileno())) != stamp(info):
+                raise ValueError('Captured header changed during reading')
+        if _figure_replay_identity(path) != before:
+            raise ValueError('Captured header path changed')
+        return raw, before
+
+    root = Path(capture_root)
+    try:
+        root_before = _figure_replay_identity(root, directory=True)
+        parent_path, header_path = root/'capture.complete.json', root/'dump-siteinfo.xml'
+        parent, parent_before = read_bound(parent_path, 2*1024*1024)
+        if (hashlib.sha256(parent).hexdigest() != record.get('parent_capture_sha256')
+                or json.loads(parent) != capture):
+            return False
+        raw, header_before = read_bound(header_path, 65536)
+        if hashlib.sha256(raw).hexdigest() != expected:
+            return False
+        parser = expat.ParserCreate(namespace_separator='}')
+        depth, root_name, spans = 0, None, []
+        def refuse(*args):
+            raise ValueError('Invalid captured siteinfo wrapper')
+        def start(name, attributes):
+            nonlocal depth, root_name
+            if depth == 0:
+                if name.rsplit('}', 1)[-1] != 'mediawiki':
+                    refuse()
+                root_name = name
+            elif depth == 1:
+                wanted = root_name[:-len('mediawiki')] + 'siteinfo'
+                at = parser.CurrentByteIndex
+                if name != wanted or attributes or spans or raw[at:at+10] != b'<siteinfo>':
+                    refuse()
+                spans.append([at])
+            elif name.rsplit('}', 1)[-1] == 'siteinfo':
+                refuse()
+            depth += 1
+        def end(name):
+            nonlocal depth
+            if depth == 2:
+                at = parser.CurrentByteIndex
+                if len(spans) != 1 or raw[at:at+11] != b'</siteinfo>':
+                    refuse()
+                spans[0].append(at+11)
+            depth -= 1
+        parser.StartElementHandler, parser.EndElementHandler = start, end
+        parser.StartDoctypeDeclHandler = parser.EntityDeclHandler = refuse
+        parser.ExternalEntityRefHandler = refuse
+        parser.Parse(raw, True)
+        if len(spans) != 1 or len(spans[0]) != 2:
+            return False
+        start, end = spans[0]
+        return (hashlib.sha256(raw[start:end]).hexdigest() == record.get('dump_siteinfo_sha256')
+                and _figure_replay_identity(root, directory=True) == root_before
+                and _figure_replay_identity(parent_path) == parent_before
+                and _figure_replay_identity(header_path) == header_before)
+    except (OSError, ValueError, TypeError, expat.ExpatError):
+        return False
+
+
 def validate_captured_snapshot(name,path,capture,selected,capture_root=None):
     # Standalone validation always obtains fresh evidence; callers cannot supply
     # a cached proof. The resolver shares its result only inside its hash loop.
@@ -2756,7 +2837,7 @@ def _validate_captured_snapshot_context(name,path,capture,selected,capture_root,
         for kind,source in sources.items():
             source=selected_source(source,selected)
             if not source['name'].endswith('-'+kind+'.sql.gz'):raise ValueError('Invalid category tree source table')
-        if record.get('dump_siteinfo_sha256')!=capture['artifacts']['dump-siteinfo.xml'] or record.get('output_bytes')!=(packed_tree[0]['bytes'] if (packed_tree := packed_category_member(path)) else path.stat().st_size):raise ValueError('Category tree capture mismatch')
+        if not _category_tree_siteinfo_matches(record,capture,capture_root) or record.get('output_bytes')!=(packed_tree[0]['bytes'] if (packed_tree := packed_category_member(path)) else path.stat().st_size):raise ValueError('Category tree capture mismatch')
 
 
 def discover_auxiliary_generation(root,directory,names,edition,date):
