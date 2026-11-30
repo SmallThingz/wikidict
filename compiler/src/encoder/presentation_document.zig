@@ -3032,13 +3032,25 @@ test "edition link trail survives compiled presentation encoding" {
     );
     const parsed = try codec.decodeAlloc(a, bytes, "entry", .language, .{ .code = "en", .heading = "English" });
     const spans = parsed.entry.sections[1].blocks[0].spans;
-    var linked_trail = false;
+    var actions: usize = 0;
+    var plain_suffix = false;
+    var visible: std.ArrayList(u8) = .empty;
     for (spans) |span| {
-        if (std.mem.eql(u8, span.text, "ы")) {
-            linked_trail = span.kind == .link and std.mem.eql(u8, span.target, "кот");
+        try visible.appendSlice(a, span.text);
+        if (span.kind == .link) {
+            actions += 1;
+            try std.testing.expectEqualStrings("кот", span.target);
+            try std.testing.expectEqualStrings("коты", span.text);
+        } else {
+            try std.testing.expect(span.kind == .text and span.target.len == 0);
+            try std.testing.expectEqualStrings("Z", span.text);
+            plain_suffix = true;
         }
     }
-    try std.testing.expect(linked_trail);
+    try std.testing.expectEqual(@as(usize, 1), actions);
+    try std.testing.expect(plain_suffix);
+    try std.testing.expectEqualStrings("котыZ", visible.items);
+    try std.testing.expectEqualSlices(u8, bytes, try codec.encodeAlloc(a, parsed));
 }
 
 test "display titles compile to semantic spans after page-title validation" {
@@ -5042,9 +5054,9 @@ test "malformed source recovery roundtrip stores diagnostics not active syntax" 
     const a = arena.allocator();
     const cases = [_]struct { source: []const u8, visible: []const u8, actions: usize, marker_bold: ?bool = null, bold_closer: bool = false, literal_opener: bool = false, literal_closer: bool = false }{
         .{ .source = "before {Wendung|en|run}} after", .visible = "before [malformed template] after", .actions = 0 },
-        .{ .source = "[rīmcræftig]] (cræftig in [[rīmung]]e)", .visible = "rīmcræftig [malformed link] (cræftig in rīmunge)", .actions = 2 },
+        .{ .source = "[rīmcræftig]] (cræftig in [[rīmung]]e)", .visible = "rīmcræftig [malformed link] (cræftig in rīmunge)", .actions = 1 },
         .{ .source = "([[[[irregular]]]])", .visible = "(irregular [malformed link])", .actions = 1 },
-        .{ .source = "'''[[[[taking]]s]]'''", .visible = "takings [malformed link]", .actions = 2 },
+        .{ .source = "'''[[[[taking]]s]]'''", .visible = "takings [malformed link]", .actions = 1 },
         .{ .source = "[[prefix [[taking]] suffix]]", .visible = "prefix taking suffix [malformed link]", .actions = 1 },
         .{ .source = "[[[[taking]]|label]]", .visible = "taking|label [malformed link]", .actions = 1 },
         .{ .source = "[[Engle]] [[-", .visible = "Engle [malformed link] -", .actions = 1 },
@@ -17631,6 +17643,88 @@ test "Inupiaq retained sibling banner fragments choose source order before inver
     try @import("heading_content_destinations.zig").assign(a,source,&source_order);
     try std.testing.expectEqualStrings("toc",source_order[0].heading_content_destination);
     try std.testing.expectEqualStrings("",source_order[1].heading_content_destination);
+}
+
+test "ROA dated literal brackets and authored link trails survive stored roundtrip" {
+    const Inspect = struct {
+        fn spans(a: A, values: []const types.Span, visible: *std.ArrayList(u8), actions: *usize) !void {
+            for (values) |span| {
+                if (span.kind == .link or span.kind == .external_link) actions.* += 1;
+                if (span.inline_action_group) |group| {
+                    try spans(a, group.spans, visible, actions);
+                } else {
+                    try visible.appendSlice(a, span.text);
+                    try visible.appendSlice(a, span.trail);
+                }
+            }
+        }
+    };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cases = [_]struct { source: []const u8, visible: []const u8, actions: usize, literal: bool = false, formatted: bool = false, authored_satiru: bool = false }{
+        // Exact p4645/r15478 definition; neighboring links remain real actions.
+        .{ .source = "# [ol['nâ]]k", .visible = "[ol['nâ]]k", .actions = 0 },
+        .{ .source = "[[Before]] [ol['nâ]]k [[After|next]]", .visible = "Before [ol['nâ]]k next", .actions = 2 },
+        .{ .source = "[ol['nâ]]k [ol['nâ]]k", .visible = "[ol['nâ]]k [ol['nâ]]k", .actions = 0 },
+        .{ .source = "[ol['nâ]]k [[Before]] [ol['nâ]]k [[After|next]] [ol['nâ]]k", .visible = "[ol['nâ]]k Before [ol['nâ]]k next [ol['nâ]]k", .actions = 2 },
+        // Exact authored token p5733/r15915, with a separate italic action.
+        .{ .source = "# (astrologie) asteroid şi [[sâtâr]]u (2060) ''[[Chiron]]''", .visible = "(astrologie) asteroid şi sâtâru (2060) Chiron", .actions = 2, .authored_satiru = true },
+        .{ .source = "[[sâtâr|label]]u", .visible = "labelu", .actions = 1 },
+        .{ .source = "[[sâtâr|''label'']]u", .visible = "labelu", .actions = 1, .formatted = true },
+        .{ .source = "[[sâtâr]]u[[sâtâr]]u", .visible = "sâtârusâtâru", .actions = 2 },
+        .{ .source = "[[sâtâr]][[sâtâr|u]]", .visible = "sâtâru", .actions = 2 },
+        .{ .source = "[rīmcræftig]] [[Target|next]]", .visible = "rīmcræftig [malformed link] next", .actions = 1, .literal = true },
+        .{ .source = "[[[[taking]]]]", .visible = "taking [malformed link]", .actions = 1, .literal = true },
+    };
+    for (cases, 0..) |case, index| {
+        errdefer std.debug.print("ROA source={s}\n", .{case.source});
+        var report: Fallbacks = .{};
+        const payload = try compileReportedAlloc(a, "host", .language, "Aromanian", "rup", case.source, null, &report);
+        const stored = try codec.decodeAlloc(a, payload, "host", .language, .{ .heading = "Aromanian", .code = "rup" });
+        try std.testing.expectEqualSlices(u8, payload, try codec.encodeAlloc(a, stored));
+        var visible: std.ArrayList(u8) = .empty;
+        var actions: usize = 0;
+        var formatted = false;
+        var exact_satiru: usize = 0;
+        var exact_chiron: usize = 0;
+        for (stored.entry.sections) |section| for (section.blocks) |block| {
+            try Inspect.spans(a, block.spans, &visible, &actions);
+            for (block.spans) |span| {
+                if (case.authored_satiru and span.kind == .link) {
+                    if (std.mem.eql(u8, span.text, "sâtâru")) {
+                        try std.testing.expectEqualStrings("sâtâr", span.target);
+                        try std.testing.expect(!span.italic);
+                        exact_satiru += 1;
+                    } else if (std.mem.eql(u8, span.text, "Chiron")) {
+                        try std.testing.expectEqualStrings("Chiron", span.target);
+                        try std.testing.expect(span.italic);
+                        exact_chiron += 1;
+                    } else return error.TestUnexpectedResult;
+                }
+            }
+            for (block.spans) |span| if (span.inline_action_group) |group| {
+                try std.testing.expectEqualStrings("sâtâr", span.target);
+                try std.testing.expectEqual(@as(usize, 2), group.spans.len);
+                try std.testing.expect(group.spans[0].italic and !group.spans[1].italic);
+                try std.testing.expectEqualStrings("label", group.spans[0].text);
+                try std.testing.expectEqualStrings("u", group.spans[1].text);
+                formatted = true;
+            };
+        };
+        if (case.authored_satiru) {
+            try std.testing.expectEqual(@as(usize, 1), exact_satiru);
+            try std.testing.expectEqual(@as(usize, 1), exact_chiron);
+        }
+        try std.testing.expectEqualStrings(case.visible, visible.items);
+        try std.testing.expectEqual(case.actions, actions);
+        try std.testing.expectEqual(case.literal, report.literal_markup);
+        try std.testing.expectEqual(case.formatted, formatted);
+        try std.testing.expect(!report.missing_template);
+        const hex = try a.alloc(u8, payload.len * 2);
+        for (payload, 0..) |byte, i| { hex[i * 2] = "0123456789abcdef"[byte >> 4]; hex[i * 2 + 1] = "0123456789abcdef"[byte & 15]; }
+        std.debug.print("ROA_STORED {d} {s}\n", .{ index, hex });
+    }
 }
 
 test "IK sombra dated heading wrappers preserve spaced text and first owner across split" {
