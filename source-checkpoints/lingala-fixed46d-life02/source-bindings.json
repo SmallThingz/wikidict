@@ -1,0 +1,66 @@
+{
+  "schema": "ln.code-only.source-review-bindings.v1",
+  "head": "46d86a6ef31173158d787d6c8de956dcd521ee46",
+  "selectors": [
+    "Lingala dated setembe ar row joins original DPR5 and space-only pair",
+    "Lingala exact empty template keeps diagnosis and refuses borrowed contexts"
+  ],
+  "leaves": [
+    {
+      "base_bytes": 10127543,
+      "base_sha256": "92711c44a7092e94d036a6b793d541f82db7cbe8a9a66212e9518a28e400c573",
+      "path": "compiler/src/encoder/presentation_compile.zig",
+      "post_bytes": 10151049,
+      "post_sha256": "96fef07ed3fab208b8a6ad630b21674a0b3c7b491953b4fff56eaf35cc020e76"
+    }
+  ],
+  "source_manifest": {
+    "bytes": 1036367,
+    "sha256": "f123b05951fae067b10eac00decad3cb6a3d1f16230d6c343d78f137196f6e45"
+  },
+  "product_patch": {
+    "bytes": 24660,
+    "sha256": "cdd5f71599b8e1a903f8ce5106f7df9b2d8981d5a1b6e1a6fed75ce94dfb26a1"
+  },
+  "controller": {
+    "bytes": 78744,
+    "sha256": "2b4db84bb03230853ca82d825fabe1ac334883613c88dec7f8c7271f29d318ea"
+  },
+  "fixture_external": {
+    "bytes": 4225,
+    "sha256": "4a31ed3fd05a6bddd4f2cfb8787f3250476d3bd01d6d8d301bfe0e94f4e8ed2f",
+    "included": false
+  },
+  "qualification": "NATIVE_UNRUN; whole880/client coverage unqualified; code checkpoint only",
+  "source_proof": {
+    "all_nonpatch_current_bytes_preserved": true,
+    "fixed46d_join": true,
+    "formatter": false,
+    "full_delta_forward_inverse": true,
+    "integrated_missing_template_assertions": true,
+    "old_payload_join": true,
+    "scope": "helper coordinate/context guards plus exact failed dated row; generated-link fixtures do not establish provenance",
+    "selected_tests": 2,
+    "target_execution": 0
+  },
+  "unresolved_cases_preserved": 31,
+  "prior_failures": [
+    {
+      "name": "Native16",
+      "session": 86746,
+      "creation": "a43934",
+      "terminal": "956ada",
+      "exit": 1,
+      "never_poll": true
+    },
+    {
+      "name": "LN18",
+      "session": 35284,
+      "creation": "e84be5",
+      "terminal": "b3d10d",
+      "exit": 1,
+      "never_poll": true
+    }
+  ],
+  "failure_cleanup_reporting_limit": "pump wait followed by selector-close failure or later cleanup reap does not populate namespace_original_reaped/namespace_exit; closure remains unknown, never promoted"
+}

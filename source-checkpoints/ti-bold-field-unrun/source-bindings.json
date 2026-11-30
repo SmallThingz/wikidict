@@ -1,0 +1,53 @@
+{
+  "base_commit": "46d86a6ef31173158d787d6c8de956dcd521ee46",
+  "status": "SOURCE_ONLY_CHECKPOINT_MAP_READY_UNRUN",
+  "files": [
+    {
+      "path": "candidate.patch",
+      "bytes": 4782,
+      "sha256": "c2377066359e3ed3d4bab5211272a351007edc81d7e12766b2e40a7ab75df3a2"
+    },
+    {
+      "path": "candidate.inverse.patch",
+      "bytes": 4782,
+      "sha256": "31861940f10ac89421b41a09323eb602c685692470830bf30050341875ec5c05"
+    },
+    {
+      "path": "blob_builder.qualification.append.zig",
+      "bytes": 12102,
+      "sha256": "575c0a62468fc3aaf6c8daa138217a812f3ba215733326671a4707f0a1e654e1"
+    },
+    {
+      "path": "blob_build.qualification.append.zig",
+      "bytes": 25493,
+      "sha256": "4675c3b82de43b27d20a6fa84b08a0f068ca99394d3ca884dbebda7f9ec0ba28"
+    },
+    {
+      "path": "invocation.before.zig",
+      "bytes": 110,
+      "sha256": "5489e64ece31e2e1984c040405cb9e4f1f490bb8d0dc178f5f0afdb4cd28e10d"
+    },
+    {
+      "path": "invocation.after.zig",
+      "bytes": 263,
+      "sha256": "233600d47e26acee974878039af8537d18628a780c983518863d63c2938bb942"
+    }
+  ],
+  "selectors": [
+    "TI bold-field indexed Worker both authentic colon forms and full-body conservation",
+    "TI bold-field indexed Worker Lomi direct refusal and peer-body conservation",
+    "TI bold-field derived refusals genuine Registry and synthetic old generic conservation"
+  ],
+  "product": {
+    "patch_pin": [
+      4782,
+      "c2377066359e3ed3d4bab5211272a351007edc81d7e12766b2e40a7ab75df3a2"
+    ],
+    "post_pin": [
+      1913056,
+      "8d7031214b354cffebf47ce629c219181009ee76d0f0a2ea1f9b7ffa22ba92fb"
+    ],
+    "path": "compiler/src/encoder/blob_builder.zig",
+    "candidate_text_omitted": "Already held by Parent; no product change in this packet."
+  }
+}

@@ -1,0 +1,12 @@
+Qt Bridge14 source checkpoint. PREPARED_UNRUN.
+Parent is the sole Git writer. This map proposes review paths only; Ohm has not written files, changed Git, launched processes, run Python/AST/mocks/native work, sampled fit, or queued an invocation.
+
+operator.py is the distinct 56331/5f88171a successor. Its two-fragment storage changes follow the source-reviewed 56236/aea8ee9b lifecycle correction. runner.py and launcher.py are review source, not launch authorization. At runtime the run.py pathname holds the second data fragment; it is not the standalone runner source file in this checkpoint.
+
+mock_controls.py preserves prior lifecycle cases and adds actual launcher decoder/framing/dictionary/fragment/logical-control/runner refusal cases. Positive total lengths include 12288, 12289 and 16384. An individually authenticated within-cap split at 12287 must refuse before dictionary access, decoder construction or runner execution. tf_exact_candidate_compatibility is definition-only and must be separately invoked with Parent's exact candidate inputs if execution is later authorized. Dictionary physical acquisition, gzip decoding and startup flags are mocked there; real bounded zlib decode is used only when that helper is run. The actual target runner is intercepted, never executed by that helper. All these controls are UNRUN.
+
+plan-derivation.json contains exact top-level overrides for authenticated original logical plan 89503/fbb904c4. detached-trust.json contains pin metadata, not binary transport. No expanded-plan or native qualification credit is transferred from prior drafts. Fixed profiles and caps are unchanged. Actual allocation, complete evidence fit and admission remain unestablished.
+
+Terminal patch files reconstruct operator.py from 56236/aea8ee9b and mock_controls.py from 31315/a58e7e92. JS RAM forward and inverse equality were checked. Full current source bodies are also supplied directly to Parent. Earlier candidates remain preserved in RAM.
+
+Omitted unchanged dependencies: production Qt C++ sources and test driver, original complete logical plan, authenticated Bridge13 base source, and build_resource_limits.py/build_disk_limits.py/build_watchdog_guardian.py. Their custody remains with Parent; this source checkpoint is not a self-contained execution package. Binary bundles, gzip/base64 transports, evidence, captures, credentials, media and dependency directories are excluded.

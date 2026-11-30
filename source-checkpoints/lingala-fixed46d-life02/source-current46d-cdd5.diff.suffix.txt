@@ -1,0 +1,262 @@
++    const old = try a.alloc(u8, try std.base64.standard.Decoder.calcSizeForSlice(old_b64));
++    try std.base64.standard.Decoder.decode(old, old_b64);
++    try std.testing.expectEqual(@as(usize, 4225), old.len);
++    try std.testing.expectEqualStrings("DPR5", old[0..4]);
++    try std.testing.expectEqualStrings(" [malformed link]", old[1449..1466]);
++    const old_stored = try codec.decodeAlloc(a, old, title, .language, .{ .code = "ln", .heading = "lingála" });
++    try std.testing.expect(old_stored.entry.sections.len > 3);
++    try std.testing.expect(old_stored.entry.sections[3].blocks.len > 2);
++    const old_block = old_stored.entry.sections[3].blocks[2];
++    try std.testing.expect(old_block.spans.len > 3);
++    const old_span = old_block.spans[3];
++    try std.testing.expect(old_span.kind == .text);
++    try std.testing.expectEqualStrings("", old_span.target);
++    try std.testing.expectEqualStrings(" [malformed link]", old_span.text);
++    std.debug.print("LN_ROW2300_OLD_STORED_V1 bytes={d} section=3 block=2 span=3 text_bytes={d} kind={s} target_bytes={d}\n", .{old.len, old_span.text.len, @tagName(old_span.kind), old_span.target.len});
++    const source = "* [[Liarabi]]: [[ ]] () {{}} [1]\n";
++    const protected = "* [[Liarabi]]: <nowiki>[[ ]]</nowiki> () {{}} [1]\n";
++    var original_report: document.Fallbacks = .{};
++    var protected_report: document.Fallbacks = .{};
++    var original_error: ?anyerror = null;
++    var protected_error: ?anyerror = null;
++    const original: ?[]const u8 = if (document.compileReportedAlloc(a, title, .language, "lingála", "ln", source, null, &original_report)) |bytes| bytes else |err| blk: {
++        original_error = err;
++        break :blk null;
++    };
++    const expected: ?[]const u8 = if (document.compileReportedAlloc(a, title, .language, "lingála", "ln", protected, null, &protected_report)) |bytes| bytes else |err| blk: {
++        protected_error = err;
++        break :blk null;
++    };
++    std.debug.print("LN_ROW2300_OUTCOME_V1 original={s} nowiki={s} literal_markup={} missing_template={} template_presentation={} nowiki_missing_template={}\n", .{
++        if (original_error) |err| @errorName(err) else "ok",
++        if (protected_error) |err| @errorName(err) else "ok",
++        original_report.literal_markup, original_report.missing_template, original_report.template_presentation, protected_report.missing_template,
++    });
++    // Preserve genuine bytes even when a subsequent assertion fails.
++    if (original) |bytes| {
++        try std.testing.expect(bytes.len <= 65536);
++        const encoded = try a.alloc(u8, std.base64.standard.Encoder.calcSize(bytes.len));
++        std.debug.print("LN_ROW2300_CODEC_V1 bytes={d} base64={s}\n", .{bytes.len, std.base64.standard.Encoder.encode(encoded, bytes)});
++    }
++    if (original_error) |err| return err;
++    if (protected_error) |err| return err;
++    const bytes = original.?;
++    const stored = try codec.decodeAlloc(a, bytes, title, .language, .{ .code = "ln", .heading = "lingála" });
++    try std.testing.expectEqualSlices(u8, bytes, try codec.encodeAlloc(a, stored));
++    var visible: std.ArrayList(u8) = .empty;
++    var actions: usize = 0;
++    var literals: usize = 0;
++    var list_items: usize = 0;
++    var nonblank_blocks: usize = 0;
++    for (stored.entry.sections) |section| {
++        for (section.blocks) |block| {
++            if (block.kind == .list_item) list_items += 1;
++            if (block.spans.len != 0) nonblank_blocks += 1;
++            for (block.spans) |span| {
++                try visible.appendSlice(a, span.text);
++                if (span.kind == .link) {
++                    actions += 1;
++                    try std.testing.expectEqualStrings("Liarabi", span.target);
++                    try std.testing.expectEqualStrings("Liarabi", span.text);
++                }
++                const n = std.mem.count(u8, span.text, "[[ ]]");
++                if (n != 0) {
++                    try std.testing.expect(span.kind == .text);
++                    try std.testing.expectEqualStrings("", span.target);
++                    literals += n;
++                }
++            }
++        }
++    }
++    const text_b64 = try a.alloc(u8, std.base64.standard.Encoder.calcSize(visible.items.len));
++    const has_empty_template = std.mem.indexOf(u8, visible.items, "{{}}") != null;
++    const exact_tail = std.mem.endsWith(u8, visible.items, " () {{}} [1]");
++    std.debug.print("LN_ROW2300_STORED_V1 text_bytes={d} base64={s} actions={d} literal_pairs={d} empty_template_visible={} exact_tail={}\n", .{
++        visible.items.len, std.base64.standard.Encoder.encode(text_b64, visible.items), actions, literals, has_empty_template, exact_tail,
++    });
++    try std.testing.expectEqualSlices(u8, expected.?, bytes);
++    try std.testing.expect(original_report.literal_markup);
++    try std.testing.expect(original_report.missing_template);
++    try std.testing.expect(protected_report.missing_template);
++    try std.testing.expectEqual(@as(usize, 1), actions);
++    try std.testing.expectEqual(@as(usize, 1), literals);
++    try std.testing.expectEqual(@as(usize, 1), list_items);
++    try std.testing.expectEqual(@as(usize, 1), nonblank_blocks);
++    try std.testing.expect(std.mem.indexOf(u8, visible.items, "[malformed link]") == null);
++    try std.testing.expectEqualStrings("Liarabi: [[ ]] () {{}} [1]", visible.items);
++    std.debug.print("LN_ROW2300_PASS_V1 old_malformed_stored=true parity=true codec_roundtrip=true row_only=true\n", .{});
++}
++
++// New refusals for the exact empty-template branch; the prior failed dated row
++// is the integration positive. No existing healthy selector is selected.
++test "Lingala exact empty template keeps diagnosis and refuses borrowed contexts" {
++    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
++    defer arena.deinit();
++    const a = arena.allocator();
++    const clean = MissingText.untracked("{{}}");
++    var positive: Renderer = .{ .a = a, .context = .{} };
++    try std.testing.expect(try positive.emptyTemplateLiteral(clean, 0, 4, .{}));
++    try std.testing.expectEqual(@as(usize, 1), positive.spans.items.len);
++    const span = positive.spans.items[0];
++    try std.testing.expectEqualStrings("{{}}", span.text);
++    try std.testing.expect(span.kind == .text and span.provenance == .protected_literal);
++    try std.testing.expectEqualStrings("", span.target);
++    try std.testing.expectEqual(@as(usize, 1), positive.unresolved_templates);
++    try std.testing.expect(positive.fallbacks.missing_template and positive.fallbacks.literal_markup);
++    for ([_][]const u8{ "{{ }}", "{{|x}}", "{{named}}", "{{{x}}}", "{{}", "{}" }) |raw| {
++        var refused: Renderer = .{ .a = a, .context = .{} };
++        try std.testing.expect(!try refused.emptyTemplateLiteral(MissingText.untracked(raw), 0, raw.len, .{}));
++        try std.testing.expectEqual(@as(usize, 0), refused.spans.items.len);
++        try std.testing.expectEqual(@as(usize, 0), refused.unresolved_templates);
++        try std.testing.expect(!refused.fallbacks.missing_template and !refused.fallbacks.literal_markup);
++    }
++    var unknown = clean;
++    unknown.unknown = true;
++    var unbound: Renderer = .{ .a = a, .context = .{} };
++    try std.testing.expect(!try unbound.emptyTemplateLiteral(unknown, 0, 4, .{}));
++    try std.testing.expectEqual(@as(usize, 0), unbound.spans.items.len);
++    var lost = clean;
++    lost.lost_missing_range = true;
++    var lost_renderer: Renderer = .{ .a = a, .context = .{} };
++    try std.testing.expect(!try lost_renderer.emptyTemplateLiteral(lost, 0, 4, .{}));
++    try std.testing.expectEqual(@as(usize, 0), lost_renderer.spans.items.len);
++    var adjacent: Renderer = .{ .a = a, .context = .{} };
++    try std.testing.expect(!try adjacent.emptyTemplateLiteral(MissingText.untracked("{{{}}}"), 1, 5, .{}));
++    try std.testing.expect(!try adjacent.emptyTemplateLiteral(MissingText.untracked("{{}}}"), 0, 4, .{}));
++    try std.testing.expect(!try adjacent.emptyTemplateLiteral(MissingText.untracked("{{{}}"), 1, 5, .{}));
++    try std.testing.expectEqual(@as(usize, 0), adjacent.spans.items.len);
++    for ([_]Style{
++        .{ .provenance = .protected_literal },
++        .{ .kind = .link, .target = "Liarabi" },
++        .{ .missing_nonaction = true },
++        .{ .code = true },
++        .{ .preserve_whitespace = true },
++    }) |style| {
++        var refused: Renderer = .{ .a = a, .context = .{} };
++        try std.testing.expect(!try refused.emptyTemplateLiteral(clean, 0, 4, style));
++        try std.testing.expectEqual(@as(usize, 0), refused.spans.items.len);
++        try std.testing.expectEqual(@as(usize, 0), refused.unresolved_templates);
++    }
++    var nested: Renderer = .{ .a = a, .context = .{}, .in_template_literal_scope = true };
++    try std.testing.expect(!try nested.emptyTemplateLiteral(clean, 0, 4, .{}));
++    try std.testing.expectEqual(@as(usize, 0), nested.spans.items.len);
++    var bounds: Renderer = .{ .a = a, .context = .{} };
++    try std.testing.expect(!try bounds.emptyTemplateLiteral(clean, 1, 4, .{}));
++    try std.testing.expect(!try bounds.emptyTemplateLiteral(clean, 0, 5, .{}));
++    try std.testing.expect(!try bounds.emptyTemplateLiteral(clean, 4, 0, .{}));
++    try std.testing.expectEqual(@as(usize, 0), bounds.spans.items.len);
++
++    // Every range family uses half-open offsets around the same exact token.
++    // The bound below is populated but inert: only its Range coordinates are
++    // inspected here; these controls do not qualify generated-link issuance.
++    const source = "x{{}}y";
++    const inert_bound: generated_link.Bound = .{
++        .root = source, .start = 0, .end = 1,
++        .value = .{ .token = "x", .argument = "x", .target = "x", .label = "x" },
++    };
++    const Check = struct {
++        fn outcome(renderer: *const Renderer, accepted: bool) !void {
++            try std.testing.expectEqual(@as(usize, if (accepted) 1 else 0), renderer.spans.items.len);
++            try std.testing.expectEqual(@as(usize, if (accepted) 1 else 0), renderer.unresolved_templates);
++            try std.testing.expectEqual(accepted, renderer.fallbacks.missing_template);
++            try std.testing.expectEqual(accepted, renderer.fallbacks.literal_markup);
++            if (accepted) {
++                const literal = renderer.spans.items[0];
++                try std.testing.expectEqualStrings("{{}}", literal.text);
++                try std.testing.expect(literal.kind == .text and literal.provenance == .protected_literal);
++                try std.testing.expectEqualStrings("", literal.target);
++            }
++        }
++    };
++    const RangeCase = struct { start: u32, end: u32, accepted: bool };
++    const range_cases = [_]RangeCase{
++        .{ .start = 0, .end = 1, .accepted = true }, // touches left endpoint
++        .{ .start = 5, .end = 6, .accepted = true }, // touches right endpoint
++        .{ .start = 1, .end = 5, .accepted = false }, // exact token
++        .{ .start = 0, .end = 2, .accepted = false }, // overlaps left edge
++        .{ .start = 4, .end = 6, .accepted = false }, // overlaps right edge
++        .{ .start = 2, .end = 4, .accepted = false }, // contained interval
++        .{ .start = 0, .end = 6, .accepted = false }, // enclosing interval
++    };
++    for (range_cases) |range_case| {
++        const missing = [_]missing_dependency.Range{
++            .{ .start = range_case.start, .end = range_case.end, .occurrence = 1 },
++        };
++        const literal = [_]missing_dependency.LiteralRange{
++            .{ .start = range_case.start, .end = range_case.end },
++        };
++        const generated = [_]generated_link.Range{
++            .{ .start = range_case.start, .end = range_case.end, .bound = &inert_bound },
++        };
++        for ([_]MissingText{
++            .{ .bytes = source, .ranges = &missing },
++            .{ .bytes = source, .literal_curly_ranges = &literal },
++            .{ .bytes = source, .generated_links = &generated, .generated_source = source },
++        }) |tracked| {
++            var renderer: Renderer = .{ .a = a, .context = .{} };
++            try std.testing.expectEqual(range_case.accepted, try renderer.emptyTemplateLiteral(tracked, 1, 5, .{}));
++            try Check.outcome(&renderer, range_case.accepted);
++        }
++    }
++    // A preceding disjoint range must not hide an overlapping later range.
++    const later_missing = [_]missing_dependency.Range{
++        .{ .start = 0, .end = 1, .occurrence = 1 },
++        .{ .start = 4, .end = 5, .occurrence = 2 },
++    };
++    const later_literal = [_]missing_dependency.LiteralRange{
++        .{ .start = 0, .end = 1 }, .{ .start = 4, .end = 5 },
++    };
++    const later_generated = [_]generated_link.Range{
++        .{ .start = 0, .end = 1, .bound = &inert_bound },
++        .{ .start = 4, .end = 5, .bound = &inert_bound },
++    };
++    for ([_]MissingText{
++        .{ .bytes = source, .ranges = &later_missing },
++        .{ .bytes = source, .literal_curly_ranges = &later_literal },
++        .{ .bytes = source, .generated_links = &later_generated, .generated_source = source },
++    }) |tracked| {
++        var refused: Renderer = .{ .a = a, .context = .{} };
++        try std.testing.expect(!try refused.emptyTemplateLiteral(tracked, 1, 5, .{}));
++        try Check.outcome(&refused, false);
++    }
++    // Carrier presence alone neither marks this token borrowed nor grants a link.
++    var carrier: Renderer = .{ .a = a, .context = .{} };
++    try std.testing.expect(try carrier.emptyTemplateLiteral(.{ .bytes = source, .generated_source = source }, 1, 5, .{}));
++    try Check.outcome(&carrier, true);
++
++    // Isolate each previously untested style/context condition.
++    for ([_]Style{
++        .{ .kind = .external_link },
++        .{ .target = "Liarabi" },
++        .{ .self_link_target = "" },
++        .{ .self_link_target = "Liarabi" },
++        .{ .image = .{ .file = "File:Fixture.png" } },
++    }) |style| {
++        var refused: Renderer = .{ .a = a, .context = .{} };
++        try std.testing.expect(!try refused.emptyTemplateLiteral(clean, 0, 4, style));
++        try Check.outcome(&refused, false);
++    }
++    var probe: ?[]const u8 = "unchanged";
++    for ([_]Renderer{
++        .{ .a = a, .context = .{}, .body_link_target = "Liarabi" },
++        .{ .a = a, .context = .{}, .pre_block = true },
++        .{ .a = a, .context = .{}, .parsed_pre = true },
++        .{ .a = a, .context = .{}, .block_formatting = .{ .code = true } },
++        .{ .a = a, .context = .{}, .inline_image_attribute = true },
++        .{ .a = a, .context = .{}, .explicit_wiki_label = .{ .kind = .link, .target = "Liarabi" } },
++        .{ .a = a, .context = .{}, .navigation_target_probe = &probe },
++        .{ .a = a, .context = .{}, .in_reference = true },
++    }) |initial| {
++        var refused = initial;
++        try std.testing.expect(!try refused.emptyTemplateLiteral(clean, 0, 4, .{}));
++        try Check.outcome(&refused, false);
++        try std.testing.expectEqualStrings("unchanged", probe.?);
++    }
++    // Refusal must also preserve earlier output and already-earned diagnostics.
++    const prior_text = positive.spans.items[0].text;
++    try std.testing.expect(!try positive.emptyTemplateLiteral(.{ .bytes = source, .ranges = &later_missing }, 1, 5, .{}));
++    try Check.outcome(&positive, true);
++    try std.testing.expect(positive.spans.items[0].text.ptr == prior_text.ptr);
++    std.debug.print("LN_EMPTY_TEMPLATE_BOUNDARIES_V2 ranges=24 carrier=1 styles=5 contexts=8 prior_output=1\n", .{});
++    std.debug.print("LN_EMPTY_TEMPLATE_GUARDS_V1 literal=true diagnostic_preserved=true borrowed_refused=true\n", .{});
++}

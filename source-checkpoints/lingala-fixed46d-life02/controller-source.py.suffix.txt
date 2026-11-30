@@ -1,0 +1,536 @@
+CANDIDATE_SHA='9dc646a29ad8f26e84cac91510fbc11b2efd583ede419558823394f772e2d3ba'
+CHILD="\nimport os,sys,json,pathlib,time,hashlib,traceback,subprocess,tarfile,io,gzip,base64,re,signal\nR=pathlib.Path('/workspace/wikidict');OUT=pathlib.Path(sys.argv[1]);RAM=OUT/'ram';P=json.loads(gzip.decompress((OUT/'plan.json.gz').read_bytes()));M=1<<20\nassert P['selectors']==['Lingala dated setembe ar row joins original DPR5 and space-only pair', 'Lingala exact empty template keeps diagnosis and refuses borrowed contexts']\nos.chdir(R);os.environ.update(TMPDIR=str(RAM),ZIG_GLOBAL_CACHE_DIR=str(RAM/'global'),ZIG_LOCAL_CACHE_DIR=str(RAM/'local'),C_INCLUDE_PATH=str(R/'.tmp/toolchain/usr/include'),PYTHONDONTWRITEBYTECODE='1',LD_LIBRARY_PATH=str(R/'.tmp/toolchain/usr/lib/x86_64-linux-gnu'))\nos.sched_setaffinity(0,{P['cpu']})\nW=RAM/'reports'\ndef sha(p):\n with open(p,'rb') as f:\n  a=os.fstat(f.fileno());h=hashlib.file_digest(f,'sha256').hexdigest();b=os.fstat(f.fileno())\n assert (a.st_size,a.st_mtime_ns,a.st_ctime_ns)==(b.st_size,b.st_mtime_ns,b.st_ctime_ns),str(p)\n return {'bytes':b.st_size,'sha256':h}\ndef allocated(root):\n return root.stat().st_blocks*512+sum(p.lstat().st_blocks*512 for p in root.rglob('*') if p!=RAM and not p.is_relative_to(RAM) and p!=OUT/'source' and not p.is_relative_to(OUT/'source') and p!=OUT/'source.tar')\ndef put(p,b):\n if p.parent==OUT:\n  if p.exists():raise FileExistsError(str(p))\n  if allocated(OUT)+((len(b)+4095)//4096)*4096+65536>P['profile']['persistent_max']:raise RuntimeError('inclusive2MiB retention cap')\n with p.open('xb') as f:f.write(b);f.flush();os.fsync(f.fileno())\ndef save(p,x):put(p,(json.dumps(x,sort_keys=True,separators=(',',':'))+'\\n').encode())\nres={'schema':'ln-current46d.focused-native.child.v1','passed':False,'phases':[],'native_started':False,'compiler_invocations':0,'canonical_writes':0,'whole_edition':False,'selected':P['selectors'],'source_before':False,'source_after':False}\nres.update(failure_latched=False,secondary_failures=[],execution_passed=False,evidence_complete=False)\n\nclass ChildDeadline(TimeoutError):\n pass\ndef clock_expired(sig,frame):raise ChildDeadline('child lifecycle deadline')\ndef child_remaining(until):\n left=until-time.monotonic()\n if left<=0:raise ChildDeadline('child lifecycle deadline')\n return left\ndef child_arm(until):\n global _child_timer_deadline\n signal.setitimer(signal.ITIMER_REAL,child_remaining(until));_child_timer_deadline=until\ndef child_disarm():\n global _child_timer_deadline\n signal.setitimer(signal.ITIMER_REAL,0);_child_timer_deadline=None\ndef remember(label,e):\n res['passed']=False;res['failure_latched']=True\n row={'stage':label,'error':repr(e)[:2048]}\n if 'primary_failure' not in res:\n  res['primary_failure']=row;res['error']=row['error']\n elif len(res['secondary_failures'])<24:res['secondary_failures'].append(row)\n else:res['secondary_failure_overflow']=True\ndef final_attempt(label,fn):\n enclosing=globals().get('_child_timer_deadline')\n selected=P['work_deadline_monotonic']\n if enclosing is not None:selected=min(selected,enclosing)\n try:\n  child_arm(selected)\n  value=fn();child_remaining(selected)\n  return True,value\n except BaseException as e:\n  remember(label,e);return False,None\n finally:\n  try:\n   child_disarm()\n   if enclosing is not None:child_arm(enclosing)\n  except BaseException as e:\n   remember(label+'.enclosing_timer',e)\n   raise\ndef payload_put_once(p,body):\n # A prior completed payload survives a later metadata/RAM write failure.\n if p.exists():\n  actual=sha(p)\n  if actual!={'bytes':len(body),'sha256':hashlib.sha256(body).hexdigest()}:\n   raise RuntimeError('existing partial/mismatched payload retained; never overwritten')\n  return\n put(p,body)\n if sha(p)!={'bytes':len(body),'sha256':hashlib.sha256(body).hexdigest()}:\n  raise RuntimeError('payload readback mismatch')\ndef payload_json_once(p,obj):\n payload_put_once(p,(json.dumps(obj,sort_keys=True,separators=(',',':'))+'\\n').encode())\n\ndef phase(label,argv,seconds):\n remaining=P['deadline_monotonic']-time.monotonic()\n if remaining<=0:raise TimeoutError('native1800 deadline')\n stdout=W/(label+'.stdout');stderr=W/(label+'.stderr');guard=W/(label+'-guard.json')\n row={'label':label,'argv':argv,'exit':None};res['phases'].append(row);error=None\n boot=\"import os,sys; a=os.open(sys.argv[1],os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600); b=os.open(sys.argv[2],os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600); os.dup2(a,1); os.dup2(b,2); os.close(a); os.close(b); os.execv(sys.argv[3],sys.argv[3:])\"\n print(json.dumps({'event':'phase','label':label,'unix':time.time()}),flush=True)\n try:\n  row['exit']=limits.supervise_watchdog(argv=['-c',boot,str(stdout),str(stderr),*argv],report_path=guard,wall_seconds=min(seconds,remaining),memory_limit_bytes=P['profile']['process_memory'],address_space_limit_bytes=P['profile']['address_space'],max_tasks=P['profile']['tasks'],max_cpus=1,max_open_files=512,disk_paths=[R],disk_floor_bytes=P['profile']['floor'])\n except BaseException as e:\n  error=e;remember(label+'.supervision',e);row['exception']=repr(e);row['traceback']=traceback.format_exc()\n finally:\n  row['evidence_errors']=[]\n  try:\n   g=json.loads(guard.read_text());row['guard']=g;res['native_started']|=g.get('runtime_started',False)\n   row['cleanup']=g.get('cleanup_complete') is True\n  except BaseException as e:row['evidence_errors'].append('guard '+repr(e))\n  for name,p in [('stdout',stdout),('stderr',stderr)]:\n   try:row[name]=sha(p)\n   except BaseException as e:row['evidence_errors'].append(name+' '+repr(e))\n  try:save(W/(label+'-phase.json'),row)\n  except BaseException as e:\n   remember(label+'.phase_report',e)\n   if error is None:error=e\n  print(json.dumps({'event':'phase_return','label':label,'exit':row['exit'],'exception':row.get('exception'),'cleanup':row.get('cleanup')}),flush=True)\n if error:raise error\n if row['evidence_errors'] or not row.get('cleanup'):raise RuntimeError('phase cleanup/evidence incomplete')\n return row['exit']\ndef capture_payload(label):\n raw=(W/(label+'.stderr')).read_bytes()\n matches=re.findall(rb'^LN_ROW2300_CODEC_V1 bytes=([0-9]+) base64=([A-Za-z0-9+/=]+)$',raw,re.M)\n if len(matches)>1:raise ValueError('duplicate native payload marker')\n records=[line.decode('utf-8','strict') for line in raw.splitlines() if line.startswith(b'LN_ROW2300_')]\n if not matches:return {'present':False,'reason':'new native selector emitted no successful original-case codec payload'}\n declared,encoded=matches[0];body=base64.b64decode(encoded,validate=True)\n if len(body)!=int(declared) or not 4<=len(body)<=65536 or not body.startswith(b'DPR'):raise ValueError('invalid native payload marker')\n out=OUT/'actual-codec-payload.bin'\n payload_put_once(out,body)\n p={'present':True,'path':str(out),**sha(out),'origin':'actual selected Encoder stderr marker','stored_not_synthesized':True}\n # Record the verified durable payload before any later optional RAM operation.\n res['payload']=p\n payload_json_once(OUT/'actual-codec-payload.json',p)\n for name,fn in [\n  ('RAM payload',lambda:payload_put_once(W/'original-case.dpr',body)),\n  ('RAM payload markers',lambda:payload_json_once(W/'payload-markers.json',{'lines':records,'native_codec_payload_present':True}))]:\n  try:fn()\n  except BaseException as e:remember(name,e)\n return p\ndef posts():\n bad=[]\n for x in P['source_manifest']:\n  v=sha(R/x['path'])\n  if v!={k:x[k] for k in ('bytes','sha256')}:bad.append(x['path'])\n return bad\ndef collect_child_archive():\n files=sorted(x for x in W.rglob('*') if x.is_file());total=sum(x.stat().st_size for x in files)\n assert total<=20*M,('evidence-uncompressed-bound',total)\n buf=io.BytesIO()\n with tarfile.open(fileobj=buf,mode='w:xz',preset=1) as t:\n  for p in files:\n   body=p.read_bytes();info=tarfile.TarInfo(p.relative_to(W).as_posix());info.size=len(body);info.mode=0o444;info.mtime=0;t.addfile(info,io.BytesIO(body))\n packed=buf.getvalue();assert len(packed)<=768*1024,('evidence-compressed-bound',len(packed))\n with tarfile.open(fileobj=io.BytesIO(packed),mode='r|xz') as t:\n  for m in t:\n   body=t.extractfile(m).read();assert body==(W/m.name).read_bytes()\n disk=os.statvfs(R);available=disk.f_bavail*disk.f_frsize\n assert available>=P['profile']['floor']+P['profile']['peer']+len(packed)+65536,(available,len(packed))\n dst=OUT/'evidence-current46d-cdd5.tar.xz';put(dst,packed)\n assert sha(dst)=={'bytes':len(packed),'sha256':hashlib.sha256(packed).hexdigest()}\n return {'path':str(dst),**sha(dst),'members':len(files),'reopened_all':True}\n\ndef retain_child_result():\n body=(json.dumps(res,sort_keys=True,separators=(',',':'))+'\\n').encode()\n put(OUT/'child-result.json',body)\n assert sha(OUT/'child-result.json')=={'bytes':len(body),'sha256':hashlib.sha256(body).hexdigest()}\n return {'bytes':len(body),'sha256':hashlib.sha256(body).hexdigest()}\ndef retain_child_diagnostic(name):\n body=json.dumps(res,sort_keys=True).encode();assert len(body)<=128*1024\n put(OUT/name,body)\ndef finalize_child():\n child_disarm()\n # Probe failure is itself contained and cannot bypass other retention attempts.\n ok,present=final_attempt('case1 stderr probe',lambda:(W/'case1.stderr').exists())\n if ok and present:final_attempt('payload capture/recovery',lambda:capture_payload('case1'))\n ok,bad=final_attempt('source posts',posts)\n res['source_after']=ok and not bad;res['source_changed']=bad if ok else None\n if not res['source_after']:remember('source posts',RuntimeError('source equality unavailable/false'))\n ok,used=final_attempt('tmpfs usage',lambda:os.statvfs(RAM).f_frsize*(os.statvfs(RAM).f_blocks-os.statvfs(RAM).f_bfree))\n res['tmpfs_used_final']=used\n res['passed']=False;res['aggregate_pass_candidate']=False\n res['receipt_status']='PROVISIONAL_BEFORE_ARCHIVE_AND_AGGREGATE'\n final_attempt('RAM child report',lambda:save(W/'child-result.json',res))\n final_attempt('RAM source manifest',lambda:save(W/'source-manifest.json',{'schema':'ln-current46d.test-successor.source-manifest.v1','head':P['head'],'files':P['source_manifest']}))\n ok,arc=final_attempt('archive',collect_child_archive)\n if ok:res['archive']=arc;res['evidence_complete']=True\n if not ok or res['failure_latched']:\n  final_attempt('durable diagnostic',lambda:retain_child_diagnostic('archive-failure.json'))\n  for label in ('compile','discovery','case1','case2'):\n   def window(label=label):\n    p=W/(label+'.stderr')\n    if p.exists():\n     b=p.read_bytes()\n     save(OUT/(label+'-failure-window.json'),{'bytes':len(b),'sha256':hashlib.sha256(b).hexdigest(),'head_b64':base64.b64encode(b[:8192]).decode(),'tail_b64':base64.b64encode(b[-2048:]).decode(),'truncated':len(b)>10240})\n   final_attempt(label+'.durable window',window)\n res['ephemeral_native_ELF']='not retained; no future raw borrower'\n res['aggregate_pass_candidate']=bool(res['execution_passed'] and res['source_after'] and res['evidence_complete'] and not res['failure_latched'])\n res['receipt_status']='PROVISIONAL_REQUIRES_GUARDED_CHILD_EXIT0'\n res['passed']=False\n ok,_=final_attempt('durable child result',retain_child_result)\n return 0 if ok and res['aggregate_pass_candidate'] and not res['failure_latched'] else 1\n\nsignal.signal(signal.SIGALRM,clock_expired)\ntry:\n child_arm(P['deadline_monotonic'])\n sys.path.insert(0,str(R/'compiler/tools'));import native_qualification as nq;import build_resource_limits as limits\n W.mkdir()\n assert os.statvfs(RAM).f_blocks*os.statvfs(RAM).f_frsize==P['profile']['cache_cap']\n bad=posts();assert not bad,bad;res['source_before']=True\n report=W/'cache-artifacts.json';zig=P['toolpins'][0]['path']\n args=[zig,'build','prepare-tests','--search-prefix',str(R/'.tmp/toolchain/usr'),'--cache-dir',str(RAM/'local'),'-j1','-Dtest-optimize=debug','-Dprepare-test-group=encoder','-Dprepare-test-error-tracing=true','-Dprepare-test-strip=true',*['-Dprepare-test-filter='+x for x in P['selectors']]]\n command=nq.test_cache_report_command(args,report=report,recorder=R/'compiler/tools/native_qualification.py',context={'family':'prepare','scope':'LN-current46d-cdd5-changed-row2300-and-refusal-guards','cache_local':str(RAM/'local')})\n res['compiler_invocations']=1\n if phase('compile',command,1500):raise RuntimeError('focused Encoder compile failed')\n art=json.loads(report.read_text())['artifacts'];assert len(art)==1 and art[0]['group']=='encoder',art\n exe=pathlib.Path(art[0]['path']);assert exe.resolve().is_relative_to(RAM.resolve());res['artifact']={'path':str(exe),**sha(exe)}\n if phase('discovery',[str(exe),'--dict-list-tests'],30):raise RuntimeError('discovery failed')\n names=json.loads((W/'discovery.stdout').read_text())['tests'];mapping={s:[n for n in names if n.endswith('.test.'+s)] for s in P['selectors']}\n assert all(len(x)==1 for x in mapping.values()),names\n selected={x[0] for x in mapping.values()};other=[x for x in names if x not in selected]\n assert other==['root.test.encoder root imports bundle-time presentation modules'] and len(names)==len(selected)+1,other\n res['discovery']={'selected':mapping,'root_discovery_only':other};res['outcomes']=[]\n for i,s in enumerate(P['selectors']):\n  rc=phase('case'+str(i+1),[str(exe),'--dict-run-test',mapping[s][0]],180)\n  res['outcomes'].append({'selector':s,'exit':rc,'passed':rc==0})\n  if s==P['selectors'][0]:res['payload']=capture_payload('case'+str(i+1))\n assert sha(exe)=={k:res['artifact'][k] for k in ('bytes','sha256')}\n res['execution_passed']=all(x['passed'] for x in res['outcomes']) and bool(res.get('payload',{}).get('present'))\nexcept BaseException as e:\n child_disarm();remember('execution',e);res['traceback']=traceback.format_exc()[-16384:]\nfinally:\n child_status=1\n try:\n  child_status=finalize_child()\n except BaseException as e:\n  child_disarm();remember('unexpected child finalization',e)\n  try:final_attempt('last durable diagnostic',lambda:retain_child_diagnostic('child-finalization-failure.json'))\n  except BaseException:pass\n finally:\n  # Parent's actual guard exit/report joins this provisional aggregate.\n  # Avoid any terminal print or buffered interpreter shutdown.\n  os._exit(child_status)\n"
+SUPERVISOR="# Pinned namespace supervisor: normal cleanup evidence covers stage and child.\n# All files below are private, charged inside existing hard RAM/durable limits.\nimport os,sys,json,gzip,hashlib,pathlib,tarfile,signal,time\nO=pathlib.Path(sys.argv[1]);RAM=O/'ram'\nP=json.loads(gzip.decompress((O/'plan.json.gz').read_bytes()))\nB=P['namespace_supervision'];END=B['receipt_deadline_monotonic']\ndef expired(sig,frame):raise TimeoutError('namespace supervisor evidence deadline')\nsignal.signal(signal.SIGALRM,expired)\ndef arm():\n left=END-time.monotonic()\n if left<=0:raise TimeoutError('namespace supervisor evidence deadline')\n signal.setitimer(signal.ITIMER_REAL,left)\narm();os.environ['PYTHONDONTWRITEBYTECODE']='1'\ndef pin_bytes(b):return {'bytes':len(b),'sha256':hashlib.sha256(b).hexdigest()}\ndef read(p,limit):\n with p.open('rb') as f:\n  before=os.fstat(f.fileno());b=f.read(limit+1);after=os.fstat(f.fileno())\n assert len(b)<=limit\n identity=lambda s:(s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns)\n assert identity(before)==identity(after)==identity(p.stat())\n return b\ndef allocated():\n total=O.stat().st_blocks*512\n for p in O.rglob('*'):\n  if p==RAM or p.is_relative_to(RAM) or p==O/'source' or p.is_relative_to(O/'source') or p==O/'source.tar':continue\n  total+=p.lstat().st_blocks*512\n return total\ndef put(name,b):\n arm()\n if allocated()+((len(b)+4095)//4096)*4096+65536>P['profile']['persistent_max']:\n  raise RuntimeError('inclusive2MiB namespace evidence retention refusal')\n v=os.statvfs(O)\n assert v.f_bavail*v.f_frsize>=P['profile']['floor']+P['profile']['peer']+((len(b)+4095)//4096)*4096+65536\n p=O/name\n with p.open('xb') as f:f.write(b);f.flush();os.fsync(f.fileno())\n assert read(p,len(b))==b\n if time.monotonic()>END:raise TimeoutError('namespace evidence write exceeded deadline')\n return {'path':str(p),**pin_bytes(b)}\ndef birth_self():\n raw=pathlib.Path('/proc/self/stat').read_text()\n return int(raw[raw.rfind(')')+2:].split()[19])\nexpected=B['helper_pins']\nassert set(expected)=={'build_resource_limits.py','build_disk_limits.py','build_watchdog_guardian.py'}\nassert expected['build_resource_limits.py']['bytes']==66948\nassert expected['build_resource_limits.py']['sha256']=='7e5f28987eb31ab030eed0eff1c89012fcb88ab12b0741457849dc2a82e1f5a4'\nassert expected['build_watchdog_guardian.py']['bytes']==8044\nassert expected['build_watchdog_guardian.py']['sha256']=='1bf22d16f74f42f71f176a5c02a7842ff8afe2b9a5db604d9b0483d521fea1f0'\nroot=RAM/'namespace-guard-helpers';reports=RAM/'namespace-guard-reports'\nroot.mkdir();reports.mkdir()\nreceipt={'schema':'ln.namespace-normal-supervision.v1','passed':False,\n         'cleanup_complete':False,'retention_complete':False,'source_posts':False,\n         'receipt_status':'PROVISIONAL_REQUIRES_SUPERVISOR_EXIT0','aggregate_pass_candidate':False,\n         'supervisor':{'pid':os.getpid(),'birth':birth_self()},\n         'helper_pins':expected,'errors':[],'guard_call_completed':False}\nrc=None\ntry:\n assert pin_bytes(read(pathlib.Path(__file__),131072))==B['supervisor_source_pin']\n receipt['supervisor_source_pin']=B['supervisor_source_pin']\n # Full sealed-source digest before any helper import. Import dependencies use\n # only this new private directory; the unchanged Guardian resolves beside it.\n with (O/'source.tar').open('rb') as f:\n  assert os.fstat(f.fileno()).st_size==P['source_tar']['bytes']\n  assert hashlib.file_digest(f,'sha256').hexdigest()==P['source_tar']['sha256']\n  f.seek(0);seen=set()\n  with tarfile.open(fileobj=f,mode='r|') as arc:\n   for m in arc:\n    prefix='compiler/tools/'\n    if not m.name.startswith(prefix):continue\n    name=m.name[len(prefix):]\n    if name not in expected:continue\n    assert name not in seen and m.isfile() and not m.pax_headers\n    entry=expected[name];assert m.size==entry['bytes']\n    b=arc.extractfile(m).read(entry['bytes']+1)\n    assert pin_bytes(b)=={k:entry[k] for k in ('bytes','sha256')}\n    with (root/name).open('xb') as out:out.write(b)\n    (root/name).chmod(0o444);seen.add(name)\n  assert seen==set(expected)\n root.chmod(0o555)\n sys.path.insert(0,str(root))\n import build_resource_limits as limits\n assert pathlib.Path(limits.__file__).resolve()==(root/'build_resource_limits.py').resolve()\n # The thirty-second Guardian cleanup allowance is inside the existing\n # total lifecycle. No resource limit, affinity, priority or floor is raised.\n wall=B['guard_work_deadline_monotonic']-time.monotonic()\n if wall<=0:raise TimeoutError('namespace guard work budget exhausted')\n try:\n  rc=limits.supervise_watchdog(\n   argv=['-B',str(O/'source-stage.py'),str(O)],\n   report_path=reports/'namespace-guard.json',wall_seconds=wall,\n   memory_limit_bytes=P['profile']['process_memory'],\n   address_space_limit_bytes=P['profile']['address_space'],\n   max_tasks=P['profile']['tasks'],max_cpus=P['profile']['cpu_count'],\n   max_open_files=512,disk_paths=[O],disk_floor_bytes=P['profile']['floor'])\n except BaseException as e:receipt['errors'].append({'stage':'namespace guard','error':repr(e)[:2048]})\n finally:receipt['guard_call_completed']=True\nexcept BaseException as e:receipt['errors'].append({'stage':'namespace bootstrap','error':repr(e)[:2048]})\nfinally:\n # Failures are independent: retain complete reports when available, and\n # retain a bounded refusal receipt even if a prior report or postcheck fails.\n try:\n  receipt['source_posts']=all(pin_bytes(read(root/n,entry['bytes']))=={k:entry[k] for k in ('bytes','sha256')} for n,entry in expected.items()) and pin_bytes(read(pathlib.Path(__file__),131072))==B['supervisor_source_pin']\n except BaseException as e:receipt['errors'].append({'stage':'helper posts','error':repr(e)[:2048]})\n guard=guardian=None\n for name in ('namespace-guard.json','namespace-guard-guardian.json','namespace-guard-guardian.log'):\n  try:\n   raw=read(reports/name,131072)\n   if name.endswith('.json'):\n    value=json.loads(raw)\n    if name=='namespace-guard.json':guard=value\n    else:guardian=value\n   receipt[name]=put(name,raw)\n  except BaseException as e:receipt['errors'].append({'stage':name,'error':repr(e)[:2048]})\n try:\n  assert isinstance(guard,dict) and isinstance(guardian,dict)\n  assert guard['mode']=='watchdog' and guard['runtime_started'] is True\n  assert guard['cleanup_scope']=='watchdog_owned_processes'\n  assert guard['cleanup_complete'] is True and guard['guardian_exit_status']==0\n  assert guardian['reason']=='normal_done' and guardian['status'] in ('disarmed','owned_session_gone')\n  assert not guardian.get('remaining')\n  assert guardian['root_pid']==guard['child_pid']\n  assert guardian['root_start']==guard['child_start_time_ticks']\n  assert guardian['guardian_pid']==guard['guardian_pid']\n  assert guardian['supervisor_pid']==receipt['supervisor']['pid']\n  assert guardian['supervisor_start']==receipt['supervisor']['birth']\n  assert guard['memory_limit_bytes']==P['profile']['process_memory']\n  assert guard['address_space_limit_bytes']==P['profile']['address_space']\n  assert guard['max_tasks']==P['profile']['tasks'] and guard['max_cpus']==P['profile']['cpu_count']\n  assert guard['disk_floor_bytes']==P['profile']['floor']\n  receipt['cleanup_complete']=bool(receipt['guard_call_completed'] and receipt['source_posts'])\n except BaseException as e:receipt['errors'].append({'stage':'normal cleanup join','error':repr(e)[:2048]})\n receipt['guard_returncode']=rc\n receipt['retention_complete']=all(n in receipt for n in ('namespace-guard.json','namespace-guard-guardian.json','namespace-guard-guardian.log'))\n receipt['aggregate_pass_candidate']=bool(rc==0 and guard and guard.get('termination_reason')=='child_exit' and guard.get('child_exit_status')==0 and receipt['cleanup_complete'] and receipt['retention_complete'] and not receipt['errors'])\n try:\n  put('namespace-supervision.json',(json.dumps(receipt,sort_keys=True,separators=(',',':'))+'\\n').encode())\n except BaseException:receipt['aggregate_pass_candidate']=False\n signal.setitimer(signal.ITIMER_REAL,0)\n # Reports carry the outcome. No buffered terminal output is required here.\n os._exit(0 if receipt['aggregate_pass_candidate'] else 1)\n"
+import json
+TOOLPINS=json.loads('[{"bytes": 185514480, "name": "zig", "path": "/home/agent/.local/share/zig/zig-x86_64-linux-0.17.0/zig", "sha256": "7c61539af19fa4082c94848f1c2b57b89e76dc6cfd5bd4c57764c3caf8f82272"}, {"bytes": 80248, "name": "bwrap", "path": "/usr/bin/bwrap", "sha256": "573236e5328ac2ebb08f59ae3a9805b4f8d12bdef14be8af4450d5463294985f"}, {"bytes": 30894944, "name": "python3", "path": "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3.12", "sha256": "fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7"}, {"bytes": 777864, "name": "readelf", "path": "/usr/bin/x86_64-linux-gnu-readelf", "sha256": "4a387d80a70e6e97ef940a666fab59d5c38e7cf19ff907192fa983cb8505a7de"}]')
+RUNTIME=json.loads('[{"bytes": 366464, "path": "/workspace/wikidict/.tmp/toolchain/usr/lib/x86_64-linux-gnu/libutf8proc.so.3", "sha256": "f772cc6dfe69b42fcf98cbc1a0f744d14cc7efcd10bfc177dc9af1f430a64615"}, {"bytes": 1992752, "path": "/workspace/wikidict/.tmp/toolchain/usr/lib/x86_64-linux-gnu/libunistring.so.5", "sha256": "ba7a4afb4b6f823d64ebe324416e182cd42a981dba049e3ddcfa1c9af03cb7f3"}, {"bytes": 1995216, "path": "/usr/lib/x86_64-linux-gnu/libc.so.6", "sha256": "9792e3cbb541c8f44c7acf5f14f4022ea62998ecc787d326bed4d8b6547dfd92"}, {"bytes": 225672, "path": "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", "sha256": "c8438e4fde1934e61c88311633f00949ff645d5c04cdb8671fa3d78164d2f307"}]')
+import os,sys,pathlib,time,json,hashlib,gzip,base64,subprocess,fcntl,signal,traceback,resource,tarfile,io,selectors as selectors_io,select as select_io
+if '_source' not in globals(): _source=pathlib.Path(__file__).read_text()
+resource.setrlimit(resource.RLIMIT_AS,(512<<20,8<<30));resource.setrlimit(resource.RLIMIT_CPU,(1200,1800))
+R=pathlib.Path('/workspace/wikidict');OUT=R/'.tmp/a2-ln-whole-source-fidelity01/calendar-empty-template-46d-cdd5-life02';RAM=OUT/'ram';SOURCE=OUT/'source';M=1<<20
+os.chdir(R);os.environ['PYTHONDONTWRITEBYTECODE']='1';os.environ['TMPDIR']=str(R/'.tmp');os.environ['GIT_NO_LAZY_FETCH']='1';os.environ['GIT_OPTIONAL_LOCKS']='0'
+GIT=['git','--no-replace-objects','-c','protocol.allow=never','-c','protocol.file.allow=never']
+assert not sys.flags.optimize,'explicit proof conditions require nonoptimized controller'
+candidate_raw=base64.b64decode(CANDIDATE);assert hashlib.sha256(candidate_raw).hexdigest()==CANDIDATE_SHA
+candidate=json.loads(gzip.decompress(candidate_raw));HEAD=candidate['head']
+profile={'process_memory':2560*M,'cache_cap':512*M,'source_two_copy_bound':512*M,'controller_memory':256*M,'reserve':512*M,'memory_required':4352*M,'address_space':8*(1<<30),'tasks':160,'cpu_count':1,'wall_seconds':1800,'queue_seconds':1800,'floor':512*M,'peer':8*M,'persistent_max':2*M,'disk_required':522*M}
+assert profile['memory_required']==sum(profile[k] for k in ['process_memory','cache_cap','source_two_copy_bound','controller_memory','reserve'])
+selectors=candidate['selectors'];assert selectors==['Lingala dated setembe ar row joins original DPR5 and space-only pair', 'Lingala exact empty template keeps diagnosis and refuses borrowed contexts']
+def sha(p):
+ with open(p,'rb') as f:
+  a=os.fstat(f.fileno());h=hashlib.file_digest(f,'sha256').hexdigest();b=os.fstat(f.fileno())
+ assert (a.st_dev,a.st_ino,a.st_size,a.st_mtime_ns,a.st_ctime_ns,a.st_nlink)==(b.st_dev,b.st_ino,b.st_size,b.st_mtime_ns,b.st_ctime_ns,b.st_nlink),str(p)
+ return {'bytes':b.st_size,'sha256':h}
+def allocated():
+ if not OUT.exists():return 0
+ return OUT.stat().st_blocks*512+sum(p.lstat().st_blocks*512 for p in OUT.rglob('*'))
+def put(p,b,close_reserve=65536):
+ if not root_owned:raise RuntimeError('output root not exclusively owned')
+ if p.exists():raise FileExistsError(str(p))
+ if allocated()+((len(b)+4095)//4096)*4096+close_reserve>profile['persistent_max']:raise RuntimeError('inclusive2MiB persistent cap')
+ with p.open('xb') as f:f.write(b);f.flush();os.fsync(f.fileno())
+def save(p,x,close_reserve=65536):put(p,(json.dumps(x,sort_keys=True,separators=(',',':'))+'\n').encode(),close_reserve)
+def psi():
+ try:return {'value':pathlib.Path('/proc/pressure/memory').read_text(),'error':None}
+ except (OSError,ValueError) as e:return {'value':None,'status':'UNAVAILABLE','error':repr(e)}
+
+def birth(pid):return int(pathlib.Path('/proc',str(pid),'stat').read_text().rsplit(')',1)[1].split()[19])
+def sample():
+ h=int(next(x.split()[1] for x in pathlib.Path('/proc/meminfo').read_text().splitlines() if x.startswith('MemAvailable:')))*1024
+ cg=pathlib.Path('/sys/fs/cgroup');mx=(cg/'memory.max').read_text().strip();cur=int((cg/'memory.current').read_text());raw=h if mx=='max' else int(mx)-cur
+ bs={k:int(v) for k,v in (l.split() for l in (cg/'memory.stat').read_text().splitlines())};ex=sum(bs.get(k,0) for k in ('shmem','file_mapped','file_dirty','file_writeback'));cl=max(0,bs.get('file',0)-ex);cold=min(cl,max(0,bs.get('inactive_file',0)-ex));credit=cold+(cl-cold)//2
+ v=os.statvfs(R);pm=(cg/'pids.max').read_text().strip();pt=None if pm=='max' else int(pm)-int((cg/'pids.current').read_text())
+ return dict(unix=time.time(),psi=psi(),host=h,memory_max=mx,memory_current=cur,raw=raw,buckets={k:bs.get(k,0) for k in ('file','shmem','file_mapped','file_dirty','file_writeback','inactive_file')},excluded=ex,clean=cl,cold=cold,credit=credit,effective=min(h,raw+credit),disk=v.f_bavail*v.f_frsize,tasks_headroom=pt,method='parent-working-set-clean-file-v1')
+st={'schema':'ln-current46d.focused-native.controller.v1','pid':os.getpid(),'birth':birth(os.getpid()),'head':HEAD,'profile':profile,'admitted':False,'passed':False,'native_remaining':0,'queue_remaining':True,'source_holds':0,'outside_future':0,'canonical_writes':0,'compiler_invocations':0,'samples':[]}
+st['prior_native16']=candidate['prior_failures'];st['prior_native06']={'scope':'measured harness basis only; old selector MUST NOT RUN','controller_sha256':'5c00a1ed8a3106ef8f853afde3380466644668e9370ab9e110ec83d1b6e6152c'}
+st['peer_basis']='fixed conservative8MiB unknown reserve, not named owner absence or returned credit';st['outside_future']=0
+print(json.dumps({'event':'LN46D_CREATED','pid':st['pid'],'birth':st['birth'],'root':str(OUT),'head':HEAD,'candidate_sha256':CANDIDATE_SHA,'profile':profile,'no_canonical_freeze':True}),flush=True)
+
+class LifecycleDeadline(TimeoutError):
+ pass
+def remaining(until):
+ left=until-time.monotonic()
+ if left<=0:raise LifecycleDeadline('absolute lifecycle deadline')
+ return left
+def deadline_signal(sig,frame):
+ raise LifecycleDeadline('absolute lifecycle deadline')
+def arm(until):
+ global _timer_deadline
+ left=remaining(until)
+ signal.setitimer(signal.ITIMER_REAL,left);_timer_deadline=until
+def disarm():
+ global _timer_deadline
+ signal.setitimer(signal.ITIMER_REAL,0);_timer_deadline=None
+def failure(label,error):
+ st['passed']=False;st['failure_latched']=True
+ row={'stage':label,'error':repr(error)[:2048]}
+ if 'primary_failure' not in st:st['primary_failure']=row
+ elif len(st['secondary_failures'])<24:st['secondary_failures'].append(row)
+ else:st['secondary_failure_overflow']=True
+def attempt(label,fn,until):
+ enclosing=globals().get('_timer_deadline')
+ selected=min(until,enclosing) if enclosing is not None else until
+ try:
+  arm(selected)
+  value=fn();remaining(selected)
+  return True,value
+ except BaseException as e:
+  failure(label,e)
+  return False,None
+ finally:
+  # An inner operation cannot remove or extend its caller's absolute alarm.
+  # Restoring an expired parent raises immediately; sticky primary is retained.
+  try:
+   disarm()
+   if enclosing is not None:arm(enclosing)
+  except BaseException as e:
+   failure(label+'.enclosing_timer',e)
+   raise
+def own(label,argv,**kw):
+ st['launch_in_progress']=label;st['outside_future']=None;st['future_writers']=None
+ p=subprocess.Popen(argv,**kw)
+ owned.append((label,p));st['launch_in_progress']=None
+ return p
+def cleanup_handles(until):
+ # Every signal and wait is a method on a returned, still-owned Popen handle.
+ rows=[]
+ for label,p in owned:
+  row={'label':label,'pid':p.pid,'reaped':False};rows.append(row)
+  ok,rc=attempt(label+'.poll',p.poll,until)
+  if ok and rc is not None:row.update(reaped=True,exit=rc)
+  elif ok:
+   ok,_=attempt(label+'.terminate',p.terminate,until);row['terminate_attempted']=ok
+ grace=min(until,time.monotonic()+5)
+ for row,(_,p) in zip(rows,owned):
+  if not row['reaped']:
+   try:
+    rc=p.wait(timeout=remaining(grace));row.update(reaped=True,exit=rc)
+   except subprocess.TimeoutExpired:pass
+   except LifecycleDeadline:pass
+   except BaseException as e:failure(row['label']+'.grace_wait',e)
+ for row,(_,p) in zip(rows,owned):
+  if not row['reaped']:
+   ok,_=attempt(row['label']+'.kill',p.kill,until);row['kill_attempted']=ok
+ for row,(_,p) in zip(rows,owned):
+  if not row['reaped']:
+   ok,rc=attempt(row['label']+'.reap',lambda p=p:p.wait(timeout=remaining(until)),until)
+   if ok:row.update(reaped=True,exit=rc)
+  for name in ('stdin','stdout','stderr'):
+   pipe=getattr(p,name,None)
+   if pipe is not None and not pipe.closed:
+    attempt(row['label']+'.close.'+name,pipe.close,until)
+ st['owned_handles']=rows
+ return all(r['reaped'] for r in rows)
+def pump(p,until):
+ # Capture the primary fault before independently closing selector resources.
+ streams={k:{'head':b'','tail':b'','bytes':0,'hash':hashlib.sha256(),'eof':False,'error':None}
+          for k in ('namespace.stdout','namespace.stderr')}
+ st['_streams']=streams
+ mux=None;primary=None;result=None
+ try:
+  mux=selectors_io.DefaultSelector()
+  for label,pipe in (('namespace.stdout',p.stdout),('namespace.stderr',p.stderr)):
+   os.set_blocking(pipe.fileno(),False);mux.register(pipe,selectors_io.EVENT_READ,label)
+  while mux.get_map():
+   for key,_ in mux.select(timeout=min(.25,remaining(until))):
+    row=streams[key.data]
+    try:b=os.read(key.fileobj.fileno(),8192)
+    except BlockingIOError:continue
+    except BaseException as e:row['error']=repr(e)[:2048];raise
+    if not b:
+     row['eof']=True;mux.unregister(key.fileobj);continue
+    row['hash'].update(b);row['bytes']+=len(b)
+    if len(row['head'])<24576:row['head']+=b[:24576-len(row['head'])]
+    row['tail']=(row['tail']+b)[-8192:]
+  result=p.wait(timeout=remaining(until))
+ except BaseException as e:
+  primary=e;failure('namespace pump',e)
+ finally:
+  if mux is not None:
+   try:mux.close()
+   except BaseException as e:
+    failure('namespace selector close',e)
+    if primary is None:primary=e
+ if primary is not None:raise primary
+ return result
+def retain_streams(until):
+ streams=st.pop('_streams',{})
+ st['namespace_log_windows']={}
+ for label,row in streams.items():
+  n=row['bytes'];head=row['head'];tail=row['tail']
+  body=head+tail if n>32768 else head+tail[max(0,len(head)-(n-len(tail))):]
+  info={k:row[k] for k in ('bytes','eof','error')}
+  info.update(sha256=row['hash'].hexdigest(),retained_bytes=len(body),truncated=n>32768,head_limit=24576,tail_limit=8192)
+  st['namespace_log_windows'][label]=info
+  if not row['eof'] or row['error']:failure(label+'.incomplete',RuntimeError('required pipe EOF/read success missing'))
+  if root_owned:attempt(label+'.retain',lambda label=label,body=body:put(OUT/label,body),until)
+ if proc is not None and set(streams)!= {'namespace.stdout','namespace.stderr'}:
+  failure('stream_set',RuntimeError('required streams missing'))
+def finish_posts(until):
+ groups=[('runtime_posts',TOOLPINS+RUNTIME),('input_posts',[candidate['dated_source'],candidate['old_payload']['zip']])]
+ for name,pins in groups:
+  st[name]=[]
+  for pin in pins:
+   ok,actual=attempt(name+':'+pin['path'],lambda pin=pin:sha(pin['path']),until)
+   equal=ok and actual=={k:pin[k] for k in ('bytes','sha256')}
+   st[name].append({'path':pin['path'],'equal':equal,'actual':actual})
+   if not equal:failure(name,RuntimeError('pin mismatch or unavailable'))
+ st['operator_posts']=[]
+ for name,body in [('controller-source.py',_source.encode()),('child.py',CHILD.encode()),('source-stage.py',STAGE.encode()),('namespace-supervisor.py',SUPERVISOR.encode()),('candidate.json.gz',candidate_raw)]:
+  ok,actual=attempt('operator_post:'+name,lambda name=name:sha(OUT/name),until)
+  equal=ok and actual=={'bytes':len(body),'sha256':hashlib.sha256(body).hexdigest()}
+  st['operator_posts'].append({'path':str(OUT/name),'equal':equal,'actual':actual})
+  if not equal:failure('operator_post:'+name,RuntimeError('pin mismatch or unavailable'))
+ st['runtime_stable']=all(x['equal'] for name in ('runtime_posts','input_posts','operator_posts') for x in st[name])
+
+def release_full_available():
+ # Work/receipt expiry never suppresses these available release attempts.
+ # LOCK_UN does not wait to acquire a lock; close is attempted independently.
+ st['passed']=False
+ unlocked=closed=False
+ try:
+  try:disarm()
+  except BaseException as e:failure('release timer disarm',e)
+ finally:
+  if lock is None:
+   st['lock_returned']=True;st['lock_fd_closed']=True
+  else:
+   try:
+    if locked:
+     try:
+      fcntl.flock(lock,fcntl.LOCK_UN);unlocked=True
+     except BaseException as e:failure('FULL unlock',e)
+   finally:
+    try:
+     os.close(lock);closed=True
+    except BaseException as e:failure('FULL fd close',e)
+    finally:
+     st['explicit_unlock_succeeded']=unlocked
+     st['lock_fd_closed']=closed
+     st['lock_returned']=bool(unlocked or closed)
+def terminal_projection(eligible):
+ # Complete details remain in the explicitly provisional in-FULL receipt.
+ return {'event':'LN46D_CLOSED','receipt_status':'TERMINAL_STDOUT_REQUIRES_EXIT0_FOR_PASS',
+         'pid':st['pid'],'admitted':st['admitted'],'passed':eligible,
+         'execution_passed':st['execution_passed'],
+         'primary_failure':st.get('primary_failure'),
+         'secondary_failure_count':len(st['secondary_failures']),
+         'compiler_invocations':st['compiler_invocations'],
+         'controller_result':st.get('controller_result'),
+         'owned_handles_reaped':st.get('owned_handles_reaped'),
+         'resource_cleanup_observed':st.get('resource_cleanup_observed'),
+         'namespace_descendant_closure':st.get('namespace_descendant_closure'),
+         'native_queue_sourcehold_outside_remaining':0 if st.get('resource_cleanup_observed') else None,
+         'lock_returned':st['lock_returned'],'lock_fd_closed':st.get('lock_fd_closed'),
+         'outside_future':st.get('outside_future'),'future_writers':st.get('future_writers')}
+def emit_terminal_nonblocking(payload,until):
+ # Never restore blocking mode: terminal _exit bypasses buffered shutdown.
+ if len(payload)>16384:raise ValueError('terminal record exceeds16384 bytes')
+ fd=sys.stdout.fileno()
+ os.set_blocking(fd,False)
+ at=0
+ while at<len(payload):
+  left=remaining(until)
+  try:
+   n=os.write(fd,memoryview(payload)[at:])
+   if n<=0:raise OSError('terminal write made no progress')
+   at+=n
+  except BlockingIOError:
+   select_io.select([], [fd], [], left)
+  except InterruptedError:
+   continue
+ if time.monotonic()>until:raise LifecycleDeadline('terminal delivery completed after deadline')
+ return True
+def release_and_terminal():
+ release_full_available()
+ eligible=bool(st['execution_passed'] and not st['failure_latched'] and
+               st.get('runtime_stable') and st.get('resource_cleanup_observed') and
+               st['lock_returned'] and st.get('lock_fd_closed'))
+ st['passed']=False
+ try:
+  # A leading LF separates this record from any earlier partial log line.
+  payload=('\n'+json.dumps(terminal_projection(eligible),sort_keys=True,separators=(',',':'))+'\n').encode()
+  emitted=emit_terminal_nonblocking(payload,lifecycle_end)
+ except BaseException as e:
+  failure('terminal stdout',e);emitted=False
+ st['passed']=bool(eligible and emitted and not st['failure_latched'])
+ return 0 if st['passed'] else 1
+
+
+def normal_namespace_join(plan,receipt,roles,outer_reaped,outer_exit):
+ # Caller reads only its exact owned output names with bounded stable reads;
+ # these role bytes never select an arbitrary path or executable.
+ required={'namespace-guard.json','namespace-guard-guardian.json','namespace-guard-guardian.log'}
+ if outer_reaped is not True:raise ValueError('namespace handle not reaped')
+ if type(outer_exit) is not int:raise ValueError('namespace exit unavailable')
+ if set(roles)!=required:raise ValueError('incomplete namespace evidence set')
+ if receipt.get('schema')!='ln.namespace-normal-supervision.v1':raise ValueError('wrong namespace receipt')
+ if receipt.get('receipt_status')!='PROVISIONAL_REQUIRES_SUPERVISOR_EXIT0' or receipt.get('passed') is not False:raise ValueError('namespace receipt terminal scope')
+ for field in ('guard_call_completed','source_posts','retention_complete','cleanup_complete'):
+  if receipt.get(field) is not True:raise ValueError('namespace receipt '+field)
+ binding=plan['namespace_supervision']
+ if receipt.get('helper_pins')!=binding['helper_pins']:raise ValueError('namespace helper source mismatch')
+ if receipt.get('supervisor_source_pin')!=binding['supervisor_source_pin']:raise ValueError('namespace supervisor source mismatch')
+ for name,raw in roles.items():
+  if not isinstance(raw,bytes) or len(raw)>131072:raise ValueError('namespace role bound')
+  pin=receipt.get(name,{})
+  if pin.get('path')!=str(OUT/name):raise ValueError('foreign namespace role locator')
+  if pin.get('bytes')!=len(raw) or pin.get('sha256')!=hashlib.sha256(raw).hexdigest():raise ValueError('namespace role pin mismatch')
+ guard=json.loads(roles['namespace-guard.json'])
+ guardian=json.loads(roles['namespace-guard-guardian.json'])
+ if guard.get('mode')!='watchdog' or guard.get('runtime_started') is not True:raise ValueError('namespace workload not guarded')
+ if guard.get('cleanup_scope')!='watchdog_owned_processes':raise ValueError('wrong guard cleanup scope')
+ if guard.get('cleanup_complete') is not True:raise ValueError('namespace cleanup unproved')
+ if type(guard.get('guardian_exit_status')) is not int or guard['guardian_exit_status']!=0:raise ValueError('guardian not normally joined')
+ if guardian.get('reason')!='normal_done' or guardian.get('status') not in ('disarmed','owned_session_gone'):raise ValueError('guardian normal completion absent')
+ if guardian.get('remaining'):raise ValueError('guardian retains owned members')
+ if type(guardian.get('tracked_processes')) is not int or guardian['tracked_processes']<1:raise ValueError('guardian tracking evidence absent')
+ pairs=[('root_pid','child_pid'),('root_start','child_start_time_ticks'),('guardian_pid','guardian_pid')]
+ for left,right in pairs:
+  if type(guardian.get(left)) is not int or type(guard.get(right)) is not int or guardian[left]!=guard[right]:raise ValueError('guardian identity mismatch '+left)
+ owner=receipt.get('supervisor',{})
+ for left,right in [('supervisor_pid','pid'),('supervisor_start','birth')]:
+  if type(guardian.get(left)) is not int or type(owner.get(right)) is not int or guardian[left]!=owner[right]:raise ValueError('supervisor identity mismatch '+left)
+ if min(guardian[k] for k in ('root_pid','root_start','guardian_pid','supervisor_pid','supervisor_start'))<=0:raise ValueError('invalid namespace identity')
+ for field,expected in [('memory_limit_bytes',plan['profile']['process_memory']),('address_space_limit_bytes',plan['profile']['address_space']),('max_tasks',plan['profile']['tasks']),('max_cpus',plan['profile']['cpu_count']),('disk_floor_bytes',plan['profile']['floor'])]:
+  if type(guard.get(field)) is not int or guard[field]!=expected:raise ValueError('namespace profile mismatch '+field)
+ operational=bool(type(receipt.get('guard_returncode')) is int and receipt['guard_returncode']==0 and
+                  guard.get('termination_reason')=='child_exit' and type(guard.get('child_exit_status')) is int and
+                  guard['child_exit_status']==0 and receipt.get('aggregate_pass_candidate') is True and not receipt.get('errors') and outer_exit==0)
+ return {'cleanup_complete':True,'operational_pass':operational,
+         'basis':'exact pinned guard child_reaped && descendants_empty && guardian_disarmed && guardian_joined; actual identities/report pins plus outer returned-handle reap'}
+
+
+def namespace_binding(manifest,end):
+ wanted={
+  'build_resource_limits.py':(66948,'7e5f28987eb31ab030eed0eff1c89012fcb88ab12b0741457849dc2a82e1f5a4'),
+  'build_disk_limits.py':(15580,'162ea16f3de25d4309260f7fd3be775fd2a63b74634bedd5aa4e41367ab47347'),
+  'build_watchdog_guardian.py':(8044,'1bf22d16f74f42f71f176a5c02a7842ff8afe2b9a5db604d9b0483d521fea1f0')}
+ pins={}
+ for name,(n,h) in wanted.items():
+  rows=[r for r in manifest if r['path']=='compiler/tools/'+name]
+  assert len(rows)==1 and (rows[0]['bytes'],rows[0]['sha256'])==(n,h)
+  pins[name]={k:rows[0][k] for k in ('path','mode','bytes','sha256','git_oid')}
+ return {'helper_pins':pins,'supervisor_source_pin':{'bytes':len(SUPERVISOR.encode()),'sha256':hashlib.sha256(SUPERVISOR.encode()).hexdigest()},
+         'guard_work_deadline_monotonic':end-100,'receipt_deadline_monotonic':end-45,
+         'outer_deadline_monotonic':end-40,'guardian_cleanup_allowance':30,
+         'fd_handoff':'outer bwrap consumes sealed tar FD into read-only source.tar before supervisor; guarded stage opens that path, not an inherited FD',
+         'profile_charge':'all namespace descendants+supervisor+guardian inside unchanged process_memory/tasks/CPU; helper files inside unchanged hardRAM; reports inside unchanged2MiB'}
+def owned_bytes(name,limit):
+ p=OUT/name
+ with p.open('rb') as f:
+  a=os.fstat(f.fileno());b=f.read(limit+1);z=os.fstat(f.fileno())
+ identity=lambda s:(s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+ assert len(b)<=limit and identity(a)==identity(z)==identity(p.stat()),name
+ return b
+def join_namespace_evidence():
+ receipt=json.loads(owned_bytes('namespace-supervision.json',131072))
+ names=('namespace-guard.json','namespace-guard-guardian.json','namespace-guard-guardian.log')
+ roles={name:owned_bytes(name,131072) for name in names}
+ result=normal_namespace_join(plan,receipt,roles,st.get('namespace_original_reaped') is True,st.get('namespace_exit'))
+ st['namespace_supervision_receipt']={'path':str(OUT/'namespace-supervision.json'),**sha(OUT/'namespace-supervision.json')}
+ return result
+def child_aggregate_candidate(child):
+ if not isinstance(child,dict):return False
+ if child.get('receipt_status')!='PROVISIONAL_REQUIRES_GUARDED_CHILD_EXIT0' or child.get('passed') is not False:return False
+ if child.get('aggregate_pass_candidate') is not True or child.get('failure_latched') is not False:return False
+ if child.get('source_after') is not True or child.get('evidence_complete') is not True:return False
+ outcomes=child.get('outcomes')
+ return isinstance(outcomes,list) and len(outcomes)==len(selectors) and all(
+  row.get('selector')==selector and type(row.get('exit')) is int and row['exit']==0 and row.get('passed') is True
+  for row,selector in zip(outcomes,selectors))
+def provisional_receipt():
+ # No durable passed:true precedes cap/readback/lock-return outcomes.
+ st['passed']=False;st['receipt_status']='PROVISIONAL_BEFORE_LOCK_RETURN'
+ body=(json.dumps(st,sort_keys=True,separators=(',',':'))+'\n').encode()
+ put(OUT/'controller-result.json',body,close_reserve=32768)
+ used=allocated()
+ assert used+32768<=profile['persistent_max'],('inclusive cap and closing reserve',used)
+ pin=sha(OUT/'controller-result.json')
+ assert pin=={'bytes':len(body),'sha256':hashlib.sha256(body).hexdigest()}
+ st['root_allocated']=used;st['controller_result']={'path':str(OUT/'controller-result.json'),**pin}
+
+lock=None;locked=False;root_owned=False;fds=[];batch=None;proc=None;tarstream=None;owned=[]
+st.update(failure_latched=False,secondary_failures=[],execution_passed=False,lock_returned=False)
+start=time.monotonic();deadline=start+profile['queue_seconds'];queue_work_end=deadline-10
+lifecycle_end=deadline;cleanup_end=deadline;receipt_end=deadline
+signal.signal(signal.SIGALRM,deadline_signal)
+
+try:
+ arm(queue_work_end)
+ lock=os.open(R/'.tmp/completion-council/cloud-startup.lock',os.O_RDWR|os.O_NOFOLLOW);ls=os.fstat(lock);assert(ls.st_dev,ls.st_ino)==(27,150677)
+ def expired(sig,frame):raise TimeoutError('LN46D finite1800 prechild queue expired')
+ while True:
+  left=queue_work_end-time.monotonic()
+  if left<=0:raise TimeoutError('LN46D finite1800 prechild queue expired')
+  fcntl.flock(lock,fcntl.LOCK_EX);locked=True
+  v=sample();st['samples'].append(v);st['samples']=st['samples'][-16:]
+  if v['effective']>=profile['memory_required'] and v['disk']>=profile['disk_required'] and (v['tasks_headroom'] is None or v['tasks_headroom']>=profile['tasks']):
+   st['admitted']=True;st['admission']=v;st['queue_elapsed']=time.monotonic()-start;st['queue_remaining']=False;break
+  fcntl.flock(lock,fcntl.LOCK_UN);locked=False
+  print(json.dumps({'event':'LN46D_UNADMITTED_FIT','effective':v['effective'],'disk':v['disk'],'queue_elapsed':time.monotonic()-start}),flush=True)
+  time.sleep(min(5,max(0,queue_work_end-time.monotonic())))
+ disarm()
+ lifecycle_end=time.monotonic()+profile['wall_seconds']
+ cleanup_end=lifecycle_end-30;receipt_end=lifecycle_end-10
+ st['native_deadline_monotonic']=lifecycle_end
+ st['work_deadline_monotonic']=lifecycle_end-145
+ arm(st['work_deadline_monotonic'])
+ OUT.mkdir();root_owned=True
+ RAM.mkdir();SOURCE.mkdir();save(OUT/'admission.json',st['admission'])
+ put(OUT/'candidate.json.gz',candidate_raw);put(OUT/'child.py',CHILD.encode());put(OUT/'controller-source.py',_source.encode());put(OUT/'source-stage.py',STAGE.encode());put(OUT/'namespace-supervisor.py',SUPERVISOR.encode());put(OUT/'source.tar',b'')
+ source_pin=candidate['dated_source']
+ assert sha(source_pin['path'])=={k:source_pin[k] for k in ('bytes','sha256')}
+ import bz2,xml.etree.ElementTree as ET,re,zipfile,lzma
+ compressed=pathlib.Path(source_pin['path']).read_bytes()
+ decoder=bz2.BZ2Decompressor();xml=decoder.decompress(compressed,max_length=2606273)
+ assert decoder.eof and not decoder.unused_data and len(xml)==2606272 and hashlib.sha256(xml).hexdigest()=='9ee3b624a453408564caa8016486a05bd2414e3bb06b87f36b6f4500cc14c2ac'
+ dated=ET.fromstring(xml);ns=dated.tag.partition('}')[0]+'}'
+ bytitle={p.findtext(ns+'title'):p for p in dated.findall(ns+'page')}
+ for binding in (candidate['article'],candidate['template']):
+  page=bytitle[binding['title']];revision=page.find(ns+'revision');value=revision.findtext(ns+'text')
+  assert int(page.findtext(ns+'id'))==binding['page_id'] and int(revision.findtext(ns+'id'))==binding['revision_id'] and int(page.findtext(ns+'ns'))==binding['namespace']
+  assert value==binding['text'] and len(value.encode())==binding['bytes'] and hashlib.sha256(value.encode()).hexdigest()==binding['sha256']
+ line=candidate['article']['text'].splitlines(True)[9];assert line==candidate['source_line']['text']
+ included=re.sub(r'<noinclude>.*?</noinclude>','',candidate['template']['text'],flags=re.S);assert included=='[[Liarabi]]'
+ body=line.replace('{{ar}}',included)
+ assert body==candidate['fixture']['text'] and len(body.encode())==33 and hashlib.sha256(body.encode()).hexdigest()==candidate['fixture']['sha256']
+ old=candidate['old_payload'];assert sha(old['zip']['path'])=={k:old['zip'][k] for k in ('bytes','sha256')}
+ with zipfile.ZipFile(old['zip']['path']) as z:
+  members=[i for i in z.infolist() if i.filename==old['member']['name']];assert len(members)==1 and members[0].file_size==old['member']['bytes']
+  packed=z.read(members[0])
+ assert len(packed)==old['member']['bytes'] and hashlib.sha256(packed).hexdigest()==old['member']['sha256']
+ dec=lzma.LZMADecompressor();data=dec.decompress(packed,max_length=old['member_raw']['bytes']+1)
+ assert dec.eof and not dec.unused_data and len(data)==old['member_raw']['bytes'] and hashlib.sha256(data).hexdigest()==old['member_raw']['sha256']
+ payload=data[old['start']:old['end']]
+ assert payload==base64.b64decode(old['base64'],validate=True) and len(payload)==old['bytes'] and hashlib.sha256(payload).hexdigest()==old['sha256']
+ assert payload[:4]==b'DPR5' and int.from_bytes(payload[1445:1449],'little')==17 and payload[1449:1466]==b' [malformed link]'
+ put(OUT/'old-codec-payload.bin',payload)
+ st['dated_fixture_binding']=True;st['old_DPR5_payload_binding']=True
+ del dated,bytitle,xml,compressed,data,payload
+ for pin in TOOLPINS+RUNTIME:
+  assert sha(pin['path'])=={k:pin[k] for k in ('bytes','sha256')},pin['path']
+ treeproc=own('git-tree',GIT+['ls-tree','-rl',HEAD,'--','build.zig','build.zig.zon','compiler/src','compiler/tools','renderer/src'],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+ tree,tree_error=treeproc.communicate(timeout=remaining(st['work_deadline_monotonic']))
+ st['git_tree_stderr']={'bytes':len(tree_error),'sha256':hashlib.sha256(tree_error).hexdigest(),'head':tree_error[:4096].decode('utf-8','replace')}
+ assert treeproc.returncode==0,st['git_tree_stderr']
+ entries=[]
+ for line in tree.decode().splitlines():
+  fields,path=line.split('\t',1);mode,typ,oid,size=fields.split()
+  if typ=='blob':
+   assert mode in ('100644','100755'),(path,mode)
+   entries.append((path,mode,oid,int(size)))
+ shape=candidate['source_shape'];assert len(tree)==shape['tree_bytes'] and hashlib.sha256(tree).hexdigest()==shape['tree_sha256'],'frozen tree metadata changed'
+ assert len(entries)==shape['count'] and sum(x[3] for x in entries)==shape['logical_bytes'],'frozen graph changed'
+ assert 2*(sum(x[3] for x in entries)+sum(x['post_bytes']-x['base_bytes'] for x in candidate['leaves']))<=profile['source_two_copy_bound']
+ soft,hard=resource.getrlimit(resource.RLIMIT_NOFILE);resource.setrlimit(resource.RLIMIT_NOFILE,(max(soft,len(entries)+128),hard))
+ batch=own('git-batch',GIT+['cat-file','--batch'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+ manifest=[]
+ tarfd=os.memfd_create('ln46d-git-source-tar',os.MFD_ALLOW_SEALING);fds.append(tarfd)
+ tarstream=os.fdopen(os.dup(tarfd),'wb');tar=tarfile.open(fileobj=tarstream,mode='w',format=tarfile.GNU_FORMAT)
+ for path,mode,oid,size in entries:
+  batch.stdin.write((oid+'\n').encode());batch.stdin.flush();header=batch.stdout.readline().split();assert header==[oid.encode(),b'blob',str(size).encode()],header
+  raw=batch.stdout.read(size);assert len(raw)==size and batch.stdout.read(1)==b'\n'
+  assert hashlib.sha1(b'blob '+str(size).encode()+b'\0'+raw).hexdigest()==oid
+  orig=hashlib.sha256(raw).hexdigest()
+  if path=='compiler/src/encoder/presentation_compile.zig':
+   text=raw.decode()
+   for ch in candidate['changes']:
+    assert text.count(ch['old'])==1; text=text.replace(ch['old'],ch['new'])
+   raw=(text+candidate['pc_append']).encode()
+  elif path=='compiler/src/encoder/table_style_profile.zig':raw+=candidate['tsp_append'].encode()
+  expected=next((x for x in candidate['leaves'] if x['path']==path),None)
+  if expected:assert orig==expected['base_sha256'] and hashlib.sha256(raw).hexdigest()==expected['post_sha256']
+  info=tarfile.TarInfo(path);info.size=len(raw);info.mode=0o555 if mode=='100755' else 0o444;info.mtime=0
+  tar.addfile(info,io.BytesIO(raw))
+  assert tarstream.tell()<=256*M,'sealed source tar cap'
+  manifest.append(dict(path=path,mode=mode,git_oid=oid,base_sha256=orig,bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest()))
+ tar.close();tarstream.flush();tarstream.close()
+ assert os.fstat(tarfd).st_size<=256*M
+ assert sum(((x['bytes']+4095)//4096)*4096 for x in manifest)<=256*M,'source tmpfs file-page bound'
+ fcntl.fcntl(tarfd,1033,15);assert fcntl.fcntl(tarfd,1034)==15;os.lseek(tarfd,0,0)
+ with os.fdopen(os.dup(tarfd),'rb') as tf:tarsha=hashlib.file_digest(tf,'sha256').hexdigest()
+ os.lseek(tarfd,0,0)
+ source_tar={'fd':tarfd,'bytes':os.fstat(tarfd).st_size,'sha256':tarsha,'owner':{'pid':st['pid'],'birth':st['birth']}}
+ batch.stdin.close();assert batch.wait(timeout=min(30,remaining(st['work_deadline_monotonic'])))==0;batch.stdout.close();batch.stderr.close();batch=None
+ source_manifest_bytes=(json.dumps(dict(schema=candidate['graph_binding']['schema'],head=HEAD,files=manifest),sort_keys=True,separators=(',',':'))+'\n').encode()
+ assert {'bytes':len(source_manifest_bytes),'sha256':hashlib.sha256(source_manifest_bytes).hexdigest()}==candidate['graph_binding']['source_manifest']
+ st['source_sealed']=True;st['source_count']=len(manifest);st['source_bytes']=sum(x['bytes'] for x in manifest);st['source_holds']=0
+ cpu=min(os.sched_getaffinity(0))
+ plan=dict(schema='ln-current46d.focused-native.plan.v1',head=HEAD,profile=profile,cpu=cpu,selectors=selectors,toolpins=TOOLPINS,runtime_pins=RUNTIME,source_manifest=manifest,candidate_sha256=CANDIDATE_SHA,child_sha256=hashlib.sha256(CHILD.encode()).hexdigest(),operator_sha256=hashlib.sha256(_source.encode()).hexdigest(),deadline_monotonic=lifecycle_end-145,work_deadline_monotonic=lifecycle_end-100,lifecycle_deadline_monotonic=lifecycle_end,source_transport='exact Git+private delta sealed tar memfd, 256MiB tar+256MiB hard source tmpfs, five readonly directory/file binds; full two-copy allowance',source_tar=source_tar,source_tar_cap=256*M,source_tmpfs_cap=256*M,source_stage_sha256=hashlib.sha256(STAGE.encode()).hexdigest(),native_scope='exactly two changed-path controls: dated p2300/r10881 row10 plus original DPR5 decode and direct helper refusal guards; no Worker/browser/whole grant',prior_unique_failures=candidate['prior_failures'],profile_basis='Native16 failed row is preserved; fixed46d 3339-file source graph joined to retained Native16 manifest, reviewed cdd5 successor. Same2.5GiBPSS/512cache/512source/256controller/512reserve and2MiB inclusive durable; exactly two changed-path controls.')
+ plan['namespace_supervision']=namespace_binding(manifest,lifecycle_end)
+ plan['old_payload']=candidate['old_payload'];plan['source_scope']='row-only static ar inclusion; whole source fidelity UNRUN'
+ plan_bytes=gzip.compress((json.dumps(plan,sort_keys=True,separators=(',',':'))+'\n').encode(),mtime=0)
+ assert len(plan_bytes)<=384*1024,'compressed plan cap; no truncation'
+ put(OUT/'plan.json.gz',plan_bytes)
+ cmd=[TOOLPINS[1]['path'],'--die-with-parent','--unshare-net','--ro-bind','/','/','--dev','/dev','--proc','/proc','--bind',str(OUT),str(OUT),'--perms','0444','--ro-bind-data',str(tarfd),str(OUT/'source.tar'),'--size',str(profile['cache_cap']),'--tmpfs',str(RAM),'--size',str(256*M),'--tmpfs',str(SOURCE),'--chdir',str(R),TOOLPINS[2]['path'],'-B',str(OUT/'namespace-supervisor.py'),str(OUT)]
+ assert len(cmd)<100
+ print(json.dumps({'event':'LN46D_ADMITTED_SEALED','source_files':len(manifest),'source_bytes':st['source_bytes'],'cpu':cpu,'fresh':st['admission']}),flush=True)
+ arm(plan['namespace_supervision']['outer_deadline_monotonic'])
+ proc=own('namespace',cmd,pass_fds=[tarfd],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+ st['namespace_actor']={'pid':proc.pid,'authority':'returned owned Popen handle only'}
+ for fd in fds:os.close(fd)
+ fds=[]
+ st['namespace_exit']=pump(proc,plan['namespace_supervision']['outer_deadline_monotonic'])
+ st['namespace_original_reaped']=True
+ st['child']=json.loads(owned_bytes('child-result.json',profile['persistent_max']))
+ st['execution_passed']=bool(st['namespace_exit']==0 and child_aggregate_candidate(st['child']))
+ st['compiler_invocations']=st['child']['compiler_invocations'] if st['child'] else 0
+ if not st['child']:failure('child receipt',RuntimeError('child-result.json missing'))
+except BaseException as e:
+ failure('execution',e);st['traceback']=traceback.format_exc()[-16384:]
+ try:disarm()
+ except BaseException as later:failure('execution timer disarm',later)
+finally:
+ try:
+  disarm()
+  if not st['admitted']:cleanup_end=deadline-5;receipt_end=deadline-2;lifecycle_end=deadline
+  ok,reaped=attempt('owned handle cleanup',lambda:cleanup_handles(cleanup_end),cleanup_end)
+  st['owned_handles_reaped']=bool(ok and reaped)
+  if tarstream is not None and not tarstream.closed:
+   attempt('tarstream close',tarstream.close,cleanup_end)
+  unclosed_fds=[]
+  for fd in fds:
+   ok,_=attempt('source FD close',lambda fd=fd:os.close(fd),cleanup_end)
+   if not ok:unclosed_fds.append(fd)
+  fds=unclosed_fds
+  attempt('retain namespace streams',lambda:retain_streams(receipt_end),receipt_end)
+  if root_owned:attempt('source/runtime/operator posts',lambda:finish_posts(receipt_end),receipt_end)
+  phases=(st.get('child') or {}).get('phases',[])
+  st['supported_native_guard_cleanup']=[
+   {'label':p.get('label'),'cleanup_complete':p.get('guard',{}).get('cleanup_complete') is True}
+   for p in phases]
+  namespace_started=any(label=='namespace' for label,_ in owned) or st.get('launch_in_progress')=='namespace'
+  namespace_clean=False
+  st['namespace_descendant_closure']='UNPROVED' if namespace_started else 'NOT_STARTED'
+  if namespace_started and st['owned_handles_reaped'] and root_owned:
+   ok,joined=attempt('actual namespace guard join',join_namespace_evidence,receipt_end)
+   if ok:
+    namespace_clean=joined['cleanup_complete']
+    st['namespace_descendant_closure']='JOINED_OWNED_GUARD'
+    st['namespace_guard_join']=joined
+    st['execution_passed'] &= joined['operational_pass']
+  else:namespace_clean=not namespace_started
+  st['resource_cleanup_observed']=bool(namespace_clean and not st.get('launch_in_progress') and st['owned_handles_reaped'] and not fds and (tarstream is None or tarstream.closed))
+  if namespace_started and not namespace_clean:
+   failure('descendant closure',RuntimeError('actual namespace guard/guardian/reap join unavailable or incomplete'))
+  if not st['owned_handles_reaped']:
+   failure('owned handles',RuntimeError('one or more returned handles could not be reaped by cleanup deadline'))
+  clean=st['resource_cleanup_observed']
+  st.update(native_remaining=0 if clean else None,queue_remaining=False,source_holds=0 if clean else None,outside_future=0 if clean else None,future_writers=0 if clean else None,remaining_persistent=0 if clean else None)
+  st['unsupported']=['abrupt controller loss','uninterruptible kernel I/O or unreapable owned handle','descendants not covered by an actually joined cleanup mechanism','failed complete evidence retention']
+  if root_owned:attempt('provisional controller receipt',provisional_receipt,receipt_end)
+ except BaseException as e:
+  failure('finalization',e)
+  try:disarm()
+  except BaseException as later:failure('finalization timer disarm',later)
+ finally:
+  # Available release attempts are not conditional on a remaining work budget.
+  # _exit prevents a hidden blocking TextIOWrapper flush during shutdown.
+  terminal_status=1
+  try:
+   terminal_status=release_and_terminal()
+  except BaseException:
+   terminal_status=1
+  finally:
+   os._exit(terminal_status)

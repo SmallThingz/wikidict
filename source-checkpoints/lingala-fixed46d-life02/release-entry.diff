@@ -1,0 +1,30 @@
+--- a/controller-source.py
++++ b/controller-source.py
+@@ -480,11 +480,13 @@
+  st['compiler_invocations']=st['child']['compiler_invocations'] if st['child'] else 0
+  if not st['child']:failure('child receipt',RuntimeError('child-result.json missing'))
+ except BaseException as e:
+- disarm();failure('execution',e);st['traceback']=traceback.format_exc()[-16384:]
++ failure('execution',e);st['traceback']=traceback.format_exc()[-16384:]
++ try:disarm()
++ except BaseException as later:failure('execution timer disarm',later)
+ finally:
+- disarm()
+- if not st['admitted']:cleanup_end=deadline-5;receipt_end=deadline-2;lifecycle_end=deadline
+  try:
++  disarm()
++  if not st['admitted']:cleanup_end=deadline-5;receipt_end=deadline-2;lifecycle_end=deadline
+   ok,reaped=attempt('owned handle cleanup',lambda:cleanup_handles(cleanup_end),cleanup_end)
+   st['owned_handles_reaped']=bool(ok and reaped)
+   if tarstream is not None and not tarstream.closed:
+@@ -521,7 +523,9 @@
+   st['unsupported']=['abrupt controller loss','uninterruptible kernel I/O or unreapable owned handle','descendants not covered by an actually joined cleanup mechanism','failed complete evidence retention']
+   if root_owned:attempt('provisional controller receipt',provisional_receipt,receipt_end)
+  except BaseException as e:
+-  disarm();failure('finalization',e)
++  failure('finalization',e)
++  try:disarm()
++  except BaseException as later:failure('finalization timer disarm',later)
+  finally:
+   # Available release attempts are not conditional on a remaining work budget.
+   # _exit prevents a hidden blocking TextIOWrapper flush during shutdown.
