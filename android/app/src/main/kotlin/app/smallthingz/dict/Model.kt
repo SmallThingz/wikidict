@@ -2006,6 +2006,47 @@ private fun Span.isHeadingContentBoundary() = kind == "line_break" && text == "\
     classes.isEmpty() && language.isEmpty() && direction.isEmpty() && fontScale == null && fontFamily == null &&
     fontFeatures == null && !hasHeadingContentLayout()
 
+private fun Char.isHeadingContentEdgeSpace() =
+    this == ' ' || this == '\t' || this == '\r' || this == '\n' || this == '\u00a0'
+
+private fun headingContentTextMatchesTitle(spans: List<Span>, title: String): Boolean {
+    var length = 0L
+    var first = -1L
+    var end = 0L
+    var exact = true
+    // Exclude the already-validated closing boundary; scan text and trail as one sequence.
+    for (i in 0 until spans.lastIndex) {
+        val span = spans[i]
+        for (part in 0..1) {
+            val text = if (part == 0) span.text else span.trail
+            for (j in text.indices) {
+                val ch = text[j]
+                if (exact && (length >= title.length.toLong() || title[length.toInt()] != ch)) exact = false
+                if (!ch.isHeadingContentEdgeSpace()) {
+                    if (first < 0L) first = length
+                    end = length + 1L
+                }
+                length++
+            }
+        }
+    }
+    if (exact && length == title.length.toLong()) return true
+    if (first < 0L || end - first != title.length.toLong()) return false
+
+    var offset = 0L
+    for (i in 0 until spans.lastIndex) {
+        val span = spans[i]
+        for (part in 0..1) {
+            val text = if (part == 0) span.text else span.trail
+            for (j in text.indices) {
+                if (offset >= first && offset < end && text[j] != title[(offset - first).toInt()]) return false
+                offset++
+            }
+        }
+    }
+    return true
+}
+
 data class Section(val level: Int, val title: String, val blocks: List<Block>, val anchor: String = "",
     val anchorFallback: String = "", val headingStyle: SectionHeadingStyle? = null,
     val headingContentDestination: String = "") {
@@ -2022,17 +2063,12 @@ data class Section(val level: Int, val title: String, val blocks: List<Block>, v
                 block.feature == null && block.style == null && block.ruleStyle == null && block.table == null &&
                 block.figure == null && block.flow == null && block.contentBox == null && block.columnBreakInside == null &&
                 block.spans.size >= 2 && block.spans.last().isHeadingContentBoundary()) { "Invalid heading content owner" }
-            var offset = 0
             for (i in 0 until block.spans.lastIndex) {
                 val span = block.spans[i]
                 require((span.kind == "text" || span.kind == "link" || span.kind == "external_link") &&
-                    !span.hasHeadingContentLayout() &&
-                    title.startsWith(span.text, offset)) { "Invalid heading content text" }
-                offset += span.text.length
-                require(title.startsWith(span.trail, offset)) { "Invalid heading content link trail" }
-                offset += span.trail.length
+                    !span.hasHeadingContentLayout()) { "Invalid heading content text" }
             }
-            require(offset == title.length) { "Incomplete heading content text" }
+            require(headingContentTextMatchesTitle(block.spans, title)) { "Incomplete heading content text" }
         }
         if (headingStyle != null) {
             headingStyle.anchorReveal?.let { reveal ->
