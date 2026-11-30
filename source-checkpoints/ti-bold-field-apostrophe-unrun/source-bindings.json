@@ -1,0 +1,106 @@
+{
+  "schema": "wikidict.ti.bold-field-apostrophe-source-successor.v1",
+  "status": "SOURCE_REVIEWED_UNRUN",
+  "base": "46d86a6ef31173158d787d6c8de956dcd521ee46",
+  "predecessors": [
+    "../ti-bold-field-unrun/source-bindings.json",
+    "../ti-bold-field-owner-compare-unrun/source-bindings.json"
+  ],
+  "product_base": {
+    "path": "compiler/src/encoder/blob_builder.zig",
+    "pin": [
+      1909187,
+      "6d68e711f98c244c03af8c64aa27a472bf7af86b147edd19b8adf38973161d64"
+    ]
+  },
+  "files": {
+    "candidate.patch": {
+      "bytes": 5222,
+      "sha256": "d3206ce9bde8e06fdf51d3d30e775e4cc6bf5659162a8dbd78477048132cb60e"
+    },
+    "candidate.inverse.patch": {
+      "bytes": 5222,
+      "sha256": "9018a594df6f6b3d92fbd647218b97f9cc3104030a0fbf216d07290b9f755cdc"
+    },
+    "blob_builder.qualification.append.zig": {
+      "bytes": 12319,
+      "sha256": "594e9e69bb5b9cd01b1c8ba223994dcbd50176b35c863f8ab1c39f8635fdb8b8"
+    },
+    "blob_build.qualification.append.zig": {
+      "bytes": 31299,
+      "sha256": "0208eba933a438c504c5c413d935d6f4917abc8648ce8faf415990ef5ac87987"
+    }
+  },
+  "source_splice_inverse": true,
+  "product_postimage_pin": "NOT_RECOMPUTED_BY_PARENT",
+  "scope": "Admit only isolated ASCII alphabetic word apostrophes in the existing complete TI translation gloss; preserve all ownership/provenance guards.",
+  "retained_pages": [
+    {
+      "title": "ኮሞሮት",
+      "page": 2184,
+      "revision": 4934,
+      "index_line": 336,
+      "index_offset": 43041,
+      "raw": {
+        "bytes": 116,
+        "sha256": "5de6b32731cbf1f75f48bed944b733fe0f445de6a6cdb1e9d3c0ad3bf8df2a4d"
+      },
+      "index_row": {
+        "bytes": 130,
+        "sha256": "e9dc3d4e89dd83e1f0ae766e213227de352ec59aa2077a1a72f7d3e1fa5d38c4"
+      }
+    },
+    {
+      "title": "ኮሞራሩ",
+      "page": 2320,
+      "revision": 5075,
+      "index_line": 470,
+      "index_offset": 59587,
+      "raw": {
+        "bytes": 117,
+        "sha256": "b21d5e4604a5759a0650b3f1b840b0be534a2c9d218bce6ae257b90c08e85e9b"
+      },
+      "index_row": {
+        "bytes": 130,
+        "sha256": "0cd8daf3f12ae5a138e7f05a38df6822138f35e0870894dc58f3747f7c8a63b4"
+      }
+    }
+  ],
+  "backing": {
+    "path": ".tmp/parent-ti-whole01/fresh-ti-expander.tar.xz",
+    "bytes": 4484220,
+    "sha256": "be069436cb3568423ef7de04ad61f6f30519d4328e607dfad951dc5ae1ed634a",
+    "inspection": "Euler read-only source custody; bytes not copied"
+  },
+  "review": {
+    "owner": "Euler",
+    "whole_publication_owner": "Euler",
+    "reviewer": "Noether",
+    "accepted": "source predicate and exact proposed matcher controls",
+    "limits": [
+      "supplied pins recomputed by Parent, not reviewer",
+      "actual Worker/provenance/body equivalence for these two pages unobserved",
+      "new negatives cover nonletter neighbors rather than exact gloss-start/end boundaries; control-separated runs lack explicit new controls"
+    ]
+  },
+  "controls": {
+    "new_selector": "TI bold-field indexed raw word apostrophes matcher-only controls",
+    "new_cases_scope": "actual indexed raw bytes through existing source checks, matcher only",
+    "raw_is_worker_expansion": false,
+    "old_controls_unchanged": true
+  },
+  "holds": {
+    "target_execution": true,
+    "tests": true,
+    "mocks": true,
+    "compiler": true,
+    "native": true,
+    "fit": true,
+    "queue": true,
+    "canonical_integration": true,
+    "publication": true
+  },
+  "qualification_credit": 0,
+  "unresolved_count_changed": false,
+  "composition_with_jeden": "SEPARATE_UNREVIEWED"
+}
