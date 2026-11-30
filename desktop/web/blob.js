@@ -69,11 +69,24 @@ function presentationFeatures(magic, header) {
   return flags;
 }
 
+function cellPaintPrefix(bytes) {
+  return bytes[0] === 0x44 && bytes[1] === 0x50 && bytes[2] === 0x52 && bytes[3] === 0x64;
+}
+function checkCellPaintHeader(bytes) {
+  require(bytes.length >= 9 && bytes[4] === 1, 'Invalid cell paint envelope');
+}
+
 export function decode(bytes, metadata) {
   const inputBoxEnvelope = bytes[3] === 0x65 && bytes[0] === 0x44 && bytes[1] === 0x50 && bytes[2] === 0x52;
   let sawCreateControl = false;
   if (inputBoxEnvelope) {
     require(bytes.length >= 9 && bytes[4] === 1, 'Invalid page-creation envelope');
+    bytes = bytes.subarray(5);
+  }
+  const cellPaintEnvelope = cellPaintPrefix(bytes);
+  let sawCellPaint = false;
+  if (cellPaintEnvelope) {
+    checkCellPaintHeader(bytes);
     bytes = bytes.subarray(5);
   }
   let p=0, budget=1000000, explained=false, colored=false, anchored=false, painted=false, nested=false, ordered=false, scaled=false, based=false, referenceItems=false, referenceBlocks=false, imageBorder=false, aligned=false, componentTargets=false, dynamicCatalogue=false, tooltips=false, blockGeometry=false, rich=false, inlineTableStyles=false, containers=false, containerFonts=false, contentDepth=0, rubyDepth=0, rubyCount=0, rubyEnabled=false, actionGroupsEnabled=false, actionGroupCount=0, actionGroupDepth=0, inlineBoxGroups=false, boxCount=0, boxDepth=0, boxActionDepth=0, atomicBoxDepth=0, mapStringBudget=32*1024*1024;
@@ -121,7 +134,9 @@ export function decode(bytes, metadata) {
   const index=limit=>{const n=u32();require(n<limit);return n;};
   const optional=limit=>{const n=u32();require(n===0xffffffff||n<limit);return n===0xffffffff?null:n;};
   const indices=limit=>list(4,()=>index(limit));
-  const rgb=()=>{if(!presence())return null;const value=string();require(value.length===7&&/^#[0-9a-f]{6}$/.test(value));return value;};
+  const rgbString=()=>{const value=string();require(value.length===7&&/^#[0-9a-f]{6}$/.test(value));return value;};
+  const rgb=()=>presence()?rgbString():null;
+  const rgb24=()=>(byte()<<16)|(byte()<<8)|byte();
   const audioSpans=[], authoredPhonosChildren=new WeakSet();
   let phonosBoxEnabled=false,phonosBoxCount=0;
   let videoFiguresEnabled=false,videoFigureCount=0;
@@ -559,10 +574,22 @@ export function decode(bytes, metadata) {
     }
     const result={caption:spans(),rows:list(4,()=>({cells:list((referenceBlocks?13:ordered?12:nested?11:colored?10:9)+(cellBoxHeightsEnabled?1:0),()=>{
       const header=presence(),colspan=u16(),rowspan=u16();require(colspan>=1&&colspan<=100&&rowspan>=1&&rowspan<=100);
-      const background=colored?rgb():null,values=spans(),cell={header,colspan,rowspan,background,spans:values};
+      const paintTag = colored ? byte() : 0;
+      require(paintTag <= 1 || (cellPaintEnvelope && referenceBlocks && paintTag <= 4), 'Invalid cell background tag');
+      const background = paintTag ? rgbString() : null;
+      let alternates;
+      if (paintTag > 1) {
+        const states = paintTag - 1;
+        alternates = {};
+        if (states & 1) alternates.dark = rgb24();
+        if (states & 2) alternates.print = rgb24();
+        sawCellPaint = true;
+      }
+      const values=spans(),cell={header,colspan,rowspan,background,spans:values};
       if(nested){const child=tableValue(depth+1);if(child){require(values.length===0);cell.nested_table=child;}}
       if(ordered&&presence()){require(values.length===0&&!cell.nested_table);cell.blocks=list(blockMinimum(),()=>block(depth));}
       if(referenceBlocks){const style=typedStyle(false);if(style)cell.style=style;}
+      if (alternates) (cell.style ??= {}).background_alternates = alternates;
       if(cellBoxHeightsEnabled&&presence())cell.box_height=cellBoxHeight();
       return cell;
     })}))};
@@ -902,6 +929,7 @@ export function decode(bytes, metadata) {
   }
   require(videoFiguresEnabled===(videoFigureCount>0)&&inspectedVideo===videoFigureCount,'Invalid video figure census');
   if(videoFiguresEnabled)validateVideoEntry(entry);
+  if (cellPaintEnvelope) require(sawCellPaint, 'Empty cell paint envelope');
   if (inputBoxEnvelope) require(sawCreateControl, 'Empty page-creation envelope');
   require(p===bytes.length,'Trailing presentation data');return entry;
 }
@@ -1004,11 +1032,18 @@ export async function buildIndex(source) {
     }else{
       let magic = utf8.decode(await recordBytes(4));
       let header;
-      if (magic === 'DPRe') {
-        require(length >= 9, 'Truncated page-creation envelope');
-        const envelope = await recordBytes(Math.min(length, 14));
-        require(envelope[4] === 1, 'Unknown page-creation revision');
-        header = envelope.subarray(5);
+      if (magic === 'DPRe' || magic === 'DPRd') {
+        // DPRe can wrap DPRd. Two envelopes and a full DPRc header occupy 19 bytes.
+        header = await recordBytes(Math.min(length, 19));
+        if (magic === 'DPRe') {
+          require(header.length >= 9, 'Truncated page-creation envelope');
+          require(header[4] === 1, 'Unknown page-creation revision');
+          header = header.subarray(5);
+        }
+        if (cellPaintPrefix(header)) {
+          checkCellPaintHeader(header);
+          header = header.subarray(5);
+        }
         magic = utf8.decode(header.subarray(0, 4));
       }
       require(magicStrings.has(magic));
