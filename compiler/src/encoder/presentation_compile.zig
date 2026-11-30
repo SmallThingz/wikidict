@@ -52283,6 +52283,34 @@ pub const Renderer = struct {
         }
         return result;
     }
+    // A wiki table may repeat the same opening attributes verbatim after a
+    // second {| on the opening line. Where the complete collapsed table has
+    // one explicit solid border, rules=all uses that paint on every cell.
+    fn applyCollapsedWikiTableRules(self: *Renderer, opening: syntax.Tag, outer: ?presentation_types.TableStyle, rows: []Row) Error!void {
+        if (!std.ascii.eqlIgnoreCase(opening.attr("rules") orelse return, "all")) return;
+        const repeat = std.mem.indexOf(u8, opening.attrs, "{|") orelse return;
+        const attrs = trim(opening.attrs[0..repeat]);
+        if (!std.mem.eql(u8, attrs, trim(opening.attrs[repeat + 2 ..])) or
+            !htmlNestedAttributes(attrs, &.{ "style", "cellpadding", "rules" })) return;
+        const style = outer orelse return;
+        if (style.collapse != .collapse) return;
+        const border = style.border orelse return;
+        if (border != .solid or border.solid.width.unit != .px or border.solid.width.value != 1) return;
+        for (rows) |row| for (row.cells) |cell| {
+            if (cell.style_unresolved or cell.style_font_unresolved or cell.nested_table != null or
+                (if (cell.style) |cell_style| cell_style.border != null else false)) return;
+        };
+        for (rows) |*row| {
+            const cells = try self.a.dupe(Cell, row.cells);
+            for (cells) |*cell| {
+                var cell_style = cell.style orelse presentation_types.CellStyle{};
+                cell_style.border = border;
+                cell.style = cell_style;
+            }
+            row.cells = cells;
+        }
+    }
+
     fn htmlNestedCellAttributesWithStyles(tag: syntax.Tag, typed_styles: bool) bool {
         if (!htmlNestedAttributes(tag.attrs, if (typed_styles) &.{ "colspan", "rowspan", "style", "class", "bgcolor", "align" } else &.{ "colspan", "rowspan", "style", "align" })) return false;
         inline for (.{ "colspan", "rowspan" }) |name| {
@@ -53900,6 +53928,10 @@ pub const Renderer = struct {
                 return self.containerUnavailableAt("generic_disclosure_eof_table_shape", source[opening_start..]);
         } else if (body_end == input.len) self.fallbacks.malformed_table = true;
         try self.resolveZeroRowspans(rows.items, 0);
+        if (completed_close != null and !self.truncated and !hidden_rows and !has_caption and fostered.items.len == 0 and
+            self.typed_table_depth == 1 and viewport == null and !resolved.unresolved and
+            resolved.block_viewport == null and resolved.float_viewport == null and resolved.principal_viewport == null)
+            try self.applyCollapsedWikiTableRules(opening, resolved.style, rows.items);
         var geometry = legacyTableGeometry(opening) orelse TableGeometry{};
         if (resolved.width_specified) geometry.width = null;
         if (resolved.cell_spacing) |spacing| geometry.cell_spacing = spacing;
