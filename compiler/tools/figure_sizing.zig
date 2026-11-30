@@ -3385,10 +3385,7 @@ pub const Registry = struct {
         if (!types.validInlineImage(.{ .file = canonical, .width_px = width, .height_px = types.staticPosterHeight(width.?), .static_poster = poster })) return null;
         return poster;
     }
-    // Return the authenticated imageinfo identity, never a guessed title repair.
-    // Caller ownership keeps this independent of page-arena and Registry lifetime.
-    pub fn resolveCanonicalFile(raw: ?*const anyopaque, a: A, file: []const u8) A.Error!?[]const u8 {
-        const self: *const Registry = @ptrCast(@alignCast(raw orelse return null));
+    fn authenticatedFileIndex(self: *const Registry, a: A, file: []const u8) A.Error!?usize {
         if (!self.file_authority or self.resolved_files.len != self.records.len) return null;
         const key = canonicalFile(a, self.namespace_catalog, file) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory, else => return null,
@@ -3401,10 +3398,39 @@ pub const Registry = struct {
             switch (std.mem.order(u8, self.records[mid].canonical_file, key)) {
                 .lt => lo = mid + 1,
                 .gt => hi = mid,
-                .eq => return try a.dupe(u8, self.namespace_catalog.ofTitle(self.resolved_files[mid]).text),
+                .eq => return mid,
             }
         }
         return null;
+    }
+
+    // Return the authenticated imageinfo identity, never a guessed title repair.
+    // Caller ownership keeps this independent of page-arena and Registry lifetime.
+    pub fn resolveCanonicalFile(raw: ?*const anyopaque, a: A, file: []const u8) A.Error!?[]const u8 {
+        const self: *const Registry = @ptrCast(@alignCast(raw orelse return null));
+        const index = (try self.authenticatedFileIndex(a, file)) orelse return null;
+        return try a.dupe(u8, self.namespace_catalog.ofTitle(self.resolved_files[index]).text);
+    }
+
+    pub const InlineSvgFile = struct { file: []const u8, axes: types.FigureIntrinsicSize };
+
+    // Borrow the Registry's canonical file for an independently observed
+    // occurrence. The requested alias and canonical row must prove one SVG.
+    pub fn observedInlineSvgFile(self: *const Registry, a: A, authored: []const u8) A.Error!?InlineSvgFile {
+        if (self.height_bound_records.len != self.records.len) return null;
+        const requested = (try self.authenticatedFileIndex(a, authored)) orelse return null;
+        const resolved = self.resolved_files[requested];
+        const canonical = if (equal(self.records[requested].canonical_file, resolved)) requested else
+            (try self.authenticatedFileIndex(a, resolved)) orelse return null;
+        if (self.height_bound_records[requested] != .svg_redundant_height or
+            self.height_bound_records[canonical] != .svg_redundant_height or
+            !equal(resolved, self.resolved_files[canonical])) return null;
+        const left = self.records[requested];
+        const right = self.records[canonical];
+        if (!equal(left.file_sha1, right.file_sha1) or !equal(left.file_timestamp, right.file_timestamp) or
+            left.original_width != right.original_width or left.original_height != right.original_height) return null;
+        const axes: types.FigureIntrinsicSize = .{ .width_px = left.original_width, .height_px = left.original_height };
+        return if (axes.valid()) .{ .file = self.namespace_catalog.ofTitle(resolved).text, .axes = axes } else null;
     }
     // Writer-only identity from the independently replayed width inventory.
     // Ordinary/Book callbacks keep their primary-registry authority unchanged.

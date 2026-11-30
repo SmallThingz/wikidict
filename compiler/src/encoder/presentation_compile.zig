@@ -1676,7 +1676,42 @@ pub const StandaloneSvgSource = struct {
     height: u32,
     style: presentation_types.ContainerStyle,
 };
+// Prepared once by the dated page issuer. Offsets refer to the exact
+// expanded page and are sorted in ordinary source order.
+pub const InlineSvgAxesIndex = struct {
+    pub const Occurrence = struct {
+        start: u16,
+        len: u8,
+        file: []const u8,
+    };
+
+    source: []const u8,
+    occurrences: []const Occurrence,
+    axes: presentation_types.FigureIntrinsicSize,
+
+    pub fn axesFor(self: @This(), token: []const u8, file: []const u8) ?presentation_types.FigureIntrinsicSize {
+        const start = std.math.sub(usize, @intFromPtr(token.ptr), @intFromPtr(self.source.ptr)) catch return null;
+        if (start >= self.source.len or token.len > self.source.len - start) return null;
+        var lo: usize = 0;
+        var hi = self.occurrences.len;
+        while (lo < hi) {
+            const mid = lo + (hi - lo) / 2;
+            const occurrence = self.occurrences[mid];
+            if (occurrence.start < start) {
+                lo = mid + 1;
+            } else if (occurrence.start > start) {
+                hi = mid;
+            } else {
+                return if (occurrence.len == token.len and std.mem.eql(u8, occurrence.file, file))
+                    self.axes else null;
+            }
+        }
+        return null;
+    }
+};
+
 pub const FigureSizingSource = struct {
+    inline_svg_axes: ?InlineSvgAxesIndex = null,
     standalone_svg: ?StandaloneSvgSource = null,
     // An exact ordinary caption direction; no page style or sizing authority.
     standalone_figure_caption: ?StandaloneFigureCaptionSource = null,
@@ -20711,7 +20746,28 @@ pub const Renderer = struct {
         return .{ .image = image, .nonfloating = nonfloating, .alignment = if (centered) .center else null };
     }
 
+    fn bindObservedInlineSvgAxes(self: *const Renderer, token: []const u8, image: *presentation_types.InlineImage) void {
+        if (image.width_px != null or image.height_px != null) return;
+        const sizing = self.context.figure_sizing orelse return;
+        const selected = sizing.inline_svg_axes orelse return;
+        if (self.content_root != .parser_output or self.typed_table_depth != 1 or self.in_reference or
+            self.in_template_literal_scope or self.pre_block or self.parsed_pre or
+            self.figure_caption_depth != 0 or self.body_link_target.len != 0) return;
+        const binding = self.table_direction_binding orelse return;
+        const original = binding.projection.original;
+        if (original.bytes.ptr != selected.source.ptr or original.bytes.len != selected.source.len or
+            original.unknown or binding.owner.unknown) return;
+        const authored = self.boundSourceToken(token, selected.source, binding) orelse return;
+        const size = selected.axesFor(authored, image.file) orelse return;
+        image.width_px = size.width_px;
+        image.height_px = size.height_px;
+    }
+
     fn emitInlineImage(self: *Renderer, original: Style, image: presentation_types.InlineImage) Error!void {
+        return self.emitInlineImageFrom(original, image, null);
+    }
+
+    fn emitInlineImageFrom(self: *Renderer, original: Style, image: presentation_types.InlineImage, token: ?[]const u8) Error!void {
         const file = (try self.resolvedMediaFile(image.file)) orelse {
             self.fallbacks.render_limit = true;
             return error.RenderLimit;
@@ -20725,6 +20781,7 @@ pub const Renderer = struct {
         var style = original;
         var occurrence = image;
         occurrence.file = file;
+        if (token) |source| self.bindObservedInlineSvgAxes(source, &occurrence);
         style.image = occurrence;
         style.image_fields_compiled = true;
         // Empty text keeps the ordinary action/style path and node budget.
@@ -24442,12 +24499,15 @@ pub const Renderer = struct {
     }
 
     fn boundSourceOriginal(self: *const Renderer, part: []const u8, selected: TableContainingDirectionSource) ?[]const u8 {
-        const binding = self.table_direction_binding.?;
+        return self.boundSourceToken(part, selected.source, self.table_direction_binding.?);
+    }
+
+    fn boundSourceToken(self: *const Renderer, part: []const u8, source: []const u8, binding: TableDirectionRangeBinding) ?[]const u8 {
         var current = part; var depth: usize = 0;
         while (depth < max_depth) : (depth += 1) {
-            if (binding.originalRange(current)) |offset| return selected.source[offset..][0..current.len];
-            if (wikiClassContains(selected.source, current)) {
-                const offset = @intFromPtr(current.ptr) - @intFromPtr(selected.source.ptr);
+            if (binding.originalRange(current)) |offset| return source[offset..][0..current.len];
+            if (wikiClassContains(source, current)) {
+                const offset = @intFromPtr(current.ptr) - @intFromPtr(source.ptr);
                 const prepared = binding.projection.preparedRange(offset, current.len) orelse return null;
                 if (prepared < binding.page_start or prepared - binding.page_start > binding.owner.bytes.len or
                     current.len > binding.owner.bytes.len - (prepared - binding.page_start)) return null;
@@ -42866,9 +42926,11 @@ pub const Renderer = struct {
                             media_style.classes = try self.mediaCaptionClasses(try self.mediaClasses(file_name), s.classes);
                             if (inline_image) |image| {
                                 if (parsed == null) _ = try self.captureMediaCaption(label_value, .{ .mode = if (!s.heading and metadata_is_filename) .literal else .spans, .style = mediaCaptionStyle(media_style, s.heading, selected_label.authored_caption) });
-                                const joined = try self.tablePrefixImageChoice(input[token_start .. it.cursor - trail.len], media_style, image);
+                                const source_token = input[token_start .. it.cursor - trail.len];
+                                const joined = try self.tablePrefixImageChoice(source_token, media_style, image);
                                 const emitted = if (joined) |value| value.image else image;
-                                try self.emitInlineImage(if (joined) |value| value.style else media_style, emitted.image);
+                                try self.emitInlineImageFrom(if (joined) |value| value.style else media_style, emitted.image,
+                                    if (joined == null and !emitted.nonfloating) source_token else null);
                                 self.spans.items[self.spans.items.len - 1].nonfloating_image = emitted.nonfloating;
                                 self.spans.items[self.spans.items.len - 1].nonfloating_image_alignment = emitted.alignment;
                             } else try self.mediaLabel(label_value, media_style, s.heading, selected_label.authored_caption, !s.heading and metadata_is_filename, if (reuse_caption) parsed else null);
