@@ -299,12 +299,12 @@ pub fn parseSelectedGetOldidWithGeneratorAlloc(a: A, bytes: []const u8, page_id:
             .selected_get_generator = generator });
 }
 
-// The canonical-current Yiddish table role matches the full anonymous
-// Vector program, including the page's own class inventory and Yiddish cookie.
-// Its caller still owns URL, body, table occurrence, and CSS correspondence.
-pub fn parseYiCurrentTableAlloc(a: A, bytes: []const u8, page_id: u64, revision_id: u64, title: []const u8) !Observation {
+// Current table identity includes the complete anonymous Vector prelude and
+// the wiki's cookie. The caller still joins the URL, occurrence and CSS.
+pub fn parseCurrentTableWmf6Alloc(a: A, bytes: []const u8, page_id: u64, revision_id: u64, title: []const u8, wiki: []const u8) !Observation {
+    if (!std.mem.eql(u8, wiki, "yiwiktionary") and !std.mem.eql(u8, wiki, "sswiktionary")) return invalid;
     return parseForSelectedPage(a, bytes, page_id, revision_id, title,
-        .{ .namespace_id = 0, .title = title, .selected_get_wiki = "yiwiktionary", .selected_get_generator = .wmf6 });
+        .{ .namespace_id = 0, .title = title, .selected_get_wiki = wiki, .selected_get_generator = .wmf6 });
 }
 
 pub fn parseStylesheetOldidAlloc(a: A, bytes: []const u8, page_id: u64, revision_id: u64,

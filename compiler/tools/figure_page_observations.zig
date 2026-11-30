@@ -20953,13 +20953,20 @@ fn admittedTableDirectionRootAlloc(a: A, ns: *const namespaces.Registry, bytes: 
 }
 
 pub const TableDirectionLocalParent = struct { opening: []const u8, tag: []const u8, attributes: []const profile.FigureObservedAttribute };
-// A source definition/example can start with a numeric reference marker. Only
-// the complete indented note token is neutral; arbitrary brackets still refuse.
+// A source definition/example can start with one or two numeric references.
+// Only the complete indented note token is neutral to the ancestry scanner.
 fn tableDirectionNoteEnd(source: []const u8, at: usize) ?usize {
     if (at == 0 or source[at - 1] != ':' or (at != 1 and source[at - 2] != '\n')) return null;
     var end = at + 1;
     while (end < source.len and std.ascii.isDigit(source[end])) : (end += 1) {}
-    if (end == at + 1 or end - at > 10 or !std.mem.startsWith(u8, source[end..], "]:")) return null;
+    if (end == at + 1 or end - at > 10) return null;
+    if (std.mem.startsWith(u8, source[end..], ", ")) {
+        end += 2;
+        const second = end;
+        while (end < source.len and std.ascii.isDigit(source[end])) : (end += 1) {}
+        if (end == second or end - second > 9) return null;
+    }
+    if (!std.mem.startsWith(u8, source[end..], "]:")) return null;
     return end + 2;
 }
 
@@ -21373,11 +21380,10 @@ fn preparedTableRootAlloc(a: A, ns: *const namespaces.Registry, input: RawTableR
     const root_start = outer.root_start orelse return invalid;
     const root_open_end = outer.root_open_end orelse return invalid;
     const prefix = @import("page_language_prefix.zig");
-    const root = if (equal(ns.wiki, "yiwiktionary")) selected: {
-        // This role joins canonical URL, anonymous Vector program and current
-        // revision before lending any table-specific root observation.
-        _ = prefix.parseYiCurrentTableAlloc(a, input.response[0..root_open_end],
-            input.page_id, input.revision_id, input.title) catch |err| switch (err) { error.OutOfMemory => return err, else => return invalid };
+    const swati = equal(ns.wiki, "sswiktionary");
+    const root = if (equal(ns.wiki, "yiwiktionary") or swati) selected: {
+        _ = prefix.parseCurrentTableWmf6Alloc(a, input.response[0..root_open_end],
+            input.page_id, input.revision_id, input.title, ns.wiki) catch |err| switch (err) { error.OutOfMemory => return err, else => return invalid };
         break :selected try admittedTableDirectionRootAlloc(a, ns, input.response, outer, input.styles);
     } else previous: {
         _ = prefix.parseCurrentAlloc(a, input.response[0..root_open_end],
@@ -21473,7 +21479,13 @@ fn preparedTableRootAlloc(a: A, ns: *const namespaces.Registry, input: RawTableR
     while (section_parent != 0) {
         if (section_parent >= nodes.items.len or section_count == section_path.len) return invalid;
         const node = nodes.items[section_parent];
-        if (!node.tag.is("section") or !tableRootGeneratedSection(node.attributes)) return invalid;
+        if (!node.tag.is("section")) return invalid;
+        // Parsoid can wrap a transcluded SS heading in an uneditable section.
+        // Only a direct parser-root child with the existing structural inventory qualifies.
+        if (swati and node.parent == 0 and equal(node.attributes.get("data-mw-section-id") orelse "", "-1")) {
+            if (node.attributes.attributes.len != 3 or node.attributes.get("aria-labelledby") == null) return invalid;
+            try currentLiteralSection(node.attributes);
+        } else if (!tableRootGeneratedSection(node.attributes)) return invalid;
         section_path[section_count] = section_parent;
         section_count += 1;
         const next = node.parent orelse return invalid;

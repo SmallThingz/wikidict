@@ -1612,22 +1612,24 @@ def table_root_opening_attributes(text, name):
     return parser.attributes
 
 
-def table_root_configuration(text, html_classes, *, yi_current_table=False):
+def table_root_configuration(text, html_classes, *, current_table_wiki=None):
     # Exact non-selected prelude inventory from page_language_prefix.zig.
     marker = text.find('RLCONF=')
     if marker < 0: raise ValueError('Missing table configuration')
-    if yi_current_table:
+    if current_table_wiki is not None:
+        if current_table_wiki not in ('yiwiktionary', 'sswiktionary'):
+            raise ValueError('Unreviewed current table wiki')
         lead = 'client-nojs '
         if (not isinstance(html_classes, str) or not html_classes.startswith(lead) or
                 len(html_classes) > 1536 or re.fullmatch(r'[A-Za-z0-9_ -]+', html_classes[len(lead):]) is None):
-            raise ValueError('Invalid Yiddish table classes')
+            raise ValueError('Invalid current table classes')
         static_program = ('(function(){var className="client-js ' + html_classes[len(lead):] +
-            r'";var cookie=document.cookie.match(/(?:^|; )yiwiktionarymwclientpreferences=([^;]+)/);'
+            r'";var cookie=document.cookie.match(/(?:^|; )' + current_table_wiki + r'mwclientpreferences=([^;]+)/);'
             r"if(cookie){cookie[1].split('%2C').forEach(function(pref){className=className.replace(new RegExp('(^| )'+"
             r"pref.replace(/-clientpref-\w+$|[^\w-]+/g,'')+'-clientpref-\\w+( |$)'),'$1'+pref+'$2');});}"
             r'document.documentElement.className=className;}());')
         if not 0 < marker <= 2048 or text[:marker] != static_program:
-            raise ValueError('Unproved Yiddish table configuration program')
+            raise ValueError('Unproved current table configuration program')
     elif marker:
         hashes = {
             '4596a0a448783bdf5cd823d3b017520464502eba17da6e0277049df0c171bf39',
@@ -1675,9 +1677,9 @@ def table_root_configuration(text, html_classes, *, yi_current_table=False):
         raise ValueError('Nonstandard table configuration constant')
     value=json.loads(text[start:end],object_pairs_hook=unique,parse_constant=reject_constant)
     if not isinstance(value,dict): raise ValueError('Non-object table configuration')
-    if yi_current_table and ('wgUserName' not in value or value['wgUserName'] is not None or
+    if current_table_wiki is not None and ('wgUserName' not in value or value['wgUserName'] is not None or
                              value.get('wgUserGroups') != ['*']):
-        raise ValueError('Yiddish table requires an anonymous view')
+        raise ValueError('Current table requires an anonymous view')
     return value
 
 
@@ -1694,7 +1696,7 @@ def table_root_source_parent(source, start):
                 if raw.startswith(b'[[', cursor):
                     cursor = source_link_end(raw, cursor); continue
                 if raw.startswith(b':[', cursor) and cursor == 0:
-                    marker = re.match(rb':\[[0-9]{1,9}\]:', raw)
+                    marker = re.match(rb':\[[0-9]{1,9}(?:, [0-9]{1,9})?\]:', raw)
                     if marker: cursor = marker.end(); continue
                 if raw[cursor:cursor+1] in (b'[',b']',b'{',b'}',b'\0'): return boundaries
                 if raw[cursor] == 39:
@@ -1860,8 +1862,8 @@ def validate_table_roots(roots, doc, defaults):
                 if tag == 'head' and (self.path != ['html'] or attrs or self.head_closed): raise ValueError('Invalid table HEAD')
                 if tag == 'body':
                     if self.body_end is not None or not self.head_closed or self.path != ['html']: raise ValueError('Invalid table BODY')
-                    if doc['wiki'] == 'yiwiktionary' and self.generators != ['MediaWiki 1.48.0-wmf.6']:
-                        raise ValueError('Unproved Yiddish table configuration generator')
+                    if doc['wiki'] in ('yiwiktionary', 'sswiktionary') and self.generators != ['MediaWiki 1.48.0-wmf.6']:
+                        raise ValueError('Unproved current table configuration generator')
                     self.body_end = at + len(self.get_starttag_text())
                 if tag == 'meta' and self.path == ['html', 'head'] and values.get('name') == 'generator':
                     self.generators.append(values.get('content'))
@@ -1898,9 +1900,11 @@ def validate_table_roots(roots, doc, defaults):
                         elif source_parent is not None:
                             raise ValueError('Missing captured table source parent')
                         if len(parents) > 32: raise ValueError('Too many generated table section ancestors')
-                        for parent_tag, parent_attrs in parents:
+                        for depth, (parent_tag, parent_attrs) in enumerate(parents):
                             section_id = parent_attrs.get('data-mw-section-id') or ''
-                            if (parent_tag != 'section' or set(parent_attrs) != {'data-mw-section-id', 'id', 'aria-labelledby'} or section_id == '-1'):
+                            uneditable_root = doc['wiki'] == 'sswiktionary' and depth == 0
+                            if (parent_tag != 'section' or set(parent_attrs) != {'data-mw-section-id', 'id', 'aria-labelledby'} or
+                                    (section_id == '-1' and not uneditable_root)):
                                 raise ValueError('Unproved generated table section ancestor')
                             current_literal_section(parent_attrs)
                         self.selected = values; self.table_depth = len(self.root_stack)
@@ -1932,8 +1936,8 @@ def validate_table_roots(roots, doc, defaults):
                     marker = text.find('RLCONF=')
                     if marker >= 0:
                         if attrs or not direct: raise ValueError('Unproved table configuration script')
-                        yi_table = doc['wiki'] == 'yiwiktionary'
-                        self.configs.append(table_root_configuration(text,self.html_classes,yi_current_table=yi_table))
+                        current_wiki = doc['wiki'] if doc['wiki'] in ('yiwiktionary', 'sswiktionary') else None
+                        self.configs.append(table_root_configuration(text, self.html_classes, current_table_wiki=current_wiki))
                 if self.body_end is None:
                     if not self.path or self.path[-1] != tag: raise ValueError('Unbalanced table head')
                     if tag == 'head': self.head_closed = True
