@@ -1,3 +1,4 @@
+import {validateCreateControl} from './page-creation.js';
 import {readVideoTableLayout,neutralVideoTableFigure,validateVideoTableFigure} from './video-table-layout.js';
 import {validateFontFamily} from './font-family.js';
 import {validateVideoHeader,validateVideoContent,validateVideoEntry} from './video-content.js';
@@ -69,6 +70,12 @@ function presentationFeatures(magic, header) {
 }
 
 export function decode(bytes, metadata) {
+  const inputBoxEnvelope = bytes[3] === 0x65 && bytes[0] === 0x44 && bytes[1] === 0x50 && bytes[2] === 0x52;
+  let sawCreateControl = false;
+  if (inputBoxEnvelope) {
+    require(bytes.length >= 9 && bytes[4] === 1, 'Invalid page-creation envelope');
+    bytes = bytes.subarray(5);
+  }
   let p=0, budget=1000000, explained=false, colored=false, anchored=false, painted=false, nested=false, ordered=false, scaled=false, based=false, referenceItems=false, referenceBlocks=false, imageBorder=false, aligned=false, componentTargets=false, dynamicCatalogue=false, tooltips=false, blockGeometry=false, rich=false, inlineTableStyles=false, containers=false, containerFonts=false, contentDepth=0, rubyDepth=0, rubyCount=0, rubyEnabled=false, actionGroupsEnabled=false, actionGroupCount=0, actionGroupDepth=0, inlineBoxGroups=false, boxCount=0, boxDepth=0, boxActionDepth=0, atomicBoxDepth=0, mapStringBudget=32*1024*1024;
   const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
   function advance(length) {
@@ -92,6 +99,11 @@ export function decode(bytes, metadata) {
     require(length <= 32 * 1024 * 1024);
     return text(length);
   };
+  function controlString(max) {
+    const length = u32();
+    require(length <= max, 'Page-creation string exceeds limit');
+    return text(length);
+  }
   const charge=()=>{require(budget>0);budget--;};
   const content=fn=>{require(contentDepth<16,'Content depth exceeds limit');contentDepth++;try{return fn();}finally{contentDepth--;}};
   const blockMinimum=()=>(rich?29:blockGeometry?27:aligned?26:anchored?25:17)+(inlineDestinationsEnabled?4:0)+(columnLayoutEnabled?1:0);
@@ -207,9 +219,23 @@ export function decode(bytes, metadata) {
     }
     if(boxDepth)require(['text','link','external_link'].includes(kind)&&!s.image,'Invalid inline box child');
     ['bold','italic','code','small','superscript','subscript','strike','underline'].forEach((f,i)=>s[f]=!!(flags&(1<<i)));
+    if (inputBoxEnvelope && presence()) {
+      require(!rubyDepth && !boxDepth && !actionGroupDepth && !insideClipped, 'Nested page-creation control');
+      charge();
+      const action_url = controlString(2048), button_label = controlString(512), size_chars = u32(), fields = byte();
+      require((fields & 0xc0) === 0, 'Invalid page-creation fields');
+      const control = {action_url, button_label, size_chars, required: !!(fields & 8)};
+      if (fields & 0x30) control.direction = ['ltr', 'rtl', 'auto'][(fields >> 4) - 1];
+      if (fields & 1) control.title_label = controlString(512);
+      if (fields & 2) control.placeholder = controlString(512);
+      if (fields & 4) control.background = controlString(7);
+      s.inputbox_create = control;
+      validateCreateControl(s);
+      sawCreateControl = true;
+    }
     if(s.inline_action_group)validateActionGroupSpan(s);if(s.inline_box_group)validateInlineBoxSpan(s,phonosBoxEnabled);if(s.inline_style)checkStyledSpan(s);return s;
   };
-  const spans=()=>list((clippedEnabled?1:0)+(audioEnabled?1:0)+(inlineBoxGroups?41:actionGroupsEnabled?40:rubyEnabled?38:tooltips?37:componentTargets?36:referenceBlocks?35:scaled?34:painted?33:colored?32:explained?31:27),spanValue);
+  const spans=()=>list((inputBoxEnvelope?1:0)+(clippedEnabled?1:0)+(audioEnabled?1:0)+(inlineBoxGroups?41:actionGroupsEnabled?40:rubyEnabled?38:tooltips?37:componentTargets?36:referenceBlocks?35:scaled?34:painted?33:colored?32:explained?31:27),spanValue);
   const styleLength=()=>{const unit=tag(['px','em']),value=f32();require(Number.isFinite(value)&&value>=0,'Invalid style length');return {unit,value};};
   const signedLength=()=>{const unit=tag(['px','em']),value=f32();require(Number.isFinite(value),'Invalid signed length');return {unit,value};};
   const clippedAbsolute=()=>{
@@ -876,6 +902,7 @@ export function decode(bytes, metadata) {
   }
   require(videoFiguresEnabled===(videoFigureCount>0)&&inspectedVideo===videoFigureCount,'Invalid video figure census');
   if(videoFiguresEnabled)validateVideoEntry(entry);
+  if (inputBoxEnvelope) require(sawCreateControl, 'Empty page-creation envelope');
   require(p===bytes.length,'Trailing presentation data');return entry;
 }
 
@@ -975,12 +1002,20 @@ export async function buildIndex(source) {
       const {alias}=decodeAlias(await recordBytes(length),title);
       rows.push({title:alias.source_key,raw_key:title,source_kind:alias.source_kind,source_title:alias.source_title,offset:p,length});
     }else{
-      const magic=utf8.decode(await recordBytes(4));
+      let magic = utf8.decode(await recordBytes(4));
+      let header;
+      if (magic === 'DPRe') {
+        require(length >= 9, 'Truncated page-creation envelope');
+        const envelope = await recordBytes(Math.min(length, 14));
+        require(envelope[4] === 1, 'Unknown page-creation revision');
+        header = envelope.subarray(5);
+        magic = utf8.decode(header.subarray(0, 4));
+      }
       require(magicStrings.has(magic));
       const headerSize = presentationHeaderSize(magic);
       if (headerSize > 4) {
-        require(length >= headerSize, 'Truncated presentation header');
-        presentationFeatures(magic, await recordBytes(headerSize));
+        require((header?.length ?? length) >= headerSize, 'Truncated presentation header');
+        presentationFeatures(magic, header ?? await recordBytes(headerSize));
       }
       rows.push({title,offset:p,length});
     }

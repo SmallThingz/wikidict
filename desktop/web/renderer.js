@@ -20,6 +20,7 @@ function darkReadingInk(foreground,background){
   while(low<high){const mid=(low+high)>>1;if(luminance(mix(mid))>=minimum)high=mid;else low=mid+1;}
   return '#'+mix(low).map(channel=>channel.toString(16).padStart(2,'0')).join('');
 }
+import {pageCreationForm} from './page-creation.js';
 import {safeURL,linkTargetParts,sourceSpecialPageURL,validateDescriptionBody,validateDarkForeground,validateContainerBlock,validateCellMetrics,validateRuby,validateRubyOwner,validateRubySpan,validateActionGroupSpan,validateInlineBoxSpan,validateFigureIntrinsicSize,validateClippedSpan,validateAudioControl,validateWrappedHeading,validateTableDisclosure,validateTableCaptionDisclosure} from './validate.js';
 import {validateColumnBreakInside,validateSourceAnchor,validateSourceAnchorDestinations,validateHeadingContentDestinations} from './validate.js';
 import {validateInlineDestinationList,validateInlineDestinationEntry} from './validate.js';
@@ -379,10 +380,10 @@ export function spans(values = [], onLink = () => {}, preserve = false, explanat
   const blank=value=>!(value||'').includes('\u00a0')&&!(value||'').trim();
   for(const span of values){
     if(span.kind==='line_break' && !span.trail && (!compact.length||compact.at(-1).kind==='line_break'))continue;
-    if(!span.clipped_absolute&&!span.ruby&&!span.image&&!span.inline_box_group&&!scaled(span)&&!canonicalRGB(span.background)&&span.kind==='text'&&blank(span.text)&&blank(span.trail)&&(!compact.length||compact.at(-1).kind==='line_break'))continue;
+    if(!span.inputbox_create&&!span.clipped_absolute&&!span.ruby&&!span.image&&!span.inline_box_group&&!scaled(span)&&!canonicalRGB(span.background)&&span.kind==='text'&&blank(span.text)&&blank(span.trail)&&(!compact.length||compact.at(-1).kind==='line_break'))continue;
     compact.push(span);
   }
-  while(compact.length&&!compact.at(-1).clipped_absolute&&!compact.at(-1).ruby&&!compact.at(-1).image&&!compact.at(-1).inline_action_group&&!compact.at(-1).inline_box_group&&!scaled(compact.at(-1))&&!canonicalRGB(compact.at(-1).background)&&((compact.at(-1).kind==='line_break'&&blank(compact.at(-1).trail))||(blank(compact.at(-1).text)&&blank(compact.at(-1).trail))))compact.pop();
+  while(compact.length&&!compact.at(-1).inputbox_create&&!compact.at(-1).clipped_absolute&&!compact.at(-1).ruby&&!compact.at(-1).image&&!compact.at(-1).inline_action_group&&!compact.at(-1).inline_box_group&&!scaled(compact.at(-1))&&!canonicalRGB(compact.at(-1).background)&&((compact.at(-1).kind==='line_break'&&blank(compact.at(-1).trail))||(blank(compact.at(-1).text)&&blank(compact.at(-1).trail))))compact.pop();
   const visible = preserve||explanations?.preserveFlowSpacing?values:compact, described = new Map();
   for (let i=0;i<visible.length;) {
     const explanation=visible[i].explanation;
@@ -429,6 +430,10 @@ export function spans(values = [], onLink = () => {}, preserve = false, explanat
       if(scaled(span)){
         const wrapper=node('span');wrapper.style.fontSize=semanticFontSize(span,rubyFontContext);wrapper.append(trail);fragment.append(node('br'),wrapper);
       }else fragment.append(node('br'),trail);
+      continue;
+    }
+    if (span.inputbox_create != null) {
+      fragment.append(pageCreationForm(span, explanations?.sourceEdition));
       continue;
     }
     let el = node('span', span.text || '');
@@ -1257,7 +1262,7 @@ function tableView(value,onLink,explanations,depth=1,inheritedBackground=null){
   return value.principal_viewport?principalTableView(table,value):value.caption_viewport?responsiveCaptionView(table,value):table;
 }
 function visibleBlock(block,sourceAnchors){
-  return block.kind!=='blank'&&(((sourceAnchors||block.kind==='heading')&&(block.anchor||block.anchor_fallback))||block.description_body||block.container||block.figure||block.flow!=null||block.style||block.table||block.kind==='rule'||block.spans?.some(s=>s.image||s.inline_action_group||s.inline_box_group||s.clipped_absolute||s.text?.trim()||s.trail?.trim())||block.spans?.some(isPoem));
+  return block.kind!=='blank'&&(((sourceAnchors||block.kind==='heading')&&(block.anchor||block.anchor_fallback))||block.description_body||block.container||block.figure||block.flow!=null||block.style||block.table||block.kind==='rule'||block.spans?.some(s=>s.inputbox_create||s.image||s.inline_action_group||s.inline_box_group||s.clipped_absolute||s.text?.trim()||s.trail?.trim())||block.spans?.some(isPoem));
 }
 function appendBlocks(parent,values,render,sourceAnchors){
   const created=[];
