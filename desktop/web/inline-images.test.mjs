@@ -108,3 +108,79 @@ test('File description actions preserve explicit literal title and separate frag
  assert.equal(inlineImageActionURL('File:Other#','dewiktionary'),'https://de.wiktionary.org/wiki/'+encodeURIComponent('File:Other')+'#');
  assert.equal(inlineImageActionURL(title,null,''),null);
 });
+
+test('explicit pending image boxes survive disabled, loading and failed media',async()=>{
+ const saved={document:globalThis.document,MutationObserver:globalThis.MutationObserver,fetch:globalThis.fetch};
+ let requests=0;const rejectors=[],observers=[];
+ const element=()=>Object.assign(new EventTarget(),{style:{display:'inline'},dataset:{},attributes:{},textContent:'',isConnected:true,hidden:false,siblings:[],children:[],
+  append(child){this.children.push(child);},setAttribute(k,v){this.attributes[k]=v;},
+  insertAdjacentElement(_,v){this.siblings.push(v);v.remove=()=>{this.siblings=this.siblings.filter(x=>x!==v);};}});
+ const tick=()=>new Promise(resolve=>setImmediate(resolve));
+ try{
+  globalThis.document={body:{},createElement:element};
+  globalThis.MutationObserver=class{constructor(callback){observers.push(callback);}observe(){}disconnect(){}};
+  globalThis.fetch=()=>{requests++;return new Promise((_,reject)=>rejectors.push(reject));};
+  for(const alt of [undefined,'Authored icon description']){
+   const image={file:'Pending icon.svg',width_px:16,height_px:16,...(alt===undefined?{}:{alt}),tooltip:'Original tooltip'};
+   const before=structuredClone(image),el=element();Object.assign(el.style,{width:'16px',height:'16px'});
+   loadInlineImage(el,image,{allowImages:false},'tiwiktionary');await tick();
+   const status=el.siblings[0];assert.deepEqual([status.style.width,status.style.height],['16px','16px']);
+   assert.equal(status.style.overflow,'hidden');assert.equal(status.textContent,alt??'');
+   assert.equal(status.attributes['aria-label'],(alt?alt+': ':'')+'Images are disabled.');
+   assert.equal(status.title,'Original tooltip');assert.equal(status.dataset.mediaState,'disabled');
+   assert.deepEqual(image,before);
+  }
+  assert.equal(requests,0,'disabled images never request media');
+  const clamped=element();Object.assign(clamped.style,{width:'10000px',height:'5000px'});
+  loadInlineImage(clamped,{file:'Large.svg',width_px:20000,height_px:10000},{allowImages:false},'tiwiktionary');await tick();
+  assert.deepEqual([clamped.siblings[0].style.width,clamped.siblings[0].style.height],['10000px','5000px']);
+  for(const alt of [undefined,'Source alt']){
+   const el=element();Object.assign(el.style,{width:'16px',height:'16px'});
+   loadInlineImage(el,{file:'Waiting '+(alt?'alt':'empty')+'.svg',width_px:16,height_px:16,...(alt?{alt}:{})},{allowImages:true},'tiwiktionary');await tick();
+   assert.equal(el.siblings[0].dataset.mediaState,'loading');
+   assert.deepEqual([el.siblings[0].style.width,el.siblings[0].style.height],['16px','16px']);
+   rejectors.shift()(Error('controlled unavailable media'));await tick();
+   assert.equal(el.siblings[0].dataset.mediaState,'error');
+   assert.deepEqual([el.siblings[0].style.width,el.siblings[0].style.height],['16px','16px']);
+   assert.equal(el.siblings[0].textContent,alt??'');
+  }
+  for(const axes of [{width_px:16},{height_px:16},{}]){
+   const el=element();Object.assign(el.style,{width:'16px',height:'16px'});
+   loadInlineImage(el,{file:'Unresolved.svg',...axes},{allowImages:false},'tiwiktionary');await tick();
+   assert.equal(el.siblings[0].style.width,undefined);assert.equal(el.siblings[0].style.height,undefined);
+   assert.match(el.siblings[0].style.cssText,/width:15px;height:15px/);
+  }
+  const intrinsic=element();Object.assign(intrinsic.style,{width:'23px',height:'41px'});
+  loadInlineImage(intrinsic,{file:'Intrinsic.svg'},{allowImages:false},'tiwiktionary',{intrinsic_size:{width_px:23,height_px:41}});await tick();
+  assert.deepEqual([intrinsic.siblings[0].style.width,intrinsic.siblings[0].style.height],['23px','41px']);
+  // The reservation is the image content box, not its optional surrounding border.
+  const bordered=element();Object.assign(bordered.style,{width:'16px',height:'16px',border:'1px solid #eaecf0',boxSizing:'content-box'});
+  loadInlineImage(bordered,{file:'Border.svg',width_px:16,height_px:16,border:true},{allowImages:false},'tiwiktionary');await tick();
+  assert.deepEqual([bordered.siblings[0].style.width,bordered.siblings[0].style.height],['16px','16px']);
+ }finally{Object.assign(globalThis,saved);}
+});
+test('explicit pending image boxes still yield to intrinsic aspect fitting on load',async()=>{
+ const saved={document:globalThis.document,MutationObserver:globalThis.MutationObserver,fetch:globalThis.fetch,caches:globalThis.caches};
+ const observers=[];let requests=0;
+ const element=()=>Object.assign(new EventTarget(),{style:{display:'inline',width:'100px',height:'100px'},dataset:{},attributes:{},textContent:'',isConnected:true,hidden:false,siblings:[],children:[],
+  append(child){this.children.push(child);},setAttribute(k,v){this.attributes[k]=v;},
+  insertAdjacentElement(_,v){this.siblings.push(v);v.remove=()=>{this.siblings=this.siblings.filter(x=>x!==v);};}});
+ try{
+  globalThis.document={body:{},createElement:element};
+  globalThis.MutationObserver=class{constructor(callback){observers.push(callback);}observe(){}disconnect(){}};
+  globalThis.caches={open:async()=>({match:async()=>null})};
+  globalThis.fetch=async url=>{requests++;return url.includes('/w/api.php')?
+   new Response(JSON.stringify({query:{pages:[{ns:6,title:'File:Aspect.svg',imagerepository:'local',imageinfo:[{url:'https://upload.wikimedia.org/wiktionary/ti/a/ab/Aspect.svg',width:200,height:100,mime:'image/svg+xml'}]}]}})):
+   new Response(new Uint8Array([1]),{headers:{'Content-Type':'image/svg+xml'}});};
+  const el=element(),events=[],image={file:'Aspect.svg',width_px:100,height_px:100},before=structuredClone(image);
+  el.addEventListener('wikidict-image-geometry',e=>events.push(e.detail));
+  loadInlineImage(el,image,{allowImages:true,mediaCacheMb:0},'tiwiktionary');
+  const deadline=Date.now()+5000;
+  while(typeof el.src!=='string'){assert.notEqual(el.dataset.mediaState,'error');assert(Date.now()<deadline);await new Promise(r=>setTimeout(r,5));}
+  assert.deepEqual([el.siblings[0].style.width,el.siblings[0].style.height],['100px','100px']);
+  el.dispatchEvent(new Event('load'));assert.equal(el.siblings.length,0);assert.equal(el.hidden,false);
+  assert.deepEqual([el.style.width,el.style.height],['100px','50px']);
+  assert.deepEqual(events,[{original:{width:200,height:100},layout:{width:100,height:50}}]);assert.deepEqual(image,before);
+  el.isConnected=false;observers.forEach(callback=>callback());assert.equal(requests,2);
+ }finally{Object.assign(globalThis,saved);}
+});

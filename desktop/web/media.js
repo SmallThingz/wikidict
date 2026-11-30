@@ -99,7 +99,7 @@ export function figureImageSize(image,policy,original){
 }
 export function loadInlineImage(el,image,settings,sourceEdition,occurrence={}){
  const readyDisplay=el.style.display;let status=null;
- const reserve=occurrence.intrinsic_size||(image.occurrence_layout&&image.width_px!=null&&image.height_px!=null);
+ const reserve=occurrence.intrinsic_size||(image.width_px!=null&&image.height_px!=null);
  const showStatus=(state,message)=>{
   el.dataset.mediaState=state;el.hidden=true;el.style.display='none';if(!el.isConnected)return;
   if(!status){
