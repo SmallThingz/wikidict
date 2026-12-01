@@ -1,0 +1,58 @@
+{
+  "base_commit": "f025496dd5a32765b4b82a7d3b6d6627dfa7c13b",
+  "canonical_applied": false,
+  "leaves": [
+    {
+      "base": {
+        "bytes": 539106,
+        "sha256": "dedac7e1e8bbae0bba98dce6921822251642201d2d4e58d101e55d47359d89db"
+      },
+      "path": "desktop/src/MainWindow.cpp",
+      "post": {
+        "bytes": 539191,
+        "sha256": "33c903666160a55e808e3ab6c7709775d43925962b7b235ef7c171059311f80c"
+      },
+      "unique_forward_inverse": true
+    },
+    {
+      "base": {
+        "bytes": 3078997,
+        "sha256": "95a1a54394d30cfd11f1eb81d14d714150011a3a48f81ffd4fdb235fcbd4f622"
+      },
+      "path": "desktop/tests/MainWindowTest.cpp",
+      "post": {
+        "bytes": 3082980,
+        "sha256": "123a632462b7bbe8f7f48f994956669c5d7c95c0799111713ff1b65d79f59506"
+      },
+      "unique_forward_inverse": true
+    }
+  ],
+  "patch": {
+    "bytes": 5057,
+    "sha256": "5ad9317a06ea07e23d76ac9e44331358c5712a10ae4d2495fd3e87463b15f9da"
+  },
+  "schema": "wikidict.reviewed-source-candidate.v1",
+  "target_execution": 0,
+  "tests": "UNRUN",
+  "status": "SOURCE_REVIEW_ACCEPTED_UNRUN",
+  "ownership": {
+    "preparer": "Ohm",
+    "reviewer": "Noether",
+    "writer": "Parent"
+  },
+  "review": {
+    "scope": "Product guard and actual MainWindow entryHtml/QTextDocument controls",
+    "result": "Source accepted; no runtime qualification",
+    "source_contract": [
+      "desktop/web/renderer.js:1660",
+      "desktop/web/check-edition-layout.test.mjs:80",
+      "desktop/src/SectionHeading.hpp:93"
+    ]
+  },
+  "verification": {
+    "patch_applicability": "git apply --check exit0",
+    "whole_source_unique_forward_inverse": true,
+    "canonical_sources_unchanged": true
+  },
+  "selector": "alignedFirstHeadingRemainsAnOwnedBodyBlock"
+}

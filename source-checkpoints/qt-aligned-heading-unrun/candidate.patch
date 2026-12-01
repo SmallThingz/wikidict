@@ -1,0 +1,76 @@
+diff --git a/desktop/src/MainWindow.cpp b/desktop/src/MainWindow.cpp
+--- a/desktop/src/MainWindow.cpp
++++ b/desktop/src/MainWindow.cpp
+@@ -3074,6 +3074,7 @@ QJsonArray sectionHeadingSpans(const QJsonObject &section) {
+     const QJsonArray blocks = section.value(QStringLiteral("blocks")).toArray();
+     if (blocks.isEmpty()) return {};
+     const QJsonObject first = blocks.first().toObject();
++    if (SemanticHtml::present(first.value(QStringLiteral("text_align")))) return {};
+     if (first.value(QStringLiteral("kind")).toString() != QStringLiteral("heading") ||
+         first.value(QStringLiteral("level")).toInt() != section.value(QStringLiteral("level")).toInt()) return {};
+     const QJsonArray spans = first.value(QStringLiteral("spans")).toArray();
+diff --git a/desktop/tests/MainWindowTest.cpp b/desktop/tests/MainWindowTest.cpp
+--- a/desktop/tests/MainWindowTest.cpp
++++ b/desktop/tests/MainWindowTest.cpp
+@@ -33514,1 +33514,61 @@
++    void alignedFirstHeadingRemainsAnOwnedBodyBlock() {
++        // Client-only compiled-data fixture: explicit block alignment is not a section-label style.
++        MainWindow window{QString()};
++        const QString label = QStringLiteral("Aligned heading action");
++        const QString href = QStringLiteral("dict:AlignedTarget");
++        const auto entryFor = [&](const QJsonValue &alignment) {
++            QJsonObject heading{{"kind", "heading"}, {"level", 3}, {"depth", 0},
++                {"spans", QJsonArray{QJsonObject{{"kind", "link"}, {"text", label}, {"target", "AlignedTarget"}}}}};
++            if (!alignment.isUndefined()) heading.insert("text_align", alignment);
++            return QJsonObject{{"kind", "language"}, {"title", "Alignment fixture"}, {"language", "English"},
++                {"sections", QJsonArray{QJsonObject{{"title", label}, {"level", 3}, {"blocks", QJsonArray{heading}}}}}};
++        };
++        struct AlignmentCase { const char *name; Qt::Alignment expected; };
++        for (const AlignmentCase &test : {AlignmentCase{"left", Qt::AlignLeft},
++                AlignmentCase{"center", Qt::AlignHCenter}, AlignmentCase{"right", Qt::AlignRight}}) {
++            const auto entry = entryFor(QString::fromLatin1(test.name));
++            const auto before = QJsonDocument(entry).toJson(QJsonDocument::Compact);
++            QTextDocument document;
++            document.setHtml(window.entryHtml(entry));
++            QCOMPARE(document.toPlainText().count(label), 2);
++            const auto sectionLabel = document.find(label);
++            QVERIFY(!sectionLabel.isNull());
++            QCOMPARE(sectionLabel.charFormat().anchorHref(), QStringLiteral("section:0"));
++            const auto body = document.find(label, sectionLabel.selectionEnd());
++            QVERIFY(!body.isNull());
++            QCOMPARE(body.charFormat().anchorHref(), href);
++            QCOMPARE(body.blockFormat().headingLevel(), 3);
++            QCOMPARE(body.blockFormat().alignment() & Qt::AlignHorizontal_Mask, test.expected);
++            QVERIFY(hasAnchor(&document, QStringLiteral("block-0-0")));
++            QCOMPARE(QJsonDocument(entry).toJson(QJsonDocument::Compact), before);
++
++            window.collapsedSections_.insert(0);
++            document.setHtml(window.entryHtml(entry));
++            QCOMPARE(document.toPlainText().count(label), 1);
++            QCOMPARE(document.find(label).charFormat().anchorHref(), QStringLiteral("section:0"));
++            QVERIFY(!hasAnchor(&document, QStringLiteral("block-0-0")));
++            QCOMPARE(QJsonDocument(entry).toJson(QJsonDocument::Compact), before);
++            window.collapsedSections_.clear();
++        }
++        // Missing and null alignment retain the ordinary rich-companion path.
++        for (const QJsonValue &alignment : {QJsonValue(QJsonValue::Undefined), QJsonValue(QJsonValue::Null)}) {
++            const auto entry = entryFor(alignment);
++            const auto before = QJsonDocument(entry).toJson(QJsonDocument::Compact);
++            QTextDocument document;
++            document.setHtml(window.entryHtml(entry));
++            QCOMPARE(document.toPlainText().count(label), 1);
++            QCOMPARE(document.find(label).charFormat().anchorHref(), href);
++            QCOMPARE(document.find(label).blockFormat().headingLevel(), 3);
++            QVERIFY(!hasAnchor(&document, QStringLiteral("block-0-0")));
++            QCOMPARE(QJsonDocument(entry).toJson(QJsonDocument::Compact), before);
++        }
++        // Invalid explicit alignment must reach its existing validator, not disappear with block zero.
++        for (const QJsonValue &alignment : {QJsonValue(QStringLiteral("diagonal")), QJsonValue(true)}) {
++            const auto entry = entryFor(alignment);
++            const auto before = QJsonDocument(entry).toJson(QJsonDocument::Compact);
++            QVERIFY_EXCEPTION_THROWN(window.entryHtml(entry), std::runtime_error);
++            QCOMPARE(QJsonDocument(entry).toJson(QJsonDocument::Compact), before);
++        }
++    }
++
+     void headingFixtureRendersNarrowLtrAndRtlWithoutClipping() {
