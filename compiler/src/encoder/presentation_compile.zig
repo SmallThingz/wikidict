@@ -20,6 +20,7 @@ pub const selected_video_figure = @import("selected_video_figure.zig");
 pub const SelectedVideoFigure = selected_video_figure.Bound;
 pub const citation_state = @import("presentation_citations.zig");
 pub const CitationPlan = citation_state.Plan;
+pub const source_inputbox_create = @import("source_inputbox_create.zig");
 
 // Build-only evidence copied before compiler scratch buffers unwind.
 // Offsets name this exact input fragment, never an inferred page coordinate.
@@ -2101,6 +2102,7 @@ pub fn vediNoticePageSource(raw_source: ?[]const u8, expanded: MissingText) bool
 }
 
 pub const Context = struct {
+    inputbox_create: ?source_inputbox_create.Bound = null,
     notice_icon_alignment: ?NoticeIconAlignment = null,
     container_disclosures: ?*const ContainerDisclosureSource = null,
     body_link_continuations: ?*const BodyLinkContinuations = null,
@@ -2406,6 +2408,7 @@ pub const SpanFlags = packed struct(u8) {
     underline: bool = false,
 };
 pub const Span = struct {
+    inputbox_create: ?presentation_types.InputBoxCreate = null,
     static_frame_entity: ?*const StaticFrameNonbreakingEntity = null,
     ordinary_action_script: ?*OrdinaryActionScriptBinding = null,
     ordinary_action_entity: ?[]const u8 = null,
@@ -3950,7 +3953,7 @@ fn normalizeWikiQuotesPreparedMappedInDomain(a: A, source: MissingText, depth: u
 
 pub const Reference = struct { kind: citation_state.Kind = .note, number: usize, group_number: ?u32, name: []const u8 = "", group: []const u8 = "", body: []const u8 = "", missing: ?MissingText = null, spans: []const Span = &.{}, blocks: ?[]const Block = null, poem: bool = false, poem_direction: []const u8 = "", citation_plan: ?*const CitationPlan = null, citation_item: ?usize = null };
 pub const ReferenceDefinition = struct { name: []const u8, group: []const u8 = "", body: []const u8 = "", missing: ?MissingText = null, list_defined: bool = false };
-pub const ReferenceDefinitions = struct { notice_icon_alignment: ?NoticeIconAlignment = null, container_disclosures: ?*const ContainerDisclosureSource = null, container_disclosure_projection: ?*const SourceElementProjection = null, body_link_continuations: ?*const BodyLinkContinuations = null, normal_title_defaults: ?NormalTitleDefaults = null, display_title_precedence: ?DisplayTitlePrecedence = null, local_link_targets: ?LocalLinkTargetSource = null, content_conversion: ?bool = null, items: []const ReferenceDefinition = &.{}, fallbacks: @import("presentation_fallback.zig").Report = .{}, citations: ?*const CitationPlan = null };
+pub const ReferenceDefinitions = struct { inputbox_create: ?source_inputbox_create.Bound = null, notice_icon_alignment: ?NoticeIconAlignment = null, container_disclosures: ?*const ContainerDisclosureSource = null, container_disclosure_projection: ?*const SourceElementProjection = null, body_link_continuations: ?*const BodyLinkContinuations = null, normal_title_defaults: ?NormalTitleDefaults = null, display_title_precedence: ?DisplayTitlePrecedence = null, local_link_targets: ?LocalLinkTargetSource = null, content_conversion: ?bool = null, items: []const ReferenceDefinition = &.{}, fallbacks: @import("presentation_fallback.zig").Report = .{}, citations: ?*const CitationPlan = null };
 
 /// Collect names once without rendering reference bodies or creating citations.
 pub fn referenceDefinitionsAlloc(a: std.mem.Allocator, source: []const u8) Error!ReferenceDefinitions {
@@ -18432,6 +18435,8 @@ pub const Renderer = struct {
             try self.gallery(content, tag, style, depth + 1);
         } else if (tag.is("imagemap")) {
             if (!try self.imageMap(try missingSlice(self.a, tracked, content), style, depth + 1)) self.fallbacks.unsupported_element = true;
+        } else if (tag.is("inputbox")) {
+            if (!try self.inputBoxCreate(tracked, tag, pair, style)) self.fallbacks.unsupported_element = true;
         } else if (tag.is("poem")) {
             const opening = @intFromPtr(tag.name.ptr) - @intFromPtr(input.ptr) - 1;
             const prepared = (if (self.poemItemBefore(input, opening)) |item| item.kind == .scope else false) or try self.plannedPoemScope(tag);
@@ -18454,6 +18459,30 @@ pub const Renderer = struct {
         }
         return pair.end;
     }
+    fn inputBoxCreate(self: *Renderer, tracked: MissingText, tag: syntax.Tag,
+        pair: syntax.Pair, style: Style) Error!bool
+    {
+        const proof = self.context.inputbox_create orelse return false;
+        // An extension form owns its controls, not the enclosing inline style
+        // or action. Foreign nested owners retain ordinary opaque refusal.
+        if (tag.self_closing or trim(tag.attrs).len != 0 or self.inline_box_owner != null or
+            self.ruby_depth != 0 or self.in_reference or self.parsed_pre or self.pre_block or
+            self.body_link_target.len != 0 or self.ordinary_action_group_pending != null or
+            style.kind != .text or style.target.len != 0 or style.role != .normal or
+            style.bold or style.italic or style.code or style.small or style.superscript or
+            style.subscript or style.strike or style.underline) return false;
+        const start = @intFromPtr(tag.name.ptr) - @intFromPtr(tracked.bytes.ptr) - 1;
+        if (!source_inputbox_create.cleanRange(tracked, start, pair.end)) return false;
+        const original = self.registeredOriginalInterval(tracked.bytes[start..pair.end], proof.root.bytes) orelse return false;
+        const value = proof.current(self.context.namespace_catalog, self.context.title, original) orelse return false;
+        if (self.context.observe_structure_only) return true;
+        if (!self.spend()) return error.RenderLimit;
+        const span: Span = .{ .text = "", .inputbox_create = value };
+        if (!presentation_types.validSpanInputBoxCreate(span)) return error.UncompiledPresentation;
+        try self.spans.append(self.a, span);
+        return true;
+    }
+
     // Source custody may use the exact current paint profile only when its
     // selected-Phonos carrier is already present. An explicit ordinary profile
     // remains authoritative; no context field or geometry capability is set.
@@ -46122,6 +46151,21 @@ pub const Renderer = struct {
                 tracked.bytes = child;
                 tracked.generated_source = if (tracked.generated_links.len == 0) null else child;
                 self.a.free(copied_bytes);
+            }
+        }
+        // MissingText may copy the whole page to rebase an unrelated missing
+        // template. Record only the bytes of the source-issued form in that
+        // copy. Other intervals retain their existing ownership requirements.
+        if (self.context.inputbox_create) |proof| {
+            const form = proof.source();
+            if (tracked.bytes.ptr != child.ptr and wikiClassContains(parent.bytes, child) and
+                wikiClassContains(child, form) and child.len == tracked.bytes.len)
+            {
+                const offset = @intFromPtr(form.ptr) - @intFromPtr(child.ptr);
+                const copied = tracked.bytes[offset..][0..form.len];
+                if (source_inputbox_create.cleanRange(tracked, offset, offset + form.len) and
+                    std.mem.eql(u8, copied, form))
+                    try self.heading_source_aliases.append(self.a, .{ .copied = copied, .original = form });
             }
         }
         // Source-element factories need the same exact copy relation even when

@@ -6934,6 +6934,7 @@ fn processMain(
     const organization_phase = consume_diagnostics.beginConsumePhase(.organization);
     defer consume_diagnostics.endConsumePhase(organization_phase);
     const raw_missing = if (missing_phase) |phase| phase.output() else MissingText.untracked(source_raw);
+    const inputbox_selected = @import("source_inputbox_create.zig").bind(codes.namespace_catalog, title, raw_source, raw_missing);
     const disclosure_selected = if (codes.container_disclosures) |held| selected: {
         if (held.source.ptr != source_raw.ptr or held.source.len != source_raw.len or
             raw_missing.bytes.ptr != source_raw.ptr or raw_missing.bytes.len != source_raw.len)
@@ -6959,7 +6960,7 @@ fn processMain(
     const numbered = try checkedWriterNumbering(page_allocator, try presentation_document.preparePageExternalLinksWithMissingAlloc(page_allocator, raw_missing, .{
         .title = title,
         .observe_source_elements = observeSourceElements(codes.figure_sizing, raw_missing.bytes) or
-            indexed_box_selected or local_targets_selected or disclosure_selected or codes.timed_audio != null or codes.selected_video != null or
+            indexed_box_selected or local_targets_selected or disclosure_selected or inputbox_selected != null or codes.timed_audio != null or codes.selected_video != null or
                 selectedPhonosSourceCurrent(codes.table_styles, raw_missing),
         .container_disclosures = codes.container_disclosures,
         .local_link_targets = codes.local_link_targets,
@@ -7082,6 +7083,15 @@ fn processMain(
     var page_sections: std.ArrayList(language_source.Section) = .empty;
     defer page_sections.deinit(page_allocator);
     var reference_context = try presentation_document.referenceDefinitionsWithMissingAlloc(page_allocator, source_missing);
+    reference_context.inputbox_create = if (inputbox_selected) |held| selected: {
+        const start = if (std.mem.eql(u8, source_raw, source)) held.start else projected: {
+            const proof = if (numbered.source_element_projection) |*value| value else break :selected null;
+            if (proof.original.bytes.ptr != source_raw.ptr or proof.original.bytes.len != source_raw.len or
+                proof.prepared.ptr != source.ptr or proof.prepared.len != source.len) break :selected null;
+            break :projected proof.preparedRange(held.start, held.source().len) orelse break :selected null;
+        };
+        break :selected held.projected(source_missing, start);
+    } else null;
     reference_context.local_link_targets = codes.local_link_targets;
     reference_context.container_disclosures = codes.container_disclosures;
     if (codes.table_styles) |styles| {
@@ -26536,4 +26546,331 @@ test "FJ missing boundary refuses forged occurrence identity despite unchanged v
     try std.testing.expectEqualStrings("Template:-an-", phase.occurrences()[0].title);
     try std.testing.expectEqual(@as(?usize, 178), FirstMissingBannerBoundary.cut(codes, F.raw, phase.output(), &phase,
         &authored, F.rendered(F.expanded), &.{56}));
+}
+
+const TiInputBoxCreateFixture = struct {
+    const S = @import("source_inputbox_create.zig");
+    const T = blobs.presentation_types;
+    const C = blobs.presentation_codec;
+    const Compiler = @import("presentation_compile.zig");
+    const dir = "testdata/ti-inputbox-create/";
+    const raw = @embedFile(dir ++ "original.wikitext");
+    const interwiki = @embedFile(dir ++ "interwiki-map.tsv");
+    const links = @embedFile(dir ++ "table-links.tsv");
+    const namespace_bytes = @embedFile("testdata/ti-greeting-linked-gloss/namespace-registry.tsv");
+
+    fn namespaces(a: std.mem.Allocator) !@import("namespace_registry").Registry {
+        var ns = try @import("namespace_registry").Registry.init(a, namespace_bytes);
+        try ns.attachInterwikiMap(interwiki);
+        return ns;
+    }
+    fn pin(bytes: []const u8, size: usize, expected: []const u8) !void {
+        try std.testing.expectEqual(size, bytes.len);
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
+        try std.testing.expectEqualStrings(expected, &std.fmt.bytesToHex(digest, .lower));
+    }
+    fn same(a: std.mem.Allocator, before: anytype, after: @TypeOf(before)) !void {
+        // Complete existing JSON shape, including optional metadata and all
+        // organization fields; no recursive expectEqualDeep codegen expansion.
+        try std.testing.expectEqualStrings(try std.json.Stringify.valueAlloc(a, before, .{}),
+            try std.json.Stringify.valueAlloc(a, after, .{}));
+    }
+    fn sameRecords(a: std.mem.Allocator, before: []const PreparedPage.Record, after: []const PreparedPage.Record) !void {
+        try std.testing.expectEqual(before.len, after.len);
+        for (before, after) |left, right| {
+            try std.testing.expectEqual(left.kind, right.kind);
+            try std.testing.expectEqualStrings(left.title, right.title);
+            try std.testing.expectEqualStrings(left.key, right.key);
+            try std.testing.expectEqualStrings(left.language_code, right.language_code);
+            try same(a, left.stats_before, right.stats_before);
+            try std.testing.expectEqualSlices(u8, left.payload, right.payload);
+        }
+    }
+    fn compile(a: std.mem.Allocator, ns: *const @import("namespace_registry").Registry,
+        original: []const u8, expanded: []const u8, metadata: ?[]const u8, withhold: bool) !PreparedPage
+    {
+        const prior = S.Qualification.withheld;
+        S.Qualification.withheld = withhold;
+        defer S.Qualification.withheld = prior;
+        var page: PreparedPage = .{ .ns = .{ .id = 0, .kind = .language }, .title = S.title };
+        // Explicit compiler-only input. This does not impersonate a Worker
+        // response or turn the original into evidence of template expansion.
+        try page.compileWithPhasesAndRoot(a, .{ .namespace_catalog = ns }, expanded, original,
+            null, null, metadata, null, .parser_output);
+        return page;
+    }
+    fn decoded(a: std.mem.Allocator, page: PreparedPage) !T.Stored {
+        try std.testing.expectEqual(@as(usize, 1), page.records.items.len);
+        const record = page.records.items[0];
+        try std.testing.expectEqual(.language, record.kind);
+        try std.testing.expectEqualStrings(S.title, record.title);
+        try std.testing.expectEqualStrings("", record.language_code);
+        try std.testing.expectEqualStrings("Unclassified", record.key);
+        const value = try C.decodeAlloc(a, record.payload, record.title, record.kind,
+            .{ .heading = record.key, .code = record.language_code });
+        try std.testing.expectEqualSlices(u8, record.payload, try C.encodeAlloc(a, value));
+        return value;
+    }
+    fn tableActions(entry: T.Entry) !void {
+        var tables: usize = 0;
+        var actions: usize = 0;
+        var headers: usize = 0;
+        var blanks: usize = 0;
+        var ledger = std.mem.tokenizeScalar(u8, links, '\n');
+        for (entry.sections) |section| for (section.blocks) |block| if (block.table) |table| {
+            tables += 1;
+            try std.testing.expectEqual(@as(usize, 40), table.rows.len);
+            for (table.rows, 0..) |row, ri| {
+                try std.testing.expectEqual(@as(usize, 8), row.cells.len);
+                for (row.cells, 0..) |cell, ci| {
+                    try std.testing.expect(cell.nested_table == null and cell.blocks == null);
+                    if (cell.header) headers += 1;
+                    var visible = false;
+                    for (cell.spans) |span| {
+                        try std.testing.expect(span.inputbox_create == null);
+                        if (std.mem.trim(u8, span.text, " \t\r\n").len != 0) visible = true;
+                        if (span.kind != .link and span.kind != .external_link) continue;
+                        try std.testing.expect(span.kind == .link);
+                        var fields = std.mem.splitScalar(u8, ledger.next() orelse return error.MissingInputBoxTableAction, '\t');
+                        try std.testing.expectEqual(ri, try std.fmt.parseInt(usize, fields.next().?, 10));
+                        try std.testing.expectEqual(ci, try std.fmt.parseInt(usize, fields.next().?, 10));
+                        try std.testing.expectEqualStrings(fields.next().?, span.target);
+                        try std.testing.expectEqualStrings(fields.next().?, span.text);
+                        try std.testing.expectEqualStrings("", span.trail);
+                        try std.testing.expect(fields.next() == null);
+                        actions += 1;
+                    }
+                    if (!visible) blanks += 1;
+                }
+            }
+        };
+        try std.testing.expect(ledger.next() == null);
+        try std.testing.expectEqual(@as(usize, 1), tables);
+        try std.testing.expectEqual(@as(usize, 270), actions);
+        try std.testing.expectEqual(@as(usize, 40), headers);
+        try std.testing.expectEqual(@as(usize, 10), blanks);
+    }
+    fn conservation(a: std.mem.Allocator, fixed: PreparedPage, before: PreparedPage) !void {
+        const old = try decoded(a, before);
+        var current = try decoded(a, fixed);
+        try std.testing.expect(std.mem.startsWith(u8, fixed.records.items[0].payload, "DPRe"));
+        try std.testing.expect(!std.mem.startsWith(u8, before.records.items[0].payload, "DPRe"));
+        try std.testing.expectEqual(@as(usize, 1), current.entry.sections.len);
+        try std.testing.expectEqual(@as(usize, 1), old.entry.sections.len);
+        const section = current.entry.sections[0];
+        var control_at: ?usize = null;
+        for (section.blocks, 0..) |block, index| for (block.spans) |span| if (span.inputbox_create) |value| {
+            try std.testing.expect(control_at == null);
+            control_at = index;
+            try std.testing.expect(block.kind == .paragraph and block.spans.len == 1);
+            try std.testing.expect(T.validSpanInputBoxCreate(span));
+            try same(a, S.control, value);
+            try std.testing.expect(value.title_label == null and value.placeholder != null and
+                value.placeholder.?.len == 0 and value.background == null);
+        };
+        // The exact original places the form after the first-article paragraph,
+        // before the table label. No table cell, link or paragraph is replaced.
+        try std.testing.expectEqual(@as(?usize, 3), control_at);
+        try std.testing.expectEqual(old.entry.sections[0].blocks.len + 1, section.blocks.len);
+        try tableActions(current.entry);
+        try tableActions(old.entry);
+        const blocks = try a.alloc(T.Block, section.blocks.len - 1);
+        const at = control_at.?;
+        @memcpy(blocks[0..at], section.blocks[0..at]);
+        @memcpy(blocks[at..], section.blocks[at + 1..]);
+        const sections = try a.dupe(T.Section, current.entry.sections);
+        sections[0].blocks = blocks;
+        current.entry.sections = sections;
+        // No metadata, layout/organization, actions or typography normalization.
+        try same(a, old, current);
+        try std.testing.expectEqualSlices(u8, before.records.items[0].payload, try C.encodeAlloc(a, current));
+        try same(a, before.stats, fixed.stats);
+        try same(a, before.records.items[0].stats_before, fixed.records.items[0].stats_before);
+        try std.testing.expect(before.fallbacks.unsupported_element and !fixed.fallbacks.unsupported_element);
+        try std.testing.expect(before.fallbacks.missing_template and fixed.fallbacks.missing_template);
+        try std.testing.expect(before.fallbacks.missing_language_heading and fixed.fallbacks.missing_language_heading);
+        var expected = before.fallbacks;
+        expected.unsupported_element = false;
+        try same(a, expected, fixed.fallbacks);
+    }
+};
+
+test "source TI InputBox original and current authority bind only the supported create shape" {
+    const F = TiInputBoxCreateFixture;
+    const S = F.S;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try F.namespaces(a); defer ns.deinit();
+    try F.pin(F.raw, 11291, S.authority.article_sha256);
+    try F.pin(F.namespace_bytes, 2404, S.authority.namespace_sha256);
+    try F.pin(F.interwiki, 40760, "bd181d48b81257e253ae8dfd82aec8ff0f3a9e4d2b2a6a661cfb952b7da9ab86");
+    const proof = S.bind(&ns, S.title, F.raw, .untracked(F.raw)) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings(S.token, proof.source());
+    try F.same(a, S.control, proof.current(&ns, S.title, proof.source()).?);
+    try std.testing.expectEqualStrings("https://ti.wiktionary.org/w/index.php", S.control.action_url);
+    try std.testing.expectEqualStrings("ገጽ ፍጠር", S.control.button_label);
+    try std.testing.expectEqual(@as(u32, 50), S.control.size_chars);
+    try std.testing.expectEqualStrings("ltr", S.control.direction.?);
+    try std.testing.expect(S.control.required and S.control.title_label == null and
+        S.control.placeholder != null and S.control.placeholder.?.len == 0 and S.control.background == null);
+    for ([_][]const u8{
+        "<inputbox>type=search</inputbox>", "<inputbox>type=comment</inputbox>",
+        "<inputbox class=\"x\">type=create</inputbox>", "<inputbox/>",
+        "<inputbox>type=create\npreload=Template:Example</inputbox>",
+        "<inputbox>type=create\nuseve=true</inputbox>",
+        "<inputbox>type=create\nprefix=User:</inputbox>",
+        "<inputbox>type=create\nhidden=yes</inputbox>",
+        "<inputbox>type=create\nunknown=1</inputbox>",
+        "<inputbox>type=create\ntype=comment</inputbox>",
+        "<inputbox>type={{creator}}</inputbox>",
+    }) |different| {
+        const raw = try std.mem.replaceOwned(u8, a, F.raw, S.token, different);
+        try std.testing.expect(S.bind(&ns, S.title, raw, .untracked(raw)) == null);
+        try std.testing.expect(S.bind(&ns, S.title, F.raw, .untracked(raw)) == null);
+    }
+    for ([_][]const u8{"<div>", "''", "[[", "", "<inputbox>type=create</inputbox>"}) |gap| {
+        const changed = try std.mem.replaceOwned(u8, a, F.raw, "{{NUMBEROFARTICLES}}", gap);
+        try std.testing.expect(S.bind(&ns, S.title, F.raw, .untracked(changed)) == null);
+    }
+    try std.testing.expect(S.bind(null, S.title, F.raw, .untracked(F.raw)) == null);
+    try std.testing.expect(S.bind(&ns, S.title, null, .untracked(F.raw)) == null);
+    try std.testing.expect(S.bind(&ns, "Other", F.raw, .untracked(F.raw)) == null);
+    for (0..4) |which| {
+        var changed = ns;
+        switch (which) {
+            0 => changed.wiki = "enwiktionary",
+            1 => changed.content_language = "en",
+            2 => changed.dump_date = "20261002",
+            3 => changed.source_sha256[0] ^= 1,
+            else => unreachable,
+        }
+        try std.testing.expect(S.bind(&changed, S.title, F.raw, .untracked(F.raw)) == null);
+        try std.testing.expect(proof.current(&changed, S.title, proof.source()) == null);
+    }
+}
+
+test "source TI InputBox occurrence provenance reaches ordinary extension dispatch" {
+    const F = TiInputBoxCreateFixture;
+    const S = F.S;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try F.namespaces(a); defer ns.deinit();
+    const proof = S.bind(&ns, S.title, F.raw, .untracked(F.raw)).?;
+    const start = proof.start;
+    const generated: missing_dependency.generated_link.Bound = .{ .root = F.raw, .start = @intCast(start), .end = @intCast(start + 1),
+        .value = .{ .token = F.raw[start..][0..1], .argument = "synthetic", .target = "synthetic", .label = "synthetic" } };
+    for (0..8) |which| {
+        var text: MissingText = .untracked(F.raw);
+        switch (which) {
+            0 => text.unknown = true,
+            1 => text.lost_missing_range = true,
+            2 => text.ranges = &.{.{ .start = @intCast(start), .end = @intCast(start + 1), .occurrence = 1 }},
+            3 => text.ranges = &.{.{ .start = 0, .end = 1, .occurrence = 0 }},
+            4 => text.literal_curly_ranges = &.{.{ .start = @intCast(start), .end = @intCast(start + 1) }},
+            5 => text.ranges = &.{.{ .start = @intCast(F.raw.len), .end = @intCast(F.raw.len + 1), .occurrence = 1 }},
+            6 => text.generated_source = try a.dupe(u8, F.raw),
+            // This synthetic carrier is not asserted to satisfy its own validator.
+            7 => { text.generated_source = F.raw; text.generated_links = &.{.{ .start = @intCast(start), .end = @intCast(start + 1), .bound = &generated }}; },
+            else => unreachable,
+        }
+        try std.testing.expect(S.bind(&ns, S.title, F.raw, text) == null);
+        try std.testing.expect(proof.projected(text, start) == null);
+    }
+    var separate: MissingText = .untracked(F.raw);
+    separate.ranges = &.{.{ .start = 0, .end = 1, .occurrence = 1 }};
+    try std.testing.expect(S.bind(&ns, S.title, F.raw, separate) != null);
+    try std.testing.expectEqual(@as(usize, 1), separate.ranges.len);
+    const copy = try a.dupe(u8, proof.source());
+    try std.testing.expect(proof.current(&ns, S.title, copy) == null);
+    try std.testing.expect(proof.projected(.untracked(F.raw), start + 1) == null);
+    for (0..3) |which| {
+        var renderer: F.Compiler.Renderer = .{ .a = a, .context = .{
+            .namespace_catalog = &ns, .title = S.title,
+            .inputbox_create = if (which == 2) null else proof,
+        } };
+        const blocks = try renderer.renderBodyWithMissing(.untracked(if (which == 1) copy else proof.source()));
+        if (which == 0) {
+            try std.testing.expect(!renderer.fallbacks.unsupported_element);
+            try std.testing.expectEqual(@as(usize, 1), blocks.len);
+            try std.testing.expectEqual(@as(usize, 1), blocks[0].spans.len);
+            try std.testing.expect(F.T.validSpanInputBoxCreate(blocks[0].spans[0]));
+            try F.same(a, S.control, blocks[0].spans[0].inputbox_create.?);
+        } else {
+            try std.testing.expect(renderer.fallbacks.unsupported_element);
+            try std.testing.expectEqual(@as(usize, 0), blocks.len);
+        }
+    }
+}
+
+test "source TI InputBox PreparedPage preserves full homepage table actions organization and diagnostics" {
+    const F = TiInputBoxCreateFixture;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try F.namespaces(a); defer ns.deinit();
+    // First case is literal original compiler input. Second is a labelled
+    // synthetic missing-statistics response, NOT a retained Worker execution.
+    for (0..2) |which| {
+        const replacement = "[[ሞደል:NUMBEROFARTICLES]]";
+        const source = if (which == 0) F.raw else try std.mem.replaceOwned(u8, a, F.raw, "{{NUMBEROFARTICLES}}", replacement);
+        const metadata: ?[]const u8 = if (which == 0) null else value: {
+            const at = std.mem.indexOf(u8, source, replacement).?;
+            break :value try missing_dependency.encode(a, .{ .bytes = source,
+                .ranges = &.{.{ .start = @intCast(at), .end = @intCast(at + replacement.len), .occurrence = 1 }} },
+                .untracked(""), &.{.{ .id = 1, .title = "ሞደል:NUMBEROFARTICLES" }});
+        };
+        const fixed = try F.compile(a, &ns, F.raw, source, metadata, false);
+        const before = try F.compile(a, &ns, F.raw, source, metadata, true);
+        try F.conservation(a, fixed, before);
+    }
+}
+
+test "source TI InputBox unsupported and unrelated forms retain complete ordinary payloads" {
+    const F = TiInputBoxCreateFixture;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try F.namespaces(a); defer ns.deinit();
+    for ([_][]const u8{
+        "<inputbox>type=create</inputbox>",
+        "<inputbox>type=create\npreload=Template:Example</inputbox>",
+        "<inputbox>type=search</inputbox>",
+        "<inputbox unknown=\"x\">type=create</inputbox>",
+        "Before [[kept|action]]\n\n<nowiki><inputbox>type=create</inputbox></nowiki>\n\nAfter",
+        "[[እግራ]]", "==English==\n# Ordinary [[body]].",
+    }) |source| {
+        const fixed = try F.compile(a, &ns, source, source, null, false);
+        const before = try F.compile(a, &ns, source, source, null, true);
+        try F.same(a, before.stats, fixed.stats);
+        try F.same(a, before.fallbacks, fixed.fallbacks);
+        try F.sameRecords(a, before.records.items, fixed.records.items);
+        for (fixed.records.items) |record| try std.testing.expect(!std.mem.startsWith(u8, record.payload, "DPRe"));
+    }
+}
+
+test "source TI InputBox frozen indexed homepage Worker retains its one counter and all form peers" {
+    const F = TiInputBoxCreateFixture;
+    const expanded = @embedFile("testdata/ti-inputbox-create/worker-expanded.wikitext");
+    const metadata = @embedFile("testdata/ti-inputbox-create/worker-missing.json");
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try F.namespaces(a); defer ns.deinit();
+    try F.pin(expanded, 11185, "3ebdc40eef82545b1304cca9f5232182d9a9625cb9a8f4cf793eeb17b44e17ab");
+    try F.pin(metadata, 406, "f0ac20ee5a2c0ecd2393b3a5a2d8bfa794258446504eb1793fa7615f73c5747c");
+    const fixed = try F.compile(a, &ns, F.raw, expanded, metadata, false);
+    const before = try F.compile(a, &ns, F.raw, expanded, metadata, true);
+    try F.conservation(a, fixed, before);
+    const phase = try missing_dependency.decode(a, metadata, expanded, "");
+    const bound = F.S.bind(&ns, F.S.title, F.raw, phase.output()) orelse return error.MissingIndexedForm;
+    try std.testing.expectEqualStrings(F.S.token, bound.source());
+    for (0..4) |which| {
+        var bad = phase.output();
+        switch (which) {
+            0 => bad.ranges = &.{},
+            1 => bad.ranges = &.{.{ .start = 86, .end = 116, .occurrence = 1 }},
+            2 => bad.ranges = &.{.{ .start = 86, .end = 117, .occurrence = 2 }},
+            3 => bad.unknown = true,
+            else => unreachable,
+        }
+        try std.testing.expect(F.S.bind(&ns, F.S.title, F.raw, bad) == null);
+    }
 }
