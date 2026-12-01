@@ -366,6 +366,20 @@
           "bytes": 1032868
         }
       ]
+    },
+    {
+      "file": "0010-source-percentage-column-frame.patch",
+      "sha256": "e7dc42275668052af18ba6c37ee09ae6feab7063e05f9123886625fff58495b4",
+      "bytes": 2209,
+      "files": [
+        {
+          "path": "src/gui/text/qtextdocumentlayout.cpp",
+          "new_file": false,
+          "upstream_sha256": "fbb62268b74a5f07cd4fce332a8173782a24248051add2303e962d5bdee4e984",
+          "qualified_sha256": "b7a397c0ebf8a0f12e0d0ff1c57c39943355bf23e703cd81f37df63192dd575b",
+          "bytes": 1033765
+        }
+      ]
     }
   ],
   "qualification": {
