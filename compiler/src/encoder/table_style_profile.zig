@@ -28469,6 +28469,14 @@ test "a description line strut and its superscript credit retain independent dec
     }
 }
 
+// Only this observed authored surface has a matching fixed paint/geometry
+// contract. It does not authorize a static slice box or unobserved CSS.
+pub const phonos_wrapper_css = "display:inline-block; text-align:left; font-size:170%; background:#e8f4f8; border: 1px solid #c5e2f7; border-radius:6px; padding:4px 8px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.12);";
+pub const PhonosOutsideAction = struct { title: []const u8, text: []const u8, href: []const u8 };
+pub const PhonosWrapper = struct {
+    credit_href: []const u8,
+    outside: [2]PhonosOutsideAction,
+};
 pub const PhonosButton = struct {
     file: []const u8,
     language: []const u8,
@@ -28481,6 +28489,7 @@ pub const PhonosButton = struct {
     attribution_title: []const u8,
     attribution_target: []const u8,
     attribution_text: []const u8,
+    wrapper: ?PhonosWrapper = null,
     description: ?struct {
         // Exact nonrendered source following this button in its original DD.
         suffix: []const u8,
@@ -28662,6 +28671,32 @@ pub const SelectedPhonos = struct {
     // SPAN, not a geometry, style, font, native-child or publication proof.
     // Its only child is source; any following SUP stays outside this interval.
     decoration_source: ?[]const u8 = null,
+    wrapper_source: ?[]const u8 = null,
+    outside_sources: ?[2][]const u8 = null,
+
+    pub fn lookupOutside(items: []const SelectedPhonos, token: []const u8) ?PhonosOutsideAction {
+        for (items) |item| {
+            const wrapper = item.button.wrapper orelse continue;
+            for (item.outside_sources orelse continue, wrapper.outside) |source, action| {
+                if (source.ptr == token.ptr and source.len == token.len) return action;
+            }
+        }
+        return null;
+    }
+
+    pub fn lookupAtomicOwner(items: []const SelectedPhonos, token: []const u8) ?PhonosButton {
+        for (items) |item| if (item.wrapper_source) |source| {
+            if (item.button.wrapper != null and source.ptr == token.ptr and source.len == token.len) return item.button;
+        };
+        return null;
+    }
+
+    pub fn lookupWrapper(items: []const SelectedPhonos, wrapper: []const u8, child: []const u8) ?PhonosButton {
+        const item = find(items, child) orelse return null;
+        const owner = item.wrapper_source orelse return null;
+        if (item.button.wrapper == null or owner.ptr != wrapper.ptr or owner.len != wrapper.len) return null;
+        return item.button;
+    }
 
     pub fn lookupDecoration(items: []const SelectedPhonos, owner: []const u8) ?SelectedPhonos {
         var left: usize = 0;
@@ -28682,6 +28717,10 @@ pub const SelectedPhonos = struct {
 
     // Sorted by physical source address in the same live expanded page.
     pub fn lookup(items: []const SelectedPhonos, token: []const u8) ?PhonosButton {
+        return if (find(items, token)) |item| item.button else null;
+    }
+
+    fn find(items: []const SelectedPhonos, token: []const u8) ?SelectedPhonos {
         var left: usize = 0;
         var right = items.len;
         while (left < right) {
@@ -28691,7 +28730,7 @@ pub const SelectedPhonos = struct {
         }
         if (left >= items.len) return null;
         const item = items[left];
-        return if (item.source.ptr == token.ptr and item.source.len == token.len) item.button else null;
+        return if (item.source.ptr == token.ptr and item.source.len == token.len) item else null;
     }
 };
 

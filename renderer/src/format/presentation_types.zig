@@ -299,8 +299,9 @@ pub fn validSpanInlineStyle(span: anytype) bool {
     const value = span.inline_style orelse return true;
     if (!validInlineTextStyle(value)) return false;
     const kind = @tagName(span.kind);
+    const icon_only = if (spanAudioControl(span)) |control| control.icon_only else false;
     if (value.dark_foreground) |ink| {
-        if (!std.mem.eql(u8, kind, "text") or span.text.len == 0 or spanHasRuby(span) or
+        if ((!icon_only and (!std.mem.eql(u8, kind, "text") or span.text.len == 0)) or spanHasRuby(span) or
             spanHasInlinePaddingGroup(span) or spanHasInlineActionGroup(span) or
             spanHasInlineBoxGroup(span) or spanHasClippedAbsolute(span)) return false;
         const light = if (comptime @hasField(@TypeOf(span), "foreground")) span.foreground orelse return false else return false;
@@ -311,7 +312,7 @@ pub fn validSpanInlineStyle(span: anytype) bool {
     if (std.mem.eql(u8, kind, "text")) {
         if (span.target.len != 0) return false;
         if (span.text.len == 0 and !spanHasRuby(span) and !spanHasInlinePaddingGroup(span) and !spanHasInlineBoxGroup(span) and !spanHasClippedAbsolute(span) and (value.line_height == null or value.cursor != null or value.wrap != null)) return false;
-    } else if (span.target.len == 0 or (span.text.len == 0 and !spanHasInlinePaddingGroup(span) and !spanHasInlineActionGroup(span) and !spanHasInlineBoxGroup(span) and !spanHasClippedAbsolute(span))) return false;
+    } else if (span.target.len == 0 or (span.text.len == 0 and !icon_only and !spanHasInlinePaddingGroup(span) and !spanHasInlineActionGroup(span) and !spanHasInlineBoxGroup(span) and !spanHasClippedAbsolute(span))) return false;
     const scale: ?f32 = if (comptime @hasField(@TypeOf(span), "font_scale")) span.font_scale else null;
     const basis: FontScaleBasis = if (comptime @hasField(@TypeOf(span), "font_scale_basis")) span.font_scale_basis else .context;
     if (value.baseline_shift != null) if (value.line_height) |height| if (height == .font_relative) {
@@ -638,6 +639,17 @@ fn visitRubyFallbackInner(spans: anytype, context: anytype, comptime emit: anyty
         if (comptime @hasField(@TypeOf(span), "inline_box_group")) if (span.inline_box_group) |group| {
             if (gap or content_depth >= max_content_depth or !validInlineBoxGroupOwner(span)) return error.InvalidPresentation;
             try budget.items(group.overlays.len);
+            if (inlineBoxAtomic(group.*) != null) {
+                if (inherited_action != null or inside_group or ruby_depth != 0 or
+                    budget.inline_box_depth != 0 or budget.action_group_depth != 0) return error.InvalidPresentation;
+                try budget.items(group.spans.len);
+                const inner_decoration = decoration.including(span);
+                for (group.spans) |child| {
+                    if (child.text.len != 0 or spanAudioControl(child) != null) budget.actual_text_leaves += 1;
+                    try emit(context, try inner_decoration.project(child));
+                }
+                continue;
+            }
             const phonos = inlineBoxIsPhonos(group.*);
             if (phonos and (inherited_action != null or inside_group or ruby_depth != 0 or
                 budget.inline_box_depth != 0 or budget.action_group_depth != 0)) return error.InvalidPresentation;
@@ -840,6 +852,37 @@ pub const InlineBoxInsets = struct {
 /// Optional semantic text in an absolute inline overlay. It remains outside
 /// the containing Box's flow; before_child orders only logical source text.
 pub const InlineBoxOverlayTextAlign = enum(u8) { start, left, center, right };
+pub const AtomicInlineBoxShadow = struct {
+    x_px: f32,
+    y_px: f32,
+    blur_px: f32,
+    spread_px: f32,
+    color: []const u8,
+    alpha: f32,
+};
+pub const AtomicInlineBox = struct {
+    nowrap: bool,
+    text_align: ?InlineBoxOverlayTextAlign = null,
+    shadow: ?AtomicInlineBoxShadow = null,
+
+    pub fn jsonStringify(self: @This(), jw: anytype) !void {
+        try jw.beginObject();
+        try jw.objectField("nowrap"); try jw.write(self.nowrap);
+        if (self.text_align) |value| { try jw.objectField("text_align"); try jw.write(value); }
+        if (self.shadow) |value| { try jw.objectField("shadow"); try jw.write(value); }
+        try jw.endObject();
+    }
+};
+pub fn validAtomicInlineBox(value: AtomicInlineBox) bool {
+    // Initial clients lay out one proved unbroken interior. The surrounding
+    // paragraph still applies its ordinary wrapping to the outer box.
+    if (!value.nowrap or (value.text_align != null and value.text_align != .left)) return false;
+    const shadow = value.shadow orelse return true;
+    const max_shadow_px = 1024;
+    return @abs(shadow.x_px) <= max_shadow_px and @abs(shadow.y_px) <= max_shadow_px and
+        @abs(shadow.spread_px) <= max_shadow_px and shadow.blur_px >= 0 and shadow.blur_px <= max_shadow_px and
+        std.math.isFinite(shadow.alpha) and shadow.alpha >= 0 and shadow.alpha <= 1 and isCanonicalRgb(shadow.color);
+}
 pub fn InlineBoxOverlayContent(comptime Child: type) type {
     return struct {
         before_child: u32,
@@ -1055,7 +1098,7 @@ pub fn validInlineBoxShadow(value: InlineBoxShadow) bool {
 pub fn validInlineBoxPhonosChild(span: anytype) bool {
     const audio = spanAudioControl(span) orelse return false;
     if (comptime !@hasField(@TypeOf(span), "text")) return false;
-    if (audio.presentation != .phonos_button or span.text.len != 0 or !validSpanAudioControlInBox(span, true)) return false;
+    if (audio.icon_only or audio.presentation != .phonos_button or span.text.len != 0 or !validSpanAudioControlInBox(span, true)) return false;
     if (comptime @hasField(@TypeOf(span), "audio_control") and @hasField(@TypeOf(span), "classes")) {
         if (!std.unicode.utf8ValidateSlice(span.classes)) return false;
         // The original media class and action are checked above. This local
@@ -1097,6 +1140,9 @@ pub fn InlineBoxGroup(comptime Child: type) type {
         // Null keeps square geometry. Em remains unsupported; all four borders
         // must be equal solid or equal dotted RGB, with no overlays.
         radius: ?StyleWidth = null,
+        // A baseline inline-block has its own line and child metrics. It
+        // participates atomically at its intrinsic width in the parent run.
+        atomic: ?AtomicInlineBox = null,
         atomic_layout: ?InlineBoxAtomicLayout = null,
         shadow: ?InlineBoxShadow = null,
         pub fn jsonStringify(self: @This(), jw: anytype) !void {
@@ -1106,6 +1152,7 @@ pub fn InlineBoxGroup(comptime Child: type) type {
             try jw.objectField("overlays"); try jw.write(self.overlays);
             try jw.objectField("spans"); try jw.write(self.spans);
             if (self.radius) |radius| { try jw.objectField("radius"); try jw.write(radius); }
+            if (self.atomic) |atomic| { try jw.objectField("atomic"); try jw.write(atomic); }
             if (self.atomic_layout) |layout| { try jw.objectField("atomic_layout"); try jw.write(layout); }
             if (self.shadow) |shadow| { try jw.objectField("shadow"); try jw.write(shadow); }
             try jw.endObject();
@@ -1164,11 +1211,44 @@ fn emptyInlineTopEdge(value: anytype) bool {
     return edge.width.unit == .px and edge.width.value == 1 and edge.color == .current_color and
         value.border.right == .none and value.border.bottom == .none and value.border.left == .none;
 }
+pub fn inlineBoxAtomic(value: anytype) ?AtomicInlineBox {
+    return if (comptime @hasField(@TypeOf(value), "atomic")) value.atomic else null;
+}
+pub fn validAtomicInlineBoxChild(span: anytype) bool {
+    if (spanHasRuby(span) or spanHasInlineBoxGroup(span) or spanHasInlinePaddingGroup(span) or
+        spanHasInlineActionGroup(span) or spanHasClippedAbsolute(span)) return false;
+    if (spanAudioControl(span)) |control| return control.icon_only and validSpanAudioControl(span);
+    return validRubyBodyChild(span);
+}
 pub fn validInlineBoxGroup(value: anytype) bool {
+    if (inlineBoxAtomic(value)) |atomic| {
+        if (!validAtomicInlineBox(atomic) or value.overlays.len != 0 or value.spans.len == 0 or
+            value.spans.len > max_presentation_items) return false;
+        var seen_audio = false;
+        var nonempty = false;
+        for (value.spans, 0..) |child, i| {
+            if (!validAtomicInlineBoxChild(child)) return false;
+            nonempty = nonempty or child.text.len != 0;
+            if (spanAudioControl(child) != null) {
+                if (seen_audio or i + 1 == value.spans.len) return false;
+                seen_audio = true;
+                const credit = value.spans[i + 1];
+                if (!std.mem.eql(u8, @tagName(credit.kind), "external_link") or credit.text.len == 0 or
+                    !RubyFallbackDecoration.flag(credit, .superscript)) return false;
+            }
+        }
+        if (!nonempty or !seen_audio or value.spans.len != 2 or spanAudioControl(value.spans[0]) == null) return false;
+        const credit = value.spans[1];
+        if (comptime @hasField(@TypeOf(credit), "tooltip")) {
+            if (!validPhonosCreditDestination(credit.target, credit.tooltip orelse return false)) return false;
+        } else return false;
+    }
     if (value.spans.len > max_presentation_items) return false;
+    const atomic = inlineBoxAtomic(value) != null;
+    if (atomic and (inlineBoxAtomicLayout(value) != null or inlineBoxShadow(value) != null)) return false;
     const phonos = inlineBoxIsPhonos(value);
     if (inlineBoxShadow(value)) |shadow| if (!phonos or !validInlineBoxShadow(shadow)) return false;
-    for (value.spans) |child| if (spanAudioControl(child) != null and !phonos) return false;
+    for (value.spans) |child| if (spanAudioControl(child) != null and !phonos and !atomic) return false;
     if (phonos) {
         if (value.overlays.len != 0 or inlineBoxAtomicLayout(value) != null) return false;
         if (inlineBoxRadius(value)) |radius| if (radius.unit != .px) return false;
@@ -1249,6 +1329,10 @@ pub fn validInlineBoxGroupOwner(span: anytype) bool {
     if (comptime @hasField(@TypeOf(span), "image")) if (span.image != null) return false;
     if (comptime @hasField(@TypeOf(span), "inline_box_group")) {
         const group = span.inline_box_group.?.*;
+        if (inlineBoxAtomic(group) != null) {
+            if (!std.mem.eql(u8, @tagName(span.kind), "text") or span.target.len != 0) return false;
+            if (comptime @hasField(@TypeOf(span), "tooltip")) if (span.tooltip != null) return false;
+        }
         if (inlineBoxIsPhonos(group)) {
             if (!std.mem.eql(u8, @tagName(span.kind), "text") or span.target.len != 0) return false;
             if (comptime @hasField(@TypeOf(span), "tooltip")) if (span.tooltip != null) return false;
@@ -2063,6 +2147,7 @@ pub fn validAudioControlFocusPaint(value: AudioControlFocusPaint) bool {
 pub const AudioControlPresentation = enum { transport, phonos_button };
 pub const AudioControl = struct {
     presentation: AudioControlPresentation = .transport,
+    icon_only: bool = false,
     // Geometry uses the existing original-normal-body em and containing-width
     // vocabulary. Null retains source-auto sizing; native height is not guessed.
     width: ?StyleWidth = null,
@@ -2078,10 +2163,12 @@ pub const AudioControl = struct {
             try jw.objectField("presentation");
             try jw.write(self.presentation);
         }
+        if (self.icon_only) { try jw.objectField("icon_only"); try jw.write(true); }
         try jw.endObject();
     }
     const JsonFields = struct {
         presentation: AudioControlPresentation = .transport,
+        icon_only: bool = false,
         width: ?StyleWidth = null,
         height: ?StyleLength = null,
         focus: ?AudioControlFocusPaint = null,
@@ -2095,13 +2182,15 @@ pub const AudioControl = struct {
         return fromJson(try std.json.innerParseFromValue(JsonFields, a, source, strict));
     }
     fn fromJson(value: JsonFields) error{UnexpectedToken}!@This() {
-        const result: @This() = .{ .presentation = value.presentation, .width = value.width, .height = value.height, .focus = value.focus };
+        const result: @This() = .{ .presentation = value.presentation, .icon_only = value.icon_only,
+            .width = value.width, .height = value.height, .focus = value.focus };
         if (!validAudioControl(result)) return error.UnexpectedToken;
         return result;
     }
 };
 pub fn validAudioControl(value: AudioControl) bool {
     // Frameless source-inline playback has intrinsic label/icon dimensions.
+    if (value.icon_only and value.presentation != .phonos_button) return false;
     if (value.presentation == .phonos_button and (value.width != null or value.height != null)) return false;
     if (value.width) |width| if (!validStyleWidth(width) or width.value <= 0) return false;
     if (value.height) |height| if (!validStyleLength(height) or height.value <= 0) return false;
@@ -2119,7 +2208,9 @@ pub fn validSpanAudioControlInBox(span: anytype, allow_empty_phonos: bool) bool 
     const control = spanAudioControl(span) orelse return true;
     if (control.presentation == .phonos_button) {
         if (comptime !@hasField(@TypeOf(span), "tooltip") or !@hasField(@TypeOf(span), "text")) return false;
-        if ((span.text.len == 0 and !allow_empty_phonos) or (span.tooltip orelse return false).len == 0) return false;
+        if ((control.icon_only and span.text.len != 0) or
+            (span.text.len == 0 and !allow_empty_phonos and !control.icon_only) or
+            (span.tooltip orelse return false).len == 0) return false;
         if (span.text.len == 0 and !std.unicode.utf8ValidateSlice(span.tooltip.?)) return false;
     }
     const trail: []const u8 = if (comptime @hasField(@TypeOf(span), "trail")) span.trail else "";
@@ -3104,6 +3195,7 @@ pub const ContainerMargins = struct {
 };
 // Common DPRa header allocation, independent of ContainerStyle field flags.
 pub const responsive_container_flow_wire_feature: u32 = 0x01000000;
+pub const atomic_inline_box_wire_feature: u32 = 0x04000000;
 
 pub const ContainerScreenMaxWidth = struct {
     // Compare against the one logical rendering viewport in CSS px, not this
@@ -4806,12 +4898,14 @@ pub const SourceAnchorDestinations = struct {
 pub const DeepTableWork = struct {
     inline_structure_depth: usize = 0,
     allow_box_phonos_child: bool = false,
+    in_atomic_inline_box: bool = false,
     inline_box_phonos_found: bool = false,
     destinations: ?*SourceAnchorDestinations = null,
     remaining: usize = max_presentation_items,
     inline_group_found: bool = false,
     inline_action_group_found: bool = false,
     inline_box_group_found: bool = false,
+    atomic_inline_box_found: bool = false,
     clipped_absolute_found: bool = false,
     discover_clipped_absolute: bool = false,
     clipped_nonstatic_ancestor: bool = false,
@@ -4894,7 +4988,8 @@ pub const DeepTableWork = struct {
             if (spanAudioControl(value)) |control| {
                 self.audio_control_found = true;
                 if (self.discover_audio_control) return error.InvalidPresentation;
-                if (!validSpanAudioControlInBox(value, self.allow_box_phonos_child) or
+                if ((control.icon_only and !self.in_atomic_inline_box) or
+                    !validSpanAudioControlInBox(value, self.allow_box_phonos_child) or
                     (self.allow_box_phonos_child and !validInlineBoxPhonosChild(value))) return error.InvalidPresentation;
                 try self.take(1 + @as(usize, @intFromBool(control.focus != null)));
             }
@@ -4915,6 +5010,12 @@ pub const DeepTableWork = struct {
                 self.inline_box_group_found = true;
                 if (self.discover_inline_box_group) return error.InvalidPresentation;
                 if (content_depth >= max_content_depth or !validInlineBoxGroupOwner(value)) return error.InvalidPresentation;
+                const atomic = inlineBoxAtomic(group.*) != null;
+                if (atomic and (self.inline_structure_depth != 0 or ruby_depth != 0)) return error.InvalidPresentation;
+                self.atomic_inline_box_found = self.atomic_inline_box_found or atomic;
+                const previous_atomic = self.in_atomic_inline_box;
+                self.in_atomic_inline_box = atomic;
+                defer self.in_atomic_inline_box = previous_atomic;
                 const phonos = inlineBoxIsPhonos(group.*);
                 if (phonos and (self.inline_structure_depth != 0 or ruby_depth != 0)) return error.InvalidPresentation;
                 self.inline_box_phonos_found = self.inline_box_phonos_found or phonos;
@@ -5404,6 +5505,7 @@ const ImageValidation = struct {
     in_inline_action_group: bool = false,
     in_inline_box_group: bool = false,
     allow_box_phonos_child: bool = false,
+    in_atomic_inline_box: bool = false,
     in_clipped_absolute: bool = false,
     link_paint: ?FigureLinkPaint = null,
 
@@ -5412,7 +5514,7 @@ const ImageValidation = struct {
     }
     fn validateAudioControl(self: *ImageValidation, span: Span) ValidationError!void {
         const control = span.audio_control orelse return;
-        if (!validSpanAudioControlInBox(span, self.in_inline_box_group and self.allow_box_phonos_child) or
+        if ((control.icon_only and !self.in_atomic_inline_box) or !validSpanAudioControlInBox(span, self.in_inline_box_group and self.allow_box_phonos_child) or
             !self.maps.items(1 + @as(usize, @intFromBool(control.focus != null)))) return error.InvalidPresentation;
         if (self.index == null) self.index = try ImageCatalogIndex.init(self.a, self.media);
         if (!self.index.?.supportsAudioControlInBox(span, self.in_inline_box_group and self.allow_box_phonos_child)) return error.InvalidPresentation;
@@ -5467,7 +5569,7 @@ fn validateSpanColors(spans: []const Span, media: *ImageValidation) ValidationEr
         try media.validateAudioControl(span);
         if (media.in_clipped_absolute and !validClippedAbsoluteInlineChild(span)) return error.InvalidPresentation;
         if ((media.in_inline_padding_group or media.in_inline_action_group) and !validRubyBodyChild(span)) return error.InvalidPresentation;
-        if (media.in_inline_box_group and !validInlineBoxChild(span, media.allow_box_phonos_child)) return error.InvalidPresentation;
+        if (media.in_inline_box_group and !(if (media.in_atomic_inline_box) validAtomicInlineBoxChild(span) else validInlineBoxChild(span, media.allow_box_phonos_child))) return error.InvalidPresentation;
         if (media.in_inline_action_group or media.in_inline_box_group or media.in_clipped_absolute) if (media.inline_padding_action) |action| try action.check(span);
         if (media.inline_padding_action != null and (span.kind != .text or span.target.len != 0)) return error.InvalidPresentation;
         if (span.clipped_absolute) |group| {
@@ -5499,11 +5601,16 @@ fn validateSpanColors(spans: []const Span, media: *ImageValidation) ValidationEr
             try validateInlineBoxGroupTree(span, media.content_depth, media.ruby_depth);
             const previous_action = media.inline_padding_action;
             const previous_group = media.in_inline_box_group;
+            const previous_atomic = media.in_atomic_inline_box;
+            if (inlineBoxAtomic(group.*) != null and (previous_group or media.in_inline_action_group or media.in_inline_padding_group or media.in_clipped_absolute))
+                return error.InvalidPresentation;
             const previous_phonos = media.allow_box_phonos_child;
             media.allow_box_phonos_child = phonos;
             defer media.allow_box_phonos_child = previous_phonos;
             media.inline_padding_action = InlinePaddingGroupAction.from(span) orelse previous_action;
             media.in_inline_box_group = true;
+            media.in_atomic_inline_box = inlineBoxAtomic(group.*) != null;
+            defer media.in_atomic_inline_box = previous_atomic;
             media.content_depth += 1;
             defer media.content_depth -= 1;
             defer media.in_inline_box_group = previous_group;

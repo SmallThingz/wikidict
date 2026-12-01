@@ -93,8 +93,13 @@ const table_caption_disclosure_flag: u8 = 0x40;
 const table_caption_viewport_flag: u8 = 0x80;
 const heading_content_destination_feature = types.heading_content_destination_feature;
 const previous_a_high_features: u32 = resolved_style_borders_feature | ruby_annotation_margins_feature | responsive_container_flow_feature | source_anchor_feature | inline_destination_feature | responsive_caption_table_feature | caption_disclosure_feature;
-const a_high_features: u32 = previous_a_high_features | heading_content_destination_feature;
+const atomic_inline_box_feature: u32 = types.atomic_inline_box_wire_feature;
+const a_high_features: u32 = previous_a_high_features | heading_content_destination_feature | atomic_inline_box_feature;
 comptime {
+    if (@popCount(atomic_inline_box_feature) != 1 or
+        (atomic_inline_box_feature & (@as(u32, positioned_containers_features) | 0xff0000 |
+        previous_a_high_features | heading_content_destination_feature)) != 0)
+        @compileError("Invalid atomic inline box feature allocation");
     if (@popCount(heading_content_destination_feature)!=1 or
         (heading_content_destination_feature & (@as(u32,positioned_containers_features)|previous_a_high_features))!=0)
         @compileError("Invalid heading content destination allocation");
@@ -198,6 +203,8 @@ const Encoder = struct {
     caption_disclosure_enabled: bool = false,
     body_typography_enabled: bool = false,
     inline_box_groups: bool = false,
+    atomic_inline_boxes: bool = false,
+    in_atomic_inline_box: bool = false,
     clipped_absolute_enabled: bool = false,
     in_clipped_absolute: bool = false,
     image_occurrences: bool = false,
@@ -315,13 +322,15 @@ const Encoder = struct {
         if (value.font_family) |family| try self.containerFontFamily(family);
     }
     fn audioControl(self: *Encoder, value: types.AudioControl) !void {
-        if (!self.audio_controls or !types.validAudioControl(value)) return error.InvalidPresentation;
+        if (!self.audio_controls or !types.validAudioControl(value) or
+            (value.icon_only and (!self.atomic_inline_boxes or !self.in_atomic_inline_box))) return error.InvalidPresentation;
         if (self.remaining_items == 0) return error.PresentationTooLarge;
         self.remaining_items -= 1;
         const fields: u8 = @as(u8, @intFromBool(value.width != null)) |
             (@as(u8, @intFromBool(value.height != null)) << 1) |
             (@as(u8, @intFromBool(value.focus != null)) << 2) |
-            (@as(u8, @intFromBool(value.presentation == .phonos_button)) << 3);
+            (@as(u8, @intFromBool(value.presentation == .phonos_button)) << 3) |
+            (@as(u8, @intFromBool(value.icon_only)) << 4);
         try self.byte(fields);
         if (value.width) |width| try self.styleWidth(width);
         if (value.height) |height| try self.styleLength(height);
@@ -370,7 +379,7 @@ const Encoder = struct {
         if (self.ruby_depth != 0 and !(if (self.ruby_gap) types.validRubyChild(value) else types.validRubyBodyChild(value))) return error.InvalidPresentation;
         if (types.spanHasRuby(value) and (!self.capability_s or !types.validRubyOwner(value))) return error.InvalidPresentation;
         if (self.in_inline_padding_group and !types.validRubyBodyChild(value)) return error.InvalidPresentation;
-        if (self.in_inline_box_group and !types.validInlineBoxChild(value, self.allow_box_phonos_child)) return error.InvalidPresentation;
+        if (self.in_inline_box_group and !(if (self.in_atomic_inline_box) types.validAtomicInlineBoxChild(value) else types.validInlineBoxChild(value, self.allow_box_phonos_child))) return error.InvalidPresentation;
         if (self.in_clipped_absolute and !types.validClippedAbsoluteInlineChild(value)) return error.InvalidPresentation;
         if (types.spanHasClippedAbsolute(value)) {
             if (!self.clipped_absolute_enabled or self.ruby_depth != 0 or self.in_inline_padding_group or
@@ -611,6 +620,17 @@ const Encoder = struct {
     fn inlineBoxGroup(self: *Encoder, value: anytype, action: ?types.InlinePaddingGroupAction) error{ OutOfMemory, InvalidPresentation, PresentationTooLarge, UncompiledTemplate }!void {
         if (!self.inline_box_groups or !types.validInlineBoxGroup(value) or self.content_depth >= types.max_content_depth) return error.InvalidPresentation;
         const phonos = types.inlineBoxIsPhonos(value);
+        const atomic = types.inlineBoxAtomic(value);
+        if (atomic != null and (!self.atomic_inline_boxes or !self.capability_p or self.version != .container_fonts or
+            !self.audio_controls or self.in_inline_box_group or self.in_inline_padding_group or self.in_inline_action_group or
+            self.in_clipped_absolute or self.ruby_depth != 0 or action != null or self.inline_padding_action != null))
+            return error.InvalidPresentation;
+        const previous_atomic = self.in_atomic_inline_box;
+        self.in_atomic_inline_box = atomic != null;
+        defer self.in_atomic_inline_box = previous_atomic;
+        // Only the new global capability adds this group-local discriminator.
+        // Existing font_fields 0x40 (fixed layout) and 0x80 (ordinary shadow) are unchanged.
+        if (self.atomic_inline_boxes) try self.byte(@intFromBool(atomic != null));
         if (phonos and (!self.inline_box_audio_capability or !self.capability_p or self.version != .container_fonts or
             !self.audio_controls or self.in_inline_box_group or self.in_inline_padding_group or self.in_inline_action_group or
             self.in_clipped_absolute or self.ruby_depth != 0 or action != null or self.inline_padding_action != null))
@@ -644,6 +664,17 @@ const Encoder = struct {
         // Same-owner font_fields bit 0x20 announces this exact five-byte suffix.
         // A null radius writes no byte and retains the historical square shape.
         if (types.inlineBoxRadius(value)) |radius| try self.styleWidth(radius);
+        if (atomic) |box| {
+            const fields = @as(u8, @intFromBool(box.shadow != null)) | (@as(u8, @intFromBool(box.text_align != null)) << 1) |
+                (@as(u8, @intFromBool(box.nowrap)) << 2);
+            try self.byte(fields);
+            if (box.shadow) |shadow| {
+                inline for (.{ "x_px", "y_px", "blur_px", "spread_px", "alpha" }) |field|
+                    try self.writeU32(@bitCast(@field(shadow, field)));
+                try self.string(shadow.color);
+            }
+            if (box.text_align) |alignment| try self.enumByte(types.InlineBoxOverlayTextAlign, alignment);
+        }
         if (types.inlineBoxShadow(value)) |shadow| try self.inlineBoxShadow(shadow);
         if (types.inlineBoxAtomicLayout(value)) |atom| {
             if (!self.capability_p or self.version != .container_fonts or self.remaining_items == 0)
@@ -2431,6 +2462,8 @@ const Reader = struct {
     caption_disclosure_enabled: bool = false,
     body_typography_enabled: bool = false,
     inline_box_groups: bool = false,
+    atomic_inline_boxes: bool = false,
+    in_atomic_inline_box: bool = false,
     clipped_absolute_enabled: bool = false,
     in_clipped_absolute: bool = false,
     image_occurrences: bool = false,
@@ -2549,8 +2582,10 @@ const Reader = struct {
         self.remaining_items -= 1;
         if (self.metrics) |metrics| metrics.total_items = std.math.add(u64, metrics.total_items, 1) catch return error.InvalidPresentation;
         const fields = try self.byte();
-        if (fields & ~@as(u8, 15) != 0) return error.InvalidPresentation;
-        var value: types.AudioControl = .{ .presentation = if (fields & 8 != 0) .phonos_button else .transport };
+        const known: u8 = if (self.atomic_inline_boxes and self.in_atomic_inline_box) 31 else 15;
+        if (fields & ~known != 0) return error.InvalidPresentation;
+        var value: types.AudioControl = .{ .presentation = if (fields & 8 != 0) .phonos_button else .transport,
+            .icon_only = fields & 16 != 0 };
         if (fields & 1 != 0) value.width = try self.styleWidth();
         if (fields & 2 != 0) value.height = try self.styleLength();
         if (fields & 4 != 0) {
@@ -2673,7 +2708,7 @@ const Reader = struct {
                 self.in_inline_box_group or self.in_clipped_absolute) return error.InvalidPresentation;
             try types.validateClippedAbsoluteInlineTree(result, self.content_depth, self.ruby_depth);
         }
-        if (self.in_inline_box_group and !types.validInlineBoxChild(result, self.allow_box_phonos_child)) return error.InvalidPresentation;
+        if (self.in_inline_box_group and !(if (self.in_atomic_inline_box) types.validAtomicInlineBoxChild(result) else types.validInlineBoxChild(result, self.allow_box_phonos_child))) return error.InvalidPresentation;
         if (result.inline_box_group != null) try types.validateInlineBoxGroupTree(result, self.content_depth, self.ruby_depth);
         if (self.in_inline_padding_group and !types.validRubyBodyChild(result)) return error.InvalidPresentation;
         if (result.inline_padding_group != null and !types.validInlinePaddingGroupOwner(result)) return error.InvalidPresentation;
@@ -2779,6 +2814,14 @@ const Reader = struct {
         return value;
     }
     fn inlineBoxGroupWithShadow(self: *Reader, action: ?types.InlinePaddingGroupAction, radius_present: bool, atomic_present: bool, shadow_present: bool) error{ OutOfMemory, InvalidPresentation }!*const types.InlineBoxGroup(types.Span) {
+        const intrinsic_atomic = if (self.atomic_inline_boxes) try self.presence() else false;
+        if (intrinsic_atomic and (atomic_present or shadow_present or !self.audio_controls or
+            !self.capability_p or self.version != .container_fonts or self.in_inline_box_group or
+            self.in_inline_padding_group or self.in_inline_action_group or self.in_clipped_absolute or
+            self.ruby_depth != 0 or action != null or self.inline_padding_action != null)) return error.InvalidPresentation;
+        const previous_atomic = self.in_atomic_inline_box;
+        self.in_atomic_inline_box = intrinsic_atomic;
+        defer self.in_atomic_inline_box = previous_atomic;
         const minimum: usize = 32 + (if (radius_present) @as(usize, 5) else 0) + (if (atomic_present) @as(usize, 34) else 0) + (if (shadow_present) @as(usize, 31) else 0);
         if (shadow_present and (!self.inline_box_audio_capability or !self.capability_p or self.version != .container_fonts or
             !self.audio_controls or atomic_present)) return error.InvalidPresentation;
@@ -2819,11 +2862,26 @@ const Reader = struct {
             if (!types.validInlineBoxOverlay(overlay.*)) return error.InvalidPresentation;
         }
         const previous_phonos = self.allow_box_phonos_child;
-        self.allow_box_phonos_child = allow_phonos and overlays.len == 0;
+        self.allow_box_phonos_child = allow_phonos and !intrinsic_atomic and overlays.len == 0;
         defer self.allow_box_phonos_child = previous_phonos;
         const children = try self.spans();
         const radius: ?types.StyleWidth = if (radius_present) try self.styleWidth() else null;
         if (radius) |present| if (!types.validInlineBoxRadius(present)) return error.InvalidPresentation;
+        var atomic: ?types.AtomicInlineBox = null;
+        if (intrinsic_atomic) {
+            const fields = try self.byte();
+            if (fields & ~@as(u8, 7) != 0) return error.InvalidPresentation;
+            var box: types.AtomicInlineBox = .{ .nowrap = fields & 4 != 0 };
+            if (fields & 1 != 0) {
+                var shadow: types.AtomicInlineBoxShadow = undefined;
+                inline for (.{ "x_px", "y_px", "blur_px", "spread_px", "alpha" }) |field|
+                    @field(shadow, field) = @bitCast(try self.readU32());
+                shadow.color = try self.string();
+                box.shadow = shadow;
+            }
+            if (fields & 2 != 0) box.text_align = try self.enumValue(types.InlineBoxOverlayTextAlign);
+            atomic = box;
+        }
         const atomic_layout: ?types.InlineBoxAtomicLayout = if (atomic_present) blk: {
             if (self.remaining_items == 0) return error.InvalidPresentation;
             self.remaining_items -= 1;
@@ -2844,7 +2902,7 @@ const Reader = struct {
                 .text_align = alignment, .wrap = wrap, .line_height = line };
         } else null;
         const value: types.InlineBoxGroup(types.Span) = .{ .padding = padding, .border = border, .overlays = overlays,
-            .spans = children, .radius = radius, .atomic_layout = atomic_layout,
+            .spans = children, .radius = radius, .atomic = atomic, .atomic_layout = atomic_layout,
             .shadow = if (shadow_present) try self.inlineBoxShadow() else null };
         if (!types.validInlineBoxGroup(value)) return error.InvalidPresentation;
         const result = try self.a.create(types.InlineBoxGroup(types.Span)); result.* = value;
@@ -5391,7 +5449,10 @@ pub fn encodeAlloc(a: A, stored: types.Stored) ![]u8 {
     if (video_required and authored_carriers_required) return error.UnsupportedPresentationVersion;
     const authored_census = authored_table_census |
         (if (phonos_required) authored_phonos_feature else @as(u8, 0));
-    const a_required = authored_carriers_required or disclosure_required or caption_tables_required or inline_destinations_required or heading_content_destinations_required or responsive_flow_required or source_anchors_required or resolved_style_borders_required or ruby_annotation_margins_required;
+    const atomic_required = work.atomic_inline_box_found;
+    if (atomic_required and (work.video_figures_found or work.cell_box_height_found or
+        work.principal_viewport_found or work.inline_box_phonos_found)) return error.InvalidPresentation;
+    const a_required = atomic_required or authored_carriers_required or disclosure_required or caption_tables_required or inline_destinations_required or heading_content_destinations_required or responsive_flow_required or source_anchors_required or resolved_style_borders_required or ruby_annotation_margins_required;
     const y_features: u8 = (if (work.container_owner_font_found) owner_font_feature else @as(u8, 0)) |
         (if (body_required) body_typography_feature else @as(u8, 0)) |
         (if (work.inline_box_group_found) inline_box_feature else @as(u8, 0)) |
@@ -5423,7 +5484,7 @@ pub fn encodeAlloc(a: A, stored: types.Stored) ![]u8 {
     var inline_catalog: ?types.ImageCatalogIndex = null;
     defer if (inline_catalog) |*catalog| catalog.deinit(a);
     if (audio_required or hasInlineTableMedia(stored.entry.sections, stored.entry.references)) inline_catalog = try types.ImageCatalogIndex.init(a, stored.entry.media);
-    var encoder: Encoder = .{ .a = a, .cell_paint_enabled = container_layouts.cell_background_alternates, .video_figures_enabled = video_required, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = s_required or r_required or q_required or pending_features != 0, .capability_q = s_required or r_required or q_required, .capability_r = s_required or r_required, .capability_s = s_required, .capability_t = t_required, .capability_u = u_required, .capability_v = v_required or a_required, .capability_w = w_required, .positioned_containers_enabled = positioned_required, .table_min_width_enabled = table_min_width_required, .column_layout_enabled = columns_required, .resolved_style_borders_enabled = resolved_style_borders_required, .ruby_annotation_margins_enabled = ruby_annotation_margins_required, .responsive_container_flow_enabled = responsive_flow_required, .source_anchors_enabled = source_anchors_required, .inline_destinations_enabled = inline_destinations_required, .heading_content_destinations_enabled = heading_content_destinations_required, .cell_box_heights_enabled = cell_heights_required, .principal_viewports_enabled = principal_required, .caption_disclosure_enabled = disclosure_required, .responsive_caption_tables_enabled = caption_tables_required, .body_typography_enabled = body_required, .inline_box_groups = box_required, .clipped_absolute_enabled = clipped_required, .image_occurrences = occurrence_required, .audio_controls = audio_required, .inline_box_audio_capability = phonos_required, .text_flow = pending_features & 16 != 0, .inline_media_catalog = if (inline_catalog) |*catalog| catalog else null };
+    var encoder: Encoder = .{ .a = a, .cell_paint_enabled = container_layouts.cell_background_alternates, .video_figures_enabled = video_required, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = s_required or r_required or q_required or pending_features != 0, .capability_q = s_required or r_required or q_required, .capability_r = s_required or r_required, .capability_s = s_required, .capability_t = t_required, .capability_u = u_required, .capability_v = v_required or a_required, .capability_w = w_required, .positioned_containers_enabled = positioned_required, .table_min_width_enabled = table_min_width_required, .column_layout_enabled = columns_required, .resolved_style_borders_enabled = resolved_style_borders_required, .ruby_annotation_margins_enabled = ruby_annotation_margins_required, .responsive_container_flow_enabled = responsive_flow_required, .source_anchors_enabled = source_anchors_required, .inline_destinations_enabled = inline_destinations_required, .heading_content_destinations_enabled = heading_content_destinations_required, .cell_box_heights_enabled = cell_heights_required, .principal_viewports_enabled = principal_required, .caption_disclosure_enabled = disclosure_required, .responsive_caption_tables_enabled = caption_tables_required, .body_typography_enabled = body_required, .inline_box_groups = box_required, .atomic_inline_boxes = atomic_required, .clipped_absolute_enabled = clipped_required, .image_occurrences = occurrence_required, .audio_controls = audio_required, .inline_box_audio_capability = phonos_required, .text_flow = pending_features & 16 != 0, .inline_media_catalog = if (inline_catalog) |*catalog| catalog else null };
     defer encoder.deinit();
     if (encoder.cell_paint_enabled) {
         try encoder.out.appendSlice(a, cell_paint_magic); try encoder.byte(cell_paint_feature);
@@ -5431,6 +5492,7 @@ pub fn encodeAlloc(a: A, stored: types.Stored) ![]u8 {
     try encoder.out.appendSlice(a, if (video_required) video_figures_magic else if (authored_carriers_required) authored_presentation_magic else if (a_required) resolved_style_borders_magic else if (z_required) positioned_containers_magic else if (y_required) owner_geometry_magic else if (v_required) inline_action_groups_magic else if (u_required) inline_padding_groups_magic else if (t_required) deep_tables_magic else if (s_required) ruby_magic else if (r_required) intrinsic_table_magic else if (q_required) table_corners_magic else if (pending_features != 0) body_adjoining_magic else if (inline_styles) inline_styles_magic else if (rule_styles) rule_styles_magic else versionMagic(version));
     if (video_required or a_required) {
         const features = if (video_required) types.videoPresentationFeatures(work, body_required) else @as(u32, y_features) |
+        (if (atomic_required) atomic_inline_box_feature else @as(u32, 0)) |
         (if (resolved_style_borders_required) resolved_style_borders_feature else @as(u32, 0)) |
         (if (ruby_annotation_margins_required) ruby_annotation_margins_feature else @as(u32, 0)) |
         (if (responsive_flow_required) responsive_container_flow_feature else @as(u32, 0)) |
@@ -5542,7 +5604,10 @@ pub fn encodeBuildWithBodyTypographyAlloc(
     if (video_required and authored_carriers_required) return error.UnsupportedPresentationVersion;
     const authored_census = authored_table_census |
         (if (phonos_required) authored_phonos_feature else @as(u8, 0));
-    const a_required = authored_carriers_required or disclosure_required or caption_tables_required or inline_destinations_required or heading_content_destinations_required or responsive_flow_required or source_anchors_required or resolved_style_borders_required or ruby_annotation_margins_required;
+    const atomic_required = work.atomic_inline_box_found;
+    if (atomic_required and (work.video_figures_found or work.cell_box_height_found or
+        work.principal_viewport_found or work.inline_box_phonos_found)) return error.InvalidPresentation;
+    const a_required = atomic_required or authored_carriers_required or disclosure_required or caption_tables_required or inline_destinations_required or heading_content_destinations_required or responsive_flow_required or source_anchors_required or resolved_style_borders_required or ruby_annotation_margins_required;
     const y_features: u8 = (if (work.container_owner_font_found) owner_font_feature else @as(u8, 0)) |
         (if (body_required) body_typography_feature else @as(u8, 0)) |
         (if (work.inline_box_group_found) inline_box_feature else @as(u8, 0)) |
@@ -5574,7 +5639,7 @@ pub fn encodeBuildWithBodyTypographyAlloc(
     var inline_catalog: ?types.ImageCatalogIndex = null;
     defer if (inline_catalog) |*catalog| catalog.deinit(a);
     if (audio_required or hasInlineTableMedia(sections, references_value)) inline_catalog = try types.ImageCatalogIndex.init(a, media_value);
-    var encoder: Encoder = .{ .a = a, .cell_paint_enabled = container_layouts.cell_background_alternates, .video_figures_enabled = video_required, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = s_required or r_required or q_required or pending_features != 0, .capability_q = s_required or r_required or q_required, .capability_r = s_required or r_required, .capability_s = s_required, .capability_t = t_required, .capability_u = u_required, .capability_v = v_required or a_required, .capability_w = w_required, .positioned_containers_enabled = positioned_required, .table_min_width_enabled = table_min_width_required, .column_layout_enabled = columns_required, .resolved_style_borders_enabled = resolved_style_borders_required, .ruby_annotation_margins_enabled = ruby_annotation_margins_required, .responsive_container_flow_enabled = responsive_flow_required, .source_anchors_enabled = source_anchors_required, .inline_destinations_enabled = inline_destinations_required, .heading_content_destinations_enabled = heading_content_destinations_required, .cell_box_heights_enabled = cell_heights_required, .principal_viewports_enabled = principal_required, .caption_disclosure_enabled = disclosure_required, .responsive_caption_tables_enabled = caption_tables_required, .body_typography_enabled = body_required, .inline_box_groups = box_required, .clipped_absolute_enabled = clipped_required, .image_occurrences = occurrence_required, .audio_controls = audio_required, .inline_box_audio_capability = phonos_required, .text_flow = pending_features & 16 != 0, .inline_media_catalog = if (inline_catalog) |*catalog| catalog else null };
+    var encoder: Encoder = .{ .a = a, .cell_paint_enabled = container_layouts.cell_background_alternates, .video_figures_enabled = video_required, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = s_required or r_required or q_required or pending_features != 0, .capability_q = s_required or r_required or q_required, .capability_r = s_required or r_required, .capability_s = s_required, .capability_t = t_required, .capability_u = u_required, .capability_v = v_required or a_required, .capability_w = w_required, .positioned_containers_enabled = positioned_required, .table_min_width_enabled = table_min_width_required, .column_layout_enabled = columns_required, .resolved_style_borders_enabled = resolved_style_borders_required, .ruby_annotation_margins_enabled = ruby_annotation_margins_required, .responsive_container_flow_enabled = responsive_flow_required, .source_anchors_enabled = source_anchors_required, .inline_destinations_enabled = inline_destinations_required, .heading_content_destinations_enabled = heading_content_destinations_required, .cell_box_heights_enabled = cell_heights_required, .principal_viewports_enabled = principal_required, .caption_disclosure_enabled = disclosure_required, .responsive_caption_tables_enabled = caption_tables_required, .body_typography_enabled = body_required, .inline_box_groups = box_required, .atomic_inline_boxes = atomic_required, .clipped_absolute_enabled = clipped_required, .image_occurrences = occurrence_required, .audio_controls = audio_required, .inline_box_audio_capability = phonos_required, .text_flow = pending_features & 16 != 0, .inline_media_catalog = if (inline_catalog) |*catalog| catalog else null };
     defer encoder.deinit();
     if (encoder.cell_paint_enabled) {
         try encoder.out.appendSlice(a, cell_paint_magic); try encoder.byte(cell_paint_feature);
@@ -5582,6 +5647,7 @@ pub fn encodeBuildWithBodyTypographyAlloc(
     try encoder.out.appendSlice(a, if (video_required) video_figures_magic else if (authored_carriers_required) authored_presentation_magic else if (a_required) resolved_style_borders_magic else if (z_required) positioned_containers_magic else if (y_required) owner_geometry_magic else if (v_required) inline_action_groups_magic else if (u_required) inline_padding_groups_magic else if (t_required) deep_tables_magic else if (s_required) ruby_magic else if (r_required) intrinsic_table_magic else if (q_required) table_corners_magic else if (pending_features != 0) body_adjoining_magic else if (inline_styles) inline_styles_magic else if (rule_styles) rule_styles_magic else versionMagic(version));
     if (video_required or a_required) {
         const features = if (video_required) types.videoPresentationFeatures(work, body_required) else @as(u32, y_features) |
+        (if (atomic_required) atomic_inline_box_feature else @as(u32, 0)) |
         (if (resolved_style_borders_required) resolved_style_borders_feature else @as(u32, 0)) |
         (if (ruby_annotation_margins_required) ruby_annotation_margins_feature else @as(u32, 0)) |
         (if (responsive_flow_required) responsive_container_flow_feature else @as(u32, 0)) |
@@ -5712,6 +5778,8 @@ fn decodeImpl(
     const owner_fonts_header = y_features & owner_font_feature != 0;
     const body_typography_header = y_features & body_typography_feature != 0;
     const inline_box_header = y_features & inline_box_feature != 0;
+    const atomic_inline_box_header = a_header and z_features & atomic_inline_box_feature != 0;
+    if (atomic_inline_box_header and (!inline_box_header or !audio_control_header or video_header or authored_presentation_header)) return error.InvalidPresentation;
     const clipped_absolute_header = y_features & clipped_absolute_feature != 0;
     const image_occurrence_header = y_features & image_occurrence_feature != 0;
     const action_groups_header = z_header or owner_geometry_header or std.mem.eql(u8, payload[0..magic.len], inline_action_groups_magic);
@@ -5729,7 +5797,7 @@ fn decodeImpl(
         if (std.mem.eql(u8, payload[0..3], "DPR")) return error.UnsupportedPresentationVersion;
         return error.InvalidPresentation;
     };
-    var reader: Reader = .{ .a = a, .cell_paint_enabled = cell_paint_header, .video_figures_enabled = video_header, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = body_adjoining_header, .capability_q = ruby_header or intrinsic_header or table_corners_header, .capability_r = ruby_header or intrinsic_header, .capability_s = ruby_header, .capability_t = deep_tables_header, .capability_u = inline_groups_header, .capability_v = action_groups_header, .capability_w = owner_fonts_header, .positioned_containers_enabled = positioned_header, .table_min_width_enabled = table_min_width_header, .column_layout_enabled = column_layout_header, .resolved_style_borders_enabled = resolved_style_borders_enabled, .ruby_annotation_margins_enabled = ruby_annotation_margins_enabled, .responsive_container_flow_enabled = responsive_container_flow_enabled, .source_anchors_enabled = source_anchors_enabled, .inline_destinations_enabled = inline_destinations_enabled, .heading_content_destinations_enabled = heading_content_destinations_enabled, .cell_box_heights_enabled = cell_heights_enabled, .principal_viewports_enabled = principal_enabled, .caption_disclosure_enabled = caption_disclosure_enabled, .responsive_caption_tables_enabled = responsive_caption_tables_enabled, .body_typography_enabled = body_typography_header, .inline_box_groups = inline_box_header, .clipped_absolute_enabled = clipped_absolute_header, .image_occurrences = image_occurrence_header, .audio_controls = audio_control_header, .inline_box_audio_capability = phonos_enabled, .bytes = payload, .pos = magic.len + @as(usize, @intFromBool(authored_presentation_header or video_header)) + (if (a_header) @as(usize, 4) else if (z_header) @as(usize, 2) else @as(usize, @intFromBool(owner_geometry_header))), .metrics = metrics };
+    var reader: Reader = .{ .a = a, .cell_paint_enabled = cell_paint_header, .video_figures_enabled = video_header, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = body_adjoining_header, .capability_q = ruby_header or intrinsic_header or table_corners_header, .capability_r = ruby_header or intrinsic_header, .capability_s = ruby_header, .capability_t = deep_tables_header, .capability_u = inline_groups_header, .capability_v = action_groups_header, .capability_w = owner_fonts_header, .positioned_containers_enabled = positioned_header, .table_min_width_enabled = table_min_width_header, .column_layout_enabled = column_layout_header, .resolved_style_borders_enabled = resolved_style_borders_enabled, .ruby_annotation_margins_enabled = ruby_annotation_margins_enabled, .responsive_container_flow_enabled = responsive_container_flow_enabled, .source_anchors_enabled = source_anchors_enabled, .inline_destinations_enabled = inline_destinations_enabled, .heading_content_destinations_enabled = heading_content_destinations_enabled, .cell_box_heights_enabled = cell_heights_enabled, .principal_viewports_enabled = principal_enabled, .caption_disclosure_enabled = caption_disclosure_enabled, .responsive_caption_tables_enabled = responsive_caption_tables_enabled, .body_typography_enabled = body_typography_header, .inline_box_groups = inline_box_header, .atomic_inline_boxes = atomic_inline_box_header, .clipped_absolute_enabled = clipped_absolute_header, .image_occurrences = image_occurrence_header, .audio_controls = audio_control_header, .inline_box_audio_capability = phonos_enabled, .bytes = payload, .pos = magic.len + @as(usize, @intFromBool(authored_presentation_header or video_header)) + (if (a_header) @as(usize, 4) else if (z_header) @as(usize, 2) else @as(usize, @intFromBool(owner_geometry_header))), .metrics = metrics };
     const display_title = try reader.spans();
     const sections = try reader.sections();
     const preamble = try reader.spans();
@@ -5754,6 +5822,7 @@ fn decodeImpl(
                 owner_fonts_header != inline_work.container_owner_font_found or
                 phonos_enabled != inline_work.inline_box_phonos_found or
                 inline_box_header != inline_work.inline_box_group_found or
+                atomic_inline_box_header != inline_work.atomic_inline_box_found or
                 clipped_absolute_header != inline_work.clipped_absolute_found or
                 image_occurrence_header != inline_work.image_occurrence_found or
                 audio_control_header != inline_work.audio_control_found or
@@ -18085,6 +18154,196 @@ const AudioClippedUnionCodecTest = struct {
         return out.out.toOwnedSlice(a);
     }
 };
+const OriginalAtomicPhonos = struct {
+    const file = "Nl-Wiktionary.ogg";
+    const play: types.Span = .{ .kind = .link, .text = "", .target = "File:" ++ file, .tooltip = "Play audio",
+        .language = "el", .classes = "wikidict-media wikidict-media-file-4e6c2d57696b74696f6e6172792e6f6767",
+        .audio_control = .{ .presentation = .phonos_button, .icon_only = true } };
+    const credit: types.Span = .{ .kind = .external_link, .text = "ⓘ", .superscript = true,
+        .tooltip = "Αρχείο:Nl-Wiktionary.ogg",
+        .target = "https://el.wiktionary.org/wiki/%CE%91%CF%81%CF%87%CE%B5%CE%AF%CE%BF:Nl-Wiktionary.ogg" };
+    const width: types.StyleLength = .{ .unit = .px, .value = 8 };
+    const height: types.StyleLength = .{ .unit = .px, .value = 4 };
+    const group: types.InlineBoxGroup(types.Span) = .{
+        .padding = .{ .top = height, .right = width, .bottom = height, .left = width },
+        .border = .all(.{ .solid = .{ .width = .{ .unit = .px, .value = 1 }, .color = .{ .rgb = "#c5e2f7" } } }),
+        .spans = &.{ play, credit }, .radius = .{ .unit = .px, .value = 6 },
+        .atomic = .{ .nowrap = true, .text_align = .left,
+            .shadow = .{ .x_px = 0, .y_px = 4, .blur_px = 6, .spread_px = 0, .color = "#000000", .alpha = 0.12 } },
+    };
+    const owner: types.Span = .{ .inline_box_group = &group, .background = "#e8f4f8", .font_scale = 1.7 };
+    const legacy_group: types.InlineBoxGroup(types.Span) = .{
+        .padding = types.StyleEdges.all(.{ .unit = .px, .value = 0 }), .border = .all(.none), .spans = &.{.{ .text = "legacy" }},
+    };
+    const legacy: types.Span = .{ .inline_box_group = &legacy_group };
+    const media: []const types.Media = &.{.{ .file = file, .kind = .audio, .caption = "" }};
+
+    fn stored(spans: []const types.Span, sections: *[1]types.Section, blocks: *[1]types.Block) types.Stored {
+        blocks[0] = .{ .kind = .paragraph, .spans = spans };
+        sections[0] = .{ .level = 2, .title = "Προφορά", .blocks = blocks };
+        return .{ .entry = .{ .title = "Wiktionary", .kind = .supplemental, .sections = sections, .media = media } };
+    }
+};
+
+test "DPRa original atomic Phonos round trip keeps icon credit legacy sibling and sentinel" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const T = OriginalAtomicPhonos;
+    const help: types.Span = .{ .kind = .external_link, .text = "βοήθεια", .target = "https://el.wikipedia.org/wiki/Βοήθεια:Πολυμέσα" };
+    const file: types.Span = .{ .kind = .external_link, .text = "αρχείο", .target = "https://commons.wikimedia.org/wiki/File:Nl-Wiktionary.ogg" };
+    const values = [_]types.Span{ T.owner, help, file, T.legacy, .{ .text = "§" } };
+    var sections: [1]types.Section = undefined;
+    var blocks: [1]types.Block = undefined;
+    const source = T.stored(&values, &sections, &blocks);
+    const binary = try encodeAlloc(a, source);
+    try std.testing.expectEqualStrings(resolved_style_borders_magic, binary[0..4]);
+    const flags = std.mem.readInt(u32, binary[4..8], .little);
+    try std.testing.expectEqual(atomic_inline_box_feature | audio_control_feature | inline_box_feature, flags);
+    const decoded = try decodeAlloc(a, binary, "Wiktionary", .supplemental, null);
+    try types.validateStored(a, decoded, "Wiktionary", .supplemental, null);
+    try std.testing.expectEqualDeep(source, decoded);
+    try std.testing.expectEqualSlices(u8, binary, try encodeAlloc(a, decoded));
+    try std.testing.expectEqualSlices(u8, binary, try encodeBuildAlloc(a, source.entry.display_title, source.entry.sections,
+        source.entry.organization, source.entry.references, source.entry.media));
+    const serialized = try std.json.Stringify.valueAlloc(a, decoded, .{});
+    const json = try std.json.parseFromSliceLeaky(types.Stored, a, serialized, .{ .ignore_unknown_fields = false });
+    try std.testing.expectEqualDeep(decoded, json);
+
+    const upgrade = try a.dupe(u8, binary);
+    std.mem.writeInt(u32, upgrade[4..8], flags | 0x00800000, .little);
+    try std.testing.expectError(error.InvalidPresentation, decodeAlloc(a, upgrade, "Wiktionary", .supplemental, null));
+    std.mem.writeInt(u32, upgrade[4..8], flags & ~atomic_inline_box_feature, .little);
+    try std.testing.expectError(error.InvalidPresentation, decodeAlloc(a, upgrade, "Wiktionary", .supplemental, null));
+    var older_sections: [1]types.Section = undefined;
+    var older_blocks: [1]types.Block = undefined;
+    const legacy = try encodeAlloc(a, T.stored(&.{ T.legacy, .{ .text = "§" } }, &older_sections, &older_blocks));
+    try std.testing.expectEqualStrings(owner_geometry_magic, legacy[0..4]);
+    const false_census = try a.alloc(u8, legacy.len + 3);
+    @memcpy(false_census[0..4], resolved_style_borders_magic);
+    std.mem.writeInt(u32, false_census[4..8], atomic_inline_box_feature | inline_box_feature, .little);
+    @memcpy(false_census[8..], legacy[5..]);
+    try std.testing.expectError(error.InvalidPresentation, decodeAlloc(a, false_census, "Wiktionary", .supplemental, null));
+    var missing_media = source;
+    missing_media.entry.media = &.{};
+    try std.testing.expectError(error.InvalidPresentation, encodeAlloc(a, missing_media));
+}
+
+test "DPRa atomic Phonos refuses leaked sibling ownership malformed shadows and missing credit" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const T = OriginalAtomicPhonos;
+    var catalog = try types.ImageCatalogIndex.init(a, T.media);
+    defer catalog.deinit(a);
+    var encoded = InlineActionCodecTest.encoder(a);
+    defer encoded.deinit();
+    encoded.inline_box_groups = true;
+    encoded.atomic_inline_boxes = true;
+    encoded.audio_controls = true;
+    encoded.inline_media_catalog = &catalog;
+    try encoded.span(T.owner);
+    try encoded.span(T.legacy);
+    try std.testing.expectError(error.InvalidPresentation, encoded.span(T.play));
+    // Forge a separately encoded icon against the original action data. The
+    // decoder must restore its owner scope after both actual preceding groups.
+    var forged = InlineActionCodecTest.encoder(a);
+    defer forged.deinit();
+    forged.inline_box_groups = true;
+    forged.atomic_inline_boxes = true;
+    forged.audio_controls = true;
+    forged.in_inline_box_group = true;
+    forged.in_atomic_inline_box = true;
+    forged.inline_media_catalog = &catalog;
+    try forged.span(T.play);
+    var prefix = InlineActionCodecTest.encoder(a);
+    defer prefix.deinit();
+    prefix.inline_box_groups = true;
+    prefix.atomic_inline_boxes = true;
+    prefix.audio_controls = true;
+    prefix.inline_media_catalog = &catalog;
+    try prefix.span(T.owner);
+    const atomic_owner_size = prefix.out.items.len;
+    try prefix.span(T.legacy);
+    const bytes = try std.mem.concat(a, u8, &.{ prefix.out.items, forged.out.items });
+    var reader = InlineActionCodecTest.reader(a, bytes);
+    reader.inline_box_groups = true;
+    reader.atomic_inline_boxes = true;
+    reader.audio_controls = true;
+    try std.testing.expect((try reader.span()).inline_box_group.?.atomic != null);
+    try std.testing.expect((try reader.span()).inline_box_group.?.atomic == null);
+    try std.testing.expectError(error.InvalidPresentation, reader.span());
+
+    const legacy_bytes = prefix.out.items[atomic_owner_size..];
+    var ordinary_child = InlineActionCodecTest.encoder(a);
+    defer ordinary_child.deinit();
+    ordinary_child.inline_box_groups = true;
+    ordinary_child.atomic_inline_boxes = true;
+    ordinary_child.audio_controls = true;
+    try ordinary_child.span(T.legacy_group.spans[0]);
+    const child_start = std.mem.indexOf(u8, legacy_bytes, ordinary_child.out.items) orelse return error.InvalidPresentation;
+    const child_end = child_start + ordinary_child.out.items.len;
+    const legacy_cross = try std.mem.concat(a, u8, &.{ prefix.out.items[0..atomic_owner_size],
+        legacy_bytes[0..child_start], forged.out.items, legacy_bytes[child_end..] });
+    var legacy_reader = InlineActionCodecTest.reader(a, legacy_cross);
+    legacy_reader.inline_box_groups = true;
+    legacy_reader.atomic_inline_boxes = true;
+    legacy_reader.audio_controls = true;
+    _ = try legacy_reader.span();
+    try std.testing.expectError(error.InvalidPresentation, legacy_reader.span());
+
+    var group_bytes = InlineActionCodecTest.encoder(a);
+    defer group_bytes.deinit();
+    group_bytes.inline_box_groups = true;
+    group_bytes.atomic_inline_boxes = true;
+    group_bytes.audio_controls = true;
+    group_bytes.inline_media_catalog = &catalog;
+    try group_bytes.inlineBoxGroup(T.group, null);
+    try std.testing.expectEqual(@as(u8, 1), group_bytes.out.items[0]);
+    const unknown_kind = try a.dupe(u8, group_bytes.out.items);
+    unknown_kind[0] = 2;
+    var kind_reader = InlineActionCodecTest.reader(a, unknown_kind);
+    kind_reader.inline_box_groups = true; kind_reader.atomic_inline_boxes = true; kind_reader.audio_controls = true;
+    try std.testing.expectError(error.InvalidPresentation, kind_reader.inlineBoxGroupWithShadow(null, true, false, false));
+    const trailer_size = 1 + 5 * @sizeOf(f32) + @sizeOf(u32) + "#000000".len + 1;
+    const trailer = group_bytes.out.items.len - trailer_size;
+    try std.testing.expectEqual(@as(u8, 7), group_bytes.out.items[trailer]);
+    for ([_]usize{ 1, 6, trailer_size - 1 }) |trimmed| {
+        var short = InlineActionCodecTest.reader(a, group_bytes.out.items[0 .. group_bytes.out.items.len - trimmed]);
+        short.inline_box_groups = true;
+        short.atomic_inline_boxes = true;
+        short.audio_controls = true;
+        try std.testing.expectError(error.InvalidPresentation, short.inlineBoxGroupWithShadow(null, true, false, false));
+    }
+    const changed_flags = try a.dupe(u8, group_bytes.out.items);
+    changed_flags[trailer] |= 8;
+    var unknown = InlineActionCodecTest.reader(a, changed_flags);
+    unknown.inline_box_groups = true;
+    unknown.atomic_inline_boxes = true;
+    unknown.audio_controls = true;
+    try std.testing.expectError(error.InvalidPresentation, unknown.inlineBoxGroupWithShadow(null, true, false, false));
+
+    var box = T.group;
+    var owner = T.owner;
+    owner.inline_box_group = &box;
+    for (0..7) |which| {
+        box = T.group;
+        switch (which) {
+            0 => box.atomic.?.shadow.?.blur_px = -1,
+            1 => box.atomic.?.shadow.?.x_px = 1025,
+            2 => box.atomic.?.shadow.?.alpha = std.math.nan(f32),
+            3 => box.atomic.?.nowrap = false,
+            4 => box.spans = &.{T.play},
+            5 => box.spans = &.{ T.play, T.credit, T.play, T.credit },
+            6 => box.atomic = null,
+            else => unreachable,
+        }
+        var sections: [1]types.Section = undefined;
+        var blocks: [1]types.Block = undefined;
+        try std.testing.expectError(error.InvalidPresentation, encodeAlloc(a, T.stored(&.{owner}, &sections, &blocks)));
+    }
+}
+
 test "DPRZ audio8192 clipped128 siblings preserve body actions bytes and independent feature debt" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
     const Clip = ClippedAbsoluteYCodecTest;
@@ -22247,4 +22506,35 @@ test "Tigrinya heading and principal viewport use the exact inherited heading bi
     try std.testing.expectError(error.InvalidPresentation, encodeAlloc(a, stored));
     try std.testing.expectError(error.InvalidPresentation, encodeBuildAlloc(a, stored.entry.display_title,
         stored.entry.sections, stored.entry.organization, stored.entry.references, stored.entry.media));
+}
+
+
+test "DPRa atomic discriminator preserves current fixed-layout flag and rejects overlap" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    const F = OriginalAtomicPhonos;
+    const zero: types.StyleLength = .{ .unit = .px, .value = 0 };
+    const em: types.StyleLength = .{ .unit = .em, .value = 1.5 };
+    const child: types.Span = .{ .text = "\u{a0}", .role = .label, .font_scale = 0.9,
+        .font_scale_basis = .normal_body, .inline_style = .{ .font_normalized = true } };
+    var fixed: types.InlineBoxGroup(types.Span) = .{ .padding = .all(zero),
+        .border = .all(.{ .solid = .{ .width = .{ .unit = .px, .value = 1 }, .color = .{ .rgb = "#000000" } } }),
+        .spans = &.{child}, .atomic_layout = .{ .width = em, .height = em, .margins = .all(zero),
+            .box_sizing = .content_box, .text_align = .start, .wrap = .normal } };
+    var fixed_owner = child; fixed_owner.text = ""; fixed_owner.background = "#ff0000"; fixed_owner.inline_box_group = &fixed;
+    var sections: [1]types.Section = undefined; var blocks: [1]types.Block = undefined;
+    const value = F.stored(&.{F.owner, fixed_owner, .{ .text = "sentinel" }}, &sections, &blocks);
+    const payload = try encodeAlloc(a, value);
+    const decoded = try decodeAlloc(a, payload, "Wiktionary", .supplemental, null);
+    try std.testing.expectEqualDeep(value, decoded);
+    try std.testing.expectEqualSlices(u8, payload, try encodeAlloc(a, decoded));
+    var raw = RoundedInlineBox39CodecTest.encoder(a); defer raw.deinit();
+    raw.atomic_inline_boxes = true;
+    try raw.span(fixed_owner);
+    try std.testing.expectEqual(@as(u8, 0x40), raw.out.items[try RoundedInlineBox39CodecTest.fontFieldsOffset(a, raw.out.items)] & 0x60);
+    fixed.atomic = F.group.atomic;
+    try std.testing.expectError(error.InvalidPresentation, encodeAlloc(a, value));
+    var conflicting = F.group; conflicting.shadow = .{ .offset_x = 0, .offset_y = 4,
+        .blur = 6, .spread = 0, .color = "#000000", .alpha = 0.12 };
+    try std.testing.expect(!types.validInlineBoxGroup(conflicting));
 }
