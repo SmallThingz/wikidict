@@ -81,6 +81,7 @@ pub const LanguageCodes = struct {
     source_tigrinya_peer_am_fn: ?*const fn (?*const anyopaque) ?ResolvedLanguage = null,
     source_code_banner: ?struct {
         namespace_sha256: [32]u8,
+        require_clean_single_marker: bool = false,
         resolve: *const fn (?*const anyopaque, []const u8, []const u8, u8, []const u8) ?ResolvedLanguage,
     } = null,
     source_parameterized_banner: ?struct {
@@ -3265,6 +3266,11 @@ fn sourceCodeBannerOwner(codes: LanguageCodes, raw: []const u8, source: MissingT
     if (call.len != original.heading.len + 6 or !std.mem.startsWith(u8, call, "{{-") or
         !std.mem.endsWith(u8, call, "-}}") or !std.mem.eql(u8, call[3..call.len-3], original.heading)) return null;
     if (raw_end < raw.len and std.mem.indexOf(u8, raw[raw_end..], call) != null) return null;
+    // An unexpanded peer invocation can disappear as a heading while its body
+    // survives. The single-region Fijian declaration cannot own that body.
+    if (proof.require_clean_single_marker and (std.mem.indexOf(u8, raw[raw_end..], "{{-") != null or
+        source.ranges.len != 0 or source.generated_links.len != 0 or
+        source.literal_curly_ranges.len != 0 or source.generated_source != null)) return null;
     const end = std.mem.indexOfScalar(u8, section.source, '\n') orelse section.source.len;
     const line = section.source[0..end];
     const heading = blobs.wikitext_syntax.controlHeading(line, null) orelse return null;

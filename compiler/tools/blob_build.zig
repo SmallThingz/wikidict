@@ -2735,7 +2735,8 @@ fn loadSourceLanguageBannersWithRows(io: std.Io, a: std.mem.Allocator, root: []c
                 "6c11b2e1915001bdec98888f5cc135033994c5aad74090ed76abe61de1025d29");
         const iu_dated = parenthetical_title.id == 10 and source_language_banner.inuktitutDatedTemplate(namespaces, parenthetical_title.text);
         const ti_jpn = parenthetical_title.id == 10 and source_language_banner.tigrinyaJpnTemplate(namespaces, parenthetical_title.text);
-        if (et_literal or ts_english or lo_literal or ti_peer_literal or ti_dated or iu_dated or ti_jpn) {
+        const fj_viti = parenthetical_title.id == 10 and source_language_banner.fijianVitiTemplate(namespaces, parenthetical_title.text);
+        if (et_literal or ts_english or lo_literal or ti_peer_literal or ti_dated or iu_dated or ti_jpn or fj_viti) {
             if (literal_template_seen.contains(parenthetical_title.text)) return error.DuplicateLanguageTemplateSource;
             const key = try a.dupe(u8, parenthetical_title.text);
             literal_template_seen.put(a, key, {}) catch |err| { a.free(key); return err; };
@@ -2824,6 +2825,9 @@ fn loadSourceLanguageBannersWithRows(io: std.Io, a: std.mem.Allocator, root: []c
         if (raw.len > 4096) continue;
         const decoded = if (row.source_needs_decode) try xml_decode.decodeSinglePassAlloc(a, raw) else null;
         defer if (decoded) |value| a.free(value);
+        if (fj_viti and std.mem.eql(u8, row.content_model, "wikitext") and
+            source_language_banner.fijianVitiDeclaration(decoded orelse raw, namespaces, registry, row.page_id, row.revision_id))
+            registry.source_fijian_viti_namespace = namespaces.source_sha256;
         if (ti_jpn) {
             if (std.mem.eql(u8, row.content_model, "wikitext") and
                 source_language_banner.tigrinyaJpnDeclaration(decoded orelse raw, namespaces, registry, row.page_id, row.revision_id))
@@ -3385,12 +3389,14 @@ fn languageCodes(registry: *const language_registry.Registry, namespaces: ?*cons
                 return value.sourceStaticSupport(token) != null;
             }
         }.matches,
-        .source_code_banner = if (registry.source_tigrinya_jpn_namespace) |digest| .{
+        .source_code_banner = if (registry.source_tigrinya_jpn_namespace orelse registry.source_fijian_viti_namespace) |digest| .{
             .namespace_sha256 = digest,
+            .require_clean_single_marker = registry.source_fijian_viti_namespace != null,
             .resolve = struct {
                 fn resolve(raw: ?*const anyopaque, code_value: []const u8, heading: []const u8, level: u8, prefix: []const u8) ?encoder.blob_builder.ResolvedLanguage {
                     const value: *const language_registry.Registry = @ptrCast(@alignCast(raw orelse return null));
-                    const owner = source_language_banner.tigrinyaJpnOwner(value, code_value, heading, level, prefix) orelse return null;
+                    const owner = source_language_banner.tigrinyaJpnOwner(value, code_value, heading, level, prefix) orelse
+                        source_language_banner.fijianVitiOwner(value, code_value, heading, level, prefix) orelse return null;
                     return .{ .code = owner.code, .heading = owner.heading };
                 }
             }.resolve,

@@ -52,6 +52,44 @@ pub fn tigrinyaJpnOwner(registry: *const languages.Registry, raw_code: []const u
 fn controlAt(behavior: ?*const Behavior, source: []const u8, at: usize) std.mem.Allocator.Error!?usize {
     return if (behavior) |registry| registry.matchAt(std.heap.page_allocator, source, at) else syntax.behaviorSwitchEnd(source, at);
 }
+
+const fj_viti_category = "[[Category:Na Vosa Vaka-Viti]]";
+const fj_viti_prelude = "__NOEDITSECTION__\n<br>\n";
+const fj_viti_heading = "<div id=\"toc\" class=\"toccolours\" ><big>A [[Vosa Vaka-Viti]] <small><small>(fj)</small></small></big></div>";
+
+pub fn fijianVitiTemplate(ns: *const namespaces.Registry, role: []const u8) bool {
+    return std.mem.eql(u8, role, "-fj-") and std.mem.eql(u8, ns.wiki, "fjwiktionary") and
+        std.mem.eql(u8, ns.content_language, "fj") and std.mem.eql(u8, ns.dump_date, "20261001") and
+        std.mem.eql(u8, &std.fmt.bytesToHex(ns.source_sha256, .lower), "754e3527169b7eeb2cbb7a55df940938da00130ab8a8dc9c0584e009e03104a5");
+}
+
+fn fijianVitiLanguage(registry: *const languages.Registry) ?languages.Resolved {
+    const digest = registry.source_snapshot_sha256 orelse return null;
+    if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), "5aebe6924306aa8a543c275b87ac62e55af5fc1d627b439110439b784501e28d") or
+        !std.mem.eql(u8, registry.content_code orelse "", "fj") or
+        !registry.sourceBannerNameMatches("vit", "Viti") or
+        !registry.sourceBannerCategoryNameCompatible("fj", "Vosa Vaka-Viti") or
+        registry.isLanguageBoundary("Vosa Vaka-Viti")) return null;
+    const owner = registry.resolve("fj") orelse return null;
+    if (!std.mem.eql(u8, owner.code, "fj") or !std.mem.eql(u8, owner.heading, "Na Vosa Vakaviti")) return null;
+    return owner;
+}
+
+pub fn fijianVitiDeclaration(source: []const u8, ns: *const namespaces.Registry, registry: *const languages.Registry,
+    page: u64, revision: u64) bool
+{
+    return page == 2140 and revision == 5201 and fijianVitiTemplate(ns, "-fj-") and
+        std.mem.eql(u8, source, "<includeonly>" ++ fj_viti_category ++ "</includeonly>" ++ fj_viti_prelude ++ "=" ++ fj_viti_heading ++ "=") and
+        fijianVitiLanguage(registry) != null;
+}
+
+pub fn fijianVitiOwner(registry: *const languages.Registry, code: []const u8, heading: []const u8,
+    level: u8, prefix: []const u8) ?languages.Resolved
+{
+    if (registry.source_fijian_viti_namespace == null or level != 1 or !std.mem.eql(u8, code, "fj") or
+        !std.mem.eql(u8, prefix, fj_viti_category ++ fj_viti_prelude) or !std.mem.eql(u8, heading, fj_viti_heading)) return null;
+    return fijianVitiLanguage(registry);
+}
 fn containsControl(behavior: ?*const Behavior, source: []const u8) bool {
     for (0..source.len) |at| if ((controlAt(behavior, source, at) catch return true) != null) return true;
     return false;
@@ -1222,6 +1260,56 @@ fn parseFjStaticCategoryBanner(source: []const u8, ns: *const namespaces.Registr
 
 const FjStaticCase = struct { code: []const u8, source: []const u8, pages: usize,
     accepted_shape: bool, page_id: u64, revision_id: u64, sha256: []const u8 };
+
+test "FJ qualified Viti single-section banner preserves the bare Viti owner" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, @embedFile("testdata/fj-static-language-owner01/namespaces.tsv"));
+    defer ns.deinit();
+    var registry = languages.Registry.empty(a);
+    defer registry.deinit();
+    const tsv = @embedFile("testdata/fj-static-language-owner01/languages.tsv");
+    try registry.addTsv(tsv);
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(tsv, &digest, .{});
+    registry.source_snapshot_sha256 = digest;
+    const cases = try std.json.parseFromSlice([]FjStaticCase, a, @embedFile("testdata/fj-static-language-owner01/cases-positive.json"), .{});
+    defer cases.deinit();
+    const original = for (cases.value) |case| {
+        if (std.mem.eql(u8, case.code, "fj")) break case;
+    } else return error.MissingIndexedProvider;
+    const raw = original.source;
+    try std.testing.expect(fijianVitiTemplate(&ns, "-fj-"));
+    try std.testing.expect(!fijianVitiTemplate(&ns, "fj"));
+    try std.testing.expect(fijianVitiDeclaration(raw, &ns, &registry, original.page_id, original.revision_id));
+    try std.testing.expect(!fijianVitiDeclaration(raw, &ns, &registry, original.page_id, original.revision_id + 1));
+    for ([_][]const u8{ "Vosa Vaka-Viti", "(fj)", "Na Vosa Vaka-Viti", "<includeonly>" }) |part| {
+        const changed = try std.mem.replaceOwned(u8, a, raw, part, "other");
+        try std.testing.expect(!fijianVitiDeclaration(changed, &ns, &registry, original.page_id, original.revision_id));
+    }
+    const heading_start = (std.mem.indexOf(u8, raw, "\n=") orelse return error.MissingHeading) + 2;
+    const heading = raw[heading_start .. raw.len - 1];
+    const emitted = fj_viti_category ++ fj_viti_prelude;
+    try std.testing.expect(fijianVitiOwner(&registry, "fj", heading, 1, emitted) == null);
+    registry.source_fijian_viti_namespace = ns.source_sha256;
+    const owner = fijianVitiOwner(&registry, "fj", heading, 1, emitted) orelse return error.MissingFijianBanner;
+    try std.testing.expectEqualStrings("fj", owner.code);
+    try std.testing.expectEqualStrings("Na Vosa Vakaviti", owner.heading);
+    try std.testing.expectEqualStrings("vit", registry.resolve("Viti").?.code);
+    try std.testing.expect(parse(raw, &ns, null, &registry, "fj") == null);
+    try std.testing.expect(fijianVitiOwner(&registry, "vit", heading, 1, emitted) == null);
+    try std.testing.expect(fijianVitiOwner(&registry, "fj", heading, 2, emitted) == null);
+    try std.testing.expect(fijianVitiOwner(&registry, "fj", "Viti", 1, emitted) == null);
+    try std.testing.expect(fijianVitiOwner(&registry, "fj", heading, 1, fj_viti_prelude) == null);
+    ns.dump_date = "20261002";
+    try std.testing.expect(!fijianVitiDeclaration(raw, &ns, &registry, original.page_id, original.revision_id));
+    registry.source_snapshot_sha256 = null;
+    try std.testing.expect(fijianVitiOwner(&registry, "fj", heading, 1, emitted) == null);
+    registry.source_snapshot_sha256 = digest;
+    try registry.addLocalAlias("Vosa Vaka-Viti", "en");
+    try std.testing.expect(fijianVitiOwner(&registry, "fj", heading, 1, emitted) == null);
+}
 
 test "FJ dated static banners respect captured registry collisions" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
