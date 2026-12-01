@@ -223,6 +223,15 @@ function applyInlineBox(element,group){
   element.classList.add('compiled-inline-box');
   element.style.boxDecorationBreak='slice';
   element.style.boxSizing='content-box';
+  if(group.atomic){
+    element.style.display='inline-block';element.style.verticalAlign='baseline';element.style.whiteSpace='nowrap';
+    if(group.atomic.text_align)element.style.textAlign=group.atomic.text_align;
+    if(group.atomic.shadow){
+      const {x_px,y_px,blur_px,spread_px,color,alpha}=group.atomic.shadow;
+      element.style.boxShadow=[x_px,y_px,blur_px,spread_px].map(n=>n+'px').join(' ')+
+        ' rgb('+[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)).join(' ')+' / '+alpha+')';
+    }
+  }
   const atomic=group.atomic_layout;
   const length=atomic?value=>value.value+value.unit:styleLength;
   if(atomic){
@@ -401,7 +410,7 @@ export function spans(values = [], onLink = () => {}, preserve = false, explanat
   const fragment = document.createDocumentFragment();
   const compact=[];
   const scaled=span=>semanticFontSize(span,rubyFontContext)!==null;
-  values.forEach(value=>{if(value.clipped_absolute!=null)validateClippedSpan(value);if(value.inline_action_group!=null)validateActionGroupSpan(value);if(value.inline_box_group!=null)validateInlineBoxSpan(value,explanations?.authoredPhonos===true);semanticFontSize(value,rubyFontContext);if(value.ruby!=null){validateRubySpan(value);validateRuby(value.ruby);}if(value.image&&(value.text!==''||(value.trail??'')!==''||!['text','link','external_link'].includes(value.kind)||(value.kind==='text'?!!value.target:!value.target)))throw Error('Invalid inline image action');});
+  values.forEach(value=>{if(value.clipped_absolute!=null)validateClippedSpan(value);if(value.inline_action_group!=null)validateActionGroupSpan(value);if(value.inline_box_group!=null)validateInlineBoxSpan(value,explanations?.authoredPhonos===true,explanations?.atomicInline===true);semanticFontSize(value,rubyFontContext);if(value.ruby!=null){validateRubySpan(value);validateRuby(value.ruby);}if(value.image&&(value.text!==''||(value.trail??'')!==''||!['text','link','external_link'].includes(value.kind)||(value.kind==='text'?!!value.target:!value.target)))throw Error('Invalid inline image action');});
   const blank=value=>!(value||'').includes('\u00a0')&&!(value||'').trim();
   for(const span of values){
     // A newline is an explicit break; an empty layout separator can be compacted.
@@ -706,8 +715,9 @@ function validateRichEntry(entry){
     if(value.inline_action_group!=null){validateActionGroupSpan(value);charge(value.inline_action_group.spans.length);}
     if(value.inline_box_group!=null){
       const group=value.inline_box_group,child=group.spans?.length===1?group.spans[0]:null;
-      validateInlineBoxSpan(value,entry.presentation_version==='DPRc');
+      validateInlineBoxSpan(value,entry.presentation_version==='DPRc',entry.presentation_version==='DPRa');
       charge(group.spans.length+group.overlays.length);
+      if(group.atomic!=null)validateAudioControl(group.spans[0],media,false,true);
       if(child?.audio_control!=null){validateAudioControl(child,media,true);authoredCarrierCount++;}
     }
     if(value.target_fragment!=null&&value.kind!=='link')richError();
@@ -1717,7 +1727,7 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
     mediaOwners.set(mediaOwnerPrefix+hex,media.file);
   }
   const darkSurface=globalThis.getComputedStyle?.(document.documentElement).getPropertyValue('--wikidict-dark-reading-surface').trim();
-  const explanations={sourceAnchors,videoControl:(value,mount)=>videoControlView(value,settings,entry.source_edition,mount),legacyAudioControlSpan:span=>legacyAudioControlSpan(span,audioKinds),authoredPhonos:entry.presentation_version==='DPRc',tableCategories:new Map(),exteriorBoxes:[],inlineImage,imageActionURL,audioControl:(span,label,inlinePhonos)=>audioControlView(span,label,settings,entry.source_edition,inlinePhonos),sourceEdition:entry.source_edition,darkReadingSurface:canonicalRGB(darkSurface)?darkSurface:null,isMediaExplanation(span){
+  const explanations={sourceAnchors,videoControl:(value,mount)=>videoControlView(value,settings,entry.source_edition,mount),legacyAudioControlSpan:span=>legacyAudioControlSpan(span,audioKinds),authoredPhonos:entry.presentation_version==='DPRc',atomicInline:entry.presentation_version==='DPRa',tableCategories:new Map(),exteriorBoxes:[],inlineImage,imageActionURL,audioControl:(span,label,inlinePhonos)=>audioControlView(span,label,settings,entry.source_edition,inlinePhonos),sourceEdition:entry.source_edition,darkReadingSurface:canonicalRGB(darkSurface)?darkSurface:null,isMediaExplanation(span){
     if(span.kind!=='link'||span.image)return false;
     const tokens=poemTokens(span),owners=tokens.filter(token=>token.startsWith(mediaOwnerPrefix));
     // Match the compiled media catalog, not an ordinary File link or a legacy abbreviation.
