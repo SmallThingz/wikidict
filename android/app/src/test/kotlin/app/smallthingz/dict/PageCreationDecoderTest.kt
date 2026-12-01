@@ -46,6 +46,21 @@ class PageCreationDecoderTest {
         assertTrue(control.copy(required = false).editorUrl("roa_rupwiktionary", "")!!.contains("&title=&create="))
     }
 
+    @Test fun installedMemberKeepsItsDatedEditionForEditorActions() {
+        val name = "tiwiktionary-20261001-1372a3810da5224a8d1007de41ff5f9bc16030f824f09ed65e954e00a1ade1a6.wikblb.xz"
+        val edition = dictionaryEdition(name)
+        assertEquals("tiwiktionary-20261001", edition)
+        val bytes = fixture("ti-home")
+        val entry = decode(bytes, edition)
+        val control = checkNotNull(entry.sections.single().blocks.single().spans.single().inputBoxCreate)
+        assertEquals("https://ti.wiktionary.org/w/index.php?action=edit&title=A%26B&create=%E1%8C%88%E1%8C%BD+%E1%8D%8D%E1%8C%A0%E1%88%AD",
+            control.editorUrl(entry.edition, "A&B"))
+        for (other in listOf("dvwiktionary-20261001", "tiwiktionary-20260230", "tiwiktionary-20261001-extra")) {
+            assertNull(control.editorUrl(other, "A&B"))
+            assertThrows(IllegalArgumentException::class.java) { decode(bytes, other) }
+        }
+    }
+
     @Test fun typedControlRejectsNonneutralOwnersAndOutOfScopeFields() {
         val span = paragraph(fixture("ti-home"), "tiwiktionary")
         val control = checkNotNull(span.inputBoxCreate)
