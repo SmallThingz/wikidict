@@ -1,0 +1,23 @@
+--- candidate01/reference-blocks.browser.test.mjs
++++ qualified03/reference-blocks.browser.test.mjs
+@@ -27,7 +27,7 @@
+  const captionRows=await page.evaluate(()=>{
+   const main=document.querySelector('main');
+   const text=value=>({kind:'text',text:value,target:'',trail:''});
+-  const link=(value,target,fragment)=>({kind:'link',text:value,target,trail:'',target_fragment:fragment});
++  const link=(value,target,fragment,scale)=>({kind:'link',text:value,target,trail:'',target_fragment:fragment,font_scale:scale,font_scale_basis:'normal_body'});
+   const owner=scale=>({
+    font:{font_scale:scale,font_scale_basis:'normal_body',small:false,superscript:false,
+     subscript:false,font_normalized:true,bold:false,italic:false,code:false,
+@@ -36,9 +36,9 @@
+   });
+   const ruby=()=>({...text(''),ruby:{segments:[{
+    gap_before:[],
+-   bases:[{owner:owner(1),gap_before:[],spans:[link('漢','RubyBaseTarget','base')]}],
++   bases:[{owner:owner(1),gap_before:[],spans:[link('漢','RubyBaseTarget','base',1)]}],
+    annotations:[{base_start:0,base_count:1,level:0,owner:owner(.5),gap_before:[],
+-    spans:[link('かん','RubyReadingTarget','reading')],
++    spans:[link('かん','RubyReadingTarget','reading',.5)],
+     fallback_before:[text('（')],fallback_after:[text('）')],explicit_fallback:true}]
+   }]}});
+   const paragraph=run=>({kind:'paragraph',depth:0,level:0,spans:[run]});
