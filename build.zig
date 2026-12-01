@@ -97,8 +97,9 @@ pub fn build(b: *std.Build) void {
     });
     const blob_xz_mod = b.createModule(.{ .root_source_file = b.path("renderer/src/native/xz.zig"), .target = target, .optimize = optimize });
     const storage_mod = b.createModule(.{ .root_source_file = b.path("renderer/src/native/storage.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "blob_encoder", .module = blob_encoder_mod }} });
+    const lzma_include_dir = b.option([]const u8, "lzma-include-dir", "System include directory containing lzma.h") orelse "/usr/include";
     const lzma = b.addTranslateC(.{ .root_source_file = b.path("renderer/src/native/lzma.h"), .target = target, .optimize = optimize });
-    lzma.addSystemIncludePath(.{ .cwd_relative = "/usr/include" });
+    lzma.addSystemIncludePath(.{ .cwd_relative = lzma_include_dir });
     storage_mod.addImport("lzma", lzma.createModule());
     blob_xz_mod.addImport("lzma", lzma.createModule());
     const storage_test = b.createModule(.{ .root_source_file = b.path("renderer/src/native/storage.zig"), .target = target, .optimize = test_optimize, .imports = &.{.{ .name = "blob_encoder", .module = blob_encoder_mod_test }} });
@@ -483,7 +484,7 @@ pub fn build(b: *std.Build) void {
     });
     const blob_xz_test_mod = b.createModule(.{ .root_source_file = b.path("renderer/src/native/xz.zig"), .target = b.graph.host, .optimize = test_optimize });
     const blob_xz_test_lzma = b.addTranslateC(.{ .root_source_file = b.path("renderer/src/native/lzma.h"), .target = b.graph.host, .optimize = test_optimize });
-    blob_xz_test_lzma.addSystemIncludePath(.{ .cwd_relative = "/usr/include" });
+    blob_xz_test_lzma.addSystemIncludePath(.{ .cwd_relative = lzma_include_dir });
     blob_xz_test_mod.addImport("lzma", blob_xz_test_lzma.createModule());
     blob_file_tools_tests.root_module.addImport("xz", blob_xz_test_mod);
     const run_blob_file_tools_tests = b.addRunArtifact(blob_file_tools_tests);

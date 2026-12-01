@@ -1,0 +1,1 @@
+{"pin":[182,"942e0b40242cc2f4ea8e131cf895de32a90460a347acdfd16ae1db3ee52f5d4e"],"text":"Build Summary: 4/4 steps succeeded\nprepare-tests success\n+- install test success\n   +- compile test safe native success 36s MaxRSS:618M\n      +- translate-c success 50s MaxRSS:662M\n\n"}
