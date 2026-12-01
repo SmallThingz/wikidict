@@ -21,3 +21,11 @@ Copyright 2023 The Noto Project Authors. The font-specific SIL Open Font
 License 1.1 is retained in NotoSerifHentaigana-OFL.txt and installed with the
 application; the font is neither renamed nor modified. License source:
 https://github.com/notofonts/hentaigana/blob/3aa4d30ee04254d3d0a69c500de7fda494e3b302/OFL.txt
+
+The desktop reader registers its Thaana fallback as Wikidict Thaana. This avoids
+a collision with system versions of Noto Sans Thaana that have different mark
+positioning. The source is the shared Noto Sans Thaana Regular 3.001 in
+`renderer/fonts`. The private copy changes only the family, unique, full and
+PostScript names and the resulting font checksum. All glyph, character-map and
+positioning tables are byte-identical to the shared font. The original Noto
+copyright and SIL Open Font License accompany the desktop resource.

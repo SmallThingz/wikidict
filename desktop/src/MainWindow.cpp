@@ -3482,13 +3482,13 @@ void registerHanFallback() {
     Q_UNUSED(registered);
 }
 
-// The unchanged Thaana face supplies positioning tables and missing glyphs;
-// script fallback keeps the primary UI and reader families unchanged.
+// A private family name keeps system installations of Noto from shadowing
+// the bundled face and its Thaana mark-positioning tables.
 void registerThaanaFallback() {
     static const bool registered = [] {
-        const int id = QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/NotoSansThaana-Regular.ttf"));
+        const int id = QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/WikidictThaana-Regular.ttf"));
         const auto families = QFontDatabase::applicationFontFamilies(id);
-        if (id < 0 || families != QStringList{QStringLiteral("Noto Sans Thaana")})
+        if (id < 0 || families != QStringList{QStringLiteral("Wikidict Thaana")})
             throw DictApiError("unable to register bundled Thaana fallback font");
         QFontDatabase::addApplicationFallbackFontFamily(QChar::Script_Thaana, families.first());
         return true;

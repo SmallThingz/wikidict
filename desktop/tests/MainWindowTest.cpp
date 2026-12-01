@@ -35605,7 +35605,7 @@ private slots:
         MainWindow window{QString()};
         QTRY_VERIFY_WITH_TIMEOUT(!window.loading_, 120000);
         QCOMPARE(QApplication::font(), applicationFont);
-        const QString family = QStringLiteral("Noto Sans Thaana");
+        const QString family = QStringLiteral("Wikidict Thaana");
         QVERIFY(QFontDatabase::applicationFallbackFontFamilies(QChar::Script_Thaana).contains(family));
         QFile asset(QStringLiteral(":/fonts/NotoSansThaana-Regular.ttf"));
         QVERIFY(asset.open(QIODevice::ReadOnly));

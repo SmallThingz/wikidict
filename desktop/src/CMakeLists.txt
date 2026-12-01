@@ -40,9 +40,12 @@ wikidict_add_large_font(supplementary_han_font
     BASE "${WIKIDICT_SHARED_FONT_DIR}"
     FILES "${WIKIDICT_SHARED_FONT_DIR}/HanaMinB.ttf"
           "${WIKIDICT_SHARED_FONT_DIR}/HanaMinB-LICENSE.txt")
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/fonts/WikidictThaana-Regular.ttf"
+    PROPERTIES QT_RESOURCE_ALIAS "WikidictThaana-Regular.ttf")
 qt_add_resources(wikidict-fonts thaana_font PREFIX "/fonts"
     BASE "${WIKIDICT_SHARED_FONT_DIR}"
-    FILES "${WIKIDICT_SHARED_FONT_DIR}/NotoSansThaana-Regular.ttf"
+    FILES "${CMAKE_CURRENT_SOURCE_DIR}/fonts/WikidictThaana-Regular.ttf"
+          "${WIKIDICT_SHARED_FONT_DIR}/NotoSansThaana-Regular.ttf"
           "${WIKIDICT_SHARED_FONT_DIR}/NotoSansThaana-OFL.txt")
 qt_add_resources(wikidict-fonts reader_font PREFIX "/fonts"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}/../web"
