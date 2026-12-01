@@ -934,7 +934,9 @@ private class NativeStaticFloatGeometry private constructor(
             return
         }
         inlineBox?.let { it.paintLine(canvas, line); return }
-        require(floats.isEmpty() && exclusions.isEmpty())
+        // Inherited exclusions are already encoded in this line's native placement;
+        // their paint belongs to the parent. Only locally owned floats are excluded.
+        require(floats.isEmpty())
         if (linePresent(line)) linePainter.paint(canvas, listOf(linePaintPositions[line]))
     }
     internal override val nativeRubyAdvanceBounds: RectF? get() = ruby?.raw?.nativeRubyAdvanceBounds
@@ -1082,8 +1084,8 @@ private class NativeStaticFloatGeometry private constructor(
             }
             if (!inlineBoxProbe && (source.getSpans(0, source.length, NativeInlineBoxSpan::class.java).isNotEmpty() ||
                     nativeHasCitationNoWrap(source))) {
-                if (occurrences.isNotEmpty() || carriedExclusions.isNotEmpty())
-                    throw UnsupportedFloatLayout("Inline box float exclusions are unavailable")
+                if (occurrences.isNotEmpty())
+                    throw UnsupportedFloatLayout("Inline box owned floats are unavailable")
                 if (usedLineMetrics != null)
                     throw UnsupportedFloatLayout("Inline box needs its declared source metrics")
                 val bounded = nativeInlineBoxBoundedSource(source) { at ->
@@ -1094,6 +1096,11 @@ private class NativeStaticFloatGeometry private constructor(
                 val right = width - ceil((insets.right + insets.extraRight).toDouble()).toFloat()
                 val spans = nativeInlineRanges(bounded, NativeInlineBoxSpan::class.java)
                 val allocated = spans.any { it.value.box.leftAdvance > 0f || it.value.box.rightAdvance > 0f }
+                // Zero-width decoration retains the native float-band shaping.
+                // Added advances and vertical reflow need a separate fitting policy.
+                if (carriedExclusions.isNotEmpty() && (allocated || nativeHasCitationNoWrap(bounded) ||
+                        spans.any { it.value.box.verticalAlign != null || it.value.box.isAtomic }))
+                    throw UnsupportedFloatLayout("Allocating inline boxes with float exclusions are unavailable")
                 val fit = if (allocated || nativeHasCitationNoWrap(bounded))
                     widths.fit((right - left).coerceAtLeast(0f)) else null
                 val fitting = SpannableString(bounded)
@@ -1103,13 +1110,13 @@ private class NativeStaticFloatGeometry private constructor(
                         0, fitting.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
                 var raw = build(fitting, paint, width, emptyList(), alignment, textDirection,
-                    lineSpacingExtra, lineSpacingMultiplier, requireDrainedAtBoundary, emptyList(),
+                    lineSpacingExtra, lineSpacingMultiplier, requireDrainedAtBoundary, carriedExclusions,
                     insets = insets, includeFontPadding = includeFontPadding, rubyProbe = rubyProbe, inlineBoxProbe = true)
                 NativeTextWrapPlan.create(bounded, paint)?.validateResult(raw.layout)
                 if (spans.isEmpty()) return NativeStaticFloatGeometry(raw.text, width, raw.layout, raw.flow,
                     nodeFactory, decoration, decorationBounds)
                 val overflow = fit?.overflowingStarts ?: (0 until raw.shapedLineCount).filter {
-                    raw.nativeInlineVisibleAdvance(it) > (right - left).coerceAtLeast(0f)
+                    raw.nativeInlineVisibleAdvance(it) > raw.nativeLineAvailableWidth(it)
                 }.map { raw.nativeRangeOfLine(it).first }.toSet()
                 val firstPadding = if (includeFontPadding) maxOf(0f, -raw.layout.topPadding.toFloat()) else 0f
                 val lastPadding = if (includeFontPadding) maxOf(0f, raw.layout.bottomPadding.toFloat()) else 0f
