@@ -27,12 +27,12 @@
       "sha256": "119c39f6a1221da238b5d63a716a33b67a6d97723f4f342ce124f5b9d57af186"
     },
     "candidate.inverse.patch": {
-      "bytes": 35557,
-      "sha256": "983730313f1b2d4a9dae44cdda2ddd6cefca2494ac042c3593e52118e6463764"
+      "bytes": 35551,
+      "sha256": "a14c32f514faf29cb8bc663dd487ae77d4b1d85def6b89fb605cb5e185926048"
     },
     "candidate.patch": {
-      "bytes": 35553,
-      "sha256": "f9de426a25e4530712ffa5a79909869ff97322e2352ddeb84e555c476ad84727"
+      "bytes": 35547,
+      "sha256": "30f7dd38fedda387e2ecbc7479c85d19ded3ede07961d07918ce91ecc95d5e2c"
     }
   },
   "fit": 0,
@@ -54,7 +54,7 @@
   "native": 0,
   "owner": "Ohm",
   "parent_independently_recomputed_whole_postimages": true,
-  "patch_serialization": "Parent regenerated unified diff from exact joined whole source; resulting text has its own pins, not the relayed aggregate patch pin.",
+  "patch_serialization": "Parent regenerated unified diff from exact joined whole source; resulting text has its own pins, not the relayed aggregate patch pin. Empty context lines use bare LF, preserving hunk semantics without storing a trailing space.",
   "posts": {
     "desktop/src/HeadingContentDestinations.hpp": {
       "bytes": 7388,
