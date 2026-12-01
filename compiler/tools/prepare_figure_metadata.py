@@ -456,6 +456,8 @@ def verify_file_defaults(selected, observed):
 
 
 def bound_file_core(core, selected_core, observed, *, wiki='srwiktionary'):
+    if core == EL_SELECTED_JPEG_CORE:
+        return wiki == 'elwiktionary' and selected_core == FIGURE_CURRENT_CORE and observed is None
     if site_info.ID_FIGURE_CORE in (core, selected_core):
         return (wiki in WMF6_SQL_INVENTORIES and core == selected_core == site_info.ID_FIGURE_CORE
                 and observed is None)
@@ -479,9 +481,18 @@ class SelectedJpegEdition(NamedTuple):
     dumpstatus: str
     # ImageInfo digest -> (localized title, original page-selection digest).
     responses: dict[str, tuple[str, str]]
+    core: str = site_info.SELECTED_JPEG_CORE
 
 
 SELECTED_JPEG_EDITIONS = {
+    'elwiktionary': SelectedJpegEdition(
+        'el',
+        '107b12a118cd3a3b0009a403eb61c99dca63ab8eb1210a2ce8bb0877e13ee6cf',
+        '74411b275273b1bad8199acc30da6e3e01adaff84008be7382475883a8b63bde',
+        '4493232c1199ca97d8c786df02ba4fa636c8475e58ce7b0adb80fc8e287432a3',
+        {'4926de384b730b34976b2b2f155513e2ea37bd259609c1e02c377f4e10731161':
+            ('Αρχείο:Arsen 11.jpg', '32a27289ab86477599f002f4b46cda12fe92cc30dbc2b19bc4a05bfd3ff45e9d')},
+        'abf3d859bb1182fed88a28cd4bc89bdd02588d4c'),
     'nnwiktionary': SelectedJpegEdition(
         'nn',
         '16e38943d70c667e2f2be7b416c9a83e46270a1a617ff5666a6b02cb2ff09397',
@@ -541,7 +552,28 @@ SELECTED_JPEG_REGISTRATION = {
 }
 
 
+# December EL ImageInfo: the 14 deployed JPEG/File/API/config leaves are
+# byte-identical to the reviewed selected-JPEG deployment. The registered TMH
+# delta changes video presets only; the retained bundle contains both sources.
+# This authorizes one original-page JPEG, not a new general response epoch.
+EL_SELECTED_JPEG_CORE = 'abf3d859bb1182fed88a28cd4bc89bdd02588d4c'
+EL_SELECTED_JPEG_SOURCES = '6905e0e3eb11f5c56867497996034879ef4332f699b0a9b44a69bc4872ac0cf4'
+EL_SELECTED_JPEG_RESPONSE = '4926de384b730b34976b2b2f155513e2ea37bd259609c1e02c377f4e10731161'
+EL_SELECTED_JPEG_REGISTRATION = {
+    **SELECTED_JPEG_REGISTRATION,
+    'TimedMediaHandler': '6f471e674841edee9a8280bdda42a6dbb83cd82c',
+}
+
+
 def figure_profile(core, kind, media_extensions=None, *, wiki=None):
+    if core == EL_SELECTED_JPEG_CORE:
+        if (wiki != 'elwiktionary' or kind != FIGURE_PROFILE_V4 or
+                media_extensions != EL_SELECTED_JPEG_REGISTRATION):
+            raise ValueError('Unreviewed EL selected JPEG profile or registration')
+        return {'kind': FIGURE_PROFILE_V4, 'site_family': 'wikimedia-wiktionary',
+                'deployed_jpeg_sources_sha256': EL_SELECTED_JPEG_SOURCES,
+                'handler_families': {'image/jpeg': FIGURE_WMF4_PROFILE['handler_families']['image/jpeg']},
+                'media_extensions': dict(EL_SELECTED_JPEG_REGISTRATION)}
     if core == site_info.ID_FIGURE_CORE:
         if (wiki not in WMF6_SQL_INVENTORIES or kind != FIGURE_PROFILE_V4 or
                 media_extensions != ID_FIGURE_PROFILE['media_extensions']):
@@ -1814,7 +1846,7 @@ def file_records(batches, namespace_raw, wiki, date, site_raw, *, has_batches, r
     if (core in (FIGURE_RESPONSE_CORE, *FIGURE_REGISTRATION_EPOCHS, *FIGURE_WMF4_CORES, site_info.FIGURE_WMF5_CORE) or profile_kind == FIGURE_PROFILE_V5) and not allow_compatible_epochs:
         raise ValueError('Compatible response epochs require replay contract v3')
     profile = None
-    current_jpeg = core == site_info.SELECTED_JPEG_CORE
+    current_jpeg = core in (site_info.SELECTED_JPEG_CORE, EL_SELECTED_JPEG_CORE)
     sd_jpeg = current_jpeg and wiki == 'sdwiktionary'
     sd_catalogue = sd_jpeg and record_limit == 343
     jpeg_file = None
@@ -1828,7 +1860,8 @@ def file_records(batches, namespace_raw, wiki, date, site_raw, *, has_batches, r
             jpeg_file = SD_JPEG_RESPONSE[1]
         else:
             edition = SELECTED_JPEG_EDITIONS.get(wiki)
-            if edition is not None and language == edition.language and digest(namespace_raw) == edition.namespace:
+            if (edition is not None and core == edition.core and language == edition.language and
+                    digest(namespace_raw) == edition.namespace):
                 selection = edition.responses.get(site_sha)
                 if selection is not None:
                     jpeg_file = selection[0]
@@ -3914,7 +3947,7 @@ def replay_stream_capture(root, wiki, date, defaults, namespace, general, *, ret
             inventory.get('schema') != SELECTED_PAGE_INVENTORY_SCHEMA:
         raise ValueError('Current Mon Figure facts require a selected original page')
     query_inputs = decode(small(root / QUERY_INPUTS))
-    if projection['core_revision'] == site_info.SELECTED_JPEG_CORE and wiki in SELECTED_JPEG_EDITIONS:
+    if wiki in SELECTED_JPEG_EDITIONS and projection['core_revision'] == SELECTED_JPEG_EDITIONS[wiki].core:
         edition = SELECTED_JPEG_EDITIONS[wiki]
         response = projection['source_profile']['site_raw_sha256']
         filename, selection = edition.responses[response]
@@ -3953,7 +3986,7 @@ def replay_stream_capture(root, wiki, date, defaults, namespace, general, *, ret
     mode = plan.get('metadata_mode', 'full')
     if mode not in ('full', 'lean-tiff-v1', MATERIALIZED_HTTP_MODE):
         raise ValueError('Invalid archived Figure metadata mode')
-    if projection['core_revision'] == site_info.SELECTED_JPEG_CORE and wiki in SELECTED_JPEG_EDITIONS and (
+    if wiki in SELECTED_JPEG_EDITIONS and projection['core_revision'] == SELECTED_JPEG_EDITIONS[wiki].core and (
             mode != 'full' or plan.get('observed') != [] or len(plan['retained']) != 1 or
             plan['retained'][0].get('kind') != 'retained-request'):
         raise ValueError('Selected JPEG replay requires one retained ordinary batch')
@@ -5538,7 +5571,7 @@ def _capture_files(args, transport=None, sleep=time.sleep, *, target_contract=RE
         and not lean and getattr(args, 'page_selection', None) is None and
         digest(small(defaults_path, MAX_RESPONSE)) == CURRENT_SQL_FILE_BINDINGS[args.wiki][1])
     edition = SELECTED_JPEG_EDITIONS.get(args.wiki)
-    selected_defaults = (edition is not None and args.date == site_info.SELECTED_JPEG_DEFAULTS[args.wiki][0] and
+    selected_defaults = (edition is not None and args.date == '20261001' and
                          profile_kind == FIGURE_PROFILE_V4 and target_contract == REPLAY_CONTRACT and
                          not lean and getattr(args, 'page_selection', None) is not None and
                          digest(small(defaults_path, MAX_RESPONSE)) == edition.defaults)
@@ -6093,7 +6126,11 @@ def _capture_files(args, transport=None, sleep=time.sleep, *, target_contract=RE
             'outputs': {role: final_artifacts[name]['sha256'] for role, name in output_roles(root).items()}}
         evidence.document(root / MANIFEST, manifest)
         if _verification_caches is not None:
-            def output_state():
+            def output_state(phase=None):
+                # A changed directory mode can make its children unreadable.
+                # Check the root before opening any of those children.
+                if phase is not None and complete_capture_directory_stamp(root)[:3] != before_output[1][root][:3]:
+                    raise ValueError(f'Figure capture output changed during {phase}')
                 members, directories = capture_member_paths(root, include_markers=True)
                 return ({path: evidence.stamp(path) for path in members.values()},
                         {path: (*stamp, path.stat().st_uid, path.stat().st_gid)
@@ -6102,11 +6139,11 @@ def _capture_files(args, transport=None, sleep=time.sleep, *, target_contract=RE
             if root / COMPLETE in before_output[0]:
                 raise ValueError('Figure capture completion appeared before validation')
         verify(root, require_complete=False, retained_cache=prefix_cache, inventory_cache=inventory_cache)
-        if _verification_caches is not None and output_state() != before_output:
+        if _verification_caches is not None and output_state('final validation') != before_output:
             raise ValueError('Figure capture output changed during final validation')
         evidence.document(root / COMPLETE, {'schema': SCHEMA, 'manifest_sha256': digest(small(root / MANIFEST))})
         if _verification_caches is not None:
-            published_output = output_state()
+            published_output = output_state('completion publication')
             files_before, dirs_before = before_output
             files_after, dirs_after = published_output
             # Only our COMPLETE insertion may advance the root's directory times.
@@ -6118,7 +6155,7 @@ def _capture_files(args, transport=None, sleep=time.sleep, *, target_contract=RE
                         for path, value in dirs_before.items())):
                 raise ValueError('Figure capture output changed during completion publication')
             def check_output():
-                if output_state() != published_output:
+                if output_state('tuple replay') != published_output:
                     raise ValueError('Completed Figure capture output changed')
             _verification_caches['output_check'] = check_output
         return manifest
@@ -7822,9 +7859,94 @@ def materialize_command(args):
             print(json.dumps(observations,sort_keys=True),file=sys.stderr,flush=True)
 
 
+def selected_jpeg_page_binding(inventory, namespace_raw, defaults_raw, response_raw):
+    """Retained EL page, frozen Book defaults, and separately observed file facts.
+
+    Geometry derives through the ordinary selected-JPEG reducer. This binding
+    never changes the frozen thumbnail preference or grants edition coverage.
+    The caller must first replay the dated SQL with verify_inventory().
+    """
+    edition = SELECTED_JPEG_EDITIONS['elwiktionary']
+    selected = edition.responses.get(digest(response_raw))
+    if (selected is None or digest(namespace_raw) != edition.namespace or
+            digest(defaults_raw) != edition.defaults or
+            inventory.get('schema') != SELECTED_PAGE_INVENTORY_SCHEMA or
+            inventory.get('wiki') != 'elwiktionary' or inventory.get('date') != '20261001' or
+            inventory.get('namespace_registry_sha256') != edition.namespace or
+            inventory.get('dumpstatus_sha256') != edition.dumpstatus or
+            inventory.get('titles') != [selected[0]] or
+            digest(encoded(inventory.get('selected_page'))) != selected[1]):
+        raise ValueError('EL selected JPEG differs from its original page, defaults or response')
+    return selected[0]
+
+
+def el_selected_jpeg_role(args):
+    """Offline selected-page role from original SQL/HTTP/source/asset operands.
+
+    A complete historical site-info HTTP capture is not fabricated: the exact
+    already reviewed frozen Writer-defaults snapshot remains its own authority.
+    This is a selected role receipt, not a full capture/publication manifest.
+    """
+    namespace = small(args.namespace, MAX_RESPONSE)
+    defaults = small(args.defaults, MAX_RESPONSE)
+    inventory = verify_inventory(inventory_document(args.inventory), namespace,
+                                 'elwiktionary', '20261001')
+    reference = {'request': 'file-metadata.request-000001.json',
+                 'accepted_receipt': 'file-metadata.response-000001-01.receipt.json'}
+    request_root = Path(args.response_root)
+    artifacts = {name: None for name in (*reference.values(), 'file-metadata.response-000001-01.raw.json')}
+    titles, response = metadata.verified_batch(request_root, reference, 'elwiktionary', artifacts, figure_axes=True)
+    filename = selected_jpeg_page_binding(inventory, namespace, defaults, response)
+    if titles != [filename]:
+        raise ValueError('EL selected JPEG request widened')
+    bundle_path = Path(args.deployed_sources)
+    bundle_raw = small(bundle_path)
+    if digest(bundle_raw) != EL_SELECTED_JPEG_SOURCES:
+        raise ValueError('EL deployed JPEG source proof changed')
+    bundle = decode(bundle_raw)
+    for source in bundle['sources']:
+        path = Path(source['stored'])
+        if path.is_absolute() or '..' in path.parts:
+            raise ValueError('Unsafe deployed source path')
+        raw = small(bundle_path.parent / path)
+        if len(raw) != source['bytes'] or digest(raw) != source['sha256']:
+            raise ValueError('EL deployed JPEG source leaf changed')
+    asset = small(args.asset)
+    info = decode(response)['query']['pages'][0]['imageinfo'][0]
+    if (len(asset) != info['size'] or hashlib.sha1(asset).hexdigest() != info['sha1'] or
+            digest(asset) != 'd268a8b2a59167569709706d093c5dcb846ca826e14ad3dd64f3bc7dabafa6a7'):
+        raise ValueError('EL original JPEG bytes changed')
+    batch = {'requests': titles, 'response': response.decode('utf-8')}
+    options = dict(profile_kind=FIGURE_PROFILE_V4, allow_compatible_epochs=True, current_file_supplements=True)
+    facts = file_records([batch], namespace, 'elwiktionary', '20261001', response,
+                         has_batches=True, record_limit=1, **options)
+    out = Path(args.output)
+    out.mkdir(parents=True, exist_ok=False)
+    raw_path = out / ROLES['figure-sizing-raw']
+    header = {key: facts[key] for key in ('wiki','core_revision','namespace_registry_sha256','base_batches','observed_batches')}
+    header.update(schema=RAW_STREAM_SCHEMA, records_count=1)
+    raw_path.write_bytes(stream_encoded(header) + stream_encoded(batch))
+    projection = figure_stream_document(raw_path, namespace, 'elwiktionary', '20261001', response, **options)
+    write_projection_stream(out / ROLES['figure-sizing'], projection)
+    (out / ROLES['figure-sizing-site']).write_bytes(response)
+    (out / ROLES['figure-siteinfo']).write_bytes(defaults)
+    coverage = file_coverage(projection, inventory, set())
+    result = dict(schema='wikidict.figure-selected-jpeg-role.v1', wiki='elwiktionary', date='20261001',
+        coverage=coverage, source_epoch=EL_SELECTED_JPEG_CORE, deployed_sources_sha256=digest(bundle_raw),
+        selected_page=inventory['selected_page'], original_asset_sha256=digest(asset),
+        http_response_sha256=digest(response), defaults_sha256=digest(defaults),
+        outputs={name: dict(bytes=len(small(out / name)), sha256=digest(small(out / name))) for name in ROLES.values()},
+        **producer())
+    evidence.document(out / 'selected-jpeg-role.json', result)
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
+    selected = commands.add_parser('selected-jpeg-role', help='offline source-authenticated EL p869 JPEG role')
+    for name in ('namespace', 'defaults', 'inventory', 'response-root', 'deployed-sources', 'asset', 'output'):
+        selected.add_argument('--'+name, type=Path, required=True)
     check = commands.add_parser('verify')
     check.add_argument('output', type=Path)
     check.add_argument('--downloads', type=Path, help='Explicit root for relocated dated Figure SQL archives')
@@ -7888,7 +8010,8 @@ def main():
 
 
 def run_command(args):
-    result = (stage(args) if args.command == 'stage' else capture_files(args) if args.command == 'capture-files' else
+    result = (el_selected_jpeg_role(args) if args.command == 'selected-jpeg-role' else
+              stage(args) if args.command == 'stage' else capture_files(args) if args.command == 'capture-files' else
               materialize_command(args)
               if args.command == 'materialize-complete' else
               complete_capture(args.output, manifest_sha256=args.manifest_sha256, wiki=args.wiki, date=args.date)

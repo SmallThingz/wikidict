@@ -709,10 +709,24 @@ fn general(value: Value, wiki: []const u8, language: []const u8, server: []const
     return generalWithEpoch(value, wiki, language, server, core, false, .ordinary);
 }
 const selected_jpeg_core = namespaces.Registry.selected_jpeg_core;
+const el_selected_jpeg_core = "abf3d859bb1182fed88a28cd4bc89bdd02588d4c";
+const el_selected_jpeg_sources = "6905e0e3eb11f5c56867497996034879ef4332f699b0a9b44a69bc4872ac0cf4";
+const el_selected_jpeg_response = "4926de384b730b34976b2b2f155513e2ea37bd259609c1e02c377f4e10731161";
+const el_selected_jpeg_defaults = "74411b275273b1bad8199acc30da6e3e01adaff84008be7382475883a8b63bde";
+
+fn elSelectedJpegDefaults(ns: *const namespaces.Registry, defaults: DefaultsSource) bool {
+    const sha = defaults.sha256 orelse return false;
+    return equal(ns.wiki, "elwiktionary") and equal(ns.content_language, "el") and equal(ns.dump_date, "20261001") and
+        equal(&std.fmt.bytesToHex(ns.source_sha256, .lower), "107b12a118cd3a3b0009a403eb61c99dca63ab8eb1210a2ce8bb0877e13ee6cf") and
+        equal(defaults.core orelse return false, current_core) and
+        equal(&std.fmt.bytesToHex(sha, .lower), el_selected_jpeg_defaults);
+}
+
 
 // Each original response identifies exactly one localized JPEG for its edition.
 fn selectedJpeg(wiki: []const u8, site: []const u8) ?[]const u8 {
     const observations = [_][3][]const u8{
+        .{ "elwiktionary", el_selected_jpeg_response, "Αρχείο:Arsen 11.jpg" },
         .{ "nnwiktionary", "3a9dac99e11d001a2cb7a2fcc34cb4c2a98184e00cc26c49f5922becd4b29a16", "Fil:Russian-Matroshka.jpg" },
         .{ "nnwiktionary", "d83074f58020853afd669bfca982569b4382f5e5972666238a4891368dd9c74c", "Fil:NGC 4414 (NASA-med).jpg" },
         .{ "nnwiktionary", "e3e86dbbefc759aaa56ef9439941727c6b49c0456b486212f89b366e73dc7719", "Fil:Hohenfriedeberg - Attack of Prussian Infantry - 1745.jpg" },
@@ -850,8 +864,8 @@ fn generalWithEpoch(value: Value, wiki: []const u8, language: []const u8, server
         !equal(try string(item, "generator"), "MediaWiki 1.48.0-wmf.6"))) return invalid;
     if (scope == .gom_current and (!gomCurrent(core, wiki) or
         !equal(language, "gom") or !equal(try string(item, "generator"), "MediaWiki 1.48.0-wmf.6"))) return invalid;
-    if (scope == .selected_jpeg and (!equal(core, selected_jpeg_core) or
-        (!equal(wiki, "nnwiktionary") and !equal(wiki, "nahwiktionary")) or
+    if (scope == .selected_jpeg and (!(if (equal(wiki, "elwiktionary")) equal(core, el_selected_jpeg_core) else
+        equal(core, selected_jpeg_core) and (equal(wiki, "nnwiktionary") or equal(wiki, "nahwiktionary"))) or
         !equal(try string(item, "generator"), "MediaWiki 1.48.0-wmf.6"))) return invalid;
     if (scope == .sd_current_jpeg and ((!equal(core, selected_jpeg_core) and !equal(core, sd_local_antenna_core)) or !equal(wiki, "sdwiktionary") or
         !equal(try string(item, "generator"), "MediaWiki 1.48.0-wmf.6"))) return invalid;
@@ -973,6 +987,10 @@ fn mediaRevision(core: []const u8, name: []const u8, prior: []const u8) []const 
 }
 // Keep complete reviewed sets, not independently interchangeable revisions.
 fn mediaVariant(core: []const u8) ?[media_extensions.len][]const u8 {
+    if (equal(core, el_selected_jpeg_core)) return .{
+        "0dd1254beafb560f2cd76923c1997fb7d4aacda8", "6f471e674841edee9a8280bdda42a6dbb83cd82c",
+        "0ee572467a13edd54af80ab38fed86d71cab6ebf", "9d3ea849f1ebb3aafe7d4f75228d41ef018ea488",
+    };
     if (equal(core, selected_jpeg_core) or equal(core, gom_current_core)) return .{
         "0dd1254beafb560f2cd76923c1997fb7d4aacda8",
         "8d9c271fb65e04e13a16acc5d5ed7da1cc51accc",
@@ -996,7 +1014,7 @@ fn mediaSetAccepted(core: []const u8, actual: [media_extensions.len][]const u8) 
         return true;
     }
     // This newly observed epoch proves one complete set, not the older WMF set.
-    if (equal(core, selected_jpeg_core) or equal(core, gom_current_core) or equal(core, d191_core) or equal(core, wmf5_imageinfo_core) or equal(core, wmf5_rollout_core)) {
+    if (equal(core, el_selected_jpeg_core) or equal(core, selected_jpeg_core) or equal(core, gom_current_core) or equal(core, d191_core) or equal(core, wmf5_imageinfo_core) or equal(core, wmf5_rollout_core)) {
         for (mediaVariant(core).?, actual) |expected, revision| if (!equal(expected, revision)) return false;
         return true;
     }
@@ -1077,11 +1095,11 @@ fn profile(value: Value, site_bytes: []const u8, core: []const u8, wiki: []const
     if (!mediaSetAccepted(core, try mediaProfileSet(extensions))) return invalid;
     if (!digestMatches(site_bytes, try string(value, "site_raw_sha256"))) return invalid;
 }
-fn sdJpegProfile(value: Value, site: []const u8, catalogue: bool) !void {
+fn deployedJpegProfile(value: Value, site: []const u8, catalogue: bool, core: []const u8, sources: []const u8) !void {
     if (value != .object or value.object.count() != 6 or
         !equal(try string(value, "kind"), "wikimedia-imagehandler-v4") or
         !equal(try string(value, "site_family"), "wikimedia-wiktionary") or
-        !equal(try string(value, "deployed_jpeg_sources_sha256"), "9641bd2cfe64f9a0cef506a6a165b818dad212b000022d643aa9ac9480f620b7") or
+        !equal(try string(value, "deployed_jpeg_sources_sha256"), sources) or
         !digestMatches(site, try string(value, "site_raw_sha256"))) return invalid;
     const handlers = try field(value, "handler_families");
     if (handlers != .object or handlers.object.count() != @as(usize, if (catalogue) 5 else 1)) return invalid;
@@ -1094,7 +1112,7 @@ fn sdJpegProfile(value: Value, site: []const u8, catalogue: bool) !void {
             !equal(try string(item, "mediatype"), family.mediatype)) return invalid;
     }
     const extensions = try mediaProfileSet(try field(value, "media_extensions"));
-    if (!mediaSetAccepted(selected_jpeg_core, extensions)) return invalid;
+    if (!mediaSetAccepted(core, extensions)) return invalid;
 }
 fn mediaRegistration(query: Value, expected: ?[media_extensions.len][]const u8) ![media_extensions.len][]const u8 {
     const core = try string(try field(query, "general"), "git-hash");
@@ -1385,7 +1403,8 @@ fn validateFileSource(a: A, doc: anytype, records_count: u64, batch_count: u64, 
     const source_core = defaults.core orelse return invalid;
     const binding = if (equal(doc.core_revision, wmf5_imageinfo_core)) ordinaryImageInfoDefaults(ns.wiki) orelse return invalid else null;
     const current = equal(doc.core_revision, wmf5_rollout_core);
-    const current_jpeg = equal(doc.core_revision, selected_jpeg_core);
+    const el_jpeg = equal(doc.core_revision, el_selected_jpeg_core);
+    const current_jpeg = equal(doc.core_revision, selected_jpeg_core) or el_jpeg;
     // Yiddish selected Book defaults can share the Italian deployment core.
     // A zero-fact Yiddish registry still follows the ordinary exact site checks.
     const yi_empty = records_count == 0 and equal(ns.wiki, "yiwiktionary") and
@@ -1416,7 +1435,11 @@ fn validateFileSource(a: A, doc: anytype, records_count: u64, batch_count: u64, 
             !equal(source_core, it_current_core) or !ns.isCurrentItFigureDefaults(digest)) return invalid;
         current_scope = .it_current;
     }
-    if (current_jpeg) {
+    if (el_jpeg) {
+        if (!contract or !epochs or records_count != 1 or batch_count != 1 or
+            !elSelectedJpegDefaults(ns, defaults) or selectedJpeg(ns.wiki, site) == null) return invalid;
+        current_scope = .selected_jpeg;
+    } else if (current_jpeg) {
         const digest = defaults.sha256 orelse return invalid;
         if (!contract or !epochs or !equal(source_core, selected_jpeg_core)) return invalid;
         if (ns.isSelectedJpegFigureDefaults(digest)) {
@@ -1444,7 +1467,7 @@ fn validateFileSource(a: A, doc: anytype, records_count: u64, batch_count: u64, 
         const digest = defaults.sha256 orelse return invalid;
         if (!contract or !epochs or records_count == 0 or !equal(source_core, bound.core) or
             !equal(&std.fmt.bytesToHex(digest, .lower), bound.selected) or !equal(ns.dump_date, "20261001")) return invalid;
-    } else if (!compatibleResponseCore(source_core, doc.core_revision, epochs)) return invalid;
+    } else if (!el_jpeg and !compatibleResponseCore(source_core, doc.core_revision, epochs)) return invalid;
     if (vietnameseDefaults(doc.source_profile, doc.core_revision)) {
         const digest = defaults.sha256 orelse return invalid;
         if (!contract or !epochs or records_count == 0 or !equal(source_core, accepted_core) or
@@ -1466,7 +1489,9 @@ fn validateFileSource(a: A, doc: anytype, records_count: u64, batch_count: u64, 
     }
     if ((binding == null and !current and !current_jpeg and !it_current and !gom_current and sql_edition == null and !acceptedResponseCore(doc.core_revision, epochs)) or !d191Profile(source_core, doc.source_profile)) return invalid;
     if (current_scope == .sd_current_jpeg) {
-        try sdJpegProfile(doc.source_profile, site, sdCatalogue(doc.raw_sha256, records_count, batch_count));
+        try deployedJpegProfile(doc.source_profile, site, sdCatalogue(doc.raw_sha256, records_count, batch_count), selected_jpeg_core, "9641bd2cfe64f9a0cef506a6a165b818dad212b000022d643aa9ac9480f620b7");
+    } else if (el_jpeg) {
+        try deployedJpegProfile(doc.source_profile, site, false, el_selected_jpeg_core, el_selected_jpeg_sources);
     } else try profile(doc.source_profile, site, doc.core_revision, ns.wiki, binding);
     if (webpProfile(doc.source_profile) and (!contract or !epochs)) return invalid;
     const gif = gifProfile(doc.source_profile);
@@ -1502,7 +1527,7 @@ fn readStreamHeaders(a: A, temp: A, projection: *StreamInput, raw: *StreamInput)
         if (!nonnegativeInteger(try field(header_value, name))) return invalid;
     const contract = try explicitReplayContract(header_value);
     const header = try std.json.parseFromValueLeaky(StreamHeader, a, try replayDocumentShape(a, header_value), .{ .allocate = .alloc_always });
-    if ((equal(header.core_revision, selected_jpeg_core) or equal(header.core_revision, wmf5_imageinfo_core) or equal(header.core_revision, wmf5_rollout_core)) and
+    if ((equal(header.core_revision, el_selected_jpeg_core) or equal(header.core_revision, selected_jpeg_core) or equal(header.core_revision, wmf5_imageinfo_core) or equal(header.core_revision, wmf5_rollout_core)) and
         (!contract or !equal(try string(header_value, "replay_contract"), replay_contract_v6))) return invalid;
     if (equal(header.core_revision, it_current_core) and (!contract or
         !equal(try string(header_value, "replay_contract"), replay_contract_v6) or
@@ -2597,7 +2622,7 @@ pub const Registry = struct {
         const sd_jpeg = equal(doc.core_revision, selected_jpeg_core) and equal(ns.wiki, "sdwiktionary");
         // validateFileSource and the streaming hash bind the whole exact input.
         const sd_catalogue = sd_jpeg and equal(doc.raw_sha256, sd_catalogue_raw);
-        const jpeg_file = if (equal(doc.core_revision, selected_jpeg_core))
+        const jpeg_file = if (equal(doc.core_revision, selected_jpeg_core) or equal(doc.core_revision, el_selected_jpeg_core))
             (if (sd_jpeg) selectedSdJpeg(site) else selectedJpeg(ns.wiki, site)) orelse return invalid else null;
         if (jpeg_file) |file| {
             if (!batches.streamed_v6) return invalid;
@@ -2746,7 +2771,7 @@ pub const Registry = struct {
                 if (sd_local) {
                     if (!equal(batch_core, sd_local_antenna_core) or !equal(batch.requests[0], sd_local_antenna) or
                         !digestMatches(batch.response, sd_local_antenna_response)) return invalid;
-                } else if (!equal(batch_core, selected_jpeg_core) or !equal(batch.requests[0], file) or
+                } else if (!equal(batch_core, doc.core_revision) or !equal(batch.requests[0], file) or
                     !equal(batch.response, site)) return invalid;
                 break :scope if (sd_jpeg) .sd_current_jpeg else .selected_jpeg;
             } else if (equal(doc.core_revision, wmf5_rollout_core)) scope: {
@@ -9996,4 +10021,71 @@ test "Aromanian dated SQL catalogue clamps authenticated unrotated JPEG width" {
         try std.testing.expectEqual(@as(?types.FigureSizingPolicy, null), try Registry.resolve(&registry, a, unsupported, .thumbnail, 250, null));
         try std.testing.expect((try Registry.resolveIntrinsicSize(&registry, a, unsupported)) == null);
     }
+}
+
+// Exact source-backed EL file role; no current default preference substitution.
+const ElArsenSelectedControl = struct {
+    const path = "testdata/el-arsen-selected/";
+    const namespace = @embedFile(path ++ "namespace-registry.tsv");
+    const defaults = @embedFile(path ++ "figure-siteinfo.raw.json");
+    const site = @embedFile(path ++ "figure-sizing.site.json");
+    const projection = @embedFile(path ++ "figure-sizing.json");
+    const raw = @embedFile(path ++ "figure-sizing.raw.json");
+    fn load(a: A, ns: *const namespaces.Registry, source: DefaultsSource, p: []const u8, r: []const u8, s: []const u8) !Registry {
+        var ps: StreamTestSource.Slice = .{ .bytes = p, .chunk = 43 };
+        var rs: StreamTestSource.Slice = .{ .bytes = r, .chunk = 47 };
+        var pi = ps.input(); var ri = rs.input();
+        return Registry.initStreamWithDefaults(a, &pi, &ri, s, ns, source);
+    }
+};
+
+test "EL selected JPEG authentic Arsen role keeps frozen defaults and refuses wider authority" {
+    const F = ElArsenSelectedControl;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, F.namespace); defer ns.deinit();
+    try ns.attachLanguageConversion(F.defaults);
+    const frozen = ns.figure_source_defaults orelse return error.MissingFrozenElDefaults;
+    try std.testing.expectEqual(@as(?u32, 250), frozen.default_thumbnail_width);
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(F.defaults, &digest, .{});
+    const defaults: DefaultsSource = .{ .core = current_core, .sha256 = digest };
+    var registry = try F.load(a, &ns, defaults, F.projection, F.raw, F.site); defer registry.deinit();
+    const file = "File:Arsen 11.jpg";
+    try std.testing.expectEqual(@as(usize, 1), registry.records.len);
+    try std.testing.expectEqual(@as(u32, 2760), registry.records[0].original_width);
+    try std.testing.expectEqual(@as(u32, 1296), registry.records[0].original_height);
+    // Ordinary selected-JPEG width policy grants no additional intrinsic role.
+    try std.testing.expect((try Registry.resolveIntrinsicSize(&registry, a, file)) == null);
+    try std.testing.expectEqual(@as(?types.FigureSizingPolicy, .requested_fit),
+        try Registry.resolve(&registry, a, file, .thumbnail, frozen.default_thumbnail_width, null));
+    try std.testing.expectEqual(@as(?types.FigureSizingPolicy, null), try Registry.resolve(&registry, a, file, .thumbnail, 2761, null));
+    // Preserve the existing bitmap two-axis fit; this is not intrinsic lookup.
+    try std.testing.expectEqual(@as(?types.FigureSizingPolicy, .requested_fit), try Registry.resolve(&registry, a, file, .thumbnail, 250, 100));
+    try std.testing.expectEqual(@as(?types.FigureSizingPolicy, null), try Registry.resolve(&registry, a, file, .thumbnail, null, 100));
+    try std.testing.expectEqual(@as(?types.FigureSizingPolicy, null), try Registry.resolve(&registry, a, file, .framed, null, null));
+    try std.testing.expect((try Registry.resolveIntrinsicSize(&registry, a, "File:Other.jpg")) == null);
+
+    for (0..6) |which| {
+        var changed = ns; var selected = defaults;
+        switch (which) {
+            0 => changed.wiki = "nnwiktionary",
+            1 => changed.content_language = "nn",
+            2 => changed.dump_date = "20261002",
+            3 => changed.source_sha256[0] ^= 1,
+            4 => selected.core = el_selected_jpeg_core,
+            5 => { var bad = digest; bad[0] ^= 1; selected.sha256 = bad; },
+            else => unreachable,
+        }
+        try std.testing.expectError(error.InvalidFigureSizingSource, F.load(a, &changed, selected, F.projection, F.raw, F.site));
+    }
+    const other_sources = try std.mem.replaceOwned(u8, a, F.projection, el_selected_jpeg_sources,
+        "0641bd2cfe64f9a0cef506a6a165b818dad212b000022d643aa9ac9480f620b7");
+    try std.testing.expectError(error.InvalidFigureSizingSource, F.load(a, &ns, defaults, other_sources, F.raw, F.site));
+    const other_axes = try std.mem.replaceOwned(u8, a, F.projection, "\"original_width\":2760", "\"original_width\":2761");
+    try std.testing.expect(!equal(other_axes, F.projection));
+    try std.testing.expectError(error.InvalidFigureSizingSource, F.load(a, &ns, defaults, other_axes, F.raw, F.site));
+    const other_registration = try std.mem.replaceOwned(u8, a, F.site,
+        "6f471e674841edee9a8280bdda42a6dbb83cd82c", "8d9c271fb65e04e13a16acc5d5ed7da1cc51accc");
+    try std.testing.expectError(error.InvalidFigureSizingSource, F.load(a, &ns, defaults, F.projection, F.raw, other_registration));
 }
