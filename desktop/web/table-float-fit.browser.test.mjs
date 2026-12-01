@@ -5,6 +5,7 @@ import {chromium} from 'playwright';
 import {build} from 'esbuild';
 import {checkTableFloatMargins} from './table-float-margin-cases.mjs';
 import {checkTableFloatBody} from './table-float-body-cases.mjs';
+import {checkAlignedListMarkers} from './aligned-list-marker-cases.mjs';
 
 const root = new URL('.', import.meta.url);
 const output = process.env.WIKIDICT_TABLE_FIT_OUTPUT;
@@ -130,6 +131,7 @@ try {
   }
   observed.push(...await checkTableFloatMargins(page));
   observed.push(...await checkTableFloatBody(page, floatBodyFixture));
+  observed.push(...await checkAlignedListMarkers(page));
   assert.deepEqual(errors, []);
   if (output) await writeFile(output + '/maintained-observations.json', JSON.stringify(observed, null, 2) + '\n', {flag: 'wx'});
 } finally { await browser.close(); }
