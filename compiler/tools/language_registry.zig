@@ -115,6 +115,7 @@ pub const Registry = struct {
     source_snapshot_sha256: ?[32]u8 = null,
     source_frysk_noun_namespace: ?[32]u8 = null,
     source_tigrinya_jpn_namespace: ?[32]u8 = null,
+    source_fijian_viti_namespace: ?[32]u8 = null,
     source_frysk_frr_namespace: ?[32]u8 = null,
     source_static_support: std.StringHashMapUnmanaged(?SourceStaticSupport) = .empty,
     source_equals_labels: std.StringHashMapUnmanaged(?[]const u8) = .empty,
