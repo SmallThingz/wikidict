@@ -26403,13 +26403,17 @@ private slots:
             return false;
         };
         const QString plain = window.reading_->toPlainText();
-        const auto verify = [&](bool ready, bool geometryKnown, const QString &stage) {
+        using ImageState = MediaPanel::InlineImageState;
+        const auto verify = [&](ImageState state, bool geometryKnown, const QString &stage) {
+            const bool ready = state == ImageState::Ready;
             const auto formats = images(); QCOMPARE(formats.size(), 4);
             for (int i = 0; i < formats.size(); ++i) {
                 const auto &format = formats[i];
                 const QImage pixels = window.reading_->document()->resource(QTextDocument::ImageResource, QUrl(format.name())).value<QImage>();
                 QVERIFY(!pixels.isNull());
-                QCOMPARE(hasInk(pixels), !ready && i != 2);
+                const bool authoredText = i == 3;
+                const bool brokenMarker = state == ImageState::Error && i < 2;
+                QCOMPARE(hasInk(pixels), (!ready && authoredText) || brokenMarker);
                 QCOMPARE(format.anchorHref(), i == 2 ? QString() : QStringLiteral("dict:cat"));
                 QCOMPARE(format.toolTip(), QStringLiteral("Authored tooltip"));
                 QCOMPARE(format.hasProperty(QTextFormat::ImageAltText), i >= 2);
@@ -26432,17 +26436,17 @@ private slots:
             QVERIFY(window.grab().save(QStringLiteral(".tmp/ui-screenshots/inline-placeholder-%1.png").arg(stage)));
         };
         QTRY_VERIFY(allState(MediaPanel::InlineImageState::Disabled));
-        QCOMPARE(network.urls.size(), 0); verify(false, false, "disabled");
+        QCOMPARE(network.urls.size(), 0); verify(ImageState::Disabled, false, "disabled");
         auto *availability = window.findChild<QPushButton *>("inlineImageAvailability"); QVERIFY(availability);
         QTRY_VERIFY(availability->isVisible() && availability->text().contains("Online images disabled"));
         auto *permission = window.media_->findChild<QCheckBox *>("mediaAllowImages"); QVERIFY(permission);
         permission->setChecked(true);
         QTRY_VERIFY(allState(MediaPanel::InlineImageState::Loading));
-        QCOMPARE(network.urls.size(), 1); QVERIFY(network.replies.last()); verify(false, false, "loading");
+        QCOMPARE(network.urls.size(), 1); QVERIFY(network.replies.last()); verify(ImageState::Loading, false, "loading");
         QTRY_VERIFY(availability->isVisible() && availability->text().contains("Images loading"));
         network.replies.last()->complete({}, QNetworkReply::ContentNotFoundError);
         QTRY_VERIFY(allState(MediaPanel::InlineImageState::Error));
-        verify(false, false, "error");
+        verify(ImageState::Error, false, "error");
         QTRY_VERIFY(availability->isVisible() && availability->text().contains("Some images unavailable"));
         auto *load = window.media_->findChild<QPushButton *>("mediaLoad"); QVERIFY(load && load->isEnabled());
         load->click();
@@ -26457,13 +26461,13 @@ private slots:
         QImage transparent(62, 30, QImage::Format_ARGB32_Premultiplied); transparent.fill(Qt::transparent);
         QByteArray png; QBuffer buffer(&png); QVERIFY(buffer.open(QIODevice::WriteOnly)); QVERIFY(transparent.save(&buffer, "PNG"));
         network.replies.last()->complete(png);
-        QTRY_VERIFY(allState(MediaPanel::InlineImageState::Ready)); verify(true, true, "transparent-ready");
+        QTRY_VERIFY(allState(MediaPanel::InlineImageState::Ready)); verify(ImageState::Ready, true, "transparent-ready");
         QTRY_VERIFY(!availability->isVisible());
         permission->setChecked(false); QTRY_VERIFY(allState(MediaPanel::InlineImageState::Disabled));
-        verify(false, true, "disabled-again");
+        verify(ImageState::Disabled, true, "disabled-again");
         QTRY_VERIFY(availability->isVisible() && availability->text().contains("Online images disabled"));
         permission->setChecked(true); QTRY_VERIFY(allState(MediaPanel::InlineImageState::Ready));
-        QCOMPARE(network.urls.size(), 3); verify(true, true, "transparent-recovered");
+        QCOMPARE(network.urls.size(), 3); verify(ImageState::Ready, true, "transparent-recovered");
         QTRY_VERIFY(!availability->isVisible());
     }
 
