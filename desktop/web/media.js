@@ -164,6 +164,7 @@ export function loadInlineImage(el,image,settings,sourceEdition,occurrence={}){
 }
 
 export function audioControlView(span,label,settings,edition,inlinePhonos=false) {
+  inlinePhonos=inlinePhonos||span.audio_control.icon_only===true;
   const root=document.createElement('span'),audio=document.createElement('audio');
   const compact=span.audio_control.presentation==='phonos_button',enabled=!!settings.allowAudio;
   const control=compact?document.createElement(inlinePhonos?'span':'button'):audio;
@@ -183,6 +184,7 @@ export function audioControlView(span,label,settings,edition,inlinePhonos=false)
       control.type='button';
       control.disabled=!enabled;
     }
+    if(span.audio_control.icon_only===true)control.style.cssText=label.style.cssText;
     control.title=span.tooltip;
     control.setAttribute('aria-label',span.tooltip);
     if(span.language)control.lang=span.language;

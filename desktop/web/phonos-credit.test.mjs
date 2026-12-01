@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
-import {buildIndex,decode} from './blob.js';
+import {buildIndex,decode,RawSource} from './blob.js';
 import {openSource} from './xz.js';
-import {validateDescriptionBody} from './validate.js';
+import {validateAudioControl,validateDescriptionBody,validateInlineBoxSpan} from './validate.js';
 import {spans} from './renderer.js';
 
 // R19 is a genuine historical member, whose credit is a local link. These
@@ -123,4 +123,36 @@ test('Phonos credit: typed external action avoids local dispatch and legacy acti
     let prevented=0;local.listeners.click({preventDefault(){prevented++;}});
     assert.equal(prevented,1);assert.deepEqual(calls,[[legacyTitle]]);
   }finally{globalThis.document=previous;}
+});
+
+test('frozen Greek Wiktionary p855 keeps the icon-only recording and its independent file credit', async () => {
+  const bytes = await readFile(new URL('../tests/fixtures/el-wiktionary-p855-dutch.wikblb', import.meta.url));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), '919e1c01698ceadf0e74eb930c22c0d997dfb568ed39dc73c89b42707e390736');
+  const source = new RawSource(new Blob([bytes]));
+  const {metadata, rows} = await buildIndex(source);
+  assert.equal(rows.length, 1);
+  const [row] = rows;
+  assert.equal(row.title, 'Wiktionary');
+  const payload = await source.read(row.offset, row.length);
+  const entry = decode(payload, {...metadata, title: row.title, source_edition: 'elwiktionary'});
+  assert.equal(entry.language_code, 'nl');
+  const pronunciation = entry.sections.find(section => section.title === 'Προφορά');
+  const [owner] = pronunciation.blocks.flatMap(block => block.spans ?? []).filter(span => span.inline_box_group?.atomic);
+  const group = owner.inline_box_group;
+  validateInlineBoxSpan(owner, false, true);
+  assert.equal(group.atomic.nowrap, true);
+  assert.equal(group.atomic.shadow.blur_px, 6);
+  const [play, credit] = group.spans;
+  assert.equal(group.spans.length, 2);
+  assert.equal(play.audio_control.icon_only, true);
+  assert.equal(play.target, 'File:Nl-Wiktionary.ogg');
+  assert.equal(credit.superscript, true);
+  assert.equal(credit.text, 'ⓘ');
+  assert.equal(credit.target, 'https://el.wiktionary.org/wiki/%CE%91%CF%81%CF%87%CE%B5%CE%AF%CE%BF:Nl-Wiktionary.ogg');
+  const catalog = new Map(entry.media.map(item => [item.file, item.kind]));
+  validateAudioControl(play, catalog, false, true);
+  assert.throws(() => validateAudioControl(play, catalog));
+  const wrong = structuredClone(owner);
+  wrong.inline_box_group.spans[1].target = 'https://example.org/wiki/other';
+  assert.throws(() => validateInlineBoxSpan(wrong, false, true));
 });

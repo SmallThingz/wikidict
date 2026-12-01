@@ -28,7 +28,8 @@ const responsiveCaptionTableFeature=0x02000000;
 // Provisional allocations for this private decoder mirror.
 const tableCaptionDisclosureFeature=0x80000000;
 const tableCaptionDisclosureFlag=0x40;
-const wideOnlyFeatures=resolvedBorderFeature|responsiveFlowFeature|sourceAnchorFeature|inlineDestinationFeature|headingContentDestinationFeature|responsiveCaptionTableFeature|tableCaptionDisclosureFeature;
+const atomicInlineBoxFeature=0x04000000;
+const wideOnlyFeatures=atomicInlineBoxFeature|resolvedBorderFeature|responsiveFlowFeature|sourceAnchorFeature|inlineDestinationFeature|headingContentDestinationFeature|responsiveCaptionTableFeature|tableCaptionDisclosureFeature;
 const supportedExtendedFeatures=features=>(features&~(0x2184|columnLayoutFeature|imageOccurrenceFeature|containerOwnerFontFeature))===0&&
   (features&(0x2100|columnLayoutFeature))!==0&&(!(features&containerOwnerFontFeature)||!!(features&0x100));
 const supportedWideFeatures=features=>(features&wideOnlyFeatures)!==0&&
@@ -59,6 +60,7 @@ function presentationFeatures(magic, header) {
     return flags;
   }
   const flags = view.getUint32(4, true);
+  if(flags&atomicInlineBoxFeature)require(magic==='DPRa'&&(flags&0x2004)===0x2004,'Invalid atomic inline box header');
   const unsupported = flags&sourceAnchorFeature?'Unsupported wide presentation features':'Unsupported responsive presentation features';
   if(magic==='DPRb')return validateVideoHeader(flags,header[8]);
   if(magic==='DPRc'){
@@ -139,7 +141,8 @@ export function decode(bytes, metadata) {
   const rgbString=()=>{const value=string();require(value.length===7&&/^#[0-9a-f]{6}$/.test(value));return value;};
   const rgb=()=>presence()?rgbString():null;
   const rgb24=()=>(byte()<<16)|(byte()<<8)|byte();
-  const audioSpans=[], authoredPhonosChildren=new WeakSet();
+  const audioSpans=[], authoredPhonosChildren=new WeakSet(),atomicAudioChildren=new WeakSet();
+  let atomicInlineBoxes=false,inAtomicInlineBox=false,atomicInlineBoxCount=0;
   let phonosBoxEnabled=false,phonosBoxCount=0;
   let videoFiguresEnabled=false,videoFigureCount=0;
   let namedSpanFontsEnabled=false,namedSpanFontCount=0;
@@ -165,7 +168,8 @@ export function decode(bytes, metadata) {
   function audioControl() {
     charge();
     const flags=byte(), control={};
-    require((flags&~15)===0,'Unknown audio control flag');
+    require((flags&~(atomicInlineBoxes&&inAtomicInlineBox?31:15))===0,'Unknown audio control flag');
+    if(flags&16)control.icon_only=true;
     if(flags&1)control.width={unit:tag(['px','em','percent']),value:f32()};
     if(flags&2)control.height=styleLength();
     if(flags&4){
@@ -216,10 +220,13 @@ export function decode(bytes, metadata) {
       const allowPhonos=phonosBoxEnabled&&!linked&&!atomic&&!boxDepth&&!insideClipped;
       require(!shadow||allowPhonos,'Authored shadow requires its ordinary Phonos owner');
       require(!atomic||(!linked&&!boxDepth&&!(fontFields&0x20)), 'Unsupported atomic inline box context');
+      const intrinsic=atomicInlineBoxes?presence():false;
+      require(!intrinsic||(!atomic&&!shadow&&!linked&&!boxDepth&&!insideClipped&&!boxActionDepth),'Invalid intrinsic inline box context');
+      const previousIntrinsic=inAtomicInlineBox;inAtomicInlineBox=intrinsic;
       boxCount++;boxDepth++;if(linked)boxActionDepth++;
       if(atomic)atomicBoxDepth++;
-      try{s.inline_box_group=content(()=>inlineBoxGroup(!!(fontFields&0x20),atomic,shadow,allowPhonos));}
-      finally{boxDepth--;if(linked)boxActionDepth--;if(atomic)atomicBoxDepth--;}
+      try{s.inline_box_group=content(()=>inlineBoxGroup(!!(fontFields&0x20),atomic,shadow,allowPhonos,intrinsic));}
+      finally{inAtomicInlineBox=previousIntrinsic;boxDepth--;if(linked)boxActionDepth--;if(atomic)atomicBoxDepth--;}
     }else require(!(fontFields&0xe0),'Inline box geometry without box');
     if(audioEnabled&&presence()){
       require(!rubyDepth,'Audio is not a ruby child');
@@ -250,7 +257,7 @@ export function decode(bytes, metadata) {
       validateCreateControl(s);
       sawCreateControl = true;
     }
-    if(s.inline_action_group)validateActionGroupSpan(s);if(s.inline_box_group)validateInlineBoxSpan(s,phonosBoxEnabled);if(s.inline_style)checkStyledSpan(s);return s;
+    if(s.inline_action_group)validateActionGroupSpan(s);if(s.inline_box_group)validateInlineBoxSpan(s,phonosBoxEnabled,atomicInlineBoxes);if(s.inline_style)checkStyledSpan(s);return s;
   };
   const spans=()=>list((inputBoxEnvelope?1:0)+(clippedEnabled?1:0)+(audioEnabled?1:0)+(inlineBoxGroups?41:actionGroupsEnabled?40:rubyEnabled?38:tooltips?37:componentTargets?36:referenceBlocks?35:scaled?34:painted?33:colored?32:explained?31:27),spanValue);
   const styleLength=()=>{const unit=tag(['px','em']),value=f32();require(Number.isFinite(value)&&value>=0,'Invalid style length');return {unit,value};};
@@ -277,7 +284,7 @@ export function decode(bytes, metadata) {
     const kind=tag(['none','hidden','solid','dotted','dashed']);
     return [side,kind==='solid'||kind==='dotted'||kind==='dashed'?{kind,width:styleLength(),color:boxColor()}:{kind}];
   }));
-  const inlineBoxGroup=(radiusPresent,atomicPresent,shadowPresent,allowPhonos)=>{
+  const inlineBoxGroup=(radiusPresent,atomicPresent,shadowPresent,allowPhonos,intrinsic)=>{
     require(bytes.length-p>=32+(radiusPresent?5:0)+(atomicPresent?34:0));
     const padding=edges(),border=boxBorders();
     const overlays=list(15,()=>{
@@ -292,6 +299,14 @@ export function decode(bytes, metadata) {
     let radius=null;
     if(radiusPresent){const unit=tag(['px','em','percent']),value=f32();require(unit!=='em'&&Number.isFinite(value)&&value>=0);radius={unit,value};}
     const group={padding,border,overlays,spans:children,radius};
+    if(intrinsic){
+      const fields=byte();require((fields&~7)===0,'Unknown atomic inline box fields');
+      const atomic={nowrap:!!(fields&4)};
+      if(fields&1)atomic.shadow={x_px:f32(),y_px:f32(),blur_px:f32(),spread_px:f32(),alpha:f32(),color:string()};
+      if(fields&2)atomic.text_align=tag(['start','left','center','right']);
+      group.atomic=atomic;atomicInlineBoxCount++;
+      for(const child of children)if(child.audio_control)atomicAudioChildren.add(child);
+    }
     if(atomicPresent){
       charge();
       const width=styleLength(),height=styleLength(),margins=edges();
@@ -303,7 +318,7 @@ export function decode(bytes, metadata) {
       group.atomic_layout={width,height,margins,box_sizing,text_align,wrap,line_height};
     }
     const phonos=children.filter(child=>child.audio_control!=null);
-    if(phonos.length||shadowPresent){
+    if(!intrinsic&&(phonos.length||shadowPresent)){
       require(allowPhonos&&children.length===1&&phonos.length===1&&!overlays.length&&
         phonos[0].audio_control.presentation==='phonos_button'&&phonos[0].text==='',
         'Authored Phonos requires one ordinary audio child');
@@ -335,7 +350,7 @@ export function decode(bytes, metadata) {
     const style=s.inline_style,group=s.inline_box_group??s.inline_action_group??s.ruby;
     validateDarkForeground(s);
     require(!s.image&&s.kind!=='line_break');
-    require(s.kind==='text'?s.target===''&&(s.text!==''||group||style.line_height&&style.cursor===null&&style.wrap===null):s.target!==''&&(s.text!==''||group));
+    require(s.kind==='text'?s.target===''&&(s.text!==''||group||style.line_height&&style.cursor===null&&style.wrap===null):s.target!==''&&(s.text!==''||group||s.audio_control?.icon_only===true));
     if(style.baseline_shift&&style.line_height?.font_relative){
       const font=style.line_height.font_relative.font;
       require((font.font_scale??1)===(s.font_scale??1)&&(font.font_scale_basis??'context')===(s.font_scale_basis??'context')&&font.font_normalized===style.font_normalized);
@@ -802,6 +817,7 @@ export function decode(bytes, metadata) {
   const headerSize = presentationHeaderSize(magic);
   const features = headerSize > 4 ? presentationFeatures(magic, bytes) : 0;
   advance(headerSize - 4);
+  atomicInlineBoxes=magic==='DPRa'&&!!(features&atomicInlineBoxFeature);
   if(magic==='DPRc'){cellBoxHeightsEnabled=!!(bytes[8]&1);principalViewportsEnabled=!!(bytes[8]&2);phonosBoxEnabled=!!(bytes[8]&4);}
   tableCaptionDisclosureEnabled=(magic==='DPRa'||magic==='DPRb')&&!!(features&tableCaptionDisclosureFeature);
   if(magic==='DPRY'){
@@ -898,6 +914,7 @@ export function decode(bytes, metadata) {
     require(tableCaptionDisclosureEnabled===(tableCaptionDisclosureCount>0),'Invalid table caption disclosure feature census');
     validateInlineDestinationEntry(entry,inlineDestinationOwners);
     require(columnLayoutEnabled===columnLayoutFound,'Invalid column layout feature census');
+    require(atomicInlineBoxes===(atomicInlineBoxCount>0),'Invalid atomic inline box feature census');
     require(phonosBoxEnabled===(phonosBoxCount>0),'Invalid Phonos box feature census');
     require(cellBoxHeightsEnabled===(cellBoxHeightCount>0),'Invalid cell box height feature census');
     require(principalViewportsEnabled===(principalViewportCount>0),'Invalid principal viewport feature census');
@@ -908,7 +925,7 @@ export function decode(bytes, metadata) {
       require(audioSpans.length>0,'DPRZ audio feature requires an audio control');
       const kinds=new Map();
       for(const item of entry.media)kinds.set(item.file,kinds.has(item.file)?null:item.kind);
-      for(const span of audioSpans)validateAudioControl(span,kinds,authoredPhonosChildren.has(span));
+      for(const span of audioSpans)validateAudioControl(span,kinds,authoredPhonosChildren.has(span),atomicAudioChildren.has(span));
     }
     if(clippedEnabled)require(clipCount>0,'Missing clipped absolute payload');
     if(inlineBoxGroups)require(boxCount>0,'Missing inline box payload');

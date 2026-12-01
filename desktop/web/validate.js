@@ -424,7 +424,8 @@ export function validateContainerStyle(style,{containerFonts=false,positioned=fa
 export function validateDarkForeground(span){
   const dark=span.inline_style?.dark_foreground;
   if(dark==null)return;
-  if(span.kind!=='text'||!span.text||span.target||span.image||span.ruby||span.inline_padding_group||
+  const icon=span.audio_control?.icon_only===true;
+  if((!icon&&(span.kind!=='text'||!span.text||span.target))||span.image||span.ruby||span.inline_padding_group||
     span.inline_action_group||span.inline_box_group||span.clipped_absolute||dark===span.foreground)
     throw Error('Invalid paired foreground owner');
   containerRGB(span.foreground);
@@ -433,15 +434,20 @@ export function validateDarkForeground(span){
 
 // Match the native Phonos credit contract. The compiler owns namespace and
 // source-origin proof; readers only bind the typed destination to its audio file.
-function validPhonosCredit(button,credit){
-  const title=credit.tooltip,target=credit.target;
-  if(credit.text!=='ⓘ'||credit.target_fragment!=null||typeof title!=='string'||typeof target!=='string'||
+function validPhonosCreditDestination(title,target){
+  if(typeof title!=='string'||typeof target!=='string'||
      /[?#\\\r\n\t ]/.test(target))return false;
   const route=/^https:\/\/([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\.wiktionary\.org\/wiki\/([\s\S]*)$/.exec(target);
   const colon=title.indexOf(':');
   if(!route||colon<=0||colon===title.length-1)return false;
   try{if(decodeURIComponent(route[2]).replaceAll('_',' ')!==title.replaceAll('_',' '))return false;}
   catch{return false;}
+  return true;
+}
+function validPhonosCredit(button,credit){
+  const title=credit.tooltip;
+  if(credit.text!=='ⓘ'||credit.target_fragment!=null||!validPhonosCreditDestination(title,credit.target))return false;
+  const colon=title.indexOf(':');
   const file=title.slice(colon+1),tokens=(button.classes??'').split(/[ \t\r\n\v\f]+/);
   if(!tokens.includes('wikidict-media'))return false;
   const prefix='wikidict-media-file-',owners=tokens.filter(token=>token.startsWith(prefix));
@@ -668,7 +674,7 @@ export function validateActionGroupSpan(span){
 const inlineBoxSides = ['top','right','bottom','left'];
 const inlineBoxRgb = value => typeof value === 'string' && /^#[0-9a-f]{6}$/.test(value);
 
-export function validateInlineBoxSpan(owner,allowPhonos=false) {
+export function validateInlineBoxSpan(owner,allowPhonos=false,allowAtomic=false) {
   let budget=1048576;
   const invalid=()=>{throw Error('Invalid compiled inline box group');};
   const check=(accept)=>{if(!accept)invalid();};
@@ -732,12 +738,37 @@ export function validateInlineBoxSpan(owner,allowPhonos=false) {
     budget-=group.overlays.length;check(budget>=0);
     for(const side of inlineBoxSides)length(group.padding?.[side],['px','em']);
     borders(group.border);
+    const intrinsic=group.atomic;
+    if(intrinsic!=null){
+      check(allowAtomic&&depth===0&&!action&&!inAction&&value.tooltip==null&&group.atomic_layout==null&&
+        group.shadow==null&&group.overlays.length===0&&group.spans.length===2);
+      containerObject(intrinsic,['nowrap','text_align','shadow'],['nowrap']);
+      check(intrinsic.nowrap===true&&(intrinsic.text_align==null||intrinsic.text_align==='left'));
+      if(intrinsic.shadow!=null){
+        const shadow=intrinsic.shadow,keys=['x_px','y_px','blur_px','spread_px','alpha','color'];
+        containerObject(shadow,keys,keys);
+        check([shadow.x_px,shadow.y_px,shadow.blur_px,shadow.spread_px,shadow.alpha].every(Number.isFinite)&&
+          [shadow.x_px,shadow.y_px,shadow.spread_px].every(n=>Math.abs(n)<=1024)&&
+          shadow.blur_px>=0&&shadow.blur_px<=1024&&shadow.alpha>=0&&shadow.alpha<=1&&inlineBoxRgb(shadow.color));
+      }
+      const [audio,credit]=group.spans;
+      check(audio?.audio_control?.icon_only===true&&audio.audio_control.presentation==='phonos_button'&&
+        audio.text===''&&typeof credit?.text==='string'&&credit.text.length>0&&credit.kind==='external_link'&&
+        credit.superscript===true&&validPhonosCreditDestination(credit.tooltip,credit.target));
+      for(const child of group.spans)check(child&&!child.ruby&&!child.inline_box_group&&!child.inline_padding_group&&
+        !child.inline_action_group&&!child.clipped_absolute&&!child.image);
+      check(!credit.audio_control&&credit.target_fragment==null&&
+        !/[\t\r\n\f]/u.test(credit.text+(credit.trail??'')));
+      // Catalogue binding is checked by the decoder/entry validator after media is available.
+      validateAudioControl(audio,new Map([[audio.target?.slice(5),'audio']]),false,true);
+      span(credit,depth+1,false);
+    }
     const atomic=group.atomic_layout;
     const audioChild=group.spans.length===1&&group.spans[0]?.audio_control!=null?group.spans[0]:null;
     if(audioChild||group.shadow!=null){
       check(allowPhonos&&depth===0&&!action&&!inAction&&value.tooltip==null&&!value.explanation&&
         value.target_fragment==null&&atomic==null&&group.overlays.length===0&&audioChild&&
-        audioChild.audio_control.presentation==='phonos_button'&&audioChild.kind==='link'&&
+        audioChild.audio_control.presentation==='phonos_button'&&!audioChild.audio_control.icon_only&&audioChild.kind==='link'&&
         audioChild.text===''&&!audioChild.trail&&typeof audioChild.tooltip==='string'&&!!audioChild.tooltip&&
         !audioChild.image&&!audioChild.ruby&&!audioChild.inline_box_group&&!audioChild.inline_action_group&&
         !audioChild.inline_padding_group&&!audioChild.clipped_absolute&&!audioChild.citation_marker);
@@ -815,7 +846,7 @@ export function validateInlineBoxSpan(owner,allowPhonos=false) {
       for(const side of inlineBoxSides)if(overlay.insets[side]!=null)length(overlay.insets[side],['px','em','percent'],true);
       borders(overlay.border);
     }
-    if(audioChild)return true;
+    if(audioChild||intrinsic!=null)return true;
     let text=false;
     for(const child of group.spans){if(span(child,depth+1,inAction||action))text=true;}
     check(text);
@@ -825,14 +856,16 @@ export function validateInlineBoxSpan(owner,allowPhonos=false) {
   span(owner,0,false);
 }
 
-export function validateAudioControl(span,media,authoredPhonosChild=false) {
+export function validateAudioControl(span,media,authoredPhonosChild=false,atomicChild=false) {
   const invalid=()=>{throw Error('Invalid compiled audio control');};
   const control=span.audio_control;
-  containerObject(control,['presentation','width','height','focus']);
+  containerObject(control,['presentation','width','height','focus','icon_only']);
+  if(control.icon_only!==undefined&&(typeof control.icon_only!=='boolean'||control.icon_only&&!atomicChild))invalid();
   const compact=control.presentation==='phonos_button';
   if(control.presentation!==undefined&&!compact&&control.presentation!=='transport')invalid();
-  if(authoredPhonosChild&&(!compact||span.text!==''))invalid();
-  if(compact&&((!authoredPhonosChild&&!span.text?.length)||!span.tooltip?.length||control.width!=null||control.height!=null))invalid();
+  if(atomicChild&&(!compact||control.icon_only!==true||span.text!==''))invalid();
+  if(authoredPhonosChild&&(!compact||span.text!==''||control.icon_only))invalid();
+  if(compact&&((!authoredPhonosChild&&!atomicChild&&!span.text?.length)||!span.tooltip?.length||control.width!=null||control.height!=null))invalid();
   for(const [axis,units] of [['width',['px','em','percent']],['height',['px','em']]]){
     if(control[axis]!=null){
       containerLength(control[axis],units);
