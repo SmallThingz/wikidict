@@ -380,6 +380,27 @@
           "bytes": 1033765
         }
       ]
+    },
+    {
+      "file": "0011-solid-padded-source-link.patch",
+      "sha256": "eb40dfafa3ee44c209182a64c2ce0f1118e2cd076ba5f97a01a7032071a6e610",
+      "bytes": 9682,
+      "files": [
+        {
+          "path": "src/gui/text/qtextinlinebox_p.h",
+          "new_file": false,
+          "upstream_sha256": "1fcfba804e692a4160d887b3681332e59223d5ef029cb5120670efabd167b3da",
+          "qualified_sha256": "98177b1bf3c400f24820dc021a32685b67cb958f3bcde04752a20dfac3457fb5",
+          "bytes": 73819
+        },
+        {
+          "path": "src/gui/text/qtextdocumentlayout.cpp",
+          "new_file": false,
+          "upstream_sha256": "b7a397c0ebf8a0f12e0d0ff1c57c39943355bf23e703cd81f37df63192dd575b",
+          "qualified_sha256": "424f9d4459974dabe12f589c2a380fb13718e431aebced30a2f26f2e82325722",
+          "bytes": 1034262
+        }
+      ]
     }
   ],
   "qualification": {

@@ -1,0 +1,135 @@
+--- a/src/gui/text/qtextinlinebox_p.h
++++ b/src/gui/text/qtextinlinebox_p.h
+@@ -459,6 +459,46 @@
+     QList<SourceRangeLeaf> leaves;
+ };
+ inline constexpr char SourceTreeCapability[] = "wikidict.inline-box-source-tree/1";
++// Source-range extension: a solid padded normal-font owner around one bold
++// ordinary link. The separate declaring and leaf fonts remain authenticated.
++inline constexpr char SolidBoldLinkCapability[] = "wikidict.inline-box-solid-bold-link/1";
++inline bool solidBoldLink(const QJsonObject &root)
++{
++    const auto present = [](const QJsonValue &v) { return !v.isNull() && !v.isUndefined(); };
++    const auto rgb = [](const QJsonValue &v) {
++        const QString s = v.toString();
++        if (s.size() != 7 || s.front() != '#') return false;
++        for (QChar c : QStringView(s).sliced(1))
++            if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f')) return false;
++        return true;
++    };
++    if (root.value("kind") != QStringLiteral("text") || !root.value("text").toString().isEmpty()
++        || !root.value("target").toString().isEmpty() || root.value("bold").toBool() || root.value("italic").toBool()
++        || !rgb(root.value("background"))) return false;
++    const auto g = root.value("inline_box_group").toObject(); const auto leaves = g.value("spans").toArray();
++    if (leaves.size() != 1 || !leaves.first().isObject() || present(g.value("radius"))) return false;
++    const auto leaf = leaves.first().toObject();
++    if (leaf.value("kind") != QStringLiteral("link") || leaf.value("target").toString().isEmpty()
++        || leaf.value("text").toString().isEmpty() || !leaf.value("trail").toString().isEmpty()
++        || !leaf.value("bold").toBool() || leaf.value("italic").toBool() || present(leaf.value("background"))
++        || present(leaf.value("inline_box_group")) || present(leaf.value("target_fragment"))) return false;
++    for (const auto &s : {root, leaf}) {
++        if (!s.value("direction").toString().isEmpty() || !s.value("explanation").toString().isEmpty()
++            || present(s.value("tooltip")) || present(s.value("inline_style"))) return false;
++    }
++    const auto pad = g.value("padding").toObject(), edges = g.value("border").toObject();
++    const auto top = edges.value("top").toObject(); const auto line = top.value("solid").toObject();
++    const auto width = line.value("width").toObject(); const auto space = pad.value("top").toObject();
++    if (top.size() != 1 || line.size() != 2 || width.size() != 2 || space.size() != 2
++        || width.value("unit") != QStringLiteral("px") || space.value("unit") != QStringLiteral("px")
++        || !width.value("value").isDouble() || !space.value("value").isDouble()
++        || !finite(width.value("value").toDouble()) || width.value("value").toDouble() <= 0
++        || !finite(space.value("value").toDouble()) || space.value("value").toDouble() <= 0
++        || line.value("color").toObject().size() != 1 || !rgb(line.value("color").toObject().value("rgb"))) return false;
++    for (const auto key : {"right", "bottom", "left"})
++        if (edges.value(key) != top || pad.value(key) != space) return false;
++    return true;
++}
+ inline bool sourceRangeRecipe(const QJsonObject &root, SourceRangeRecipe *out = nullptr)
+ {
+     const auto present = [](const QJsonValue &v) { return !v.isNull() && !v.isUndefined(); };
+@@ -476,6 +516,7 @@
+         return true;
+     };
+     SourceRangeRecipe r;
++    const bool solidBold = solidBoldLink(root);
+     auto visit = [&](auto &&self, const QJsonObject &s, int parent, int depth, QString tip, bool help) -> bool {
+         if (depth > 16 || r.owners.size() + r.leaves.size() >= 256) return false;
+         for (const char *key : {"image", "ruby", "inline_padding_group", "inline_action_group", "inline_box",
+@@ -517,13 +558,15 @@
+         for (const auto &key : box.keys()) if (!QStringList{"border", "padding", "radius", "overlays", "spans"}.contains(key)) return false;
+         if (present(box.value("radius")) || !box.value("overlays").isArray() || !box.value("overlays").toArray().isEmpty()
+             || !box.value("spans").isArray() || box.value("spans").toArray().isEmpty() || edges.size() != 4 || padding.size() != 4) return false;
++        const bool solidOwner = solidBold && parent == -1;
+         double horizontal = 0; bool dotted = false;
+         for (const auto *key : {"top", "right", "bottom", "left"}) {
+             const QLatin1StringView side(key); double val = 0;
+-            if (!px(padding.value(side), &val) || ((side == "top" || side == "bottom") && val != 0)) return false;
++            if (!px(padding.value(side), &val) || (!solidOwner && (side == "top" || side == "bottom") && val != 0)) return false;
+             horizontal += val;
+             const auto edge = edges.value(side).toObject();
+             if (edge == QJsonObject{{"none", QJsonObject{}}}) continue;
++            if (solidOwner) continue; // solidBoldLink proved each complete solid edge.
+             const auto stroke = edge.value("dotted").toObject(), color = stroke.value("color").toObject();
+             if (edge.size() != 1 || side != "bottom" || stroke.size() != 2 || !px(stroke.value("width"), &val)
+                 || val <= 0 || color.size() != 1 || !rgb(color.value("rgb"))) return false;
+@@ -542,7 +585,7 @@
+     const auto pad = root.value("inline_box_group").toObject().value("padding").toObject();
+     const bool paddedNbsp = r.text == QString(QChar(0xa0)) && (pad.value("left").toObject().value("value").toDouble() > 0
+         || pad.value("right").toObject().value("value").toDouble() > 0);
+-    if ((!nested && !paddedNbsp) || (!paddedNbsp && (r.text.front().isSpace() || r.text.back().isSpace()))) return false;
++    if ((!nested && !paddedNbsp && !solidBold) || (!paddedNbsp && (r.text.front().isSpace() || r.text.back().isSpace()))) return false;
+     if (out) *out = std::move(r);
+     return true;
+ }
+@@ -572,6 +615,7 @@
+         const auto &owner = out->recipe.owners[i]; const auto group = owner.span.value("inline_box_group").toObject();
+         Box b; b.document = root->document; b.first = root->first + owner.begin; b.last = root->first + owner.end;
+         b.identity.insert("sourceRange", true);
++        if (i == 0 && solidBoldLink(owner.span)) b.identity.insert("solidBoldLink", true);
+         b.source = root->source.mid(owner.begin, owner.end - owner.begin); b.font = owners[i].value<QFont>();
+         if (owner.span.value("background").isString()) b.identity.insert("background", QColor(owner.span.value("background").toString()));
+         int side = 0;
+@@ -579,11 +623,12 @@
+             b.padding[side] = group.value("padding").toObject().value(key).toObject().value("value").toDouble();
+             const auto edge = group.value("border").toObject().value(key).toObject();
+             b.colors[side] = QColor(Qt::transparent);
+-            if (edge.contains("dotted")) {
+-                const auto stroke = edge.value("dotted").toObject();
++            if (edge.contains("dotted") || edge.contains("solid")) {
++                const auto stroke = edge.value(edge.contains("solid") ? "solid" : "dotted").toObject();
+                 b.widths[side] = stroke.value("width").toObject().value("value").toDouble();
+                 b.colors[side] = QColor(stroke.value("color").toObject().value("rgb").toString());
+-                b.identity.insert("dottedBottomChildItalic", group.value("spans").toArray().first().toObject().value("italic").toBool());
++                if (edge.contains("dotted"))
++                    b.identity.insert("dottedBottomChildItalic", group.value("spans").toArray().first().toObject().value("italic").toBool());
+             }
+             ++side;
+         }
+--- a/src/gui/text/qtextdocumentlayout.cpp
++++ b/src/gui/text/qtextdocumentlayout.cpp
+@@ -3362,8 +3362,15 @@
+     for (int i = parts.size() - 1; i >= 0; --i) {
+         const auto &part = parts.at(i);
+         if (!part.geometry.border.contains(point)) continue;
+-        // Source-tree edges carry decoration, not the nearest glyph's link.
+-        // Vertical label edges still resolve to the original tooltip character.
++        // A wrapped bold-link source box can overlap its own adjacent slice.
++        // Keep the original link active in real content, never in added edges.
++        if (part.box.identity.value("solidBoldLink").toBool()) {
++            if (part.geometry.content.contains(point)) childContent = true;
++            else childEdge = true;
++            continue;
++        }
++        // Other source-tree horizontal edges carry decoration, not the nearest
++        // glyph's link. Vertical label edges retain their original tooltip hit.
+         if (part.box.identity.value("sourceRange").toBool()
+             && (point.x() < part.geometry.content.left() || point.x() > part.geometry.content.right())) return -1;
+         // A child link retains ordinary glyph hit testing. The surrounding
+@@ -16130,6 +16137,7 @@
+     setProperty("_wikidictDashedBottomLinkCapability", QStringLiteral("wikidict.inline-box-dashed-bottom-link/1"));
+     setProperty("_wikidictDottedBottomLabelCapability", QStringLiteral("wikidict.inline-box-dotted-bottom-label/1"));
+     setProperty("_wikidictInlineBoxSourceTreeCapability", QString::fromLatin1(QCompiledInlineBox::SourceTreeCapability));
++    setProperty("_wikidictInlineBoxSolidBoldLinkCapability", QString::fromLatin1(QCompiledInlineBox::SolidBoldLinkCapability));
+ #endif
+     setProperty("_wikidictInlineBoxOverlayCapability", QString::fromLatin1(QCompiledInlineBox::OverlayCapability));
+     setProperty("_wikidictInlineBoxChildLinkCapability", QStringLiteral("wikidict.inline-box-child-link/1"));

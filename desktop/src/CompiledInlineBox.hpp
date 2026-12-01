@@ -44,6 +44,9 @@ inline void requireExtendedCapability(QTextDocument *document, const QJsonObject
         require(document->documentLayout()->property("_wikidictNonbreakingSwatchCapability").toString()
             == QString::fromLatin1(QCompiledInlineBox::NonbreakingSwatchCapability));
     if (QCompiledInlineBox::sourceRangeRecipe(span)) {
+        if (QCompiledInlineBox::solidBoldLink(span))
+            require(document->documentLayout()->property("_wikidictInlineBoxSolidBoldLinkCapability").toString()
+                == QString::fromLatin1(QCompiledInlineBox::SolidBoldLinkCapability));
         require(document->documentLayout()->property("_wikidictInlineBoxSourceTreeCapability").toString()
             == QString::fromLatin1(QCompiledInlineBox::SourceTreeCapability));
         return;
@@ -320,7 +323,7 @@ inline Expansion expand(QTextDocument *document) {
         owner.sourceTree = packet;
         if (dashedLink) owner.dashedChildItalic = childFont.italic();
         if (!sourceTree && dottedLabel) owner.childItalic = childFont.italic();
-        if (childLink(span)) {
+        if (!sourceTree && childLink(span)) {
             const auto original = group.value("spans").toArray().first().toObject();
             const QString href = QStringLiteral("dict:") + QString::fromLatin1(QUrl::toPercentEncoding(original.value("target").toString()));
             for (const auto &run : runs) require(run.format.isAnchor() && run.format.anchorHref() == href);
