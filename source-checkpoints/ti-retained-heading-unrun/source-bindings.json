@@ -1,0 +1,63 @@
+{
+  "schema": "wikidict.parent-retained-heading-data-relay.v1",
+  "status": "AUTHENTICATED_SOURCE_ONLY_UNRUN",
+  "authority_pin": [
+    3950,
+    "e0c4ad7c3a1e7f0dd90a246d87b5dc13996a9cd96eb5bec261ddcc66b5bca3b3"
+  ],
+  "decoded_json_pin": [
+    13663,
+    "d002324835d12fb3b33a6e7a8ac7d283f107bcdc410b6ab0fcd43758d823cf33"
+  ],
+  "embedded_patch_pin": [
+    10444,
+    "8760aa787db09f994bd8832071572dbcc9078dc80127a0ddaadef240595bd364"
+  ],
+  "files": [
+    {
+      "path": "compiler/src/encoder/heading_content_destinations.zig",
+      "pre": [
+        5364,
+        "f263ccb9f7a25da55d18ce3ed94e980d9cd515921fbeb0ac417eb629626cedf3"
+      ],
+      "post": [
+        5746,
+        "3e80f4e2c9c176dfcd0d9d0c212faea77cf63b7342a42922b49662bd22dd6562"
+      ],
+      "inverse_exact": true,
+      "stable_named_preimage": true
+    },
+    {
+      "path": "compiler/src/encoder/presentation_document.zig",
+      "pre": [
+        1473004,
+        "d71729f86dcc3a21b4662b04e3ccee4b8c3e75dd72fe83f7a3ad46891ded55b6"
+      ],
+      "post": [
+        1473226,
+        "3cae14cb56cf7289ae80aceed1ae3bb6f103828b737facd34f09164e95685a3b"
+      ],
+      "inverse_exact": true,
+      "stable_named_preimage": true
+    }
+  ],
+  "forward_pin": [
+    4177,
+    "6aa4a9b5767e0f08cb69b77364c3457237fd081470dd064c378d89c2e361ba45"
+  ],
+  "inverse_pin": [
+    4177,
+    "c30b14f213513a22f887a513a6cf60884ba84d81bb59666f84afab67f4da6cf5"
+  ],
+  "actions": {
+    "read_only_data_decode": true,
+    "filesystem_writes": 0,
+    "target_imports": 0,
+    "AST": 0,
+    "tests": 0,
+    "Worker": 0,
+    "native": 0,
+    "fit": 0,
+    "queue": 0
+  }
+}
