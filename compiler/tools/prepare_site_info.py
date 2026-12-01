@@ -82,6 +82,7 @@ ROA_FIGURE_DEFAULTS = ('20261001', 'fde61e7f00c6a1db92f8a80331b6fe08fffc157b9500
 FJ_FIGURE_CORE = 'd982e4b2e593940227678d8197e09fd708ef09b4'
 FJ_FIGURE_SCRIBUNTO = '950d27e5449c1197a4728ec7984441a2ec9cd0d8'
 FJ_FIGURE_DEFAULTS = ('20261001', '629fb2a0deeb31798acb2811cef0f75da8c984f6b00c83116dd3bfb2dfeb31e3')
+FJ_SITE_STATISTICS = ('20261001', '5c788a152cd399a1f55c8d4b32915260503360553a31a7cc45bd843f91ec033c')
 FJ_FIGURE_NAMESPACE = '754e3527169b7eeb2cbb7a55df940938da00130ab8a8dc9c0584e009e03104a5'
 FIGURE_WMF5_CORE = '87f311882d8c84ec21e288d0bde8aa289df8dc56'
 FIGURE_WMF5_SCRIBUNTO = '25f7cdefa45a3b8417d7fa296f86b76537927f43'
@@ -227,12 +228,19 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
     core = general.get('git-hash')
     if core == SEPTEMBER_EN_CORE and (date, raw_sha) != SEPTEMBER_EN_OBSERVATIONS[profile]:
         raise ValueError('Unreviewed September English site-info observation')
-    if core == FJ_FIGURE_CORE and (language != 'fj' or (date, raw_sha) != FJ_FIGURE_DEFAULTS
-            or general.get('rtl') is not False or general.get('server') != '//fj.wiktionary.org'
-            or general.get('case') != 'case-sensitive' or general.get('generator') != 'MediaWiki 1.48.0-wmf.6'
-            or general.get('thumblimits') != {'0': 180, '1': 250, '2': 400}
-            or not isinstance(result.get('defaultoptions'), dict) or result['defaultoptions'].get('thumbsize') != 1):
-        raise ValueError('Unreviewed Fijian Figure defaults')
+    if core == FJ_FIGURE_CORE:
+        observation = FJ_FIGURE_DEFAULTS if profile == FIGURE_PROFILE else FJ_SITE_STATISTICS
+        if (language != 'fj' or (date, raw_sha) != observation or general.get('rtl') is not False
+                or general.get('server') != '//fj.wiktionary.org' or general.get('case') != 'case-sensitive'
+                or general.get('generator') != 'MediaWiki 1.48.0-wmf.6'
+                or general.get('thumblimits') != {'0': 180, '1': 250, '2': 400}):
+            raise ValueError('Unreviewed Fijian site-info observation')
+        if profile == FIGURE_PROFILE:
+            options = result.get('defaultoptions')
+            if not isinstance(options, dict) or type(options.get('thumbsize')) is not int or options['thumbsize'] != 1:
+                raise ValueError('Unreviewed Fijian Figure defaults')
+        elif 'defaultoptions' in result:
+            raise ValueError('Unexpected default options in the Fijian statistics response')
     if core == ID_FIGURE_CORE and wiki == 'idwiktionary' and (language != 'id' or
             (date, raw_sha) != ID_FIGURE_DEFAULTS or general.get('rtl') is not False or
             general.get('server') != '//id.wiktionary.org' or general.get('case') != 'case-sensitive' or
@@ -259,7 +267,7 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
             not isinstance(result.get('defaultoptions'), dict) or
             result['defaultoptions'].get('thumbsize') != 1):
         raise ValueError('Unreviewed Aromanian Figure defaults')
-    binding = file_defaults_observation(core, wiki)
+    binding = file_defaults_observation(core, wiki, profile)
     if binding is not None:
         reviewed_date, reviewed_sha = binding
         if (raw_sha != reviewed_sha or (date is not None and date != reviewed_date)
@@ -279,8 +287,8 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
     return result
 
 
-def file_defaults_observation(core, wiki):
-    if core == FJ_FIGURE_CORE and wiki == 'fjwiktionary':
+def file_defaults_observation(core, wiki, profile=FIGURE_PROFILE):
+    if core == FJ_FIGURE_CORE and wiki == 'fjwiktionary' and profile == FIGURE_PROFILE:
         return FJ_FIGURE_DEFAULTS
     if core == ID_FIGURE_CORE and wiki == 'roa_rupwiktionary':
         return ROA_FIGURE_DEFAULTS
@@ -309,6 +317,7 @@ def file_defaults_observation(core, wiki):
 
 def reviewed_source(core, profile, wiki):
     return (core in CORE_PROFILES or core == WMF6_SITEINFO_CORE
+            or (core == FJ_FIGURE_CORE and wiki == 'fjwiktionary' and profile == PROFILE)
             or (core == SEPTEMBER_EN_CORE and wiki == 'enwiktionary' and profile in SEPTEMBER_EN_OBSERVATIONS)
             or (profile == FIGURE_PROFILE and file_defaults_observation(core, wiki) is not None))
 
@@ -617,8 +626,10 @@ def validate_snapshot(path, wiki=None, date=None, *, file_defaults=False):
     manifest = verify(path.parent)
     if separate_writer_defaults(manifest):
         raise ValueError('Figure defaults are scoped to the separate Writer defaults input')
-    defaults_only = (file_defaults_observation(manifest['core'], manifest['wiki']) is not None
+    defaults_only = (file_defaults_observation(manifest['core'], manifest['wiki'], manifest['profile']) is not None
                      or (manifest['core'] == SEPTEMBER_EN_CORE and manifest['profile'] == FIGURE_PROFILE))
+    if file_defaults and manifest['core'] == FJ_FIGURE_CORE and manifest['profile'] != FIGURE_PROFILE:
+        raise ValueError('Fijian file defaults require their own same-response observation')
     if defaults_only and not file_defaults:
         raise ValueError('This default-options observation is scoped to the ImageInfo source binding')
     if (wiki is not None and manifest['wiki'] != wiki) or (date is not None and manifest['date'] != date):
