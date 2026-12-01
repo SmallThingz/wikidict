@@ -1,0 +1,40 @@
+[
+  {
+    "driver_pre": [
+      70243,
+      "119c39f6a1221da238b5d63a716a33b67a6d97723f4f342ce124f5b9d57af186"
+    ],
+    "driver_post": [
+      70299,
+      "db5e554707f58b27e89ae2c1c8f0cb9768ce099448760a23dd5ade84b1b4c188"
+    ],
+    "changes": [
+      [
+        "#include \"CompiledReferences.hpp\"\n",
+        "#include \"CompiledReferences.hpp\"\n#include \"CompiledInlineAction.hpp\"\n"
+      ],
+      [
+        "        const auto before=Before::headingDestinations(valid),after=After::headingDestinations(valid);\n",
+        "        const auto before=Before::headingDestinations(valid);\n        const auto after=After::headingDestinations(valid);\n"
+      ]
+    ],
+    "exact_inverse": true,
+    "product_unchanged": true,
+    "after_region_unchanged": true
+  },
+  {
+    "driver_pre": [
+      70299,
+      "db5e554707f58b27e89ae2c1c8f0cb9768ce099448760a23dd5ade84b1b4c188"
+    ],
+    "driver_post": [
+      70416,
+      "e4f96a33147e96d6f8fdb8fced47082bff2d5c1eb215275223de343b0da06c38"
+    ],
+    "old": "    auto badBreak=spans.last().toObject();badBreak.insert(\"text\",\"\");spans.last()=badBreak;\n",
+    "new": "    auto badBreak=spans.last().toObject();badBreak.insert(\"text\",\"\");spans[spans.size()-1]=badBreak;\n    requireCheck(spans.last().toObject().value(\"text\")==QStringLiteral(\"\"),\"malformed LF fixture changed\");\n",
+    "exact_inverse": true,
+    "product_unchanged": true,
+    "after_region_unchanged": true
+  }
+]

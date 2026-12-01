@@ -1,0 +1,40 @@
+In file included from /workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/SemanticHtml.hpp:3,
+                 from /workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/SectionHeading.hpp:3,
+                 from /workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/tests/HeadingBridge13Test.cpp:3:
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/CompiledImageMap.hpp: In member function ‘CompiledImageMap::Hit CompiledImageMap::Prepared::hit(const QRectF&, QPointF) const’:
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/CompiledImageMap.hpp:138:103: warning: missing initializer for member ‘CompiledImageMap::Hit::action’ [-Wmissing-field-initializers]
+  138 |             if (point.x() < paintedContent.x() || point.y() < paintedContent.y()) return {Hit::Outside};
+      |                                                                                                       ^
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/CompiledImageMap.hpp:140:100: warning: missing initializer for member ‘CompiledImageMap::Hit::action’ [-Wmissing-field-initializers]
+  140 |             if (dx >= paintedContent.width() || dy >= paintedContent.height()) return {Hit::Outside};
+      |                                                                                                    ^
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/CompiledImageMap.hpp:146:30: warning: missing initializer for member ‘CompiledImageMap::Hit::action’ [-Wmissing-field-initializers]
+  146 |             return {Hit::None};
+      |                              ^
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/CompiledImageMap.hpp:147:73: warning: missing initializer for member ‘CompiledImageMap::Hit::action’ [-Wmissing-field-initializers]
+  147 |         } catch (const GeometryUnavailable &) { return {Hit::Unavailable}; }
+      |                                                                         ^
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/SemanticHtml.hpp: In function ‘QString SemanticHtml::prepare(const QString&, QHash<QString, ScaleInfo>&)’:
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/SemanticHtml.hpp:3916:80: warning: missing initializer for member ‘SemanticHtml::ScaleInfo::advisory’ [-Wmissing-field-initializers]
+ 3916 |         ScaleInfo info{scale, value.value(QStringLiteral("tooltip")).toString()};
+      |                                                                                ^
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/SemanticHtml.hpp:3916:80: warning: missing initializer for member ‘SemanticHtml::ScaleInfo::linkPaint’ [-Wmissing-field-initializers]
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/SemanticHtml.hpp:3916:80: warning: missing initializer for member ‘SemanticHtml::ScaleInfo::inlineSpan’ [-Wmissing-field-initializers]
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/SemanticHtml.hpp:3916:80: warning: missing initializer for member ‘SemanticHtml::ScaleInfo::clippedLiteral’ [-Wmissing-field-initializers]
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/SemanticHtml.hpp:3916:80: warning: missing initializer for member ‘SemanticHtml::ScaleInfo::compiledRuby’ [-Wmissing-field-initializers]
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/SemanticHtml.hpp:3916:80: warning: missing initializer for member ‘SemanticHtml::ScaleInfo::compiledAction’ [-Wmissing-field-initializers]
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/SemanticHtml.hpp:3916:80: warning: missing initializer for member ‘SemanticHtml::ScaleInfo::citation’ [-Wmissing-field-initializers]
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/SemanticHtml.hpp:3916:80: warning: missing initializer for member ‘SemanticHtml::ScaleInfo::inlineOwnerHtml’ [-Wmissing-field-initializers]
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/SemanticHtml.hpp:3916:80: warning: missing initializer for member ‘SemanticHtml::ScaleInfo::fontFamily’ [-Wmissing-field-initializers]
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/tests/HeadingBridge13Test.cpp: In function ‘bool Before::ordinaryLayoutWhitespaceSpan(const QJsonObject&, bool)’:
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/tests/HeadingBridge13Test.cpp:209:12: error: ‘CompiledInlineAction’ has not been declared
+  209 |         || CompiledInlineAction::present(span)) return false;
+      |            ^~~~~~~~~~~~~~~~~~~~
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/tests/HeadingBridge13Test.cpp: In function ‘bool After::ordinaryLayoutWhitespaceSpan(const QJsonObject&, bool)’:
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/tests/HeadingBridge13Test.cpp:500:12: error: ‘CompiledInlineAction’ has not been declared
+  500 |         || CompiledInlineAction::present(span)) return false;
+      |            ^~~~~~~~~~~~~~~~~~~~
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/tests/HeadingBridge13Test.cpp: In function ‘int main(int, char**)’:
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/tests/HeadingBridge13Test.cpp:878:15: error: inconsistent deduction for ‘auto’: ‘const QList<Before::HeadingDestination>’ and then ‘const QList<After::HeadingDestination>’
+  878 |         const auto before=Before::headingDestinations(valid),after=After::headingDestinations(valid);
+      |               ^~~~
