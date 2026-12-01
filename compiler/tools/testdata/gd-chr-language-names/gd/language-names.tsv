@@ -1,0 +1,5141 @@
+# wikidict-language-names-v1
+# wiki	gdwiktionary
+# dump-date	20261001
+# content-language	gd
+C	gd	all	1508
+N	gd	all	aa	Afar
+N	gd	all	aae	Arbëresh
+N	gd	all	ab	Abchasais
+N	gd	all	abe	Western Abenaki
+N	gd	all	abq	Abaza
+N	gd	all	abq-latn	Abaza
+N	gd	all	abr	Abron
+N	gd	all	abs	Ambonese Malay
+N	gd	all	abu	Abure
+N	gd	all	ace	Basa Acèh
+N	gd	all	acf	Saint Lucian Creole
+N	gd	all	ach	Acoli
+N	gd	all	acm	Iraqi Arabic
+N	gd	all	ada	Adangme
+N	gd	all	adg	Andegerebinha
+N	gd	all	adj	Adjukru
+N	gd	all	ady	Adyghe
+N	gd	all	ady-cyrl	Adyghe (Cyrillic script)
+N	gd	all	ady-latn	Adyghe (Latin script)
+N	gd	all	ae	Avestanais
+N	gd	all	aeb	Arabais Thuiniseach
+N	gd	all	aeb-arab	Tunisian Arabic (Arabic script)
+N	gd	all	aeb-latn	Tunisian Arabic (Latin script)
+N	gd	all	aec	Saʽidi Arabic
+N	gd	all	aee	Northeast Pashai
+N	gd	all	aer	Eastern Arrernte
+N	gd	all	af	Afraganais
+N	gd	all	afa	Afroasiatic languages
+N	gd	all	afh	Afrihili
+N	gd	all	agq	Aghem
+N	gd	all	aha	Ahanta
+N	gd	all	ahr	Ahirani
+N	gd	all	aig	Antiguan and Barbudan Creole English
+N	gd	all	aii	Assyrian Neo-Aramaic
+N	gd	all	ain	Ainu
+N	gd	all	ajg	Ajagbe
+N	gd	all	ajp	South Levantine Arabic
+N	gd	all	ajp-arab	South Levantine Arabic (Arabic script)
+N	gd	all	ajp-latn	South Levantine Arabic (Latin script)
+N	gd	all	ak	Akan
+N	gd	all	akb	Batak Angkola
+N	gd	all	akk	Acadais
+N	gd	all	akk-latn	Akkadian (Latin script)
+N	gd	all	akk-xsux	Akkadian (Cuneiform script)
+N	gd	all	akz	Alabama
+N	gd	all	alc	Kawésqar
+N	gd	all	ale	Aleutais
+N	gd	all	ale-cyrl	Aleut (Cyrillic script)
+N	gd	all	alg	Algonquian languages
+N	gd	all	aln	Albàinis Ghegeach
+N	gd	all	alq	Algonquin
+N	gd	all	als	Alemannic
+N	gd	all	alt	Altais Dheasach
+N	gd	all	aly	Alyawarr
+N	gd	all	am	Amtharais
+N	gd	all	ami	Amis
+N	gd	all	amx	Anmatyerre
+N	gd	all	an	Aragonais
+N	gd	all	ane	Xârâcùù
+N	gd	all	ang	Seann-Bheurla
+N	gd	all	ann	Obolo
+N	gd	all	anp	Angika
+N	gd	all	apa	Southern Athabaskan
+N	gd	all	apc	Arabais Levantach
+N	gd	all	apc-arab	Levantine Arabic (Arabic script)
+N	gd	all	apc-latn	Levantine Arabic (Latin script)
+N	gd	all	apw	Western Apache
+N	gd	all	ar	Arabais
+N	gd	all	ar-001	Nuadh-Arabais Stannardach
+N	gd	all	arc	Aramais
+N	gd	all	are	Western Arrarnta
+N	gd	all	arn	Mapudungun
+N	gd	all	aro	Araona
+N	gd	all	arp	Arapaho
+N	gd	all	arq	Arabais Aildireach
+N	gd	all	ars	Arabais Najdi
+N	gd	all	art	constructed languages
+N	gd	all	arw	Arawak
+N	gd	all	ary	Arabais Mhorocach
+N	gd	all	ary-arab	Moroccan Arabic (Arabic script)
+N	gd	all	ary-latn	Moroccan Arabic (Latin script)
+N	gd	all	arz	Arabais Èipheiteach
+N	gd	all	as	Asamais
+N	gd	all	asa	Asu
+N	gd	all	ase	Cainnt-shanais na h-Aimeireaga
+N	gd	all	ast	Astùrais
+N	gd	all	ath	Athabaskan languages
+N	gd	all	ati	Attié
+N	gd	all	atj	Atikamekw
+N	gd	all	atv	Northern Altai
+N	gd	all	aus	Australian Aboriginal languages
+N	gd	all	av	Avarais
+N	gd	all	avi	Avikam
+N	gd	all	avk	Kotava
+N	gd	all	awa	Awadhi
+N	gd	all	axe	Ayerrerenge
+N	gd	all	axl	Lower Southern Aranda
+N	gd	all	ay	Aymara
+N	gd	all	ayh	Hadhrami Arabic
+N	gd	all	ayz	Maybrat
+N	gd	all	az	Asarbaideànais
+N	gd	all	az-arab	Azerbaijani (Arabic script)
+N	gd	all	az-cyrl	Azerbaijani (Cyrillic script)
+N	gd	all	az-latn	Azerbaijani (Latin script)
+N	gd	all	azb	South Azerbaijani
+N	gd	all	azj	North Azerbaijani
+N	gd	all	ba	Bashkir
+N	gd	all	bad	Banda languages
+N	gd	all	bag	Tuki
+N	gd	all	bai	Bamileke languages
+N	gd	all	bal	Baluchì
+N	gd	all	bal-latn	Baluchi (Latin script)
+N	gd	all	ban	Cànan Bali
+N	gd	all	ban-bali	Balinese (Balinese script)
+N	gd	all	bar	Bavarian
+N	gd	all	bas	Basaa
+N	gd	all	bat	Baltic languages
+N	gd	all	bat-smg	Samogitian
+N	gd	all	bax	Bamun
+N	gd	all	bbc	Batak Toba
+N	gd	all	bbc-batk	Batak Toba (Batak script)
+N	gd	all	bbc-latn	Batak Toba (Latin script)
+N	gd	all	bbj	Ghomala
+N	gd	all	bcc	Southern Balochi
+N	gd	all	bci	Baoulé
+N	gd	all	bcl	Central Bikol
+N	gd	all	bdr	West Coast Bajau
+N	gd	all	be	Bealaruisis
+N	gd	all	be-tarask	Belarusian (Taraškievica orthography)
+N	gd	all	be-x-old	Belarusian (Taraškievica orthography)
+N	gd	all	bej	Beja
+N	gd	all	bem	Bemba
+N	gd	all	ber	Berber languages
+N	gd	all	bew	Betawi
+N	gd	all	bez	Bena
+N	gd	all	bfa	Bari
+N	gd	all	bfd	Bafut
+N	gd	all	bfi	British Sign Language
+N	gd	all	bfq	Badaga
+N	gd	all	bft	Balti
+N	gd	all	bft-tibt	Balti (Tibetan script)
+N	gd	all	bfw	Bonda
+N	gd	all	bfz	Mahasu Pahari
+N	gd	all	bfz-deva	Mahasu Pahari (Devanagari script)
+N	gd	all	bfz-takr	Mahasu Pahari (Takri script)
+N	gd	all	bg	Bulgarais
+N	gd	all	bgc	Haryanvi
+N	gd	all	bgc-arab	Haryanvi (Arabic script)
+N	gd	all	bgc-deva	Haryanvi (Devanagari script)
+N	gd	all	bgn	Balochi Shiarach
+N	gd	all	bgp	Eastern Balochi
+N	gd	all	bgq	Bagri
+N	gd	all	bgq-arab	Bagri (Arabic script)
+N	gd	all	bgq-deva	Bagri (Devanagari script)
+N	gd	all	bh	Bhojpuri
+N	gd	all	bha	Bharia
+N	gd	all	bhd	Bhadrawahi
+N	gd	all	bhd-deva	Bhadrawahi (Devanagari script)
+N	gd	all	bhd-takr	Bhadrawahi (Takri script)
+N	gd	all	bho	Bhojpuri
+N	gd	all	bi	Bislama
+N	gd	all	bik	Bikol
+N	gd	all	bin	Edo
+N	gd	all	bjj	Kannauji
+N	gd	all	bjn	Banjar
+N	gd	all	bkc	Baka
+N	gd	all	bkh	Bakoko
+N	gd	all	bkm	Kom
+N	gd	all	bkn	Bukitan
+N	gd	all	bla	Siksika
+N	gd	all	blc	Nuxalk
+N	gd	all	blk	Pa'O
+N	gd	all	blo	Anii
+N	gd	all	blt	Tai Dam
+N	gd	all	bm	Bambara
+N	gd	all	bn	Bangla
+N	gd	all	bn-sylo	Bangla (Sylheti Nagri script)
+N	gd	all	bnb	Bookan
+N	gd	all	bnn	Bunun
+N	gd	all	bnt	Bantu languages
+N	gd	all	bny	Bintulu
+N	gd	all	bo	Tibeitis
+N	gd	all	bol	Bole
+N	gd	all	bom	Berom
+N	gd	all	bpy	Bishnupriya
+N	gd	all	bqi	Bakhtiari
+N	gd	all	bqz	Mka'a
+N	gd	all	br	Breatnais
+N	gd	all	bra	Braj
+N	gd	all	brh	Brahui
+N	gd	all	brh-arab	Brahui (Arabic script)
+N	gd	all	brh-latn	Brahui (Latin script)
+N	gd	all	brx	Bodo
+N	gd	all	bs	Bosnais
+N	gd	all	bse	Wushi
+N	gd	all	bsk	Burushaski
+N	gd	all	bss	Akoose
+N	gd	all	btd	Batak Dairi
+N	gd	all	bth	Biatah
+N	gd	all	btk	Batak languages
+N	gd	all	btm	Batak Mandailing
+N	gd	all	bto	Rinconada Bikol
+N	gd	all	bts	Batak Simalungun
+N	gd	all	btx	Batak Karo
+N	gd	all	btz	Batak Alas-Kluet
+N	gd	all	bua	Buriat
+N	gd	all	bug	Cànan nam Bugis
+N	gd	all	bug-bugi	Buginese (Buginese script)
+N	gd	all	bum	Bulu
+N	gd	all	bvb	Bube
+N	gd	all	bwr	Bura-Pabir
+N	gd	all	bxr	Russia Buriat
+N	gd	all	byn	Blin
+N	gd	all	byv	Medumba
+N	gd	all	bzj	Belize Kriol
+N	gd	all	bzs	Brazilian Sign Language
+N	gd	all	ca	Catalanais
+N	gd	all	cad	Caddo
+N	gd	all	cai	Mesoamerican languages
+N	gd	all	cak	Kaqchikel
+N	gd	all	cal	Carolinian
+N	gd	all	car	Carib
+N	gd	all	cau	Caucasian languages
+N	gd	all	cay	Cayuga
+N	gd	all	cbk	Chavacano
+N	gd	all	cbk-zam	Chavacano
+N	gd	all	cch	Atsam
+N	gd	all	ccp	Chakma
+N	gd	all	ccp-beng	Chakma (Bengali script)
+N	gd	all	cdo	Mindong
+N	gd	all	cdo-hani	Mindong (Han script)
+N	gd	all	cdo-hant	Mindong (Traditional Han script)
+N	gd	all	cdo-latn	Mindong (Latin script)
+N	gd	all	cdz-beng	Koda (Bengali script)
+N	gd	all	ce	Deideanais
+N	gd	all	ceb	Cebuano
+N	gd	all	cel	Celtic languages
+N	gd	all	cgg	Chiga
+N	gd	all	ch	Chamorro
+N	gd	all	chb	Chibcha
+N	gd	all	chg	Chagatai
+N	gd	all	chk	Cànan Chuuk
+N	gd	all	chm	Mari
+N	gd	all	chn	Chinuk Wawa
+N	gd	all	cho	Choctaw
+N	gd	all	chp	Chipewyan
+N	gd	all	chr	Cherokee
+N	gd	all	chy	Cheyenne
+N	gd	all	cic	Chickasaw
+N	gd	all	ciw	Chippewa
+N	gd	all	cja	Western Cham
+N	gd	all	cja-arab	Western Cham (Arabic script)
+N	gd	all	cja-cham	Western Cham (Cham script)
+N	gd	all	cja-latn	Western Cham (Latin script)
+N	gd	all	cjm	Eastern Cham
+N	gd	all	cjm-arab	Eastern Cham (Arabic script)
+N	gd	all	cjm-cham	Eastern Cham (Cham script)
+N	gd	all	cjm-latn	Eastern Cham (Latin script)
+N	gd	all	cjy	Jin
+N	gd	all	cjy-hans	Jin (Simplified Han script)
+N	gd	all	cjy-hant	Jin (Traditional Han script)
+N	gd	all	ckb	Cùrdais Mheadhanach
+N	gd	all	ckb-arab	Central Kurdish (Arabic script)
+N	gd	all	ckb-latn	Central Kurdish (Latin script)
+N	gd	all	cko	Anufo
+N	gd	all	ckt	Chukchi
+N	gd	all	ckv	Kavalan
+N	gd	all	clc	Chilcotin
+N	gd	all	cmc	Chamic languages
+N	gd	all	cmg	Classical Mongolian
+N	gd	all	cmn-latn-cn-pinyin	Mandarin (Latin script, China, Hanyu Pinyin)
+N	gd	all	cmn-latn-tw-pinyin	Mandarin (Latin script, Taiwan, Hanyu Pinyin)
+N	gd	all	cmn-latn-tw-tongyong	Mandarin (Latin script, Taiwan, Tongyong Pinyin)
+N	gd	all	cmn-latn-tw-wadegile	Mandarin (Latin script, Taiwan, Wade-Giles romanization)
+N	gd	all	cnh	Hakha-Chin
+N	gd	all	cnr	Montenegrin
+N	gd	all	cnr-cyrl	Montenegrin (Cyrillic script)
+N	gd	all	cnr-latn	Montenegrin (Latin script)
+N	gd	all	cnx	Middle Cornish
+N	gd	all	co	Corsais
+N	gd	all	coa	Cocos Malay
+N	gd	all	cop	Coptais
+N	gd	all	cpe	English-based creole languages
+N	gd	all	cpf	French-based creole languages
+N	gd	all	cpp	Portuguese-based creole languages
+N	gd	all	cps	Capiznon
+N	gd	all	cpx	Puxian
+N	gd	all	cpx-hans	Puxian (Simplified Han script)
+N	gd	all	cpx-hant	Puxian (Traditional Han script)
+N	gd	all	cpx-latn	Puxian (Latin script)
+N	gd	all	cr	Cree
+N	gd	all	cr-cans	Cree (Canadian Aboriginal syllabics)
+N	gd	all	cr-latn	Cree (Latin script)
+N	gd	all	crb	Island Carib
+N	gd	all	crg	Michif
+N	gd	all	crh	Turcais Chriomach
+N	gd	all	crh-cyrl	Crimean Tatar (Cyrillic script)
+N	gd	all	crh-latn	Crimean Tatar (Latin script)
+N	gd	all	crh-ro	Dobrujan Tatar
+N	gd	all	crj	Cree Ear-dheasach
+N	gd	all	crk	Cree nam Machair
+N	gd	all	crl	Cree Ear-thuathach
+N	gd	all	crm	Moose Cree
+N	gd	all	crp	creoles and pidgins
+N	gd	all	crr	Algonquianais Charolina
+N	gd	all	crs	Seiseallais
+N	gd	all	cs	Seicis
+N	gd	all	csb	Caisiubais
+N	gd	all	csw	Omushkego
+N	gd	all	ctg	Chittagonian
+N	gd	all	cu	Slàbhais na h-Eaglaise
+N	gd	all	cus	Cushitic languages
+N	gd	all	cv	Chuvash
+N	gd	all	cy	Cuimris
+N	gd	all	da	Danmhairgis
+N	gd	all	dag	Dagbani
+N	gd	all	dak	Dakota
+N	gd	all	dar	Dargwa
+N	gd	all	dav	Taita
+N	gd	all	day	Land Dayak languages
+N	gd	all	dbj	Idaʼan
+N	gd	all	ddn	Dendi
+N	gd	all	de	Gearmailtis
+N	gd	all	de-1901	German (traditional orthography)
+N	gd	all	de-at	Gearmailtis na h-Ostaire
+N	gd	all	de-ch	Àrd-Ghearmailtis na h-Eilbheise
+N	gd	all	de-formal	German (formal address)
+N	gd	all	del	Delaware
+N	gd	all	den	Slavey
+N	gd	all	dga	Southern Dagaare
+N	gd	all	dgr	Dogrib
+N	gd	all	din	Dinka
+N	gd	all	diq	Dimli
+N	gd	all	dje	Zarma
+N	gd	all	djk	Ndyuka
+N	gd	all	dkr	Kuijau
+N	gd	all	dlg	Dolgan
+N	gd	all	dmg	Upper Kinabatangan
+N	gd	all	dmv	Dumpas
+N	gd	all	doi	Dogri
+N	gd	all	doi-arab	Dogri (Arabic script)
+N	gd	all	doi-deva	Dogri (Devanagari script)
+N	gd	all	doi-dogr	Dogri (Dogra script)
+N	gd	all	dpp	Papar
+N	gd	all	dra	Dravidian languages
+N	gd	all	drg	Rungus
+N	gd	all	dro	Daro-Matu
+N	gd	all	dru	Rukai
+N	gd	all	dsb	Sòrbais Ìochdarach
+N	gd	all	dso	Desiya
+N	gd	all	dtb	Eastern Kadazan
+N	gd	all	dtp	Dusun Mheadhanach
+N	gd	all	dtr	Lotud
+N	gd	all	dty	Doteli
+N	gd	all	dua	Duala
+N	gd	all	duf	Dumbea
+N	gd	all	dum	Meadhan-Dhuitsis
+N	gd	all	dv	Divehi
+N	gd	all	dyo	Jola-Fonyi
+N	gd	all	dyu	Dyula
+N	gd	all	dz	Dzongkha
+N	gd	all	dzg	Dazaga
+N	gd	all	ebu	Embu
+N	gd	all	ee	Ewe
+N	gd	all	efi	Efik
+N	gd	all	egl	Emilian
+N	gd	all	egy	Èipheitis Àrsaidh
+N	gd	all	eka	Ekajuk
+N	gd	all	ekp	Ekpeye
+N	gd	all	el	Greugais
+N	gd	all	el-cy	Cypriot Greek
+N	gd	all	elm	Eleme
+N	gd	all	elx	Elamais
+N	gd	all	eme	Emerillon
+N	gd	all	eml	Emiliano-Romagnolo
+N	gd	all	en	Beurla
+N	gd	all	en-au	Beurla Astràilia
+N	gd	all	en-ca	Beurla Chanada
+N	gd	all	en-dsrt	English (Deseret script)
+N	gd	all	en-emodeng	Early Modern English
+N	gd	all	en-gb	Beurla Bhreatainn
+N	gd	all	en-in	Indian English
+N	gd	all	en-jm	Jamaican English
+N	gd	all	en-nz	New Zealand English
+N	gd	all	en-shaw	English (Shavian script)
+N	gd	all	en-simple	Simple English
+N	gd	all	en-uk	British English
+N	gd	all	en-us	Beurla na h-Aimeireaga
+N	gd	all	en-x-piglatin	Pig Latin
+N	gd	all	enm	Meadhan-Bheurla
+N	gd	all	eo	Esperanto
+N	gd	all	eo-hsistemo	Esperanto (h-system orthography)
+N	gd	all	eo-shaw	Esperanto (Shavian script)
+N	gd	all	eo-xsistemo	Esperanto (x-system orthography)
+N	gd	all	es	Spàinntis
+N	gd	all	es-419	Spàinntis na h-Aimeireaga Laidinneach
+N	gd	all	es-es	Spàinntis Eòrpach
+N	gd	all	es-formal	Spanish (formal address)
+N	gd	all	es-mx	Spàinntis Mheagsagach
+N	gd	all	es-ni	Spanish (Nicaragua)
+N	gd	all	ess	Central Siberian Yupik
+N	gd	all	esu	Yupik Mheadhanach
+N	gd	all	et	Eastoinis
+N	gd	all	eto	Eton
+N	gd	all	ett	Etruscan
+N	gd	all	etu	Ejagham
+N	gd	all	eu	Basgais
+N	gd	all	evn	Evenki
+N	gd	all	evn-cyrl	Evenki (Cyrillic script)
+N	gd	all	evn-latn	Evenki (Latin script)
+N	gd	all	evn-mong	Evenki (Mongolian script)
+N	gd	all	ewo	Ewondo
+N	gd	all	ext	Cànan na h-Extremadura
+N	gd	all	eya	Eyak
+N	gd	all	fa	Peirsis
+N	gd	all	fa-034	Persian (South Asia)
+N	gd	all	fa-af	Dari
+N	gd	all	fab	Annobonese Creole
+N	gd	all	fan	Fang
+N	gd	all	fat	Fanti
+N	gd	all	fax	Fala
+N	gd	all	fay	Kuhmareyi
+N	gd	all	ff	Fulah
+N	gd	all	fi	Fionnlannais
+N	gd	all	fil	Filipinis
+N	gd	all	fit	Meänkieli
+N	gd	all	fiu	Finno-Ugric languages
+N	gd	all	fiu-vro	Võro
+N	gd	all	fj	Fìdis
+N	gd	all	fkv	Kvensk
+N	gd	all	fmp	Fe'Fe'
+N	gd	all	fo	Fàrothais
+N	gd	all	fon	Fon
+N	gd	all	fos	Siraya
+N	gd	all	fr	Fraingis
+N	gd	all	fr-be	Belgian French
+N	gd	all	fr-ca	Fraingis Chanada
+N	gd	all	fr-ch	Fraingis Eilbheiseach
+N	gd	all	frc	Fraingis nan Cajun
+N	gd	all	frk	Frankish
+N	gd	all	frm	Meadhan-Fhraingis
+N	gd	all	fro	Seann-Fhraingis
+N	gd	all	frp	Arpitan
+N	gd	all	frr	Frìoslannais Thuathach
+N	gd	all	frs	Frìoslannais Earach
+N	gd	all	fsl	French Sign Language
+N	gd	all	fud	Futunan
+N	gd	all	fuf	Pular
+N	gd	all	fur	Friùilis
+N	gd	all	fvr	Fur
+N	gd	all	fy	Frìoslannais Shiarach
+N	gd	all	ga	Gaeilge
+N	gd	all	gaa	Ga
+N	gd	all	gag	Gagauz
+N	gd	all	gah	Alekano
+N	gd	all	gan	Gan
+N	gd	all	gan-hans	Gan (Simplified Han script)
+N	gd	all	gan-hant	Gan (Traditional Han script)
+N	gd	all	gay	Gayo
+N	gd	all	gba	Gbaya
+N	gd	all	gbb	Kaytetye
+N	gd	all	gbk	Gaddi
+N	gd	all	gbk-deva	Gaddi (Devanagari script)
+N	gd	all	gbk-takr	Gaddi (Takri script)
+N	gd	all	gbm	Garhwali
+N	gd	all	gbz	Dari Zoroastrach
+N	gd	all	gcf	Guadeloupean Creole
+N	gd	all	gcr	Guianan Creole
+N	gd	all	gd	Gàidhlig
+N	gd	all	gdo	Godoberi
+N	gd	all	gem	Germanic languages
+N	gd	all	gez	Ge’ez
+N	gd	all	gil	Ciribeasais
+N	gd	all	gju	Gujari
+N	gd	all	gju-arab	Gujari (Arabic script)
+N	gd	all	gju-deva	Gujari (Devanagari script)
+N	gd	all	gl	Gailìsis
+N	gd	all	gld	Nanai
+N	gd	all	glh	Northwest Pashai
+N	gd	all	glk	Gilaki
+N	gd	all	gmh	Meadhan-Àrd-Gearmailtis
+N	gd	all	gml	Middle Low German
+N	gd	all	gmy	Mycenaean Greek
+N	gd	all	gn	Guaraní
+N	gd	all	gnq	Ganaʼ
+N	gd	all	goh	Seann-Àrd-Gearmailtis
+N	gd	all	gom	Goan Konkani
+N	gd	all	gom-deva	Goan Konkani (Devanagari script)
+N	gd	all	gom-latn	Goan Konkani (Latin script)
+N	gd	all	gon	Gondi
+N	gd	all	gor	Gorontalo
+N	gd	all	got	Gotais
+N	gd	all	gpe	Ghanaian Pidgin
+N	gd	all	grb	Grebo
+N	gd	all	grc	Greugais Àrsaidh
+N	gd	all	gsg	German Sign Language
+N	gd	all	gsw	Gearmailtis Eilbheiseach
+N	gd	all	gsw-fr	Alsatian
+N	gd	all	gu	Gujarati
+N	gd	all	guc	Wayuu
+N	gd	all	gum	Guambiano
+N	gd	all	gur	Frafra
+N	gd	all	guw	Gun
+N	gd	all	guz	Gusii
+N	gd	all	gv	Gaelg
+N	gd	all	gwi	Gwichʼin
+N	gd	all	gya	Gbaya
+N	gd	all	ha	Hausa
+N	gd	all	ha-arab	Hausa (Arabic script)
+N	gd	all	ha-latn	Hausa (Latin script)
+N	gd	all	ha-ne	Hausa (Niger)
+N	gd	all	hac	Gurani
+N	gd	all	hai	Haida
+N	gd	all	hak	Hakka
+N	gd	all	hak-hans	Hakka (Simplified Han script)
+N	gd	all	hak-hant	Hakka (Traditional Han script)
+N	gd	all	hak-latn	Hakka (Latin script)
+N	gd	all	hav	Havu
+N	gd	all	haw	Cànan Hawai’i
+N	gd	all	hax	Haida Dheasach
+N	gd	all	haz	Hazaragi
+N	gd	all	hbo	Biblical Hebrew
+N	gd	all	he	Eabhra
+N	gd	all	hea	Northern Qiandong Miao
+N	gd	all	hi	Hindis
+N	gd	all	hi-kthi	Hindi (Kaithi script)
+N	gd	all	hi-latn	Hindi (Latin)
+N	gd	all	hif	Hindis Fhìditheach
+N	gd	all	hif-deva	Fiji Hindi (Devanagari script)
+N	gd	all	hif-latn	Fiji Hindi (Latin script)
+N	gd	all	hil	Hiligaynon
+N	gd	all	him	Western Pahari
+N	gd	all	hit	Cànan Het
+N	gd	all	hit-latn	Hittite (Latin script)
+N	gd	all	hit-xsux	Hittite (Cuneiform script)
+N	gd	all	hke	Hunde
+N	gd	all	hmn	Hmong
+N	gd	all	hne	Chhattisgarhi
+N	gd	all	hnj	Hmong Njua
+N	gd	all	hno	Northern Hindko
+N	gd	all	ho	Hiri Motu
+N	gd	all	hoc	Ho
+N	gd	all	hoc-latn	Ho (Latin script)
+N	gd	all	hr	Cròthaisis
+N	gd	all	hr-glag	Croatian (Glagolitic script)
+N	gd	all	hrx	Hunsrik
+N	gd	all	hsb	Sòrbais Uachdarach
+N	gd	all	hsn	Xiang
+N	gd	all	hsn-hans	Xiang (Simplified Han script)
+N	gd	all	hsn-hant	Xiang (Traditional Han script)
+N	gd	all	ht	Crìtheol Haidhti
+N	gd	all	hts	Hadza
+N	gd	all	hu	Ungairis
+N	gd	all	hu-formal	Hungarian (formal address)
+N	gd	all	hup	Hupa
+N	gd	all	hur	Halkomelem
+N	gd	all	hy	Airmeinis
+N	gd	all	hyw	Western Armenian
+N	gd	all	hz	Herero
+N	gd	all	ia	Interlingua
+N	gd	all	iba	Iban
+N	gd	all	ibb	Ibibio
+N	gd	all	id	Innd-Innsis
+N	gd	all	ie	Interlingue
+N	gd	all	ifu	Mayoyao Ifugao
+N	gd	all	ig	Igbo
+N	gd	all	igb	Ebira
+N	gd	all	igl	Igala
+N	gd	all	ii	Yi Sichuan
+N	gd	all	ijo	Ijaw languages
+N	gd	all	ik	Inupiaq
+N	gd	all	ike-cans	Eastern Canadian Inuktitut (Aboriginal syllabics)
+N	gd	all	ike-latn	Eastern Canadian Inuktitut (Latin script)
+N	gd	all	ikt	Inuktitut Shiarach Chanada
+N	gd	all	ilo	Iloko
+N	gd	all	inc	Indo-Aryan languages
+N	gd	all	ine	Indo-European languages
+N	gd	all	inh	Ingush
+N	gd	all	io	Ido
+N	gd	all	ira	Iranian languages
+N	gd	all	iro	Iroquoian languages
+N	gd	all	is	Innis Tìlis
+N	gd	all	ish	Esan
+N	gd	all	isk-arab	Ishkashimi (Arabic script)
+N	gd	all	isk-cyrl	Ishkashimi (Cyrillic script)
+N	gd	all	isk-latn	Ishkashimi (Latin script)
+N	gd	all	ist	Istriot
+N	gd	all	isu	Isu
+N	gd	all	isv	Interslavic
+N	gd	all	isv-cyrl	Interslavic (Cyrillic script)
+N	gd	all	isv-latn	Interslavic (Latin script)
+N	gd	all	it	Eadailtis
+N	gd	all	iu	Inuktitut
+N	gd	all	ivb	Ibatan
+N	gd	all	izh	Ingrian
+N	gd	all	izr	Izere
+N	gd	all	ja	Seapanais
+N	gd	all	ja-hani	Japanese (Kanji script)
+N	gd	all	ja-hira	Japanese (Hiragana script)
+N	gd	all	ja-hrkt	Japanese (Kana script)
+N	gd	all	ja-kana	Japanese (Katakana script)
+N	gd	all	jac	Popti'
+N	gd	all	jak	Jakun
+N	gd	all	jam	Beurla Crìtheolach Diameuga
+N	gd	all	jax	Jambi Malay
+N	gd	all	jbo	Lojban
+N	gd	all	jdt	Judeo-Tat
+N	gd	all	jdt-cyrl	Judeo-Tat (Cyrillic script)
+N	gd	all	jgo	Ngomba
+N	gd	all	jje	Jeju
+N	gd	all	jmc	Machame
+N	gd	all	jpr	Peirsis Iùdhach
+N	gd	all	jrb	Arabais Iùdhach
+N	gd	all	juk	Wapan
+N	gd	all	jut	Jutish
+N	gd	all	jv	Deàbhanais
+N	gd	all	jv-java	Javanese (Javanese script)
+N	gd	all	ka	Cairtbheilis
+N	gd	all	kaa	Kara-Kalpak
+N	gd	all	kab	Kabyle
+N	gd	all	kac	Kachin
+N	gd	all	kag	Kajaman
+N	gd	all	kai	Karekare
+N	gd	all	kaj	Jju
+N	gd	all	kam	Kamba
+N	gd	all	kar	Karenic languages
+N	gd	all	kaw	Kawi
+N	gd	all	kbd	Cabardais
+N	gd	all	kbd-cyrl	Kabardian (Cyrillic script)
+N	gd	all	kbd-latn	Kabardian (Latin script)
+N	gd	all	kbl	Kanembu
+N	gd	all	kbo	Keliko
+N	gd	all	kbp	Kabiye
+N	gd	all	kcg	Tyap
+N	gd	all	kck	Kalanga
+N	gd	all	kde	Makonde
+N	gd	all	kea	Kabuverdianu
+N	gd	all	kek	Qʼeqchiʼ
+N	gd	all	ken	Kenyang
+N	gd	all	ker	Kera
+N	gd	all	kfo	Koro
+N	gd	all	kfr	Kutchi
+N	gd	all	kfx	Kullui
+N	gd	all	kfx-deva	Kullui (Devanagari script)
+N	gd	all	kfx-takr	Kullui (Takri script)
+N	gd	all	kg	Kongo
+N	gd	all	kge	Komering
+N	gd	all	kge-arab	Komering (Arabic script)
+N	gd	all	kgg	Kusunda
+N	gd	all	kgp	Kaingang
+N	gd	all	kha	Khasi
+N	gd	all	khi	Khoisan languages
+N	gd	all	kho	Cànan Khotan
+N	gd	all	khq	Koyra Chiini
+N	gd	all	khw	Khowar
+N	gd	all	ki	Kikuyu
+N	gd	all	kip	Sheshi Kham
+N	gd	all	kiu	Kirmanjki
+N	gd	all	kix	Khiamniungan Naga
+N	gd	all	kj	Kuanyama
+N	gd	all	kjh	Khakas
+N	gd	all	kjp	Eastern Pwo
+N	gd	all	kk	Casachais
+N	gd	all	kk-arab	Kazakh (Arabic script)
+N	gd	all	kk-cn	Kazakh (China)
+N	gd	all	kk-cyrl	Kazakh (Cyrillic script)
+N	gd	all	kk-kz	Kazakh (Kazakhstan)
+N	gd	all	kk-latn	Kazakh (Latin script)
+N	gd	all	kk-tr	Kazakh (Turkey)
+N	gd	all	kkj	Kako
+N	gd	all	kl	Kalaallisut
+N	gd	all	kld	Gamilaraay
+N	gd	all	kln	Kalenjin
+N	gd	all	kls	Kalasha
+N	gd	all	kls-arab	Kalasha (Arabic script)
+N	gd	all	kls-latn	Kalasha (Latin script)
+N	gd	all	km	Cmèar
+N	gd	all	kmb	Kimbundu
+N	gd	all	kmr	Northern Kurdish
+N	gd	all	kmr-arab	Northern Kurdish (Arabic script)
+N	gd	all	kmr-latn	Northern Kurdish (Latin script)
+N	gd	all	kmz	Khorasani Turkic
+N	gd	all	kn	Kannada
+N	gd	all	knc	Central Kanuri
+N	gd	all	kne	Kankanaey
+N	gd	all	knn	Maharashtrian Konkani
+N	gd	all	knq	Kintaq
+N	gd	all	ko	Coirèanais
+N	gd	all	ko-cn	Korean (China)
+N	gd	all	ko-hani	Korean (Hanja script)
+N	gd	all	ko-kore	Korean (mixed script)
+N	gd	all	ko-kp	Korean (North Korea)
+N	gd	all	ko-kr	Korean (South Korea)
+N	gd	all	koi	Komi-Permyak
+N	gd	all	kok	Konkani
+N	gd	all	kos	Kosraean
+N	gd	all	koy	Koyukon
+N	gd	all	kpe	Kpelle
+N	gd	all	kqr	Kimaragang
+N	gd	all	kqt	Klias River Kadazan
+N	gd	all	kqv	Okolod
+N	gd	all	kr	Kanuri
+N	gd	all	krc	Karachay-Balkar
+N	gd	all	kri	Krio
+N	gd	all	krj	Kinaray-a
+N	gd	all	krl	Cairealais
+N	gd	all	kro	Kru languages
+N	gd	all	kru	Kurukh
+N	gd	all	ks	Caismiris
+N	gd	all	ks-arab	Kashmiri (Arabic script)
+N	gd	all	ks-deva	Kashmiri (Devanagari script)
+N	gd	all	ksb	Shambala
+N	gd	all	ksf	Bafia
+N	gd	all	ksh	Gearmailtis Chologne
+N	gd	all	ksw	S'gaw Karen
+N	gd	all	ksy-beng	Kharia Thar (Bengali script)
+N	gd	all	ku	Cùrdais
+N	gd	all	ku-arab	Kurdish (Arabic script)
+N	gd	all	ku-latn	Kurdish (Latin script)
+N	gd	all	kum	Kumyk
+N	gd	all	kus	Kusaal
+N	gd	all	kut	Kutenai
+N	gd	all	kv	Komi
+N	gd	all	kve	Kalabakan
+N	gd	all	kw	Còrnais
+N	gd	all	kwk	Kwakʼwala
+N	gd	all	kxd	Brunei Malay
+N	gd	all	kxi	Keningau Murut
+N	gd	all	kxn	Kanowit
+N	gd	all	kxv	Kuvi
+N	gd	all	ky	Cìorgasais
+N	gd	all	kyw-beng	Kurmali (Bengali script)
+N	gd	all	kyw-deva	Kurmali (Devanagari script)
+N	gd	all	la	Laideann
+N	gd	all	lad	Ladino
+N	gd	all	lad-hebr	Ladino (Hebrew script)
+N	gd	all	lad-latn	Ladino (Latin script)
+N	gd	all	lag	Langi
+N	gd	all	lah	Lahnda
+N	gd	all	laj	Lango
+N	gd	all	lam	Lamba
+N	gd	all	lb	Lugsamburgais
+N	gd	all	lbe	Lak
+N	gd	all	lcm	Tungag
+N	gd	all	ldn	Láadan
+N	gd	all	lem	Nomaande
+N	gd	all	lez	Leasgais
+N	gd	all	lfn	Lingua Franca Nova
+N	gd	all	lg	Ganda
+N	gd	all	li	Cànan Limburg
+N	gd	all	li-be	Belgian Limburgish
+N	gd	all	li-nl	Dutch Limburgish
+N	gd	all	lij	Liogùrais
+N	gd	all	lij-mc	Monégasque
+N	gd	all	lil	Lillooet
+N	gd	all	liv	Livonian
+N	gd	all	ljp	Lampung Api
+N	gd	all	lki	Laki
+N	gd	all	lkt	Lakhóta
+N	gd	all	lld	Ladainis
+N	gd	all	lmn	Lambadi
+N	gd	all	lmn-deva	Lambadi (Devanagari script)
+N	gd	all	lmn-knda	Lambadi (Kannada script)
+N	gd	all	lmn-taml	Lambadi (Tamil script)
+N	gd	all	lmn-telu	Lambadi (Telugu script)
+N	gd	all	lmo	Lombardais
+N	gd	all	ln	Lingala
+N	gd	all	lns	Lamnso'
+N	gd	all	lo	Làtho
+N	gd	all	lol	Mongo
+N	gd	all	lom	Loma
+N	gd	all	lou	Crìtheol Louisiana
+N	gd	all	loz	Lozi
+N	gd	all	lrc	Luri Thuathach
+N	gd	all	lsm	Saamia
+N	gd	all	lt	Liotuainis
+N	gd	all	ltg	Latgailis
+N	gd	all	lu	Luba-Katanga
+N	gd	all	lua	Luba-Lulua
+N	gd	all	lud	Ludic
+N	gd	all	lui	Luiseño
+N	gd	all	lun	Lunda
+N	gd	all	luo	Luo
+N	gd	all	lus	Mizo
+N	gd	all	lut	Lushootseed
+N	gd	all	luy	Luyia
+N	gd	all	luz	Southern Luri
+N	gd	all	lv	Laitbheis
+N	gd	all	lzh	Sìnis an Litreachais
+N	gd	all	lzz	Laz
+N	gd	all	mad	Cànan Madhura
+N	gd	all	maf	Mafa
+N	gd	all	mag	Magahi
+N	gd	all	mai	Maithili
+N	gd	all	mak	Makasar
+N	gd	all	mak-bugi	Makasar (Buginese script)
+N	gd	all	man	Mandingo
+N	gd	all	map	Austronesian languages
+N	gd	all	map-bms	Banyumasan
+N	gd	all	mas	Maasai
+N	gd	all	maw	Mampruli
+N	gd	all	mcn	Massa
+N	gd	all	mcp	Maka
+N	gd	all	mde	Maba
+N	gd	all	mdf	Moksha
+N	gd	all	mdh	Maguindanaon
+N	gd	all	mdr	Mandar
+N	gd	all	men	Mende
+N	gd	all	mer	Meru
+N	gd	all	mey	Hassaniyya
+N	gd	all	mfa	Kelantan-Pattani Malay
+N	gd	all	mfe	Morisyen
+N	gd	all	mg	Malagasais
+N	gd	all	mga	Meadhan-Ghaeilge
+N	gd	all	mgh	Makhuwa-Meetto
+N	gd	all	mgo	Meta’
+N	gd	all	mh	Marshallais
+N	gd	all	mhk	Mungaka
+N	gd	all	mhn	Mócheno
+N	gd	all	mhr	Eastern Mari
+N	gd	all	mi	Māori
+N	gd	all	mic	Mi’kmaq
+N	gd	all	mid	Mandaic
+N	gd	all	min	Minangkabau
+N	gd	all	miq	Miskito
+N	gd	all	mis	unsupported language
+N	gd	all	mix	Mixtec
+N	gd	all	mjd	Northwestern Maidu
+N	gd	all	mjx-beng	Mahali (Bengali script)
+N	gd	all	mk	Masadonais
+N	gd	all	mkh	Mon-Khmer
+N	gd	all	ml	Malayalam
+N	gd	all	mn	Mongolais
+N	gd	all	mn-cyrl	Mongolian (Cyrillic script)
+N	gd	all	mn-mong	Mongolian (Mongolian script)
+N	gd	all	mnc	Manchu
+N	gd	all	mnc-latn	Manchu (Latin script)
+N	gd	all	mnc-mong	Manchu (Mongolian script)
+N	gd	all	mni	Manipuri
+N	gd	all	mni-beng	Manipuri (Bengali script)
+N	gd	all	mnj	Munji
+N	gd	all	mno	Manobo languages
+N	gd	all	mnq	Minriq
+N	gd	all	mns	Mansi
+N	gd	all	mnw	Mon
+N	gd	all	mo	Moldovan
+N	gd	all	moe	Innu-aimun
+N	gd	all	moh	Mohawk
+N	gd	all	mos	Mossi
+N	gd	all	mr	Marathi
+N	gd	all	mr-knda	Marathi (Kannada script)
+N	gd	all	mr-modi	Marathi (Modi script)
+N	gd	all	mrh	Mara
+N	gd	all	mrj	Mari Shiarach
+N	gd	all	mrt	Marghi Central
+N	gd	all	mrv	Mangareva
+N	gd	all	ms	Malaidhis
+N	gd	all	ms-arab	Malay (Jawi script)
+N	gd	all	msi	Sabah Malay
+N	gd	all	mt	Maltais
+N	gd	all	mua	Mundang
+N	gd	all	mui	Musi
+N	gd	all	mul	Iomadh cànan
+N	gd	all	mun	Munda languages
+N	gd	all	mus	Creek
+N	gd	all	mvf	Peripheral Mongolian
+N	gd	all	mvi	Miyako
+N	gd	all	mvi-hira	Miyako (Hiragana script)
+N	gd	all	mvv	Tagol
+N	gd	all	mwl	Miorandais
+N	gd	all	mwr	Marwari
+N	gd	all	mwv	Mentawai
+N	gd	all	mww	Hmong Daw
+N	gd	all	mww-latn	Hmong Daw (Latin script)
+N	gd	all	my	Burmais
+N	gd	all	mye	Myene
+N	gd	all	myn	Mayan languages
+N	gd	all	myv	Erzya
+N	gd	all	mzn	Mazanderani
+N	gd	all	na	Nabhru
+N	gd	all	nah	Nahuatl
+N	gd	all	nai	Indigenous languages of North America
+N	gd	all	nan	Min Nan
+N	gd	all	nan-hani	Minnan (Han script)
+N	gd	all	nan-hans	Minnan (Simplified Han script)
+N	gd	all	nan-hant	Minnan (Traditional Han script)
+N	gd	all	nan-latn-pehoeji	Minnan (Pe̍h-ōe-jī)
+N	gd	all	nan-latn-tailo	Minnan (Tâi-lô)
+N	gd	all	nap	Eadailtis Napoli
+N	gd	all	naq	Nama
+N	gd	all	nb	Bokmål na Nirribhidh
+N	gd	all	nd	Ndebele Thuathach
+N	gd	all	nds	Gearmailtis Ìochdarach
+N	gd	all	nds-nl	Sagsannais Ìochdarach
+N	gd	all	ne	Neapàlais
+N	gd	all	new	Newari
+N	gd	all	new-deva	Newari (Devanagari script)
+N	gd	all	new-newa	Newari (Newar script)
+N	gd	all	ng	Ndonga
+N	gd	all	nge	Ngémba
+N	gd	all	nia	Nias
+N	gd	all	nic	Niger–Congo languages
+N	gd	all	nit	Southeastern Kolami
+N	gd	all	niu	Cànan Niue
+N	gd	all	njo	Ao Naga
+N	gd	all	nl	Duitsis
+N	gd	all	nl-aw	Aruban Dutch
+N	gd	all	nl-be	Flànrais
+N	gd	all	nl-cw	Curaçaoan Dutch
+N	gd	all	nl-informal	Dutch (informal address)
+N	gd	all	nl-nl	Netherlands Dutch
+N	gd	all	nl-sr	Surinamese Dutch
+N	gd	all	nl-sx	Sint Maarten Dutch
+N	gd	all	nl-u-sd-bebru	Brussels Dutch
+N	gd	all	nla	Ngombala
+N	gd	all	nmg	Kwasio
+N	gd	all	nmz	Nawdm
+N	gd	all	nn	Nynorsk na Nirribhidh
+N	gd	all	nn-hognorsk	Norwegian Høgnorsk
+N	gd	all	nnh	Ngiemboon
+N	gd	all	nnz	Nda'Nda'
+N	gd	all	no	Nirribhis
+N	gd	all	nod	Northern Thai
+N	gd	all	nod-thai	Northern Thai (Thai script)
+N	gd	all	nog	Nogai
+N	gd	all	non	Seann-Lochlannais
+N	gd	all	non-runr	Old Norse (Runic script)
+N	gd	all	nov	Novial
+N	gd	all	nqo	N’Ko
+N	gd	all	nr	Ndebele Dheasach
+N	gd	all	nrf-gg	Guernésiais
+N	gd	all	nrf-je	Jèrriais
+N	gd	all	nrm	Norman
+N	gd	all	nsk	Naskapi
+N	gd	all	nsl	Norwegian Sign Language
+N	gd	all	nso	Sesotho sa Leboa
+N	gd	all	ntd	Sesayap Tidung
+N	gd	all	nub	Nubian languages
+N	gd	all	nup	Nupe
+N	gd	all	nus	Nuer
+N	gd	all	nv	Navajo
+N	gd	all	nwc	Newari Chlasaigeach
+N	gd	all	nxm	Numidian
+N	gd	all	ny	Nyanja
+N	gd	all	nym	Nyamwezi
+N	gd	all	nyn	Nyankole
+N	gd	all	nyo	Nyoro
+N	gd	all	nys	Nyungar
+N	gd	all	nzi	Nzima
+N	gd	all	obt	Old Breton
+N	gd	all	oc	Ogsatanais
+N	gd	all	oc-auvern	Auvergnat
+N	gd	all	oc-gascon	Gascon
+N	gd	all	oc-lemosin	Limousin
+N	gd	all	oc-lengadoc	Languedocien
+N	gd	all	oc-provenc	Provençal
+N	gd	all	oco	Old Cornish
+N	gd	all	odt	Old Dutch
+N	gd	all	ofs	Old Frisian
+N	gd	all	oj	Ojibwa
+N	gd	all	ojb	Ojibwa Iar-thuathach
+N	gd	all	ojc	Ojibwa Mheadhanach
+N	gd	all	ojp	Old Japanese
+N	gd	all	ojp-hani	Old Japanese (Kanji script)
+N	gd	all	ojp-hira	Old Japanese (Hiragana script)
+N	gd	all	ojs	Oji-Cree
+N	gd	all	ojw	Ojibwa Shiarach
+N	gd	all	oka	Okanagan
+N	gd	all	oki	Ogiek
+N	gd	all	olo	Livvi-Karelian
+N	gd	all	om	Oromo
+N	gd	all	oma	Omaha-Ponca
+N	gd	all	onw	Old Nubian
+N	gd	all	ood	O'odham
+N	gd	all	or	Odia
+N	gd	all	os	Ossetic
+N	gd	all	osa	Osage
+N	gd	all	osa-latn	Osage (Latin script)
+N	gd	all	osi	Osing
+N	gd	all	osx	Old Saxon
+N	gd	all	ota	Turcais Otomanach
+N	gd	all	otk	Old Turkish
+N	gd	all	oto	Otomian languages
+N	gd	all	ovd	Elfdalian
+N	gd	all	owl	Old Welsh
+N	gd	all	oym	Wayampi
+N	gd	all	pa	Panjabi
+N	gd	all	pa-guru	Punjabi (Gurmukhi script)
+N	gd	all	pa-mahj	Punjabi (Mahajani script)
+N	gd	all	paa	Papuan languages
+N	gd	all	pag	Pangasinan
+N	gd	all	pal	Pahlavi
+N	gd	all	pal-phli	Pahlavi (Inscriptional Pahlavi script)
+N	gd	all	pal-phlp	Pahlavi (Psalter Pahlavi script)
+N	gd	all	pal-phlv	Pahlavi (Book Pahlavi script)
+N	gd	all	pam	Pampanga
+N	gd	all	pao	Northern Paiute
+N	gd	all	pap	Papiamentu
+N	gd	all	pap-aw	Papiamento (Aruba)
+N	gd	all	paq	Parya
+N	gd	all	pau	Palabhais
+N	gd	all	pbb	Páez
+N	gd	all	pcd	Picard
+N	gd	all	pcd-be	Belgian Picard
+N	gd	all	pcd-fr	French Picard
+N	gd	all	pcm	Beurla Nigèiriach
+N	gd	all	pdc	Gearmailtis Phennsylvania
+N	gd	all	pdt	Plautdietsch
+N	gd	all	peo	Seann-Pheirsis
+N	gd	all	pfl	Palatine German
+N	gd	all	pgd	Gāndhārī
+N	gd	all	pgd-arab	Gāndhārī (Arabic script)
+N	gd	all	pgd-deva	Gāndhārī (Devanagari script)
+N	gd	all	pgd-khar	Gāndhārī (Kharoshthi script)
+N	gd	all	pgl	Primitive Irish
+N	gd	all	phi	Philippine languages
+N	gd	all	phl	Palula
+N	gd	all	phn	Phenicis
+N	gd	all	phn-latn	Phoenician (Latin script)
+N	gd	all	phn-phnx	Phoenician (Phoenician script)
+N	gd	all	phr	Pahari-Potwari
+N	gd	all	pi	Pali
+N	gd	all	pi-sidd	Pali (Siddham script)
+N	gd	all	pih	Pitcairn-Norfolk
+N	gd	all	pis	Pijin
+N	gd	all	pjt	Pitjantjatjara
+N	gd	all	pkc	Paekche
+N	gd	all	pko	Pökoot
+N	gd	all	pks	Pakistan Sign Language
+N	gd	all	pl	Pòlainnis
+N	gd	all	plu	Palikur
+N	gd	all	plv	Southwest Palawano
+N	gd	all	plw	Brooke's Point Palawano
+N	gd	all	pms	Piedmontese
+N	gd	all	pnb	Western Punjabi
+N	gd	all	pnt	Pontic
+N	gd	all	pon	Cànan Pohnpei
+N	gd	all	pov	Upper Guinea Crioulo
+N	gd	all	pox	Polabian
+N	gd	all	ppl	Nawat
+N	gd	all	ppu	Papora-Hoanya
+N	gd	all	pqm	Maliseet-Passamaquoddy
+N	gd	all	pra	Prakrit
+N	gd	all	prc	Parachi
+N	gd	all	prg	Pruisis
+N	gd	all	pro	Seann-Phrovençal
+N	gd	all	prs	Dari
+N	gd	all	ps	Pashto
+N	gd	all	ps-af	Pashto (Afghanistan)
+N	gd	all	ps-pk	Pashto (Pakistan)
+N	gd	all	psh	Southwest Pashai
+N	gd	all	psi	Southeast Pashai
+N	gd	all	psu	Sauraseni Prākrit
+N	gd	all	psu-arab	Sauraseni Prākrit (Arabic script)
+N	gd	all	psu-brah	Sauraseni Prākrit (Brahmi script)
+N	gd	all	psu-deva	Sauraseni Prākrit (Devanagari script)
+N	gd	all	psu-guru	Sauraseni Prākrit (Gurmukhi script)
+N	gd	all	pt	Portagailis
+N	gd	all	pt-ao1990	Portuguese (1990 Orthographic Agreement)
+N	gd	all	pt-br	Portagailis Bhraisileach
+N	gd	all	pt-colb1945	Portuguese (1945 Orthographic Agreement)
+N	gd	all	pt-pt	Portagailis Eòrpach
+N	gd	all	pwn	Paiwan
+N	gd	all	pwo	Western Pwo
+N	gd	all	pyu	Puyuma
+N	gd	all	pzh	Pazeh
+N	gd	all	qu	Quechua
+N	gd	all	quc	K’iche’
+N	gd	all	qug	Quichua Àrd-tìr Chimborazo
+N	gd	all	qwh	Huaylas Ancash Quechua
+N	gd	all	qxp	Puno Quechua
+N	gd	all	qxq	Qashqai
+N	gd	all	qya	Quenya
+N	gd	all	rag	Logooli
+N	gd	all	rah	Rabha
+N	gd	all	raj	Rajasthani
+N	gd	all	rap	Rapa Nui
+N	gd	all	rar	Cànan Rarotonga
+N	gd	all	rcf	Réunion Creole French
+N	gd	all	rej	Rejang
+N	gd	all	rgn	Romagnol
+N	gd	all	rhg	Rohingya
+N	gd	all	rhg-arab	Rohingya (Arabic script)
+N	gd	all	rhg-rohg	Rohingya (Hanifi Rohingya script)
+N	gd	all	rif	Tamaisich an Rif
+N	gd	all	rji	Raji
+N	gd	all	rki	Arakanese
+N	gd	all	rkt	Rangpuri
+N	gd	all	rm	Rumains
+N	gd	all	rm-puter	Putèr
+N	gd	all	rm-rumgr	Rumantsch Grischun
+N	gd	all	rm-surmiran	Surmiran
+N	gd	all	rm-sursilv	Sursilvan
+N	gd	all	rm-sutsilv	Sutsilvan
+N	gd	all	rm-vallader	Vallader
+N	gd	all	rmc	Carpathian Romani
+N	gd	all	rmf	Finnish Kalo
+N	gd	all	rmg	Traveller Norwegian
+N	gd	all	rml	Baltic Romani
+N	gd	all	rml-cyrl	Baltic Romani (Cyrillic script)
+N	gd	all	rmn	Balkan Romani
+N	gd	all	rmo	Sinte Romani
+N	gd	all	rmw	Welsh-Romani
+N	gd	all	rmy	Vlax Romani
+N	gd	all	rn	Kirundi
+N	gd	all	rnp	Rangpo
+N	gd	all	ro	Romàinis
+N	gd	all	ro-md	Moldobhais
+N	gd	all	roa	Romance languages
+N	gd	all	roa-rup	Aromanian
+N	gd	all	roa-tara	Tarantino
+N	gd	all	rof	Rombo
+N	gd	all	rom	Romanais
+N	gd	all	rsk	Pannonian Rusyn
+N	gd	all	rtm	Rotuman
+N	gd	all	ru	Ruisis
+N	gd	all	ru-petr1708	Russian (Petrine orthography)
+N	gd	all	rue	Rusyn
+N	gd	all	rug	Roviana
+N	gd	all	ruo	Istro Romanian
+N	gd	all	rup	Aromanais
+N	gd	all	ruq	Megleno-Romanian
+N	gd	all	ruq-cyrl	Megleno-Romanian (Cyrillic script)
+N	gd	all	ruq-latn	Megleno-Romanian (Latin script)
+N	gd	all	rut	Rutul
+N	gd	all	rw	Kinyarwanda
+N	gd	all	rwk	Rwa
+N	gd	all	rwr	Marwari (India)
+N	gd	all	rys	Yaeyama
+N	gd	all	rys-hira	Yaeyama (Hiragana script)
+N	gd	all	ryu	Okinawan
+N	gd	all	ryu-hira	Okinawan (Hiragana script)
+N	gd	all	sa	Sanskrit
+N	gd	all	sa-sidd	Sanskrit (Siddham script)
+N	gd	all	sad	Sandawe
+N	gd	all	sah	Sakha
+N	gd	all	sai	South American indigenous languages
+N	gd	all	sal	Salishan languages
+N	gd	all	sam	Aramais Shamaritanach
+N	gd	all	saq	Samburu
+N	gd	all	sas	Sasak
+N	gd	all	sat	Santali
+N	gd	all	sat-beng	Santali (Bengali script)
+N	gd	all	sat-latn	Santali (Latin script)
+N	gd	all	sat-orya	Santali (Oriya script)
+N	gd	all	saz	Saurashtra
+N	gd	all	sba	Ngambay
+N	gd	all	sbp	Sangu
+N	gd	all	sc	Sàrdais
+N	gd	all	sci	Sri Lanka Malay
+N	gd	all	scl	Shina
+N	gd	all	scn	Sisilis
+N	gd	all	sco	Albais
+N	gd	all	scz	Shetlandic
+N	gd	all	sd	Sindhi
+N	gd	all	sd-deva	Sindhi (Devanagari script)
+N	gd	all	sd-gujr	Sindhi (Gujarati script)
+N	gd	all	sd-khoj	Sindhi (Khojki script)
+N	gd	all	sd-sind	Sindhi (Khudawadi script)
+N	gd	all	sdc	Sassarese
+N	gd	all	sdh	Cùrdais Dheasach
+N	gd	all	sdh-arab	Southern Kurdish (Arabic script)
+N	gd	all	sdh-latn	Southern Kurdish (Latin script)
+N	gd	all	sdo	Bukar–Sadong
+N	gd	all	se	Sàmais Thuathach
+N	gd	all	se-fi	Northern Sami (Finland)
+N	gd	all	se-no	Northern Sami (Norway)
+N	gd	all	se-se	Northern Sami (Sweden)
+N	gd	all	sea	Semai
+N	gd	all	see	Seneca
+N	gd	all	seh	Sena
+N	gd	all	sei	Seri
+N	gd	all	sel	Selkup
+N	gd	all	sem	Semitic languages
+N	gd	all	ser	Serrano
+N	gd	all	ses	Koyraboro Senni
+N	gd	all	sfb	French Belgian Sign Language
+N	gd	all	sg	Sango
+N	gd	all	sga	Seann-Ghaeilge
+N	gd	all	sgh	Shughni
+N	gd	all	sgh-arab	Shughni (Arabic script)
+N	gd	all	sgh-cyrl	Shughni (Cyrillic script)
+N	gd	all	sgh-latn	Shughni (Latin script)
+N	gd	all	sgn	sign languages
+N	gd	all	sgs	Samogitis
+N	gd	all	sgy-arab	Sanglechi (Arabic script)
+N	gd	all	sgy-latn	Sanglechi (Latin script)
+N	gd	all	sh	Sèirb-Chròthaisis
+N	gd	all	sh-cyrl	Serbo-Croatian (Cyrillic script)
+N	gd	all	sh-latn	Serbo-Croatian (Latin script)
+N	gd	all	shd	Kundal Shahi
+N	gd	all	shi	Tachelhit
+N	gd	all	shi-latn	Tachelhit (Latin script)
+N	gd	all	shi-tfng	Tachelhit (Tifinagh script)
+N	gd	all	shn	Shan
+N	gd	all	shu	Arabais Seàdach
+N	gd	all	shy	Shawiya
+N	gd	all	shy-arab	Shawiya (Arabic script)
+N	gd	all	shy-latn	Shawiya (Latin script)
+N	gd	all	shy-tfng	Shawiya (Tifinagh script)
+N	gd	all	si	Sinhala
+N	gd	all	sia	Akkala Sami
+N	gd	all	sid	Sidamo
+N	gd	all	simple	Simple English
+N	gd	all	sio	Siouan languages
+N	gd	all	sit	Sino-Tibetan languages
+N	gd	all	sjd	Kildin Sami
+N	gd	all	sje	Pite Sami
+N	gd	all	sjk	Kemi Sami
+N	gd	all	sjn	Sindarin
+N	gd	all	sjo	Xibe
+N	gd	all	sjs	Senhaja De Srair
+N	gd	all	sjt	Ter Sami
+N	gd	all	sju	Ume Sami
+N	gd	all	sk	Slòbhacais
+N	gd	all	skr	Saraiki
+N	gd	all	skr-arab	Saraiki (Arabic script)
+N	gd	all	sl	Slòbhainis
+N	gd	all	sla	Slavic languages
+N	gd	all	slh	Lushootseed Dheasach
+N	gd	all	sli	Lower Silesian
+N	gd	all	slr	Salar
+N	gd	all	sly	Selayar
+N	gd	all	sm	Samothais
+N	gd	all	sma	Sàmais Dheasach
+N	gd	all	smi	Sámi languages
+N	gd	all	smj	Sàmais Lule
+N	gd	all	smn	Sàmais Inari
+N	gd	all	sms	Sàmais Skolt
+N	gd	all	sn	Shona
+N	gd	all	sne	Jagoi
+N	gd	all	snk	Soninke
+N	gd	all	so	Somàilis
+N	gd	all	sog	Sogdien
+N	gd	all	son	Songhay languages
+N	gd	all	spv	Sambalpuri
+N	gd	all	sq	Albàinis
+N	gd	all	sr	Sèirbis
+N	gd	all	sr-cyrl	Serbian (Cyrillic script)
+N	gd	all	sr-ec	Serbian (Cyrillic script)
+N	gd	all	sr-el	Serbian (Latin script)
+N	gd	all	sr-latn	Serbian (Latin script)
+N	gd	all	sr-me	Montenegrin
+N	gd	all	srh-arab	Sarikoli (Arabic script)
+N	gd	all	srh-cyrl	Sarikoli (Cyrillic script)
+N	gd	all	srh-latn	Sarikoli (Latin script)
+N	gd	all	srk	Serudung
+N	gd	all	srn	Sranan Tongo
+N	gd	all	sro	Campidanese Sardinian
+N	gd	all	srq	Sirionó
+N	gd	all	srr	Serer
+N	gd	all	ss	Swati
+N	gd	all	ssa	Nilo-Saharan languages
+N	gd	all	ssb	Southern Sama
+N	gd	all	ssf	Thao
+N	gd	all	ssy	Saho
+N	gd	all	st	Sesotho
+N	gd	all	sth	Shelta
+N	gd	all	stq	Saterland Frisian
+N	gd	all	str	Salish a’ Chaolais
+N	gd	all	sty	Siberian Tatar
+N	gd	all	su	Cànan Sunda
+N	gd	all	suk	Sukuma
+N	gd	all	sus	Susu
+N	gd	all	sux	Cànan Sumer
+N	gd	all	sux-latn	Sumerian (Latin script)
+N	gd	all	sux-xsux	Sumerian (Cuneiform script)
+N	gd	all	suz	Sunwar
+N	gd	all	sv	Suainis
+N	gd	all	sva	Svan
+N	gd	all	svm	Molise Slavic
+N	gd	all	sw	Kiswahili
+N	gd	all	sw-arab	Swahili (Arabic script)
+N	gd	all	sw-arab-cd	Swahili (Arabic script, Congo)
+N	gd	all	sw-arab-mz	Swahili (Arabic script, Mozambique)
+N	gd	all	sw-cd	Kiswahili na Congo
+N	gd	all	swb	Comorais
+N	gd	all	sxr	Saaroa
+N	gd	all	sxu	Upper Saxon
+N	gd	all	syc	Suraidheac Chlasaigeach
+N	gd	all	syl	Sylheti
+N	gd	all	syl-beng	Sylheti (Bengali script)
+N	gd	all	syl-sylo	Sylheti (Sylheti Nagri script)
+N	gd	all	syr	Suraidheac
+N	gd	all	szl	Sileisis
+N	gd	all	szy	Sakizaya
+N	gd	all	ta	Taimilis
+N	gd	all	tai	Tai languages
+N	gd	all	tao	Yami
+N	gd	all	tay	Atayal
+N	gd	all	tbl	Tboli
+N	gd	all	tce	Tutchone Dheasach
+N	gd	all	tcy	Tulu
+N	gd	all	tdd	Tai Nuea
+N	gd	all	te	Telugu
+N	gd	all	tem	Timne
+N	gd	all	teo	Teso
+N	gd	all	ter	Terêna
+N	gd	all	tet	Tetum
+N	gd	all	tg	Taidigis
+N	gd	all	tg-cyrl	Tajik (Cyrillic script)
+N	gd	all	tg-latn	Tajik (Latin script)
+N	gd	all	tgx	Tagish
+N	gd	all	th	Cànan nan Tàidh
+N	gd	all	thq	Kochila Tharu
+N	gd	all	thr	Rana Tharu
+N	gd	all	tht	Tahltan
+N	gd	all	ti	Tigrinya
+N	gd	all	tig	Tigre
+N	gd	all	tih	Timugon
+N	gd	all	tiv	Tiv
+N	gd	all	tji	Northern Tujia
+N	gd	all	tk	Turcmanais
+N	gd	all	tkl	Tokelau
+N	gd	all	tkr	Tsakhur
+N	gd	all	tl	Tagalog
+N	gd	all	tlb	Tobelo
+N	gd	all	tlh	Klingon
+N	gd	all	tlh-latn	Klingon (Latin script)
+N	gd	all	tlh-piqd	Klingon (Klingon script)
+N	gd	all	tli	Tlingit
+N	gd	all	tly	Talysh
+N	gd	all	tly-cyrl	Talysh (Cyrillic script)
+N	gd	all	tmh	Tamashek
+N	gd	all	tmr	Jewish Babylonian Aramaic
+N	gd	all	tn	Tswana
+N	gd	all	tnq	Taíno
+N	gd	all	to	Tonga
+N	gd	all	tog	Nyasa Tonga
+N	gd	all	toi	Tonga (Botatwe)
+N	gd	all	tok	Toki Pona
+N	gd	all	tpi	Tok Pisin
+N	gd	all	tr	Turcais
+N	gd	all	trp	Kokborok
+N	gd	all	tru	Turoyo
+N	gd	all	trv	Taroko
+N	gd	all	trw	Torwali
+N	gd	all	ts	Tsonga
+N	gd	all	tsd	Tsakonian
+N	gd	all	tsg	Tausug
+N	gd	all	tsi	Tsimshian
+N	gd	all	tsu	Tsou
+N	gd	all	tsw	Tsishingini
+N	gd	all	tt	Tatarais
+N	gd	all	tt-cyrl	Tatar (Cyrillic script)
+N	gd	all	tt-latn	Tatar (Latin script)
+N	gd	all	ttj	Tooro
+N	gd	all	ttm	Tutchone Thuathach
+N	gd	all	ttt	Tati
+N	gd	all	tui	Tupuri
+N	gd	all	tum	Tumbuka
+N	gd	all	tup	Tupian languages
+N	gd	all	tut	Altaic languages
+N	gd	all	tvl	Tubhalu
+N	gd	all	tvu	Tunen
+N	gd	all	tw	Twi
+N	gd	all	twd	Tweants
+N	gd	all	twq	Tasawaq
+N	gd	all	txa	Tombonuwo
+N	gd	all	txg	Tangut
+N	gd	all	txo-beng	Toto (Bengali script)
+N	gd	all	txo-toto	Toto (Toto script)
+N	gd	all	txx	Tatana
+N	gd	all	ty	Cànan Tahiti
+N	gd	all	tyv	Cànan Tuva
+N	gd	all	tzl	Talossan
+N	gd	all	tzm	Tamaisich an Atlais Mheadhanaich
+N	gd	all	tzo	Tzotzil
+N	gd	all	udm	Udmurt
+N	gd	all	ug	Ùigiurais
+N	gd	all	ug-arab	Uyghur (Arabic script)
+N	gd	all	ug-cyrl	Uyghur (Cyrillic script)
+N	gd	all	ug-latn	Uyghur (Latin script)
+N	gd	all	uga	Ugaritic
+N	gd	all	uk	Ucràinis
+N	gd	all	ulc	Ulch
+N	gd	all	uln	Unserdeutsch
+N	gd	all	umb	Umbundu
+N	gd	all	umu	Munsee
+N	gd	all	und	Cànan neo-aithnichte
+N	gd	all	unr	Mundari
+N	gd	all	unr-deva	Mundari (Devanagari script)
+N	gd	all	unr-nagm	Mundari (Nag Mundari script)
+N	gd	all	uon	Kulon
+N	gd	all	ur	Ùrdu
+N	gd	all	urk	Urak Lawoiʼ
+N	gd	all	ush	Ushoji
+N	gd	all	uun	Pazeh
+N	gd	all	uz	Usbagais
+N	gd	all	uz-cyrl	Uzbek (Cyrillic script)
+N	gd	all	uz-latn	Uzbek (Latin script)
+N	gd	all	uzs	Southern Uzbek
+N	gd	all	vai	Vai
+N	gd	all	ve	Venda
+N	gd	all	vec	Bheinisis
+N	gd	all	vep	Veps
+N	gd	all	vgt	Flemish Sign Language
+N	gd	all	vi	Bhiet-Namais
+N	gd	all	vi-hani	Vietnamese (Han script)
+N	gd	all	vls	Flànrais Shiarach
+N	gd	all	vls-be	Belgian Flemish
+N	gd	all	vls-fr	French Flemish
+N	gd	all	vls-nl	Dutch Flemish
+N	gd	all	vmf	Main-Franconian
+N	gd	all	vmw	Makhuwa
+N	gd	all	vo	Volapük
+N	gd	all	vot	Votic
+N	gd	all	vro	Võro
+N	gd	all	vun	Vunjo
+N	gd	all	vut	Vute
+N	gd	all	wa	Walloon
+N	gd	all	wae	Gearmailtis Wallis
+N	gd	all	wak	Wakashan languages
+N	gd	all	wal	Wolaytta
+N	gd	all	war	Waray
+N	gd	all	was	Washo
+N	gd	all	way	Wayana
+N	gd	all	wbl-arab	Wakhi (Arabic script)
+N	gd	all	wbl-arab-af	Wakhi (Arabic script, Afghanistan)
+N	gd	all	wbl-arab-cn	Wakhi (Arabic script, China)
+N	gd	all	wbl-arab-pk	Wakhi (Arabic script, Pakistan)
+N	gd	all	wbl-cyrl	Wakhi (Cyrillic script)
+N	gd	all	wbl-latn	Wakhi (Latin script)
+N	gd	all	wbp	Warlpiri
+N	gd	all	wen	Sorbian languages
+N	gd	all	wes	Pidgin (Cameroon)
+N	gd	all	wlm	Middle Welsh
+N	gd	all	wls	Wallisian
+N	gd	all	wlx	Wali
+N	gd	all	wo	Wolof
+N	gd	all	wsg	Adilabad Gondi
+N	gd	all	wsv	Wotapuri-Katarqalai
+N	gd	all	wuu	Wu
+N	gd	all	wuu-hans	Wu (Simplified Han script)
+N	gd	all	wuu-hant	Wu (Traditional Han script)
+N	gd	all	wya	Wyandot
+N	gd	all	wyi	Woiwurrung
+N	gd	all	xal	Kalmyk
+N	gd	all	xaq	Aquitanian
+N	gd	all	xbm	Middle Breton
+N	gd	all	xh	Xhosa
+N	gd	all	xmf	Mingrelian
+N	gd	all	xmm	Manado Malay
+N	gd	all	xnb	Kanakanavu
+N	gd	all	xno	Anglo-Norman
+N	gd	all	xnr	Kangri
+N	gd	all	xnr-deva	Kangri (Devanagari script)
+N	gd	all	xnr-takr	Kangri (Takri script)
+N	gd	all	xog	Soga
+N	gd	all	xon	Konkomba
+N	gd	all	xpu	Punic
+N	gd	all	xsu	Sanumá
+N	gd	all	xsy	Saisiyat
+N	gd	all	yag	Yaghan
+N	gd	all	yah-cyrl	Yazghulami (Cyrillic script)
+N	gd	all	yah-latn	Yazghulami (Latin script)
+N	gd	all	yai-cyrl	Yaghnobi (Cyrillic script)
+N	gd	all	yai-latn	Yaghnobi (Latin script)
+N	gd	all	yao	Yao
+N	gd	all	yap	Cànan Yap
+N	gd	all	yas	Nugunu
+N	gd	all	yat	Yambeta
+N	gd	all	yav	Yangben
+N	gd	all	ybb	Yemba
+N	gd	all	ydd	Eastern Yiddish
+N	gd	all	ydg	Yidgha
+N	gd	all	yec	Yeniche
+N	gd	all	yi	Iùdhais
+N	gd	all	ykg	Tundra Yukaghir
+N	gd	all	yo	Yoruba
+N	gd	all	yoi	Yonaguni
+N	gd	all	yoi-hira	Yonaguni (Hiragana script)
+N	gd	all	yox	Yoron
+N	gd	all	yox-hira	Yoron (Hiragana script)
+N	gd	all	ypk	Yupik languages
+N	gd	all	yrk	Nenets
+N	gd	all	yrl	Nheengatu
+N	gd	all	yua	Yucatec Maya
+N	gd	all	yue	Cantonais
+N	gd	all	yue-hans	Cantonese (Simplified Han script)
+N	gd	all	yue-hant	Cantonese (Traditional Han script)
+N	gd	all	za	Zhuang
+N	gd	all	zai	Isthmus Zapotec
+N	gd	all	zap	Zapotec
+N	gd	all	zbl	Comharran Bliss
+N	gd	all	zea	Cànan Zeeland
+N	gd	all	zen	Zenaga
+N	gd	all	zgh	Tamaisich Stannardach Moroco
+N	gd	all	zgh-latn	Standard Moroccan Tamazight (Latin script)
+N	gd	all	zh	Sìnis
+N	gd	all	zh-classical	Literary Chinese
+N	gd	all	zh-cn	Chinese (China)
+N	gd	all	zh-hans	Sìnis Shimplichte
+N	gd	all	zh-hant	Sìnis Thradaiseanta
+N	gd	all	zh-hk	Chinese (Hong Kong)
+N	gd	all	zh-min-nan	Minnan
+N	gd	all	zh-mo	Chinese (Macau)
+N	gd	all	zh-my	Chinese (Malaysia)
+N	gd	all	zh-sg	Chinese (Singapore)
+N	gd	all	zh-tw	Chinese (Taiwan)
+N	gd	all	zh-yue	Cantonese
+N	gd	all	zmi	Negeri Sembilan Malay
+N	gd	all	znd	Zande languages
+N	gd	all	zpu	Yalálag Zapotec
+N	gd	all	zu	Zulu
+N	gd	all	zun	Zuñi
+N	gd	all	zxx	Susbaint nach eil ’na chànan
+N	gd	all	zza	Zazaki
+C	gd	mw	575
+N	gd	mw	aa	Afar
+N	gd	mw	aae	Arbëresh
+N	gd	mw	ab	Abchasais
+N	gd	mw	abr	Abron
+N	gd	mw	abs	Ambonese Malay
+N	gd	mw	ace	Basa Acèh
+N	gd	mw	acf	Saint Lucian Creole
+N	gd	mw	acm	Iraqi Arabic
+N	gd	mw	ady	Adyghe
+N	gd	mw	ady-cyrl	Adyghe (Cyrillic script)
+N	gd	mw	aeb	Arabais Thuiniseach
+N	gd	mw	aeb-arab	Tunisian Arabic (Arabic script)
+N	gd	mw	aeb-latn	Tunisian Arabic (Latin script)
+N	gd	mw	af	Afraganais
+N	gd	mw	aig	Antiguan and Barbudan Creole English
+N	gd	mw	ak	Akan
+N	gd	mw	aln	Albàinis Ghegeach
+N	gd	mw	als	Alemannic
+N	gd	mw	alt	Altais Dheasach
+N	gd	mw	am	Amtharais
+N	gd	mw	ami	Amis
+N	gd	mw	an	Aragonais
+N	gd	mw	ang	Seann-Bheurla
+N	gd	mw	ann	Obolo
+N	gd	mw	anp	Angika
+N	gd	mw	apc	Arabais Levantach
+N	gd	mw	ar	Arabais
+N	gd	mw	arc	Aramais
+N	gd	mw	arn	Mapudungun
+N	gd	mw	arq	Arabais Aildireach
+N	gd	mw	ary	Arabais Mhorocach
+N	gd	mw	arz	Arabais Èipheiteach
+N	gd	mw	as	Asamais
+N	gd	mw	ase	Cainnt-shanais na h-Aimeireaga
+N	gd	mw	ast	Astùrais
+N	gd	mw	atj	Atikamekw
+N	gd	mw	av	Avarais
+N	gd	mw	avk	Kotava
+N	gd	mw	awa	Awadhi
+N	gd	mw	ay	Aymara
+N	gd	mw	az	Asarbaideànais
+N	gd	mw	azb	South Azerbaijani
+N	gd	mw	ba	Bashkir
+N	gd	mw	ban	Cànan Bali
+N	gd	mw	ban-bali	Balinese (Balinese script)
+N	gd	mw	bar	Bavarian
+N	gd	mw	bat-smg	Samogitian
+N	gd	mw	bbc	Batak Toba
+N	gd	mw	bbc-latn	Batak Toba (Latin script)
+N	gd	mw	bcc	Southern Balochi
+N	gd	mw	bci	Baoulé
+N	gd	mw	bcl	Central Bikol
+N	gd	mw	bdr	West Coast Bajau
+N	gd	mw	be	Bealaruisis
+N	gd	mw	be-tarask	Belarusian (Taraškievica orthography)
+N	gd	mw	be-x-old	Belarusian (Taraškievica orthography)
+N	gd	mw	bew	Betawi
+N	gd	mw	bg	Bulgarais
+N	gd	mw	bgc	Haryanvi
+N	gd	mw	bgn	Balochi Shiarach
+N	gd	mw	bh	Bhojpuri
+N	gd	mw	bho	Bhojpuri
+N	gd	mw	bi	Bislama
+N	gd	mw	bjn	Banjar
+N	gd	mw	blk	Pa'O
+N	gd	mw	bm	Bambara
+N	gd	mw	bn	Bangla
+N	gd	mw	bo	Tibeitis
+N	gd	mw	bol	Bole
+N	gd	mw	bpy	Bishnupriya
+N	gd	mw	bqi	Bakhtiari
+N	gd	mw	br	Breatnais
+N	gd	mw	brh	Brahui
+N	gd	mw	bs	Bosnais
+N	gd	mw	btm	Batak Mandailing
+N	gd	mw	bto	Rinconada Bikol
+N	gd	mw	bug	Cànan nam Bugis
+N	gd	mw	bug-bugi	Buginese (Buginese script)
+N	gd	mw	bxr	Russia Buriat
+N	gd	mw	ca	Catalanais
+N	gd	mw	cbk-zam	Chavacano
+N	gd	mw	ccp	Chakma
+N	gd	mw	cdo	Mindong
+N	gd	mw	cdo-hant	Mindong (Traditional Han script)
+N	gd	mw	cdo-latn	Mindong (Latin script)
+N	gd	mw	ce	Deideanais
+N	gd	mw	ceb	Cebuano
+N	gd	mw	ch	Chamorro
+N	gd	mw	chn	Chinuk Wawa
+N	gd	mw	cho	Choctaw
+N	gd	mw	chr	Cherokee
+N	gd	mw	chy	Cheyenne
+N	gd	mw	ckb	Cùrdais Mheadhanach
+N	gd	mw	co	Corsais
+N	gd	mw	cop	Coptais
+N	gd	mw	cps	Capiznon
+N	gd	mw	cpx	Puxian
+N	gd	mw	cpx-hans	Puxian (Simplified Han script)
+N	gd	mw	cpx-hant	Puxian (Traditional Han script)
+N	gd	mw	cpx-latn	Puxian (Latin script)
+N	gd	mw	cr	Cree
+N	gd	mw	crh	Turcais Chriomach
+N	gd	mw	crh-cyrl	Crimean Tatar (Cyrillic script)
+N	gd	mw	crh-latn	Crimean Tatar (Latin script)
+N	gd	mw	crh-ro	Dobrujan Tatar
+N	gd	mw	cs	Seicis
+N	gd	mw	csb	Caisiubais
+N	gd	mw	cu	Slàbhais na h-Eaglaise
+N	gd	mw	cv	Chuvash
+N	gd	mw	cy	Cuimris
+N	gd	mw	da	Danmhairgis
+N	gd	mw	dag	Dagbani
+N	gd	mw	de	Gearmailtis
+N	gd	mw	de-at	Gearmailtis na h-Ostaire
+N	gd	mw	de-ch	Àrd-Ghearmailtis na h-Eilbheise
+N	gd	mw	de-formal	German (formal address)
+N	gd	mw	dga	Southern Dagaare
+N	gd	mw	din	Dinka
+N	gd	mw	diq	Dimli
+N	gd	mw	dlg	Dolgan
+N	gd	mw	dsb	Sòrbais Ìochdarach
+N	gd	mw	dtp	Dusun Mheadhanach
+N	gd	mw	dty	Doteli
+N	gd	mw	dua	Duala
+N	gd	mw	dv	Divehi
+N	gd	mw	dz	Dzongkha
+N	gd	mw	ee	Ewe
+N	gd	mw	efi	Efik
+N	gd	mw	egl	Emilian
+N	gd	mw	el	Greugais
+N	gd	mw	eml	Emiliano-Romagnolo
+N	gd	mw	en	Beurla
+N	gd	mw	en-ca	Beurla Chanada
+N	gd	mw	en-gb	Beurla Bhreatainn
+N	gd	mw	eo	Esperanto
+N	gd	mw	es	Spàinntis
+N	gd	mw	es-419	Spàinntis na h-Aimeireaga Laidinneach
+N	gd	mw	es-formal	Spanish (formal address)
+N	gd	mw	et	Eastoinis
+N	gd	mw	eu	Basgais
+N	gd	mw	ext	Cànan na h-Extremadura
+N	gd	mw	fa	Peirsis
+N	gd	mw	fat	Fanti
+N	gd	mw	ff	Fulah
+N	gd	mw	fi	Fionnlannais
+N	gd	mw	fit	Meänkieli
+N	gd	mw	fiu-vro	Võro
+N	gd	mw	fj	Fìdis
+N	gd	mw	fo	Fàrothais
+N	gd	mw	fon	Fon
+N	gd	mw	fr	Fraingis
+N	gd	mw	frc	Fraingis nan Cajun
+N	gd	mw	frp	Arpitan
+N	gd	mw	frr	Frìoslannais Thuathach
+N	gd	mw	frs	Frìoslannais Earach
+N	gd	mw	fur	Friùilis
+N	gd	mw	fvr	Fur
+N	gd	mw	fy	Frìoslannais Shiarach
+N	gd	mw	ga	Gaeilge
+N	gd	mw	gaa	Ga
+N	gd	mw	gag	Gagauz
+N	gd	mw	gan	Gan
+N	gd	mw	gan-hans	Gan (Simplified Han script)
+N	gd	mw	gan-hant	Gan (Traditional Han script)
+N	gd	mw	gcf	Guadeloupean Creole
+N	gd	mw	gcr	Guianan Creole
+N	gd	mw	gd	Gàidhlig
+N	gd	mw	gl	Gailìsis
+N	gd	mw	gld	Nanai
+N	gd	mw	glk	Gilaki
+N	gd	mw	gn	Guaraní
+N	gd	mw	gom	Goan Konkani
+N	gd	mw	gom-deva	Goan Konkani (Devanagari script)
+N	gd	mw	gom-latn	Goan Konkani (Latin script)
+N	gd	mw	gor	Gorontalo
+N	gd	mw	got	Gotais
+N	gd	mw	gpe	Ghanaian Pidgin
+N	gd	mw	grc	Greugais Àrsaidh
+N	gd	mw	gsw	Gearmailtis Eilbheiseach
+N	gd	mw	gu	Gujarati
+N	gd	mw	guc	Wayuu
+N	gd	mw	gur	Frafra
+N	gd	mw	guw	Gun
+N	gd	mw	gv	Gaelg
+N	gd	mw	ha	Hausa
+N	gd	mw	hak	Hakka
+N	gd	mw	hak-hans	Hakka (Simplified Han script)
+N	gd	mw	hak-hant	Hakka (Traditional Han script)
+N	gd	mw	hak-latn	Hakka (Latin script)
+N	gd	mw	haw	Cànan Hawai’i
+N	gd	mw	he	Eabhra
+N	gd	mw	hi	Hindis
+N	gd	mw	hif	Hindis Fhìditheach
+N	gd	mw	hif-latn	Fiji Hindi (Latin script)
+N	gd	mw	hil	Hiligaynon
+N	gd	mw	hke	Hunde
+N	gd	mw	hno	Northern Hindko
+N	gd	mw	ho	Hiri Motu
+N	gd	mw	hoc-latn	Ho (Latin script)
+N	gd	mw	hr	Cròthaisis
+N	gd	mw	hrx	Hunsrik
+N	gd	mw	hsb	Sòrbais Uachdarach
+N	gd	mw	hsn	Xiang
+N	gd	mw	ht	Crìtheol Haidhti
+N	gd	mw	hu	Ungairis
+N	gd	mw	hu-formal	Hungarian (formal address)
+N	gd	mw	hy	Airmeinis
+N	gd	mw	hyw	Western Armenian
+N	gd	mw	hz	Herero
+N	gd	mw	ia	Interlingua
+N	gd	mw	iba	Iban
+N	gd	mw	ibb	Ibibio
+N	gd	mw	id	Innd-Innsis
+N	gd	mw	ie	Interlingue
+N	gd	mw	ig	Igbo
+N	gd	mw	igl	Igala
+N	gd	mw	ii	Yi Sichuan
+N	gd	mw	ik	Inupiaq
+N	gd	mw	ike-cans	Eastern Canadian Inuktitut (Aboriginal syllabics)
+N	gd	mw	ike-latn	Eastern Canadian Inuktitut (Latin script)
+N	gd	mw	ilo	Iloko
+N	gd	mw	inh	Ingush
+N	gd	mw	io	Ido
+N	gd	mw	is	Innis Tìlis
+N	gd	mw	isv	Interslavic
+N	gd	mw	isv-cyrl	Interslavic (Cyrillic script)
+N	gd	mw	isv-latn	Interslavic (Latin script)
+N	gd	mw	it	Eadailtis
+N	gd	mw	iu	Inuktitut
+N	gd	mw	ja	Seapanais
+N	gd	mw	jam	Beurla Crìtheolach Diameuga
+N	gd	mw	jbo	Lojban
+N	gd	mw	jut	Jutish
+N	gd	mw	jv	Deàbhanais
+N	gd	mw	jv-java	Javanese (Javanese script)
+N	gd	mw	ka	Cairtbheilis
+N	gd	mw	kaa	Kara-Kalpak
+N	gd	mw	kab	Kabyle
+N	gd	mw	kai	Karekare
+N	gd	mw	kaj	Jju
+N	gd	mw	kbd	Cabardais
+N	gd	mw	kbd-cyrl	Kabardian (Cyrillic script)
+N	gd	mw	kbp	Kabiye
+N	gd	mw	kcg	Tyap
+N	gd	mw	kea	Kabuverdianu
+N	gd	mw	kg	Kongo
+N	gd	mw	kge	Komering
+N	gd	mw	khw	Khowar
+N	gd	mw	ki	Kikuyu
+N	gd	mw	kiu	Kirmanjki
+N	gd	mw	kj	Kuanyama
+N	gd	mw	kjh	Khakas
+N	gd	mw	kjp	Eastern Pwo
+N	gd	mw	kk	Casachais
+N	gd	mw	kk-arab	Kazakh (Arabic script)
+N	gd	mw	kk-cn	Kazakh (China)
+N	gd	mw	kk-cyrl	Kazakh (Cyrillic script)
+N	gd	mw	kk-kz	Kazakh (Kazakhstan)
+N	gd	mw	kk-latn	Kazakh (Latin script)
+N	gd	mw	kk-tr	Kazakh (Turkey)
+N	gd	mw	kl	Kalaallisut
+N	gd	mw	km	Cmèar
+N	gd	mw	kn	Kannada
+N	gd	mw	knc	Central Kanuri
+N	gd	mw	ko	Coirèanais
+N	gd	mw	ko-kp	Korean (North Korea)
+N	gd	mw	koi	Komi-Permyak
+N	gd	mw	kr	Kanuri
+N	gd	mw	krc	Karachay-Balkar
+N	gd	mw	kri	Krio
+N	gd	mw	krj	Kinaray-a
+N	gd	mw	krl	Cairealais
+N	gd	mw	ks	Caismiris
+N	gd	mw	ks-arab	Kashmiri (Arabic script)
+N	gd	mw	ks-deva	Kashmiri (Devanagari script)
+N	gd	mw	ksh	Gearmailtis Chologne
+N	gd	mw	ksw	S'gaw Karen
+N	gd	mw	ku	Cùrdais
+N	gd	mw	ku-arab	Kurdish (Arabic script)
+N	gd	mw	ku-latn	Kurdish (Latin script)
+N	gd	mw	kum	Kumyk
+N	gd	mw	kus	Kusaal
+N	gd	mw	kv	Komi
+N	gd	mw	kw	Còrnais
+N	gd	mw	ky	Cìorgasais
+N	gd	mw	la	Laideann
+N	gd	mw	lad	Ladino
+N	gd	mw	lb	Lugsamburgais
+N	gd	mw	lbe	Lak
+N	gd	mw	lez	Leasgais
+N	gd	mw	lfn	Lingua Franca Nova
+N	gd	mw	lg	Ganda
+N	gd	mw	li	Cànan Limburg
+N	gd	mw	lij	Liogùrais
+N	gd	mw	liv	Livonian
+N	gd	mw	ljp	Lampung Api
+N	gd	mw	lki	Laki
+N	gd	mw	lkt	Lakhóta
+N	gd	mw	lld	Ladainis
+N	gd	mw	lmo	Lombardais
+N	gd	mw	ln	Lingala
+N	gd	mw	lo	Làtho
+N	gd	mw	loz	Lozi
+N	gd	mw	lrc	Luri Thuathach
+N	gd	mw	lt	Liotuainis
+N	gd	mw	ltg	Latgailis
+N	gd	mw	lua	Luba-Lulua
+N	gd	mw	lus	Mizo
+N	gd	mw	luz	Southern Luri
+N	gd	mw	lv	Laitbheis
+N	gd	mw	lzh	Sìnis an Litreachais
+N	gd	mw	lzz	Laz
+N	gd	mw	mad	Cànan Madhura
+N	gd	mw	mag	Magahi
+N	gd	mw	mai	Maithili
+N	gd	mw	map-bms	Banyumasan
+N	gd	mw	mdf	Moksha
+N	gd	mw	mg	Malagasais
+N	gd	mw	mh	Marshallais
+N	gd	mw	mhr	Eastern Mari
+N	gd	mw	mi	Māori
+N	gd	mw	min	Minangkabau
+N	gd	mw	mk	Masadonais
+N	gd	mw	ml	Malayalam
+N	gd	mw	mn	Mongolais
+N	gd	mw	mnc	Manchu
+N	gd	mw	mnc-latn	Manchu (Latin script)
+N	gd	mw	mnc-mong	Manchu (Mongolian script)
+N	gd	mw	mni	Manipuri
+N	gd	mw	mnw	Mon
+N	gd	mw	mo	Moldovan
+N	gd	mw	mos	Mossi
+N	gd	mw	mr	Marathi
+N	gd	mw	mrh	Mara
+N	gd	mw	mrj	Mari Shiarach
+N	gd	mw	ms	Malaidhis
+N	gd	mw	ms-arab	Malay (Jawi script)
+N	gd	mw	mt	Maltais
+N	gd	mw	mui	Musi
+N	gd	mw	mus	Creek
+N	gd	mw	mwl	Miorandais
+N	gd	mw	my	Burmais
+N	gd	mw	myv	Erzya
+N	gd	mw	mzn	Mazanderani
+N	gd	mw	na	Nabhru
+N	gd	mw	nah	Nahuatl
+N	gd	mw	nan	Min Nan
+N	gd	mw	nan-hant	Minnan (Traditional Han script)
+N	gd	mw	nan-latn-pehoeji	Minnan (Pe̍h-ōe-jī)
+N	gd	mw	nan-latn-tailo	Minnan (Tâi-lô)
+N	gd	mw	nap	Eadailtis Napoli
+N	gd	mw	nb	Bokmål na Nirribhidh
+N	gd	mw	nds	Gearmailtis Ìochdarach
+N	gd	mw	nds-nl	Sagsannais Ìochdarach
+N	gd	mw	ne	Neapàlais
+N	gd	mw	new	Newari
+N	gd	mw	ng	Ndonga
+N	gd	mw	nia	Nias
+N	gd	mw	nit	Southeastern Kolami
+N	gd	mw	niu	Cànan Niue
+N	gd	mw	nl	Duitsis
+N	gd	mw	nl-informal	Dutch (informal address)
+N	gd	mw	nmz	Nawdm
+N	gd	mw	nn	Nynorsk na Nirribhidh
+N	gd	mw	no	Nirribhis
+N	gd	mw	nod	Northern Thai
+N	gd	mw	nog	Nogai
+N	gd	mw	nov	Novial
+N	gd	mw	nqo	N’Ko
+N	gd	mw	nr	Ndebele Dheasach
+N	gd	mw	nrm	Norman
+N	gd	mw	nso	Sesotho sa Leboa
+N	gd	mw	nup	Nupe
+N	gd	mw	nv	Navajo
+N	gd	mw	ny	Nyanja
+N	gd	mw	nyn	Nyankole
+N	gd	mw	nyo	Nyoro
+N	gd	mw	nys	Nyungar
+N	gd	mw	oc	Ogsatanais
+N	gd	mw	ojb	Ojibwa Iar-thuathach
+N	gd	mw	olo	Livvi-Karelian
+N	gd	mw	om	Oromo
+N	gd	mw	or	Odia
+N	gd	mw	os	Ossetic
+N	gd	mw	pa	Panjabi
+N	gd	mw	pag	Pangasinan
+N	gd	mw	pam	Pampanga
+N	gd	mw	pap	Papiamentu
+N	gd	mw	pap-aw	Papiamento (Aruba)
+N	gd	mw	pcd	Picard
+N	gd	mw	pcm	Beurla Nigèiriach
+N	gd	mw	pdc	Gearmailtis Phennsylvania
+N	gd	mw	pdt	Plautdietsch
+N	gd	mw	pfl	Palatine German
+N	gd	mw	pi	Pali
+N	gd	mw	pih	Pitcairn-Norfolk
+N	gd	mw	pl	Pòlainnis
+N	gd	mw	pms	Piedmontese
+N	gd	mw	pnb	Western Punjabi
+N	gd	mw	pnt	Pontic
+N	gd	mw	ppl	Nawat
+N	gd	mw	prg	Pruisis
+N	gd	mw	ps	Pashto
+N	gd	mw	pt	Portagailis
+N	gd	mw	pt-br	Portagailis Bhraisileach
+N	gd	mw	pwn	Paiwan
+N	gd	mw	qu	Quechua
+N	gd	mw	qug	Quichua Àrd-tìr Chimborazo
+N	gd	mw	rgn	Romagnol
+N	gd	mw	rif	Tamaisich an Rif
+N	gd	mw	rki	Arakanese
+N	gd	mw	rm	Rumains
+N	gd	mw	rmc	Carpathian Romani
+N	gd	mw	rmy	Vlax Romani
+N	gd	mw	rn	Kirundi
+N	gd	mw	ro	Romàinis
+N	gd	mw	roa-rup	Aromanian
+N	gd	mw	roa-tara	Tarantino
+N	gd	mw	rsk	Pannonian Rusyn
+N	gd	mw	ru	Ruisis
+N	gd	mw	rue	Rusyn
+N	gd	mw	rup	Aromanais
+N	gd	mw	ruq	Megleno-Romanian
+N	gd	mw	ruq-cyrl	Megleno-Romanian (Cyrillic script)
+N	gd	mw	ruq-latn	Megleno-Romanian (Latin script)
+N	gd	mw	rut	Rutul
+N	gd	mw	rw	Kinyarwanda
+N	gd	mw	ryu	Okinawan
+N	gd	mw	sa	Sanskrit
+N	gd	mw	sah	Sakha
+N	gd	mw	sas	Sasak
+N	gd	mw	sat	Santali
+N	gd	mw	sc	Sàrdais
+N	gd	mw	scn	Sisilis
+N	gd	mw	sco	Albais
+N	gd	mw	sd	Sindhi
+N	gd	mw	sdc	Sassarese
+N	gd	mw	sdh	Cùrdais Dheasach
+N	gd	mw	se	Sàmais Thuathach
+N	gd	mw	se-fi	Northern Sami (Finland)
+N	gd	mw	se-no	Northern Sami (Norway)
+N	gd	mw	se-se	Northern Sami (Sweden)
+N	gd	mw	sei	Seri
+N	gd	mw	ses	Koyraboro Senni
+N	gd	mw	sg	Sango
+N	gd	mw	sgs	Samogitis
+N	gd	mw	sh	Sèirb-Chròthaisis
+N	gd	mw	sh-cyrl	Serbo-Croatian (Cyrillic script)
+N	gd	mw	sh-latn	Serbo-Croatian (Latin script)
+N	gd	mw	shi	Tachelhit
+N	gd	mw	shi-latn	Tachelhit (Latin script)
+N	gd	mw	shi-tfng	Tachelhit (Tifinagh script)
+N	gd	mw	shn	Shan
+N	gd	mw	shy	Shawiya
+N	gd	mw	shy-latn	Shawiya (Latin script)
+N	gd	mw	si	Sinhala
+N	gd	mw	simple	Simple English
+N	gd	mw	sjd	Kildin Sami
+N	gd	mw	sje	Pite Sami
+N	gd	mw	sk	Slòbhacais
+N	gd	mw	skr	Saraiki
+N	gd	mw	skr-arab	Saraiki (Arabic script)
+N	gd	mw	sl	Slòbhainis
+N	gd	mw	sli	Lower Silesian
+N	gd	mw	sm	Samothais
+N	gd	mw	sma	Sàmais Dheasach
+N	gd	mw	smn	Sàmais Inari
+N	gd	mw	sms	Sàmais Skolt
+N	gd	mw	sn	Shona
+N	gd	mw	so	Somàilis
+N	gd	mw	sq	Albàinis
+N	gd	mw	sr	Sèirbis
+N	gd	mw	sr-ec	Serbian (Cyrillic script)
+N	gd	mw	sr-el	Serbian (Latin script)
+N	gd	mw	srn	Sranan Tongo
+N	gd	mw	sro	Campidanese Sardinian
+N	gd	mw	ss	Swati
+N	gd	mw	st	Sesotho
+N	gd	mw	stq	Saterland Frisian
+N	gd	mw	sty	Siberian Tatar
+N	gd	mw	su	Cànan Sunda
+N	gd	mw	sv	Suainis
+N	gd	mw	sw	Kiswahili
+N	gd	mw	syl	Sylheti
+N	gd	mw	szl	Sileisis
+N	gd	mw	szy	Sakizaya
+N	gd	mw	ta	Taimilis
+N	gd	mw	tay	Atayal
+N	gd	mw	tcy	Tulu
+N	gd	mw	tdd	Tai Nuea
+N	gd	mw	te	Telugu
+N	gd	mw	tet	Tetum
+N	gd	mw	tg	Taidigis
+N	gd	mw	tg-cyrl	Tajik (Cyrillic script)
+N	gd	mw	tg-latn	Tajik (Latin script)
+N	gd	mw	th	Cànan nan Tàidh
+N	gd	mw	ti	Tigrinya
+N	gd	mw	tig	Tigre
+N	gd	mw	tk	Turcmanais
+N	gd	mw	tl	Tagalog
+N	gd	mw	tly	Talysh
+N	gd	mw	tly-cyrl	Talysh (Cyrillic script)
+N	gd	mw	tn	Tswana
+N	gd	mw	to	Tonga
+N	gd	mw	tok	Toki Pona
+N	gd	mw	tpi	Tok Pisin
+N	gd	mw	tr	Turcais
+N	gd	mw	tru	Turoyo
+N	gd	mw	trv	Taroko
+N	gd	mw	ts	Tsonga
+N	gd	mw	tt	Tatarais
+N	gd	mw	tt-cyrl	Tatar (Cyrillic script)
+N	gd	mw	tt-latn	Tatar (Latin script)
+N	gd	mw	ttj	Tooro
+N	gd	mw	tum	Tumbuka
+N	gd	mw	tw	Twi
+N	gd	mw	ty	Cànan Tahiti
+N	gd	mw	tyv	Cànan Tuva
+N	gd	mw	tzm	Tamaisich an Atlais Mheadhanaich
+N	gd	mw	udm	Udmurt
+N	gd	mw	ug	Ùigiurais
+N	gd	mw	ug-arab	Uyghur (Arabic script)
+N	gd	mw	ug-latn	Uyghur (Latin script)
+N	gd	mw	uk	Ucràinis
+N	gd	mw	ur	Ùrdu
+N	gd	mw	uz	Usbagais
+N	gd	mw	uz-cyrl	Uzbek (Cyrillic script)
+N	gd	mw	uz-latn	Uzbek (Latin script)
+N	gd	mw	ve	Venda
+N	gd	mw	vec	Bheinisis
+N	gd	mw	vep	Veps
+N	gd	mw	vi	Bhiet-Namais
+N	gd	mw	vls	Flànrais Shiarach
+N	gd	mw	vmf	Main-Franconian
+N	gd	mw	vmw	Makhuwa
+N	gd	mw	vo	Volapük
+N	gd	mw	vot	Votic
+N	gd	mw	vro	Võro
+N	gd	mw	wa	Walloon
+N	gd	mw	wal	Wolaytta
+N	gd	mw	war	Waray
+N	gd	mw	wls	Wallisian
+N	gd	mw	wlx	Wali
+N	gd	mw	wo	Wolof
+N	gd	mw	wuu	Wu
+N	gd	mw	wuu-hans	Wu (Simplified Han script)
+N	gd	mw	wuu-hant	Wu (Traditional Han script)
+N	gd	mw	xal	Kalmyk
+N	gd	mw	xh	Xhosa
+N	gd	mw	xmf	Mingrelian
+N	gd	mw	xsy	Saisiyat
+N	gd	mw	yi	Iùdhais
+N	gd	mw	yo	Yoruba
+N	gd	mw	yrl	Nheengatu
+N	gd	mw	yua	Yucatec Maya
+N	gd	mw	yue	Cantonais
+N	gd	mw	yue-hans	Cantonese (Simplified Han script)
+N	gd	mw	yue-hant	Cantonese (Traditional Han script)
+N	gd	mw	za	Zhuang
+N	gd	mw	zea	Cànan Zeeland
+N	gd	mw	zgh	Tamaisich Stannardach Moroco
+N	gd	mw	zgh-latn	Standard Moroccan Tamazight (Latin script)
+N	gd	mw	zh	Sìnis
+N	gd	mw	zh-classical	Literary Chinese
+N	gd	mw	zh-cn	Chinese (China)
+N	gd	mw	zh-hans	Sìnis Shimplichte
+N	gd	mw	zh-hant	Sìnis Thradaiseanta
+N	gd	mw	zh-hk	Chinese (Hong Kong)
+N	gd	mw	zh-min-nan	Minnan
+N	gd	mw	zh-mo	Chinese (Macau)
+N	gd	mw	zh-my	Chinese (Malaysia)
+N	gd	mw	zh-sg	Chinese (Singapore)
+N	gd	mw	zh-tw	Chinese (Taiwan)
+N	gd	mw	zh-yue	Cantonese
+N	gd	mw	zu	Zulu
+C	gd	single	1526
+N	gd	single	aa	Afar
+N	gd	single	aae	Arbëresh
+N	gd	single	ab	Abchasais
+N	gd	single	abe	Western Abenaki
+N	gd	single	abq	Abaza
+N	gd	single	abq-latn	Abaza
+N	gd	single	abr	Abron
+N	gd	single	abs	Ambonese Malay
+N	gd	single	abu	Abure
+N	gd	single	ace	Basa Acèh
+N	gd	single	acf	Saint Lucian Creole
+N	gd	single	ach	Acoli
+N	gd	single	acm	Iraqi Arabic
+N	gd	single	ada	Adangme
+N	gd	single	adg	Andegerebinha
+N	gd	single	adj	Adjukru
+N	gd	single	ady	Adyghe
+N	gd	single	ady-cyrl	Adyghe (Cyrillic script)
+N	gd	single	ady-latn	Adyghe (Latin script)
+N	gd	single	ae	Avestanais
+N	gd	single	aeb	Arabais Thuiniseach
+N	gd	single	aeb-arab	Tunisian Arabic (Arabic script)
+N	gd	single	aeb-latn	Tunisian Arabic (Latin script)
+N	gd	single	aec	Saʽidi Arabic
+N	gd	single	aee	Northeast Pashai
+N	gd	single	aer	Eastern Arrernte
+N	gd	single	af	Afraganais
+N	gd	single	afa	Afroasiatic languages
+N	gd	single	afh	Afrihili
+N	gd	single	agq	Aghem
+N	gd	single	aha	Ahanta
+N	gd	single	ahr	Ahirani
+N	gd	single	aig	Antiguan and Barbudan Creole English
+N	gd	single	aii	Assyrian Neo-Aramaic
+N	gd	single	ain	Ainu
+N	gd	single	ajg	Ajagbe
+N	gd	single	ajp	South Levantine Arabic
+N	gd	single	ajp-arab	South Levantine Arabic (Arabic script)
+N	gd	single	ajp-latn	South Levantine Arabic (Latin script)
+N	gd	single	ak	Akan
+N	gd	single	akb	Batak Angkola
+N	gd	single	akk	Acadais
+N	gd	single	akk-latn	Akkadian (Latin script)
+N	gd	single	akk-xsux	Akkadian (Cuneiform script)
+N	gd	single	akz	Alabama
+N	gd	single	alc	Kawésqar
+N	gd	single	ale	Aleutais
+N	gd	single	ale-cyrl	Aleut (Cyrillic script)
+N	gd	single	alg	Algonquian languages
+N	gd	single	aln	Albàinis Ghegeach
+N	gd	single	alq	Algonquin
+N	gd	single	als	Gearmailtis Eilbheiseach
+N	gd	single	alt	Altais Dheasach
+N	gd	single	aly	Alyawarr
+N	gd	single	am	Amtharais
+N	gd	single	ami	Amis
+N	gd	single	amx	Anmatyerre
+N	gd	single	an	Aragonais
+N	gd	single	ane	Xârâcùù
+N	gd	single	ang	Seann-Bheurla
+N	gd	single	ann	Obolo
+N	gd	single	anp	Angika
+N	gd	single	apa	Southern Athabaskan
+N	gd	single	apc	Arabais Levantach
+N	gd	single	apc-arab	Levantine Arabic (Arabic script)
+N	gd	single	apc-latn	Levantine Arabic (Latin script)
+N	gd	single	apw	Western Apache
+N	gd	single	ar	Arabais
+N	gd	single	ar-001	Nuadh-Arabais Stannardach
+N	gd	single	arc	Aramais
+N	gd	single	are	Western Arrarnta
+N	gd	single	arn	Mapudungun
+N	gd	single	aro	Araona
+N	gd	single	arp	Arapaho
+N	gd	single	arq	Arabais Aildireach
+N	gd	single	ars	Arabais Najdi
+N	gd	single	art	constructed languages
+N	gd	single	arw	Arawak
+N	gd	single	ary	Arabais Mhorocach
+N	gd	single	ary-arab	Moroccan Arabic (Arabic script)
+N	gd	single	ary-latn	Moroccan Arabic (Latin script)
+N	gd	single	arz	Arabais Èipheiteach
+N	gd	single	as	Asamais
+N	gd	single	asa	Asu
+N	gd	single	ase	Cainnt-shanais na h-Aimeireaga
+N	gd	single	ast	Astùrais
+N	gd	single	ath	Athabaskan languages
+N	gd	single	ati	Attié
+N	gd	single	atj	Atikamekw
+N	gd	single	atv	Northern Altai
+N	gd	single	aus	Australian Aboriginal languages
+N	gd	single	av	Avarais
+N	gd	single	avi	Avikam
+N	gd	single	avk	Kotava
+N	gd	single	awa	Awadhi
+N	gd	single	axe	Ayerrerenge
+N	gd	single	axl	Lower Southern Aranda
+N	gd	single	ay	Aymara
+N	gd	single	ayh	Hadhrami Arabic
+N	gd	single	ayz	Maybrat
+N	gd	single	az	Asarbaideànais
+N	gd	single	az-arab	Azerbaijani (Arabic script)
+N	gd	single	az-cyrl	Azerbaijani (Cyrillic script)
+N	gd	single	az-latn	Azerbaijani (Latin script)
+N	gd	single	azb	South Azerbaijani
+N	gd	single	azj	North Azerbaijani
+N	gd	single	ba	Bashkir
+N	gd	single	bad	Banda languages
+N	gd	single	bag	Tuki
+N	gd	single	bai	Bamileke languages
+N	gd	single	bal	Baluchì
+N	gd	single	bal-latn	Baluchi (Latin script)
+N	gd	single	ban	Cànan Bali
+N	gd	single	ban-bali	Balinese (Balinese script)
+N	gd	single	bar	Bavarian
+N	gd	single	bas	Basaa
+N	gd	single	bat	Baltic languages
+N	gd	single	bat-smg	Samogitis
+N	gd	single	bax	Bamun
+N	gd	single	bbc	Batak Toba
+N	gd	single	bbc-batk	Batak Toba (Batak script)
+N	gd	single	bbc-latn	Batak Toba (Latin script)
+N	gd	single	bbj	Ghomala
+N	gd	single	bcc	Southern Balochi
+N	gd	single	bci	Baoulé
+N	gd	single	bcl	Central Bikol
+N	gd	single	bdr	West Coast Bajau
+N	gd	single	be	Bealaruisis
+N	gd	single	be-tarask	Belarusian (Taraškievica orthography)
+N	gd	single	be-x-old	Belarusian (Taraškievica orthography)
+N	gd	single	bej	Beja
+N	gd	single	bem	Bemba
+N	gd	single	ber	Berber languages
+N	gd	single	bew	Betawi
+N	gd	single	bez	Bena
+N	gd	single	bfa	Bari
+N	gd	single	bfd	Bafut
+N	gd	single	bfi	British Sign Language
+N	gd	single	bfq	Badaga
+N	gd	single	bft	Balti
+N	gd	single	bft-tibt	Balti (Tibetan script)
+N	gd	single	bfw	Bonda
+N	gd	single	bfz	Mahasu Pahari
+N	gd	single	bfz-deva	Mahasu Pahari (Devanagari script)
+N	gd	single	bfz-takr	Mahasu Pahari (Takri script)
+N	gd	single	bg	Bulgarais
+N	gd	single	bgc	Haryanvi
+N	gd	single	bgc-arab	Haryanvi (Arabic script)
+N	gd	single	bgc-deva	Haryanvi (Devanagari script)
+N	gd	single	bgn	Balochi Shiarach
+N	gd	single	bgp	Eastern Balochi
+N	gd	single	bgq	Bagri
+N	gd	single	bgq-arab	Bagri (Arabic script)
+N	gd	single	bgq-deva	Bagri (Devanagari script)
+N	gd	single	bh	Bhojpuri
+N	gd	single	bha	Bharia
+N	gd	single	bhd	Bhadrawahi
+N	gd	single	bhd-deva	Bhadrawahi (Devanagari script)
+N	gd	single	bhd-takr	Bhadrawahi (Takri script)
+N	gd	single	bho	Bhojpuri
+N	gd	single	bi	Bislama
+N	gd	single	bik	Bikol
+N	gd	single	bin	Edo
+N	gd	single	bjj	Kannauji
+N	gd	single	bjn	Banjar
+N	gd	single	bkc	Baka
+N	gd	single	bkh	Bakoko
+N	gd	single	bkm	Kom
+N	gd	single	bkn	Bukitan
+N	gd	single	bla	Siksika
+N	gd	single	blc	Nuxalk
+N	gd	single	blk	Pa'O
+N	gd	single	blo	Anii
+N	gd	single	blt	Tai Dam
+N	gd	single	bm	Bambara
+N	gd	single	bn	Bangla
+N	gd	single	bn-sylo	Bangla (Sylheti Nagri script)
+N	gd	single	bnb	Bookan
+N	gd	single	bnn	Bunun
+N	gd	single	bnt	Bantu languages
+N	gd	single	bny	Bintulu
+N	gd	single	bo	Tibeitis
+N	gd	single	bol	Bole
+N	gd	single	bom	Berom
+N	gd	single	bpy	Bishnupriya
+N	gd	single	bqi	Bakhtiari
+N	gd	single	bqz	Mka'a
+N	gd	single	br	Breatnais
+N	gd	single	bra	Braj
+N	gd	single	brh	Brahui
+N	gd	single	brh-arab	Brahui (Arabic script)
+N	gd	single	brh-latn	Brahui (Latin script)
+N	gd	single	brx	Bodo
+N	gd	single	bs	Bosnais
+N	gd	single	bse	Wushi
+N	gd	single	bsk	Burushaski
+N	gd	single	bss	Akoose
+N	gd	single	btd	Batak Dairi
+N	gd	single	bth	Biatah
+N	gd	single	btk	Batak languages
+N	gd	single	btm	Batak Mandailing
+N	gd	single	bto	Rinconada Bikol
+N	gd	single	bts	Batak Simalungun
+N	gd	single	btx	Batak Karo
+N	gd	single	btz	Batak Alas-Kluet
+N	gd	single	bua	Buriat
+N	gd	single	bug	Cànan nam Bugis
+N	gd	single	bug-bugi	Buginese (Buginese script)
+N	gd	single	bum	Bulu
+N	gd	single	bvb	Bube
+N	gd	single	bwr	Bura-Pabir
+N	gd	single	bxr	Russia Buriat
+N	gd	single	byn	Blin
+N	gd	single	byv	Medumba
+N	gd	single	bzj	Belize Kriol
+N	gd	single	bzs	Brazilian Sign Language
+N	gd	single	ca	Catalanais
+N	gd	single	cad	Caddo
+N	gd	single	cai	Mesoamerican languages
+N	gd	single	cak	Kaqchikel
+N	gd	single	cal	Carolinian
+N	gd	single	car	Carib
+N	gd	single	cau	Caucasian languages
+N	gd	single	cay	Cayuga
+N	gd	single	cbk	Chavacano
+N	gd	single	cbk-zam	Chavacano
+N	gd	single	cch	Atsam
+N	gd	single	ccp	Chakma
+N	gd	single	ccp-beng	Chakma (Bengali script)
+N	gd	single	cdo	Mindong
+N	gd	single	cdo-hani	Mindong (Han script)
+N	gd	single	cdo-hant	Mindong (Traditional Han script)
+N	gd	single	cdo-latn	Mindong (Latin script)
+N	gd	single	cdz-beng	Koda (Bengali script)
+N	gd	single	ce	Deideanais
+N	gd	single	ceb	Cebuano
+N	gd	single	cel	Celtic languages
+N	gd	single	cgg	Chiga
+N	gd	single	ch	Chamorro
+N	gd	single	chb	Chibcha
+N	gd	single	chg	Chagatai
+N	gd	single	chk	Cànan Chuuk
+N	gd	single	chm	Mari
+N	gd	single	chn	Chinuk Wawa
+N	gd	single	cho	Choctaw
+N	gd	single	chp	Chipewyan
+N	gd	single	chr	Cherokee
+N	gd	single	chy	Cheyenne
+N	gd	single	cic	Chickasaw
+N	gd	single	ciw	Chippewa
+N	gd	single	cja	Western Cham
+N	gd	single	cja-arab	Western Cham (Arabic script)
+N	gd	single	cja-cham	Western Cham (Cham script)
+N	gd	single	cja-latn	Western Cham (Latin script)
+N	gd	single	cjm	Eastern Cham
+N	gd	single	cjm-arab	Eastern Cham (Arabic script)
+N	gd	single	cjm-cham	Eastern Cham (Cham script)
+N	gd	single	cjm-latn	Eastern Cham (Latin script)
+N	gd	single	cjy	Jin
+N	gd	single	cjy-hans	Jin (Simplified Han script)
+N	gd	single	cjy-hant	Jin (Traditional Han script)
+N	gd	single	ckb	Cùrdais Mheadhanach
+N	gd	single	ckb-arab	Central Kurdish (Arabic script)
+N	gd	single	ckb-latn	Central Kurdish (Latin script)
+N	gd	single	cko	Anufo
+N	gd	single	ckt	Chukchi
+N	gd	single	ckv	Kavalan
+N	gd	single	clc	Chilcotin
+N	gd	single	cmc	Chamic languages
+N	gd	single	cmg	Classical Mongolian
+N	gd	single	cmn-latn-cn-pinyin	Mandarin (Latin script, China, Hanyu Pinyin)
+N	gd	single	cmn-latn-tw-pinyin	Mandarin (Latin script, Taiwan, Hanyu Pinyin)
+N	gd	single	cmn-latn-tw-tongyong	Mandarin (Latin script, Taiwan, Tongyong Pinyin)
+N	gd	single	cmn-latn-tw-wadegile	Mandarin (Latin script, Taiwan, Wade-Giles romanization)
+N	gd	single	cnh	Hakha-Chin
+N	gd	single	cnr	Montenegrin
+N	gd	single	cnr-cyrl	Montenegrin (Cyrillic script)
+N	gd	single	cnr-latn	Montenegrin (Latin script)
+N	gd	single	cnx	Middle Cornish
+N	gd	single	co	Corsais
+N	gd	single	coa	Cocos Malay
+N	gd	single	cop	Coptais
+N	gd	single	cpe	English-based creole languages
+N	gd	single	cpf	French-based creole languages
+N	gd	single	cpp	Portuguese-based creole languages
+N	gd	single	cps	Capiznon
+N	gd	single	cpx	Puxian
+N	gd	single	cpx-hans	Puxian (Simplified Han script)
+N	gd	single	cpx-hant	Puxian (Traditional Han script)
+N	gd	single	cpx-latn	Puxian (Latin script)
+N	gd	single	cr	Cree
+N	gd	single	cr-cans	Cree (Canadian Aboriginal syllabics)
+N	gd	single	cr-latn	Cree (Latin script)
+N	gd	single	crb	Island Carib
+N	gd	single	crg	Michif
+N	gd	single	crh	Turcais Chriomach
+N	gd	single	crh-cyrl	Crimean Tatar (Cyrillic script)
+N	gd	single	crh-latn	Crimean Tatar (Latin script)
+N	gd	single	crh-latn-ro	Dobrujan Tatar
+N	gd	single	crh-ro	Dobrujan Tatar
+N	gd	single	crj	Cree Ear-dheasach
+N	gd	single	crk	Cree nam Machair
+N	gd	single	crl	Cree Ear-thuathach
+N	gd	single	crm	Moose Cree
+N	gd	single	crp	creoles and pidgins
+N	gd	single	crr	Algonquianais Charolina
+N	gd	single	crs	Seiseallais
+N	gd	single	cs	Seicis
+N	gd	single	csb	Caisiubais
+N	gd	single	csw	Omushkego
+N	gd	single	ctg	Chittagonian
+N	gd	single	cu	Slàbhais na h-Eaglaise
+N	gd	single	cus	Cushitic languages
+N	gd	single	cv	Chuvash
+N	gd	single	cy	Cuimris
+N	gd	single	da	Danmhairgis
+N	gd	single	dag	Dagbani
+N	gd	single	dak	Dakota
+N	gd	single	dar	Dargwa
+N	gd	single	dav	Taita
+N	gd	single	day	Land Dayak languages
+N	gd	single	dbj	Idaʼan
+N	gd	single	ddn	Dendi
+N	gd	single	de	Gearmailtis
+N	gd	single	de-1901	German (traditional orthography)
+N	gd	single	de-at	Gearmailtis na h-Ostaire
+N	gd	single	de-ch	Àrd-Ghearmailtis na h-Eilbheise
+N	gd	single	de-formal	German (formal address)
+N	gd	single	de-x-formal	German (formal address)
+N	gd	single	del	Delaware
+N	gd	single	den	Slavey
+N	gd	single	dga	Southern Dagaare
+N	gd	single	dgr	Dogrib
+N	gd	single	din	Dinka
+N	gd	single	diq	Dimli
+N	gd	single	dje	Zarma
+N	gd	single	djk	Ndyuka
+N	gd	single	dkr	Kuijau
+N	gd	single	dlg	Dolgan
+N	gd	single	dmg	Upper Kinabatangan
+N	gd	single	dmv	Dumpas
+N	gd	single	doi	Dogri
+N	gd	single	doi-arab	Dogri (Arabic script)
+N	gd	single	doi-deva	Dogri (Devanagari script)
+N	gd	single	doi-dogr	Dogri (Dogra script)
+N	gd	single	dpp	Papar
+N	gd	single	dra	Dravidian languages
+N	gd	single	drg	Rungus
+N	gd	single	dro	Daro-Matu
+N	gd	single	dru	Rukai
+N	gd	single	dsb	Sòrbais Ìochdarach
+N	gd	single	dso	Desiya
+N	gd	single	dtb	Eastern Kadazan
+N	gd	single	dtp	Dusun Mheadhanach
+N	gd	single	dtr	Lotud
+N	gd	single	dty	Doteli
+N	gd	single	dua	Duala
+N	gd	single	duf	Dumbea
+N	gd	single	dum	Meadhan-Dhuitsis
+N	gd	single	dv	Divehi
+N	gd	single	dyo	Jola-Fonyi
+N	gd	single	dyu	Dyula
+N	gd	single	dz	Dzongkha
+N	gd	single	dzg	Dazaga
+N	gd	single	ebu	Embu
+N	gd	single	ee	Ewe
+N	gd	single	efi	Efik
+N	gd	single	egl	Emiliano-Romagnolo
+N	gd	single	egy	Èipheitis Àrsaidh
+N	gd	single	eka	Ekajuk
+N	gd	single	ekp	Ekpeye
+N	gd	single	el	Greugais
+N	gd	single	el-cy	Cypriot Greek
+N	gd	single	elm	Eleme
+N	gd	single	elx	Elamais
+N	gd	single	eme	Emerillon
+N	gd	single	eml	Emiliano-Romagnolo
+N	gd	single	en	Beurla
+N	gd	single	en-au	Beurla Astràilia
+N	gd	single	en-ca	Beurla Chanada
+N	gd	single	en-dsrt	English (Deseret script)
+N	gd	single	en-emodeng	Early Modern English
+N	gd	single	en-gb	Beurla Bhreatainn
+N	gd	single	en-in	Indian English
+N	gd	single	en-jm	Jamaican English
+N	gd	single	en-nz	New Zealand English
+N	gd	single	en-shaw	English (Shavian script)
+N	gd	single	en-simple	Simple English
+N	gd	single	en-uk	British English
+N	gd	single	en-us	Beurla na h-Aimeireaga
+N	gd	single	en-x-piglatin	Pig Latin
+N	gd	single	en-x-rtl	
+N	gd	single	enm	Meadhan-Bheurla
+N	gd	single	eo	Esperanto
+N	gd	single	eo-hsistemo	Esperanto (h-system orthography)
+N	gd	single	eo-shaw	Esperanto (Shavian script)
+N	gd	single	eo-xsistemo	Esperanto (x-system orthography)
+N	gd	single	es	Spàinntis
+N	gd	single	es-419	Spàinntis na h-Aimeireaga Laidinneach
+N	gd	single	es-es	Spàinntis Eòrpach
+N	gd	single	es-formal	Spanish (formal address)
+N	gd	single	es-mx	Spàinntis Mheagsagach
+N	gd	single	es-ni	Spanish (Nicaragua)
+N	gd	single	es-x-formal	Spanish (formal address)
+N	gd	single	ess	Central Siberian Yupik
+N	gd	single	esu	Yupik Mheadhanach
+N	gd	single	et	Eastoinis
+N	gd	single	eto	Eton
+N	gd	single	ett	Etruscan
+N	gd	single	etu	Ejagham
+N	gd	single	eu	Basgais
+N	gd	single	evn	Evenki
+N	gd	single	evn-cyrl	Evenki (Cyrillic script)
+N	gd	single	evn-latn	Evenki (Latin script)
+N	gd	single	evn-mong	Evenki (Mongolian script)
+N	gd	single	ewo	Ewondo
+N	gd	single	ext	Cànan na h-Extremadura
+N	gd	single	eya	Eyak
+N	gd	single	fa	Peirsis
+N	gd	single	fa-034	Persian (South Asia)
+N	gd	single	fa-af	Dari
+N	gd	single	fab	Annobonese Creole
+N	gd	single	fan	Fang
+N	gd	single	fat	Fanti
+N	gd	single	fax	Fala
+N	gd	single	fay	Kuhmareyi
+N	gd	single	ff	Fulah
+N	gd	single	fi	Fionnlannais
+N	gd	single	fil	Filipinis
+N	gd	single	fit	Meänkieli
+N	gd	single	fiu	Finno-Ugric languages
+N	gd	single	fiu-vro	Võro
+N	gd	single	fj	Fìdis
+N	gd	single	fkv	Kvensk
+N	gd	single	fmp	Fe'Fe'
+N	gd	single	fo	Fàrothais
+N	gd	single	fon	Fon
+N	gd	single	fos	Siraya
+N	gd	single	fr	Fraingis
+N	gd	single	fr-be	Belgian French
+N	gd	single	fr-ca	Fraingis Chanada
+N	gd	single	fr-ch	Fraingis Eilbheiseach
+N	gd	single	frc	Fraingis nan Cajun
+N	gd	single	frk	Frankish
+N	gd	single	frm	Meadhan-Fhraingis
+N	gd	single	fro	Seann-Fhraingis
+N	gd	single	frp	Arpitan
+N	gd	single	frr	Frìoslannais Thuathach
+N	gd	single	frs	Frìoslannais Earach
+N	gd	single	fsl	French Sign Language
+N	gd	single	fud	Futunan
+N	gd	single	fuf	Pular
+N	gd	single	fur	Friùilis
+N	gd	single	fvr	Fur
+N	gd	single	fy	Frìoslannais Shiarach
+N	gd	single	ga	Gaeilge
+N	gd	single	gaa	Ga
+N	gd	single	gag	Gagauz
+N	gd	single	gah	Alekano
+N	gd	single	gan	Gan
+N	gd	single	gan-hans	Gan (Simplified Han script)
+N	gd	single	gan-hant	Gan (Traditional Han script)
+N	gd	single	gay	Gayo
+N	gd	single	gba	Gbaya
+N	gd	single	gbb	Kaytetye
+N	gd	single	gbk	Gaddi
+N	gd	single	gbk-deva	Gaddi (Devanagari script)
+N	gd	single	gbk-takr	Gaddi (Takri script)
+N	gd	single	gbm	Garhwali
+N	gd	single	gbz	Dari Zoroastrach
+N	gd	single	gcf	Guadeloupean Creole
+N	gd	single	gcr	Guianan Creole
+N	gd	single	gd	Gàidhlig
+N	gd	single	gdo	Godoberi
+N	gd	single	gem	Germanic languages
+N	gd	single	gez	Ge’ez
+N	gd	single	gil	Ciribeasais
+N	gd	single	gju	Gujari
+N	gd	single	gju-arab	Gujari (Arabic script)
+N	gd	single	gju-deva	Gujari (Devanagari script)
+N	gd	single	gl	Gailìsis
+N	gd	single	gld	Nanai
+N	gd	single	glh	Northwest Pashai
+N	gd	single	glk	Gilaki
+N	gd	single	gmh	Meadhan-Àrd-Gearmailtis
+N	gd	single	gml	Middle Low German
+N	gd	single	gmy	Mycenaean Greek
+N	gd	single	gn	Guaraní
+N	gd	single	gnq	Ganaʼ
+N	gd	single	goh	Seann-Àrd-Gearmailtis
+N	gd	single	gom	Goan Konkani
+N	gd	single	gom-deva	Goan Konkani (Devanagari script)
+N	gd	single	gom-latn	Goan Konkani (Latin script)
+N	gd	single	gon	Gondi
+N	gd	single	gor	Gorontalo
+N	gd	single	got	Gotais
+N	gd	single	gpe	Ghanaian Pidgin
+N	gd	single	grb	Grebo
+N	gd	single	grc	Greugais Àrsaidh
+N	gd	single	gsg	German Sign Language
+N	gd	single	gsw	Gearmailtis Eilbheiseach
+N	gd	single	gsw-fr	Alsatian
+N	gd	single	gu	Gujarati
+N	gd	single	guc	Wayuu
+N	gd	single	gum	Guambiano
+N	gd	single	gur	Frafra
+N	gd	single	guw	Gun
+N	gd	single	guz	Gusii
+N	gd	single	gv	Gaelg
+N	gd	single	gwi	Gwichʼin
+N	gd	single	gya	Gbaya
+N	gd	single	ha	Hausa
+N	gd	single	ha-arab	Hausa (Arabic script)
+N	gd	single	ha-latn	Hausa (Latin script)
+N	gd	single	ha-ne	Hausa (Niger)
+N	gd	single	hac	Gurani
+N	gd	single	hai	Haida
+N	gd	single	hak	Hakka
+N	gd	single	hak-hans	Hakka (Simplified Han script)
+N	gd	single	hak-hant	Hakka (Traditional Han script)
+N	gd	single	hak-latn	Hakka (Latin script)
+N	gd	single	hav	Havu
+N	gd	single	haw	Cànan Hawai’i
+N	gd	single	hax	Haida Dheasach
+N	gd	single	haz	Hazaragi
+N	gd	single	hbo	Biblical Hebrew
+N	gd	single	he	Eabhra
+N	gd	single	hea	Northern Qiandong Miao
+N	gd	single	hi	Hindis
+N	gd	single	hi-kthi	Hindi (Kaithi script)
+N	gd	single	hi-latn	Hindi (Latin)
+N	gd	single	hif	Hindis Fhìditheach
+N	gd	single	hif-deva	Fiji Hindi (Devanagari script)
+N	gd	single	hif-latn	Fiji Hindi (Latin script)
+N	gd	single	hil	Hiligaynon
+N	gd	single	him	Western Pahari
+N	gd	single	hit	Cànan Het
+N	gd	single	hit-latn	Hittite (Latin script)
+N	gd	single	hit-xsux	Hittite (Cuneiform script)
+N	gd	single	hke	Hunde
+N	gd	single	hmn	Hmong
+N	gd	single	hne	Chhattisgarhi
+N	gd	single	hnj	Hmong Njua
+N	gd	single	hno	Northern Hindko
+N	gd	single	ho	Hiri Motu
+N	gd	single	hoc	Ho
+N	gd	single	hoc-latn	Ho (Latin script)
+N	gd	single	hr	Cròthaisis
+N	gd	single	hr-glag	Croatian (Glagolitic script)
+N	gd	single	hrx	Hunsrik
+N	gd	single	hsb	Sòrbais Uachdarach
+N	gd	single	hsn	Xiang
+N	gd	single	hsn-hans	Xiang (Simplified Han script)
+N	gd	single	hsn-hant	Xiang (Traditional Han script)
+N	gd	single	ht	Crìtheol Haidhti
+N	gd	single	hts	Hadza
+N	gd	single	hu	Ungairis
+N	gd	single	hu-formal	Hungarian (formal address)
+N	gd	single	hu-x-formal	Hungarian (formal address)
+N	gd	single	hup	Hupa
+N	gd	single	hur	Halkomelem
+N	gd	single	hy	Airmeinis
+N	gd	single	hyw	Western Armenian
+N	gd	single	hz	Herero
+N	gd	single	ia	Interlingua
+N	gd	single	iba	Iban
+N	gd	single	ibb	Ibibio
+N	gd	single	id	Innd-Innsis
+N	gd	single	ie	Interlingue
+N	gd	single	ifu	Mayoyao Ifugao
+N	gd	single	ig	Igbo
+N	gd	single	igb	Ebira
+N	gd	single	igl	Igala
+N	gd	single	ii	Yi Sichuan
+N	gd	single	ijo	Ijaw languages
+N	gd	single	ik	Inupiaq
+N	gd	single	ike-cans	Eastern Canadian Inuktitut (Aboriginal syllabics)
+N	gd	single	ike-latn	Eastern Canadian Inuktitut (Latin script)
+N	gd	single	ikt	Inuktitut Shiarach Chanada
+N	gd	single	ilo	Iloko
+N	gd	single	inc	Indo-Aryan languages
+N	gd	single	ine	Indo-European languages
+N	gd	single	inh	Ingush
+N	gd	single	io	Ido
+N	gd	single	ira	Iranian languages
+N	gd	single	iro	Iroquoian languages
+N	gd	single	is	Innis Tìlis
+N	gd	single	ish	Esan
+N	gd	single	isk-arab	Ishkashimi (Arabic script)
+N	gd	single	isk-cyrl	Ishkashimi (Cyrillic script)
+N	gd	single	isk-latn	Ishkashimi (Latin script)
+N	gd	single	ist	Istriot
+N	gd	single	isu	Isu
+N	gd	single	isv	Interslavic
+N	gd	single	isv-cyrl	Interslavic (Cyrillic script)
+N	gd	single	isv-latn	Interslavic (Latin script)
+N	gd	single	it	Eadailtis
+N	gd	single	iu	Inuktitut
+N	gd	single	ivb	Ibatan
+N	gd	single	izh	Ingrian
+N	gd	single	izr	Izere
+N	gd	single	ja	Seapanais
+N	gd	single	ja-hani	Japanese (Kanji script)
+N	gd	single	ja-hira	Japanese (Hiragana script)
+N	gd	single	ja-hrkt	Japanese (Kana script)
+N	gd	single	ja-kana	Japanese (Katakana script)
+N	gd	single	jac	Popti'
+N	gd	single	jak	Jakun
+N	gd	single	jam	Beurla Crìtheolach Diameuga
+N	gd	single	jax	Jambi Malay
+N	gd	single	jbo	Lojban
+N	gd	single	jdt	Judeo-Tat
+N	gd	single	jdt-cyrl	Judeo-Tat (Cyrillic script)
+N	gd	single	jgo	Ngomba
+N	gd	single	jje	Jeju
+N	gd	single	jmc	Machame
+N	gd	single	jpr	Peirsis Iùdhach
+N	gd	single	jrb	Arabais Iùdhach
+N	gd	single	juk	Wapan
+N	gd	single	jut	Jutish
+N	gd	single	jv	Deàbhanais
+N	gd	single	jv-java	Javanese (Javanese script)
+N	gd	single	jv-x-bms	Banyumasan
+N	gd	single	ka	Cairtbheilis
+N	gd	single	kaa	Kara-Kalpak
+N	gd	single	kab	Kabyle
+N	gd	single	kac	Kachin
+N	gd	single	kag	Kajaman
+N	gd	single	kai	Karekare
+N	gd	single	kaj	Jju
+N	gd	single	kam	Kamba
+N	gd	single	kar	Karenic languages
+N	gd	single	kaw	Kawi
+N	gd	single	kbd	Cabardais
+N	gd	single	kbd-cyrl	Kabardian (Cyrillic script)
+N	gd	single	kbd-latn	Kabardian (Latin script)
+N	gd	single	kbl	Kanembu
+N	gd	single	kbo	Keliko
+N	gd	single	kbp	Kabiye
+N	gd	single	kcg	Tyap
+N	gd	single	kck	Kalanga
+N	gd	single	kde	Makonde
+N	gd	single	kea	Kabuverdianu
+N	gd	single	kek	Qʼeqchiʼ
+N	gd	single	ken	Kenyang
+N	gd	single	ker	Kera
+N	gd	single	kfo	Koro
+N	gd	single	kfr	Kutchi
+N	gd	single	kfx	Kullui
+N	gd	single	kfx-deva	Kullui (Devanagari script)
+N	gd	single	kfx-takr	Kullui (Takri script)
+N	gd	single	kg	Kongo
+N	gd	single	kge	Komering
+N	gd	single	kge-arab	Komering (Arabic script)
+N	gd	single	kgg	Kusunda
+N	gd	single	kgp	Kaingang
+N	gd	single	kha	Khasi
+N	gd	single	khi	Khoisan languages
+N	gd	single	kho	Cànan Khotan
+N	gd	single	khq	Koyra Chiini
+N	gd	single	khw	Khowar
+N	gd	single	ki	Kikuyu
+N	gd	single	kip	Sheshi Kham
+N	gd	single	kiu	Kirmanjki
+N	gd	single	kix	Khiamniungan Naga
+N	gd	single	kj	Kuanyama
+N	gd	single	kjh	Khakas
+N	gd	single	kjp	Eastern Pwo
+N	gd	single	kk	Casachais
+N	gd	single	kk-arab	Kazakh (Arabic script)
+N	gd	single	kk-arab-cn	Kazakh (China)
+N	gd	single	kk-cn	Kazakh (China)
+N	gd	single	kk-cyrl	Kazakh (Cyrillic script)
+N	gd	single	kk-kz	Kazakh (Kazakhstan)
+N	gd	single	kk-latn	Kazakh (Latin script)
+N	gd	single	kk-latn-tr	Kazakh (Turkey)
+N	gd	single	kk-tr	Kazakh (Turkey)
+N	gd	single	kkj	Kako
+N	gd	single	kl	Kalaallisut
+N	gd	single	kld	Gamilaraay
+N	gd	single	kln	Kalenjin
+N	gd	single	kls	Kalasha
+N	gd	single	kls-arab	Kalasha (Arabic script)
+N	gd	single	kls-latn	Kalasha (Latin script)
+N	gd	single	km	Cmèar
+N	gd	single	kmb	Kimbundu
+N	gd	single	kmr	Northern Kurdish
+N	gd	single	kmr-arab	Northern Kurdish (Arabic script)
+N	gd	single	kmr-latn	Northern Kurdish (Latin script)
+N	gd	single	kmz	Khorasani Turkic
+N	gd	single	kn	Kannada
+N	gd	single	knc	Central Kanuri
+N	gd	single	kne	Kankanaey
+N	gd	single	knn	Maharashtrian Konkani
+N	gd	single	knq	Kintaq
+N	gd	single	ko	Coirèanais
+N	gd	single	ko-cn	Korean (China)
+N	gd	single	ko-hani	Korean (Hanja script)
+N	gd	single	ko-kore	Korean (mixed script)
+N	gd	single	ko-kp	Korean (North Korea)
+N	gd	single	ko-kr	Korean (South Korea)
+N	gd	single	koi	Komi-Permyak
+N	gd	single	kok	Konkani
+N	gd	single	kos	Kosraean
+N	gd	single	koy	Koyukon
+N	gd	single	kpe	Kpelle
+N	gd	single	kqr	Kimaragang
+N	gd	single	kqt	Klias River Kadazan
+N	gd	single	kqv	Okolod
+N	gd	single	kr	Kanuri
+N	gd	single	krc	Karachay-Balkar
+N	gd	single	kri	Krio
+N	gd	single	krj	Kinaray-a
+N	gd	single	krl	Cairealais
+N	gd	single	kro	Kru languages
+N	gd	single	kru	Kurukh
+N	gd	single	ks	Caismiris
+N	gd	single	ks-arab	Kashmiri (Arabic script)
+N	gd	single	ks-deva	Kashmiri (Devanagari script)
+N	gd	single	ksb	Shambala
+N	gd	single	ksf	Bafia
+N	gd	single	ksh	Gearmailtis Chologne
+N	gd	single	ksw	S'gaw Karen
+N	gd	single	ksy-beng	Kharia Thar (Bengali script)
+N	gd	single	ku	Cùrdais
+N	gd	single	ku-arab	Kurdish (Arabic script)
+N	gd	single	ku-latn	Kurdish (Latin script)
+N	gd	single	kum	Kumyk
+N	gd	single	kus	Kusaal
+N	gd	single	kut	Kutenai
+N	gd	single	kv	Komi
+N	gd	single	kve	Kalabakan
+N	gd	single	kw	Còrnais
+N	gd	single	kwk	Kwakʼwala
+N	gd	single	kxd	Brunei Malay
+N	gd	single	kxi	Keningau Murut
+N	gd	single	kxn	Kanowit
+N	gd	single	kxv	Kuvi
+N	gd	single	ky	Cìorgasais
+N	gd	single	kyw-beng	Kurmali (Bengali script)
+N	gd	single	kyw-deva	Kurmali (Devanagari script)
+N	gd	single	la	Laideann
+N	gd	single	lad	Ladino
+N	gd	single	lad-hebr	Ladino (Hebrew script)
+N	gd	single	lad-latn	Ladino (Latin script)
+N	gd	single	lag	Langi
+N	gd	single	lah	Lahnda
+N	gd	single	laj	Lango
+N	gd	single	lam	Lamba
+N	gd	single	lb	Lugsamburgais
+N	gd	single	lbe	Lak
+N	gd	single	lcm	Tungag
+N	gd	single	ldn	Láadan
+N	gd	single	lem	Nomaande
+N	gd	single	lez	Leasgais
+N	gd	single	lfn	Lingua Franca Nova
+N	gd	single	lg	Ganda
+N	gd	single	li	Cànan Limburg
+N	gd	single	li-be	Belgian Limburgish
+N	gd	single	li-nl	Dutch Limburgish
+N	gd	single	lij	Liogùrais
+N	gd	single	lij-mc	Monégasque
+N	gd	single	lil	Lillooet
+N	gd	single	liv	Livonian
+N	gd	single	ljp	Lampung Api
+N	gd	single	lki	Laki
+N	gd	single	lkt	Lakhóta
+N	gd	single	lld	Ladainis
+N	gd	single	lmn	Lambadi
+N	gd	single	lmn-deva	Lambadi (Devanagari script)
+N	gd	single	lmn-knda	Lambadi (Kannada script)
+N	gd	single	lmn-taml	Lambadi (Tamil script)
+N	gd	single	lmn-telu	Lambadi (Telugu script)
+N	gd	single	lmo	Lombardais
+N	gd	single	ln	Lingala
+N	gd	single	lns	Lamnso'
+N	gd	single	lo	Làtho
+N	gd	single	lol	Mongo
+N	gd	single	lom	Loma
+N	gd	single	lou	Crìtheol Louisiana
+N	gd	single	loz	Lozi
+N	gd	single	lrc	Luri Thuathach
+N	gd	single	lsm	Saamia
+N	gd	single	lt	Liotuainis
+N	gd	single	ltg	Latgailis
+N	gd	single	lu	Luba-Katanga
+N	gd	single	lua	Luba-Lulua
+N	gd	single	lud	Ludic
+N	gd	single	lui	Luiseño
+N	gd	single	lun	Lunda
+N	gd	single	luo	Luo
+N	gd	single	lus	Mizo
+N	gd	single	lut	Lushootseed
+N	gd	single	luy	Luyia
+N	gd	single	luz	Southern Luri
+N	gd	single	lv	Laitbheis
+N	gd	single	lzh	Sìnis an Litreachais
+N	gd	single	lzz	Laz
+N	gd	single	mad	Cànan Madhura
+N	gd	single	maf	Mafa
+N	gd	single	mag	Magahi
+N	gd	single	mai	Maithili
+N	gd	single	mak	Makasar
+N	gd	single	mak-bugi	Makasar (Buginese script)
+N	gd	single	man	Mandingo
+N	gd	single	map	Austronesian languages
+N	gd	single	map-bms	Banyumasan
+N	gd	single	mas	Maasai
+N	gd	single	maw	Mampruli
+N	gd	single	mcn	Massa
+N	gd	single	mcp	Maka
+N	gd	single	mde	Maba
+N	gd	single	mdf	Moksha
+N	gd	single	mdh	Maguindanaon
+N	gd	single	mdr	Mandar
+N	gd	single	men	Mende
+N	gd	single	mer	Meru
+N	gd	single	mey	Hassaniyya
+N	gd	single	mfa	Kelantan-Pattani Malay
+N	gd	single	mfe	Morisyen
+N	gd	single	mg	Malagasais
+N	gd	single	mga	Meadhan-Ghaeilge
+N	gd	single	mgh	Makhuwa-Meetto
+N	gd	single	mgo	Meta’
+N	gd	single	mh	Marshallais
+N	gd	single	mhk	Mungaka
+N	gd	single	mhn	Mócheno
+N	gd	single	mhr	Eastern Mari
+N	gd	single	mi	Māori
+N	gd	single	mic	Mi’kmaq
+N	gd	single	mid	Mandaic
+N	gd	single	min	Minangkabau
+N	gd	single	miq	Miskito
+N	gd	single	mis	unsupported language
+N	gd	single	mix	Mixtec
+N	gd	single	mjd	Northwestern Maidu
+N	gd	single	mjx-beng	Mahali (Bengali script)
+N	gd	single	mk	Masadonais
+N	gd	single	mkh	Mon-Khmer
+N	gd	single	ml	Malayalam
+N	gd	single	mn	Mongolais
+N	gd	single	mn-cyrl	Mongolian (Cyrillic script)
+N	gd	single	mn-mong	Mongolian (Mongolian script)
+N	gd	single	mnc	Manchu
+N	gd	single	mnc-latn	Manchu (Latin script)
+N	gd	single	mnc-mong	Manchu (Mongolian script)
+N	gd	single	mni	Manipuri
+N	gd	single	mni-beng	Manipuri (Bengali script)
+N	gd	single	mnj	Munji
+N	gd	single	mno	Manobo languages
+N	gd	single	mnq	Minriq
+N	gd	single	mns	Mansi
+N	gd	single	mnw	Mon
+N	gd	single	mo	Moldovan
+N	gd	single	moe	Innu-aimun
+N	gd	single	moh	Mohawk
+N	gd	single	mos	Mossi
+N	gd	single	mr	Marathi
+N	gd	single	mr-knda	Marathi (Kannada script)
+N	gd	single	mr-modi	Marathi (Modi script)
+N	gd	single	mrh	Mara
+N	gd	single	mrj	Mari Shiarach
+N	gd	single	mrt	Marghi Central
+N	gd	single	mrv	Mangareva
+N	gd	single	ms	Malaidhis
+N	gd	single	ms-arab	Malay (Jawi script)
+N	gd	single	msi	Sabah Malay
+N	gd	single	mt	Maltais
+N	gd	single	mua	Mundang
+N	gd	single	mui	Musi
+N	gd	single	mul	Iomadh cànan
+N	gd	single	mun	Munda languages
+N	gd	single	mus	Creek
+N	gd	single	mvf	Peripheral Mongolian
+N	gd	single	mvi	Miyako
+N	gd	single	mvi-hira	Miyako (Hiragana script)
+N	gd	single	mvv	Tagol
+N	gd	single	mwl	Miorandais
+N	gd	single	mwr	Marwari
+N	gd	single	mwv	Mentawai
+N	gd	single	mww	Hmong Daw
+N	gd	single	mww-latn	Hmong Daw (Latin script)
+N	gd	single	my	Burmais
+N	gd	single	mye	Myene
+N	gd	single	myn	Mayan languages
+N	gd	single	myv	Erzya
+N	gd	single	mzn	Mazanderani
+N	gd	single	na	Nabhru
+N	gd	single	nah	Nahuatl
+N	gd	single	nai	Indigenous languages of North America
+N	gd	single	nan	Min Nan
+N	gd	single	nan-hani	Minnan (Han script)
+N	gd	single	nan-hans	Minnan (Simplified Han script)
+N	gd	single	nan-hant	Minnan (Traditional Han script)
+N	gd	single	nan-latn-pehoeji	Minnan (Pe̍h-ōe-jī)
+N	gd	single	nan-latn-tailo	Minnan (Tâi-lô)
+N	gd	single	nap	Eadailtis Napoli
+N	gd	single	nap-x-tara	Tarantino
+N	gd	single	naq	Nama
+N	gd	single	nb	Bokmål na Nirribhidh
+N	gd	single	nd	Ndebele Thuathach
+N	gd	single	nds	Gearmailtis Ìochdarach
+N	gd	single	nds-nl	Sagsannais Ìochdarach
+N	gd	single	ne	Neapàlais
+N	gd	single	new	Newari
+N	gd	single	new-deva	Newari (Devanagari script)
+N	gd	single	new-newa	Newari (Newar script)
+N	gd	single	ng	Ndonga
+N	gd	single	nge	Ngémba
+N	gd	single	nia	Nias
+N	gd	single	nic	Niger–Congo languages
+N	gd	single	nit	Southeastern Kolami
+N	gd	single	niu	Cànan Niue
+N	gd	single	njo	Ao Naga
+N	gd	single	nl	Duitsis
+N	gd	single	nl-aw	Aruban Dutch
+N	gd	single	nl-be	Flànrais
+N	gd	single	nl-cw	Curaçaoan Dutch
+N	gd	single	nl-informal	Dutch (informal address)
+N	gd	single	nl-nl	Netherlands Dutch
+N	gd	single	nl-sr	Surinamese Dutch
+N	gd	single	nl-sx	Sint Maarten Dutch
+N	gd	single	nl-u-sd-bebru	Brussels Dutch
+N	gd	single	nl-x-informal	Dutch (informal address)
+N	gd	single	nla	Ngombala
+N	gd	single	nmg	Kwasio
+N	gd	single	nmz	Nawdm
+N	gd	single	nn	Nynorsk na Nirribhidh
+N	gd	single	nn-hognorsk	Norwegian Høgnorsk
+N	gd	single	nnh	Ngiemboon
+N	gd	single	nnz	Nda'Nda'
+N	gd	single	no	Nirribhis
+N	gd	single	nod	Northern Thai
+N	gd	single	nod-thai	Northern Thai (Thai script)
+N	gd	single	nog	Nogai
+N	gd	single	non	Seann-Lochlannais
+N	gd	single	non-runr	Old Norse (Runic script)
+N	gd	single	nov	Novial
+N	gd	single	nqo	N’Ko
+N	gd	single	nr	Ndebele Dheasach
+N	gd	single	nrf	Norman
+N	gd	single	nrf-gg	Guernésiais
+N	gd	single	nrf-je	Jèrriais
+N	gd	single	nrm	Norman
+N	gd	single	nsk	Naskapi
+N	gd	single	nsl	Norwegian Sign Language
+N	gd	single	nso	Sesotho sa Leboa
+N	gd	single	ntd	Sesayap Tidung
+N	gd	single	nub	Nubian languages
+N	gd	single	nup	Nupe
+N	gd	single	nus	Nuer
+N	gd	single	nv	Navajo
+N	gd	single	nwc	Newari Chlasaigeach
+N	gd	single	nxm	Numidian
+N	gd	single	ny	Nyanja
+N	gd	single	nym	Nyamwezi
+N	gd	single	nyn	Nyankole
+N	gd	single	nyo	Nyoro
+N	gd	single	nys	Nyungar
+N	gd	single	nzi	Nzima
+N	gd	single	obt	Old Breton
+N	gd	single	oc	Ogsatanais
+N	gd	single	oc-auvern	Auvergnat
+N	gd	single	oc-gascon	Gascon
+N	gd	single	oc-lemosin	Limousin
+N	gd	single	oc-lengadoc	Languedocien
+N	gd	single	oc-provenc	Provençal
+N	gd	single	oco	Old Cornish
+N	gd	single	odt	Old Dutch
+N	gd	single	ofs	Old Frisian
+N	gd	single	oj	Ojibwa
+N	gd	single	ojb	Ojibwa Iar-thuathach
+N	gd	single	ojc	Ojibwa Mheadhanach
+N	gd	single	ojp	Old Japanese
+N	gd	single	ojp-hani	Old Japanese (Kanji script)
+N	gd	single	ojp-hira	Old Japanese (Hiragana script)
+N	gd	single	ojs	Oji-Cree
+N	gd	single	ojw	Ojibwa Shiarach
+N	gd	single	oka	Okanagan
+N	gd	single	oki	Ogiek
+N	gd	single	olo	Livvi-Karelian
+N	gd	single	om	Oromo
+N	gd	single	oma	Omaha-Ponca
+N	gd	single	onw	Old Nubian
+N	gd	single	ood	O'odham
+N	gd	single	or	Odia
+N	gd	single	os	Ossetic
+N	gd	single	osa	Osage
+N	gd	single	osa-latn	Osage (Latin script)
+N	gd	single	osi	Osing
+N	gd	single	osx	Old Saxon
+N	gd	single	ota	Turcais Otomanach
+N	gd	single	otk	Old Turkish
+N	gd	single	oto	Otomian languages
+N	gd	single	ovd	Elfdalian
+N	gd	single	owl	Old Welsh
+N	gd	single	oym	Wayampi
+N	gd	single	pa	Panjabi
+N	gd	single	pa-guru	Punjabi (Gurmukhi script)
+N	gd	single	pa-mahj	Punjabi (Mahajani script)
+N	gd	single	paa	Papuan languages
+N	gd	single	pag	Pangasinan
+N	gd	single	pal	Pahlavi
+N	gd	single	pal-phli	Pahlavi (Inscriptional Pahlavi script)
+N	gd	single	pal-phlp	Pahlavi (Psalter Pahlavi script)
+N	gd	single	pal-phlv	Pahlavi (Book Pahlavi script)
+N	gd	single	pam	Pampanga
+N	gd	single	pao	Northern Paiute
+N	gd	single	pap	Papiamentu
+N	gd	single	pap-aw	Papiamento (Aruba)
+N	gd	single	paq	Parya
+N	gd	single	pau	Palabhais
+N	gd	single	pbb	Páez
+N	gd	single	pcd	Picard
+N	gd	single	pcd-be	Belgian Picard
+N	gd	single	pcd-fr	French Picard
+N	gd	single	pcm	Beurla Nigèiriach
+N	gd	single	pdc	Gearmailtis Phennsylvania
+N	gd	single	pdt	Plautdietsch
+N	gd	single	peo	Seann-Pheirsis
+N	gd	single	pfl	Palatine German
+N	gd	single	pgd	Gāndhārī
+N	gd	single	pgd-arab	Gāndhārī (Arabic script)
+N	gd	single	pgd-deva	Gāndhārī (Devanagari script)
+N	gd	single	pgd-khar	Gāndhārī (Kharoshthi script)
+N	gd	single	pgl	Primitive Irish
+N	gd	single	phi	Philippine languages
+N	gd	single	phl	Palula
+N	gd	single	phn	Phenicis
+N	gd	single	phn-latn	Phoenician (Latin script)
+N	gd	single	phn-phnx	Phoenician (Phoenician script)
+N	gd	single	phr	Pahari-Potwari
+N	gd	single	pi	Pali
+N	gd	single	pi-sidd	Pali (Siddham script)
+N	gd	single	pih	Pitcairn-Norfolk
+N	gd	single	pis	Pijin
+N	gd	single	pjt	Pitjantjatjara
+N	gd	single	pkc	Paekche
+N	gd	single	pko	Pökoot
+N	gd	single	pks	Pakistan Sign Language
+N	gd	single	pl	Pòlainnis
+N	gd	single	plu	Palikur
+N	gd	single	plv	Southwest Palawano
+N	gd	single	plw	Brooke's Point Palawano
+N	gd	single	pms	Piedmontese
+N	gd	single	pnb	Western Punjabi
+N	gd	single	pnt	Pontic
+N	gd	single	pon	Cànan Pohnpei
+N	gd	single	pov	Upper Guinea Crioulo
+N	gd	single	pox	Polabian
+N	gd	single	ppl	Nawat
+N	gd	single	ppu	Papora-Hoanya
+N	gd	single	pqm	Maliseet-Passamaquoddy
+N	gd	single	pra	Prakrit
+N	gd	single	prc	Parachi
+N	gd	single	prg	Pruisis
+N	gd	single	pro	Seann-Phrovençal
+N	gd	single	prs	Dari
+N	gd	single	ps	Pashto
+N	gd	single	ps-af	Pashto (Afghanistan)
+N	gd	single	ps-pk	Pashto (Pakistan)
+N	gd	single	psh	Southwest Pashai
+N	gd	single	psi	Southeast Pashai
+N	gd	single	psu	Sauraseni Prākrit
+N	gd	single	psu-arab	Sauraseni Prākrit (Arabic script)
+N	gd	single	psu-brah	Sauraseni Prākrit (Brahmi script)
+N	gd	single	psu-deva	Sauraseni Prākrit (Devanagari script)
+N	gd	single	psu-guru	Sauraseni Prākrit (Gurmukhi script)
+N	gd	single	pt	Portagailis
+N	gd	single	pt-ao1990	Portuguese (1990 Orthographic Agreement)
+N	gd	single	pt-br	Portagailis Bhraisileach
+N	gd	single	pt-colb1945	Portuguese (1945 Orthographic Agreement)
+N	gd	single	pt-pt	Portagailis Eòrpach
+N	gd	single	pwn	Paiwan
+N	gd	single	pwo	Western Pwo
+N	gd	single	pyu	Puyuma
+N	gd	single	pzh	Pazeh
+N	gd	single	qu	Quechua
+N	gd	single	quc	K’iche’
+N	gd	single	qug	Quichua Àrd-tìr Chimborazo
+N	gd	single	qwh	Huaylas Ancash Quechua
+N	gd	single	qxp	Puno Quechua
+N	gd	single	qxq	Qashqai
+N	gd	single	qya	Quenya
+N	gd	single	rag	Logooli
+N	gd	single	rah	Rabha
+N	gd	single	raj	Rajasthani
+N	gd	single	rap	Rapa Nui
+N	gd	single	rar	Cànan Rarotonga
+N	gd	single	rcf	Réunion Creole French
+N	gd	single	rej	Rejang
+N	gd	single	rgn	Romagnol
+N	gd	single	rhg	Rohingya
+N	gd	single	rhg-arab	Rohingya (Arabic script)
+N	gd	single	rhg-rohg	Rohingya (Hanifi Rohingya script)
+N	gd	single	rif	Tamaisich an Rif
+N	gd	single	rji	Raji
+N	gd	single	rki	Arakanese
+N	gd	single	rkt	Rangpuri
+N	gd	single	rm	Rumains
+N	gd	single	rm-puter	Putèr
+N	gd	single	rm-rumgr	Rumantsch Grischun
+N	gd	single	rm-surmiran	Surmiran
+N	gd	single	rm-sursilv	Sursilvan
+N	gd	single	rm-sutsilv	Sutsilvan
+N	gd	single	rm-vallader	Vallader
+N	gd	single	rmc	Carpathian Romani
+N	gd	single	rmf	Finnish Kalo
+N	gd	single	rmg	Traveller Norwegian
+N	gd	single	rml	Baltic Romani
+N	gd	single	rml-cyrl	Baltic Romani (Cyrillic script)
+N	gd	single	rmn	Balkan Romani
+N	gd	single	rmo	Sinte Romani
+N	gd	single	rmw	Welsh-Romani
+N	gd	single	rmy	Vlax Romani
+N	gd	single	rn	Kirundi
+N	gd	single	rnp	Rangpo
+N	gd	single	ro	Romàinis
+N	gd	single	ro-cyrl-md	Moldovan
+N	gd	single	ro-md	Moldobhais
+N	gd	single	roa	Romance languages
+N	gd	single	roa-rup	Aromanais
+N	gd	single	roa-tara	Tarantino
+N	gd	single	rof	Rombo
+N	gd	single	rom	Romanais
+N	gd	single	rsk	Pannonian Rusyn
+N	gd	single	rtm	Rotuman
+N	gd	single	ru	Ruisis
+N	gd	single	ru-petr1708	Russian (Petrine orthography)
+N	gd	single	rue	Rusyn
+N	gd	single	rug	Roviana
+N	gd	single	ruo	Istro Romanian
+N	gd	single	rup	Aromanais
+N	gd	single	ruq	Megleno-Romanian
+N	gd	single	ruq-cyrl	Megleno-Romanian (Cyrillic script)
+N	gd	single	ruq-latn	Megleno-Romanian (Latin script)
+N	gd	single	rut	Rutul
+N	gd	single	rw	Kinyarwanda
+N	gd	single	rwk	Rwa
+N	gd	single	rwr	Marwari (India)
+N	gd	single	rys	Yaeyama
+N	gd	single	rys-hira	Yaeyama (Hiragana script)
+N	gd	single	ryu	Okinawan
+N	gd	single	ryu-hira	Okinawan (Hiragana script)
+N	gd	single	sa	Sanskrit
+N	gd	single	sa-sidd	Sanskrit (Siddham script)
+N	gd	single	sad	Sandawe
+N	gd	single	sah	Sakha
+N	gd	single	sai	South American indigenous languages
+N	gd	single	sal	Salishan languages
+N	gd	single	sam	Aramais Shamaritanach
+N	gd	single	saq	Samburu
+N	gd	single	sas	Sasak
+N	gd	single	sat	Santali
+N	gd	single	sat-beng	Santali (Bengali script)
+N	gd	single	sat-latn	Santali (Latin script)
+N	gd	single	sat-orya	Santali (Oriya script)
+N	gd	single	saz	Saurashtra
+N	gd	single	sba	Ngambay
+N	gd	single	sbp	Sangu
+N	gd	single	sc	Sàrdais
+N	gd	single	sci	Sri Lanka Malay
+N	gd	single	scl	Shina
+N	gd	single	scn	Sisilis
+N	gd	single	sco	Albais
+N	gd	single	scz	Shetlandic
+N	gd	single	sd	Sindhi
+N	gd	single	sd-deva	Sindhi (Devanagari script)
+N	gd	single	sd-gujr	Sindhi (Gujarati script)
+N	gd	single	sd-khoj	Sindhi (Khojki script)
+N	gd	single	sd-sind	Sindhi (Khudawadi script)
+N	gd	single	sdc	Sassarese
+N	gd	single	sdh	Cùrdais Dheasach
+N	gd	single	sdh-arab	Southern Kurdish (Arabic script)
+N	gd	single	sdh-latn	Southern Kurdish (Latin script)
+N	gd	single	sdo	Bukar–Sadong
+N	gd	single	se	Sàmais Thuathach
+N	gd	single	se-fi	Northern Sami (Finland)
+N	gd	single	se-no	Northern Sami (Norway)
+N	gd	single	se-se	Northern Sami (Sweden)
+N	gd	single	sea	Semai
+N	gd	single	see	Seneca
+N	gd	single	seh	Sena
+N	gd	single	sei	Seri
+N	gd	single	sel	Selkup
+N	gd	single	sem	Semitic languages
+N	gd	single	ser	Serrano
+N	gd	single	ses	Koyraboro Senni
+N	gd	single	sfb	French Belgian Sign Language
+N	gd	single	sg	Sango
+N	gd	single	sga	Seann-Ghaeilge
+N	gd	single	sgh	Shughni
+N	gd	single	sgh-arab	Shughni (Arabic script)
+N	gd	single	sgh-cyrl	Shughni (Cyrillic script)
+N	gd	single	sgh-latn	Shughni (Latin script)
+N	gd	single	sgn	sign languages
+N	gd	single	sgs	Samogitis
+N	gd	single	sgy-arab	Sanglechi (Arabic script)
+N	gd	single	sgy-latn	Sanglechi (Latin script)
+N	gd	single	sh	Sèirb-Chròthaisis
+N	gd	single	sh-cyrl	Serbo-Croatian (Cyrillic script)
+N	gd	single	sh-latn	Serbo-Croatian (Latin script)
+N	gd	single	shd	Kundal Shahi
+N	gd	single	shi	Tachelhit
+N	gd	single	shi-latn	Tachelhit (Latin script)
+N	gd	single	shi-tfng	Tachelhit (Tifinagh script)
+N	gd	single	shn	Shan
+N	gd	single	shu	Arabais Seàdach
+N	gd	single	shy	Shawiya
+N	gd	single	shy-arab	Shawiya (Arabic script)
+N	gd	single	shy-latn	Shawiya (Latin script)
+N	gd	single	shy-tfng	Shawiya (Tifinagh script)
+N	gd	single	si	Sinhala
+N	gd	single	sia	Akkala Sami
+N	gd	single	sid	Sidamo
+N	gd	single	simple	Simple English
+N	gd	single	sio	Siouan languages
+N	gd	single	sit	Sino-Tibetan languages
+N	gd	single	sjd	Kildin Sami
+N	gd	single	sje	Pite Sami
+N	gd	single	sjk	Kemi Sami
+N	gd	single	sjn	Sindarin
+N	gd	single	sjo	Xibe
+N	gd	single	sjs	Senhaja De Srair
+N	gd	single	sjt	Ter Sami
+N	gd	single	sju	Ume Sami
+N	gd	single	sk	Slòbhacais
+N	gd	single	skr	Saraiki
+N	gd	single	skr-arab	Saraiki (Arabic script)
+N	gd	single	sl	Slòbhainis
+N	gd	single	sla	Slavic languages
+N	gd	single	slh	Lushootseed Dheasach
+N	gd	single	sli	Lower Silesian
+N	gd	single	slr	Salar
+N	gd	single	sly	Selayar
+N	gd	single	sm	Samothais
+N	gd	single	sma	Sàmais Dheasach
+N	gd	single	smi	Sámi languages
+N	gd	single	smj	Sàmais Lule
+N	gd	single	smn	Sàmais Inari
+N	gd	single	sms	Sàmais Skolt
+N	gd	single	sn	Shona
+N	gd	single	sne	Jagoi
+N	gd	single	snk	Soninke
+N	gd	single	so	Somàilis
+N	gd	single	sog	Sogdien
+N	gd	single	son	Songhay languages
+N	gd	single	spv	Sambalpuri
+N	gd	single	sq	Albàinis
+N	gd	single	sr	Sèirbis
+N	gd	single	sr-cyrl	Serbian (Cyrillic script)
+N	gd	single	sr-ec	Serbian (Cyrillic script)
+N	gd	single	sr-el	Serbian (Latin script)
+N	gd	single	sr-latn	Serbian (Latin script)
+N	gd	single	sr-me	Montenegrin
+N	gd	single	srh-arab	Sarikoli (Arabic script)
+N	gd	single	srh-cyrl	Sarikoli (Cyrillic script)
+N	gd	single	srh-latn	Sarikoli (Latin script)
+N	gd	single	srk	Serudung
+N	gd	single	srn	Sranan Tongo
+N	gd	single	sro	Campidanese Sardinian
+N	gd	single	srq	Sirionó
+N	gd	single	srr	Serer
+N	gd	single	ss	Swati
+N	gd	single	ssa	Nilo-Saharan languages
+N	gd	single	ssb	Southern Sama
+N	gd	single	ssf	Thao
+N	gd	single	ssy	Saho
+N	gd	single	st	Sesotho
+N	gd	single	sth	Shelta
+N	gd	single	stq	Saterland Frisian
+N	gd	single	str	Salish a’ Chaolais
+N	gd	single	sty	Siberian Tatar
+N	gd	single	su	Cànan Sunda
+N	gd	single	suk	Sukuma
+N	gd	single	sus	Susu
+N	gd	single	sux	Cànan Sumer
+N	gd	single	sux-latn	Sumerian (Latin script)
+N	gd	single	sux-xsux	Sumerian (Cuneiform script)
+N	gd	single	suz	Sunwar
+N	gd	single	sv	Suainis
+N	gd	single	sva	Svan
+N	gd	single	svm	Molise Slavic
+N	gd	single	sw	Kiswahili
+N	gd	single	sw-arab	Swahili (Arabic script)
+N	gd	single	sw-arab-cd	Swahili (Arabic script, Congo)
+N	gd	single	sw-arab-mz	Swahili (Arabic script, Mozambique)
+N	gd	single	sw-cd	Kiswahili na Congo
+N	gd	single	swb	Comorais
+N	gd	single	sxr	Saaroa
+N	gd	single	sxu	Upper Saxon
+N	gd	single	syc	Suraidheac Chlasaigeach
+N	gd	single	syl	Sylheti
+N	gd	single	syl-beng	Sylheti (Bengali script)
+N	gd	single	syl-sylo	Sylheti (Sylheti Nagri script)
+N	gd	single	syr	Suraidheac
+N	gd	single	szl	Sileisis
+N	gd	single	szy	Sakizaya
+N	gd	single	ta	Taimilis
+N	gd	single	tai	Tai languages
+N	gd	single	tao	Yami
+N	gd	single	tay	Atayal
+N	gd	single	tbl	Tboli
+N	gd	single	tce	Tutchone Dheasach
+N	gd	single	tcy	Tulu
+N	gd	single	tdd	Tai Nuea
+N	gd	single	te	Telugu
+N	gd	single	tem	Timne
+N	gd	single	teo	Teso
+N	gd	single	ter	Terêna
+N	gd	single	tet	Tetum
+N	gd	single	tg	Taidigis
+N	gd	single	tg-cyrl	Tajik (Cyrillic script)
+N	gd	single	tg-latn	Tajik (Latin script)
+N	gd	single	tgx	Tagish
+N	gd	single	th	Cànan nan Tàidh
+N	gd	single	thq	Kochila Tharu
+N	gd	single	thr	Rana Tharu
+N	gd	single	tht	Tahltan
+N	gd	single	ti	Tigrinya
+N	gd	single	tig	Tigre
+N	gd	single	tih	Timugon
+N	gd	single	tiv	Tiv
+N	gd	single	tji	Northern Tujia
+N	gd	single	tk	Turcmanais
+N	gd	single	tkl	Tokelau
+N	gd	single	tkr	Tsakhur
+N	gd	single	tl	Tagalog
+N	gd	single	tlb	Tobelo
+N	gd	single	tlh	Klingon
+N	gd	single	tlh-latn	Klingon (Latin script)
+N	gd	single	tlh-piqd	Klingon (Klingon script)
+N	gd	single	tli	Tlingit
+N	gd	single	tly	Talysh
+N	gd	single	tly-cyrl	Talysh (Cyrillic script)
+N	gd	single	tmh	Tamashek
+N	gd	single	tmr	Jewish Babylonian Aramaic
+N	gd	single	tn	Tswana
+N	gd	single	tnq	Taíno
+N	gd	single	to	Tonga
+N	gd	single	tog	Nyasa Tonga
+N	gd	single	toi	Tonga (Botatwe)
+N	gd	single	tok	Toki Pona
+N	gd	single	tpi	Tok Pisin
+N	gd	single	tr	Turcais
+N	gd	single	trp	Kokborok
+N	gd	single	tru	Turoyo
+N	gd	single	trv	Taroko
+N	gd	single	trw	Torwali
+N	gd	single	ts	Tsonga
+N	gd	single	tsd	Tsakonian
+N	gd	single	tsg	Tausug
+N	gd	single	tsi	Tsimshian
+N	gd	single	tsu	Tsou
+N	gd	single	tsw	Tsishingini
+N	gd	single	tt	Tatarais
+N	gd	single	tt-cyrl	Tatar (Cyrillic script)
+N	gd	single	tt-latn	Tatar (Latin script)
+N	gd	single	ttj	Tooro
+N	gd	single	ttm	Tutchone Thuathach
+N	gd	single	ttt	Tati
+N	gd	single	tui	Tupuri
+N	gd	single	tum	Tumbuka
+N	gd	single	tup	Tupian languages
+N	gd	single	tut	Altaic languages
+N	gd	single	tvl	Tubhalu
+N	gd	single	tvu	Tunen
+N	gd	single	tw	Twi
+N	gd	single	twd	Tweants
+N	gd	single	twq	Tasawaq
+N	gd	single	txa	Tombonuwo
+N	gd	single	txg	Tangut
+N	gd	single	txo-beng	Toto (Bengali script)
+N	gd	single	txo-toto	Toto (Toto script)
+N	gd	single	txx	Tatana
+N	gd	single	ty	Cànan Tahiti
+N	gd	single	tyv	Cànan Tuva
+N	gd	single	tzl	Talossan
+N	gd	single	tzm	Tamaisich an Atlais Mheadhanaich
+N	gd	single	tzo	Tzotzil
+N	gd	single	udm	Udmurt
+N	gd	single	ug	Ùigiurais
+N	gd	single	ug-arab	Uyghur (Arabic script)
+N	gd	single	ug-cyrl	Uyghur (Cyrillic script)
+N	gd	single	ug-latn	Uyghur (Latin script)
+N	gd	single	uga	Ugaritic
+N	gd	single	uk	Ucràinis
+N	gd	single	ulc	Ulch
+N	gd	single	uln	Unserdeutsch
+N	gd	single	umb	Umbundu
+N	gd	single	umu	Munsee
+N	gd	single	und	Cànan neo-aithnichte
+N	gd	single	unr	Mundari
+N	gd	single	unr-deva	Mundari (Devanagari script)
+N	gd	single	unr-nagm	Mundari (Nag Mundari script)
+N	gd	single	uon	Kulon
+N	gd	single	ur	Ùrdu
+N	gd	single	urk	Urak Lawoiʼ
+N	gd	single	ush	Ushoji
+N	gd	single	uun	Pazeh
+N	gd	single	uz	Usbagais
+N	gd	single	uz-cyrl	Uzbek (Cyrillic script)
+N	gd	single	uz-latn	Uzbek (Latin script)
+N	gd	single	uzs	Southern Uzbek
+N	gd	single	vai	Vai
+N	gd	single	ve	Venda
+N	gd	single	vec	Bheinisis
+N	gd	single	vep	Veps
+N	gd	single	vgt	Flemish Sign Language
+N	gd	single	vi	Bhiet-Namais
+N	gd	single	vi-hani	Vietnamese (Han script)
+N	gd	single	vls	Flànrais Shiarach
+N	gd	single	vls-be	Belgian Flemish
+N	gd	single	vls-fr	French Flemish
+N	gd	single	vls-nl	Dutch Flemish
+N	gd	single	vmf	Main-Franconian
+N	gd	single	vmw	Makhuwa
+N	gd	single	vo	Volapük
+N	gd	single	vot	Votic
+N	gd	single	vro	Võro
+N	gd	single	vun	Vunjo
+N	gd	single	vut	Vute
+N	gd	single	wa	Walloon
+N	gd	single	wae	Gearmailtis Wallis
+N	gd	single	wak	Wakashan languages
+N	gd	single	wal	Wolaytta
+N	gd	single	war	Waray
+N	gd	single	was	Washo
+N	gd	single	way	Wayana
+N	gd	single	wbl-arab	Wakhi (Arabic script)
+N	gd	single	wbl-arab-af	Wakhi (Arabic script, Afghanistan)
+N	gd	single	wbl-arab-cn	Wakhi (Arabic script, China)
+N	gd	single	wbl-arab-pk	Wakhi (Arabic script, Pakistan)
+N	gd	single	wbl-cyrl	Wakhi (Cyrillic script)
+N	gd	single	wbl-latn	Wakhi (Latin script)
+N	gd	single	wbp	Warlpiri
+N	gd	single	wen	Sorbian languages
+N	gd	single	wes	Pidgin (Cameroon)
+N	gd	single	wlm	Middle Welsh
+N	gd	single	wls	Wallisian
+N	gd	single	wlx	Wali
+N	gd	single	wo	Wolof
+N	gd	single	wsg	Adilabad Gondi
+N	gd	single	wsv	Wotapuri-Katarqalai
+N	gd	single	wuu	Wu
+N	gd	single	wuu-hans	Wu (Simplified Han script)
+N	gd	single	wuu-hant	Wu (Traditional Han script)
+N	gd	single	wya	Wyandot
+N	gd	single	wyi	Woiwurrung
+N	gd	single	xal	Kalmyk
+N	gd	single	xaq	Aquitanian
+N	gd	single	xbm	Middle Breton
+N	gd	single	xh	Xhosa
+N	gd	single	xmf	Mingrelian
+N	gd	single	xmm	Manado Malay
+N	gd	single	xnb	Kanakanavu
+N	gd	single	xno	Anglo-Norman
+N	gd	single	xnr	Kangri
+N	gd	single	xnr-deva	Kangri (Devanagari script)
+N	gd	single	xnr-takr	Kangri (Takri script)
+N	gd	single	xog	Soga
+N	gd	single	xon	Konkomba
+N	gd	single	xpu	Punic
+N	gd	single	xsu	Sanumá
+N	gd	single	xsy	Saisiyat
+N	gd	single	yag	Yaghan
+N	gd	single	yah-cyrl	Yazghulami (Cyrillic script)
+N	gd	single	yah-latn	Yazghulami (Latin script)
+N	gd	single	yai-cyrl	Yaghnobi (Cyrillic script)
+N	gd	single	yai-latn	Yaghnobi (Latin script)
+N	gd	single	yao	Yao
+N	gd	single	yap	Cànan Yap
+N	gd	single	yas	Nugunu
+N	gd	single	yat	Yambeta
+N	gd	single	yav	Yangben
+N	gd	single	ybb	Yemba
+N	gd	single	ydd	Eastern Yiddish
+N	gd	single	ydg	Yidgha
+N	gd	single	yec	Yeniche
+N	gd	single	yi	Iùdhais
+N	gd	single	ykg	Tundra Yukaghir
+N	gd	single	yo	Yoruba
+N	gd	single	yoi	Yonaguni
+N	gd	single	yoi-hira	Yonaguni (Hiragana script)
+N	gd	single	yox	Yoron
+N	gd	single	yox-hira	Yoron (Hiragana script)
+N	gd	single	ypk	Yupik languages
+N	gd	single	yrk	Nenets
+N	gd	single	yrl	Nheengatu
+N	gd	single	yua	Yucatec Maya
+N	gd	single	yue	Cantonais
+N	gd	single	yue-hans	Cantonese (Simplified Han script)
+N	gd	single	yue-hant	Cantonese (Traditional Han script)
+N	gd	single	za	Zhuang
+N	gd	single	zai	Isthmus Zapotec
+N	gd	single	zap	Zapotec
+N	gd	single	zbl	Comharran Bliss
+N	gd	single	zea	Cànan Zeeland
+N	gd	single	zen	Zenaga
+N	gd	single	zgh	Tamaisich Stannardach Moroco
+N	gd	single	zgh-latn	Standard Moroccan Tamazight (Latin script)
+N	gd	single	zh	Sìnis
+N	gd	single	zh-classical	Sìnis an Litreachais
+N	gd	single	zh-cn	Chinese (China)
+N	gd	single	zh-hans	Sìnis Shimplichte
+N	gd	single	zh-hans-cn	Chinese (China)
+N	gd	single	zh-hans-my	Chinese (Malaysia)
+N	gd	single	zh-hans-sg	Chinese (Singapore)
+N	gd	single	zh-hant	Sìnis Thradaiseanta
+N	gd	single	zh-hant-hk	Chinese (Hong Kong)
+N	gd	single	zh-hant-mo	Chinese (Macau)
+N	gd	single	zh-hant-tw	Chinese (Taiwan)
+N	gd	single	zh-hk	Chinese (Hong Kong)
+N	gd	single	zh-min-nan	Min Nan
+N	gd	single	zh-mo	Chinese (Macau)
+N	gd	single	zh-my	Chinese (Malaysia)
+N	gd	single	zh-sg	Chinese (Singapore)
+N	gd	single	zh-tw	Chinese (Taiwan)
+N	gd	single	zh-yue	Cantonais
+N	gd	single	zmi	Negeri Sembilan Malay
+N	gd	single	znd	Zande languages
+N	gd	single	zpu	Yalálag Zapotec
+N	gd	single	zu	Zulu
+N	gd	single	zun	Zuñi
+N	gd	single	zxx	Susbaint nach eil ’na chànan
+N	gd	single	zza	Zazaki
+C	-	dir	1524
+D	aa	ltr
+D	aae	ltr
+D	ab	ltr
+D	abe	ltr
+D	abq	ltr
+D	abq-latn	ltr
+D	abr	ltr
+D	abs	ltr
+D	abu	ltr
+D	ace	ltr
+D	acf	ltr
+D	ach	ltr
+D	acm	rtl
+D	ada	ltr
+D	adg	ltr
+D	adj	ltr
+D	ady	ltr
+D	ady-cyrl	ltr
+D	ady-latn	ltr
+D	ae	ltr
+D	aeb	rtl
+D	aeb-arab	rtl
+D	aeb-latn	ltr
+D	aec	ltr
+D	aee	ltr
+D	aer	ltr
+D	af	ltr
+D	afa	ltr
+D	afh	ltr
+D	agq	ltr
+D	aha	ltr
+D	ahr	ltr
+D	aig	ltr
+D	aii	rtl
+D	ain	ltr
+D	ajg	ltr
+D	ajp	ltr
+D	ajp-arab	ltr
+D	ajp-latn	ltr
+D	ak	ltr
+D	akb	ltr
+D	akk	ltr
+D	akk-latn	ltr
+D	akk-xsux	ltr
+D	akz	ltr
+D	alc	ltr
+D	ale	ltr
+D	ale-cyrl	ltr
+D	alg	ltr
+D	aln	ltr
+D	alq	ltr
+D	als	ltr
+D	alt	ltr
+D	aly	ltr
+D	am	ltr
+D	ami	ltr
+D	amx	ltr
+D	an	ltr
+D	ane	ltr
+D	ang	ltr
+D	ann	ltr
+D	anp	ltr
+D	apa	ltr
+D	apc	rtl
+D	apc-arab	ltr
+D	apc-latn	ltr
+D	apw	ltr
+D	ar	rtl
+D	ar-001	ltr
+D	arc	rtl
+D	are	ltr
+D	arn	ltr
+D	aro	ltr
+D	arp	ltr
+D	arq	rtl
+D	ars	ltr
+D	art	ltr
+D	arw	ltr
+D	ary	rtl
+D	ary-arab	ltr
+D	ary-latn	ltr
+D	arz	rtl
+D	as	ltr
+D	asa	ltr
+D	ase	ltr
+D	ast	ltr
+D	ath	ltr
+D	ati	ltr
+D	atj	ltr
+D	atv	ltr
+D	aus	ltr
+D	av	ltr
+D	avi	ltr
+D	avk	ltr
+D	awa	ltr
+D	axe	ltr
+D	axl	ltr
+D	ay	ltr
+D	ayh	rtl
+D	ayz	ltr
+D	az	ltr
+D	az-arab	ltr
+D	az-cyrl	ltr
+D	az-latn	ltr
+D	azb	rtl
+D	azj	ltr
+D	ba	ltr
+D	bad	ltr
+D	bag	ltr
+D	bai	ltr
+D	bal	ltr
+D	bal-latn	ltr
+D	ban	ltr
+D	ban-bali	ltr
+D	bar	ltr
+D	bas	ltr
+D	bat	ltr
+D	bat-smg	ltr
+D	bax	ltr
+D	bbc	ltr
+D	bbc-batk	ltr
+D	bbc-latn	ltr
+D	bbj	ltr
+D	bcc	rtl
+D	bci	ltr
+D	bcl	ltr
+D	bdr	ltr
+D	be	ltr
+D	be-tarask	ltr
+D	be-x-old	ltr
+D	bej	ltr
+D	bem	ltr
+D	ber	ltr
+D	bew	ltr
+D	bez	ltr
+D	bfa	ltr
+D	bfd	ltr
+D	bfi	ltr
+D	bfq	ltr
+D	bft	rtl
+D	bft-tibt	ltr
+D	bfw	ltr
+D	bfz	ltr
+D	bfz-deva	ltr
+D	bfz-takr	ltr
+D	bg	ltr
+D	bgc	ltr
+D	bgc-arab	rtl
+D	bgc-deva	ltr
+D	bgn	rtl
+D	bgp	ltr
+D	bgq	ltr
+D	bgq-arab	ltr
+D	bgq-deva	ltr
+D	bh	ltr
+D	bha	ltr
+D	bhd	ltr
+D	bhd-deva	ltr
+D	bhd-takr	ltr
+D	bho	ltr
+D	bi	ltr
+D	bik	ltr
+D	bin	ltr
+D	bjj	ltr
+D	bjn	ltr
+D	bkc	ltr
+D	bkh	ltr
+D	bkm	ltr
+D	bkn	ltr
+D	bla	ltr
+D	blc	ltr
+D	blk	ltr
+D	blo	ltr
+D	blt	ltr
+D	bm	ltr
+D	bn	ltr
+D	bn-sylo	ltr
+D	bnb	ltr
+D	bnn	ltr
+D	bnt	ltr
+D	bny	ltr
+D	bo	ltr
+D	bol	ltr
+D	bom	ltr
+D	bpy	ltr
+D	bqi	rtl
+D	bqz	ltr
+D	br	ltr
+D	bra	ltr
+D	brh	ltr
+D	brh-arab	ltr
+D	brh-latn	ltr
+D	brx	ltr
+D	bs	ltr
+D	bse	ltr
+D	bsk	ltr
+D	bss	ltr
+D	btd	ltr
+D	bth	ltr
+D	btk	ltr
+D	btm	ltr
+D	bto	ltr
+D	bts	ltr
+D	btx	ltr
+D	btz	ltr
+D	bua	ltr
+D	bug	ltr
+D	bug-bugi	ltr
+D	bum	ltr
+D	bvb	ltr
+D	bwr	ltr
+D	bxr	ltr
+D	byn	ltr
+D	byv	ltr
+D	bzj	ltr
+D	bzs	ltr
+D	ca	ltr
+D	cad	ltr
+D	cai	ltr
+D	cak	ltr
+D	cal	ltr
+D	car	ltr
+D	cau	ltr
+D	cay	ltr
+D	cbk	ltr
+D	cbk-zam	ltr
+D	cch	ltr
+D	ccp	ltr
+D	ccp-beng	ltr
+D	cdo	ltr
+D	cdo-hani	ltr
+D	cdo-hant	ltr
+D	cdo-latn	ltr
+D	cdz-beng	ltr
+D	ce	ltr
+D	ceb	ltr
+D	cel	ltr
+D	cgg	ltr
+D	ch	ltr
+D	chb	ltr
+D	chg	ltr
+D	chk	ltr
+D	chm	ltr
+D	chn	ltr
+D	cho	ltr
+D	chp	ltr
+D	chr	ltr
+D	chy	ltr
+D	cic	ltr
+D	ciw	ltr
+D	cja	ltr
+D	cja-arab	ltr
+D	cja-cham	ltr
+D	cja-latn	ltr
+D	cjm	ltr
+D	cjm-arab	ltr
+D	cjm-cham	ltr
+D	cjm-latn	ltr
+D	cjy	ltr
+D	cjy-hans	ltr
+D	cjy-hant	ltr
+D	ckb	rtl
+D	ckb-arab	ltr
+D	ckb-latn	ltr
+D	cko	ltr
+D	ckt	ltr
+D	ckv	ltr
+D	clc	ltr
+D	cmc	ltr
+D	cmg	ltr
+D	cmn-latn-cn-pinyin	ltr
+D	cmn-latn-tw-pinyin	ltr
+D	cmn-latn-tw-tongyong	ltr
+D	cmn-latn-tw-wadegile	ltr
+D	cnh	ltr
+D	cnr	ltr
+D	cnr-cyrl	ltr
+D	cnr-latn	ltr
+D	cnx	ltr
+D	co	ltr
+D	coa	ltr
+D	cop	ltr
+D	cpe	ltr
+D	cpf	ltr
+D	cpp	ltr
+D	cps	ltr
+D	cpx	ltr
+D	cpx-hans	ltr
+D	cpx-hant	ltr
+D	cpx-latn	ltr
+D	cr	ltr
+D	cr-cans	ltr
+D	cr-latn	ltr
+D	crb	ltr
+D	crg	ltr
+D	crh	ltr
+D	crh-cyrl	ltr
+D	crh-latn	ltr
+D	crh-latn-ro	ltr
+D	crh-ro	ltr
+D	crj	ltr
+D	crk	ltr
+D	crl	ltr
+D	crm	ltr
+D	crp	ltr
+D	crr	ltr
+D	crs	ltr
+D	cs	ltr
+D	csb	ltr
+D	csw	ltr
+D	ctg	ltr
+D	cu	ltr
+D	cus	ltr
+D	cv	ltr
+D	cy	ltr
+D	da	ltr
+D	dag	ltr
+D	dak	ltr
+D	dar	ltr
+D	dav	ltr
+D	day	ltr
+D	dbj	ltr
+D	ddn	ltr
+D	de	ltr
+D	de-1901	ltr
+D	de-at	ltr
+D	de-ch	ltr
+D	de-formal	ltr
+D	de-x-formal	ltr
+D	del	ltr
+D	den	ltr
+D	dga	ltr
+D	dgr	ltr
+D	din	ltr
+D	diq	ltr
+D	dje	ltr
+D	djk	ltr
+D	dkr	ltr
+D	dlg	ltr
+D	dmg	ltr
+D	dmv	ltr
+D	doi	ltr
+D	doi-arab	ltr
+D	doi-deva	ltr
+D	doi-dogr	ltr
+D	dpp	ltr
+D	dra	ltr
+D	drg	ltr
+D	dro	ltr
+D	dru	ltr
+D	dsb	ltr
+D	dso	ltr
+D	dtb	ltr
+D	dtp	ltr
+D	dtr	ltr
+D	dty	ltr
+D	dua	ltr
+D	duf	ltr
+D	dum	ltr
+D	dv	rtl
+D	dyo	ltr
+D	dyu	ltr
+D	dz	ltr
+D	dzg	ltr
+D	ebu	ltr
+D	ee	ltr
+D	efi	ltr
+D	egl	ltr
+D	egy	ltr
+D	eka	ltr
+D	ekp	ltr
+D	el	ltr
+D	el-cy	ltr
+D	elm	ltr
+D	elx	ltr
+D	eme	ltr
+D	eml	ltr
+D	en	ltr
+D	en-au	ltr
+D	en-ca	ltr
+D	en-dsrt	ltr
+D	en-emodeng	ltr
+D	en-gb	ltr
+D	en-in	ltr
+D	en-jm	ltr
+D	en-nz	ltr
+D	en-shaw	ltr
+D	en-simple	ltr
+D	en-uk	ltr
+D	en-us	ltr
+D	enm	ltr
+D	eo	ltr
+D	eo-hsistemo	ltr
+D	eo-shaw	ltr
+D	eo-xsistemo	ltr
+D	es	ltr
+D	es-419	ltr
+D	es-es	ltr
+D	es-formal	ltr
+D	es-mx	ltr
+D	es-ni	ltr
+D	es-x-formal	ltr
+D	ess	ltr
+D	esu	ltr
+D	et	ltr
+D	eto	ltr
+D	ett	ltr
+D	etu	ltr
+D	eu	ltr
+D	evn	ltr
+D	evn-cyrl	ltr
+D	evn-latn	ltr
+D	evn-mong	ltr
+D	ewo	ltr
+D	ext	ltr
+D	eya	ltr
+D	fa	rtl
+D	fa-034	ltr
+D	fa-af	ltr
+D	fab	ltr
+D	fan	ltr
+D	fat	ltr
+D	fax	ltr
+D	fay	ltr
+D	ff	ltr
+D	fi	ltr
+D	fil	ltr
+D	fit	ltr
+D	fiu	ltr
+D	fiu-vro	ltr
+D	fj	ltr
+D	fkv	ltr
+D	fmp	ltr
+D	fo	ltr
+D	fon	ltr
+D	fos	ltr
+D	fr	ltr
+D	fr-be	ltr
+D	fr-ca	ltr
+D	fr-ch	ltr
+D	frc	ltr
+D	frk	ltr
+D	frm	ltr
+D	fro	ltr
+D	frp	ltr
+D	frr	ltr
+D	frs	ltr
+D	fsl	ltr
+D	fud	ltr
+D	fuf	ltr
+D	fur	ltr
+D	fvr	ltr
+D	fy	ltr
+D	ga	ltr
+D	gaa	ltr
+D	gag	ltr
+D	gah	ltr
+D	gan	ltr
+D	gan-hans	ltr
+D	gan-hant	ltr
+D	gay	ltr
+D	gba	ltr
+D	gbb	ltr
+D	gbk	ltr
+D	gbk-deva	ltr
+D	gbk-takr	ltr
+D	gbm	ltr
+D	gbz	ltr
+D	gcf	ltr
+D	gcr	ltr
+D	gd	ltr
+D	gdo	ltr
+D	gem	ltr
+D	gez	ltr
+D	gil	ltr
+D	gju	ltr
+D	gju-arab	ltr
+D	gju-deva	ltr
+D	gl	ltr
+D	gld	ltr
+D	glh	ltr
+D	glk	rtl
+D	gmh	ltr
+D	gml	ltr
+D	gmy	ltr
+D	gn	ltr
+D	gnq	ltr
+D	goh	ltr
+D	gom	ltr
+D	gom-deva	ltr
+D	gom-latn	ltr
+D	gon	ltr
+D	gor	ltr
+D	got	ltr
+D	gpe	ltr
+D	grb	ltr
+D	grc	ltr
+D	gsg	ltr
+D	gsw	ltr
+D	gsw-fr	ltr
+D	gu	ltr
+D	guc	ltr
+D	gum	ltr
+D	gur	ltr
+D	guw	ltr
+D	guz	ltr
+D	gv	ltr
+D	gwi	ltr
+D	gya	ltr
+D	ha	ltr
+D	ha-arab	ltr
+D	ha-latn	ltr
+D	ha-ne	ltr
+D	hac	ltr
+D	hai	ltr
+D	hak	ltr
+D	hak-hans	ltr
+D	hak-hant	ltr
+D	hak-latn	ltr
+D	hav	ltr
+D	haw	ltr
+D	hax	ltr
+D	haz	ltr
+D	hbo	ltr
+D	he	rtl
+D	hea	ltr
+D	hi	ltr
+D	hi-kthi	ltr
+D	hi-latn	ltr
+D	hif	ltr
+D	hif-deva	ltr
+D	hif-latn	ltr
+D	hil	ltr
+D	him	ltr
+D	hit	ltr
+D	hit-latn	ltr
+D	hit-xsux	ltr
+D	hke	ltr
+D	hmn	ltr
+D	hne	ltr
+D	hnj	ltr
+D	hno	rtl
+D	ho	ltr
+D	hoc	ltr
+D	hoc-latn	ltr
+D	hr	ltr
+D	hr-glag	ltr
+D	hrx	ltr
+D	hsb	ltr
+D	hsn	ltr
+D	hsn-hans	ltr
+D	hsn-hant	ltr
+D	ht	ltr
+D	hts	ltr
+D	hu	ltr
+D	hu-formal	ltr
+D	hu-x-formal	ltr
+D	hup	ltr
+D	hur	ltr
+D	hy	ltr
+D	hyw	ltr
+D	hz	ltr
+D	ia	ltr
+D	iba	ltr
+D	ibb	ltr
+D	id	ltr
+D	ie	ltr
+D	ifu	ltr
+D	ig	ltr
+D	igb	ltr
+D	igl	ltr
+D	ii	ltr
+D	ijo	ltr
+D	ik	ltr
+D	ike-cans	ltr
+D	ike-latn	ltr
+D	ikt	ltr
+D	ilo	ltr
+D	inc	ltr
+D	ine	ltr
+D	inh	ltr
+D	io	ltr
+D	ira	ltr
+D	iro	ltr
+D	is	ltr
+D	ish	ltr
+D	isk-arab	ltr
+D	isk-cyrl	ltr
+D	isk-latn	ltr
+D	ist	ltr
+D	isu	ltr
+D	isv	ltr
+D	isv-cyrl	ltr
+D	isv-latn	ltr
+D	it	ltr
+D	iu	ltr
+D	ivb	ltr
+D	izh	ltr
+D	izr	ltr
+D	ja	ltr
+D	ja-hani	ltr
+D	ja-hira	ltr
+D	ja-hrkt	ltr
+D	ja-kana	ltr
+D	jac	ltr
+D	jak	ltr
+D	jam	ltr
+D	jax	ltr
+D	jbo	ltr
+D	jdt	ltr
+D	jdt-cyrl	ltr
+D	jgo	ltr
+D	jje	ltr
+D	jmc	ltr
+D	jpr	ltr
+D	jrb	ltr
+D	juk	ltr
+D	jut	ltr
+D	jv	ltr
+D	jv-java	ltr
+D	jv-x-bms	ltr
+D	ka	ltr
+D	kaa	ltr
+D	kab	ltr
+D	kac	ltr
+D	kag	ltr
+D	kai	ltr
+D	kaj	ltr
+D	kam	ltr
+D	kar	ltr
+D	kaw	ltr
+D	kbd	ltr
+D	kbd-cyrl	ltr
+D	kbd-latn	ltr
+D	kbl	ltr
+D	kbo	ltr
+D	kbp	ltr
+D	kcg	ltr
+D	kck	ltr
+D	kde	ltr
+D	kea	ltr
+D	kek	ltr
+D	ken	ltr
+D	ker	ltr
+D	kfo	ltr
+D	kfr	ltr
+D	kfx	ltr
+D	kfx-deva	ltr
+D	kfx-takr	ltr
+D	kg	ltr
+D	kge	ltr
+D	kge-arab	ltr
+D	kgg	ltr
+D	kgp	ltr
+D	kha	ltr
+D	khi	ltr
+D	kho	ltr
+D	khq	ltr
+D	khw	rtl
+D	ki	ltr
+D	kip	ltr
+D	kiu	ltr
+D	kix	ltr
+D	kj	ltr
+D	kjh	ltr
+D	kjp	ltr
+D	kk	ltr
+D	kk-arab	rtl
+D	kk-arab-cn	rtl
+D	kk-cn	rtl
+D	kk-cyrl	ltr
+D	kk-kz	ltr
+D	kk-latn	ltr
+D	kk-latn-tr	ltr
+D	kk-tr	ltr
+D	kkj	ltr
+D	kl	ltr
+D	kld	ltr
+D	kln	ltr
+D	kls	ltr
+D	kls-arab	ltr
+D	kls-latn	ltr
+D	km	ltr
+D	kmb	ltr
+D	kmr	ltr
+D	kmr-arab	ltr
+D	kmr-latn	ltr
+D	kmz	ltr
+D	kn	ltr
+D	knc	ltr
+D	kne	ltr
+D	knn	ltr
+D	knq	ltr
+D	ko	ltr
+D	ko-cn	ltr
+D	ko-hani	ltr
+D	ko-kore	ltr
+D	ko-kp	ltr
+D	ko-kr	ltr
+D	koi	ltr
+D	kok	ltr
+D	kos	ltr
+D	koy	ltr
+D	kpe	ltr
+D	kqr	ltr
+D	kqt	ltr
+D	kqv	ltr
+D	kr	ltr
+D	krc	ltr
+D	kri	ltr
+D	krj	ltr
+D	krl	ltr
+D	kro	ltr
+D	kru	ltr
+D	ks	rtl
+D	ks-arab	rtl
+D	ks-deva	ltr
+D	ksb	ltr
+D	ksf	ltr
+D	ksh	ltr
+D	ksw	ltr
+D	ksy-beng	ltr
+D	ku	ltr
+D	ku-arab	rtl
+D	ku-latn	ltr
+D	kum	ltr
+D	kus	ltr
+D	kut	ltr
+D	kv	ltr
+D	kve	ltr
+D	kw	ltr
+D	kwk	ltr
+D	kxd	ltr
+D	kxi	ltr
+D	kxn	ltr
+D	kxv	ltr
+D	ky	ltr
+D	kyw-beng	ltr
+D	kyw-deva	ltr
+D	la	ltr
+D	lad	ltr
+D	lad-hebr	rtl
+D	lad-latn	ltr
+D	lag	ltr
+D	lah	ltr
+D	laj	ltr
+D	lam	ltr
+D	lb	ltr
+D	lbe	ltr
+D	lcm	ltr
+D	ldn	ltr
+D	lem	ltr
+D	lez	ltr
+D	lfn	ltr
+D	lg	ltr
+D	li	ltr
+D	li-be	ltr
+D	li-nl	ltr
+D	lij	ltr
+D	lij-mc	ltr
+D	lil	ltr
+D	liv	ltr
+D	ljp	ltr
+D	lki	rtl
+D	lkt	ltr
+D	lld	ltr
+D	lmn	ltr
+D	lmn-deva	ltr
+D	lmn-knda	ltr
+D	lmn-taml	ltr
+D	lmn-telu	ltr
+D	lmo	ltr
+D	ln	ltr
+D	lns	ltr
+D	lo	ltr
+D	lol	ltr
+D	lom	ltr
+D	lou	ltr
+D	loz	ltr
+D	lrc	rtl
+D	lsm	ltr
+D	lt	ltr
+D	ltg	ltr
+D	lu	ltr
+D	lua	ltr
+D	lud	ltr
+D	lui	ltr
+D	lun	ltr
+D	luo	ltr
+D	lus	ltr
+D	lut	ltr
+D	luy	ltr
+D	luz	rtl
+D	lv	ltr
+D	lzh	ltr
+D	lzz	ltr
+D	mad	ltr
+D	maf	ltr
+D	mag	ltr
+D	mai	ltr
+D	mak	ltr
+D	mak-bugi	ltr
+D	man	ltr
+D	map	ltr
+D	map-bms	ltr
+D	mas	ltr
+D	maw	ltr
+D	mcn	ltr
+D	mcp	ltr
+D	mde	ltr
+D	mdf	ltr
+D	mdh	ltr
+D	mdr	ltr
+D	men	ltr
+D	mer	ltr
+D	mey	rtl
+D	mfa	ltr
+D	mfe	ltr
+D	mg	ltr
+D	mga	ltr
+D	mgh	ltr
+D	mgo	ltr
+D	mh	ltr
+D	mhk	ltr
+D	mhn	ltr
+D	mhr	ltr
+D	mi	ltr
+D	mic	ltr
+D	mid	ltr
+D	min	ltr
+D	miq	ltr
+D	mis	ltr
+D	mix	ltr
+D	mjd	ltr
+D	mjx-beng	ltr
+D	mk	ltr
+D	mkh	ltr
+D	ml	ltr
+D	mn	ltr
+D	mn-cyrl	ltr
+D	mn-mong	ltr
+D	mnc	ltr
+D	mnc-latn	ltr
+D	mnc-mong	ltr
+D	mni	ltr
+D	mni-beng	ltr
+D	mnj	ltr
+D	mno	ltr
+D	mnq	ltr
+D	mns	ltr
+D	mnw	ltr
+D	mo	ltr
+D	moe	ltr
+D	moh	ltr
+D	mos	ltr
+D	mr	ltr
+D	mr-knda	ltr
+D	mr-modi	ltr
+D	mrh	ltr
+D	mrj	ltr
+D	mrt	ltr
+D	mrv	ltr
+D	ms	ltr
+D	ms-arab	rtl
+D	msi	ltr
+D	mt	ltr
+D	mua	ltr
+D	mui	ltr
+D	mul	ltr
+D	mun	ltr
+D	mus	ltr
+D	mvf	ltr
+D	mvi	ltr
+D	mvi-hira	ltr
+D	mvv	ltr
+D	mwl	ltr
+D	mwr	ltr
+D	mwv	ltr
+D	mww	ltr
+D	mww-latn	ltr
+D	my	ltr
+D	mye	ltr
+D	myn	ltr
+D	myv	ltr
+D	mzn	rtl
+D	na	ltr
+D	nah	ltr
+D	nai	ltr
+D	nan	ltr
+D	nan-hani	ltr
+D	nan-hans	ltr
+D	nan-hant	ltr
+D	nan-latn-pehoeji	ltr
+D	nan-latn-tailo	ltr
+D	nap	ltr
+D	nap-x-tara	ltr
+D	naq	ltr
+D	nb	ltr
+D	nd	ltr
+D	nds	ltr
+D	nds-nl	ltr
+D	ne	ltr
+D	new	ltr
+D	new-deva	ltr
+D	new-newa	ltr
+D	ng	ltr
+D	nge	ltr
+D	nia	ltr
+D	nic	ltr
+D	nit	ltr
+D	niu	ltr
+D	njo	ltr
+D	nl	ltr
+D	nl-aw	ltr
+D	nl-be	ltr
+D	nl-cw	ltr
+D	nl-informal	ltr
+D	nl-nl	ltr
+D	nl-sr	ltr
+D	nl-sx	ltr
+D	nl-u-sd-bebru	ltr
+D	nl-x-informal	ltr
+D	nla	ltr
+D	nmg	ltr
+D	nmz	ltr
+D	nn	ltr
+D	nn-hognorsk	ltr
+D	nnh	ltr
+D	nnz	ltr
+D	no	ltr
+D	nod	ltr
+D	nod-thai	ltr
+D	nog	ltr
+D	non	ltr
+D	non-runr	ltr
+D	nov	ltr
+D	nqo	rtl
+D	nr	ltr
+D	nrf	ltr
+D	nrf-gg	ltr
+D	nrf-je	ltr
+D	nrm	ltr
+D	nsk	ltr
+D	nsl	ltr
+D	nso	ltr
+D	ntd	ltr
+D	nub	ltr
+D	nup	ltr
+D	nus	ltr
+D	nv	ltr
+D	nwc	ltr
+D	nxm	ltr
+D	ny	ltr
+D	nym	ltr
+D	nyn	ltr
+D	nyo	ltr
+D	nys	ltr
+D	nzi	ltr
+D	obt	ltr
+D	oc	ltr
+D	oc-auvern	ltr
+D	oc-gascon	ltr
+D	oc-lemosin	ltr
+D	oc-lengadoc	ltr
+D	oc-provenc	ltr
+D	oco	ltr
+D	odt	ltr
+D	ofs	ltr
+D	oj	ltr
+D	ojb	ltr
+D	ojc	ltr
+D	ojp	ltr
+D	ojp-hani	ltr
+D	ojp-hira	ltr
+D	ojs	ltr
+D	ojw	ltr
+D	oka	ltr
+D	oki	ltr
+D	olo	ltr
+D	om	ltr
+D	oma	ltr
+D	onw	ltr
+D	ood	ltr
+D	or	ltr
+D	os	ltr
+D	osa	ltr
+D	osa-latn	ltr
+D	osi	ltr
+D	osx	ltr
+D	ota	rtl
+D	otk	ltr
+D	oto	ltr
+D	ovd	ltr
+D	owl	ltr
+D	oym	ltr
+D	pa	ltr
+D	pa-guru	ltr
+D	pa-mahj	ltr
+D	paa	ltr
+D	pag	ltr
+D	pal	ltr
+D	pal-phli	ltr
+D	pal-phlp	ltr
+D	pal-phlv	ltr
+D	pam	ltr
+D	pao	ltr
+D	pap	ltr
+D	pap-aw	ltr
+D	paq	ltr
+D	pau	ltr
+D	pbb	ltr
+D	pcd	ltr
+D	pcd-be	ltr
+D	pcd-fr	ltr
+D	pcm	ltr
+D	pdc	ltr
+D	pdt	ltr
+D	peo	ltr
+D	pfl	ltr
+D	pgd	ltr
+D	pgd-arab	ltr
+D	pgd-deva	ltr
+D	pgd-khar	ltr
+D	pgl	ltr
+D	phi	ltr
+D	phl	ltr
+D	phn	ltr
+D	phn-latn	ltr
+D	phn-phnx	ltr
+D	phr	rtl
+D	pi	ltr
+D	pi-sidd	ltr
+D	pih	ltr
+D	pis	ltr
+D	pjt	ltr
+D	pkc	ltr
+D	pko	ltr
+D	pks	ltr
+D	pl	ltr
+D	plu	ltr
+D	plv	ltr
+D	plw	ltr
+D	pms	ltr
+D	pnb	rtl
+D	pnt	ltr
+D	pon	ltr
+D	pov	ltr
+D	pox	ltr
+D	ppl	ltr
+D	ppu	ltr
+D	pqm	ltr
+D	pra	ltr
+D	prc	ltr
+D	prg	ltr
+D	pro	ltr
+D	prs	rtl
+D	ps	rtl
+D	ps-af	ltr
+D	ps-pk	ltr
+D	psh	ltr
+D	psi	ltr
+D	psu	ltr
+D	psu-arab	ltr
+D	psu-brah	ltr
+D	psu-deva	ltr
+D	psu-guru	ltr
+D	pt	ltr
+D	pt-ao1990	ltr
+D	pt-br	ltr
+D	pt-colb1945	ltr
+D	pt-pt	ltr
+D	pwn	ltr
+D	pwo	ltr
+D	pyu	ltr
+D	pzh	ltr
+D	qu	ltr
+D	quc	ltr
+D	qug	ltr
+D	qwh	ltr
+D	qxp	ltr
+D	qxq	ltr
+D	qya	ltr
+D	rag	ltr
+D	rah	ltr
+D	raj	ltr
+D	rap	ltr
+D	rar	ltr
+D	rcf	ltr
+D	rej	ltr
+D	rgn	ltr
+D	rhg	ltr
+D	rhg-arab	ltr
+D	rhg-rohg	ltr
+D	rif	ltr
+D	rji	ltr
+D	rki	ltr
+D	rkt	ltr
+D	rm	ltr
+D	rm-puter	ltr
+D	rm-rumgr	ltr
+D	rm-surmiran	ltr
+D	rm-sursilv	ltr
+D	rm-sutsilv	ltr
+D	rm-vallader	ltr
+D	rmc	ltr
+D	rmf	ltr
+D	rmg	ltr
+D	rml	ltr
+D	rml-cyrl	ltr
+D	rmn	ltr
+D	rmo	ltr
+D	rmw	ltr
+D	rmy	ltr
+D	rn	ltr
+D	rnp	ltr
+D	ro	ltr
+D	ro-cyrl-md	ltr
+D	ro-md	ltr
+D	roa	ltr
+D	roa-rup	ltr
+D	roa-tara	ltr
+D	rof	ltr
+D	rom	ltr
+D	rsk	ltr
+D	rtm	ltr
+D	ru	ltr
+D	ru-petr1708	ltr
+D	rue	ltr
+D	rug	ltr
+D	ruo	ltr
+D	rup	ltr
+D	ruq	ltr
+D	ruq-cyrl	ltr
+D	ruq-latn	ltr
+D	rut	ltr
+D	rw	ltr
+D	rwk	ltr
+D	rwr	ltr
+D	rys	ltr
+D	rys-hira	ltr
+D	ryu	ltr
+D	ryu-hira	ltr
+D	sa	ltr
+D	sa-sidd	ltr
+D	sad	ltr
+D	sah	ltr
+D	sai	ltr
+D	sal	ltr
+D	sam	ltr
+D	saq	ltr
+D	sas	ltr
+D	sat	ltr
+D	sat-beng	ltr
+D	sat-latn	ltr
+D	sat-orya	ltr
+D	saz	ltr
+D	sba	ltr
+D	sbp	ltr
+D	sc	ltr
+D	sci	ltr
+D	scl	ltr
+D	scn	ltr
+D	sco	ltr
+D	scz	ltr
+D	sd	rtl
+D	sd-deva	ltr
+D	sd-gujr	ltr
+D	sd-khoj	ltr
+D	sd-sind	ltr
+D	sdc	ltr
+D	sdh	rtl
+D	sdh-arab	ltr
+D	sdh-latn	ltr
+D	sdo	ltr
+D	se	ltr
+D	se-fi	ltr
+D	se-no	ltr
+D	se-se	ltr
+D	sea	ltr
+D	see	ltr
+D	seh	ltr
+D	sei	ltr
+D	sel	ltr
+D	sem	ltr
+D	ser	ltr
+D	ses	ltr
+D	sfb	ltr
+D	sg	ltr
+D	sga	ltr
+D	sgh	ltr
+D	sgh-arab	ltr
+D	sgh-cyrl	ltr
+D	sgh-latn	ltr
+D	sgn	ltr
+D	sgs	ltr
+D	sgy-arab	ltr
+D	sgy-latn	ltr
+D	sh	ltr
+D	sh-cyrl	ltr
+D	sh-latn	ltr
+D	shd	ltr
+D	shi	ltr
+D	shi-latn	ltr
+D	shi-tfng	ltr
+D	shn	ltr
+D	shu	ltr
+D	shy	ltr
+D	shy-arab	ltr
+D	shy-latn	ltr
+D	shy-tfng	ltr
+D	si	ltr
+D	sia	ltr
+D	sid	ltr
+D	simple	ltr
+D	sio	ltr
+D	sit	ltr
+D	sjd	ltr
+D	sje	ltr
+D	sjk	ltr
+D	sjn	ltr
+D	sjo	ltr
+D	sjs	ltr
+D	sjt	ltr
+D	sju	ltr
+D	sk	ltr
+D	skr	rtl
+D	skr-arab	rtl
+D	sl	ltr
+D	sla	ltr
+D	slh	ltr
+D	sli	ltr
+D	slr	ltr
+D	sly	ltr
+D	sm	ltr
+D	sma	ltr
+D	smi	ltr
+D	smj	ltr
+D	smn	ltr
+D	sms	ltr
+D	sn	ltr
+D	sne	ltr
+D	snk	ltr
+D	so	ltr
+D	sog	ltr
+D	son	ltr
+D	spv	ltr
+D	sq	ltr
+D	sr	ltr
+D	sr-cyrl	ltr
+D	sr-ec	ltr
+D	sr-el	ltr
+D	sr-latn	ltr
+D	sr-me	ltr
+D	srh-arab	ltr
+D	srh-cyrl	ltr
+D	srh-latn	ltr
+D	srk	ltr
+D	srn	ltr
+D	sro	ltr
+D	srq	ltr
+D	srr	ltr
+D	ss	ltr
+D	ssa	ltr
+D	ssb	ltr
+D	ssf	ltr
+D	ssy	ltr
+D	st	ltr
+D	sth	ltr
+D	stq	ltr
+D	str	ltr
+D	sty	ltr
+D	su	ltr
+D	suk	ltr
+D	sus	ltr
+D	sux	ltr
+D	sux-latn	ltr
+D	sux-xsux	ltr
+D	suz	ltr
+D	sv	ltr
+D	sva	ltr
+D	svm	ltr
+D	sw	ltr
+D	sw-arab	ltr
+D	sw-arab-cd	ltr
+D	sw-arab-mz	ltr
+D	sw-cd	ltr
+D	swb	ltr
+D	sxr	ltr
+D	sxu	ltr
+D	syc	ltr
+D	syl	ltr
+D	syl-beng	ltr
+D	syl-sylo	ltr
+D	syr	ltr
+D	szl	ltr
+D	szy	ltr
+D	ta	ltr
+D	tai	ltr
+D	tao	ltr
+D	tay	ltr
+D	tbl	ltr
+D	tce	ltr
+D	tcy	ltr
+D	tdd	ltr
+D	te	ltr
+D	tem	ltr
+D	teo	ltr
+D	ter	ltr
+D	tet	ltr
+D	tg	ltr
+D	tg-cyrl	ltr
+D	tg-latn	ltr
+D	tgx	ltr
+D	th	ltr
+D	thq	ltr
+D	thr	ltr
+D	tht	ltr
+D	ti	ltr
+D	tig	ltr
+D	tih	ltr
+D	tiv	ltr
+D	tji	ltr
+D	tk	ltr
+D	tkl	ltr
+D	tkr	ltr
+D	tl	ltr
+D	tlb	ltr
+D	tlh	ltr
+D	tlh-latn	ltr
+D	tlh-piqd	ltr
+D	tli	ltr
+D	tly	ltr
+D	tly-cyrl	ltr
+D	tmh	ltr
+D	tmr	rtl
+D	tn	ltr
+D	tnq	ltr
+D	to	ltr
+D	tog	ltr
+D	toi	ltr
+D	tok	ltr
+D	tpi	ltr
+D	tr	ltr
+D	trp	ltr
+D	tru	ltr
+D	trv	ltr
+D	trw	rtl
+D	ts	ltr
+D	tsd	ltr
+D	tsg	ltr
+D	tsi	ltr
+D	tsu	ltr
+D	tsw	ltr
+D	tt	ltr
+D	tt-cyrl	ltr
+D	tt-latn	ltr
+D	ttj	ltr
+D	ttm	ltr
+D	ttt	ltr
+D	tui	ltr
+D	tum	ltr
+D	tup	ltr
+D	tut	ltr
+D	tvl	ltr
+D	tvu	ltr
+D	tw	ltr
+D	twd	ltr
+D	twq	ltr
+D	txa	ltr
+D	txg	ltr
+D	txo-beng	ltr
+D	txo-toto	ltr
+D	txx	ltr
+D	ty	ltr
+D	tyv	ltr
+D	tzl	ltr
+D	tzm	ltr
+D	tzo	ltr
+D	udm	ltr
+D	ug	rtl
+D	ug-arab	rtl
+D	ug-cyrl	ltr
+D	ug-latn	ltr
+D	uga	ltr
+D	uk	ltr
+D	ulc	ltr
+D	uln	ltr
+D	umb	ltr
+D	umu	ltr
+D	und	ltr
+D	unr	ltr
+D	unr-deva	ltr
+D	unr-nagm	ltr
+D	uon	ltr
+D	ur	rtl
+D	urk	ltr
+D	ush	ltr
+D	uun	ltr
+D	uz	ltr
+D	uz-cyrl	ltr
+D	uz-latn	ltr
+D	uzs	rtl
+D	vai	ltr
+D	ve	ltr
+D	vec	ltr
+D	vep	ltr
+D	vgt	ltr
+D	vi	ltr
+D	vi-hani	ltr
+D	vls	ltr
+D	vls-be	ltr
+D	vls-fr	ltr
+D	vls-nl	ltr
+D	vmf	ltr
+D	vmw	ltr
+D	vo	ltr
+D	vot	ltr
+D	vro	ltr
+D	vun	ltr
+D	vut	ltr
+D	wa	ltr
+D	wae	ltr
+D	wak	ltr
+D	wal	ltr
+D	war	ltr
+D	was	ltr
+D	way	ltr
+D	wbl-arab	ltr
+D	wbl-arab-af	ltr
+D	wbl-arab-cn	ltr
+D	wbl-arab-pk	ltr
+D	wbl-cyrl	ltr
+D	wbl-latn	ltr
+D	wbp	ltr
+D	wen	ltr
+D	wes	ltr
+D	wlm	ltr
+D	wls	ltr
+D	wlx	ltr
+D	wo	ltr
+D	wsg	ltr
+D	wsv	ltr
+D	wuu	ltr
+D	wuu-hans	ltr
+D	wuu-hant	ltr
+D	wya	ltr
+D	wyi	ltr
+D	xal	ltr
+D	xaq	ltr
+D	xbm	ltr
+D	xh	ltr
+D	xmf	ltr
+D	xmm	ltr
+D	xnb	ltr
+D	xno	ltr
+D	xnr	ltr
+D	xnr-deva	ltr
+D	xnr-takr	ltr
+D	xog	ltr
+D	xon	ltr
+D	xpu	ltr
+D	xsu	ltr
+D	xsy	ltr
+D	yag	ltr
+D	yah-cyrl	ltr
+D	yah-latn	ltr
+D	yai-cyrl	ltr
+D	yai-latn	ltr
+D	yao	ltr
+D	yap	ltr
+D	yas	ltr
+D	yat	ltr
+D	yav	ltr
+D	ybb	ltr
+D	ydd	ltr
+D	ydg	ltr
+D	yec	ltr
+D	yi	rtl
+D	ykg	ltr
+D	yo	ltr
+D	yoi	ltr
+D	yoi-hira	ltr
+D	yox	ltr
+D	yox-hira	ltr
+D	ypk	ltr
+D	yrk	ltr
+D	yrl	ltr
+D	yua	ltr
+D	yue	ltr
+D	yue-hans	ltr
+D	yue-hant	ltr
+D	za	ltr
+D	zai	ltr
+D	zap	ltr
+D	zbl	ltr
+D	zea	ltr
+D	zen	ltr
+D	zgh	ltr
+D	zgh-latn	ltr
+D	zh	ltr
+D	zh-classical	ltr
+D	zh-cn	ltr
+D	zh-hans	ltr
+D	zh-hans-cn	ltr
+D	zh-hans-my	ltr
+D	zh-hans-sg	ltr
+D	zh-hant	ltr
+D	zh-hant-hk	ltr
+D	zh-hant-mo	ltr
+D	zh-hant-tw	ltr
+D	zh-hk	ltr
+D	zh-min-nan	ltr
+D	zh-mo	ltr
+D	zh-my	ltr
+D	zh-sg	ltr
+D	zh-tw	ltr
+D	zh-yue	ltr
+D	zmi	ltr
+D	znd	ltr
+D	zpu	ltr
+D	zu	ltr
+D	zun	ltr
+D	zxx	ltr
+D	zza	ltr

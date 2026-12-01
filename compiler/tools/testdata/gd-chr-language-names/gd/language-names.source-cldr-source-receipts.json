@@ -1,0 +1,112 @@
+{
+  "commit": "a37b26a64b0dea550b8c9ac6571789ad630d8bb0",
+  "sources": [
+    {
+      "bytes": 1987,
+      "ended_utc": "2026-12-01T16:27:41.197174+00:00",
+      "file": "cldr-commit.json",
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Tue, 01 Dec 2026 16:27:41 GMT",
+        "etag": "W/\"d9e1607d7aa083bdf4311a1c81120e54b6d4309394e8491430c4fe8041c3b436\"",
+        "last-modified": "Mon, 23 Nov 2026 07:35:18 GMT"
+      },
+      "sha256": "9c4caa3bb2af41254e9156e1ced072e255bfec3dbb876fdd340fa02828ea45d5",
+      "source_path": null,
+      "started_utc": "2026-12-01T16:27:40.869229+00:00",
+      "status": 200,
+      "url": "https://api.github.com/repos/wikimedia/mediawiki-extensions-cldr/git/commits/a37b26a64b0dea550b8c9ac6571789ad630d8bb0"
+    },
+    {
+      "bytes": 179141,
+      "ended_utc": "2026-12-01T16:27:42.707243+00:00",
+      "file": "cldr-tree.json",
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Tue, 01 Dec 2026 16:27:42 GMT",
+        "etag": "W/\"31b91459f2ec9fbe2bb91d5a1b2934b2b779bc94a2d3af2dea45bc210fb9fea7\"",
+        "last-modified": "Thu, 12 Nov 2026 08:36:58 GMT"
+      },
+      "sha256": "671b99a053ca971b195d22d0bce1ffb983d1fc3de2d9e2059c6b2acb8d681cda",
+      "source_path": null,
+      "started_utc": "2026-12-01T16:27:42.197928+00:00",
+      "status": 200,
+      "url": "https://api.github.com/repos/wikimedia/mediawiki-extensions-cldr/git/trees/5b67c3a63753dcec7654487da3f812c735ca9b42?recursive=1"
+    },
+    {
+      "bytes": 5207,
+      "ended_utc": "2026-12-01T16:27:43.891074+00:00",
+      "file": "cldr-LanguageNames.php",
+      "headers": {
+        "content-type": "text/plain; charset=utf-8",
+        "date": "Tue, 01 Dec 2026 16:27:43 GMT",
+        "etag": "W/\"90c05f0d20145e0fdc4ed17f45e368e42e18e25b7fa4378a2e93f849adcb7749\""
+      },
+      "sha256": "b5d4eebe24ed03d81530a19223537838181010574652f19dfc1d2f2647b38f87",
+      "source_path": "includes/LanguageNames.php",
+      "started_utc": "2026-12-01T16:27:43.708509+00:00",
+      "status": 200,
+      "url": "https://raw.githubusercontent.com/wikimedia/mediawiki-extensions-cldr/a37b26a64b0dea550b8c9ac6571789ad630d8bb0/includes/LanguageNames.php"
+    },
+    {
+      "bytes": 4398,
+      "ended_utc": "2026-12-01T16:27:45.035289+00:00",
+      "file": "cldr-Hooks.php",
+      "headers": {
+        "content-type": "text/plain; charset=utf-8",
+        "date": "Tue, 01 Dec 2026 16:27:45 GMT",
+        "etag": "W/\"644e3eb841480b94f1b1c52dde9a590ac83611618721b223e14079b102cf7297\""
+      },
+      "sha256": "4fdbd86bfa8ecb8ca319ec7166c13cb4878cc742b96083fd3ffc678114b78cf9",
+      "source_path": "includes/Hooks.php",
+      "started_utc": "2026-12-01T16:27:44.891455+00:00",
+      "status": 200,
+      "url": "https://raw.githubusercontent.com/wikimedia/mediawiki-extensions-cldr/a37b26a64b0dea550b8c9ac6571789ad630d8bb0/includes/Hooks.php"
+    },
+    {
+      "bytes": 934,
+      "ended_utc": "2026-12-01T16:27:46.192750+00:00",
+      "file": "cldr-extension.json",
+      "headers": {
+        "content-type": "text/plain; charset=utf-8",
+        "date": "Tue, 01 Dec 2026 16:27:46 GMT",
+        "etag": "W/\"5b0326aef0a015b485829e2db52a51b212ff0766dc9953f12732ae882269bafb\""
+      },
+      "sha256": "feeab5e5e60c2c4ae3dc146386adea7ff8e1849b461773f54ae68f0087169c70",
+      "source_path": "extension.json",
+      "started_utc": "2026-12-01T16:27:46.038152+00:00",
+      "status": 200,
+      "url": "https://raw.githubusercontent.com/wikimedia/mediawiki-extensions-cldr/a37b26a64b0dea550b8c9ac6571789ad630d8bb0/extension.json"
+    },
+    {
+      "bytes": 67265,
+      "ended_utc": "2026-12-01T16:27:47.388746+00:00",
+      "file": "cldr-en.json",
+      "headers": {
+        "content-type": "text/plain; charset=utf-8",
+        "date": "Tue, 01 Dec 2026 16:27:47 GMT",
+        "etag": "W/\"12b03e03abed4b39ca7d6e3160e46cb3b98fe84fe4e00b2196970caea28e236d\""
+      },
+      "sha256": "8a08836983374f550f8ed96216aef7261c9ceae682781e89dd75b43556184bdc",
+      "source_path": "i18n/LanguageNames/en.json",
+      "started_utc": "2026-12-01T16:27:47.193117+00:00",
+      "status": 200,
+      "url": "https://raw.githubusercontent.com/wikimedia/mediawiki-extensions-cldr/a37b26a64b0dea550b8c9ac6571789ad630d8bb0/i18n/LanguageNames/en.json"
+    },
+    {
+      "bytes": 25948,
+      "ended_utc": "2026-12-01T16:27:48.571537+00:00",
+      "file": "cldr-gd.json",
+      "headers": {
+        "content-type": "text/plain; charset=utf-8",
+        "date": "Tue, 01 Dec 2026 16:27:48 GMT",
+        "etag": "W/\"1e5dc810982bf850a907ca5ec9758d29f39047ecde479887688a410dcda93c38\""
+      },
+      "sha256": "beb57c8d9825d5cbfad09980317a755b1ecc93213ae537adfe8296dc2fb296d1",
+      "source_path": "i18n/LanguageNames/gd.json",
+      "started_utc": "2026-12-01T16:27:48.389674+00:00",
+      "status": 200,
+      "url": "https://raw.githubusercontent.com/wikimedia/mediawiki-extensions-cldr/a37b26a64b0dea550b8c9ac6571789ad630d8bb0/i18n/LanguageNames/gd.json"
+    }
+  ]
+}

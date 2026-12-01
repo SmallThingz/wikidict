@@ -1,0 +1,35 @@
+{
+  "commit": "950d27e5449c1197a4728ec7984441a2ec9cd0d8",
+  "sources": [
+    {
+      "bytes": 14220,
+      "ended_utc": "2026-12-01T16:27:49.769115+00:00",
+      "file": "LanguageLibrary.php",
+      "headers": {
+        "content-type": "text/plain; charset=utf-8",
+        "date": "Tue, 01 Dec 2026 16:27:49 GMT",
+        "etag": "W/\"aafe2eb40295f763a80dd0dc89af6489b206cf02a0dda1e64721b168d33630cb\""
+      },
+      "sha256": "017462f0c5ae7a1ffefdd44839845dbeea1e11a4a637fc7db8b9ec99dbd3baeb",
+      "source_path": "includes/Engines/LuaCommon/LanguageLibrary.php",
+      "started_utc": "2026-12-01T16:27:49.579895+00:00",
+      "status": 200,
+      "url": "https://raw.githubusercontent.com/wikimedia/mediawiki-extensions-Scribunto/950d27e5449c1197a4728ec7984441a2ec9cd0d8/includes/Engines/LuaCommon/LanguageLibrary.php"
+    },
+    {
+      "bytes": 4399,
+      "ended_utc": "2026-12-01T16:27:50.939668+00:00",
+      "file": "mw.language.lua",
+      "headers": {
+        "content-type": "text/plain; charset=utf-8",
+        "date": "Tue, 01 Dec 2026 16:27:50 GMT",
+        "etag": "W/\"948b3a6fe1dac47dd083a5af817d046154c31b58d088793c27752128456dcee1\""
+      },
+      "sha256": "f3623631bc6d5a33b936292ef40f8ad9028dded3466d4ecce701262a97ddbb83",
+      "source_path": "includes/Engines/LuaCommon/lualib/mw.language.lua",
+      "started_utc": "2026-12-01T16:27:50.769359+00:00",
+      "status": 200,
+      "url": "https://raw.githubusercontent.com/wikimedia/mediawiki-extensions-Scribunto/950d27e5449c1197a4728ec7984441a2ec9cd0d8/includes/Engines/LuaCommon/lualib/mw.language.lua"
+    }
+  ]
+}

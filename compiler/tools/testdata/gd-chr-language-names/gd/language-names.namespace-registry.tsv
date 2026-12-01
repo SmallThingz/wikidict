@@ -1,0 +1,28 @@
+# wikidict-namespace-registry-v1
+# wiki	gdwiktionary
+# dump-date	20261001
+# content-language	gd
+-2	Meadhan	Media	case-sensitive	0	0	0		compile_only	virtual_namespace
+-1	Sònraichte	Special	first-letter	0	0	0		compile_only	virtual_namespace
+0			case-sensitive	0	1	0		main	dictionary_entries
+1	Deasbaireachd	Talk	case-sensitive	1	0	0		compile_only	discussion_namespace
+2	Cleachdaiche	User	first-letter	1	0	0		compile_only	standard_build_input
+3	Deasbaireachd a' chleachdaiche	User talk	first-letter	1	0	0		compile_only	discussion_namespace
+4	Wiktionary	Project	case-sensitive	1	0	0		compile_only	standard_build_input	WT
+5	An deasbaireachd aig Wiktionary	Project talk	case-sensitive	1	0	0		compile_only	discussion_namespace	Wiktionary talk
+6	Faidhle	File	case-sensitive	0	0	0		compile_only	standard_build_input	Image
+7	Deasbaireachd an fhaidhle	File talk	case-sensitive	1	0	0		compile_only	discussion_namespace	Image talk
+8	MediaWiki	MediaWiki	first-letter	1	0	0		compile_only	standard_build_input
+9	Deasbaireachd MediaWiki	MediaWiki talk	first-letter	1	0	0		compile_only	discussion_namespace
+10	Teamplaid	Template	case-sensitive	1	0	0		compile_only	standard_build_input
+11	Deasbaireachd na teamplaid	Template talk	case-sensitive	1	0	0		compile_only	discussion_namespace
+12	Cobhair	Help	case-sensitive	1	0	0		compile_only	standard_build_input
+13	Deasbaireachd na cobharach	Help talk	case-sensitive	1	0	0		compile_only	discussion_namespace
+14	Roinn-seòrsa	Category	case-sensitive	0	0	0		compile_only	standard_build_input
+15	Deasbaireachd na roinn-seòrsa	Category talk	case-sensitive	1	0	0		compile_only	discussion_namespace
+710	TimedText	TimedText	case-sensitive	0	0	0		compile_only	ancillary_site_input
+711	TimedText talk	TimedText talk	case-sensitive	0	0	0		compile_only	discussion_namespace
+828	Mòideal	Module	case-sensitive	1	0	0		compile_only	standard_build_input
+829	Deasbaireachd mòideil	Module talk	case-sensitive	1	0	0		compile_only	discussion_namespace
+1728	Event	Event	case-sensitive	1	0	0		compile_only	ancillary_site_input
+1729	Event talk	Event talk	case-sensitive	1	0	0		compile_only	discussion_namespace

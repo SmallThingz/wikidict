@@ -1,0 +1,13 @@
+{
+  "content_language": "chr",
+  "core": "0166e5e0b2b36580c0e973edc627ca5436b8d51f",
+  "date": "20261001",
+  "languages": [
+    "chr"
+  ],
+  "name_source_profile": "cldr-a37b-chr-en-core0166-v1",
+  "name_source_profile_scope": "immutable-public-source-profile-not-deployment-observation",
+  "namespace_registry_sha256": "283f71fd3348c3dc9d2b670f17963dc5dbf30b94d61eb325c8671a83b363137b",
+  "scope": "explicit-display-mw-all-single-and-enumerated-directions",
+  "wiki": "chrwiktionary"
+}

@@ -1,0 +1,15 @@
+{
+  "query": {
+    "action": "query",
+    "format": "json",
+    "formatversion": "2",
+    "licode": "*",
+    "liprop": "code|name|dir|fallbacks",
+    "maxlag": "5",
+    "meta": "siteinfo|languageinfo",
+    "siinlanguagecode": "gd",
+    "siprop": "general|languages|extensions",
+    "uselang": "gd"
+  },
+  "url": "https://gd.wiktionary.org/w/api.php?action=query&format=json&formatversion=2&licode=%2A&liprop=code%7Cname%7Cdir%7Cfallbacks&maxlag=5&meta=siteinfo%7Clanguageinfo&siinlanguagecode=gd&siprop=general%7Clanguages%7Cextensions&uselang=gd"
+}
