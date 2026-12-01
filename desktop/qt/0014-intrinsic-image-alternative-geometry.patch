@@ -1,0 +1,30 @@
+--- a/src/gui/text/qtextdocumentlayout.cpp
++++ b/src/gui/text/qtextdocumentlayout.cpp
+@@ -14631,7 +14631,26 @@
+             }
+             // Authenticate the authored axis. The other axis remains the ordinary
+             // image handler's intrinsic or current placeholder geometry.
+-            if (heightOnly) {
++            const auto altSize = imageFormat.property(QTextFormat::UserProperty + 0x5910);
++            if (altSize.isValid()) {
++                // The reader paints the authored alternative while original image geometry is unknown.
++                // Bind the replacement's used dimensions to this occurrence and its installed pixels.
++                const auto alt = image.value(QStringLiteral("alt"));
++                const auto state = imageFormat.property(QTextFormat::UserProperty + 0x5744);
++                const auto size = altSize.toSize();
++                valid = valid && altSize.metaType().id() == QMetaType::QSize && !size.isEmpty()
++                    && alt.isString() && !alt.toString().isEmpty()
++                    && imageFormat.stringProperty(QTextFormat::ImageAltText) == alt.toString()
++                    && state.metaType().id() == QMetaType::Int
++                    && (state.toInt() == 0 || state.toInt() == 1 || state.toInt() == 3)
++                    && imageFormat.name() == name
++                    && imageFormat.width() == size.width() && imageFormat.height() == size.height()
++                    && scaleToDevice(size.width()) < QFIXED_MAX / 8 && scaleToDevice(size.height()) < QFIXED_MAX / 8;
++                if (valid) {
++                    const auto pixels = document->resource(QTextDocument::ImageResource, QUrl(name));
++                    valid = pixels.metaType().id() == QMetaType::QImage && pixels.value<QImage>().size() == size;
++                }
++            } else if (heightOnly) {
+                 valid = valid && imageFormat.hasProperty(QTextFormat::ImageHeight)
+                     && imageFormat.height() == height.toDouble();
+                 if (imageFormat.hasProperty(QTextFormat::ImageWidth))

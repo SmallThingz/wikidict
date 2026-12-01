@@ -3268,6 +3268,7 @@ inline void registerInlineTableOwners(QTextDocument *document) {
 
 inline const QString inlineImageScheme = QStringLiteral("wikidict-inline-image");
 inline constexpr int inlineImageAlignmentProperty = QTextFormat::UserProperty + 0x5811;
+inline constexpr int inlineImageAltSizeProperty = QTextFormat::UserProperty + 0x5910;
 inline constexpr int inlineImageStateProperty = QTextFormat::UserProperty + 0x5744;
 inline constexpr int inlineImageStatusProperty = inlineImageStateProperty + 1;
 inline constexpr int inlineImageExplanationProperty = inlineImageStateProperty + 2;

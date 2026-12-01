@@ -1,0 +1,56 @@
+--- a/src/gui/text/qtextdocumentlayout.cpp
++++ b/src/gui/text/qtextdocumentlayout.cpp
+@@ -14547,17 +14547,31 @@
+     const auto image = span.value(QStringLiteral("image")).toObject();
+     const auto width = image.value(QStringLiteral("width_px"));
+     const auto height = image.value(QStringLiteral("height_px"));
+-    const bool heightOnly = !relativeMode && span.value(QStringLiteral("kind")) == QStringLiteral("text")
+-        && absent(width) && !absent(height);
++    const auto kind = span.value(QStringLiteral("kind"));
++    const auto target = span.value(QStringLiteral("target")).toString();
++    const bool unlinked = kind == QStringLiteral("text");
++    const bool heightOnly = !relativeMode && unlinked && absent(width) && !absent(height);
++    QString href;
++    if (unlinked) {
++        valid = valid && target.isEmpty();
++    } else if (!relativeMode && kind == QStringLiteral("external_link")) {
++        QUrl url(target);
++        if (target.startsWith(QStringLiteral("//")) && url.scheme().isEmpty())
++            url.setScheme(QStringLiteral("https"));
++        valid = valid && url.isValid() && !url.host().isEmpty()
++            && (url.scheme() == QStringLiteral("http") || url.scheme() == QStringLiteral("https"));
++        href = url.toString(QUrl::FullyEncoded);
++    } else {
++        valid = valid && !relativeMode && kind == QStringLiteral("link")
++            && target == QStringLiteral("File:") + image.value(QStringLiteral("file")).toString();
++        href = QStringLiteral("media-source:") + QString::fromLatin1(QUrl::toPercentEncoding(target));
++    }
+     const auto authoredAxis = heightOnly ? height : width;
+     valid = valid && container.value(QStringLiteral("blocks")).isArray() && children.size() == 1
+         && paragraph.value(QStringLiteral("kind")) == QStringLiteral("paragraph")
+         && paragraph.value(QStringLiteral("spans")).isArray() && spans.size() == 1
+-        && span.value(QStringLiteral("kind")) == (relativeMode || heightOnly ? QStringLiteral("text") : QStringLiteral("link"))
+         && span.value(QStringLiteral("text")).isString() && span.value(QStringLiteral("text")).toString().isEmpty()
+         && span.value(QStringLiteral("target")).isString()
+-        && (relativeMode || heightOnly ? span.value(QStringLiteral("target")).toString().isEmpty()
+-            : span.value(QStringLiteral("target")).toString() == QStringLiteral("File:") + image.value(QStringLiteral("file")).toString())
+         && span.value(QStringLiteral("trail")).isString() && span.value(QStringLiteral("trail")).toString().isEmpty() && !image.isEmpty()
+         && image.value(QStringLiteral("file")).isString() && !image.value(QStringLiteral("file")).toString().isEmpty()
+         && authoredAxis.isDouble() && qIsFinite(authoredAxis.toDouble()) && authoredAxis.toDouble() > 0 && authoredAxis.toDouble() <= 10000
+@@ -14583,7 +14597,6 @@
+         for (const auto key : {"number", "anchor", "anchor_fallback"})
+             valid = valid && paragraph.value(QLatin1StringView(key)).toString().isEmpty();
+     }
+-    const QString href = QStringLiteral("media-source:") + QString::fromLatin1(QUrl::toPercentEncoding(span.value(QStringLiteral("target")).toString()));
+     const QString name = QStringLiteral("wikidict-inline-image:") + QString::fromLatin1(
+         QJsonDocument(image).toJson(QJsonDocument::Compact).toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+     int paragraphs = 0, images = 0;
+@@ -14635,7 +14648,7 @@
+             if (imageFormat.hasProperty(QTextFormat::ImageHeight))
+                 valid = valid && qIsFinite(imageFormat.height()) && imageFormat.height() > 0
+                     && qIsFinite(scaleToDevice(imageFormat.height())) && scaleToDevice(imageFormat.height()) < QFIXED_MAX / 8;
+-            valid = valid && run.length() == 1 && character.isImageFormat() && (relativeMode || heightOnly ? !character.isAnchor() && character.anchorHref().isEmpty()
++            valid = valid && run.length() == 1 && character.isImageFormat() && (unlinked ? !character.isAnchor() && character.anchorHref().isEmpty()
+                     : character.isAnchor() && character.anchorHref() == href)
+                 && character.toImageFormat().name() == name && !character.hasProperty(QTextFormat::UserProperty + 0x57b0)
+                 && !character.hasProperty(QTextFormat::UserProperty + 0x57b3)
