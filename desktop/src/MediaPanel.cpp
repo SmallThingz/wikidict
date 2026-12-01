@@ -484,7 +484,9 @@ QJsonObject audioControl(const QJsonObject &source) {
     const auto control = value.toObject();
     for (auto it = control.begin(); it != control.end(); ++it)
         if (it.key() != QStringLiteral("width") && it.key() != QStringLiteral("height") && it.key() != QStringLiteral("focus")
-            && it.key() != QStringLiteral("presentation"))
+            && it.key() != QStringLiteral("presentation")
+            && !(it.key() == QStringLiteral("icon_only") && boxAudio
+                && !CompiledBoxAudio::read(source).credit.isEmpty()))
             throw std::runtime_error("invalid audio control field");
     const auto presentation = control.value(QStringLiteral("presentation"));
     if (!presentation.isUndefined() && presentation != QStringLiteral("transport") && presentation != QStringLiteral("phonos_button"))
@@ -623,10 +625,12 @@ public:
         setAccessibleName(name);
         setToolTip(name);
     }
+    qreal lineHeightFactor = 0;
+    QColor sourceInk, darkSourceInk;
     QSize sizeHint() const override {
         const auto fm = fontMetrics();
         return QSize(em() + (caption_.isEmpty() ? 0 : cssPixels(2) + fm.horizontalAdvance(caption_)),
-                     qMax(cssPixels(22), fm.height()));
+                     lineHeightFactor > 0 ? qCeil(em() * lineHeightFactor) : qMax(cssPixels(22), fm.height()));
     }
 protected:
     void paintEvent(QPaintEvent *) override {
@@ -653,7 +657,8 @@ protected:
         speaker_.render(&mask, QRectF(0, 0, side, side));
         mask.setCompositionMode(QPainter::CompositionMode_SourceIn);
         const auto group = isEnabled() ? palette().currentColorGroup() : QPalette::Disabled;
-        mask.fillRect(QRectF(0, 0, side, side), palette().brush(group, QPalette::ButtonText));
+        const auto ink = dark && darkSourceInk.isValid() ? darkSourceInk : sourceInk;
+        mask.fillRect(QRectF(0, 0, side, side), isEnabled() && ink.isValid() ? QBrush(ink) : palette().brush(group, QPalette::ButtonText));
         mask.end();
         painter.drawImage(icon.topLeft(), glyph);
         const auto textRect = style()->visualRect(layoutDirection(), rect(), rect().adjusted(side + cssPixels(2), 0, 0, 0));
@@ -711,9 +716,35 @@ public:
                                     margin(box.padding.right()), margin(box.padding.bottom()));
         }
         if (control.value(QStringLiteral("presentation")) == QStringLiteral("phonos_button")) {
-            button = new PhonosButton(child.value(QStringLiteral("text")).toString(),
+            auto *phonos = new PhonosButton(child.value(QStringLiteral("text")).toString(),
                 child.value(QStringLiteral("tooltip")).toString(), this);
+            button = phonos;
             row->addWidget(button);
+            if (control.value("icon_only") == true) {
+                const auto box = CompiledBoxAudio::read(source);
+                phonos->lineHeightFactor = box.lineHeightFactor;
+                if (CompiledBoxAudio::present(child.value("foreground")))
+                    phonos->sourceInk = CompiledBoxAudio::rgb(child.value("foreground"));
+                const auto dark = child.value("inline_style").toObject().value("dark_foreground");
+                if (CompiledBoxAudio::present(dark)) phonos->darkSourceInk = CompiledBoxAudio::rgb(dark);
+                row->setSpacing(0);
+                credit = new QLabel(this);
+                credit->setObjectName(QStringLiteral("audioOccurrenceCredit"));
+                credit->setTextFormat(Qt::RichText);
+                credit->setOpenExternalLinks(false);
+                credit->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
+                credit->setFocusPolicy(Qt::StrongFocus);
+                const QString label = box.credit.value("text").toString(), title = box.credit.value("tooltip").toString();
+                const QString target = box.credit.value("target").toString();
+                credit->setAccessibleName(title);
+                credit->setToolTip(title);
+                credit->setText(QStringLiteral("<sup><a href=\"%1\">%2</a></sup>").arg(target.toHtmlEscaped(), label.toHtmlEscaped()));
+                row->addWidget(credit, 0, Qt::AlignTop);
+                connect(credit, &QLabel::linkActivated, this, [this, target](const QString &url) {
+                    if (url == target && controller && controller->audioOccurrenceCurrent(this))
+                        QDesktopServices::openUrl(QUrl(target, QUrl::StrictMode));
+                });
+            }
         } else {
             button = new QPushButton(QStringLiteral("Play recording"), this);
             button->setAccessibleName(QStringLiteral("Play recording: ") + file);
@@ -736,6 +767,7 @@ public:
     void retire() {
         card.clear(); epoch = 0; activate = {}; seek = {};
         button->setEnabled(false);
+        if (credit) credit->setEnabled(false);
         if (position) position->setEnabled(false);
         setProperty("wikidict.audio.bound", false);
     }
@@ -745,6 +777,7 @@ public:
     quint64 epoch = 0;
     QPushButton *button;
     QSlider *position = nullptr;
+    QLabel *credit = nullptr;
     std::function<void()> activate;
     std::function<void(int)> seek;
 };
@@ -825,6 +858,7 @@ struct MediaPanel::Impl {
             if (!audioCurrent(view)) { if (view) view->retire(); continue; }
             const auto *card = view->card.data();
             view->button->setEnabled(card->button->isEnabled());
+            if (view->credit) view->credit->setEnabled(true);
             if (!view->position) {
                 view->button->setAccessibleDescription(card->button->text() + QStringLiteral(". ") + card->status->text());
                 const qreal played = playing == card && player && player->duration() > 0

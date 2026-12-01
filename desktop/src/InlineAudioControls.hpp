@@ -199,6 +199,8 @@ public:
             row.span = marker.data[0].toObject();
             const auto child = CompiledBoxAudio::leaf(row.span);
             row.text = child.value("text").toString() + child.value("trail").toString();
+            if (CompiledBoxAudio::requested(row.span))
+                row.text += CompiledBoxAudio::read(row.span).credit.value("text").toString();
             const QString file = child.value("target").toString().mid(5);
             int matching = 0;
             for (const auto &raw : catalog) if (raw.toObject().value("file") == QJsonValue(file)) {
