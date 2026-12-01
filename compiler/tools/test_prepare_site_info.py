@@ -831,5 +831,26 @@ class TigrinyaDefaultsTests(unittest.TestCase):
             s.render(response, config, captured['retrieved_utc'], s.FY_FIGURE_DEFAULTS[1])
 
 
+class FijianDefaultsTests(unittest.TestCase):
+    def test_complete_fijian_response_is_scoped_to_dated_figure_defaults(self):
+        fixture = Path(__file__).parent / 'testdata/fj-current-figure-defaults/response.json.gz'
+        raw = gzip.decompress(fixture.read_bytes())
+        data = json.loads(raw)
+        digest = s.evidence.digest(raw)
+        config = dict(wiki='fjwiktionary', date='20261001', content_language='fj',
+                      namespace_registry_sha256=s.FJ_FIGURE_NAMESPACE, profile=s.FIGURE_PROFILE)
+        observed = data['query']['general']['time']
+        prepared = json.loads(s.render(data, config, observed, digest))
+        self.assertEqual(s.figure_thumbnail_width(prepared['query']), 250)
+        self.assertEqual(s.scribunto_reference(prepared['query']['general']['git-hash']),
+                         '950d27e5449c1197a4728ec7984441a2ec9cd0d8')
+        for key, value in (('wiki', 'tiwiktionary'), ('content_language', 'en'), ('date', '20260901'),
+                           ('namespace_registry_sha256', s.TI_FIGURE_NAMESPACE), ('profile', s.PROFILE)):
+            with self.subTest(field=key), self.assertRaises(ValueError):
+                s.render(data, {**config, key: value}, observed, digest)
+        with self.assertRaises(ValueError):
+            s.render(data, config, observed, s.TI_FIGURE_DEFAULTS[1])
+
+
 if __name__ == '__main__':
     unittest.main()
