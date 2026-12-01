@@ -88,6 +88,7 @@ FJ_FIGURE_NAMESPACE = '754e3527169b7eeb2cbb7a55df940938da00130ab8a8dc9c0584e009e
 # API and Scribunto source files match the reviewed Fijian files.
 # The observation and namespace digests belong to each individual edition.
 GD_CHR_STATISTICS_CORE = '0166e5e0b2b36580c0e973edc627ca5436b8d51f'
+CHR_FIGURE_DEFAULTS = ('20261001', 'a4de801bb69c30230c9f7c2b0fe0cfdb2e2441db93bf1ca5fc4cd73a2876e662')
 GD_CHR_SITE_STATISTICS = {
     'gdwiktionary': ('gd', 'd8af562d8ac8eb418f7236af9d551071f09c18ef7737f4b1afedf525b864068f',
                      '58c03ee3fb3576a76829bf8905184005495aa72fe085e03857471c5cb89fbf0c'),
@@ -237,11 +238,17 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
             or general.get('lang') != language or not reviewed_source(general.get('git-hash'), profile, wiki)):
         raise ValueError('Site-info edition/language/source mismatch')
     core = general.get('git-hash')
-    if core == GD_CHR_STATISTICS_CORE:
+    if core == GD_CHR_STATISTICS_CORE and profile == PROFILE:
         expected_language, digest, _ = GD_CHR_SITE_STATISTICS[wiki]
         if (language != expected_language or date != '20261001' or raw_sha != digest
                 or set(result) != {'general', 'statistics'}):
             raise ValueError('Unreviewed site statistics observation')
+    if core == GD_CHR_STATISTICS_CORE and profile == FIGURE_PROFILE:
+        if (wiki != 'chrwiktionary' or language != 'chr' or (date, raw_sha) != CHR_FIGURE_DEFAULTS
+                or general.get('rtl') is not False or general.get('server') != '//chr.wiktionary.org'
+                or general.get('thumblimits') != {'0': 180, '1': 250, '2': 400}
+                or figure_thumbnail_width(result) != 250):
+            raise ValueError('Unreviewed Cherokee Figure defaults')
     if core == SEPTEMBER_EN_CORE and (date, raw_sha) != SEPTEMBER_EN_OBSERVATIONS[profile]:
         raise ValueError('Unreviewed September English site-info observation')
     if core == FJ_FIGURE_CORE:
@@ -304,6 +311,8 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
 
 
 def file_defaults_observation(core, wiki, profile=FIGURE_PROFILE):
+    if core == GD_CHR_STATISTICS_CORE and wiki == 'chrwiktionary' and profile == FIGURE_PROFILE:
+        return CHR_FIGURE_DEFAULTS
     if core == FJ_FIGURE_CORE and wiki == 'fjwiktionary' and profile == FIGURE_PROFILE:
         return FJ_FIGURE_DEFAULTS
     if core == ID_FIGURE_CORE and wiki == 'roa_rupwiktionary':
@@ -649,7 +658,7 @@ def validate_snapshot(path, wiki=None, date=None, *, file_defaults=False):
         raise ValueError('Figure defaults are scoped to the separate Writer defaults input')
     defaults_only = (file_defaults_observation(manifest['core'], manifest['wiki'], manifest['profile']) is not None
                      or (manifest['core'] == SEPTEMBER_EN_CORE and manifest['profile'] == FIGURE_PROFILE))
-    if file_defaults and manifest['core'] == GD_CHR_STATISTICS_CORE:
+    if file_defaults and manifest['core'] == GD_CHR_STATISTICS_CORE and manifest['profile'] == PROFILE:
         raise ValueError('Site statistics do not contain file defaults')
     if file_defaults and manifest['core'] == FJ_FIGURE_CORE and manifest['profile'] != FIGURE_PROFILE:
         raise ValueError('Fijian file defaults require their own same-response observation')
