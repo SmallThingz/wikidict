@@ -1181,7 +1181,7 @@ private fun tableHasMinimumWidth(table: Table): Boolean {
 }
 
 private fun tableLayoutFeature(table: Table, feature: Feature?): Feature? =
-    feature?.takeUnless { table.captionDisclosure != null || table.disclosure != null || tableHasMinimumWidth(table) || nativeTableHasRowVisibility(table) || nativeHasCellOpacity(table) || nativeHasCellForeground(table) || nativeHasResolvedTableBorders(table) }
+    feature?.takeUnless { table.principalViewport != null || table.captionDisclosure != null || table.disclosure != null || tableHasMinimumWidth(table) || nativeTableHasRowVisibility(table) || nativeHasCellOpacity(table) || nativeHasCellForeground(table) || nativeHasCellBackgroundAlternates(table) || nativeHasResolvedTableBorders(table) }
 
 @Composable
 private fun TableCaptionContext(table: Table, content: @Composable () -> Unit) {
@@ -1250,7 +1250,7 @@ private fun OrdinaryTableCaption(table: Table, semanticPath: String, onLink: (En
 
 @Composable
 private fun RenderCompiledTable(table: Table, feature: Feature?, path: String, nested: Boolean, semanticPath: String, onLink: (EntryLink) -> Unit) {
-    val sample = if (table.blockViewport == null && table.floatViewport == null && LocalNativeContainerTextContext.current?.fontFamily !is ContainerFontFamily.Stack &&
+    val sample = if (table.principalViewport == null && table.blockViewport == null && table.floatViewport == null && LocalNativeContainerTextContext.current?.fontFamily !is ContainerFontFamily.Stack &&
         !tableHasOrdinaryLinkPaint(table) && !tableHasAuthoredInlineStyles(table))
         colorSwatch(tableLayoutFeature(table, feature)) else null
     if (sample == null) {
@@ -1460,10 +1460,14 @@ private fun TableView(table: Table, onLink: (EntryLink) -> Unit, path: String = 
       return
   }
   val blockViewport = activeTableBlockViewport(table)
-  if ((blockViewport != null || table.blockViewport?.isSeparateCornerGrid == true || table.blockViewport?.intrinsicContainingDirection != null || table.floatViewport != null || table.style?.floatSide != null || table.style?.let { it.marginValues != null && !it.isInline } == true) &&
+  if ((table.principalViewport != null || blockViewport != null || table.blockViewport?.isSeparateCornerGrid == true || table.blockViewport?.intrinsicContainingDirection != null || table.floatViewport != null || table.style?.floatSide != null || table.style?.let { it.marginValues != null && !it.isInline } == true) &&
       !LocalFloatMarginsConsumed.current) {
       NativeFloatBlockContext(listOf(Block(kind = "table", depth = 0, spans = emptyList(), table = table)),
           onLink, semanticPath, Modifier, nested, path, 0f, false)
+      return
+  }
+  table.principalViewport?.let {
+      PrincipalViewportTableView(table, it, onLink, path, semanticPath)
       return
   }
   val captionFailure = if (table.caption.isNotEmpty() || table.captionBlocks?.isNotEmpty() == true) when {
@@ -1760,6 +1764,61 @@ private fun FloatViewportTableView(table: Table, onLink: (EntryLink) -> Unit, pa
     }
 }
 
+/** One principal source TABLE; containing direction controls only margins and overflow. */
+@Composable
+private fun PrincipalViewportTableView(table: Table, policy: TablePrincipalViewport,
+    onLink: (EntryLink) -> Unit, path: String, semanticPath: String) {
+    val density = LocalDensity.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val documentWidth = tableDocumentViewportCssWidth()
+    val viewportCssPx = documentWidth.toFloat()
+    val narrow = policy.atViewport(viewportCssPx).display == TablePrincipalDisplay.Block
+    val projection = captionTableRowProjection(table, documentWidth)
+    val bodyPixels = with(density) { MaterialTheme.typography.bodyLarge.fontSize.toPx() }
+    val tableInk = LocalNativeSemanticBorderInk.current
+    val legacyArgb = MaterialTheme.colorScheme.outline.toArgb()
+    val original = remember(NativeDelegatedTableIdentity(table), projection, documentWidth,
+        density.density, bodyPixels, rtl) {
+        NativeTablePrincipalMetrics.resolve(table, projection, documentWidth,
+            density.density, bodyPixels, rtl)
+    }
+    val prepared = remember(NativeDelegatedTableIdentity(table), original, narrow, density.density,
+        bodyPixels, rtl, tableInk, legacyArgb) {
+        runCatching {
+            nativeTablePrincipalGrid(table, checkNotNull(original) { "Principal table metrics are unavailable" },
+                narrow, density.density, bodyPixels, rtl, tableInk, legacyArgb)
+        }
+    }
+    val principal = prepared.getOrNull()
+    if (principal == null) {
+        val retained = remember(NativeDelegatedTableIdentity(table)) {
+            Block("table", 0, emptyList(), table = table)
+        }
+        val reader = FigureReaderContext(LocalEntryMedia.current, LocalReaderSettings.current,
+            LocalEntryEdition.current, onLink, table)
+        UnavailableAnonymousContent(retained, Modifier,
+            "Principal table preparation unavailable. " + prepared.exceptionOrNull()?.message,
+            inheritedContainerBodyStyle(), reader, reasonVisible = true)
+        return
+    }
+    val captionMinimum = remember(NativeDelegatedTableIdentity(table)) { NativeLayoutInput(0) }
+    val hasCaption = table.captionBlocks?.isNotEmpty() == true || table.caption.isNotEmpty()
+    val inheritedBackground = LocalAuthoredBackground.current
+    CompositionLocalProvider(LocalNativeTablePrincipalGrid provides principal,
+        LocalTableContentWidths provides true,
+        LocalTableLineHeightPixels provides tableLineHeightPixels(table),
+        LocalAuthoredBackground provides (if (narrow) table.style?.background ?: inheritedBackground else inheritedBackground)) {
+        TablePrincipalViewportBox(table, policy, viewportCssPx, principal.frame, captionMinimum,
+            hasCaption, with(density) { 6.dp.roundToPx() }, principal.failure) {
+            if (hasCaption) TableContentColumn(Modifier, 0.dp) {
+                OrdinaryTableCaption(table, semanticPath, onLink)
+            }
+            TableGridView(table, onLink, path, null, semanticPath, principal.metrics, 1.0, { },
+                contentWidths = true, captionMinimumWidth = captionMinimum)
+        }
+    }
+}
+
 /** Automatic margins share one caption/grid border box; their native parent owns block placement. */
 @Composable
 private fun AutoMarginTableView(table: Table, onLink: (EntryLink) -> Unit, path: String,
@@ -1853,8 +1912,9 @@ private fun UnavailableAnonymousGrid(table: Table, onLink: (EntryLink) -> Unit, 
     val bodyGeometry = remember(rememberNativeTableBorderSourceKey(table), projection.rowsHidden) { arrayOfNulls<FloatTextGeometry>(1) }
     val retainCellPaint = LocalNativeCellForeground.current != null || remember(rememberNativeTableBorderSourceKey(table)) { nativeHasCellForeground(table) }
     val inheritedBackground = LocalAuthoredBackground.current
+    val readerDarkTheme = LocalReaderDarkTheme.current
     @Composable fun retainedCell(cell: Cell, content: @Composable () -> Unit) {
-        val background = cell.background ?: table.style?.background ?: inheritedBackground
+        val background = nativeCellBackground(cell, readerDarkTheme) ?: table.style?.background ?: inheritedBackground
         val foreground = nativeCellForegroundContext(cell, background)
         val installedBackground = if (retainCellPaint) background else inheritedBackground
         val semanticBorderInk = nativeBorderNormalOwnerInk(LocalNativeSemanticBorderInk.current,
@@ -1864,7 +1924,10 @@ private fun UnavailableAnonymousGrid(table: Table, onLink: (EntryLink) -> Unit, 
             LocalAuthoredBackground provides installedBackground,
             content = content)
     }
-    val failure = LocalTableBlockLayoutFailure.current
+    val principalFailure = LocalNativeTablePrincipalGrid.current?.takeIf { it.table === table }?.failure
+    val failure = principalFailure ?: LocalTableBlockLayoutFailure.current
+    // Retained fallback cannot become successful principal geometry on a later measure.
+    principalFailure?.update(reason)
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) BidiResolvedDirection.Rtl else BidiResolvedDirection.Ltr
     Layout(modifier = (failure?.tableExtentModifier ?: Modifier).testTag(if (path == "root") "compiled-table-grid" else "compiled-table-grid-$path"), content = {
         if (showWarning) Text(reason)
@@ -1957,6 +2020,12 @@ private fun TableGridView(table: Table, onLink: (EntryLink) -> Unit, path: Strin
     pairedHeightIntrinsics: Boolean = false, ownCollectionSemantics: Boolean = true,
     bandGrid: TableGrid? = null, band: TableRowBand? = null, bandPaint: NativeTableBandPaint? = null,
     onHeightOverflow: ((TableRenderMetrics) -> Boolean)? = null) {
+    val principalGrid = LocalNativeTablePrincipalGrid.current?.takeIf { it.table === table }
+    check(principalGrid == null || principalGrid.metrics === natural) { "Principal grid lost its prepared metrics" }
+    val principalInner = principalGrid?.frame != null
+    check(!principalInner || contentWidths && band == null && bandGrid == null && !pairedHeightIntrinsics) {
+        "Principal inner metrics require actual cell intrinsic reallocation"
+    }
     val disclosure = LocalDisclosureTable.current?.takeIf { it.displayed === table }
     val visibility = LocalTableVisibilityVisit.current
     val resolvedBorderFailure = nativeTableResolvedBorderFailure(table, anonymousGridStyle ?: table.style,
@@ -1982,10 +2051,11 @@ private fun TableGridView(table: Table, onLink: (EntryLink) -> Unit, path: Strin
     val pairedIntrinsicContent = !pairedHeightIntrinsics || grid.cells.all {
         pairedTableCellHasIntrinsicHeight(it.cell) || intrinsicTable && intrinsicTableSingleParagraph(it.cell) != null
     }
-    val blockLayoutFailure = LocalTableBlockLayoutFailure.current.takeIf { anonymousGridStyle != null || pairedHeightIntrinsics }
-    val hasCorners = anonymousGridStyle == null && table.style?.cornerRadii != null
+    val blockLayoutFailure = principalGrid?.failure
+        ?: LocalTableBlockLayoutFailure.current.takeIf { anonymousGridStyle != null || pairedHeightIntrinsics }
+    val hasCorners = !principalInner && anonymousGridStyle == null && table.style?.cornerRadii != null
     val separateCornerTable = table.blockViewport?.isSeparateCornerGrid == true
-    val sourceSizedGrid = separateCornerTable || table.blockViewport?.intrinsicContainingDirection != null
+    val sourceSizedGrid = separateCornerTable || table.blockViewport?.intrinsicContainingDirection != null || table.principalViewport != null
     if (anonymousGridStyle != null && grid.cells.isEmpty() && !sourceSizedGrid) {
         val captionLineHeight = if (table.caption.isNotEmpty() || table.captionBlocks?.isNotEmpty() == true)
             tableLineHeightPixels(table, containerStyle ?: inheritedContainerBodyStyle(), anonymousGridStyle) else null
@@ -2030,15 +2100,19 @@ private fun TableGridView(table: Table, onLink: (EntryLink) -> Unit, path: Strin
     val inheritedBackground = LocalAuthoredBackground.current
     val inheritedColor = canonicalColorArgb(inheritedBackground)?.let { Color(it) }
     val fontPixels = with(density) { MaterialTheme.typography.bodyLarge.fontSize.toPx() }
-    val authoredColors = remember(rememberNativeTableBorderSourceKey(table), projection.rowsHidden) { grid.cells.map { placed ->
-        canonicalColorArgb(placed.cell.background)?.let { androidx.compose.ui.graphics.Color(it) }
-    } }
+    val readerDarkTheme = LocalReaderDarkTheme.current
+    val cellBackgrounds = remember(rememberNativeTableBorderSourceKey(table), grid.cells, projection.rowsHidden, readerDarkTheme) {
+        grid.cells.map { placed -> nativeCellBackground(placed.cell, readerDarkTheme) }
+    }
+    val authoredColors = remember(cellBackgrounds) {
+        cellBackgrounds.map { background -> canonicalColorArgb(background)?.let { Color(it) } }
+    }
     val fallbackMessage = remember { NativeLayoutInput<String?>(null) }
     var drawingPixels by remember(rememberNativeTableBorderSourceKey(table), density.density, density.fontScale, fontPixels, resolvedWidthReference, decorationProjection, natural) { mutableStateOf<TablePixelLayout?>(null) }
     val headerColor = MaterialTheme.colorScheme.surfaceContainerHigh
     val cellColor = MaterialTheme.colorScheme.surface
     val borderColor = MaterialTheme.colorScheme.outline
-    if (table.rowsHiddenMaxWidthPx == null && table.style?.minWidth == null && !hasCorners && !pairedHeightIntrinsics && anonymousGridStyle == null && natural == null && decorationProjection > 0.0 && tableContainsStyle(table) && !tableHasComputedCellStyle(table) && !opacityRequested) {
+    if (principalGrid == null && table.rowsHiddenMaxWidthPx == null && table.style?.minWidth == null && !hasCorners && !pairedHeightIntrinsics && anonymousGridStyle == null && natural == null && decorationProjection > 0.0 && tableContainsStyle(table) && !tableHasComputedCellStyle(table) && !opacityRequested) {
         LaunchedEffect(table, decorationProjection) { removeDecorations() }
         return
     }
@@ -2075,12 +2149,12 @@ private fun TableGridView(table: Table, onLink: (EntryLink) -> Unit, path: Strin
     // A table backdrop is not a table foreground policy; cells retain their
     // existing independent normal/readability policy against that backdrop.
     val tableBorderInk = LocalNativeSemanticBorderInk.current
-    val cellForegroundContexts = grid.cells.map { placed ->
-        nativeCellForegroundContext(placed.cell, placed.cell.background ?: styled?.background ?: inheritedBackground)
+    val cellForegroundContexts = grid.cells.mapIndexed { index, placed ->
+        nativeCellForegroundContext(placed.cell, cellBackgrounds[index] ?: styled?.background ?: inheritedBackground)
     }
     val cellBorderInks = grid.cells.mapIndexed { index, placed ->
         nativeBorderNormalOwnerInk(tableBorderInk, placed.cell, NativeSemanticBorderInkOrigin.Cell,
-            cellForegroundContexts[index], placed.cell.background ?: styled?.background ?: inheritedBackground)
+            cellForegroundContexts[index], cellBackgrounds[index] ?: styled?.background ?: inheritedBackground)
     }
     val hasResolvedBorders = styled?.hasResolvedTableBorder() == true
     var resolvedBorderPaint by remember(NativeTableBorderOwner(table, table, NativeTableBorderOrigin.Table),
@@ -2096,7 +2170,7 @@ private fun TableGridView(table: Table, onLink: (EntryLink) -> Unit, path: Strin
     val lineHeightPixels = tableLineHeightPixels(table, containerStyle ?: inheritedContainerBodyStyle(),
         anonymousGridStyle ?: table.style)
     if (lineHeightPixels != null && (!lineHeightPixels.isFinite() || lineHeightPixels <= 0f || lineHeightPixels > TablePixelLimit)) {
-        if (table.style?.minWidth != null || opacityRequested || resolvedBordersRequested) {
+        if (principalGrid != null || table.style?.minWidth != null || opacityRequested || resolvedBordersRequested) {
             UnavailableAnonymousGrid(table, onLink, path, semanticPath, selectionCells, selectionGeometry,
                 "Table line height exceeds native geometry. Table content is retained.",
                 refuseIntrinsicQueries = true, showWarning = true)
@@ -2116,7 +2190,7 @@ private fun TableGridView(table: Table, onLink: (EntryLink) -> Unit, path: Strin
         Text("Table line height is too large to display.")
         return
     }
-    val widthModifier = if (table.style?.minWidth != null || table.style?.marginValues != null || captionMinimumWidth != null)
+    val widthModifier = if (principalGrid != null || table.style?.minWidth != null || table.style?.marginValues != null || captionMinimumWidth != null)
         widthInput?.tableExtentModifier ?: Modifier else widthInput?.modifier ?: Modifier
     Layout(modifier = widthModifier.then(captionMinimumWidth?.tableExtentModifier ?: Modifier)
         .then(blockLayoutFailure?.tableExtentModifier ?: Modifier)
@@ -2150,7 +2224,8 @@ private fun TableGridView(table: Table, onLink: (EntryLink) -> Unit, path: Strin
                 val left = pixels.physicalCellLeft(placed.column, placed.colspan, layoutDirection == LayoutDirection.Rtl)
                 val top = pixels.cellTop(placed.row)
                 val bottom = pixels.cellBottom(placed.row, placed.cell.rowspan)
-                val background = authoredColors[index] ?: if (rounded != null && tableBackground != null) null
+                val background = authoredColors[index] ?: if (principalInner) null
+                    else if (rounded != null && tableBackground != null) null
                     else tableBackground ?: if (anonymousGridStyle != null) null
                     else inheritedColor ?: if (placed.cell.header) headerColor else cellColor
                 val opacityGrouped = opacityOwner?.permitted == true && placed.cell.hasNativeCellOpacity()
@@ -2174,6 +2249,8 @@ private fun TableGridView(table: Table, onLink: (EntryLink) -> Unit, path: Strin
                 fun x(value: Float) = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) pixels.width - value else value
                 val color = edge.color?.let { canonicalColorArgb(it)?.let { argb -> Color(argb) } } ?: borderColor
                 paintNativeTableBorder(drawContext.canvas.nativeCanvas, edge.copy(x1 = x(edge.x1), x2 = x(edge.x2)), color.toArgb())
+            } else if (principalInner) {
+                // The same original principal frame owns outer paint outside the scroll clip.
             } else if (rounded != null) {
                 rounded.paint(drawContext.canvas.nativeCanvas,
                     android.graphics.RectF(0f, 0f, pixels.width.toFloat(), pixels.height.toFloat()), paintBackground = false)
@@ -2239,7 +2316,7 @@ private fun TableGridView(table: Table, onLink: (EntryLink) -> Unit, path: Strin
                     LocalNativeCellForeground provides cellForeground,
                     LocalNativeDelegatedTable provides null,
                     LocalNativeDelegatedCell provides delegatedCell,
-                    LocalFloatTableWidthReference provides null, LocalFloatMarginsConsumed provides false, LocalAuthoredBackground provides (placed.cell.background ?: styled?.background ?: inheritedBackground),
+                    LocalFloatTableWidthReference provides null, LocalFloatMarginsConsumed provides false, LocalAuthoredBackground provides (cellBackgrounds[index] ?: styled?.background ?: inheritedBackground),
                     LocalCellTextAlign provides textAlign,
                     LocalNativeContainerTextContext provides cellContext,
                     LocalTableLineHeightPixels provides lineHeightPixels.takeIf { cellContext?.cellText == null },
@@ -2358,7 +2435,7 @@ private fun TableGridView(table: Table, onLink: (EntryLink) -> Unit, path: Strin
             intrinsicWidth(measurables, true)
 
         override fun MeasureScope.measure(measurables: List<Measurable>, incoming: Constraints): MeasureResult {
-        blockLayoutFailure?.update(null)
+        if (principalGrid == null) blockLayoutFailure?.update(null)
         opacityOwner?.measureStarted()
         val cells = measurables.take(grid.cells.size)
         val reference = widthInput?.value?.takeUnless { table.style?.minWidth != null && it < 0 }
@@ -2432,7 +2509,7 @@ private fun TableGridView(table: Table, onLink: (EntryLink) -> Unit, path: Strin
             null
         } else null
         return if (pixels == null || cornerFailure != null || borderPaintFailure != null) {
-            if (anonymousGridStyle != null || pairedHeightIntrinsics) blockLayoutFailure?.update(
+            if (principalGrid != null || anonymousGridStyle != null || pairedHeightIntrinsics) blockLayoutFailure?.update(
                 if (hasCorners) "Authored table corner geometry is unavailable at this size" else "Anonymous table grid is unavailable at this size")
             drawingPixels = null
             resolvedBorderPaint = null
@@ -2440,7 +2517,7 @@ private fun TableGridView(table: Table, onLink: (EntryLink) -> Unit, path: Strin
             // after wrapping. Preserve their measured column allocation in the lazy viewport.
             val useBands = pixels == null && onHeightOverflow != null && metrics != null && heightLimit != null &&
                 grid.rows > 1 && children.all { it.height < heightLimit } && onHeightOverflow(metrics)
-            if (!useBands && table.style?.minWidth == null && !hasCorners && anonymousGridStyle == null && decorationProjection > 0.0 && tableContainsStyle(table) && !tableHasComputedCellStyle(table) && !opacityRequested) removeDecorations()
+            if (!useBands && principalGrid == null && table.style?.minWidth == null && !hasCorners && anonymousGridStyle == null && decorationProjection > 0.0 && tableContainsStyle(table) && !tableHasComputedCellStyle(table) && !opacityRequested) removeDecorations()
             // Keep the existing cells visible in an explicitly unavailable grid.
             // A later width change measures these same owners again, without
             // replacing active media or latching a composition-only error state.
@@ -2559,6 +2636,8 @@ private fun TableGridView(table: Table, onLink: (EntryLink) -> Unit, path: Strin
                 mapOf(androidx.compose.ui.layout.FirstBaseline to (baseline(true) ?: pixels.cellBottom(0, 1)),
                     androidx.compose.ui.layout.LastBaseline to (baseline(false) ?: pixels.height))
             } else emptyMap()
+            // The principal parent accepts only this actual prepared grid measurement.
+            principalGrid?.failure?.update(null)
             layout(pixels.width, pixels.height, lines) {
                 children.forEachIndexed { index, child ->
                     val placed = grid.cells[index]
@@ -2991,7 +3070,7 @@ internal val LocalFloatTableWidthReference = staticCompositionLocalOf<NativeLayo
 internal val LocalFloatMarginsConsumed = staticCompositionLocalOf { false }
 
 private fun nativeTableConsumesMargins(table: Table?, blockViewport: TableBlockViewport? = null): Boolean =
-    table?.floatViewport != null || table?.blockViewport?.isSeparateCornerGrid == true || table?.blockViewport?.intrinsicContainingDirection != null || (blockViewport?.boxStyle ?: table?.style)?.let {
+    table?.principalViewport != null || table?.floatViewport != null || table?.blockViewport?.isSeparateCornerGrid == true || table?.blockViewport?.intrinsicContainingDirection != null || (blockViewport?.boxStyle ?: table?.style)?.let {
     !it.isInline && (it.marginValues != null || it.floatSide != null || it.clear != null && it.clear != FigureClear.None)
 } == true
 
@@ -3269,6 +3348,7 @@ internal fun NativeFloatBlockContext(blocks: List<Block>, onLink: (EntryLink) ->
                 opacityTables[index] = opacityRoot.table(index, table)
             val ownerLanguage = table?.blockViewport?.language ?: table?.floatViewport?.language
             val nativeTableAdmitted = ownerLanguage?.let { nativeTableOwnerLanguageTag(it) != null } ?: true
+            val principal = table?.principalViewport.takeIf { nativeTableAdmitted }
             val blockViewport = table?.takeIf { nativeTableAdmitted && it.blockViewport != null }?.blockViewportAt(documentViewport)
             val floatViewport = table?.floatViewport.takeIf { nativeTableAdmitted }
             val activeStyle = if (nativeTableAdmitted) blockViewport?.boxStyle ?: table?.effectiveFloatStyle(documentViewport) else null
@@ -3278,10 +3358,10 @@ internal fun NativeFloatBlockContext(blocks: List<Block>, onLink: (EntryLink) ->
                 NativeFixedMarginTableInput(table, it)
             }
             val externalMargins = nativeTableAdmitted && nativeTableConsumesMargins(table, blockViewport)
-            val automaticMargins = activeStyle?.marginValues?.let {
+            val automaticMargins = (principal?.atViewport(documentViewport.toFloat())?.margins ?: activeStyle?.marginValues)?.let {
                 resolveTableAutoMargins(it, density.density, normalBodyPixels)
             }
-            val automaticTable = table?.takeIf { (activeStyle?.marginValues != null || cornerFocusTable) &&
+            val automaticTable = table?.takeIf { (principal != null || activeStyle?.marginValues != null || cornerFocusTable) &&
                 activeStyle?.floatSide == null && activeStyle?.isInline != true && tableFeature == null }
             val pairedTable = if (blockViewport == null || floatViewport == null) null else
                 NativeFixedMarginTableInput(checkNotNull(table), floatViewport.containingDirection)
@@ -3300,7 +3380,7 @@ internal fun NativeFloatBlockContext(blocks: List<Block>, onLink: (EntryLink) ->
             }
             val child = nativeTableBodyAdjoiningSpec(block, bodyAdjoining,
                 leaf.rootIndex != null && !leaf.inContainer, NativeFloatContextSpec.Child(index, { originalWidth ->
-                if (!nativeTableAdmitted || table == null || tableFeature != null || table.style?.isInline == true) originalWidth else {
+                if (!nativeTableAdmitted || table == null || principal != null || tableFeature != null || table.style?.isInline == true) originalWidth else {
                     val metrics = natural(originalWidth)?.let { tableMetricsInWidth(table, it, (captionProjection ?: nativeTableRowProjection(table, documentViewport)).grid.columns, originalWidth) }
                     val margins = if (!externalMargins) metrics?.style?.margins?.horizontal ?: 0 else 0
                     val markerWidth = if (block.kind == "list_item") with(density) { 28.dp.roundToPx() } else 0
@@ -3309,7 +3389,7 @@ internal fun NativeFloatBlockContext(blocks: List<Block>, onLink: (EntryLink) ->
                     width.coerceIn(0L, if (leaf.inScrollport) TablePixelLimit.toLong() else originalWidth.toLong()).toInt()
                 }
             }, if (side == null) box?.after ?: gap else 0f, side, { originalWidth ->
-                val edges = if (!externalMargins) null else natural(originalWidth)?.style?.margins
+                val edges = if (!externalMargins || principal != null) null else natural(originalWidth)?.style?.margins
                 if (fixedTable != null || pairedTable != null || cornerFocusTable || intrinsicTable != null) {
                     if (intrinsicTable != null && (table?.caption?.isNotEmpty() == true || table?.captionBlocks?.isNotEmpty() == true))
                         throw UnsupportedFloatLayout("Intrinsic table focus with a caption is unavailable.")
@@ -3325,7 +3405,7 @@ internal fun NativeFloatBlockContext(blocks: List<Block>, onLink: (EntryLink) ->
             }, requiresUnobstructedText = table == null, gapBefore = box?.before ?: 0f, clear = activeStyle?.clear.takeUnless { activeStyle?.isInline == true },
                 atomicInline = table?.style?.isInline == true,
                 widthFromContent = nativeTableAdmitted && table != null && tableFeature == null &&
-                    (table.rowsHiddenMaxWidthPx != null || blockViewport != null || table.blockViewport?.isSeparateCornerGrid == true || intrinsicTable != null || floatViewport != null || table.style?.marginValues != null || tableUsesContentWidths(table, leaf.inScrollport || contentWidths)),
+                    (principal != null || table.rowsHiddenMaxWidthPx != null || blockViewport != null || table.blockViewport?.isSeparateCornerGrid == true || intrinsicTable != null || floatViewport != null || table.style?.marginValues != null || tableUsesContentWidths(table, leaf.inScrollport || contentWidths)),
                 preferredWidth = { originalWidth ->
                     val css = if (pairedTable != null) activeStyle?.width else table?.style?.width
                     val legacy = table?.geometry?.width.takeIf { css == null }
@@ -3343,8 +3423,8 @@ internal fun NativeFloatBlockContext(blocks: List<Block>, onLink: (EntryLink) ->
                     value?.let { kotlin.math.round(it).toInt() }
                 }, minimumWidth = { containingWidth -> table?.style?.minWidth?.let {
                     tableMinimumWidthPixels(it, density.density, normalBodyPixels, containingWidth)
-                } }, overflowViewport = nativeTableAdmitted && table != null && floatViewport == null && !cornerFocusTable && intrinsicTable == null && !inCell && !leaf.inScrollport,
-                delegatedTable = table?.takeIf { !nativeTableRowsHiddenAt(it, documentViewport) && nativeTableAdmitted && blockViewport == null && floatViewport == null && !cornerFocusTable && intrinsicTable == null && tableFeature == null && !inCell && !leaf.inScrollport && (nativeDelegatedFigureTable(it) || nativeDelegatedAbsoluteTable(it) ||
+                } }, overflowViewport = nativeTableAdmitted && principal == null && table != null && floatViewport == null && !cornerFocusTable && intrinsicTable == null && !inCell && !leaf.inScrollport,
+                delegatedTable = table?.takeIf { principal == null && !nativeTableRowsHiddenAt(it, documentViewport) && nativeTableAdmitted && blockViewport == null && floatViewport == null && !cornerFocusTable && intrinsicTable == null && tableFeature == null && !inCell && !leaf.inScrollport && (nativeDelegatedFigureTable(it) || nativeDelegatedAbsoluteTable(it) ||
                     scopeEntry?.contains(it) == true && NativeTablePositionedScopeSource.from(it) != null) },
                 positionedTableSource = scopeEntry,
                 autoMarginTable = automaticTable, autoMargins = automaticMargins.takeIf { automaticTable != null },
@@ -3466,6 +3546,7 @@ internal fun FigureCaptionTable(table: Table, context: AnonymousFlowContext, sty
         return
     }
     val minimumContainingWidth = LocalFloatTableWidthReference.current.takeIf { table.style?.minWidth != null }
+    val principalPolicy = table.principalViewport
     val ownerDirection = table.blockViewport?.gridDirection ?: table.floatViewport?.gridDirection
     val ownerLanguage = table.blockViewport?.language ?: table.floatViewport?.language
     val ownLanguage = ownerLanguage?.let(::nativeTableOwnerLanguageTag)
@@ -3478,7 +3559,7 @@ internal fun FigureCaptionTable(table: Table, context: AnonymousFlowContext, sty
         table.floatViewport != null
     } ?: "Numeric corner-table margins outside the responsive block are unavailable.".takeIf {
         table.style?.let { it.cornerRadii != null && it.marginValues == null && it.containingDirection != null } == true &&
-            activeTableBlockViewport(table) == null
+            activeTableBlockViewport(table) == null && principalPolicy == null
     }
     if (ownerDirection != null && LocalCompiledTableDirectionOwner.current !== table) {
         val ownDirection = if (ownerDirection == TableContainingDirection.Rtl) BidiResolvedDirection.Rtl else BidiResolvedDirection.Ltr
@@ -3537,7 +3618,7 @@ internal fun FigureCaptionTable(table: Table, context: AnonymousFlowContext, sty
         when {
             placed.cell.blocks != null -> FigureCaptionBlocks(placed.cell.blocks, childContext, childStyle, reader, cellSink, gapDp = 4f)
             placed.cell.nestedTable != null -> FigureCaptionTable(placed.cell.nestedTable, childContext, childStyle, reader, cellSink)
-            (blockViewport != null || table.blockViewport?.isSeparateCornerGrid == true || cellFormat != null || placed.cell.style?.verticalAlign == CellVerticalAlign.Middle) &&
+            (principalPolicy != null || blockViewport != null || table.blockViewport?.isSeparateCornerGrid == true || cellFormat != null || placed.cell.style?.verticalAlign == CellVerticalAlign.Middle) &&
                 placed.cell.spans.isEmpty() -> SelectionEmptyBox(sink = cellSink)
             else -> AnonymousBlockView(Block("paragraph", 0,
                 if (LocalNativeContainerTextContext.current?.fontFamily is ContainerFontFamily.Stack) placed.cell.spans
@@ -3546,10 +3627,28 @@ internal fun FigureCaptionTable(table: Table, context: AnonymousFlowContext, sty
                 style = childStyle, onGeometry = cellSink, interactionOwner = false, nativeLineHeight = cellFormat?.lineHeight)
         }
     } }
-    val contentWidths = table.rowsHiddenMaxWidthPx != null || blockViewport != null || table.blockViewport?.isSeparateCornerGrid == true || LocalTableContentWidths.current || tableHasComputedCellStyle(table) || table.style?.marginValues != null || table.style?.minWidth != null
+    val contentWidths = principalPolicy != null || table.rowsHiddenMaxWidthPx != null || blockViewport != null || table.blockViewport?.isSeparateCornerGrid == true || LocalTableContentWidths.current || tableHasComputedCellStyle(table) || table.style?.marginValues != null || table.style?.minWidth != null
     val rtl = tableContext.direction == BidiResolvedDirection.Rtl
-    val natural = remember(rememberNativeTableBorderSourceKey(table), rootViewportCssWidth, blockViewport, contentWidths, density.density, bodyPixels, rtl) {
-        if (blockViewport != null) anonymousTableRenderMetrics(table, blockViewport.gridStyle, density.density, bodyPixels, rtl, rootViewportCssWidth)
+    val principalNarrow = principalPolicy?.atViewport(rootViewportCssWidth.toFloat())?.display == TablePrincipalDisplay.Block
+    val tableInk = LocalNativeSemanticBorderInk.current
+    val legacyArgb = MaterialTheme.colorScheme.outline.toArgb()
+    val principalPreparation = remember(NativeDelegatedTableIdentity(table), projection, rootViewportCssWidth,
+        principalNarrow, density.density, bodyPixels, rtl, tableInk, legacyArgb) {
+        if (principalPolicy == null) null else runCatching {
+            val principalMetrics = NativeTablePrincipalMetrics.resolve(table, projection,
+                rootViewportCssWidth, density.density, bodyPixels, rtl)
+            nativeTablePrincipalGrid(table, checkNotNull(principalMetrics) { "Principal caption metrics are unavailable" },
+                principalNarrow, density.density, bodyPixels, rtl, tableInk, legacyArgb)
+        }
+    }
+    val principal = principalPreparation?.getOrNull()
+    val ownerFailure = placementFailure ?: principalPreparation?.exceptionOrNull()?.let {
+        "Principal caption preparation unavailable. " + it.message
+    }
+    val inheritedBackground = LocalAuthoredBackground.current
+    val natural = remember(rememberNativeTableBorderSourceKey(table), rootViewportCssWidth, blockViewport, principal, contentWidths, density.density, bodyPixels, rtl) {
+        if (principalPolicy != null) principal?.metrics
+        else if (blockViewport != null) anonymousTableRenderMetrics(table, blockViewport.gridStyle, density.density, bodyPixels, rtl, rootViewportCssWidth)
         else tableRenderMetrics(table, if (contentWidths) 1 else with(density) { 136.dp.roundToPx() }, with(density) { 10.dp.roundToPx() },
                 with(density) { 40.dp.roundToPx() }, density.density, containerFontPixels = bodyPixels,
                 rtl = rtl, rootViewportCssWidth = rootViewportCssWidth)
@@ -3558,7 +3657,7 @@ internal fun FigureCaptionTable(table: Table, context: AnonymousFlowContext, sty
         LocalNativeContainerTextContext provides tableCellContext,
         LocalTableLineHeightPixels provides lineHeightPixels.takeIf { tableCellContext?.cellText == null }) {
         val marginValues = table.style?.marginValues
-        if (placementFailure != null || blockViewport != null || marginValues != null) {
+        if (ownerFailure != null || principalPolicy != null || blockViewport != null || marginValues != null) {
             val caption: (@Composable (SelectionGeometrySink) -> Unit)? =
                 if (table.captionBlocks?.isNotEmpty() == true || table.caption.isNotEmpty()) ({ captionSink ->
                   TableCaptionContext(table) {
@@ -3572,15 +3671,27 @@ internal fun FigureCaptionTable(table: Table, context: AnonymousFlowContext, sty
                   }
                 }) else null
             CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-                if (placementFailure != null) {
+                if (ownerFailure != null) {
                     SelectionAutoMarginTable(null, null, tableContext.direction, false, 0, sink,
-                        preparationFailure = placementFailure, retainFailureIntrinsics = true,
+                        preparationFailure = ownerFailure, retainFailureIntrinsics = true,
                         caption = caption) { available, captionMinimum, tableSink ->
                         CompositionLocalProvider(LocalFloatTableWidthReference provides (minimumContainingWidth ?: available)) {
                             TableGridView(table, reader.onLink, "figure-caption", null, "", natural, 1.0,
                                 { }, selectionCells = cells, selectionGeometry = tableSink, containerStyle = tableStyle,
                                 contentWidths = true, captionMinimumWidth = captionMinimum,
                                 anonymousGridStyle = blockViewport?.gridStyle)
+                        }
+                    }
+                } else if (principalPolicy != null && principal != null) {
+                    CompositionLocalProvider(LocalNativeTablePrincipalGrid provides principal,
+                        LocalAuthoredBackground provides (if (principalNarrow)
+                            table.style?.background ?: inheritedBackground else inheritedBackground)) {
+                        SelectionPrincipalViewportTable(table, principalPolicy, rootViewportCssWidth.toFloat(),
+                            principal, tableContext.direction, with(density) { 6.dp.roundToPx() }, sink,
+                            caption = caption) { captionMinimum, tableSink ->
+                            TableGridView(table, reader.onLink, "figure-caption", null, "", principal.metrics, 1.0,
+                                { }, selectionCells = cells, selectionGeometry = tableSink, containerStyle = tableStyle,
+                                contentWidths = true, captionMinimumWidth = captionMinimum)
                         }
                     }
                 } else if (blockViewport != null) {

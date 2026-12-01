@@ -4,7 +4,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.CodingErrorAction
 
-/** Direct DPR2-DPRV, DPRY, DPRZ and DPRa decoder. Dictionary presentation never passes through JSON or source text. */
+/** Direct presentation decoder, including the closed DPRc principal arm and DPRd cell-paint envelope. DPRe remains unsupported. */
 object BlobDecoder {
     private val kinds = listOf("paragraph", "blank", "definition", "example", "quotation", "list_item", "list_detail", "indent", "term", "heading", "preformatted", "rule", "table", "container")
     private val roles = listOf("normal", "label", "pronunciation", "headword", "example", "quotation", "citation", "reference")
@@ -12,15 +12,23 @@ object BlobDecoder {
     fun decode(bytes: ByteArray, title: String, kind: String, language: String?, code: String): Entry {
         val r = Reader(bytes)
         require(r.byte() == 68 && r.byte() == 80 && r.byte() == 82) { "Unsupported presentation format" }
-        val magicVersion = r.byte()
-        require(magicVersion in 50..57 || magicVersion in 65..86 || magicVersion == 89 || magicVersion == 90 || magicVersion == 97) { "Unsupported presentation format" }
+        var magicVersion = r.byte()
+        if (magicVersion == 100) { // DPRd wraps one unchanged inner presentation.
+            require(r.byte() == 1) { "Unknown cell-paint envelope flags" }
+            r.cellPaints = true
+            require(r.byte() == 68 && r.byte() == 80 && r.byte() == 82) { "Unsupported inner presentation format" }
+            magicVersion = r.byte()
+        }
+        require(magicVersion in 50..57 || magicVersion in 65..86 || magicVersion == 89 ||
+            magicVersion == 90 || magicVersion == 97 || magicVersion == 99) { "Unsupported presentation format" }
+        val principalHeader = magicVersion == 99
         val cellForegroundHeader = magicVersion == 97
-        val extendedFeatures = magicVersion == 90 || cellForegroundHeader
+        val extendedFeatures = magicVersion == 90 || cellForegroundHeader || principalHeader
         val ownerGeometry = magicVersion == 89 || extendedFeatures
-        val ownerGeometryFlags = if (cellForegroundHeader) r.u32().also {
+        val ownerGeometryFlags = if (cellForegroundHeader || principalHeader) r.u32().also {
             // Retain the implemented lower-word union; held Figure capabilities stay unknown.
             // Bits 30 and 31 carry heading destinations and caption disclosures.
-            require(it and 0xc07f0000L != 0L && it and 0xc07ff3ffL == it &&
+            require(principalHeader || it and 0xc07f0000L != 0L && it and 0xc07ff3ffL == it &&
                 (it and 0x4a0000L == 0L || it and 4L != 0L) &&
                 (it and 32768L == 0L || it and 16384L != 0L && it and 1L != 0L)) {
                 "Invalid wide presentation feature flags"
@@ -32,6 +40,13 @@ object BlobDecoder {
         } else if (ownerGeometry) r.byte().also {
             require(it in 1..255) { "Invalid owner geometry feature flags" }
         } else 0
+        if (principalHeader) {
+            // Supported DPRc arm only. Cell-height and empty Phonos carriers stay refused.
+            require(r.byte() == 2) { "Unsupported authored presentation carrier census" }
+            require(ownerGeometryFlags == 0 || ownerGeometryFlags == 4096 ||
+                ownerGeometryFlags == (1 shl 30)) { "Invalid principal inherited feature flags" }
+            r.principalViewports = true
+        }
         val positionedContainers = ownerGeometryFlags and 256 != 0
         r.ownerGeometry = ownerGeometry
         r.tableCaptionDisclosures = cellForegroundHeader && ownerGeometryFlags and Int.MIN_VALUE != 0
@@ -228,6 +243,8 @@ object BlobDecoder {
         require(r.tableBottomAlignment == r.hasTableBottomAlignment) { "Table bottom alignment feature does not match payload" }
         require(r.inlineBoxBottomAlignment == r.hasInlineBoxBottomAlignment) { "Inline box bottom feature does not match payload" }
         require(r.tableCaptionDisclosures == r.hasTableCaptionDisclosure) { "Table caption disclosure feature does not match payload" }
+        require(r.principalViewports == r.hasPrincipalViewport) { "Principal viewport census does not match payload" }
+        require(r.cellPaints == r.hasCellPaint) { "Cell-paint envelope census does not match payload" }
         require(!r.buffer.hasRemaining()) { "Trailing presentation data" }
         val entry = Entry(title, display, kind, language, code, styledSections, navigationReferences, preamble, media,
             etymologySections = etymologySections.toSet(), organization = organization.takeIf { r.containers },
@@ -244,6 +261,10 @@ object BlobDecoder {
         private val utf8 = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT)
         var remainingItems = 1_000_000
+        var cellPaints = false
+        var hasCellPaint = false
+        var principalViewports = false
+        var hasPrincipalViewport = false
         var rubySpans = false
         var hasRuby = false
         var inlinePaddingGroups = false
@@ -1436,6 +1457,22 @@ object BlobDecoder {
             return TableStyle(background, border, collapse, margins, floatSide, width, padding, clear, display, align,
                 lineHeight, marginValues, containingDirection, corners, minWidth)
         }
+
+        private fun principalBox(): TablePrincipalBox = TablePrincipalBox(
+            TablePrincipalDisplay.entries.getOrNull(byte()) ?: error("Unknown principal display"),
+            TablePrincipalWidth.entries.getOrNull(byte()) ?: error("Unknown principal width"),
+            TablePrincipalMaxWidth.entries.getOrNull(byte()) ?: error("Unknown principal maximum width"),
+            TablePrincipalOverflow.entries.getOrNull(byte()) ?: error("Unknown principal horizontal overflow"),
+            TablePrincipalOverflow.entries.getOrNull(byte()) ?: error("Unknown principal vertical overflow"),
+            ContainerBoxSizing.entries.getOrNull(byte()) ?: error("Unknown principal box sizing"), containerMargins())
+        private fun principalViewport(): TablePrincipalViewport {
+            require(principalViewports && remainingItems > 0) { "Principal viewport exceeds capability or item budget" }
+            remainingItems--
+            return TablePrincipalViewport(u32(),
+                TableContainingDirection.entries.getOrNull(byte()) ?: error("Unknown principal containing direction"),
+                string(maxBytes = 1024), principalBox(), principalBox()).also { hasPrincipalViewport = true }
+        }
+
         private fun tableBlockViewport(paired: Boolean, intrinsic: Boolean): TableBlockViewport {
             require(containerFonts && (!paired || tableScrollPairs)) { "Table paired viewport requires P" }
             val threshold = u32()
@@ -1508,13 +1545,31 @@ object BlobDecoder {
             val rows = List(count(4)) { List(count(if (tableStyles) 13 else if (cellBlocks) 12 else if (nestedTables) 11 else if (colors) 10 else 9)) {
                 val header = presence(); val cols = u16(); val rowspan = u16()
                 require(cols in 1..100 && rowspan in 1..100) { "Invalid table span" }
-                val background = if (colors && presence()) string().also {
-                    require(canonicalColorArgb(it) != null) { "Invalid cell background" }
+                var alternatePaint: CellBackgroundAlternates? = null
+                val background = if (colors) {
+                    val tag = byte()
+                    require(tag in 0..1 || cellPaints && tableStyles && tag in 2..4) { "Invalid cell background tag" }
+                    if (tag == 0) null else string().also { day ->
+                        require(if (cellPaints) Regex("#[0-9a-f]{6}").matches(day) else canonicalColorArgb(day) != null) {
+                            "Invalid cell background"
+                        }
+                        if (tag > 1) {
+                            val states = tag - 1
+                            fun rgb(): Long = (byte().toLong() shl 16) or (byte().toLong() shl 8) or byte().toLong()
+                            val dark = if (states and 1 != 0) rgb() else 0L
+                            val print = if (states and 2 != 0) rgb() else 0L
+                            alternatePaint = CellBackgroundAlternates(dark or (print shl 24) or (states.toLong() shl 48))
+                            hasCellPaint = true
+                        }
+                    }
                 } else null
                 val content = spans()
                 val child = if (nestedTables) table(depth + 1) else null
                 val blocks = if (cellBlocks && presence()) List(count(minimumBlockBytes)) { block(depth) } else null
-                Cell(content, header, cols, rowspan, background, child, blocks, cellStyle())
+                val style = cellStyle()
+                val paintedStyle = if (alternatePaint == null) style else
+                    style?.copy(backgroundAlternates = alternatePaint) ?: CellStyle(backgroundAlternates = alternatePaint)
+                Cell(content, header, cols, rowspan, background, child, blocks, paintedStyle)
             } }
             val style = tableStyle(); val rich = captionBlocks(caption, depth)
             // No tag or tail at all on unmarked Tables, including absent and legacy header owners.
@@ -1544,8 +1599,9 @@ object BlobDecoder {
                 val modes = List(rows.size) { TableRowMode.entries.getOrNull(byte()) ?: error("Invalid disclosure row mode") }
                 TableDisclosure(headerRow, headerCell, modes, collapsed, expand, collapse, category)
             }
+            val principal = if (principalViewports && presence()) principalViewport() else null
             Table(caption, rows, geometry, style, rich, blockViewport, floatViewport, rowsHiddenMaxWidthPx,
-                disclosure, captionDisclosure).also { tableGrid(it) }
+                disclosure, captionDisclosure, principal).also { tableGrid(it) }
         }
         fun block(tableDepth: Int = 0): Block {
             val kind = enum(if (containers) kinds else kinds.dropLast(1)); val depth = byte(); val level = byte()

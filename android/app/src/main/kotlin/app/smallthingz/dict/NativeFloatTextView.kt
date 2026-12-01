@@ -1065,6 +1065,7 @@ internal class NativeFloatTextView(context: Context, private var scrollClip: Nat
         actionMode?.invalidate()
         actionMode?.invalidateContentRect()
         if (showMenu && hasSelection) showSelectionMenu()
+        if (context.getSystemService(AccessibilityManager::class.java)?.isEnabled != true) return
         val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED)
         event.setSource(this)
         event.className = "android.widget.TextView"
