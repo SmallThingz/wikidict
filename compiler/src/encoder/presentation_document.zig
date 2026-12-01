@@ -5050,6 +5050,52 @@ test "display-title-only missing target retains strict unreported refusal" {
     }
 }
 
+test "FJ karl authored three-character literal roundtrips its Dutch definition and single action" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const original = @embedFile("testdata/fj-karl-7836-definition.wikitext");
+    const source = try a.dupe(u8, original);
+    var report: Fallbacks = .{};
+    const encoded = try compileReportedAlloc(a, "karl", .language, "Dutch", "nl", source, null, &report);
+    const decoded = try codec.decodeAlloc(a, encoded, "karl", .language, .{ .code = "nl", .heading = "Dutch" });
+    try std.testing.expectEqualSlices(u8, encoded, try codec.encodeAlloc(a, decoded));
+    var definitions: usize = 0;
+    var actions: usize = 0;
+    for (decoded.entry.sections) |section| for (section.blocks) |block| {
+        for (block.spans) |span| if (span.kind == .link) {
+            actions += 1;
+            try std.testing.expectEqual(types.BlockKind.definition, block.kind);
+            try std.testing.expectEqualStrings("daulokarli", span.target);
+            try std.testing.expectEqualStrings("daulokarli", span.text);
+            try std.testing.expectEqualStrings("", span.trail);
+        };
+        if (block.kind != .definition) continue;
+        definitions += 1;
+        try std.testing.expectEqualStrings("#", block.list_path);
+        try std.testing.expectEqual(@as(u8, 1), block.depth);
+        var visible: std.ArrayList(u8) = .empty;
+        var literal_text: std.ArrayList(u8) = .empty;
+        for (block.spans) |span| {
+            try visible.appendSlice(a, span.text);
+            try visible.appendSlice(a, span.trail);
+            if (span.kind != .link) {
+                try std.testing.expect(span.kind == .text and span.target.len == 0);
+                try literal_text.appendSlice(a, span.text);
+                try literal_text.appendSlice(a, span.trail);
+            }
+        }
+        // Independent oldid LI text, not a reimplementation of the parser.
+        try std.testing.expectEqualStrings("daulokarli, [[]", visible.items);
+        try std.testing.expectEqualStrings(", [[]", literal_text.items);
+    };
+    try std.testing.expectEqual(@as(usize, 1), definitions);
+    try std.testing.expectEqual(@as(usize, 1), actions);
+    try std.testing.expect(report.literal_markup and !report.missing_template);
+    try std.testing.expectEqualStrings(original, source);
+}
+
+
 test "malformed source recovery roundtrip stores diagnostics not active syntax" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
