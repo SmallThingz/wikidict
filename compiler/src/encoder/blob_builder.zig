@@ -7784,23 +7784,25 @@ fn processMain(
         const project_whole_headings = support_numbered_lexemes.len != 0 or for (heading_observation.items) |item| {
             if (item.heading_content_destination.len != 0) break true;
         } else false;
-        // A selected root TABLE can belong to an unclassified page. Keep
-        // the same final whole-body render and attach only its prior exact
-        // source projection. Language classification conveys no authority.
-        var root_table_fragment: [1]presentation_document.SourceFragment = undefined;
+        // Unclassified pages can still contain a selected Table or Figure.
+        // Preserve its issued projection at the complete-body render.
+        var root_media_fragment: [1]presentation_document.SourceFragment = undefined;
         var root_table_copy: [1]presentation_document.SourceElementProjection.Copy = undefined;
         const root_table_projection = if (numbered.source_element_projection == null)
             unchangedTableSourceProjection(codes.figure_sizing, raw_missing, source_missing, &root_table_copy) else null;
-        const root_table_fragments: []const presentation_document.SourceFragment = root: {
+        const root_media_fragments: []const presentation_document.SourceFragment = root: {
             if (language.code.len != 0) break :root &.{};
             const sizing = codes.figure_sizing orelse break :root &.{};
-            const selected = sizing.table_containing_direction orelse break :root &.{};
-            if (!selected.root_only or selected.root_language_only or selected.source.ptr != source_raw.ptr or
-                selected.source.len != source_raw.len) break :root &.{};
+            const selected_table = if (sizing.table_containing_direction) |table|
+                table.root_only and !table.root_language_only and table.source.ptr == source_raw.ptr and
+                    table.source.len == source_raw.len else false;
+            const selected_figure = if (numbered.source_element_projection) |issued|
+                issued.whole_figure_before_language_tail else false;
+            if (!selected_table and !selected_figure) break :root &.{};
             const projection = if (numbered.source_element_projection) |*issued| issued else
                 if (root_table_projection) |*issued| issued else break :root &.{};
-            root_table_fragment[0] = .{ .source = source, .missing = source_missing, .original_start = 0, .whole_body = true };
-            const fragment = &root_table_fragment[0];
+            root_media_fragment[0] = .{ .source = source, .missing = source_missing, .original_start = 0, .whole_body = true };
+            const fragment = &root_media_fragment[0];
             bindOwnerRootTableSource(source, source_raw, heading_observation, fragment);
             bindOwnerSourceElements(source, source_raw, projection, fragment);
             if (fragment.parser_output_range) |*owned| {
@@ -7808,7 +7810,7 @@ fn processMain(
                 owned.timed_audio = timed_audio;
                 owned.selected_video = selected_video;
             } else break :root &.{};
-            break :root &root_table_fragment;
+            break :root &root_media_fragment;
         };
         const payload = try presentation_document.compileClassifiedWithHeadingAnchorsAndSourceMediaRootAlloc(
             page_allocator,
@@ -7825,7 +7827,7 @@ fn processMain(
             reference_context,
             fallbacks,
             poem_phase,
-            if (root_table_fragments.len != 0) root_table_fragments else whole_audio_fragments,
+            if (root_media_fragments.len != 0) root_media_fragments else whole_audio_fragments,
             if (project_whole_headings) &heading_observation else null,
             if (project_whole_headings)
                 &.{.{ .owner_start = 0, .page_start = 0, .len = source.len }}

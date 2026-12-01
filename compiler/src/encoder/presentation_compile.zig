@@ -5404,6 +5404,8 @@ pub const SourceElementProjection = struct {
     original: MissingText,
     prepared: []const u8,
     copies: []const Copy,
+    // The entire prepared body is one selected File before a proved language-link suffix.
+    whole_figure_before_language_tail: bool = false,
     // Issued only for the exact selected normal page, carried across the two
     // insertion-only preparation stages. It does not make provenance known.
     observed_source: ?ObservedTextClassScope = null,
@@ -6021,7 +6023,19 @@ const PageExternalNumbering = struct {
             !std.mem.eql(u8, original.bytes, source.bytes)) return null;
         const begin = @intFromPtr(source.bytes.ptr);
         const end = begin + source.bytes.len;
-        const permits_language_tail = if (self.renderer.context.container_disclosures) |held|
+        const figure_prefix = figure: {
+            if (observed == null or original.bytes.len <= prepared.len or
+                !std.mem.startsWith(u8, original.bytes, prepared)) break :figure false;
+            const sizing = self.renderer.context.figure_sizing orelse break :figure false;
+            if (sizing.figure_style_ctx == null or sizing.resolve_figure_style_fn == null or
+                sizing.resolve_missing_content_fn == null) break :figure false;
+            var iterator: ir.InlineIterator = .{ .input = prepared, .renderer_boundaries = true };
+            const link = iterator.next() orelse break :figure false;
+            break :figure link.kind == .link and link.link_has_pipe and !link.link_empty_label and
+                !link.link_label_restored_close and link.trail.len == 0 and iterator.cursor == prepared.len and
+                self.renderer.namespaceOfTarget(link.target) == 6;
+        };
+        const permits_language_tail = figure_prefix or if (self.renderer.context.container_disclosures) |held|
             held.captures.len == 0 and held.source.ptr == original.bytes.ptr and held.source.len == original.bytes.len
         else false;
         var selected: std.ArrayList(Edit) = .empty;
@@ -6066,7 +6080,10 @@ const PageExternalNumbering = struct {
         if (prepared_at > prepared.len or len != prepared.len - prepared_at or
             !std.mem.eql(u8, source.bytes[original_at..], prepared[prepared_at..])) return null;
         if (len != 0) try copies.append(self.a, .{ .original_start = original_at, .prepared_start = prepared_at, .len = len });
-        return .{ .original = original, .prepared = prepared, .copies = try copies.toOwnedSlice(self.a), .observed_source = observed };
+        const whole_figure = figure_prefix and language_tail and copies.items.len == 1 and
+            copies.items[0].original_start == 0 and copies.items[0].prepared_start == 0 and copies.items[0].len == prepared.len;
+        return .{ .original = original, .prepared = prepared, .copies = try copies.toOwnedSlice(self.a),
+            .observed_source = observed, .whole_figure_before_language_tail = whole_figure };
     }
     fn inlineBoxTableTransition(selected: []const Edit, original: MissingText, source: MissingText, prepared: []const u8) ?InlineBoxTableTransition {
         if (original.lost_missing_range or source.lost_missing_range or original.generated_source != null or
@@ -12736,6 +12753,22 @@ pub const Renderer = struct {
         }
         return style;
     }
+    fn literalIncompleteInterlanguageLine(self: *const Renderer, tracked: MissingText, body: []const u8, style: Style) bool {
+        if (!wikiClassCleanText(tracked) or !self.interruptedBodyTargetDomain() or
+            self.body_depth != 1 or self.figure_caption_depth != 0 or self.typed_table_depth != 0 or
+            self.navigation_target_probe != null or self.inline_image_attribute or
+            style.kind != .text or style.provenance != .parsed or style.target.len != 0 or
+            style.self_link_target != null or style.code or style.preserve_whitespace or style.missing_nonaction)
+            return false;
+        const colon = std.mem.indexOfScalar(u8, body, ':') orelse return false;
+        const title = body[colon + 1 ..];
+        if (title.len == 0 or !std.mem.eql(u8, title, self.context.title) or
+            std.mem.indexOfAny(u8, title, "[]{}|<>&'#:\r\n\t") != null or
+            std.mem.indexOf(u8, title, "__") != null) return false;
+        for (body[0..colon]) |byte| if (!std.ascii.isAlphabetic(byte) and byte != '-') return false;
+        return self.isInterlanguageMetadata(body);
+    }
+
     fn isInterlanguageMetadata(self: *const Renderer, target: []const u8) bool {
         const registry = self.context.namespace_catalog orelse return false;
         if (registry.interwiki_magic != true or target.len == 0 or starts(target, ":") or
@@ -42572,9 +42605,17 @@ pub const Renderer = struct {
                     const body = input[body_start..close];
                     if ((input[close] == ']' or starts(input[close..], "}}")) and body.len != 0) {
                         const end = close + (if (input[close] == ']') @as(usize, 1) else 2);
-                        // Rejected wrappers still contain ordinary authored
-                        // body text: controls disappear and magic links render.
-                        try self.malformedInternalBody(prepared_missing, body, "", input[end..], s, depth);
+                        // A standalone interlanguage line for this article with
+                        // a single closing bracket displays its original text.
+                        if (it.cursor == 0 and end == input.len and input[close] == ']' and
+                            self.literalIncompleteInterlanguageLine(prepared_missing, body, s))
+                        {
+                            self.fallbacks.literal_markup = true;
+                            try self.protectedLiteral(input, s);
+                        } else {
+                            // Other rejected bodies still process authored controls and magic links.
+                            try self.malformedInternalBody(prepared_missing, body, "", input[end..], s, depth);
+                        }
                         it.cursor = end;
                         continue;
                     }
@@ -145867,4 +145908,80 @@ test "EL pea NavContent paired table child retains known font and columns throug
 
 test "EL pea NavContent paired table child keeps sibling and provenance refusals" {
     try ElPeaNavContentControl.refusals();
+}
+
+test "source incomplete standalone interlanguage line preserves original punctuation without a link" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var registry = try @import("namespace_registry").Registry.init(a, @import("namespace_registry").english_test_fixture);
+    defer registry.deinit();
+    try registry.attachInterwikiMap("# interwiki-magic\t1\nzh\t1\t0\t0\t0\thttps://zh.wiktionary.org/wiki/$1\t1\n");
+    var rendered: Renderer = .{ .a = a, .context = .{ .title = "Kern", .namespace_catalog = &registry } };
+    const blocks = try rendered.renderBody("[[vatu]]\n\n[[zh:Kern]\n\n[[zh:Kern]]");
+    var literal_count: usize = 0;
+    var actions: usize = 0;
+    for (blocks) |block| {
+        const text = try flattened(a, block.spans);
+        try std.testing.expect(std.mem.indexOf(u8, text, "[malformed link]") == null);
+        if (std.mem.eql(u8, text, "[[zh:Kern]")) {
+            literal_count += 1;
+            for (block.spans) |span| try std.testing.expect(span.kind == .text and span.target.len == 0);
+        }
+        for (block.spans) |span| if (span.kind == .link) {
+            try std.testing.expectEqualStrings("vatu", span.target);
+            actions += 1;
+        };
+    }
+    try std.testing.expectEqual(@as(usize, 1), literal_count);
+    try std.testing.expectEqual(@as(usize, 1), actions);
+    try std.testing.expect(rendered.fallbacks.literal_markup);
+    for ([_][]const u8{ "[[unknown:Kern]", "[[zh:Other]", "lead [[zh:Kern]", "[[zh:Kern|x]", "[[zh:Kern}}", "[[:zh:Kern]" }) |bad| {
+        var other: Renderer = .{ .a = a, .context = rendered.context };
+        const unchanged = try other.renderBody(bad);
+        try std.testing.expectEqual(@as(usize, 1), unchanged.len);
+        try std.testing.expect(std.mem.indexOf(u8, try flattened(a, unchanged[0].spans), "[malformed link]") != null);
+    }
+}
+
+test "source selected missing File retains only its complete byte range before terminal language metadata" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try @import("namespace_registry").Registry.init(a, @import("namespace_registry").english_test_fixture);
+    defer ns.deinit();
+    try ns.attachInterwikiMap("# interwiki-magic\t1\nzh\t1\t0\t0\t0\thttps://zh.wiktionary.org/wiki/$1\t1\n");
+    var profile = try table_style_profile.parseForTargetAlloc(a, "", .screen);
+    defer profile.deinit();
+    const root: table_style_profile.TextElement = .{ .tag = "div", .classes = "mw-parser-output" };
+    const scope: table_style_profile.BoundedTextClassScope = .{ .root_tag = "div", .root_classes = "mw-parser-output",
+        .subtree_classes = "", .page_styles = &profile, .page_style_root = &root };
+    const Control = struct {
+        fn sizing(_: ?*const anyopaque, _: A, _: []const u8, _: presentation_types.FigureFormat, _: ?u32, _: ?u32) A.Error!?presentation_types.FigureSizingPolicy { return null; }
+        fn style(_: ?*const anyopaque, _: A, _: FigureStyleOperation) A.Error!?FigureStyleObservation { return null; }
+        fn missing(_: ?*const anyopaque, _: A, _: []const u8, _: presentation_types.FigureFormat, _: []const u8) A.Error!?MissingFigureObservation { return null; }
+    };
+    const token = "[[File:porno|thumbnail|coisa doçe]]";
+    const tail = "\n\n[[zh:one]]\n[[zh:two]]";
+    const source = token ++ tail;
+    for ([_][]const u8{ source, source, source, source, token ++ tail ++ "\nbody", "text" ++ tail,
+        token ++ "\n[[zh:one|label]]", token ++ "\n[[zh:one]]\nother\n[[zh:two]]", "[[other|caption]]" ++ tail }, 0..) |input, index| {
+        var sizing: FigureSizingSource = .{ .resolve_fn = Control.sizing, .resolve_figure_style_fn = Control.style,
+            .figure_style_ctx = &root, .resolve_missing_content_fn = Control.missing,
+            .text_class_scope = .{ .source = input, .scope = &scope } };
+        if (index == 1) sizing.resolve_figure_style_fn = null;
+        if (index == 2) sizing.resolve_missing_content_fn = null;
+        if (index == 3) sizing.text_class_scope.?.source = try a.dupe(u8, input);
+        const numbered = try preparePageExternalLinksWithMissingAlloc(a, .untracked(input), .{
+            .namespace_catalog = &ns, .observe_source_elements = true, .figure_sizing = sizing });
+        if (index == 0) {
+            const proof = numbered.source_element_projection orelse return error.MissingFigureProjection;
+            try std.testing.expect(proof.whole_figure_before_language_tail);
+            try std.testing.expectEqualStrings(token, numbered.source);
+            try std.testing.expectEqual(@as(?usize, 0), proof.originalRange(0, token.len));
+            try std.testing.expect(proof.preparedRange(token.len, 1) == null);
+        } else if (numbered.source_element_projection) |proof| {
+            try std.testing.expect(!proof.whole_figure_before_language_tail);
+        }
+    }
 }
