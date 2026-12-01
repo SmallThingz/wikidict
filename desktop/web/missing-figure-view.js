@@ -1,0 +1,112 @@
+import {linkStates} from './missing-figure.js';
+
+const sides=['top','right','bottom','left'];
+const fontSize=scale=>'calc(var(--wikidict-normal-body-size) * '+scale+')';
+
+// A live figure may move across a viewport boundary without the entry being
+// reopened. A detached entry must release every media-query listener.
+function mediaOwner(states,apply) {
+  const name='wikidict-missing-media';
+  if(!customElements.get(name)) {
+    customElements.define(name,class extends HTMLElement {
+      connectedCallback() {
+        for(const query of this.queries) query.addEventListener('change',this.refresh);
+        this.refresh();
+      }
+      disconnectedCallback() {
+        for(const query of this.queries) query.removeEventListener('change',this.refresh);
+      }
+    });
+  }
+  const owner=document.createElement(name);
+  owner.queries=states.map(s=>matchMedia('(max-width: '+s.max_width_px+'px)'));
+  owner.refresh=()=>apply(owner,states.findLast((_,i)=>owner.queries[i].matches));
+  return owner;
+}
+
+function assignPaint(link,paint,legacy,length) {
+  if(!link) return;
+  link.classList.add('compiled-figure-link');
+  if(legacy) {link.classList.add('compiled-vector-new-link');return;}
+  for(const state of linkStates) {
+    link.style.setProperty('--figure-'+state,paint[state].foreground);
+    link.style.setProperty('--figure-'+state+'-line',paint[state].underline?'underline':'none');
+  }
+  const o=paint.focus_outline;
+  link.style.setProperty('--figure-focus',o?length(o.width)+' solid '+o.color.value:'none');
+  if(o) {
+    link.style.setProperty('--figure-radius',length(o.radius));
+    link.style.setProperty('--figure-offset',length(o.offset,true));
+  }
+  if(paint.underline_on_focus) link.classList.add('compiled-figure-focus-underline');
+}
+
+export function missingTableFigureView(value,labelFragment,captionFragment,{length,edges,color,border,labelSize}) {
+  const layout=value.table_caption_layout,missing=value.missing_content;
+  const frame=document.createElement('figure');
+  frame.className='compiled-missing-figure';
+  frame.style.background=color(value.frame_background,'var(--surface)');
+  if(value.frame_min_width) frame.style.minWidth=length(value.frame_min_width);
+  const caption=document.createElement('figcaption');
+  const before=document.createElement('span');
+  before.setAttribute('aria-hidden','true');
+  const label=document.createElement('span');
+  label.className='compiled-missing-label';
+  label.style.width=length(missing.width);
+  label.style.lineHeight=length(missing.line_height);
+  if(labelSize) label.style.fontSize=labelSize;
+  label.style.background=color(value.image_background,'var(--bg)');
+  label.style.border=border(value.image_border);
+  edges(label,'margin',value.image_insets);
+  const link=labelFragment.querySelector('a');
+  if(link) {
+    label.append(...link.childNodes);
+    link.append(label);
+    if(layout.missing_link_paint||missing.link_paint)
+      assignPaint(link,layout.missing_link_paint,missing.link_paint,length);
+  }else {
+    label.append(labelFragment);
+    labelFragment.append(label);
+  }
+  for(const side of sides) {
+    for(const [element,edge] of [[frame,layout.table_border[side]],[caption,layout.caption_border[side]]]) {
+      const [kind]=Object.keys(edge),line=edge[kind];
+      element.style.setProperty('border-'+side,line.width?length(line.width)+' '+kind+' '+color(line.color,'var(--muted)'):kind);
+    }
+  }
+  edges(caption,'padding',value.caption_padding);
+  caption.style.background=color(value.caption_background,'var(--surface)');
+  caption.style.color=color(value.caption_foreground,'var(--fg)');
+  caption.style.fontSize=fontSize(value.caption_font_scale);
+  caption.style.lineHeight=length(value.caption_line_height);
+  if(value.caption_text_align) caption.style.textAlign=value.caption_text_align;
+  if(layout.caption_link_paint) for(const anchor of captionFragment.querySelectorAll('a'))
+    assignPaint(anchor,layout.caption_link_paint,false,length);
+  caption.append(before,captionFragment);
+  const media=mediaOwner(layout.viewport_states,(owner,state)=>{
+    const {wrapper,media,caption_before:space}=state??layout;
+    frame.style.cssFloat=wrapper.float_side??'none';
+    frame.style.clear=wrapper.clear??'none';
+    for(const side of sides) {
+      const margin=wrapper.margin_values?.[side],v=margin?.length??wrapper.margins?.[side];
+      frame.style.setProperty('margin-'+side,margin?.auto?'auto':v?length(v):'0px');
+    }
+    const strut=media.strut;
+    owner.lang=strut.language;owner.dir=strut.direction;
+    owner.style.fontSize=fontSize(strut.font_scale);
+    owner.style.fontStyle=strut.italic?'italic':'normal';
+    owner.style.fontWeight=strut.bold?'bold':'normal';
+    owner.style.fontFamily=strut.code?'monospace':'inherit';
+    owner.style.fontFeatureSettings=strut.font_features==='seven_on'?'"liga","clig","kern","ccmp","dist","mark","mkmk"':'normal';
+    before.hidden=!space;
+    if(space) {
+      before.style.cssFloat=space.float_side;before.style.width=length(space.width.length);
+      before.style.height=length(space.height);before.style.margin='0';
+      if(space.margins) edges(before,'margin',space.margins);
+    }
+  });
+  media.append(labelFragment);
+  media.refresh();
+  frame.append(media,caption);
+  return frame;
+}

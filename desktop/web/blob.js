@@ -1,3 +1,4 @@
+import {readMissingTableLayout,validateMissingFigure} from './missing-figure.js';
 import {validateCreateControl} from './page-creation.js';
 import {readVideoTableLayout,neutralVideoTableFigure,validateVideoTableFigure} from './video-table-layout.js';
 import {validateFontFamily} from './font-family.js';
@@ -465,7 +466,7 @@ export function decode(bytes, metadata) {
     require(flags&16,'Unsupported legacy container disclosure');
     value.button=disclosureButton();return value;
   };
-  const containerStyle=(description=false,ordinary=false,disclosureOwner=null)=>{
+  const containerStyle=(description=false,ordinary=false,disclosureOwner=null,figureWrapper=false)=>{
     const flags=containerFonts?u32():u16(),style={};
     const layout=()=>{
       const value=tag(positionedHeadings&&!description?['flow','flex_row',ordinary?'flex_column':null,'ordered_list']:['flow','flex_row']);
@@ -478,7 +479,7 @@ export function decode(bytes, metadata) {
     const fields=[['margins',()=>edges(containerMarginLength)],['padding',edges],['width',()=>containerWidth(ordinary)],['float_side',()=>tag(['left','right'])],['clear',()=>tag(['none','left','right','both'])],['max_width',containerMaxWidth],['box_sizing',()=>tag(['content_box','border_box'])],['layout',layout],['align_items',()=>tag(['stretch','start','center','end'])],['flex_item',()=>tag(['none'])],['background',containerColor],['border',containerBorder],['line_height',containerLineHeight],['text_align',()=>tag(['left','center','right'])],['screen_max_width',containerScreen],['overflow',()=>tag(authored?['visible','auto','hidden']:['visible','auto'])],['owner_font_scale',f32],['height',styleLength],['columns',()=>({count:u16(),gap:styleLength()})]];
     const ordinaryFields=authored?(0x380000|(containerOwnerFonts?0x1000000:0)):0;
     const columnFields=columnLayoutEnabled?preferredColumnWidthFlag:0;
-    require((flags&~(0x7ffff|ordinaryFields|columnFields|(description?0x80000:0)))===0,'Unsupported container layout policy');
+    require((flags&~(0x7ffff|(figureWrapper?0x200000:0)|ordinaryFields|columnFields|(description?0x80000:0)))===0,'Unsupported container layout policy');
     fields.forEach(([key,read],bit)=>{if(flags&(1<<bit))style[key]=read();});
     if(flags&0x80000){style.positioning=tag(['relative_auto']);positionedBody=true;}
     if(flags&0x100000)style.min_height=styleLength();
@@ -685,18 +686,28 @@ export function decode(bytes, metadata) {
       value.video_content={action,control,layout};
       validateVideoContent(value.video_content);validateVideoTableFigure(value);videoFigureCount++;return value;
     }
-    require(figureTag===1||figureTag===8||(figureTag===9&&videoFiguresEnabled),'Unsupported figure discriminator');
-    require(bytes.length-p>=123);
+    const missing=figureTag===6 && containerFonts;
+    require(missing||figureTag===1||figureTag===8||(figureTag===9&&videoFiguresEnabled),'Unsupported figure discriminator');
+    require(bytes.length-p>=(missing?78:123));
     const value={format:tag(['thumbnail','framed']),placement:tag(['none','center','float_left','float_right']),clear:tag(['none','left','right','both']),margins:edges(),image_insets:edges(),caption_padding:edges(),caption_font_scale:f32(),caption_line_height:styleLength(),frame_background:figureColor(),frame_border:figureBorder(),image_background:figureColor(),image_border:figureBorder(),caption_foreground:figureColor(),caption_background:figureColor()};
     require(figureTag!==9||value.format==='thumbnail','Video figure requires thumbnail format');
     require(Number.isFinite(value.caption_font_scale)&&value.caption_font_scale>=0);charge();
     const action=spanValue();
-    if(figureTag!==9)value.image_span=action;
+    if(missing){
+      value.missing_content={label:action,width:styleLength(),line_height:styleLength()};
+      if(presence())value.missing_content.link_paint=tag(['vector_new_link_v1']);
+    }else if(figureTag!==9)value.image_span=action;
     value.caption=spans();
     if(presence()){require(value.caption.length===0);value.caption_blocks=content(()=>list(blockMinimum(),()=>block(tableDepth)));}
     if(presence())value.caption_text_align=tag(['left','center','right']);
-    if(figureTag!==9)value.sizing=tag(['intrinsic','original_width_with_height_bound','requested_fit','requested_fit_cap_original_width']);
+    if(!missing&&figureTag!==9)value.sizing=tag(['intrinsic','original_width_with_height_bound','requested_fit','requested_fit_cap_original_width']);
     if(presence()){value.frame_min_width=styleLength();require(value.frame_min_width.unit==='px');}
+    if(missing){
+      value.table_caption_layout=readMissingTableLayout({tag,byte,u32,f32,string,presence,count,styleLength,signedLength,figureColor,
+        containerStyle:()=>containerStyle(false,false,null,true)});
+      validateMissingFigure(value);
+      return value;
+    }
     if(figureTag===9){
       const control=videoControl();
       value.video_content={action,control};
@@ -934,7 +945,7 @@ export function decode(bytes, metadata) {
   const images=[];let inspectedVideo=0;
   const inspect=values=>{for(const span of values||[])if(span.image)images.push(span.image);};
   const inspectTable=value=>{inspect(value.caption);if(value.caption_blocks)inspectBlocks(value.caption_blocks);for(const row of value.rows)for(const cell of row.cells){inspect(cell.spans);if(cell.blocks)inspectBlocks(cell.blocks);if(cell.nested_table)inspectTable(cell.nested_table);}};
-  const inspectFigure=value=>{if(value.video_content){inspectedVideo++;inspect([value.video_content.action]);}else inspect([value.image_span]);inspect(value.caption);if(value.caption_blocks)inspectBlocks(value.caption_blocks);};
+  const inspectFigure=value=>{if(value.video_content){inspectedVideo++;inspect([value.video_content.action]);}else inspect([value.missing_content?.label??value.image_span]);inspect(value.caption);if(value.caption_blocks)inspectBlocks(value.caption_blocks);};
   const inspectFlow=parts=>{for(const part of parts){inspect(part.spans);if(part.figure)inspectFigure(part.figure);if(part.scope)inspectFlow(part.scope.parts);}};
   const inspectBlocks=values=>{for(const value of values){inspect(value.spans);if(value.table)inspectTable(value.table);if(value.figure)inspectFigure(value.figure);if(value.flow)inspectFlow(value.flow);const box=value.description_body?.box??value.container;if(box)inspectBlocks(box.blocks);}};
   inspect(entry.display_title);inspect(entry.preamble_spans);for(const section of entry.sections)inspectBlocks(section.blocks);for(const ref of entry.references){inspect(ref.spans);if(ref.blocks)inspectBlocks(ref.blocks);}

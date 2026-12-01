@@ -1,3 +1,5 @@
+import {validateMissingFigure} from './missing-figure.js';
+import {missingTableFigureView} from './missing-figure-view.js';
 import {validateVideoTableLayout,validateVideoTableFigure} from './video-table-layout.js';
 import {tableVideoFigureView,validateVideoTableWebLayout} from './video-table-view.js';
 import {fontFamilyCSS,validateFontFamily} from './font-family.js';
@@ -744,10 +746,10 @@ function validateRichEntry(entry){
   const spanList=values=>{for(const value of array(values||[]))span(value);};
   const caption=(value,tableDepth,depth,inReference)=>{if(value.caption_blocks!=null){if(value.caption?.length)richError();blocks(value.caption_blocks,tableDepth,depth+1,inReference);}else spanList(value.caption);};
   const figure=(value,tableDepth,depth,inReference)=>{
-    const video=Object.hasOwn(value,'video_content');
+    const video=Object.hasOwn(value,'video_content'),missing=Object.hasOwn(value,'missing_content');
     const common=['format','placement','clear','margins','image_insets','caption_padding','caption_font_scale','caption_line_height','frame_background','frame_border','image_background','image_border','caption_foreground','caption_background'];
-    const required=[...common,...(video?['video_content']:['image_span','sizing'])];
-    richObject(value,[...required,'caption','caption_blocks','caption_text_align','frame_min_width',...(video?[]:['intrinsic_size'])],required);
+    const required=[...common,...(video?['video_content']:missing?['missing_content','table_caption_layout']:['image_span','sizing'])];
+    richObject(value,[...required,'caption','caption_blocks','caption_text_align','frame_min_width',...(video||missing?[]:['intrinsic_size'])],required);
     if(video){
       if(!videoVersion||value.format!=='thumbnail')richError();
       validateVideoContent(value.video_content);charge(2+value.video_content.control.sources.length+(Object.hasOwn(value.video_content,'screen_max_width')?1:0));
@@ -759,6 +761,9 @@ function validateRichEntry(entry){
       // deliberately admits only the same Figure owner; do not silently coerce.
       if(value.video_content.screen_max_width&&value.placement==='center')richError();
       span(value.video_content.action);
+    }else if(missing){
+      validateMissingFigure(value);
+      span(value.missing_content.label);
     }else{
       span(value.image_span);if(!value.image_span.image)richError();
       if(Object.hasOwn(value,'intrinsic_size'))validateFigureIntrinsicSize(value);
@@ -919,6 +924,16 @@ function mappedImage(el,image,onLink,explanations){
 }
 let videoFigureSequence=0;
 function figureView(value,onLink,explanations,context={}){
+  if(value.missing_content){
+    const label=value.missing_content.label;
+    const labelFragment=spans([{...label,font_scale:1,font_scale_basis:'context'}],onLink,false,explanations);
+    const caption=document.createDocumentFragment();
+    const captionExplanations={...explanations,captionInk:figureColor(value.caption_foreground,'var(--fg)')};
+    if(value.caption_blocks!=null)appendBlocks(caption,value.caption_blocks,block=>blockView(block,onLink,captionExplanations,'',{...context,background:null,caption:true}),explanations?.sourceAnchors);
+    else caption.append(spans(value.caption,onLink,false,captionExplanations));
+    for(const block of caption.querySelectorAll('.block')){block.style.fontSize='inherit';block.style.lineHeight='inherit';}
+    return missingTableFigureView(value,labelFragment,caption,{length:styleLength,edges:styleEdges,color:figureColor,border:figureBorder,labelSize:semanticFontSize(label)});
+  }
   if(value.video_content&&Object.hasOwn(value.video_content,'layout')){
     return tableVideoFigureView(value,()=>{
       const fragment=document.createDocumentFragment();
