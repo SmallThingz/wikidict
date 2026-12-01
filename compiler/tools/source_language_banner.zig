@@ -527,7 +527,12 @@ fn parseLiteralCode(source: []const u8, ns: *const namespaces.Registry, behavior
         };
         if (result != null or source[cursor] != '=' or
             (cursor != 0 and source[cursor - 1] != '\n')) return null;
-        const end = std.mem.indexOfScalarPos(u8, source, cursor, '\n') orelse source.len;
+        const newline = std.mem.indexOfScalarPos(u8, source, cursor, '\n') orelse source.len;
+        // This empty trailing documentation is excluded during transclusion.
+        const empty_doc = "<noinclude>\n</noinclude>";
+        const end = if (std.mem.endsWith(u8, source[cursor..], empty_doc))
+            @min(newline, source.len - empty_doc.len)
+        else newline;
         const line = std.mem.trimEnd(u8, source[cursor..end], " \t\r");
         const parsed = syntax.controlHeading(line, null) orelse return null;
         if (parsed.level < 1 or parsed.level > 2) return null;
@@ -1263,4 +1268,41 @@ test "FJ static banner source drift never manufactures a language owner" {
     try std.testing.expect(parse(de, &other_ns, null, &registry, "de") == null);
     try registry.addLocalAlias("Vakeramana", "fr");
     try std.testing.expect(parse(de, &ns, null, &registry, "de") == null);
+}
+
+test "Cherokee original literal code providers keep the heading before terminal empty documentation" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, @embedFile("testdata/chr-terminal-doc/namespace-registry.tsv"));
+    defer ns.deinit();
+    var behavior = try Behavior.init(a, @embedFile("testdata/chr-terminal-doc/behavior-switches.tsv"),
+        ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256);
+    defer behavior.deinit();
+    var registry = languages.Registry.empty(a);
+    defer registry.deinit();
+    try registry.addTsv(@embedFile("testdata/chr-terminal-doc/language-registry.tsv"));
+    inline for (.{ "ar", "hi", "nci", "nah" }) |code| {
+        const raw = @embedFile("testdata/chr-terminal-doc/" ++ code ++ ".wikitext");
+        const proof = parse(raw, &ns, &behavior, &registry, code) orelse return error.MissingIndexedBannerProof;
+        try std.testing.expectEqual(.literal_code, proof.authority);
+        try std.testing.expectEqual(@as(u8, 1), proof.level);
+        const opening = std.mem.indexOf(u8, raw, "=<div") orelse unreachable;
+        const closing = std.mem.indexOf(u8, raw, "=<noinclude>") orelse unreachable;
+        try std.testing.expectEqualStrings(raw[opening + 1 .. closing], proof.heading);
+        const prefix = proof.emitted_prefix orelse return error.MissingIndexedPrefix;
+        try std.testing.expectEqualStrings("__NOEDITSECTION__\n<br>\n", prefix.suffix);
+        try std.testing.expectEqualStrings(proof.target, proof.label);
+        try registry.addSourceLanguageBanner(code, proof);
+        try std.testing.expect(registry.matchesSourceLanguageBanner(code, proof.heading, 1));
+        try std.testing.expect(!registry.matchesSourceLanguageBanner(code, proof.heading, 2));
+        inline for (.{ "x", "<br>", "<onlyinclude>other</onlyinclude>" }) |suffix| {
+            try std.testing.expect(parse(raw ++ suffix, &ns, &behavior, &registry, code) == null);
+        }
+        try std.testing.expect(parse(raw, &ns, &behavior, &registry, "xx") == null);
+        const missing_equals = try std.mem.replaceOwned(u8, a, raw, "=<noinclude>", "<noinclude>");
+        try std.testing.expect(parse(missing_equals, &ns, &behavior, &registry, code) == null);
+        const visible_before = try std.mem.replaceOwned(u8, a, raw, "=<noinclude>", "=visible<noinclude>");
+        try std.testing.expect(parse(visible_before, &ns, &behavior, &registry, code) == null);
+    }
 }
