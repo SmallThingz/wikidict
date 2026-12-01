@@ -1,0 +1,3 @@
+The selected MainWindow controls now pass for retained heading ownership/alignment and clipped tooltip-only paragraph ownership. The corrected direction adapter preserves native owner/block/document priority and refuses unresolved Auto or RTL contexts. Controls cover every hidden character, styled siblings, seven direct direction contexts and immutable input. Cell-paint regression controls also pass: 160 checks, 3 native tables, 3 flow tables, 9 pixel reflows.
+
+The prior 179-check heading driver remains bound to the exact unchanged final product region. Original failures and control corrections are retained. Runtime maps and compiler dependency postchecks are included. This is focused qualification, not full-client or publication completion.
