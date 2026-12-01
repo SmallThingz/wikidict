@@ -6915,6 +6915,8 @@ pub fn hasInlineBoxParagraphObligation(values: []const Span) bool {
 const StaticInlineTextScan = struct {
     first: ?u21 = null,
     last: ?u21 = null,
+    first_strong: ?@import("unicode_bidi.zig").Direction = null,
+    allow_rtl_siblings: bool = false,
     fn text(self: *@This(), value: []const u8) Error!void {
         var iterator = (std.unicode.Utf8View.init(value) catch return error.UncompiledPresentation).iterator();
         while (iterator.nextCodepoint()) |cp| {
@@ -6925,7 +6927,8 @@ const StaticInlineTextScan = struct {
                 (cp >= 0x2066 and cp <= 0x2069) or cp == 0x00ad or cp == 0x200b or cp == 0x2060 or cp == 0xfeff)
                 return error.UncompiledPresentation;
             if (@import("unicode_bidi.zig").strongDirection(cp)) |direction| {
-                if (direction == .rtl) return error.UncompiledPresentation;
+                if (self.first_strong == null) self.first_strong = direction;
+                if (direction == .rtl and !self.allow_rtl_siblings) return error.UncompiledPresentation;
             }
             if (self.first == null) self.first = cp;
             self.last = cp;
@@ -7156,12 +7159,30 @@ pub fn validateInlineBoxParagraph(values: []const Span) Error!void {
     return validateInlineBoxRunStructure(values);
 }
 
+// A dashed link label with strong LTR characters at both edges retains LTR
+// box runs even beside ordinary RTL text. Do not infer this from a language
+// name or insert a synthetic isolate: preserve the original paragraph's bidi
+// resolution. The containing paragraph must independently start with L.
+fn strongLtrDashedLabels(values: []const Span) bool {
+    var found = false;
+    for (values) |span| if (span.inline_box_group) |box| {
+        if (!staticDashedLinkLabel(span, box.*)) return false;
+        var label: StaticInlineTextScan = .{};
+        label.text(box.spans[0].text) catch return false;
+        if (label.first == null or label.last == null or
+            @import("unicode_bidi.zig").strongDirection(label.first.?) != .ltr or
+            @import("unicode_bidi.zig").strongDirection(label.last.?) != .ltr) return false;
+        found = true;
+    };
+    return found;
+}
+
 // Parsing and paragraph joins can precede construction of the owning BDI Flow.
 // Validate the run here; Document checks final containing blocks before encoding.
 fn validateInlineBoxRunStructure(values: []const Span) Error!void {
     if (!hasInlineBoxParagraphObligation(values)) return;
     var remaining = presentation_types.max_presentation_items;
-    var paragraph: StaticInlineTextScan = .{};
+    var paragraph: StaticInlineTextScan = .{ .allow_rtl_siblings = strongLtrDashedLabels(values) };
     for (values) |span| {
         // A typed sibling break has no directional character or box contents.
         // Keep scanning every later run; it does not reset the paragraph proof.
@@ -7259,9 +7280,13 @@ fn validateInlineBoxRunStructure(values: []const Span) Error!void {
             try paragraph.text(span.text);
         }
     }
-    // With no excluded/isolate content or R/AL text, native Auto resolves
-    // LTR, including the no-strong fallback. Explicit directions refuse above;
-    // the native consumer independently checks its actual containing block.
+    // The narrow dashed-label case may retain ordinary RTL siblings only
+    // after the complete paragraph has established an LTR base. All other
+    // shapes retain the original no-R/AL rule and no-strong LTR fallback.
+    if (paragraph.allow_rtl_siblings and paragraph.first_strong != .ltr)
+        return error.UncompiledPresentation;
+    // Explicit direction/isolate carriers still refuse above; native shaping
+    // independently checks the actual block base and every boxed bidi level.
 }
 
 /// Qualify the exact run in its containing block. The typed isolate keeps its
@@ -144885,4 +144910,53 @@ test "ROA nested literal bracket authority refuses borrowed and nonbody inputs" 
         renderer.inline_source_domain = &bad_domain;
         try std.testing.expect(renderer.nestedSingleBracketEnd(.untracked(bad), bad, 0, .{}) == null);
     }
+}
+
+test "EL p869 strong LTR dashed labels preserve ordinary Syriac siblings and base direction" {
+    var child = [_]Span{.{ .text = "κλασική συριακή", .background = "#ffffff" }};
+    var box: presentation_types.InlineBoxGroup(Span) = .{
+        .padding = .all(.{ .unit = .px, .value = 0 }),
+        .border = .{ .top = .none, .right = .none, .left = .none,
+            .bottom = .{ .dashed = .{ .width = .{ .unit = .px, .value = 1 }, .color = .{ .rgb = "#dddddd" } } } },
+        .spans = &child,
+    };
+    // Constructed typed spans isolate the actual paragraph predicate. The real
+    // Writer control retains the full p869 source, owner templates and CSS.
+    var spans = [_]Span{
+        .{ .text = "αρσενικό < " },
+        .{ .text = "", .kind = .link, .target = "κλασικά συριακά", .background = "#ffffff", .inline_box_group = &box },
+        .{ .text = " " },
+        .{ .text = "ܠܐ ܙܐܦܢܝܐ", .kind = .link, .target = "ܠܐ ܙܐܦܢܝܐ", .target_fragment = "Κλασικά συριακά (syc)" },
+        .{ .text = " (a(l)-zarnīḵā)" },
+    };
+    const before = spans;
+    try validateInlineBoxParagraph(&spans);
+    try std.testing.expectEqualDeep(before, spans);
+    try std.testing.expectEqualStrings("ܠܐ ܙܐܦܢܝܐ", spans[3].text);
+    try std.testing.expectEqualStrings("Κλασικά συριακά (syc)", spans[3].target_fragment.?);
+    // No first-strong reset at an authored break, and no fabricated isolation.
+    spans[2] = .{ .kind = .line_break, .text = "\n" };
+    try validateInlineBoxParagraph(&spans);
+    spans[2] = before[2];
+    spans[0].text = "ܠܐ ";
+    try std.testing.expectError(error.UncompiledPresentation, validateInlineBoxParagraph(&spans));
+    spans[0] = before[0];
+    for ([_][]const u8{ "\u{202e}", "\u{2067}", "\u{200f}", "\u{fffc}", "\u{2029}" }) |invalid| {
+        spans[4].text = invalid;
+        try std.testing.expectError(error.UncompiledPresentation, validateInlineBoxParagraph(&spans));
+    }
+    spans[4] = before[4];
+    spans[3].direction = "rtl";
+    try std.testing.expectError(error.UncompiledPresentation, validateInlineBoxParagraph(&spans));
+    spans[3] = before[3];
+    for ([_][]const u8{ "?κλασική", "κλασική?", "123", "ܠܐ", "κλασική ܠܐ συριακή" }) |invalid| {
+        child[0].text = invalid;
+        try std.testing.expectError(error.UncompiledPresentation, validateInlineBoxParagraph(&spans));
+    }
+    // The old all-LTR domain still permits numeric labels.
+    child[0].text = "123"; spans[3].text = "Syriac";
+    try validateInlineBoxParagraph(&spans);
+    child[0].text = "κλασική συριακή"; spans[3] = before[3];
+    box.border.bottom = .{ .solid = .{ .width = .{ .unit = .px, .value = 1 }, .color = .{ .rgb = "#dddddd" } } };
+    try std.testing.expectError(error.UncompiledPresentation, validateInlineBoxParagraph(&spans));
 }
