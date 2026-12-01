@@ -436,8 +436,13 @@ public:
             const auto rect = layout_->frameBoundingRect(frame);
             if (!ownsFrame() || !LogicalFlow::finiteRect(QVariant::fromValue(rect))) return {};
             constexpr qreal unit = qreal(1) / 64;
-            if (rect.isEmpty() || qAbs(rect.width() - row.size.width()) > unit || qAbs(rect.height() - row.size.height()) > unit) return {};
-            return rect;
+            if (rect.isEmpty()) return {};
+            // A floating image frame can round its allocation to whole pixels.
+            // Keep the authored border size and its alignment to the float edge.
+            const bool fixedPointSize = qAbs(rect.width() - row.size.width()) <= unit && qAbs(rect.height() - row.size.height()) <= unit;
+            if (!fixedPointSize && rect.size() != QSizeF(row.size.toSize())) return {};
+            const auto left = side == QTextFrameFormat::FloatRight ? rect.right() - row.size.width() : rect.left();
+            return QRectF(QPointF(left, rect.top()), row.size);
         }
         const auto raw = geometry.values.value("inlineCharacterRect");
         if (!raw.isValid() && geometry.status == LogicalFlow::Status::Handled

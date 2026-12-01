@@ -1113,6 +1113,7 @@ private slots:
         QVERIFY(window.reading_->toPlainText().contains("Notes outside content"));
         QVERIFY(!window.reading_->toPlainText().contains("hidden text"));
         QCOMPARE(row.size, old->borderBoxSize()); // outline overhang is outside document flow
+        QCOMPARE(window.readingDisclosures_->rectangle(row).size(), row.size);
         QTextCursor atom = row.cursor; atom.setPosition(atom.position() + 1, QTextCursor::KeepAnchor);
         QCOMPARE(QSizeF(atom.charFormat().toImageFormat().width(), atom.charFormat().toImageFormat().height()), row.size);
         QVERIFY(old->sizeHint().width() > row.size.width());
