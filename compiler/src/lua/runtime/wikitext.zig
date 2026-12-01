@@ -1888,6 +1888,8 @@ pub const Expander = struct {
                     return try self.expandInvokeTracked(first, raw_args, params, host_title, depth + 1);
                 if (std.ascii.eqlIgnoreCase(name, "#switch"))
                     return try self.expandSwitchTracked(first, raw_args, params, host_title, depth + 1);
+                if (std.ascii.eqlIgnoreCase(name, "language"))
+                    return try self.expandLanguageParserTracked(first, raw_args, params, host_title, depth + 1);
                 if (std.ascii.eqlIgnoreCase(name, "localurl"))
                     return try self.expandUrlParserTracked(first, raw_args, params, host_title, depth + 1, .local, false);
                 if (std.ascii.eqlIgnoreCase(name, "#tag"))
@@ -2552,9 +2554,23 @@ pub const Expander = struct {
     }
 
     fn expandLanguageParser(self: *Expander, raw_code: []const u8, args: []const []const u8, params: *rt.Table, host_title: []const u8, depth: usize) anyerror![]const u8 {
-        const code = try self.expandWikitext(raw_code, params, host_title, depth + 1);
-        const display = if (args.len != 0) try self.expandWikitext(args[0], params, host_title, depth + 1) else null;
-        return self.languageName(code, display);
+        return (try self.expandLanguageParserTracked(raw_code, args, params, host_title, depth)).bytes;
+    }
+
+    fn expandLanguageParserTracked(self: *Expander, raw_code: []const u8, args: []const []const u8, params: *rt.Table, host_title: []const u8, depth: usize) anyerror!dependency.Text {
+        // The frozen lookup does not expand its returned name. Prove only the
+        // actual consumed code/display operands; ignored extra arguments stay
+        // lazy. Transformed, clipped, literal/generated carriers and Lua-exposed
+        // arguments cannot acquire clean provenance from a matching name.
+        var provenance: NativeSerializationProvenance = .{ .conversion_enabled = self.provider.language_conversion_enabled orelse false };
+        const code = try self.expandWikitextTracked(raw_code, params, host_title, depth + 1);
+        provenance.include(code);
+        const display: ?[]const u8 = if (args.len != 0) blk: {
+            const value = try self.expandWikitextTracked(args[0], params, host_title, depth + 1);
+            provenance.include(value);
+            break :blk value.bytes;
+        } else null;
+        return provenance.finish(self, try self.languageName(code.bytes, display));
     }
 
     fn expandCaseParser(self: *Expander, raw: []const u8, params: *rt.Table, host_title: []const u8, depth: usize, upper: bool, first_only: bool) anyerror![]const u8 {
@@ -12405,3 +12421,217 @@ const SwitchInvokeDependencyFixture = struct {
         try std.testing.expectEqualStrings("Template:MissingSibling", phase.occurrences()[range.occurrence - 1].title);
     }
 };
+
+// Actual selected FJ source/templates and retained normal Worker output. The
+// language-name provider is a selected-row test double, not a full registry.
+const FijianKarateLanguageProvenance = struct {
+    const directory = "testdata/fj-karate-missing-language/";
+    const raw = @embedFile(directory ++ "raw.wikitext");
+    const expanded = @embedFile(directory ++ "expanded.wikitext");
+    const missing = @embedFile(directory ++ "missing-dependency.json");
+    const Template = struct { title: []const u8, body: []const u8 };
+    const Name = struct { code: []const u8, display: []const u8, name: []const u8 };
+    const Data = struct { templates: []const Template, names: []const Name, missing: []const []const u8 };
+    const Source = struct {
+        data: Data,
+        words: *const rt.namespace_registry.magic_words.Registry,
+        name_calls: usize = 0,
+        mask_name: bool = false,
+        failure: ?anyerror = null,
+        fn get(ctx: ?*anyopaque, _: std.mem.Allocator, title: []const u8) !?[]const u8 {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            for (self.data.templates) |row| if (std.mem.eql(u8, row.title, title)) return row.body;
+            for (self.data.missing) |missing_name| if (std.mem.eql(u8, missing_name, title)) return null;
+            // Constructed controls use explicit leaves; no captured row is changed.
+            if (std.mem.eql(u8, title, "Template:Code")) return " AZ ";
+            if (std.mem.eql(u8, title, "Template:Display")) return " FJ ";
+            if (std.mem.eql(u8, title, "Template:Twice")) return "{{{1}}}|{{{1}}}";
+            if (std.mem.eql(u8, title, "Template:MissingCode") or std.mem.eql(u8, title, "Template:MissingSibling")) return null;
+            if (std.mem.eql(u8, title, "Template:Ignored")) return error.IgnoredLanguageArgumentEvaluated;
+            return error.UnexpectedKarateTemplate;
+        }
+        fn name(ctx: ?*anyopaque, code: []const u8, display: ?[]const u8) ![]const u8 {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            self.name_calls += 1;
+            if (self.failure) |failure| return failure;
+            // This mode is only a negative control: even a known-looking lookup
+            // result must not erase uncertainty of the actual consumed operand.
+            if (self.mask_name) return "Azerbaijani";
+            const shown = display orelse return error.LanguageNameSnapshotMissing;
+            if (!std.mem.eql(u8, shown, "fj")) return error.LanguageNameSnapshotMissing;
+            for (self.data.names) |row| if (std.mem.eql(u8, row.code, code) and std.mem.eql(u8, row.display, shown)) return row.name;
+            if (std.mem.eql(u8, code, "zz-latn-us-x-foo")) return ""; // Constructed complete-profile nonmatch.
+            return error.LanguageNameSnapshotMissing;
+        }
+        fn parser(ctx: ?*anyopaque, alias: []const u8) !?[]const u8 {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            return self.words.resolve(alias, .parser_function);
+        }
+        fn magic(ctx: ?*anyopaque, alias: []const u8, form: rt.namespace_registry.magic_words.Form) !?[]const u8 {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            return self.words.resolve(alias, form);
+        }
+    };
+    const Harness = struct {
+        runtime: rt.Context,
+        catalog: rt.namespace_registry.Registry,
+        words: rt.namespace_registry.magic_words.Registry,
+        source: Source,
+        expander: Expander,
+        fn init(a: std.mem.Allocator) !*@This() {
+            const self = try a.create(@This());
+            self.catalog = try rt.namespace_registry.Registry.init(a, @embedFile(directory ++ "namespace-registry.tsv"));
+            errdefer self.catalog.deinit();
+            self.words = try rt.namespace_registry.magic_words.Registry.init(a, @embedFile(directory ++ "magic-words.tsv"), "fjwiktionary", "20261001", "fj");
+            errdefer self.words.deinit();
+            self.runtime = try rt.Context.init(a, 24);
+            errdefer self.runtime.deinit();
+            self.runtime.namespace_catalog = &self.catalog;
+            try rt.bindGlobalTable(&self.runtime, null, 0);
+            try stdlib.install(&self.runtime);
+            const parsed = try std.json.parseFromSlice(Data, a, @embedFile(directory ++ "selected.json"), .{ .ignore_unknown_fields = true });
+            self.source = .{ .data = parsed.value, .words = &self.words };
+            self.expander = .{ .runtime = &self.runtime, .env_slot = 0, .string_slot = 18, .mw_slot = 23,
+                .provider = .{ .ctx = &self.source, .get = Source.get, .exists = TestProvider.exists,
+                    .language_name = Source.name, .resolve_parser_function = Source.parser, .resolve_title_magic = Source.magic } };
+            return self;
+        }
+        fn deinit(self: *@This()) void {
+            self.runtime.deinit(); self.words.deinit(); self.catalog.deinit();
+        }
+    };
+    fn sibling(a: std.mem.Allocator, h: *Harness, body: []const u8, expected: []const u8, unknown: bool, occurrence_count: usize) !void {
+        const input = try std.fmt.allocPrint(a, "{s}|{{{{MissingSibling}}}}", .{body});
+        const wanted = try std.fmt.allocPrint(a, "{s}|[[:Template:MissingSibling]]", .{expected});
+        const output = try h.expander.expandFragment("karate", input, null);
+        try std.testing.expectEqualStrings(wanted, output);
+        var phase = try dependency.decode(a, h.expander.missing_dependency_metadata orelse return error.MissingLanguagePhase, output, "");
+        defer phase.deinit();
+        try std.testing.expectEqual(unknown, phase.output().unknown);
+        try std.testing.expectEqual(occurrence_count, phase.occurrences().len);
+        try std.testing.expectEqual(@as(usize, 1), phase.output().ranges.len);
+        try std.testing.expectEqualDeep(@as(dependency.Range, .{ .start = @intCast(expected.len + 1), .end = @intCast(output.len), .occurrence = @intCast(occurrence_count) }), phase.output().ranges[0]);
+        try std.testing.expect(!h.expander.unsupported_parser_function);
+    }
+};
+
+test "FJ karate authentic language names retain all nine missing sibling coordinates" {
+    const F = FijianKarateLanguageProvenance;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
+    const h = try F.Harness.init(a); defer h.deinit();
+    try std.testing.expectEqual(@as(usize, 35), h.source.data.templates.len);
+    try std.testing.expectEqual(@as(usize, 15), h.source.data.names.len);
+    const input = try a.dupe(u8, F.raw);
+    const output = try h.expander.expandFragment("karate", input, 1_791_731_560);
+    try std.testing.expectEqualStrings(F.raw, input);
+    try std.testing.expectEqualStrings(F.expanded, output);
+    try std.testing.expectEqual(@as(usize, 15), h.source.name_calls);
+    try std.testing.expect(!h.expander.unsupported_parser_function);
+    var old = try dependency.decode(a, F.missing, F.expanded, ""); defer old.deinit();
+    var actual = try dependency.decode(a, h.expander.missing_dependency_metadata orelse return error.MissingLanguagePhase, output, ""); defer actual.deinit();
+    try std.testing.expect(old.output().unknown and !actual.output().unknown);
+    try std.testing.expectEqual(@as(usize, 9), actual.output().ranges.len);
+    try std.testing.expectEqualDeep(old.occurrences(), actual.occurrences());
+    try std.testing.expectEqualDeep(old.output().ranges, actual.output().ranges);
+    try std.testing.expectEqualDeep(old.displayTitle().coordinates(), actual.displayTitle().coordinates());
+    for (actual.output().ranges) |range| {
+        const name = actual.occurrences()[range.occurrence - 1].title;
+        const wanted = try std.fmt.allocPrint(a, "[[:{s}]]", .{name});
+        try std.testing.expectEqualStrings(wanted, output[range.start..range.end]);
+    }
+}
+
+test "native language provenance copies nested memoized names and leaves ignored arguments lazy" {
+    const F = FijianKarateLanguageProvenance;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
+    const h = try F.Harness.init(a); defer h.deinit();
+    try F.sibling(a, h, "{{Twice|{{#language:{{Code}}|{{Display}}|{{Ignored}}}}}}", "Azerbaijani|Azerbaijani", false, 1);
+    try std.testing.expectEqual(@as(usize, 1), h.source.name_calls);
+    try F.sibling(a, h, "{{#LANGUAGE: AZ | FJ }}", "Azerbaijani", false, 1);
+    try F.sibling(a, h, "{{#language:ZZ-latn-us-x-FOO|fj}}", "zz-Latn-US-x-foo", false, 1);
+}
+
+test "native language provenance retains transformed and missing decision refusals" {
+    const F = FijianKarateLanguageProvenance;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
+    const h = try F.Harness.init(a); defer h.deinit();
+    try F.sibling(a, h, "{{#language:{{PAGENAME:az}}|fj}}", "Azerbaijani", true, 1);
+    h.source.mask_name = true;
+    try F.sibling(a, h, "{{#language:{{MissingCode}}|fj}}", "Azerbaijani", true, 2);
+    try F.sibling(a, h, "{{#language:az|{{MissingCode}}}}", "Azerbaijani", true, 2);
+    h.expander.beginPage("karate", "", null);
+    const params = try h.runtime.newTable();
+    const result = try h.expander.expandLanguageParserTracked("{{MissingCode}}", &.{"fj"}, params, "karate", 0);
+    try std.testing.expect(result.unknown and result.lost_missing_range and result.ranges.len == 0);
+}
+
+test "native language provenance refuses literal generated lost and unknown argument carriers" {
+    const F = FijianKarateLanguageProvenance;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
+    const h = try F.Harness.init(a); defer h.deinit(); h.source.mask_name = true;
+    const argument = "9781234567890";
+    const target = "Special:Booksources/9781234567890";
+    const label = "ISBN 9781234567890";
+    const token = try generated_link.tokenAlloc(a, 1, argument, target, label);
+    const mapped = try generated_link.bindAlloc(a, token, &.{.{ .start = 0, .end = @intCast(token.len),
+        .value = .{ .token = token, .argument = argument, .target = target, .label = label } }});
+    const values = [_]dependency.Text{
+        .{ .bytes = "az", .unknown = true },
+        .{ .bytes = "az", .lost_missing_range = true },
+        .{ .bytes = "az", .ranges = &.{.{ .start = 0, .end = 2, .occurrence = 1 }} },
+        .{ .bytes = "{}", .literal_curly_ranges = &.{.{ .start = 0, .end = 2 }} },
+        .{ .bytes = token, .generated_source = token, .generated_links = mapped },
+        .{ .bytes = "az", .generated_source = "az" },
+        .{ .bytes = "{{{Unbound}}}" },
+    };
+    for (values) |value| {
+        h.expander.beginPage("karate", "", null);
+        const params = try h.runtime.newTable(); const key: Value = .{ .number = 1 };
+        try params.rawSet(a, key, .{ .string = value.bytes });
+        try h.expander.rememberDependencyArgument(params, key, value);
+        const before = try a.dupe(u8, value.bytes);
+        const result = try h.expander.expandLanguageParserTracked("{{{1}}}", &.{"fj"}, params, "karate", 0);
+        try std.testing.expectEqualStrings("Azerbaijani", result.bytes);
+        try std.testing.expect(result.unknown and result.ranges.len == 0 and result.generated_links.len == 0 and result.generated_source == null);
+        try std.testing.expectEqual(value.lost_missing_range or value.ranges.len != 0, result.lost_missing_range);
+        try std.testing.expectEqualStrings(before, value.bytes);
+    }
+}
+
+test "native language provenance preserves exposed mutated and page unknown refusal" {
+    const F = FijianKarateLanguageProvenance;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
+    const h = try F.Harness.init(a); defer h.deinit();
+    for (0..3) |mode| {
+        h.expander.beginPage("karate", "", null);
+        const params = try h.runtime.newTable(); const key: Value = .{ .number = 1 };
+        const bytes = try a.dupe(u8, "az");
+        try params.rawSet(a, key, .{ .string = bytes });
+        try h.expander.rememberDependencyArgument(params, key, dependency.Text.untracked(bytes));
+        if (mode == 0) h.expander.invalidateNativeDependencyArguments();
+        if (mode == 1) try params.rawSet(a, key, .{ .string = try a.dupe(u8, bytes) });
+        if (mode == 2) h.expander.dependency_page.metadata_unknown = true;
+        const result = try h.expander.expandLanguageParserTracked("{{{1}}}", &.{"fj"}, params, "karate", 0);
+        try std.testing.expectEqualStrings("Azerbaijani", result.bytes);
+        try std.testing.expect(result.unknown and result.ranges.len == 0);
+    }
+}
+
+test "native language provenance keeps lookup failures operational and native bytes identical" {
+    const F = FijianKarateLanguageProvenance;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
+    const h = try F.Harness.init(a); defer h.deinit();
+    for ([_]anyerror{ error.LanguageNameSnapshotMissing, error.OutOfMemory, error.AccessDenied }) |failure| {
+        h.expander.beginPage("karate", "", null); h.source.failure = failure;
+        const params = try h.runtime.newTable();
+        try std.testing.expectError(failure, h.expander.expandLanguageParserTracked("az", &.{"fj"}, params, "karate", 0));
+    }
+    h.source.failure = null; h.expander.beginPage("karate", "", null);
+    const params = try h.runtime.newTable();
+    const tracked = try h.expander.expandLanguageParserTracked("az", &.{"fj"}, params, "karate", 0);
+    const ordinary = try h.expander.expandLanguageParser("az", &.{"fj"}, params, "karate", 0);
+    try std.testing.expectEqualStrings("Azerbaijani", tracked.bytes);
+    try std.testing.expectEqualStrings(ordinary, tracked.bytes);
+    h.expander.provider.language_name = null;
+    try std.testing.expectError(error.LanguageNameSnapshotMissing, h.expander.expandLanguageParserTracked("az", &.{"fj"}, params, "karate", 0));
+}
