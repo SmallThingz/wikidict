@@ -22,8 +22,15 @@ data class InputBoxCreate(
         require(direction == null || direction in directions) { "Invalid page creation direction" }
     }
 
-    internal fun matchesEdition(edition: String): Boolean = editionName.matches(edition) &&
-        actionUrl == "https://${edition.removeSuffix("wiktionary").replace('_', '-')}.wiktionary.org/w/index.php"
+    internal fun matchesEdition(edition: String): Boolean {
+        val wiki = if (editionName.matches(edition)) {
+            val language = edition.removeSuffix("wiktionary").replace('_', '-')
+            "https://$language.wiktionary.org/"
+        } else {
+            sourceWiki(edition) ?: return false
+        }
+        return actionUrl == "${wiki}w/index.php"
+    }
 
     fun editorUrl(edition: String, title: String): String? {
         if (!matchesEdition(edition) || (required && title.isEmpty())) return null
