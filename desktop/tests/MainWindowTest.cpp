@@ -40,6 +40,7 @@
 #include <QComboBox>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QCursor>
 #include <QHelpEvent>
 #include <QPaintEvent>
 #include <QProxyStyle>
@@ -14662,6 +14663,14 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!window.loading_, 30000);
         window.readingPaneAction_->trigger(); QTRY_VERIFY(window.reading_->isVisible());
         auto *browser = window.reading_; auto *document = browser->document();
+        QVERIFY(window.windowHandle());
+        const auto movePointer = [&](const QPoint &local) {
+            const QPoint global = browser->viewport()->mapToGlobal(local);
+            // The cursor policy reads QCursor::pos(); also deliver the move to
+            // this window instead of relying on offscreen cursor-warp routing.
+            QCursor::setPos(global);
+            QTest::mouseMove(window.windowHandle(), window.windowHandle()->mapFromGlobal(global));
+        };
         QSignalSpy activated(browser, &QTextBrowser::anchorClicked);
         const QString tooltip = QStringLiteral("Vowel sign appearing in front of the initial consonant.");
         const auto length = [](const QString &unit, double value) { return QJsonObject{{"unit", unit}, {"value", value}}; };
@@ -14853,7 +14862,7 @@ private slots:
                 }
                 QVERIFY(painted);
                 const auto local = browser->viewport()->mapFromGlobal(rect.center());
-                QTest::mouseMove(browser->viewport(), local);
+                movePointer(local);
                 QTRY_COMPARE(browser->viewport()->cursor().shape(), Qt::WhatsThisCursor);
                 QVERIFY(browser->anchorAt(local).isEmpty());
             }
@@ -14916,7 +14925,7 @@ private slots:
                 QCOMPARE(box.source, ownerText); QCOMPARE(box.first, at); QCOMPARE(box.last, at + ownerText.size());
                 for (int edge = 0; edge < 4; ++edge) { QCOMPARE(box.widths[edge], 1.0); QCOMPARE(box.colors[edge], QColor("#808080")); }
                 const auto rect = text->characterRect(at); QVERIFY(!rect.isEmpty());
-                QTest::mouseMove(browser->viewport(), browser->viewport()->mapFromGlobal(rect.center()));
+                movePointer(browser->viewport()->mapFromGlobal(rect.center()));
                 QTRY_COMPARE(browser->viewport()->cursor().shape(), Qt::WhatsThisCursor);
                 QVERIFY(browser->anchorAt(browser->viewport()->mapFromGlobal(rect.center())).isEmpty());
             }
@@ -15012,13 +15021,13 @@ private slots:
                     const int ownerPosition = position == first + 1 ? first : first + 2;
                     const auto ownerRect = text->characterRect(ownerPosition); QVERIFY(!ownerRect.isEmpty());
                     const auto ownerLocal = browser->viewport()->mapFromGlobal(ownerRect.center());
-                    QTest::mouseMove(browser->viewport(), ownerLocal);
+                    movePointer(ownerLocal);
                     QHelpEvent ownerEvent(QEvent::ToolTip, ownerLocal, browser->viewport()->mapToGlobal(ownerLocal));
                     QCoreApplication::sendEvent(browser->viewport(), &ownerEvent);
                     QTRY_VERIFY(QToolTip::text().contains(tooltip));
                     const auto rect = text->characterRect(position); QVERIFY(!rect.isEmpty());
                     const auto local = browser->viewport()->mapFromGlobal(rect.center());
-                    QTest::mouseMove(browser->viewport(), local);
+                    movePointer(local);
                     QTRY_VERIFY(browser->viewport()->cursor().shape() != Qt::WhatsThisCursor);
                     QVERIFY(browser->anchorAt(local).isEmpty());
                     QHelpEvent event(QEvent::ToolTip, local, browser->viewport()->mapToGlobal(local));
@@ -15334,16 +15343,25 @@ private slots:
                 const auto rect = thaiText->characterRect(box.first); QVERIFY(!rect.isEmpty());
                 const auto point = browser->viewport()->mapFromGlobal(rect.center());
                 QVERIFY(browser->viewport()->rect().contains(point));
-                QTest::mouseMove(browser->viewport(), point); QTRY_COMPARE(browser->viewport()->cursor().shape(), Qt::WhatsThisCursor);
+                movePointer(point); QTRY_COMPARE(browser->viewport()->cursor().shape(), Qt::WhatsThisCursor);
                 QVERIFY(browser->anchorAt(point).isEmpty());
                 QHelpEvent event(QEvent::ToolTip, point, browser->viewport()->mapToGlobal(point));
                 QCoreApplication::sendEvent(browser->viewport(), &event); QTRY_VERIFY(QToolTip::text().contains(tooltip));
                 QTextCursor gap(document); gap.setPosition(box.last); gap.setPosition(box.last + 1, QTextCursor::KeepAnchor);
                 QCOMPARE(gap.selectedText(), QString(QChar(0x2009)));
                 QVERIFY(!gap.charFormat().hasProperty(QCompiledInlineBox::Property)); QVERIFY(gap.charFormat().toolTip().isEmpty());
+                QVERIFY(gap.charFormat().property(SemanticHtml::inlineStyleProperty).toMap()
+                    .value("cursor").toString() != QStringLiteral("help"));
                 const auto gapRect = thaiText->characterRect(box.last); QVERIFY(!gapRect.isEmpty());
-                const auto gapPoint = browser->viewport()->mapFromGlobal(gapRect.center());
-                QTest::mouseMove(browser->viewport(), gapPoint); QTRY_VERIFY(browser->viewport()->cursor().shape() != Qt::WhatsThisCursor);
+                // characterRect rounds outward; QRect's inclusive integer center
+                // can sit on the leading edge of a narrow thin-space rectangle.
+                const QPoint gapGlobal = QRectF(gapRect).center().toPoint();
+                const auto gapPoint = browser->viewport()->mapFromGlobal(gapGlobal);
+                QVERIFY(browser->viewport()->rect().contains(gapPoint));
+                QCOMPARE(thaiText->offsetAtPoint(gapGlobal), box.last);
+                movePointer(gapPoint);
+                QCOMPARE(QCursor::pos(), gapGlobal);
+                QTRY_VERIFY(browser->viewport()->cursor().shape() != Qt::WhatsThisCursor);
                 QHelpEvent gapEvent(QEvent::ToolTip, gapPoint, browser->viewport()->mapToGlobal(gapPoint));
                 QCoreApplication::sendEvent(browser->viewport(), &gapEvent); QTRY_VERIFY(QToolTip::text().isEmpty());
             }
@@ -15353,7 +15371,7 @@ private slots:
             const auto chemicalRect = thaiText->characterRect(chemicalPosition); QVERIFY(!chemicalRect.isEmpty());
             const auto chemicalPoint = browser->viewport()->mapFromGlobal(chemicalRect.center());
             QVERIFY(browser->viewport()->rect().contains(chemicalPoint));
-            QTest::mouseMove(browser->viewport(), chemicalPoint);
+            movePointer(chemicalPoint);
             QTRY_COMPARE(browser->viewport()->cursor().shape(), Qt::WhatsThisCursor);
             QVERIFY(browser->anchorAt(chemicalPoint).isEmpty());
             QHelpEvent chemicalHelp(QEvent::ToolTip, chemicalPoint, browser->viewport()->mapToGlobal(chemicalPoint));
