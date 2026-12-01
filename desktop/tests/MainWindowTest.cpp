@@ -125,6 +125,9 @@
 #include <QTimer>
 #include <QUrl>
 #include <QtTest>
+#include <cstdio>
+#include <stdexcept>
+#include <QThread>
 #include <limits>
 #include <memory>
 #include <algorithm>
@@ -472,6 +475,8 @@ class MainWindowTest final : public QObject {
     Q_OBJECT
 
 private:
+#include "GdAttaCrossingControls.inc"
+
     QString fixture_;
     std::unique_ptr<QTemporaryDir> fixtureDirectory_;
 
@@ -3311,6 +3316,39 @@ private slots:
             QCOMPARE(storage.position(), owner->lastPosition()); QCOMPARE(storage.length(), 1);
             QVERIFY(!storage.isVisible()); QVERIFY(!storage.textList()); QCOMPARE(storage.blockFormat(), QTextBlockFormat());
             QCOMPARE(QJsonDocument(source).toJson(QJsonDocument::Compact), sourceBytes);
+        }
+    }
+
+    void gaelicAttaCrossingCellsRetainOriginalTargetsAndOwners() {
+        QFile fixture(QFINDTESTDATA("fixtures/gd-atta-original.qz"));
+        QVERIFY(fixture.open(QIODevice::ReadOnly));
+        const auto packed = fixture.readAll();
+        QCOMPARE(QCryptographicHash::hash(packed, QCryptographicHash::Sha256).toHex(), QByteArrayLiteral("dbda4bee29b19a7926454a10d3bd4e4408f71d0305a6d99a5dfba2a6340c35a7"));
+        const auto bytes = qUncompress(packed);
+        QCOMPARE(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex(), QByteArrayLiteral("42cc7df823cd14df8453b851c44e07ab6586700a0e9866935b1ba1e9aeb177c7"));
+        QJsonParseError parseError;
+        const auto capsule = QJsonDocument::fromJson(bytes, &parseError);
+        QCOMPARE(parseError.error, QJsonParseError::NoError);
+        QVERIFY(capsule.isObject());
+        try {
+            const auto member = [&](const QString &key, const QByteArray &expected) {
+                const auto raw = capsule.object().value(key).toString().toUtf8();
+                GdAttaCrossingControls::check(QCryptographicHash::hash(raw, QCryptographicHash::Sha256).toHex() == expected,
+                    "original fixture member bytes changed");
+                QJsonParseError error;
+                const auto value = QJsonDocument::fromJson(raw, &error);
+                GdAttaCrossingControls::check(error.error == QJsonParseError::NoError && value.isObject(), "invalid original member JSON");
+                return value.object();
+            };
+            const auto result = GdAttaCrossingControls::run(
+                member(QStringLiteral("three_rows"), QByteArrayLiteral("66afcfa749bf90f3fbe58e60375447bf12bafbd825e995dd403660b92bd5b289")),
+                member(QStringLiteral("entry"), QByteArrayLiteral("8950e07421abe53489eb4467b7f6888c88cb7bc18f59cc1b8d4e6aaa5b04067f")),
+                member(QStringLiteral("tail"), QByteArrayLiteral("0c8919181ae6e278b0165a4642e3df45d780f1a2d50ba0e4446a10c42993e3a0")));
+            QCOMPARE(result.value("status").toString(), QStringLiteral("ALL_CONTROLS_PASS"));
+            QCOMPARE(result.value("proof_refusals").toInt(), 3);
+            QCOMPARE(result.value("native_proof_refusals").toInt(), 3);
+        } catch (const std::exception &error) {
+            QFAIL(error.what());
         }
     }
 

@@ -7006,6 +7006,8 @@ QString MainWindow::tableHtml(const QJsonObject &table, int depth, int tableDept
     const bool rendererDefaultBorder = tableDepth == 1 && ownerPolicy.isEmpty() &&
         geometryValue.isUndefined() && table.value(QStringLiteral("style")).isUndefined();
     const auto covered = TableCellLayers::finalCellCover(table, border, rendererDefaultBorder);
+    const auto crossing = covered ? std::optional<TableCellLayers::InteriorCrossing>()
+        : TableCellLayers::interiorCrossing(table);
     qsizetype rowIndex = 0;
     for (const QJsonValue &rowValue : table.value(QStringLiteral("rows")).toArray()) {
         out += QStringLiteral("<tr>");
@@ -7016,6 +7018,8 @@ QString MainWindow::tableHtml(const QJsonObject &table, int depth, int tableDept
             const QString tag = cell.value(QStringLiteral("header")).toBool() ? QStringLiteral("th") : QStringLiteral("td");
             const int colspan = SemanticHtml::compiledTableSpan(cell.value(QStringLiteral("colspan")));
             const int declaredRows = SemanticHtml::compiledTableSpan(cell.value(QStringLiteral("rowspan")));
+            const int storageColumns = crossing && rowIndex == crossing->row && cellIndex == crossing->cell
+                ? crossing->storageColumns : colspan;
             const int rowspan = covered && rowIndex == covered->lowerRow && cellIndex == covered->lowerCell
                 ? covered->exposedRows() : declaredRows;
             QString style = QStringLiteral("border:%1px solid %2").arg(border).arg(palette().color(QPalette::Mid).name());
@@ -7096,7 +7100,7 @@ QString MainWindow::tableHtml(const QJsonObject &table, int depth, int tableDept
             } else contents = spansHtml(cellSpans, 0, {}, effectiveBackground, cellContext.pointSize, cellContext.inheritedInk, -1, cellContext.zeroFontContext, cellContext.typedScopeOwnsIsolation, cellContext.captionLinkPaint, (cellContext.computedCellTraits || !cellContext.containerOwnerFont.isEmpty()), cellContext.fontFamily);
             ++cellIndex;
             out += QStringLiteral("<%1 colspan='%2' rowspan='%3' style='%4'%5%6>%7</%1>")
-                .arg(tag).arg(colspan).arg(rowspan).arg(style, alignAttribute, metricAttribute, contents);
+                .arg(tag).arg(storageColumns).arg(rowspan).arg(style, alignAttribute, metricAttribute, contents);
         }
         out += QStringLiteral("</tr>");
         cellOwnerInks.append(rowOwnerInks);

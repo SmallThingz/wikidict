@@ -443,6 +443,20 @@
           "bytes": 1038071
         }
       ]
+    },
+    {
+      "file": "0015-crossing-table-cell-layout.patch",
+      "sha256": "cdaf3e8a420f09a79138b25bd26fc2f05f43b36601d4dc006d20f6297604291b",
+      "bytes": 8542,
+      "files": [
+        {
+          "path": "src/gui/text/qtextdocumentlayout.cpp",
+          "new_file": false,
+          "upstream_sha256": "dba0b211b7249977e5443ebadf3f8bbaf8b62d30297a06f05201c641eeaedb49",
+          "qualified_sha256": "20dbbb60ab2229ef7ae6aff83f48b7bc996cfb08e4105cfa07194154850f24c0",
+          "bytes": 1041752
+        }
+      ]
     }
   ],
   "qualification": {
@@ -597,8 +611,8 @@
       "reader": 176,
       "ffi": 177,
       "app": 190,
-      "title": "たびぢ",
-      "language": "日語",
+      "title": "\u305f\u3073\u3062",
+      "language": "\u65e5\u8a9e",
       "wide": [
         900,
         700
@@ -607,7 +621,7 @@
         640,
         600
       ],
-      "internal_missing_target": "旅路#日語",
+      "internal_missing_target": "\u65c5\u8def#\u65e5\u8a9e",
       "successful_destination_record": false,
       "whole_frontend": false
     },
@@ -4967,10 +4981,10 @@
           "bytes": 51901,
           "sha256": "fefd0c0528902e3abd1bf4959559d9bb1e20700fd16bee792a3ba8a3cc55eb6b"
         },
-        "source_title": "တမွန်ႏ",
+        "source_title": "\u1010\u1019\u103d\u1014\u103a\u108f",
         "source_owner": "Pa'o Karen/blk",
         "source_page": "7195/r15998",
-        "target_title": "မှန်",
+        "target_title": "\u1019\u103e\u1014\u103a",
         "target_owner": "Burmese/my",
         "target_page": "7196/r15999",
         "selection": {
@@ -5388,7 +5402,7 @@
         "notice_initial_limit": "First postReturn snapshot still Search, so initial notice paint/width transition unobserved. Earlier offscreen Find SetFocus refused; corrected viaCtrl+L before valid language selection. Stale Thai272 intermediate MG-labeled reads retained and not accepted as MG.",
         "restart_limits": {
           "actual_startup": "Reading153 normal search prompt, Findword empty. SavedlastWord not automatically opened or prefilled.",
-          "window_limit": "Saved640×600geometry exists, but new fullscreenCage display opens1280×720. A later controlled640 resize is not a restored-viewport pass."
+          "window_limit": "Saved640\u00d7600geometry exists, but new fullscreenCage display opens1280\u00d7720. A later controlled640 resize is not a restored-viewport pass."
         }
       },
       "pegasus_failure": {
@@ -5864,7 +5878,7 @@
         "accessibility_scope": "All21 source actions expose native link role/name/target/Press/Set Focus; three media links and two footer links are separate. No exhaustive activation or external/media launch.",
         "keyboard": {
           "notice": "Set Focus then real Space opened Media and speech; images/audio unchecked; normal Reading return succeeded. One list guard transiently failed before input, current lease reconciled once, then successful guarded key.",
-          "missing_target": "Focused ペーガソス then real Return: explicit No exact entry label, full711 Reading retained.",
+          "missing_target": "Focused \u30da\u30fc\u30ac\u30bd\u30b9 then real Return: explicit No exact entry label, full711 Reading retained.",
           "recovery": "Ordinary Library imported exact genuine Thai04 blob, normal language selection/search/Return opened272-character Thai body; real AltLeft restored full711 Pegasus."
         },
         "limits": [
@@ -6272,7 +6286,7 @@
             "et-wide-frame.png",
             "et-compact-frame.png"
           ],
-          "observed": "Three-cell authored audio table fits between Hääldus and Kohanimi; all labels/links and definition1Albaania visible, no crop/overlap observed.",
+          "observed": "Three-cell authored audio table fits between H\u00e4\u00e4ldus and Kohanimi; all labels/links and definition1Albaania visible, no crop/overlap observed.",
           "source_contract": "Authenticated page03d280 has table.style.vertical_align=bottom, source-scoped comparison64a477ec. Actual visual acceptance is source-bound and no numeric baseline/pixel equivalence claim.",
           "remaining_semantics": "Proper-name lexical organization remains zero lexemes; original whole comparator record_count mismatch retained. No whole edition grant.",
           "keyboard": "Albaania native focus+Return gives explicit missing-target label; no audio link activated. Same-process recovery after SS final real AltLeft restored exact210-character Albania."
@@ -6280,14 +6294,14 @@
         "fr": {
           "title": "kobliha",
           "source_edition": "frwiktionary",
-          "stored_heading": "tchèque",
+          "stored_heading": "tch\u00e8que",
           "language_code": "cs",
           "actual_reading_characters": 958,
           "frames": [
             "fr-compact-frame.png",
             "fr-wide-frame.png"
           ],
-          "observed": "Continuous styled (Pâtisserie) Beignet tchèque. retained, Czech example/declension/image-off layout legible. No new clipping/overlap. Captionless emptyalt250image intentionally blank offline; source contract unchanged.",
+          "observed": "Continuous styled (P\u00e2tisserie) Beignet tch\u00e8que. retained, Czech example/declension/image-off layout legible. No new clipping/overlap. Captionless emptyalt250image intentionally blank offline; source contract unchanged.",
           "accessibility": {
             "compact_focused": "fr-image-focused-tree.json was captured while output640, BEFORE fr-wide-output. Doughnuts cz.jpg link showing/visible/focused with exact media-source:File%3ADoughnuts%20cz.jpg target. fr-compact-tree precedes focus and lacksComponent; preserved honestly.",
             "wide": "fr-wide-tree.json names same rawtarget with readablefilename.",
@@ -6320,7 +6334,7 @@
               "zu-wide-frame.png",
               "zu-compact-frame.png"
             ],
-            "observed": "Source SíZulu heading with authored siSwati:sawubona definition visible; stored Unclassified and source-owner disagreement preserved. Native root changed through ordinary LibraryChooseFolder to a separate emptyownedss-library, then authentic5788Barchive imported; no source/metadata rename.",
+            "observed": "Source S\u00edZulu heading with authored siSwati:sawubona definition visible; stored Unclassified and source-owner disagreement preserved. Native root changed through ordinary LibraryChooseFolder to a separate emptyownedss-library, then authentic5788Barchive imported; no source/metadata rename.",
             "limits": "No sourceinternalactions in this region; no new crossrootBack/history success claimed."
           }
         },
