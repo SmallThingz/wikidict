@@ -8209,6 +8209,25 @@ fn appendObservedPageStylesForCaptureIn(a: A, sources: *std.ArrayList(profile.So
             continue;
         }
         if (!tag.closing and tag.is("link")) {
+            if (normal_missing and equal(inv.get("rel") orelse "", "mw:PageProp/Language")) {
+                // Parsoid retains interlanguage page properties in the parser
+                // body. They contribute no CSS to this inventory.
+                for (inv.attributes) |attr| if (!equal(attr.name, "rel") and
+                    !equal(attr.name, "href") and !equal(attr.name, "id")) return invalid;
+                const href = inv.get("href") orelse return invalid;
+                const scheme = "https://";
+                const wiki_path = ".wiktionary.org/wiki/";
+                if (!std.mem.startsWith(u8, href, scheme)) return invalid;
+                const domain_end = std.mem.indexOfPos(u8, href, scheme.len, wiki_path) orelse return invalid;
+                const language = href[scheme.len..domain_end];
+                if (language.len == 0 or language.len > 63 or !std.ascii.isLower(language[0]) or
+                    language[language.len - 1] == '-') return invalid;
+                for (language) |byte| if (!std.ascii.isLower(byte) and !std.ascii.isDigit(byte) and byte != '-') return invalid;
+                const title = href[domain_end + wiki_path.len ..];
+                if (title.len == 0 or std.mem.indexOfAny(u8, title, "\\\r\n\t\x00<>") != null) return invalid;
+                at = tag.end;
+                continue;
+            }
             if ((current_literal or normal_missing) and equal(inv.get("rel") orelse "", "mw:PageProp/Category")) {
                 // This exact metadata relation does not load CSS. Its node and
                 // attributes remain in the complete observed graph; this pass
@@ -8730,7 +8749,7 @@ fn checkedMissingRoot(a: A, ns: *const namespaces.Registry, html: []const u8, di
     const version = root.get("data-mw-parsoid-version") orelse return invalid;
     if (root.attributes.len != 5 or !equal(root.get("data-mw-html-version") orelse "", "2.8.0") or
         (!equal(version, "0.24.0.0-alpha27") and !equal(version, "0.25.0.0-alpha1") and
-            !equal(version, "0.25.0.0-alpha3"))) return invalid;
+            !equal(version, "0.25.0.0-alpha3") and !equal(version, "0.25.0.0-alpha4"))) return invalid;
     return root;
 }
 
@@ -36289,6 +36308,52 @@ pub fn expectOriginalLiteralHtmlCellParents(selected: *const SelectedPageStyles)
         try std.testing.expectEqual(@as(usize, 2762), cell.cell.opening_end);
     }
     try std.testing.expectEqual(@as(usize, 1), count);
+}
+
+test "normal Missing Book reads the full Parsoid alpha4 root for a Fijian missing thumbnail" {
+    var scratch = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer scratch.deinit();
+    const a = scratch.allocator();
+    const io = std.testing.io;
+    const fixtures = "compiler/tools/testdata/fj-current-figure/";
+    const namespace = try std.Io.Dir.cwd().readFileAlloc(io, fixtures ++ "namespace-registry.tsv", a, .limited(4096));
+    var ns = try namespaces.Registry.init(a, namespace);
+    defer ns.deinit();
+    const html = try std.Io.Dir.cwd().readFileAlloc(io, fixtures ++ "missing-thumbnail-oldid142518-root.html", a, .limited(8192));
+    var end: usize = 0;
+    _ = try missingAwareRootScope(a, &ns, html, null, &end, false, .ltr);
+    try std.testing.expectEqual(html.len, end);
+    try std.testing.expectError(invalid, checkedMissingRoot(a, &ns, html, .rtl));
+    const wrong_html = try std.mem.replaceOwned(u8, a, html, "2.8.0", "2.9.0");
+    try std.testing.expectError(invalid, checkedMissingRoot(a, &ns, wrong_html, .ltr));
+    const unknown_parser = try std.mem.replaceOwned(u8, a, html, "0.25.0.0-alpha4", "0.25.0.0-alpha5");
+    try std.testing.expectError(invalid, checkedMissingRoot(a, &ns, unknown_parser, .ltr));
+}
+
+test "normal Missing Book inventories the Fijian thumbnail body with 25 interlanguage page properties" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const html = try std.Io.Dir.cwd().readFileAlloc(std.testing.io,
+        "compiler/tools/testdata/fj-current-figure/missing-thumbnail-oldid142518-root.html", a, .limited(8192));
+    const rel = "mw:PageProp/Language";
+    try std.testing.expectEqual(@as(usize, 25), std.mem.count(u8, html, rel));
+    var sheets: std.ArrayList(profile.Source) = .empty;
+    try appendObservedPageStylesForCaptureIn(a, &sheets, html, false, false, true);
+    try std.testing.expectEqual(@as(usize, 0), sheets.items.len);
+    try std.testing.expectError(invalid, appendObservedPageStylesForCaptureIn(a, &sheets, html, false, false, false));
+    for ([_]struct { old: []const u8, new: []const u8 }{
+        .{ .old = rel, .new = "mw:PageProp/Language stylesheet" },
+        .{ .old = rel, .new = "stylesheet" },
+        .{ .old = "https://chr.wiktionary.org/wiki/porno", .new = "./File:porno" },
+        .{ .old = "https://chr.wiktionary.org/wiki/porno", .new = "https://example.org/wiki/porno" },
+        .{ .old = "https://chr.wiktionary.org/wiki/porno", .new = "https://chr.wiktionary.org/wiki/" },
+        .{ .old = "id=\"mwBg\"", .new = "media=\"screen\" id=\"mwBg\"" },
+    }) |case| {
+        const changed = try std.mem.replaceOwned(u8, a, html, case.old, case.new);
+        try std.testing.expect(!equal(html, changed));
+        try std.testing.expectError(invalid, appendObservedPageStylesForCaptureIn(a, &sheets, changed, false, false, true));
+    }
 }
 
 test "normal Missing Book verifies RTL roots and keeps the independent caption authority" {
