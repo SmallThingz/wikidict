@@ -1294,5 +1294,40 @@ class TigrinyaFigureReplayTests(Wmf6FigureReplayChecks, unittest.TestCase):
             '6c11b2e1915001bdec98888f5cc135033994c5aad74090ed76abe61de1025d29', self.defaults_sha))
 
 
+class FijianFigureReplayTests(unittest.TestCase):
+    def test_dated_inventory_and_first_imageinfo_response(self):
+        fixture = Path(__file__).parent / 'testdata/fj-current-figure-defaults'
+        namespace = (fixture / 'namespace-registry.tsv').read_bytes()
+        titles = (fixture / 'file-titles.txt').read_text().splitlines()
+        binding = figure.WMF6_SQL_INVENTORIES['fjwiktionary']
+        self.assertEqual(len(titles), binding.title_count)
+        self.assertEqual(figure.sql_title_digest(titles), binding.title_sha256)
+        first = next(figure.metadata.title_batches('fjwiktionary', titles, 50, figure_axes=True))
+        raw = gzip.decompress((fixture / 'imageinfo-first.json.gz').read_bytes())
+        self.assertEqual(len(first), 50)
+        batch = dict(requests=first, response=raw.decode())
+        options = dict(has_batches=True, record_limit=50, profile_kind=figure.FIGURE_PROFILE_V4,
+                       allow_compatible_epochs=True, current_file_supplements=True)
+        def replay(registration, **overrides):
+            return figure.file_records([batch], namespace, 'fjwiktionary', '20261001', registration,
+                                       **(options | overrides))
+        result = replay(raw)
+        self.assertEqual({row['requested_file'] for row in result['records']}, set(first))
+        self.assertEqual(result['source_profile']['site_raw_sha256'], figure.digest(raw))
+        with self.assertRaises(ValueError):
+            replay(raw + b'\n')
+        with self.assertRaises(ValueError):
+            replay(raw, current_file_supplements=False)
+
+    def test_fijian_and_indonesian_source_epochs_cannot_be_exchanged(self):
+        for core, wiki, media in ((site.ID_FIGURE_CORE, 'fjwiktionary', figure.ID_FIGURE_PROFILE),
+                                  (site.FJ_FIGURE_CORE, 'idwiktionary', figure.FJ_FIGURE_PROFILE),
+                                  (site.FJ_FIGURE_CORE, 'fjwiktionary', figure.ID_FIGURE_PROFILE)):
+            with self.subTest(core=core, wiki=wiki, media=media['media_extensions']), self.assertRaises(ValueError):
+                figure.figure_profile(core, figure.FIGURE_PROFILE_V4, media['media_extensions'], wiki=wiki)
+        self.assertFalse(figure.bound_file_core(site.FJ_FIGURE_CORE, site.ID_FIGURE_CORE, None,
+                                                wiki='fjwiktionary'))
+
+
 if __name__ == '__main__':
     unittest.main()

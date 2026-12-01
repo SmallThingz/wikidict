@@ -276,6 +276,17 @@ ID_FIGURE_PROFILE = dict(FIGURE_GIF_PROFILE,
         'PagedTiffHandler': '0dd1254beafb560f2cd76923c1997fb7d4aacda8',
         'TimedMediaHandler': '8d9c271fb65e04e13a16acc5d5ed7da1cc51accc',
     })
+# Fijian ImageInfo uses the same geometry handlers with a later timed-media
+# registration. Its added fragmented-MP4 preset is enabled only on testwiki.
+FJ_FIGURE_PROFILE = dict(ID_FIGURE_PROFILE,
+    timed_media_manifest_sha256='0d2bbd9a1280af0737d120ebbab18e794683ec3ab36d22c22e81ecdf902dd6fc',
+    timed_media_presets_sha256='0576cdf9e81728d8980d2f841faeb27f37eab25307194d5c801f3bd94ee9b093',
+    wmf_common_sha256='ff7c3b173e23b949a6235e21e2f7958940a3a3b6eec0c12e43d23da00856c5a3',
+    wmf_initialise_sha256='8caa27997faf3780e0a4e5968a7c11b79b9d497ddc39fab4eddffafea880dcb0',
+    media_extensions={**ID_FIGURE_PROFILE['media_extensions'],
+                      'TimedMediaHandler': 'f0249d3edd22bc57468000a39959d2dfc959dc4e'})
+WMF6_SQL_PROFILES = {site_info.ID_FIGURE_CORE: ID_FIGURE_PROFILE,
+                     site_info.FJ_FIGURE_CORE: FJ_FIGURE_PROFILE}
 FIGURE_REGISTRATION_PROFILE = dict(FIGURE_GIF_PROFILE,
     media_extensions={**FIGURE_GIF_PROFILE['media_extensions'],
         'TimedMediaHandler': FIGURE_REGISTRATION_TMH})
@@ -336,6 +347,7 @@ MON_CURRENT_DEFAULTS_SHA = '4835a6193e22b52a58ad189058ccc887b4d76a34065d3c016b49
 # Same-deployment File ImageInfo for a full dated SQL inventory. The first
 # response, all ordinary rows, and the site's own defaults must share one core.
 CURRENT_SQL_FILE_BINDINGS = {
+    'fjwiktionary': (site_info.FJ_FIGURE_NAMESPACE, 'c5b70ccb88e8c1eeac682296323d930872f93d4e1f37a8bd01ca0ca4f438233c'),
     'roa_rupwiktionary': (site_info.ROA_FIGURE_NAMESPACE, 'fd59dc42e199444176cbeec481df1bff9f42dc5f3ea24a67ead3037e1d90c437'),
     'idwiktionary': (site_info.ID_FIGURE_NAMESPACE, site_info.ID_FIGURE_SNAPSHOT),
     'tiwiktionary': (site_info.TI_FIGURE_NAMESPACE,
@@ -357,6 +369,12 @@ class ExactSqlInventory(NamedTuple):
 # These editions share the WMF6 handler deployment, with independent
 # whole-inventory bindings for each dated source and ordered title stream.
 WMF6_SQL_INVENTORIES = {
+    'fjwiktionary': ExactSqlInventory(
+        223, '3ded7c23efe667df17863a87fd5398f6173032e42dfdb65a0943d8f4f0d22f3c',
+        '929190c3fb417f2f7d9cebfc0f2f2ebfe5a2c6aee7bc23e53268139ebdd0941e',
+        {'fjwiktionary-20261001-image.sql.gz': '2c2e48dfaba9af6076e265d93b06d7a79b41ec65b3a6a70f46142a37f9f08f1e',
+         'fjwiktionary-20261001-imagelinks.sql.gz': '4bab7ffc564da592dd0904f75d2e895b2b3d0e1ace9bfa69393ea39355034d8f',
+         'fjwiktionary-20261001-linktarget.sql.gz': 'f419e3ea98c9deda8de94c2826e8cdebb93d8c129f1c626cb8540f299bb4b1df'}),
     'roa_rupwiktionary': ExactSqlInventory(
         205,
         '8605cea5f4dc6c9a3f27ae6a4bb98c34dd64c6e74fa2dd4bfc99b7cc05532c77',
@@ -404,6 +422,8 @@ def require_wmf6_sql_inventory(wiki, inventory, query_inputs):
 
 
 def current_sql_file_core(wiki):
+    if wiki == 'fjwiktionary':
+        return site_info.FJ_FIGURE_CORE
     return site_info.ID_FIGURE_CORE if wiki in WMF6_SQL_INVENTORIES else FIGURE_WMF5_ROLLOUT_CORE
 
 
@@ -458,8 +478,8 @@ def verify_file_defaults(selected, observed):
 def bound_file_core(core, selected_core, observed, *, wiki='srwiktionary'):
     if core == EL_SELECTED_JPEG_CORE:
         return wiki == 'elwiktionary' and selected_core == FIGURE_CURRENT_CORE and observed is None
-    if site_info.ID_FIGURE_CORE in (core, selected_core):
-        return (wiki in WMF6_SQL_INVENTORIES and core == selected_core == site_info.ID_FIGURE_CORE
+    if core in WMF6_SQL_PROFILES or selected_core in WMF6_SQL_PROFILES:
+        return (wiki in WMF6_SQL_INVENTORIES and core == selected_core == current_sql_file_core(wiki)
                 and observed is None)
     if wiki == 'viwiktionary' and core == FIGURE_CURRENT_CORE and observed is not None:
         return (selected_core == '0470f6c99a6456a366635bf25a517a1f951de6f5' and
@@ -578,11 +598,12 @@ def figure_profile(core, kind, media_extensions=None, *, wiki=None):
                 'deployed_jpeg_sources_sha256': EL_SELECTED_JPEG_SOURCES,
                 'handler_families': {'image/jpeg': FIGURE_WMF4_PROFILE['handler_families']['image/jpeg']},
                 'media_extensions': dict(EL_SELECTED_JPEG_REGISTRATION)}
-    if core == site_info.ID_FIGURE_CORE:
-        if (wiki not in WMF6_SQL_INVENTORIES or kind != FIGURE_PROFILE_V4 or
-                media_extensions != ID_FIGURE_PROFILE['media_extensions']):
+    if core in WMF6_SQL_PROFILES:
+        approved = WMF6_SQL_PROFILES[core]
+        if (wiki not in WMF6_SQL_INVENTORIES or core != current_sql_file_core(wiki) or
+                kind != FIGURE_PROFILE_V4 or media_extensions != approved['media_extensions']):
             raise ValueError('Unreviewed WMF6 Figure handler or media registration')
-        return ID_FIGURE_PROFILE
+        return approved
     if core == site_info.SELECTED_JPEG_CORE:
         if ((wiki not in SELECTED_JPEG_EDITIONS and wiki != 'sdwiktionary') or kind != FIGURE_PROFILE_V4 or
                 media_extensions != SELECTED_JPEG_REGISTRATION):
@@ -916,8 +937,8 @@ def _figure_site_registration(site, general, wiki, approved, *, scoped_file_obse
     datetime.strptime(observed, '%Y-%m-%dT%H:%M:%SZ')
     if _figure_media_extensions(site) != approved['media_extensions']:
         raise ValueError('Unreviewed media registration set or version')
-    if other.get('git-hash') == site_info.ID_FIGURE_CORE and (
-            wiki not in WMF6_SQL_INVENTORIES or
+    if other.get('git-hash') in WMF6_SQL_PROFILES and (
+            wiki not in WMF6_SQL_INVENTORIES or other['git-hash'] != current_sql_file_core(wiki) or
             other.get('lang') != ('rup' if wiki == 'roa_rupwiktionary' else wiki.removesuffix('wiktionary')) or
             other.get('rtl') is not False or
             other.get('case') != 'case-sensitive' or other.get('generator') != 'MediaWiki 1.48.0-wmf.6' or
@@ -1431,9 +1452,10 @@ def figure_stream_document(raw_path, namespace_raw, wiki, date, site_raw, *, pro
                            _encoded_record=None if _http_replay is None else _http_replay.encoded_record, **storage)
     header = next(values)
     binding = None
-    if header['core_revision'] == site_info.ID_FIGURE_CORE:
+    if header['core_revision'] in WMF6_SQL_PROFILES:
         binding = WMF6_SQL_INVENTORIES.get(wiki)
-        if (binding is None or not current_file_supplements or not header['base_batches'] or
+        if (binding is None or header['core_revision'] != current_sql_file_core(wiki) or
+                not current_file_supplements or not header['base_batches'] or
                 header['records_count'] != binding.title_count or header['observed_batches'] != 0):
             raise ValueError('WMF6 Figure needs the full v6 base stream')
     def observed_values():
@@ -1879,7 +1901,7 @@ def file_records(batches, namespace_raw, wiki, date, site_raw, *, has_batches, r
             not current_file_supplements or not allow_compatible_epochs or
             digest(namespace_raw) != CURRENT_SQL_FILE_BINDINGS[wiki][0]):
         raise ValueError('Unreviewed current full-inventory Figure replay scope')
-    if core == site_info.ID_FIGURE_CORE and (not current_sql or not has_batches):
+    if core in WMF6_SQL_PROFILES and (not current_sql or not has_batches):
         raise ValueError('WMF6 Figure source is restricted to its exact full SQL edition')
     mon_current = core == FIGURE_WMF5_ROLLOUT_CORE and wiki == 'mnwwiktionary'
     if mon_current and (not mon_current_file_scope(wiki, date, profile_kind) or not allow_compatible_epochs or
@@ -1951,7 +1973,7 @@ def file_records(batches, namespace_raw, wiki, date, site_raw, *, has_batches, r
         else:
             base_count += 1
         response_raw = batch['response'].encode('utf-8')
-        if core == site_info.ID_FIGURE_CORE and batch_index == 0 and response_raw != site_raw:
+        if core in WMF6_SQL_PROFILES and batch_index == 0 and response_raw != site_raw:
             raise ValueError('WMF6 first ImageInfo response differs from exact site registration bytes')
         if len(response_raw) > MAX_RESPONSE:
             raise ValueError('Figure API response exceeds per-response bound')
@@ -6429,7 +6451,7 @@ def prepare_for_build(capture_root, manifest, selected_inputs, downloads, namesp
     wmf6_scope = wiki in WMF6_SQL_INVENTORIES and date == '20261001'
     reviewed_default_cores = (*FIGURE_SOURCE_PROFILES, *FIGURE_WMF4_CORES)
     if wmf6_scope:
-        reviewed_default_cores += (site_info.ID_FIGURE_CORE,)
+        reviewed_default_cores += (current_sql_file_core(wiki),)
     for candidate in (root/'figure-defaults', root/'site-info'):
         if not candidate.exists() and not candidate.is_symlink():
             continue
@@ -6502,7 +6524,7 @@ def prepare_for_build(capture_root, manifest, selected_inputs, downloads, namesp
         raise ValueError('Figure defaults require a reviewed matching handler source version')
     # Later reviewed deployments use the existing V4 contract. Preserve any
     # explicitly inherited V5 profile and all per-response registration checks.
-    if wmf6_scope and default_record['core'] == site_info.ID_FIGURE_CORE:
+    if wmf6_scope and default_record['core'] == current_sql_file_core(wiki):
         require_wmf6_sql_inventory(wiki, inventory, [])
         if selected_mode != 'full' or selected_profile not in (FIGURE_PROFILE_V3, FIGURE_PROFILE_V4):
             raise ValueError('WMF6 Figure requires the full v6 V4 capture mode')
@@ -6817,7 +6839,7 @@ def materialized_frame_echo(state, source, batch, archived, root):
                 raise ValueError('Invalid materialized full-inventory ImageInfo frame')
         elif not ordinary_rollout_plan(origin_plan) or set(batch) - {'requests','response','tiff_metadata_response'}:
             raise ValueError('Invalid materialized ImageInfo rollout frame')
-    elif core == site_info.ID_FIGURE_CORE:
+    elif core in WMF6_SQL_PROFILES:
         raise ValueError('WMF6 Figure requires original full HTTP authority')
     elif figure_profile(core,origin_plan.get('figure_profile',FIGURE_PROFILE_V3)) is None:
         raise ValueError('Unknown materialized Figure response epoch')
