@@ -7131,8 +7131,34 @@ fn staticDashedLinkLabel(owner: Span, box: presentation_types.InlineBoxGroup(Spa
     inline for (.{ "top", "right", "bottom", "left" }) |side| if (@field(box.padding, side).value != 0) return false;
     return true;
 }
+// A normal declaring font owns the solid frame; one authored bold link
+// retains its own font and action. Native source ranges wrap, never atomize it.
+fn staticSolidBoldLink(owner: Span, box: presentation_types.InlineBoxGroup(Span)) bool {
+    if (!staticInlineOrdinarySpan(owner) or owner.kind != .text or owner.text.len != 0 or owner.target.len != 0 or
+        owner.flags.bold or owner.flags.italic or owner.background == null or owner.tooltip != null or
+        owner.inline_style != null or owner.explanation.len != 0 or owner.target_fragment != null or
+        box.radius != null or box.atomic != null or box.shadow != null or box.overlays.len != 0 or box.spans.len != 1 or
+        !presentation_types.validInlineBoxGroupOwner(owner)) return false;
+    const stroke = if (box.border.top == .solid) box.border.top.solid else return false;
+    const pad = box.padding.top;
+    if (stroke.color != .rgb or stroke.width.unit != .px or stroke.width.value <= 0 or
+        pad.unit != .px or pad.value <= 0) return false;
+    inline for (.{ "right", "bottom", "left" }) |side| {
+        if (!Renderer.sameFigurePreparationValue(@field(box.border, side), box.border.top) or
+            !Renderer.sameFigurePreparationValue(@field(box.padding, side), pad)) return false;
+    }
+    const child = box.spans[0];
+    return staticInlineOrdinarySpan(child) and child.kind == .link and child.target.len != 0 and
+        child.text.len != 0 and child.flags.bold and !child.flags.italic and child.background == null and
+        child.inline_box_group == null and child.inline_style == null and child.tooltip == null and
+        child.explanation.len == 0 and child.target_fragment == null and child.provenance == .parsed and
+        child.generated_link == null and !child.generated_diagnostic;
+}
+
 fn inlineBoxWireMetricEqual(owner: Span, child: Span) bool {
     var child_flags = child.flags;
+    const bold_link = if (owner.inline_box_group) |box| staticSolidBoldLink(owner, box.*) else false;
+    if (bold_link) child_flags.bold = owner.flags.bold;
     if (owner.inline_box_group) |box| {
         // A square dotted baseline label uses the declaring font for its border
         // band and the native child's actual font for shaping and line metrics.
@@ -7147,7 +7173,7 @@ fn inlineBoxWireMetricEqual(owner: Span, child: Span) bool {
         Renderer.sameFigurePreparationValue(child.font_features, owner.font_features) and
         Renderer.sameFigurePreparationValue(child.font_family, owner.font_family) and std.mem.eql(u8, child.language, owner.language) and
         std.mem.eql(u8, child.classes, owner.classes) and child.role == owner.role and
-        Renderer.sameFigurePreparationValue(child.background, owner.background);
+        (bold_link or Renderer.sameFigurePreparationValue(child.background, owner.background));
 }
 /// Must be called on the final complete physical paragraph, again after joins
 /// or Document composition. A label's script alone does not prove its base.
@@ -13587,13 +13613,13 @@ pub const Renderer = struct {
         comptime static_decoration: bool, comptime rounded_decoration: bool, live_owner: ?[]const u8) Error!table_style_profile.InlineBoxResolution
     {
         return self.inlineBoxResolutionPhonosMode(tag, style, inherited, diagnostic, native_diagnostic,
-            source_diagnostic, profile_diagnostic, static_decoration, rounded_decoration, live_owner, false, null);
+            source_diagnostic, profile_diagnostic, static_decoration, rounded_decoration, live_owner, false, null, false);
     }
 
     fn inlineBoxResolutionPhonosMode(self: *Renderer, tag: syntax.Tag, style: Style, inherited: Style,
         diagnostic: ?*InlineBoxResolutionDiagnostic, native_diagnostic: ?*NativeInlineMotionDeclarationDiagnostic,
         source_diagnostic: ?*NativeSourceClassQueryDiagnostic, profile_diagnostic: ?*table_style_profile.InlineBoxSourceDiagnostic,
-        comptime static_decoration: bool, comptime rounded_decoration: bool, live_owner: ?[]const u8, comptime phonos: bool, shadow: ?*?table_style_profile.PhonosShadowSource) Error!table_style_profile.InlineBoxResolution
+        comptime static_decoration: bool, comptime rounded_decoration: bool, live_owner: ?[]const u8, comptime phonos: bool, shadow: ?*?table_style_profile.PhonosShadowSource, comptime solid_padded: bool) Error!table_style_profile.InlineBoxResolution
     {
         self.inline_box_direction_detail = .{};
         if (profile_diagnostic) |detail| detail.* = .none;
@@ -13701,12 +13727,14 @@ pub const Renderer = struct {
                             tags[0..complete.len], paint, profile_diagnostic, &self.inline_box_direction_detail);
                     }
                 };
+                if (solid_padded) break :selected profile.?.resolveSolidPaddedInlineDecorationIn(self.a, query_element, css, self.customParent(style), rtl, complete, profile_diagnostic, &self.inline_box_direction_detail);
                 if (phonos) break :selected profile.?.resolvePhonosInlineDecorationIn(self.a, query_element, css, self.customParent(style), rtl, complete, profile_diagnostic, &self.inline_box_direction_detail, shadow.?);
                 if (rounded_decoration) break :selected profile.?.resolveRoundedInlineDecorationIn(self.a, query_element, css, self.customParent(style), rtl, complete);
                 if (static_decoration) break :selected profile.?.resolveStaticInlineDecorationWithDirectionDiagnosticIn(self.a, query_element, css, self.customParent(style), rtl, complete, profile_diagnostic, &self.inline_box_direction_detail);
                 break :selected profile.?.resolveInlineBoxSourceDiagnosedIn(self.a, query_element, css,
                     self.customParent(style), rtl, self.inline_box_owner != null, complete, profile_diagnostic);
             }
+            if (solid_padded) break :selected profile.?.resolveSolidPaddedInlineDecorationIn(self.a, query_element, css, self.customParent(style), rtl, null, profile_diagnostic, &self.inline_box_direction_detail);
             if (phonos) break :selected profile.?.resolvePhonosInlineDecorationIn(self.a, query_element, css, self.customParent(style), rtl, null, profile_diagnostic, &self.inline_box_direction_detail, shadow.?);
                 if (rounded_decoration) break :selected profile.?.resolveRoundedInlineDecorationIn(self.a, query_element, css, self.customParent(style), rtl, null);
             if (static_decoration) break :selected profile.?.resolveStaticInlineDecorationWithDirectionDiagnosticIn(self.a, query_element, css, self.customParent(style), rtl, null, profile_diagnostic, &self.inline_box_direction_detail);
@@ -13719,6 +13747,7 @@ pub const Renderer = struct {
                 return .{ .unresolved = true };
             };
             defer self.a.free(declarations);
+            if (solid_padded) break :isolated table_style_profile.resolveSolidPaddedInlineDecorationWithAncestorsAlloc(self.a, css, self.customParent(style), rtl, declarations);
             if (rounded_decoration) break :isolated table_style_profile.resolveRoundedInlineDecorationWithAncestorsAlloc(self.a, css, self.customParent(style), rtl, declarations);
             if (static_decoration) break :isolated table_style_profile.resolveStaticInlineDecorationWithAncestorsAlloc(self.a, css, self.customParent(style), rtl, declarations);
             break :isolated table_style_profile.resolveInlineBoxWithAncestorsAlloc(self.a, css, self.customParent(style), rtl,
@@ -14830,8 +14859,8 @@ pub const Renderer = struct {
         return texts;
     }
 
-    fn staticInlineItalicLabel(self: *Renderer, tracked: MissingText, owner: syntax.Tag, pair: syntax.Pair,
-        style: Style) Error!bool
+    fn staticInlineEmphasisLabel(self: *Renderer, tracked: MissingText, owner: syntax.Tag, pair: syntax.Pair,
+        style: Style, bold_link: bool) Error!bool
     {
         const body = tracked.bytes[owner.end..pair.inner_end];
         if (!noLiParentSourceRange(tracked, body)) return false;
@@ -14841,10 +14870,18 @@ pub const Renderer = struct {
             if (self.staticListOriginal(tracked, tracked.bytes[offset..pair.end], true) == null) return false;
         }
         const child = syntax.tagAt(body, 0) orelse return false;
-        if (!child.is("i") or child.closing or child.self_closing or trim(child.attrs).len != 0) return false;
+        if (!child.is(if (bold_link) "b" else "i") or child.closing or child.self_closing or trim(child.attrs).len != 0) return false;
         const ends = syntax.matchingTag(body, child) orelse return false;
         if (ends.end != body.len) return false;
-        const label = body[child.end..ends.inner_end];
+        const content = body[child.end..ends.inner_end];
+        const label = if (bold_link) linked: {
+            var nodes: ir.InlineIterator = .{ .input = content, .renderer_boundaries = true };
+            const authored_link = nodes.next() orelse return false;
+            if (authored_link.kind != .link or !authored_link.link_has_pipe or authored_link.link_empty_label or nodes.cursor != content.len or authored_link.trail.len != 0 or
+                authored_link.link_label_restored_close or authored_link.target.len == 0 or (self.namespaceOfTarget(authored_link.target) orelse 0) != 0 or
+                std.mem.indexOfScalar(u8, authored_link.target, '#') != null) return false;
+            break :linked authored_link.text;
+        } else content;
         if (label.len == 0 or std.mem.indexOfAny(u8, label, "<>[]{}|&'\r\n") != null) return false;
         // No author declaration may introduce another box, override the
         // inherited cursor, or change how this child participates in the line.
@@ -15183,6 +15220,8 @@ pub const Renderer = struct {
         var phonos_shadow: ?table_style_profile.PhonosShadowSource = null;
         const nested_label = static_candidate and std.mem.indexOfScalar(u8, tracked.bytes[tag.end..pair.inner_end], '<') != null;
         const circle_source = if (nested_label and !linked_decoration) self.topEdgeCircleSource(tracked, at, tag, pair, effective) else null;
+        const bold_link_source = static_kind == .known and nested_label and !linked_decoration and phonos == null and
+            try self.staticInlineEmphasisLabel(tracked, tag, pair, effective, true);
         if (static_kind == .known and nested_label and !linked_decoration) {
             if (self.selectedPhonosBox(tracked, at, tag, pair)) |source| {
                 try self.typedPhonosBox(tracked.bytes[tag.end..pair.inner_end], source, effective, depth);
@@ -15190,7 +15229,7 @@ pub const Renderer = struct {
             }
         }
         if (static_candidate and ((nested_label and phonos == null and (rounded_action_candidate or
-            (circle_source == null and !try self.staticInlineItalicLabel(tracked, tag, pair, effective)))) or
+            (circle_source == null and !bold_link_source and !try self.staticInlineEmphasisLabel(tracked, tag, pair, effective, false)))) or
             effective.direction.len != 0 or effective.captured_direction != null or effective.superscript or effective.subscript or
             (!linked_decoration and (effective.kind != .text or effective.target.len != 0)))) {
             self.tracePresentationRejection("static_inline_box", "unsupported_source_scope", tracked.bytes, at, 0, error.UncompiledPresentation);
@@ -15198,7 +15237,10 @@ pub const Renderer = struct {
         }
         const pending = if (phonos) |selected|
             self.inlineBoxResolutionPhonosMode(tag, effective, inherited, &geometry_reason, &native_reason,
-                &source_reason, &profile_reason, true, true, selected.decoration_source.?, true, &phonos_shadow)
+                &source_reason, &profile_reason, true, true, selected.decoration_source.?, true, &phonos_shadow, false)
+        else if (bold_link_source)
+            self.inlineBoxResolutionPhonosMode(tag, effective, inherited, &geometry_reason, &native_reason,
+                &source_reason, &profile_reason, true, false, null, false, null, true)
         else if (rounded_action_candidate)
             self.inlineBoxResolutionMode(tag, effective, inherited, &geometry_reason, &native_reason, &source_reason, &profile_reason, true, true, null)
         else if (static_candidate)
@@ -15335,6 +15377,9 @@ pub const Renderer = struct {
             declaring_style.font_family = family;
         }
         var child_style = declaring_style;
+        // Background is painted by the declaring box, not inherited by its
+        // separately bold child. Child declarations still undergo source checks.
+        if (bold_link_source) child_style.background = null;
         const inherited_action = (effective.kind == .link or effective.kind == .external_link) and effective.target.len != 0;
         if (inherited_action) {
             child_style.kind = .text; child_style.target = ""; child_style.link_paint = null;
@@ -15365,7 +15410,7 @@ pub const Renderer = struct {
             for (self.spans.items, 0..) |span, i| {
                 const nested_circle = circle_source != null and i == 1 and fixedCircleLeaf(span) != null;
                 const phonos_child = phonos != null and self.spans.items.len == 1 and presentation_types.validInlineBoxPhonosChild(span);
-                if (box.static_decoration and !phonos_child and (span.kind != .text or span.target.len != 0 or span.image != null))
+                if (box.static_decoration and !phonos_child and !bold_link_source and (span.kind != .text or span.target.len != 0 or span.image != null))
                     return error.UncompiledPresentation;
                 if ((!phonos_child and !presentation_types.validRubyBodyChild(span)) or span.ruby != null or span.inline_padding_group != null or
                     span.inline_action_group != null or (span.inline_box_group != null and !nested_circle) or presentation_types.spanHasClippedAbsolute(span) or span.pending_figure != null or span.pending_container != null or
@@ -15412,7 +15457,9 @@ pub const Renderer = struct {
             if (!topEdgeWithCircle(emitted, group.*) or !std.mem.eql(u8, children[0].text, texts[0]) or
                 !std.mem.eql(u8, fixedCircleLeaf(children[1]).?.text, texts[1]) or !std.mem.eql(u8, children[2].text, texts[2]))
                 return error.UncompiledPresentation;
-        } else if (nested_label and phonos == null and !staticDottedTextLabel(emitted, group.*) and !staticDashedLinkLabel(emitted, group.*)) return error.UncompiledPresentation;
+        } else if (nested_label and phonos == null and !staticDottedTextLabel(emitted, group.*) and !staticDashedLinkLabel(emitted, group.*) and
+            !(bold_link_source and staticSolidBoldLink(emitted, group.*))) return error.UncompiledPresentation;
+        if (bold_link_source and !staticSolidBoldLink(emitted, group.*)) return error.UncompiledPresentation;
         if (emitted.inline_box_group != group or emitted.kind != effective.kind or emitted.font_size_unknown) { self.tracePresentationRejection("inline_box", "emitted_group", tracked.bytes, at, 0, error.UncompiledPresentation); return error.UncompiledPresentation; }
         if (emitted.target.ptr != effective.target.ptr or emitted.target.len != effective.target.len) { self.tracePresentationRejection("inline_box", "emitted_target", tracked.bytes, at, 0, error.UncompiledPresentation); return error.UncompiledPresentation; }
         if (box.static_decoration) for (children) |child| {
@@ -144959,4 +145006,77 @@ test "EL p869 strong LTR dashed labels preserve ordinary Syriac siblings and bas
     child[0].text = "κλασική συριακή"; spans[3] = before[3];
     box.border.bottom = .{ .solid = .{ .width = .{ .unit = .px, .value = 1 }, .color = .{ .rgb = "#dddddd" } } };
     try std.testing.expectError(error.UncompiledPresentation, validateInlineBoxParagraph(&spans));
+}
+
+test "EL p869 solid padded source box retains separate bold link font action and codec" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    const opening = "<span class='notheme' style='background:#f8f8f8;border:1px solid #eeeeee;padding:3px;'>";
+    // Generic static-decoration callers retain their previous zero-padding gate.
+    const owner_css = "background:#f8f8f8;border:1px solid #eeeeee;padding:3px;";
+    const legacy = try table_style_profile.resolveStaticInlineDecorationWithAncestorsAlloc(a, owner_css, .{ .complete = true }, false, &.{owner_css});
+    try std.testing.expect(legacy.unresolved);
+    const selected = try table_style_profile.resolveSolidPaddedInlineDecorationWithAncestorsAlloc(a, owner_css, .{ .complete = true }, false, &.{owner_css});
+    std.debug.print("SOLID_BOX_CONTROL legacy={any} selected={any} static={any}\n", .{ legacy.unresolved, selected.unresolved, selected.static_decoration });
+    try std.testing.expect(!selected.unresolved and selected.static_decoration);
+    for ([_][]const u8{
+        "background:#f8f8f8;border:1px solid #eeeeee;padding:3px 4px;",
+        "background:#f8f8f8;border:1px solid #eeeeee;padding:3px;transform:translateX(1px)",
+        "background:#f8f8f8;border:1px solid #eeeeee;padding:3px;border-radius:2px",
+        "border:1px solid #eeeeee;padding:3px;",
+    }) |bad_css| {
+        const bad = try table_style_profile.resolveSolidPaddedInlineDecorationWithAncestorsAlloc(a, bad_css, .{ .complete = true }, false, &.{bad_css});
+        std.debug.print("SOLID_BOX_CONTROL refusal={any} css={s}\n", .{ bad.unresolved, bad_css });
+        try std.testing.expect(bad.unresolved);
+    }
+    // Literal descendant recovered from Πρότυπο:κλ p885004/r7361297.
+    // This local compiler control does not replace the full actual Writer run.
+    for ([_][]const u8{ "'''[[αρσενικός|αρσενικός]]'''", "<b>[[αρσενικός|αρσενικός]]</b>" }) |body| {
+        const source = try std.mem.concat(a, u8, &.{ "before ", opening, body, "</span> after" });
+        var renderer: Renderer = .{ .a = a, .context = .{} };
+        const blocks = try renderer.renderBody(source);
+        std.debug.print("SOLID_BOX_CONTROL rendered body={s} blocks={d}\n", .{ body, blocks.len });
+        try std.testing.expectEqual(@as(usize, 1), blocks.len);
+        var boxes: usize = 0;
+        for (blocks[0].spans) |owner| if (owner.inline_box_group) |box| {
+            boxes += 1;
+            try std.testing.expect(staticSolidBoldLink(owner, box.*));
+            try std.testing.expect(!owner.flags.bold and !owner.flags.italic and owner.target.len == 0);
+            try std.testing.expectEqualStrings("#f8f8f8", owner.background.?);
+            try std.testing.expect(box.atomic == null and box.radius == null and box.overlays.len == 0);
+            inline for (.{ "top", "right", "bottom", "left" }) |side| {
+                try std.testing.expectEqualDeep(presentation_types.StyleLength{ .unit = .px, .value = 3 }, @field(box.padding, side));
+                const stroke = @field(box.border, side).solid;
+                try std.testing.expectEqualDeep(presentation_types.StyleLength{ .unit = .px, .value = 1 }, stroke.width);
+                try std.testing.expectEqualStrings("#eeeeee", stroke.color.rgb);
+            }
+            const child = box.spans[0];
+            try std.testing.expect(child.flags.bold and !child.flags.italic and child.kind == .link and child.background == null);
+            try std.testing.expectEqualStrings("αρσενικός", child.text);
+            try std.testing.expectEqualStrings("αρσενικός", child.target);
+        };
+        try std.testing.expectEqual(@as(usize, 1), boxes);
+        const stored = try FormattingScopeTest.encode(a, &renderer, blocks);
+        const codec = @import("blob_encoder").presentation_codec;
+        const bytes = try codec.encodeAlloc(a, stored);
+        const decoded = try codec.decodeAlloc(a, bytes, "formatting scope", .language, .{ .heading = "English", .code = "en" });
+        try std.testing.expectEqualDeep(stored, decoded);
+        try std.testing.expectEqualSlices(u8, bytes, try codec.encodeAlloc(a, decoded));
+    }
+    for ([_][]const u8{
+        "<b>[[αρσενικός|αρσενικός]]</b> tail", "<b>[[a|one]][[b|two]]</b>",
+        "<b style='font-size:200%'>[[a|one]]</b>", "<b>[[a#part|one]]</b>",
+        "<b>[[File:x|one]]</b>", "<b>[[a|<i>one</i>]]</b>", "<b>[[a|one<br>two]]</b>",
+        "<b>[[a|אב]]</b>", "<b>[[a| one]]</b>", "<b>[[a|one ]]</b>",
+    }) |body| {
+        const source = try std.mem.concat(a, u8, &.{ opening, body, "</span>" });
+        var renderer: Renderer = .{ .a = a, .context = .{} };
+        try std.testing.expectError(error.UncompiledPresentation, renderer.renderBody(source));
+    }
+    for ([_][]const u8{ "b{display:block}", "b{transform:translateX(1px)}", "b{background:red}" }) |css| {
+        var profile = try table_style_profile.parseAlloc(a, css); defer profile.deinit();
+        var renderer: Renderer = .{ .a = a, .context = .{ .table_styles = &profile, .text_paint_styles = &profile } };
+        try std.testing.expectError(error.UncompiledPresentation,
+            renderer.renderBody(opening ++ "<b>[[αρσενικός|αρσενικός]]</b></span>"));
+    }
 }

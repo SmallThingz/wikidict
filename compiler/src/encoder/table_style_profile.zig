@@ -11482,14 +11482,14 @@ pub const Profile = struct {
         css: []const u8, environment: CustomEnvironment, rtl: bool,
         source_declarations: ?[]const []const u8, diagnostic: ?*InlineBoxSourceDiagnostic) !InlineBoxResolution
     {
-        return self.resolveStaticInlineDecorationModeIn(a, element, css, environment, rtl, source_declarations, false, diagnostic, null);
+        return self.resolveStaticInlineDecorationModeIn(a, element, css, environment, rtl, source_declarations, false, diagnostic, null, false);
     }
 
     pub fn resolveRoundedInlineDecorationIn(self: *const Profile, a: std.mem.Allocator, element: *const TextElement,
         css: []const u8, environment: CustomEnvironment, rtl: bool,
         source_declarations: ?[]const []const u8) !InlineBoxResolution
     {
-        return self.resolveStaticInlineDecorationModeIn(a, element, css, environment, rtl, source_declarations, true, null, null);
+        return self.resolveStaticInlineDecorationModeIn(a, element, css, environment, rtl, source_declarations, true, null, null, false);
     }
 
     pub fn resolveSourceHelpCircleIn(self: *const Profile, a: std.mem.Allocator, element: *const TextElement,
@@ -11522,13 +11522,23 @@ pub const Profile = struct {
         source_declarations: ?[]const []const u8, diagnostic: ?*InlineBoxSourceDiagnostic,
         direction_detail: ?*StaticInlineDirectionDiagnostic) !InlineBoxResolution
     {
-        return self.resolveStaticInlineDecorationModeIn(a, element, css, environment, rtl, source_declarations, false, diagnostic, direction_detail);
+        return self.resolveStaticInlineDecorationModeIn(a, element, css, environment, rtl, source_declarations, false, diagnostic, direction_detail, false);
+    }
+
+    // Only the Renderer with a proved ordinary solid padded source shape uses this mode.
+    pub fn resolveSolidPaddedInlineDecorationIn(self: *const Profile, a: std.mem.Allocator,
+        element: *const TextElement, css: []const u8, environment: CustomEnvironment, rtl: bool,
+        chain: ?[]const []const u8, diagnostic: ?*InlineBoxSourceDiagnostic,
+        direction_detail: ?*StaticInlineDirectionDiagnostic) !InlineBoxResolution
+    {
+        return self.resolveStaticInlineDecorationModeIn(a, element, css, environment, rtl,
+            chain, false, diagnostic, direction_detail, true);
     }
 
     fn resolveStaticInlineDecorationModeIn(self: *const Profile, a: std.mem.Allocator, element: *const TextElement,
         css: []const u8, environment: CustomEnvironment, rtl: bool,
         source_declarations: ?[]const []const u8, comptime rounded_decoration: bool, diagnostic: ?*InlineBoxSourceDiagnostic,
-        direction_detail: ?*StaticInlineDirectionDiagnostic) !InlineBoxResolution
+        direction_detail: ?*StaticInlineDirectionDiagnostic, comptime solid_padded: bool) !InlineBoxResolution
     {
         if (diagnostic) |sink| sink.* = .none;
         if (direction_detail) |sink| sink.* = .{};
@@ -11544,7 +11554,7 @@ pub const Profile = struct {
         if (!try staticInlineDirectionDefaultsDiagnosedAlloc(a, self, chain, inlineBoxSourceAbsence(element), direction_detail)) {
             inlineBoxSourceRejected(diagnostic, .static_direction_defaults_rejected); return .{ .unresolved = true };
         }
-        return self.resolveInlineBoxSourceModeIn(a, element, css, environment, rtl, false, source_declarations, diagnostic, true, rounded_decoration, false, null);
+        return self.resolveInlineBoxSourcePhonosModeIn(a, element, css, environment, rtl, false, source_declarations, diagnostic, true, rounded_decoration, false, null, false, null, solid_padded);
     }
 
     pub fn relativeImageLayoutIn(self: *const Profile, a: std.mem.Allocator, element: *const TextElement,
@@ -11569,7 +11579,7 @@ pub const Profile = struct {
         comptime static_decoration: bool, comptime rounded_decoration: bool, comptime image_relative: bool, image_absence: ?InlineImageSourceAbsence) !InlineBoxResolution
     {
         return self.resolveInlineBoxSourcePhonosModeIn(a, element, css, environment, rtl, within_box,
-            source_declarations, diagnostic, static_decoration, rounded_decoration, image_relative, image_absence, false, null);
+            source_declarations, diagnostic, static_decoration, rounded_decoration, image_relative, image_absence, false, null, false);
     }
 
     // Source-backed entry. Authenticated owner binding is supplied by
@@ -11595,13 +11605,13 @@ pub const Profile = struct {
             inlineBoxSourceRejected(diagnostic, .static_direction_defaults_rejected); return .{ .unresolved = true };
         }
         return self.resolveInlineBoxSourcePhonosModeIn(a, element, css, environment, rtl, false,
-            chain, diagnostic, true, true, false, null, true, shadow);
+            chain, diagnostic, true, true, false, null, true, shadow, false);
     }
 
     fn resolveInlineBoxSourcePhonosModeIn(self: *const Profile, a: std.mem.Allocator, element: *const TextElement,
         css: []const u8, environment: CustomEnvironment, rtl: bool, within_box: bool,
         source_declarations: ?[]const []const u8, diagnostic: ?*InlineBoxSourceDiagnostic,
-        comptime static_decoration: bool, comptime rounded_decoration: bool, comptime image_relative: bool, image_absence: ?InlineImageSourceAbsence, comptime phonos: bool, shadow: ?*?PhonosShadowSource) !InlineBoxResolution
+        comptime static_decoration: bool, comptime rounded_decoration: bool, comptime image_relative: bool, image_absence: ?InlineImageSourceAbsence, comptime phonos: bool, shadow: ?*?PhonosShadowSource, comptime solid_padded: bool) !InlineBoxResolution
     {
         if (diagnostic) |sink| sink.* = .none;
         if (css.len > max_css_bytes) {
@@ -11626,7 +11636,7 @@ pub const Profile = struct {
         if (image_relative and !try observedInlineBoxPropertiesComplete(a, declarations.items, environment)) {
             inlineBoxSourceRejected(diagnostic, .own_geometry_unresolved); return .{ .unresolved = true };
         }
-        const result = try inlineBoxDeclarationsPhonosModeIn(a, declarations.items, environment, rtl, within_box, image_relative, static_decoration, rounded_decoration, false, phonos, shadow);
+        const result = try inlineBoxDeclarationsPhonosModeIn(a, declarations.items, environment, rtl, within_box, image_relative, static_decoration, rounded_decoration, false, phonos, shadow, solid_padded);
         if (result.unresolved) {
             inlineBoxSourceRejected(diagnostic, .own_geometry_unresolved); return result;
         }
@@ -40025,12 +40035,13 @@ fn inlineBoxDeclarationsIn(a: std.mem.Allocator, declarations: []const ObservedF
     rtl: bool, within_box: bool, comptime image_relative: bool, comptime static_decoration: bool, comptime rounded_decoration: bool, comptime observed_help: bool) !InlineBoxResolution
 {
     return inlineBoxDeclarationsPhonosModeIn(a, declarations, environment, rtl, within_box,
-        image_relative, static_decoration, rounded_decoration, observed_help, false, null);
+        image_relative, static_decoration, rounded_decoration, observed_help, false, null, false);
 }
 
 fn inlineBoxDeclarationsPhonosModeIn(a: std.mem.Allocator, declarations: []const ObservedFigureDeclaration, environment: CustomEnvironment,
-    rtl: bool, within_box: bool, comptime image_relative: bool, comptime static_decoration: bool, comptime rounded_decoration: bool, comptime observed_help: bool, comptime phonos: bool, shadow_out: ?*?PhonosShadowSource) !InlineBoxResolution
+    rtl: bool, within_box: bool, comptime image_relative: bool, comptime static_decoration: bool, comptime rounded_decoration: bool, comptime observed_help: bool, comptime phonos: bool, shadow_out: ?*?PhonosShadowSource, comptime solid_padded: bool) !InlineBoxResolution
 {
+    if (solid_padded and (!static_decoration or rounded_decoration or image_relative or observed_help or phonos or within_box or rtl)) return .{ .unresolved = true };
     if (phonos and (!static_decoration or !rounded_decoration or image_relative or observed_help or
         within_box or rtl or shadow_out == null)) return .{ .unresolved = true };
 
@@ -40071,9 +40082,19 @@ fn inlineBoxDeclarationsPhonosModeIn(a: std.mem.Allocator, declarations: []const
         @field(result.padding, side) = edge.length;
     }
     result.border = (try inlineBoxBorders(a, declarations, environment, static_decoration and !rounded_decoration, observed_help)) orelse return .{ .unresolved = true };
+    if (solid_padded) {
+        const pad = result.padding.top;
+        if (result.cursor != null or !roundedInlineBoxEdgesEqual(result.border) or
+            result.border.top.solid.width.unit != .px or result.border.top.solid.width.value <= 0 or
+            pad.unit != .px or pad.value <= 0) return .{ .unresolved = true };
+        inline for (.{ "right", "bottom", "left" }) |side|
+            if (!std.meta.eql(@field(result.padding, side), pad)) return .{ .unresolved = true };
+        const fill = try observedFigureColor(a, declarations, "background-color", environment, null, null);
+        if (fill.unresolved or fill.value == null or fill.value.?.kind != .rgb) return .{ .unresolved = true };
+    }
     if (static_decoration) {
         inline for (.{ "top", "right", "bottom", "left" }) |side|
-            if (!phonos and (!rounded_decoration or std.mem.eql(u8, side, "top") or std.mem.eql(u8, side, "bottom")) and
+            if (!solid_padded and !phonos and (!rounded_decoration or std.mem.eql(u8, side, "top") or std.mem.eql(u8, side, "bottom")) and
                 @field(result.padding, side).value != 0) return .{ .unresolved = true };
         result.static_decoration = true;
     }
@@ -40168,7 +40189,7 @@ fn inlineBoxDeclarationsPhonosModeIn(a: std.mem.Allocator, declarations: []const
         if (!image_relative) {
             if (result.position == .relative) {
                 if (@field(result.insets, side) != null) return .{ .unresolved = true };
-            } else if (!rounded_decoration and @field(result.padding, side).value != 0) return .{ .unresolved = true };
+            } else if (!rounded_decoration and !solid_padded and @field(result.padding, side).value != 0) return .{ .unresolved = true };
         }
     }
     if (result.position == .absolute and ((result.insets.left == null and result.insets.right == null) or
@@ -40486,17 +40507,23 @@ pub fn staticInlineDecorationCandidateAlloc(a: std.mem.Allocator, css: []const u
 pub fn resolveStaticInlineDecorationWithAncestorsAlloc(a: std.mem.Allocator, css: []const u8,
     environment: CustomEnvironment, rtl: bool, current_first_css: []const []const u8) !InlineBoxResolution
 {
-    return resolveStaticInlineDecorationWithAncestorsModeAlloc(a, css, environment, rtl, current_first_css, false);
+    return resolveStaticInlineDecorationWithAncestorsModeAlloc(a, css, environment, rtl, current_first_css, false, false);
 }
 
 pub fn resolveRoundedInlineDecorationWithAncestorsAlloc(a: std.mem.Allocator, css: []const u8,
     environment: CustomEnvironment, rtl: bool, current_first_css: []const []const u8) !InlineBoxResolution
 {
-    return resolveStaticInlineDecorationWithAncestorsModeAlloc(a, css, environment, rtl, current_first_css, true);
+    return resolveStaticInlineDecorationWithAncestorsModeAlloc(a, css, environment, rtl, current_first_css, true, false);
+}
+
+pub fn resolveSolidPaddedInlineDecorationWithAncestorsAlloc(a: std.mem.Allocator, css: []const u8,
+    environment: CustomEnvironment, rtl: bool, current_first_css: []const []const u8) !InlineBoxResolution
+{
+    return resolveStaticInlineDecorationWithAncestorsModeAlloc(a, css, environment, rtl, current_first_css, false, true);
 }
 
 fn resolveStaticInlineDecorationWithAncestorsModeAlloc(a: std.mem.Allocator, css: []const u8,
-    environment: CustomEnvironment, rtl: bool, current_first_css: []const []const u8, comptime rounded_decoration: bool) !InlineBoxResolution
+    environment: CustomEnvironment, rtl: bool, current_first_css: []const []const u8, comptime rounded_decoration: bool, comptime solid_padded: bool) !InlineBoxResolution
 {
     if (css.len > max_css_bytes or current_first_css.len == 0 or current_first_css.len > 64 or
         !std.mem.eql(u8, current_first_css[0], css)) return .{ .unresolved = true };
@@ -40505,7 +40532,7 @@ fn resolveStaticInlineDecorationWithAncestorsModeAlloc(a: std.mem.Allocator, css
     try appendObservedFigureDeclarations(a, &declarations, css,
         .{ .inline_style = true, .order = max_rules * 1024 }, false, false, null, 0);
     if (rtl or !try staticInlineDirectionDefaultsAlloc(a, null, current_first_css)) return .{ .unresolved = true };
-    const result = try inlineBoxDeclarationsIn(a, declarations.items, environment, rtl, false, false, true, rounded_decoration, false);
+    const result = try inlineBoxDeclarationsPhonosModeIn(a, declarations.items, environment, rtl, false, false, true, rounded_decoration, false, false, null, solid_padded);
     if (result.unresolved or !try inlineBoxAncestorDefaultsAlloc(a, css, environment, current_first_css, false))
         return .{ .unresolved = true };
     return result;

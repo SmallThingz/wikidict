@@ -14292,6 +14292,163 @@ private slots:
         bad = edge; bad.insert("inline_box_group", shape); QVERIFY_EXCEPTION_THROWN(CompiledContent::inlineBoxGroup(bad), std::exception);
     }
 
+    void solidPaddedBoldLinkKeepsSourceFontsWrappingAndInactiveEdges() {
+        const auto text = [](QString value) { return QJsonObject{{"kind", "text"}, {"text", value},
+            {"trail", ""}, {"target", ""}}; };
+        const auto px = [](double n) { return QJsonObject{{"unit", "px"}, {"value", n}}; };
+        const QJsonObject edge{{"solid", QJsonObject{{"width", px(1)}, {"color", QJsonObject{{"rgb", "#eeeeee"}}}}}};
+        const auto ownerFor = [&](QString label) {
+            auto child = text(label); child.insert("kind", "link"); child.insert("target", QStringLiteral("αρσενικός"));
+            child.insert("bold", true);
+            auto owner = text({}); owner.insert("background", "#f8f8f8");
+            owner.insert("inline_box_group", QJsonObject{
+                {"padding", QJsonObject{{"top", px(3)}, {"right", px(3)}, {"bottom", px(3)}, {"left", px(3)}}},
+                {"border", QJsonObject{{"top", edge}, {"right", edge}, {"bottom", edge}, {"left", edge}}},
+                {"overlays", QJsonArray{}}, {"spans", QJsonArray{child}}});
+            return owner;
+        };
+        const QString authentic = QStringLiteral("αρσενικός");
+        const QString longLabel = (authentic + " ").repeated(48).trimmed(); // Synthetic wrapping control.
+        const QString href = "dict:" + QString::fromLatin1(QUrl::toPercentEncoding(authentic));
+        MainWindow window{QString()}; window.resize(640, 700); window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(!window.loading_, 30000);
+        window.readingPointSize_ = 12;
+        window.readingPaneAction_->trigger(); QTRY_VERIFY(window.reading_->isVisible());
+        for (const QString &label : {authentic, longLabel}) {
+            const auto owner = ownerFor(label);
+            QCompiledInlineBox::SourceRangeRecipe recipe;
+            QVERIFY(QCompiledInlineBox::solidBoldLink(owner));
+            QVERIFY(QCompiledInlineBox::sourceRangeRecipe(owner, &recipe));
+            QCOMPARE(recipe.owners.size(), 1); QCOMPARE(recipe.leaves.size(), 1); QCOMPARE(recipe.text, label);
+            const auto blocks = QJsonArray{QJsonObject{{"kind", "paragraph"},
+                {"spans", QJsonArray{text("Before "), owner, text(" After")}}}};
+            for (const int width : {640, 420, 800}) {
+                window.resize(width, 700); QCoreApplication::processEvents();
+                QVERIFY(composeReadingBlocks(window, blocks));
+                auto *doc = window.reading_->document(); doc->documentLayout()->documentSize();
+                QCOMPARE(doc->documentLayout()->property("_wikidictParagraphBoxLayoutError").toInt(), 0);
+                const auto range = doc->find(label); QVERIFY(!range.isNull()); QCOMPARE(range.selectedText(), label);
+                const int start = range.selectionStart(), end = range.selectionEnd();
+                QCompiledInlineBox::Box root;
+                const auto raw = range.charFormat().property(QCompiledInlineBox::Property);
+                QVERIFY(QCompiledInlineBox::parse(raw, &root)); QVERIFY(root.sourceRanges);
+                QCOMPARE(root.first, start); QCOMPARE(root.last, end); QCOMPARE(root.source, label);
+                QVERIFY(!root.font.bold()); QVERIFY(root.sourceRanges->leafFonts.first().bold());
+                QVERIFY(!root.identity.contains("childAction") && !root.identity.contains("action"));
+                QCOMPARE(root.sourceRanges->nodes.size(), 1);
+                for (int side = 0; side < 4; ++side) {
+                    QCOMPARE(root.padding[side], 3.0); QCOMPARE(root.widths[side], 1.0);
+                    QCOMPARE(root.colors[side], QColor("#eeeeee"));
+                }
+                QCOMPARE(root.identity.value("background").value<QColor>(), QColor("#f8f8f8"));
+                QSet<int> lines; QList<int> lineCharacters;
+                for (int pos = start; pos < end; ++pos) {
+                    const auto location = LogicalFlow::position(doc, pos);
+                    QCOMPARE(location.status, LogicalFlow::Status::Handled);
+                    const int line = location.values.value("lineNumber").toInt();
+                    if (!lines.contains(line) && !label.at(pos - start).isSpace()) {
+                        lineCharacters.append(pos - start); lines.insert(line);
+                    }
+                    QTextCursor character(doc); character.setPosition(pos); character.setPosition(pos + 1, QTextCursor::KeepAnchor);
+                    QCOMPARE(character.selectedText(), label.mid(pos - start, 1));
+                    QVERIFY(character.charFormat().font().bold()); QCOMPARE(character.charFormat().anchorHref(), href);
+                    QVERIFY(character.charFormat().objectType() == QTextFormat::NoObject);
+                }
+                if (label == longLabel) QVERIFY(lines.size() > 1);
+                for (const int neighbor : {start - 1, end}) {
+                    const auto location = LogicalFlow::position(doc, neighbor);
+                    QVERIFY(location.status != LogicalFlow::Status::Refused);
+                    QTextCursor character(doc); character.setPosition(neighbor); character.setPosition(neighbor + 1, QTextCursor::KeepAnchor);
+                    QVERIFY(character.charFormat().anchorHref().isEmpty());
+                }
+                const auto *device = doc->documentLayout()->paintDevice();
+                const QFont declaring = device ? QFont(root.font, device) : root.font;
+                const QFontMetricsF fm(declaring, device); const qreal unit = QCompiledInline::deviceScale(declaring);
+                const auto location = LogicalFlow::position(doc, start);
+                const qreal x = location.values.value("cursorRect").toRectF().left();
+                const qreal baseline = location.values.value("lineBaseline").toReal();
+                auto *accessible = QAccessible::queryAccessibleInterface(window.reading_);
+                QVERIFY(accessible && accessible->textInterface());
+                auto *ax = accessible->textInterface();
+                const auto spoken = ax->text(0, -1); QCOMPARE(spoken.count(label), 1);
+                const int spokenAt = spoken.indexOf(label); QVERIFY(spokenAt >= 0);
+                // Check real hits on every wrapped line, including where a
+                // preceding slice's vertical padding may overlap this content.
+                for (const int offset : lineCharacters) {
+                    QTextCursor glyph(doc); glyph.setPosition(start + offset);
+                    glyph.setPosition(start + offset + 1, QTextCursor::KeepAnchor);
+                    window.reading_->setTextCursor(glyph); window.reading_->ensureCursorVisible();
+                    const QRect screen = ax->characterRect(spokenAt + offset); QVERIFY(!screen.isEmpty());
+                    const QPoint point = window.reading_->viewport()->mapFromGlobal(screen.center());
+                    QVERIFY(window.reading_->viewport()->rect().contains(point));
+                    QCOMPARE(window.reading_->anchorAt(point), href);
+                }
+                if (label == authentic) {
+                    QCOMPARE(lines.size(), 1);
+                    const auto after = LogicalFlow::position(doc, end);
+                    QCOMPARE(after.status, LogicalFlow::Status::Handled);
+                    const qreal right = after.values.value("cursorRect").toRectF().left();
+                    QCompiledInlineBox::Slice geometry;
+                    QVERIFY(QCompiledInlineBox::slice(root, x, right, baseline, unit, device, true, true, &geometry));
+                    QVERIFY(qAbs(geometry.content.left() - geometry.padding.left() - 3 * unit) < .125);
+                    QVERIFY(qAbs(geometry.padding.right() - geometry.content.right() - 3 * unit) < .125);
+                    QVERIFY(qAbs(geometry.content.top() - geometry.padding.top() - 3 * unit) < .125);
+                    QVERIFY(qAbs(geometry.padding.bottom() - geometry.content.bottom() - 3 * unit) < .125);
+                    const qreal middleX = geometry.content.center().x(), middleY = geometry.content.center().y();
+                    const QPointF pads[] = {
+                        {geometry.content.left() - 1.5 * unit, middleY},
+                        {geometry.content.right() + 1.5 * unit, middleY},
+                        {middleX, baseline - fm.ascent() - 1.5 * unit},
+                        {middleX, baseline + fm.descent() + 1.5 * unit}};
+                    const QPointF borders[] = {
+                        {geometry.border.left() + .5 * unit, middleY},
+                        {geometry.border.right() - .5 * unit, middleY},
+                        {middleX, geometry.border.top() + .5 * unit},
+                        {middleX, geometry.border.bottom() - .5 * unit}};
+                    const int zoom = 4;
+                    const QSize size = doc->documentLayout()->documentSize().toSize() + QSize(1, 1);
+                    QImage image(size * zoom, QImage::Format_ARGB32_Premultiplied); image.fill(Qt::white);
+                    { QPainter painter(&image); painter.scale(zoom, zoom); doc->drawContents(&painter); }
+                    QTextCursor glyph(doc); glyph.setPosition(start); glyph.setPosition(start + 1, QTextCursor::KeepAnchor);
+                    window.reading_->setTextCursor(glyph); window.reading_->ensureCursorVisible();
+                    for (const auto point : pads) {
+                        const QPoint pixel(qFloor(point.x() * zoom), qFloor(point.y() * zoom));
+                        QVERIFY(image.rect().contains(pixel)); QCOMPARE(image.pixelColor(pixel), QColor("#f8f8f8"));
+                        const QPoint viewport = (point - QPointF(window.reading_->horizontalScrollBar()->value(),
+                            window.reading_->verticalScrollBar()->value())).toPoint();
+                        QVERIFY(window.reading_->viewport()->rect().contains(viewport));
+                        QVERIFY(window.reading_->anchorAt(viewport).isEmpty());
+                    }
+                    for (const auto point : borders) {
+                        const QPoint pixel(qFloor(point.x() * zoom), qFloor(point.y() * zoom));
+                        QVERIFY(image.rect().contains(pixel)); QCOMPARE(image.pixelColor(pixel), QColor("#eeeeee"));
+                    }
+                }
+                // Replayed source ranges must reject lost font custody.
+                auto stale = raw.toMap(); auto packet = stale.value("sourceTree").toMap();
+                packet.insert("leafFonts", QVariantList{}); stale.insert("sourceTree", packet);
+                QVERIFY(!QCompiledInlineBox::parse(stale, nullptr));
+            }
+        }
+        auto *doc = window.reading_->document(); doc->setLayoutEnabled(false);
+        const auto capability = doc->documentLayout()->property("_wikidictInlineBoxSolidBoldLinkCapability");
+        QVERIFY(capability.isValid()); doc->documentLayout()->setProperty("_wikidictInlineBoxSolidBoldLinkCapability", QVariant());
+        QVERIFY_EXCEPTION_THROWN(window.spansHtml({ownerFor(authentic)}), std::exception);
+        doc->documentLayout()->setProperty("_wikidictInlineBoxSolidBoldLinkCapability", capability); doc->setLayoutEnabled(true);
+        for (int which = 0; which < 6; ++which) {
+            auto bad = ownerFor(authentic); auto group = bad.value("inline_box_group").toObject();
+            auto child = group.value("spans").toArray().first().toObject();
+            if (which == 0) child.insert("bold", false);
+            if (which == 1) child.insert("background", "#ffffff");
+            if (which == 2) child.insert("target_fragment", "Noun");
+            if (which == 3) child.insert("direction", "rtl");
+            if (which == 4) { auto padding = group.value("padding").toObject(); padding.insert("top", px(4)); group.insert("padding", padding); }
+            if (which == 5) group.insert("radius", px(2));
+            group.insert("spans", QJsonArray{child}); bad.insert("inline_box_group", group);
+            QVERIFY(!QCompiledInlineBox::solidBoldLink(bad)); QVERIFY(!QCompiledInlineBox::sourceRangeRecipe(bad));
+        }
+    }
+
     void ordinarySourceTreeInstallsMeasuredOwnersAndOriginalLeafActions() {
         const auto text = [](const QString &value) {
             return QJsonObject{{"kind", "text"}, {"text", value}, {"trail", ""}, {"target", ""}, {"font_scale", .8}};
