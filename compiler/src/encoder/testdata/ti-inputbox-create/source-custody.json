@@ -1,0 +1,209 @@
+{
+  "schema": "wikidict.ti-inputbox-create-source96.v1",
+  "status": "SOURCE_ONLY_UNRUN",
+  "frozen": {
+    "status": "AUTHENTIC_CURRENT_TI_HOMEPAGE_DATA_ONLY",
+    "seal": {
+      "path": "/dev/shm/wikidict-parent-ti-composed-native01/published-greeting62/tiwiktionary/20261001/complete.json",
+      "bytes": 17482,
+      "sha256": "fb52a0446955b1af160548271278dc92c2f862a3feb2e0bbde0e7e07a97b02c9"
+    },
+    "original_archive": {
+      "path": "/dev/shm/wikidict-parent-ti-composed-native01/downloads/tiwiktionary/20261001/tiwiktionary-20261001-pages-meta-current.xml.bz2",
+      "bytes": 288424,
+      "sha256": "e9076025af3a6f64c700546c58bfd8ae8a1f7481d62f1eed27b06f52b32faf0c"
+    },
+    "original_archive_sha1": "2fd23e76555520022717f377a20e0d896871dbfb",
+    "page_index": {
+      "path": "/dev/shm/wikidict-parent-ti-composed-native01/rich-expander/page-index.tsv",
+      "bytes": 160904,
+      "sha256": "de1e35efadb7aa963eb946f4f8c3c3f9f3b3a135b049e58f077e544c7a9d9d63"
+    },
+    "member": {
+      "path": "/dev/shm/wikidict-parent-ti-composed-native01/published-greeting62/tiwiktionary/20261001/languages/1372a3810da5224a8d1007de41ff5f9bc16030f824f09ed65e954e00a1ade1a6.wikblb.xz",
+      "bytes": 5672,
+      "sha256": "e077ccc279313745ddb22b1879696508b9416913afd0c03290c0a699ba9cd5da"
+    },
+    "article": {
+      "title": "መበገሲ ገጽ",
+      "page": 1634,
+      "revision": 9392,
+      "namespace": 0,
+      "model": "wikitext",
+      "index": {
+        "ordinal": 84,
+        "offset": 12247,
+        "bytes": 137,
+        "sha256": "b88d041d840ee6b2be5da8a70889d53ee08079549061538853312cc408f04e65",
+        "row": "1\t25449\t11363\tመበገሲ ገጽ\t\t1634\t9392\t2025-02-07T03:23:24Z\tKelly zhrm\twikitext\t0\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t11291\n"
+      },
+      "record": {
+        "code": "",
+        "language": "Unclassified",
+        "ordinal": 5,
+        "offset": 3121,
+        "bytes": 39914,
+        "sha256": "4560cb7f8b63069f71b55bff88be75b74952a9b72e966c98ccfa82b34b1f2eed",
+        "member": "languages/1372a3810da5224a8d1007de41ff5f9bc16030f824f09ed65e954e00a1ade1a6.wikblb.xz"
+      }
+    },
+    "original": {
+      "path": "/dev/shm/euler-babua-r31-web01/ti-homepage94/original.wikitext",
+      "bytes": 11291,
+      "sha256": "f40916f5bcbe4ef0dcebbad10777a8a6337976e0c87c9b94b80caedf1687fb1c"
+    },
+    "payload": {
+      "path": "/dev/shm/euler-babua-r31-web01/ti-homepage94/payload.dpr",
+      "bytes": 39914,
+      "sha256": "4560cb7f8b63069f71b55bff88be75b74952a9b72e966c98ccfa82b34b1f2eed"
+    },
+    "fallback_report": {
+      "path": "/dev/shm/wikidict-parent-ti-composed-native01/published-greeting62/tiwiktionary/20261001/fallback-pages.jsonl",
+      "bytes": 3397,
+      "sha256": "78bc1aa1afe0c4c0e49510ab1241fb04f64083cc38cbfde3815a7cdf018cfd51"
+    },
+    "fallback_row": {
+      "namespace": 0,
+      "title": "መበገሲ ገጽ",
+      "reasons": [
+        "unsupported_element",
+        "missing_template",
+        "missing_language_heading"
+      ]
+    },
+    "unsupported_element_rows": [
+      {
+        "namespace": 0,
+        "title": "መበገሲ ገጽ",
+        "reasons": [
+          "unsupported_element",
+          "missing_template",
+          "missing_language_heading"
+        ]
+      }
+    ]
+  },
+  "current_observation": {
+    "url": "https://ti.wiktionary.org/w/index.php?oldid=9392",
+    "path": "/dev/shm/euler-babua-r31-web01/ti-homepage94/authority95/oldid9392.body",
+    "bytes": 156147,
+    "sha256": "e049f2498bd535c11a21fafb4edd68380258fb608b0991e29151ed91bcf02f8a",
+    "form": {
+      "form": {
+        "name": "createbox",
+        "class": "createbox mw-inputbox-form",
+        "action": "/w/index.php",
+        "method": "get"
+      },
+      "inputs": [
+        {
+          "type": "hidden",
+          "value": "edit",
+          "name": "action"
+        },
+        {
+          "name": "title",
+          "class": "mw-inputbox-input mw-inputbox-createbox cdx-text-input__input",
+          "placeholder": "",
+          "required": "",
+          "size": "50",
+          "dir": "ltr"
+        },
+        {
+          "type": "submit",
+          "name": "create",
+          "value": "ገጽ ፍጠር",
+          "class": "cdx-button cdx-button--action-progressive cdx-button--weight-primary"
+        }
+      ]
+    }
+  },
+  "deployment": {
+    "path": "/dev/shm/euler-babua-r31-web01/ti-homepage94/authority95/deployment.body",
+    "bytes": 77658,
+    "sha256": "8469289f2494b84b63821719949f5e3bfe6a24ced56cedd5984b5f7bb07f8f8d",
+    "core": "254d63631a948d3b0cdc0cb4646fe1e886703410",
+    "inputbox": "9b088c52a224add90c86f60d37130e2c9f27c97a"
+  },
+  "message": {
+    "path": "/dev/shm/euler-babua-r31-web01/ti-homepage94/authority95/current-message.json",
+    "bytes": 153,
+    "sha256": "e1c103ee78b2cd85e8c7c1cdbe8d1dd2ad14fc3c91ee694fe9f798f28cd79b1b",
+    "name": "inputbox-createarticle",
+    "language": "ti",
+    "value": "ገጽ ፍጠር"
+  },
+  "original_sources": [
+    {
+      "path": "/dev/shm/euler-babua-r31-web01/ti-homepage94/authority95/InputBox-extension.json",
+      "bytes": 1327,
+      "sha256": "675a824c5269f6dab65d1a3fca1cff66ef46748ce1cc194d62f271bb17b79dd5"
+    },
+    {
+      "path": "/dev/shm/euler-babua-r31-web01/ti-homepage94/authority95/InputBox-includes-InputBoxHooks.php",
+      "bytes": 4189,
+      "sha256": "588ab29f8d8789502350533706911d6077f556f2d702d4e5e622815bc61040cb"
+    },
+    {
+      "path": "/dev/shm/euler-babua-r31-web01/ti-homepage94/authority95/InputBox-includes-InputBox.php",
+      "bytes": 25715,
+      "sha256": "b92d81a0bdf9db42a1a51b7ca8dcffc9510aa0a3ee6c33ba4be012100b3ca205"
+    },
+    {
+      "path": "/dev/shm/euler-babua-r31-web01/ti-homepage94/authority95/InputBox-resources-ext.inputBox.js",
+      "bytes": 1284,
+      "sha256": "d8d8300817e41ddebd540a80f5e7b2b81fd07cb88baabe6403e487c79b30530e"
+    },
+    {
+      "path": "/dev/shm/euler-babua-r31-web01/ti-homepage94/authority95/InputBox-i18n-ti.json",
+      "bytes": 103,
+      "sha256": "9878557623b37135c4ac17b397fede8f1bf4e08753672a098d4ede6fb7115c36"
+    },
+    {
+      "path": "/dev/shm/euler-babua-r31-web01/ti-homepage94/authority95/InputBox-i18n-en.json",
+      "bytes": 621,
+      "sha256": "845e478e583491729b9311c733abfb2292f21c5d7840e2a3bd635631fd730904"
+    },
+    {
+      "path": "/dev/shm/euler-babua-r31-web01/ti-homepage94/authority95/InputBox-styles.less",
+      "bytes": 1179,
+      "sha256": "b9f32b176c5034ab58a36c299807a59fb85cfd389a13c4e429cf46a6154271a1"
+    },
+    {
+      "path": "/dev/shm/euler-babua-r31-web01/ti-homepage94/authority95/core-Html.php",
+      "bytes": 40866,
+      "sha256": "d63263225f0c226cfbed24fb9839f3c942e0e076ac24e9da229b0e0fc3461e6d"
+    }
+  ],
+  "historical_web_fixture": {
+    "path": "desktop/web/page-creation-fixtures.mjs",
+    "response_sha256": "36a80b03a0dedb025139224ce9eac4023020ec23933502093713c86ba676272b",
+    "same_response": false
+  },
+  "normalized_control": {
+    "action_url": "https://ti.wiktionary.org/w/index.php",
+    "button_label": "ገጽ ፍጠር",
+    "size_chars": 50,
+    "title_label": null,
+    "placeholder": "",
+    "background": null,
+    "required": true,
+    "direction": "ltr"
+  },
+  "fixture_pins": {
+    "original.wikitext": {
+      "bytes": 11291,
+      "sha256": "f40916f5bcbe4ef0dcebbad10777a8a6337976e0c87c9b94b80caedf1687fb1c"
+    },
+    "interwiki-map.tsv": {
+      "bytes": 40760,
+      "sha256": "bd181d48b81257e253ae8dfd82aec8ff0f3a9e4d2b2a6a661cfb952b7da9ab86"
+    },
+    "table-links.tsv": {
+      "bytes": 8842,
+      "sha256": "a6c79ae166556dd26d64eba64fdcf249b98e894ce93e14897f0b86847701f80d"
+    }
+  },
+  "scope": "Known current source semantics for a frozen original. GET editor navigation only, no edit/save rights. No generic InputBox aliases/options, no language attribution, no historic deployment parity or Worker execution credit.",
+  "controls": "Original compiler input and explicitly synthetic missing-statistics response. Existing sealed record is source/table custody only, not a manufactured Worker response."
+}

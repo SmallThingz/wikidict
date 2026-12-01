@@ -514,6 +514,7 @@ fn observePreScopesSourceAlloc(a: A, title: []const u8, source: []const u8, sour
             .content_conversion = reference_context.content_conversion,
             .display_title_precedence = reference_context.display_title_precedence,
             .normal_title_defaults = reference_context.normal_title_defaults,
+            .inputbox_create = reference_context.inputbox_create,
             .container_disclosures = reference_context.container_disclosures,
             .local_link_targets = reference_context.local_link_targets,
             .body_link_continuations = reference_context.body_link_continuations,
@@ -734,6 +735,7 @@ fn validateSpansFlat(a: A, spans: []const compiler.Span, report: ?*Fallbacks) !v
     // The explicit parameter exception revalidates its complete borrowed source token.
     for (spans, 0..) |span, index| {
         const location: RejectedFieldCapture.Location = .{ .field = .image_file, .span_start = index, .span_end = index + 1, .span_kind = span.kind, .provenance = span.provenance };
+        if (span.inputbox_create != null and !types.validSpanInputBoxCreate(span)) return error.UncompiledPresentation;
         if (span.pending_container != null) {
             if (report) |fallback| fallback.unsupported_element = true;
             return error.UncompiledPresentation;
@@ -780,7 +782,7 @@ fn validateSpansFlat(a: A, spans: []const compiler.Span, report: ?*Fallbacks) !v
     defer parsed.deinit(a);
     var run_start: usize = 0;
     for (spans, 0..) |span, index| {
-        if (span.provenance != .parsed or span.image != null) {
+        if (span.provenance != .parsed or span.image != null or span.inputbox_create != null) {
             try validateField(parsed.items, report, .{ .field = .parsed_display_run, .span_start = run_start, .span_end = index, .span_kind = if (index == run_start + 1) spans[run_start].kind else null, .provenance = .parsed });
             parsed.clearRetainingCapacity();
             run_start = index + 1;
@@ -814,7 +816,7 @@ fn displayTitleFormattingOnly(values: []const compiler.Span) !bool {
     const Context = struct {
         allowed: bool = true,
         fn spans(self: *@This(), items: []const compiler.Span) !void {
-            for (items) |span| if (span.image != null or span.kind != .text or span.self_link) {
+            for (items) |span| if (span.image != null or span.inputbox_create != null or span.kind != .text or span.self_link) {
                 self.allowed = false;
             };
         }
@@ -835,7 +837,7 @@ fn validateRubyParsedRuns(a: A, values: []const compiler.Span, report: ?*Fallbac
             self.parsed.clearRetainingCapacity();
         }
         fn emit(self: *@This(), span: compiler.Span) !void {
-            if (span.provenance != .parsed or span.image != null) {
+            if (span.provenance != .parsed or span.image != null or span.inputbox_create != null) {
                 try self.flush();
             } else if (span.kind == .line_break) {
                 try self.parsed.append(self.allocator, '\n');
@@ -1803,6 +1805,7 @@ fn workAllocWithMissingFragmentsIn(a: A, title: []const u8, language: []const u8
             .content_conversion = reference_context.content_conversion,
             .display_title_precedence = reference_context.display_title_precedence,
             .normal_title_defaults = reference_context.normal_title_defaults,
+            .inputbox_create = reference_context.inputbox_create,
             .container_disclosures = reference_context.container_disclosures,
             .local_link_targets = reference_context.local_link_targets,
             .body_link_continuations = reference_context.body_link_continuations,
@@ -1911,6 +1914,7 @@ fn workWithHeadingOffsetsAllocIn(a: A, title: []const u8, language: []const u8, 
     }
     renderer.context.display_title_precedence = reference_context.display_title_precedence;
     renderer.context.normal_title_defaults = reference_context.normal_title_defaults;
+    renderer.context.inputbox_create = reference_context.inputbox_create;
     renderer.context.citations = reference_context.citations;
     renderer.context.container_disclosures = reference_context.container_disclosures;
     renderer.context.notice_icon_alignment = reference_context.notice_icon_alignment;
