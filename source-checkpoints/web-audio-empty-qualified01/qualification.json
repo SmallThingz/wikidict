@@ -1,0 +1,733 @@
+{
+  "candidate_patch": {
+    "bytes": 8626,
+    "sha256": "0bbbdd6e382efe77559d56cb56d89e8dc38b270bf448e23645b2e4fb3d0f7f97"
+  },
+  "controller": {
+    "exit": 0,
+    "root": "/workspace/wikidict/.tmp/parent-web-audio-empty01",
+    "session_id": 97035
+  },
+  "files": [
+    {
+      "path": "desktop/web/renderer.js",
+      "post": {
+        "bytes": 130323,
+        "sha256": "ccb1ffec24bd8a7c7ae1633fd77a058df604beab652d425f5153ac5d1242cb0f"
+      },
+      "pre": {
+        "bytes": 130270,
+        "sha256": "c73582f9181078a2f3aaa46cfb7c00952f0b69709dde1ea38aff52edba4ddff7"
+      }
+    },
+    {
+      "path": "desktop/web/audio-transport.browser.test.mjs",
+      "post": {
+        "bytes": 16681,
+        "sha256": "76107ffa5000d4ba6303c07b41f86b81e3d5b894770fd976a7433de51a843302"
+      },
+      "pre": {
+        "bytes": 9796,
+        "sha256": "1e80c3ccb2e3db96b487e8f9041b75528e372a1bf3a47e033f7b23fc79b4faf2"
+      }
+    }
+  ],
+  "manifest": {
+    "bytes": 120311,
+    "path": "/workspace/wikidict/.tmp/parent-web-audio-empty01/manifest.json",
+    "sha256": "4e44aab7e97fa904f6afd950746a6c10262b31705d502103fb5be31f2879874e"
+  },
+  "post_controller_observation": {
+    "bytecode_empty": true,
+    "lock_identity": [
+      27,
+      150677
+    ],
+    "ram_empty": true,
+    "startup_lock_reacquired_and_released": true
+  },
+  "receipts": {
+    "admission.json": {
+      "pin": {
+        "bytes": 553,
+        "sha256": "b06b9d1c170b76cd96695a3def3e0924f85893bb723b7bac092c592f56415a03"
+      },
+      "value": {
+        "controller_pid": 2063750,
+        "lock_held": true,
+        "manifest_sha256": "4e44aab7e97fa904f6afd950746a6c10262b31705d502103fb5be31f2879874e",
+        "profile": {
+          "cpus": 1,
+          "hard_ram": 201326592,
+          "node_seconds": 150,
+          "open_files": 1024,
+          "own_growth": 1048576,
+          "peer_growth": 8388608,
+          "pss": 1073741824,
+          "queue_seconds": 60,
+          "reserve": 536870912,
+          "source_cap": 16777216,
+          "stage_seconds": 180,
+          "tasks": 176,
+          "tmpfs": 134217728,
+          "total_seconds": 480
+        },
+        "sample": {
+          "cpus": [
+            0,
+            1,
+            2
+          ],
+          "disk": 548028416,
+          "host": 8808374272,
+          "memory": 6373695488,
+          "psi": null,
+          "tasks": null
+        }
+      }
+    },
+    "closure-baseline.json": {
+      "pin": {
+        "bytes": 248,
+        "sha256": "c33481f4f4dee612022cc837a307782d69bcb2a3bb7ac5998c5f70b9d75fb9e8"
+      },
+      "value": {
+        "errors": [],
+        "handles": [
+          {
+            "exit": 0,
+            "pid": 2063753,
+            "start": 59248993
+          },
+          {
+            "exit": 0,
+            "pid": 2063754,
+            "start": 59249012
+          }
+        ],
+        "no_launch": false,
+        "proved": true,
+        "provider_cleanup_complete": true,
+        "returned_handles_reaped": true,
+        "tree_empty": true
+      }
+    },
+    "closure-fixed.json": {
+      "pin": {
+        "bytes": 248,
+        "sha256": "b1372175e28b92819fe45d5dbe01ebf429af630c48b8fc0d7286b2fa8d2a9cc5"
+      },
+      "value": {
+        "errors": [],
+        "handles": [
+          {
+            "exit": 0,
+            "pid": 2063888,
+            "start": 59249686
+          },
+          {
+            "exit": 0,
+            "pid": 2063889,
+            "start": 59249705
+          }
+        ],
+        "no_launch": false,
+        "proved": true,
+        "provider_cleanup_complete": true,
+        "returned_handles_reaped": true,
+        "tree_empty": true
+      }
+    },
+    "guard-baseline.json": {
+      "pin": {
+        "bytes": 5062,
+        "sha256": "3a2a0e1729b0a434b2480a063763f73d47e2ba74f9cca4d951cb8bffcfb1f760"
+      },
+      "value": {
+        "address_space_limit_bytes": "unlimited",
+        "admission_refused": false,
+        "aggregate_limit": "sampled best effort, not kernel hard cap",
+        "child_exit_status": 0,
+        "child_nice": 0,
+        "child_pid": 2063754,
+        "child_start_time_ticks": 59249012,
+        "cleanup_complete": true,
+        "cleanup_scope": "watchdog_owned_processes",
+        "cpus": [
+          0
+        ],
+        "deadline_monotonic": 592669.938940963,
+        "disk_floor_bytes": 536870912,
+        "disk_limit": "sampled free-space reserve; expansion and concurrent writes are not bounded",
+        "disk_sample_interval_seconds": 0.2,
+        "disk_space": [
+          {
+            "available_bytes": 548007936,
+            "device": 27,
+            "minimum_available_bytes": 548007936,
+            "path": "/workspace/wikidict"
+          }
+        ],
+        "elapsed_seconds": 6.390020653954707,
+        "expected_child_nice": 0,
+        "guardian_cpu": 0,
+        "guardian_exit_status": 0,
+        "guardian_pid": 2063753,
+        "guardian_report": "/workspace/wikidict/.tmp/parent-web-audio-empty01/guard-baseline-guardian.json",
+        "guardian_start_time_ticks": 59248993,
+        "inherited_nice": 0,
+        "last_pss_sample_elapsed_seconds": 5.352895207004622,
+        "last_pss_sample_trigger": "new_owned_identity",
+        "max_cpus": 1,
+        "max_open_files": 1024,
+        "max_tasks": 176,
+        "memory_limit_bytes": 1073741824,
+        "memory_sampling_policy": "periodic PSS plus immediate new-owned-identity sample; no hard cap or unchanged detection latency",
+        "memory_swap_accounting": "existing resident PSS arithmetic; swap exclusion unchanged",
+        "mode": "watchdog",
+        "ownership_sample_interval_seconds": 0.2,
+        "peak_child_pss_bytes": 413618176,
+        "peak_pss_bytes": 446696448,
+        "peak_pss_observation": {
+          "elapsed_seconds": 5.353224472957663,
+          "processes": [
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063750,
+              "pid": 2063754,
+              "pss_bytes": 354304,
+              "role": "child_tree",
+              "rss_bytes": 1048576,
+              "start_time_ticks": 59249012,
+              "tasks": 1
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063754,
+              "pid": 2063755,
+              "pss_bytes": 31801344,
+              "role": "child_tree",
+              "rss_bytes": 35151872,
+              "start_time_ticks": 59249159,
+              "tasks": 1
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063755,
+              "pid": 2063756,
+              "pss_bytes": 121448448,
+              "role": "child_tree",
+              "rss_bytes": 123043840,
+              "start_time_ticks": 59249335,
+              "tasks": 11
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063756,
+              "pid": 2063768,
+              "pss_bytes": 22106112,
+              "role": "child_tree",
+              "rss_bytes": 22040576,
+              "start_time_ticks": 59249377,
+              "tasks": 5
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063756,
+              "pid": 2063773,
+              "pss_bytes": 89174016,
+              "role": "child_tree",
+              "rss_bytes": 128471040,
+              "start_time_ticks": 59249390,
+              "tasks": 33
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063750,
+              "pid": 2063775,
+              "pss_bytes": 867328,
+              "role": "child_tree",
+              "rss_bytes": 1966080,
+              "start_time_ticks": 59249399,
+              "tasks": 2
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063773,
+              "pid": 2063778,
+              "pss_bytes": 16288768,
+              "role": "child_tree",
+              "rss_bytes": 52166656,
+              "start_time_ticks": 59249399,
+              "tasks": 1
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063773,
+              "pid": 2063779,
+              "pss_bytes": 11765760,
+              "role": "child_tree",
+              "rss_bytes": 52166656,
+              "start_time_ticks": 59249399,
+              "tasks": 1
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063750,
+              "pid": 2063780,
+              "pss_bytes": 710656,
+              "role": "child_tree",
+              "rss_bytes": 1572864,
+              "start_time_ticks": 59249399,
+              "tasks": 1
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063778,
+              "pid": 2063802,
+              "pss_bytes": 25477120,
+              "role": "child_tree",
+              "rss_bytes": 40943616,
+              "start_time_ticks": 59249455,
+              "tasks": 15
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063773,
+              "pid": 2063803,
+              "pss_bytes": 28801024,
+              "role": "child_tree",
+              "rss_bytes": 61865984,
+              "start_time_ticks": 59249456,
+              "tasks": 11
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063779,
+              "pid": 2063811,
+              "pss_bytes": 5902336,
+              "role": "child_tree",
+              "rss_bytes": 22953984,
+              "start_time_ticks": 59249467,
+              "tasks": 10
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063779,
+              "pid": 2063849,
+              "pss_bytes": 26719232,
+              "role": "child_tree",
+              "rss_bytes": 55988224,
+              "start_time_ticks": 59249490,
+              "tasks": 14
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063779,
+              "pid": 2063860,
+              "pss_bytes": 12352512,
+              "role": "child_tree",
+              "rss_bytes": 35131392,
+              "start_time_ticks": 59249497,
+              "tasks": 11
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063779,
+              "pid": 2063861,
+              "pss_bytes": 19849216,
+              "role": "child_tree",
+              "rss_bytes": 48394240,
+              "start_time_ticks": 59249498,
+              "tasks": 11
+            },
+            {
+              "accounting": "smaps_rollup",
+              "pid": 2063750,
+              "pss_bytes": 18465792,
+              "role": "supervisor",
+              "rss_bytes": 22003712,
+              "start_time_ticks": 59248876,
+              "tasks": 1
+            },
+            {
+              "accounting": "smaps_rollup",
+              "pid": 2063753,
+              "pss_bytes": 14612480,
+              "role": "guardian",
+              "rss_bytes": 18104320,
+              "start_time_ticks": 59248993,
+              "tasks": 1
+            }
+          ],
+          "pss_bytes": 446696448,
+          "rss_bytes": 723013632,
+          "sample_finished_unix": 1796098421.1843507,
+          "sequential_sample": true,
+          "tasks": 130
+        },
+        "peak_rss_bytes": 763834368,
+        "peak_tasks": 131,
+        "peak_watchdog_overhead_pss_bytes": 33560576,
+        "pss_sample_age_seconds": 0.9074043850414455,
+        "pss_sample_interval_seconds": 1.0,
+        "pss_samples": 9,
+        "requested_child_nice": null,
+        "requested_max_open_files": 1024,
+        "runtime_started": true,
+        "termination_reason": "child_exit",
+        "wall_seconds": 180
+      }
+    },
+    "guard-fixed.json": {
+      "pin": {
+        "bytes": 5232,
+        "sha256": "eeed09110b6ce9911ac75290c973e6d1e0eb8f3fabdbefc2e3f7c92e01b4b121"
+      },
+      "value": {
+        "address_space_limit_bytes": "unlimited",
+        "admission_refused": false,
+        "aggregate_limit": "sampled best effort, not kernel hard cap",
+        "child_exit_status": 0,
+        "child_nice": 0,
+        "child_pid": 2063889,
+        "child_start_time_ticks": 59249705,
+        "cleanup_complete": true,
+        "cleanup_scope": "watchdog_owned_processes",
+        "cpus": [
+          0
+        ],
+        "deadline_monotonic": 592676.866012546,
+        "disk_floor_bytes": 536870912,
+        "disk_limit": "sampled free-space reserve; expansion and concurrent writes are not bounded",
+        "disk_sample_interval_seconds": 0.2,
+        "disk_space": [
+          {
+            "available_bytes": 547987456,
+            "device": 27,
+            "minimum_available_bytes": 547987456,
+            "path": "/workspace/wikidict"
+          }
+        ],
+        "elapsed_seconds": 8.710118534974754,
+        "expected_child_nice": 0,
+        "guardian_cpu": 0,
+        "guardian_exit_status": 0,
+        "guardian_pid": 2063888,
+        "guardian_report": "/workspace/wikidict/.tmp/parent-web-audio-empty01/guard-fixed-guardian.json",
+        "guardian_start_time_ticks": 59249686,
+        "inherited_nice": 0,
+        "last_pss_sample_elapsed_seconds": 8.360839089029469,
+        "last_pss_sample_trigger": "interval",
+        "max_cpus": 1,
+        "max_open_files": 1024,
+        "max_tasks": 176,
+        "memory_limit_bytes": 1073741824,
+        "memory_sampling_policy": "periodic PSS plus immediate new-owned-identity sample; no hard cap or unchanged detection latency",
+        "memory_swap_accounting": "existing resident PSS arithmetic; swap exclusion unchanged",
+        "mode": "watchdog",
+        "ownership_sample_interval_seconds": 0.2,
+        "peak_child_pss_bytes": 529915904,
+        "peak_pss_bytes": 563488768,
+        "peak_pss_observation": {
+          "elapsed_seconds": 6.635452646994963,
+          "processes": [
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063750,
+              "pid": 2063889,
+              "pss_bytes": 357376,
+              "role": "child_tree",
+              "rss_bytes": 1048576,
+              "start_time_ticks": 59249705,
+              "tasks": 1
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063889,
+              "pid": 2063890,
+              "pss_bytes": 31732736,
+              "role": "child_tree",
+              "rss_bytes": 35090432,
+              "start_time_ticks": 59249854,
+              "tasks": 1
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063890,
+              "pid": 2063891,
+              "pss_bytes": 136177664,
+              "role": "child_tree",
+              "rss_bytes": 137842688,
+              "start_time_ticks": 59250040,
+              "tasks": 11
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063891,
+              "pid": 2063903,
+              "pss_bytes": 22212608,
+              "role": "child_tree",
+              "rss_bytes": 22171648,
+              "start_time_ticks": 59250086,
+              "tasks": 4
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063891,
+              "pid": 2063906,
+              "pss_bytes": 92311552,
+              "role": "child_tree",
+              "rss_bytes": 136884224,
+              "start_time_ticks": 59250096,
+              "tasks": 37
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063750,
+              "pid": 2063908,
+              "pss_bytes": 866304,
+              "role": "child_tree",
+              "rss_bytes": 1966080,
+              "start_time_ticks": 59250101,
+              "tasks": 2
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063750,
+              "pid": 2063910,
+              "pss_bytes": 709632,
+              "role": "child_tree",
+              "rss_bytes": 1572864,
+              "start_time_ticks": 59250101,
+              "tasks": 1
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063906,
+              "pid": 2063913,
+              "pss_bytes": 14714880,
+              "role": "child_tree",
+              "rss_bytes": 52166656,
+              "start_time_ticks": 59250102,
+              "tasks": 1
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063906,
+              "pid": 2063914,
+              "pss_bytes": 10195968,
+              "role": "child_tree",
+              "rss_bytes": 52166656,
+              "start_time_ticks": 59250102,
+              "tasks": 1
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063913,
+              "pid": 2063935,
+              "pss_bytes": 32416768,
+              "role": "child_tree",
+              "rss_bytes": 51470336,
+              "start_time_ticks": 59250149,
+              "tasks": 15
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063906,
+              "pid": 2063940,
+              "pss_bytes": 27406336,
+              "role": "child_tree",
+              "rss_bytes": 62390272,
+              "start_time_ticks": 59250150,
+              "tasks": 11
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063914,
+              "pid": 2063953,
+              "pss_bytes": 6044672,
+              "role": "child_tree",
+              "rss_bytes": 23490560,
+              "start_time_ticks": 59250157,
+              "tasks": 10
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063914,
+              "pid": 2063987,
+              "pss_bytes": 59973632,
+              "role": "child_tree",
+              "rss_bytes": 95739904,
+              "start_time_ticks": 59250174,
+              "tasks": 15
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063914,
+              "pid": 2063996,
+              "pss_bytes": 12339200,
+              "role": "child_tree",
+              "rss_bytes": 35401728,
+              "start_time_ticks": 59250180,
+              "tasks": 11
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063914,
+              "pid": 2064000,
+              "pss_bytes": 58259456,
+              "role": "child_tree",
+              "rss_bytes": 97837056,
+              "start_time_ticks": 59250181,
+              "tasks": 15
+            },
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2063906,
+              "pid": 2064028,
+              "pss_bytes": 24197120,
+              "role": "child_tree",
+              "rss_bytes": 56885248,
+              "start_time_ticks": 59250335,
+              "tasks": 10
+            },
+            {
+              "accounting": "smaps_rollup",
+              "pid": 2063750,
+              "pss_bytes": 18500608,
+              "role": "supervisor",
+              "rss_bytes": 22048768,
+              "start_time_ticks": 59248876,
+              "tasks": 1
+            },
+            {
+              "accounting": "smaps_rollup",
+              "pid": 2063888,
+              "pss_bytes": 15072256,
+              "role": "guardian",
+              "rss_bytes": 18571264,
+              "start_time_ticks": 59249686,
+              "tasks": 1
+            }
+          ],
+          "pss_bytes": 563488768,
+          "rss_bytes": 904744960,
+          "sample_finished_unix": 1796098429.3936503,
+          "sequential_sample": true,
+          "tasks": 148
+        },
+        "peak_rss_bytes": 914395136,
+        "peak_tasks": 149,
+        "peak_watchdog_overhead_pss_bytes": 34805760,
+        "pss_sample_age_seconds": 0.2284069829620421,
+        "pss_sample_interval_seconds": 1.0,
+        "pss_samples": 12,
+        "requested_child_nice": null,
+        "requested_max_open_files": 1024,
+        "runtime_started": true,
+        "termination_reason": "child_exit",
+        "wall_seconds": 180
+      }
+    },
+    "release.json": {
+      "pin": {
+        "bytes": 194,
+        "sha256": "932ef2b8882bffb59416ead2541c1c223df98a360c4278172d2fd6ce3774e7e8"
+      },
+      "value": {
+        "admission_clearance": true,
+        "closed": true,
+        "deadline_met": true,
+        "errors": [],
+        "passed": true,
+        "physical_lock_released": true,
+        "status": "CLOSED",
+        "unlock_attempted": true,
+        "unlocked": true
+      }
+    },
+    "result-baseline.json": {
+      "pin": {
+        "bytes": 809,
+        "sha256": "1624ad9a9e7d37b7f347d7c065d2e974c559392c44b06da5f09e0baefe0a7a5c"
+      },
+      "value": {
+        "errors": [],
+        "exit": 1,
+        "log": "node:internal/modules/run_main:107\n    triggerUncaughtException(\n    ^\n\nAssertionError [ERR_ASSERTION]: tail\n\n0 !== 1\n\n    at verifyEmptyTransportOwners (file:///workspace/wikidict/desktop/web/audio-transport.browser.test.mjs:158:12)\n    at async runTransport (file:///workspace/wikidict/desktop/web/audio-transport.browser.test.mjs:211:5)\n    at async file:///workspace/wikidict/desktop/web/audio-transport.browser.test.mjs:298:47 {\n  generatedMessage: false,\n  code: 'ERR_ASSERTION',\n  actual: 0,\n  expected: 1,\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v24.22.3\n",
+        "log_bytes": 578,
+        "log_complete": true,
+        "log_sha256": "b66ec211a59a775ac3216f3145a2661fec8fe0abc07d12a6ffee694aa2c26493",
+        "mode": "baseline",
+        "pid": 2063756,
+        "reaped": true
+      }
+    },
+    "result-fixed.json": {
+      "pin": {
+        "bytes": 206,
+        "sha256": "13ee15c7d2d66b6187a6d1f475f9046d995d69247bdf62f6f45719ebb660e511"
+      },
+      "value": {
+        "errors": [],
+        "exit": 0,
+        "log": "",
+        "log_bytes": 0,
+        "log_complete": true,
+        "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "mode": "fixed",
+        "pid": 2063891,
+        "reaped": true
+      }
+    },
+    "terminal.json": {
+      "pin": {
+        "bytes": 441,
+        "sha256": "c38491925b184370456e7b5877b02467ef2f957348741746dba1a166dcb4f594"
+      },
+      "value": {
+        "errors": [],
+        "passed": true,
+        "process_closure_proved": true,
+        "stages": [
+          {
+            "child_exit_status": 0,
+            "cleanup_complete": true,
+            "failure": null,
+            "guard_exit": 0,
+            "guardian_exit_status": 0,
+            "mode": "baseline",
+            "returned_handles_reaped": true
+          },
+          {
+            "child_exit_status": 0,
+            "cleanup_complete": true,
+            "failure": null,
+            "guard_exit": 0,
+            "guardian_exit_status": 0,
+            "mode": "fixed",
+            "returned_handles_reaped": true
+          }
+        ],
+        "terminal_written_under_lock": true
+      }
+    }
+  },
+  "reviews": {
+    "product_and_controls": "Ohm SOURCE_REVIEW_ACCEPTED_UNRUN; exact named renderer/control postpins read; no source blockers",
+    "runner_closing": "Noether SOURCE_REVIEW_ACCEPTED_UNRUN;22266/a855ad6c7da9e6e8f7e23297beefb4d9ed0822047b5d031e4d5b94e58ceacdae; terminal readback failure prevents clearance and still closes FD"
+  },
+  "runner": {
+    "bytes": 22266,
+    "path": "/workspace/wikidict/.tmp/parent-web-audio-empty01/run.py",
+    "sha256": "a855ad6c7da9e6e8f7e23297beefb4d9ed0822047b5d031e4d5b94e58ceacdae"
+  },
+  "schema": "wikidict.web-empty-audio-owner.qualification.v1",
+  "scope": [
+    "Derived empty-label compiled-data fixtures; shared typed format explicitly accepts this carrier.",
+    "Actual retained Odia fixture bytes unchanged; original acquisition/retry/removal checks pass.",
+    "No compiler/Worker, Qt/Android, corpus failure or whole-publication credit."
+  ],
+  "status": "QUALIFIED_FOCUSED_BROWSER_CLOSED"
+}
