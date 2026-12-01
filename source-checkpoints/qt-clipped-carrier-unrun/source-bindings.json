@@ -1,0 +1,81 @@
+{
+  "base_commit": "f025496dd5a32765b4b82a7d3b6d6627dfa7c13b",
+  "canonical_applied": false,
+  "leaves": [
+    {
+      "base": {
+        "bytes": 539106,
+        "sha256": "dedac7e1e8bbae0bba98dce6921822251642201d2d4e58d101e55d47359d89db"
+      },
+      "path": "desktop/src/MainWindow.cpp",
+      "post": {
+        "bytes": 539187,
+        "sha256": "5d41fdc6c4a32aade7fdb2c9d1891714b2d8671884c3ee702e7a613a202c9c85"
+      },
+      "unique_forward_inverse": true
+    },
+    {
+      "base": {
+        "bytes": 3078997,
+        "sha256": "95a1a54394d30cfd11f1eb81d14d714150011a3a48f81ffd4fdb235fcbd4f622"
+      },
+      "path": "desktop/tests/MainWindowTest.cpp",
+      "post": {
+        "bytes": 3083579,
+        "sha256": "6e959496a177a3c48a4135ddf00681ca990ecc26ddf44f3d9d43a770fcb9993c"
+      },
+      "unique_forward_inverse": true
+    }
+  ],
+  "patch": {
+    "bytes": 5533,
+    "sha256": "c99d482d2605eaa0f29b9976137b56b85b06f6898fa48998ead922388ac5822a"
+  },
+  "schema": "wikidict.reviewed-source-candidate.v1",
+  "target_execution": 0,
+  "tests": "UNRUN",
+  "status": "SOURCE_REVIEW_ACCEPTED_UNRUN",
+  "ownership": {
+    "preparer": "Parent",
+    "reviewer": "Noether (product and initial controls), Ohm (final controls)",
+    "writer": "Parent"
+  },
+  "review": {
+    "product": "Source accepted",
+    "controls": "Noether improvements included; Ohm independently verified final patch pin and accepted controls; no target execution"
+  },
+  "verification": {
+    "patch_applicability": "git apply --check exit0",
+    "whole_source_unique_forward_inverse": true,
+    "canonical_sources_unchanged": true
+  },
+  "selector": "readerClippedTooltipOnlyParagraphKeepsOwnedText",
+  "source_contract": [
+    "renderer/src/format/presentation_types.zig:1337",
+    "desktop/src/CompiledClippedAbsolute.hpp:11",
+    "desktop/src/MainWindow.cpp:7191",
+    "desktop/src/MainWindow.cpp:7385"
+  ],
+  "fixture_scope": "Client-only supported HU clipped semantic shape, placed in an ordered table cell; no new producer-page or runtime failure claim",
+  "composition": {
+    "with": "qt-aligned-heading-unrun",
+    "posts": [
+      {
+        "both_orders_equal": true,
+        "path": "desktop/src/MainWindow.cpp",
+        "post": {
+          "bytes": 539272,
+          "sha256": "539ae7b314b6bf2e5b960a82ebf63d6b3cabb2c70c1c1c66613a00288ae3d55f"
+        }
+      },
+      {
+        "both_orders_equal": true,
+        "path": "desktop/tests/MainWindowTest.cpp",
+        "post": {
+          "bytes": 3087562,
+          "sha256": "289e02349d99be3e24ce5d69e23929804ae7a6af4855ee37e310b969697f7015"
+        }
+      }
+    ]
+  }
+}
