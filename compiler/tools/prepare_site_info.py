@@ -84,6 +84,16 @@ FJ_FIGURE_SCRIBUNTO = '950d27e5449c1197a4728ec7984441a2ec9cd0d8'
 FJ_FIGURE_DEFAULTS = ('20261001', '629fb2a0deeb31798acb2811cef0f75da8c984f6b00c83116dd3bfb2dfeb31e3')
 FJ_SITE_STATISTICS = ('20261001', '5c788a152cd399a1f55c8d4b32915260503360553a31a7cc45bd843f91ec033c')
 FJ_FIGURE_NAMESPACE = '754e3527169b7eeb2cbb7a55df940938da00130ab8a8dc9c0584e009e03104a5'
+# These two general/statistics observations use the same deployment. Its
+# API and Scribunto source files match the reviewed Fijian files.
+# The observation and namespace digests belong to each individual edition.
+GD_CHR_STATISTICS_CORE = '0166e5e0b2b36580c0e973edc627ca5436b8d51f'
+GD_CHR_SITE_STATISTICS = {
+    'gdwiktionary': ('gd', 'd8af562d8ac8eb418f7236af9d551071f09c18ef7737f4b1afedf525b864068f',
+                     '58c03ee3fb3576a76829bf8905184005495aa72fe085e03857471c5cb89fbf0c'),
+    'chrwiktionary': ('chr', 'b94531472b169c37e985ea36a4fc5b6d11e87c22c9fbca2d0088652bdfac7182',
+                      '283f71fd3348c3dc9d2b670f17963dc5dbf30b94d61eb325c8671a83b363137b'),
+}
 FIGURE_WMF5_CORE = '87f311882d8c84ec21e288d0bde8aa289df8dc56'
 FIGURE_WMF5_SCRIBUNTO = '25f7cdefa45a3b8417d7fa296f86b76537927f43'
 # Retained CSB response: current Figure defaults only, never main site-info.
@@ -172,7 +182,8 @@ def validate_producer_provenance(manifest):
 
 
 def source_pins(core):
-    if core in (WMF6_SITEINFO_CORE, SELECTED_JPEG_CORE, SD_FIGURE_CORE, ID_FIGURE_CORE, FJ_FIGURE_CORE):
+    if core in (WMF6_SITEINFO_CORE, SELECTED_JPEG_CORE, SD_FIGURE_CORE, ID_FIGURE_CORE, FJ_FIGURE_CORE,
+                GD_CHR_STATISTICS_CORE):
         return {**SOURCE_PINS, 'ApiQuerySiteinfo.php': WMF6_SITEINFO_API_SHA256}
     return SOURCE_PINS
 
@@ -226,6 +237,11 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
             or general.get('lang') != language or not reviewed_source(general.get('git-hash'), profile, wiki)):
         raise ValueError('Site-info edition/language/source mismatch')
     core = general.get('git-hash')
+    if core == GD_CHR_STATISTICS_CORE:
+        expected_language, digest, _ = GD_CHR_SITE_STATISTICS[wiki]
+        if (language != expected_language or date != '20261001' or raw_sha != digest
+                or set(result) != {'general', 'statistics'}):
+            raise ValueError('Unreviewed site statistics observation')
     if core == SEPTEMBER_EN_CORE and (date, raw_sha) != SEPTEMBER_EN_OBSERVATIONS[profile]:
         raise ValueError('Unreviewed September English site-info observation')
     if core == FJ_FIGURE_CORE:
@@ -317,13 +333,15 @@ def file_defaults_observation(core, wiki, profile=FIGURE_PROFILE):
 
 def reviewed_source(core, profile, wiki):
     return (core in CORE_PROFILES or core == WMF6_SITEINFO_CORE
+            or (core == GD_CHR_STATISTICS_CORE and profile == PROFILE
+                and isinstance(wiki, str) and wiki in GD_CHR_SITE_STATISTICS)
             or (core == FJ_FIGURE_CORE and wiki == 'fjwiktionary' and profile == PROFILE)
             or (core == SEPTEMBER_EN_CORE and wiki == 'enwiktionary' and profile in SEPTEMBER_EN_OBSERVATIONS)
             or (profile == FIGURE_PROFILE and file_defaults_observation(core, wiki) is not None))
 
 
 def scribunto_reference(core):
-    if core == FJ_FIGURE_CORE:
+    if core in (FJ_FIGURE_CORE, GD_CHR_STATISTICS_CORE):
         return FJ_FIGURE_SCRIBUNTO
     if core in (WMF6_SITEINFO_CORE, SELECTED_JPEG_CORE, SD_FIGURE_CORE, ID_FIGURE_CORE):
         return WMF6_SITEINFO_SCRIBUNTO
@@ -333,6 +351,9 @@ def scribunto_reference(core):
 
 def render(data, config, retrieved, raw_sha):
     result = response(data, config['wiki'], config['content_language'], config['profile'], raw_sha=raw_sha, date=config['date'])
+    if (result['general']['git-hash'] == GD_CHR_STATISTICS_CORE
+            and config['namespace_registry_sha256'] != GD_CHR_SITE_STATISTICS[config['wiki']][2]):
+        raise ValueError('Unreviewed site statistics namespace registry')
     if result['general']['git-hash'] == FJ_FIGURE_CORE and config['namespace_registry_sha256'] != FJ_FIGURE_NAMESPACE:
         raise ValueError('Unreviewed Fijian Figure namespace registry')
     if (config['wiki'] == 'sdwiktionary' and config['profile'] == FIGURE_PROFILE
@@ -628,6 +649,8 @@ def validate_snapshot(path, wiki=None, date=None, *, file_defaults=False):
         raise ValueError('Figure defaults are scoped to the separate Writer defaults input')
     defaults_only = (file_defaults_observation(manifest['core'], manifest['wiki'], manifest['profile']) is not None
                      or (manifest['core'] == SEPTEMBER_EN_CORE and manifest['profile'] == FIGURE_PROFILE))
+    if file_defaults and manifest['core'] == GD_CHR_STATISTICS_CORE:
+        raise ValueError('Site statistics do not contain file defaults')
     if file_defaults and manifest['core'] == FJ_FIGURE_CORE and manifest['profile'] != FIGURE_PROFILE:
         raise ValueError('Fijian file defaults require their own same-response observation')
     if defaults_only and not file_defaults:

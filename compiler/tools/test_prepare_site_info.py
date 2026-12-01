@@ -882,5 +882,35 @@ class FijianSiteStatisticsTests(unittest.TestCase):
             s.render(stale, config, observed, digest)
 
 
+class GaelicCherokeeSiteStatisticsTests(unittest.TestCase):
+    def test_reviewed_statistics_observations(self):
+        root = Path(__file__).parent / 'testdata/gd-chr-current-site-statistics'
+        for language, counts in [('gd', (13718, 2952)), ('chr', (1301, 328))]:
+            with self.subTest(language=language):
+                wiki = language + 'wiktionary'
+                raw = gzip.decompress((root / (language + '.json.gz')).read_bytes())
+                data = json.loads(raw)
+                core = data['query']['general']['git-hash']
+                self.assertEqual(s.source_pins(core), s.source_pins(s.WMF6_SITEINFO_CORE))
+                self.assertEqual(s.scribunto_reference(core), '950d27e5449c1197a4728ec7984441a2ec9cd0d8')
+                digest = s.evidence.digest(raw)
+                config = dict(wiki=wiki, date='20261001', content_language=language,
+                              namespace_registry_sha256=s.GD_CHR_SITE_STATISTICS[wiki][2], profile=s.PROFILE)
+                observed = data['query']['general']['time']
+                snapshot = json.loads(s.render(data, config, observed, digest))
+                self.assertEqual(snapshot['query'], data['query'])
+                self.assertEqual(tuple(snapshot['query']['statistics'][k] for k in ('pages', 'articles')), counts)
+                for field, value in [('wiki', 'fjwiktionary'), ('date', '20260901'),
+                                     ('namespace_registry_sha256', '0'*64), ('profile', s.FIGURE_PROFILE)]:
+                    with self.subTest(field=field), self.assertRaises(ValueError):
+                        s.render(data, {**config, field: value}, observed, digest)
+                with self.assertRaises(ValueError):
+                    s.render(data, config, observed, '0'*64)
+                changed = copy.deepcopy(data)
+                changed['query']['defaultoptions'] = {'thumbsize': 1}
+                with self.assertRaises(ValueError):
+                    s.render(changed, config, observed, digest)
+
+
 if __name__ == '__main__':
     unittest.main()
