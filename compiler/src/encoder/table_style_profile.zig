@@ -2273,6 +2273,10 @@ pub const TextElement = struct {
     // DIV opener. The exterior, sibling ordinals and shell remain unknown.
     literal_first_div_pair: bool = false,
     literal_subject_bound: bool = false,
+    // Query-local inventory of every authored class except this exact DIV
+    // opening. Absence can refute a required previous-sibling class only;
+    // presence supplies no element, order, adjacency or ancestry evidence.
+    source_other_element_classes: ?[]const u8 = null,
     // Exact static region census, negative selector checks only.
     observed_region_classes: ?[]const u8 = null,
     literal_screen_root_box: ?*const ObservedLiteralScreenBox = null,
@@ -8171,6 +8175,11 @@ const ContainerSelector = struct {
         return self.matchBranch(element, element, page_scoped);
     }
     fn matchBranch(self: @This(), element: *const TextElement, original: *const TextElement, page_scoped: bool) ContainerSelectorMatch {
+        if (element.literal_subject_bound and element.alternative_ancestry == null)
+            if (self.adjacent_sibling) |adjacent|
+                if (element.source_other_element_classes) |classes|
+                    for (adjacent.previous.classes) |required|
+                        if (!Profile.hasClass(classes, required)) return .no;
         if (element.literal_subject_bound) if (element.observed_region_classes) |classes|
             if (self.absentFromCompleteClasses(classes)) return .no;
         if (self.terminal_adjacent_subject) |subject| if (element.source_literal_previous) |observed| {
