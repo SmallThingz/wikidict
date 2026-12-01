@@ -1,0 +1,1818 @@
+{
+  "schema": "wikidict.qt.threefix.heading-qualification.v1",
+  "status": "FOCUSED_QT_HEADING_PASS",
+  "original_checkpoint": "source-checkpoints/qt-three-fix-unrun",
+  "driver_pin": {
+    "bytes": 70416,
+    "sha256": "e4f96a33147e96d6f8fdb8fced47082bff2d5c1eb215275223de343b0da06c38"
+  },
+  "driver_after_slice": {
+    "bytes": 20367,
+    "sha256": "e77859ec4942689eddfa1f993c8f1d2bf9d9938cf642dd0bc5d1c43a2367087c"
+  },
+  "after_exactly_matches_staged_MainWindow_region": true,
+  "driver_corrections": [
+    {
+      "driver_pre": [
+        70243,
+        "119c39f6a1221da238b5d63a716a33b67a6d97723f4f342ce124f5b9d57af186"
+      ],
+      "driver_post": [
+        70299,
+        "db5e554707f58b27e89ae2c1c8f0cb9768ce099448760a23dd5ade84b1b4c188"
+      ],
+      "changes": [
+        [
+          "#include \"CompiledReferences.hpp\"\n",
+          "#include \"CompiledReferences.hpp\"\n#include \"CompiledInlineAction.hpp\"\n"
+        ],
+        [
+          "        const auto before=Before::headingDestinations(valid),after=After::headingDestinations(valid);\n",
+          "        const auto before=Before::headingDestinations(valid);\n        const auto after=After::headingDestinations(valid);\n"
+        ]
+      ],
+      "exact_inverse": true,
+      "product_unchanged": true,
+      "after_region_unchanged": true
+    },
+    {
+      "driver_pre": [
+        70299,
+        "db5e554707f58b27e89ae2c1c8f0cb9768ce099448760a23dd5ade84b1b4c188"
+      ],
+      "driver_post": [
+        70416,
+        "e4f96a33147e96d6f8fdb8fced47082bff2d5c1eb215275223de343b0da06c38"
+      ],
+      "old": "    auto badBreak=spans.last().toObject();badBreak.insert(\"text\",\"\");spans.last()=badBreak;\n",
+      "new": "    auto badBreak=spans.last().toObject();badBreak.insert(\"text\",\"\");spans[spans.size()-1]=badBreak;\n    requireCheck(spans.last().toObject().value(\"text\")==QStringLiteral(\"\"),\"malformed LF fixture changed\");\n",
+      "exact_inverse": true,
+      "product_unchanged": true,
+      "after_region_unchanged": true
+    }
+  ],
+  "builds": [
+    {
+      "argv": [
+        "/usr/bin/c++",
+        "-DQT_CONCURRENT_LIB",
+        "-DQT_CORE_LIB",
+        "-DQT_GUI_LIB",
+        "-DQT_MULTIMEDIA_LIB",
+        "-DQT_NETWORK_LIB",
+        "-DQT_NO_DEBUG",
+        "-DQT_SVG_LIB",
+        "-DQT_WIDGETS_LIB",
+        "-Dwikidict_gui_EXPORTS",
+        "-I/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src",
+        "-I/workspace/wikidict/renderer/src/ffi",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtCore",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/sources/qtbase/mkspecs/linux-g++",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtGui",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/src/gui",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtGui/6.12.0",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtGui/6.12.0/QtGui",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/src/corelib",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtCore/6.12.0",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtCore/6.12.0/QtCore",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/sdk/usr/include",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtWidgets",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtConcurrent",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtNetwork",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtmultimedia/include",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtmultimedia/include/QtMultimedia",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtsvg/include",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtsvg/include/QtSvg",
+        "-O1",
+        "-DNDEBUG",
+        "-std=gnu++20",
+        "-fPIC",
+        "-fvisibility=hidden",
+        "-fvisibility-inlines-hidden",
+        "-Wall",
+        "-Wextra",
+        "-Wpedantic",
+        "-fPIC",
+        "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/tests/HeadingBridge13Test.cpp",
+        "-MD",
+        "-MF",
+        "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/heading-build/heading.d",
+        "-s",
+        "-Wl,--no-undefined",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/lib/libQt6Widgets.so.6.12.0",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/lib/libQt6Gui.so.6.12.0",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/lib/libQt6Network.so.6.12.0",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/lib/libQt6Concurrent.so.6.12.0",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtmultimedia/lib/libQt6Multimedia.so.6.12.0",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtsvg/lib/libQt6Svg.so.6.12.0",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/lib/libQt6Core.so.6.12.0",
+        "-o",
+        "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/heading-build/heading-controls"
+      ],
+      "scope": "Exact retained heading driver compilation, ordinary toolchain, not full client",
+      "start": 1796102834.8006442,
+      "source_pins": {
+        "desktop/src/CompiledClippedAbsolute.hpp": [
+          4991,
+          "b0dbadd291af3c88c01a5f7273913331ae22a31088f705488246ddc2ee04ba17"
+        ],
+        "desktop/src/SemanticHtml.hpp": [
+          316901,
+          "d531f8d1a6bac97c0c863eee51bdc68f7a5b4018274a9e7a66124c3c3b412c3d"
+        ],
+        "desktop/src/ReferenceRendering.hpp": [
+          6885,
+          "7ca30807fe08fd95e0e53d72a6e7f30cbd5dd08836e6b3f99c7482c4f59ef19b"
+        ],
+        "desktop/src/ReferencePolicy.hpp": [
+          4541,
+          "3412ad029088638c87bf43d35963556d32add9aa6a75d29546cb076c7e03c145"
+        ],
+        "desktop/src/LogicalFlow.hpp": [
+          11506,
+          "c5e645883be9fed75759b55f364b10d7790459e77c5017e497c62e9d64fbf061"
+        ],
+        "desktop/src/DictApi.hpp": [
+          2071,
+          "5133d5f0641bb8f6805fa02f01159ff987fe1b4fdd30ad8cb87dd12b191afb09"
+        ],
+        "desktop/src/InlineVectorImages.hpp": [
+          37588,
+          "9afc2046dca9db0d9032866270e845837e375ed2508a29612dd08a67cc713dc0"
+        ],
+        "desktop/src/CompiledRuby.hpp": [
+          48446,
+          "d30b33aed16959330f8dec551f19412d1f11b8ba89cbf29e0b7ccd895062462d"
+        ],
+        "desktop/src/FlowConstruction.hpp": [
+          166901,
+          "77fa244b1fcdc353ed6bf3db1ad82897bcaa3f0eea163e33fd8466d9adca8aeb"
+        ],
+        "desktop/src/ParagraphProjection.hpp": [
+          21241,
+          "50993983a44c0d2d13b1a4af9e3bcaefa1ecc4ce473aae0de26856cf600be098"
+        ],
+        "desktop/src/MainWindow.hpp": [
+          9445,
+          "e476da1802af562c0020bc9e273b3839d6222e43f180851a405313710a478682"
+        ],
+        "desktop/src/LibraryDialog.hpp": [
+          3108,
+          "0979a24814e52385cf01cf255883088b3ecc280a7881b4d5e6705dc5b2753b2d"
+        ],
+        "desktop/src/CompiledRubyFont.hpp": [
+          12295,
+          "d939a93b9c1e837e333f0ef16056a3fc3c190933d93f692df4bbef7a8098d266"
+        ],
+        "desktop/src/LibraryStore.hpp": [
+          2407,
+          "d529020c440ed70dff871fe9e51d1d08038d584bac5d1d31930965d1a4af4fbd"
+        ],
+        "desktop/src/SectionHeading.hpp": [
+          9524,
+          "1ae10c1ef0096ee20a9405f250bb4542a2e7557f1540beda3268cd8aadcf9a7f"
+        ],
+        "desktop/src/CompiledDisclosure.hpp": [
+          15844,
+          "e086672f2e8964672221b914e7d8a37ae7ea2dedd80de01366407788d2016c12"
+        ],
+        "desktop/src/CompiledInlineAction.hpp": [
+          26159,
+          "9da5391910d5b7f7438339b1d388e5b995fa307a45baa7a3d1d0fc4b8bab8f22"
+        ],
+        "desktop/src/InlineAudioControls.hpp": [
+          33202,
+          "7c30aeb2b6c56581ba96005f39f596683e042973ed4c3c9d700ac303196902f8"
+        ],
+        "desktop/src/FigureSizing.hpp": [
+          6275,
+          "d8a17b465903999c653f67c1cd3bb9a5611954103bd82de83b7ba11e4411a465"
+        ],
+        "desktop/src/LearningStore.hpp": [
+          1966,
+          "fdf2cb533428134443e0c473c155f65f3ed4d2399c1ed4f9789a7c68aaaf1e1f"
+        ],
+        "desktop/src/CompiledContent.hpp": [
+          97442,
+          "b110d65f894a975fe27de47b492fb727fd1c6c3ace71d9b96d6763ed45ddd018"
+        ],
+        "desktop/src/LibraryStoreRecovery_p.hpp": [
+          291,
+          "9ba655b2a8f5376b75d7b594b696f6f8e217ea84dd7583844865a65333afbe4f"
+        ],
+        "desktop/src/CompiledBoxAudioPaint.hpp": [
+          7086,
+          "27956b9b3ec70d273d120f5e42aa39bd5b521c30bb2369e52bdbbd895a401830"
+        ],
+        "desktop/src/CompiledInlineBox.hpp": [
+          31110,
+          "f7027414f9c56530888e10feafe68d30e074292bc960bc572dde62408a54311b"
+        ],
+        "desktop/src/CompiledBoxAudio.hpp": [
+          8673,
+          "8af8373b1d8153ce795312ad1d0fc6a444dccf8f2903d06747ac801de0ef54e7"
+        ],
+        "desktop/src/CompiledDisclosureModel.hpp": [
+          14822,
+          "e6f389a5ff7cd1e03c5d1ae9333057ebf93c97768e95bc82bccd511839f545d2"
+        ],
+        "desktop/src/CompiledImageMap.hpp": [
+          8957,
+          "724127f0c8cc8bb9c09f88b7bc0b99be3cb0ac2313fbaf3cbd218f6e15069821"
+        ],
+        "desktop/src/SemanticFigure.hpp": [
+          105689,
+          "a372053ff93cf34432c90731926bb9c97db987a315f97fe83d97f892d4893d70"
+        ],
+        "desktop/src/ParagraphBox.hpp": [
+          5170,
+          "bbfc057636e30d985db0a8dcb68a8a9023eef36623b187a21262c358d14005f7"
+        ],
+        "desktop/src/MediaPanel.hpp": [
+          2198,
+          "a5faded096e058570a282037bc7e5af95b72553b828d59e30c87b7aa5d48c9b5"
+        ],
+        "desktop/src/MissingFigurePaint.hpp": [
+          7856,
+          "e8eb4f76e9e3cc4dc48ffcee00f2fba6a8542132d6df82b6f3a51c2821d4b4ad"
+        ],
+        "desktop/src/TableCellLayers.hpp": [
+          4965,
+          "3204923c7e16a495fbb49dd79aac5c3b3767675110bd215653ddf32b58466e19"
+        ],
+        "desktop/src/AudioPlaybackStartup.hpp": [
+          612,
+          "cc8ce7e502baafde9e8d41791400a5f3cfd803f6bfa7cafe471a3b6922546570"
+        ],
+        "desktop/src/CompiledDisclosureHost.hpp": [
+          36076,
+          "7528b51bf40301263b4c661ce08482ba5ac0354f53ecc980f433c35f3da6762c"
+        ],
+        "desktop/src/DescriptionBody.hpp": [
+          3778,
+          "dbe164ab46c7cc8b5125e5f643985f19e491646f5eb72ea956d7e4022f6bb0c0"
+        ],
+        "desktop/src/CompiledReferences.hpp": [
+          18274,
+          "fa1a8bd79fa5daf45903421d27da4a6398d94ee6a03099059d9df24a12f6c896"
+        ],
+        "desktop/src/SvgRasterIdentity.hpp": [
+          7468,
+          "1bc1b0d72b9fa76b4d3fd7c294acb71d28656aec130c191102f98195e440a5f9"
+        ],
+        "desktop/src/MainWindow.cpp": [
+          547991,
+          "a4e4cda1cf77f5b03e50867f76cdc2c7eed0ea9b238fe22c2d64864a0aacb6a3"
+        ],
+        "desktop/src/HeadingContentDestinations.hpp": [
+          7388,
+          "73313307dd74fdcab52e808efa7e8b09e44a5628353655c4a4569e5417e2259a"
+        ],
+        "desktop/tests/MainWindowTest.cpp": [
+          3087562,
+          "289e02349d99be3e24ce5d69e23929804ae7a6af4855ee37e310b969697f7015"
+        ],
+        "desktop/tests/HeadingBridge13Test.cpp": [
+          70243,
+          "119c39f6a1221da238b5d63a716a33b67a6d97723f4f342ce124f5b9d57af186"
+        ]
+      },
+      "pid": 2068289,
+      "returncode": 1,
+      "returned_and_reaped": true,
+      "sources_post_match": true,
+      "log_pin": [
+        5844,
+        "3871b2f05b309284e172765de4f62e0512c098b442fa0bffd86bb2e7adf38d77"
+      ],
+      "end": 1796102843.2256062
+    },
+    {
+      "argv": [
+        "/usr/bin/c++",
+        "-DQT_CONCURRENT_LIB",
+        "-DQT_CORE_LIB",
+        "-DQT_GUI_LIB",
+        "-DQT_MULTIMEDIA_LIB",
+        "-DQT_NETWORK_LIB",
+        "-DQT_NO_DEBUG",
+        "-DQT_SVG_LIB",
+        "-DQT_WIDGETS_LIB",
+        "-Dwikidict_gui_EXPORTS",
+        "-I/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src",
+        "-I/workspace/wikidict/renderer/src/ffi",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtCore",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/sources/qtbase/mkspecs/linux-g++",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtGui",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/src/gui",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtGui/6.12.0",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtGui/6.12.0/QtGui",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/src/corelib",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtCore/6.12.0",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtCore/6.12.0/QtCore",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/sdk/usr/include",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtWidgets",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtConcurrent",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtNetwork",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtmultimedia/include",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtmultimedia/include/QtMultimedia",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtsvg/include",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtsvg/include/QtSvg",
+        "-O1",
+        "-DNDEBUG",
+        "-std=gnu++20",
+        "-fPIC",
+        "-fvisibility=hidden",
+        "-fvisibility-inlines-hidden",
+        "-Wall",
+        "-Wextra",
+        "-Wpedantic",
+        "-fPIC",
+        "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/tests/HeadingThreeFixOrdinary01.cpp",
+        "-MD",
+        "-MF",
+        "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/heading-build02/heading.d",
+        "-s",
+        "-Wl,--no-undefined",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/lib/libQt6Widgets.so.6.12.0",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/lib/libQt6Gui.so.6.12.0",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/lib/libQt6Network.so.6.12.0",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/lib/libQt6Concurrent.so.6.12.0",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtmultimedia/lib/libQt6Multimedia.so.6.12.0",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtsvg/lib/libQt6Svg.so.6.12.0",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/lib/libQt6Core.so.6.12.0",
+        "-o",
+        "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/heading-build02/heading-controls"
+      ],
+      "scope": "Exact retained heading driver compilation, ordinary toolchain, not full client",
+      "start": 1796102874.8701565,
+      "source_pins": {
+        "desktop/src/CompiledClippedAbsolute.hpp": [
+          4991,
+          "b0dbadd291af3c88c01a5f7273913331ae22a31088f705488246ddc2ee04ba17"
+        ],
+        "desktop/src/SemanticHtml.hpp": [
+          316901,
+          "d531f8d1a6bac97c0c863eee51bdc68f7a5b4018274a9e7a66124c3c3b412c3d"
+        ],
+        "desktop/src/ReferenceRendering.hpp": [
+          6885,
+          "7ca30807fe08fd95e0e53d72a6e7f30cbd5dd08836e6b3f99c7482c4f59ef19b"
+        ],
+        "desktop/src/ReferencePolicy.hpp": [
+          4541,
+          "3412ad029088638c87bf43d35963556d32add9aa6a75d29546cb076c7e03c145"
+        ],
+        "desktop/src/LogicalFlow.hpp": [
+          11506,
+          "c5e645883be9fed75759b55f364b10d7790459e77c5017e497c62e9d64fbf061"
+        ],
+        "desktop/src/DictApi.hpp": [
+          2071,
+          "5133d5f0641bb8f6805fa02f01159ff987fe1b4fdd30ad8cb87dd12b191afb09"
+        ],
+        "desktop/src/InlineVectorImages.hpp": [
+          37588,
+          "9afc2046dca9db0d9032866270e845837e375ed2508a29612dd08a67cc713dc0"
+        ],
+        "desktop/src/CompiledRuby.hpp": [
+          48446,
+          "d30b33aed16959330f8dec551f19412d1f11b8ba89cbf29e0b7ccd895062462d"
+        ],
+        "desktop/src/FlowConstruction.hpp": [
+          166901,
+          "77fa244b1fcdc353ed6bf3db1ad82897bcaa3f0eea163e33fd8466d9adca8aeb"
+        ],
+        "desktop/src/ParagraphProjection.hpp": [
+          21241,
+          "50993983a44c0d2d13b1a4af9e3bcaefa1ecc4ce473aae0de26856cf600be098"
+        ],
+        "desktop/src/MainWindow.hpp": [
+          9445,
+          "e476da1802af562c0020bc9e273b3839d6222e43f180851a405313710a478682"
+        ],
+        "desktop/src/LibraryDialog.hpp": [
+          3108,
+          "0979a24814e52385cf01cf255883088b3ecc280a7881b4d5e6705dc5b2753b2d"
+        ],
+        "desktop/src/CompiledRubyFont.hpp": [
+          12295,
+          "d939a93b9c1e837e333f0ef16056a3fc3c190933d93f692df4bbef7a8098d266"
+        ],
+        "desktop/src/LibraryStore.hpp": [
+          2407,
+          "d529020c440ed70dff871fe9e51d1d08038d584bac5d1d31930965d1a4af4fbd"
+        ],
+        "desktop/src/SectionHeading.hpp": [
+          9524,
+          "1ae10c1ef0096ee20a9405f250bb4542a2e7557f1540beda3268cd8aadcf9a7f"
+        ],
+        "desktop/src/CompiledDisclosure.hpp": [
+          15844,
+          "e086672f2e8964672221b914e7d8a37ae7ea2dedd80de01366407788d2016c12"
+        ],
+        "desktop/src/CompiledInlineAction.hpp": [
+          26159,
+          "9da5391910d5b7f7438339b1d388e5b995fa307a45baa7a3d1d0fc4b8bab8f22"
+        ],
+        "desktop/src/InlineAudioControls.hpp": [
+          33202,
+          "7c30aeb2b6c56581ba96005f39f596683e042973ed4c3c9d700ac303196902f8"
+        ],
+        "desktop/src/FigureSizing.hpp": [
+          6275,
+          "d8a17b465903999c653f67c1cd3bb9a5611954103bd82de83b7ba11e4411a465"
+        ],
+        "desktop/src/LearningStore.hpp": [
+          1966,
+          "fdf2cb533428134443e0c473c155f65f3ed4d2399c1ed4f9789a7c68aaaf1e1f"
+        ],
+        "desktop/src/CompiledContent.hpp": [
+          97442,
+          "b110d65f894a975fe27de47b492fb727fd1c6c3ace71d9b96d6763ed45ddd018"
+        ],
+        "desktop/src/LibraryStoreRecovery_p.hpp": [
+          291,
+          "9ba655b2a8f5376b75d7b594b696f6f8e217ea84dd7583844865a65333afbe4f"
+        ],
+        "desktop/src/CompiledBoxAudioPaint.hpp": [
+          7086,
+          "27956b9b3ec70d273d120f5e42aa39bd5b521c30bb2369e52bdbbd895a401830"
+        ],
+        "desktop/src/CompiledInlineBox.hpp": [
+          31110,
+          "f7027414f9c56530888e10feafe68d30e074292bc960bc572dde62408a54311b"
+        ],
+        "desktop/src/CompiledBoxAudio.hpp": [
+          8673,
+          "8af8373b1d8153ce795312ad1d0fc6a444dccf8f2903d06747ac801de0ef54e7"
+        ],
+        "desktop/src/CompiledDisclosureModel.hpp": [
+          14822,
+          "e6f389a5ff7cd1e03c5d1ae9333057ebf93c97768e95bc82bccd511839f545d2"
+        ],
+        "desktop/src/CompiledImageMap.hpp": [
+          8957,
+          "724127f0c8cc8bb9c09f88b7bc0b99be3cb0ac2313fbaf3cbd218f6e15069821"
+        ],
+        "desktop/src/SemanticFigure.hpp": [
+          105689,
+          "a372053ff93cf34432c90731926bb9c97db987a315f97fe83d97f892d4893d70"
+        ],
+        "desktop/src/ParagraphBox.hpp": [
+          5170,
+          "bbfc057636e30d985db0a8dcb68a8a9023eef36623b187a21262c358d14005f7"
+        ],
+        "desktop/src/MediaPanel.hpp": [
+          2198,
+          "a5faded096e058570a282037bc7e5af95b72553b828d59e30c87b7aa5d48c9b5"
+        ],
+        "desktop/src/MissingFigurePaint.hpp": [
+          7856,
+          "e8eb4f76e9e3cc4dc48ffcee00f2fba6a8542132d6df82b6f3a51c2821d4b4ad"
+        ],
+        "desktop/src/TableCellLayers.hpp": [
+          4965,
+          "3204923c7e16a495fbb49dd79aac5c3b3767675110bd215653ddf32b58466e19"
+        ],
+        "desktop/src/AudioPlaybackStartup.hpp": [
+          612,
+          "cc8ce7e502baafde9e8d41791400a5f3cfd803f6bfa7cafe471a3b6922546570"
+        ],
+        "desktop/src/CompiledDisclosureHost.hpp": [
+          36076,
+          "7528b51bf40301263b4c661ce08482ba5ac0354f53ecc980f433c35f3da6762c"
+        ],
+        "desktop/src/DescriptionBody.hpp": [
+          3778,
+          "dbe164ab46c7cc8b5125e5f643985f19e491646f5eb72ea956d7e4022f6bb0c0"
+        ],
+        "desktop/src/CompiledReferences.hpp": [
+          18274,
+          "fa1a8bd79fa5daf45903421d27da4a6398d94ee6a03099059d9df24a12f6c896"
+        ],
+        "desktop/src/SvgRasterIdentity.hpp": [
+          7468,
+          "1bc1b0d72b9fa76b4d3fd7c294acb71d28656aec130c191102f98195e440a5f9"
+        ],
+        "desktop/src/MainWindow.cpp": [
+          547991,
+          "a4e4cda1cf77f5b03e50867f76cdc2c7eed0ea9b238fe22c2d64864a0aacb6a3"
+        ],
+        "desktop/src/HeadingContentDestinations.hpp": [
+          7388,
+          "73313307dd74fdcab52e808efa7e8b09e44a5628353655c4a4569e5417e2259a"
+        ],
+        "desktop/tests/MainWindowTest.cpp": [
+          3087562,
+          "289e02349d99be3e24ce5d69e23929804ae7a6af4855ee37e310b969697f7015"
+        ],
+        "desktop/tests/HeadingBridge13Test.cpp": [
+          70243,
+          "119c39f6a1221da238b5d63a716a33b67a6d97723f4f342ce124f5b9d57af186"
+        ],
+        "desktop/tests/HeadingThreeFixOrdinary01.cpp": [
+          70299,
+          "db5e554707f58b27e89ae2c1c8f0cb9768ce099448760a23dd5ade84b1b4c188"
+        ]
+      },
+      "pid": 2068314,
+      "returncode": 0,
+      "returned_and_reaped": true,
+      "sources_post_match": true,
+      "executable_pin": [
+        679592,
+        "8360c5acd4e8965d46d2b65cec1be27e18f6c45c5cd5f3568130c6f7f0ae0b37"
+      ],
+      "log_pin": [
+        7070,
+        "0872c437097046b06ccddd4c9c88f0721428dec0a6853a27ca7bcaa488c485e5"
+      ],
+      "end": 1796102895.4170291
+    },
+    {
+      "argv": [
+        "/usr/bin/c++",
+        "-DQT_CONCURRENT_LIB",
+        "-DQT_CORE_LIB",
+        "-DQT_GUI_LIB",
+        "-DQT_MULTIMEDIA_LIB",
+        "-DQT_NETWORK_LIB",
+        "-DQT_NO_DEBUG",
+        "-DQT_SVG_LIB",
+        "-DQT_WIDGETS_LIB",
+        "-Dwikidict_gui_EXPORTS",
+        "-I/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src",
+        "-I/workspace/wikidict/renderer/src/ffi",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtCore",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/sources/qtbase/mkspecs/linux-g++",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtGui",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/src/gui",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtGui/6.12.0",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtGui/6.12.0/QtGui",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/src/corelib",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtCore/6.12.0",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtCore/6.12.0/QtCore",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/sdk/usr/include",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtWidgets",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtConcurrent",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/include/QtNetwork",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtmultimedia/include",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtmultimedia/include/QtMultimedia",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtsvg/include",
+        "-isystem",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtsvg/include/QtSvg",
+        "-O1",
+        "-DNDEBUG",
+        "-std=gnu++20",
+        "-fPIC",
+        "-fvisibility=hidden",
+        "-fvisibility-inlines-hidden",
+        "-Wall",
+        "-Wextra",
+        "-Wpedantic",
+        "-fPIC",
+        "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/tests/HeadingThreeFixOrdinary02.cpp",
+        "-MD",
+        "-MF",
+        "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/heading-build03/heading.d",
+        "-s",
+        "-Wl,--no-undefined",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/lib/libQt6Widgets.so.6.12.0",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/lib/libQt6Gui.so.6.12.0",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/lib/libQt6Network.so.6.12.0",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/lib/libQt6Concurrent.so.6.12.0",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtmultimedia/lib/libQt6Multimedia.so.6.12.0",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtsvg/lib/libQt6Svg.so.6.12.0",
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/lib/libQt6Core.so.6.12.0",
+        "-o",
+        "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/heading-build03/heading-controls"
+      ],
+      "scope": "Exact retained heading driver compilation, ordinary toolchain, not full client",
+      "start": 1796102984.9457603,
+      "source_pins": {
+        "desktop/src/CompiledClippedAbsolute.hpp": [
+          4991,
+          "b0dbadd291af3c88c01a5f7273913331ae22a31088f705488246ddc2ee04ba17"
+        ],
+        "desktop/src/SemanticHtml.hpp": [
+          316901,
+          "d531f8d1a6bac97c0c863eee51bdc68f7a5b4018274a9e7a66124c3c3b412c3d"
+        ],
+        "desktop/src/ReferenceRendering.hpp": [
+          6885,
+          "7ca30807fe08fd95e0e53d72a6e7f30cbd5dd08836e6b3f99c7482c4f59ef19b"
+        ],
+        "desktop/src/ReferencePolicy.hpp": [
+          4541,
+          "3412ad029088638c87bf43d35963556d32add9aa6a75d29546cb076c7e03c145"
+        ],
+        "desktop/src/LogicalFlow.hpp": [
+          11506,
+          "c5e645883be9fed75759b55f364b10d7790459e77c5017e497c62e9d64fbf061"
+        ],
+        "desktop/src/DictApi.hpp": [
+          2071,
+          "5133d5f0641bb8f6805fa02f01159ff987fe1b4fdd30ad8cb87dd12b191afb09"
+        ],
+        "desktop/src/InlineVectorImages.hpp": [
+          37588,
+          "9afc2046dca9db0d9032866270e845837e375ed2508a29612dd08a67cc713dc0"
+        ],
+        "desktop/src/CompiledRuby.hpp": [
+          48446,
+          "d30b33aed16959330f8dec551f19412d1f11b8ba89cbf29e0b7ccd895062462d"
+        ],
+        "desktop/src/FlowConstruction.hpp": [
+          166901,
+          "77fa244b1fcdc353ed6bf3db1ad82897bcaa3f0eea163e33fd8466d9adca8aeb"
+        ],
+        "desktop/src/ParagraphProjection.hpp": [
+          21241,
+          "50993983a44c0d2d13b1a4af9e3bcaefa1ecc4ce473aae0de26856cf600be098"
+        ],
+        "desktop/src/MainWindow.hpp": [
+          9445,
+          "e476da1802af562c0020bc9e273b3839d6222e43f180851a405313710a478682"
+        ],
+        "desktop/src/LibraryDialog.hpp": [
+          3108,
+          "0979a24814e52385cf01cf255883088b3ecc280a7881b4d5e6705dc5b2753b2d"
+        ],
+        "desktop/src/CompiledRubyFont.hpp": [
+          12295,
+          "d939a93b9c1e837e333f0ef16056a3fc3c190933d93f692df4bbef7a8098d266"
+        ],
+        "desktop/src/LibraryStore.hpp": [
+          2407,
+          "d529020c440ed70dff871fe9e51d1d08038d584bac5d1d31930965d1a4af4fbd"
+        ],
+        "desktop/src/SectionHeading.hpp": [
+          9524,
+          "1ae10c1ef0096ee20a9405f250bb4542a2e7557f1540beda3268cd8aadcf9a7f"
+        ],
+        "desktop/src/CompiledDisclosure.hpp": [
+          15844,
+          "e086672f2e8964672221b914e7d8a37ae7ea2dedd80de01366407788d2016c12"
+        ],
+        "desktop/src/CompiledInlineAction.hpp": [
+          26159,
+          "9da5391910d5b7f7438339b1d388e5b995fa307a45baa7a3d1d0fc4b8bab8f22"
+        ],
+        "desktop/src/InlineAudioControls.hpp": [
+          33202,
+          "7c30aeb2b6c56581ba96005f39f596683e042973ed4c3c9d700ac303196902f8"
+        ],
+        "desktop/src/FigureSizing.hpp": [
+          6275,
+          "d8a17b465903999c653f67c1cd3bb9a5611954103bd82de83b7ba11e4411a465"
+        ],
+        "desktop/src/LearningStore.hpp": [
+          1966,
+          "fdf2cb533428134443e0c473c155f65f3ed4d2399c1ed4f9789a7c68aaaf1e1f"
+        ],
+        "desktop/src/CompiledContent.hpp": [
+          97442,
+          "b110d65f894a975fe27de47b492fb727fd1c6c3ace71d9b96d6763ed45ddd018"
+        ],
+        "desktop/src/LibraryStoreRecovery_p.hpp": [
+          291,
+          "9ba655b2a8f5376b75d7b594b696f6f8e217ea84dd7583844865a65333afbe4f"
+        ],
+        "desktop/src/CompiledBoxAudioPaint.hpp": [
+          7086,
+          "27956b9b3ec70d273d120f5e42aa39bd5b521c30bb2369e52bdbbd895a401830"
+        ],
+        "desktop/src/CompiledInlineBox.hpp": [
+          31110,
+          "f7027414f9c56530888e10feafe68d30e074292bc960bc572dde62408a54311b"
+        ],
+        "desktop/src/CompiledBoxAudio.hpp": [
+          8673,
+          "8af8373b1d8153ce795312ad1d0fc6a444dccf8f2903d06747ac801de0ef54e7"
+        ],
+        "desktop/src/CompiledDisclosureModel.hpp": [
+          14822,
+          "e6f389a5ff7cd1e03c5d1ae9333057ebf93c97768e95bc82bccd511839f545d2"
+        ],
+        "desktop/src/CompiledImageMap.hpp": [
+          8957,
+          "724127f0c8cc8bb9c09f88b7bc0b99be3cb0ac2313fbaf3cbd218f6e15069821"
+        ],
+        "desktop/src/SemanticFigure.hpp": [
+          105689,
+          "a372053ff93cf34432c90731926bb9c97db987a315f97fe83d97f892d4893d70"
+        ],
+        "desktop/src/ParagraphBox.hpp": [
+          5170,
+          "bbfc057636e30d985db0a8dcb68a8a9023eef36623b187a21262c358d14005f7"
+        ],
+        "desktop/src/MediaPanel.hpp": [
+          2198,
+          "a5faded096e058570a282037bc7e5af95b72553b828d59e30c87b7aa5d48c9b5"
+        ],
+        "desktop/src/MissingFigurePaint.hpp": [
+          7856,
+          "e8eb4f76e9e3cc4dc48ffcee00f2fba6a8542132d6df82b6f3a51c2821d4b4ad"
+        ],
+        "desktop/src/TableCellLayers.hpp": [
+          4965,
+          "3204923c7e16a495fbb49dd79aac5c3b3767675110bd215653ddf32b58466e19"
+        ],
+        "desktop/src/AudioPlaybackStartup.hpp": [
+          612,
+          "cc8ce7e502baafde9e8d41791400a5f3cfd803f6bfa7cafe471a3b6922546570"
+        ],
+        "desktop/src/CompiledDisclosureHost.hpp": [
+          36076,
+          "7528b51bf40301263b4c661ce08482ba5ac0354f53ecc980f433c35f3da6762c"
+        ],
+        "desktop/src/DescriptionBody.hpp": [
+          3778,
+          "dbe164ab46c7cc8b5125e5f643985f19e491646f5eb72ea956d7e4022f6bb0c0"
+        ],
+        "desktop/src/CompiledReferences.hpp": [
+          18274,
+          "fa1a8bd79fa5daf45903421d27da4a6398d94ee6a03099059d9df24a12f6c896"
+        ],
+        "desktop/src/SvgRasterIdentity.hpp": [
+          7468,
+          "1bc1b0d72b9fa76b4d3fd7c294acb71d28656aec130c191102f98195e440a5f9"
+        ],
+        "desktop/src/MainWindow.cpp": [
+          547991,
+          "a4e4cda1cf77f5b03e50867f76cdc2c7eed0ea9b238fe22c2d64864a0aacb6a3"
+        ],
+        "desktop/src/HeadingContentDestinations.hpp": [
+          7388,
+          "73313307dd74fdcab52e808efa7e8b09e44a5628353655c4a4569e5417e2259a"
+        ],
+        "desktop/tests/MainWindowTest.cpp": [
+          3087562,
+          "289e02349d99be3e24ce5d69e23929804ae7a6af4855ee37e310b969697f7015"
+        ],
+        "desktop/tests/HeadingBridge13Test.cpp": [
+          70243,
+          "119c39f6a1221da238b5d63a716a33b67a6d97723f4f342ce124f5b9d57af186"
+        ],
+        "desktop/tests/HeadingThreeFixOrdinary01.cpp": [
+          70299,
+          "db5e554707f58b27e89ae2c1c8f0cb9768ce099448760a23dd5ade84b1b4c188"
+        ],
+        "desktop/tests/HeadingThreeFixOrdinary02.cpp": [
+          70416,
+          "e4f96a33147e96d6f8fdb8fced47082bff2d5c1eb215275223de343b0da06c38"
+        ]
+      },
+      "pid": 2068416,
+      "returncode": 0,
+      "returned_and_reaped": true,
+      "sources_post_match": true,
+      "executable_pin": [
+        679592,
+        "53bfbbb61838a5464d7dd2a395f28c6bf37ce3f0cb176346b57c9cb5582cb12e"
+      ],
+      "log_pin": [
+        7070,
+        "fcafd38a6305dfec3b72e09a409006d7ee9f83d3e9494defa2486b604263bb31"
+      ],
+      "end": 1796103005.2528925
+    }
+  ],
+  "runtimes": [
+    {
+      "argv": [
+        "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/bin/heading-controls",
+        "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/runs/heading01"
+      ],
+      "env": {
+        "PATH": "/usr/bin:/bin",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "HOME": "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/runs/heading01/home",
+        "TMPDIR": "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/runs/heading01/tmp",
+        "XDG_CONFIG_HOME": "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/runs/heading01/config",
+        "XDG_CACHE_HOME": "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/runs/heading01/cache",
+        "XDG_DATA_HOME": "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/runs/heading01/data",
+        "XDG_RUNTIME_DIR": "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/runs/heading01/runtime",
+        "QT_QPA_PLATFORM": "offscreen",
+        "QT_QPA_PLATFORM_PLUGIN_PATH": "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/plugins/platforms",
+        "QT_PLUGIN_PATH": "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/plugins:/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtsvg/plugins:/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtmultimedia/plugins",
+        "LD_LIBRARY_PATH": "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/lib:/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtmultimedia/lib:/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtsvg/lib:/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/provision/ffi/lib"
+      },
+      "executable_pin": [
+        679592,
+        "8360c5acd4e8965d46d2b65cec1be27e18f6c45c5cd5f3568130c6f7f0ae0b37"
+      ],
+      "scope": "Retained heading driver with compile-only corrections, embedded before/after checks and real Qt layout; not whole client/FFI qualification",
+      "start": 1796102938.7893453,
+      "pid": 2068389,
+      "proc_start_ticks": 59701289,
+      "returncode": 1,
+      "returned_and_reaped": true,
+      "stdout_pin": [
+        0,
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      ],
+      "stderr_pin": [
+        48,
+        "88c565f5d04c6dce1e688b518ba7469d0fe6ce6d80ce9e4fd9fb22a5246f21e1"
+      ],
+      "executable_post_match": true,
+      "end": 1796102939.1222134
+    },
+    {
+      "argv": [
+        "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/bin/heading-controls02",
+        "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/runs/heading02"
+      ],
+      "env": {
+        "PATH": "/usr/bin:/bin",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "HOME": "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/runs/heading02/home",
+        "TMPDIR": "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/runs/heading02/tmp",
+        "XDG_CONFIG_HOME": "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/runs/heading02/config",
+        "XDG_CACHE_HOME": "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/runs/heading02/cache",
+        "XDG_DATA_HOME": "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/runs/heading02/data",
+        "XDG_RUNTIME_DIR": "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/runs/heading02/runtime",
+        "QT_QPA_PLATFORM": "offscreen",
+        "QT_QPA_PLATFORM_PLUGIN_PATH": "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/plugins/platforms",
+        "QT_PLUGIN_PATH": "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/plugins:/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtsvg/plugins:/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtmultimedia/plugins",
+        "LD_LIBRARY_PATH": "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/lib:/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtmultimedia/lib:/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtsvg/lib:/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/provision/ffi/lib"
+      },
+      "executable_pin": [
+        679592,
+        "53bfbbb61838a5464d7dd2a395f28c6bf37ce3f0cb176346b57c9cb5582cb12e"
+      ],
+      "scope": "Retained heading driver with compile-only corrections, embedded before/after checks and real Qt layout; not whole client/FFI qualification",
+      "start": 1796103021.1099877,
+      "pid": 2068449,
+      "proc_start_ticks": 59709521,
+      "returncode": 0,
+      "returned_and_reaped": true,
+      "stdout_pin": [
+        655,
+        "d07c71271c935692e97b9187a013f550910aa72e5b41a336f345362c03ab6c5c"
+      ],
+      "stderr_pin": [
+        0,
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      ],
+      "executable_post_match": true,
+      "result": {
+        "caption_empty_path_controls": 4,
+        "checks": 179,
+        "counter_cases": [
+          {
+            "accepted": true,
+            "after": true,
+            "before": false,
+            "case": 0
+          },
+          {
+            "accepted": true,
+            "after": true,
+            "before": true,
+            "case": 1
+          },
+          {
+            "accepted": true,
+            "after": true,
+            "before": true,
+            "case": 2
+          },
+          {
+            "accepted": false,
+            "after": false,
+            "before": false,
+            "case": 3
+          },
+          {
+            "accepted": false,
+            "after": false,
+            "before": false,
+            "case": 4
+          },
+          {
+            "accepted": false,
+            "after": false,
+            "before": false,
+            "case": 5
+          },
+          {
+            "accepted": true,
+            "after": true,
+            "before": true,
+            "case": 6
+          },
+          {
+            "accepted": true,
+            "after": true,
+            "before": false,
+            "case": 7
+          }
+        ],
+        "font_family_lines_after": 1,
+        "font_family_lines_before": 2,
+        "generated_path_controls": 4,
+        "heading_style_controls": 4,
+        "passed": true,
+        "whole_client": false
+      },
+      "maps_pin": [
+        16985,
+        "1797289a3cc1f3a0b66f90db14f79a50564ecd84021a38aac67aaff33dec23cb"
+      ],
+      "mapped_files": {
+        "/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/bin/heading-controls02": {
+          "pin": [
+            679592,
+            "53bfbbb61838a5464d7dd2a395f28c6bf37ce3f0cb176346b57c9cb5582cb12e"
+          ],
+          "device": 27,
+          "inode": 23237
+        },
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf": {
+          "pin": [
+            759720,
+            "57f73e11f51999432bf7ab22ce55b6f945d5eca1bf824404cfa9ec2e3718c84e"
+          ],
+          "device": 27,
+          "inode": 9223372036855375612
+        },
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/plugins/platforms/libqoffscreen.so": {
+          "pin": [
+            149312,
+            "1a074d1798324f441726480d36f55313e54222620564630923ab4198bd8eaf27"
+          ],
+          "device": 27,
+          "inode": 51598
+        },
+        "/usr/lib/locale/C.utf8/LC_CTYPE": {
+          "pin": [
+            367708,
+            "1257597210f43630e7c8a745ae95127e96b93a43515ac5163cab459ddc1664b3"
+          ],
+          "device": 27,
+          "inode": 9223372036855107192
+        },
+        "/usr/lib/x86_64-linux-gnu/libbrotlicommon.so.1.1.0": {
+          "pin": [
+            141496,
+            "0697dd09666e2a080974470950075ee959f2391ecb173ceee50423f969032d79"
+          ],
+          "device": 27,
+          "inode": 9223372036855318580
+        },
+        "/usr/lib/x86_64-linux-gnu/libexpat.so.1.13.0": {
+          "pin": [
+            186528,
+            "36e7e50d21edcabed383bfddc594bb261c1c7cce456afdf23c5f53e849cda67c"
+          ],
+          "device": 27,
+          "inode": 9223372036855311624
+        },
+        "/usr/lib/x86_64-linux-gnu/libbrotlidec.so.1.1.0": {
+          "pin": [
+            51376,
+            "ff4baf3141862726c25ab08cdd94bced37dcae0c6827943d3e40fc1079969814"
+          ],
+          "device": 27,
+          "inode": 9223372036855318592
+        },
+        "/usr/lib/x86_64-linux-gnu/libpng16.so.16.48.0": {
+          "pin": [
+            231416,
+            "7dd8e62ca2f3b2b3bb642e485b1324b01950aad82eb63bad2c783ac94d80c001"
+          ],
+          "device": 27,
+          "inode": 9223372036855313466
+        },
+        "/usr/lib/x86_64-linux-gnu/libbz2.so.1.0.4": {
+          "pin": [
+            74688,
+            "c630f057efedc12f848710d71f40283895591e5b4608539f387895c64e0553da"
+          ],
+          "device": 27,
+          "inode": 9223372036855318625
+        },
+        "/usr/lib/x86_64-linux-gnu/libzstd.so.1.5.7": {
+          "pin": [
+            825336,
+            "27f07c9a49c2c956bcfb64cd4712976586a66facbf15fc7f09bc37413b5f2b21"
+          ],
+          "device": 27,
+          "inode": 9223372036855316393
+        },
+        "/usr/lib/x86_64-linux-gnu/libpcre2-16.so.0.14.0": {
+          "pin": [
+            649776,
+            "279f009d521cb06b3c88d5762c8595abcdc3b6c9cd2cd0fc215519bed46ae892"
+          ],
+          "device": 27,
+          "inode": 9223372036855313367
+        },
+        "/usr/lib/x86_64-linux-gnu/libfontconfig.so.1.12.1": {
+          "pin": [
+            317360,
+            "d6344f71a0cfd5fcb154278f0be706021f75f79d1fcc973fc4ddb1dff40ab0ee"
+          ],
+          "device": 27,
+          "inode": 9223372036855318996
+        },
+        "/usr/lib/x86_64-linux-gnu/libfreetype.so.6.20.2": {
+          "pin": [
+            845736,
+            "9e376992a91e92d86809893a3b9eea22a4e27849db1686f6ca58032f79cdafb5"
+          ],
+          "device": 27,
+          "inode": 9223372036855319046
+        },
+        "/usr/lib/x86_64-linux-gnu/libz.so.1.3.1": {
+          "pin": [
+            125376,
+            "6c13931760210e8b391b63a337dfe4071346c4ad6e3827694edb7b6989bb16dd"
+          ],
+          "device": 27,
+          "inode": 9223372036855316318
+        },
+        "/usr/lib/x86_64-linux-gnu/libxkbcommon.so.0.0.0": {
+          "pin": [
+            301760,
+            "9f26c41577e0e036cbf42352e85b13db6bce953fb730555b4fc7de5362dc93bb"
+          ],
+          "device": 27,
+          "inode": 9223372036855316234
+        },
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/lib/libQt6DBus.so.6.12.0": {
+          "pin": [
+            1238568,
+            "411d54a2c307347d147b23201077afdb4dbc0c1ec96ad2f3a78e0c14a8f0357b"
+          ],
+          "device": 27,
+          "inode": 51291
+        },
+        "/usr/lib/x86_64-linux-gnu/libm.so.6": {
+          "pin": [
+            977112,
+            "6d567d53e895273ca14a1f9dc164fc6c8d39aed2f60aa46a733c2784228915f3"
+          ],
+          "device": 27,
+          "inode": 9223372036855312564
+        },
+        "/usr/lib/x86_64-linux-gnu/libc.so.6": {
+          "pin": [
+            1995216,
+            "9792e3cbb541c8f44c7acf5f14f4022ea62998ecc787d326bed4d8b6547dfd92"
+          ],
+          "device": 27,
+          "inode": 9223372036855318634
+        },
+        "/usr/lib/x86_64-linux-gnu/libgcc_s.so.1": {
+          "pin": [
+            182856,
+            "30c61ab012a4241bed033725a09b61f5fdd3bb7df95ee852d0b096520524c7af"
+          ],
+          "device": 27,
+          "inode": 9223372036855319121
+        },
+        "/usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.33": {
+          "pin": [
+            2497768,
+            "972bb2a18b71140dab0240f8a1f68ab3fb1d56bcd4c4f824a91b70888faf5a00"
+          ],
+          "device": 27,
+          "inode": 9223372036855320074
+        },
+        "/var/cache/fontconfig/5d4427f94dd6de4274e26256ab6bdd24-le64.cache-9": {
+          "pin": [
+            55032,
+            "3baa2eb40250cbab1bc0e3a7f4738cb1efd05f1b47d5dc325df8d1ee1056567e"
+          ],
+          "device": 27,
+          "inode": 9223372036855853677
+        },
+        "/usr/lib/locale/C.utf8/LC_NUMERIC": {
+          "pin": [
+            50,
+            "f5976e6b3e6b24dfe03caad6a5b98d894d8110d8bd15507e690fd60fd3e04ab2"
+          ],
+          "device": 27,
+          "inode": 9223372036855107576
+        },
+        "/usr/lib/locale/C.utf8/LC_TIME": {
+          "pin": [
+            3360,
+            "0910b595d1d5d4e52cc0f415bbb1ff07c015d6860d34aae02505dd9973a63154"
+          ],
+          "device": 27,
+          "inode": 9223372036855107707
+        },
+        "/usr/lib/locale/C.utf8/LC_COLLATE": {
+          "pin": [
+            1406,
+            "47a5f5359a8f324abc39d69a7f6241a2ac0e2fbbeae5b9c3a756e682b75d087b"
+          ],
+          "device": 27,
+          "inode": 9223372036855107068
+        },
+        "/usr/lib/locale/C.utf8/LC_MONETARY": {
+          "pin": [
+            270,
+            "bfd9e9975443b834582493fe9a8d7aefcd989376789c17470a1e548aee76fd55"
+          ],
+          "device": 27,
+          "inode": 9223372036855107448
+        },
+        "/usr/lib/locale/C.utf8/LC_MESSAGES/SYS_LC_MESSAGES": {
+          "pin": [
+            48,
+            "f9ad02f1d8eba721d4cbd50c365b5c681c39aec008f90bfc2be2dc80bfbaddcb"
+          ],
+          "device": 27,
+          "inode": 9223372036855107832
+        },
+        "/usr/lib/locale/C.utf8/LC_PAPER": {
+          "pin": [
+            34,
+            "cde048b81e2a026517cc707c906aebbd50f5ee3957b6f0c1c04699dffcb7c015"
+          ],
+          "device": 27,
+          "inode": 9223372036855107579
+        },
+        "/usr/lib/locale/C.utf8/LC_NAME": {
+          "pin": [
+            62,
+            "14507aad9f806112e464b9ca94c93b2e4d759ddc612b5f87922d7cac7170697d"
+          ],
+          "device": 27,
+          "inode": 9223372036855107451
+        },
+        "/usr/lib/locale/C.utf8/LC_ADDRESS": {
+          "pin": [
+            127,
+            "26e2800affab801cb36d4ff9625a95c3abceeda2b6553a7aecd0cfcf34c98099"
+          ],
+          "device": 27,
+          "inode": 9223372036855107065
+        },
+        "/usr/lib/locale/C.utf8/LC_TELEPHONE": {
+          "pin": [
+            47,
+            "f4caf0d12844219b65ba42edc7ec2f5ac1b2fc36a3c88c28887457275daca1ee"
+          ],
+          "device": 27,
+          "inode": 9223372036855107704
+        },
+        "/usr/lib/locale/C.utf8/LC_MEASUREMENT": {
+          "pin": [
+            23,
+            "bb14a6f2cbd5092a755e8f272079822d3e842620dd4542a8dfa1e5e72fc6115b"
+          ],
+          "device": 27,
+          "inode": 9223372036855107320
+        },
+        "/usr/lib/x86_64-linux-gnu/gconv/gconv-modules.cache": {
+          "pin": [
+            27028,
+            "52c227df9d53248238602c1ddaccd2c8ddc4cc6a61aa45d7c425af590b8806a5"
+          ],
+          "device": 27,
+          "inode": 9223372036855328804
+        },
+        "/usr/lib/locale/C.utf8/LC_IDENTIFICATION": {
+          "pin": [
+            258,
+            "38a1d8e5271c86f48910d9c684f64271955335736e71cec35eeac942f90eb091"
+          ],
+          "device": 27,
+          "inode": 9223372036855107195
+        },
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/lib/libQt6Core.so.6.12.0": {
+          "pin": [
+            13122760,
+            "30e4a58d3c8ce7af7add46f8a563a4d248834f4972410008bbbe7f38d7f96074"
+          ],
+          "device": 27,
+          "inode": 49395
+        },
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/lib/libQt6Gui.so.6.12.0": {
+          "pin": [
+            14459648,
+            "07db6a5adf3652f6fb23fcfc503ce536187e917fc291d9c215137a1ff9890b68"
+          ],
+          "device": 27,
+          "inode": 28692
+        },
+        "/workspace/wikidict/.tmp/parent-qt-local01/qt-build/qtbase/lib/libQt6Widgets.so.6.12.0": {
+          "pin": [
+            10413872,
+            "177601971676b68c72ef8aae8ccf35244c80ffa8c9d519487ea9176e745c765f"
+          ],
+          "device": 27,
+          "inode": 28699
+        },
+        "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2": {
+          "pin": [
+            225672,
+            "c8438e4fde1934e61c88311633f00949ff645d5c04cdb8671fa3d78164d2f307"
+          ],
+          "device": 27,
+          "inode": 9223372036855317108
+        }
+      },
+      "mapped_identity_postcheck": true,
+      "end": 1796103021.7983232
+    }
+  ],
+  "source_postcheck": true,
+  "dependency_postcheck": {
+    "count": 1043,
+    "scope": "Compiler-emitted dependency paths hashed after compile/runtime, not an independently captured precompile closure."
+  },
+  "package_startup": {
+    "inputs": [
+      [
+        "cmake",
+        "/workspace/wikidict/.tmp/parent-qt-package-recovery01/cmake_3.31.6-2_amd64.deb",
+        [
+          11969144,
+          "dee2fc94973325240604ffbca677a3f16b462fb6520946bd81be1ecbac770a02"
+        ]
+      ],
+      [
+        "cmake-data",
+        "/workspace/wikidict/.tmp/parent-qt-package-recovery01/cmake-data_3.31.6-2_all.deb",
+        [
+          2268208,
+          "d9060145be892f43cd1888024114ceab019c81479d4b0a3383fe14cebe2295cb"
+        ]
+      ],
+      [
+        "ffi",
+        "/workspace/wikidict/.tmp/ohm-ik-ffi08/ffi.tar.xz",
+        [
+          2291792,
+          "ae4a422e50a73faab81e8b48a5e63ac11289339940c4b004bda3800a084995db"
+        ]
+      ]
+    ],
+    "selected_outputs": {
+      "provision/cmake/usr/bin/cmake": [
+        13275056,
+        "9a2692f4d712265eb29c90c3366bfc40df400ea586b0477edabbcf3bae745dc1"
+      ],
+      "provision/ffi/lib/libdictffi.so": [
+        6650248,
+        "e60c9aab4dec2017e36192426c8a6abaec024e0ceb0010100ebb66142134c38b"
+      ],
+      "provision/ffi/include/dict/dict.h": [
+        2392,
+        "43d2fb9c5726f522f5e0e20b705969cd5430b75137ed935b505c47467746bb99"
+      ]
+    },
+    "cmake_version": "3.31.6",
+    "original_prepare_called": false,
+    "declared_libraries": {
+      "status": "ALL_DECLARED_CMAKE_LIBRARY_PINS_MATCH",
+      "count": 47,
+      "files": [
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+          "soname": "ld-linux-x86-64.so.2",
+          "pin": [
+            225672,
+            "c8438e4fde1934e61c88311633f00949ff645d5c04cdb8671fa3d78164d2f307"
+          ],
+          "device": 27,
+          "inode": 9223372036855317108
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libacl.so.1.1.2302",
+          "soname": "libacl.so.1",
+          "pin": [
+            38832,
+            "3c03774961231d8485a4dba36ec359a95939a84719799c58cd26173e44bbde90"
+          ],
+          "device": 27,
+          "inode": 9223372036855310907
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libarchive.so.13.7.4",
+          "soname": "libarchive.so.13",
+          "pin": [
+            833536,
+            "9b8d5d966c7544aeaef792c4a3568ee9ae58f807b9d71922754d024a59ff37b9"
+          ],
+          "device": 27,
+          "inode": 9223372036855311062
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libbrotlicommon.so.1.1.0",
+          "soname": "libbrotlicommon.so.1",
+          "pin": [
+            141496,
+            "0697dd09666e2a080974470950075ee959f2391ecb173ceee50423f969032d79"
+          ],
+          "device": 27,
+          "inode": 9223372036855318580
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libbrotlidec.so.1.1.0",
+          "soname": "libbrotlidec.so.1",
+          "pin": [
+            51376,
+            "ff4baf3141862726c25ab08cdd94bced37dcae0c6827943d3e40fc1079969814"
+          ],
+          "device": 27,
+          "inode": 9223372036855318592
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libbz2.so.1.0.4",
+          "soname": "libbz2.so.1.0",
+          "pin": [
+            74688,
+            "c630f057efedc12f848710d71f40283895591e5b4608539f387895c64e0553da"
+          ],
+          "device": 27,
+          "inode": 9223372036855318625
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+          "soname": "libc.so.6",
+          "pin": [
+            1995216,
+            "9792e3cbb541c8f44c7acf5f14f4022ea62998ecc787d326bed4d8b6547dfd92"
+          ],
+          "device": 27,
+          "inode": 9223372036855318634
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libcom_err.so.2.1",
+          "soname": "libcom_err.so.2",
+          "pin": [
+            18344,
+            "dc4828400674492839b630c001db424cd38e5cecfcf46dbf705a637647e04bea"
+          ],
+          "device": 27,
+          "inode": 9223372036855318862
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libcrypto.so.3",
+          "soname": "libcrypto.so.3",
+          "pin": [
+            6521408,
+            "8ae56f0a9481280a68c19f59809cd242a07a91ad7142944d21a878221992244b"
+          ],
+          "device": 27,
+          "inode": 9223372036855318886
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libcurl.so.4.8.0",
+          "soname": "libcurl.so.4",
+          "pin": [
+            983720,
+            "5588975d3d85448ca9d40018efb2b8c103c13feea247cfa09734985e831b3ffd"
+          ],
+          "device": 27,
+          "inode": 9223372036855311242
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libexpat.so.1.13.0",
+          "soname": "libexpat.so.1",
+          "pin": [
+            186528,
+            "36e7e50d21edcabed383bfddc594bb261c1c7cce456afdf23c5f53e849cda67c"
+          ],
+          "device": 27,
+          "inode": 9223372036855311624
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libffi.so.8.1.4",
+          "soname": "libffi.so.8",
+          "pin": [
+            47576,
+            "922024ec5a23f7de1095b1cff2f6cbfb377b5d58cd51fd0ec2e8fe35427653e2"
+          ],
+          "device": 27,
+          "inode": 9223372036855311678
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libgcc_s.so.1",
+          "soname": "libgcc_s.so.1",
+          "pin": [
+            182856,
+            "30c61ab012a4241bed033725a09b61f5fdd3bb7df95ee852d0b096520524c7af"
+          ],
+          "device": 27,
+          "inode": 9223372036855319121
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libgmp.so.10.5.0",
+          "soname": "libgmp.so.10",
+          "pin": [
+            566080,
+            "d15e1585c6c267296459570c8ac217ca9123044bcd4e896d2f686b32333445d2"
+          ],
+          "device": 27,
+          "inode": 9223372036855311863
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libgnutls.so.30.40.3",
+          "soname": "libgnutls.so.30",
+          "pin": [
+            2246712,
+            "4b14edde42e7cbeefd8a6d88d035e096f2e6412a535388bb1d073a1c196e2822"
+          ],
+          "device": 27,
+          "inode": 9223372036855311917
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libgssapi_krb5.so.2.2",
+          "soname": "libgssapi_krb5.so.2",
+          "pin": [
+            346904,
+            "c290f761873ebeac539911010526e1c5db86218bfcb29672760da46841741de0"
+          ],
+          "device": 27,
+          "inode": 9223372036855312024
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libhogweed.so.6.10",
+          "soname": "libhogweed.so.6",
+          "pin": [
+            305144,
+            "2663d9bdca20ba67d2d72f1d4c24b6fd0a3e97d5ee23e7b739788176cf904380"
+          ],
+          "device": 27,
+          "inode": 9223372036855319479
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libidn2.so.0.4.0",
+          "soname": "libidn2.so.0",
+          "pin": [
+            202872,
+            "299cdc741f1dd0834a49d5cb44f3da26b1960bb110c1f521a084400d9b603cbf"
+          ],
+          "device": 27,
+          "inode": 9223372036855319631
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libjsoncpp.so.1.9.6",
+          "soname": "libjsoncpp.so.26",
+          "pin": [
+            247816,
+            "0f9d38756d15f97d488a43cb4dd0d3a0ae740b297f9938d02307e9382deb70cd"
+          ],
+          "device": 27,
+          "inode": 9223372036855319785
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libk5crypto.so.3.1",
+          "soname": "libk5crypto.so.3",
+          "pin": [
+            187144,
+            "c4c3221d0350f882cee0430b58d5fb289a5776c684d3156964864c8a9719dff1"
+          ],
+          "device": 27,
+          "inode": 9223372036855312269
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libkeyutils.so.1.10",
+          "soname": "libkeyutils.so.1",
+          "pin": [
+            22448,
+            "e5d5a7450d08eff7d4bbcaac75ef2b94d3447c81a1b2ddf3ab85d2de4709a9a8"
+          ],
+          "device": 27,
+          "inode": 9223372036855312332
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libkrb5.so.3.3",
+          "soname": "libkrb5.so.3",
+          "pin": [
+            883984,
+            "c4ab64e6bc2874a83e649e4439be752465da027a0041e2bb5343f81c80f0882d"
+          ],
+          "device": 27,
+          "inode": 9223372036855312395
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libkrb5support.so.0.1",
+          "soname": "libkrb5support.so.0",
+          "pin": [
+            52208,
+            "f559f051ee5d39f151a57d79f2cde475c484030098b0c73f9f7035b421b187c4"
+          ],
+          "device": 27,
+          "inode": 9223372036855312404
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/liblber.so.2.0.200",
+          "soname": "liblber.so.2",
+          "pin": [
+            63824,
+            "ca319704dd4f58b5b3fc8510738850f03f18940544ba04bebf2fa8a23a798346"
+          ],
+          "device": 27,
+          "inode": 9223372036855312441
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libldap.so.2.0.200",
+          "soname": "libldap.so.2",
+          "pin": [
+            400912,
+            "e8f34e65087f24f296fa7a65a8c65383f4a7e2b532c46e40463d4e59a206c20a"
+          ],
+          "device": 27,
+          "inode": 9223372036855312468
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/liblz4.so.1.10.0",
+          "soname": "liblz4.so.1",
+          "pin": [
+            154096,
+            "67bf8b84af77e962e09be661944f7c61393c4806746734e36db9fbdaebc1de36"
+          ],
+          "device": 27,
+          "inode": 9223372036855312546
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/liblzma.so.5.8.1",
+          "soname": "liblzma.so.5",
+          "pin": [
+            198832,
+            "7ca392e92ebb94b6f8ee094cbd5243185e4452377b94acc657f7ba8c8f9dda2c"
+          ],
+          "device": 27,
+          "inode": 9223372036855312552
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libm.so.6",
+          "soname": "libm.so.6",
+          "pin": [
+            977112,
+            "6d567d53e895273ca14a1f9dc164fc6c8d39aed2f60aa46a733c2784228915f3"
+          ],
+          "device": 27,
+          "inode": 9223372036855312564
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libnettle.so.8.10",
+          "soname": "libnettle.so.8",
+          "pin": [
+            346216,
+            "34ac695c167a593d3587bd88592d33d53e5dc4035984f84446100962f57376fd"
+          ],
+          "device": 27,
+          "inode": 9223372036855319960
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libnghttp2.so.14.28.3",
+          "soname": "libnghttp2.so.14",
+          "pin": [
+            199152,
+            "207268890b5be3043575c97af4e08c8326a12321a8a83e7278681b6b6f7d5ea8"
+          ],
+          "device": 27,
+          "inode": 9223372036855319984
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libnghttp3.so.9.2.6",
+          "soname": "libnghttp3.so.9",
+          "pin": [
+            173392,
+            "37ecaa050c23fee92d563eec8701164505ef880c00a513cbd6d1d03beeb8fa29"
+          ],
+          "device": 27,
+          "inode": 9223372036855319996
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libp11-kit.so.0.4.1",
+          "soname": "libp11-kit.so.0",
+          "pin": [
+            1705664,
+            "e4ae39be74740511cf8e49e80fdfc16aeee7b822ee313793da1b78ce148ba05f"
+          ],
+          "device": 27,
+          "inode": 9223372036855313274
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libpsl.so.5.3.4",
+          "soname": "libpsl.so.5",
+          "pin": [
+            75616,
+            "d9a6975db1b66ed34bdc04195a92a77b7d29b8d6affe4c35c05d7eafe5424fef"
+          ],
+          "device": 27,
+          "inode": 9223372036855313631
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libresolv.so.2",
+          "soname": "libresolv.so.2",
+          "pin": [
+            63936,
+            "d41dd4adacf5a35df426461dd8a92d7bdd5ba29bb61a1c3531bec0ada386f8dd"
+          ],
+          "device": 27,
+          "inode": 9223372036855313830
+        },
+        {
+          "path": "/workspace/wikidict/.tmp/parent-qt-local01/sdk/usr/lib/x86_64-linux-gnu/librhash.so.1.4.5",
+          "soname": "librhash.so.1",
+          "pin": [
+            218336,
+            "2030a286a6e0647cdb76485617d096370e77b2e3b92f7885a2b613e24d105995"
+          ],
+          "device": 27,
+          "inode": 39976
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/librtmp.so.1",
+          "soname": "librtmp.so.1",
+          "pin": [
+            122256,
+            "7d4c54c51f62085d79a4c96c7ad52f680f1f2e6d38ff7c8b8fa18d57f89df130"
+          ],
+          "device": 27,
+          "inode": 9223372036855313888
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libsasl2.so.2.0.25",
+          "soname": "libsasl2.so.2",
+          "pin": [
+            109232,
+            "3f93968591811eb3972c3467c69c2968dd9cb2b51f7b7bb48de22ba8e17d13fd"
+          ],
+          "device": 27,
+          "inode": 9223372036855313912
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libssh2.so.1.0.1",
+          "soname": "libssh2.so.1",
+          "pin": [
+            297472,
+            "bea384b0ed8797abdba6cb31b2de38ae2a6ad38d5a1cc13fb3704863bcbb15ca"
+          ],
+          "device": 27,
+          "inode": 9223372036855314159
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libssl.so.3",
+          "soname": "libssl.so.3",
+          "pin": [
+            1109952,
+            "9592038e92d1f41affcbb625334d0b6e788714c889104fa6d5b107cf9fd657f2"
+          ],
+          "device": 27,
+          "inode": 9223372036855314168
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.33",
+          "soname": "libstdc++.so.6",
+          "pin": [
+            2497768,
+            "972bb2a18b71140dab0240f8a1f68ab3fb1d56bcd4c4f824a91b70888faf5a00"
+          ],
+          "device": 27,
+          "inode": 9223372036855320074
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libtasn1.so.6.6.4",
+          "soname": "libtasn1.so.6",
+          "pin": [
+            88064,
+            "cea637336b0855f91260714181894bcea9f345a3a97ce68d6447f6031728cabd"
+          ],
+          "device": 27,
+          "inode": 9223372036855320134
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libunistring.so.5.2.0",
+          "soname": "libunistring.so.5",
+          "pin": [
+            1996840,
+            "9c200ec975ff24c0a259d4f6cf0d0fc1736d0c86da30fff3d499ad3d9a368b65"
+          ],
+          "device": 27,
+          "inode": 9223372036855320344
+        },
+        {
+          "path": "/workspace/wikidict/.tmp/parent-qt-local01/sdk/usr/lib/x86_64-linux-gnu/libuv.so.1.0.0",
+          "soname": "libuv.so.1",
+          "pin": [
+            213424,
+            "45ab1c65e26ca96c0b44b752fd7ce8eadb35df2c6e05c641fc285c1ebec0878c"
+          ],
+          "device": 27,
+          "inode": 39983
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libxml2.so.2.9.14",
+          "soname": "libxml2.so.2",
+          "pin": [
+            1799256,
+            "8f2643af68a9eba917929046806dabd1848867068d0eee0f6799288a8e886963"
+          ],
+          "device": 27,
+          "inode": 9223372036855316252
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libxxhash.so.0.8.3",
+          "soname": "libxxhash.so.0",
+          "pin": [
+            71592,
+            "7dd49b353facbee50c371d0559ce29db5afee5ac33249ca5c7068420fb642762"
+          ],
+          "device": 27,
+          "inode": 9223372036855316282
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libz.so.1.3.1",
+          "soname": "libz.so.1",
+          "pin": [
+            125376,
+            "6c13931760210e8b391b63a337dfe4071346c4ad6e3827694edb7b6989bb16dd"
+          ],
+          "device": 27,
+          "inode": 9223372036855316318
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libzstd.so.1.5.7",
+          "soname": "libzstd.so.1",
+          "pin": [
+            825336,
+            "27f07c9a49c2c956bcfb64cd4712976586a66facbf15fc7f09bc37413b5f2b21"
+          ],
+          "device": 27,
+          "inode": 9223372036855316393
+        }
+      ],
+      "scope": "Stable actual named file hashes. CMake --version and loader --list separate actual startup observations. Not complete Qt runtime qualification."
+    }
+  },
+  "scope": [
+    "Real Qt heading driver: 179 assertions, 8 before/after owner cases, generated path and caption controls, heading-style preservation, font-family line geometry 2 to 1.",
+    "MainWindow.cpp exact After slice is exercised through the driver; full MainWindow target and clipped-carrier/alignment test methods have not run.",
+    "No FFI ABI, complete Qt client, other client, whole publication or all198 completion credit.",
+    "Original driver, failed build and malformed-fixture runtime retained. Three corrections affect controls only; product posts unchanged.",
+    "Ordinary toolchain and isolated QSettings/XDG directories. Historical resource profiles not rearmed. Tmpfs mount denied before compile; later builds used owned disk directories."
+  ]
+}

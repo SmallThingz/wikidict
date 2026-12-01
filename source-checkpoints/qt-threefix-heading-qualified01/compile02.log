@@ -1,0 +1,47 @@
+In file included from /workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/SemanticHtml.hpp:3,
+                 from /workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/SectionHeading.hpp:3,
+                 from /workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/tests/HeadingThreeFixOrdinary01.cpp:3:
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/CompiledImageMap.hpp: In member function ‘CompiledImageMap::Hit CompiledImageMap::Prepared::hit(const QRectF&, QPointF) const’:
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/CompiledImageMap.hpp:138:103: warning: missing initializer for member ‘CompiledImageMap::Hit::action’ [-Wmissing-field-initializers]
+  138 |             if (point.x() < paintedContent.x() || point.y() < paintedContent.y()) return {Hit::Outside};
+      |                                                                                                       ^
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/CompiledImageMap.hpp:140:100: warning: missing initializer for member ‘CompiledImageMap::Hit::action’ [-Wmissing-field-initializers]
+  140 |             if (dx >= paintedContent.width() || dy >= paintedContent.height()) return {Hit::Outside};
+      |                                                                                                    ^
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/CompiledImageMap.hpp:146:30: warning: missing initializer for member ‘CompiledImageMap::Hit::action’ [-Wmissing-field-initializers]
+  146 |             return {Hit::None};
+      |                              ^
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/CompiledImageMap.hpp:147:73: warning: missing initializer for member ‘CompiledImageMap::Hit::action’ [-Wmissing-field-initializers]
+  147 |         } catch (const GeometryUnavailable &) { return {Hit::Unavailable}; }
+      |                                                                         ^
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/SemanticHtml.hpp: In function ‘QString SemanticHtml::prepare(const QString&, QHash<QString, ScaleInfo>&)’:
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/SemanticHtml.hpp:3916:80: warning: missing initializer for member ‘SemanticHtml::ScaleInfo::advisory’ [-Wmissing-field-initializers]
+ 3916 |         ScaleInfo info{scale, value.value(QStringLiteral("tooltip")).toString()};
+      |                                                                                ^
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/SemanticHtml.hpp:3916:80: warning: missing initializer for member ‘SemanticHtml::ScaleInfo::linkPaint’ [-Wmissing-field-initializers]
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/SemanticHtml.hpp:3916:80: warning: missing initializer for member ‘SemanticHtml::ScaleInfo::inlineSpan’ [-Wmissing-field-initializers]
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/SemanticHtml.hpp:3916:80: warning: missing initializer for member ‘SemanticHtml::ScaleInfo::clippedLiteral’ [-Wmissing-field-initializers]
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/SemanticHtml.hpp:3916:80: warning: missing initializer for member ‘SemanticHtml::ScaleInfo::compiledRuby’ [-Wmissing-field-initializers]
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/SemanticHtml.hpp:3916:80: warning: missing initializer for member ‘SemanticHtml::ScaleInfo::compiledAction’ [-Wmissing-field-initializers]
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/SemanticHtml.hpp:3916:80: warning: missing initializer for member ‘SemanticHtml::ScaleInfo::citation’ [-Wmissing-field-initializers]
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/SemanticHtml.hpp:3916:80: warning: missing initializer for member ‘SemanticHtml::ScaleInfo::inlineOwnerHtml’ [-Wmissing-field-initializers]
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/SemanticHtml.hpp:3916:80: warning: missing initializer for member ‘SemanticHtml::ScaleInfo::fontFamily’ [-Wmissing-field-initializers]
+In file included from /workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/CompiledInlineAction.hpp:2,
+                 from /workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/tests/HeadingThreeFixOrdinary01.cpp:5:
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/CompiledRuby.hpp: In function ‘CompiledRuby::Expansion CompiledRuby::expand(QTextDocument*, const std::function<void(int, int, int)>&)’:
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/CompiledRuby.hpp:575:117: warning: missing initializer for member ‘CompiledRuby::Context::egyptianFamily’ [-Wmissing-field-initializers]
+  575 |             document->documentLayout()->paintDevice(), document->defaultTextOption(), marker.provenance.foreground()};
+      |                                                                                                                     ^
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/CompiledInlineAction.hpp: In function ‘CompiledInlineAction::Expansion CompiledInlineAction::expand(QTextDocument*)’:
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/CompiledInlineAction.hpp:257:72: warning: missing initializer for member ‘CompiledRuby::Context::egyptianFamily’ [-Wmissing-field-initializers]
+  257 |             document->defaultTextOption(), item.provenance.foreground()};
+      |                                                                        ^
+In file included from /workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/HeadingContentDestinations.hpp:2,
+                 from /workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/tests/HeadingThreeFixOrdinary01.cpp:2:
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/CompiledContent.hpp: In instantiation of ‘void CompiledContent::Walker<Visitor>::entry(const QJsonObject&) [with Visitor = const CompiledRuby::validatePaddingEntry(const QJsonObject&, const std::function<bool(const QJsonObject&, int, int, long long int&)>&)::<lambda(const QJsonArray&, const CompiledContent::Context&)>]’:
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/CompiledRuby.hpp:150:17:   required from here
+  150 |     walker.entry(entry);
+      |     ~~~~~~~~~~~~^~~~~~~
+/workspace/wikidict/.tmp/parent-qt-threefix-ordinary01/source/desktop/src/CompiledContent.hpp:1418:23: warning: missing initializer for member ‘CompiledContent::Context::figureMediaOwner’ [-Wmissing-field-initializers]
+ 1418 |         const Context context{language};
+      |                       ^~~~~~~
