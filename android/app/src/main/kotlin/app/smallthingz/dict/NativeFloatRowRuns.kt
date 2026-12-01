@@ -77,6 +77,7 @@ internal class NativeFloatGlyphRun internal constructor(
     val advance: Float,
     val natural: NativeUsedLineMetrics,
     val paddedNatural: NativeUsedLineMetrics,
+    private val measuredSlice: NativeFloatMeasuredSlice? = null,
 ) {
     val column: NativeRubyColumn? get() = metric.column
     val atom: NativeInlineAtomicBox? get() = metric.atom
@@ -116,6 +117,10 @@ internal class NativeFloatGlyphRun internal constructor(
     fun advanceTo(offset: Int): Float {
         require(offset in start..end)
         if (image != null || column != null || atom != null) return if (offset == start) 0f else advance
+        measuredSlice?.let { slice ->
+            return floatRunCoordinate((metric.paint.getRunAdvance(owner.source, slice.start, slice.end,
+                slice.start, slice.end, false, offset) - slice.before).toDouble())
+        }
         return floatRunCoordinate(metric.paint.getRunAdvance(owner.source, start, end,
             contextStart, contextEnd, rtl, offset).toDouble())
     }
@@ -123,6 +128,10 @@ internal class NativeFloatGlyphRun internal constructor(
     fun offsetForAdvance(value: Float): Int {
         require(value.isFinite())
         if (image != null || column != null || atom != null) return if (value <= advance / 2f) start else end
+        measuredSlice?.let { slice ->
+            return metric.paint.getOffsetForAdvance(owner.source, slice.start, slice.end,
+                slice.start, slice.end, false, slice.before + value.coerceIn(0f, advance)).coerceIn(start, end)
+        }
         return metric.paint.getOffsetForAdvance(owner.source, start, end, contextStart, contextEnd,
             rtl, value.coerceIn(0f, advance)).coerceIn(start, end)
     }
@@ -174,6 +183,10 @@ internal class NativeFloatGlyphRun internal constructor(
 
     fun paintGlyphs(canvas: Canvas, x: Float, baseline: Float) {
         if (!visible || image != null || column != null || atom != null) return
+        // This replay surface currently re-shapes slices. It cannot substitute
+        // that shape's endpoint for the certified original measured interval.
+        if (measuredSlice != null && canvas is NativeRubyGlyphCanvas)
+            throw UnsupportedFloatLayout("Measured Float row slices require retained native glyph replay")
         for (slice in slices) {
             val paint = owner.livePaint(slice.start, slice.end, metric)
             val (left, right) = sliceBounds(slice)
@@ -479,13 +492,14 @@ internal class NativeFloatRowRuns(source: Spanned, paint: TextPaint, private val
                 for ((pieceStart, pieceEnd, metric) in if (rtl) pieces.asReversed() else pieces) {
                     val contextStart = maxOf(first, metric.start)
                     val contextEnd = minOf(last, metric.end)
-                    add(shape(pieceStart, pieceEnd, contextStart, contextEnd, rtl, pieceStart < visibleEnd, metric))
+                    add(shape(paragraph, pieceStart, pieceEnd, contextStart, contextEnd, rtl, pieceStart < visibleEnd, metric))
                 }
             }
         }
     }
 
-    private fun shape(start: Int, end: Int, contextStart: Int, contextEnd: Int, rtl: Boolean,
+    private fun shape(paragraph: NativeFloatRunParagraph, start: Int, end: Int,
+        contextStart: Int, contextEnd: Int, rtl: Boolean,
         visible: Boolean, metric: NativeFloatRunMetric): NativeFloatGlyphRun {
         if (metric.atom != null) {
             if (start != metric.start || end != metric.end)
@@ -530,8 +544,10 @@ internal class NativeFloatRowRuns(source: Spanned, paint: TextPaint, private val
             floatRunCoordinate(descent.toDouble() + metric.shift))
         val padded = NativeUsedLineMetrics(floatRunCoordinate(top.toDouble() + metric.shift),
             floatRunCoordinate(bottom.toDouble() + metric.shift)).including(natural)
-        return NativeFloatGlyphRun(this, start, end, contextStart, contextEnd, rtl, visible, metric,
-            shaped, null, shaped.advance, natural, padded)
+        val measuredSlice = nativeFloatMeasuredSlice(source, paragraph, metric, start, end, rtl, shaped)
+        return NativeFloatGlyphRun(this, start, end, measuredSlice?.start ?: contextStart,
+            measuredSlice?.end ?: contextEnd, rtl, visible, metric,
+            shaped, null, measuredSlice?.advance ?: shaped.advance, natural, padded, measuredSlice)
     }
 
     private fun metricAt(offset: Int): NativeFloatRunMetric = metrics.firstOrNull {

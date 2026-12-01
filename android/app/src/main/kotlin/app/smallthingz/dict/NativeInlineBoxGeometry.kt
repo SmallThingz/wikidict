@@ -84,8 +84,11 @@ internal class NativeInlineBoxGeometry(
 
     init {
         nativeInlineBoxCoordinates(left, right)
-        if (right < left || raw.nativeRubyRaw !== raw || raw.hasColumnFragments || raw.floats.isNotEmpty() || raw.exclusions.isNotEmpty())
+        if (right < left || raw.nativeRubyRaw !== raw || raw.hasColumnFragments || raw.floats.isNotEmpty())
             throw UnsupportedFloatLayout("Inline boxes require an ordinary unfragmented native paragraph")
+        if (raw.exclusions.isNotEmpty() && (bottomLines != null || this.spans.any {
+                it.value.box.leftAdvance != 0f || it.value.box.rightAdvance != 0f || it.value.box.isAtomic
+            })) throw UnsupportedFloatLayout("Allocating inline boxes require an unexcluded native paragraph")
         if (this.spans.isEmpty()) throw UnsupportedFloatLayout("Inline box source metadata is unavailable")
         this.spans.forEach { range ->
             if (range.start !in text.indices || range.end <= range.start || range.end > text.length)
@@ -159,13 +162,16 @@ internal class NativeInlineBoxGeometry(
                 }))
             val added = orderedEdges.fold(0.0) { sum, item -> sum + item.increment.pixels }
             val advance = coordinate(raw.nativeInlineVisibleAdvance(line).toDouble() + added)
-            if (advance > right - left && start !in allowedOverflowStarts)
+            val carried = raw.exclusions.isNotEmpty()
+            val available = if (carried) raw.nativeLineAvailableWidth(line) else right - left
+            if (advance > available && start !in allowedOverflowStarts)
                 throw UnsupportedFloatLayout("Inline box exceeds its selected native line")
             val originalLeft = raw.nativeInlineVisibleBounds(line)?.left
                 ?: raw.nativeRubyLineCaret(line, start)?.left
                 ?: throw UnsupportedFloatLayout("Inline box line has no native origin")
             val ltr = raw.nativeRubyLineDirection(line) > 0
-            val alignedLeft = when (alignment) {
+            // No added advance: keep the exact shaped origin for this float band.
+            val alignedLeft = if (carried) originalLeft else when (alignment) {
                 Layout.Alignment.ALIGN_NORMAL -> if (ltr) left else coordinate(right.toDouble() - advance)
                 Layout.Alignment.ALIGN_OPPOSITE -> if (ltr) coordinate(right.toDouble() - advance) else left
                 Layout.Alignment.ALIGN_CENTER -> coordinate((left.toDouble() + right - advance) / 2.0)
@@ -174,7 +180,7 @@ internal class NativeInlineBoxGeometry(
             val mapped = capture.mapped(orderedEdges.map { it.increment }, coordinate(alignedLeft.toDouble() - originalLeft),
                 bottomLines?.get(line))
             val advanceBounds = mapped.advanceBounds()
-            if (start !in allowedOverflowStarts && (advanceBounds.left < left || advanceBounds.right > right))
+            if (!carried && start !in allowedOverflowStarts && (advanceBounds.left < left || advanceBounds.right > right))
                 throw UnsupportedFloatLayout("Inline box mapped advance exceeds its selected native line")
             for (owner in active) {
                 val value = owner.value
