@@ -1,0 +1,14 @@
+<div class="NavFrame" style="clear:both;">
+<div class="NavHead" style="background:#eeeeee; color:#000000; font-weight:bold; text-align:left;" align="left">&nbsp; &nbsp; μπιζέλι</div>
+<div class="NavContent">
+{| style="background:#ffffff; color:#000000; width:100%;" border="0" width="100%" class="translations"
+|-
+| style="background:#f8f8f8; color:#000000; text-align:left; text-valign:top; width:48%;" valign="top" width="48%" align="left" |
+<div style="width:100%; column-count:2; -webkit-column-count:2; -moz-column-count:2; column-width:50%; -webkit-column-width:50%; -moz-column-width:50%;">
+* [[αγγλικά]] : [[pea#Αγγλικά (en)|pea]] <small><sup>[[:en:pea|(en)]]</sup></small>
+* [[γαλλικά]] : [[pois#Γαλλικά (fr)|pois]] <small><sup>[[:fr:pois|(fr)]]</sup></small>  
+* [[γερμανικά]] : [[Erbse#Γερμανικά (de)|Erbse]] <small><sup>[[:de:Erbse|(de)]]</sup></small> ''θηλυκό''
+* [[εβραϊκά]] : [[אפונה#Εβραϊκά (he)|אפונה]] <small><sup>[[:he:אפונה|(he)]]</sup></small>
+* [[πολωνικά]] : [[groch#Πολωνικά (pl)|groch]] <small><sup>[[:pl:groch|(pl)]]</sup></small>
+</div>
+|}</div></div>

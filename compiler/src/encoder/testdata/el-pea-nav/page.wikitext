@@ -1,0 +1,86 @@
+==<span title="Από το 1700 ως σήμερα">Νέα ελληνικά</span> ([[:Κατηγορία:Νέα ελληνικά|<span title="Κατηγορία:νέα ελληνικά. Από το 1700 ως σήμερα">el</span>]])==
+
+{| class="notheme"style="clear:right; float:right; margin-left:0.5em; margin-bottom:0.5em;background:#ffffff; color:#000000; border:1px solid#a1bdea; text-align:right;"rules="none" border="1" cellpadding="3" cellspacing="0"|-
+! style="background:#a1bdea; border-right:1px solid #c1d3f1; text-align:center; font-size:90%;" align="center"| &darr;&nbsp;''πτώσεις'' 
+! style="background:#a1bdea; border-right:1px solid #c1d3f1;" colspan="2" align="center"| &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[[ενικός|<span title="ενικός αριθμός" style="color:black;">'''''ενικός'''''</span>]]&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+! style="background:#a1bdea;" colspan="2" align="center"| &nbsp;&nbsp;[[πληθυντικός|<span title="πληθυντικός αριθμός" style="color:black;">'''''πληθυντικός'''''</span>]]&nbsp;&nbsp;
+|-
+| style="background:#d5e2f6; border-bottom:1px solid #eaf0fa; text-align:right; font-size:90%;"| [[ονομαστική|<span title="ονομαστική πτώση" style="color:black;">'''''ονομαστική'''''</span>]]
+| style="border-bottom:1px solid #eaf0fa;" align="center" | [[το|<span style="color:#002000; font-weight:normal;">το</span>]]
+| style="border-bottom:1px solid #eaf0fa; border-right:1px solid #eaf0fa;" align="left" | [[μπιζέλι|<span class="skin-nightmode-reset-color" style="color:#002000; font-weight:normal;">μπιζέλ</span><span class="skin-nightmode-reset-color" style="color:#EB0000; font-weight:normal;">ι</span>]]
+| style="border-bottom:1px solid #eaf0fa;" align="center" | [[τα|<span style="color:#002000; font-weight:normal;">τα</span>]]
+| style="border-bottom:1px solid #eaf0fa;" align="left" | [[μπιζέλια|<span class="skin-nightmode-reset-color" style="color:#002000; font-weight:normal;">μπιζέλ</span><span class="skin-nightmode-reset-color" style="color:#EB0000; font-weight:normal;">ια</span>]]
+|-
+| style="background:#d5e2f6; border-bottom:1px solid #eaf0fa; text-align:right; font-size:90%;"| &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[[γενική|<span title="γενική πτώση" style="color:black;">'''''γενική'''''</span>]]
+| style="border-bottom:1px solid #eaf0fa;" align="center" | [[του|<span style="color:#002000; font-weight:normal;">του</span>]]
+| style="border-bottom:1px solid #eaf0fa; border-right:1px solid #eaf0fa;" align="left" | [[μπιζελιού|<span class="skin-nightmode-reset-color" style="color:#002000; font-weight:normal;">μπιζελ</span><span class="skin-nightmode-reset-color" style="color:#EB0000; font-weight:normal;">ιού</span>]]
+| style="border-bottom:1px solid #eaf0fa;" align="center" | [[των|<span style="color:#002000; font-weight:normal;">των</span>]]
+| style="border-bottom:1px solid #eaf0fa;" align="left" | [[μπιζελιών|<span class="skin-nightmode-reset-color" style="color:#002000; font-weight:normal;">μπιζελ</span><span class="skin-nightmode-reset-color" style="color:#EB0000; font-weight:normal;">ιών</span>]]
+|-
+| style="background:#d5e2f6; border-bottom:1px solid #eaf0fa; text-align:right; font-size:90%;"| &nbsp;&nbsp;&nbsp;&nbsp;[[αιτιατική|<span title="αιτιατική πτώση" style="color:black;">'''''αιτιατική'''''</span>]]
+| style="border-bottom:1px solid #eaf0fa;" align="center" | [[το|<span style="color:#002000; font-weight:normal;">το</span>]]
+| style="border-bottom:1px solid #eaf0fa; border-right:1px solid #eaf0fa;" align="left" | [[μπιζέλι|<span class="skin-nightmode-reset-color" style="color:#002000; font-weight:normal;">μπιζέλ</span><span class="skin-nightmode-reset-color" style="color:#EB0000; font-weight:normal;">ι</span>]]
+| style="border-bottom:1px solid #eaf0fa;" align="center" | [[τα|<span style="color:#002000; font-weight:normal;">τα</span>]]
+| style="border-bottom:1px solid #eaf0fa;" align="left" | [[μπιζέλια|<span class="skin-nightmode-reset-color" style="color:#002000; font-weight:normal;">μπιζέλ</span><span class="skin-nightmode-reset-color" style="color:#EB0000; font-weight:normal;">ια</span>]]
+|-
+| style="background:#d5e2f6; text-align:right;"| &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[[κλητική|<span title="κλητική πτώση" style="color:black; font-size:90%;">'''''κλητική'''''</span>]]
+| align="center" | 
+| style="border-right:1px solid #eaf0fa;" align="left" | [[μπιζέλι|<span class="skin-nightmode-reset-color" style="color:#002000; font-weight:normal;">μπιζέλ</span><span class="skin-nightmode-reset-color" style="color:#EB0000; font-weight:normal;">ι</span>]]
+| align="center" | 
+| align="left" | [[μπιζέλια|<span class="skin-nightmode-reset-color" style="color:#002000; font-weight:normal;">μπιζέλ</span><span class="skin-nightmode-reset-color" style="color:#EB0000; font-weight:normal;">ια</span>]]
+|-
+| colspan="5" align="left" style="background:#eaf0fa; font-size:80%; line-height:100%;" | Οι καταλήξεις -ιού, -ια, -ιών προφέρονται με [[συνίζηση]].
+|-
+| colspan="5" align="right" style="text-align:right; background:#eaf0fa; font-size:70%; line-height:100%;" | [[:Κατηγορία:Ουσιαστικά που κλίνονται όπως το 'τραγούδι' (νέα ελληνικά)|Κατηγορία]]  όπως «[[Παράρτημα:Ουσιαστικά (νέα ελληνικά)/ουδέτερα#τραγούδι|τραγούδι]]» - [[Παράρτημα:Ουσιαστικά (νέα ελληνικά)|<span title="Παράρτημα:Ουσιαστικά">Παράρτημα:Ουσιαστικά</span>]]
+|}[[Κατηγορία:Ουσιαστικά που κλίνονται όπως το 'τραγούδι' (νέα ελληνικά)]][[Κατηγορία:Ουσιαστικά ουδέτερα (νέα ελληνικά)]]
+[[Αρχείο:P1000292 Lathyrus odoratus (Dorothy Eckford) (Leguminosae) Plant.JPG|thumb|250px|το φυτό...]]
+[[Αρχείο:PeaspodsJuly08.jpg|thumb|250px|...και οι καρποί του]]
+===<span style="cursor:help; white-space:nowrap;" title="Προέλευση και ιστορία της λέξης">[[Αρχείο:System-search.svg|30px|alt=|link=]] Ετυμολογία </span>===
+: '''μπιζέλι''' < ([[δάνειο|άμεσο δάνειο]]) [[ιταλικά|<span style="background:var(--background-color-base, #ffffff); color:var(--color-emphasized, #002000); border-bottom: 1px dashed var(--border-color-muted, #dddddd); font-style:italic;">ιταλική</span>]] [[Κατηγορία:Δάνεια από τα ιταλικά (νέα ελληνικά)]][[Κατηγορία:Προέλευση λέξεων από τα ιταλικά (νέα ελληνικά)]] [[piselli#Ιταλικά (it)|piselli]], πληθυντικός του [[pisello#Ιταλικά (it)|pisello]] που θεωρήθηκε ενικός, με [[ηχηροποίηση]] <span style="white-space: nowrap; font-size:110%;padding:2pt;letter-spacing:1px;line-height:1.25em;">[p] > [b]</span><ref>[http://www.greek-language.gr/greekLang/el/modern_greek/tools/lexica/triantafyllides/search.html?lq=%CE%BC%CF%80%CE%B9%CE%B6%CE%AD%CE%BB%CE%B9 μπιζέλι]&nbsp;-&nbsp;''[[w:Λεξικό Τριανταφυλλίδη|<span class="notheme" style="background:#f7f7f7;" title="Λεξικό Τριανταφυλλίδη στη  Βικιπαίδεια">Λεξικό της Κοινής Νεοελληνικής</span>]]'' (1998) του [[w:Ινστιτούτο Νεοελληνικών Σπουδών|<span class="notheme" style="background:#f7f7f7;" title="Ινστιτούτο Νεοελληνικών Σπουδών στη  Βικιπαίδεια">Ιδρύματος Μανόλη Τριανταφυλλίδη</span>]] (<small>[https://www.greek-language.gr/greekLang/modern_greek/tools/lexica/triantafyllides/abbreviation.html συντομογραφίες]-[https://www.greek-language.gr/greekLang/modern_greek/tools/lexica/triantafyllides/symbols.html σύμβολα]. [https://www.greek-language.gr/greekLang/modern_greek/tools/lexica/triantafyllides/etymology.html Ετυμολογίες]: Ευάγγελος Πετρούνιας</small>). ''Η Πύλη για την ελληνική γλώσσα'', [https://www.greek-language.gr Κέντρο Ελληνικής Γλώσσας]</ref> < ''λατ. υποκοριστικό'' *pisellum < [[λατινικά|<span style="background:var(--background-color-base, #ffffff); color:var(--color-emphasized, #002000); border-bottom: 1px dashed var(--border-color-muted, #dddddd); font-style:italic;">λατινική</span>]] [[Κατηγορία:Προέλευση λέξεων από τα λατινικά (νέα ελληνικά)]] [[pisum#Λατινικά (la)|pisum]] <  ([[αντιδάνειο]])[[Κατηγορία:Αντιδάνεια (νέα ελληνικά)]]<ref><span class="citation book"
+>[[w:Γεώργιος Μπαμπινιώτης |Μπαμπινιώτης,&#32;Γεώργιος]]&#32;(2010).&#32;''<nowiki />Ετυμολογικό Λεξικό της Νέας Ελληνικής Γλώσσας<nowiki />''&#32;(Β' ανατύπωση. 2009: A' έκδοση).&#32;Αθήνα<nowiki>:</nowiki>&#32;Κέντρο Λεξικολογίας.</span><span
+    class="Z3988"
+    title="ctx_ver=Z39.88-2004&rft_val_fmt=info%3Aofi%2Ffmt%3Akev%3Amtx%3Abook&rft.genre=book&rft.btitle=%CE%95%CF%84%CF%85%CE%BC%CE%BF%CE%BB%CE%BF%CE%B3%CE%B9%CE%BA%CF%8C+%CE%9B%CE%B5%CE%BE%CE%B9%CE%BA%CF%8C+%CF%84%CE%B7%CF%82+%CE%9D%CE%AD%CE%B1%CF%82+%CE%95%CE%BB%CE%BB%CE%B7%CE%BD%CE%B9%CE%BA%CE%AE%CF%82+%CE%93%CE%BB%CF%8E%CF%83%CF%83%CE%B1%CF%82&rft.aulast=%CE%9C%CF%80%CE%B1%CE%BC%CF%80%CE%B9%CE%BD%CE%B9%CF%8E%CF%84%CE%B7%CF%82&rft.aufirst=%CE%93%CE%B5%CF%8E%CF%81%CE%B3%CE%B9%CE%BF%CF%82&rft.au=%CE%9C%CF%80%CE%B1%CE%BC%CF%80%CE%B9%CE%BD%CE%B9%CF%8E%CF%84%CE%B7%CF%82%2C%26%2332%3B%CE%93%CE%B5%CF%8E%CF%81%CE%B3%CE%B9%CE%BF%CF%82&rft.date=2010&rft.edition=%CE%92%27+%CE%B1%CE%BD%CE%B1%CF%84%CF%8D%CF%80%CF%89%CF%83%CE%B7.+2009%3A+A%27&rft.place=%CE%91%CE%B8%CE%AE%CE%BD%CE%B1&rft.pub=%CE%9A%CE%AD%CE%BD%CF%84%CF%81%CE%BF+%CE%9B%CE%B5%CE%BE%CE%B9%CE%BA%CE%BF%CE%BB%CE%BF%CE%B3%CE%AF%CE%B1%CF%82&rfr_id=info:sid/el.wiktionary.org:%CE%BC%CF%80%CE%B9%CE%B6%CE%AD%CE%BB%CE%B9"><span style="display: none;">&nbsp;</span></span></ref> < [[αρχαία ελληνικά|<span style="background:var(--background-color-base, #ffffff); color:var(--color-emphasized, #002000); border-bottom: 1px dashed var(--border-color-muted, #dddddd); font-style:italic;">αρχαία ελληνική</span>]] [[Κατηγορία:Προέλευση λέξεων από τα αρχαία ελληνικά (νέα ελληνικά)]] [[πίσος#Αρχαία ελληνικά (grc)|πίσος]] ή [[πίσον]]
+
+===<span id="elουσιαστικό"></span><span style="white-space:nowrap" class="partofspeech">[[File:OOjs_UI-like_arrow_empty-ltr_progressive.svg|25px|alt=|link=]] Ουσιαστικό</span>[[Κατηγορία:Νέα ελληνικά]][[Κατηγορία:Ουσιαστικά (νέα ελληνικά)]][[Κατηγορία:Αντίστροφο λεξικό (νέα ελληνικά)|ιλεζιπμ]]===
+'''μπιζέλι''' ''ουδέτερο''
+# ([[:Κατηγορία:Όσπρια (νέα ελληνικά)|<i>όσπριο</i>]])[[Κατηγορία:Όσπρια  (νέα ελληνικά)]][[Κατηγορία:Φυτά (νέα ελληνικά)]] [[αρακάς]], οι μικροί σφαιρικοί πράσινοι σπόροι της [[μπιζελιά]]ς
+#: <span style="cursor:help;">[[File:Bootstrap arrow-return-right.svg|16x16px|link=|παράδειγμα]]</span>&nbsp; ''παραμύθι του [[w:Χανς Κρίστιαν Άντερσεν|<span class="notheme" style="background:#f7f7f7;" title="Χανς Κρίστιαν Άντερσεν στη  Βικιπαίδεια">Χανς Κρίστιαν Άντερσεν</span>]] «Η πριγκίπισσα και το '''μπιζέλι'''»''
+#: <span title="παράθεμα από πρωτότυπο κείμενο" style="cursor:help;">&#8251;&nbsp;</span> [[Κατηγορία:Λήμματα με παραθέματα  (νέα ελληνικά)]] [[Κατηγορία:Λήμματα με παραθέματα (νέα ελληνικά)]] ''Στη [[νοσταλγία]] των [[φίφτις]] αυτοί αντέταξαν την [[επικαιρότητα]] των [[έιτις]].  Στις [[υπερπαραγωγή|υπερπαραγωγές]] της «[[Σιτροέν]]» αυτοί έβαλαν ένα «[[Φολκσβάγκεν]]» να πέφτει κάτω, ανοίγοντας μια τρύπα. Στις [[μπανιέρα|μπανιέρες]] και τα αυτόματα [[πλυντήριο|πλυντήρια]] της εποχής της Πέγκυ Σου αυτοί έβαλαν τη μέση αγγλίδα [[νοικοκυρά]] να [[πανικοβάλλω|πανικοβάλλεται]] με την [[κορούλα]] της, Μάργκαρετ, που τρώει την [[τάδε]] [[μάρκα]] [[μπιζέλι|μπιζελιών]] και ονειρεύεται όταν μεγαλώσει να γίνει [[πρωθυπουργός]].'' (''Τσχυδρόμος'', τεύχη 45-48, 1991, σελ. 61)
+# ([[:Κατηγορία:Φυτά (νέα ελληνικά)|<i>φυτό</i>]])[[Κατηγορία:Φυτά  (νέα ελληνικά)]] το φυτό που παράγει τους παραπάνω σπόρους, η [[μπιζελιά]]
+
+====<span style="cursor:help;" title="Λέξεις που έχουν την ίδια περίπου σημασία με «μπιζέλι»">Συνώνυμα</span>====
+* [[αρακάς]]
+
+====<span style="cursor:help;" title="Για λέξεις και όρους που παράγονται από «μπιζέλι»">Παράγωγα</span>====
+* [[μπιζελιά]]
+
+====<span style="cursor:help;" title="Για τις σύνθετες λέξεις «μπιζέλι»">Σύνθετα</span>====
+* [[γλυκομπίζελο]]
+* [[ζαχαρομπίζελο]]
+* [[μοσχομπίζελο]]
+
+====<span class="seealso">Δείτε επίσης</span>====
+
+*<span style="background:var(--background-color-neutral-subtle, #f7f7f7); color:var(--color-base);">[[w:μπιζέλι|
+μπιζέλι]]  στη <span style="white-space:nowrap">[[w:Κύρια_Σελίδα|<span title="Λήμμα στη Βικιπαίδεια" style="color:var(--color-emphasized, #000);"> Βικιπαίδεια&nbsp;</span>]][[File:Wikipedia-logo-v2.svg|15px|link=w:Κύρια_Σελίδα|Λήμμα στη Βικιπαίδεια]]</span></span>
+<div style="clear:both;"></div>
+====[[Αρχείο:Gnome-globe.svg|28px|alt=|link=]] <span class="translations">Μεταφράσεις</span>====
+<div class="NavFrame" style="clear:both;">
+<div class="NavHead" style="background:#eeeeee; color:#000000; font-weight:bold; text-align:left;" align="left">&nbsp; &nbsp; μπιζέλι</div>
+<div class="NavContent">
+{| style="background:#ffffff; color:#000000; width:100%;" border="0" width="100%" class="translations"
+|-
+| style="background:#f8f8f8; color:#000000; text-align:left; text-valign:top; width:48%;" valign="top" width="48%" align="left" |
+<div style="width:100%; column-count:2; -webkit-column-count:2; -moz-column-count:2; column-width:50%; -webkit-column-width:50%; -moz-column-width:50%;">
+* [[αγγλικά]] : [[pea#Αγγλικά (en)|pea]] <small><sup>[[:en:pea|(en)]]</sup></small>
+* [[γαλλικά]] : [[pois#Γαλλικά (fr)|pois]] <small><sup>[[:fr:pois|(fr)]]</sup></small>  
+* [[γερμανικά]] : [[Erbse#Γερμανικά (de)|Erbse]] <small><sup>[[:de:Erbse|(de)]]</sup></small> ''θηλυκό''
+* [[εβραϊκά]] : [[אפונה#Εβραϊκά (he)|אפונה]] <small><sup>[[:he:אפונה|(he)]]</sup></small>
+* [[πολωνικά]] : [[groch#Πολωνικά (pl)|groch]] <small><sup>[[:pl:groch|(pl)]]</sup></small>
+</div>
+|}</div></div>
+
+===<span style="cursor:help;">[[Αρχείο:Open book icon.png|30px|alt=|link=]] <span title="παραπομπές σε πηγές">Αναφορές</span></span>===
+<references/>
+
+[[Κατηγορία:Αντίστροφο λεξικό (ελληνικά)|ιλεζιπμ]]

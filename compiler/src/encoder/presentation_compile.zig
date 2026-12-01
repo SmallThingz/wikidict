@@ -48059,7 +48059,10 @@ pub const Renderer = struct {
                     const literal_dispatch: ?LiteralContainerDispatch = if (tag.is("div") and grid_tail == null)
                         .{ .source = wrapper_source[0..pair.end], .pair = pair }
                     else null;
-                    const scoped_style = try self.htmlContainerFontStyle(tag, self.blockParentWithNativeMotion(), literal_dispatch, false);
+                    // Capture inherited motion before installing this wrapper as
+                    // the body language/style parent for its descendants.
+                    const container_parent = self.blockParentWithNativeMotion();
+                    const scoped_style = try self.htmlContainerFontStyle(tag, container_parent, literal_dispatch, false);
                     const parent_text_align = alignment_parent_attributes.text_align;
                     self.body_formatting_attributes.text_align = try self.htmlTextAlignment(tag, parent_text_align);
                     defer self.body_formatting_attributes = alignment_parent_attributes;
@@ -48106,7 +48109,7 @@ pub const Renderer = struct {
                             try observer.enter(observer.ctx, input, origin, offset, offset + tag.end, offset + pair.inner_end, offset + pair.end, true, kind, self.block_formatting, "", self.observerFormattingAttributes());
                         };
                     }
-                    var container_resolution = try self.containerResolutionForDispatch(tag, parent_language_direction orelse .{}, scoped_style, literal_dispatch);
+                    var container_resolution = try self.containerResolutionForDispatch(tag, container_parent, scoped_style, literal_dispatch);
                     const force_container_owner = self.container_parent_flex or self.genericDisclosureTargetChild(input, wrapper_source[0..pair.end]);
                     const previous_parent_flex = self.container_parent_flex;
                     defer self.container_parent_flex = previous_parent_flex;
@@ -49861,6 +49864,49 @@ pub const Renderer = struct {
         return parent;
     }
 
+    // A literal DIV cannot be cloned by HTML's formatting reconstruction.
+    // Remove only its own exact opener from the complete current source class
+    // census. Every other byte remains, including descendants and later rows.
+    // This refutes absent sibling classes without inventing an ordered edge.
+    fn literalContainerClassQuery(self: *Renderer, tag: syntax.Tag, profile: *const table_style_profile.Profile,
+        element: *const table_style_profile.TextElement, state: NativeInlineMotionState,
+        dispatch: ?LiteralContainerDispatch) Error!*const table_style_profile.TextElement
+    {
+        if (!element.literal_subject_bound or element.alternative_ancestry != null or
+            !tag.is("div") or tag.closing or tag.self_closing or tag.html_pre) return element;
+        // Reissue the existing negative certificate after literal projection,
+        // which deliberately discards the earlier logical ancestry view.
+        const query = (try self.nativeSourceClassQuery(tag, profile, element, state)) orelse return element;
+        const range = self.native_source_class_range orelse return query;
+        const opening = liveLiteralOpening(range.prepared, tag) orelse return query;
+        const current = dispatch orelse return query;
+        const parsed = syntax.tagAt(current.source, 0) orelse return query;
+        if (!wikiClassContains(range.prepared.bytes, current.source) or
+            !inlineOverlaySameSourceSlice(parsed.name, tag.name) or
+            !inlineOverlaySameSourceSlice(parsed.attrs, tag.attrs) or
+            !pairedLiteralContainerDiv(current, parsed)) return query;
+        const local = @intFromPtr(opening.ptr) - @intFromPtr(range.prepared.bytes.ptr);
+        if (local > range.prepared.bytes.len or opening.len > range.prepared.bytes.len - local) return query;
+        const at = range.start + local;
+        const page = range.proof.source.bytes;
+        if (at > page.len or opening.len > page.len - at or
+            !std.mem.eql(u8, opening, page[at..][0..opening.len])) return query;
+        var classes: std.ArrayList(u8) = .empty;
+        defer classes.deinit(self.a);
+        try classes.appendSlice(self.a, native_source_root_class_tokens);
+        for ([_][]const u8{ page[0..at], page[at + opening.len..] }) |part| {
+            if (part.len == 0) continue;
+            appendNativeAuthoredSourceClasses(self.a, &classes, part) catch |failure| switch (failure) {
+                error.OutOfMemory => return error.OutOfMemory,
+                error.InvalidSourceClassInventory => return query,
+            };
+        }
+        const result = try self.a.create(table_style_profile.TextElement);
+        result.* = query.*;
+        result.source_other_element_classes = try classes.toOwnedSlice(self.a);
+        return result;
+    }
+
     fn containerElementIndex(self: *const Renderer, key: usize, parent: ?*const table_style_profile.TextElement) ?u32 {
         const scope = self.container_child_positions orelse return null;
         const owner = parent orelse return null;
@@ -50063,6 +50109,7 @@ pub const Renderer = struct {
         const entry = held.last orelse return null;
         const host = self.native_article_host orelse return null;
         const body = self.body_missing orelse return null;
+        if (body.unknown) return null;
         const native_parent = parent.text_element orelse return null;
         if (!subject.literal_subject_bound or subject.parent != null or actual.parent != native_parent or
             subject.alternative_ancestry != null or subject.ancestry_complete or subject.physical_ancestry_complete or
@@ -50080,13 +50127,19 @@ pub const Renderer = struct {
             !inlineOverlaySameSourceSlice(enclosing.source[0..outer.end], entry.opening) or
             native_parent.source_key != @intFromPtr(outer.name.ptr) or !std.ascii.eqlIgnoreCase(native_parent.tag, outer.name) or
             !inlineOverlaySameSourceSlice(inner.name, tag.name) or !inlineOverlaySameSourceSlice(inner.attrs, tag.attrs) or
-            child.source.len > 4096 or child.source.len > enclosing.pair.inner_end - outer.end or
-            !inlineOverlaySameSourceSlice(enclosing.source[outer.end..][0..child.source.len], child.source)) return null;
+            child.source.len > 4096) return null;
+        // HTML whitespace between paired DIV operations does not create an
+        // intervening element. Bind the child after that exact source gap;
+        // non-whitespace text, comments and earlier elements remain barriers.
+        const inner_source = enclosing.source[outer.end..enclosing.pair.inner_end];
+        const first_child = std.mem.trimStart(u8, inner_source, " \t\r\n\x0c");
+        if (child.source.len > first_child.len or
+            !inlineOverlaySameSourceSlice(first_child[0..child.source.len], child.source)) return null;
         const live = liveLiteralOpening(body, tag) orelse return null;
         if (!inlineOverlaySameSourceSlice(live, child.source[0..inner.end]) or !noLiParentSourceRange(body, child.source)) return null;
         const child_body = child.source[inner.end..child.pair.inner_end];
         if (std.mem.indexOfAny(u8, child_body, "<>[]{}|'\r\n\x00") != null or !std.unicode.utf8ValidateSlice(child_body)) return null;
-        const prefix = enclosing.source[0 .. outer.end + child.source.len];
+        const prefix = enclosing.source[0 .. outer.end + inner_source.len - first_child.len + child.source.len];
         const original = self.nativeOriginalCopiedRange(held.root.source, prefix) orelse return null;
         if (!std.mem.eql(u8, original, prefix) or
             !std.mem.eql(u8, native_parent.classes, (try self.semanticAttribute(outer, "class")) orelse "") or
@@ -50101,7 +50154,9 @@ pub const Renderer = struct {
             !std.mem.endsWith(u8, dispatch.source[0..tag.end], "/>") and !std.mem.endsWith(u8, dispatch.source, "/>") and
             tableNestedSourceClose(dispatch.source, "div", dispatch.pair, false) and
             std.mem.indexOfAny(u8, tag.attrs, "<>[]{}\x0b") == null and
-            htmlNestedAttributes(tag.attrs, &.{ "class", "id", "style" }) and htmlOwnAttributePresence(&tag, "class") != .unknown;
+            // Legacy alignment changes paint, not the physical parent edge.
+            // Its unchanged attribute remains on the ordinary alignment path.
+            htmlNestedAttributes(tag.attrs, &.{ "class", "id", "style", "align" }) and htmlOwnAttributePresence(&tag, "class") != .unknown;
     }
 
     fn indexedArticleOpening(self: *const Renderer, opening: []const u8) ?table_style_profile.IndexedArticleBox {
@@ -50182,6 +50237,13 @@ pub const Renderer = struct {
                 }
             };
             var result = try profile.resolveContainerInWithInheritance(self.a, box_node, css, scoped.custom_properties, consumed);
+            if (result.unresolved and box_node.literal_subject_bound) {
+                const refined = try self.literalContainerClassQuery(tag, profile, box_node, parent.native_inline_motion, dispatch);
+                if (refined != box_node) {
+                    box_node = refined;
+                    result = try profile.resolveContainerInWithInheritance(self.a, box_node, css, scoped.custom_properties, consumed);
+                }
+            }
             if (!result.unresolved and !consumed and self.content_root == .parser_output and
                 !self.rejection_probe_scope and !self.in_reference and !self.pre_block and !self.parsed_pre)
             {
@@ -145079,4 +145141,512 @@ test "EL p869 solid padded source box retains separate bold link font action and
         try std.testing.expectError(error.UncompiledPresentation,
             renderer.renderBody(opening ++ "<b>[[αρσενικός|αρσενικός]]</b></span>"));
     }
+}
+
+pub const ElPeaNavHeadSourceControl = if (@import("builtin").is_test) struct {
+    pub fn run() !void {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const outer_source = @embedFile("testdata/el-pea-nav/frame.wikitext");
+        const input = try a.dupe(u8, outer_source ++ outer_source);
+        const tracked = MissingText.untracked(input);
+        const root: NativeInlineMotionRoot = .{ .source = tracked };
+        var profile = try table_style_profile.parseForTargetAlloc(a, @embedFile("testdata/el-pea-nav/Common.css"), .screen);
+        defer profile.deinit();
+        const profile_rules = profile.container_rules;
+        const profile_text_rules = profile.text_rules;
+        var renderer: Renderer = .{ .a = a, .context = .{ .title = "word", .table_styles = &profile },
+            .body_missing = tracked, .content_root = .parser_output, .native_body_language = "en", .body_depth = 2,
+            .native_inline_motion_active = true, .native_inline_motion_root = &root, .native_inline_motion_epoch = 1 };
+        var host: NativeArticleHost = .{ .renderer = &renderer, .source = tracked, .title = "word", .language_code = "en",
+            .active_source = tracked, .active_snapshot = NativeArticleHost.snapshot(tracked), .native_paragraph_css_subjects = true };
+        renderer.native_article_host = &host;
+        const outer = input[0..outer_source.len];
+        const opener = syntax.tagAt(outer, 0).?;
+        const outer_pair = syntax.matchingTag(outer, opener).?;
+        const inner_body = outer[opener.end..outer_pair.inner_end];
+        const child_source = std.mem.trimStart(u8, inner_body, " \t\r\n\x0c");
+        const child_tag = syntax.tagAt(child_source, 0).?;
+        const child_pair = syntax.matchingTag(child_source, child_tag).?;
+        const child: Renderer.LiteralContainerDispatch = .{ .source = child_source[0..child_pair.end], .pair = child_pair };
+        try std.testing.expectEqualStrings("\n", inner_body[0 .. inner_body.len - child_source.len]);
+        try std.testing.expectEqualStrings("left", child_tag.attr("align").?);
+        const initial: NativeInlineMotionState = .{ .proved = .{ .root = &root, .epoch = 1 } };
+        const motion = try renderer.nativeInlineMotionEntry(opener, initial);
+        const parent_node = try renderer.textElement(opener, null, "");
+        // Explicit inherited-font fixture, consistent with retained FFI. This
+        // exercises the source helper, not a claim of a new Writer run.
+        const parent: Style = .{ .native_inline_motion = motion, .text_element = parent_node,
+            .font_scale = 0.95, .font_scale_basis = .normal_body, .font_scale_set = true };
+        const child_node = try renderer.textElement(child_tag, parent_node, "");
+        renderer.body_missing = MissingText.untracked(inner_body);
+        renderer.literal_container_parent = .{ .source = outer, .pair = outer_pair };
+        const subject = (try renderer.literalFirstDivQuery(child_tag, child_node, motion, child_node)).?;
+        try std.testing.expect(subject.literal_subject_bound and subject.parent == null);
+        const unresolved = (try renderer.htmlComputedFontSizeWithPixels(child_tag, parent, false)).?;
+        try std.testing.expect(unresolved.unknown);
+
+        // The new scoped entry must be sufficient for both native wrapper
+        // style calls, and must restore the borrowed dispatch on return.
+        const scoped = try renderer.htmlContainerFontStyle(child_tag, parent, child, false);
+        try std.testing.expect(renderer.literal_container_font_dispatch == null);
+        try std.testing.expect(!scoped.font_size_unknown and scoped.font_scale_set and scoped.font_scale_basis == .normal_body);
+        try std.testing.expectApproxEqAbs(@as(f32, 0.95), scoped.font_scale.?, 0.00001);
+        const metadata = try renderer.htmlContainerFontStyle(child_tag, parent, child, true);
+        try std.testing.expect(renderer.literal_container_font_dispatch == null);
+        try std.testing.expect(!metadata.font_size_unknown and metadata.font_scale_basis == .normal_body);
+        try std.testing.expectApproxEqAbs(@as(f32, 0.95), metadata.font_scale.?, 0.00001);
+
+        const spans = [_]Span{.{ .text = "   μπιζέλι", .font_scale = 0.95, .font_scale_basis = .normal_body, .font_scale_set = true }};
+        const children = [_]Block{.{ .kind = .paragraph, .spans = &spans }};
+        const child_body = child.source[child_tag.end..child_pair.inner_end];
+        const resolution = try renderer.containerResolutionForDispatch(child_tag, parent, scoped, child);
+        try std.testing.expect(resolution.specified and !resolution.unresolved);
+        try std.testing.expectEqualStrings("#eeeeee", resolution.style.background.?.rgb);
+        try std.testing.expectEqual(presentation_types.ContainerPositioning.relative_auto, resolution.style.positioning.?);
+        try std.testing.expectEqual(presentation_types.CellTextAlign.left, resolution.style.text_align.?);
+        const owner = (try renderer.containerGeometry(child_tag, parent, scoped, child_body, &children, resolution, false)).?;
+        // Ordinary ownership stores only the established body-relative scale,
+        // not an invented measured font snapshot or pixel origin.
+        try std.testing.expect(owner.style.owner_font == null);
+        try std.testing.expectApproxEqAbs(@as(f32, 0.95), owner.style.owner_font_scale.?, 0.00001);
+        try std.testing.expect(owner.style.height.?.unit == .em);
+        try std.testing.expectApproxEqAbs(@as(f32, 1.52), owner.style.height.?.value, 0.00001);
+
+        var uncertain_parent = parent;
+        uncertain_parent.font_size_unknown = true;
+        const uncertain = try renderer.htmlContainerFontStyle(child_tag, uncertain_parent, child, false);
+        try std.testing.expect(uncertain.font_size_unknown);
+        try std.testing.expect((try renderer.containerGeometry(child_tag, uncertain_parent, uncertain, child_body, &children, resolution, false)) == null);
+        var context_parent = parent;
+        context_parent.font_scale_basis = .context;
+        const context_only = try renderer.htmlContainerFontStyle(child_tag, context_parent, child, false);
+        try std.testing.expect(!context_only.font_size_unknown and context_only.font_scale_basis == .context);
+        try std.testing.expectApproxEqAbs(@as(f32, 0.95), context_only.font_scale.?, 0.00001);
+        try std.testing.expect((try renderer.containerGeometry(child_tag, context_parent, context_only, child_body, &children, resolution, false)) == null);
+        renderer.body_formatting_attributes.font_size_unknown = true;
+        try std.testing.expect((try renderer.containerGeometry(child_tag, parent, scoped, child_body, &children, resolution, false)) == null);
+        renderer.body_formatting_attributes.font_size_unknown = false;
+
+        // Equal child bytes from a detached allocation or a different authored
+        // parent cannot issue the new font-query parent edge.
+        const copied = try a.dupe(u8, child.source);
+        const copied_child: Renderer.LiteralContainerDispatch = .{ .source = copied, .pair = child_pair };
+        const detached = try renderer.htmlContainerFontStyle(child_tag, parent, copied_child, false);
+        try std.testing.expect(detached.font_size_unknown);
+        try std.testing.expect(renderer.literal_container_font_dispatch == null);
+        renderer.literal_container_parent = .{ .source = input[outer_source.len..], .pair = outer_pair };
+        const foreign_parent = try renderer.htmlContainerFontStyle(child_tag, parent, child, false);
+        try std.testing.expect(foreign_parent.font_size_unknown);
+        renderer.literal_container_parent = .{ .source = outer, .pair = outer_pair };
+        renderer.native_inline_motion_epoch += 1;
+        try std.testing.expect((try renderer.pairedLiteralContainerParent(child_tag, parent, child_node, subject, child)) == null);
+        renderer.native_inline_motion_epoch -= 1;
+        try std.testing.expect((try renderer.pairedLiteralContainerParent(child_tag, parent, child_node, subject, child)) != null);
+
+        // Existing local nodes/profile retain their original authority bounds.
+        try std.testing.expect(subject.parent == null and subject.element_index == null and
+            !subject.ancestry_complete and !subject.physical_ancestry_complete and subject.page_style_root == null);
+        try std.testing.expect(parent_node.parent == null and !parent_node.ancestry_complete and
+            !parent_node.physical_ancestry_complete and parent_node.page_style_root == null);
+        try std.testing.expectEqualStrings("NavFrame", parent_node.classes);
+        try std.testing.expectEqualStrings("", parent_node.id);
+        try std.testing.expect(profile.container_rules.ptr == profile_rules.ptr and profile.container_rules.len == profile_rules.len);
+        try std.testing.expect(profile.text_rules.ptr == profile_text_rules.ptr and profile.text_rules.len == profile_text_rules.len);
+        try std.testing.expect(profile.custom_properties == null and profile.page_style_parent == null and !profile.globally_unresolved);
+        try std.testing.expect(scoped.custom_properties == null and metadata.custom_properties == null);
+        try std.testing.expect(renderer.literal_container_font_dispatch == null and renderer.context.table_styles == &profile);
+        try std.testing.expectEqualStrings(outer_source ++ outer_source, input);
+    }
+} else struct {};
+
+pub const ElPeaNavHeadEdgeControl = if (@import("builtin").is_test) struct {
+    pub fn run() !void {
+        const Case = struct { gap: []const u8, attrs: []const u8 = "align=\"left\"", accepted: bool = false };
+        const cases = [_]Case{
+            .{ .gap = "", .accepted = true }, .{ .gap = "\n", .accepted = true },
+            .{ .gap = "\r\n", .accepted = true }, .{ .gap = "\t", .accepted = true },
+            .{ .gap = "\n", .attrs = "ALIGN=\"left\"", .accepted = true },
+            .{ .gap = "x" }, .{ .gap = "&nbsp;" }, .{ .gap = "<!--gap-->" },
+            .{ .gap = "<div>previous</div>" },
+            .{ .gap = "\n", .attrs = "align=\"left\" align=\"right\"" },
+            .{ .gap = "\n", .attrs = "align=\"left\" data-unbound=\"yes\"" },
+            .{ .gap = "\n", .attrs = "align=\"left\" width=\"100\"" },
+        };
+        for (cases, 0..) |case, index| {
+            errdefer std.debug.print("EL_PEA_NAV_EDGE case={d}\n", .{index});
+            var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+            defer arena.deinit();
+            const a = arena.allocator();
+            // Deliberate branch fixtures derived from the retained provider.
+            // The exact complete provider frame is covered separately above.
+            const opening = "<div class=\"NavFrame\" style=\"clear:both;\">";
+            const head = try std.fmt.allocPrint(a,
+                "<div class=\"NavHead\" style=\"background:#eeeeee; color:#000000; font-weight:bold; text-align:left;\" {s}>&nbsp; &nbsp; μπιζέλι</div>", .{case.attrs});
+            const source = try std.mem.concat(a, u8, &.{ opening, case.gap, head,
+                "\n<div class=\"NavContent\">\n{|\n| body\n|}</div></div>" });
+            const before = try a.dupe(u8, source);
+            const tracked = MissingText.untracked(source);
+            const root: NativeInlineMotionRoot = .{ .source = tracked };
+            var profile = try table_style_profile.parseForTargetAlloc(a,
+                @embedFile("testdata/el-pea-nav/Common.css"), .screen);
+            defer profile.deinit();
+            var renderer: Renderer = .{ .a = a, .context = .{ .title = "μπιζέλι", .table_styles = &profile },
+                .body_missing = tracked, .content_root = .parser_output, .native_body_language = "el", .body_depth = 2,
+                .native_inline_motion_active = true, .native_inline_motion_root = &root, .native_inline_motion_epoch = 1 };
+            var host: NativeArticleHost = .{ .renderer = &renderer, .source = tracked, .title = "μπιζέλι", .language_code = "el",
+                .active_source = tracked, .active_snapshot = NativeArticleHost.snapshot(tracked), .native_paragraph_css_subjects = true };
+            renderer.native_article_host = &host;
+            const outer = syntax.tagAt(source, 0).?;
+            const pair = syntax.matchingTag(source, outer).?;
+            const body = source[outer.end..pair.inner_end];
+            const current = body[case.gap.len..];
+            const tag = syntax.tagAt(current, 0).?;
+            const child_pair = syntax.matchingTag(current, tag).?;
+            const child: Renderer.LiteralContainerDispatch = .{ .source = current[0..child_pair.end], .pair = child_pair };
+            const motion = try renderer.nativeInlineMotionEntry(outer, .{ .proved = .{ .root = &root, .epoch = 1 } });
+            const parent_node = try renderer.textElement(outer, null, "");
+            const parent: Style = .{ .native_inline_motion = motion, .text_element = parent_node,
+                .font_scale = 0.95, .font_scale_basis = .normal_body, .font_scale_set = true };
+            const node = try renderer.textElement(tag, parent_node, "");
+            renderer.body_missing = MissingText.untracked(body);
+            renderer.literal_container_parent = .{ .source = source, .pair = pair };
+            const subject = (try renderer.literalFirstDivQuery(tag, node, motion, node)) orelse {
+                // Malformed attributes can be refused by the ordinary subject
+                // issuer before the paired-parent helper is reachable.
+                try std.testing.expect(!case.accepted);
+                try std.testing.expectEqualStrings(before, source);
+                try std.testing.expect(renderer.literal_container_font_dispatch == null);
+                std.debug.print("EL_PEA_NAV_EDGE subject refused case={d}\n", .{index});
+                continue;
+            };
+            try std.testing.expect(subject.literal_subject_bound and subject.parent == null);
+            const witness = try renderer.pairedLiteralContainerParent(tag, parent, node, subject, child);
+            try std.testing.expectEqual(case.accepted, witness != null);
+            if (witness) |edge| {
+                try std.testing.expectEqualStrings("NavFrame", edge.classes);
+                try std.testing.expect(edge.parent == null and !edge.ancestry_complete and
+                    !edge.physical_ancestry_complete and edge.page_style_root == null and edge.element_index == null);
+                const font = try renderer.htmlContainerFontStyle(tag, parent, child, false);
+                try std.testing.expect(!font.font_size_unknown and font.font_scale_basis == .normal_body);
+                try std.testing.expectApproxEqAbs(@as(f32, 0.95), font.font_scale.?, 0.00001);
+                // Missing provenance cannot borrow the clean opening/child pair.
+                var unknown = MissingText.untracked(body); unknown.unknown = true;
+                renderer.body_missing = unknown;
+                try std.testing.expect((try renderer.pairedLiteralContainerParent(tag, parent, node, subject, child)) == null);
+                unknown = MissingText.untracked(body); unknown.lost_missing_range = true;
+                renderer.body_missing = unknown;
+                try std.testing.expect((try renderer.pairedLiteralContainerParent(tag, parent, node, subject, child)) == null);
+                renderer.body_missing = MissingText.untracked(body);
+            }
+            try std.testing.expectEqualStrings(before, source);
+            try std.testing.expect(renderer.literal_container_font_dispatch == null);
+            try std.testing.expect(subject.parent == null and !subject.ancestry_complete and !subject.physical_ancestry_complete);
+        }
+    }
+} else struct {};
+
+pub const ElPeaNavFrameClassControl = if (@import("builtin").is_test) struct {
+    const page = @embedFile("testdata/el-pea-nav/page.wikitext");
+    const frame = @embedFile("testdata/el-pea-nav/frame.wikitext");
+    const sheet = @embedFile("testdata/el-pea-nav/Common.css");
+    const Fixture = struct {
+        renderer: Renderer,
+        root: NativeInlineMotionRoot,
+        host: NativeArticleHost,
+        source: []u8,
+        dispatch: Renderer.LiteralContainerDispatch,
+        tag: syntax.Tag,
+        parent: Style,
+        scoped: Style,
+        subject: *const table_style_profile.TextElement,
+    };
+    fn fixture(a: A, profile: *const table_style_profile.Profile, input: []const u8) !*Fixture {
+        const f = try a.create(Fixture);
+        const bytes = try a.dupe(u8, input);
+        const tracked = MissingText.untracked(bytes);
+        const at = std.mem.indexOf(u8, bytes, frame) orelse return error.TestUnexpectedResult;
+        const operation = bytes[at..][0..frame.len];
+        const tag = syntax.tagAt(operation, 0).?;
+        const pair = syntax.matchingTag(operation, tag).?;
+        f.* = .{ .renderer = .{ .a = a, .context = .{ .title = "μπιζέλι", .table_styles = profile },
+            .body_missing = tracked, .content_root = .parser_output, .native_body_language = "el", .body_depth = 1 },
+            .root = .{ .source = tracked }, .host = undefined, .source = bytes,
+            .dispatch = .{ .source = operation, .pair = pair }, .tag = tag,
+            .parent = undefined, .scoped = undefined, .subject = undefined };
+        f.host = .{ .renderer = &f.renderer, .source = tracked, .title = "μπιζέλι", .language_code = "el",
+            .active_source = tracked, .active_snapshot = NativeArticleHost.snapshot(tracked),
+            .active_whole_page = true, .native_paragraph_css_subjects = true };
+        f.renderer.native_article_host = &f.host;
+        const proof = (try nativeSourceClassProofAlloc(a, tracked, profile)) orelse return error.TestUnexpectedResult;
+        f.renderer.native_source_class_range = .{ .proof = proof, .start = 0, .prepared = tracked };
+        _ = f.renderer.nativeInlineMotionBegin(&f.root, false);
+        f.parent = f.renderer.blockParentWithNativeMotion();
+        f.scoped = try f.renderer.htmlContainerFontStyle(tag, f.parent, f.dispatch, false);
+        const node = f.scoped.text_element orelse return error.TestUnexpectedResult;
+        f.subject = (try f.renderer.literalFirstDivQuery(tag, node, f.parent.native_inline_motion, node)) orelse return error.TestUnexpectedResult;
+        return f;
+    }
+    fn query(f: *Fixture, profile: *const table_style_profile.Profile) !*const table_style_profile.TextElement {
+        return f.renderer.literalContainerClassQuery(f.tag, profile, f.subject, f.parent.native_inline_motion, f.dispatch);
+    }
+    fn resolution(f: *Fixture, profile: *const table_style_profile.Profile, node: *const table_style_profile.TextElement) !table_style_profile.ContainerResolution {
+        const consumed = f.scoped.table_inheritance_scoped and f.scoped.table_collapse != null and f.scoped.table_collapse.? != .unknown;
+        return profile.resolveContainerInWithInheritance(f.renderer.a, node, f.tag.attr("style").?, f.scoped.custom_properties, consumed);
+    }
+    pub fn exact() !void {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+        const a = arena.allocator();
+        var profile = try table_style_profile.parseForTargetAlloc(a, sheet, .screen); defer profile.deinit();
+        const f = try fixture(a, &profile, page);
+        // Actual retained Worker bytes, without substituting a synthetic
+        // expansion or claiming that this direct helper test runs the Worker.
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(f.source, &digest, .{});
+        try std.testing.expectEqualStrings("11a4ff27c14a0d3eced7748ae08a708e79971c51b9fa84a4700f8554c589f334", &std.fmt.bytesToHex(digest, .lower));
+        try std.testing.expect(f.subject.literal_subject_bound and f.subject.parent == null);
+        try std.testing.expect(f.scoped.table_inheritance_scoped and f.scoped.table_collapse == .collapse);
+        try std.testing.expect(!f.scoped.font_size_unknown and f.scoped.font_scale_basis == .normal_body);
+        try std.testing.expectApproxEqAbs(@as(f32, 0.95), f.scoped.font_scale.?, 0.00001);
+        // Candidate-only withholding: this is the actual pre-extension query.
+        try std.testing.expect((try resolution(f, &profile, f.subject)).unresolved);
+        const q = try query(f, &profile);
+        try std.testing.expect(table_style_profile.Profile.hasClass(q.complete_ancestor_classes.?, "NavFrame"));
+        try std.testing.expect(!table_style_profile.Profile.hasClass(q.complete_ancestor_classes.?, "Boxmerge"));
+        try std.testing.expect(!table_style_profile.Profile.hasClass(q.source_other_element_classes.?, "NavFrame"));
+        try std.testing.expect(table_style_profile.Profile.hasClass(q.source_other_element_classes.?, "NavHead"));
+        const result = try resolution(f, &profile, q);
+        try std.testing.expect(result.specified and !result.unresolved);
+        try std.testing.expectEqual(presentation_types.FigureClear.both, result.style.clear.?);
+        try std.testing.expectEqualDeep(presentation_types.StyleEdges.all(.{ .unit = .px, .value = 2 }), result.style.padding.?);
+        try std.testing.expectEqualDeep(presentation_types.ContainerBorder{ .solid = .{
+            .width = .{ .unit = .px, .value = 1 }, .color = .{ .rgb = "#aaaaaa" } } }, result.style.border.?);
+        const ordinary = try f.renderer.containerResolutionForDispatch(f.tag, f.parent, f.scoped, f.dispatch);
+        try std.testing.expectEqualDeep(result, ordinary);
+        try std.testing.expect(q.parent == null and !q.ancestry_complete and !q.physical_ancestry_complete and
+            q.element_index == null and q.source_sibling_scope == null and q.source_literal_previous == null);
+        try std.testing.expect(f.subject.complete_ancestor_classes == null and f.subject.source_other_element_classes == null);
+        try std.testing.expectEqualStrings(page, f.source);
+        // Both independent repairs share the exact source/profile graph.
+        const inside = f.dispatch.source[f.tag.end..f.dispatch.pair.inner_end];
+        const head_source = std.mem.trimStart(u8, inside, " \t\r\n\x0c");
+        const head_tag = syntax.tagAt(head_source, 0).?;
+        const head_pair = syntax.matchingTag(head_source, head_tag).?;
+        const head: Renderer.LiteralContainerDispatch = .{ .source = head_source[0..head_pair.end], .pair = head_pair };
+        var parent = f.scoped;
+        parent.native_inline_motion = try f.renderer.nativeInlineMotionEntry(f.tag, f.parent.native_inline_motion);
+        f.renderer.body_missing = MissingText.untracked(inside);
+        f.renderer.literal_container_parent = f.dispatch;
+        const scoped = try f.renderer.htmlContainerFontStyle(head_tag, parent, head, false);
+        try std.testing.expect(!scoped.font_size_unknown and scoped.font_scale_basis == .normal_body);
+        try std.testing.expectApproxEqAbs(@as(f32, 0.95), scoped.font_scale.?, 0.00001);
+        const box = try f.renderer.containerResolutionForDispatch(head_tag, parent, scoped, head);
+        try std.testing.expect(!box.unresolved);
+        try std.testing.expectEqualStrings("#eeeeee", box.style.background.?.rgb);
+        try std.testing.expectEqual(presentation_types.ContainerPositioning.relative_auto, box.style.positioning.?);
+        try std.testing.expectEqualDeep(presentation_types.StyleLength{ .unit = .em, .value = 1.6 }, box.style.height.?);
+        try std.testing.expectEqualStrings(page, f.source);
+    }
+    pub fn refusals() !void {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+        const a = arena.allocator();
+        var profile = try table_style_profile.parseForTargetAlloc(a, sheet, .screen); defer profile.deinit();
+        // All bytes outside the current opener remain in the conservative
+        // census. Even an unrelated later or textual class is not erased.
+        for ([_][2][]const u8{
+            .{ "<div class=\"NavFrame\">prior</div>\n", "" },
+            .{ "", "\n<div class=\"NavFrame\">later</div>" },
+            .{ "<div class=\"Boxmerge\">", "</div>" },
+            .{ "", "\n<span class=\"Nav&#70;rame\">later</span>" },
+            .{ "class=\"NavFrame\"\n", "" },
+        }) |around| {
+            const input = try std.mem.concat(a, u8, &.{ around[0], frame, around[1] });
+            const f = try fixture(a, &profile, input);
+            try std.testing.expect((try resolution(f, &profile, try query(f, &profile))).unresolved);
+            try std.testing.expectEqualStrings(input, f.source);
+        }
+        const f = try fixture(a, &profile, page);
+        const held = f.renderer.native_source_class_range;
+        f.renderer.native_source_class_range = null;
+        try std.testing.expect((try query(f, &profile)).source_other_element_classes == null);
+        f.renderer.native_source_class_range = held;
+        f.renderer.native_inline_motion_epoch += 1;
+        try std.testing.expect((try query(f, &profile)).source_other_element_classes == null);
+        f.renderer.native_inline_motion_epoch -= 1;
+        const saved = f.source[0]; f.source[0] ^= 1;
+        try std.testing.expect((try query(f, &profile)).source_other_element_classes == null);
+        f.source[0] = saved;
+        for (0..4) |which| {
+            var tainted = held.?;
+            switch (which) {
+                0 => tainted.prepared.unknown = true,
+                1 => tainted.prepared.lost_missing_range = true,
+                2 => tainted.prepared.ranges = &.{.{ .start = 0, .end = 1, .occurrence = 1 }},
+                3 => tainted.prepared.generated_source = f.source,
+                else => unreachable,
+            }
+            f.renderer.native_source_class_range = tainted;
+            try std.testing.expect((try query(f, &profile)).source_other_element_classes == null);
+        }
+        f.renderer.native_source_class_range = held;
+        var alternative = f.subject.*; alternative.alternative_ancestry = f.subject;
+        const uncertain_view = try f.renderer.literalContainerClassQuery(f.tag, &profile, &alternative, f.parent.native_inline_motion, f.dispatch);
+        try std.testing.expect(uncertain_view == &alternative and uncertain_view.source_other_element_classes == null);
+        const copied = try a.dupe(u8, f.dispatch.source);
+        const copied_tag = syntax.tagAt(copied, 0).?;
+        const copied_dispatch: Renderer.LiteralContainerDispatch = .{ .source = copied, .pair = syntax.matchingTag(copied, copied_tag).? };
+        const detached = try f.renderer.literalContainerClassQuery(f.tag, &profile, f.subject, f.parent.native_inline_motion, copied_dispatch);
+        try std.testing.expect(detached.source_other_element_classes == null);
+        const absent = try f.renderer.literalContainerClassQuery(f.tag, &profile, f.subject, f.parent.native_inline_motion, null);
+        try std.testing.expect(absent.source_other_element_classes == null);
+        // The conditional sibling rule remains decisive when this one new
+        // certificate is withheld, despite the valid full-page class proof.
+        var withheld = (try query(f, &profile)).*;
+        withheld.source_other_element_classes = null;
+        try std.testing.expect((try resolution(f, &profile, &withheld)).unresolved);
+        // Inventory presence is never a positive edge. Tag-only, ID-only,
+        // present-class and unsupported own-state selectors stay unresolved.
+        for ([_][]const u8{
+            "div + div.NavFrame{border-top-style:hidden}",
+            "#other + div.NavFrame{border-top-style:hidden}",
+            "div.NavHead + div.NavFrame{border-top-style:hidden}",
+            "div.NavFrame:hover{border-top-style:hidden}",
+        }) |rule| {
+            var uncertain = try table_style_profile.parseForTargetAlloc(a,
+                try std.mem.concat(a, u8, &.{ sheet, rule }), .screen);
+            defer uncertain.deinit();
+            const other = try fixture(a, &uncertain, page);
+            try std.testing.expect((try resolution(other, &uncertain, try query(other, &uncertain))).unresolved);
+        }
+        try std.testing.expectEqualStrings(page, f.source);
+    }
+} else struct {};
+
+pub const ElPeaNavFrameDispatchControl = if (@import("builtin").is_test) struct {
+    const F = ElPeaNavFrameClassControl;
+    const Mode = enum { formatting, unknown, explicit_unknown };
+
+    fn linksInSpans(spans: []const Span) usize {
+        var count: usize = 0;
+        for (spans) |span| if (span.kind == .link or span.kind == .external_link) {
+            count += 1;
+        };
+        return count;
+    }
+    fn linksInTable(table: Table) usize {
+        var count = linksInSpans(table.caption);
+        if (table.caption_blocks) |blocks| count += linksInBlocks(blocks);
+        for (table.rows) |row| for (row.cells) |cell| {
+            count += linksInSpans(cell.spans);
+            if (cell.blocks) |blocks| count += linksInBlocks(blocks);
+            if (cell.nested_table) |nested| count += linksInTable(nested);
+        };
+        return count;
+    }
+    fn linksInBlocks(blocks: []const Block) usize {
+        var count: usize = 0;
+        for (blocks) |block| {
+            count += linksInSpans(block.spans);
+            if (block.container) |container| count += linksInBlocks(container.blocks);
+            if (block.table) |table| count += linksInTable(table);
+        }
+        return count;
+    }
+    fn rootFrames(blocks: []const Block) usize {
+        var count: usize = 0;
+        for (blocks) |block| if (block.container) |container| {
+            if (container.style.clear == .both) count += 1;
+        };
+        return count;
+    }
+
+    pub fn run() !void {
+        for ([_]Mode{ .formatting, .unknown, .explicit_unknown }) |mode| {
+            errdefer std.debug.print("EL_PEA_NAV_DISPATCH failed mode={s}\n", .{@tagName(mode)});
+            var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+            defer arena.deinit();
+            const a = arena.allocator();
+            var profile = try table_style_profile.parseForTargetAlloc(a, F.sheet, .screen);
+            defer profile.deinit();
+            // Exact retained provider frame, not a synthetic Worker response.
+            // The fixture issues source/profile custody and a live native root;
+            // the ordinary block renderer below performs the real dispatch.
+            const f = try F.fixture(a, &profile, F.frame);
+            f.renderer.body_depth = 0;
+            f.renderer.literal_subject = null;
+            try std.testing.expect(f.renderer.body_language_direction == null);
+            try std.testing.expect(f.renderer.body_formatting_attributes.native_inline_motion == .proved);
+            const tracked = MissingText.untracked(f.source);
+
+            if (mode == .unknown)
+                f.renderer.body_formatting_attributes.native_inline_motion = .unknown;
+            if (mode == .explicit_unknown)
+                f.renderer.body_language_direction = .{ .native_inline_motion = .unknown };
+
+            const parent = f.renderer.blockParentWithNativeMotion();
+            if (mode == .formatting) {
+                try std.testing.expect(parent.native_inline_motion == .proved);
+                // This is the old call site's exact argument. Its lack of
+                // motion refuses before opening/selector matching, despite the
+                // same active root and complete authenticated source inventory.
+                const old_parent = f.renderer.body_language_direction orelse Style{};
+                try std.testing.expect(old_parent.native_inline_motion == .absent);
+                var diagnostic: Renderer.NativeSourceClassQueryDiagnostic = .{};
+                try std.testing.expect((try f.renderer.nativeSourceClassQueryDiagnosed(
+                    f.tag, &profile, f.subject, old_parent.native_inline_motion, &diagnostic)) == null);
+                try std.testing.expectEqual(Renderer.NativeSourceClassQueryDiagnostic.Reason.state, diagnostic.reason);
+            } else {
+                // Unknown is not absent: even a proved formatting state may
+                // not replace an explicitly unproved language-direction state.
+                try std.testing.expect(parent.native_inline_motion == .unknown);
+                var diagnostic: Renderer.NativeSourceClassQueryDiagnostic = .{};
+                try std.testing.expect((try f.renderer.nativeSourceClassQueryDiagnosed(
+                    f.tag, &profile, f.subject, parent.native_inline_motion, &diagnostic)) == null);
+                try std.testing.expectEqual(Renderer.NativeSourceClassQueryDiagnostic.Reason.state, diagnostic.reason);
+            }
+
+            // Do not call containerResolutionForDispatch directly as the four
+            // earlier controls did. Reach its actual parent argument through
+            // ordinary wrapper dispatch, including its temporary body state.
+            const blocks = try f.renderer.renderBodyWithMissing(tracked);
+            try std.testing.expectEqualStrings(F.frame, f.source);
+            try std.testing.expectEqual(@as(usize, 15), linksInBlocks(blocks));
+            try std.testing.expectEqual(@as(usize, if (mode == .formatting) 1 else 0), rootFrames(blocks));
+            if (mode == .formatting) {
+                try std.testing.expectEqual(@as(usize, 1), blocks.len);
+                const container = blocks[0].container orelse return error.TestUnexpectedResult;
+                try std.testing.expectEqual(presentation_types.FigureClear.both, container.style.clear.?);
+                try std.testing.expectEqualDeep(presentation_types.StyleEdges.all(.{ .unit = .px, .value = 2 }), container.style.padding.?);
+                try std.testing.expectEqualDeep(presentation_types.ContainerBorder{ .solid = .{
+                    .width = .{ .unit = .px, .value = 1 }, .color = .{ .rgb = "#aaaaaa" } } }, container.style.border.?);
+                // NavContent has its own outstanding font/parent proof. This
+                // regression grants no clearance for that descendant route.
+            } else {
+                try std.testing.expect(f.renderer.fallbacks.unsupported_element);
+                try std.testing.expect(f.renderer.blockParentWithNativeMotion().native_inline_motion == .unknown);
+            }
+            std.debug.print("EL_PEA_NAV_DISPATCH mode={s} root_frames={d} links={d}\n",
+                .{ @tagName(mode), rootFrames(blocks), linksInBlocks(blocks) });
+        }
+    }
+} else struct {};
+
+test "EL pea NavHead exact provider whitespace alignment font and custody guards" {
+    try ElPeaNavHeadSourceControl.run();
+}
+
+test "EL pea NavHead whitespace edge and alignment refusal conservation" {
+    try ElPeaNavHeadEdgeControl.run();
+}
+
+test "EL pea NavFrame current source class exclusion and joined NavHead cascade" {
+    try ElPeaNavFrameClassControl.exact();
+}
+test "EL pea NavFrame sibling census and live custody refusal conservation" {
+    try ElPeaNavFrameClassControl.refusals();
+}
+
+test "EL pea NavFrame block dispatch keeps inherited motion without language direction" {
+    try ElPeaNavFrameDispatchControl.run();
 }
