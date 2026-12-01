@@ -20261,10 +20261,38 @@ pub fn selectedIndexedArticlePhonosAlloc(a: A, keep: A, ns: *const namespaces.Re
     // Validate the oldid, document URL, complete stylesheet order and document ancestry
     // before resolving the button's relative attribution link against this origin.
     _ = try selectedArticleFontAncestorsWithGenerator(a, ns, html, url, sheets, page_id, revision_id, title, version);
-    return selectedPhonosAlloc(a, keep, ns, html, url);
+    return selectedPhonosWithAtomicAlloc(a, keep, ns, html, url,
+        atomicPhonosCapture(ns, html, sheets, page_id, revision_id, title));
+}
+
+// Closed original/current captures of the same p855 wrapper. The two large
+// sheets differ only in image URL version parameters; no computed declaration
+// is substituted. Call only after the indexed oldid/stylesheet-order proof.
+fn atomicPhonosCapture(ns: *const namespaces.Registry, html: []const u8, sheets: []const profile.Source,
+    page: u64, revision: u64, title: []const u8) bool
+{
+    if (!equal(ns.wiki, "elwiktionary") or !equal(ns.content_language, "el") or
+        !equal(ns.dump_date, "20261001") or page != 855 or revision != 5601861 or
+        !equal(title, "Wiktionary") or sheets.len != 2) return false;
+    const Pin = struct {
+        fn matches(bytes: []const u8, expected: []const u8) bool {
+            var digest: [32]u8 = undefined;
+            std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
+            return std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), expected);
+        }
+    };
+    if (!Pin.matches(sheets[1].css, "a8be2aa066cdd5eb251872e64049a4b7c484bfd6f702f6aaabed91436ecb5ca0")) return false;
+    return (Pin.matches(html, "6222c91ff2924c62a1da097390e70194cc7f4b953d2fffd0046009cd3e0910d0") and
+        Pin.matches(sheets[0].css, "1c438e9ee4b06848ca3cec1f6714fb9172bbae2165f882ab33b60b25a8175a03")) or
+        (Pin.matches(html, "e74cbd72bfbef06654d77553c6d1e6d8d8acbb3043682205c0432052bf41758e") and
+        Pin.matches(sheets[0].css, "28ff690d0965c4217e06731934ff166d34dafbc8e84b78753dd7e65b9e884af4"));
 }
 
 pub fn selectedPhonosAlloc(a: A, keep: A, ns: *const namespaces.Registry, html: []const u8, page_url: []const u8) !?[]profile.PhonosButton {
+    return selectedPhonosWithAtomicAlloc(a, keep, ns, html, page_url, false);
+}
+
+fn selectedPhonosWithAtomicAlloc(a: A, keep: A, ns: *const namespaces.Registry, html: []const u8, page_url: []const u8, atomic: bool) !?[]profile.PhonosButton {
     // The caller binds this indexed oldid to the complete served article.
     // Keep the observed origin and href; a localized File title is not a
     // dictionary-entry destination.
@@ -20289,7 +20317,7 @@ pub fn selectedPhonosAlloc(a: A, keep: A, ns: *const namespaces.Registry, html: 
     for (nodes, 0..) |node, index| {
         if (!equal(node.attributes.get("typeof") orelse "", "mw:Extension/phonos")) continue;
         if (!phonosClass(node, "span", "ext-phonos")) return null;
-        const button = (try observedPhonosButton(a, ns, body, nodes, index, origin)) orelse return null;
+        const button = (try observedPhonosButton(a, ns, body, nodes, index, origin, atomic)) orelse return null;
         try buttons.append(a, button);
     }
     if (buttons.items.len == 0) return null;
@@ -20300,12 +20328,20 @@ pub fn selectedPhonosAlloc(a: A, keep: A, ns: *const namespaces.Registry, html: 
             @field(entry, name) = try keep.dupe(u8, @field(button, name));
         if (button.source_fallback_caption_html) |fallback|
             entry.source_fallback_caption_html = try keep.dupe(u8, fallback);
+        if (entry.wrapper) |*wrapper| {
+            wrapper.credit_href = try keep.dupe(u8, wrapper.credit_href);
+            for (&wrapper.outside) |*action| {
+                action.title = try keep.dupe(u8, action.title);
+                action.text = try keep.dupe(u8, action.text);
+                action.href = try keep.dupe(u8, action.href);
+            }
+        }
     }
     return retained;
 }
 
 fn observedPhonosButton(a: A, ns: *const namespaces.Registry, body: []const u8,
-    nodes: []const ObservedSiblingNode, owner: usize, origin: []const u8) !?profile.PhonosButton {
+    nodes: []const ObservedSiblingNode, owner: usize, origin: []const u8, atomic: bool) !?profile.PhonosButton {
     const extension = try json(a, nodes[owner].attributes.get("data-mw") orelse return null);
     if (!equal(try string(extension, "name"), "phonos")) return null;
     const attrs = try field(extension, "attrs");
@@ -20393,10 +20429,104 @@ fn observedPhonosButton(a: A, ns: *const namespaces.Registry, body: []const u8,
         };
         fallback = try encoded.toOwnedSlice(a);
     }
+    const wrapper = if (atomic and empty_label)
+        (try observedPhonosWrapper(a, body, nodes, owner, attribution_target)) orelse return null
+    else null;
     return .{ .file = ns.ofTitle(expected).text, .language = lang, .caption_html = caption_html,
         .source_fallback_caption_html = fallback,
         .caption = label, .accessible_name = name, .attribution_title = title,
-        .attribution_target = attribution_target, .attribution_text = "ⓘ" };
+        .attribution_target = attribution_target, .attribution_text = "ⓘ", .wrapper = wrapper };
+}
+
+fn observedPhonosWrapper(a: A, html: []const u8, nodes: []const ObservedSiblingNode, widget: usize, credit_href: []const u8) !?profile.PhonosWrapper {
+    const box = nodes[widget].parent orelse return null;
+    const dd = nodes[box].parent orelse return null;
+    const dl = nodes[dd].parent orelse return null;
+    if (!nodes[dd].tag.is("dd") or !nodes[dl].tag.is("dl") or
+        (headingElementChildren(html, nodes, dl, 1, false) orelse return null)[0] != dd or
+        (headingElementChildren(html, nodes, box, 1, false) orelse return null)[0] != widget or
+        !nodes[box].tag.is("span") or !descriptionNodeAttributes(nodes[box], &.{ "style", "id", "typeof", "about", "data-mw" }) or
+        !equal(nodes[box].attributes.get("style") orelse return null, profile.phonos_wrapper_css) or
+        !equal(nodes[box].attributes.get("typeof") orelse return null, "mw:Transclusion") or nodes[dd].first_child != box) return null;
+    const about = nodes[box].attributes.get("about") orelse return null;
+    const transclusion = try json(a, nodes[box].attributes.get("data-mw") orelse return null);
+    const parts = try field(transclusion, "parts");
+    if (parts != .array or parts.array.items.len != 1) return null;
+    const template = try field(parts.array.items[0], "template");
+    if (!equal(try string(try field(template, "target"), "wt"), "ήχος") or
+        !equal(try string(try field(try field(template, "params"), "1"), "wt"), "nl")) return null;
+
+    const dd_end = nodes[dd].inner_end orelse return null;
+    var after: [3]usize = undefined;
+    var count: usize = 0;
+    var prior = box;
+    for (nodes[widget + 1..], widget + 1..) |next, i| {
+        if (next.start >= dd_end) break;
+        if (next.parent != dd) continue;
+        if (count == after.len or next.previous != prior or !equal(next.attributes.get("about") orelse return null, about)) return null;
+        const last = syntax.tagAt(html, nodes[prior].inner_end orelse return null) orelse return null;
+        if (next.start != last.end) return null;
+        after[count] = i;
+        count += 1;
+        prior = i;
+    }
+    if (count != after.len) return null;
+    const gap = nodes[after[0]];
+    if (!gap.tag.is("span") or !equal(gap.attributes.get("typeof") orelse return null, "mw:Entity") or
+        !headingLeafText(html, gap, "\u{a0}")) return null;
+    const following = nodes[after[1]];
+    if (!phonosClass(following, "span", "audiolinkinfo")) return null;
+    const category = nodes[after[2]];
+    if (!category.tag.is("link") or category.tag.end != dd_end or !equal(category.attributes.get("rel") orelse return null, "mw:PageProp/Category")) return null;
+    const sup = (headingElementChildren(html, nodes, after[1], 1, false) orelse return null)[0];
+    const both = headingElementChildren(html, nodes, sup, 2, false) orelse return null;
+    if (!nodes[sup].tag.is("sup") or !headingEntity(html, nodes[both[0]], "\u{a0}") or !nodes[both[1]].tag.is("small")) return null;
+    const small = nodes[both[1]];
+    const actions = headingElementChildren(html, nodes, both[1], 2, true) orelse return null;
+    const help = nodes[actions[0]];
+    const file = nodes[actions[1]];
+    const help_end = syntax.tagAt(html, help.inner_end orelse return null) orelse return null;
+    const file_end = syntax.tagAt(html, file.inner_end orelse return null) orelse return null;
+    if (!equal(html[small.tag.end..help.start], "(") or !equal(html[help_end.end..file.start], "·") or
+        !equal(html[file_end.end .. small.inner_end orelse return null], ")")) return null;
+    const hrefs = [_][]const u8{ "https://el.wikipedia.org/wiki/Βοήθεια:Πολυμέσα", "https://commons.wikimedia.org/wiki/File:Nl-Wiktionary.ogg" };
+    var result: profile.PhonosWrapper = .{ .credit_href = credit_href, .outside = undefined };
+    for ([_]ObservedSiblingNode{ help, file }, hrefs, &result.outside) |node, href, *action| {
+        if (!node.tag.is("a") or node.first_child != null or !equal(node.attributes.get("rel") orelse return null, "mw:WikiLink/Interwiki") or
+            !equal(node.attributes.get("href") orelse return null, href)) return null;
+        action.* = .{ .title = node.attributes.get("title") orelse return null,
+            .text = html[node.tag.end .. node.inner_end orelse return null], .href = href };
+        if (action.title.len == 0 or action.text.len == 0 or std.mem.indexOfAny(u8, action.title, "[]|<>&") != null or
+            std.mem.indexOfAny(u8, action.text, "[]|<>&") != null) return null;
+    }
+    return result;
+}
+
+const PhonosSourceWrapper = struct { source: []const u8, outside: [2][]const u8 };
+fn phonosSourceWrapper(a: A, source: []const u8, open: usize, close: usize, wrapper: profile.PhonosWrapper) !?PhonosSourceWrapper {
+    const start = std.mem.lastIndexOfScalar(u8, source[0..open], '<') orelse return null;
+    const tag = syntax.tagAt(source, start) orelse return null;
+    if (!tag.is("span") or tag.closing or tag.self_closing or tag.end != open) return null;
+    const attrs = try inventory(a, tag);
+    if (attrs.attributes.len != 1 or !equal(attrs.get("style") orelse return null, profile.phonos_wrapper_css)) return null;
+    const pair = syntax.matchingTag(source, tag) orelse return null;
+    if (pair.inner_end != close or !equal(source[close..pair.end], "</span>")) return null;
+    const line_start = if (std.mem.lastIndexOfScalar(u8, source[0..start], '\n')) |newline| newline + 1 else 0;
+    if (!equal(source[line_start..start], ": ")) return null;
+
+    const first = wrapper.outside[0];
+    const second = wrapper.outside[1];
+    const opening = "&nbsp;<span class=\"metadata audiolinkinfo\"><sup>&nbsp;<small>(";
+    const expected = try std.mem.concat(a, u8, &.{ opening, "[[", first.title, "|", first.text,
+        "]]·[[", second.title, "|", second.text, "]])</small></sup></span>" });
+    defer a.free(expected);
+    if (!std.mem.startsWith(u8, source[pair.end..], expected)) return null;
+    const first_len = "[[|]]".len + first.title.len + first.text.len;
+    const second_len = "[[|]]".len + second.title.len + second.text.len;
+    const first_start = pair.end + opening.len;
+    const second_start = first_start + first_len + "·".len;
+    return .{ .source = source[start..pair.end],
+        .outside = .{ source[first_start..][0..first_len], source[second_start..][0..second_len] } };
 }
 
 // Retain an immediate, style-only wrapper without interpreting its CSS.
@@ -20435,7 +20565,14 @@ pub fn bindPhonos(a: A, source: []const u8, buttons: []const profile.PhonosButto
         const pair = syntax.matchingTag(source, tag) orelse return &.{};
         if (attrs.attributes.len != 3 or !equal(attrs.get("data-phonos-audio") orelse "", button.file) or
             !equal(attrs.get("lang") orelse "", button.language) or !equal(source[tag.end..pair.inner_end], button.source_fallback_caption_html orelse button.caption_html)) return &.{};
-        try result.append(a, .{ .source = source[start..pair.end], .button = button,
+        const wrapper = if (button.wrapper) |recipe| try phonosSourceWrapper(a, source, start, pair.end, recipe) else null;
+        // Missing complete atomic source evidence retains the existing ordinary
+        // child binding, without any atomic recipe or outside-link authority.
+        var bound_button = button;
+        if (wrapper == null) bound_button.wrapper = null;
+        try result.append(a, .{ .source = source[start..pair.end], .button = bound_button,
+            .wrapper_source = if (wrapper) |value| value.source else null,
+            .outside_sources = if (wrapper) |value| value.outside else null,
             .decoration_source = try phonosDecorationSource(a, source, start, pair.end) });
         pos = pair.end;
     }

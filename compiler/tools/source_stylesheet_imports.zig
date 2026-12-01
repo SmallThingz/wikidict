@@ -1957,3 +1957,31 @@ test "ID WMF6 custom ancestry resolves day faded font without excluding night or
     try std.testing.expect((try styles.customColorValue(a, unknown.custom_properties.?.root_environment,
         "var(--faded-font,#333)")) == .unknown);
 }
+
+// The exact paired original remains build-time data. Its compact envelope is
+// independently bounded from the decoded witness and keeps the site cap intact.
+pub fn decodeWrappedPhonosSnapshotAlloc(a: A, encoded: []const u8) ![]u8 {
+    const zipped_bytes = 51464;
+    if (encoded.len != std.base64.standard.Encoder.calcSize(zipped_bytes)) return error.InvalidStylesheetImports;
+    const count = std.base64.standard.Decoder.calcSizeForSlice(encoded) catch return error.InvalidStylesheetImports;
+    if (count != zipped_bytes) return error.InvalidStylesheetImports;
+    const zipped = try a.alloc(u8, zipped_bytes);
+    defer a.free(zipped);
+    std.base64.standard.Decoder.decode(zipped, encoded) catch return error.InvalidStylesheetImports;
+    if (!std.mem.eql(u8, &sha256(zipped), "1620a1cfcc42919cc51a1bd146d31f5987edc678af7b1380555b8fd323963b68")) return error.InvalidStylesheetImports;
+    const Gzip = @import("figure_raw_gzip.zig");
+    const witness = try a.alloc(u8, 365505);
+    errdefer a.free(witness);
+    var input: std.Io.Reader = .fixed(zipped);
+    var window: [std.compress.flate.max_window_len]u8 = undefined;
+    var stream = Gzip.init(&input, &window, witness.len);
+    if ((Gzip.readAt(&stream, witness, 0) catch return error.InvalidStylesheetImports) != witness.len)
+        return error.InvalidStylesheetImports;
+    // Force its EOF/CRC check even when the exact output buffer filled.
+    var eof: [1]u8 = undefined;
+    if ((Gzip.readAt(&stream, &eof, witness.len) catch return error.InvalidStylesheetImports) != 0 or
+        !stream.done or !std.mem.eql(u8, &sha256(witness), "d1652f0848fcb9b7303157d4eb5521cab2e890eaaa4f5b8c9f2d8e1042f97538"))
+        return error.InvalidStylesheetImports;
+    return witness;
+}
+

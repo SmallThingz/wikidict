@@ -72185,12 +72185,14 @@ test "ordinary Greek stylesheet collection binds observed styles and audio only 
             try std.testing.expectEqual(case.revision_id, phonos.revision_id);
             try std.testing.expectEqual(@as(usize, 1), phonos.buttons.len);
             try std.testing.expectEqualStrings("Nl-Wiktionary.ogg", phonos.buttons[0].file);
+            try std.testing.expect(phonos.buttons[0].wrapper != null);
             const token = "<span class=\"ext-phonos ext-phonos-PhonosButton\" lang=\"el\" data-phonos-audio=\"Nl-Wiktionary.ogg\">Play audio</span>";
             try attachFigurePageObservation(a, &codes, null, null, 0, case.page_id, case.revision_id, case.title, "", token);
             const selected = codes.table_styles.?.selected_phonos;
             try std.testing.expectEqual(@as(usize, 1), selected.len);
             try std.testing.expect(selected[0].source.ptr == token.ptr);
             try std.testing.expectEqualStrings(token, selected[0].source);
+            try std.testing.expect(selected[0].button.wrapper == null and selected[0].wrapper_source == null);
         } else {
             try std.testing.expect(codes.table_styles == &article.profile);
             try std.testing.expect(custom.phonos_article == null);
@@ -78710,3 +78712,321 @@ test "ZU literal self-link isolates a missing sibling declaration and preserves 
     try std.testing.expectEqual(@as(usize, 1), GaHtmlLanguageBoundaryFixture.targetCount(preserved, "ordinary-continuation"));
     try std.testing.expectEqual(@as(usize, 0), GaHtmlLanguageBoundaryFixture.targetCount(try F.entry(a, mixed_page, "cs"), "ordinary-continuation"));
 }
+
+// Current-sourced successor: retained native controls remain UNRUN.
+test "source EL855 current atomic proof and constructed physical source bindings" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var compressed: std.Io.Reader = .fixed(@embedFile("testdata/el-wiktionary855/page.oldid.html.gz"));
+    var inflater: std.compress.flate.Decompress = .init(&compressed, .gzip, &.{});
+    const html = try inflater.reader.allocRemaining(a, .limited(128 * 1024));
+    try TpiStaticCategoryOwnerTest.hash(html, "6222c91ff2924c62a1da097390e70194cc7f4b953d2fffd0046009cd3e0910d0");
+    const paired = @embedFile("testdata/el-wiktionary855/paired-phonos-source.json.gz");
+    const encoded_witness = try a.alloc(u8, std.base64.standard.Encoder.calcSize(paired.len));
+    _ = std.base64.standard.Encoder.encode(encoded_witness, paired);
+    const imports = @import("source_stylesheet_imports.zig");
+    const restored = try imports.decodeWrappedPhonosSnapshotAlloc(a, encoded_witness);
+    try TpiStaticCategoryOwnerTest.hash(restored, "d1652f0848fcb9b7303157d4eb5521cab2e890eaaa4f5b8c9f2d8e1042f97538");
+    try std.testing.expectError(error.InvalidStylesheetImports, imports.decodeWrappedPhonosSnapshotAlloc(a, encoded_witness[1..]));
+    encoded_witness[9] = if (encoded_witness[9] == 'A') 'B' else 'A';
+    try std.testing.expectError(error.InvalidStylesheetImports, imports.decodeWrappedPhonosSnapshotAlloc(a, encoded_witness));
+    // Constructed exact worker serialization shape, not a recovered full-page expansion.
+    const expanded = ": <span style=\"" ++ encoder.table_style_profile.phonos_wrapper_css ++ "\"><span class=\"ext-phonos ext-phonos-PhonosButton\" lang=\"el\" data-phonos-audio=\"Nl-Wiktionary.ogg\">Play audio</span></span>&nbsp;<span class=\"metadata audiolinkinfo\"><sup>&nbsp;<small>([[w:Βοήθεια:Πολυμέσα|βοήθεια]]·[[commons:File:Nl-Wiktionary.ogg|αρχείο]])</small></sup></span>";
+    var ns = try namespace_registry.Registry.init(a, @embedFile("testdata/el-regex130/namespace-registry.tsv"));
+    defer ns.deinit();
+    const witness = try std.json.parseFromSliceLeaky(struct {
+        html: []const u8, css: [2]struct { url: []const u8, css: []const u8 },
+    }, a, restored, .{});
+    try std.testing.expectEqualStrings(html, witness.html);
+    var sheets: [2]encoder.table_style_profile.Source = undefined;
+    for (witness.css, &sheets) |sheet, *out| out.* = .{ .css = sheet.css, .base_url = sheet.url };
+    const Observed = struct {
+        fn get(aa: std.mem.Allocator, registry: *const namespace_registry.Registry, body: []const u8,
+            sources: []const encoder.table_style_profile.Source) !?[]encoder.table_style_profile.PhonosButton
+        {
+            return figure_page_observations.selectedIndexedArticlePhonosAlloc(aa, aa, registry, body,
+                "https://el.wiktionary.org/w/index.php?title=Wiktionary&oldid=5601861&useskin=vector-2022",
+                sources, 855, 5601861, "Wiktionary", "MediaWiki 1.48.0-wmf.5");
+        }
+    };
+    const observed = (try Observed.get(a, &ns, html, &sheets)) orelse return error.TestExpectedPhonos;
+    try std.testing.expectEqual(@as(usize, 1), observed.len);
+    const widget = observed[0];
+    const observed_box = widget.wrapper orelse return error.TestExpectedPhonos;
+    try std.testing.expectEqualStrings("Nl-Wiktionary.ogg", widget.file);
+    try std.testing.expectEqualStrings("el", widget.language);
+    try std.testing.expectEqualStrings("", widget.caption);
+    try std.testing.expectEqualStrings("Play audio", widget.accessible_name);
+    try std.testing.expectEqualStrings("Αρχείο:Nl-Wiktionary.ogg", widget.attribution_title);
+    try std.testing.expectEqualStrings("ⓘ", widget.attribution_text);
+    try std.testing.expectEqualStrings("https://el.wiktionary.org/wiki/%CE%91%CF%81%CF%87%CE%B5%CE%AF%CE%BF:Nl-Wiktionary.ogg", observed_box.credit_href);
+    try std.testing.expectEqualStrings("w:Βοήθεια:Πολυμέσα", observed_box.outside[0].title);
+    try std.testing.expectEqualStrings("commons:File:Nl-Wiktionary.ogg", observed_box.outside[1].title);
+    const selected = try figure_page_observations.bindPhonos(a, expanded, observed);
+    try std.testing.expectEqual(@as(usize, 1), selected.len);
+    const physical = selected[0];
+    const wrapper = physical.wrapper_source orelse return error.TestExpectedPhonos;
+    const selected_type = encoder.table_style_profile.SelectedPhonos;
+    try std.testing.expect(selected_type.lookupWrapper(selected, wrapper, physical.source) != null);
+    const outside = physical.outside_sources orelse return error.TestExpectedPhonos;
+    try std.testing.expectEqualStrings("w:Βοήθεια:Πολυμέσα", selected_type.lookupOutside(selected, outside[0]).?.title);
+    try std.testing.expectEqualStrings("commons:File:Nl-Wiktionary.ogg", selected_type.lookupOutside(selected, outside[1]).?.title);
+    try std.testing.expect(selected_type.lookupOutside(selected, try a.dupe(u8, outside[0])) == null);
+    try std.testing.expect(selected_type.lookupOutside(selected, outside[1][0 .. outside[1].len - 1]) == null);
+    const copied_wrapper = try a.dupe(u8, wrapper);
+    const copied_child = try a.dupe(u8, physical.source);
+    try std.testing.expectEqualStrings(wrapper, copied_wrapper);
+    try std.testing.expectEqualStrings(physical.source, copied_child);
+    try std.testing.expect(selected_type.lookupWrapper(selected, copied_wrapper, physical.source) == null);
+    try std.testing.expect(selected_type.lookupWrapper(selected, wrapper, copied_child) == null);
+
+    const repeated = try std.mem.concat(a, u8, &.{ expanded, "\n", expanded });
+    try std.testing.expectEqual(@as(usize, 0), (try figure_page_observations.bindPhonos(a, repeated, observed)).len);
+    const observed_twice = [_]encoder.table_style_profile.PhonosButton{ widget, widget };
+    const selected_twice = try figure_page_observations.bindPhonos(a, repeated, &observed_twice);
+    try std.testing.expectEqual(@as(usize, 2), selected_twice.len);
+    try std.testing.expectEqualStrings(selected_twice[0].wrapper_source.?, selected_twice[1].wrapper_source.?);
+    try std.testing.expect(selected_type.lookupWrapper(selected_twice, selected_twice[0].wrapper_source.?, selected_twice[1].source) == null);
+    try std.testing.expect(selected_type.lookupWrapper(selected_twice, selected_twice[1].wrapper_source.?, selected_twice[0].source) == null);
+    for ([_][2][]const u8{
+        .{ "padding:4px 8px", "padding:5px 8px" },
+        .{ "display:inline-block; text-align:left", "display:inline-block; position:absolute; text-align:left" },
+        .{ "box-shadow: 0 4px 6px", "box-shadow: inset 0 4px 6px" },
+        .{ "commons:File:Nl-Wiktionary.ogg|αρχείο", "commons:File:Other.ogg|αρχείο" },
+        .{ ">Play audio</span>", ">different</span>" },
+    }) |mutation| {
+        const changed = try std.mem.replaceOwned(u8, a, expanded, mutation[0], mutation[1]);
+        try std.testing.expect(!std.mem.eql(u8, expanded, changed));
+        const refused = try figure_page_observations.bindPhonos(a, changed, observed);
+        // Ordinary source binding remains allowed, but no altered wrapper gains atomic authority.
+        for (refused) |item| try std.testing.expect(item.wrapper_source == null and item.button.wrapper == null and item.outside_sources == null);
+    }
+    for ([_][2][]const u8{
+        .{ "padding:4px 8px", "padding:5px 8px" },
+        .{ "box-shadow: 0 4px 6px", "box-shadow: inset 0 4px 6px" },
+        .{ "aria-label=\"Play audio\"", "aria-label=\"Foreign recording\"" },
+        .{ "oo-ui-labelElement-label\"></span>", "oo-ui-labelElement-label\">Foreign label</span>" },
+        .{ "mw:WikiLink/Interwiki\" href=\"https://commons.wikimedia.org/wiki/File:Nl-Wiktionary.ogg", "mw:WikiLink\" href=\"https://commons.wikimedia.org/wiki/File:Nl-Wiktionary.ogg" },
+        .{ "href=\"https://el.wikipedia.org/wiki/Βοήθεια:Πολυμέσα\"", "href=\"https://commons.wikimedia.org/wiki/File:Nl-Wiktionary.ogg\"" },
+        .{ "href=\"https://commons.wikimedia.org/wiki/File:Nl-Wiktionary.ogg\"", "href=\"https://el.wikipedia.org/wiki/Βοήθεια:Πολυμέσα\"" },
+    }) |mutation| {
+        const changed = try std.mem.replaceOwned(u8, a, html, mutation[0], mutation[1]);
+        try std.testing.expect(!std.mem.eql(u8, html, changed));
+        const refused = Observed.get(a, &ns, changed, &sheets) catch |err| switch (err) {
+            error.OutOfMemory => return err, else => null,
+        };
+        if (refused) |buttons| for (buttons) |button| try std.testing.expect(button.wrapper == null);
+    }
+}
+
+test "source EL855 current indexed Writer atomic Phonos and independent actions" {
+    const dump = std.mem.span(getenv("WIKIDICT_EL855_CURRENT_TEST_DUMP") orelse return error.SkipZigTest);
+    const root = std.mem.span(getenv("WIKIDICT_EL855_CURRENT_TEST_EXPANDER") orelse return error.TestExpectedPreparedInput);
+    const output = std.mem.span(getenv("WIKIDICT_EL855_CURRENT_TEST_OUTPUT") orelse return error.TestExpectedPreparedInput);
+    const io = std.testing.io;
+    if (std.Io.Dir.cwd().openDir(io, output, .{})) |existing| {
+        existing.close(io);
+        return error.TestOutputAlreadyExists;
+    } else |failure| switch (failure) {
+        error.FileNotFound => {},
+        else => return failure,
+    }
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var inputs: CapturedWriterInputs = .{ .io = io, .a = a };
+    defer inputs.deinit();
+    const original_blocks = getenv("WIKIDICT_EL855_ORIGINAL_BLOCKS_DIRECTORY");
+    if (original_blocks != null) {
+        try inputs.pin(.{ .path = dump, .bytes = 66839, .sha256 = "07c530c3e2f4c1b366eabae86206a7c3447278fbb6e79b5717ea32dafec8051d" });
+        try inputs.pin(.{ .path = try std.fs.path.join(a, &.{ root, "interwiki-map.tsv" }), .bytes = 40642,
+            .sha256 = "db2ae8b43fc3c414c6998d51322c791f23b31f8567d836e175350f02cfd3ca19" });
+    }
+    for ([_]struct { leaf: []const u8, size: usize, sha256: []const u8 }{
+        .{ .leaf = "stylesheet-imports.json", .size = 385339, .sha256 = "43301c092664e2ea77959d97975041ecad236061496ea489389178e0504787c8" },
+        .{ .leaf = "extraction-source.json", .size = if (original_blocks != null) 819 else 674, .sha256 = if (original_blocks != null) "8133d88e9f42bbaa43c12376d50f9672f848c3cdc7bda7297b7734895c3d37c2" else "f9b19bb1fa600b8d7bbc30185fb917c6533e444796b27310337c3b8b122d89b0" },
+        .{ .leaf = "dict-bundle-expander", .size = if (original_blocks != null) 35536968 else 34855824, .sha256 = if (original_blocks != null) "d779f3422c53f2da2ba59935b626c422540485439488afe7c8c0be0f38fa9d28" else "e9a18dc1ea2a052015713f1c64a4a61e3250e20c3c2b92325d4399e9d06170f6" },
+    }) |file| try inputs.pin(.{ .path = try std.fs.path.join(a, &.{ root, file.leaf }), .bytes = file.size, .sha256 = file.sha256 });
+    const args = [_][]const u8{ "dict-blob-build", dump, output, "--expander-root", root, "--start-page", "239", "--limit-pages", "1",
+        "--index-byte-offset", if (original_blocks != null) "31978" else "32373", "--workers", "1", "--now-unix", "1794191138", "--expansion-timeout-ms", "60000" };
+    const command: []const []const u8 = if (original_blocks) |directory|
+        try std.mem.concat(a, []const u8, &.{ &args, &.{ "--bzip2-source-directory", std.mem.span(directory) } })
+    else &args;
+    try runBlobBuild(io, std.heap.smp_allocator, command, try parseOptions(command), null, null);
+    try inputs.verify();
+    const fallback_path = try std.fs.path.join(a, &.{ output, "fallback-pages.jsonl" });
+    const fallbacks = std.Io.Dir.cwd().readFileAlloc(io, fallback_path, a, .limited(1024 * 1024)) catch |failure| switch (failure) {
+        error.FileNotFound => "",
+        else => return failure,
+    };
+    try std.testing.expectEqualStrings("", std.mem.trim(u8, fallbacks, " \t\r\n"));
+    const records = try CapturedWriterCurrentStored.load(io, a, output, "Wiktionary");
+    try std.testing.expectEqual(@as(usize, 3), records.len);
+    const types = encoder.presentation_types;
+    const Check = struct {
+        boxes: usize = 0,
+        recordings: usize = 0,
+        german: usize = 0,
+        languages: [3]bool = @splat(false),
+
+        fn following(values: []const types.Span) !void {
+            // Authored HTML small is numeric in this producer. The two NBSPs
+            // precede it and the five authored descendants use a 5/6 context scale.
+            const authored_small: f32 = 1.0 / 1.2;
+            const expected = [_]struct { text: []const u8, sup: bool, scale: ?f32 = null, href: ?[]const u8 = null, encoded_href: ?[]const u8 = null, title: ?[]const u8 = null }{
+                .{ .text = "\u{a0}", .sup = false },
+                .{ .text = "\u{a0}", .sup = true },
+                .{ .text = "(", .sup = true, .scale = authored_small },
+                .{ .text = "βοήθεια", .sup = true, .scale = authored_small,
+                    .href = "https://el.wikipedia.org/wiki/Βοήθεια:Πολυμέσα", .title = "w:Βοήθεια:Πολυμέσα",
+                    .encoded_href = "https://el.wikipedia.org/wiki/%CE%92%CE%BF%CE%AE%CE%B8%CE%B5%CE%B9%CE%B1:%CE%A0%CE%BF%CE%BB%CF%85%CE%BC%CE%AD%CF%83%CE%B1" },
+                .{ .text = "·", .sup = true, .scale = authored_small },
+                .{ .text = "αρχείο", .sup = true, .scale = authored_small,
+                    .href = "https://commons.wikimedia.org/wiki/File:Nl-Wiktionary.ogg", .title = "commons:File:Nl-Wiktionary.ogg" },
+                .{ .text = ")", .sup = true, .scale = authored_small },
+            };
+            if (values.len != expected.len) return error.El855ChangedAttributionRun;
+            for (values, expected, 0..) |part, original, rank| {
+                const meta = "metadata audiolinkinfo";
+                const classes = if (rank == 0) "" else if (original.href == null) meta else meta ++ " extiw";
+                if (!std.mem.eql(u8, part.text, original.text) or !std.mem.eql(u8, part.classes, classes) or
+                    part.superscript != original.sup or part.small or part.subscript or part.font_scale != original.scale or
+                    part.font_scale_basis != .context or part.bold or part.italic or part.code or part.strike or part.underline or
+                    part.foreground != null or part.background != null or part.font_features != null or part.font_family != null or
+                    part.link_paint != null or part.direction.len != 0 or part.language.len != 0 or part.role != .normal or
+                    part.explanation.len != 0 or part.target_fragment != null or part.inline_style != null or
+                    part.trail.len != 0 or part.audio_control != null or
+                    part.inline_box_group != null or part.inline_padding_group != null or part.inline_action_group != null or
+                    part.ruby != null or part.image != null or part.clipped_absolute != null) return error.El855ChangedAttributionRun;
+                if (original.title) |title| {
+                    if (!std.mem.eql(u8, part.tooltip orelse return error.El855ChangedAttributionRun, title))
+                        return error.El855ChangedAttributionRun;
+                } else if (part.tooltip != null) return error.El855ChangedAttributionRun;
+                if (original.href) |href| {
+                    const alternate = if (original.encoded_href) |encoded| std.mem.eql(u8, part.target, encoded) else false;
+                    if (part.kind != .external_link or !(std.mem.eql(u8, href, part.target) or alternate))
+                        return error.El855ChangedAttributionRun;
+                } else if (part.kind != .text or part.target.len != 0) return error.El855ChangedAttributionRun;
+            }
+        }
+        fn spans(self: *@This(), a1: std.mem.Allocator, code: []const u8, values: []const types.Span) !void {
+            for (values, 0..) |span, i| {
+                if (span.audio_control != null) return error.TestUnexpectedResult;
+                if (span.inline_box_group) |group| if (group.atomic) |atomic| {
+                    try std.testing.expect(std.mem.eql(u8, code, "nl"));
+                    self.boxes += 1;
+                    const siblings = values[i + 1 ..];
+                    try following(siblings);
+                    const changed = try a1.dupe(types.Span, siblings);
+                    changed[0].text = " ";
+                    try std.testing.expectError(error.El855ChangedAttributionRun, following(changed));
+                    changed[0] = siblings[0];
+                    changed[2].font_scale = null;
+                    try std.testing.expectError(error.El855ChangedAttributionRun, following(changed));
+                    changed[2] = siblings[2];
+                    changed[2].small = true;
+                    try std.testing.expectError(error.El855ChangedAttributionRun, following(changed));
+                    changed[2] = siblings[2];
+                    changed[2].bold = true;
+                    try std.testing.expectError(error.El855ChangedAttributionRun, following(changed));
+                    changed[2] = siblings[2];
+                    changed[2].foreground = "#444444";
+                    try std.testing.expectError(error.El855ChangedAttributionRun, following(changed));
+                    changed[2] = siblings[2];
+                    changed[2].classes = "metadata";
+                    try std.testing.expectError(error.El855ChangedAttributionRun, following(changed));
+                    changed[2] = siblings[2];
+                    changed[5].target = "https://commons.wikimedia.org/wiki%2FFile:Nl-Wiktionary.ogg";
+                    try std.testing.expectError(error.El855ChangedAttributionRun, following(changed));
+                    changed[5] = siblings[5];
+                    changed[3].tooltip = siblings[5].tooltip;
+                    try std.testing.expectError(error.El855ChangedAttributionRun, following(changed));
+                    try std.testing.expect(span.kind == .text and span.target.len == 0 and span.tooltip == null);
+                    try std.testing.expectEqualStrings("#e8f4f8", span.background.?);
+                    try std.testing.expectApproxEqAbs(@as(f32, 1.7), span.font_scale.?, 0.00001);
+                    try std.testing.expectEqual(@as(f32, 1.625), span.inline_style.?.line_height.?.font_relative.factor);
+                    try std.testing.expect(atomic.nowrap and atomic.text_align == .left and group.overlays.len == 0);
+                    try std.testing.expectEqual(@as(f32, 6), group.radius.?.value);
+                    try std.testing.expectEqual(@as(f32, 4), group.padding.top.value);
+                    try std.testing.expectEqual(@as(f32, 8), group.padding.left.value);
+                    try std.testing.expectEqualStrings("#c5e2f7", group.border.top.solid.color.rgb);
+                    try std.testing.expectEqualDeep(types.AtomicInlineBoxShadow{ .x_px = 0, .y_px = 4, .blur_px = 6,
+                        .spread_px = 0, .color = "#000000", .alpha = 0.12 }, atomic.shadow.?);
+                    try std.testing.expectEqual(@as(usize, 2), group.spans.len);
+                    const play = group.spans[0];
+                    const credit = group.spans[1];
+                    try std.testing.expect(play.kind == .link and play.audio_control.?.presentation == .phonos_button and play.audio_control.?.icon_only);
+                    try std.testing.expectEqualStrings("", play.text);
+                    try std.testing.expectEqualStrings("Play audio", play.tooltip.?);
+                    try std.testing.expectEqualStrings("el", play.language);
+                    try std.testing.expectEqualStrings("File:Nl-Wiktionary.ogg", play.target);
+                    try std.testing.expectEqual(@as(f32, 1.625), play.inline_style.?.line_height.?.font_relative.factor);
+                    try std.testing.expect(credit.kind == .external_link and credit.audio_control == null and credit.superscript);
+                    try std.testing.expectEqualStrings("ⓘ", credit.text);
+                    try std.testing.expectEqualStrings("https://el.wiktionary.org/wiki/Αρχείο:Nl-Wiktionary.ogg", std.Uri.percentDecodeInPlace(try a1.dupe(u8, credit.target)));
+                    try std.testing.expectEqual(@as(f32, 1), credit.inline_style.?.line_height.?.font_relative.factor);
+                };
+                if (std.mem.eql(u8, code, "de")) _ = try GreekDashedLinkFixture.visible(a1, span, &self.german);
+            }
+        }
+    };
+    const Nested = struct {
+        audio_controls: usize = 0,
+        audio_catalogue: usize = 0,
+        atomic_boxes: usize = 0,
+        help: usize = 0,
+        commons: usize = 0,
+        credit: usize = 0,
+
+        fn count(self: *@This(), aa: std.mem.Allocator, value: std.json.Value) !void {
+            switch (value) {
+                .array => |array| for (array.items) |child| try self.count(aa, child),
+                .object => |object| {
+                    if (object.get("audio_control")) |audio| if (audio == .object) { self.audio_controls += 1; };
+                    if (object.get("atomic")) |atomic| if (atomic == .object) { self.atomic_boxes += 1; };
+                    if (object.get("kind")) |kind| if (kind == .string and std.mem.eql(u8, kind.string, "audio")) {
+                        if (object.get("file") != null) self.audio_catalogue += 1;
+                    };
+                    if (object.get("target")) |target| if (target == .string and std.mem.startsWith(u8, target.string, "https://")) {
+                        const href = std.Uri.percentDecodeInPlace(try aa.dupe(u8, target.string));
+                        if (std.mem.eql(u8, href, "https://el.wikipedia.org/wiki/Βοήθεια:Πολυμέσα")) self.help += 1;
+                        if (std.mem.eql(u8, href, "https://commons.wikimedia.org/wiki/File:Nl-Wiktionary.ogg")) self.commons += 1;
+                        if (std.mem.eql(u8, href, "https://el.wiktionary.org/wiki/Αρχείο:Nl-Wiktionary.ogg")) self.credit += 1;
+                    };
+                    for (object.values()) |child| try self.count(aa, child);
+                },
+                else => {},
+            }
+        }
+    };
+    var check: Check = .{};
+    var nested: Nested = .{};
+    for (records) |record| {
+        try std.testing.expect(record.kind == .language and record.blob_record_count == 1);
+        try types.validateStored(a, record.stored, "Wiktionary", .language, record.language);
+        const serialized = try std.json.Stringify.valueAlloc(a, record.stored, .{});
+        const complete = try std.json.parseFromSliceLeaky(std.json.Value, a, serialized, .{});
+        try nested.count(a, complete);
+        const entry = record.stored.entry;
+        for ([_][]const u8{ "en", "de", "nl" }, 0..) |code, i| if (std.mem.eql(u8, entry.language_code, code)) {
+            try std.testing.expect(!check.languages[i]);
+            check.languages[i] = true;
+        };
+        for (entry.media) |media| if (std.mem.eql(u8, media.file, "Nl-Wiktionary.ogg")) {
+            try std.testing.expect(std.mem.eql(u8, entry.language_code, "nl") and media.kind == .audio);
+            try std.testing.expectEqualStrings("", media.caption);
+            check.recordings += 1;
+        };
+        for (entry.sections) |section| for (section.blocks) |block| {
+            if (block.flow) |flow| {
+                for (flow) |part| try check.spans(a, entry.language_code, part.spans);
+            } else try check.spans(a, entry.language_code, block.spans);
+        };
+    }
+    try std.testing.expectEqual([_]bool{ true, true, true }, check.languages);
+    try std.testing.expect(check.boxes == 1 and check.recordings == 1 and check.german == 1);
+    try std.testing.expectEqualDeep(Nested{ .audio_controls = 1, .audio_catalogue = 1, .atomic_boxes = 1,
+        .help = 1, .commons = 1, .credit = 1 }, nested);
+}
+

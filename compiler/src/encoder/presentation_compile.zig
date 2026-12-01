@@ -5391,7 +5391,9 @@ pub const SelectedPhonosSourceBinding = struct {
         const start = self.projection.originalRange(self.page_start + offset, part.len) orelse return null;
         const source = self.projection.original.bytes[start..][0..part.len];
         if (table_style_profile.SelectedPhonos.lookup(current, source) == null and
-            table_style_profile.SelectedPhonos.lookupDecoration(current, source) == null) return null;
+            table_style_profile.SelectedPhonos.lookupDecoration(current, source) == null and
+            table_style_profile.SelectedPhonos.lookupAtomicOwner(current, source) == null and
+            table_style_profile.SelectedPhonos.lookupOutside(current, source) == null) return null;
         return source;
     }
 
@@ -7205,6 +7207,17 @@ fn validateInlineBoxRunStructure(values: []const Span) Error!void {
                     !std.mem.eql(u8, child.text, "\u{a0}")) return error.UncompiledPresentation;
                 remaining -= 1;
                 try paragraph.text(child.text);
+                continue;
+            }
+            if (group.atomic != null) {
+                if (group.spans.len > remaining or span.flags.superscript or span.flags.subscript or span.font_size_unknown)
+                    return error.UncompiledPresentation;
+                remaining -= group.spans.len;
+                presentation_types.validateInlineBoxGroupTree(span, 0, 0) catch return error.UncompiledPresentation;
+                for (group.spans) |child| {
+                    if (!staticInlineOrdinarySpan(child) or child.font_size_unknown) return error.UncompiledPresentation;
+                    try paragraph.text(child.text);
+                }
                 continue;
             }
             if (presentation_types.inlineBoxIsPhonos(group.*)) {
@@ -15145,6 +15158,12 @@ pub const Renderer = struct {
         var phonos_shadow: ?table_style_profile.PhonosShadowSource = null;
         const nested_label = static_candidate and std.mem.indexOfScalar(u8, tracked.bytes[tag.end..pair.inner_end], '<') != null;
         const circle_source = if (nested_label and !linked_decoration) self.topEdgeCircleSource(tracked, at, tag, pair, effective) else null;
+        if (static_kind == .known and nested_label and !linked_decoration) {
+            if (self.selectedPhonosBox(tracked, at, tag, pair)) |source| {
+                try self.typedPhonosBox(tracked.bytes[tag.end..pair.inner_end], source, effective, depth);
+                return true;
+            }
+        }
         if (static_candidate and ((nested_label and phonos == null and (rounded_action_candidate or
             (circle_source == null and !try self.staticInlineItalicLabel(tracked, tag, pair, effective)))) or
             effective.direction.len != 0 or effective.captured_direction != null or effective.superscript or effective.subscript or
@@ -18364,9 +18383,81 @@ pub const Renderer = struct {
         return if (std.mem.eql(u8, original, token)) original else null;
     }
 
+    fn selectedPhonosBox(self: *Renderer, tracked: MissingText, at: usize, tag: syntax.Tag, pair: syntax.Pair) ?[]const u8 {
+        const profile = self.context.table_styles orelse return null;
+        if (tracked.unknown or tracked.lost_missing_range or tracked.generated_source != null or
+            !ordinaryNormalizationRange(tracked, at, pair.end) or profile.selected_phonos.len == 0 or self.content_root != .parser_output or self.inline_box_owner != null or
+            self.ruby_depth != 0 or self.in_reference or self.parsed_pre or self.pre_block or self.body_link_target.len != 0) return null;
+        const wrapper = self.selectedInlineOriginal(tracked.bytes[at..pair.end]) orelse return null;
+        const child = self.selectedInlineOriginal(tracked.bytes[tag.end..pair.inner_end]) orelse return null;
+        return if (table_style_profile.SelectedPhonos.lookupWrapper(profile.selected_phonos, wrapper, child) != null) wrapper else null;
+    }
+
+    fn selectedPhonosOutsideTitle(self: *Renderer, token: []const u8, destination: LinkDestination) Error!?[]const u8 {
+        const profile = self.context.table_styles orelse return null;
+        if (profile.selected_phonos.len == 0 or self.content_root != .parser_output or self.inline_box_owner != null or
+            self.ruby_depth != 0 or self.in_reference or self.parsed_pre or self.pre_block or self.body_link_target.len != 0) return null;
+        const original = self.selectedInlineOriginal(token) orelse return null;
+        const action = table_style_profile.SelectedPhonos.lookupOutside(profile.selected_phonos, original) orelse return null;
+        if (!destination.external or !destination.interwiki or !std.mem.eql(u8, destination.target, try self.interwikiUrlPart(action.href)))
+            return error.UncompiledPresentation;
+        return action.title;
+    }
+
+    fn phonosBoxLineHeight(span: Span, factor: f32) presentation_types.InlineLineHeight {
+        return .{ .font_relative = .{ .factor = factor, .font = .{
+            .font_scale = span.font_scale, .font_scale_basis = span.font_scale_basis,
+            .superscript = span.flags.superscript, .subscript = span.flags.subscript, .small = span.flags.small,
+            .bold = span.flags.bold, .italic = span.flags.italic, .code = span.flags.code,
+            .language = span.language, .classes = span.classes, .font_features = span.font_features, .font_family = span.font_family,
+            .role = std.meta.stringToEnum(presentation_types.Role, @tagName(span.role)).?,
+        } } };
+    }
+
+    fn typedPhonosBox(self: *Renderer, body: []const u8, source: []const u8, effective: Style, depth: usize) Error!void {
+        // Exact authenticated HTML/ordered CSS, original source intervals and
+        // the closed authored style are required before taking this branch.
+        if (effective.kind != .text or effective.target.len != 0 or effective.self_link_target != null or
+            effective.direction.len != 0 or effective.captured_direction != null or effective.font_size_unknown or
+            effective.superscript or effective.subscript or effective.tooltip != null or effective.background == null or
+            !std.mem.eql(u8, effective.background.?, "#e8f4f8") or effective.font_scale == null or
+            @abs(effective.font_scale.? - 1.7) > 0.00001) return error.UncompiledPresentation;
+        const tag = syntax.tagAt(body, 0) orelse return error.UncompiledPresentation;
+        const pair = syntax.matchingTag(body, tag) orelse return error.UncompiledPresentation;
+        if (!tag.is("span") or pair.end != body.len) return error.UncompiledPresentation;
+        const file = (try self.semanticAttribute(tag, "data-phonos-audio")) orelse return error.UncompiledPresentation;
+        var inner = effective;
+        inner.background = null;
+        const style = try self.htmlInlineStyle(tag, inner);
+        const label = body[tag.end..pair.inner_end];
+        const capture: MediaCaptionCapture = .{ .mode = .inline_body, .style = style, .depth = depth + 1 };
+        // The worker's nonempty body represents the accessible name for this
+        // empty-label source. Keep it out of the catalogue and visible text.
+        _ = try self.mediaFileKindWithSpans(file, "", .audio, null);
+        const caption = try self.captureMediaCaption(label, capture);
+        const actions = (try self.phonosOccurrence(body, caption, file, style, source)) orelse return error.UncompiledPresentation;
+        const x: presentation_types.StyleLength = .{ .unit = .px, .value = 8 };
+        const y: presentation_types.StyleLength = .{ .unit = .px, .value = 4 };
+        const group = try self.a.create(presentation_types.InlineBoxGroup(Span));
+        group.* = .{ .padding = .{ .top = y, .right = x, .bottom = y, .left = x },
+            .border = .all(.{ .solid = .{ .width = .{ .unit = .px, .value = 1 }, .color = .{ .rgb = "#c5e2f7" } } }),
+            .radius = .{ .unit = .px, .value = 6 },
+            .atomic = .{ .nowrap = true, .text_align = .left,
+                .shadow = .{ .x_px = 0, .y_px = 4, .blur_px = 6, .spread_px = 0, .color = "#000000", .alpha = 0.12 } },
+            .spans = actions };
+        const before = self.spans.items.len;
+        errdefer self.spans.items.len = before;
+        try self.textRawGeneratedWithPayload("", effective, null, null, null, group);
+        if (self.spans.items.len != before + 1 or self.spans.items[before].inline_box_group != group or
+            self.spans.items[before].inline_style != null) return error.UncompiledPresentation;
+        const wrapper = &self.spans.items[before];
+        wrapper.inline_style = .{ .line_height = phonosBoxLineHeight(wrapper.*, 1.625) };
+        presentation_types.validateInlineBoxGroupTree(wrapper.*, 0, 0) catch return error.UncompiledPresentation;
+    }
+
     // A caption in the catalog remains plain. Only a source-identified inline
     // occurrence acquires play and attribution actions in the body.
-    fn phonosOccurrence(self: *Renderer, token: []const u8, caption: []const Span, raw_file: []const u8, style: Style) Error!?[]const Span {
+    fn phonosOccurrence(self: *Renderer, token: []const u8, caption: []const Span, raw_file: []const u8, style: Style, wrapper: ?[]const u8) Error!?[]const Span {
         if (self.phonos_box_source_owner) |source| {
             const child = (try self.phonosBoxChild(source, token, caption, raw_file, style)) orelse return error.UncompiledPresentation;
             const one = try self.a.alloc(Span, 1);
@@ -18375,7 +18466,9 @@ pub const Renderer = struct {
         }
         const profile = self.context.table_styles orelse return null;
         const original = self.selectedInlineOriginal(token) orelse return null;
-        const owner = table_style_profile.SelectedPhonos.lookup(profile.selected_phonos, original) orelse return null;
+        const owner = (if (wrapper) |source| table_style_profile.SelectedPhonos.lookupWrapper(profile.selected_phonos, source, original)
+            else table_style_profile.SelectedPhonos.lookup(profile.selected_phonos, original)) orelse return null;
+        if ((owner.wrapper != null) != (wrapper != null)) return null;
         if (!std.mem.eql(u8, token, original) or self.content_root != .parser_output or self.in_reference or self.parsed_pre or self.pre_block or
             style.provenance != .parsed or style.kind != .text or style.target.len != 0 or self.body_link_target.len != 0 or
             style.self_link_target != null or caption.len != 1) return null;
@@ -18383,7 +18476,8 @@ pub const Renderer = struct {
         const index = self.media_indices.get(file) orelse return null;
         const media = self.media.items[index];
         const label = caption[0];
-        if (media.kind != .audio or !std.mem.eql(u8, media.file, owner.file) or !std.mem.eql(u8, owner.caption, label.text) or
+        const worker_label = if (owner.wrapper != null) owner.accessible_name else owner.caption;
+        if (media.kind != .audio or !std.mem.eql(u8, media.file, owner.file) or !std.mem.eql(u8, worker_label, label.text) or
             !std.mem.eql(u8, owner.language, label.language) or label.kind != .text or label.target.len != 0 or label.flags.code or
             label.image != null or label.ruby != null or label.self_link or label.tooltip != null or label.link_paint != null or
             label.inline_box_group != null or label.inline_padding_group != null or label.inline_action_group != null) return null;
@@ -18395,10 +18489,27 @@ pub const Renderer = struct {
         spans[0].tooltip = owner.accessible_name;
         spans[0].tooltip_set = true;
         spans[0].audio_control = .{ .presentation = .phonos_button };
-        if (!presentation_types.validSpanAudioControl(spans[0])) return error.UncompiledPresentation;
         spans[1] = .{ .kind = .external_link, .text = owner.attribution_text, .target = owner.attribution_target,
             .classes = "ext-phonos-attribution noexcerpt navigation-not-searchable", .tooltip = owner.attribution_title,
             .tooltip_set = true, .flags = .{ .superscript = true } };
+        if (owner.wrapper) |box| {
+            if (label.inline_style != null or label.flags.small or label.flags.superscript or label.flags.subscript) return null;
+            spans[0].text = "";
+            spans[0].audio_control.?.icon_only = true;
+            spans[0].audio_control.?.focus = .{ .mode = .ua_auto };
+            spans[0].foreground = "#3366cc";
+            spans[0].foreground_set = true;
+            spans[0].inline_style = .{ .line_height = phonosBoxLineHeight(spans[0], 1.625), .dark_foreground = "#88a3e8" };
+            const credit = &spans[1];
+            credit.kind = .external_link;
+            credit.target = box.credit_href;
+            credit.language = label.language;
+            credit.font_scale = label.font_scale;
+            credit.font_scale_basis = label.font_scale_basis;
+            credit.font_family = label.font_family;
+            credit.inline_style = .{ .line_height = phonosBoxLineHeight(credit.*, 1) };
+        }
+        if (!presentation_types.validSpanAudioControl(spans[0])) return error.UncompiledPresentation;
         return spans;
     }
 
@@ -37269,7 +37380,7 @@ pub const Renderer = struct {
             phonos_spans = try self.mediaFileKindWithSpans(raw_file, content, .audio, capture);
             if ((self.selected_inline_fragment != null or self.phonos_box_source_owner != null) and matched != null) {
                 const caption = phonos_spans orelse try self.captureMediaCaption(content, capture);
-                phonos_spans = (try self.phonosOccurrence(tracked.bytes[at..pair.end], caption, raw_file, s)) orelse caption;
+                phonos_spans = (try self.phonosOccurrence(tracked.bytes[at..pair.end], caption, raw_file, s, null)) orelse caption;
             }
         };
         if (tag.is("ol") or tag.is("ul") or tag.is("dl")) {
@@ -42987,7 +43098,14 @@ pub const Renderer = struct {
                                 if (group_pending.binding) |held| held.active = false;
                                 self.ordinary_action_group_pending = previous_group;
                             }
-                            const action_style = try self.wikiLinkStyleIn(s, destination, input[token_start .. it.cursor - token.trail.len]);
+                            const link_source = input[token_start .. it.cursor - token.trail.len];
+                            var action_style = try self.wikiLinkStyleIn(s, destination, link_source);
+                            if (try self.selectedPhonosOutsideTitle(link_source, destination)) |title| {
+                                if (action_style.kind != .external_link or action_style.tooltip_set or action_style.tooltip != null)
+                                    return error.UncompiledPresentation;
+                                action_style.tooltip = title;
+                                action_style.tooltip_set = true;
+                            }
                             if (destination.interwiki and action_style.ordinary_link_paint != null) {
                                 // Issuer proved the exact explicit label is one plain leaf.
                                 // Do not recursively replace its source domain before the
