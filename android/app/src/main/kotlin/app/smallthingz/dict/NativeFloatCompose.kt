@@ -796,6 +796,7 @@ internal fun prepareNativeFloatText(
                     InlineBoxBorderEdge.None, InlineBoxBorderEdge.Hidden -> NativeInlineBoxBorder(0f, 0)
                     is InlineBoxBorderEdge.Solid -> NativeInlineBoxBorder(length(value.width), color(value.color))
                     is InlineBoxBorderEdge.Dotted -> NativeInlineBoxBorder(length(value.width), color(value.color), dotted = true)
+                    is InlineBoxBorderEdge.Dashed -> NativeInlineBoxBorder(length(value.width), color(value.color), dashed = true)
                 }
                 fun borders(value: InlineBoxBorderEdges) = NativeInlineBoxBorders(
                     border(value.top), border(value.right), border(value.bottom), border(value.left))

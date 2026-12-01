@@ -2788,6 +2788,10 @@ internal fun StyledText(source: List<Span>, modifier: Modifier = Modifier, weigh
         remember(source, preserveOwner) { if (preserveOwner) source else compactSpans(source) }
     val availableMedia = LocalEntryMedia.current
     val owners = LocalEntryMediaOwners.current
+    if (spans.any { it.inlineBoxGroup?.atomic != null }) {
+        AtomicPhonosInlineContent(spans, modifier, weight, renderedStyle, owners, LocalReaderSettings.current, onLink)
+        return
+    }
     if (spans.any { it.isPhonosButton }) {
         PhonosInlineContent(spans, modifier, weight, renderedStyle, owners, LocalReaderSettings.current, onLink)
         return
@@ -3277,7 +3281,7 @@ internal fun NativeFloatBlockContext(blocks: List<Block>, onLink: (EntryLink) ->
                         LocalNativeDelegatedAbsoluteFlow provides occurrence, content = content)
             })
         } else if (block.kind in nativeBodyTextBlockKinds && block.table == null && block.feature == null &&
-            block.spans.none { it.isPhonosButton }) {
+            block.spans.none { it.isPhonosButton || it.inlineBoxGroup?.atomic != null }) {
             val displayed = referenceParagraph?.spans ?: if (preserveCompiledText) block.spans else paragraphDisplaySpans(block)
             val embedded = mediaOwners.embeddedControls(displayed.filter { it.image == null })
             // StyledText already separates these controls. Keep its text in the shared float owner.
