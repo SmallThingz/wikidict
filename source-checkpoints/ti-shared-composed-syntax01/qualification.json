@@ -1,0 +1,797 @@
+{
+  "schema": "wikidict.ti-composed-syntax-qualification.v1",
+  "status": "SYNTAX_PASSED_TYPECHECK_TESTS_WORKER_UNRUN",
+  "base": "46d86a6ef31173158d787d6c8de956dcd521ee46",
+  "transport_pin": {
+    "bytes": 77308,
+    "sha256": "56d845d69b48a3bc0a3699819dedfb140f23bd6f91f7d751ae9b630163bec02b"
+  },
+  "source_join": {
+    "schema": "wikidict.ti-seven-jeden-bold-syntax-corrected-source-join.v1",
+    "status": "EXACT_SOURCE_JOIN_UNRUN",
+    "seven_packet": {
+      "bytes": 231093,
+      "sha256": "051158806ca2eead7b95d35e11125908b55af354d561500fbd8b1fc5b97b4b6a"
+    },
+    "jeden_packet": {
+      "bytes": 39235,
+      "sha256": "9a4aa227f3ff269684ec697fafac1064629876f1be368b53f36ac3afba910452"
+    },
+    "jeden_controls02": {
+      "bytes": 19685,
+      "sha256": "4b8a9de22b0de99fb3e3f508bc7da277f314bfbdaefac7fd83fc712198ccddc2"
+    },
+    "bold_packet": {
+      "bytes": 76202,
+      "sha256": "a937f8419f1112c09ca87e9427ec1b1f2f6da55ac92c7ba229ca3197e8a2dde2"
+    },
+    "bold_packet_framing": "JSON.stringify(packet), no terminal LF",
+    "bold_selector_ledger_framing": "names joined with LF plus final LF",
+    "all7": [
+      {
+        "path": "compiler/tools/language_registry.zig",
+        "pre": {
+          "bytes": 384083,
+          "sha256": "b93fc2728f741515f8db18a9039a354eeb4e742701e2339e52376ae02fe83dc1"
+        },
+        "product_post": {
+          "bytes": 385497,
+          "sha256": "b174238214d1b55d5d4331a4c3704d6b06ca7fec7f113cc14043b053dd1bfcfc"
+        },
+        "test_post": {
+          "bytes": 385497,
+          "sha256": "b174238214d1b55d5d4331a4c3704d6b06ca7fec7f113cc14043b053dd1bfcfc"
+        },
+        "product_inverse_exact": true,
+        "control_suffix_hook_inverse_exact": true
+      },
+      {
+        "path": "compiler/tools/source_language_banner.zig",
+        "pre": {
+          "bytes": 79633,
+          "sha256": "4e6126030569b70fcab1c36ba8433af034c231991228efb04495749277d22589"
+        },
+        "product_post": {
+          "bytes": 83858,
+          "sha256": "9c0ef5f3b6945afbfa230af1ed88d472ce4fbb7ae6bdd87446e839244bbb36e1"
+        },
+        "test_post": {
+          "bytes": 83858,
+          "sha256": "9c0ef5f3b6945afbfa230af1ed88d472ce4fbb7ae6bdd87446e839244bbb36e1"
+        },
+        "product_inverse_exact": true,
+        "control_suffix_hook_inverse_exact": true
+      },
+      {
+        "path": "compiler/tools/blob_build.zig",
+        "pre": {
+          "bytes": 6049130,
+          "sha256": "2bbb60e632727bdca6587da8cceeb297598df26d66272438205fa53a5fc7bcd6"
+        },
+        "product_post": {
+          "bytes": 6053022,
+          "sha256": "9ffbaf8692f49a762ddd76edeb95cb6ef377e01678fed3d0dce6b8d56cf70c95"
+        },
+        "test_post": {
+          "bytes": 6215326,
+          "sha256": "86392cc6ca04cc698ac5ac6b1f267288ecc996aacdab578b33b6bc5bd6fefc58"
+        },
+        "product_inverse_exact": true,
+        "control_suffix_hook_inverse_exact": true
+      },
+      {
+        "path": "compiler/src/encoder/blob_builder.zig",
+        "pre": {
+          "bytes": 1909187,
+          "sha256": "6d68e711f98c244c03af8c64aa27a472bf7af86b147edd19b8adf38973161d64"
+        },
+        "product_post": {
+          "bytes": 1927808,
+          "sha256": "4d806b83c7e975ecc1bb4ebd2a40f09f5347ffc755530c6e68d9f30672edae0e"
+        },
+        "test_post": {
+          "bytes": 1973951,
+          "sha256": "091f7c7b87e99eee2805fa614163f39558bc473cebc7097b28c54e0cd1e2e2a8"
+        },
+        "product_inverse_exact": true,
+        "control_suffix_hook_inverse_exact": true
+      },
+      {
+        "path": "compiler/tools/source_category_language.zig",
+        "pre": {
+          "bytes": 35095,
+          "sha256": "a2fc515e1b93213e573061591c34c6a986c5f64576a42ed5540e4eaf7b9a1c9d"
+        },
+        "product_post": {
+          "bytes": 37583,
+          "sha256": "86d86081c43865e93f51696a7e26197ab6b50c4843240be6f3a77d0eeb83fa1d"
+        },
+        "test_post": {
+          "bytes": 37583,
+          "sha256": "86d86081c43865e93f51696a7e26197ab6b50c4843240be6f3a77d0eeb83fa1d"
+        },
+        "product_inverse_exact": true,
+        "control_suffix_hook_inverse_exact": true
+      },
+      {
+        "path": "compiler/src/encoder/heading_content_destinations.zig",
+        "pre": {
+          "bytes": 5364,
+          "sha256": "f263ccb9f7a25da55d18ce3ed94e980d9cd515921fbeb0ac417eb629626cedf3"
+        },
+        "product_post": {
+          "bytes": 5746,
+          "sha256": "3e80f4e2c9c176dfcd0d9d0c212faea77cf63b7342a42922b49662bd22dd6562"
+        },
+        "test_post": {
+          "bytes": 5746,
+          "sha256": "3e80f4e2c9c176dfcd0d9d0c212faea77cf63b7342a42922b49662bd22dd6562"
+        },
+        "product_inverse_exact": true,
+        "control_suffix_hook_inverse_exact": true
+      },
+      {
+        "path": "compiler/src/encoder/presentation_document.zig",
+        "pre": {
+          "bytes": 1473004,
+          "sha256": "d71729f86dcc3a21b4662b04e3ccee4b8c3e75dd72fe83f7a3ad46891ded55b6"
+        },
+        "product_post": {
+          "bytes": 1473226,
+          "sha256": "3cae14cb56cf7289ae80aceed1ae3bb6f103828b737facd34f09164e95685a3b"
+        },
+        "test_post": {
+          "bytes": 1473226,
+          "sha256": "3cae14cb56cf7289ae80aceed1ae3bb6f103828b737facd34f09164e95685a3b"
+        },
+        "product_inverse_exact": true,
+        "control_suffix_hook_inverse_exact": true
+      }
+    ],
+    "standalone_bold_product": {
+      "bytes": 1914826,
+      "sha256": "9c6adb2dff2522ca2d958c67c1f243377a67466edbeca3a645fa7e66c03f963e"
+    },
+    "standalone_bold_test": {
+      "builder": {
+        "bytes": 1938897,
+        "sha256": "49f1ba4c38627affc9a70eedbf48ccf86b157e67ceeb2ed368a6011b234e8f17"
+      },
+      "tools": {
+        "bytes": 6106337,
+        "sha256": "45bd0c77ec7884b962ce3d07d86c5fb4589a67a5e3e236c7ddba76fc0bd11dad"
+      }
+    },
+    "preserved_matcher": {
+      "bytes": 2802,
+      "sha256": "a2851ac92904f63cfcff6dd69aa31272d2318f95c6accb09059735f8f166076b"
+    },
+    "all_product_orders_equal": true,
+    "all_inverses_exact": true,
+    "selectors": [
+      {
+        "path": "compiler/tools/blob_build.zig",
+        "name": "source TI jpn indexed provider authority stays separate from alias trust"
+      },
+      {
+        "path": "compiler/tools/blob_build.zig",
+        "name": "source TI jpn static captured article keeps complete visible content through normal encoding"
+      },
+      {
+        "path": "compiler/tools/blob_build.zig",
+        "name": "source TI jpn root provenance and exact pair refusals"
+      },
+      {
+        "path": "compiler/tools/blob_build.zig",
+        "name": "source TI peer fields authentic indexed Lomi and Menber Worker partition complete body conservation"
+      },
+      {
+        "path": "compiler/tools/blob_build.zig",
+        "name": "source TI peer fields provenance grammar and old route full-byte refusal conservation"
+      },
+      {
+        "path": "compiler/tools/blob_build.zig",
+        "name": "source TI peer fields genuine paired provider receipt and synthetic proof withholding"
+      },
+      {
+        "path": "compiler/tools/blob_build.zig",
+        "name": "source TI hello authentic root label normal indexed agreement and encoded body conservation"
+      },
+      {
+        "path": "compiler/tools/blob_build.zig",
+        "name": "source TI hello indexed category authentication refusals and generic route conservation"
+      },
+      {
+        "path": "compiler/tools/blob_build.zig",
+        "name": "source TI hello root recognizer refusals and unowned homepage boundary"
+      },
+      {
+        "path": "compiler/tools/blob_build.zig",
+        "name": "source TI peer fields physical paired provider identity and filtered row refusals"
+      },
+      {
+        "path": "compiler/tools/blob_build.zig",
+        "name": "source TI peer fields duplicate physical provider roles precede row filtering"
+      },
+      {
+        "path": "compiler/tools/blob_build.zig",
+        "name": "source TI peer fields physical provider sidecar identity failures stay fatal"
+      },
+      {
+        "path": "compiler/tools/blob_build.zig",
+        "name": "source TI jeden successor captured loader and static body conservation"
+      },
+      {
+        "path": "compiler/tools/blob_build.zig",
+        "name": "source TI jeden successor provider refusals duplicate ordering and registry conflicts"
+      },
+      {
+        "path": "compiler/tools/blob_build.zig",
+        "name": "source TI jeden successor PreparedPage refuses unowned and tainted prefixes"
+      },
+      {
+        "path": "compiler/src/encoder/blob_builder.zig",
+        "name": "source TI jeden successor paragraph provenance byte boundaries"
+      },
+      {
+        "path": "compiler/tools/blob_build.zig",
+        "name": "source TI bold-field indexed Worker both authentic colon forms and full-body conservation"
+      },
+      {
+        "path": "compiler/tools/blob_build.zig",
+        "name": "source TI bold-field indexed Worker Lomi direct refusal and peer-body conservation"
+      },
+      {
+        "path": "compiler/tools/blob_build.zig",
+        "name": "source TI bold-field derived refusals genuine Registry and synthetic old generic conservation"
+      },
+      {
+        "path": "compiler/tools/blob_build.zig",
+        "name": "source TI bold-field indexed raw word apostrophes matcher-only controls"
+      },
+      {
+        "path": "compiler/tools/blob_build.zig",
+        "name": "source TI bold-field supplemental authentic indexed numeral Worker early-call and complete Stored conservation"
+      },
+      {
+        "path": "compiler/tools/blob_build.zig",
+        "name": "source TI bold-field supplemental provenance grammar refusals and other source routes retain complete payloads"
+      },
+      {
+        "path": "compiler/tools/blob_build.zig",
+        "name": "source TI bold-field supplemental authentic link-only egra remains unclassified with identical Worker payload"
+      },
+      {
+        "path": "compiler/tools/blob_build.zig",
+        "name": "source TI bold-field supplemental withholding preserves existing early whole-body classification evidence"
+      }
+    ],
+    "selector_ledger": {
+      "bytes": 2103,
+      "sha256": "17dbd0c14f79a1b185834a4f2f85dd7c81931990d0fc6df98e67a01fae6d9bf4"
+    },
+    "controls_append_order": [
+      "seven packet retained order",
+      "jeden controls03",
+      "modified reserved bold controls",
+      "supplemental bold controls"
+    ],
+    "hook_order": [
+      "retained peer hook",
+      "replacement bold hooks only"
+    ],
+    "scope": "Stable full source reads, bounded decompression, exact string joins and hashes only. No inline03 product. No AST, discovery, tests, Worker, native, admission, filesystem writes or publication credit.",
+    "jeden_controls03": {
+      "bytes": 19693,
+      "sha256": "2326d56b8e2b6e4946f1ad2ee11483c5a215a05d1a4e8dc0f05488cc5be274b7"
+    },
+    "jeden_controls03_forward": [
+      {
+        "old": "            5 => registry.source_snapshot_sha256 = [_]u8{0} ** 32,\n",
+        "new": "            5 => registry.source_snapshot_sha256 = @as([32]u8, @splat(0)),\n",
+        "count": 1
+      }
+    ],
+    "jeden_controls03_inverse": [
+      {
+        "old": "            5 => registry.source_snapshot_sha256 = @as([32]u8, @splat(0)),\n",
+        "new": "            5 => registry.source_snapshot_sha256 = [_]u8{0} ** 32,\n",
+        "count": 1
+      }
+    ],
+    "predecessor_data_join": "b40ca4",
+    "first_ast_failure": "f6bbd5",
+    "control_correction_inverse_exact": true,
+    "control_capture_corrections": [
+      {
+        "candidate": "peer03",
+        "pre": {
+          "bytes": 33613,
+          "sha256": "6b9d5ac70b5ce9e452ed3bd68e5d19747191a7cd1ab60de2ddce83de26ea4bbc"
+        },
+        "post": {
+          "bytes": 33617,
+          "sha256": "3b71e42638a8067d41de5365e82b80731d95365dc231696e1b27840013b3737a"
+        },
+        "forward": [
+          {
+            "old": "            defer if (table_authority) |*authority| authority.deinit();\n",
+            "new": "            defer if (table_authority) |*table_proof| table_proof.deinit();\n",
+            "count": 1
+          }
+        ],
+        "inverse": [
+          {
+            "old": "            defer if (table_authority) |*table_proof| table_proof.deinit();\n",
+            "new": "            defer if (table_authority) |*authority| authority.deinit();\n",
+            "count": 1
+          }
+        ]
+      },
+      {
+        "candidate": "bold-retained-successor",
+        "pre": {
+          "bytes": 32055,
+          "sha256": "0a0adbbbaf36a8508b22afe17967f91c8e0121cd8ac6eff67b972c43892f64cf"
+        },
+        "post": {
+          "bytes": 32059,
+          "sha256": "60b96d0104f03369d82dfc62a789d1177ad0bf1d8960c0f1cf76dd8a6d6f2472"
+        },
+        "forward": [
+          {
+            "old": "            defer if (table_authority) |*authority| authority.deinit();\n",
+            "new": "            defer if (table_authority) |*table_proof| table_proof.deinit();\n",
+            "count": 1
+          }
+        ],
+        "inverse": [
+          {
+            "old": "            defer if (table_authority) |*table_proof| table_proof.deinit();\n",
+            "new": "            defer if (table_authority) |*authority| authority.deinit();\n",
+            "count": 1
+          }
+        ]
+      }
+    ]
+  },
+  "toolchain": {
+    "path": "/home/agent/.local/share/zig/zig-x86_64-linux-0.17.0/zig",
+    "bytes": 185514480,
+    "sha256": "7c61539af19fa4082c94848f1c2b57b89e76dc6cfd5bd4c57764c3caf8f82272",
+    "stable_identity": [
+      27,
+      419186,
+      185514480,
+      1790899046000000000,
+      1795508792832279600
+    ]
+  },
+  "syntax_attempts": [
+    {
+      "receipt": "f6bbd5",
+      "schema": "wikidict.ti-composed-syntax-check.v1",
+      "results": [
+        {
+          "path": "compiler/tools/language_registry.zig",
+          "layer": "product",
+          "source_pin": {
+            "bytes": 385497,
+            "sha256": "b174238214d1b55d5d4331a4c3704d6b06ca7fec7f113cc14043b053dd1bfcfc"
+          },
+          "pid": 2067727,
+          "exit_code": 0,
+          "returned_and_reaped": true,
+          "elapsed_seconds": 0.024811104056425393,
+          "stdout": "",
+          "stderr": "",
+          "sealed_input": true
+        },
+        {
+          "path": "compiler/tools/source_language_banner.zig",
+          "layer": "product",
+          "source_pin": {
+            "bytes": 83858,
+            "sha256": "9c0ef5f3b6945afbfa230af1ed88d472ce4fbb7ae6bdd87446e839244bbb36e1"
+          },
+          "pid": 2067728,
+          "exit_code": 0,
+          "returned_and_reaped": true,
+          "elapsed_seconds": 0.0068203500704839826,
+          "stdout": "",
+          "stderr": "",
+          "sealed_input": true
+        },
+        {
+          "path": "compiler/tools/blob_build.zig",
+          "layer": "product",
+          "source_pin": {
+            "bytes": 6053022,
+            "sha256": "9ffbaf8692f49a762ddd76edeb95cb6ef377e01678fed3d0dce6b8d56cf70c95"
+          },
+          "pid": 2067729,
+          "exit_code": 0,
+          "returned_and_reaped": true,
+          "elapsed_seconds": 0.37087016203440726,
+          "stdout": "",
+          "stderr": "",
+          "sealed_input": true
+        },
+        {
+          "path": "compiler/src/encoder/blob_builder.zig",
+          "layer": "product",
+          "source_pin": {
+            "bytes": 1927808,
+            "sha256": "4d806b83c7e975ecc1bb4ebd2a40f09f5347ffc755530c6e68d9f30672edae0e"
+          },
+          "pid": 2067730,
+          "exit_code": 0,
+          "returned_and_reaped": true,
+          "elapsed_seconds": 0.130074410000816,
+          "stdout": "",
+          "stderr": "",
+          "sealed_input": true
+        },
+        {
+          "path": "compiler/tools/source_category_language.zig",
+          "layer": "product",
+          "source_pin": {
+            "bytes": 37583,
+            "sha256": "86d86081c43865e93f51696a7e26197ab6b50c4843240be6f3a77d0eeb83fa1d"
+          },
+          "pid": 2067731,
+          "exit_code": 0,
+          "returned_and_reaped": true,
+          "elapsed_seconds": 0.005033147055655718,
+          "stdout": "",
+          "stderr": "",
+          "sealed_input": true
+        },
+        {
+          "path": "compiler/src/encoder/heading_content_destinations.zig",
+          "layer": "product",
+          "source_pin": {
+            "bytes": 5746,
+            "sha256": "3e80f4e2c9c176dfcd0d9d0c212faea77cf63b7342a42922b49662bd22dd6562"
+          },
+          "pid": 2067732,
+          "exit_code": 0,
+          "returned_and_reaped": true,
+          "elapsed_seconds": 0.0035416960017755628,
+          "stdout": "",
+          "stderr": "",
+          "sealed_input": true
+        },
+        {
+          "path": "compiler/src/encoder/presentation_document.zig",
+          "layer": "product",
+          "source_pin": {
+            "bytes": 1473226,
+            "sha256": "3cae14cb56cf7289ae80aceed1ae3bb6f103828b737facd34f09164e95685a3b"
+          },
+          "pid": 2067733,
+          "exit_code": 0,
+          "returned_and_reaped": true,
+          "elapsed_seconds": 0.06993109791073948,
+          "stdout": "",
+          "stderr": "",
+          "sealed_input": true
+        },
+        {
+          "path": "compiler/src/encoder/blob_builder.zig",
+          "layer": "with-controls",
+          "source_pin": {
+            "bytes": 1973951,
+            "sha256": "091f7c7b87e99eee2805fa614163f39558bc473cebc7097b28c54e0cd1e2e2a8"
+          },
+          "pid": 2067734,
+          "exit_code": 0,
+          "returned_and_reaped": true,
+          "elapsed_seconds": 0.09732163709122688,
+          "stdout": "",
+          "stderr": "",
+          "sealed_input": true
+        },
+        {
+          "path": "compiler/tools/blob_build.zig",
+          "layer": "with-controls",
+          "source_pin": {
+            "bytes": 6215310,
+            "sha256": "c69db84375644ab45321a6edac2ce5114bc55820b2653a45724cd5fbf2de1f52"
+          },
+          "pid": 2067735,
+          "exit_code": 1,
+          "returned_and_reaped": true,
+          "elapsed_seconds": 0.06592938199173659,
+          "stdout": "",
+          "stderr": "<stdin>:80261:61: error: binary operator '*' has whitespace on one side, but not the other\n            5 => registry.source_snapshot_sha256 = [_]u8{0} ** 32,\n                                                            ^\n",
+          "sealed_input": true
+        }
+      ],
+      "all_passed": false,
+      "limits": "Syntax/ZIR checks only; no target type checking, unit tests, Worker or publication. Exact bytes supplied through sealed memfd; no source files written."
+    },
+    {
+      "receipt": "6ed7d1",
+      "schema": "wikidict.ti-composed-syntax-check.v1",
+      "results": [
+        {
+          "path": "compiler/tools/blob_build.zig",
+          "layer": "with-controls03",
+          "source_pin": {
+            "bytes": 6215318,
+            "sha256": "30ad1c68fadfef2f235be382d6cb867e8d7ddbb0c0e83f53456f4e0a1b3406aa"
+          },
+          "pid": 2067786,
+          "exit_code": 1,
+          "returned_and_reaped": true,
+          "elapsed_seconds": 0.4157515369588509,
+          "stdout": "",
+          "stderr": "<stdin>:79079:42: error: capture shadows declaration of 'authority'\n            defer if (table_authority) |*authority| authority.deinit();\n                                         ^~~~~~~~~\n<stdin>:79111:5: note: declared here\n    fn authority(context: *Context) !void {\n    ^~\n<stdin>:80467:42: error: capture shadows declaration of 'authority'\n            defer if (table_authority) |*authority| authority.deinit();\n                                         ^~~~~~~~~\n<stdin>:80499:5: note: declared here\n    fn authority(context: *Context) !void {\n    ^~\n",
+          "sealed_input": true
+        }
+      ],
+      "all_passed": false,
+      "limits": "Syntax/ZIR checks only; no target type checking, unit tests, Worker or publication. Exact bytes supplied through sealed memfd; no source files written."
+    },
+    {
+      "receipt": "01dc31",
+      "schema": "wikidict.ti-composed-syntax-check.v1",
+      "results": [
+        {
+          "path": "compiler/tools/blob_build.zig",
+          "layer": "with-syntax-corrected-controls",
+          "source_pin": {
+            "bytes": 6215326,
+            "sha256": "86392cc6ca04cc698ac5ac6b1f267288ecc996aacdab578b33b6bc5bd6fefc58"
+          },
+          "pid": 2067806,
+          "exit_code": 0,
+          "returned_and_reaped": true,
+          "elapsed_seconds": 0.4987302590161562,
+          "stdout": "",
+          "stderr": "",
+          "sealed_input": true
+        }
+      ],
+      "all_passed": true,
+      "limits": "Syntax/ZIR checks only; no target type checking, unit tests, Worker or publication. Exact bytes supplied through sealed memfd; no source files written."
+    }
+  ],
+  "current_passes": [
+    {
+      "path": "compiler/tools/language_registry.zig",
+      "layer": "product",
+      "source_pin": {
+        "bytes": 385497,
+        "sha256": "b174238214d1b55d5d4331a4c3704d6b06ca7fec7f113cc14043b053dd1bfcfc"
+      },
+      "pid": 2067727,
+      "exit_code": 0,
+      "returned_and_reaped": true,
+      "elapsed_seconds": 0.024811104056425393,
+      "stdout": "",
+      "stderr": "",
+      "sealed_input": true
+    },
+    {
+      "path": "compiler/tools/source_language_banner.zig",
+      "layer": "product",
+      "source_pin": {
+        "bytes": 83858,
+        "sha256": "9c0ef5f3b6945afbfa230af1ed88d472ce4fbb7ae6bdd87446e839244bbb36e1"
+      },
+      "pid": 2067728,
+      "exit_code": 0,
+      "returned_and_reaped": true,
+      "elapsed_seconds": 0.0068203500704839826,
+      "stdout": "",
+      "stderr": "",
+      "sealed_input": true
+    },
+    {
+      "path": "compiler/tools/blob_build.zig",
+      "layer": "product",
+      "source_pin": {
+        "bytes": 6053022,
+        "sha256": "9ffbaf8692f49a762ddd76edeb95cb6ef377e01678fed3d0dce6b8d56cf70c95"
+      },
+      "pid": 2067729,
+      "exit_code": 0,
+      "returned_and_reaped": true,
+      "elapsed_seconds": 0.37087016203440726,
+      "stdout": "",
+      "stderr": "",
+      "sealed_input": true
+    },
+    {
+      "path": "compiler/src/encoder/blob_builder.zig",
+      "layer": "product",
+      "source_pin": {
+        "bytes": 1927808,
+        "sha256": "4d806b83c7e975ecc1bb4ebd2a40f09f5347ffc755530c6e68d9f30672edae0e"
+      },
+      "pid": 2067730,
+      "exit_code": 0,
+      "returned_and_reaped": true,
+      "elapsed_seconds": 0.130074410000816,
+      "stdout": "",
+      "stderr": "",
+      "sealed_input": true
+    },
+    {
+      "path": "compiler/tools/source_category_language.zig",
+      "layer": "product",
+      "source_pin": {
+        "bytes": 37583,
+        "sha256": "86d86081c43865e93f51696a7e26197ab6b50c4843240be6f3a77d0eeb83fa1d"
+      },
+      "pid": 2067731,
+      "exit_code": 0,
+      "returned_and_reaped": true,
+      "elapsed_seconds": 0.005033147055655718,
+      "stdout": "",
+      "stderr": "",
+      "sealed_input": true
+    },
+    {
+      "path": "compiler/src/encoder/heading_content_destinations.zig",
+      "layer": "product",
+      "source_pin": {
+        "bytes": 5746,
+        "sha256": "3e80f4e2c9c176dfcd0d9d0c212faea77cf63b7342a42922b49662bd22dd6562"
+      },
+      "pid": 2067732,
+      "exit_code": 0,
+      "returned_and_reaped": true,
+      "elapsed_seconds": 0.0035416960017755628,
+      "stdout": "",
+      "stderr": "",
+      "sealed_input": true
+    },
+    {
+      "path": "compiler/src/encoder/presentation_document.zig",
+      "layer": "product",
+      "source_pin": {
+        "bytes": 1473226,
+        "sha256": "3cae14cb56cf7289ae80aceed1ae3bb6f103828b737facd34f09164e95685a3b"
+      },
+      "pid": 2067733,
+      "exit_code": 0,
+      "returned_and_reaped": true,
+      "elapsed_seconds": 0.06993109791073948,
+      "stdout": "",
+      "stderr": "",
+      "sealed_input": true
+    },
+    {
+      "path": "compiler/src/encoder/blob_builder.zig",
+      "layer": "with-controls",
+      "source_pin": {
+        "bytes": 1973951,
+        "sha256": "091f7c7b87e99eee2805fa614163f39558bc473cebc7097b28c54e0cd1e2e2a8"
+      },
+      "pid": 2067734,
+      "exit_code": 0,
+      "returned_and_reaped": true,
+      "elapsed_seconds": 0.09732163709122688,
+      "stdout": "",
+      "stderr": "",
+      "sealed_input": true
+    },
+    {
+      "path": "compiler/tools/blob_build.zig",
+      "layer": "with-syntax-corrected-controls",
+      "source_pin": {
+        "bytes": 6215326,
+        "sha256": "86392cc6ca04cc698ac5ac6b1f267288ecc996aacdab578b33b6bc5bd6fefc58"
+      },
+      "pid": 2067806,
+      "exit_code": 0,
+      "returned_and_reaped": true,
+      "elapsed_seconds": 0.4987302590161562,
+      "stdout": "",
+      "stderr": "",
+      "sealed_input": true
+    }
+  ],
+  "compiler_invocations": 11,
+  "all_returned_and_reaped": true,
+  "source_input": "Each complete source was pinned, written to a sealed memfd, checked for all four seals, and supplied as Zig stdin. No source or target artifact file was written by syntax checking.",
+  "control_corrections": {
+    "jeden": {
+      "pre": 19685,
+      "pre_sha256": "4b8a9de22b0de99fb3e3f508bc7da277f314bfbdaefac7fd83fc712198ccddc2",
+      "post": {
+        "bytes": 19693,
+        "sha256": "2326d56b8e2b6e4946f1ad2ee11483c5a215a05d1a4e8dc0f05488cc5be274b7"
+      },
+      "forward": [
+        {
+          "old": "            5 => registry.source_snapshot_sha256 = [_]u8{0} ** 32,\n",
+          "new": "            5 => registry.source_snapshot_sha256 = @as([32]u8, @splat(0)),\n",
+          "count": 1
+        }
+      ],
+      "inverse": [
+        {
+          "old": "            5 => registry.source_snapshot_sha256 = @as([32]u8, @splat(0)),\n",
+          "new": "            5 => registry.source_snapshot_sha256 = [_]u8{0} ** 32,\n",
+          "count": 1
+        }
+      ],
+      "review": "**Source correction accepted.** `@as([32]u8, @splat(0))` produces exactly 32 zero bytes, then coerces to `?[32]u8` as a non-null value. The pattern exists in retained source.\n\nExactly one occurrence matches in held controls02. Originals remain unchanged. No execution performed; Parent’s Tools AST rerun remains pending."
+    },
+    "capture_renames": [
+      {
+        "candidate": "peer03",
+        "pre": {
+          "bytes": 33613,
+          "sha256": "6b9d5ac70b5ce9e452ed3bd68e5d19747191a7cd1ab60de2ddce83de26ea4bbc"
+        },
+        "post": {
+          "bytes": 33617,
+          "sha256": "3b71e42638a8067d41de5365e82b80731d95365dc231696e1b27840013b3737a"
+        },
+        "forward": [
+          {
+            "old": "            defer if (table_authority) |*authority| authority.deinit();\n",
+            "new": "            defer if (table_authority) |*table_proof| table_proof.deinit();\n",
+            "count": 1
+          }
+        ],
+        "inverse": [
+          {
+            "old": "            defer if (table_authority) |*table_proof| table_proof.deinit();\n",
+            "new": "            defer if (table_authority) |*authority| authority.deinit();\n",
+            "count": 1
+          }
+        ]
+      },
+      {
+        "candidate": "bold-retained-successor",
+        "pre": {
+          "bytes": 32055,
+          "sha256": "0a0adbbbaf36a8508b22afe17967f91c8e0121cd8ac6eff67b972c43892f64cf"
+        },
+        "post": {
+          "bytes": 32059,
+          "sha256": "60b96d0104f03369d82dfc62a789d1177ad0bf1d8960c0f1cf76dd8a6d6f2472"
+        },
+        "forward": [
+          {
+            "old": "            defer if (table_authority) |*authority| authority.deinit();\n",
+            "new": "            defer if (table_authority) |*table_proof| table_proof.deinit();\n",
+            "count": 1
+          }
+        ],
+        "inverse": [
+          {
+            "old": "            defer if (table_authority) |*table_proof| table_proof.deinit();\n",
+            "new": "            defer if (table_authority) |*authority| authority.deinit();\n",
+            "count": 1
+          }
+        ]
+      }
+    ],
+    "capture_review": "No issue found with the exact rename to `table_proof`. It removes the reported name collision while preserving the optional pointer capture, `deinit()` call and defer order.\n\nApply once per affected append as successor bytes; original append pins remain immutable. AST success remains pending Parent’s rerun."
+  },
+  "framing_notes": [
+    "Original seven packet is JSON+LF. Bold packet76202/a937 is JSON without a terminal LF; its unchanged digest was checked before parsing.",
+    "Bold selector ledger777/5bb7 uses LF-separated names with final LF. Composite selector ledger2103/17db uses JSON names+LF.",
+    "Complete matcher2802/a285 includes the two original LF bytes following the struct. No product normalization was performed."
+  ],
+  "scope": {
+    "product_leaves": 7,
+    "control_leaves": 2,
+    "selected_declarations": 24,
+    "type_checking": false,
+    "unit_tests": false,
+    "Worker": false,
+    "render_equivalence": false,
+    "publication": false,
+    "canonical_product_installation": false,
+    "inline03_composed": false
+  },
+  "originals_preserved": true
+}
