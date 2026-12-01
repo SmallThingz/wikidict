@@ -163,10 +163,10 @@ export function loadInlineImage(el,image,settings,sourceEdition,occurrence={}){
  }).catch(()=>{showStatus('error','Image could not be loaded.');release();});
 }
 
-export function audioControlView(span,label,settings,edition) {
+export function audioControlView(span,label,settings,edition,inlinePhonos=false) {
   const root=document.createElement('span'),audio=document.createElement('audio');
   const compact=span.audio_control.presentation==='phonos_button',enabled=!!settings.allowAudio;
-  const control=compact?document.createElement('button'):audio;
+  const control=compact?document.createElement(inlinePhonos?'span':'button'):audio;
   const activation=compact?null:document.createElement('button');
   const status=document.createElement('span');
   status.className='audio-control-status';
@@ -174,8 +174,15 @@ export function audioControlView(span,label,settings,edition) {
   root.className=compact?'phonos-control':'inline-audio-control';
   audio.preload='none';
   if(compact){
-    control.type='button';
-    control.disabled=!enabled;
+    if(inlinePhonos){
+      control.className='phonos-inline-action';
+      control.setAttribute('role','button');
+      control.setAttribute('aria-disabled',String(!enabled));
+      if(enabled)control.tabIndex=0;
+    }else{
+      control.type='button';
+      control.disabled=!enabled;
+    }
     control.title=span.tooltip;
     control.setAttribute('aria-label',span.tooltip);
     if(span.language)control.lang=span.language;
@@ -276,7 +283,28 @@ export function audioControlView(span,label,settings,edition) {
   audio.addEventListener('pause',()=>{if(object)state('paused');});
   audio.addEventListener('ended',()=>{if(object)state('ready');});
   audio.addEventListener('error',()=>{if(object)failed();});
-  if(compact)control.addEventListener('click',activate);
+  if(compact){
+    control.addEventListener('click',activate);
+    if(inlinePhonos&&enabled){
+      let spacePressed=false;
+      control.addEventListener('keydown',event=>{
+        if(event.key==='Enter'){
+          event.preventDefault();
+          if(!event.repeat)activate();
+        }else if(event.key===' '){
+          event.preventDefault();
+          spacePressed=true;
+        }
+      });
+      control.addEventListener('keyup',event=>{
+        if(event.key!==' ')return;
+        event.preventDefault();
+        if(spacePressed)activate();
+        spacePressed=false;
+      });
+      control.addEventListener('blur',()=>{spacePressed=false;});
+    }
+  }
   else{
     activation.addEventListener('click',activate);
     // The browser owns transport after the first user-initiated acquisition.

@@ -316,3 +316,42 @@ async function verifyPhonosPaint(page){
   }
   return states;
 }
+
+export async function verifyInlinePhonosPair(page, bundle) {
+  const member = await readFile(new URL('./testdata/babua/r19-responsive.wikblb.xz', import.meta.url));
+  const source = await openSource(new Blob([member]));
+  const {metadata, rows} = await buildIndex(source);
+  const row = rows.find(record => record.title === 'babua');
+  const entry = decode(await source.read(row.offset, row.length), {...metadata, title: row.title, source_edition: 'idwiktionary'});
+  const icon = await readFile(new URL('../../renderer/assets/phonos/volumeUp.svg', import.meta.url));
+  await page.route('**/*', route => route.request().url().endsWith('/assets/phonos/volumeUp.svg')
+    ? route.fulfill({contentType: 'image/svg+xml', body: icon}) : route.abort());
+  await page.setContent('<base href="https://reader.test/"><main id="entry"></main>');
+  await page.addStyleTag({content: await readFile(new URL('./style.css', import.meta.url), 'utf8')});
+  await page.addScriptTag({content: bundle});
+  await page.evaluate(value => {
+    const host = document.querySelector('main');
+    host.style.fontSize = '16px';
+    host.replaceChildren(Renderer.renderEntry(value, () => {}, {allowAudio: false, collapseOtherSections: false}));
+  }, entry);
+  const play = page.getByRole('button', {name: 'Putar audio', exact: true});
+  assert.equal(await play.isDisabled(), true);
+  const credit = page.getByRole('link', {name: 'ⓘ', exact: true});
+  assert.equal(decodeURIComponent(await credit.getAttribute('href')), '#Berkas:' + file);
+  await play.scrollIntoViewIfNeeded();
+  const result = await play.evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    const iconRect = el.querySelector('img').getBoundingClientRect();
+    const inside = (x, y) => el.contains(document.elementFromPoint(x, y));
+    const owner = el.closest('.compiled-description-body') || el.parentElement;
+    return {display: getComputedStyle(el).display, height: rect.height, lineHeight: parseFloat(getComputedStyle(owner).lineHeight),
+      center: inside(rect.x + rect.width / 2, rect.y + rect.height / 2),
+      trailing: inside(rect.right + 1, rect.y + rect.height / 2),
+      above: inside(iconRect.x + iconRect.width / 2, iconRect.top - 1)};
+  });
+  assert.equal(result.display, 'inline');
+  assert.ok(result.height > 0 && result.height < result.lineHeight, JSON.stringify(result));
+  assert.equal(result.center, true);
+  assert.equal(result.trailing, false);
+  assert.equal(result.above, false);
+}
