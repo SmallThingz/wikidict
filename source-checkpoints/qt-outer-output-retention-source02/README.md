@@ -1,0 +1,3 @@
+The retained worker now refuses qualification when observer evidence consumes capacity needed for the command log. It preserves the available prefix and a sticky failure instead of reporting success with truncated output.
+
+All 15 synthetic actual-function controls passed, including the new three-subcase observer/log interaction. OS, process and observer providers are scripted. The full worker, provisioning, native commands and historical profiles remain unrun/inactive. This source checkpoint does not impose those historical profile values on current work. Original source and the earlier 14-control result are preserved in predecessor/. Ordinary Qt qualification used a separate route.
