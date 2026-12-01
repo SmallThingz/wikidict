@@ -1,0 +1,25 @@
+✔ only compiled documents are accepted (1.766887ms)
+✔ nested legacy fields and executable URL schemes are rejected (0.384487ms)
+✔ table spans and inline kinds are checked (0.503033ms)
+✔ compiled target components distinguish legacy split, literal whole title and explicit fragment (1.568264ms)
+✔ canonical Booksources uses exact title and separate fragment at the known source edition (0.560577ms)
+✔ retained Hausa Babi ISBN uses its exact source edition and title (0.234576ms)
+✔ explicit unavailable source editions do not become a current edition or poison literal lookup (0.425598ms)
+✔ exact-retained-NDS-target (0.218041ms)
+✔ retained-RO-absolute-unchanged (0.285131ms)
+✔ authored-cross-host-query-fragment-preserved (0.324058ms)
+✔ no-basis-no-default (0.117473ms)
+✔ malformed-network-authority-refuses (0.174418ms)
+✔ backslash-controls-whitespace-refuse (0.144092ms)
+✔ ordinary-relative-and-non-http-refuse (0.106858ms)
+✔ existing-absolute-http-https-policy-preserved (0.129891ms)
+✔ Arminya paint retains its static uniform radius, border, padding and fill (1.392184ms)
+✔ a published prefix index links to the original source edition (0.271471ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 17
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 98.686125

@@ -1,0 +1,145 @@
+{
+  "schema": "wikidict.web.ha-isbn-route-qualification.v1",
+  "status": "FOCUSED_NODE_AND_BROWSER_PASS",
+  "source_files": {
+    "desktop/web/validate.js": {
+      "bytes": 78888,
+      "sha256": "e57ba8a343cc8a61ec4beb1b6ad08f82d200c7324748d82d3f43bd56db6efc68"
+    },
+    "desktop/web/validate.test.mjs": {
+      "bytes": 8754,
+      "sha256": "fbd7345ef1bcf34bad989572c9c29e575460da88dbe0f7ded2cf104f4daad188"
+    },
+    "desktop/web/browser.test.mjs": {
+      "bytes": 112892,
+      "sha256": "0fc805e73c4a67aca72ac57a2e28cc2a4fddf3f7fea2172fbd7265437079a3c6"
+    },
+    "desktop/web/renderer.js": {
+      "bytes": 130345,
+      "sha256": "e8f041d9d464fe2168b0ecb67c235fda86d7d6a4d154bf8afce80209dd74eff2"
+    },
+    "desktop/web/app.js": {
+      "bytes": 22493,
+      "sha256": "bf6b2758e0a6c5cfaf24c75d533beee92262685e18a2ae2794eeb6da69725a0e"
+    },
+    "desktop/web/style.css": {
+      "bytes": 13297,
+      "sha256": "830260acb6a8ab5584f0f70e8982a8f7b9d9cef1222f329a3d5d8246e9c46c12"
+    },
+    "desktop/web/reader.ttf": {
+      "bytes": 451664,
+      "sha256": "8a08d13f8a6c0d51be379a60af84f945f65369a67e509ee3c3bdcc421254d7c1"
+    }
+  },
+  "product_pre": {
+    "bytes": 78864,
+    "sha256": "4b274fdfbff54a84c6f30138462265a878af5ffb54b6ad6fdc10de6965c3008c"
+  },
+  "historical_original_receipt": {
+    "bytes": 3206,
+    "sha256": "467fe370b01870fb250711e371222843adcd18bc2dd53ae401f0be6117ee5c05"
+  },
+  "authentic_target": {
+    "title": "Babi",
+    "page": 4341,
+    "revision": 35635,
+    "source_edition": "hawiktionary",
+    "target": "Special:BookSources/9789781601157"
+  },
+  "baseline": {
+    "argv": [
+      "node",
+      "--test",
+      "desktop/web/validate.test.mjs"
+    ],
+    "returncode": 1,
+    "bytes": 3247,
+    "sha256": "7711f28e3d20b2b2fe3e41cbb4e1608be0e4a4516d3e727cd5089957d72ff687"
+  },
+  "fixed_node": {
+    "argv": [
+      "node",
+      "--test",
+      "desktop/web/validate.test.mjs"
+    ],
+    "returncode": 0,
+    "bytes": 1302,
+    "sha256": "dd6b6bfcbd5180e23beee9cd606669b476af5352779e19743139e63d3559186b"
+  },
+  "node_counts": {
+    "baseline": {
+      "pass": 15,
+      "fail": 2
+    },
+    "fixed": {
+      "pass": 17,
+      "fail": 0,
+      "skipped": 0
+    }
+  },
+  "browser_pretest_dependency_failure": {
+    "argv": [
+      "node",
+      "desktop/web/browser.test.mjs",
+      "--references-only"
+    ],
+    "start": 1796103090.7913027,
+    "scope": "Current compiled renderer focused browser suite; exact Babi target route is a derived fixture, not full original article replay",
+    "pid": 2068511,
+    "returncode": 1,
+    "returned_and_reaped": true,
+    "end": 1796103092.0492117,
+    "log_pin": [
+      1334,
+      "a24aae01937d92493f71449ac7af8e68b2831bc4daa94c87b98db5ea2c03bb9f"
+    ]
+  },
+  "browser": {
+    "argv": [
+      "node",
+      "desktop/web/browser.test.mjs",
+      "--references-only"
+    ],
+    "start": 1796103189.6528687,
+    "scope": "Current compiled renderer focused browser suite; exact Babi target route is a derived fixture, not full original article replay",
+    "pid": 2068684,
+    "returncode": 0,
+    "returned_and_reaped": true,
+    "end": 1796103192.4216943,
+    "log_pin": [
+      0,
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    ]
+  },
+  "dependency_recovery": {
+    "archive": [
+      4741809,
+      "9573bb2233aab0f9ea7647d5cca9726113cc1768de61d66b17267f4db84488f6"
+    ],
+    "binary": [
+      11427952,
+      "e1698a3d5c6c0798fee4fd3b5cc816651f460c63d390a7a26ea4beb0b1884100"
+    ],
+    "version": "0.28.2",
+    "registry_integrity": "sha512-4xTZr1FUmSoQW4XIWmit3tzQrUTZM+N3P0XV8xROKYF50XfI7xeO90+1bZvNwxIufQ9hDQVRJH5YhgPVF8A/HQ==",
+    "existing_node_modules_unchanged": true
+  },
+  "browser_assertions": [
+    "Exact Hausa href; target=_blank and rel=noopener noreferrer",
+    "Entry immutable",
+    "Trusted keyboard and pointer activate two intercepted exact source URLs",
+    "Zero offline action callbacks",
+    "Existing component/fragment and reference tests pass"
+  ],
+  "source_review": {
+    "reviewer": "Noether",
+    "status": "SOURCE_REVIEW_ACCEPTED",
+    "scope": "Actual three-file diff; no concrete blocker. Review independent of Parent execution."
+  },
+  "scope": [
+    "Adds only exact Special:BookSources/ prefix, alongside existing Special:Booksources/ and Special:Prefixindex/.",
+    "Original receipt binds real frozen Hausa Babi target; new current-browser fixture is derived route coverage, not full original-article replay.",
+    "No whole edition, other client, whole publication or all198 completion credit.",
+    "First failed browser attempt stopped at missing esbuild platform binary before renderer tests. Existing node_modules were not changed."
+  ]
+}

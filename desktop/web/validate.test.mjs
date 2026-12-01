@@ -23,13 +23,29 @@ test('compiled target components distinguish legacy split, literal whole title a
  const value=document();value.entries[0].display_title=[{kind:'link',text:'Label',target:'Title#literal',target_fragment:''}];assert.equal(validate(value),value);
 });
 test('canonical Booksources uses exact title and separate fragment at the known source edition',()=>{
- const title='Special:Booksources/978#/%?&Ω',base='https://de.wiktionary.org/wiki/'+encodeURIComponent(title);
- assert.equal(sourceSpecialPageURL(title,'dewiktionary',''),base);
- assert.equal(sourceSpecialPageURL(title,'dewiktionary','Part#/%?&Ω'),base+'#'+encodeURIComponent('Part#/%?&Ω'));
- assert.equal(sourceSpecialPageURL('Special:Booksources/978#tail','dewiktionary'), 'https://de.wiktionary.org/wiki/'+encodeURIComponent('Special:Booksources/978')+'#tail');
- for(const edition of [null,'','Unknown','https://example.org'])assert.equal(sourceSpecialPageURL(title,edition,''),null);
- for(const target of ['Special:BookSources/9788323999997','Special:booksources/9788323999997','Special:Booksources/'])assert.equal(sourceSpecialPageURL(target,'dewiktionary',''),null);
- assert.equal(isSourceSpecialPageTitle(title),true);assert.equal(isSourceSpecialPageTitle('Special:BookSources/9788323999997'),false);
+ for(const prefix of ['Special:Booksources/','Special:BookSources/']){
+  const title=prefix+'978#/%?&Ω',base='https://de.wiktionary.org/wiki/'+encodeURIComponent(title);
+  assert.equal(sourceSpecialPageURL(title,'dewiktionary',''),base);
+  assert.equal(sourceSpecialPageURL(title,'dewiktionary','Part#/%?&Ω'),base+'#'+encodeURIComponent('Part#/%?&Ω'));
+  for(const fragment of [undefined,null])assert.equal(sourceSpecialPageURL(prefix+'978#tail','dewiktionary',fragment),'https://de.wiktionary.org/wiki/'+encodeURIComponent(prefix+'978')+'#tail');
+  for(const edition of [undefined,null,'','Unknown','https://example.org'])assert.equal(sourceSpecialPageURL(title,edition,''),null);
+  assert.equal(isSourceSpecialPageTitle(title),true);
+ }
+ for(const target of ['Special:booksources/9788323999997','Special:BOOKSOURCES/9788323999997','special:Booksources/9788323999997','Special:Booksources/','Special:BookSources/']){
+  assert.equal(sourceSpecialPageURL(target,'dewiktionary',''),null);
+  assert.equal(isSourceSpecialPageTitle(target),false);
+ }
+});
+
+test('retained Hausa Babi ISBN uses its exact source edition and title',()=>{
+ const target='Special:BookSources/9789781601157';
+ const expected='https://ha.wiktionary.org/wiki/Special%3ABookSources%2F9789781601157';
+ assert.equal(isSourceSpecialPageTitle(target),true);
+ for(const fragment of [undefined,null,'']){
+  const url=sourceSpecialPageURL(target,'hawiktionary',fragment);
+  assert.equal(url,expected);
+  assert.equal(safeURL(url),expected);
+ }
 });
 
 test('explicit unavailable source editions do not become a current edition or poison literal lookup',()=>{
