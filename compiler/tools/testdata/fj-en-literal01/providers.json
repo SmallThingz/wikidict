@@ -1,0 +1,58 @@
+[
+  {
+    "title": "Template:-en-",
+    "page": 2141,
+    "revision": 177925,
+    "source": "<includeonly>[[Category:Na Vosa Vaka-Vavalagi]]</includeonly>__NOEDITSECTION__\n<br>\n=<div id=\"toc\" class=\"toccolours\" ><big>A [[Vosa Vakavalagi]] <small><small>(en)</small></small></big></div>=",
+    "encoded": "&lt;includeonly&gt;[[Category:Na Vosa Vaka-Vavalagi]]&lt;/includeonly&gt;__NOEDITSECTION__\n&lt;br&gt;\n=&lt;div id=&quot;toc&quot; class=&quot;toccolours&quot; &gt;&lt;big&gt;A [[Vosa Vakavalagi]] &lt;small&gt;&lt;small&gt;(en)&lt;/small&gt;&lt;/small&gt;&lt;/big&gt;&lt;/div&gt;=",
+    "decode": 1
+  },
+  {
+    "title": "Template:-de-",
+    "page": 3119,
+    "revision": 6467,
+    "source": "<includeonly>[[Category:Na Vosa Vaka-Vakeramana]]</includeonly>__NOEDITSECTION__\n<br>\n=<div id=\"toc\" class=\"toccolours\" ><big>A [[Vosa Vaka-Vakeramana]] <small><small>(de)</small></small></big></div>=",
+    "encoded": "&lt;includeonly&gt;[[Category:Na Vosa Vaka-Vakeramana]]&lt;/includeonly&gt;__NOEDITSECTION__\n&lt;br&gt;\n=&lt;div id=&quot;toc&quot; class=&quot;toccolours&quot; &gt;&lt;big&gt;A [[Vosa Vaka-Vakeramana]] &lt;small&gt;&lt;small&gt;(de)&lt;/small&gt;&lt;/small&gt;&lt;/big&gt;&lt;/div&gt;=",
+    "decode": 1
+  },
+  {
+    "title": "Template:-nl-",
+    "page": 6713,
+    "revision": 10265,
+    "source": "{{vosa|Dautia}}",
+    "encoded": "{{vosa|Dautia}}",
+    "decode": 0
+  },
+  {
+    "title": "Template:-it-",
+    "page": 5778,
+    "revision": 9261,
+    "source": "[[Category:Na Vosa Vaka-Italiya]]__NOEDITSECTION__\n<br>\n=<div id=\"toc\" class=\"toccolours\" ><big>A [[Vosa Vaka-Italiya]] <small><small></small></small></big></div>=",
+    "encoded": "[[Category:Na Vosa Vaka-Italiya]]__NOEDITSECTION__\n&lt;br&gt;\n=&lt;div id=&quot;toc&quot; class=&quot;toccolours&quot; &gt;&lt;big&gt;A [[Vosa Vaka-Italiya]] &lt;small&gt;&lt;small&gt;&lt;/small&gt;&lt;/small&gt;&lt;/big&gt;&lt;/div&gt;=",
+    "decode": 1
+  },
+  {
+    "title": "Template:-la-",
+    "page": 10127,
+    "revision": 13970,
+    "source": "{{vosa|Lateina}}",
+    "encoded": "{{vosa|Lateina}}",
+    "decode": 0
+  },
+  {
+    "title": "Template:-sl-",
+    "page": 10162,
+    "revision": 14006,
+    "source": "{{vosa|Silovena}}",
+    "encoded": "{{vosa|Silovena}}",
+    "decode": 0
+  },
+  {
+    "title": "Template:vosa",
+    "page": 6720,
+    "revision": 106027,
+    "source": "[[Category:Na Vosa Vaka-{{{1}}}]]__NOEDITSECTION__\n<br>\n=<div id=\"toc\" class=\"toccolours\" ><big>A [[Vosa Vaka-{{{1}}}]] <small><small></small></small></big></div>=",
+    "encoded": "[[Category:Na Vosa Vaka-{{{1}}}]]__NOEDITSECTION__\n&lt;br&gt;\n=&lt;div id=&quot;toc&quot; class=&quot;toccolours&quot; &gt;&lt;big&gt;A [[Vosa Vaka-{{{1}}}]] &lt;small&gt;&lt;small&gt;&lt;/small&gt;&lt;/small&gt;&lt;/big&gt;&lt;/div&gt;=",
+    "decode": 1
+  }
+]
