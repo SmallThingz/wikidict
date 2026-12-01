@@ -79379,3 +79379,76 @@ test "source FJ English indexed authority preserves all mixed an and in peer pro
     try F.loaded(a, &ns, rows, .{ .english_sidecar_revision = 177926 }, .identity);
     try F.loaded(a, &ns, rows, .{ .duplicate_english = true }, .duplicate);
 }
+
+test "normal RW role loader binds Itumba actual defaults and full dated File tuple" {
+    const io = std.testing.io;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const fixture = "testdata/rw-current-figure/";
+    const namespace_bytes = @embedFile(fixture ++ "namespace-registry.tsv");
+    const defaults_bytes = @embedFile(fixture ++ "figure-siteinfo.raw.json");
+    try tmp.dir.writeFile(io, .{ .sub_path = "namespace-registry.tsv", .data = namespace_bytes });
+    var ns = try namespace_registry.Registry.init(a, namespace_bytes);
+    defer ns.deinit();
+    const conversion_before = ns.manual_conversion_context;
+    const literal_before = ns.literal_link_titles;
+    try std.testing.expect((try loadWriterFigureSite(io, a, root, null, &ns)) == null);
+    inline for (.{ "figure-siteinfo.raw.json", "figure-sizing.json", "figure-sizing.raw.json", "figure-sizing.site.json", "file-metadata.tsv" }) |name|
+        try tmp.dir.writeFile(io, .{ .sub_path = name, .data = @embedFile(fixture ++ name) });
+    const site = (try loadWriterFigureSite(io, a, root, null, &ns)) orelse return error.MissingRwFigureSite;
+    try std.testing.expectEqualStrings("254d63631a948d3b0cdc0cb4646fe1e886703410", site.core_revision);
+    try std.testing.expectEqual(@as(?u32, 250), site.source_context.defaults.default_thumbnail_width);
+    try std.testing.expect(!site.source_context.defaults.rtl);
+    try std.testing.expect(site.source_context.missing_media_profile == null);
+    try std.testing.expect(ns.figure_source_defaults == null);
+    try std.testing.expectEqual(conversion_before, ns.manual_conversion_context);
+    try std.testing.expectEqual(literal_before, ns.literal_link_titles);
+    var files = (try loadWriterFigureSizing(io, a, root, null, &ns, site)) orelse return error.MissingRwFigureSizing;
+    defer files.deinit();
+    const photo = "A man walks through heavy rain under an umbrella in Kigali, Rwanda. Emmanuel Kwizera.jpg";
+    const expected_caption = "Umugabo anyura mu mvura nyinshi munsi yumutaka i Kigali, mu Rwanda. Emmanuel Kwizera";
+    const original = @embedFile(fixture ++ "failure-00000001-raw.wikitext");
+    const expanded = @embedFile(fixture ++ "failure-00000001-expanded.wikitext");
+    const exact_occurrence = "[[File:" ++ photo ++ "|thumb|" ++ expected_caption ++ "]]";
+    try std.testing.expect(std.mem.startsWith(u8, original, exact_occurrence ++ "\n"));
+    try std.testing.expect(std.mem.startsWith(u8, expanded, exact_occurrence ++ "\n"));
+    try std.testing.expect(std.mem.indexOf(u8, expanded, "[[Dosiye:Open_book_01.svg|25px]]") != null);
+    // These are the actual normal loader callbacks consumed by the Writer.
+    // This selector does not substitute a source-fragment compile for whole-page replay.
+    const Registry = figure_sizing.Registry;
+    const policy = encoder.presentation_types.FigureSizingPolicy;
+    try std.testing.expectEqual(@as(?policy, .requested_fit),
+        try Registry.resolveWriter(&files, a, photo, .thumbnail, site.source_context.defaults.default_thumbnail_width, null));
+    const axes = (try Registry.resolveIntrinsicSize(&files, a, photo)) orelse return error.MissingItumbaAxes;
+    try std.testing.expectEqual(@as(u32, 1459), axes.width_px);
+    try std.testing.expectEqual(@as(u32, 973), axes.height_px);
+    try std.testing.expectEqual(@as(?u32, 1459), try Registry.resolveWriterWidthLimit(&files, a, photo, .thumbnail));
+    try std.testing.expect(try Registry.resolveWriter(&files, a, photo, .thumbnail, 1460, null) == null);
+    // Authenticated unrotated JPEG primary facts already support a bounded two-axis box.
+    try std.testing.expectEqual(@as(?policy, .requested_fit),
+        try Registry.resolveWriter(&files, a, photo, .thumbnail, 250, 100));
+    try std.testing.expect(try Registry.resolveWriter(&files, a, photo, .thumbnail, 250, 0) == null);
+    // The existing primary-file bare-frame capability is separate from authored dimensions.
+    try std.testing.expectEqual(@as(?policy, .intrinsic),
+        try Registry.resolveWriter(&files, a, photo, .framed, null, null));
+    try std.testing.expect(try Registry.resolveWriter(&files, a, photo, .framed, 250, null) == null);
+    try std.testing.expect(try Registry.resolveWriter(&files, a, "Unobserved RW file.jpg", .thumbnail, 250, null) == null);
+    try std.testing.expect(try Registry.isMissingFile(&files, a, "Sterkebak.jpg"));
+    try std.testing.expect(!try Registry.isMissingFile(&files, a, "Wikimania 2022 Vector (2022) Presentation.pdf"));
+    try std.testing.expect(try Registry.resolveWriter(&files, a, "Wikimania 2022 Vector (2022) Presentation.pdf", .thumbnail, 250, null) == null);
+    var wrong = site;
+    wrong.source_sha256[0] ^= 1;
+    try std.testing.expectError(error.InvalidFigureSizingSource, loadWriterFigureSizing(io, a, root, null, &ns, wrong));
+    wrong = site;
+    wrong.core_revision = namespace_registry.Registry.fj_current_figure_core;
+    try std.testing.expectError(error.InvalidFigureSizingSource, loadWriterFigureSizing(io, a, root, null, &ns, wrong));
+    try tmp.dir.writeFile(io, .{ .sub_path = "figure-siteinfo.raw.json", .data = try std.mem.concat(a, u8, &.{ defaults_bytes, " " }) });
+    try std.testing.expectError(error.InvalidFigureSizingSource, loadWriterFigureSite(io, a, root, null, &ns));
+    try std.testing.expect(ns.figure_source_defaults == null);
+    try std.testing.expectEqual(conversion_before, ns.manual_conversion_context);
+    try std.testing.expectEqual(literal_before, ns.literal_link_titles);
+}

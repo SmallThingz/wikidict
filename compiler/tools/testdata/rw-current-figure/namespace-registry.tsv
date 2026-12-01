@@ -1,0 +1,28 @@
+# wikidict-namespace-registry-v1
+# wiki	rwwiktionary
+# dump-date	20261001
+# content-language	rw
+-2	Itangazamakuru	Media	case-sensitive	0	0	0		compile_only	virtual_namespace
+-1	Ibidasanzwe	Special	first-letter	0	0	0		compile_only	virtual_namespace
+0			case-sensitive	0	1	0		main	dictionary_entries
+1	Ibiganiro	Talk	case-sensitive	1	0	0		compile_only	discussion_namespace
+2	Umukoresha	User	first-letter	1	0	0		compile_only	standard_build_input
+3	Ibiganiro by'umukoresha	User talk	first-letter	1	0	0		compile_only	discussion_namespace
+4	Wiktionary	Project	case-sensitive	1	0	0		compile_only	standard_build_input	WT
+5	Ibiganiro kuri Wiktionary	Project talk	case-sensitive	1	0	0		compile_only	discussion_namespace	Wiktionary talk
+6	Dosiye	File	case-sensitive	0	0	0		compile_only	standard_build_input	Image
+7	Ibiganiro kuri dosiye	File talk	case-sensitive	1	0	0		compile_only	discussion_namespace	Image talk
+8	MediyaWiki	MediaWiki	first-letter	1	0	0		compile_only	standard_build_input
+9	Ibiganiro kuri MediyaWiki	MediaWiki talk	first-letter	1	0	0		compile_only	discussion_namespace
+10	Inyandikorugero	Template	case-sensitive	1	0	0		compile_only	standard_build_input
+11	Ibiganiro ku nyandikorugero	Template talk	case-sensitive	1	0	0		compile_only	discussion_namespace
+12	Ubufasha	Help	case-sensitive	1	0	0		compile_only	standard_build_input
+13	Ibiganiro ku bufasha	Help talk	case-sensitive	1	0	0		compile_only	discussion_namespace
+14	Ikiciro	Category	case-sensitive	0	0	0		compile_only	standard_build_input
+15	Ibiganiro ku byiciro	Category talk	case-sensitive	1	0	0		compile_only	discussion_namespace
+710	TimedText	TimedText	case-sensitive	0	0	0		compile_only	ancillary_site_input
+711	TimedText talk	TimedText talk	case-sensitive	0	0	0		compile_only	discussion_namespace
+828	Module	Module	case-sensitive	1	0	0		compile_only	standard_build_input
+829	Module talk	Module talk	case-sensitive	1	0	0		compile_only	discussion_namespace
+1728	Event	Event	case-sensitive	1	0	0		compile_only	ancillary_site_input
+1729	Event talk	Event talk	case-sensitive	1	0	0		compile_only	discussion_namespace

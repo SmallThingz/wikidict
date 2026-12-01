@@ -1,0 +1,98 @@
+[
+  {
+    "leaf": "namespace-registry.tsv",
+    "source": "/dev/shm/ohm-rw-vista-inputs01/namespace01/namespace-registry.tsv",
+    "source_pin": [
+      2078,
+      "8c3d910d6417b931ac8031f0b8e4a6a770a8d0092b8678c977b57d5c2fa3dda6"
+    ],
+    "stored_pin": [
+      2078,
+      "8c3d910d6417b931ac8031f0b8e4a6a770a8d0092b8678c977b57d5c2fa3dda6"
+    ]
+  },
+  {
+    "leaf": "file-titles.txt",
+    "source": "/dev/shm/ohm-rw-vista-inputs01/figure-recovery09/normalized-titles.txt",
+    "source_pin": [
+      5615,
+      "03ee465b75863f2c59e45cb250d3e8ce3d04f1f0ae9e98ef33befa3540c1ccd4"
+    ],
+    "stored_pin": [
+      5615,
+      "03ee465b75863f2c59e45cb250d3e8ce3d04f1f0ae9e98ef33befa3540c1ccd4"
+    ]
+  },
+  {
+    "leaf": "inventory.json",
+    "source": "/dev/shm/ohm-rw-vista-inputs01/figure-recovery09/figure-file-inventory.json",
+    "source_pin": [
+      21618,
+      "dee351a2118f142b084567c427377a50c9c9004442364ed65fc7095cc6db87f4"
+    ],
+    "stored_pin": [
+      21618,
+      "dee351a2118f142b084567c427377a50c9c9004442364ed65fc7095cc6db87f4"
+    ]
+  },
+  {
+    "leaf": "defaults.json.gz",
+    "source": "/dev/shm/ohm-rw-vista-inputs01/figure-recovery09/figure-defaults/site-info.01.raw.json",
+    "source_pin": [
+      11214,
+      "c4d576e7b20e7d62c86724e74e4b3c5c1544b1425229e32178f35e78c2444d65"
+    ],
+    "stored_pin": [
+      3765,
+      "d31dc81a32958508b406050bf3d28b2dfa34f44387eada3d02627bc7080880f0"
+    ]
+  },
+  {
+    "leaf": "batch-1.json.gz",
+    "source": "/dev/shm/ohm-rw-vista-inputs01/figure-recovery09/imageinfo/file-metadata.response-000001-01.raw.json",
+    "source_pin": [
+      109483,
+      "11a5ce098dd94db2dd83fe96c40aaa3ec9e449a6620810495851cd3d756e4f4f"
+    ],
+    "stored_pin": [
+      21398,
+      "dd68a5c480f2193bfcca2da895560186095d1b6ba5adce08be789af1562d04d1"
+    ]
+  },
+  {
+    "leaf": "batch-2.json.gz",
+    "source": "/dev/shm/ohm-rw-vista-inputs01/figure-recovery09/imageinfo/file-metadata.response-000002-01.raw.json",
+    "source_pin": [
+      106373,
+      "8f40f9d91d12ed044b446cc4ea12d3b36ef881561f8b4b773ab2f292ba045a88"
+    ],
+    "stored_pin": [
+      19974,
+      "d6087022e116b5f37df363472524183833370f4f272be0163646427fe5db5414"
+    ]
+  },
+  {
+    "leaf": "batch-3.json.gz",
+    "source": "/dev/shm/ohm-rw-vista-inputs01/figure-recovery09/imageinfo/file-metadata.response-000003-01.raw.json",
+    "source_pin": [
+      120632,
+      "cc5ac7bc5be399ae132f0fbf7465f7f2ee112bbd55f209f0ab4c1facf0deed49"
+    ],
+    "stored_pin": [
+      25254,
+      "7239152ddfc5c3980ecd4e932014a41b0964db10f4e85c44ec96298b4b6eaa54"
+    ]
+  },
+  {
+    "leaf": "batch-4.json.gz",
+    "source": "/dev/shm/ohm-rw-vista-inputs01/figure-recovery09/imageinfo/file-metadata.response-000004-01.raw.json",
+    "source_pin": [
+      72473,
+      "6f4b13100a58e64d665a05a793772ed6be215cfaba66c3766e0049e0974c4eaa"
+    ],
+    "stored_pin": [
+      14910,
+      "ca9cb1cd0995423307f6091b2153ad8a82ba073114d4cf290ee0f734091df65d"
+    ]
+  }
+]
