@@ -15980,6 +15980,9 @@ private slots:
                     if (!layout->isValidCursorPosition(offset) || source.at(offset).isSpace()) continue;
                     const auto rect = ax->characterRect(offset); QVERIFY(!rect.isEmpty());
                     const int hit = ax->offsetAtPoint(rect.center());
+                    if (hit != offset)
+                        qInfo() << "Accessible grapheme hit" << source << dpi << points << width
+                                << offset << hit << rect << ax->characterRect(hit);
                     QCOMPARE(hit, offset);
                 }
             }
