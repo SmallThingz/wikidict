@@ -978,7 +978,8 @@ class SrImageInfoBindingTests(unittest.TestCase):
         self.assertNotIn(self.core, site.CORE_PROFILES)
         with self.assertRaises(ValueError):
             site.response(current, 'srwiktionary', 'sr', site.PROFILE, raw_sha=figure.digest(self.observed))
-        with patch.object(site, 'verify', return_value={'core': self.core, 'wiki': 'srwiktionary', 'date': '20261001'}):
+        with patch.object(site, 'verify', return_value={'core': self.core, 'wiki': 'srwiktionary',
+                                                       'date': '20261001', 'profile': site.FIGURE_PROFILE}):
             with self.assertRaisesRegex(ValueError, 'scoped to the ImageInfo'):
                 site.validate_snapshot(Path(site.SNAPSHOT))
 
@@ -1327,6 +1328,33 @@ class FijianFigureReplayTests(unittest.TestCase):
                 figure.figure_profile(core, figure.FIGURE_PROFILE_V4, media['media_extensions'], wiki=wiki)
         self.assertFalse(figure.bound_file_core(site.FJ_FIGURE_CORE, site.ID_FIGURE_CORE, None,
                                                 wiki='fjwiktionary'))
+
+
+class CherokeeFigureReplayTests(unittest.TestCase):
+    def test_real_first_batch_uses_the_cherokee_registration_and_ordered_inventory(self):
+        fixture = Path(__file__).parent / 'testdata/chr-current-figure-source'
+        ns = (fixture / 'namespace-registry.tsv').read_bytes()
+        titles = json.loads(gzip.decompress((fixture / 'titles.json.gz').read_bytes()))
+        wiki, core = 'chrwiktionary', site.GD_CHR_STATISTICS_CORE
+        binding = figure.WMF6_SQL_INVENTORIES[wiki]
+        self.assertEqual(len(titles), binding.title_count)
+        self.assertEqual(figure.sql_title_digest(titles), binding.title_sha256)
+        self.assertNotEqual(figure.sql_title_digest(titles[::-1]), binding.title_sha256)
+        first = next(iter(figure.metadata.title_batches(wiki, titles, 50, figure_axes=True)))
+        raw = gzip.decompress((fixture / 'batch-1.json.gz').read_bytes())
+        result = figure.file_records([dict(requests=first, response=raw.decode())], ns, wiki, '20261001', raw,
+                                     has_batches=True, record_limit=50, profile_kind=figure.FIGURE_PROFILE_V4,
+                                     allow_compatible_epochs=True, current_file_supplements=True)
+        self.assertEqual({row['requested_file'] for row in result['records']}, set(first))
+        self.assertEqual(result['source_profile']['site_raw_sha256'], figure.digest(raw))
+        for wrong_wiki in ('gdwiktionary', 'fjwiktionary'):
+            with self.subTest(wiki=wrong_wiki), self.assertRaises(ValueError):
+                figure.figure_profile(core, figure.FIGURE_PROFILE_V4, figure.CHR_FIGURE_PROFILE['media_extensions'],
+                                      wiki=wrong_wiki)
+        self.assertFalse(figure.bound_file_core(core, site.FJ_FIGURE_CORE, None, wiki=wiki))
+        with self.assertRaises(ValueError):
+            figure.figure_profile(core, figure.FIGURE_PROFILE_V4, figure.ID_FIGURE_PROFILE['media_extensions'],
+                                  wiki=wiki)
 
 
 if __name__ == '__main__':
