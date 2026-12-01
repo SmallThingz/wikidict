@@ -70,6 +70,116 @@ function silentWave() {
   return wave;
 }
 
+async function verifyEmptyTransportOwners(page, spec, entry) {
+  // Derived compiled-data controls, not additional retained pages: reuse the
+  // authenticated OR resource owner and 175px transport, with an empty label.
+  // The shared format explicitly accepts that label (presentation_types.zig).
+  const rows = await page.evaluate(({entry, block, file}) => {
+    const sourceBefore = JSON.stringify(entry), main = document.querySelector('main');
+    const cells = entry.sections[0].blocks[block].table.rows[0].cells;
+    const captured = cells[1].spans[0];
+    const text = value => ({kind:'text', text:value, target:'', trail:''});
+    const paragraph = spans => ({kind:'paragraph', depth:0, level:0, spans});
+    const empty = () => ({kind:'link', text:'', target:captured.target, trail:'',
+      classes:captured.classes, audio_control:structuredClone(captured.audio_control)});
+    const make = (mode, run) => {
+      let body;
+      if (mode === 'ordered-cell') {
+        body = {kind:'table', depth:0, level:0, spans:[],
+          table:{caption:[], rows:[{cells:[{header:false, rowspan:1, colspan:1,
+            spans:[], blocks:[paragraph([run])]}]}]}};
+      } else {
+        body = paragraph(mode === 'interior' ? [run, text('Tail')] :
+          mode === 'tail' ? [text('Lead '), run] : [run]);
+      }
+      return {kind:'language', title:entry.title, language:entry.language,
+        language_code:entry.language_code, source_edition:entry.source_edition,
+        presentation_version:entry.presentation_version, display_title:[], preamble_spans:[],
+        sections:[{level:2, title:'Empty transport owner', blocks:[
+          paragraph([text('Before')]), body,
+          paragraph([text('After '), ...structuredClone(cells[2].spans)])
+        ]}], references:[], media:structuredClone(entry.media.filter(item => item.file === file))};
+    };
+    const settings = {allowAudio:false, allowImages:false, mediaCacheMb:0,
+      collapsePronunciation:false, collapseEtymology:false, collapseOtherSections:false};
+    const render = (value, onLink) => Renderer.renderEntry(value, onLink, settings,
+      (media, canonical) => Renderer.mediaView(media, settings, value.source_edition, canonical));
+    const inspect = value => {
+      const before = JSON.stringify(value), actions = [];
+      main.replaceChildren(render(value, (...args) => actions.push(args)));
+      const owners = [...main.querySelectorAll('.inline-audio-control')];
+      const owner = owners[0], audio = owner?.querySelector('audio');
+      const button = owner?.querySelector('button.inline-audio-activate');
+      const paragraphs = [...main.querySelectorAll('.block.paragraph')];
+      const left = paragraphs.filter(node => node.textContent === 'Before');
+      const right = paragraphs.filter(node => node.textContent === 'After (file)');
+      button?.click(); // Disabled controls must neither acquire media nor navigate.
+      right[0]?.querySelector('a')?.click();
+      return {owners:owners.length, audioCount:owner?.querySelectorAll('audio').length ?? 0,
+        buttonCount:owner?.querySelectorAll('button').length ?? 0,
+        label:audio?.getAttribute('aria-label') ?? null,
+        buttonLabel:button?.getAttribute('aria-label') ?? null,
+        disabled:button?.disabled ?? null, source:audio?.getAttribute('src') ?? null,
+        width:audio?.style.width ?? null, height:audio?.style.height ?? null,
+        paragraphs:paragraphs.length, inParagraph:!!owner?.closest('.block.paragraph'),
+        inCell:!!owner?.closest('td'), left:left.length, right:right.length,
+        ordered:!!(owner && left[0] && right[0] &&
+          (left[0].compareDocumentPosition(owner) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+          (owner.compareDocumentPosition(right[0]) & Node.DOCUMENT_POSITION_FOLLOWING)),
+        actions, unchanged:JSON.stringify(value) === before};
+    };
+    const positive = ['interior', 'tail', 'paragraph', 'ordered-cell'].map(mode =>
+      ({mode, result:inspect(make(mode, empty()))}));
+    const omitted = [];
+    for (const presence of ['absent', 'null', 'whitespace']) {
+      const run = presence === 'whitespace' ? text(' \t\r\n') : empty();
+      if (presence === 'absent') delete run.audio_control;
+      if (presence === 'null') run.audio_control = null;
+      omitted.push({presence, result:inspect(make('paragraph', run))});
+    }
+    const refused = [];
+    for (const change of [
+      (value, run) => { run.audio_control.width.value = 0; },
+      (value, run) => { run.classes = 'wikidict-media'; },
+      value => { value.media[0].kind = 'image'; },
+      (value, run) => { run.audio_control = {presentation:'phonos_button'}; run.tooltip = 'Empty label'; }
+    ]) {
+      const run = empty(), value = make('paragraph', run);
+      change(value, run);
+      const before = JSON.stringify(value); let error = null;
+      try { render(value, () => {}); } catch (caught) { error = caught.message; }
+      refused.push({error, unchanged:JSON.stringify(value) === before});
+    }
+    return {positive, omitted, refused, sourceUnchanged:JSON.stringify(entry) === sourceBefore};
+  }, {entry, block:spec.block, file:spec.file});
+  assert.equal(rows.sourceUnchanged, true);
+  assert.deepEqual(rows.positive.map(row => row.mode), ['interior', 'tail', 'paragraph', 'ordered-cell']);
+  for (const {mode, result} of rows.positive) {
+    assert.equal(result.owners, 1, mode);
+    assert.equal(result.audioCount, 1, mode); assert.equal(result.buttonCount, 1, mode);
+    assert.equal(result.label, spec.file, mode);
+    assert.equal(result.buttonLabel, 'Play audio: ' + spec.file, mode);
+    assert.equal(result.disabled, true, mode); assert.equal(result.source, null, mode);
+    assert.equal(result.width, '175px', mode); assert.equal(result.height, '', mode);
+    assert.equal(result.paragraphs, 3, mode); assert.equal(result.inParagraph, true, mode);
+    assert.equal(result.inCell, mode === 'ordered-cell', mode);
+    assert.equal(result.left, 1, mode); assert.equal(result.right, 1, mode);
+    assert.equal(result.ordered, true, mode);
+    assert.deepEqual(result.actions, [['Image:' + spec.file]], mode);
+    assert.equal(result.unchanged, true, mode);
+  }
+  assert.deepEqual(rows.omitted.map(row => row.presence), ['absent', 'null', 'whitespace']);
+  for (const {presence, result} of rows.omitted) {
+    assert.equal(result.owners, 0, presence); assert.equal(result.paragraphs, 2, presence);
+    assert.equal(result.left, 1, presence); assert.equal(result.right, 1, presence);
+    assert.deepEqual(result.actions, [['Image:' + spec.file]], presence);
+    assert.equal(result.unchanged, true, presence);
+  }
+  assert.equal(rows.refused.length, 4);
+  for (const result of rows.refused)
+    assert.deepEqual(result, {error:'Invalid compiled audio control', unchanged:true});
+}
+
 async function runTransport(browser, spec, entry, bundle, stylesheet, font, wave) {
   const context = await browser.newContext({viewport:{width:spec.width, height:800}, serviceWorkers:'block'});
   try {
@@ -98,6 +208,8 @@ async function runTransport(browser, spec, entry, bundle, stylesheet, font, wave
     await page.goto(site);
     await page.addStyleTag({content:stylesheet});
     await page.addScriptTag({content:bundle});
+    await verifyEmptyTransportOwners(page, spec, entry);
+    assert.deepEqual(requests, []);
     await page.evaluate(() => {
       window.revokedAudioURLs = [];
       const revoke = URL.revokeObjectURL.bind(URL);

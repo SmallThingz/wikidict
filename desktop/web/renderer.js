@@ -412,7 +412,7 @@ export function spans(values = [], onLink = () => {}, preserve = false, explanat
   }
   while (compact.length) {
     const last = compact.at(-1);
-    if (last.inputbox_create || last.clipped_absolute || last.ruby || last.image || last.inline_box_group ||
+    if (last.inputbox_create || last.clipped_absolute || last.ruby || last.image || last.audio_control != null || last.inline_box_group ||
         last.inline_action_group || scaled(last) || canonicalRGB(last.background)) break;
     if (last.kind === 'line_break') {
       if (last.text === '\n' || !blank(last.trail)) break;
@@ -1301,7 +1301,7 @@ function tableView(value,onLink,explanations,depth=1,inheritedBackground=null){
   return value.principal_viewport?principalTableView(table,value):value.caption_viewport?responsiveCaptionView(table,value):table;
 }
 function visibleBlock(block,sourceAnchors){
-  return block.kind!=='blank'&&(((sourceAnchors||block.kind==='heading')&&(block.anchor||block.anchor_fallback))||block.description_body||block.container||block.figure||block.flow!=null||block.style||block.table||block.kind==='rule'||block.spans?.some(s=>s.inputbox_create||s.image||s.ruby!=null||s.inline_action_group||s.inline_box_group||s.clipped_absolute||s.text?.trim()||s.trail?.trim())||block.spans?.some(isPoem));
+  return block.kind!=='blank'&&(((sourceAnchors||block.kind==='heading')&&(block.anchor||block.anchor_fallback))||block.description_body||block.container||block.figure||block.flow!=null||block.style||block.table||block.kind==='rule'||block.spans?.some(s=>s.inputbox_create||s.image||s.ruby!=null||s.audio_control!=null||s.inline_action_group||s.inline_box_group||s.clipped_absolute||s.text?.trim()||s.trail?.trim())||block.spans?.some(isPoem));
 }
 function appendBlocks(parent,values,render,sourceAnchors){
   const created=[];
