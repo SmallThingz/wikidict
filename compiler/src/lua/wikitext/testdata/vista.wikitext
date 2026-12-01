@@ -1,0 +1,18 @@
+{{-izina-}}
+'''vista'''
+== {{it}} ==
+{{-izina-}}
+'''vista''' ''f'' (''plural'' viste)
+{{-izina-}}
+'''vista'''
+# [[inkoko]]{{subst:User:Mudasobwa/lv-noun-d4|vist|a}}
+== {{es}} ==
+=== {{etymology}} ===
+From the hypothetical Latin ''[[*vista]]''
+{{-izina-}}
+'''vista''' {{f}}
+=== {{derived}] ===
+* [[comida a la vista]]
+
+[[Category:Igitaliyani]]
+[[Category:Igisipanyoli]]

@@ -1040,6 +1040,25 @@ fn plainInternalLinksOnly(text: []const u8) bool {
     return true;
 }
 
+// An unmatched "{{name}]" can be the complete authored title of an equals
+// heading. Require both heading delimiters and the full line in this copy.
+fn literalHeadingClosingBrace(source: []const u8, start: usize, literal: []const u8, opening: usize, end_of_line: usize) ?usize {
+    if (start + end_of_line < source.len and source[start + end_of_line] != '\n') return null;
+    const line_start = if (std.mem.lastIndexOfScalar(u8, literal[0..opening], '\n')) |newline|
+        newline + 1
+    else if (start == 0 or source[start - 1] == '\n') @as(usize, 0) else return null;
+    const delimiter = std.mem.trimEnd(u8, literal[line_start..opening], " \t");
+    if (delimiter.len == 0 or delimiter.len > 6 or !std.mem.allEqual(u8, delimiter, '=')) return null;
+    const rest = std.mem.trimEnd(u8, literal[opening..end_of_line], " \t\r");
+    if (!std.mem.endsWith(u8, rest, delimiter)) return null;
+    const title = std.mem.trimEnd(u8, rest[0 .. rest.len - delimiter.len], " \t");
+    if (title.len < 5 or !std.mem.endsWith(u8, title, "}]")) return null;
+    for (title[2 .. title.len - 2]) |byte| {
+        if (!std.ascii.isAlphanumeric(byte) and byte != '-' and byte != '_') return null;
+    }
+    return opening + title.len - 2;
+}
+
 // Called only for an actual root ExpansionScan literal interval immediately
 // after its normal append. The coordinates identify those exact output bytes;
 // no finished-expansion substring search can manufacture this provenance.
@@ -1056,6 +1075,11 @@ pub fn markRootSingletonLiteralCurly(a: std.mem.Allocator, out: *dependency.Buil
         std.mem.startsWith(u8, literal[local_open..], "{{{") or
         findTemplateEnd(source, opening) != null) return;
     const line_end = std.mem.indexOfScalarPos(u8, literal, local_open, '\n') orelse literal.len;
+    if (literalHeadingClosingBrace(source, start, literal, local_open, line_end)) |close| {
+        try out.markLiteralCurly(a, output_start + local_open, output_start + local_open + 2);
+        try out.markLiteralCurly(a, output_start + close, output_start + close + 1);
+        return;
+    }
     const candidate = std.mem.trimEnd(u8, literal[local_open..line_end], " \t\r");
     if (candidate.len < 6 or candidate[candidate.len - 1] != '}' or candidate[candidate.len - 2] == '}' or
         std.mem.indexOfAny(u8, candidate[2 .. candidate.len - 1], "{}<>&\r\n") != null or
@@ -2287,4 +2311,82 @@ pub fn literalDoubleAngleProseEnd(text: []const u8, at: usize) ?usize {
         while (cursor < text.len and text[cursor] == ' ' and cursor - at <= 258) : (cursor += 1) {}
     }
     return null;
+}
+
+test "RW vista copied malformed source heading keeps literal braces and the following link" {
+    const raw = @embedFile("testdata/vista.wikitext");
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(raw, &digest, .{});
+    try std.testing.expectEqualStrings("dc52240d16ef206b2457cf61f17cee0e9bc312ba9cce1af7560e28ea3b197faa",
+        &std.fmt.bytesToHex(digest, .lower));
+
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var out: dependency.Builder = .{};
+    defer out.deinit(a);
+    var scan: ExpansionScan = .{};
+    var position: usize = 0;
+    const needle = "{{derived}]";
+    const opening = std.mem.indexOf(u8, raw, needle).?;
+    while (true) {
+        const node = scan.next(raw, position, true);
+        const literal_end = if (node) |n| switch (n) {
+            .construct => |value| value.open,
+            .poem => return error.TestUnexpectedResult,
+        } else raw.len;
+        const dest = out.bytes.items.len;
+        try out.append(a, dependency.Text.untracked(raw[position..literal_end]));
+        try markRootSingletonLiteralCurly(a, &out, raw, position, literal_end, dest);
+        if (node) |n| {
+            const construct = n.construct;
+            position = construct.close + (if (construct.kind == .parameter) @as(usize, 3) else 2);
+            try std.testing.expect(opening < construct.open or opening >= position);
+            // Preserve active nodes for this raw-source scan comparison.
+            try out.append(a, dependency.Text.untracked(raw[construct.open..position]));
+        } else break;
+    }
+    try std.testing.expectEqualStrings(raw, out.bytes.items);
+    try std.testing.expectEqual(@as(usize, 2), out.literal_curly_ranges.items.len);
+    const ranges = out.literal_curly_ranges.items;
+    try std.testing.expectEqual(@as(u32, @intCast(opening)), ranges[0].start);
+    try std.testing.expectEqual(@as(u32, @intCast(opening + 2)), ranges[0].end);
+    try std.testing.expectEqual(@as(u32, @intCast(opening + needle.len - 2)), ranges[1].start);
+    try std.testing.expectEqual(@as(u32, @intCast(opening + needle.len - 1)), ranges[1].end);
+    const published = try dependency.escapeLiteralCurly(a, try out.finish(a));
+    const expected = try std.mem.replaceOwned(u8, a, raw, needle, "&#123;&#123;derived&#125;]");
+    try std.testing.expectEqualStrings(expected, published.bytes);
+}
+
+test "RW vista heading proof refuses incomplete copies active or ambiguous source" {
+    const cases = [_][]const u8{
+        "plain {{derived}] text",
+        " === {{derived}] ===",
+        "=== prefix {{derived}] ===",
+        "=== {{derived}] suffix ===",
+        "=== {{derived}] ==",
+        "=== {{derived}} ===",
+        "=== {{{derived}]] ===",
+        "=== {{derived|x}] ===",
+        "=== [[{{derived}]]] ===",
+        "== {{derived}]] ==",
+        "<!--\n=== {{derived}] ===\n-->",
+        "======= {{derived}] =======",
+    };
+    const a = std.testing.allocator;
+    for (cases) |source| {
+        var out: dependency.Builder = .{};
+        defer out.deinit(a);
+        try out.append(a, dependency.Text.untracked(source));
+        try markRootSingletonLiteralCurly(a, &out, source, 0, source.len, 0);
+        try std.testing.expectEqual(@as(usize, 0), out.literal_curly_ranges.items.len);
+        try std.testing.expectEqualStrings(source, out.bytes.items);
+    }
+    const raw = "=== {{derived}] ===";
+    const longer = raw ++ " tail";
+    var partial: dependency.Builder = .{};
+    defer partial.deinit(a);
+    try partial.append(a, dependency.Text.untracked(raw));
+    try markRootSingletonLiteralCurly(a, &partial, longer, 0, raw.len, 0);
+    try std.testing.expectEqual(@as(usize, 0), partial.literal_curly_ranges.items.len);
 }
