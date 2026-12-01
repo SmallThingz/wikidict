@@ -2698,6 +2698,14 @@ fn loadSourceLanguageBannersWithRows(io: std.Io, a: std.mem.Allocator, root: []c
         const row = entry.row;
         const this_ordinal = entry.ordinal;
         const parenthetical_title = namespaces.ofTitle(row.title);
+        const ti_polish_paragraph = parenthetical_title.id == 10 and
+            source_language_banner.isTigrinyaPolishParagraphRole(namespaces, parenthetical_title.text);
+        // Count the selected role before redirect/model/source filters.
+        if (ti_polish_paragraph) {
+            if (literal_template_seen.contains(parenthetical_title.text)) return error.DuplicateLanguageTemplateSource;
+            const key = try a.dupe(u8, parenthetical_title.text);
+            literal_template_seen.put(a, key, {}) catch |err| { a.free(key); return err; };
+        }
         // Reject duplicate selected -code- rows before model/redirect/body
         // filtering; one convenient copy cannot lend support authority.
         const selected_support = roa_support_roles and parenthetical_title.id == 10 and
@@ -2719,8 +2727,14 @@ fn loadSourceLanguageBannersWithRows(io: std.Io, a: std.mem.Allocator, root: []c
             std.mem.eql(u8, namespaces.content_language, "lo") and parenthetical_title.id == 10 and
             registry.isLaoCodeTemplate(parenthetical_title.text);
         const ti_dated = parenthetical_title.id == 10 and source_language_banner.tigrinyaDatedTemplate(namespaces, parenthetical_title.text);
+        const ti_peer_literal = parenthetical_title.id == 10 and std.mem.eql(u8, parenthetical_title.text, "am") and
+            std.mem.eql(u8, namespaces.wiki, "tiwiktionary") and std.mem.eql(u8, namespaces.content_language, "ti") and
+            std.mem.eql(u8, namespaces.dump_date, "20261001") and
+            std.mem.eql(u8, &std.fmt.bytesToHex(namespaces.source_sha256, .lower),
+                "6c11b2e1915001bdec98888f5cc135033994c5aad74090ed76abe61de1025d29");
         const iu_dated = parenthetical_title.id == 10 and source_language_banner.inuktitutDatedTemplate(namespaces, parenthetical_title.text);
-        if (et_literal or ts_english or lo_literal or ti_dated or iu_dated) {
+        const ti_jpn = parenthetical_title.id == 10 and source_language_banner.tigrinyaJpnTemplate(namespaces, parenthetical_title.text);
+        if (et_literal or ts_english or lo_literal or ti_peer_literal or ti_dated or iu_dated or ti_jpn) {
             if (literal_template_seen.contains(parenthetical_title.text)) return error.DuplicateLanguageTemplateSource;
             const key = try a.dupe(u8, parenthetical_title.text);
             literal_template_seen.put(a, key, {}) catch |err| { a.free(key); return err; };
@@ -2788,7 +2802,7 @@ fn loadSourceLanguageBannersWithRows(io: std.Io, a: std.mem.Allocator, root: []c
             if (title.text.len < 3 or title.text[0] != '-' or title.text[title.text.len - 1] != '-') continue;
             break :blk title.text[1 .. title.text.len - 1];
         };
-        if (!nom_section and !linked_heading and !fixed_linked_tail and !parenthetical_heading and !name_table and !lo_literal and !registry.codes.contains(code)) continue;
+        if (!nom_section and !linked_heading and !fixed_linked_tail and !parenthetical_heading and !name_table and !lo_literal and !ti_jpn and !registry.codes.contains(code)) continue;
         if (templates == null) {
             templates = (try view.templates(root, namespaces)) orelse return;
             const behavior_path = try std.fs.path.join(a, &.{ root, "behavior-switches.tsv" }); defer a.free(behavior_path);
@@ -2797,9 +2811,24 @@ fn loadSourceLanguageBannersWithRows(io: std.Io, a: std.mem.Allocator, root: []c
             if (bytes) |value| behavior = try namespace_registry.behavior_switches.Registry.init(a, value, namespaces.wiki, namespaces.dump_date, namespaces.content_language, namespaces.source_sha256);
         }
         const raw = (try templates.?.lookup(this_ordinal, row.page_id, row.revision_id)) orelse return error.MissingLanguageTemplateSource;
+        if (ti_polish_paragraph) {
+            // This indexed provider has literal UTF-8 bytes and decode flag zero.
+            // A changed selected provider cannot fall through to generic parsing.
+            if (!row.source_needs_decode and std.mem.eql(u8, row.content_model, "wikitext"))
+                if (source_language_banner.tigrinyaPolishParagraphProof(raw, namespaces,
+                    registry, code, row.page_id, row.revision_id)) |proof|
+                    try registry.addSourceLanguageParagraph(code, proof);
+            continue;
+        }
         if (raw.len > 4096) continue;
         const decoded = if (row.source_needs_decode) try xml_decode.decodeSinglePassAlloc(a, raw) else null;
         defer if (decoded) |value| a.free(value);
+        if (ti_jpn) {
+            if (std.mem.eql(u8, row.content_model, "wikitext") and
+                source_language_banner.tigrinyaJpnDeclaration(decoded orelse raw, namespaces, registry, row.page_id, row.revision_id))
+                registry.source_tigrinya_jpn_namespace = namespaces.source_sha256;
+            continue;
+        }
         if (equals_label) {
             if (!std.mem.eql(u8, row.content_model, "wikitext")) continue;
             if (row.ns == 10 and std.mem.eql(u8, code, "mnw") and row.page_id == 1212 and row.revision_id == 370728) {
@@ -2826,6 +2855,14 @@ fn loadSourceLanguageBannersWithRows(io: std.Io, a: std.mem.Allocator, root: []c
         } else if (name_table) {
             _ = try importLiteralLanguageNameSwitch(a, registry, decoded orelse raw);
         } else if (message_link) {
+            if (ti_peer_literal and std.mem.eql(u8, row.content_model, "wikitext") and
+                row.page_id == 2550 and row.revision_id == 8886 and (decoded orelse raw).len == 115)
+            {
+                var digest: [32]u8 = undefined;
+                std.crypto.hash.sha2.Sha256.hash(decoded orelse raw, &digest, .{});
+                registry.source_tigrinya_peer_am_literal = std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower),
+                    "1e253e79b86e86010d4cad2b13e6f805e005edbfdc1aa73123202e5ec7de7bb7");
+            }
             if (ts_english and std.mem.eql(u8, row.content_model, "wikitext"))
                 try addTsongaEnglishLink(registry, code, decoded orelse raw);
             if (lo_literal and std.mem.eql(u8, row.content_model, "wikitext"))
@@ -3347,6 +3384,16 @@ fn languageCodes(registry: *const language_registry.Registry, namespaces: ?*cons
                 return value.sourceStaticSupport(token) != null;
             }
         }.matches,
+        .source_code_banner = if (registry.source_tigrinya_jpn_namespace) |digest| .{
+            .namespace_sha256 = digest,
+            .resolve = struct {
+                fn resolve(raw: ?*const anyopaque, code_value: []const u8, heading: []const u8, level: u8, prefix: []const u8) ?encoder.blob_builder.ResolvedLanguage {
+                    const value: *const language_registry.Registry = @ptrCast(@alignCast(raw orelse return null));
+                    const owner = source_language_banner.tigrinyaJpnOwner(value, code_value, heading, level, prefix) orelse return null;
+                    return .{ .code = owner.code, .heading = owner.heading };
+                }
+            }.resolve,
+        } else null,
         .source_parameterized_banner = if (registry.source_frysk_noun_namespace) |digest| .{
             .namespace_sha256 = digest,
             .resolve = struct {
@@ -3356,6 +3403,13 @@ fn languageCodes(registry: *const language_registry.Registry, namespaces: ?*cons
                 }
             }.resolve,
         } else null,
+        .source_tigrinya_peer_am_fn = if (registry.sourceTigrinyaPeerAmLanguage() != null) struct {
+            fn resolve(raw: ?*const anyopaque) ?encoder.blob_builder.ResolvedLanguage {
+                const value: *const language_registry.Registry = @ptrCast(@alignCast(raw orelse return null));
+                const owner = value.sourceTigrinyaPeerAmLanguage() orelse return null;
+                return .{ .code = owner.code, .heading = owner.heading };
+            }
+        }.resolve else null,
         .source_banner_fn = struct {
             fn matches(raw: ?*const anyopaque, code_value: []const u8, heading: []const u8, level: u8) bool {
                 const value: *const language_registry.Registry = @ptrCast(@alignCast(raw orelse return false));

@@ -109,9 +109,12 @@ pub const Registry = struct {
     reviewed_catalogues: std.StringHashMapUnmanaged([]const ReviewedRecord) = .empty,
     reviewed_varieties: std.StringHashMapUnmanaged(void) = .empty,
     source_banners: std.StringHashMapUnmanaged(?SourceLanguageBanner) = .empty,
+    // Exact dated NS10 am literal, usable only with its independently bound -am- banner.
+    source_tigrinya_peer_am_literal: bool = false,
     // Identity of the actual initial TSV, cleared by any subsequent TSV import.
     source_snapshot_sha256: ?[32]u8 = null,
     source_frysk_noun_namespace: ?[32]u8 = null,
+    source_tigrinya_jpn_namespace: ?[32]u8 = null,
     source_frysk_frr_namespace: ?[32]u8 = null,
     source_static_support: std.StringHashMapUnmanaged(?SourceStaticSupport) = .empty,
     source_equals_labels: std.StringHashMapUnmanaged(?[]const u8) = .empty,
@@ -609,6 +612,23 @@ pub const Registry = struct {
     pub fn matchesSourceLanguageBanner(self: *const Registry, code_value: []const u8, heading: []const u8, level: u8) bool {
         const proof = (self.source_banners.get(code_value) orelse return false) orelse return false;
         return proof.authority != .paired_first_category and self.bannerHeadingMatches(proof, code_value, heading, level);
+    }
+
+    // Narrow field-role proof, not a new ordinary alias or Strong/Trusted name.
+    pub fn sourceTigrinyaPeerAmLanguage(self: *const Registry) ?Resolved {
+        if (!self.source_tigrinya_peer_am_literal or
+            !std.mem.eql(u8, self.content_code orelse "", "ti")) return null;
+        const snapshot = self.source_snapshot_sha256 orelse return null;
+        if (!std.mem.eql(u8, &std.fmt.bytesToHex(snapshot, .lower),
+            "7a6c9b8f7158ace1340c4f92f4b7f51bd3bcf6f145dc28712fb9f9e9dad81295")) return null;
+        const proof = (self.source_banners.get("am") orelse return null) orelse return null;
+        if (proof.authority != .literal_code or
+            !std.mem.eql(u8, proof.target, "ኣምሓረኛ") or !std.mem.eql(u8, proof.label, "ኣምሓረኛ") or
+            !self.matchesSourceLanguageBanner("am",
+                "<div id=\"toc\" class=\"toccolours\" ><big><big><big> ኣምሓረኛ <small><small><small>'''</small></small></small> (am) </big></big></big></div>", 2)) return null;
+        const owner = self.resolve("am") orelse return null;
+        if (!std.mem.eql(u8, owner.code, "am") or !std.mem.eql(u8, owner.heading, "ኣምሓርኛ")) return null;
+        return owner;
     }
 
     pub fn sourceBannerSnapshotOwner(self: *const Registry, code_value: []const u8, heading: []const u8, level: u8) ?[]const u8 {

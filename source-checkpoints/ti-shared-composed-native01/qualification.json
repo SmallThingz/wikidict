@@ -1,0 +1,168 @@
+{
+  "checkpoint": "80922ef0",
+  "base": "46d86a6ef31173158d787d6c8de956dcd521ee46",
+  "test_patch_sha256": "bb5a205cb0436a364f547d68ebd8318b999bf31dd2fe1b0fec1cce47d1dddb56",
+  "test_patch_bytes": 16990,
+  "selectors": [
+    {
+      "path": "compiler/tools/blob_build.zig",
+      "name": "source TI jpn indexed provider authority stays separate from alias trust"
+    },
+    {
+      "path": "compiler/tools/blob_build.zig",
+      "name": "source TI jpn static captured article keeps complete visible content through normal encoding"
+    },
+    {
+      "path": "compiler/tools/blob_build.zig",
+      "name": "source TI jpn root provenance and exact pair refusals"
+    },
+    {
+      "path": "compiler/tools/blob_build.zig",
+      "name": "source TI peer fields authentic indexed Lomi and Menber Worker partition complete body conservation"
+    },
+    {
+      "path": "compiler/tools/blob_build.zig",
+      "name": "source TI peer fields provenance grammar and old route full-byte refusal conservation"
+    },
+    {
+      "path": "compiler/tools/blob_build.zig",
+      "name": "source TI peer fields genuine paired provider receipt and synthetic proof withholding"
+    },
+    {
+      "path": "compiler/tools/blob_build.zig",
+      "name": "source TI hello authentic root label normal indexed agreement and encoded body conservation"
+    },
+    {
+      "path": "compiler/tools/blob_build.zig",
+      "name": "source TI hello indexed category authentication refusals and generic route conservation"
+    },
+    {
+      "path": "compiler/tools/blob_build.zig",
+      "name": "source TI hello root recognizer refusals and unowned homepage boundary"
+    },
+    {
+      "path": "compiler/tools/blob_build.zig",
+      "name": "source TI peer fields physical paired provider identity and filtered row refusals"
+    },
+    {
+      "path": "compiler/tools/blob_build.zig",
+      "name": "source TI peer fields duplicate physical provider roles precede row filtering"
+    },
+    {
+      "path": "compiler/tools/blob_build.zig",
+      "name": "source TI peer fields physical provider sidecar identity failures stay fatal"
+    },
+    {
+      "path": "compiler/tools/blob_build.zig",
+      "name": "source TI jeden successor captured loader and static body conservation"
+    },
+    {
+      "path": "compiler/tools/blob_build.zig",
+      "name": "source TI jeden successor provider refusals duplicate ordering and registry conflicts"
+    },
+    {
+      "path": "compiler/tools/blob_build.zig",
+      "name": "source TI jeden successor PreparedPage refuses unowned and tainted prefixes"
+    },
+    {
+      "path": "compiler/src/encoder/blob_builder.zig",
+      "name": "source TI jeden successor paragraph provenance byte boundaries"
+    },
+    {
+      "path": "compiler/tools/blob_build.zig",
+      "name": "source TI bold-field indexed Worker both authentic colon forms and full-body conservation"
+    },
+    {
+      "path": "compiler/tools/blob_build.zig",
+      "name": "source TI bold-field indexed Worker Lomi direct refusal and peer-body conservation"
+    },
+    {
+      "path": "compiler/tools/blob_build.zig",
+      "name": "source TI bold-field derived refusals genuine Registry and synthetic old generic conservation"
+    },
+    {
+      "path": "compiler/tools/blob_build.zig",
+      "name": "source TI bold-field indexed raw word apostrophes matcher-only controls"
+    },
+    {
+      "path": "compiler/tools/blob_build.zig",
+      "name": "source TI bold-field supplemental authentic indexed numeral Worker early-call and complete Stored conservation"
+    },
+    {
+      "path": "compiler/tools/blob_build.zig",
+      "name": "source TI bold-field supplemental provenance grammar refusals and other source routes retain complete payloads"
+    },
+    {
+      "path": "compiler/tools/blob_build.zig",
+      "name": "source TI bold-field supplemental authentic link-only egra remains unclassified with identical Worker payload"
+    },
+    {
+      "path": "compiler/tools/blob_build.zig",
+      "name": "source TI bold-field supplemental withholding preserves existing early whole-body classification evidence"
+    }
+  ],
+  "tools": {
+    "passed": 23,
+    "exit": 0,
+    "binary": "70e291db4e2e2d47e7cab494a93a822b15fe32e40b4873ef23c24827abbaeeac",
+    "log_sha256": "27f7e08aa13ed662ee7c0c20ca90b87cbdf5afa1ce03a9785a7fa4a9f2ce5128"
+  },
+  "encoder": {
+    "passed": 1,
+    "exit": 0,
+    "binary": "1f2d7b3ba271a772fbf2244b3272e2775ddfd0136e2c720dfa1c8e4a37026d46",
+    "log_sha256": "614d4b4a594c09630fcdcfff60056cf57b37fc69f8743afa4269233981e81289"
+  },
+  "writer": {
+    "binary": "3eb50e37fe85c04132781fcf4bc184e76db61c13adeee7550dc72d3d787a9682",
+    "inputs": [
+      {
+        "path": "compiler/tools/language_registry.zig",
+        "sha256": "b174238214d1b55d5d4331a4c3704d6b06ca7fec7f113cc14043b053dd1bfcfc"
+      },
+      {
+        "path": "compiler/tools/source_language_banner.zig",
+        "sha256": "9c0ef5f3b6945afbfa230af1ed88d472ce4fbb7ae6bdd87446e839244bbb36e1"
+      },
+      {
+        "path": "compiler/tools/blob_build.zig",
+        "sha256": "2b532f9d239663249164756e7bd63e5c88367c63eca99ba6d42fdf8af2b6c0cd"
+      },
+      {
+        "path": "compiler/src/encoder/blob_builder.zig",
+        "sha256": "087ccb6dabd0c57a47ae8a2c2e1f498362136fd051436009e9c3071e6eba4fed"
+      },
+      {
+        "path": "compiler/tools/source_category_language.zig",
+        "sha256": "86d86081c43865e93f51696a7e26197ab6b50c4843240be6f3a77d0eeb83fa1d"
+      },
+      {
+        "path": "compiler/src/encoder/heading_content_destinations.zig",
+        "sha256": "3e80f4e2c9c176dfcd0d9d0c212faea77cf63b7342a42922b49662bd22dd6562"
+      },
+      {
+        "path": "compiler/src/encoder/presentation_document.zig",
+        "sha256": "3cae14cb56cf7289ae80aceed1ae3bb6f103828b737facd34f09164e95685a3b"
+      }
+    ]
+  },
+  "publication": {
+    "edition": "tiwiktionary",
+    "date": "20261001",
+    "seal_sha256": "dd67a58abecaa0ec9d4ff2c42413353e5edd3bf578152e5bc7ef716f9508fe94",
+    "coverage": {
+      "alias_pages": 3,
+      "compile_only_rows": 592,
+      "dispatched_rows": 639,
+      "duplicate_rows": 0,
+      "expanded_pages": 515,
+      "fallback_pages": 124,
+      "input_rows": 1231,
+      "site_metadata_rows": 0,
+      "source_unavailable_rows": 0
+    },
+    "language_records": 649,
+    "alias_records": 3,
+    "compressed_blobs_verified": 15
+  }
+}
