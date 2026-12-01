@@ -520,6 +520,29 @@ fn parseLiteralCode(source: []const u8, ns: *const namespaces.Registry, behavior
     if (source.len > 4096 or !registry.codes.contains(code) or
         std.mem.indexOf(u8, source, "<onlyinclude>") != null or
         std.mem.indexOf(u8, source, "</onlyinclude>") != null) return null;
+    // The Cherokee provider may emit its category directly before the switch.
+    // Its linked name, displayed code and complete H1 must agree.
+    if (std.mem.startsWith(u8, source, "[[") and std.mem.eql(u8, ns.wiki, "chrwiktionary") and
+        std.mem.eql(u8, ns.content_language, "chr") and std.mem.eql(u8, ns.dump_date, "20261001"))
+    {
+        const end = (std.mem.indexOf(u8, source, "]]") orelse return null) + 2;
+        const category_link = source[0..end];
+        const name = bannerCategoryName(category_link, ns, behavior) orelse return null;
+        const prefix = "__NOEDITSECTION__\n<br>\n";
+        const suffix = "\n<br>";
+        const rest = source[end..];
+        if (!std.mem.startsWith(u8, rest, prefix) or !std.mem.endsWith(u8, rest, suffix) or
+            rest.len <= prefix.len + suffix.len or
+            (controlAt(behavior, rest, 0) catch return null) != "__NOEDITSECTION__".len) return null;
+        const line = rest[prefix.len .. rest.len - suffix.len];
+        if (std.mem.indexOfAny(u8, line, "\r\n") != null) return null;
+        const heading = syntax.controlHeading(line, null) orelse return null;
+        if (heading.level != 1) return null;
+        var proof = literalCodeHeading(heading.title, heading.level, behavior, registry, code) orelse return null;
+        if (!std.mem.eql(u8, name, proof.target) or !std.mem.eql(u8, name, proof.label)) return null;
+        proof.emitted_prefix = .{ .category = category_link, .suffix = rest[0..prefix.len] };
+        return proof;
+    }
     var cursor: usize = 0;
     var result: ?languages.SourceLanguageBanner = null;
     var category = false;
@@ -1433,4 +1456,45 @@ test "Cherokee literal code headings survive consecutive closed documentation bl
         try std.testing.expect(parse(raw[0 .. raw.len - "</noinclude>".len], &ns, &behavior, &registry, code) == null);
         try std.testing.expect(parse(raw ++ "visible", &ns, &behavior, &registry, code) == null);
     }
+}
+
+
+test "Cherokee bare category and matching literal Portuguese heading prove the dated banner" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, @embedFile("testdata/chr-terminal-doc/namespace-registry.tsv"));
+    defer ns.deinit();
+    var behavior = try Behavior.init(a, @embedFile("testdata/chr-terminal-doc/behavior-switches.tsv"),
+        ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256);
+    defer behavior.deinit();
+    var registry = languages.Registry.empty(a);
+    defer registry.deinit();
+    try registry.addTsv(@embedFile("testdata/chr-terminal-doc/language-registry.tsv"));
+
+    const raw = @embedFile("testdata/chr-terminal-doc/pt.wikitext");
+    const proof = parse(raw, &ns, &behavior, &registry, "pt") orelse return error.MissingPortugueseBanner;
+    try std.testing.expectEqual(.literal_code, proof.authority);
+    try std.testing.expectEqual(@as(u8, 1), proof.level);
+    try std.testing.expectEqualStrings("ᏉᏚᎩᏏ", proof.target);
+    try std.testing.expectEqualStrings(proof.target, proof.label);
+    try std.testing.expectEqualStrings("[[Category:ᏉᏚᎩᏏ]]", proof.emitted_prefix.?.category);
+    try std.testing.expectEqualStrings("__NOEDITSECTION__\n<br>\n", proof.emitted_prefix.?.suffix);
+    try registry.addSourceLanguageBanner("pt", proof);
+    try std.testing.expect(registry.matchesSourceLanguageBanner("pt", proof.heading, 1));
+    try std.testing.expect(!registry.matchesSourceLanguageBanner("es", proof.heading, 1));
+    try std.testing.expect(parse(raw, &ns, &behavior, &registry, "es") == null);
+    for ([_]struct { old: []const u8, new: []const u8 }{
+        .{ .old = "Category:ᏉᏚᎩᏏ", .new = ":Category:ᏉᏚᎩᏏ" },
+        .{ .old = "Category:ᏉᏚᎩᏏ", .new = "Category:ᏍᏆᏂ" },
+        .{ .old = "Category:ᏉᏚᎩᏏ", .new = "Category:ᏉᏚᎩᏏ|x" },
+        .{ .old = "(pt)", .new = "(es)" },
+        .{ .old = ">[[ᏉᏚᎩᏏ]]", .new = ">[[ᏍᏆᏂ|ᏉᏚᎩᏏ]]" },
+        .{ .old = "__NOEDITSECTION__", .new = "__TOC__" },
+        .{ .old = "__NOEDITSECTION__", .new = "visible__NOEDITSECTION__" },
+    }) |change| {
+        const invalid = try std.mem.replaceOwned(u8, a, raw, change.old, change.new);
+        try std.testing.expect(parse(invalid, &ns, &behavior, &registry, "pt") == null);
+    }
+    try std.testing.expect(parse(raw ++ "visible", &ns, &behavior, &registry, "pt") == null);
 }
