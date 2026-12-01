@@ -1,0 +1,30 @@
+--- a/src/gui/text/qtextdocumentlayout.cpp
++++ b/src/gui/text/qtextdocumentlayout.cpp
+@@ -15338,6 +15338,16 @@
+         const auto spec = value.toMap(); const auto count = spec.value(QStringLiteral("count"));
+         const auto gap = spec.value(QStringLiteral("gap"));
+         const auto preferred = spec.value(QStringLiteral("width"));
++        const auto authoredWidth = sourceStyle.value(QStringLiteral("width"));
++        const auto widthObject = authoredWidth.toObject();
++        const auto length = widthObject.value(QStringLiteral("length")).toObject();
++        const auto amount = length.value(QStringLiteral("value"));
++        const bool autoWidth = authoredWidth.isUndefined() || authoredWidth.isNull()
++            || (widthObject.size() == 1 && widthObject.value(QStringLiteral("auto")).isObject()
++                && widthObject.value(QStringLiteral("auto")).toObject().isEmpty());
++        const bool percentWidth = widthObject.size() == 1 && length.size() == 2
++            && length.value(QStringLiteral("unit")) == QStringLiteral("percent")
++            && amount.isDouble() && finiteLength(amount.toDouble());
+         const bool hasWidth = spec.contains(QStringLiteral("width"));
+         valid = valid && value.metaType().id() == QMetaType::QVariantMap && spec.size() == (hasWidth ? 3 : 2)
+             && count.metaType().id() == QMetaType::Int && count.toInt() >= (hasWidth ? 0 : 1) && count.toInt() <= 65535
+@@ -15346,7 +15356,9 @@
+             && gap.metaType().id() == QMetaType::Double && finiteLength(gap.toDouble())
+             && finiteLength(scaleToDevice(gap.toDouble()))
+             && format.height().type() == QTextLength::VariableLength && format.height().rawValue() == 0
+-            && format.width().type() == QTextLength::PercentageLength && format.width().rawValue() == 100
++            && format.width().type() == QTextLength::PercentageLength
++            && ((autoWidth && format.width().rawValue() == 100)
++                || (percentWidth && format.width().rawValue() == amount.toDouble()))
+             && frame->childFrames().isEmpty();
+         for (auto it = frame->begin(); !it.atEnd(); ++it) {
+             const QTextBlock block = it.currentBlock();

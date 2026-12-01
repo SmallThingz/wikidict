@@ -13304,6 +13304,72 @@ private slots:
         }
     }
 
+    void greekLexiRetainsRelatedWordColumnsAndLinksAtAuthoredWidth() {
+        QFile file(QFINDTESTDATA("fixtures/el-wiktionary-p866-greek.qz"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto bytes = qUncompress(file.readAll());
+        QCOMPARE(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex(),
+                 QByteArrayLiteral("14756f56053c59a473bd7ec7f9e97e45c796579561070fab9e1c9c23093af9d4"));
+        const auto entry = QJsonDocument::fromJson(bytes).object().value("entries").toArray().first().toObject();
+        QCOMPARE(entry.value("title").toString(), QStringLiteral("λέξη"));
+        MainWindow window(fixture_, "dog");
+        QTRY_VERIFY_WITH_TIMEOUT(!window.loading_ && window.api_, 30000);
+        window.resize(1180, 700);
+        window.show();
+        window.readingPaneAction_->trigger();
+        QVERIFY(composeReadingEntry(window, entry));
+        auto *doc = window.reading_->document();
+        auto *layout = doc->documentLayout();
+        QPointer<QTextFrame> owner;
+        QList<QTextFrame *> frames{doc->rootFrame()};
+        while (!frames.isEmpty()) {
+            auto *frame = frames.takeLast();
+            frames.append(frame->childFrames());
+            const auto format = frame->frameFormat();
+            if (!format.hasProperty(FlowConstruction::containerColumnsProperty)
+                || format.width() != QTextLength(QTextLength::PercentageLength, 80)) continue;
+            QVERIFY(!owner);
+            owner = frame;
+        }
+        QVERIFY(owner && owner->parentFrame());
+        const auto format = owner->frameFormat();
+        QCOMPARE(format.property(FlowConstruction::containerColumnsProperty).toMap().value("count").toInt(), 3);
+        const auto source = QJsonDocument::fromJson(format.property(FlowConstruction::containerSourceProperty).toByteArray()).object();
+        const auto items = source.value("container").toObject().value("blocks").toArray();
+        QCOMPARE(items.size(), 25);
+        qreal wide = 0;
+        for (int width : {1180, 900, 1180}) {
+            window.resize(width, 700);
+            QTRY_COMPARE(doc->pageSize(), QSizeF(window.reading_->viewport()->width(), -1));
+            layout->documentSize();
+            QCOMPARE(layout->property("_wikidictParagraphBoxLayoutError").toInt(), 0);
+            const QRectF bounds = layout->frameBoundingRect(owner);
+            const QRectF parentBounds = layout->frameBoundingRect(owner->parentFrame());
+            QVERIFY(bounds.height() > 0);
+            QVERIFY2(qAbs(bounds.width() - parentBounds.width() * .8) <= 1,
+                     qPrintable(QStringLiteral("owner %1, parent %2").arg(bounds.width()).arg(parentBounds.width())));
+            if (wide == 0) wide = bounds.width();
+            else if (width == 900) QVERIFY(bounds.width() < wide);
+            else QCOMPARE(bounds.width(), wide);
+            QSet<int> lanes;
+            auto cursor = owner->firstCursorPosition();
+            for (const auto &item : items) {
+                const auto link = item.toObject().value("spans").toArray().first().toObject();
+                QCOMPARE(link.value("kind").toString(), QStringLiteral("link"));
+                cursor = doc->find(link.value("text").toString(), cursor);
+                QVERIFY(!cursor.isNull());
+                QCOMPARE(cursor.currentFrame(), owner.data());
+                QCOMPARE(QUrl(cursor.charFormat().anchorHref()).path(QUrl::FullyDecoded), link.value("target").toString());
+                const auto lines = paintedBlockLines(doc, cursor.block());
+                QVERIFY(!lines.isEmpty());
+                const auto &line = lines.first();
+                lanes.insert(int((line.left() - bounds.left()) * 3 / bounds.width()));
+            }
+            QCOMPARE(lanes, (QSet<int>{0, 1, 2}));
+        }
+        QCOMPARE(window.currentEntry_, entry);
+    }
+
     void plainContainerColumnsKeepCellFlowSourceActionsAndAccessibleGeometry() {
         MainWindow window{QString()}; window.resize(1180, 700); window.show();
         QTRY_VERIFY_WITH_TIMEOUT(!window.loading_, 30000);

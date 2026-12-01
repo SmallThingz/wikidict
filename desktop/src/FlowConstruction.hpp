@@ -645,7 +645,10 @@ inline QTextFrameFormat plainContainerFormat(const QJsonObject &block, qreal nor
     }
     if (!input.textWrap.isEmpty()) format.setProperty(containerTextWrapProperty, input.textWrap);
     if (input.hasColumns) {
-        CompiledContent::require(!input.heightAuthored && !input.minimumHeightAuthored && input.width.mode == ContainerWidthInput::Mode::Auto);
+        // Qt balances the columns after resolving this percentage against the containing frame.
+        const auto width = style.value(QStringLiteral("width")).toObject().value(QStringLiteral("length")).toObject();
+        CompiledContent::require(!input.heightAuthored && !input.minimumHeightAuthored
+            && (input.width.mode == ContainerWidthInput::Mode::Auto || width.value(QStringLiteral("unit")) == QStringLiteral("percent")));
         columnsContent(owned);
         QVariantMap columns{{QStringLiteral("count"), input.columnCount}, {QStringLiteral("gap"), input.columnGap}};
         if (input.preferredColumnWidth) columns.insert(QStringLiteral("width"), *input.preferredColumnWidth);
