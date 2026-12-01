@@ -37717,6 +37717,33 @@ pub const Renderer = struct {
             span.generated_diagnostic = true;
         };
     }
+    // Both callers have already rejected this raw opening pair. Match its
+    // counterpart only when the earlier closing pair was emitted as literal
+    // punctuation and the intervening comma and space came from this input.
+    fn rejectedInternalOpener(self: *Renderer, input: []const u8, opening: usize, style: Style) Error!void {
+        var nonaction = style;
+        nonaction.kind = .text;
+        nonaction.target = "";
+        nonaction.self_link_target = null;
+        const spans = self.spans.items;
+        if (style.provenance == .parsed and style.kind == .text and style.target.len == 0 and
+            style.self_link_target == null and !style.missing_nonaction and !style.code and
+            !style.preserve_whitespace and !self.in_template_literal_scope and self.body_link_target.len == 0 and
+            opening >= 4 and starts(input[opening - 4 ..], "]], [[") and spans.len >= 2)
+        {
+            const close = spans[spans.len - 2];
+            const separator = spans[spans.len - 1];
+            if (close.text.ptr == input[opening - 4 ..].ptr and separator.text.ptr == input[opening - 2 ..].ptr and
+                close.kind == .text and close.provenance == .protected_literal and std.mem.eql(u8, close.text, "]]") and
+                separator.kind == .text and separator.provenance == .parsed and std.mem.eql(u8, separator.text, ", "))
+            {
+                try self.protectedLiteral(input[opening .. opening + 2], nonaction);
+                return;
+            }
+        }
+        try self.generatedDiagnostic("[malformed link] ", nonaction);
+    }
+
     // A generated diagnostic terminator is not an authored close delimiter.
     // Keep an immediately following authored single ] separate without
     // discarding it or granting any parsed text a provenance exemption.
@@ -42634,11 +42661,7 @@ pub const Renderer = struct {
                 }
                 // The remainder still traverses ordinary HTML/entity/child-link
                 // handling. Only this rejected raw opener is replaced.
-                var diagnostic = s;
-                diagnostic.kind = .text;
-                diagnostic.target = "";
-                diagnostic.self_link_target = null;
-                try self.generatedDiagnostic("[malformed link] ", diagnostic);
+                try self.rejectedInternalOpener(input, it.cursor, s);
                 self.fallbacks.literal_markup = true;
                 it.cursor += 2;
                 continue;
@@ -42772,11 +42795,7 @@ pub const Renderer = struct {
                     }
                     // InlineIterator's renderer-boundary unbalanced token is
                     // exactly the raw opener, not a protected literal body.
-                    var diagnostic = s;
-                    diagnostic.kind = .text;
-                    diagnostic.target = "";
-                    diagnostic.self_link_target = null;
-                    try self.generatedDiagnostic("[malformed link] ", diagnostic);
+                    try self.rejectedInternalOpener(input, it.cursor - 2, s);
                     self.fallbacks.literal_markup = true;
                 } else if (try self.literalCodeClassTableMarkers(input, token.text, s, input[it.cursor..])) |consumed| {
                     it.cursor += consumed;
@@ -146086,4 +146105,73 @@ test "source selected missing File retains only its complete byte range before t
             try std.testing.expect(!proof.whole_figure_before_language_tail);
         }
     }
+}
+
+test "source FJ unmatched comma-separated link delimiters retain literal text and original actions" {
+    const Case = struct { source: []const u8, visible: []const u8, targets: []const []const u8, bold: bool = false };
+    const cases = [_]Case{
+        .{ .source = "[[duadua]]]], [[[[taudua]]", .visible = "duadua]], [[taudua", .targets = &.{ "duadua", "taudua" } },
+        .{ .source = "'''todėl]], [[kad'''", .visible = "todėl]], [[kad", .targets = &.{}, .bold = true },
+        .{ .source = "'''história]], [[conto'''", .visible = "história]], [[conto", .targets = &.{}, .bold = true },
+    };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for (cases) |case| {
+        var renderer: Renderer = .{ .a = a, .context = .{} };
+        const raw = try a.dupe(u8, case.source);
+        const spans = try renderer.parseSpans(raw, .{});
+        var text: std.ArrayList(u8) = .empty;
+        var count: usize = 0;
+        var literal_openers: usize = 0;
+        for (spans) |span| {
+            try text.appendSlice(a, span.text);
+            try std.testing.expectEqual(case.bold, span.flags.bold);
+            if (span.kind == .link) {
+                try std.testing.expect(count < case.targets.len);
+                try std.testing.expectEqual(@as(usize, if (count == 0) 0 else 12), text.items.len - span.text.len);
+                try std.testing.expectEqual(@as(usize, if (count == 0) 6 else 18), text.items.len);
+                try std.testing.expectEqualStrings(case.targets[count], span.target);
+                try std.testing.expectEqualStrings(span.target, span.text);
+                try std.testing.expect(span.target_fragment == null);
+                count += 1;
+            } else {
+                try std.testing.expect(span.kind == .text and span.target.len == 0);
+                if (std.mem.eql(u8, span.text, "[[")) {
+                    try std.testing.expectEqual(Provenance.protected_literal, span.provenance);
+                    literal_openers += 1;
+                }
+            }
+        }
+        try std.testing.expectEqualStrings(case.visible, text.items);
+        try std.testing.expectEqual(@as(usize, 1), literal_openers);
+        try std.testing.expectEqual(case.targets.len, count);
+        try std.testing.expect(renderer.fallbacks.literal_markup);
+        try std.testing.expectEqualStrings(case.source, raw);
+    }
+}
+
+test "source FJ rejected comma opener requires an independent literal close" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{ "[[one]], [[two", "one, [[two", "one&#93;&#93;, [[two", "one]], other [[two", "[[Page|<nowiki>]]</nowiki>]], [[two" }) |source| {
+        var renderer: Renderer = .{ .a = a, .context = .{ .title = "Page" } };
+        const spans = try renderer.parseSpans(source, .{});
+        var diagnostics: usize = 0;
+        for (spans) |span| {
+            if (span.generated_diagnostic and std.mem.indexOf(u8, span.text, "[malformed link]") != null) diagnostics += 1;
+        }
+        try std.testing.expectEqual(@as(usize, 1), diagnostics);
+    }
+    var normal: Renderer = .{ .a = a, .context = .{} };
+    const spans = try normal.parseSpans("one]], [[two]]", .{});
+    var actions: usize = 0;
+    for (spans) |span| {
+        if (span.kind == .link) {
+            try std.testing.expectEqualStrings("two", span.target);
+            actions += 1;
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 1), actions);
 }
