@@ -394,7 +394,7 @@ fn writeMissingBuildInputFailure(context: FailureReceiptContext, job: ExpansionJ
 }
 
 fn recordExpansionFailure(err: anyerror, job: ExpansionJob, failure: ?bundle_expander.Failure) anyerror {
-    if (err != error.InterfaceMessageSnapshotMissing and err != error.FileMetadataSnapshotMissing and err != error.LanguageNameSnapshotMissing and err != error.CommonsDataSnapshotMissing) return err;
+    if (!bundle_expander.isMissingInput(err)) return err;
     const precise = failure orelse return err;
     if (!std.mem.eql(u8, precise.stage, "expand") or !std.mem.eql(u8, precise.error_name, @errorName(err))) return err;
     const context = failure_receipt_context orelse return err;
@@ -1321,11 +1321,12 @@ fn attachFigurePageObservationWithNah(a: std.mem.Allocator, codes: *encoder.blob
             }
         }
     };
-    if (book == null) if (selected_screen_article) |article| if (codes.table_styles == article.profile) {
+    if (book == null) if (selected_screen_article) |article| {
         if (article.box_source) |source| if (codes.namespace_catalog) |catalog| {
             if (try source.select(source.context, a, catalog, expanded)) |box| {
                 const view = try a.create(encoder.table_style_profile.Profile);
-                view.* = article.profile.*;
+                // The same article can own both audio and an indexed box.
+                view.* = codes.table_styles.?.*;
                 view.indexed_article_box = box;
                 codes.page_style_parent = article.profile;
                 codes.table_styles = view;
@@ -3660,7 +3661,7 @@ fn auditablePresentationError(err: anyerror) bool {
 }
 
 fn auditableExpansionInputFailure(err: anyerror, failure: ?bundle_expander.Failure) bool {
-    if (err != error.FileMetadataSnapshotMissing and err != error.InterfaceMessageSnapshotMissing and err != error.LanguageNameSnapshotMissing and err != error.CommonsDataSnapshotMissing) return false;
+    if (!bundle_expander.isMissingInput(err)) return false;
     const reply = failure orelse return false;
     return std.mem.eql(u8, reply.stage, "expand") and std.mem.eql(u8, reply.error_name, @errorName(err));
 }
@@ -5732,7 +5733,7 @@ test "presentation failure receipt round trips exact invocation and page identit
 }
 
 test "missing interface input receipt preserves exact source and worker evidence without replacing the error" {
-    inline for (.{ error.InterfaceMessageSnapshotMissing, error.FileMetadataSnapshotMissing, error.LanguageNameSnapshotMissing, error.CommonsDataSnapshotMissing }) |expected_error| {
+    inline for (bundle_expander.missing_input_errors) |expected_error| {
         const a = std.testing.allocator;
         const io = std.testing.io;
         var tmp = std.testing.tmpDir(.{});
@@ -52994,7 +52995,7 @@ test "diagnostic input records preserve payload caps and propagate report IO and
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    inline for (.{ error.FileMetadataSnapshotMissing, error.InterfaceMessageSnapshotMissing, error.LanguageNameSnapshotMissing }) |input_error| {
+    inline for (bundle_expander.missing_input_errors) |input_error| {
     inline for (.{ "input-payload-cap", "input-report-cap", "input-io", "input-oom" }) |label| {
         const inputs = try auditControlInputs(a, label, 0);
         defer std.Io.Dir.cwd().deleteTree(io, inputs.root) catch {};
@@ -72097,7 +72098,7 @@ test "normal equals project loader retains local namespace model owner and colli
     try std.testing.expect(registry.resolve("Plain source label") == null);
 }
 
-test "ordinary Greek stylesheet collection binds four complete observations to their indexed page revisions" {
+test "ordinary Greek stylesheet collection binds observed styles and audio only to matching indexed revisions" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -72112,6 +72113,9 @@ test "ordinary Greek stylesheet collection binds four complete observations to t
     const root_page_id = 171723;
     const root_revision_id = 7307525;
     const cases = [_]struct { title: []const u8, page_id: u64, revision_id: u64, compressed: []const u8, sha256: []const u8 }{
+        .{ .title = "Wiktionary", .page_id = 855, .revision_id = 5601861,
+            .compressed = @embedFile("testdata/el-screen-observations/855.json.gz"),
+            .sha256 = "4b541d15b95ebf5d6585930f1dd0a3c5454aa22a236d85714003dffc06538e7f" },
         .{ .title = "λεκάνη", .page_id = 5630, .revision_id = 7336336,
             .compressed = @embedFile("testdata/el-screen-observations/5630.json.gz"),
             .sha256 = "9925ee01cc3e030fc7edab18bc1b38df2df347a153c797acd0764dee9cff9a39" },
@@ -72174,13 +72178,28 @@ test "ordinary Greek stylesheet collection binds four complete observations to t
     for (cases, article_styles) |case, *article| {
         try std.testing.expectEqualStrings(case.sha256, &article.proof.snapshot_sha256);
         try attachFigurePageObservation(a, &codes, null, null, 0, case.page_id, case.revision_id, case.title, "", "");
-        try std.testing.expect(codes.table_styles == &article.profile);
-        const custom = codes.table_styles.?.custom_properties.?;
-        inline for (.{ "--background-color-base", "--color-emphasized", "--border-color-muted" },
-            .{ "#fff", "#101418", "#dadde3" }) |name, value| {
-            const property = custom.root_environment.get(name);
-            try std.testing.expect(property == .known);
-            try std.testing.expectEqualStrings(value, property.known);
+        const custom = article.profile.custom_properties.?;
+        if (case.page_id == 855) {
+            const phonos = custom.phonos_article orelse return error.TestExpectedPhonos;
+            try std.testing.expectEqual(case.page_id, phonos.page_id);
+            try std.testing.expectEqual(case.revision_id, phonos.revision_id);
+            try std.testing.expectEqual(@as(usize, 1), phonos.buttons.len);
+            try std.testing.expectEqualStrings("Nl-Wiktionary.ogg", phonos.buttons[0].file);
+            const token = "<span class=\"ext-phonos ext-phonos-PhonosButton\" lang=\"el\" data-phonos-audio=\"Nl-Wiktionary.ogg\">Play audio</span>";
+            try attachFigurePageObservation(a, &codes, null, null, 0, case.page_id, case.revision_id, case.title, "", token);
+            const selected = codes.table_styles.?.selected_phonos;
+            try std.testing.expectEqual(@as(usize, 1), selected.len);
+            try std.testing.expect(selected[0].source.ptr == token.ptr);
+            try std.testing.expectEqualStrings(token, selected[0].source);
+        } else {
+            try std.testing.expect(codes.table_styles == &article.profile);
+            try std.testing.expect(custom.phonos_article == null);
+            inline for (.{ "--background-color-base", "--color-emphasized", "--border-color-muted" },
+                .{ "#fff", "#101418", "#dadde3" }) |name, value| {
+                const property = custom.root_environment.get(name);
+                try std.testing.expect(property == .known);
+                try std.testing.expectEqualStrings(value, property.known);
+            }
         }
         try attachFigurePageObservation(a, &codes, null, null, 0, case.page_id, case.revision_id + 1, case.title, "", "");
         try std.testing.expect(codes.table_styles == &baseline.profile);

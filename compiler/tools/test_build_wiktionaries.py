@@ -910,7 +910,9 @@ class PresentationRetryPolicyTests(unittest.TestCase):
         self.exercise_missing_build_input('InterfaceMessageSnapshotMissing')
 
     def test_missing_file_metadata_stops_once_only_with_bound_typed_evidence(self):
-        self.exercise_missing_build_input('FileMetadataSnapshotMissing')
+        for name in ('FileMetadataSnapshotMissing', 'FileMetadataMediaTypeMissing', 'FileMetadataCanonicalTitleMissing'):
+            with self.subTest(name=name):
+                self.exercise_missing_build_input(name)
 
     def test_missing_language_name_stops_once_only_with_bound_typed_evidence(self):
         self.exercise_missing_build_input('LanguageNameSnapshotMissing')
