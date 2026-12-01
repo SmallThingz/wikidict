@@ -386,6 +386,17 @@ pub const Registry = struct {
             std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), "38ab5f26d2cea938703c0d30d9d2829044705fa2abec0e591684610a9b2a2e72");
     }
 
+    // Current Figure defaults are a separately authenticated role. Keep the
+    // observed Fijian core distinct from the ID geometry reference revision.
+    pub const fj_current_figure_core = "d982e4b2e593940227678d8197e09fd708ef09b4";
+
+    pub fn isCurrentFjFigureDefaults(self: *const Registry, digest: [32]u8) bool {
+        return std.mem.eql(u8, self.wiki, "fjwiktionary") and
+            std.mem.eql(u8, self.content_language, "fj") and std.mem.eql(u8, self.dump_date, "20261001") and
+            std.mem.eql(u8, &self.source_sha256, &sha256Literal("754e3527169b7eeb2cbb7a55df940938da00130ab8a8dc9c0584e009e03104a5")) and
+            std.mem.eql(u8, &digest, &sha256Literal("c5b70ccb88e8c1eeac682296323d930872f93d4e1f37a8bd01ca0ca4f438233c"));
+    }
+
     /// Preserve the exact observed core without granting File handler authority.
     pub fn currentFigureDefaultsCore(self: *const Registry, digest: [32]u8, include_sql: bool) ?[]const u8 {
         if (self.isCurrentMonFigureDefaults(digest)) return mon_current_figure_core;
@@ -400,6 +411,7 @@ pub const Registry = struct {
         if (self.isCurrentGomFigureDefaults(digest)) return gom_current_figure_core;
         if (self.isCurrentIdFigureDefaults(digest) or self.isCurrentFyFigureDefaults(digest) or self.isCurrentTiFigureDefaults(digest) or self.isCurrentRoaFigureDefaults(digest)) return id_current_figure_core;
         if (self.isCurrentRuFigureDefaults(digest)) return ru_current_figure_core;
+        if (self.isCurrentFjFigureDefaults(digest)) return fj_current_figure_core;
         return null;
     }
 
@@ -1258,4 +1270,55 @@ test "Aromanian Figure defaults bind rup language dated namespace and exact obse
     registry.wiki = "roa_rupwiktionary";
     registry.source_sha256[0] ^= 1;
     try std.testing.expect(try registry.loadCurrentFigureDefaults(raw, true) == null);
+}
+
+
+test "Fijian Figure defaults retain exact current core and authenticated preference" {
+    const a = std.testing.allocator;
+    var registry = try Registry.init(a, @embedFile("testdata/fj-figure-defaults/namespace-registry.tsv"));
+    defer registry.deinit();
+    const raw = @embedFile("testdata/fj-figure-defaults/figure-siteinfo.raw.json");
+    try registry.attachLanguageConversion(raw);
+    const conversion_before = registry.literal_link_titles;
+    const manual_before = registry.manual_conversion_context;
+    try std.testing.expect(registry.figure_source_defaults == null);
+    const actual = try registry.loadCurrentFigureDefaults(raw, true);
+    std.debug.print("FJ_DEFAULTS_OBSERVED selected={any} namespace={s} defaults_bytes={d}\n", .{
+        actual != null, std.fmt.bytesToHex(registry.source_sha256, .lower), raw.len });
+    try std.testing.expect(actual != null);
+    const defaults = actual.?;
+    try std.testing.expect(!defaults.rtl);
+    try std.testing.expectEqual(@as(?u32, 250), defaults.default_thumbnail_width);
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(raw, &digest, .{});
+    const core = registry.currentFigureDefaultsCore(digest, true) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("d982e4b2e593940227678d8197e09fd708ef09b4", core);
+    try std.testing.expect(!std.mem.eql(u8, core, Registry.id_current_figure_core));
+    try std.testing.expect(try registry.loadCurrentFigureDefaults(raw, false) == null);
+    try std.testing.expect(registry.figure_source_defaults == null);
+    try std.testing.expectEqual(conversion_before, registry.literal_link_titles);
+    try std.testing.expectEqual(manual_before, registry.manual_conversion_context);
+}
+
+test "Fijian Figure defaults refuse changed source namespace edition date and core" {
+    const a = std.testing.allocator;
+    var registry = try Registry.init(a, @embedFile("testdata/fj-figure-defaults/namespace-registry.tsv"));
+    defer registry.deinit();
+    const raw = @embedFile("testdata/fj-figure-defaults/figure-siteinfo.raw.json");
+    try std.testing.expect(try registry.loadCurrentFigureDefaults(raw[0 .. raw.len - 1], true) == null);
+    const changed_core = try std.mem.replaceOwned(u8, a, raw,
+        "d982e4b2e593940227678d8197e09fd708ef09b4", Registry.id_current_figure_core);
+    defer a.free(changed_core);
+    try std.testing.expect(!std.mem.eql(u8, raw, changed_core));
+    try std.testing.expect(try registry.loadCurrentFigureDefaults(changed_core, true) == null);
+    registry.wiki = "idwiktionary";
+    try std.testing.expect(try registry.loadCurrentFigureDefaults(raw, true) == null);
+    registry.wiki = "fjwiktionary"; registry.content_language = "id";
+    try std.testing.expect(try registry.loadCurrentFigureDefaults(raw, true) == null);
+    registry.content_language = "fj"; registry.dump_date = "20260901";
+    try std.testing.expect(try registry.loadCurrentFigureDefaults(raw, true) == null);
+    registry.dump_date = "20261001"; registry.source_sha256[0] ^= 1;
+    try std.testing.expect(try registry.loadCurrentFigureDefaults(raw, true) == null);
+    try std.testing.expect(registry.figure_source_defaults == null);
+    try std.testing.expect(registry.manual_conversion_context == null);
 }

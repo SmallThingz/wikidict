@@ -767,6 +767,7 @@ fn selectedSdJpeg(site: []const u8) ?[]const u8 {
 // This source scope does not admit 2cc57 as a general response epoch.
 const gom_current_core = namespaces.Registry.gom_current_figure_core;
 const id_current_core = namespaces.Registry.id_current_figure_core;
+const fj_current_core = namespaces.Registry.fj_current_figure_core;
 fn gomCurrent(core: []const u8, wiki: []const u8) bool {
     return equal(core, gom_current_core) and equal(wiki, "gomwiktionary");
 }
@@ -777,8 +778,10 @@ const SqlFileEdition = enum {
     indonesian,
     tigrinya,
     aromanian,
+    fijian,
 
     fn select(core: []const u8, wiki: []const u8) ?SqlFileEdition {
+        if (equal(core, fj_current_core)) return if (equal(wiki, "fjwiktionary")) .fijian else null;
         if (!equal(core, id_current_core)) return null;
         if (equal(wiki, "idwiktionary")) return .indonesian;
         if (equal(wiki, "tiwiktionary")) return .tigrinya;
@@ -786,12 +789,16 @@ const SqlFileEdition = enum {
         return null;
     }
 
+    fn coreRevision(self: SqlFileEdition) []const u8 {
+        return if (self == .fijian) fj_current_core else id_current_core;
+    }
+
     fn language(self: SqlFileEdition) []const u8 {
-        return switch (self) { .indonesian => "id", .tigrinya => "ti", .aromanian => "rup" };
+        return switch (self) { .indonesian => "id", .tigrinya => "ti", .aromanian => "rup", .fijian => "fj" };
     }
 
     fn titleCount(self: SqlFileEdition) u32 {
-        return switch (self) { .indonesian => 86_767, .tigrinya => 148, .aromanian => 205 };
+        return switch (self) { .indonesian => 86_767, .tigrinya => 148, .aromanian => 205, .fijian => 223 };
     }
 
     fn matchesHeader(self: SqlFileEdition, header: StreamHeader) bool {
@@ -804,6 +811,7 @@ const SqlFileEdition = enum {
             .indonesian => comptime titleDigest("1d1d0b320960d8d5cb270a643f81f85c9e6e8c9bf901215ff6e2dd91ddf20d64"),
             .tigrinya => comptime titleDigest("ee1ffe1ed0453dc4f937955a25360b64109e3e07e9b35d355b9ebbcae799c321"),
             .aromanian => comptime titleDigest("8605cea5f4dc6c9a3f27ae6a4bb98c34dd64c6e74fa2dd4bfc99b7cc05532c77"),
+            .fijian => comptime titleDigest("3ded7c23efe667df17863a87fd5398f6173032e42dfdb65a0943d8f4f0d22f3c"),
         };
     }
 
@@ -818,6 +826,7 @@ const SqlFileEdition = enum {
             .indonesian => ns.isCurrentIdFigureDefaults(digest),
             .tigrinya => ns.isCurrentTiFigureDefaults(digest),
             .aromanian => ns.isCurrentRoaFigureDefaults(digest),
+            .fijian => ns.isCurrentFjFigureDefaults(digest),
         };
     }
 };
@@ -940,6 +949,14 @@ const it_current_profile_strings = [_][2][]const u8{
 };
 fn profileString(core: []const u8, wiki: []const u8, key: []const u8, historical: []const u8) []const u8 {
     const dated_sql = SqlFileEdition.select(core, wiki) != null;
+    // Fijian's actual deployment differs from the ID reference. Geometry
+    // leaves match; current NOC and disabled fMP4 registration retain new pins.
+    if (SqlFileEdition.select(core, wiki) == .fijian) {
+        if (equal(key, "wmf_common_sha256")) return "ff7c3b173e23b949a6235e21e2f7958940a3a3b6eec0c12e43d23da00856c5a3";
+        if (equal(key, "wmf_initialise_sha256")) return "8caa27997faf3780e0a4e5968a7c11b79b9d497ddc39fab4eddffafea880dcb0";
+        if (equal(key, "timed_media_manifest_sha256")) return "0d2bbd9a1280af0737d120ebbab18e794683ec3ab36d22c22e81ecdf902dd6fc";
+        if (equal(key, "timed_media_presets_sha256")) return "0576cdf9e81728d8980d2f841faeb27f37eab25307194d5c801f3bd94ee9b093";
+    }
     if (dated_sql and equal(key, "wmf_common_sha256")) return "b179a762c5869e55c251998201f07ffb6b1e4331adaa9b02340903a91630ad0b";
     if (dated_sql and equal(key, "wmf_initialise_sha256")) return "39e50380e08c90c98551aed4002aaa49eebe26b2cc0a012a30258fa9c267868e";
     // The remaining handler and config-schema bytes match the reviewed WMF6 model.
@@ -992,6 +1009,10 @@ fn mediaRevision(core: []const u8, name: []const u8, prior: []const u8) []const 
 }
 // Keep complete reviewed sets, not independently interchangeable revisions.
 fn mediaVariant(core: []const u8) ?[media_extensions.len][]const u8 {
+    if (equal(core, fj_current_core)) return .{
+        "0dd1254beafb560f2cd76923c1997fb7d4aacda8", "f0249d3edd22bc57468000a39959d2dfc959dc4e",
+        "0ee572467a13edd54af80ab38fed86d71cab6ebf", "9d3ea849f1ebb3aafe7d4f75228d41ef018ea488",
+    };
     if (equal(core, el_selected_jpeg_core)) return .{
         "0dd1254beafb560f2cd76923c1997fb7d4aacda8", "6f471e674841edee9a8280bdda42a6dbb83cd82c",
         "0ee572467a13edd54af80ab38fed86d71cab6ebf", "9d3ea849f1ebb3aafe7d4f75228d41ef018ea488",
@@ -1019,7 +1040,7 @@ fn mediaSetAccepted(core: []const u8, actual: [media_extensions.len][]const u8) 
         return true;
     }
     // This newly observed epoch proves one complete set, not the older WMF set.
-    if (equal(core, el_selected_jpeg_core) or equal(core, selected_jpeg_core) or equal(core, gom_current_core) or equal(core, d191_core) or equal(core, wmf5_imageinfo_core) or equal(core, wmf5_rollout_core)) {
+    if (equal(core, fj_current_core) or equal(core, el_selected_jpeg_core) or equal(core, selected_jpeg_core) or equal(core, gom_current_core) or equal(core, d191_core) or equal(core, wmf5_imageinfo_core) or equal(core, wmf5_rollout_core)) {
         for (mediaVariant(core).?, actual) |expected, revision| if (!equal(expected, revision)) return false;
         return true;
     }
@@ -1422,7 +1443,7 @@ fn validateFileSource(a: A, doc: anytype, records_count: u64, batch_count: u64, 
     if (sql_edition) |edition| {
         const digest = defaults.sha256 orelse return invalid;
         if (!contract or !epochs or records_count != edition.titleCount() or batch_count == 0 or
-            !equal(source_core, id_current_core) or !edition.defaultsMatch(ns, digest) or
+            !equal(source_core, edition.coreRevision()) or !edition.defaultsMatch(ns, digest) or
             !gifProfile(doc.source_profile) or webpProfile(doc.source_profile)) return invalid;
         current_scope = .dated_sql;
     }
@@ -10133,4 +10154,183 @@ test "EL selected JPEG pea page binds both original 250px figures to their own a
     const swapped = try std.mem.replaceOwned(u8, a, projection, "PeaspodsJuly08.jpg", "Arsen 11.jpg");
     try std.testing.expectError(error.InvalidFigureSizingSource, F.load(a, &ns, defaults, swapped, raw, site));
     try std.testing.expectError(error.InvalidFigureSizingSource, F.load(a, &ns, defaults, projection, raw, F.site));
+}
+
+// Actual Python capture-files outputs, five unchanged HTTP observations and
+// the complete ordered dated-SQL title set. No invented ImageInfo response.
+const FjFigureCapture = struct {
+    const fixture = "testdata/fj-current-figure/";
+    const namespace = @embedFile(fixture ++ "namespace-registry.tsv");
+    const defaults = @embedFile(fixture ++ "figure-siteinfo.raw.json");
+    const projection = @embedFile(fixture ++ "figure-sizing.json");
+    const raw = @embedFile(fixture ++ "figure-sizing.raw.json");
+    const site = @embedFile(fixture ++ "figure-sizing.site.json");
+    fn load(a: A, ns: *const namespaces.Registry, pbytes: []const u8, rbytes: []const u8, sbytes: []const u8, binding: DefaultsSource) !Registry {
+        var p: StreamTestSource.Slice = .{ .bytes = pbytes };
+        var r: StreamTestSource.Slice = .{ .bytes = rbytes };
+        var projection_input = p.input(); var raw_input = r.input();
+        return Registry.initStreamWithDefaults(a, &projection_input, &raw_input, sbytes, ns, binding);
+    }
+    fn source(ns: *const namespaces.Registry) !DefaultsSource {
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(defaults, &digest, .{});
+        return .{ .core = ns.currentFigureDefaultsCore(digest, true) orelse return error.MissingFijianDefaults, .sha256 = digest };
+    }
+};
+
+test "Fijian actual full SQL Figure capture replays all rows without unsupported authority" {
+    const a = std.testing.allocator;
+    var ns = try namespaces.Registry.init(a, FjFigureCapture.namespace); defer ns.deinit();
+    const source = try FjFigureCapture.source(&ns);
+    var registry = try FjFigureCapture.load(a, &ns, FjFigureCapture.projection, FjFigureCapture.raw, FjFigureCapture.site, source);
+    defer registry.deinit();
+    var arena = std.heap.ArenaAllocator.init(a); defer arena.deinit();
+    const temp = arena.allocator();
+    var lines = std.mem.splitScalar(u8, FjFigureCapture.projection, '\n');
+    _ = lines.next() orelse return error.MissingHeader;
+    var eligible: usize = 0; var missing: usize = 0; var unsupported: usize = 0;
+    while (lines.next()) |line| {
+        if (line.len == 0) continue;
+        const fact = try std.json.parseFromSliceLeaky(FileFact, temp, line, .{});
+        const width = @min(@as(u32, 250), fact.original_width);
+        const resolved = try Registry.resolveWriter(&registry, temp, fact.requested_file, .thumbnail, if (width == 0) 1 else width, null);
+        switch (fact.state) {
+            .tiff_default_page => return error.UnexpectedTiffInFijianCapture,
+            .eligible => {
+                eligible += 1;
+                if (resolved == null) std.debug.print("FJ_UNRESOLVED_ELIGIBLE file={s} mime={s} axes={d}x{d}\n", .{fact.requested_file, fact.mime, fact.original_width, fact.original_height});
+                try std.testing.expectEqual(@as(?types.FigureSizingPolicy, .requested_fit), resolved);
+            },
+            .missing => { missing += 1; try std.testing.expect(try Registry.isMissingFile(&registry, temp, fact.requested_file)); try std.testing.expect(resolved == null); },
+            .unsupported => { unsupported += 1; try std.testing.expect(resolved == null); try std.testing.expect(!try Registry.isMissingFile(&registry, temp, fact.requested_file)); },
+        }
+    }
+    std.debug.print("FJ_FIGURE_REPLAY eligible={d} missing={d} unsupported={d} core={s}\n", .{eligible, missing, unsupported, source.core.?});
+    try std.testing.expectEqual(@as(usize, 199), eligible);
+    try std.testing.expectEqual(@as(usize, 3), missing);
+    try std.testing.expectEqual(@as(usize, 21), unsupported);
+    try std.testing.expect(try Registry.resolveWriter(&registry, temp, "not-a-captured-file.png", .thumbnail, 250, null) == null);
+}
+
+const FjFigureMutation = struct {
+    fn header(a: A, bytes: []const u8, key: []const u8, value: Value) ![]const u8 {
+        const end = std.mem.indexOfScalar(u8, bytes, '\n') orelse return error.MissingHeader;
+        var object = try std.json.parseFromSliceLeaky(Value, a, bytes[0..end], .{});
+        try object.object.put(a, key, value);
+        return std.mem.concat(a, u8, &.{try std.json.Stringify.valueAlloc(a, object, .{}), bytes[end..]});
+    }
+    fn refused(a: A, ns: *const namespaces.Registry, p: []const u8, r: []const u8, source_binding: DefaultsSource) !void {
+        try std.testing.expectError(invalid, FjFigureCapture.load(a, ns, p, r, FjFigureCapture.site, source_binding));
+    }
+    fn plainRaw(a: A, mixed: bool) ![]const u8 {
+        var lines = std.mem.splitScalar(u8, FjFigureCapture.raw, '\n');
+        var h = try std.json.parseFromSliceLeaky(Value, a, lines.next().?, .{});
+        _ = h.object.swapRemove("record_encoding");
+        var out: std.ArrayList(u8) = .empty;
+        try StreamTestSource.append(a, &out, h);
+        var index: usize = 0;
+        while (lines.next()) |line| {
+            if (line.len == 0) continue;
+            var batch = try rawStreamRecordValue(a, line, true);
+            if (mixed and index == 1) {
+                const before = try string(batch, "response");
+                const changed = try std.mem.replaceOwned(u8, a, before, fj_current_core, id_current_core);
+                try std.testing.expect(!equal(before, changed));
+                try batch.object.put(a, "response", .{ .string = changed });
+            }
+            try StreamTestSource.append(a, &out, batch);
+            index += 1;
+        }
+        try std.testing.expectEqual(@as(usize, 5), index);
+        return out.toOwnedSlice(a);
+    }
+    fn reseal(a: A, raw: []const u8) ![]const u8 {
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(raw, &digest, .{});
+        const hex = try a.dupe(u8, &std.fmt.bytesToHex(digest, .lower));
+        const p = try header(a, FjFigureCapture.projection, "raw_sha256", .{ .string = hex });
+        return header(a, p, "raw_bytes", .{ .integer = @intCast(raw.len) });
+    }
+};
+
+test "Fijian full SQL Figure refuses incomplete supplemental and borrowed identity inputs" {
+    const a = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(a); defer arena.deinit(); const temp = arena.allocator();
+    var ns = try namespaces.Registry.init(a, FjFigureCapture.namespace); defer ns.deinit();
+    const binding = try FjFigureCapture.source(&ns);
+    for ([_]i64{0, 222, 224}) |count| try FjFigureMutation.refused(a, &ns,
+        try FjFigureMutation.header(temp, FjFigureCapture.projection, "records_count", .{ .integer = count }), FjFigureCapture.raw, binding);
+    for ([_]struct { key: []const u8, value: Value }{
+        .{ .key = "base_batches", .value = .{ .integer = 0 } },
+        .{ .key = "observed_batches", .value = .{ .integer = 1 } },
+        .{ .key = "replay_contract", .value = .{ .string = "wikidict.figure-files-replay.v5" } },
+        .{ .key = "core_revision", .value = .{ .string = id_current_core } },
+        .{ .key = "wiki", .value = .{ .string = "idwiktionary" } },
+        .{ .key = "content_language", .value = .{ .string = "id" } },
+    }) |change| try FjFigureMutation.refused(a, &ns,
+        try FjFigureMutation.header(temp, FjFigureCapture.projection, change.key, change.value), FjFigureCapture.raw, binding);
+    try FjFigureMutation.refused(a, &ns, FjFigureCapture.projection, FjFigureCapture.raw, .{ .core = id_current_core, .sha256 = binding.sha256 });
+    try FjFigureMutation.refused(a, &ns, FjFigureCapture.projection, FjFigureCapture.raw, .{ .core = fj_current_core });
+    var wrong_digest = binding.sha256.?; wrong_digest[0] ^= 1;
+    try FjFigureMutation.refused(a, &ns, FjFigureCapture.projection, FjFigureCapture.raw, .{ .core = fj_current_core, .sha256 = wrong_digest });
+    ns.source_sha256[0] ^= 1;
+    try FjFigureMutation.refused(a, &ns, FjFigureCapture.projection, FjFigureCapture.raw, binding);
+}
+
+test "Fijian full SQL Figure refuses title reordering duplication and raw corruption" {
+    const a = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(a); defer arena.deinit(); const temp = arena.allocator();
+    var ns = try namespaces.Registry.init(a, FjFigureCapture.namespace); defer ns.deinit();
+    const binding = try FjFigureCapture.source(&ns);
+    var lines = std.mem.splitScalar(u8, FjFigureCapture.projection, '\n');
+    const h = lines.next().?; const first = lines.next().?; const second = lines.next().?;
+    const rest = FjFigureCapture.projection[h.len + first.len + second.len + 3 ..];
+    const reordered = try std.mem.concat(temp, u8, &.{h, "\n", second, "\n", first, "\n", rest});
+    try FjFigureMutation.refused(a, &ns, reordered, FjFigureCapture.raw, binding);
+    const duplicate = try std.mem.concat(temp, u8, &.{h, "\n", first, "\n", first, "\n", rest});
+    try FjFigureMutation.refused(a, &ns, duplicate, FjFigureCapture.raw, binding);
+    const truncated = FjFigureCapture.raw[0 .. FjFigureCapture.raw.len - 17];
+    try FjFigureMutation.refused(a, &ns, FjFigureCapture.projection, truncated, binding);
+}
+
+test "Fijian full SQL Figure retains exact profile and complete media registration set" {
+    const a = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(a); defer arena.deinit(); const temp = arena.allocator();
+    var ns = try namespaces.Registry.init(a, FjFigureCapture.namespace); defer ns.deinit();
+    const binding = try FjFigureCapture.source(&ns);
+    const tuple = mediaVariant(fj_current_core).?;
+    try std.testing.expect(mediaSetAccepted(fj_current_core, tuple));
+    try std.testing.expect(!mediaSetAccepted(fj_current_core, mediaVariant(id_current_core).?));
+    for (0..tuple.len) |i| {
+        var changed = tuple; changed[i] = media_extensions[i][1];
+        try std.testing.expect(!mediaSetAccepted(fj_current_core, changed));
+    }
+    try std.testing.expect(!acceptedResponseCore(fj_current_core, true));
+    try std.testing.expect(SqlFileEdition.select(fj_current_core, "idwiktionary") == null);
+    try std.testing.expect(SqlFileEdition.select(id_current_core, "fjwiktionary") == null);
+    for ([_][2][]const u8{
+        .{"ff7c3b173e23b949a6235e21e2f7958940a3a3b6eec0c12e43d23da00856c5a3", "b179a762c5869e55c251998201f07ffb6b1e4331adaa9b02340903a91630ad0b"},
+        .{"8caa27997faf3780e0a4e5968a7c11b79b9d497ddc39fab4eddffafea880dcb0", "39e50380e08c90c98551aed4002aaa49eebe26b2cc0a012a30258fa9c267868e"},
+        .{"0d2bbd9a1280af0737d120ebbab18e794683ec3ab36d22c22e81ecdf902dd6fc", "3647c50813dac435030750cbc1805222bff5d5b4f797df03d5b3212bff8dffea"},
+        .{"0576cdf9e81728d8980d2f841faeb27f37eab25307194d5c801f3bd94ee9b093", "772087505e58bce76966aacf01031d596b63aff9d6b5b3872dfec0dab602096e"},
+        .{"f0249d3edd22bc57468000a39959d2dfc959dc4e", "8d9c271fb65e04e13a16acc5d5ed7da1cc51accc"},
+    }) |pair| {
+        const changed = try std.mem.replaceOwned(u8, temp, FjFigureCapture.projection, pair[0], pair[1]);
+        try std.testing.expect(!equal(changed, FjFigureCapture.projection));
+        try FjFigureMutation.refused(a, &ns, changed, FjFigureCapture.raw, binding);
+    }
+}
+
+test "Fijian full SQL Figure rejects resealed mixed core batch after valid plain replay" {
+    const a = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(a); defer arena.deinit(); const temp = arena.allocator();
+    var ns = try namespaces.Registry.init(a, FjFigureCapture.namespace); defer ns.deinit();
+    const binding = try FjFigureCapture.source(&ns);
+    const plain = try FjFigureMutation.plainRaw(temp, false);
+    const projection = try FjFigureMutation.reseal(temp, plain);
+    var accepted = try FjFigureCapture.load(a, &ns, projection, plain, FjFigureCapture.site, binding);
+    accepted.deinit();
+    const changed = try FjFigureMutation.plainRaw(temp, true);
+    const changed_projection = try FjFigureMutation.reseal(temp, changed);
+    try FjFigureMutation.refused(a, &ns, changed_projection, changed, binding);
 }
