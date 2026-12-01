@@ -30,6 +30,9 @@
 .compiled-table-float{max-width:100%;padding:0}
 .block.compiled-aligned-block{display:block}
 .block.compiled-aligned-block>.body{display:block;width:100%}
+/* Keep custom list labels with plain aligned text; native markers have no prefix. */
+.block.list_item.compiled-aligned-block:has(> .prefix + span.body)>.prefix{display:inline-block;margin-inline-end:10px}
+.block.list_item.compiled-aligned-block:has(> .prefix + span.body)>.body{display:inline;width:auto}
 
 .compiled-table-float:dir(ltr){--compiled-float-inline-margin:var(--compiled-float-left)}
 .compiled-table-float:dir(rtl){--compiled-float-inline-margin:var(--compiled-float-right)}
