@@ -1,3 +1,4 @@
+import {verifyMissingFigure} from './missing-figure-controls.mjs';
 // Proposed normal-package Playwright controls; no live network, no new runner.
 import {chromium} from 'playwright';
 import {build} from 'esbuild';
@@ -9,6 +10,15 @@ const media=await build({entryPoints:[new URL('./media.js',import.meta.url).path
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM||'/opt/brave-bin/brave',headless:true,args:['--no-sandbox']});
 try{
  const page=await browser.newPage();await page.route('**/*',r=>r.abort());await page.setContent('<main></main>');await page.addScriptTag({content:renderer.outputFiles[0].text});await page.addScriptTag({content:media.outputFiles[0].text});
+ if(process.argv.includes('--missing-figure-only')||process.argv.length===2){
+   const missingPage=await browser.newPage();
+   try{
+     await missingPage.route('**/*',route=>route.abort());
+     await missingPage.setContent('<main></main>');
+     await missingPage.addScriptTag({content:renderer.outputFiles[0].text});
+     await verifyMissingFigure(missingPage);
+   }finally{await missingPage.close();}
+ }
  if(process.argv.includes('--description-body-only')||process.argv.length===2){
    const bodyPage=await browser.newPage();
    try{await verifyPhonos(bodyPage,renderer.outputFiles[0].text,new URL('../../android/app/src/androidTest/assets/babua/description-body.wikblb.xz',import.meta.url),undefined,true);}
@@ -34,7 +44,7 @@ try{
      await verifyIntrinsicRaster(rasterPage);
    }finally{await rasterPage.close();}
  }
- if(!process.argv.includes('--inline-phonos-only')&&!process.argv.includes('--intrinsic-raster-only')&&!process.argv.includes('--phonos-only')&&!process.argv.includes('--description-body-only')){
+ if(!process.argv.includes('--missing-figure-only')&&!process.argv.includes('--inline-phonos-only')&&!process.argv.includes('--intrinsic-raster-only')&&!process.argv.includes('--phonos-only')&&!process.argv.includes('--description-body-only')){
  const names = await page.evaluate(() => {
    const main = document.querySelector('main');
    const action = {kind:'link',target:'File:Sugar-485057.jpg',text:' ',trail:''};
