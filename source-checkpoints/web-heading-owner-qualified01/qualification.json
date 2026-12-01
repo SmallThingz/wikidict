@@ -1,0 +1,1739 @@
+{
+  "candidate_patch": {
+    "bytes": 5904,
+    "sha256": "a251037401df3ee51fb8dc7877d7dc47257e482fcf5180a15b4a7b5e3bd42b57"
+  },
+  "command": [
+    "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3.12",
+    "-I",
+    "-S",
+    "-B",
+    "-X",
+    "wikidict_prepared_source=1",
+    "-X",
+    "pycache_prefix=/workspace/wikidict/.tmp/parent-web-heading-owner02/empty-bytecode",
+    "/workspace/wikidict/.tmp/parent-web-heading-owner02/run.py",
+    "--launch",
+    "<this-manifest-sha256>"
+  ],
+  "files": {
+    "desktop/web/heading-content-destination.browser.test.mjs": {
+      "post": {
+        "bytes": 7057,
+        "sha256": "36fb6810978c882331d971190e243c8205af176f62b8104214916720512579e3"
+      },
+      "pre": [
+        2852,
+        "0e1cea5d927f4c75569a905baede59dc6a5a754de05fe815d65182888189be35"
+      ]
+    },
+    "desktop/web/renderer.js": {
+      "post": {
+        "bytes": 130345,
+        "sha256": "e8f041d9d464fe2168b0ecb67c235fda86d7d6a4d154bf8afce80209dd74eff2"
+      },
+      "pre": [
+        130323,
+        "ccb1ffec24bd8a7c7ae1633fd77a058df604beab652d425f5153ac5d1242cb0f"
+      ]
+    }
+  },
+  "first_attempt": "Preserved expected baseline failure and fixed-control failure caused by empty DOM trail nodes. Product unchanged in final attempt; control ignores only empty strings. All cleanup succeeded.",
+  "inverse_patch": {
+    "bytes": 5904,
+    "sha256": "16c87ad050fe6aca60a68f6b330270bb59b73ec1ced97d4ae58f1552cd883a08"
+  },
+  "manifest": {
+    "bytes": 121191,
+    "sha256": "ddc6e3a7b24d7e8ba7d270496e8467df3755fdfd2e0e9bffc5d3099d16a27372"
+  },
+  "post_controller_observation": {
+    "empty_bytecode_empty": true,
+    "lock_identity": [
+      27,
+      150677
+    ],
+    "lock_reacquired_and_returned": true,
+    "private_ram_empty": true
+  },
+  "profile": {
+    "cpus": 1,
+    "hard_ram": 201326592,
+    "node_seconds": 150,
+    "open_files": 1024,
+    "own_growth": 1048576,
+    "peer_growth": 8388608,
+    "pss": 1073741824,
+    "queue_seconds": 60,
+    "reserve": 536870912,
+    "source_cap": 16777216,
+    "stage_seconds": 180,
+    "tasks": 176,
+    "tmpfs": 134217728,
+    "total_seconds": 480
+  },
+  "receipts": {
+    "parent-web-heading-owner01": {
+      "admission.json": {
+        "pin": {
+          "bytes": 553,
+          "sha256": "acf4ca49ecf766cae0925241eb1a9a542aadc5f376bfe8992aa5893129566190"
+        },
+        "value": {
+          "controller_pid": 2065678,
+          "lock_held": true,
+          "manifest_sha256": "4871917577c4c41233d1f91efe2cdbcbf22555172e4c8eb16f918d530c04118d",
+          "profile": {
+            "cpus": 1,
+            "hard_ram": 201326592,
+            "node_seconds": 150,
+            "open_files": 1024,
+            "own_growth": 1048576,
+            "peer_growth": 8388608,
+            "pss": 1073741824,
+            "queue_seconds": 60,
+            "reserve": 536870912,
+            "source_cap": 16777216,
+            "stage_seconds": 180,
+            "tasks": 176,
+            "tmpfs": 134217728,
+            "total_seconds": 480
+          },
+          "sample": {
+            "cpus": [
+              0,
+              1,
+              2
+            ],
+            "disk": 547053568,
+            "host": 8960278528,
+            "memory": 6354452480,
+            "psi": null,
+            "tasks": null
+          }
+        }
+      },
+      "closure-baseline.json": {
+        "pin": {
+          "bytes": 248,
+          "sha256": "bf87bce0b9f4dd8e1ac55560704aef946dfe7ae9c924d5f8335dd79ccced08f8"
+        },
+        "value": {
+          "errors": [],
+          "handles": [
+            {
+              "exit": 0,
+              "pid": 2065681,
+              "start": 59362966
+            },
+            {
+              "exit": 0,
+              "pid": 2065682,
+              "start": 59362984
+            }
+          ],
+          "no_launch": false,
+          "proved": true,
+          "provider_cleanup_complete": true,
+          "returned_handles_reaped": true,
+          "tree_empty": true
+        }
+      },
+      "closure-fixed.json": {
+        "pin": {
+          "bytes": 248,
+          "sha256": "503f50952ca0320c2fcd6bcc8d1a5152456c82bf381e2f40ad06672f4b36289d"
+        },
+        "value": {
+          "errors": [],
+          "handles": [
+            {
+              "exit": 0,
+              "pid": 2065829,
+              "start": 59363685
+            },
+            {
+              "exit": 0,
+              "pid": 2065830,
+              "start": 59363702
+            }
+          ],
+          "no_launch": false,
+          "proved": true,
+          "provider_cleanup_complete": true,
+          "returned_handles_reaped": true,
+          "tree_empty": true
+        }
+      },
+      "guard-baseline-guardian.json": {
+        "pin": {
+          "bytes": 199,
+          "sha256": "34cc89081a8607f8310d5ba684f6f36d32792c87141a88d9501f6b005e3ebea4"
+        },
+        "value": {
+          "guardian_pid": 2065681,
+          "reason": "normal_done",
+          "root_pid": 2065682,
+          "root_start": 59362984,
+          "status": "disarmed",
+          "supervisor_pid": 2065678,
+          "supervisor_start": 59362847,
+          "tracked_processes": 9
+        }
+      },
+      "guard-baseline.json": {
+        "pin": {
+          "bytes": 4882,
+          "sha256": "aab42fcb3f0cb2a9547f93c5e7b32a4234b87f8906c77a72a3adb125571151f1"
+        },
+        "value": {
+          "address_space_limit_bytes": "unlimited",
+          "admission_refused": false,
+          "aggregate_limit": "sampled best effort, not kernel hard cap",
+          "child_exit_status": 0,
+          "child_nice": 0,
+          "child_pid": 2065682,
+          "child_start_time_ticks": 59362984,
+          "cleanup_complete": true,
+          "cleanup_scope": "watchdog_owned_processes",
+          "cpus": [
+            0
+          ],
+          "deadline_monotonic": 593809.662177526,
+          "disk_floor_bytes": 536870912,
+          "disk_limit": "sampled free-space reserve; expansion and concurrent writes are not bounded",
+          "disk_sample_interval_seconds": 0.2,
+          "disk_space": [
+            {
+              "available_bytes": 547033088,
+              "device": 27,
+              "minimum_available_bytes": 547033088,
+              "path": "/workspace/wikidict"
+            }
+          ],
+          "elapsed_seconds": 6.69449248991441,
+          "expected_child_nice": 0,
+          "guardian_cpu": 0,
+          "guardian_exit_status": 0,
+          "guardian_pid": 2065681,
+          "guardian_report": "/workspace/wikidict/.tmp/parent-web-heading-owner01/guard-baseline-guardian.json",
+          "guardian_start_time_ticks": 59362966,
+          "inherited_nice": 0,
+          "last_pss_sample_elapsed_seconds": 5.674925314961001,
+          "last_pss_sample_trigger": "new_owned_identity",
+          "max_cpus": 1,
+          "max_open_files": 1024,
+          "max_tasks": 176,
+          "memory_limit_bytes": 1073741824,
+          "memory_sampling_policy": "periodic PSS plus immediate new-owned-identity sample; no hard cap or unchanged detection latency",
+          "memory_swap_accounting": "existing resident PSS arithmetic; swap exclusion unchanged",
+          "mode": "watchdog",
+          "ownership_sample_interval_seconds": 0.2,
+          "peak_child_pss_bytes": 382082048,
+          "peak_pss_bytes": 415698944,
+          "peak_pss_observation": {
+            "elapsed_seconds": 5.675298364949413,
+            "processes": [
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065678,
+                "pid": 2065682,
+                "pss_bytes": 358400,
+                "role": "child_tree",
+                "rss_bytes": 1048576,
+                "start_time_ticks": 59362984,
+                "tasks": 1
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065682,
+                "pid": 2065683,
+                "pss_bytes": 31725568,
+                "role": "child_tree",
+                "rss_bytes": 35082240,
+                "start_time_ticks": 59363131,
+                "tasks": 1
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065683,
+                "pid": 2065684,
+                "pss_bytes": 115615744,
+                "role": "child_tree",
+                "rss_bytes": 117383168,
+                "start_time_ticks": 59363313,
+                "tasks": 11
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065684,
+                "pid": 2065696,
+                "pss_bytes": 87744512,
+                "role": "child_tree",
+                "rss_bytes": 126808064,
+                "start_time_ticks": 59363389,
+                "tasks": 30
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065678,
+                "pid": 2065698,
+                "pss_bytes": 871424,
+                "role": "child_tree",
+                "rss_bytes": 1966080,
+                "start_time_ticks": 59363398,
+                "tasks": 2
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065696,
+                "pid": 2065700,
+                "pss_bytes": 16281600,
+                "role": "child_tree",
+                "rss_bytes": 52166656,
+                "start_time_ticks": 59363398,
+                "tasks": 1
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065696,
+                "pid": 2065701,
+                "pss_bytes": 11763712,
+                "role": "child_tree",
+                "rss_bytes": 52166656,
+                "start_time_ticks": 59363398,
+                "tasks": 1
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065678,
+                "pid": 2065703,
+                "pss_bytes": 710656,
+                "role": "child_tree",
+                "rss_bytes": 1572864,
+                "start_time_ticks": 59363399,
+                "tasks": 1
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065700,
+                "pid": 2065726,
+                "pss_bytes": 25493504,
+                "role": "child_tree",
+                "rss_bytes": 40931328,
+                "start_time_ticks": 59363459,
+                "tasks": 15
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065696,
+                "pid": 2065728,
+                "pss_bytes": 28798976,
+                "role": "child_tree",
+                "rss_bytes": 61865984,
+                "start_time_ticks": 59363461,
+                "tasks": 12
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065701,
+                "pid": 2065737,
+                "pss_bytes": 5932032,
+                "role": "child_tree",
+                "rss_bytes": 22958080,
+                "start_time_ticks": 59363471,
+                "tasks": 10
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065701,
+                "pid": 2065777,
+                "pss_bytes": 26755072,
+                "role": "child_tree",
+                "rss_bytes": 54935552,
+                "start_time_ticks": 59363495,
+                "tasks": 13
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065701,
+                "pid": 2065797,
+                "pss_bytes": 12477440,
+                "role": "child_tree",
+                "rss_bytes": 35442688,
+                "start_time_ticks": 59363505,
+                "tasks": 11
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065701,
+                "pid": 2065798,
+                "pss_bytes": 17553408,
+                "role": "child_tree",
+                "rss_bytes": 43655168,
+                "start_time_ticks": 59363505,
+                "tasks": 11
+              },
+              {
+                "accounting": "smaps_rollup",
+                "pid": 2065678,
+                "pss_bytes": 18584576,
+                "role": "supervisor",
+                "rss_bytes": 22130688,
+                "start_time_ticks": 59362847,
+                "tasks": 1
+              },
+              {
+                "accounting": "smaps_rollup",
+                "pid": 2065681,
+                "pss_bytes": 15032320,
+                "role": "guardian",
+                "rss_bytes": 18530304,
+                "start_time_ticks": 59362966,
+                "tasks": 1
+              }
+            ],
+            "pss_bytes": 415698944,
+            "rss_bytes": 688644096,
+            "sample_finished_unix": 1796099561.2296653,
+            "sequential_sample": true,
+            "tasks": 122
+          },
+          "peak_rss_bytes": 732934144,
+          "peak_tasks": 125,
+          "peak_watchdog_overhead_pss_bytes": 34863104,
+          "pss_sample_age_seconds": 0.8999956330517307,
+          "pss_sample_interval_seconds": 1.0,
+          "pss_samples": 8,
+          "requested_child_nice": null,
+          "requested_max_open_files": 1024,
+          "runtime_started": true,
+          "termination_reason": "child_exit",
+          "wall_seconds": 180
+        }
+      },
+      "guard-fixed-guardian.json": {
+        "pin": {
+          "bytes": 199,
+          "sha256": "77f1d37927b271c2598777783914d5bd35807aca48f39292b5d2168ee3c9e373"
+        },
+        "value": {
+          "guardian_pid": 2065829,
+          "reason": "normal_done",
+          "root_pid": 2065830,
+          "root_start": 59363702,
+          "status": "disarmed",
+          "supervisor_pid": 2065678,
+          "supervisor_start": 59362847,
+          "tracked_processes": 6
+        }
+      },
+      "guard-fixed.json": {
+        "pin": {
+          "bytes": 4872,
+          "sha256": "a91f893ffa4ae3f81f634b281ec72d03b6154ffbd76dfb5c9d071a6704275335"
+        },
+        "value": {
+          "address_space_limit_bytes": "unlimited",
+          "admission_refused": false,
+          "aggregate_limit": "sampled best effort, not kernel hard cap",
+          "child_exit_status": 0,
+          "child_nice": 0,
+          "child_pid": 2065830,
+          "child_start_time_ticks": 59363702,
+          "cleanup_complete": true,
+          "cleanup_scope": "watchdog_owned_processes",
+          "cpus": [
+            0
+          ],
+          "deadline_monotonic": 593816.851400596,
+          "disk_floor_bytes": 536870912,
+          "disk_limit": "sampled free-space reserve; expansion and concurrent writes are not bounded",
+          "disk_sample_interval_seconds": 0.2,
+          "disk_space": [
+            {
+              "available_bytes": 547012608,
+              "device": 27,
+              "minimum_available_bytes": 547012608,
+              "path": "/workspace/wikidict"
+            }
+          ],
+          "elapsed_seconds": 5.8828010350698605,
+          "expected_child_nice": 0,
+          "guardian_cpu": 0,
+          "guardian_exit_status": 0,
+          "guardian_pid": 2065829,
+          "guardian_report": "/workspace/wikidict/.tmp/parent-web-heading-owner01/guard-fixed-guardian.json",
+          "guardian_start_time_ticks": 59363685,
+          "inherited_nice": 0,
+          "last_pss_sample_elapsed_seconds": 5.75706303701736,
+          "last_pss_sample_trigger": "interval",
+          "max_cpus": 1,
+          "max_open_files": 1024,
+          "max_tasks": 176,
+          "memory_limit_bytes": 1073741824,
+          "memory_sampling_policy": "periodic PSS plus immediate new-owned-identity sample; no hard cap or unchanged detection latency",
+          "memory_swap_accounting": "existing resident PSS arithmetic; swap exclusion unchanged",
+          "mode": "watchdog",
+          "ownership_sample_interval_seconds": 0.2,
+          "peak_child_pss_bytes": 366916608,
+          "peak_pss_bytes": 400542720,
+          "peak_pss_observation": {
+            "elapsed_seconds": 4.791028728010133,
+            "processes": [
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065678,
+                "pid": 2065830,
+                "pss_bytes": 362496,
+                "role": "child_tree",
+                "rss_bytes": 1048576,
+                "start_time_ticks": 59363702,
+                "tasks": 1
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065830,
+                "pid": 2065831,
+                "pss_bytes": 31770624,
+                "role": "child_tree",
+                "rss_bytes": 35127296,
+                "start_time_ticks": 59363841,
+                "tasks": 1
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065831,
+                "pid": 2065832,
+                "pss_bytes": 117639168,
+                "role": "child_tree",
+                "rss_bytes": 119406592,
+                "start_time_ticks": 59364005,
+                "tasks": 11
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065832,
+                "pid": 2065844,
+                "pss_bytes": 84249600,
+                "role": "child_tree",
+                "rss_bytes": 122023936,
+                "start_time_ticks": 59364057,
+                "tasks": 34
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065678,
+                "pid": 2065846,
+                "pss_bytes": 867328,
+                "role": "child_tree",
+                "rss_bytes": 1966080,
+                "start_time_ticks": 59364062,
+                "tasks": 2
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065844,
+                "pid": 2065849,
+                "pss_bytes": 16301056,
+                "role": "child_tree",
+                "rss_bytes": 52166656,
+                "start_time_ticks": 59364063,
+                "tasks": 1
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065678,
+                "pid": 2065850,
+                "pss_bytes": 710656,
+                "role": "child_tree",
+                "rss_bytes": 1572864,
+                "start_time_ticks": 59364063,
+                "tasks": 1
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065844,
+                "pid": 2065851,
+                "pss_bytes": 11745280,
+                "role": "child_tree",
+                "rss_bytes": 52166656,
+                "start_time_ticks": 59364063,
+                "tasks": 1
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065849,
+                "pid": 2065877,
+                "pss_bytes": 25255936,
+                "role": "child_tree",
+                "rss_bytes": 40517632,
+                "start_time_ticks": 59364109,
+                "tasks": 15
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065844,
+                "pid": 2065880,
+                "pss_bytes": 28889088,
+                "role": "child_tree",
+                "rss_bytes": 61734912,
+                "start_time_ticks": 59364110,
+                "tasks": 11
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065851,
+                "pid": 2065893,
+                "pss_bytes": 5945344,
+                "role": "child_tree",
+                "rss_bytes": 22958080,
+                "start_time_ticks": 59364120,
+                "tasks": 10
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065851,
+                "pid": 2065921,
+                "pss_bytes": 22173696,
+                "role": "child_tree",
+                "rss_bytes": 44068864,
+                "start_time_ticks": 59364133,
+                "tasks": 11
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065851,
+                "pid": 2065932,
+                "pss_bytes": 10584064,
+                "role": "child_tree",
+                "rss_bytes": 28975104,
+                "start_time_ticks": 59364143,
+                "tasks": 9
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2065851,
+                "pid": 2065933,
+                "pss_bytes": 10422272,
+                "role": "child_tree",
+                "rss_bytes": 28286976,
+                "start_time_ticks": 59364145,
+                "tasks": 9
+              },
+              {
+                "accounting": "smaps_rollup",
+                "pid": 2065678,
+                "pss_bytes": 18613248,
+                "role": "supervisor",
+                "rss_bytes": 22159360,
+                "start_time_ticks": 59362847,
+                "tasks": 1
+              },
+              {
+                "accounting": "smaps_rollup",
+                "pid": 2065829,
+                "pss_bytes": 15012864,
+                "role": "guardian",
+                "rss_bytes": 18509824,
+                "start_time_ticks": 59363685,
+                "tasks": 1
+              }
+            ],
+            "pss_bytes": 400542720,
+            "rss_bytes": 652689408,
+            "sample_finished_unix": 1796099567.5346165,
+            "sequential_sample": true,
+            "tasks": 119
+          },
+          "peak_rss_bytes": 729186304,
+          "peak_tasks": 127,
+          "peak_watchdog_overhead_pss_bytes": 34885632,
+          "pss_sample_age_seconds": 0.0002239299938082695,
+          "pss_sample_interval_seconds": 1.0,
+          "pss_samples": 10,
+          "requested_child_nice": null,
+          "requested_max_open_files": 1024,
+          "runtime_started": true,
+          "termination_reason": "child_exit",
+          "wall_seconds": 180
+        }
+      },
+      "release.json": {
+        "pin": {
+          "bytes": 195,
+          "sha256": "68e1c800b4e7918ed0a216cea1fe96c92f263988da9b88132b5bce7afbd6ef40"
+        },
+        "value": {
+          "admission_clearance": true,
+          "closed": true,
+          "deadline_met": true,
+          "errors": [],
+          "passed": false,
+          "physical_lock_released": true,
+          "status": "CLOSED",
+          "unlock_attempted": true,
+          "unlocked": true
+        }
+      },
+      "result-baseline.json": {
+        "pin": {
+          "bytes": 745,
+          "sha256": "9a101dd68c10f4b12e959b27f3dac7ea3a51b0065c2b4e3d570fb949ce0eb1ee"
+        },
+        "value": {
+          "errors": [],
+          "exit": 1,
+          "log": "node:internal/modules/run_main:107\n    triggerUncaughtException(\n    ^\n\nAssertionError [ERR_ASSERTION]: whitespace-only\n\n'' !== ' \\t'\n\n    at verifyCompleteHeadingRuns (file:///workspace/wikidict/desktop/web/heading-content-destination.browser.test.mjs:60:12)\n    at async file:///workspace/wikidict/desktop/web/heading-content-destination.browser.test.mjs:97:3 {\n  generatedMessage: false,\n  code: 'ERR_ASSERTION',\n  actual: '',\n  expected: ' \\t',\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v24.22.3\n",
+          "log_bytes": 513,
+          "log_complete": true,
+          "log_sha256": "cc22ba6c3f4ffe13b46a1e8737e259684eeeb761f8b434d579f33171009f8757",
+          "mode": "baseline",
+          "pid": 2065684,
+          "reaped": true
+        }
+      },
+      "result-fixed.json": {
+        "pin": {
+          "bytes": 799,
+          "sha256": "222b412a1dd454f490c2803860cd9129da1adf7731f6f0472d2ee65dab297c4b"
+        },
+        "value": {
+          "errors": [],
+          "exit": 1,
+          "log": "node:internal/modules/run_main:107\n    triggerUncaughtException(\n    ^\n\nAssertionError [ERR_ASSERTION]: whitespace-only\n+ actual - expected\n\n  [\n    ' \\t',\n+   ''\n  ]\n\n    at verifyCompleteHeadingRuns (file:///workspace/wikidict/desktop/web/heading-content-destination.browser.test.mjs:61:12)\n    at async file:///workspace/wikidict/desktop/web/heading-content-destination.browser.test.mjs:97:3 {\n  generatedMessage: false,\n  code: 'ERR_ASSERTION',\n  actual: [ ' \\t', '' ],\n  expected: [ ' \\t' ],\n  operator: 'deepStrictEqual',\n  diff: 'simple'\n}\n\nNode.js v24.22.3\n",
+          "log_bytes": 565,
+          "log_complete": true,
+          "log_sha256": "8def1d7576d8afbe0c508fab56fc22c916f1c4cb277b44b21176836e9c1c6d60",
+          "mode": "fixed",
+          "pid": 2065832,
+          "reaped": true
+        }
+      },
+      "terminal.json": {
+        "pin": {
+          "bytes": 1312,
+          "sha256": "d7c7a1c0403b9dc0420c662b23b6c07332131f4819daf8a7f1607cead04e5360"
+        },
+        "value": {
+          "errors": [
+            {
+              "message": "{'errors': [], 'exit': 1, 'log': \"node:internal/modules/run_main:107\\n    triggerUncaughtException(\\n    ^\\n\\nAssertionError [ERR_ASSERTION]: whitespace-only\\n+ actual - expected\\n\\n  [\\n    ' \\\\t',\\n+   ''\\n  ]\\n\\n    at verifyCompleteHeadingRuns (file:///workspace/wikidict/desktop/web/heading-content-destination.browser.test.mjs:61:12)\\n    at async file:///workspace/wikidict/desktop/web/heading-content-destination.browser.test.mjs:97:3 {\\n  generatedMessage: false,\\n  code: 'ERR_ASSERTION',\\n  actual: [ ' \\\\t', '' ],\\n  expected: [ ' \\\\t' ],\\n  operator: 'deepStrictEqual',\\n  diff: 'simple'\\n}\\n\\nNode.js v24.22.3\\n\", 'log_bytes': 565, 'log_complete': True, 'log_sha256': '8def1d7576d8afbe0c508fab56fc22c916f1c4cb277b44b21176836e9c1c6d60', 'mode': 'fixed', 'pid': 2065832, 'reaped': True}",
+              "type": "AssertionError"
+            }
+          ],
+          "passed": false,
+          "process_closure_proved": true,
+          "stages": [
+            {
+              "child_exit_status": 0,
+              "cleanup_complete": true,
+              "failure": null,
+              "guard_exit": 0,
+              "guardian_exit_status": 0,
+              "mode": "baseline",
+              "returned_handles_reaped": true
+            },
+            {
+              "child_exit_status": 0,
+              "cleanup_complete": true,
+              "failure": null,
+              "guard_exit": 0,
+              "guardian_exit_status": 0,
+              "mode": "fixed",
+              "returned_handles_reaped": true
+            }
+          ],
+          "terminal_written_under_lock": true
+        }
+      }
+    },
+    "parent-web-heading-owner02": {
+      "admission.json": {
+        "pin": {
+          "bytes": 553,
+          "sha256": "b7dae43fedc1e28a721a9f4c46da110a1d9c4e1c82375aab1ef0e1f85a0f64e2"
+        },
+        "value": {
+          "controller_pid": 2066029,
+          "lock_held": true,
+          "manifest_sha256": "ddc6e3a7b24d7e8ba7d270496e8467df3755fdfd2e0e9bffc5d3099d16a27372",
+          "profile": {
+            "cpus": 1,
+            "hard_ram": 201326592,
+            "node_seconds": 150,
+            "open_files": 1024,
+            "own_growth": 1048576,
+            "peer_growth": 8388608,
+            "pss": 1073741824,
+            "queue_seconds": 60,
+            "reserve": 536870912,
+            "source_cap": 16777216,
+            "stage_seconds": 180,
+            "tasks": 176,
+            "tmpfs": 134217728,
+            "total_seconds": 480
+          },
+          "sample": {
+            "cpus": [
+              0,
+              1,
+              2
+            ],
+            "disk": 546816000,
+            "host": 8962920448,
+            "memory": 6353674240,
+            "psi": null,
+            "tasks": null
+          }
+        }
+      },
+      "closure-baseline.json": {
+        "pin": {
+          "bytes": 248,
+          "sha256": "714249c24c83ea6f5926341d639a9a5e585ff326a4ae61c556b76170436e263d"
+        },
+        "value": {
+          "errors": [],
+          "handles": [
+            {
+              "exit": 0,
+              "pid": 2066032,
+              "start": 59371020
+            },
+            {
+              "exit": 0,
+              "pid": 2066033,
+              "start": 59371039
+            }
+          ],
+          "no_launch": false,
+          "proved": true,
+          "provider_cleanup_complete": true,
+          "returned_handles_reaped": true,
+          "tree_empty": true
+        }
+      },
+      "closure-fixed.json": {
+        "pin": {
+          "bytes": 248,
+          "sha256": "a9ce30495807753892389f2cf5ce81714f172cb585d2eb8194e9afc659fa9234"
+        },
+        "value": {
+          "errors": [],
+          "handles": [
+            {
+              "exit": 0,
+              "pid": 2066167,
+              "start": 59371728
+            },
+            {
+              "exit": 0,
+              "pid": 2066168,
+              "start": 59371748
+            }
+          ],
+          "no_launch": false,
+          "proved": true,
+          "provider_cleanup_complete": true,
+          "returned_handles_reaped": true,
+          "tree_empty": true
+        }
+      },
+      "guard-baseline-guardian.json": {
+        "pin": {
+          "bytes": 199,
+          "sha256": "90f5284bd7cefb67b8fd8412d4c9111891b5800e29f1442cf9d0abf1d5ffc226"
+        },
+        "value": {
+          "guardian_pid": 2066032,
+          "reason": "normal_done",
+          "root_pid": 2066033,
+          "root_start": 59371039,
+          "status": "disarmed",
+          "supervisor_pid": 2066029,
+          "supervisor_start": 59370903,
+          "tracked_processes": 7
+        }
+      },
+      "guard-baseline.json": {
+        "pin": {
+          "bytes": 4877,
+          "sha256": "acf26a4fb3c487e856d394de3f4dfe48f741abb321dbc8dfcb1a6b25017042fe"
+        },
+        "value": {
+          "address_space_limit_bytes": "unlimited",
+          "admission_refused": false,
+          "aggregate_limit": "sampled best effort, not kernel hard cap",
+          "child_exit_status": 0,
+          "child_nice": 0,
+          "child_pid": 2066033,
+          "child_start_time_ticks": 59371039,
+          "cleanup_complete": true,
+          "cleanup_scope": "watchdog_owned_processes",
+          "cpus": [
+            0
+          ],
+          "deadline_monotonic": 593890.207594618,
+          "disk_floor_bytes": 536870912,
+          "disk_limit": "sampled free-space reserve; expansion and concurrent writes are not bounded",
+          "disk_sample_interval_seconds": 0.2,
+          "disk_space": [
+            {
+              "available_bytes": 546795520,
+              "device": 27,
+              "minimum_available_bytes": 546795520,
+              "path": "/workspace/wikidict"
+            }
+          ],
+          "elapsed_seconds": 6.5492381560616195,
+          "expected_child_nice": 0,
+          "guardian_cpu": 0,
+          "guardian_exit_status": 0,
+          "guardian_pid": 2066032,
+          "guardian_report": "/workspace/wikidict/.tmp/parent-web-heading-owner02/guard-baseline-guardian.json",
+          "guardian_start_time_ticks": 59371020,
+          "inherited_nice": 0,
+          "last_pss_sample_elapsed_seconds": 6.423217689036392,
+          "last_pss_sample_trigger": "interval",
+          "max_cpus": 1,
+          "max_open_files": 1024,
+          "max_tasks": 176,
+          "memory_limit_bytes": 1073741824,
+          "memory_sampling_policy": "periodic PSS plus immediate new-owned-identity sample; no hard cap or unchanged detection latency",
+          "memory_swap_accounting": "existing resident PSS arithmetic; swap exclusion unchanged",
+          "mode": "watchdog",
+          "ownership_sample_interval_seconds": 0.2,
+          "peak_child_pss_bytes": 392939520,
+          "peak_pss_bytes": 426466304,
+          "peak_pss_observation": {
+            "elapsed_seconds": 5.49224900000263,
+            "processes": [
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066029,
+                "pid": 2066033,
+                "pss_bytes": 358400,
+                "role": "child_tree",
+                "rss_bytes": 1048576,
+                "start_time_ticks": 59371039,
+                "tasks": 1
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066033,
+                "pid": 2066034,
+                "pss_bytes": 31729664,
+                "role": "child_tree",
+                "rss_bytes": 35086336,
+                "start_time_ticks": 59371180,
+                "tasks": 1
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066034,
+                "pid": 2066035,
+                "pss_bytes": 116852736,
+                "role": "child_tree",
+                "rss_bytes": 118595584,
+                "start_time_ticks": 59371354,
+                "tasks": 11
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066035,
+                "pid": 2066047,
+                "pss_bytes": 89671680,
+                "role": "child_tree",
+                "rss_bytes": 129769472,
+                "start_time_ticks": 59371424,
+                "tasks": 33
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066029,
+                "pid": 2066049,
+                "pss_bytes": 870400,
+                "role": "child_tree",
+                "rss_bytes": 1966080,
+                "start_time_ticks": 59371435,
+                "tasks": 2
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066047,
+                "pid": 2066051,
+                "pss_bytes": 16283648,
+                "role": "child_tree",
+                "rss_bytes": 52166656,
+                "start_time_ticks": 59371436,
+                "tasks": 1
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066047,
+                "pid": 2066052,
+                "pss_bytes": 11760640,
+                "role": "child_tree",
+                "rss_bytes": 52166656,
+                "start_time_ticks": 59371436,
+                "tasks": 1
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066029,
+                "pid": 2066054,
+                "pss_bytes": 706560,
+                "role": "child_tree",
+                "rss_bytes": 1572864,
+                "start_time_ticks": 59371437,
+                "tasks": 1
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066051,
+                "pid": 2066077,
+                "pss_bytes": 29796352,
+                "role": "child_tree",
+                "rss_bytes": 41107456,
+                "start_time_ticks": 59371493,
+                "tasks": 15
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066047,
+                "pid": 2066079,
+                "pss_bytes": 28818432,
+                "role": "child_tree",
+                "rss_bytes": 61890560,
+                "start_time_ticks": 59371494,
+                "tasks": 11
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066052,
+                "pid": 2066089,
+                "pss_bytes": 5906432,
+                "role": "child_tree",
+                "rss_bytes": 22941696,
+                "start_time_ticks": 59371506,
+                "tasks": 10
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066052,
+                "pid": 2066123,
+                "pss_bytes": 26384384,
+                "role": "child_tree",
+                "rss_bytes": 55107584,
+                "start_time_ticks": 59371529,
+                "tasks": 13
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066052,
+                "pid": 2066134,
+                "pss_bytes": 12453888,
+                "role": "child_tree",
+                "rss_bytes": 35397632,
+                "start_time_ticks": 59371536,
+                "tasks": 11
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066052,
+                "pid": 2066135,
+                "pss_bytes": 21346304,
+                "role": "child_tree",
+                "rss_bytes": 47882240,
+                "start_time_ticks": 59371537,
+                "tasks": 11
+              },
+              {
+                "accounting": "smaps_rollup",
+                "pid": 2066029,
+                "pss_bytes": 18494464,
+                "role": "supervisor",
+                "rss_bytes": 22040576,
+                "start_time_ticks": 59370903,
+                "tasks": 1
+              },
+              {
+                "accounting": "smaps_rollup",
+                "pid": 2066032,
+                "pss_bytes": 15032320,
+                "role": "guardian",
+                "rss_bytes": 18530304,
+                "start_time_ticks": 59371020,
+                "tasks": 1
+              }
+            ],
+            "pss_bytes": 426466304,
+            "rss_bytes": 697270272,
+            "sample_finished_unix": 1796099641.592031,
+            "sequential_sample": true,
+            "tasks": 124
+          },
+          "peak_rss_bytes": 737402880,
+          "peak_tasks": 131,
+          "peak_watchdog_overhead_pss_bytes": 34795520,
+          "pss_sample_age_seconds": 0.00017283495981246233,
+          "pss_sample_interval_seconds": 1.0,
+          "pss_samples": 10,
+          "requested_child_nice": null,
+          "requested_max_open_files": 1024,
+          "runtime_started": true,
+          "termination_reason": "child_exit",
+          "wall_seconds": 180
+        }
+      },
+      "guard-fixed-guardian.json": {
+        "pin": {
+          "bytes": 199,
+          "sha256": "e6eb99860041c72ccab14718851f79a6ac9df4e92e8053909324485da9d89db9"
+        },
+        "value": {
+          "guardian_pid": 2066167,
+          "reason": "normal_done",
+          "root_pid": 2066168,
+          "root_start": 59371748,
+          "status": "disarmed",
+          "supervisor_pid": 2066029,
+          "supervisor_start": 59370903,
+          "tracked_processes": 8
+        }
+      },
+      "guard-fixed.json": {
+        "pin": {
+          "bytes": 4871,
+          "sha256": "2b31d0c7da43f159876a1a84fb8ec9478f10fbdc885cc94625cf8ee311107854"
+        },
+        "value": {
+          "address_space_limit_bytes": "unlimited",
+          "admission_refused": false,
+          "aggregate_limit": "sampled best effort, not kernel hard cap",
+          "child_exit_status": 0,
+          "child_nice": 0,
+          "child_pid": 2066168,
+          "child_start_time_ticks": 59371748,
+          "cleanup_complete": true,
+          "cleanup_scope": "watchdog_owned_processes",
+          "cpus": [
+            0
+          ],
+          "deadline_monotonic": 593897.285740495,
+          "disk_floor_bytes": 536870912,
+          "disk_limit": "sampled free-space reserve; expansion and concurrent writes are not bounded",
+          "disk_sample_interval_seconds": 0.2,
+          "disk_space": [
+            {
+              "available_bytes": 546775040,
+              "device": 27,
+              "minimum_available_bytes": 546775040,
+              "path": "/workspace/wikidict"
+            }
+          ],
+          "elapsed_seconds": 6.882666019024327,
+          "expected_child_nice": 0,
+          "guardian_cpu": 0,
+          "guardian_exit_status": 0,
+          "guardian_pid": 2066167,
+          "guardian_report": "/workspace/wikidict/.tmp/parent-web-heading-owner02/guard-fixed-guardian.json",
+          "guardian_start_time_ticks": 59371728,
+          "inherited_nice": 0,
+          "last_pss_sample_elapsed_seconds": 6.519994180067442,
+          "last_pss_sample_trigger": "interval",
+          "max_cpus": 1,
+          "max_open_files": 1024,
+          "max_tasks": 176,
+          "memory_limit_bytes": 1073741824,
+          "memory_sampling_policy": "periodic PSS plus immediate new-owned-identity sample; no hard cap or unchanged detection latency",
+          "memory_swap_accounting": "existing resident PSS arithmetic; swap exclusion unchanged",
+          "mode": "watchdog",
+          "ownership_sample_interval_seconds": 0.2,
+          "peak_child_pss_bytes": 460936192,
+          "peak_pss_bytes": 494462976,
+          "peak_pss_observation": {
+            "elapsed_seconds": 6.520379967987537,
+            "processes": [
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066029,
+                "pid": 2066168,
+                "pss_bytes": 362496,
+                "role": "child_tree",
+                "rss_bytes": 1048576,
+                "start_time_ticks": 59371748,
+                "tasks": 1
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066168,
+                "pid": 2066169,
+                "pss_bytes": 31770624,
+                "role": "child_tree",
+                "rss_bytes": 35127296,
+                "start_time_ticks": 59371912,
+                "tasks": 1
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066169,
+                "pid": 2066170,
+                "pss_bytes": 121726976,
+                "role": "child_tree",
+                "rss_bytes": 123404288,
+                "start_time_ticks": 59372102,
+                "tasks": 11
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066170,
+                "pid": 2066182,
+                "pss_bytes": 93191168,
+                "role": "child_tree",
+                "rss_bytes": 135929856,
+                "start_time_ticks": 59372149,
+                "tasks": 33
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066029,
+                "pid": 2066184,
+                "pss_bytes": 866304,
+                "role": "child_tree",
+                "rss_bytes": 1966080,
+                "start_time_ticks": 59372154,
+                "tasks": 2
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066182,
+                "pid": 2066187,
+                "pss_bytes": 16262144,
+                "role": "child_tree",
+                "rss_bytes": 52166656,
+                "start_time_ticks": 59372155,
+                "tasks": 1
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066182,
+                "pid": 2066188,
+                "pss_bytes": 11746304,
+                "role": "child_tree",
+                "rss_bytes": 52166656,
+                "start_time_ticks": 59372155,
+                "tasks": 1
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066029,
+                "pid": 2066189,
+                "pss_bytes": 706560,
+                "role": "child_tree",
+                "rss_bytes": 1572864,
+                "start_time_ticks": 59372156,
+                "tasks": 1
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066187,
+                "pid": 2066212,
+                "pss_bytes": 32816128,
+                "role": "child_tree",
+                "rss_bytes": 52379648,
+                "start_time_ticks": 59372203,
+                "tasks": 15
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066182,
+                "pid": 2066215,
+                "pss_bytes": 29121536,
+                "role": "child_tree",
+                "rss_bytes": 62533632,
+                "start_time_ticks": 59372204,
+                "tasks": 12
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066188,
+                "pid": 2066232,
+                "pss_bytes": 6119424,
+                "role": "child_tree",
+                "rss_bytes": 23351296,
+                "start_time_ticks": 59372213,
+                "tasks": 10
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066188,
+                "pid": 2066259,
+                "pss_bytes": 56985600,
+                "role": "child_tree",
+                "rss_bytes": 91099136,
+                "start_time_ticks": 59372232,
+                "tasks": 14
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066188,
+                "pid": 2066268,
+                "pss_bytes": 12407808,
+                "role": "child_tree",
+                "rss_bytes": 35454976,
+                "start_time_ticks": 59372238,
+                "tasks": 11
+              },
+              {
+                "accounting": "smaps_rollup",
+                "parent_pid": 2066188,
+                "pid": 2066269,
+                "pss_bytes": 46853120,
+                "role": "child_tree",
+                "rss_bytes": 85053440,
+                "start_time_ticks": 59372240,
+                "tasks": 15
+              },
+              {
+                "accounting": "smaps_rollup",
+                "pid": 2066029,
+                "pss_bytes": 18523136,
+                "role": "supervisor",
+                "rss_bytes": 22069248,
+                "start_time_ticks": 59370903,
+                "tasks": 1
+              },
+              {
+                "accounting": "smaps_rollup",
+                "pid": 2066167,
+                "pss_bytes": 15003648,
+                "role": "guardian",
+                "rss_bytes": 18501632,
+                "start_time_ticks": 59371728,
+                "tasks": 1
+              }
+            ],
+            "pss_bytes": 494462976,
+            "rss_bytes": 793825280,
+            "sample_finished_unix": 1796099649.6983063,
+            "sequential_sample": true,
+            "tasks": 130
+          },
+          "peak_rss_bytes": 793825280,
+          "peak_tasks": 130,
+          "peak_watchdog_overhead_pss_bytes": 34756608,
+          "pss_sample_age_seconds": 0.24089612800162286,
+          "pss_sample_interval_seconds": 1.0,
+          "pss_samples": 9,
+          "requested_child_nice": null,
+          "requested_max_open_files": 1024,
+          "runtime_started": true,
+          "termination_reason": "child_exit",
+          "wall_seconds": 180
+        }
+      },
+      "release.json": {
+        "pin": {
+          "bytes": 194,
+          "sha256": "932ef2b8882bffb59416ead2541c1c223df98a360c4278172d2fd6ce3774e7e8"
+        },
+        "value": {
+          "admission_clearance": true,
+          "closed": true,
+          "deadline_met": true,
+          "errors": [],
+          "passed": true,
+          "physical_lock_released": true,
+          "status": "CLOSED",
+          "unlock_attempted": true,
+          "unlocked": true
+        }
+      },
+      "result-baseline.json": {
+        "pin": {
+          "bytes": 745,
+          "sha256": "c6453ae85d45efcd0dfb6f5482d2ed419f581f0e7639ce37ec4fa3434cd86aae"
+        },
+        "value": {
+          "errors": [],
+          "exit": 1,
+          "log": "node:internal/modules/run_main:107\n    triggerUncaughtException(\n    ^\n\nAssertionError [ERR_ASSERTION]: whitespace-only\n\n'' !== ' \\t'\n\n    at verifyCompleteHeadingRuns (file:///workspace/wikidict/desktop/web/heading-content-destination.browser.test.mjs:60:12)\n    at async file:///workspace/wikidict/desktop/web/heading-content-destination.browser.test.mjs:97:3 {\n  generatedMessage: false,\n  code: 'ERR_ASSERTION',\n  actual: '',\n  expected: ' \\t',\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v24.22.3\n",
+          "log_bytes": 513,
+          "log_complete": true,
+          "log_sha256": "cc22ba6c3f4ffe13b46a1e8737e259684eeeb761f8b434d579f33171009f8757",
+          "mode": "baseline",
+          "pid": 2066035,
+          "reaped": true
+        }
+      },
+      "result-fixed.json": {
+        "pin": {
+          "bytes": 206,
+          "sha256": "81186d959712bf4dbe910e7e9564304e9911ef7d9c058b9bfe77dc2146c89d48"
+        },
+        "value": {
+          "errors": [],
+          "exit": 0,
+          "log": "",
+          "log_bytes": 0,
+          "log_complete": true,
+          "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "mode": "fixed",
+          "pid": 2066170,
+          "reaped": true
+        }
+      },
+      "terminal.json": {
+        "pin": {
+          "bytes": 441,
+          "sha256": "c38491925b184370456e7b5877b02467ef2f957348741746dba1a166dcb4f594"
+        },
+        "value": {
+          "errors": [],
+          "passed": true,
+          "process_closure_proved": true,
+          "stages": [
+            {
+              "child_exit_status": 0,
+              "cleanup_complete": true,
+              "failure": null,
+              "guard_exit": 0,
+              "guardian_exit_status": 0,
+              "mode": "baseline",
+              "returned_handles_reaped": true
+            },
+            {
+              "child_exit_status": 0,
+              "cleanup_complete": true,
+              "failure": null,
+              "guard_exit": 0,
+              "guardian_exit_status": 0,
+              "mode": "fixed",
+              "returned_handles_reaped": true
+            }
+          ],
+          "terminal_written_under_lock": true
+        }
+      }
+    }
+  },
+  "review": {
+    "finding": "No definite source blocker. Exact final test pin verified. Filtering only zero-length DOM trail nodes retains exact whitespace/full text, owner ID, structural LF, link actions and immutability. Original navigation checks preserved.",
+    "reviewer": "Zeno",
+    "source_only": true
+  },
+  "runner": {
+    "bytes": 22280,
+    "sha256": "15d0e36d0bc8ff0c60593e35e65c39fe40fb939438636791347326ff7991d3d4"
+  },
+  "runtime_closure": {
+    "manifest_pin": {
+      "bytes": 121191,
+      "sha256": "ddc6e3a7b24d7e8ba7d270496e8467df3755fdfd2e0e9bffc5d3099d16a27372"
+    },
+    "rows": 610
+  },
+  "schema": "wikidict.web-heading-owner.qualification.v1",
+  "scope": "Six derived format-capability cases from authenticated ZA owner plus original 390/1000px authored/generated navigation controls. Not an observed corpus whitespace claim, compiler/Worker qualification, other-client pass or whole-edition publication.",
+  "source_bindings": [
+    {
+      "bytes": 22493,
+      "path": "/workspace/wikidict/desktop/web/app.js",
+      "sha256": "bf6b2758e0a6c5cfaf24c75d533beee92262685e18a2ae2794eeb6da69725a0e",
+      "target": "/workspace/wikidict/desktop/web/app.js"
+    },
+    {
+      "bytes": 73517,
+      "path": "/workspace/wikidict/desktop/web/blob.js",
+      "sha256": "6f3dcf7abd16adbb1d4fa918f1c2f3b376034b5f705ccab0bc6e5472ffee9699",
+      "target": "/workspace/wikidict/desktop/web/blob.js"
+    },
+    {
+      "bytes": 638,
+      "path": "/workspace/wikidict/desktop/web/check-edition-link-name.js",
+      "sha256": "b90dc3cd28f84ea311de254916bb252ff0e31a8fb536a25ccf971d481033bb5d",
+      "target": "/workspace/wikidict/desktop/web/check-edition-link-name.js"
+    },
+    {
+      "bytes": 2638,
+      "path": "/workspace/wikidict/desktop/web/check-edition-text.js",
+      "sha256": "a010ca8259b96f5172f1aa5955af8cf3e76b77d671f2c5892dc322bf61c78a56",
+      "target": "/workspace/wikidict/desktop/web/check-edition-text.js"
+    },
+    {
+      "bytes": 11266,
+      "path": "/workspace/wikidict/desktop/web/container-disclosure.js",
+      "sha256": "34d6d3e9aaacf6441e3170464a32dc67ce9845846034179022d365b90e900f3d",
+      "target": "/workspace/wikidict/desktop/web/container-disclosure.js"
+    },
+    {
+      "bytes": 1756,
+      "path": "/workspace/wikidict/desktop/web/font-family.js",
+      "sha256": "caae14c62b74d00a11639fc30bb2f80d3e4c1a1e207f6144a9ead51cf0e41031",
+      "target": "/workspace/wikidict/desktop/web/font-family.js"
+    },
+    {
+      "bytes": 3429,
+      "path": "/workspace/wikidict/desktop/web/import-worker.js",
+      "sha256": "08d6cc07fa747f097a99362f4e9dce39ec151b2eaa1a2d085a06ffb9fe1be8f3",
+      "target": "/workspace/wikidict/desktop/web/import-worker.js"
+    },
+    {
+      "bytes": 10618,
+      "path": "/workspace/wikidict/desktop/web/library.js",
+      "sha256": "78c3ab1731b6a1d02396d33dc8e4b909d13a3f9d2b552e7cc7751d77b1d2c523",
+      "target": "/workspace/wikidict/desktop/web/library.js"
+    },
+    {
+      "bytes": 34197,
+      "path": "/workspace/wikidict/desktop/web/media.js",
+      "sha256": "324da93ea5204ebc24bdb63006d945efa47b84a97c5503be355585fb44e55787",
+      "target": "/workspace/wikidict/desktop/web/media.js"
+    },
+    {
+      "bytes": 3349,
+      "path": "/workspace/wikidict/desktop/web/page-creation.js",
+      "sha256": "0455df0351f7550c3ce0553f2ba78b32cba9efe8c04cd2e0ba2f5b6cefbbc165",
+      "target": "/workspace/wikidict/desktop/web/page-creation.js"
+    },
+    {
+      "bytes": 3100,
+      "path": "/workspace/wikidict/desktop/web/preview.js",
+      "sha256": "cbd0fb120e556f53af9568dd9e41ffe1ce57b96824980eb83392d594e7a70363",
+      "target": "/workspace/wikidict/desktop/web/preview.js"
+    },
+    {
+      "bytes": 46,
+      "path": "/workspace/wikidict/desktop/web/source-anchor-browser-probe.js",
+      "sha256": "6240e3f44ceae3ada81988fed55dcc051ce2137521e28242f0dc5b7b0afa30b2",
+      "target": "/workspace/wikidict/desktop/web/source-anchor-browser-probe.js"
+    },
+    {
+      "bytes": 78864,
+      "path": "/workspace/wikidict/desktop/web/validate.js",
+      "sha256": "4b274fdfbff54a84c6f30138462265a878af5ffb54b6ad6fdc10de6965c3008c",
+      "target": "/workspace/wikidict/desktop/web/validate.js"
+    },
+    {
+      "bytes": 10595,
+      "path": "/workspace/wikidict/desktop/web/video-content.js",
+      "sha256": "3cdd63efa13a84f2c52cc4d3c3017a007d6854f49d826ae95a0ecf4ea2d75cf5",
+      "target": "/workspace/wikidict/desktop/web/video-content.js"
+    },
+    {
+      "bytes": 16023,
+      "path": "/workspace/wikidict/desktop/web/video-table-layout.js",
+      "sha256": "a0161b63124d195eb92e6fc98acddc65f783620994870b9139e898b7a6c964c2",
+      "target": "/workspace/wikidict/desktop/web/video-table-layout.js"
+    },
+    {
+      "bytes": 3918,
+      "path": "/workspace/wikidict/desktop/web/video-table-view.js",
+      "sha256": "7d3a4abb4e0f163b7e3d135eef42eefa324b8ef94f7df96cfa3e4b3d3d78918a",
+      "target": "/workspace/wikidict/desktop/web/video-table-view.js"
+    },
+    {
+      "bytes": 4643,
+      "path": "/workspace/wikidict/desktop/web/xz.js",
+      "sha256": "77ccb7faad55af1f3eb47d1b65234069b4898c35d150cc98eaa4b9d3bf9a9d68",
+      "target": "/workspace/wikidict/desktop/web/xz.js"
+    },
+    {
+      "bytes": 2578,
+      "path": "/workspace/wikidict/desktop/web/package.json",
+      "sha256": "f4aa57d4d8785b9e5f9a60ce9430a64c73322be0c64b871ccbebeaca4cc80b48",
+      "target": "/workspace/wikidict/desktop/web/package.json"
+    },
+    {
+      "bytes": 1359,
+      "path": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/playwright@1.63.0/node_modules/playwright/package.json",
+      "sha256": "8bc2ddebe8d9b051b9ecb87d62c6c63877e59d08617f32c3215681ca8bb70998",
+      "target": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/playwright@1.63.0/node_modules/playwright/package.json"
+    },
+    {
+      "bytes": 648,
+      "path": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/playwright@1.63.0/node_modules/playwright/index.js",
+      "sha256": "4e98f65f0a9d9bcab8cffc0c5cfdd87fd3f5b0be74fc494ff166a466b204cd44",
+      "target": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/playwright@1.63.0/node_modules/playwright/index.js"
+    },
+    {
+      "bytes": 704,
+      "path": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/playwright@1.63.0/node_modules/playwright/index.mjs",
+      "sha256": "a0f5715ea22354f922791a9c53dc012d5d5c067ff9cc4cd35ffb7cd272071a9f",
+      "target": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/playwright@1.63.0/node_modules/playwright/index.mjs"
+    },
+    {
+      "bytes": 876,
+      "path": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/playwright-core@1.63.0/node_modules/playwright-core/package.json",
+      "sha256": "f061c58427e47e843e26d201f0a57076c734e57c734ecbbd87d4a23b7a20db9b",
+      "target": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/playwright-core@1.63.0/node_modules/playwright-core/package.json"
+    },
+    {
+      "bytes": 697,
+      "path": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/playwright-core@1.63.0/node_modules/playwright-core/index.js",
+      "sha256": "a58fb2cec4293e7dcf73c58a179898a4f3986666451a19da4e731fa3af63265b",
+      "target": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/playwright-core@1.63.0/node_modules/playwright-core/index.js"
+    },
+    {
+      "bytes": 1063,
+      "path": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/playwright-core@1.63.0/node_modules/playwright-core/index.mjs",
+      "sha256": "3d36e2132d3c8b62397d23f0bb4177336aaee503203ae2a2c90fbeb5bf3317dd",
+      "target": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/playwright-core@1.63.0/node_modules/playwright-core/index.mjs"
+    },
+    {
+      "bytes": 1137,
+      "path": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/playwright-core@1.63.0/node_modules/playwright-core/browsers.json",
+      "sha256": "545d52f8382c391e605562c330e9c1c534a16045898203037a49bb8bd769a946",
+      "target": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/playwright-core@1.63.0/node_modules/playwright-core/browsers.json"
+    },
+    {
+      "bytes": 3481,
+      "path": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/playwright-core@1.63.0/node_modules/playwright-core/lib/bootstrap.js",
+      "sha256": "4637f4dbfef9cfc01baeb5f5d2cb63fa0901522c96915ea2227290558d27123e",
+      "target": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/playwright-core@1.63.0/node_modules/playwright-core/lib/bootstrap.js"
+    },
+    {
+      "bytes": 3477183,
+      "path": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/playwright-core@1.63.0/node_modules/playwright-core/lib/coreBundle.js",
+      "sha256": "549070af3acabb3efcc4f55bfe6210f9f7c2fcf633cf7eaa59bfe60719969171",
+      "target": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/playwright-core@1.63.0/node_modules/playwright-core/lib/coreBundle.js"
+    },
+    {
+      "bytes": 3048692,
+      "path": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/playwright-core@1.63.0/node_modules/playwright-core/lib/utilsBundle.js",
+      "sha256": "2d1ccc01d21b7d54ca99a6305991d7fb6e072ea4e725d7fec5eb6184188c52c9",
+      "target": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/playwright-core@1.63.0/node_modules/playwright-core/lib/utilsBundle.js"
+    },
+    {
+      "bytes": 2112,
+      "path": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/playwright-core@1.63.0/node_modules/playwright-core/lib/package.js",
+      "sha256": "9f938e1d44a0dd231b1660ca62f7dae964859b79cbdc370b8542c5d375ca3c05",
+      "target": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/playwright-core@1.63.0/node_modules/playwright-core/lib/package.js"
+    },
+    {
+      "bytes": 57039,
+      "path": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/playwright-core@1.63.0/node_modules/playwright-core/lib/serverRegistry.js",
+      "sha256": "38025f08f335705b099b9f188bf45b5908a56a722825fe895b1e90f56d5595b6",
+      "target": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/playwright-core@1.63.0/node_modules/playwright-core/lib/serverRegistry.js"
+    },
+    {
+      "bytes": 3980,
+      "path": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/esbuild@0.28.2/node_modules/esbuild/package.json",
+      "sha256": "9d0bc453f4e791553c4cc2298ba023b409241fd9801e494741666eb0f6051490",
+      "target": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/esbuild@0.28.2/node_modules/esbuild/package.json"
+    },
+    {
+      "bytes": 97463,
+      "path": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/esbuild@0.28.2/node_modules/esbuild/lib/main.js",
+      "sha256": "61ec0ba144ff93f4bf0e96ad6fab6f430ede0aa13e27ace8063ed63ba416b3cd",
+      "target": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/esbuild@0.28.2/node_modules/esbuild/lib/main.js"
+    },
+    {
+      "bytes": 1559,
+      "path": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/xz-decompress@0.2.3/node_modules/xz-decompress/package.json",
+      "sha256": "93f914fa5b696b63c936609f39e4ba378d2e640aee88959d7a9888fba918a98a",
+      "target": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/xz-decompress@0.2.3/node_modules/xz-decompress/package.json"
+    },
+    {
+      "bytes": 26506,
+      "path": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/xz-decompress@0.2.3/node_modules/xz-decompress/dist/package/xz-decompress.js",
+      "sha256": "3e1c069c559e5c08e2c6a237ecb93687151725e517d36847c3d10b2b8975a93c",
+      "target": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/xz-decompress@0.2.3/node_modules/xz-decompress/dist/package/xz-decompress.js"
+    },
+    {
+      "bytes": 2583,
+      "path": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/@noble+hashes@2.4.0/node_modules/@noble/hashes/package.json",
+      "sha256": "3e361734f5269de162fa362483d7f45dee7efb533ec217157945338f7591baaf",
+      "target": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/@noble+hashes@2.4.0/node_modules/@noble/hashes/package.json"
+    },
+    {
+      "bytes": 18997,
+      "path": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/@noble+hashes@2.4.0/node_modules/@noble/hashes/sha2.js",
+      "sha256": "471746bba6ec4c6238ca41358d1d3b40b6ff31cf3363f0b4d550c649c1a8e83b",
+      "target": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/@noble+hashes@2.4.0/node_modules/@noble/hashes/sha2.js"
+    },
+    {
+      "bytes": 9175,
+      "path": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/@noble+hashes@2.4.0/node_modules/@noble/hashes/_md.js",
+      "sha256": "60cf3010fda89e3e4d3f0e7ff1ce249e9c467f34b4fd41b6fd6101d9f69be763",
+      "target": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/@noble+hashes@2.4.0/node_modules/@noble/hashes/_md.js"
+    },
+    {
+      "bytes": 4794,
+      "path": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/@noble+hashes@2.4.0/node_modules/@noble/hashes/_u64.js",
+      "sha256": "b09da8c07fe8187c07649494cdb7cd0bcf13df90b506a9473d19e4d5f8c2e102",
+      "target": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/@noble+hashes@2.4.0/node_modules/@noble/hashes/_u64.js"
+    },
+    {
+      "bytes": 26035,
+      "path": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/@noble+hashes@2.4.0/node_modules/@noble/hashes/utils.js",
+      "sha256": "037ad49adb78168b6b699598fd33f85f7877456b1d28b4d032e2a1a16807947c",
+      "target": "/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/@noble+hashes@2.4.0/node_modules/@noble/hashes/utils.js"
+    },
+    {
+      "bytes": 3361,
+      "path": "/workspace/wikidict/desktop/web/audio-transport-controls.mjs",
+      "sha256": "222a456789eec1c6d668bc23fafb75c1da8fabc2bcacabf957b9b5e7b4110f8d",
+      "target": "/workspace/wikidict/desktop/web/audio-transport-controls.mjs"
+    },
+    {
+      "bytes": 13297,
+      "path": "/workspace/wikidict/desktop/web/style.css",
+      "sha256": "830260acb6a8ab5584f0f70e8982a8f7b9d9cef1222f329a3d5d8246e9c46c12",
+      "target": "/workspace/wikidict/desktop/web/style.css"
+    },
+    {
+      "bytes": 451664,
+      "path": "/workspace/wikidict/desktop/web/reader.ttf",
+      "sha256": "8a08d13f8a6c0d51be379a60af84f945f65369a67e509ee3c3bdcc421254d7c1",
+      "target": "/workspace/wikidict/desktop/web/reader.ttf"
+    },
+    {
+      "bytes": 6233,
+      "path": "/workspace/wikidict/desktop/web/testdata/or-audio/686.wikblb",
+      "sha256": "5b3bb900f1fffc38003077b30a707ea1121657df5f39593270a1c6166b5d0e9e",
+      "target": "/workspace/wikidict/desktop/web/testdata/or-audio/686.wikblb"
+    },
+    {
+      "bytes": 2021,
+      "path": "/workspace/wikidict/desktop/web/testdata/or-audio/3667.wikblb",
+      "sha256": "fa5327f158ffb72ba90b48b8233f693600c6351ed571726d6d425fc68b450057",
+      "target": "/workspace/wikidict/desktop/web/testdata/or-audio/3667.wikblb"
+    },
+    {
+      "bytes": 16681,
+      "path": "/workspace/wikidict/desktop/web/audio-transport.browser.test.mjs",
+      "sha256": "76107ffa5000d4ba6303c07b41f86b81e3d5b894770fd976a7433de51a843302",
+      "target": "/workspace/wikidict/desktop/web/audio-transport.browser.test.mjs"
+    },
+    {
+      "bytes": 1797,
+      "path": "/workspace/wikidict/desktop/web/heading-content-destination-controls.mjs",
+      "sha256": "8f2d9d459b4fe58db5c64ab77d29031d0f1ea0a893f40e7f13502325f02b29ce",
+      "target": "/workspace/wikidict/desktop/web/heading-content-destination-controls.mjs"
+    },
+    {
+      "bytes": 8657,
+      "path": "/workspace/wikidict/desktop/web/testdata/za-heading-destinations.json",
+      "sha256": "f004bb380e3c5a6eba70ff45e2ff610bd2bdf51b332ba96d17c14504e8e9e943",
+      "target": "/workspace/wikidict/desktop/web/testdata/za-heading-destinations.json"
+    },
+    {
+      "bytes": 130345,
+      "path": "/workspace/wikidict/.tmp/parent-web-heading-owner01/renderer.js",
+      "role": "renderer",
+      "sha256": "e8f041d9d464fe2168b0ecb67c235fda86d7d6a4d154bf8afce80209dd74eff2",
+      "target": "/workspace/wikidict/desktop/web/renderer.js"
+    },
+    {
+      "bytes": 7057,
+      "path": "/workspace/wikidict/.tmp/parent-web-heading-owner02/heading-content-destination.browser.test.mjs",
+      "role": "test",
+      "sha256": "36fb6810978c882331d971190e243c8205af176f62b8104214916720512579e3",
+      "target": "/workspace/wikidict/desktop/web/heading-content-destination.browser.test.mjs"
+    }
+  ],
+  "status": "FOCUSED_BROWSER_QUALIFIED"
+}
