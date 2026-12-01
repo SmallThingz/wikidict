@@ -193,7 +193,7 @@ if(BUILD_TESTING)
     target_compile_features(dict-cell-paint-tests PRIVATE cxx_std_20)
     target_compile_options(dict-cell-paint-tests PRIVATE -Wall -Wextra -Wpedantic)
     target_include_directories(dict-cell-paint-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-    target_link_libraries(dict-cell-paint-tests PRIVATE Qt6::Widgets)
+    target_link_libraries(dict-cell-paint-tests PRIVATE Qt6::Widgets Qt6::GuiPrivate)
     add_test(NAME native-cell-paint COMMAND dict-cell-paint-tests)
     set_tests_properties(native-cell-paint PROPERTIES WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
         TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

@@ -1,0 +1,28 @@
+phase=value controls checks=2
+phase=direct table checks=79
+phase=direct marker checks=79
+phase=direct prepare checks=79
+phase=direct normalize checks=81
+phase=direct marker checks=97
+phase=direct prepare checks=97
+phase=direct normalize checks=99
+phase=direct marker checks=115
+phase=direct prepare checks=115
+phase=direct normalize checks=117
+phase=flow table checks=133
+phase=flow marker checks=135
+phase=flow placeholder checks=135
+phase=flow outer import checks=135
+phase=flow expansion checks=135
+phase=flow copied table checks=136
+phase=flow marker checks=143
+phase=flow placeholder checks=143
+phase=flow outer import checks=143
+phase=flow expansion checks=143
+phase=flow copied table checks=144
+phase=flow marker checks=151
+phase=flow placeholder checks=151
+phase=flow outer import checks=151
+phase=flow expansion checks=151
+phase=flow copied table checks=152
+phase=final refusals checks=157
