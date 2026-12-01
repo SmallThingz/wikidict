@@ -2747,7 +2747,18 @@ public:
             : browser->horizontalScrollBar()->value();
         result.translate(browser->viewport()->mapToGlobal(QPoint())
                          - QPoint(horizontal, browser->verticalScrollBar()->value()));
-        return result.toAlignedRect();
+        QRect pixels = result.toAlignedRect();
+        // ExactHit samples integer positions. An outward-rounded left edge can
+        // put the center of a narrow grapheme inside the preceding character.
+        if (pixels.center().x() < result.left() && start < block.length() - 1) {
+            QTextCursor character(block);
+            character.setPosition(block.position() + start);
+            character.movePosition(QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
+            if (character.charFormat().hasProperty(QCompiledInlineBox::Property)
+                && qCeil(result.left()) <= pixels.right())
+                pixels.setLeft(qCeil(result.left()));
+        }
+        return pixels;
     }
     int offsetAtPoint(const QPoint &screenPoint) const override {
         const QPointer<ReadingBrowser> browser(browser_);
