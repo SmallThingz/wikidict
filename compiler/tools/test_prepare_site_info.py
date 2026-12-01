@@ -883,6 +883,28 @@ class FijianSiteStatisticsTests(unittest.TestCase):
 
 
 class GaelicCherokeeSiteStatisticsTests(unittest.TestCase):
+    def test_cherokee_figure_width_comes_from_the_separate_default_options_response(self):
+        path = Path(__file__).parent / 'testdata/gd-chr-current-site-statistics/chr-figure.json.gz'
+        raw = gzip.decompress(path.read_bytes())
+        data, digest = json.loads(raw), s.evidence.digest(raw)
+        wiki = 'chrwiktionary'
+        config = dict(wiki=wiki, date='20261001', content_language='chr', profile=s.FIGURE_PROFILE,
+                      namespace_registry_sha256=s.GD_CHR_SITE_STATISTICS[wiki][2])
+        observed = data['query']['general']['time']
+        result = json.loads(s.render(data, config, observed, digest))
+        self.assertEqual(result['query'], data['query'])
+        self.assertEqual(s.figure_thumbnail_width(result['query']), 250)
+        for field, value in [('profile', s.PROFILE), ('wiki', 'gdwiktionary'), ('content_language', 'gd'),
+                             ('date', '20260901'), ('namespace_registry_sha256', '0'*64)]:
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                s.render(data, {**config, field: value}, observed, digest)
+        with self.assertRaises(ValueError):
+            s.render(data, config, observed, s.GD_CHR_SITE_STATISTICS[wiki][1])
+        altered = copy.deepcopy(data)
+        altered['query']['defaultoptions']['thumbsize'] = 0
+        with self.assertRaises(ValueError):
+            s.render(altered, config, observed, digest)
+
     def test_reviewed_statistics_observations(self):
         root = Path(__file__).parent / 'testdata/gd-chr-current-site-statistics'
         for language, counts in [('gd', (13718, 2952)), ('chr', (1301, 328))]:
