@@ -1,0 +1,1 @@
+{"pin":[257,"dab34959bc7f98d8338ea1f6514d8382a3dc0a5810fd37dc06b53bcbb3a71188"],"text":"{\"schema\":\"dict.test-inventory.v1\",\"compiled_test_count\":3,\"tests\":[\"main.test_0\",\"tui.test.TUI Babi source01 exact target uses installed edition before local collision\",\"tui.test.TUI Babi source01 ISBN shape case and fragments preserve ordinary routing\"]}\n"}

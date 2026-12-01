@@ -55,6 +55,20 @@ fn readingHints(columns: usize) []const u8 {
     return if (term.cellWidth(wide) <= columns -| 4) wide else "Esc back ↑↓ e fold d details ? help";
 }
 
+// Match the existing Qt/Android compiled ISBN form; do not reinterpret
+// ordinary titles or nonempty fragments as a source-page action.
+fn compiledBookSourcesTarget(target: []const u8, fragment: ?[]const u8) bool {
+    if (fragment) |value| if (value.len != 0) return false;
+    const prefix = "Special:BookSources/";
+    if (!std.mem.startsWith(u8, target, prefix)) return false;
+    const isbn = target[prefix.len..];
+    if (isbn.len != 10 and isbn.len != 13) return false;
+    if (isbn.len == 13 and !std.mem.startsWith(u8, isbn, "978") and
+        !std.mem.startsWith(u8, isbn, "979")) return false;
+    for (isbn[0 .. isbn.len - 1]) |byte| if (!std.ascii.isDigit(byte)) return false;
+    return std.ascii.isDigit(isbn[isbn.len - 1]) or isbn[isbn.len - 1] == 'X';
+}
+
 fn studyMeaning(entry: model.Entry) error{InvalidPresentation}!?model.Block {
     if (entry.organization.lexemes.len != 0) {
         var selected: ?model.Block = null;
@@ -562,6 +576,28 @@ const State = struct {
                 return;
             },
             .internal => {},
+        }
+        if (compiledBookSourcesTarget(link.target, link.fragment)) {
+            // Source edition comes from the installed root, never the entry's
+            // lexical language. Even unavailable source actions do not look up
+            // a colliding local title. No URL or browser process is launched.
+            if (self.db.root.len == 0) {
+                self.notice = "The source edition for this link is unavailable.";
+                return;
+            }
+            const scope = library.installedEditionScope(self.io, self.a, self.db.root) catch |err| switch (err) {
+                error.InvalidEditionScope, error.StreamTooLong => {
+                    self.notice = "Installed edition metadata is invalid or conflicting.";
+                    return;
+                },
+                else => return err,
+            } orelse {
+                self.notice = "The source edition for this link is unavailable.";
+                return;
+            };
+            defer self.a.free(scope);
+            self.notice = "External links are unavailable in this terminal";
+            return;
         }
         if (link.language.len != 0) {
             const metadata = self.db.metadata() orelse {
@@ -3614,4 +3650,169 @@ test "TUI heading fragments marked normal CLI fixture" {
     const path = try HeadingFragmentTest.write(a, root); defer a.free(path);
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = root ++ "/.reader-fixture",
         .data = "synthetic terminal heading-fragment keyboard fixture\n" });
+}
+
+// Synthetic compiled fixtures below retain Babi p4341/r35635's exact label
+// and target, not its complete article or a new Writer/Worker observation.
+// Receipt: .tmp/completion-council/S4-web/receipts/ha-babi-original-isbn.json
+// SHA256 467fe370b01870fb250711e371222843adcd18bc2dd53ae401f0be6117ee5c05
+const BabiBookSourceControls = struct {
+    const target = "Special:BookSources/9789781601157";
+    const external = "External links are unavailable in this terminal";
+    const unavailable = "The source edition for this link is unavailable.";
+    const invalid = "Installed edition metadata is invalid or conflicting.";
+    const complete_ha = "{\"edition\":\"hawiktionary\",\"date\":\"20261001\"}";
+    const Row = struct {
+        target: []const u8 = BabiBookSourceControls.target,
+        fragment: ?[]const u8 = null,
+        marker: ?[]const u8 = null,
+        complete: ?[]const u8 = null,
+        empty_root: bool = false,
+        expected_notice: ?[]const u8 = null,
+    };
+
+    fn exercise(row: Row) !void {
+        const a = std.testing.allocator;
+        const io = std.testing.io;
+        var arena = std.heap.ArenaAllocator.init(a); defer arena.deinit();
+        const f = arena.allocator();
+        var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+        const root = try std.fmt.allocPrint(f, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+        if (row.marker) |bytes| try tmp.dir.writeFile(io, .{ .sub_path = ".desktop-edition", .data = bytes });
+        if (row.complete) |bytes| try tmp.dir.writeFile(io, .{ .sub_path = "complete.json", .data = bytes });
+        const title = "Babi route control";
+        const payload = try enc.presentation_codec.encodeAlloc(f, .{ .entry = .{
+            .title = title, .kind = .language, .language = "English", .language_code = "en",
+            .sections = &.{.{ .level = 2, .title = "English", .blocks = &.{.{
+                .kind = .paragraph, .spans = &.{.{
+                    .kind = .link, .text = "ISBN 9789781601157",
+                    .target = row.target, .target_fragment = row.fragment,
+                }},
+            }} }},
+        } });
+        const collision = try enc.presentation_codec.encodeAlloc(f, .{ .entry = .{
+            .title = row.target, .kind = .language, .language = "English", .language_code = "en",
+            .sections = &.{.{ .level = 2, .title = "English", .blocks = &.{.{
+                .kind = .paragraph, .spans = &.{.{ .text = "LOCAL COLLISION" }},
+            }} }},
+        } });
+        const metadata = try enc.blob_format.buildLanguageMetadataAlloc(f, "en", "English");
+        const bytes = try enc.blob_format.buildAlloc(f, .language, metadata, &.{
+            .{ .title = title, .payload = payload }, .{ .title = row.target, .payload = collision },
+        });
+        const path = try std.fs.path.join(f, &.{ root, "sample" });
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = bytes });
+        // Borrow root; only the opened File is owned by this test Store.
+        var db: store.Store = .{
+            .file = try @import("blob_storage").File.open(io, a, path),
+            .allocator = a, .root = if (row.empty_root) "" else root,
+        };
+        defer db.file.deinit();
+        try std.testing.expect((try db.find(row.target)) != null);
+        var reading = ReadingState.init(a);
+        defer reading.deinit();
+        var state: State = .{
+            .io = io, .a = a, .db = &db, .reading = &reading, .label = "English",
+            .theme = .terminal, .color = false, .details = true,
+            .screen = .{ .cols = 100, .rows = 40 },
+        };
+        defer state.deinit();
+        try state.insert(title); try state.openSelected(); try state.prepare(63);
+        try std.testing.expectEqual(@as(usize, 1), state.body_links.items.items.len);
+        const panel: term.Event = .{ .key = .text, .bytes = .{ 'l', 0, 0, 0 }, .len = 1 };
+        try std.testing.expect(try state.key(panel));
+        const before = state.body_links.current().?;
+        try std.testing.expectEqualStrings(row.target, before.target);
+        try std.testing.expectEqualDeep(row.fragment, before.fragment);
+        const text = try f.dupe(u8, state.text);
+        const selected = state.selected;
+        const scroll = state.scroll;
+        const cursor = state.cursor;
+        const loaded = state.loaded;
+        try std.testing.expect(try state.key(.{ .key = .enter }));
+        if (row.expected_notice) |notice| {
+            // The collision exists: remaining on the source proves no local
+            // navigation. Source ordering places this branch before db.find.
+            try std.testing.expectEqualStrings(notice, state.notice);
+            try std.testing.expectEqualStrings(title, state.query[0..state.len]);
+            try std.testing.expectEqualStrings(text, state.text);
+            try std.testing.expectEqual(selected, state.selected);
+            try std.testing.expectEqual(scroll, state.scroll);
+            try std.testing.expectEqual(cursor, state.cursor);
+            try std.testing.expectEqual(loaded, state.loaded);
+            try std.testing.expect(state.focus == .entry and state.body_links_open);
+            try std.testing.expect(state.pending_heading == null);
+            const after = state.body_links.current().?;
+            try std.testing.expect(@import("body_links.zig").Identity.equal(before.id, after.id));
+            try std.testing.expectEqualStrings(before.label, after.label);
+            try std.testing.expectEqualStrings(row.target, after.target);
+            try std.testing.expectEqualDeep(row.fragment, after.fragment);
+        } else {
+            // Excluded spellings/fragments must still reach the real local
+            // collision, even while installed edition metadata is invalid.
+            try std.testing.expectEqualStrings(row.target, state.query[0..state.len]);
+            try std.testing.expect(!state.body_links_open);
+            if (row.fragment) |fragment| {
+                try std.testing.expect(state.pending_heading != null);
+                try std.testing.expectEqualStrings(fragment, state.pending_heading.?.fragment);
+            } else try std.testing.expect(state.pending_heading == null);
+            try state.prepare(63);
+            try std.testing.expect(std.mem.indexOf(u8, state.text, "LOCAL COLLISION") != null);
+        }
+        try std.testing.expect(state.media_job.kind() == null);
+        try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, ".dict-media", .{}));
+    }
+};
+
+test "TUI Babi source01 exact target uses installed edition before local collision" {
+    const F = BabiBookSourceControls;
+    const long_marker: [257]u8 = @splat('x');
+    for ([_]F.Row{
+        .{ .marker = "hawiktionary-20261001\n", .expected_notice = F.external },
+        .{ .marker = "hawiktionary-20261001\n", .fragment = "", .expected_notice = F.external },
+        .{ .complete = F.complete_ha, .expected_notice = F.external },
+        .{ .marker = "hawiktionary-20261001\n", .complete = F.complete_ha, .expected_notice = F.external },
+        .{ .expected_notice = F.unavailable },
+        .{ .marker = "hawiktionary-20261001\n", .empty_root = true, .expected_notice = F.unavailable },
+        .{ .marker = "invalid", .expected_notice = F.invalid },
+        .{ .marker = "hawiktionary-20260230", .expected_notice = F.invalid },
+        .{ .marker = &long_marker, .expected_notice = F.invalid },
+        .{ .complete = "{", .expected_notice = F.invalid },
+        .{ .marker = "hawiktionary-20261001\n", .complete = "{\"edition\":\"enwiktionary\",\"date\":\"20261001\"}", .expected_notice = F.invalid },
+        .{ .marker = "invalid", .complete = F.complete_ha, .expected_notice = F.invalid },
+    }) |row| try F.exercise(row);
+}
+
+test "TUI Babi source01 ISBN shape case and fragments preserve ordinary routing" {
+    const F = BabiBookSourceControls;
+    // The same existing Qt/Android grammar; these are synthetic positives.
+    for ([_][]const u8{
+        "Special:BookSources/123456789X",
+        "Special:BookSources/0000000000",
+        "Special:BookSources/9780306406157",
+        "Special:BookSources/979123456789X",
+    }) |target| try F.exercise(.{
+        .target = target, .marker = "hawiktionary-20261001", .expected_notice = F.external,
+    });
+    for ([_][]const u8{
+        "Special:Booksources/9789781601157",
+        "Special:booksources/9789781601157",
+        "special:BookSources/9789781601157",
+        "Special:BOOKSOURCES/9789781601157",
+        "Special:BookSources/",
+        "Special:BookSources/not-an-isbn",
+        "Special:BookSources/123456789",
+        "Special:BookSources/12345678901",
+        "Special:BookSources/123456789x",
+        "Special:BookSources/9779781601157",
+        "Special:BookSources/978978160115x",
+        "Special:BookSources/978-9781601157",
+        "Special:BookSources/9789781601157#Noun",
+        "Special:BookSources/9789781601157?x=1",
+        "Special:BookSources/9789781601157/extra",
+        "Special:BookSources/%39%37%38%39%37%38%31%36%30%31%31%35%37",
+        "Special:BookSources/٩٧٨٩٧٨١٦٠١١٥٧",
+    }) |target| try F.exercise(.{ .target = target, .marker = "invalid" });
+    try F.exercise(.{ .fragment = "Noun", .marker = "invalid" });
+    try F.exercise(.{ .target = F.target ++ "#literal", .fragment = "", .marker = "invalid" });
 }

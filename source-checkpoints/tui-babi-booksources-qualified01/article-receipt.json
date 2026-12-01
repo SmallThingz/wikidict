@@ -1,0 +1,77 @@
+{
+  "scope": "Original Babi citation ISBN and typed route. Popup URL and request verified through loopback interception.",
+  "canonical_preimage_sha256": "79147cad0d2e54316b5a2392e9b61cc593badd415cd66afc4faeb910bf52cfb2",
+  "postimage_sha256": "c7598694ce9066663e7aa4a1e74e9763614584e574326e5ec0f8a27dec72acc0",
+  "patch": {
+    "path": "isbn-canonical/ha-booksources-exact-prefix.patch",
+    "sha256": "8e1d815ce864f4aea94ef4af872692d26f253107c060a3dc5759f8771169a08d"
+  },
+  "baseline": {
+    "browser": {
+      "path": "receipts/run-141/browser/browser.json",
+      "sha256": "deeef446a674d6a07fad1b14191e067ab6d07a310f670e6842eead2789825bd7"
+    },
+    "action": {
+      "title": "Babi",
+      "label": "ISBN 9789781601157",
+      "target": "Special:BookSources/9789781601157",
+      "opened": false,
+      "oracle": "compiled typed target and conformant local lookup"
+    }
+  },
+  "earlier_fold_harness_failures": [
+    {
+      "path": "receipts/run-153/browser/browser.json",
+      "sha256": "fc267003315fe95cf5fa725242d02a99afba9a17d5750db4bc5db465e8098e13"
+    },
+    {
+      "path": "receipts/run-154/browser/browser.json",
+      "sha256": "1ccd839e4aa44c9e1fdcf154e4aac97064fbce3924a51996ebebd0a87de1a205"
+    }
+  ],
+  "original_wikitext_sha256": "51c58339eafc38ff72f5902a46bfdf36e42ffefa252fc0b47fde90d088fde1e7",
+  "writer_and_browser": {
+    "original": {
+      "seal": "f58063e0832ab1d56332de94131f2fad7493323389a711bc1c1afd5c3f076774",
+      "member_sha256": "930bab643f6aba82ad03a5a174d79da2059cebb1b9c0c882230d2a9372636b65",
+      "payload_sha256": "162df3a2c54c21ed07af74bcd4431e5e9c31a39e40bb6359120ea41589c2ef36",
+      "offset": 593,
+      "length": 515,
+      "title": "Babi",
+      "page": 4341,
+      "revision": 35635
+    },
+    "beforeReveal": [
+      {
+        "href": "https://ha.wiktionary.org/wiki/Special%3ABookSources%2F9789781601157",
+        "text": "ISBN 9789781601157",
+        "sectionOpen": false
+      }
+    ],
+    "result": {
+      "focus": true,
+      "ax": "- link \"ISBN 9789781601157\":\n  - /url: https://ha.wiktionary.org/wiki/Special%3ABookSources%2F9789781601157",
+      "destination": "https://ha.wiktionary.org/wiki/Special%3ABookSources%2F9789781601157",
+      "requests": [
+        "https://ha.wiktionary.org/wiki/Special%3ABookSources%2F9789781601157"
+      ],
+      "offlineDispatches": 0
+    }
+  },
+  "bundles": {
+    "index.html": "eb36dd720e44bd728c8389bae8942e79272f69a59ae8f55d11981b1ff1efd9ad",
+    "app.js": "cd21fe8e2cfc2d00688e2337303afab3c8e2bc1df8127bb8f0c6d1134acbe865",
+    "import-worker.js": "433809a05275b7531c7e77fcbba7e8a2e9bef35063c5cca0de2ad0050a23bda9",
+    "style.css": "456304c392b8ec59385955eae6ea60ec3b27ed9fbc1209b820e0aaf6807a3e40",
+    "reader.ttf": "8a08d13f8a6c0d51be379a60af84f945f65369a67e509ee3c3bdcc421254d7c1",
+    "assets/phonos/volumeUp.svg": "66052ea76d7a8af33585fd70ac00949b9dd0a4b42f06489044a7005a99dd45f7"
+  },
+  "guard": {
+    "path": "receipts/run-155/watchdog.json",
+    "sha256": "95d4bf206b51336982d78516b3ab5afa7ff732625162c33ad5d75eb5938e3ebb"
+  },
+  "browser": {
+    "path": "receipts/run-155/browser/browser.json",
+    "sha256": "539cdd26c56f832e54f7535d6dbc1762aa376018eb412a1807c25b2b5104254d"
+  }
+}
