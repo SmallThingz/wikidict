@@ -5055,7 +5055,13 @@ void MainWindow::bindInlineImages() {
                                         SemanticHtml::imageDimensions(format, update->image, document,
                                             knownGeometry ? asset.intrinsic : QSizeF(), asset.originalMime == QStringLiteral("image/svg+xml"));
                                         const QSize fallbackSize = fallbackSizes.value(url);
-                                        if (!ready && !asset.originalVerified && !knownGeometry && fallbackSize.isValid()) { format.setWidth(fallbackSize.width()); format.setHeight(fallbackSize.height()); }
+                                        if (!ready && !asset.originalVerified && !knownGeometry && fallbackSize.isValid()) {
+                                            format.setWidth(fallbackSize.width());
+                                            format.setHeight(fallbackSize.height());
+                                            format.setProperty(SemanticHtml::inlineImageAltSizeProperty, fallbackSize);
+                                        } else {
+                                            format.clearProperty(SemanticHtml::inlineImageAltSizeProperty);
+                                        }
                                     }
                                     format.setProperty(SemanticHtml::inlineImageStateProperty, int(asset.state));
                                     format.setProperty(SemanticHtml::inlineImageStatusProperty, asset.message);

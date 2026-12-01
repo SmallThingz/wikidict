@@ -21025,6 +21025,97 @@ private slots:
         QVERIFY(FlowConstruction::decode(firstImageName(ordinary)).value("html").toString().contains(QStringLiteral("Container action body")));
     }
 
+    void setswanaFloatedProjectImagesKeepTheirOriginalLinkOwners() {
+        QFile fixture(QFINDTESTDATA("fixtures/tn-floated-project-images.qz"));
+        QVERIFY(fixture.open(QIODevice::ReadOnly));
+        const auto entries = QJsonDocument::fromJson(qUncompress(fixture.readAll())).array();
+        QCOMPARE(entries.size(), 2);
+        const auto previous = QSettings().value("media/allowImages");
+        const auto restore = qScopeGuard([&] {
+            if (previous.isValid()) QSettings().setValue("media/allowImages", previous);
+            else QSettings().remove("media/allowImages");
+        });
+        QSettings().setValue("media/allowImages", false);
+        MainWindow window{QString()};
+        window.resize(640, 650);
+        window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(!window.loading_, 30000);
+        window.readingPaneAction_->trigger();
+        QTRY_VERIFY(window.reading_->isVisible());
+        for (const auto &item : entries) {
+            const auto entry = item.toObject();
+            const bool commons = entry.value("title") == QStringLiteral("ntša");
+            QVERIFY(commons || entry.value("title") == QStringLiteral("madi"));
+            const QString file = commons ? QStringLiteral("Commons-logo.svg") : QStringLiteral("Wikipedia-logo-v2.svg");
+            const QString href = commons ? QStringLiteral("https://commons.wikimedia.org/wiki/") : QString();
+            const qreal width = commons ? 50 : 44;
+            QVERIFY(composeReadingEntry(window, entry));
+            auto *document = window.reading_->document();
+            auto *layout = document->documentLayout();
+            const auto settled = [&] {
+                for (auto block = document->begin(); block.isValid(); block = block.next()) {
+                    for (auto it = block.begin(); !it.atEnd(); ++it) {
+                        const auto format = it.fragment().charFormat().toImageFormat();
+                        if (!format.isValid() || QUrl(format.name()).scheme() != QStringLiteral("wikidict-inline-image")) continue;
+                        if (SemanticHtml::inlineImageData(QUrl(format.name())).value("file").toString() == file)
+                            return format.hasProperty(SemanticHtml::inlineImageStateProperty)
+                                && format.intProperty(SemanticHtml::inlineImageStateProperty) == int(MediaPanel::InlineImageState::Disabled);
+                    }
+                }
+                return false;
+            };
+            QTRY_VERIFY_WITH_TIMEOUT(settled() && !window.readingFloatLayoutScheduled_, 30000);
+            const auto opened = layout->documentSize();
+            QVERIFY(qIsFinite(opened.width()) && opened.width() > 0 && qIsFinite(opened.height()) && opened.height() > 0);
+            QCOMPARE(layout->property("_wikidictParagraphBoxLayoutError").toInt(), 0);
+            for (int viewport : {580, 300, 580}) {
+                document->setTextWidth(viewport);
+                layout->documentSize();
+                QCOMPARE(layout->property("_wikidictParagraphBoxLayoutError").toInt(), 0);
+                int matches = 0;
+                for (auto block = document->begin(); block.isValid(); block = block.next()) {
+                    for (auto it = block.begin(); !it.atEnd(); ++it) {
+                        const auto run = it.fragment();
+                        if (!run.charFormat().isImageFormat()) continue;
+                        const auto format = run.charFormat().toImageFormat();
+                        const QUrl imageUrl(format.name());
+                        if (imageUrl.scheme() != QStringLiteral("wikidict-inline-image")
+                            || SemanticHtml::inlineImageData(imageUrl).value("file").toString() != file) continue;
+                        ++matches;
+                        QCOMPARE(run.length(), 1);
+                        const auto imageSource = SemanticHtml::inlineImageData(imageUrl);
+                        QCOMPARE(imageSource.value("width_px").toDouble(), width);
+                        QCOMPARE(format.hasProperty(SemanticHtml::inlineImageAltSizeProperty), commons);
+                        if (commons) {
+                            const QString alt = QStringLiteral("Wikimedia Commons logo");
+                            QCOMPARE(format.stringProperty(QTextFormat::ImageAltText), alt);
+                            const QFontMetricsF metrics(document->defaultFont());
+                            const QSize expected(qCeil(metrics.horizontalAdvance(alt)) + 4, qCeil(metrics.height()) + 4);
+                            QCOMPARE(format.property(SemanticHtml::inlineImageAltSizeProperty).toSize(), expected);
+                            QCOMPARE(QSizeF(format.width(), format.height()), QSizeF(expected));
+                            QCOMPARE(document->resource(QTextDocument::ImageResource, imageUrl).value<QImage>().size(), expected);
+                        } else {
+                            QCOMPARE(format.width(), width);
+                        }
+                        QCOMPARE(format.isAnchor(), commons);
+                        QCOMPARE(format.anchorHref(), href);
+                        QTextCursor image(document);
+                        image.setPosition(run.position());
+                        image.setPosition(run.position() + 1, QTextCursor::KeepAnchor);
+                        const qreal dpi = layout->paintDevice() ? layout->paintDevice()->logicalDpiY()
+                            : QFontMetricsF(document->defaultFont()).fontDpi();
+                        const auto point = intrinsicImagePoint(document, image, format.width() * dpi / 96.0);
+                        QVERIFY(point.has_value());
+                        QCOMPARE(layout->hitTest(*point, Qt::ExactHit), run.position());
+                        QCOMPARE(layout->anchorAt(*point), href);
+                    }
+                }
+                QCOMPARE(matches, 1);
+            }
+            QCOMPARE(window.currentEntry_, entry);
+        }
+    }
+
     void sindhiActualFloatEntriesRetainCompleteSourceAndNativeOwners() {
         const auto previousImages = QSettings().value("media/allowImages");
         const auto previousAudio = QSettings().value("media/allowAudio");

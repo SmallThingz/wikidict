@@ -415,6 +415,34 @@
           "bytes": 1036164
         }
       ]
+    },
+    {
+      "file": "0013-intrinsic-image-link-ownership.patch",
+      "sha256": "5b63dece0070a940bd1ebf67396ebc07f44dbb598f62b9e02aba738099778073",
+      "bytes": 4385,
+      "files": [
+        {
+          "path": "src/gui/text/qtextdocumentlayout.cpp",
+          "new_file": false,
+          "upstream_sha256": "d2ad3508dffb2b27fda03ef392716138318906810a462afbb06151a2be2cc359",
+          "qualified_sha256": "7c6ca15aa0e3c70e9360a7c94d53ec62bd90d1f8eb6ab2711b5a781eaa479e2f",
+          "bytes": 1036575
+        }
+      ]
+    },
+    {
+      "file": "0014-intrinsic-image-alternative-geometry.patch",
+      "sha256": "09a18f21adb92abfb11564c94225c1e4192b8181f0994be418050e25012da5f5",
+      "bytes": 2084,
+      "files": [
+        {
+          "path": "src/gui/text/qtextdocumentlayout.cpp",
+          "new_file": false,
+          "upstream_sha256": "7c6ca15aa0e3c70e9360a7c94d53ec62bd90d1f8eb6ab2711b5a781eaa479e2f",
+          "qualified_sha256": "dba0b211b7249977e5443ebadf3f8bbaf8b62d30297a06f05201c641eeaedb49",
+          "bytes": 1038071
+        }
+      ]
     }
   ],
   "qualification": {

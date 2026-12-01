@@ -3,6 +3,7 @@
 #include <QRegularExpression>
 
 #include "CompiledContent.hpp"
+#include "CompiledInlineAction.hpp"
 #include "DescriptionBody.hpp"
 #include "ReferencePolicy.hpp"
 #include "SemanticHtml.hpp"
@@ -458,16 +459,23 @@ inline QJsonObject intrinsicFloatImageSource(const QJsonObject &owned) {
     CompiledContent::require(spans.size() == 1);
     const auto span = CompiledContent::object(spans.first());
     const auto image = SemanticHtml::checkedImage(span.value(QStringLiteral("image")));
-    const bool heightOnly = span.value(QStringLiteral("kind")) == QStringLiteral("text")
+    const auto kind = span.value(QStringLiteral("kind"));
+    const auto target = span.value(QStringLiteral("target"));
+    CompiledContent::require(target.isString());
+    if (kind == QStringLiteral("text"))
+        CompiledContent::require(target.toString().isEmpty());
+    else if (kind == QStringLiteral("external_link"))
+        (void)CompiledInlineAction::href(span);
+    else
+        CompiledContent::require(kind == QStringLiteral("link")
+            && target.toString() == QStringLiteral("File:") + image.value(QStringLiteral("file")).toString());
+    const bool heightOnly = kind == QStringLiteral("text")
         && !CompiledContent::present(image.value(QStringLiteral("width_px")))
         && CompiledContent::present(image.value(QStringLiteral("height_px")));
     const auto axis = image.value(heightOnly ? QStringLiteral("height_px") : QStringLiteral("width_px"));
     CompiledContent::require(heightOnly
-        ? span.value(QStringLiteral("target")).toString().isEmpty()
-            && !CompiledContent::present(paragraph.value(QStringLiteral("text_align")))
-        : span.value(QStringLiteral("kind")) == QStringLiteral("link")
-            && span.value(QStringLiteral("target")) == QStringLiteral("File:") + image.value(QStringLiteral("file")).toString()
-            && (paragraph.value(QStringLiteral("text_align")) == QStringLiteral("center")
+        ? !CompiledContent::present(paragraph.value(QStringLiteral("text_align")))
+        : (paragraph.value(QStringLiteral("text_align")) == QStringLiteral("center")
                 || paragraph.value(QStringLiteral("text_align")) == QStringLiteral("left"))
             && !CompiledContent::present(image.value(QStringLiteral("height_px"))));
     CompiledContent::require(span.value(QStringLiteral("text")).toString().isEmpty() && span.value(QStringLiteral("trail")).toString().isEmpty()
