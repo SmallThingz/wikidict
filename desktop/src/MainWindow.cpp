@@ -3,6 +3,7 @@
 #include "InlineVectorImages.hpp"
 #include "InlineAudioControls.hpp"
 #include "CompiledDisclosureHost.hpp"
+#include "CompiledInputBoxHost.hpp"
 #include "SemanticHtml.hpp"
 #include "SemanticFigure.hpp"
 #include "CompiledContent.hpp"
@@ -727,6 +728,7 @@ public:
     using RubyMap = QTextRubyRangeMap;
     QPointer<InlineAudioControls> audioControls;
     QPointer<CompiledDisclosure::Host> disclosureControls;
+    QPointer<CompiledInputBox::Host> inputBoxControls;
     std::shared_ptr<const RubyMap> rubyProjection;
     QPointer<QTextDocument> rubyProjectionDocument;
     QVariantList inlineActionOwners;
@@ -837,6 +839,9 @@ public:
         if (includeAudio && disclosureControls && disclosureControls->current())
             for (const auto &target : disclosureControls->focusTargets())
                 result.append({target.first, target.first + 1, -1, {}, {}, target.second});
+        if (includeAudio && inputBoxControls && inputBoxControls->current())
+            for (const auto &target : inputBoxControls->focusTargets())
+                result.append({target.first, target.first + 1, -1, {}, {}, target.second});
         std::stable_sort(result.begin(), result.end(), [](const auto &a, const auto &b) {
             return a.first < b.first;
         });
@@ -845,14 +850,17 @@ public:
     bool navigateInlineActions(bool next, bool entering = false) {
         const QPointer<InlineAudioControls> audio(audioControls);
         const QPointer<CompiledDisclosure::Host> buttons(disclosureControls);
+        const QPointer<CompiledInputBox::Host> forms(inputBoxControls);
         const auto ownsNative = [&](const QWidget *widget) {
-            return (audio && audio->ownsFocusWidget(widget)) || (buttons && buttons->ownsFocusWidget(widget));
+            return (audio && audio->ownsFocusWidget(widget)) || (buttons && buttons->ownsFocusWidget(widget))
+                || (forms && forms->ownsFocusWidget(widget));
         };
         const auto nativeCurrent = [&] {
             return (!audio || audio->empty() || (audioControls == audio && audio->current()))
-                && (!buttons || buttons->empty() || (disclosureControls == buttons && buttons->current()));
+                && (!buttons || buttons->empty() || (disclosureControls == buttons && buttons->current()))
+                && (!forms || forms->empty() || (inputBoxControls == forms && forms->current()));
         };
-        const bool nativeAudio = nativeCurrent() && ((audio && !audio->empty()) || (buttons && !buttons->empty()))
+        const bool nativeAudio = nativeCurrent() && ((audio && !audio->empty()) || (buttons && !buttons->empty()) || (forms && !forms->empty()))
             && (hasFocus() || ownsNative(QApplication::focusWidget()));
         if ((!nativeAudio && inlineActionOwners.isEmpty()) || !inlineActionsCurrent()) return false;
         const QPointer<ReadingBrowser> self(this);
@@ -910,7 +918,8 @@ public:
     bool rubyProjectionCurrent() const {
         return (!rubyProjection || (rubyProjectionDocument == document() && rubyProjection->current()))
             && (!audioControls || audioControls->empty() || audioControls->current())
-            && (!disclosureControls || disclosureControls->empty() || disclosureControls->current());
+            && (!disclosureControls || disclosureControls->empty() || disclosureControls->current())
+            && (!inputBoxControls || inputBoxControls->empty() || inputBoxControls->current());
     }
     void installRubyProjection(std::unique_ptr<RubyMap> projection) {
         if (projection && projection->sourceDocument() != document()) throw DictApiError("stale or foreign Ruby logical projection");
@@ -926,24 +935,28 @@ public:
         if (!rubyProjectionCurrent()) return -1;
         const int base = rubyProjection ? rubyProjection->logicalCount() : qMax(0, document()->characterCount() - 1);
         const int audio = audioControls ? audioControls->toSource(base) : base;
-        return disclosureControls ? disclosureControls->toSource(audio) : audio;
+        const int disclosure = disclosureControls ? disclosureControls->toSource(audio) : audio;
+        return inputBoxControls ? inputBoxControls->toSource(disclosure) : disclosure;
     }
     int semanticOffset(int offset, RubyMap::Bias bias = RubyMap::Bias::After) const {
         if (offset < 0 || offset >= document()->characterCount() || !rubyProjectionCurrent()) return -1;
         const int base = rubyProjection ? rubyProjection->toLogical(offset, bias) : offset;
         if (base < 0) return base;
         const int audio = audioControls ? audioControls->toSource(base) : base;
-        return disclosureControls ? disclosureControls->toSource(audio) : audio;
+        const int disclosure = disclosureControls ? disclosureControls->toSource(audio) : audio;
+        return inputBoxControls ? inputBoxControls->toSource(disclosure) : disclosure;
     }
     int documentOffset(int offset, RubyMap::Bias bias = RubyMap::Bias::After) const {
         if (offset < 0 || offset > semanticCount()) return -1;
-        const int control = disclosureControls ? disclosureControls->toBase(offset, bias == RubyMap::Bias::After) : offset;
+        const int form = inputBoxControls ? inputBoxControls->toBase(offset, bias == RubyMap::Bias::After) : offset;
+        const int control = disclosureControls ? disclosureControls->toBase(form, bias == RubyMap::Bias::After) : form;
         const int base = audioControls ? audioControls->toBase(control, bias == RubyMap::Bias::After) : control;
         return rubyProjection ? rubyProjection->toDocument(base, bias) : base;
     }
     QString semanticText(int first, int last) const {
         if (first < 0 || last < first || last > semanticCount()) return {};
-        QString result = disclosureControls && !disclosureControls->empty() ? disclosureControls->text(first, last)
+        QString result = inputBoxControls && !inputBoxControls->empty() ? inputBoxControls->text(first, last)
+            : disclosureControls && !disclosureControls->empty() ? disclosureControls->text(first, last)
             : audioControls && !audioControls->empty() ? audioControls->text(first, last)
             : rubyProjection ? rubyProjection->text(first, last) : document()->toRawText().mid(first, last - first);
         for (QChar &character : result)
@@ -953,7 +966,8 @@ public:
     }
     bool hasLogicalSelection() const {
         if (!rubySelection || (!rubyProjection && (!audioControls || audioControls->empty())
-            && (!disclosureControls || disclosureControls->empty())) || !rubyProjectionCurrent()) return false;
+            && (!disclosureControls || disclosureControls->empty())
+            && (!inputBoxControls || inputBoxControls->empty())) || !rubyProjectionCurrent()) return false;
         const auto cursor = textCursor();
         return cursor.anchor() == rubySelection->documentAnchor
             && cursor.position() == rubySelection->documentPosition;
@@ -964,8 +978,10 @@ public:
     void selectSemanticRange(int anchor, int position) {
         const int first = qMin(anchor, position), last = qMax(anchor, position);
         if (first < 0 || last > semanticCount()) return;
-        const int controlFirst = disclosureControls ? disclosureControls->toBase(first, false) : first;
-        const int controlLast = disclosureControls ? disclosureControls->toBase(last, true) : last;
+        const int formFirst = inputBoxControls ? inputBoxControls->toBase(first, false) : first;
+        const int formLast = inputBoxControls ? inputBoxControls->toBase(last, true) : last;
+        const int controlFirst = disclosureControls ? disclosureControls->toBase(formFirst, false) : formFirst;
+        const int controlLast = disclosureControls ? disclosureControls->toBase(formLast, true) : formLast;
         const int baseFirst = audioControls ? audioControls->toBase(controlFirst, false) : controlFirst;
         const int baseLast = audioControls ? audioControls->toBase(controlLast, true) : controlLast;
         const auto native = rubyProjection ? rubyProjection->selectionToDocument(baseFirst, baseLast)
@@ -982,7 +998,8 @@ public:
         setTextCursor(cursor);
         if (!self || !doc || self->document() != doc || self->rubyProjection != map
             || !self->rubyProjectionCurrent()) return;
-        if (map || (audioControls && !audioControls->empty()) || (disclosureControls && !disclosureControls->empty()))
+        if (map || (audioControls && !audioControls->empty()) || (disclosureControls && !disclosureControls->empty())
+            || (inputBoxControls && !inputBoxControls->empty()))
             self->rubySelection = LogicalSelection{anchor, position, cursor.anchor(), cursor.position()};
     }
     QList<std::pair<int,int>> semanticSelectionRanges() const {
@@ -1021,6 +1038,10 @@ public:
             if (disclosureControls && !disclosureControls->empty())
                 for (const auto &range : selectedDocumentRanges())
                     for (const auto &row : disclosureControls->occurrences)
+                        selectedAudio |= row.cursor.position() >= range.first && row.cursor.position() < range.second;
+            if (inputBoxControls && !inputBoxControls->empty())
+                for (const auto &range : selectedDocumentRanges())
+                    for (const auto &row : inputBoxControls->occurrences)
                         selectedAudio |= row.cursor.position() >= range.first && row.cursor.position() < range.second;
             if (map || selectedAudio) {
                 // Existing Ruby copy deliberately exports plain logical text only.
@@ -1294,7 +1315,14 @@ public:
             });
             if (!current()) return;
         }
-        if ((audioControls && !audioControls->empty()) || (disclosureControls && !disclosureControls->empty())) {
+        if (inputBoxControls && !inputBoxControls->empty()) {
+            inputBoxControls->sync(rootDocumentOffset(), [this](int position, const QPainterPath &path) {
+                return clipLocalPath(position, path);
+            });
+            if (!current()) return;
+        }
+        if ((audioControls && !audioControls->empty()) || (disclosureControls && !disclosureControls->empty())
+            || (inputBoxControls && !inputBoxControls->empty())) {
             if (audioControls && !audioControls->empty()) audioControls->sync(rootDocumentOffset(), [this](int position, const QPainterPath &path) {
                 return clipLocalPath(position, path);
             });
@@ -1306,7 +1334,8 @@ public:
                 targets.append({row.cursor.position(), row.widget});
             if (disclosureControls) for (const auto &row : disclosureControls->occurrences) if (row.widget)
                 targets.append({row.cursor.position(), row.widget.data()});
-            std::sort(targets.begin(), targets.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+            if (inputBoxControls) targets.append(inputBoxControls->focusTargets());
+            std::stable_sort(targets.begin(), targets.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
             QWidget *previous = this;
             for (const auto &target : targets) if (target.second) {
                 QWidget::setTabOrder(previous, target.second); previous = target.second;
@@ -1782,14 +1811,17 @@ protected:
     bool focusNextPrevChild(bool next) override {
         const QPointer<InlineAudioControls> audio(audioControls);
         const QPointer<CompiledDisclosure::Host> buttons(disclosureControls);
+        const QPointer<CompiledInputBox::Host> forms(inputBoxControls);
         const auto ownsNative = [&](const QWidget *widget) {
-            return (audio && audio->ownsFocusWidget(widget)) || (buttons && buttons->ownsFocusWidget(widget));
+            return (audio && audio->ownsFocusWidget(widget)) || (buttons && buttons->ownsFocusWidget(widget))
+                || (forms && forms->ownsFocusWidget(widget));
         };
         const auto nativeCurrent = [&] {
             return (!audio || audio->empty() || (audioControls == audio && audio->current()))
-                && (!buttons || buttons->empty() || (disclosureControls == buttons && buttons->current()));
+                && (!buttons || buttons->empty() || (disclosureControls == buttons && buttons->current()))
+                && (!forms || forms->empty() || (inputBoxControls == forms && forms->current()));
         };
-        const bool nativeAudio = nativeCurrent() && ((audio && !audio->empty()) || (buttons && !buttons->empty()))
+        const bool nativeAudio = nativeCurrent() && ((audio && !audio->empty()) || (buttons && !buttons->empty()) || (forms && !forms->empty()))
             && (hasFocus() || ownsNative(QApplication::focusWidget()));
         const bool groups = !inlineActionOwners.isEmpty() && inlineActionsCurrent();
         const QPointer<ReadingBrowser> guard(this);
@@ -2608,6 +2640,7 @@ public:
         if (type == QAccessible::Value) return browser_->rubyProjection
             || (browser_->audioControls && !browser_->audioControls->empty())
             || (browser_->disclosureControls && !browser_->disclosureControls->empty())
+            || (browser_->inputBoxControls && !browser_->inputBoxControls->empty())
             ? browser_->semanticText(0, browser_->semanticCount()) : browser_->toPlainText();
         return ReadingAccessibleBase::text(type);
     }
@@ -2664,7 +2697,8 @@ public:
         if (!browser) return {};
         const QPointer<QTextDocument> document(browser->document());
         if (browser->rubyProjection && browser->rubyProjectionCurrent()) {
-            const int control = browser->disclosureControls ? browser->disclosureControls->toBase(offset, false) : offset;
+            const int form = browser->inputBoxControls ? browser->inputBoxControls->toBase(offset, false) : offset;
+            const int control = browser->disclosureControls ? browser->disclosureControls->toBase(form, false) : form;
             const int base = browser->audioControls ? browser->audioControls->toBase(control, false) : control;
             const auto gap = browser->rubyProjection->logicalGap(base);
             if (gap.first >= 0 && browser->rubyProjection->toDocument(gap.first, ReadingBrowser::RubyMap::Bias::After) == browser->rubyProjection->toDocument(gap.last, ReadingBrowser::RubyMap::Bias::After)) return {};
@@ -2690,7 +2724,9 @@ public:
         if (!current() || projected.status == LogicalFlow::Status::Refused) return {};
         QRectF result;
         const auto media = InlineVectorImages::figureMediaPolicy(document, block.position() + start);
-        if (browser->disclosureControls && !browser->disclosureControls->rectangleAt(offset).isEmpty()) {
+        if (browser->inputBoxControls && !browser->inputBoxControls->rectangleAt(offset).isEmpty()) {
+            result = browser->inputBoxControls->rectangleAt(offset);
+        } else if (browser->disclosureControls && !browser->disclosureControls->rectangleAt(offset).isEmpty()) {
             result = browser->disclosureControls->rectangleAt(offset);
         } else if (browser->audioControls && !browser->audioControls->rectangleAt(offset).isEmpty()) {
             result = browser->audioControls->rectangleAt(offset);
@@ -2916,7 +2952,8 @@ public:
     void replaceText(int start, int end, const QString &value) override {
         if (browser_->isReadOnly() || browser_->rubyProjection
             || (browser_->audioControls && !browser_->audioControls->empty())
-            || (browser_->disclosureControls && !browser_->disclosureControls->empty()) || !validRange(start, end)) return;
+            || (browser_->disclosureControls && !browser_->disclosureControls->empty())
+            || (browser_->inputBoxControls && !browser_->inputBoxControls->empty()) || !validRange(start, end)) return;
         QTextCursor cursor(browser_->document()); cursor.setPosition(start);
         cursor.setPosition(end, QTextCursor::KeepAnchor); cursor.insertText(value);
     }
@@ -3331,6 +3368,7 @@ bool ordinaryLayoutWhitespaceSpan(const QJsonObject &span, bool allowBreak) {
         || SemanticHtml::present(span.value(QStringLiteral("inline_padding_group")))
         || SemanticHtml::present(span.value(QStringLiteral("inline_box_group")))
         || SemanticHtml::present(span.value(QStringLiteral("clipped_absolute")))
+        || SemanticHtml::present(span.value(QStringLiteral("inputbox_create")))
         || CompiledInlineAction::present(span)) return false;
     if (SemanticHtml::present(span.value(QStringLiteral("tooltip")))) return false;
     if (SemanticHtml::present(span.value(QStringLiteral("inline_style"))) || SemanticHtml::present(span.value(QStringLiteral("font_family")))) return false;
@@ -4840,6 +4878,7 @@ bool MainWindow::clearReadingProjection() {
     static_cast<ReadingBrowser *>(reading_)->installRubyProjection({});
     if (readingAudio_) readingAudio_->retire();
     if (readingDisclosures_) readingDisclosures_->retire();
+    if (readingInputBoxes_) readingInputBoxes_->retire();
     if (!unchanged()) return false;
     readingLogicalDocument_.clear(); readingLogicalOwners_.clear(); readingLogicalRevision_ = -1;
     return true;
@@ -4878,6 +4917,13 @@ bool MainWindow::editDocumentFormats(QTextBrowser *browser, const std::function<
     }
     bool disclosureFormatsAccepted = false;
     const auto releaseDisclosures = qScopeGuard([&] { if (heldDisclosures) heldDisclosures->releaseFormats(disclosureFormatsAccepted); });
+    QPointer<CompiledInputBox::Host> heldForms;
+    if (scrollReader && scrollReader->inputBoxControls && !scrollReader->inputBoxControls->empty()) {
+        heldForms = scrollReader->inputBoxControls;
+        if (!heldForms->holdFormats()) return false;
+    }
+    bool formFormatsAccepted = false;
+    const auto releaseForms = qScopeGuard([&] { if (heldForms) heldForms->releaseFormats(formFormatsAccepted); });
     bool refreshSourceTableBindings = scrollReader && !scrollReader->sourceTableFocus.isEmpty();
     if (refreshSourceTableBindings) {
         const auto targets = scrollReader->sourceTableFocus;
@@ -4899,10 +4945,11 @@ bool MainWindow::editDocumentFormats(QTextBrowser *browser, const std::function<
         if (refreshAudioBindings && (!scrollReader || !scrollReader->audioControls
             || !scrollReader->audioControls->refreshRevision())) return false;
         if (heldDisclosures && !heldDisclosures->refreshRevision()) return false;
+        if (heldForms && !heldForms->refreshRevision()) return false;
         audioFormatsAccepted = true;
         // beginEditBlock advances even a no-op format transaction. Only refresh
         // bindings validated before this successful, source-preserving edit.
-        if ((refreshSourceTableBindings || refreshAudioBindings || heldDisclosures) && scrollReader) scrollReader->syncLocalScrollports();
+        if ((refreshSourceTableBindings || refreshAudioBindings || heldDisclosures || heldForms) && scrollReader) scrollReader->syncLocalScrollports();
         return current() && document->revision() == revision;
     };
     if (inventory == LogicalFlow::Status::Handled) {
@@ -4910,7 +4957,7 @@ bool MainWindow::editDocumentFormats(QTextBrowser *browser, const std::function<
         const auto revision = LogicalFlow::editFormats(document, readingLogicalOwners_, readingLogicalRevision_, mutation);
         if (!current() || !revision) return false;
         readingLogicalRevision_ = *revision;
-        disclosureFormatsAccepted = finishOwnedFormats(*revision);
+        formFormatsAccepted = disclosureFormatsAccepted = finishOwnedFormats(*revision);
         return disclosureFormatsAccepted;
     }
     const QString text = document->toRawText();
@@ -4930,7 +4977,7 @@ bool MainWindow::editDocumentFormats(QTextBrowser *browser, const std::function<
     restored = true; document->setLayoutEnabled(enabled);
     if (!current() || document->revision() != revision || document->characterCount() != count) return false;
     document->markContentsDirty(0, count);
-    disclosureFormatsAccepted = finishOwnedFormats(revision) && document->characterCount() == count;
+    formFormatsAccepted = disclosureFormatsAccepted = finishOwnedFormats(revision) && document->characterCount() == count;
     return disclosureFormatsAccepted;
 }
 
@@ -5298,6 +5345,7 @@ void MainWindow::commitReadingEntry() {
         pendingAudioFocusOrdinal_ = -1; pendingAudioFocusSource_ = {}; pendingAudioFocusPart_.clear();
     }
     if (readingDisclosures_ && !readingDisclosures_->empty()) CompiledContent::require(readingDisclosures_->activate());
+    if (readingInputBoxes_ && !readingInputBoxes_->empty()) CompiledContent::require(readingInputBoxes_->activate());
     restoreDisclosureFocus();
     listen_->setEnabled(true);
     QSettings().setValue(QStringLiteral("reader/lastWord"), currentEntry_.value(QStringLiteral("title")).toString());
@@ -5614,6 +5662,7 @@ bool MainWindow::refreshReading() {
         // layout disabled until an explicit new Reading composition succeeds.
         if (replacedContent) {
             if (readingDisclosures_) readingDisclosures_->retire();
+            if (readingInputBoxes_) readingInputBoxes_->retire();
             readingLogicalDocument_.clear(); readingLogicalOwners_.clear(); readingLogicalRevision_ = -1;
             document->setLayoutEnabled(false);
             return;
@@ -5634,6 +5683,10 @@ bool MainWindow::refreshReading() {
             // cannot expose an unregistered partial source document.
         }
     });
+    const QString inputBoxScope = api_ ? QString::fromUtf8(QJsonDocument(QJsonArray{
+        api_->root(), api_->language(), api_->kind()}).toJson(QJsonDocument::Compact)) : QString();
+    const auto inputBoxValues = readingInputBoxes_ ? readingInputBoxes_->savedValues(currentEntry_, inputBoxScope)
+        : QList<CompiledInputBox::Host::SavedValue>{};
     const int initialRevision = document->revision(), initialCount = document->characterCount();
     const QString initialSource = document->toRawText();
     const auto unchangedInitial = [&] {
@@ -5651,6 +5704,7 @@ bool MainWindow::refreshReading() {
     CompiledContent::require(unchangedInitial());
     nextAudioOccurrence_ = 0;
     disclosureSources_.clear();
+    inputBoxSources_.clear();
     const QString html = entryHtml(currentEntry_, true);
     const bool bodyOrdinary = currentEntry_.value(QStringLiteral("body_adjoining")) == QJsonValue(QStringLiteral("ordinary"));
     const auto bodyTypography = CompiledContent::bodyTypography(currentEntry_.value(QStringLiteral("body_typography")));
@@ -5697,6 +5751,27 @@ bool MainWindow::refreshReading() {
             return window && host && window->editDocumentFormats(host, mutation);
         };
         host->disclosureControls = readingDisclosures_;
+    }
+    if (readingInputBoxes_ && !readingInputBoxes_->attached(document, browser->viewport())) {
+        readingInputBoxes_->retire(); readingInputBoxes_->deleteLater(); readingInputBoxes_ = nullptr;
+    }
+    if (!readingInputBoxes_) {
+        readingInputBoxes_ = new CompiledInputBox::Host(document, browser->viewport());
+        const QPointer<MainWindow> window(this);
+        const QPointer<ReadingBrowser> host(static_cast<ReadingBrowser *>(browser.data()));
+        readingInputBoxes_->requestSync = [host] { if (host) host->requestLocalScrollSync(); };
+        readingInputBoxes_->navigate = [host](bool next) { return host && host->navigateInlineActions(next); };
+        readingInputBoxes_->reveal = [host](int position) {
+            if (!host) return;
+            QTextCursor cursor(host->document()); cursor.setPosition(position); host->setTextCursor(cursor);
+            if (!host) return;
+            host->ensureCursorVisible(); host->revealLocalPosition(position); host->requestLocalScrollSync();
+        };
+        readingInputBoxes_->requestNavigate = [host](const QUrl &url) { if (host) emit host->anchorClicked(url); };
+        readingInputBoxes_->editFormats = [window, host](const std::function<void()> &mutation) {
+            return window && host && !window->readingCompositionActive_ && window->editDocumentFormats(host, mutation);
+        };
+        host->inputBoxControls = readingInputBoxes_;
     }
     QTextCursor transaction(document);
     bool editing = false;
@@ -5814,6 +5889,9 @@ bool MainWindow::refreshReading() {
     readingDisclosures_->expand(disclosureSources_, disclosureStates_);
     CompiledContent::require(current() && !document->isLayoutEnabled());
     if (nextAudioOccurrence_ > 0) readingAudio_->expand(currentEntry_.value("media").toArray());
+    CompiledContent::require(current() && !document->isLayoutEnabled());
+    readingInputBoxes_->expand(inputBoxSources_, api_ ? LibraryStorage::sourceHost(api_->root()) : QString(),
+        currentEntry_, inputBoxScope, inputBoxValues);
     CompiledContent::require(current() && !document->isLayoutEnabled());
     auto boxExpansion = CompiledInlineBox::expand(document);
     CompiledContent::require(current() && !document->isLayoutEnabled());
@@ -6033,6 +6111,20 @@ bool MainWindow::refreshReading() {
             ? readingAudio_->text(0, readingAudio_->toSource(baseCount))
             : audioHost->rubyProjection ? audioHost->rubyProjection->text(0, baseCount) : document->toRawText()));
     }
+    CompiledContent::require(readingInputBoxes_->seal([audioHost](int position) {
+        const int base = audioHost->rubyProjection
+            ? audioHost->rubyProjection->toLogical(position, ReadingBrowser::RubyMap::Bias::After) : position;
+        if (base < 0) return base;
+        return audioHost->disclosureControls->toSource(audioHost->audioControls->toSource(base));
+    }));
+    if (!readingInputBoxes_->empty()) {
+        const int baseCount = audioHost->rubyProjection ? audioHost->rubyProjection->logicalCount() : qMax(0, document->characterCount() - 1);
+        const int audioCount = readingAudio_->toSource(baseCount);
+        CompiledContent::require(readingInputBoxes_->cacheText(!readingDisclosures_->empty()
+            ? readingDisclosures_->text(0, readingDisclosures_->toSource(audioCount))
+            : !readingAudio_->empty() ? readingAudio_->text(0, audioCount)
+            : audioHost->rubyProjection ? audioHost->rubyProjection->text(0, baseCount) : document->toRawText()));
+    }
     static_cast<ReadingBrowser *>(browser.data())->installInlineActions(actionRegistry);
     CompiledContent::require(sameSource());
     if (!descriptors.isEmpty()) {
@@ -6097,6 +6189,12 @@ bool MainWindow::refreshReading() {
             return host ? host->clipLocalPath(position, path) : QPainterPath();
         }) && sameSource());
     }
+    if (!readingInputBoxes_->empty()) {
+        const QPointer<ReadingBrowser> host(static_cast<ReadingBrowser *>(browser.data()));
+        CompiledContent::require(readingInputBoxes_->sync(host->rootDocumentOffset(), [host](int position, const QPainterPath &path) {
+            return host ? host->clipLocalPath(position, path) : QPainterPath();
+        }) && sameSource());
+    }
     static_cast<ReadingBrowser *>(browser.data())->updateDisclosures(
         currentEntry_.value(QStringLiteral("sections")).toArray(), collapsedSections_);
     updateSectionFoldControl();
@@ -6123,12 +6221,14 @@ bool MainWindow::refreshReading() {
     CompiledContent::require(sameSource());
     if (!readingUncommitted_ && !readingAudio_->empty()) CompiledContent::require(readingAudio_->bind() && sameSource());
     if (!readingUncommitted_ && !readingDisclosures_->empty()) CompiledContent::require(readingDisclosures_->activate() && sameSource());
+    if (!readingUncommitted_ && !readingInputBoxes_->empty()) CompiledContent::require(readingInputBoxes_->activate() && sameSource());
     committed = true;
     return true;
     } catch (const std::exception &error) {
         qWarning().noquote() << "Reading composition failed:" << error.what();
         if (current()) {
             if (readingDisclosures_) readingDisclosures_->retire();
+            if (readingInputBoxes_) readingInputBoxes_->retire();
             if (!current()) return false;
             readingUncommitted_ = true;
             const QString message = QStringLiteral("This entry could not be displayed. Your dictionary data is unchanged. Choose another entry or language.");
@@ -6424,15 +6524,29 @@ void MainWindow::openSavedWord(const SavedWord &word) {
     else loadDataset(api_->root(), requested.language, requested.kind, false, requested.title, -1, originRoot_, originEdition_);
 }
 QString MainWindow::spansHtml(const QJsonArray &spans, qreal leftMargin, const QString &prefix, const QString &cellBackground, qreal contextPointSize, const QColor &inheritedInk, int sourceRun, bool zeroFontContext, bool typedScopeOwnsIsolation, const QJsonObject &linkPaint, bool computedCellTraits, const QJsonValue &contextFamily, const QJsonArray &citationBacklinks) const {
+    CompiledInputBox::validateTree(spans, api_ ? LibraryStorage::sourceHost(api_->root()) : QString());
     const qreal basePoints = contextPointSize > 0 ? contextPointSize : readingPointSize_;
     CompiledContent::containerFontFamily(contextFamily);
     const bool familyOwner = SemanticHtml::hasInlineFamily(spans);
     if (familyOwner && hasPoemSpans(spans))
         throw DictApiError("authored font family in legacy poem layout is not available");
+    const auto withSourceRun = [sourceRun](const QString &html) {
+        if (sourceRun < 0) return html;
+        return QStringLiteral("<span data-wikidict-source-run=\"%1\">%2</span>").arg(sourceRun).arg(html);
+    };
     const auto flatHtml = [&](const QJsonArray &parts) {
         QString out;
         for (const QJsonValue &value : parts) {
             const QJsonObject span = value.toObject();
+            if (CompiledInputBox::present(span.value("inputbox_create"))) {
+                CompiledInputBox::validate(span, api_ ? LibraryStorage::sourceHost(api_->root()) : QString());
+                if (zeroFontContext || !linkPaint.isEmpty() || reading_->document()->isLayoutEnabled())
+                    throw DictApiError("page creation outside owned ordinary Reading composition");
+                CompiledInputBox::require(inputBoxSources_.size() < std::numeric_limits<int>::max());
+                const int ordinal = int(inputBoxSources_.size()); inputBoxSources_.insert(ordinal, span);
+                out += withSourceRun(CompiledInputBox::Host::marker(ordinal));
+                continue;
+            }
             const bool boxAudio = CompiledBoxAudio::requested(span);
             if (boxAudio) CompiledBoxAudio::read(span);
             for (const char *owner : {"ruby", "inline_box_group", "inline_action_group", "inline_padding_group"})
@@ -6778,10 +6892,7 @@ QString MainWindow::spansHtml(const QJsonArray &spans, qreal leftMargin, const Q
             // Direction isolates are generated outside the span's painted
             // markup. Associate those original stored characters with the same
             // run too; native projection must not leave them as coverage gaps.
-            if (sourceRun >= 0)
-                text = QStringLiteral("<span data-wikidict-source-run=\"%1\">%2</span>")
-                    .arg(sourceRun).arg(text);
-            out += text;
+            out += withSourceRun(text);
         }
         return out;
     };
@@ -7621,6 +7732,7 @@ QString MainWindow::blockContentsHtml(const QJsonObject &block, const QString &c
 }
 
 QString MainWindow::entryHtml(const QJsonObject &entry, bool bodyBoundary) const {
+    CompiledInputBox::validateTree(entry, api_ ? LibraryStorage::sourceHost(api_->root()) : QString());
     const auto contentDestinations = headingContentDestinations(entry);
     CompiledContent::requireSupportedFinalYGeometry(entry);
     const auto referencePlan = CompiledReferences::validate(entry);

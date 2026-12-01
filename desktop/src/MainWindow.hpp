@@ -24,6 +24,7 @@ class QComboBox;
 class MediaPanel;
 class InlineAudioControls;
 namespace CompiledDisclosure { class Host; }
+namespace CompiledInputBox { class Host; }
 class QEvent;
 class QLabel;
 class QLineEdit;
@@ -50,6 +51,8 @@ private:
     void bindInlineImages();
     QPointer<InlineAudioControls> readingAudio_;
     QPointer<CompiledDisclosure::Host> readingDisclosures_;
+    QPointer<CompiledInputBox::Host> readingInputBoxes_;
+    mutable QMap<int, QJsonObject> inputBoxSources_;
     mutable QMap<QString, QJsonObject> disclosureSources_;
     QMap<QString, QJsonObject> disclosureStates_;
     QString pendingDisclosureFocusPath_;
