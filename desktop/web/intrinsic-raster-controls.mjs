@@ -58,7 +58,12 @@ export async function verifyIntrinsicRaster(page,intrinsicAsset=new URL('intrins
           if(mode==='disabled')throw Error('Unexpected disabled request');
           return new Promise((resolve,reject)=>{window.finishMetadata=()=>{
             if(mode==='error')reject(Error('controlled offline failure'));
-            else resolve(new Response(JSON.stringify({query:{pages:[{imageinfo:[{url:'https://upload.wikimedia.org/test-only.png',mime:'image/jpeg',width:mode==='mismatch'?1407:1408,height:1120}]}]}})));
+            else {
+              const image = {url:'https://upload.wikimedia.org/wikipedia/commons/a/ab/Latin_dictionary.jpg',
+                mime:'image/jpeg',width:mode==='mismatch'?1407:1408,height:1120};
+              const page = {ns:6,title:'File:Latin dictionary.jpg',imagerepository:'shared',imageinfo:[image]};
+              resolve(new Response(JSON.stringify({query:{pages:[page]}})));
+            }
           };});
         }
         return new Response(Uint8Array.from(atob(localPixel),c=>c.charCodeAt(0)),{headers:{'Content-Type':'image/png'}});
