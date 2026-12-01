@@ -1567,3 +1567,27 @@ Prior Afar, library, ET and accessibility evidence remains historical. This is
 a reviewed source projection with scoped private-binary qualification. The
 canonical binary was not rebuilt; no whole-suite or corpus-wide GUI acceptance
 is claimed.
+
+## Crossing source table cells (attá)
+
+Patch `0015-crossing-table-cell-layout.patch` follows the complete manifest
+series through `0014`. Its layout preimage is 1,038,071 bytes,
+SHA-256 `dba0b211b7249977e5443ebadf3f8bbaf8b62d30297a06f05201c641eeaedb49`.
+Do not apply it to the older source ending at patch `0011`.
+
+The legacy source route retains one interior horizontal cell crossing the final
+column of an earlier rowspan. Separate native storage owners retain both cells;
+the paired layout uses the complete authored horizontal width for measurement,
+painting and hit testing. Other overlap shapes retain the existing strict
+refusal. The original declared spans and source content remain unchanged.
+
+The normal `dict-qt-tests` / `native-reader-ux` graph contains
+`gaelicAttaCrossingCellsRetainOriginalTargetsAndOwners`. Its committed qCompress
+fixture retains the authentic Old Irish entry and two explicit reductions, with
+individual byte pins. It checks all 30 original target occurrences, both cell
+owners, the six-cell progressive final row, the two-cell table final row, real
+overlap glyph hits, and proof refusals. Run it together with
+`retainedEnglishLastRowSpanKeepsCompleteEntryAndExactQtGrid` and
+`tableUsedRowSpanKeepsDeclaredMetadataAndRejectsForeignShape` after rebuilding
+the normal Qt and desktop targets. The standalone controls passed; this ordinary
+test-graph integration still requires its own build/run qualification.

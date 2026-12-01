@@ -1,0 +1,58 @@
+{
+  "schema": "wikidict.gd-atta-reader-fixture.v1",
+  "edition": "gdwiktionary",
+  "entry_language": "sga",
+  "entry_heading": "Old Irish",
+  "page_id": 17851,
+  "revision_id": 89144,
+  "title": "attá",
+  "oldid": "https://gd.wiktionary.org/w/index.php?title=att%C3%A1&oldid=89144",
+  "fixture": {
+    "path": "gd-atta-original.qz",
+    "bytes": 7199,
+    "sha256": "dbda4bee29b19a7926454a10d3bd4e4408f71d0305a6d99a5dfba2a6340c35a7",
+    "expanded_bytes": 308736,
+    "expanded_sha256": "42cc7df823cd14df8453b851c44e07ab6586700a0e9866935b1ba1e9aeb177c7"
+  },
+  "members": [
+    {
+      "key": "entry",
+      "source": "/dev/shm/euler-babua-r31-web01/gd-atta-replay01/authentic-entry.json",
+      "bytes": 235587,
+      "sha256": "8950e07421abe53489eb4467b7f6888c88cb7bc18f59cc1b8d4e6aaa5b04067f"
+    },
+    {
+      "key": "three_rows",
+      "source": "/dev/shm/euler-babua-r31-web01/gd-atta-replay01/genuine-present-progressive-three-rows.json",
+      "bytes": 21928,
+      "sha256": "66afcfa749bf90f3fbe58e60375447bf12bafbd825e995dd403660b92bd5b289"
+    },
+    {
+      "key": "tail",
+      "source": "/dev/shm/euler-babua-r31-web01/gd-atta-replay01/genuine-tail-four-rows.json",
+      "bytes": 4396,
+      "sha256": "0c8919181ae6e278b0165a4642e3df45d780f1a2d50ba0e4446a10c42993e3a0"
+    }
+  ],
+  "source_receipt": {
+    "path": ".tmp/completion-council/A3-gd-atta.json",
+    "bytes": 1475,
+    "sha256": "620295d2d0b4195c1f57c05290790222bfa2d424b3b49bdbb1ab215a75c4664d"
+  },
+  "publication": {
+    "seal_sha256": "6202953c06a03e7c041a76baa1e68e5ada69ea9d568a59cd8fb68cca08cf41ee",
+    "member": "languages/b6c5409b41a4733bcdbdf96cfee9dad2a18565849d57dc3af93af4fec24b47a4.wikblb.xz",
+    "member_bytes": 7888,
+    "member_sha256": "0ae4db86def0c1e2629a6e8a98bb306d955e53998f5a9a56185b025f1db0b5d0",
+    "entry_payload_bytes": 43054,
+    "entry_payload_sha256": "3601995ab6acbdbac0a151403337d8c48ddd710cec7a607c97b6afd55fd95e5a"
+  },
+  "reductions": "three_rows retains original main-table rows2..4 and all cells/spans; tail retains original last4 rows. Each reduces the enclosing section inventory only, explicitly not a separate publication.",
+  "coverage": "Original30 target occurrences in independent owners; six progressive-final-row cells and two original-table-final-row cells; true overlap and exact glyph hits; metadata/native proof refusals and unrelated100x100tail.",
+  "qualification": {
+    "standalone_controls": "controls08",
+    "result_bytes": 55419,
+    "result_sha256": "33e6c7a84f4d53027e7c42afdaf3c208dc774d75a1f7860dba2460adb017c807",
+    "normal_test_integration": "SOURCE_PREPARED_UNRUN"
+  }
+}

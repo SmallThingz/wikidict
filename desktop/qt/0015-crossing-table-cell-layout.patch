@@ -1,0 +1,153 @@
+--- a/src/gui/text/qtextdocumentlayout.cpp
++++ b/src/gui/text/qtextdocumentlayout.cpp
+@@ -1601,12 +1601,64 @@
+     size.width = effectiveLeftMargin + contentsWidth + effectiveRightMargin;
+ }
+ 
++static constexpr int WikidictCrossingCell = QTextFormat::UserProperty + 0x59a0;
++static constexpr int WikidictCrossingColumns = QTextFormat::UserProperty + 0x59a1;
++
++static int wikidictCellColumns(const QTextTableCell &cell)
++{
++    const auto value = cell.format().property(WikidictCrossingColumns);
++    if (!value.isValid()) return cell.columnSpan();
++    // Full provenance is checked at layoutTable admission. Do not construct a
++    // QTextCursor here: intrinsic layout may request its visual X recursively.
++    if (value.metaType().id() != QMetaType::Int || value.toInt() <= cell.columnSpan()
++        || value.toInt() > 100) return cell.columnSpan();
++    return value.toInt();
++}
++
++static bool wikidictCrossingCellValid(QTextTable *table, qreal pageHeight)
++{
++    const auto raw = table->format().property(WikidictCrossingCell);
++    QVariantMap proof;
++    if (raw.isValid()) {
++        if (raw.metaType().id() != QMetaType::QVariantMap || pageHeight > 0) return false;
++        proof = raw.toMap();
++        if (proof.size() != 7) return false;
++        for (const auto *key : {"row", "column", "columns", "storage_columns", "under_row", "under_column", "under_rows"})
++            if (proof.value(QString::fromLatin1(key)).metaType().id() != QMetaType::Int) return false;
++        const int row = proof.value(QStringLiteral("row")).toInt(), column = proof.value(QStringLiteral("column")).toInt();
++        const int columns = proof.value(QStringLiteral("columns")).toInt(), storage = proof.value(QStringLiteral("storage_columns")).toInt();
++        const int underRow = proof.value(QStringLiteral("under_row")).toInt(), underColumn = proof.value(QStringLiteral("under_column")).toInt();
++        const int underRows = proof.value(QStringLiteral("under_rows")).toInt();
++        if (row < 1 || row >= table->rows()-1 || column < 0 || columns < 2 || columns > 100
++            || columns > table->columns()-column || storage != columns-1
++            || underRow < 0 || underRow >= row || underColumn != column+storage
++            || underRows <= row+1-underRow || underRows > table->rows()-underRow) return false;
++        const auto front = table->cellAt(row,column), back = table->cellAt(underRow,underColumn);
++        if (!front.isValid() || front.row() != row || front.column() != column
++            || front.rowSpan() != 1 || front.columnSpan() != storage
++            || !back.isValid() || back.row() != underRow || back.column() != underColumn
++            || back.rowSpan() != underRows || back.columnSpan() != 1) return false;
++    }
++    int marked = 0;
++    for (int row = 0; row < table->rows(); ++row) for (int column = 0; column < table->columns(); ++column) {
++        const auto cell = table->cellAt(row,column);
++        if (cell.row() != row || cell.column() != column) continue;
++        const auto value = cell.format().property(WikidictCrossingColumns);
++        if (!value.isValid()) continue;
++        if (proof.isEmpty() || value.metaType().id() != QMetaType::Int
++            || row != proof.value(QStringLiteral("row")).toInt() || column != proof.value(QStringLiteral("column")).toInt()
++            || value.toInt() != proof.value(QStringLiteral("columns")).toInt()) return false;
++        ++marked;
++    }
++    return marked == (proof.isEmpty() ? 0 : 1);
++}
++
+ QRectF QTextTableData::cellRect(const QTextTableCell &cell) const
+ {
+     const int row = cell.row();
+     const int rowSpan = cell.rowSpan();
+     const int column = cell.column();
+-    const int colSpan = cell.columnSpan();
++    const int colSpan = qMin(wikidictCellColumns(cell), int(widths.size()) - column);
+ 
+     return QRectF(columnPositions.at(column).toReal(),
+                   rowPositions.at(row).toReal(),
+@@ -5592,7 +5644,7 @@
+         dc = -1;
+         break;
+     case QCss::RightEdge:
+-        dc = cell.columnSpan();
++        dc = wikidictCellColumns(cell);
+         break;
+     case QCss::TopEdge:
+         dr = -1;
+@@ -5641,9 +5693,9 @@
+                 competingCell.row() + (competingCellEdge == QCss::TopEdge ? 0 : competingCell.rowSpan());
+     case QCss::LeftEdge:
+         return cell.column() ==
+-                competingCell.column() + (competingCellEdge == QCss::RightEdge ? competingCell.columnSpan() : 0);
++                competingCell.column() + (competingCellEdge == QCss::RightEdge ? wikidictCellColumns(competingCell) : 0);
+     case QCss::RightEdge:
+-        return cell.column() + cell.columnSpan() ==
++        return cell.column() + wikidictCellColumns(cell) ==
+                 competingCell.column() + (competingCellEdge == QCss::LeftEdge ? 0 : competingCell.columnSpan());
+     default:
+         Q_UNREACHABLE_RETURN(false);
+@@ -5688,7 +5740,7 @@
+         return value;
+     };
+     const int side = edge == QCss::TopEdge ? 0 : edge == QCss::RightEdge ? 1 : edge == QCss::BottomEdge ? 2 : 3;
+-    const bool outermost = (side == 0 && cell.row() == 0) || (side == 1 && cell.column() + cell.columnSpan() >= table->columns())
++    const bool outermost = (side == 0 && cell.row() == 0) || (side == 1 && cell.column() + wikidictCellColumns(cell) >= table->columns())
+         || (side == 2 && cell.row() + cell.rowSpan() >= table->rows()) || (side == 3 && cell.column() == 0);
+     const auto withTable = [&](EdgeData value) {
+         if (!td->borderCollapse || !outermost || !wikidictHasTableBorderEdges(table->format())) return value;
+@@ -5725,7 +5777,7 @@
+         const bool outermost =
+                 (edge == QCss::LeftEdge && cell.column() == 0) ||
+                 (edge == QCss::TopEdge && cell.row() == 0) ||
+-                (edge == QCss::RightEdge && cell.column() + cell.columnSpan() >= table->columns()) ||
++                (edge == QCss::RightEdge && cell.column() + wikidictCellColumns(cell) >= table->columns()) ||
+                 (edge == QCss::BottomEdge && cell.row() + cell.rowSpan() >= table->rows());
+ 
+         if (outermost) {
+@@ -7400,6 +7452,9 @@
+     const int columns = table->columns();
+ 
+     const QTextTableFormat fmt = table->format();
++    if (!wikidictCrossingCellValid(table, document->pageSize().height())) {
++        refuseParagraphBox(1, table->firstPosition()); return QRectF();
++    }
+ 
+     td->childFrameMap.clear();
+     {
+@@ -7575,7 +7630,7 @@
+     for (int i = 0; i < columns; ++i) {
+         for (int row = 0; row < rows; ++row) {
+             const QTextTableCell cell = table->cellAt(row, i);
+-            const int cspan = cell.columnSpan();
++            const int cspan = wikidictCellColumns(cell);
+ 
+             if (cspan > 1 && i != cell.column())
+                 continue;
+@@ -8058,7 +8113,7 @@
+         for (int c = 0; c < columns; ++c) {
+             QTextTableCell cell = table->cellAt(r, c);
+             const int rspan = cell.rowSpan();
+-            const int cspan = cell.columnSpan();
++            const int cspan = wikidictCellColumns(cell);
+ 
+             if (cspan > 1 && cell.column() != c)
+                 continue;
+@@ -16216,6 +16271,7 @@
+     setProperty("_wikidictCellStyleLayoutCapability", QStringLiteral("wikidict.cell-style/1"));
+     setProperty("_wikidictCellLineHeightCapability", QStringLiteral("wikidict.cell-line-height/1"));
+     setProperty("_wikidictCellBoxHeightCapability", QStringLiteral("wikidict.cell-box-height/1"));
++    setProperty("_wikidictCrossingCellCapability", QStringLiteral("wikidict.crossing-cell/1"));
+     setProperty("_wikidictTablePrincipalCapability", QStringLiteral("wikidict.table-principal/1"));
+     setProperty("_wikidictCellPreferredWidthCapability", QStringLiteral("wikidict.cell-preferred-width/1"));
+     setProperty("_wikidictCellMinimumWidthCapability", QStringLiteral("wikidict.cell-minimum-width/1"));
+@@ -16529,7 +16585,8 @@
+     const bool previousOwnedTableTraversal = data(d->docPrivate->rootFrame())->wikidictOwnedTableTraversal;
+     const auto markOwnedTableTraversal = [&](auto &&visit, QTextFrame *frame) -> bool {
+         bool owned = qobject_cast<QTextTable *>(frame)
+-            && frame->frameFormat().hasProperty(WikidictTableBoxOwner);
++            && (frame->frameFormat().hasProperty(WikidictTableBoxOwner)
++                || frame->frameFormat().hasProperty(WikidictCrossingCell));
+         for (auto *child : frame->childFrames()) owned = visit(visit, child) || owned;
+         data(frame)->wikidictOwnedTableTraversal = owned;
+         return owned;

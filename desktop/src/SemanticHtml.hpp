@@ -1910,6 +1910,13 @@ inline QString tableStyleMarker(const QJsonObject &table, qreal containerPoints,
     }
     if (!styled && !hasCell) return {};
     QJsonObject metadata{{"container_points", containerPoints}, {"indent", indent}, {"rows", rows}};
+    const auto crossing = cover ? std::optional<TableCellLayers::InteriorCrossing>()
+        : TableCellLayers::interiorCrossing(table);
+    if (crossing) {
+        if (resolvedBorders || !principal.isEmpty() || !viewport.isEmpty() || !floatViewport.isEmpty())
+            throw std::runtime_error("unsupported crossing table owner");
+        metadata.insert("crossing_cell", crossing->descriptor());
+    }
     if (cover) {
         if (resolvedBorders || !viewport.isEmpty() || !floatViewport.isEmpty() || present(sourceStyle.value("border_edges")))
             throw std::runtime_error("unsupported styled covering cell");
@@ -2863,6 +2870,22 @@ inline void normalizeTables(QTextDocument *document, const QVector<TableInfo> &r
                 format.setTopMargin(0); format.setBottomMargin(0);
             }
         }
+        const auto crossingValue = record.value.value(QStringLiteral("crossing_cell"));
+        std::optional<TableCellLayers::InteriorCrossing> crossing;
+        if (!crossingValue.isUndefined()) {
+            crossing = TableCellLayers::interiorCrossingShape(rows);
+            const auto capability = document->documentLayout()->property("_wikidictCrossingCellCapability");
+            if (!crossingValue.isObject() || !crossing || crossingValue.toObject() != crossing->descriptor()
+                || !style.isEmpty() || floatViewport || intrinsicViewport || format.hasProperty(tablePhysicalEdgesProperty)
+                || capability.metaType().id() != QMetaType::QString
+                || capability.toString() != QStringLiteral("wikidict.crossing-cell/1"))
+                throw std::runtime_error("unsupported crossing table cell");
+            const auto &x = *crossing;
+            format.setProperty(QTextFormat::UserProperty + 0x59a0, QVariantMap{
+                {"row", x.row}, {"column", x.column}, {"columns", x.columns},
+                {"storage_columns", x.storageColumns}, {"under_row", x.underRow},
+                {"under_column", x.underColumn}, {"under_rows", x.underRows}});
+        }
         const auto covered = record.value.value(QStringLiteral("covered_cell")).toObject();
         if (!covered.isEmpty()) {
             const auto front = table->cellAt(table->rows()-1, 0);
@@ -2973,8 +2996,21 @@ inline void normalizeTables(QTextDocument *document, const QVector<TableInfo> &r
                         throw std::runtime_error("invalid covered source cell geometry");
                     usedRows = covered.value("front_row").toInt(-1) - row;
                 }
+                int storageColumns = declaredColumns;
+                if (crossing) {
+                    if (index > crossing->starts[row].size() || column != crossing->starts[row][index-1])
+                        throw std::runtime_error("crossing table cell identity mismatch");
+                    if (row == crossing->row && index-1 == crossing->cell) {
+                        if (usedRows != 1 || declaredColumns != crossing->columns)
+                            throw std::runtime_error("crossing table declared span mismatch");
+                        storageColumns = crossing->storageColumns;
+                        auto owner = cell.format().toTableCellFormat();
+                        owner.setProperty(QTextFormat::UserProperty + 0x59a1, declaredColumns);
+                        cell.setFormat(owner);
+                    }
+                }
                 if (((floatViewport || intrinsicViewport) && declaredRows > remainingSourceRows)
-                    || usedRows != cell.rowSpan() || declaredColumns != cell.columnSpan())
+                    || usedRows != cell.rowSpan() || storageColumns != cell.columnSpan())
                     throw std::runtime_error("table style span mismatch");
                 if ((floatViewport || intrinsicViewport) && present(record.value.value(QStringLiteral("block_viewport")))) {
                     const auto empty = expected.value(QStringLiteral("empty_content"));
