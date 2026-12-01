@@ -33,13 +33,13 @@ internal data class CompiledAlias(
     val xmlTarget: String, val targetTitle: String, val targetNamespace: Long?, val targetKind: String?,
     val targetKey: String, val fragment: String, val presentation: ByteArray,
 ) {
-    fun entry(): Entry = BlobDecoder.decode(presentation, sourceTitle, "alias", null, "")
+    fun entry(edition: String = ""): Entry = BlobDecoder.decode(presentation, sourceTitle, "alias", null, "", edition)
     fun redirect(followed: Boolean) = Redirect(sourceTitle, targetTitle, fragment, followed)
 }
 
 /** DAL1 holds one direct edge plus a compiled DPR2 redirect page; there is no source evaluator. */
 internal object AliasDecoder {
-    fun decode(bytes: ByteArray, directoryKey: String): CompiledAlias {
+    fun decode(bytes: ByteArray, directoryKey: String, edition: String = ""): CompiledAlias {
         val r = Reader(bytes)
         require(r.take(4).contentEquals("DAL1".toByteArray())) { "Invalid compiled redirect" }
         val sourceNamespace = r.u32()
@@ -79,7 +79,7 @@ internal object AliasDecoder {
         require(directoryKey == "$sourceTag\t$sourceKey") { "Redirect index does not match its identity" }
         require(presentation.isNotEmpty())
         return CompiledAlias(sourceNamespace, sourceKind, sourceTitle, sourceKey, xmlTarget, targetTitle,
-            targetNamespace, targetKind, targetKey, fragment, presentation).also { it.entry() }
+            targetNamespace, targetKind, targetKey, fragment, presentation).also { it.entry(edition) }
     }
 
     private class Reader(bytes: ByteArray) {

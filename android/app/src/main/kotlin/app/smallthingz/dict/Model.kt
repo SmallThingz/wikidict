@@ -38,9 +38,20 @@ data class Span(
     private val citationBacklinkWitness: CitationBacklinkSpanWitness? = null,
     val audioControl: AudioControl? = null,
     val clippedAbsolute: ClippedAbsoluteInline? = null,
+    val inputBoxCreate: InputBoxCreate? = null,
 ) {
     internal val isQualifiedCitationBacklink: Boolean get() = citationBacklinkWitness != null
     init {
+        if (inputBoxCreate != null) require(
+            kind == "text" && role == "normal" && text.isEmpty() && trail.isEmpty() && target.isEmpty() &&
+            language.isEmpty() && classes.isEmpty() && direction.isEmpty() && explanation.isEmpty() &&
+            !bold && !italic && !code && !small && !superscript && !subscript && !strike && !underline &&
+            foreground == null && background == null && fontScale == null && fontScaleBasis == FontScaleBasis.Context &&
+            fontFeatures == null && linkPaint == null && inlineStyle == null && fontFamily == null &&
+            targetFragment == null && tooltip == null && image == null && ruby == null && inlinePaddingGroup == null &&
+            inlineActionGroup == null && inlineBoxGroup == null && citationMarker == null && citationBacklinkWitness == null &&
+            audioControl == null && clippedAbsolute == null
+        ) { "Page creation requires a neutral text owner" }
         inlineStyle?.darkForeground?.let { dark ->
             require((kind == "text" && text.isNotEmpty() || audioControl?.iconOnly == true) && foreground != null &&
                 canonicalColorArgb(foreground) != null && foreground != dark && image == null && ruby == null &&
@@ -1667,6 +1678,12 @@ internal class PresentationSpanVisitor(private val visit: (List<Span>, Boolean) 
         charge(value.size)
         for (span in value) {
             citation(span, citationBacklink)
+            if (span.inputBoxCreate != null) {
+                require(!rubyChild && !boxChild && !clippedChild && actionOwner == null && !citationBacklink) {
+                    "Invalid nested page creation control"
+                }
+                charge(1)
+            }
             require(span.clippedAbsolute == null || !rubyChild && !boxChild && !clippedChild) {
                 "Clipped absolute inline cannot nest in a structural inline owner"
             }
@@ -2428,6 +2445,9 @@ internal fun rasterImageOccurrences(entry: Entry): List<RasterImageOccurrence> =
     var byFile: Map<String, List<Media>>? = null
     var inReference = false
     visitor.onSpan = { span ->
+        if (entry.edition.isNotEmpty() && span.inputBoxCreate != null) {
+            require(span.inputBoxCreate.matchesEdition(entry.edition)) { "Page creation action belongs to another edition" }
+        }
         span.image?.let { add(RasterImageOccurrence(it)) }
         if (span.audioControl != null) {
             val currentFiles = byFile ?: entry.media.groupBy { it.file }.also { byFile = it }

@@ -371,7 +371,7 @@ internal fun List<Span>.hasAuthoredFontFamily(): Boolean = any { span ->
 
 internal fun List<Span>.hasCompiledInlineContent(): Boolean = any {
     it.kind == "line_break" || it.text.isNotEmpty() || it.trail.isNotEmpty() ||
-        it.image != null || it.audioControl != null || it.hasAuthoredInlineMetrics() || it.ruby != null || it.inlinePaddingGroup != null || it.inlineActionGroup != null || it.inlineBoxGroup != null || it.clippedAbsolute != null
+        it.image != null || it.audioControl != null || it.inputBoxCreate != null || it.hasAuthoredInlineMetrics() || it.ruby != null || it.inlinePaddingGroup != null || it.inlineActionGroup != null || it.inlineBoxGroup != null || it.clippedAbsolute != null
 }
 
 internal enum class LegacySpanFontFamily { Code, Egyptian }
@@ -406,7 +406,7 @@ internal fun tableHasAuthoredInlineStyles(table: Table): Boolean {
 
 private fun Span.hasPaintedInlineContent(): Boolean = image != null || linkPaint != null || (background != null &&
     ((kind != "line_break" && text.any { it != '\n' }) || trail.any { it != '\n' }))
-private fun Span.hasRetainedInlineContent(): Boolean = audioControl != null || hasPaintedInlineContent() || hasAuthoredInlineMetrics() ||
+private fun Span.hasRetainedInlineContent(): Boolean = inputBoxCreate != null || audioControl != null || hasPaintedInlineContent() || hasAuthoredInlineMetrics() ||
     isUnsupportedAuthoredWhitespaceOwner() || (inlineStyle != null &&
         (text + trail).any { it != ' ' && it != '\t' && it != '\r' && it != '\n' })
 

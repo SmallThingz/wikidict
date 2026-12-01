@@ -641,12 +641,12 @@ class LibraryStore private constructor(private val context: Context) {
                         val raw = title.toByteArray(); previous?.let { require(compareUtf8(it,raw) < 0) { "Dictionary titles are not sorted" } }; previous = raw
                         val length = input.varuint(); require(length in 4..128L*1024*1024 && length <= source.length-input.position) { "Invalid record size" }
                         val offset = input.position
-                        val alias = if (kind == "alias") AliasDecoder.decode(input.bytes(length.toInt()), title) else null
+                        val alias = if (kind == "alias") AliasDecoder.decode(input.bytes(length.toInt()), title, edition) else null
                         if (alias == null) {
                             // Validate the same complete record the reader will consume,
                             // before publishing either its rows or backing file.
                             BlobDecoder.decode(input.bytes(length.toInt()), title, kind,
-                                if (kind == "language") language else null, code)
+                                if (kind == "language") language else null, code, edition)
                         }
                         val lookup = alias?.sourceKey ?: title
                         if (statement != null) {
