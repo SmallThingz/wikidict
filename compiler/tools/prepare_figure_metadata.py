@@ -285,7 +285,13 @@ FJ_FIGURE_PROFILE = dict(ID_FIGURE_PROFILE,
     wmf_initialise_sha256='8caa27997faf3780e0a4e5968a7c11b79b9d497ddc39fab4eddffafea880dcb0',
     media_extensions={**ID_FIGURE_PROFILE['media_extensions'],
                       'TimedMediaHandler': 'f0249d3edd22bc57468000a39959d2dfc959dc4e'})
-WMF6_SQL_PROFILES = {site_info.ID_FIGURE_CORE: ID_FIGURE_PROFILE,
+# The Cherokee deployment retains the four Fijian media registrations and the
+# same geometry handlers. The observed InitialiseSettings revision changes
+# French Wikipedia's experiment selection and event stream names.
+CHR_FIGURE_PROFILE = dict(FJ_FIGURE_PROFILE,
+    wmf_initialise_sha256='4cfb479a505727cf091fa166bbfe973bc9dcc4d2fb5f08f6cef3dce8c34ac069')
+WMF6_SQL_PROFILES = {site_info.GD_CHR_STATISTICS_CORE: CHR_FIGURE_PROFILE,
+                     site_info.ID_FIGURE_CORE: ID_FIGURE_PROFILE,
                      site_info.FJ_FIGURE_CORE: FJ_FIGURE_PROFILE}
 FIGURE_REGISTRATION_PROFILE = dict(FIGURE_GIF_PROFILE,
     media_extensions={**FIGURE_GIF_PROFILE['media_extensions'],
@@ -347,6 +353,7 @@ MON_CURRENT_DEFAULTS_SHA = '4835a6193e22b52a58ad189058ccc887b4d76a34065d3c016b49
 # Same-deployment File ImageInfo for a full dated SQL inventory. The first
 # response, all ordinary rows, and the site's own defaults must share one core.
 CURRENT_SQL_FILE_BINDINGS = {
+    'chrwiktionary': (site_info.GD_CHR_SITE_STATISTICS['chrwiktionary'][2], '9d31a83cd22ea74042071cb542a01f55bab6d8910923e50a74e1198812e16e1d'),
     'fjwiktionary': (site_info.FJ_FIGURE_NAMESPACE, 'c5b70ccb88e8c1eeac682296323d930872f93d4e1f37a8bd01ca0ca4f438233c'),
     'roa_rupwiktionary': (site_info.ROA_FIGURE_NAMESPACE, 'fd59dc42e199444176cbeec481df1bff9f42dc5f3ea24a67ead3037e1d90c437'),
     'idwiktionary': (site_info.ID_FIGURE_NAMESPACE, site_info.ID_FIGURE_SNAPSHOT),
@@ -369,6 +376,12 @@ class ExactSqlInventory(NamedTuple):
 # These editions share the WMF6 handler deployment, with independent
 # whole-inventory bindings for each dated source and ordered title stream.
 WMF6_SQL_INVENTORIES = {
+    'chrwiktionary': ExactSqlInventory(
+        189, '2bc2dd8a3a1166159cb7890f7fae5fd4179d334352b60f9e06e1e77ffb8f0315',
+        '4d49782e9f3d036eec444ac0106e40853581aa85307960f49c5452a76dfba730',
+        {'chrwiktionary-20261001-image.sql.gz': '6e88c2f5d859c8fd4520ebe1bf4357a1595a23165790dbcf1b9e1ac8fbc1eaad',
+         'chrwiktionary-20261001-imagelinks.sql.gz': '55b7de166a1d1069844e60765b4b2c8ca444d692cc7d495f15adba4a4556fe26',
+         'chrwiktionary-20261001-linktarget.sql.gz': '63a97789b97ea9839df9948378abef74280f53619e171c5dd843ffab7e6b689b'}),
     'fjwiktionary': ExactSqlInventory(
         223, '3ded7c23efe667df17863a87fd5398f6173032e42dfdb65a0943d8f4f0d22f3c',
         '929190c3fb417f2f7d9cebfc0f2f2ebfe5a2c6aee7bc23e53268139ebdd0941e',
@@ -422,6 +435,8 @@ def require_wmf6_sql_inventory(wiki, inventory, query_inputs):
 
 
 def current_sql_file_core(wiki):
+    if wiki == 'chrwiktionary':
+        return site_info.GD_CHR_STATISTICS_CORE
     if wiki == 'fjwiktionary':
         return site_info.FJ_FIGURE_CORE
     return site_info.ID_FIGURE_CORE if wiki in WMF6_SQL_INVENTORIES else FIGURE_WMF5_ROLLOUT_CORE
