@@ -5085,7 +5085,8 @@ fn unsectionedPlainBoldPrefixLanguage(codes: LanguageCodes, raw_source: ?[]const
 
 // An explicit headword field and one complete translation block.
 // The edition gates this authored grammar; the trusted field supplies its owner.
-// Category-bearing, linked, templated and peer-block forms remain outside it.
+// Ordinary unpiped links need lexical gloss text outside them; other markup and peer blocks
+// remain outside this proof. The complete original still goes to compilation.
 const TigrinyaSingleTranslationField = struct {
     fn afterLabel(text: []const u8, labels: []const []const u8) ?[]const u8 {
         for (labels) |label| {
@@ -5116,6 +5117,44 @@ const TigrinyaSingleTranslationField = struct {
         return if (observed_break) rest else null;
     }
 
+    fn glossMatches(gloss: []const u8) bool {
+        if (gloss.len == 0 or std.mem.indexOfAny(u8, gloss, "{}<>|=\x00\r\n") != null or
+            std.mem.indexOf(u8, gloss, "----") != null) return false;
+        var at: usize = 0;
+        var linked = false;
+        var lexical_text = false;
+        var after_link = false;
+        while (at < gloss.len) {
+            if (std.mem.startsWith(u8, gloss[at..], "[[")) {
+                const end = std.mem.indexOfPos(u8, gloss, at + 2, "]]") orelse return false;
+                const target = gloss[at + 2 .. end];
+                // This is content within the already-labelled translation, not
+                // a language declaration. Keep namespace/interwiki/fragment,
+                // piped, nested and formatted links outside this plain arm.
+                if (target.len == 0 or std.mem.indexOfAny(u8, target, "[]':#&\t") != null or
+                    !std.mem.eql(u8, target, std.mem.trim(u8, target, " "))) return false;
+                linked = true;
+                after_link = true;
+                at = end + 2;
+                continue;
+            }
+            const byte = gloss[at];
+            if (byte == '[' or byte == ']') return false;
+            // An isolated ASCII word apostrophe is text, not quote markup.
+            if (byte == '\'' and (at == 0 or at + 1 == gloss.len or
+                !std.ascii.isAlphabetic(gloss[at - 1]) or !std.ascii.isAlphabetic(gloss[at + 1]))) return false;
+            // A bare link (including an immediately attached alphabetic trail)
+            // is not this retained mixed-text gloss form. The ordinary English
+            // text must be outside the action, not just its displayed label.
+            if (!after_link and std.ascii.isAlphabetic(byte)) lexical_text = true;
+            if (!std.ascii.isAlphabetic(byte)) after_link = false;
+            at += 1;
+        }
+        // Entity spellings cannot supply the required ordinary lexical text.
+        // Plain-gloss acceptance is unchanged; mixed entity forms are unproved.
+        return !linked or (lexical_text and std.mem.indexOfScalar(u8, gloss, '&') == null);
+    }
+
     fn matches(title: []const u8, text: []const u8) bool {
         if (title.len == 0 or std.mem.indexOfAny(u8, title, "'{}[]<>|=\x00\r\n") != null) return false;
         const field = afterLabel(text, &.{ "'''ትግርኛ''':", "'''ትግርኛ:'''" }) orelse return false;
@@ -5129,16 +5168,7 @@ const TigrinyaSingleTranslationField = struct {
         const gloss = std.mem.trim(u8, translated, " \t\r\n");
         // Consume the entire body. Even an unrecognized peer label cannot hide
         // beyond the first translation, and categories never grant this owner.
-        if (gloss.len == 0 or std.mem.indexOfAny(u8, gloss, "{}[]<>|=\x00\r\n") != null or
-            std.mem.indexOf(u8, gloss, "----") != null) return false;
-        // An isolated ASCII word apostrophe is text, not quote markup.
-        // Keep quote runs, edge quotes and quoted peer labels outside this arm.
-        for (gloss, 0..) |byte, at| {
-            if (byte != '\'') continue;
-            if (at == 0 or at + 1 == gloss.len or
-                !std.ascii.isAlphabetic(gloss[at - 1]) or !std.ascii.isAlphabetic(gloss[at + 1])) return false;
-        }
-        return true;
+        return glossMatches(gloss);
     }
 };
 
@@ -26007,4 +26037,143 @@ test "current selected Phonos requests only strict source element projection" {
         profile.selected_phonos = &selected;
     }
     try std.testing.expect(!selectedPhonosSourceCurrent(null, original));
+}
+
+const TiGreetingLinkedGlossFixture = struct {
+    const title = "መርሓባ";
+    // tiwiktionary 20261001, page 1984 revision 5358. Exact 119 source bytes;
+    // indexed XML has 137 bytes because its three <br> tags are XML-escaped.
+    const raw = "'''ትግርኛ:''' መርሓባ\t<br> <br> '''''ተርጓሚ''''' <br> '''እንግሊዝኛ:'''\twelcome, [[hello]], hi";
+    const ns_source = @embedFile("testdata/ti-greeting-linked-gloss/namespace-registry.tsv");
+
+    // These callbacks reproduce the two exact authenticated registry rows for
+    // an encoder-only control. The separate indexed Worker control uses the
+    // real Registry loader; these callbacks are not that integration proof.
+    fn resolve(_: ?*const anyopaque, name: []const u8) ?ResolvedLanguage {
+        if (std.mem.eql(u8, name, "ትግርኛ")) return .{ .code = "ti", .heading = "ትግርኛ" };
+        if (std.mem.eql(u8, name, "እንግሊዝኛ")) return .{ .code = "en", .heading = "እንግሊዝኛ" };
+        return null;
+    }
+    fn codes(ns: *const @import("namespace_registry").Registry) LanguageCodes {
+        return .{ .namespace_catalog = ns, .resolve_fn = resolve, .strong_fn = resolve, .trusted_fn = resolve };
+    }
+    fn owner(c: LanguageCodes, raw_source: ?[]const u8, original: MissingText, expanded: MissingText) ?ResolvedLanguage {
+        return unsectionedTigrinyaSingleTranslationLanguage(c, title, raw_source, original, expanded);
+    }
+};
+
+test "source TI greeting ordinary gloss links preserve complete field grammar" {
+    const F = TiGreetingLinkedGlossFixture;
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(F.raw, &digest, .{});
+    try std.testing.expectEqual(@as(usize, 119), F.raw.len);
+    try std.testing.expectEqualStrings("bf337a2afd86640a6ade69df661bd2e5a0aaaa4584e88ab707883f723f926ef9", &std.fmt.bytesToHex(digest, .lower));
+    try std.testing.expect(tigrinyaTranslationFieldsMatch(F.title, F.raw));
+    try std.testing.expect(!tigrinyaTranslationFieldsMatch("other", F.raw));
+    try std.testing.expect(!tigrinyaTranslationFieldsMatch(F.title, "welcome, [[hello]], hi"));
+    try std.testing.expect(!tigrinyaTranslationFieldsMatch(F.title, F.raw ++ "\n'''Unknown language''': peer"));
+    try std.testing.expect(!tigrinyaTranslationFieldsMatch(F.title, F.raw ++ "\n[[Category:ትግርኛ]]"));
+    try std.testing.expect(!tigrinyaTranslationFieldsMatch(F.title, F.raw ++ "\n==English==\npeer"));
+    // Preserve the old linked-only refusal: this new form requires ordinary
+    // lexical text outside the action. Previously accepted plain text stays valid.
+    for ([_][]const u8{ "welcome, [[hello]], hi", "[[hello]] and [[world]]", "blacksmith's fee", "plain gloss", "...", "&amp;" }) |gloss|
+        try std.testing.expect(TigrinyaSingleTranslationField.glossMatches(gloss));
+    for ([_][]const u8{
+        "", "[[linked]]", "[[hello]]", "[[hello]]s", "[[hello]] , !", "[[hello]][[world]]",
+        "[[hello]] &amp;", "[[hello]] &#97;", "plain &amp; [[hello]]",
+        "[[]]", "[[ ]]", "[[ hello]]", "[[hello ]]", "[[hello]", "[hello]", "hello]]",
+        "[[[hello]]]", "[[hello[[world]]]]", "[[hello]]extra]", "[[hello\tworld]]",
+        "[[hello|hi]]", "[[hello#English]]", "[[File:hello]]", "[[Category:hello]]", "[[en:hello]]",
+        "[[hello&amp;world]]", "[[he'llo]]", "''[[hello]]''", "'''Unknown''': [[hello]]",
+        "{{hello}}", "<b>hello</b>", "[https://example.invalid hello]", "hello\npeer", "hello\x00peer", "hello----peer",
+    }) |gloss| {
+        errdefer std.debug.print("TI_GREETING_REFUSED gloss={s}\n", .{gloss});
+        try std.testing.expect(!TigrinyaSingleTranslationField.glossMatches(gloss));
+    }
+}
+
+test "source TI greeting links cannot replace source or registry authority" {
+    const F = TiGreetingLinkedGlossFixture;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    var ns = try @import("namespace_registry").Registry.init(arena.allocator(), F.ns_source); defer ns.deinit();
+    const codes = F.codes(&ns);
+    const clean = MissingText.untracked(F.raw);
+    try std.testing.expectEqualStrings("ti", (F.owner(codes, F.raw, clean, clean) orelse return error.TestUnexpectedResult).code);
+    try std.testing.expect(F.owner(codes, null, clean, clean) == null);
+    try std.testing.expect(F.owner(codes, F.raw, clean, MissingText.untracked(F.raw ++ " ")) == null);
+    try std.testing.expect(F.owner(codes, F.raw, MissingText.untracked(F.raw ++ " "), clean) == null);
+    var absent = codes; absent.strong_fn = null; absent.trusted_fn = null;
+    try std.testing.expect(F.owner(absent, F.raw, clean, clean) == null);
+    absent = codes; absent.resolve_fn = null;
+    try std.testing.expect(F.owner(absent, F.raw, clean, clean) == null);
+    var conflicting = codes;
+    conflicting.trusted_fn = struct {
+        fn resolve(_: ?*const anyopaque, name: []const u8) ?ResolvedLanguage {
+            return if (std.mem.eql(u8, name, "እንግሊዝኛ")) .{ .code = "ti", .heading = "ትግርኛ" }
+                else TiGreetingLinkedGlossFixture.resolve(null, name);
+        }
+    }.resolve;
+    try std.testing.expect(F.owner(conflicting, F.raw, clean, clean) == null);
+    for (0..2) |side| {
+        var tainted = clean; tainted.unknown = true;
+        try std.testing.expect(F.owner(codes, F.raw, if (side == 0) tainted else clean, if (side == 1) tainted else clean) == null);
+        tainted = clean; tainted.lost_missing_range = true;
+        try std.testing.expect(F.owner(codes, F.raw, if (side == 0) tainted else clean, if (side == 1) tainted else clean) == null);
+        tainted = clean; tainted.ranges = &.{.{ .start = 106, .end = 115, .occurrence = 1 }};
+        try std.testing.expect(F.owner(codes, F.raw, if (side == 0) tainted else clean, if (side == 1) tainted else clean) == null);
+    }
+    ns.source_sha256[0] ^= 1;
+    try std.testing.expect(F.owner(codes, F.raw, clean, clean) == null);
+}
+
+test "source TI greeting PreparedPage keeps hello action and complete unclassified body" {
+    const F = TiGreetingLinkedGlossFixture;
+    const T = blobs.presentation_types;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try @import("namespace_registry").Registry.init(a, F.ns_source); defer ns.deinit();
+    const codes = F.codes(&ns);
+    var pages: [2]PreparedPage = undefined;
+    var stored: [2]T.Stored = undefined;
+    for (&pages, &stored, 0..) |*page, *value, i| {
+        var selected = codes;
+        if (i == 1) { selected.strong_fn = null; selected.trusted_fn = null; }
+        page.* = .{ .ns = .{ .id = 0, .kind = .language }, .title = F.title };
+        // Direct PreparedPage input, not a claimed Worker expansion.
+        try page.compileWithPhasesAndRoot(a, selected, F.raw, F.raw, null, null, null, null, .parser_output);
+        try std.testing.expectEqual(@as(usize, 1), page.records.items.len);
+        const record = page.records.items[0];
+        try std.testing.expectEqualStrings(if (i == 0) "ti" else "", record.language_code);
+        try std.testing.expectEqualStrings(if (i == 0) "ትግርኛ" else "Unclassified", record.key);
+        try std.testing.expectEqual(i == 1, page.fallbacks.missing_language_heading);
+        value.* = try blobs.presentation_codec.decodeAlloc(a, record.payload, record.title, record.kind,
+            .{ .heading = record.key, .code = record.language_code });
+        try std.testing.expectEqualSlices(u8, record.payload, try blobs.presentation_codec.encodeAlloc(a, value.*));
+    }
+    const entry = stored[0].entry;
+    try std.testing.expectEqual(@as(usize, 1), entry.sections.len);
+    try std.testing.expectEqual(@as(usize, 1), entry.sections[0].blocks.len);
+    const spans = entry.sections[0].blocks[0].spans;
+    try std.testing.expectEqual(@as(usize, 14), spans.len);
+    try std.testing.expectEqualStrings("እንግሊዝኛ:", spans[10].text);
+    try std.testing.expect(spans[10].bold);
+    try std.testing.expectEqualStrings("\twelcome, ", spans[11].text);
+    try std.testing.expect(spans[12].kind == .link);
+    try std.testing.expectEqualStrings("hello", spans[12].text);
+    try std.testing.expectEqualStrings("hello", spans[12].target);
+    try std.testing.expectEqualStrings("", spans[12].trail);
+    try std.testing.expectEqualStrings(", hi", spans[13].text);
+    var action_count: usize = 0;
+    for (spans) |span| if (span.kind == .link or span.kind == .external_link) { action_count += 1; };
+    try std.testing.expectEqual(@as(usize, 1), action_count);
+    var normalized = stored[0];
+    const sections = try a.dupe(T.Section, entry.sections);
+    sections[0].title = "Unclassified";
+    normalized.entry.sections = sections;
+    normalized.entry.language = "Unclassified";
+    normalized.entry.language_code = "";
+    try std.testing.expectEqualDeep(stored[1], normalized);
+    var expected_fallbacks = pages[1].fallbacks;
+    expected_fallbacks.missing_language_heading = false;
+    try std.testing.expectEqualDeep(expected_fallbacks, pages[0].fallbacks);
 }
