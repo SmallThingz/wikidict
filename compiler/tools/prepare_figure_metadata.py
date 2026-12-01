@@ -479,8 +479,8 @@ class SelectedJpegEdition(NamedTuple):
     namespace: str
     defaults: str
     dumpstatus: str
-    # ImageInfo digest -> (localized title, original page-selection digest).
-    responses: dict[str, tuple[str, str]]
+    # ImageInfo digest -> (ordered localized titles, original page-selection digest).
+    responses: dict[str, tuple[tuple[str, ...], str]]
     core: str = site_info.SELECTED_JPEG_CORE
 
 
@@ -491,7 +491,11 @@ SELECTED_JPEG_EDITIONS = {
         '74411b275273b1bad8199acc30da6e3e01adaff84008be7382475883a8b63bde',
         '4493232c1199ca97d8c786df02ba4fa636c8475e58ce7b0adb80fc8e287432a3',
         {'4926de384b730b34976b2b2f155513e2ea37bd259609c1e02c377f4e10731161':
-            ('Αρχείο:Arsen 11.jpg', '32a27289ab86477599f002f4b46cda12fe92cc30dbc2b19bc4a05bfd3ff45e9d')},
+            (('Αρχείο:Arsen 11.jpg',), '32a27289ab86477599f002f4b46cda12fe92cc30dbc2b19bc4a05bfd3ff45e9d'),
+         '4a41a36892c47d5b1b995d3ba5ca3f8c76ddaf56cc7cce4547b4ff3593314a1e':
+            (('Αρχείο:P1000292 Lathyrus odoratus (Dorothy Eckford) (Leguminosae) Plant.JPG',
+              'Αρχείο:PeaspodsJuly08.jpg'),
+             'e8786988187a941fbb51782a74670f9330f9c0b2c0c6fe040dfc4c1509999ff0')},
         'abf3d859bb1182fed88a28cd4bc89bdd02588d4c'),
     'nnwiktionary': SelectedJpegEdition(
         'nn',
@@ -500,16 +504,16 @@ SELECTED_JPEG_EDITIONS = {
         '19ab1caaa054a8dea2a91fb3e54afd6511c7d838cc14515c04b081036e05dbfa',
         {
             '3a9dac99e11d001a2cb7a2fcc34cb4c2a98184e00cc26c49f5922becd4b29a16': (
-                'Fil:Russian-Matroshka.jpg',
+                ('Fil:Russian-Matroshka.jpg',),
                 'c913b079cebed982e0d0e84de34c4301727fc52b10fba73fd4a00b8c8569624e'),
             'd83074f58020853afd669bfca982569b4382f5e5972666238a4891368dd9c74c': (
-                'Fil:NGC 4414 (NASA-med).jpg',
+                ('Fil:NGC 4414 (NASA-med).jpg',),
                 'baca38f6fab4534c66bb6e4a7d76930a75a0077a13620dab2e929e43535c9dc6'),
             'e3e86dbbefc759aaa56ef9439941727c6b49c0456b486212f89b366e73dc7719': (
-                'Fil:Hohenfriedeberg - Attack of Prussian Infantry - 1745.jpg',
+                ('Fil:Hohenfriedeberg - Attack of Prussian Infantry - 1745.jpg',),
                 'c3ee8254fc15b03a2f1a8554101eee562acb96e34c758fefeffe303cca7cc0d8'),
             'e0c3b753f5a7a0237b79e7c313646900c1c1444862bfe7f5b4932d93ab99463a': (
-                'Fil:Sunflower sky backdrop.jpg',
+                ('Fil:Sunflower sky backdrop.jpg',),
                 '788a3e6296f62f5be64f48be782d19cb007f3100bf6eb9b4ab4a85922f597a00'),
         }),
     'nahwiktionary': SelectedJpegEdition(
@@ -519,7 +523,7 @@ SELECTED_JPEG_EDITIONS = {
         '61b126fea480ab864fe481a1708fa040ed25b02c038ad4f6b5a0f05cd15bc324',
         {
             '4b6c093bbc67754eef25200429e394ffceda7abcc2a222fd936799f9e25eb448': (
-                'Īxiptli:Rubythroathummer65.jpg',
+                ('Īxiptli:Rubythroathummer65.jpg',),
                 '95bb03486fbf838244429080043921fefc24ce4633253589e7da8d7afe0dc783'),
         }),
 }
@@ -1849,7 +1853,7 @@ def file_records(batches, namespace_raw, wiki, date, site_raw, *, has_batches, r
     current_jpeg = core in (site_info.SELECTED_JPEG_CORE, EL_SELECTED_JPEG_CORE)
     sd_jpeg = current_jpeg and wiki == 'sdwiktionary'
     sd_catalogue = sd_jpeg and record_limit == 343
-    jpeg_file = None
+    jpeg_titles = ()
     if current_jpeg:
         site_sha = digest(site_raw)
         if sd_jpeg:
@@ -1857,16 +1861,16 @@ def file_records(batches, namespace_raw, wiki, date, site_raw, *, has_batches, r
                     site_general.get('generator') != 'MediaWiki 1.48.0-wmf.6' or
                     digest(namespace_raw) != SD_JPEG_NAMESPACE or site_sha != SD_JPEG_RESPONSE[0]):
                 raise ValueError('Unreviewed SD JPEG source binding')
-            jpeg_file = SD_JPEG_RESPONSE[1]
+            jpeg_titles = (SD_JPEG_RESPONSE[1],)
         else:
             edition = SELECTED_JPEG_EDITIONS.get(wiki)
             if (edition is not None and core == edition.core and language == edition.language and
                     digest(namespace_raw) == edition.namespace):
                 selection = edition.responses.get(site_sha)
                 if selection is not None:
-                    jpeg_file = selection[0]
+                    jpeg_titles = selection[0]
         if (date != '20261001' or not has_batches or not allow_compatible_epochs or
-                not current_file_supplements or jpeg_file is None):
+                not current_file_supplements or not jpeg_titles):
             raise ValueError('Unreviewed selected JPEG source binding')
     # Per-batch TIFF classification consumes one response in isolation. This
     # local validation cannot provide the registration header of a capture.
@@ -1961,7 +1965,7 @@ def file_records(batches, namespace_raw, wiki, date, site_raw, *, has_batches, r
                 raise ValueError('SD Figure catalogue batch differs from its authentic response')
         elif current_jpeg:
             exact_response = (titles == [SD_LOCAL_ANTENNA_RESPONSE[1]] and digest(response_raw) == SD_LOCAL_ANTENNA_RESPONSE[0]
-                              if sd_local else batch_index == 0 and titles == [jpeg_file] and response_raw == site_raw)
+                              if sd_local else batch_index == 0 and titles == list(jpeg_titles) and response_raw == site_raw)
             if set(batch) != {'requests', 'response'} or not exact_response:
                 raise ValueError('Selected JPEG replay requires its exact file responses')
         if any(not isinstance(title, str) for title in titles) or len(set(titles)) != len(titles):
@@ -2074,8 +2078,8 @@ def file_records(batches, namespace_raw, wiki, date, site_raw, *, has_batches, r
                     state='eligible' if eligible else 'tiff_default_page' if default_tiff_page else 'unsupported', file_sha1=row['file_sha1'],
                     file_timestamp=row['file_timestamp'], original_width=row['width'],
                     original_height=row['height'], mime=mime, mediatype=row['mediatype'])
-            if current_jpeg and not sd_jpeg and (record['state'] != 'eligible' or record['canonical_file'] != jpeg_file or
-                    row['response_title'] != jpeg_file or record['mime'] != 'image/jpeg' or
+            if current_jpeg and not sd_jpeg and (record['state'] != 'eligible' or record['canonical_file'] != title or
+                    row['response_title'] != title or record['mime'] != 'image/jpeg' or
                     record['mediatype'] != 'BITMAP' or not jpeg_unrotated_metadata(info)):
                 raise ValueError('Selected JPEG lacks direct, unrotated file evidence')
             # The projection already retains these eight facts. Later SVG annotations
@@ -2157,11 +2161,16 @@ def file_records(batches, namespace_raw, wiki, date, site_raw, *, has_batches, r
             raise ValueError('Requested file conflicts with an authenticated canonical alias')
     if sd_catalogue and (base_count != len(SD_CATALOGUE_RESPONSES)+2 or observed_count or len(records) != 343):
         raise ValueError('Incomplete authenticated SD Figure catalogue')
-    if current_jpeg and not sd_catalogue and (base_count != len(records) or observed_count != 0 or
-                         len(records) not in ((1, 2) if sd_jpeg else (1,))):
-        raise ValueError('Selected JPEG replay omitted its source batch')
+    if current_jpeg and not sd_catalogue:
+        if sd_jpeg:
+            complete = base_count == len(records) and len(records) in (1, 2)
+        else:
+            complete = base_count == 1 and len(records) == len(jpeg_titles)
+        if not complete or observed_count:
+            raise ValueError('Selected JPEG replay omitted its source batch')
     if sd_jpeg:
         row = records[0]
+        jpeg_file, = jpeg_titles
         proof = jpeg_evidence.get(jpeg_file)
         if (row['canonical_file'] != jpeg_file or row['state'] != 'eligible' or
                 row['file_sha1'] != '5378622ff95a5795a126ee18b8d9d24710eb3f64' or
@@ -3950,10 +3959,10 @@ def replay_stream_capture(root, wiki, date, defaults, namespace, general, *, ret
     if wiki in SELECTED_JPEG_EDITIONS and projection['core_revision'] == SELECTED_JPEG_EDITIONS[wiki].core:
         edition = SELECTED_JPEG_EDITIONS[wiki]
         response = projection['source_profile']['site_raw_sha256']
-        filename, selection = edition.responses[response]
+        filenames, selection = edition.responses[response]
         if (projection.get('replay_contract') != REPLAY_CONTRACT or observed is not None or query_inputs or
                 digest(small(root / ROLES['figure-siteinfo'], MAX_RESPONSE)) != edition.defaults or
-                inventory.get('schema') != SELECTED_PAGE_INVENTORY_SCHEMA or inventory['titles'] != [filename] or
+                inventory.get('schema') != SELECTED_PAGE_INVENTORY_SCHEMA or inventory['titles'] != list(filenames) or
                 inventory['dumpstatus_sha256'] != edition.dumpstatus or
                 digest(encoded(inventory['selected_page'])) != selection):
             raise ValueError('Selected JPEG requires its own defaults and dated original page')
@@ -7859,7 +7868,7 @@ def materialize_command(args):
             print(json.dumps(observations,sort_keys=True),file=sys.stderr,flush=True)
 
 
-def selected_jpeg_page_binding(inventory, namespace_raw, defaults_raw, response_raw):
+def selected_jpeg_page_titles(inventory, namespace_raw, defaults_raw, response_raw):
     """Retained EL page, frozen Book defaults, and separately observed file facts.
 
     Geometry derives through the ordinary selected-JPEG reducer. This binding
@@ -7874,10 +7883,25 @@ def selected_jpeg_page_binding(inventory, namespace_raw, defaults_raw, response_
             inventory.get('wiki') != 'elwiktionary' or inventory.get('date') != '20261001' or
             inventory.get('namespace_registry_sha256') != edition.namespace or
             inventory.get('dumpstatus_sha256') != edition.dumpstatus or
-            inventory.get('titles') != [selected[0]] or
+            inventory.get('titles') != list(selected[0]) or
             digest(encoded(inventory.get('selected_page'))) != selected[1]):
         raise ValueError('EL selected JPEG differs from its original page, defaults or response')
     return selected[0]
+
+
+def selected_jpeg_page_binding(inventory, namespace_raw, defaults_raw, response_raw):
+    """Return the sole selected title for callers processing a single original."""
+    title, = selected_jpeg_page_titles(inventory, namespace_raw, defaults_raw, response_raw)
+    return title
+
+
+EL_ORIGINAL_JPEG_DIGESTS = {
+    'Αρχείο:Arsen 11.jpg': 'd268a8b2a59167569709706d093c5dcb846ca826e14ad3dd64f3bc7dabafa6a7',
+    'Αρχείο:P1000292 Lathyrus odoratus (Dorothy Eckford) (Leguminosae) Plant.JPG':
+        '71b312638b602bd8ba88879be005050ff5596e2ae2a95c038b857fd9c0f4187c',
+    'Αρχείο:PeaspodsJuly08.jpg':
+        '8990ca15c9d25f7d50c05ba28339427bbd1acf577d8cd23ad4a746528db148e4',
+}
 
 
 def el_selected_jpeg_role(args):
@@ -7896,8 +7920,8 @@ def el_selected_jpeg_role(args):
     request_root = Path(args.response_root)
     artifacts = {name: None for name in (*reference.values(), 'file-metadata.response-000001-01.raw.json')}
     titles, response = metadata.verified_batch(request_root, reference, 'elwiktionary', artifacts, figure_axes=True)
-    filename = selected_jpeg_page_binding(inventory, namespace, defaults, response)
-    if titles != [filename]:
+    filenames = selected_jpeg_page_titles(inventory, namespace, defaults, response)
+    if titles != list(filenames):
         raise ValueError('EL selected JPEG request widened')
     bundle_path = Path(args.deployed_sources)
     bundle_raw = small(bundle_path)
@@ -7911,20 +7935,34 @@ def el_selected_jpeg_role(args):
         raw = small(bundle_path.parent / path)
         if len(raw) != source['bytes'] or digest(raw) != source['sha256']:
             raise ValueError('EL deployed JPEG source leaf changed')
-    asset = small(args.asset)
-    info = decode(response)['query']['pages'][0]['imageinfo'][0]
-    if (len(asset) != info['size'] or hashlib.sha1(asset).hexdigest() != info['sha1'] or
-            digest(asset) != 'd268a8b2a59167569709706d093c5dcb846ca826e14ad3dd64f3bc7dabafa6a7'):
-        raise ValueError('EL original JPEG bytes changed')
+    pages = decode(response)['query']['pages']
+    originals = {page['imageinfo'][0]['canonicaltitle']: page['imageinfo'][0] for page in pages}
+    paths = [args.asset] if isinstance(args.asset, (Path, str)) else args.asset
+    if len(paths) != len(filenames) or set(originals) != set(filenames):
+        raise ValueError('EL original JPEG selection changed')
+    # Accept operands in any order. Authenticate each file against the exact
+    # response and independent original-byte digest before publishing outputs.
+    by_digest = {EL_ORIGINAL_JPEG_DIGESTS[name]: name for name in filenames}
+    verified = {}
+    limit = max(info['size'] for info in originals.values())
+    for path in paths:
+        asset = small(Path(path), limit)
+        sha = digest(asset)
+        name = by_digest.get(sha)
+        if name is None or name in verified:
+            raise ValueError('EL original JPEG bytes changed')
+        if len(asset) != originals[name]['size'] or hashlib.sha1(asset).hexdigest() != originals[name]['sha1']:
+            raise ValueError('EL original JPEG identity changed')
+        verified[name] = sha
     batch = {'requests': titles, 'response': response.decode('utf-8')}
     options = dict(profile_kind=FIGURE_PROFILE_V4, allow_compatible_epochs=True, current_file_supplements=True)
     facts = file_records([batch], namespace, 'elwiktionary', '20261001', response,
-                         has_batches=True, record_limit=1, **options)
+                         has_batches=True, record_limit=len(filenames), **options)
     out = Path(args.output)
     out.mkdir(parents=True, exist_ok=False)
     raw_path = out / ROLES['figure-sizing-raw']
     header = {key: facts[key] for key in ('wiki','core_revision','namespace_registry_sha256','base_batches','observed_batches')}
-    header.update(schema=RAW_STREAM_SCHEMA, records_count=1)
+    header.update(schema=RAW_STREAM_SCHEMA, records_count=len(filenames))
     raw_path.write_bytes(stream_encoded(header) + stream_encoded(batch))
     projection = figure_stream_document(raw_path, namespace, 'elwiktionary', '20261001', response, **options)
     write_projection_stream(out / ROLES['figure-sizing'], projection)
@@ -7933,7 +7971,8 @@ def el_selected_jpeg_role(args):
     coverage = file_coverage(projection, inventory, set())
     result = dict(schema='wikidict.figure-selected-jpeg-role.v1', wiki='elwiktionary', date='20261001',
         coverage=coverage, source_epoch=EL_SELECTED_JPEG_CORE, deployed_sources_sha256=digest(bundle_raw),
-        selected_page=inventory['selected_page'], original_asset_sha256=digest(asset),
+        selected_page=inventory['selected_page'], **({'original_asset_sha256': verified[filenames[0]]} if len(filenames) == 1 else
+           {'original_asset_sha256_by_title': verified}),
         http_response_sha256=digest(response), defaults_sha256=digest(defaults),
         outputs={name: dict(bytes=len(small(out / name)), sha256=digest(small(out / name))) for name in ROLES.values()},
         **producer())
@@ -7944,9 +7983,10 @@ def el_selected_jpeg_role(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
-    selected = commands.add_parser('selected-jpeg-role', help='offline source-authenticated EL p869 JPEG role')
-    for name in ('namespace', 'defaults', 'inventory', 'response-root', 'deployed-sources', 'asset', 'output'):
+    selected = commands.add_parser('selected-jpeg-role', help='offline source-authenticated Greek selected-page JPEG role')
+    for name in ('namespace', 'defaults', 'inventory', 'response-root', 'deployed-sources', 'output'):
         selected.add_argument('--'+name, type=Path, required=True)
+    selected.add_argument('--asset', type=Path, required=True, action='append', help='One original for each selected JPEG')
     check = commands.add_parser('verify')
     check.add_argument('output', type=Path)
     check.add_argument('--downloads', type=Path, help='Explicit root for relocated dated Figure SQL archives')

@@ -723,18 +723,23 @@ fn elSelectedJpegDefaults(ns: *const namespaces.Registry, defaults: DefaultsSour
 }
 
 
-// Each original response identifies exactly one localized JPEG for its edition.
-fn selectedJpeg(wiki: []const u8, site: []const u8) ?[]const u8 {
-    const observations = [_][3][]const u8{
-        .{ "elwiktionary", el_selected_jpeg_response, "Αρχείο:Arsen 11.jpg" },
-        .{ "nnwiktionary", "3a9dac99e11d001a2cb7a2fcc34cb4c2a98184e00cc26c49f5922becd4b29a16", "Fil:Russian-Matroshka.jpg" },
-        .{ "nnwiktionary", "d83074f58020853afd669bfca982569b4382f5e5972666238a4891368dd9c74c", "Fil:NGC 4414 (NASA-med).jpg" },
-        .{ "nnwiktionary", "e3e86dbbefc759aaa56ef9439941727c6b49c0456b486212f89b366e73dc7719", "Fil:Hohenfriedeberg - Attack of Prussian Infantry - 1745.jpg" },
-        .{ "nnwiktionary", "e0c3b753f5a7a0237b79e7c313646900c1c1444862bfe7f5b4932d93ab99463a", "Fil:Sunflower sky backdrop.jpg" },
-        .{ "nahwiktionary", "4b6c093bbc67754eef25200429e394ffceda7abcc2a222fd936799f9e25eb448", "Īxiptli:Rubythroathummer65.jpg" },
+// Pin the complete ordered request for each original ImageInfo response.
+fn selectedJpegFiles(wiki: []const u8, site: []const u8) ?[]const []const u8 {
+    const Observation = struct { wiki: []const u8, digest: []const u8, files: []const []const u8 };
+    const observations = [_]Observation{
+        .{ .wiki = "elwiktionary", .digest = el_selected_jpeg_response, .files = &.{"Αρχείο:Arsen 11.jpg"} },
+        .{ .wiki = "elwiktionary", .digest = "4a41a36892c47d5b1b995d3ba5ca3f8c76ddaf56cc7cce4547b4ff3593314a1e", .files = &.{
+            "Αρχείο:P1000292 Lathyrus odoratus (Dorothy Eckford) (Leguminosae) Plant.JPG",
+            "Αρχείο:PeaspodsJuly08.jpg",
+        } },
+        .{ .wiki = "nnwiktionary", .digest = "3a9dac99e11d001a2cb7a2fcc34cb4c2a98184e00cc26c49f5922becd4b29a16", .files = &.{"Fil:Russian-Matroshka.jpg"} },
+        .{ .wiki = "nnwiktionary", .digest = "d83074f58020853afd669bfca982569b4382f5e5972666238a4891368dd9c74c", .files = &.{"Fil:NGC 4414 (NASA-med).jpg"} },
+        .{ .wiki = "nnwiktionary", .digest = "e3e86dbbefc759aaa56ef9439941727c6b49c0456b486212f89b366e73dc7719", .files = &.{"Fil:Hohenfriedeberg - Attack of Prussian Infantry - 1745.jpg"} },
+        .{ .wiki = "nnwiktionary", .digest = "e0c3b753f5a7a0237b79e7c313646900c1c1444862bfe7f5b4932d93ab99463a", .files = &.{"Fil:Sunflower sky backdrop.jpg"} },
+        .{ .wiki = "nahwiktionary", .digest = "4b6c093bbc67754eef25200429e394ffceda7abcc2a222fd936799f9e25eb448", .files = &.{"Īxiptli:Rubythroathummer65.jpg"} },
     };
-    for (observations) |observation| {
-        if (equal(wiki, observation[0]) and digestMatches(site, observation[1])) return observation[2];
+    for (observations) |entry| {
+        if (equal(wiki, entry.wiki) and digestMatches(site, entry.digest)) return entry.files;
     }
     return null;
 }
@@ -1436,8 +1441,9 @@ fn validateFileSource(a: A, doc: anytype, records_count: u64, batch_count: u64, 
         current_scope = .it_current;
     }
     if (el_jpeg) {
-        if (!contract or !epochs or records_count != 1 or batch_count != 1 or
-            !elSelectedJpegDefaults(ns, defaults) or selectedJpeg(ns.wiki, site) == null) return invalid;
+        const expected = selectedJpegFiles(ns.wiki, site) orelse return invalid;
+        if (!contract or !epochs or records_count != expected.len or batch_count != 1 or
+            !elSelectedJpegDefaults(ns, defaults)) return invalid;
         current_scope = .selected_jpeg;
     } else if (current_jpeg) {
         const digest = defaults.sha256 orelse return invalid;
@@ -2622,15 +2628,18 @@ pub const Registry = struct {
         const sd_jpeg = equal(doc.core_revision, selected_jpeg_core) and equal(ns.wiki, "sdwiktionary");
         // validateFileSource and the streaming hash bind the whole exact input.
         const sd_catalogue = sd_jpeg and equal(doc.raw_sha256, sd_catalogue_raw);
-        const jpeg_file = if (equal(doc.core_revision, selected_jpeg_core) or equal(doc.core_revision, el_selected_jpeg_core))
-            (if (sd_jpeg) selectedSdJpeg(site) else selectedJpeg(ns.wiki, site)) orelse return invalid else null;
-        if (jpeg_file) |file| {
-            if (!batches.streamed_v6) return invalid;
-            // The complete projection is title sorted. Its original authority
-            // remains tied to the unchanged first raw response, not record 0.
-            if (!sd_catalogue and (!equal(doc.records[0].requested_file, file) or
-                !equal(doc.records[0].canonical_file, file) or doc.records[0].state != .eligible or
-                !equal(doc.records[0].mime, "image/jpeg") or !equal(doc.records[0].mediatype, "BITMAP"))) return invalid;
+        const sd_first = [_][]const u8{if (sd_jpeg) selectedSdJpeg(site) orelse return invalid else ""};
+        const jpeg_files: ?[]const []const u8 = if (sd_jpeg) &sd_first else if (
+            equal(doc.core_revision, selected_jpeg_core) or equal(doc.core_revision, el_selected_jpeg_core)
+        ) selectedJpegFiles(ns.wiki, site) orelse return invalid else null;
+        if (jpeg_files) |files| {
+            if (!batches.streamed_v6 or doc.records.len < files.len) return invalid;
+            // The SD catalogue authenticates its additional records separately.
+            // Every selected-page request must own its matching projection row.
+            if (!sd_catalogue) for (files, doc.records[0..files.len]) |file, fact| {
+                if (!equal(fact.requested_file, file) or !equal(fact.canonical_file, file) or
+                    fact.state != .eligible or !equal(fact.mime, "image/jpeg") or !equal(fact.mediatype, "BITMAP")) return invalid;
+            };
         }
         const gom_current = gomCurrent(doc.core_revision, ns.wiki);
         const sql_edition = SqlFileEdition.select(doc.core_revision, ns.wiki);
@@ -2766,13 +2775,15 @@ pub const Registry = struct {
             } else if (sd_catalogue_batch) scope: {
                 if (supplement or batch.tiff_metadata_response != null or !equal(batch_core, sd_local_antenna_core)) return invalid;
                 break :scope .sd_current_jpeg;
-            } else if (jpeg_file) |file| scope: {
-                if (supplement or batch.tiff_metadata_response != null or batch.requests.len != 1) return invalid;
+            } else if (jpeg_files) |files| scope: {
+                if (supplement or batch.tiff_metadata_response != null) return invalid;
                 if (sd_local) {
-                    if (!equal(batch_core, sd_local_antenna_core) or !equal(batch.requests[0], sd_local_antenna) or
+                    if (batch.requests.len != 1 or !equal(batch_core, sd_local_antenna_core) or !equal(batch.requests[0], sd_local_antenna) or
                         !digestMatches(batch.response, sd_local_antenna_response)) return invalid;
-                } else if (!equal(batch_core, doc.core_revision) or !equal(batch.requests[0], file) or
-                    !equal(batch.response, site)) return invalid;
+                } else {
+                    if (batch.requests.len != files.len or !equal(batch_core, doc.core_revision) or !equal(batch.response, site)) return invalid;
+                    for (batch.requests, files) |actual, expected| if (!equal(actual, expected)) return invalid;
+                }
                 break :scope if (sd_jpeg) .sd_current_jpeg else .selected_jpeg;
             } else if (equal(doc.core_revision, wmf5_rollout_core)) scope: {
                 // validateFileSource already bound this exact Book defaults observation.
@@ -3104,7 +3115,7 @@ pub const Registry = struct {
         const resolved_files = try a.alloc([]const u8, records.items.len);
         const height_bounds = try a.alloc(HeightBound, records.items.len);
         const svg_languages = try a.alloc(bool, records.items.len);
-        const nah_exact_original = jpeg_file != null and equal(ns.wiki, "nahwiktionary") and
+        const nah_exact_original = jpeg_files != null and equal(ns.wiki, "nahwiktionary") and
             digestMatches(site, "4b6c093bbc67754eef25200429e394ffceda7abcc2a222fd936799f9e25eb448");
         var intrinsic_only_jpeg_index: ?usize = null;
         for (records.items, resolved_files, height_bounds, svg_languages, 0..) |record, *resolved, *bound, *svg_language, index| {
@@ -10088,4 +10099,38 @@ test "EL selected JPEG authentic Arsen role keeps frozen defaults and refuses wi
     const other_registration = try std.mem.replaceOwned(u8, a, F.site,
         "6f471e674841edee9a8280bdda42a6dbb83cd82c", "8d9c271fb65e04e13a16acc5d5ed7da1cc51accc");
     try std.testing.expectError(error.InvalidFigureSizingSource, F.load(a, &ns, defaults, F.projection, F.raw, other_registration));
+}
+
+test "EL selected JPEG pea page binds both original 250px figures to their own axes" {
+    const F = ElArsenSelectedControl;
+    const root = "testdata/el-pea-selected/";
+    const projection = @embedFile(root ++ "figure-sizing.json");
+    const raw = @embedFile(root ++ "figure-sizing.raw.json");
+    const site = @embedFile(root ++ "figure-sizing.site.json");
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, F.namespace);
+    defer ns.deinit();
+    try ns.attachLanguageConversion(F.defaults);
+    var sha: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(F.defaults, &sha, .{});
+    const defaults: DefaultsSource = .{ .core = current_core, .sha256 = sha };
+    var registry = try F.load(a, &ns, defaults, projection, raw, site);
+    defer registry.deinit();
+    const names = selectedJpegFiles(ns.wiki, site) orelse return error.MissingSelectedJpeg;
+    try std.testing.expectEqual(@as(usize, 2), registry.records.len);
+    for (names, [_]u32{2736, 3888}, [_]u32{3648, 2600}) |name, width, height| {
+        const record = for (registry.records) |candidate| {
+            if (equal(candidate.canonical_file, name)) break candidate;
+        } else return error.MissingSelectedJpeg;
+        try std.testing.expectEqual(width, record.original_width);
+        try std.testing.expectEqual(height, record.original_height);
+        try std.testing.expectEqual(@as(?types.FigureSizingPolicy, .requested_fit),
+            try Registry.resolve(&registry, a, name, .thumbnail, 250, null));
+        try std.testing.expect((try Registry.resolveIntrinsicSize(&registry, a, name)) == null);
+    }
+    const swapped = try std.mem.replaceOwned(u8, a, projection, "PeaspodsJuly08.jpg", "Arsen 11.jpg");
+    try std.testing.expectError(error.InvalidFigureSizingSource, F.load(a, &ns, defaults, swapped, raw, site));
+    try std.testing.expectError(error.InvalidFigureSizingSource, F.load(a, &ns, defaults, projection, raw, F.site));
 }
