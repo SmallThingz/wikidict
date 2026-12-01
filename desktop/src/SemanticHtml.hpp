@@ -2793,14 +2793,18 @@ inline void normalizeTables(QTextDocument *document, const QVector<TableInfo> &r
                 throw std::runtime_error("missing paired table automatic margin layout");
         }
         applyTableAutoMargins(format, style, points, indent);
-        applyTableBoxStyle(format, style, points);
         const auto geometry = record.value.value(QStringLiteral("empty_geometry")).toObject();
         const auto legacyWidth = geometry.value(QStringLiteral("width"));
-        if (table && hasTableBoxStyle(style) && !present(style.value(QStringLiteral("width"))) && present(legacyWidth)) {
-            // A legacy width is the requested table border box. Keep its HTML
-            // frame field and use the same grid allocation as a CSS width.
-            format.setProperty(tableBoxWidthProperty, tableBoxLength(legacyWidth, points, true));
-        }
+        // A parent cell first measures its contents with an indefinite width.
+        // Let the grid resolve an authored percentage when the cell gets its
+        // actual width, including when HTML geometry is its only width source.
+        const bool nestedPercentage = table && qobject_cast<QTextTable *>(table->parentFrame())
+            && legacyWidth.toObject().value(QStringLiteral("unit")) == QStringLiteral("percent");
+        QJsonObject boxStyle = style;
+        if (table && (nestedPercentage || hasTableBoxStyle(style))
+            && !present(style.value(QStringLiteral("width"))) && present(legacyWidth))
+            boxStyle.insert(QStringLiteral("width"), legacyWidth);
+        applyTableBoxStyle(format, boxStyle, points);
         const auto minimumSource = record.value.value(QStringLiteral("minimum_source"));
         if (present(style.value(QStringLiteral("min_width")))) {
             if (!table || !minimumSource.isObject() || minimumSource.toObject().value(QStringLiteral("style")) != QJsonValue(style)

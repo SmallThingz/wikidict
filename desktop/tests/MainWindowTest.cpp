@@ -1384,6 +1384,60 @@ private slots:
 
     // A single live reader consumes ordinary CLI Reader exports from the audit driver.
     // Qt Test routes its own messages separately from the per-record response descriptor.
+    void sindhiMainPageNestedPercentageResolvesInItsCell() {
+        QFile file(QFINDTESTDATA("fixtures/sd-main-page-reader.qz"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto bytes = qUncompress(file.readAll());
+        QCOMPARE(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex(),
+                 QByteArray("5ad5c981f66f856309d7c3b906e1219e880a1f80840ca3674440a2f3bd898c1e"));
+        const auto entries = QJsonDocument::fromJson(bytes).object().value("entries").toArray();
+        QCOMPARE(entries.size(), 1);
+        const auto entry = entries.first().toObject();
+        QCOMPARE(entry.value("title").toString(), QStringLiteral("مُک صفحو"));
+
+        MainWindow window{QString()};
+        window.resize(640, 650);
+        window.show();
+        QTRY_VERIFY(!window.loading_);
+        window.readingPaneAction_->trigger();
+        QTRY_VERIFY(window.reading_->isVisible());
+        qreal initialWidth = 0;
+        for (int width : {640, 320, 640}) {
+            window.resize(width, 650);
+            QCoreApplication::processEvents();
+            QVERIFY(composeReadingEntry(window, entry));
+            QTRY_VERIFY(!window.readingFloatLayoutScheduled_);
+            auto *document = window.reading_->document();
+            QTextTable *grid = nullptr;
+            for (auto *outer : document->rootFrame()->childFrames()) {
+                auto *holder = qobject_cast<QTextTable *>(outer);
+                if (!holder || holder->rows() != 1 || holder->columns() != 2) continue;
+                for (auto *frame : holder->childFrames()) {
+                    auto *child = qobject_cast<QTextTable *>(frame);
+                    if (!child || child->rows() != 3 || child->columns() != 6) continue;
+                    QVERIFY(!grid);
+                    grid = child;
+                    QCOMPARE(holder->cellAt(child->firstPosition()).columnSpan(), 2);
+                }
+            }
+            QVERIFY(grid);
+            const auto format = grid->format();
+            const auto request = format.property(SemanticHtml::tableBoxWidthProperty).toMap();
+            QCOMPARE(request.value("unit").toString(), QStringLiteral("percent"));
+            QCOMPARE(request.value("value").toDouble(), 100.0);
+            QCOMPARE(format.cellPadding(), 4.0);
+            const auto rect = document->documentLayout()->frameBoundingRect(grid);
+            const auto holderRect = document->documentLayout()->frameBoundingRect(grid->parentFrame());
+            QVERIFY(rect.isValid() && holderRect.isValid() && rect.width() <= holderRect.width() + 1);
+            QVERIFY(document->toPlainText().contains(QStringLiteral("وڪيپيڊيا")));
+            QCOMPARE(document->documentLayout()->property("_wikidictParagraphBoxLayoutError").toInt(), 0);
+            if (width == 640) {
+                if (initialWidth == 0) initialWidth = rect.width();
+                else QCOMPARE(rect.width(), initialWidth);
+            }
+        }
+    }
+
     void auditExportedEntryLayouts() {
         if (qEnvironmentVariableIsEmpty("WIKIDICT_LAYOUT_AUDIT_FD")) QSKIP("No native layout audit stream");
         bool validFd = false;
