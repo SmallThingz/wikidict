@@ -1,0 +1,86 @@
+--- a/desktop/src/MainWindow.cpp
++++ b/desktop/src/MainWindow.cpp
+@@ -3228,6 +3228,7 @@
+         || SemanticHtml::present(span.value(QStringLiteral("ruby")))
+         || SemanticHtml::present(span.value(QStringLiteral("inline_padding_group")))
+         || SemanticHtml::present(span.value(QStringLiteral("inline_box_group")))
++        || SemanticHtml::present(span.value(QStringLiteral("clipped_absolute")))
+         || CompiledInlineAction::present(span)) return false;
+     if (SemanticHtml::present(span.value(QStringLiteral("tooltip")))) return false;
+     if (SemanticHtml::present(span.value(QStringLiteral("inline_style"))) || SemanticHtml::present(span.value(QStringLiteral("font_family")))) return false;
+--- a/desktop/tests/MainWindowTest.cpp
++++ b/desktop/tests/MainWindowTest.cpp
+@@ -3824,1 +3824,73 @@
++    void readerClippedTooltipOnlyParagraphKeepsOwnedText()
++    {
++        MainWindow window{QString()}; window.resize(1150,720); window.show();
++        QTRY_VERIFY_WITH_TIMEOUT(!window.loading_,30000);
++        const QString literal = QStringLiteral("Tooltip time to peak concentrations");
++        const auto plain = [](const QString &text) {
++            return QJsonObject{{"kind","text"},{"text",text},{"trail",""},{"target",""}};
++        };
++        const auto px = [](double value) { return QJsonObject{{"unit","px"},{"value",value}}; };
++        const QJsonObject minus{{"length",px(-1)}};
++        auto hidden = plain("");
++        hidden.insert("clipped_absolute",QJsonObject{{"static_parent_direction","ltr"},
++            {"width",px(1)},{"height",px(1)},
++            {"margin",QJsonObject{{"top",minus},{"right",minus},{"bottom",minus},{"left",minus}}},
++            {"children",QJsonArray{plain(literal)}}});
++        const auto paragraph = [](const QJsonObject &span) {
++            return QJsonObject{{"kind","paragraph"},{"depth",0},{"spans",QJsonArray{span}}};
++        };
++        const QJsonObject retained = paragraph(hidden);
++        const auto original = QJsonDocument(retained).toJson(QJsonDocument::Compact);
++        // Both ordinary-paragraph entry points must preserve the semantic owner.
++        QVERIFY(!window.blockHtml(retained).isEmpty());
++        QVERIFY(!window.blockContentsHtml(retained,{},1,{},{},{}).isEmpty());
++        const auto inert = paragraph(plain(" \t\r\n"));
++        QVERIFY(window.blockHtml(inert).isEmpty());
++        QVERIFY(window.blockContentsHtml(inert,{},1,{},{},{}).isEmpty());
++        auto absent = plain(""); absent.insert("clipped_absolute",QJsonValue(QJsonValue::Null));
++        QVERIFY(window.blockHtml(paragraph(absent)).isEmpty());
++
++        // Unlike the older mixed flat-cell fixture, this ordered cell reaches
++        // ordinary paragraph suppression with only the empty-text carrier.
++        const QJsonObject cell{{"header",false},{"rowspan",1},{"colspan",1},{"spans",QJsonArray{}},
++            {"blocks",QJsonArray{paragraph(plain("Before")),retained,paragraph(plain("After"))}}};
++        const QJsonObject table{{"caption",QJsonArray{}},
++            {"rows",QJsonArray{QJsonObject{{"cells",QJsonArray{cell}}}}}};
++        const QJsonArray blocks{QJsonObject{{"kind","table"},{"table",table}}};
++        const auto source = QJsonDocument(blocks).toJson(QJsonDocument::Compact);
++        QVERIFY(composeReadingBlocks(window,blocks));
++        auto *doc = window.reading_->document();
++        const auto raw = doc->toRawText();
++        QCOMPARE(raw.count(literal),1);
++        const int start = raw.indexOf(literal), end = start + literal.size();
++        QVERIFY(start >= 0);
++        QCOMPARE(raw.count("Before"),1); QCOMPARE(raw.count("After"),1);
++        const int before = raw.indexOf("Before"), after = raw.indexOf("After");
++        QVERIFY(before < start && after >= end);
++        const auto owner = LogicalFlow::position(doc,start);
++        QCOMPARE(owner.status,LogicalFlow::Status::Handled);
++        const auto rect = owner.values.value("articleClippedRect").toRectF();
++        QVERIFY(rect.isValid()); QCOMPARE(rect.width(),rect.height());
++        auto *accessible = QAccessible::queryAccessibleInterface(window.reading_);
++        QVERIFY(accessible && accessible->textInterface());
++        for (int pos=start;pos<end;++pos) {
++            QVERIFY(accessible->textInterface()->characterRect(pos).isEmpty());
++            QCOMPARE(LogicalFlow::position(doc,pos).values.value("articleClippedRect").toRectF(),rect);
++        }
++        QVERIFY(!LogicalFlow::position(doc,before).values.contains("articleClippedRect"));
++        QVERIFY(!LogicalFlow::position(doc,after).values.contains("articleClippedRect"));
++        QCOMPARE(accessible->textInterface()->text(start,end),literal);
++        accessible->textInterface()->addSelection(start,end);
++        QCOMPARE(window.reading_->textCursor().selectedText(),literal);
++        QCOMPARE(QJsonDocument(retained).toJson(QJsonDocument::Compact),original);
++        QCOMPARE(QJsonDocument(blocks).toJson(QJsonDocument::Compact),source);
++
++        // An unsupported payload must reach validation, never disappear silently.
++        auto bad = hidden;
++        auto payload = bad.value("clipped_absolute").toObject(); payload.insert("width",px(2));
++        bad.insert("clipped_absolute",payload);
++        QVERIFY_EXCEPTION_THROWN(window.blockHtml(paragraph(bad)),std::runtime_error);
++        QVERIFY_EXCEPTION_THROWN(window.blockContentsHtml(paragraph(bad),{},1,{},{},{}),std::runtime_error);
++    }
++
+     void readerRubyImportsTypedOwnersAndKeepsDistinctActions()
