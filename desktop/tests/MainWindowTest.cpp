@@ -7,6 +7,7 @@
 #include "CompiledRuby.hpp"
 #include "CompiledInlineAction.hpp"
 #include "CompiledInlineBox.hpp"
+#include "CompiledClippedAbsolute.hpp"
 #include "MediaPanel.hpp"
 #include "SemanticFigure.hpp"
 #include "MissingFigurePaint.hpp"
@@ -3819,6 +3820,194 @@ private slots:
         QCOMPARE(retained,1);
         text->scrollToSubstring(start,end);
         QCOMPARE(text->text(first,start),QStringLiteral("Tmax"));
+    }
+
+    void readerClippedTooltipOnlyParagraphKeepsOwnedText()
+    {
+        MainWindow window{QString()}; window.resize(1150,720); window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(!window.loading_,30000);
+        const QString literal = QStringLiteral("Tooltip time to peak concentrations");
+        const auto plain = [](const QString &text) {
+            return QJsonObject{{"kind","text"},{"text",text},{"trail",""},{"target",""}};
+        };
+        const auto px = [](double value) { return QJsonObject{{"unit","px"},{"value",value}}; };
+        const QJsonObject minus{{"length",px(-1)}};
+        auto hidden = plain("");
+        hidden.insert("clipped_absolute",QJsonObject{{"static_parent_direction","ltr"},
+            {"width",px(1)},{"height",px(1)},
+            {"margin",QJsonObject{{"top",minus},{"right",minus},{"bottom",minus},{"left",minus}}},
+            {"children",QJsonArray{plain(literal)}}});
+        const auto paragraph = [](const QJsonObject &span) {
+            return QJsonObject{{"kind","paragraph"},{"depth",0},{"spans",QJsonArray{span}}};
+        };
+        const QJsonObject retained = paragraph(hidden);
+        const auto original = QJsonDocument(retained).toJson(QJsonDocument::Compact);
+        // Both ordinary-paragraph entry points must preserve the semantic owner.
+        QVERIFY(!window.blockHtml(retained).isEmpty());
+        QVERIFY(!window.blockContentsHtml(retained,{},1,{},{},{}).isEmpty());
+        const auto inert = paragraph(plain(" \t\r\n"));
+        QVERIFY(window.blockHtml(inert).isEmpty());
+        QVERIFY(window.blockContentsHtml(inert,{},1,{},{},{}).isEmpty());
+        auto absent = plain(""); absent.insert("clipped_absolute",QJsonValue(QJsonValue::Null));
+        QVERIFY(window.blockHtml(paragraph(absent)).isEmpty());
+
+        // Unlike the older mixed flat-cell fixture, this ordered cell reaches
+        // ordinary paragraph suppression with only the empty-text carrier.
+        const QJsonObject cell{{"header",false},{"rowspan",1},{"colspan",1},{"spans",QJsonArray{}},
+            {"blocks",QJsonArray{paragraph(plain("Before")),retained,paragraph(plain("After"))}},
+            {"style",QJsonObject{{"min_width",px(800)}}}};
+        const QJsonObject table{{"caption",QJsonArray{}},
+            {"rows",QJsonArray{QJsonObject{{"cells",QJsonArray{cell}}}}}};
+        const QJsonArray blocks{QJsonObject{{"kind","table"},{"table",table}}};
+        const auto source = QJsonDocument(blocks).toJson(QJsonDocument::Compact);
+        QVERIFY(composeReadingBlocks(window,blocks));
+        auto *doc = window.reading_->document();
+        const auto raw = doc->toRawText();
+        QCOMPARE(raw.count(literal),1);
+        const int start = raw.indexOf(literal), end = start + literal.size();
+        QVERIFY(start >= 0);
+        QCOMPARE(raw.count("Before"),1); QCOMPARE(raw.count("After"),1);
+        const int before = raw.indexOf("Before"), after = raw.indexOf("After");
+        QVERIFY(before < start && after >= end);
+        const auto owner = LogicalFlow::position(doc,start);
+        QCOMPARE(owner.status,LogicalFlow::Status::Handled);
+        const auto rect = owner.values.value("articleClippedRect").toRectF();
+        QVERIFY(rect.isValid()); QCOMPARE(rect.width(),rect.height());
+        auto *accessible = QAccessible::queryAccessibleInterface(window.reading_);
+        QVERIFY(accessible && accessible->textInterface());
+        for (int pos=start;pos<end;++pos) {
+            const auto position = LogicalFlow::position(doc,pos);
+            QCOMPARE(position.status,LogicalFlow::Status::Handled);
+            QVERIFY(accessible->textInterface()->characterRect(pos).isEmpty());
+            QCOMPARE(position.values.value("articleClippedRect").toRectF(),rect);
+        }
+        const auto beforePosition = LogicalFlow::position(doc,before);
+        const auto afterPosition = LogicalFlow::position(doc,after);
+        QVERIFY(beforePosition.status != LogicalFlow::Status::Refused);
+        QVERIFY(afterPosition.status != LogicalFlow::Status::Refused);
+        QVERIFY(!beforePosition.values.contains("articleClippedRect"));
+        QVERIFY(!afterPosition.values.contains("articleClippedRect"));
+        QCOMPARE(accessible->textInterface()->text(start,end),literal);
+        accessible->textInterface()->addSelection(start,end);
+        QCOMPARE(window.reading_->textCursor().selectedText(),literal);
+        QCOMPARE(QJsonDocument(retained).toJson(QJsonDocument::Compact),original);
+        QCOMPARE(QJsonDocument(blocks).toJson(QJsonDocument::Compact),source);
+
+        // An unsupported payload must reach validation, never disappear silently.
+        auto bad = hidden;
+        auto payload = bad.value("clipped_absolute").toObject(); payload.insert("width",px(2));
+        bad.insert("clipped_absolute",payload);
+        QVERIFY_EXCEPTION_THROWN(window.blockHtml(paragraph(bad)),std::runtime_error);
+        QVERIFY_EXCEPTION_THROWN(window.blockContentsHtml(paragraph(bad),{},1,{},{},{}),std::runtime_error);
+
+        // Styled siblings share this exact clipped paragraph's native owner.
+        auto leading = plain("Lead"); leading.insert("bold",true);
+        auto trailing = plain("Tail"); trailing.insert("italic",true);
+        auto siblingParagraph = paragraph(hidden);
+        siblingParagraph.insert("spans",QJsonArray{leading,hidden,trailing});
+        auto siblingCell = cell; siblingCell.insert("blocks",QJsonArray{siblingParagraph});
+        auto siblingTable = table;
+        siblingTable.insert("rows",QJsonArray{QJsonObject{{"cells",QJsonArray{siblingCell}}}});
+        const QJsonArray siblingBlocks{QJsonObject{{"kind","table"},{"table",siblingTable}}};
+        const auto siblingSource = QJsonDocument(siblingBlocks).toJson(QJsonDocument::Compact);
+        QVERIFY(composeReadingBlocks(window,siblingBlocks,Qt::LeftToRight));
+        auto *siblingDoc = window.reading_->document();
+        const auto siblingRaw = siblingDoc->toRawText();
+        QCOMPARE(siblingRaw.count("Lead"),1); QCOMPARE(siblingRaw.count("Tail"),1);
+        QCOMPARE(siblingRaw.count(literal),1);
+        const int leadAt = siblingRaw.indexOf("Lead"), literalAt = siblingRaw.indexOf(literal);
+        const int tailAt = siblingRaw.indexOf("Tail");
+        QVERIFY(leadAt >= 0 && literalAt == leadAt + 4 && tailAt == literalAt + literal.size());
+        QVERIFY(siblingDoc->findBlock(leadAt) == siblingDoc->findBlock(literalAt));
+        QVERIFY(siblingDoc->findBlock(tailAt) == siblingDoc->findBlock(literalAt));
+        QVERIFY(siblingDoc->find("Lead").charFormat().font().bold());
+        QVERIFY(siblingDoc->find("Tail").charFormat().fontItalic());
+        QCOMPARE(siblingDoc->defaultTextOption().textDirection(),Qt::LeftToRight);
+        const auto siblingOwner = LogicalFlow::position(siblingDoc,literalAt);
+        QCOMPARE(siblingOwner.status,LogicalFlow::Status::Handled);
+        const auto siblingRect = siblingOwner.values.value("articleClippedRect").toRectF();
+        QVERIFY(siblingRect.isValid()); QCOMPARE(siblingRect.width(),siblingRect.height());
+        auto *siblingAccessible = QAccessible::queryAccessibleInterface(window.reading_);
+        QVERIFY(siblingAccessible && siblingAccessible->textInterface());
+        for (int pos=literalAt;pos<tailAt;++pos) {
+            const auto position = LogicalFlow::position(siblingDoc,pos);
+            QCOMPARE(position.status,LogicalFlow::Status::Handled);
+            QCOMPARE(position.values.value("articleClippedRect").toRectF(),siblingRect);
+            QVERIFY(siblingAccessible->textInterface()->characterRect(pos).isEmpty());
+        }
+        for (const int pos : {leadAt,tailAt}) {
+            const auto position = LogicalFlow::position(siblingDoc,pos);
+            QCOMPARE(position.status,LogicalFlow::Status::Handled);
+            QVERIFY(!position.values.contains("articleClippedRect"));
+        }
+        QCOMPARE(QJsonDocument(siblingBlocks).toJson(QJsonDocument::Compact),siblingSource);
+        QVERIFY(!composeReadingBlocks(window,siblingBlocks,Qt::RightToLeft));
+        QCOMPARE(QJsonDocument(siblingBlocks).toJson(QJsonDocument::Compact),siblingSource);
+
+        // Direct adapter controls use real imported same-paragraph source.
+        // Accepted here means installation only, not mixed-RTL geometry support.
+        struct DirectionCase {
+            Qt::LayoutDirection owner, block, document;
+            bool accepted;
+        };
+        // The neutral prefix leaves the hidden literal as raw first-strong LTR,
+        // while removing that literal leaves the RTL sibling first-strong.
+        const QString rtlSibling = QString(QChar(0x05d0)) + QChar(0x05d1);
+        for (const DirectionCase &sample : {
+                DirectionCase{Qt::LayoutDirectionAuto,Qt::LayoutDirectionAuto,Qt::LeftToRight,true},
+                DirectionCase{Qt::LayoutDirectionAuto,Qt::LeftToRight,Qt::RightToLeft,true},
+                DirectionCase{Qt::LayoutDirectionAuto,Qt::RightToLeft,Qt::LeftToRight,false},
+                DirectionCase{Qt::LayoutDirectionAuto,Qt::LayoutDirectionAuto,Qt::RightToLeft,false},
+                DirectionCase{Qt::LayoutDirectionAuto,Qt::LayoutDirectionAuto,Qt::LayoutDirectionAuto,false},
+                DirectionCase{Qt::RightToLeft,Qt::LeftToRight,Qt::LeftToRight,false},
+                DirectionCase{Qt::LeftToRight,Qt::RightToLeft,Qt::RightToLeft,true}}) {
+            QTextDocument document; document.setLayoutEnabled(false);
+            SemanticHtml::setHtml(&document,QStringLiteral("<table><tr><td><b>[</b>%1<i>%2</i></td></tr></table>")
+                .arg(CompiledClippedAbsolute::marker(hidden,0),rtlSibling.toHtmlEscaped()));
+            auto option = document.defaultTextOption(); option.setTextDirection(sample.document);
+            document.setDefaultTextOption(option);
+            const auto lead = document.find("["), clipped = document.find(literal);
+            auto tail = document.find(rtlSibling);
+            QVERIFY(!lead.isNull() && !clipped.isNull() && !tail.isNull());
+            QVERIFY(lead.block() == clipped.block() && tail.block() == clipped.block());
+            QVERIFY(QTextCursor(clipped.block()).currentTable());
+            auto tailFormat = tail.charFormat(); tailFormat.setLayoutDirection(Qt::RightToLeft);
+            tail.setCharFormat(tailFormat);
+            QTextCursor paragraphCursor(clipped.block());
+            auto blockFormat = paragraphCursor.blockFormat(); blockFormat.setLayoutDirection(sample.block);
+            paragraphCursor.setBlockFormat(blockFormat);
+            const int first = clipped.block().position(), last = first + clipped.block().length() - 1;
+            const int a = clipped.selectionStart(), z = clipped.selectionEnd();
+            QVERIFY(first < a && z < last);
+            const QVariantMap originalOwner{{"first",first},{"last",last},{"direction",int(sample.owner)},
+                {"language",QStringLiteral("en")},{"joins",QVariantList{}},
+                {"parts",QVariantList{QVariantMap{{"kind","text"},{"first",first},{"last",last}}}}};
+            QVariantList descriptors{originalOwner};
+            const auto stored = document.toRawText();
+            const auto leadFormat = document.find("[").charFormat();
+            const auto siblingFormat = document.find(rtlSibling).charFormat();
+            const auto storedBlock = clipped.block().blockFormat();
+            QVERIFY(leadFormat.font().bold() && siblingFormat.fontItalic());
+            QCOMPARE(siblingFormat.layoutDirection(),Qt::RightToLeft);
+            if (sample.accepted) {
+                CompiledClippedAbsolute::install(&document,descriptors);
+                auto expected = originalOwner; expected.insert("direction",int(Qt::LeftToRight));
+                expected.insert("parts",QVariantList{
+                    QVariantMap{{"kind","text"},{"first",first},{"last",a}},
+                    QVariantMap{{"kind","clippedAbsolute"},{"first",a},{"last",z},
+                        {"owner","article"},{"sizeCssPx",QSizeF(1,1)},{"marginCssPx",-1.0}},
+                    QVariantMap{{"kind","text"},{"first",z},{"last",last}}});
+                QCOMPARE(descriptors,QVariantList{expected});
+            } else {
+                QVERIFY_EXCEPTION_THROWN(CompiledClippedAbsolute::install(&document,descriptors),std::runtime_error);
+                QCOMPARE(descriptors,QVariantList{originalOwner});
+            }
+            QCOMPARE(document.toRawText(),stored);
+            QCOMPARE(document.find("[").charFormat(),leadFormat);
+            QCOMPARE(document.find(rtlSibling).charFormat(),siblingFormat);
+            QCOMPARE(clipped.block().blockFormat(),storedBlock);
+            QCOMPARE(document.defaultTextOption().textDirection(),sample.document);
+        }
     }
 
     void readerRubyImportsTypedOwnersAndKeepsDistinctActions()
@@ -33509,6 +33698,66 @@ private slots:
         QCOMPARE(document.toPlainText().count(title), 1);
         QCOMPARE(document.find(QStringLiteral("la conchugazión benasquesa")).charFormat().anchorHref(), QStringLiteral("dict:templlar%2Fconj.BEN"));
         QCOMPARE(QUrl(document.find(QStringLiteral("la conchugazión benasquesa")).charFormat().anchorHref()).path(QUrl::FullyDecoded), QStringLiteral("templlar/conj.BEN"));
+    }
+
+    void alignedFirstHeadingRemainsAnOwnedBodyBlock() {
+        // Client-only compiled-data fixture: explicit block alignment is not a section-label style.
+        MainWindow window{QString()};
+        const QString label = QStringLiteral("Aligned heading action");
+        const QString href = QStringLiteral("dict:AlignedTarget");
+        const auto entryFor = [&](const QJsonValue &alignment) {
+            QJsonObject heading{{"kind", "heading"}, {"level", 3}, {"depth", 0},
+                {"spans", QJsonArray{QJsonObject{{"kind", "link"}, {"text", label}, {"target", "AlignedTarget"}}}}};
+            if (!alignment.isUndefined()) heading.insert("text_align", alignment);
+            return QJsonObject{{"kind", "language"}, {"title", "Alignment fixture"}, {"language", "English"},
+                {"sections", QJsonArray{QJsonObject{{"title", label}, {"level", 3}, {"blocks", QJsonArray{heading}}}}}};
+        };
+        struct AlignmentCase { const char *name; Qt::Alignment expected; };
+        for (const AlignmentCase &test : {AlignmentCase{"left", Qt::AlignLeft | Qt::AlignAbsolute},
+                AlignmentCase{"center", Qt::AlignHCenter}, AlignmentCase{"right", Qt::AlignRight | Qt::AlignAbsolute}}) {
+            const auto entry = entryFor(QString::fromLatin1(test.name));
+            const auto before = QJsonDocument(entry).toJson(QJsonDocument::Compact);
+            QTextDocument document;
+            document.setHtml(window.entryHtml(entry));
+            QCOMPARE(document.toPlainText().count(label), 2);
+            const auto sectionLabel = document.find(label);
+            QVERIFY(!sectionLabel.isNull());
+            QCOMPARE(sectionLabel.charFormat().anchorHref(), QStringLiteral("section:0"));
+            const auto body = document.find(label, sectionLabel.selectionEnd());
+            QVERIFY(!body.isNull());
+            QCOMPARE(body.charFormat().anchorHref(), href);
+            QCOMPARE(body.blockFormat().headingLevel(), 3);
+            QCOMPARE(body.blockFormat().alignment() & Qt::AlignHorizontal_Mask, test.expected);
+            QVERIFY(hasAnchor(&document, QStringLiteral("block-0-0")));
+            QCOMPARE(QJsonDocument(entry).toJson(QJsonDocument::Compact), before);
+
+            window.collapsedSections_.insert(0);
+            document.setHtml(window.entryHtml(entry));
+            QCOMPARE(document.toPlainText().count(label), 1);
+            QCOMPARE(document.find(label).charFormat().anchorHref(), QStringLiteral("section:0"));
+            QVERIFY(!hasAnchor(&document, QStringLiteral("block-0-0")));
+            QCOMPARE(QJsonDocument(entry).toJson(QJsonDocument::Compact), before);
+            window.collapsedSections_.clear();
+        }
+        // Missing and null alignment retain the ordinary rich-companion path.
+        for (const QJsonValue &alignment : {QJsonValue(QJsonValue::Undefined), QJsonValue(QJsonValue::Null)}) {
+            const auto entry = entryFor(alignment);
+            const auto before = QJsonDocument(entry).toJson(QJsonDocument::Compact);
+            QTextDocument document;
+            document.setHtml(window.entryHtml(entry));
+            QCOMPARE(document.toPlainText().count(label), 1);
+            QCOMPARE(document.find(label).charFormat().anchorHref(), href);
+            QCOMPARE(document.find(label).blockFormat().headingLevel(), 3);
+            QVERIFY(!hasAnchor(&document, QStringLiteral("block-0-0")));
+            QCOMPARE(QJsonDocument(entry).toJson(QJsonDocument::Compact), before);
+        }
+        // Invalid explicit alignment must reach its existing validator, not disappear with block zero.
+        for (const QJsonValue &alignment : {QJsonValue(QStringLiteral("diagonal")), QJsonValue(true)}) {
+            const auto entry = entryFor(alignment);
+            const auto before = QJsonDocument(entry).toJson(QJsonDocument::Compact);
+            QVERIFY_EXCEPTION_THROWN(window.entryHtml(entry), std::runtime_error);
+            QCOMPARE(QJsonDocument(entry).toJson(QJsonDocument::Compact), before);
+        }
     }
 
     void headingFixtureRendersNarrowLtrAndRtlWithoutClipping() {

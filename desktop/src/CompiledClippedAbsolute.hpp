@@ -72,6 +72,21 @@ inline void install(QTextDocument *doc, QVariantList &descriptors)
                     found=true;
                 }
                 if (!found) throw std::runtime_error("clipped text is outside ordinary native flow");
+                // Resolve Auto from the owner context, never from stored text
+                // containing the hidden literal instead of the projected text.
+                const auto direction=owner.value("direction");
+                if (direction.metaType().id()!=QMetaType::Int
+                    || (direction.toInt()!=int(Qt::LeftToRight)
+                        && direction.toInt()!=int(Qt::LayoutDirectionAuto)))
+                    throw std::runtime_error("unsupported clipped source direction");
+                if (direction.toInt()==int(Qt::LayoutDirectionAuto)) {
+                    auto resolved=block.blockFormat().layoutDirection();
+                    if (resolved==Qt::LayoutDirectionAuto)
+                        resolved=doc->defaultTextOption().textDirection();
+                    if (resolved!=Qt::LeftToRight)
+                        throw std::runtime_error("unsupported clipped source direction");
+                    owner.insert("direction",int(Qt::LeftToRight));
+                }
                 owner.insert("parts",parts); raw=owner; registered=true;
             }
             if (!registered) {
