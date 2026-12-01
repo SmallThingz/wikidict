@@ -131,3 +131,24 @@ test('prefix search uses Unicode default lowercase across reader locales', t => 
   assert.equal(exact(views, {title: 'Iñġiq'}), null);
   assert.equal(exact(views, {title: 'iñġiq'}).title, 'iñġiq');
 });
+
+test('an exact Amharic edition title survives prefix aliases in earlier language views', () => {
+  const edition = 'amwiktionary';
+  const languages = ['Arabic', 'English', 'French', 'German', 'Unclassified'];
+  const dictionaries = languages.map(language => member(language,
+    language === 'Unclassified' ? [{title: 'edit'}] : [], {edition, language}));
+  const aliases = {
+    id: 'aliases', name: edition + '-20261001-aliases.wikblb', metadata: {kind: 'alias'},
+    rows: Array.from('ABCDEFGLMNOPQRSTUVWXYZ', letter => {
+      const title = 'Editing computer glossary ' + letter;
+      return {title, raw_key: '1\t' + title, source_kind: 'language'};
+    })
+  };
+  const views = collections([...dictionaries, aliases]);
+  const hits = search(views, 'EDIT');
+  assert.equal(hits.length, 80);
+  assert.deepEqual([hits[0].title, hits[0].context], ['edit', 'Unclassified']);
+  assert.deepEqual([hits[1].title, hits[1].context], ['Editing computer glossary A', 'Arabic']);
+  assert.deepEqual(search(views, 'edit', 1), hits.slice(0, 1));
+  assert.equal(search(views, 'Editing computer glossary', 1)[0].raw_key, '1\tEditing computer glossary A');
+});
