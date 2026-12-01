@@ -1,0 +1,274 @@
+{
+  "doc_followup": {
+    "new": "Rehash exact outputs and check borrowed operand identities/paths after their initial hash; return paths, never launch.",
+    "old": "Rehash exact outputs and borrowed operands; return paths, never launch.",
+    "status": "SEPARATE_CORRECTION_NOT_APPLIED"
+  },
+  "independent_review": "Ohm and Noether source03/controls03 accepted UNRUN before Parent execution; Ohm newstage/inside review no concrete blocker.",
+  "limits": "Only suite(api) executed. No prepare(), exact archive provisioning, package compatibility, CMake/FFI/Qt loading, Qt rendering or whole-publication credit.",
+  "readback": "Parent confirmed empty private RAM and bytecode, and reacquired/released exact startup mutex device27 inode150677 after controller exit0.",
+  "records": {
+    "admission.json": {
+      "pin": {
+        "bytes": 553,
+        "sha256": "a8f40e7e969d371549fc8f31dd0d7e68675abcfadfed8433ee2fcf602238ea72"
+      },
+      "value": {
+        "controller_pid": 2065112,
+        "lock_held": true,
+        "manifest_sha256": "87f789a0427951491bda77c20f0b0b53d3a3199ded5d0bae63bcf6d90f8e80eb",
+        "profile": {
+          "address_space": 536870912,
+          "cpus": 1,
+          "hard_ram": 67108864,
+          "open_files": 512,
+          "own_growth": 1048576,
+          "peer_growth": 8388608,
+          "pss": 268435456,
+          "queue_seconds": 60,
+          "reserve": 536870912,
+          "source_cap": 1048576,
+          "stage_seconds": 60,
+          "tasks": 48,
+          "tmpfs": 16777216,
+          "total_seconds": 240
+        },
+        "sample": {
+          "cpus": [
+            0,
+            1,
+            2
+          ],
+          "disk": 547655680,
+          "host": 8909168640,
+          "memory": 6312853504,
+          "psi": null,
+          "tasks": null
+        }
+      }
+    },
+    "closure-synthetic.json": {
+      "pin": {
+        "bytes": 248,
+        "sha256": "7208632f69fcf179f1a14fed08f5a1ccd804d564f050f10b89725a03e71f918e"
+      },
+      "value": {
+        "errors": [],
+        "handles": [
+          {
+            "exit": 0,
+            "pid": 2065115,
+            "start": 59304891
+          },
+          {
+            "exit": 0,
+            "pid": 2065116,
+            "start": 59304909
+          }
+        ],
+        "no_launch": false,
+        "proved": true,
+        "provider_cleanup_complete": true,
+        "returned_handles_reaped": true,
+        "tree_empty": true
+      }
+    },
+    "guard-synthetic-guardian.json": {
+      "pin": {
+        "bytes": 199,
+        "sha256": "991e7a30ff718fcadde9111d04f2402b6950894a81914d1e637bd6a413b8a082"
+      },
+      "value": {
+        "guardian_pid": 2065115,
+        "reason": "normal_done",
+        "root_pid": 2065116,
+        "root_start": 59304909,
+        "status": "disarmed",
+        "supervisor_pid": 2065112,
+        "supervisor_start": 59304862,
+        "tracked_processes": 1
+      }
+    },
+    "guard-synthetic.json": {
+      "pin": {
+        "bytes": 2519,
+        "sha256": "32761b01d23d9257c7f679e5efd4c985f2fdeb37044ee5b558431f8a6a02a4c3"
+      },
+      "value": {
+        "address_space_limit_bytes": 536870912,
+        "admission_refused": false,
+        "aggregate_limit": "sampled best effort, not kernel hard cap",
+        "child_exit_status": 0,
+        "child_nice": 0,
+        "child_pid": 2065116,
+        "child_start_time_ticks": 59304909,
+        "cleanup_complete": true,
+        "cleanup_scope": "watchdog_owned_processes",
+        "cpus": [
+          0
+        ],
+        "deadline_monotonic": 593108.915159758,
+        "disk_floor_bytes": 536870912,
+        "disk_limit": "sampled free-space reserve; expansion and concurrent writes are not bounded",
+        "disk_sample_interval_seconds": 0.2,
+        "disk_space": [
+          {
+            "available_bytes": 547643392,
+            "device": 27,
+            "minimum_available_bytes": 547643392,
+            "path": "/workspace/wikidict"
+          }
+        ],
+        "elapsed_seconds": 1.317014314001426,
+        "expected_child_nice": 0,
+        "guardian_cpu": 0,
+        "guardian_exit_status": 0,
+        "guardian_pid": 2065115,
+        "guardian_report": "/workspace/wikidict/.tmp/parent-qt-provision-controls01/guard-synthetic-guardian.json",
+        "guardian_start_time_ticks": 59304891,
+        "inherited_nice": 0,
+        "last_pss_sample_elapsed_seconds": 0.701904142042622,
+        "last_pss_sample_trigger": "new_owned_identity",
+        "max_cpus": 1,
+        "max_open_files": 512,
+        "max_tasks": 48,
+        "memory_limit_bytes": 268435456,
+        "memory_sampling_policy": "periodic PSS plus immediate new-owned-identity sample; no hard cap or unchanged detection latency",
+        "memory_swap_accounting": "existing resident PSS arithmetic; swap exclusion unchanged",
+        "mode": "watchdog",
+        "ownership_sample_interval_seconds": 0.2,
+        "peak_child_pss_bytes": 10458112,
+        "peak_pss_bytes": 42469376,
+        "peak_pss_observation": {
+          "elapsed_seconds": 0.4375696270726621,
+          "processes": [
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2065112,
+              "pid": 2065116,
+              "pss_bytes": 10458112,
+              "role": "child_tree",
+              "rss_bytes": 13598720,
+              "start_time_ticks": 59304909,
+              "tasks": 1
+            },
+            {
+              "accounting": "smaps_rollup",
+              "pid": 2065112,
+              "pss_bytes": 17321984,
+              "role": "supervisor",
+              "rss_bytes": 20779008,
+              "start_time_ticks": 59304862,
+              "tasks": 1
+            },
+            {
+              "accounting": "smaps_rollup",
+              "pid": 2065115,
+              "pss_bytes": 14689280,
+              "role": "guardian",
+              "rss_bytes": 18141184,
+              "start_time_ticks": 59304891,
+              "tasks": 1
+            }
+          ],
+          "pss_bytes": 42469376,
+          "rss_bytes": 52518912,
+          "sample_finished_unix": 1796098975.2449114,
+          "sequential_sample": true,
+          "tasks": 3
+        },
+        "peak_rss_bytes": 61530112,
+        "peak_tasks": 4,
+        "peak_watchdog_overhead_pss_bytes": 32299008,
+        "pss_sample_age_seconds": 0.4894674529787153,
+        "pss_sample_interval_seconds": 1.0,
+        "pss_samples": 2,
+        "requested_child_nice": null,
+        "requested_max_open_files": 512,
+        "runtime_started": true,
+        "termination_reason": "child_exit",
+        "wall_seconds": 60
+      }
+    },
+    "release.json": {
+      "pin": {
+        "bytes": 194,
+        "sha256": "932ef2b8882bffb59416ead2541c1c223df98a360c4278172d2fd6ce3774e7e8"
+      },
+      "value": {
+        "admission_clearance": true,
+        "closed": true,
+        "deadline_met": true,
+        "errors": [],
+        "passed": true,
+        "physical_lock_released": true,
+        "status": "CLOSED",
+        "unlock_attempted": true,
+        "unlocked": true
+      }
+    },
+    "result-synthetic.json": {
+      "pin": {
+        "bytes": 3023,
+        "sha256": "6fde31475fe919e1167ba7dde69ef8f0b0da145c4480853ad0e630040d6b958d"
+      },
+      "value": {
+        "errors": 0,
+        "expected_failures": 0,
+        "failures": 0,
+        "log": "test_actual_elf_parser_and_needed_name_refusal (provision_control_controls.suite.<locals>.Controls.test_actual_elf_parser_and_needed_name_refusal) ... ok\ntest_close_attempts_every_fd_and_preserves_primary (provision_control_controls.suite.<locals>.Controls.test_close_attempts_every_fd_and_preserves_primary) ... ok\ntest_consumer_final_deadline_refusal (provision_control_controls.suite.<locals>.Controls.test_consumer_final_deadline_refusal) ... ok\ntest_deb_framing_and_codec_refusal (provision_control_controls.suite.<locals>.Controls.test_deb_framing_and_codec_refusal) ... ok\ntest_decoder_trailing_truncation_and_decoded_bound (provision_control_controls.suite.<locals>.Controls.test_decoder_trailing_truncation_and_decoded_bound) ... ok\ntest_long_name_pax_and_ambiguous_name (provision_control_controls.suite.<locals>.Controls.test_long_name_pax_and_ambiguous_name) ... ok\ntest_pinned_type_size_precedes_operand_read (provision_control_controls.suite.<locals>.Controls.test_pinned_type_size_precedes_operand_read) ... ok\ntest_quota_refuses_before_creation (provision_control_controls.suite.<locals>.Controls.test_quota_refuses_before_creation) ... ok\ntest_real_decoders_and_exact_tar_body (provision_control_controls.suite.<locals>.Controls.test_real_decoders_and_exact_tar_body) ... ok\ntest_roster_digest_refusal_before_json (provision_control_controls.suite.<locals>.Controls.test_roster_digest_refusal_before_json) ... ok\ntest_selected_links_and_special_files_never_written (provision_control_controls.suite.<locals>.Controls.test_selected_links_and_special_files_never_written) ... ok\ntest_selected_namespace_and_output_pin (provision_control_controls.suite.<locals>.Controls.test_selected_namespace_and_output_pin) ... ok\ntest_tar_refusals (provision_control_controls.suite.<locals>.Controls.test_tar_refusals) ... ok\ntest_writer_double_fault_preserves_write_and_closes_both (provision_control_controls.suite.<locals>.Controls.test_writer_double_fault_preserves_write_and_closes_both) ... ok\n\n----------------------------------------------------------------------\nRan 14 tests in 0.022s\n\nOK\n",
+        "log_pin": {
+          "bytes": 2101,
+          "sha256": "cf38f28a1c2b17aca1edf68efef3abd3f53eb8128b9eeae6a810d0c93bcf7100"
+        },
+        "mode": "synthetic",
+        "passed": true,
+        "selectors": [
+          "test_actual_elf_parser_and_needed_name_refusal",
+          "test_close_attempts_every_fd_and_preserves_primary",
+          "test_consumer_final_deadline_refusal",
+          "test_deb_framing_and_codec_refusal",
+          "test_decoder_trailing_truncation_and_decoded_bound",
+          "test_long_name_pax_and_ambiguous_name",
+          "test_pinned_type_size_precedes_operand_read",
+          "test_quota_refuses_before_creation",
+          "test_real_decoders_and_exact_tar_body",
+          "test_roster_digest_refusal_before_json",
+          "test_selected_links_and_special_files_never_written",
+          "test_selected_namespace_and_output_pin",
+          "test_tar_refusals",
+          "test_writer_double_fault_preserves_write_and_closes_both"
+        ],
+        "skipped": 0,
+        "tests_run": 14,
+        "unexpected_successes": 0
+      }
+    },
+    "terminal.json": {
+      "pin": {
+        "bytes": 279,
+        "sha256": "0819e69077b3331d757dcbe7b109e723e5d3cc9e6a0237106c41c5b19a2ab4f8"
+      },
+      "value": {
+        "errors": [],
+        "passed": true,
+        "process_closure_proved": true,
+        "stages": [
+          {
+            "child_exit_status": 0,
+            "cleanup_complete": true,
+            "failure": null,
+            "guard_exit": 0,
+            "guardian_exit_status": 0,
+            "mode": "synthetic",
+            "returned_handles_reaped": true
+          }
+        ],
+        "terminal_written_under_lock": true
+      }
+    }
+  },
+  "schema": "wikidict.qt-provision.synthetic-controls.qualification.v1",
+  "source_root": "/workspace/wikidict/.tmp/parent-qt-provision-controls01",
+  "status": "SYNTHETIC_14_PASSED_PROCESS_CLOSED"
+}
