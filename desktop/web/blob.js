@@ -477,7 +477,10 @@ export function decode(bytes, metadata) {
     };
     const authored=ordinary&&positionedHeadings;
     const fields=[['margins',()=>edges(containerMarginLength)],['padding',edges],['width',()=>containerWidth(ordinary)],['float_side',()=>tag(['left','right'])],['clear',()=>tag(['none','left','right','both'])],['max_width',containerMaxWidth],['box_sizing',()=>tag(['content_box','border_box'])],['layout',layout],['align_items',()=>tag(['stretch','start','center','end'])],['flex_item',()=>tag(['none'])],['background',containerColor],['border',containerBorder],['line_height',containerLineHeight],['text_align',()=>tag(['left','center','right'])],['screen_max_width',containerScreen],['overflow',()=>tag(authored?['visible','auto','hidden']:['visible','auto'])],['owner_font_scale',f32],['height',styleLength],['columns',()=>({count:u16(),gap:styleLength()})]];
-    const ordinaryFields=authored?(0x380000|(containerOwnerFonts?0x1000000:0)):0;
+    // Relative positioning with automatic offsets is part of the original
+    // container-fonts record. It precedes the positioned-container extension.
+    const relativeField=ordinary&&containerFonts?0x80000:0;
+    const ordinaryFields=relativeField|(authored?(0x300000|(containerOwnerFonts?0x1000000:0)):0);
     const columnFields=columnLayoutEnabled?preferredColumnWidthFlag:0;
     require((flags&~(0x7ffff|(figureWrapper?0x200000:0)|ordinaryFields|columnFields|(description?0x80000:0)))===0,'Unsupported container layout policy');
     fields.forEach(([key,read],bit)=>{if(flags&(1<<bit))style[key]=read();});

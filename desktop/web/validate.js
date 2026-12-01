@@ -328,7 +328,6 @@ function validatePositionedContainerStyle(style){
     validateFontSnapshot(font);
     if(font.small||font.superscript||font.subscript)containerError();
   }
-  if(style.positioning!=null)containerEnum(style.positioning,['relative_auto']);
   if(style.min_height!=null)containerLength(style.min_height);
   if(style.margin_values!=null){
     if(style.margins!=null)containerError();
@@ -375,8 +374,10 @@ export function validateColumnBreakInside(block){
 export function validateContainerStyle(style,{containerFonts=false,positioned=false}={}){
   const keys=[...containerKeys];
   if(containerFonts)keys.push('owner_font_scale','height','columns');
-  if(positioned)keys.push('ordered_marker_weight','positioning','min_height','margin_values','owner_font','translated_absolute','corner_radius_px','inline_atomic');
+  if(containerFonts||positioned)keys.push('positioning');
+  if(positioned)keys.push('ordered_marker_weight','min_height','margin_values','owner_font','translated_absolute','corner_radius_px','inline_atomic');
   containerObject(style,keys);
+  if(style.positioning!=null)containerEnum(style.positioning,['relative_auto']);
   if(positioned)validatePositionedContainerStyle(style);
   if(style.owner_font_scale!=null)containerNumber(style.owner_font_scale);
   if(style.height!=null)containerLength(style.height);

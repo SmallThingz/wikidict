@@ -301,7 +301,7 @@ test('M fixed container height keeps owner basis and rejects malformed or unsupp
  for(let end=0;end<bytes.length;end++)assert.throws(()=>decode(bytes.subarray(0,end),{}));
  for(const bad of [-1,NaN,Infinity])assert.throws(()=>decode(wire('M',[block('M',{container:cat(u(0x20000),length(bad),u(0))})]),{}));
  assert.throws(()=>decode(wire('M',[block('M',{container:cat(u(0x20000),length(1,2),u(0))})]),{}));
- for(const bit of [0x80000,0x100000,0x200000,0x400000,0x800000])assert.throws(()=>decode(wire('M',[block('M',{container:cat(u(bit),u(0))})]),{}),/Unsupported container layout policy/);
+ for(const bit of [0x100000,0x200000,0x400000,0x800000])assert.throws(()=>decode(wire('M',[block('M',{container:cat(u(bit),u(0))})]),{}),/Unsupported container layout policy/);
  assert.throws(()=>validateContainerBlock({kind:'container',container:{style:{height:{unit:'em',value:1.6}},blocks:[]}}));
 });
 
@@ -443,7 +443,18 @@ test('M balanced container columns preserve count gap and native composition lim
  for(const count of [0,-1,1.5,65536])assert.throws(()=>validateContainerStyle({columns:{count,gap:{unit:'em',value:1}}},{containerFonts:true}));
  for(const extra of [{height:{unit:'px',value:0}},{layout:'flex_row'},{overflow:'auto'},{min_height:{unit:'px',value:1}},{positioning:'relative_auto'}])assert.throws(()=>validateContainerStyle({columns:{count:3,gap:{unit:'em',value:1}},...extra},{containerFonts:true}));
  assert.throws(()=>validateContainerStyle({columns:{count:3,gap:{unit:'em',value:1}}}));
- assert.throws(()=>decode(wire('M',[block('M',{container:cat(u(0x80000),[0],u(0))})]),{}),/Unsupported container layout policy/);
+});
+
+test('M relative container keeps its height and child before positioned extensions',()=>{
+ const child=block('M',{values:[textSpan('M',{text:'header body'})]});
+ const record=tag=>wire('M',[block('M',{container:cat(u(0xa0000),length(1.52,1),[tag],list([child]))})]);
+ const bytes=record(0),box=decode(bytes,{}).sections[0].blocks[0].container;
+ assert.deepEqual(box.style,{height:{unit:'em',value:Math.fround(1.52)},positioning:'relative_auto'});
+ assert.equal(box.blocks[0].spans[0].text,'header body');
+ for(const tag of [1,255])assert.throws(()=>decode(record(tag),{}));
+ for(let end=0;end<bytes.length;end++)assert.throws(()=>decode(bytes.subarray(0,end),{}));
+ assert.throws(()=>validateContainerStyle({positioning:'relative_auto'}));
+ assert.throws(()=>validateContainerStyle({positioning:'absolute'},{containerFonts:true}));
 });
 
 test('genuine TPI Thesaurus talk columns match complete native graphs',{skip:!process.env.WIKIDICT_WEB_TPI_COLUMNS_CASE},async()=>{
