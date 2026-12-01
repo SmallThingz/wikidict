@@ -511,7 +511,7 @@ export function spans(values = [], onLink = () => {}, preserve = false, explanat
     const sourceURL=span.kind==='link'?safeURL(sourceSpecialPageURL(span.target,explanations?.sourceEdition,span.target_fragment)):null;
     const audioSpan=span.audio_control?span:explanations?.legacyAudioControlSpan?.(span);
     if(audioSpan){
-      el=explanations.audioControl(audioSpan,el);
+      el=explanations.audioControl(audioSpan,el,explanations.inlinePhonos===span);
       if(withinSummary)el.addEventListener('click',event=>event.stopPropagation());
     }else if(!span.image?.map&&(sourceURL||imageURL)){
       const link=node('a');link.href=sourceURL||imageURL;link.rel='noopener noreferrer';link.target='_blank';if(withinSummary)link.addEventListener('click',event=>event.stopPropagation());link.append(el);el=link;
@@ -1473,7 +1473,13 @@ function containerView(value,onLink,explanations,context,before=null){
     el.style.position='relative';
     for(const key of ['top','bottom','left','width'])el.style.setProperty('--description-'+key,styleLength(before[key]));
     el.style.setProperty('--description-fill','light-dark('+containerColorCSS(before.fill,false)+','+containerColorCSS(before.fill,true)+')');
-    if(value.style.line_height)explanations={...explanations,audioCredit:value.blocks[0].spans[1]};
+    if(value.style.line_height){
+      // validateDescriptionBody binds this exact Play/credit pair. Other audio
+      // owners, including DPRc authored inline boxes, retain their own layout.
+      const [inlinePhonos,audioCredit]=value.blocks[0].spans;
+      el.classList.add('compiled-phonos-description');
+      explanations={...explanations,inlinePhonos,audioCredit};
+    }
   }
   el.append(style);
   if(value.style.overflow==='auto'){el.tabIndex=0;el.setAttribute('aria-label','Scrollable content');}
@@ -1711,7 +1717,7 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
     mediaOwners.set(mediaOwnerPrefix+hex,media.file);
   }
   const darkSurface=globalThis.getComputedStyle?.(document.documentElement).getPropertyValue('--wikidict-dark-reading-surface').trim();
-  const explanations={sourceAnchors,videoControl:(value,mount)=>videoControlView(value,settings,entry.source_edition,mount),legacyAudioControlSpan:span=>legacyAudioControlSpan(span,audioKinds),authoredPhonos:entry.presentation_version==='DPRc',tableCategories:new Map(),exteriorBoxes:[],inlineImage,imageActionURL,audioControl:(span,label)=>audioControlView(span,label,settings,entry.source_edition),sourceEdition:entry.source_edition,darkReadingSurface:canonicalRGB(darkSurface)?darkSurface:null,isMediaExplanation(span){
+  const explanations={sourceAnchors,videoControl:(value,mount)=>videoControlView(value,settings,entry.source_edition,mount),legacyAudioControlSpan:span=>legacyAudioControlSpan(span,audioKinds),authoredPhonos:entry.presentation_version==='DPRc',tableCategories:new Map(),exteriorBoxes:[],inlineImage,imageActionURL,audioControl:(span,label,inlinePhonos)=>audioControlView(span,label,settings,entry.source_edition,inlinePhonos),sourceEdition:entry.source_edition,darkReadingSurface:canonicalRGB(darkSurface)?darkSurface:null,isMediaExplanation(span){
     if(span.kind!=='link'||span.image)return false;
     const tokens=poemTokens(span),owners=tokens.filter(token=>token.startsWith(mediaOwnerPrefix));
     // Match the compiled media catalog, not an ordinary File link or a legacy abbreviation.

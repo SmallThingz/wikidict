@@ -2,7 +2,7 @@
 import {chromium} from 'playwright';
 import {build} from 'esbuild';
 import assert from 'node:assert/strict';
-import {verifyPhonos} from './phonos-controls.mjs';
+import {verifyInlinePhonosPair,verifyPhonos} from './phonos-controls.mjs';
 import {verifyIntrinsicRaster} from './intrinsic-raster-controls.mjs';
 const renderer=await build({entryPoints:[new URL('./renderer.js',import.meta.url).pathname],bundle:true,format:'iife',globalName:'Renderer',write:false});
 const media=await build({entryPoints:[new URL('./media.js',import.meta.url).pathname],bundle:true,format:'iife',globalName:'Media',write:false});
@@ -13,6 +13,11 @@ try{
    const bodyPage=await browser.newPage();
    try{await verifyPhonos(bodyPage,renderer.outputFiles[0].text,new URL('../../android/app/src/androidTest/assets/babua/description-body.wikblb.xz',import.meta.url),undefined,true);}
    finally{await bodyPage.close();}
+ }
+ if(process.argv.includes('--inline-phonos-only')||process.argv.length===2){
+   const pairPage=await browser.newPage();
+   try{await verifyInlinePhonosPair(pairPage,renderer.outputFiles[0].text);}
+   finally{await pairPage.close();}
  }
  if(process.argv.includes('--phonos-only')||process.argv.length===2){
    const phonosPage=await browser.newPage();
@@ -29,7 +34,7 @@ try{
      await verifyIntrinsicRaster(rasterPage);
    }finally{await rasterPage.close();}
  }
- if(!process.argv.includes('--intrinsic-raster-only')&&!process.argv.includes('--phonos-only')&&!process.argv.includes('--description-body-only')){
+ if(!process.argv.includes('--inline-phonos-only')&&!process.argv.includes('--intrinsic-raster-only')&&!process.argv.includes('--phonos-only')&&!process.argv.includes('--description-body-only')){
  const names = await page.evaluate(() => {
    const main = document.querySelector('main');
    const action = {kind:'link',target:'File:Sugar-485057.jpg',text:' ',trail:''};
@@ -60,7 +65,7 @@ try{
   const image=(alt,scale=0)=>({kind:'link',target:'File:Vraagteken-2.svg',text:'',font_scale:scale,image:{file:'Vraagteken-2.svg',width_px:15,...alt}});
   window.entry={title:'Inline controls',sections:[{title:'עברית',level:2,anchor:'עברית',blocks:[{kind:'heading',level:2,spans:[{kind:'text',text:'עברית'},image({})]},{kind:'paragraph',spans:[image({alt:'',tooltip:''}),image({alt:'איקס',tooltip:'איקס'},2)]}]}],references:[{number:1,group_number:1,spans:[],blocks:[{kind:'paragraph',spans:[image({alt:'וי',tooltip:'וי'})]}]}],media:[{file:'Vraagteken-2.svg',kind:'image',caption:'catalog-only'}]};
   const render=allow=>Renderer.renderEntry(window.entry,t=>window.followed.push(t),{},()=>null,(el,img)=>Media.loadInlineImage(el,img,{allowImages:allow,mediaCacheMb:0},'hewiktionary'),target=>Media.inlineImageActionURL(target,'hewiktionary'));
-  window.renderImages=render;document.querySelector('main').append(render(false));
+  window.renderImages=render;document.querySelector('main').replaceChildren(render(false));
   await Promise.resolve();const imgs=[...document.querySelectorAll('img')];return {count:imgs.length,widths:imgs.map(e=>parseFloat(e.style.width)),hiddenBoxes:imgs.map(e=>({width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height,display:getComputedStyle(e).display})),fallbacks:[...document.querySelectorAll('.compiled-image-status')].map(e=>({text:e.textContent,width:e.getBoundingClientRect().width,label:e.getAttribute('aria-label')})),align:imgs.map(e=>getComputedStyle(e).verticalAlign),border:imgs.map(e=>getComputedStyle(e).borderTopWidth),alt:imgs.map(e=>e.getAttribute('alt')),titles:imgs.map(e=>e.getAttribute('title')),text:document.querySelector('main').textContent,states:imgs.map(e=>e.dataset.mediaState),calls:window.calls};
  });
  assert.equal(disabled.count,4);assert.deepEqual(disabled.widths,[15,15,15,15]);assert.deepEqual(disabled.alt,[null,'','איקס','וי']);assert.deepEqual(disabled.titles,[null,'','איקס','וי']);assert.ok(!disabled.text.includes('Vraagteken'));assert.ok(disabled.text.includes('איקס')&&disabled.text.includes('וי'));assert.equal(disabled.calls,0);assert.ok(disabled.states.every(v=>v==='disabled'));
