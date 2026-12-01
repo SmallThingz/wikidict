@@ -17736,6 +17736,49 @@ private slots:
         QCOMPARE(window.currentEntry_, entry);
     }
 
+    void greekWiktionaryPhonosKeepsIndependentFileCredit() {
+        QFile file(QFINDTESTDATA("fixtures/el-wiktionary-p855-dutch.qz"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray bytes = qUncompress(file.readAll());
+        QCOMPARE(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex(),
+                 QByteArrayLiteral("e143a0fc2d9b3bed8d9d84dc45699b4c08ab15db046fac5f0ca3798dee0bcc97"));
+        const auto entry = QJsonDocument::fromJson(bytes).object().value("entries").toArray().first().toObject();
+        QCOMPARE(entry.value("language").toString(), QStringLiteral("Ολλανδικά"));
+        QSettings().setValue("media/allowAudio", false);
+        ExternalUrlReceiver receiver;
+        QDesktopServices::setUrlHandler("https", &receiver, "capture");
+        const auto restore = qScopeGuard([] { QDesktopServices::unsetUrlHandler("https"); });
+        MainWindow window(fixture_, "dog");
+        QTRY_VERIFY_WITH_TIMEOUT(!window.loading_ && window.api_, 30000);
+        window.resize(960, 700); window.show();
+        QVERIFY(composeReadingEntry(window, entry));
+        QCOMPARE(window.readingAudio_->occurrences.size(), 1);
+        const auto &row = window.readingAudio_->occurrences.first();
+        QVERIFY(row.bound && row.widget && window.media_->audioOccurrenceCurrent(row.widget));
+        auto *play = row.widget->findChild<QPushButton *>("audioOccurrencePlay");
+        auto *credit = row.widget->findChild<QLabel *>("audioOccurrenceCredit");
+        QVERIFY(play && credit);
+        QVERIFY(!play->isEnabled());
+        QVERIFY(credit->isEnabled());
+        QCOMPARE(play->accessibleName(), QStringLiteral("Play audio"));
+        QCOMPARE(credit->toolTip(), QStringLiteral("Αρχείο:Nl-Wiktionary.ogg"));
+        const QUrl expected(QStringLiteral("https://el.wiktionary.org/wiki/%CE%91%CF%81%CF%87%CE%B5%CE%AF%CE%BF:Nl-Wiktionary.ogg"));
+        const auto source = CompiledBoxAudio::read(row.span);
+        QCOMPARE(source.credit.value("text").toString(), QStringLiteral("ⓘ"));
+        QCOMPARE(QUrl(source.credit.value("target").toString()), expected);
+        QVERIFY(source.hasShadow && source.radius == 6);
+        QVERIFY(row.size.width() > play->sizeHint().width() + credit->sizeHint().width());
+        window.readingPaneAction_->trigger();
+        window.reading_->ensureCursorVisible();
+        QTRY_VERIFY(credit->isVisible());
+        credit->setFocus();
+        QTest::keyClick(credit, Qt::Key_Tab);
+        credit->setFocus(Qt::TabFocusReason);
+        QTest::keyClick(credit, Qt::Key_Return);
+        QTRY_COMPARE(receiver.opened, QList<QUrl>{expected});
+        QVERIFY(!play->isEnabled());
+    }
+
     void readingAudioControlsBindAfterCommitAndKeepOccurrenceSource() {
         QSettings().setValue("media/allowAudio", false);
         MainWindow window(fixture_, "dog");
