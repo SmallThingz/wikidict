@@ -44,7 +44,7 @@ diff --git a/desktop/src/MainWindow.cpp b/desktop/src/MainWindow.cpp
 @@ -3167,46 +3155,9 @@
          .arg(reference.value(QStringLiteral("number")).toInteger()).arg(index).arg(block);
  }
- 
+
 -QVector<HeadingDestination> headingDestinations(const QJsonObject &entry, bool renderedNames = false) {
 +QVector<HeadingDestination> headingDestinations(const QJsonObject &entry) {
      QVector<HeadingDestination> result;
@@ -136,7 +136,7 @@ diff --git a/desktop/src/MainWindow.cpp b/desktop/src/MainWindow.cpp
 @@ -3279,37 +3219,6 @@
      return result;
  }
- 
+
 -QMap<int, QString> headingContentDestinations(const QJsonObject &entry) {
 -    QSet<QString> reserved{QStringLiteral("wikidict-private-entry-body-begin/1"),
 -                           QStringLiteral("wikidict-private-entry-body-end/1")};
@@ -201,7 +201,7 @@ diff --git a/desktop/src/MainWindow.cpp b/desktop/src/MainWindow.cpp
      while (start < end && ordinaryLayoutWhitespaceSpan(spans[start].toObject(), true)) ++start;
 @@ -6159,7 +6056,6 @@
  }
- 
+
  bool MainWindow::jumpToFragment(const QString &fragment) {
 -    const auto contentDestinations = headingContentDestinations(currentEntry_);
      const QPointer<MainWindow> guard(this);
@@ -223,7 +223,7 @@ diff --git a/desktop/src/MainWindow.cpp b/desktop/src/MainWindow.cpp
          const int section = referencePlan.citationSections.contains(fragment)
 @@ -7600,7 +7489,6 @@
  }
- 
+
  QString MainWindow::entryHtml(const QJsonObject &entry, bool bodyBoundary) const {
 -    const auto contentDestinations = headingContentDestinations(entry);
      CompiledContent::requireSupportedFinalYGeometry(entry);
@@ -479,12 +479,12 @@ diff --git a/desktop/tests/MainWindowTest.cpp b/desktop/tests/MainWindowTest.cpp
 -        QVERIFY_EXCEPTION_THROWN(window.blockHtml(paragraph(bad)),std::runtime_error);
 -        QVERIFY_EXCEPTION_THROWN(window.blockContentsHtml(paragraph(bad),{},1,{},{},{}),std::runtime_error);
      }
- 
+
      void readerRubyImportsTypedOwnersAndKeepsDistinctActions()
 @@ -33583,66 +33511,6 @@
          QCOMPARE(QUrl(document.find(QStringLiteral("la conchugazión benasquesa")).charFormat().anchorHref()).path(QUrl::FullyDecoded), QStringLiteral("templlar/conj.BEN"));
      }
- 
+
 -    void alignedFirstHeadingRemainsAnOwnedBodyBlock() {
 -        // Client-only compiled-data fixture: explicit block alignment is not a section-label style.
 -        MainWindow window{QString()};
