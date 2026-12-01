@@ -96,6 +96,14 @@ ENGLISH_CORE = 'db332802a5f05525b779baadbf8d3394bc7d989e'
 ENGLISH_CORE_OVERRIDES = {
     'LocalisationCache.php': 'b33f60a6e21a0550c59b7bc00a4d03803025f3eb99c242674a9672b03c12d459',
 }
+# Exact seven-core comparison for the current FJ observation: six files match
+# the reviewed English tuple. ApiQuerySiteinfo changes only appendNamespaces'
+# local array metadata, outside the captured general|languages response.
+FJ_CORE = '901a9d48bec3e17bdde40049604019ff62aa4491'
+FJ_CORE_OVERRIDES = {
+    'ApiQuerySiteinfo.php': 'c940c5a88f83d8c18e2844ff5886095c34c8f9b5dc6db657e1963b1d9723d38f',
+}
+
 ENGLISH_SOURCE_PROFILE = 'cldr-bf2d-en-v1'
 ENGLISH_CLDR_COMMIT = 'bf2dd4586bf7e1fdee99630fba7e0cd800c6c5d7'
 ENGLISH_SOURCE_PINS = {
@@ -113,7 +121,22 @@ ENGLISH_SOURCE_PATHS = {
 }
 
 
+FJ_SOURCE_PROFILE = 'cldr-a37b-fj-en-v1'
+FJ_CLDR_COMMIT = 'a37b26a64b0dea550b8c9ac6571789ad630d8bb0'
+FJ_CLDR_TREE = '5b67c3a63753dcec7654487da3f812c735ca9b42'
+FJ_CLDR_COMMIT_URL = 'https://api.github.com/repos/wikimedia/mediawiki-extensions-cldr/commits/wmf%2F1.48.0-wmf.6'
+FJ_SOURCE_PINS = {
+    **ENGLISH_SOURCE_PINS,
+    'cldr-en.json': '8a08836983374f550f8ed96216aef7261c9ceae682781e89dd75b43556184bdc',
+    'cldr-tree.json': '671b99a053ca971b195d22d0bce1ffb983d1fc3de2d9e2059c6b2acb8d681cda',
+    'cldr-commit.json': 'b4dfe0d2cd720ec63904a1cee47e86c704591f6a52cb910552b890f04162afeb',
+}
+FJ_SOURCE_PATHS = {**ENGLISH_SOURCE_PATHS, 'cldr-commit.json': None}
+
+
 def explicit_source_profile(profile):
+    if profile == FJ_SOURCE_PROFILE:
+        return FJ_CORE, ['fj'], FJ_CLDR_COMMIT, ('en',), FJ_SOURCE_PINS, FJ_SOURCE_PATHS
     if profile == ITALIAN_SOURCE_PROFILE:
         return CURRENT_CORE, ['it'], ITALIAN_CLDR_COMMIT, ('en', 'it'), ITALIAN_SOURCE_PINS, ITALIAN_SOURCE_PATHS
     if profile == ENGLISH_SOURCE_PROFILE:
@@ -124,8 +147,8 @@ def explicit_source_profile(profile):
 def name_source_config(config):
     fields = {'name_source_profile', 'name_source_profile_scope'} & set(config)
     if not fields:
-        if config.get('core') == ENGLISH_CORE:
-            raise ValueError('Reviewed English core requires its explicit language-name source profile')
+        if config.get('core') in (ENGLISH_CORE, FJ_CORE):
+            raise ValueError('Reviewed current core requires its explicit language-name source profile')
         return None
     core, languages, *_ = explicit_source_profile(config.get('name_source_profile'))
     if (fields != {'name_source_profile', 'name_source_profile_scope'}
@@ -145,9 +168,17 @@ def select_name_source(config, profile):
 def explicit_source_tables(root, prefix, sources, profile):
     _, _, commit, locales, _, paths = explicit_source_profile(profile)
     tree = evidence.decode(sources['cldr-tree.json'])
-    if (tree.get('sha') != commit or tree.get('truncated') is not False
+    expected_tree = FJ_CLDR_TREE if profile == FJ_SOURCE_PROFILE else commit
+    if profile == FJ_SOURCE_PROFILE:
+        commit_record = evidence.decode(sources['cldr-commit.json'])
+        if (commit_record.get('sha') != commit
+                or commit_record.get('commit', {}).get('tree', {}).get('sha') != expected_tree):
+            raise ValueError('Reviewed CLDR commit/tree identity differs')
+    if (tree.get('sha') != expected_tree or tree.get('truncated') is not False
             or not isinstance(tree.get('tree'), list)):
         raise ValueError('Incomplete reviewed CLDR source tree')
+    if profile == FJ_SOURCE_PROFILE and any(row.get('path') == 'i18n/LanguageNames/fj.json' for row in tree['tree']):
+        raise ValueError('FJ CLDR locale absence not established')
     blobs = {row['path']: row for row in tree['tree'] if row.get('type') == 'blob'}
     raw = evidence.small(root / (prefix + CLDR_RECEIPTS), MAX_MANIFEST)
     record = evidence.decode(raw)
@@ -163,7 +194,9 @@ def explicit_source_tables(root, prefix, sources, profile):
             raise ValueError('Unexpected or duplicate CLDR source role')
         path = expected[name]
         url = (f'https://raw.githubusercontent.com/wikimedia/mediawiki-extensions-cldr/{commit}/{path}'
-               if path else f'https://api.github.com/repos/wikimedia/mediawiki-extensions-cldr/git/trees/{commit}?recursive=1')
+               if path else f'https://api.github.com/repos/wikimedia/mediawiki-extensions-cldr/git/trees/{expected_tree}?recursive=1')
+        if name == 'cldr-commit.json' and profile == FJ_SOURCE_PROFILE:
+            url = FJ_CLDR_COMMIT_URL
         body = sources[name]
         if (row.get('source_path') != path or row.get('url') != url or row.get('status') != 200
                 or row.get('bytes') != len(body) or row.get('sha256') != evidence.digest(body)):
@@ -192,11 +225,14 @@ def explicit_source_tables(root, prefix, sources, profile):
                 raise ValueError('Invalid complete CLDR name row')
             table[language] = value
         tables[locale] = table
+    if profile == FJ_SOURCE_PROFILE:
+        # Complete pinned tree proves no locale file; loadLanguage returns [].
+        tables['fj'] = {}
     return tables
 
 
 def core_revision(value):
-    if not isinstance(value, str) or value not in (*CORE_TREE_SHA256, CURRENT_CORE, ENGLISH_CORE):
+    if not isinstance(value, str) or value not in (*CORE_TREE_SHA256, CURRENT_CORE, ENGLISH_CORE, FJ_CORE):
         raise ValueError('Unreviewed core source revision')
     return value
 
@@ -227,7 +263,9 @@ def namespace_identity(raw, wiki, date):
 
 def primary_contract(root, prefix='', core=CORE, name_source_profile=None):
     core = core_revision(core)
-    pins = SOURCE_PINS if core not in (CURRENT_CORE, ENGLISH_CORE) else {**SOURCE_PINS, **CURRENT_CORE_OVERRIDES}
+    pins = SOURCE_PINS if core not in (CURRENT_CORE, ENGLISH_CORE, FJ_CORE) else {**SOURCE_PINS, **CURRENT_CORE_OVERRIDES}
+    if core == FJ_CORE:
+        pins = {**pins, **ENGLISH_CORE_OVERRIDES, **FJ_CORE_OVERRIDES}
     if core == ENGLISH_CORE:
         if name_source_profile != ENGLISH_SOURCE_PROFILE:
             raise ValueError('Reviewed English core requires its explicit language-name source profile')
@@ -245,7 +283,7 @@ def primary_contract(root, prefix='', core=CORE, name_source_profile=None):
         if evidence.digest(raw) != digest:
             raise ValueError('Unreviewed primary source: ' + name)
         sources[name] = raw
-    if core in (CURRENT_CORE, ENGLISH_CORE):
+    if core in (CURRENT_CORE, ENGLISH_CORE, FJ_CORE):
         raw = evidence.small(root / (prefix + CORE_RECEIPTS), MAX_MANIFEST)
         record = evidence.decode(raw)
         rows = record.get('sources') if isinstance(record, dict) else None
@@ -637,17 +675,22 @@ OBSERVATION_VALIDATION = PREFIX + 'offline-validation.json'
 OBSERVATION_GENERATOR = PREFIX + 'observation-generator.py'
 OBSERVATION_GENERATOR_PINS = frozenset((
     'ab712da858862fa4cb14c6b9f497475a9c35f671ad6cc8d734488d8d2f5614e5',
+    '86c75413329ab8386593ff40aa3c5a1a5c3cb4ebf786418e93bdf8f0f8a46164',
 ))
 CORE_MISMATCH = 'API edition/language/source contract mismatch'
+CATALOG_MISMATCH = 'Complete API enumeration differs from source key universe'
 
 
 def observation_contract(root, core, prefix=''):
-    """Replay one complete response refused solely by its expected core pin."""
+    """Revalidate one complete retained core or exact FJ catalog refusal."""
     core = core_revision(core)
+    original_config = evidence.decode(evidence.small(root / (prefix + PREFIX + 'requested.json'), MAX_MANIFEST))
     names = {PREFIX + suffix for suffix in (
         'namespace-registry.tsv', 'requested.json', 'failure.json',
         '0001.request.json', '0001-01.receipt.json', '0001-01.raw.json')}
     names |= {PREFIX + 'source-' + name for name in SOURCE_PINS}
+    if original_config.get('core') in (CURRENT_CORE, ENGLISH_CORE, FJ_CORE):
+        names.add(PREFIX + 'source-' + CORE_RECEIPTS)
     files = {}
     for name in sorted(names):
         path = root / (prefix + name)
@@ -660,9 +703,13 @@ def observation_contract(root, core, prefix=''):
     if (not isinstance(config, dict) or set(config) != expected
             or config['scope'] != 'explicit-display-mw-all-single-and-enumerated-directions'
             or not isinstance(config['languages'], list) or len(config['languages']) != 1
-            or not code(config['languages'][0]) or config['core'] == core):
+            or not code(config['languages'][0])
+            or config['core'] == core and not (core == FJ_CORE and config['wiki'] == 'fjwiktionary'
+                and config['content_language'] == 'fj' and config['languages'] == ['fj'])):
         raise ValueError('Observation is not a single original display profile')
     original_core = core_revision(config['core'])
+    catalog_refusal = original_core == core == FJ_CORE
+    expected_error = CATALOG_MISMATCH if catalog_refusal else CORE_MISMATCH
     # The original source is retained as data and checked, never executed.
     primary_contract(root, prefix + PREFIX + 'source-', original_core)
     namespace = evidence.small(root / (prefix + PREFIX + 'namespace-registry.tsv'))
@@ -677,13 +724,14 @@ def observation_contract(root, core, prefix=''):
     receipt = evidence.decode(evidence.small(root / (prefix + PREFIX + '0001-01.receipt.json'), MAX_MANIFEST))
     raw = evidence.small(root / (prefix + PREFIX + '0001-01.raw.json'), MAX_RESPONSE)
     failure = evidence.decode(evidence.small(root / (prefix + PREFIX + 'failure.json'), MAX_MANIFEST))
-    if (not isinstance(receipt, dict) or receipt.get('accepted') is not False
-            or receipt.get('status') != 200 or receipt.get('error') != CORE_MISMATCH
+    if (not isinstance(receipt, dict) or receipt.get('accepted') is not catalog_refusal
+            or receipt.get('status') != 200
+            or receipt.get('error') != (None if catalog_refusal else expected_error)
             or receipt.get('request') != PREFIX + '0001.request.json'
             or receipt.get('response') != PREFIX + '0001-01.raw.json'
             or receipt.get('response_bytes') != len(raw) or receipt.get('response_sha256') != evidence.digest(raw)
-            or not isinstance(failure, dict) or failure.get('error') != CORE_MISMATCH):
-        raise ValueError('Observation is not a retained core-mismatch HTTP response')
+            or not isinstance(failure, dict) or failure.get('error') != expected_error):
+        raise ValueError('Observation is not the permitted retained source-mismatch response')
     for key in ('started_utc', 'ended_utc'):
         value = receipt.get(key)
         if not isinstance(value, str) or datetime.fromisoformat(value.replace('Z', '+00:00')).tzinfo is None:
@@ -1076,17 +1124,17 @@ def main():
     replay = sub.add_parser('replay-observation', help='Offline revalidation of one preserved core-mismatch response')
     for name in ('observation', 'observation-generator', 'primary-sources', 'output'):
         replay.add_argument('--' + name, required=True, type=Path)
-    replay.add_argument('--core', required=True, choices=sorted((*CORE_TREE_SHA256, CURRENT_CORE, ENGLISH_CORE)))
-    replay.add_argument('--name-source-profile', choices=[ITALIAN_SOURCE_PROFILE, ENGLISH_SOURCE_PROFILE])
+    replay.add_argument('--core', required=True, choices=sorted((*CORE_TREE_SHA256, CURRENT_CORE, ENGLISH_CORE, FJ_CORE)))
+    replay.add_argument('--name-source-profile', choices=[ITALIAN_SOURCE_PROFILE, ENGLISH_SOURCE_PROFILE, FJ_SOURCE_PROFILE])
     collect = sub.add_parser('capture')
     for name in ('wiki', 'date'):
         collect.add_argument('--' + name, required=True)
     for name in ('namespace-registry', 'primary-sources', 'output'):
         collect.add_argument('--' + name, required=True, type=Path)
     collect.add_argument('--languages', nargs='+', default=[])
-    collect.add_argument('--core', choices=sorted((*CORE_TREE_SHA256, CURRENT_CORE, ENGLISH_CORE)), default=CORE,
+    collect.add_argument('--core', choices=sorted((*CORE_TREE_SHA256, CURRENT_CORE, ENGLISH_CORE, FJ_CORE)), default=CORE,
                          help='Exact reviewed API core revision for this complete capture')
-    collect.add_argument('--name-source-profile', choices=[ITALIAN_SOURCE_PROFILE, ENGLISH_SOURCE_PROFILE])
+    collect.add_argument('--name-source-profile', choices=[ITALIAN_SOURCE_PROFILE, ENGLISH_SOURCE_PROFILE, FJ_SOURCE_PROFILE])
     collect.add_argument('--extra-direction-codes', nargs='+', default=[])
     collect.add_argument('--direction-primary-sources', type=Path)
     collect.add_argument('--delay', type=float, default=1)

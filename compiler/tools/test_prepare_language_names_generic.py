@@ -714,6 +714,29 @@ class ItalianSourceProfileTests(unittest.TestCase):
                 names.primary_contract(root, core=names.CURRENT_CORE, name_source_profile=names.ITALIAN_SOURCE_PROFILE)
 
 
+class FijianSourceProfileTests(unittest.TestCase):
+    def test_fijian_display_profile_is_bound_to_its_core_and_display_language(self):
+        config = dict(wiki='fjwiktionary', content_language='fj', languages=['fj'], core=names.FJ_CORE)
+        selected = names.select_name_source(config, names.FJ_SOURCE_PROFILE)
+        self.assertEqual(names.name_source_config(selected), names.FJ_SOURCE_PROFILE)
+        for changes in ({'core': names.ENGLISH_CORE}, {'languages': ['en']}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, 'Unreviewed explicit'):
+                names.select_name_source({**config, **changes}, names.FJ_SOURCE_PROFILE)
+        with self.assertRaisesRegex(ValueError, 'requires its explicit'):
+            names.select_name_source(config, None)
+
+    def test_fijian_fallback_requires_the_exact_tree_and_absence_of_a_local_table(self):
+        commit = {'sha': names.FJ_CLDR_COMMIT, 'commit': {'tree': {'sha': names.FJ_CLDR_TREE}}}
+        tree = {'sha': names.FJ_CLDR_TREE, 'truncated': False,
+                'tree': [{'type': 'blob', 'path': 'i18n/LanguageNames/fj.json'}]}
+        for changed, reason in [(tree, 'locale absence'), ({**tree, 'truncated': True}, 'Incomplete reviewed'),
+                                ({**tree, 'sha': names.FJ_CLDR_COMMIT}, 'Incomplete reviewed')]:
+            sources = {'cldr-tree.json': json.dumps(changed).encode(),
+                       'cldr-commit.json': json.dumps(commit).encode()}
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                names.explicit_source_tables(Path('.'), '', sources, names.FJ_SOURCE_PROFILE)
+
+
 class EnglishSourceProfileTests(unittest.TestCase):
     """Original immutable PHP/CLDR sources, with independent receipt crossings."""
     def source_root(self):
