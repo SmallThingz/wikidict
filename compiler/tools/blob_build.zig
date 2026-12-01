@@ -2825,6 +2825,8 @@ fn loadSourceLanguageBannersWithRows(io: std.Io, a: std.mem.Allocator, root: []c
         if (raw.len > 4096) continue;
         const decoded = if (row.source_needs_decode) try xml_decode.decodeSinglePassAlloc(a, raw) else null;
         defer if (decoded) |value| a.free(value);
+        if (source_language_banner.fijianLiteralCodeArticleDeclaration(decoded orelse raw, namespaces, code) and
+            !std.mem.eql(u8, row.content_model, "wikitext")) continue;
         if (fj_viti and std.mem.eql(u8, row.content_model, "wikitext") and
             source_language_banner.fijianVitiDeclaration(decoded orelse raw, namespaces, registry, row.page_id, row.revision_id))
             registry.source_fijian_viti_namespace = namespaces.source_sha256;
@@ -79036,3 +79038,344 @@ test "source EL855 current indexed Writer atomic Phonos and independent actions"
         .help = 1, .commons = 1, .credit = 1 }, nested);
 }
 
+
+const FjHindiLiteralTest = struct {
+    const directory = "testdata/fj-hi-literal01/";
+    const source = @embedFile(directory ++ "provider.wikitext");
+    const encoded = @embedFile(directory ++ "provider-xml-text.txt");
+    const namespaces = @embedFile("testdata/fj-static-language-owner01/namespaces.tsv");
+    const languages = @embedFile("testdata/fj-static-language-owner01/languages.tsv");
+    const heading = "<div id=\"toc\" class=\"toccolours\" ><big>A [[Vosa Vaka-Indi]] <small><small>(hi)</small></small></big></div>";
+    const prefix = "[[Category:Na Vosa Vaka-Idi]]__NOEDITSECTION__\n<br>\n";
+
+    fn hash(bytes: []const u8, expected: []const u8) !void {
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
+        try std.testing.expectEqualStrings(expected, &std.fmt.bytesToHex(digest, .lower));
+    }
+    fn premises(registry: *const language_registry.Registry) !void {
+        try std.testing.expectEqualStrings("Hindi", registry.resolve("hi").?.heading);
+        try std.testing.expectEqualStrings("hi", registry.resolve("hi").?.code);
+        try std.testing.expectEqualStrings("idi", registry.resolve("Idi").?.code);
+        try std.testing.expect(!registry.sourceBannerCategoryNameCompatible("hi", "Idi"));
+        for ([_][]const u8{ "Vosa Vaka-Indi", "Na Vosa Vaka-Idi" }) |label| {
+            try std.testing.expect(registry.resolve(label) == null);
+            try std.testing.expect(registry.resolveStrong(label) == null);
+            try std.testing.expect(registry.resolveSourceTrusted(label) == null);
+        }
+    }
+    const Row = struct {
+        source: []const u8 = encoded,
+        title: []const u8 = "Template:-hi-",
+        model: []const u8 = "wikitext",
+        redirect: []const u8 = "",
+        namespace: u32 = 10,
+        has_source: u8 = 1,
+        decode: u8 = 1,
+        sidecar_page: u64 = 3123,
+        sidecar_revision: u64 = 177994,
+    };
+    // Synthetic isolated loader fixture, using the exact authenticated provider
+    // bytes and registry. This is not a new Worker or publication observation.
+    fn install(a: std.mem.Allocator, root: []const u8, rows: []const Row) !void {
+        const io = std.testing.io;
+        for ([_][2][]const u8{ .{ "manifest.jsonl", "" }, .{ "language-registry.tsv", languages } }) |file|
+            try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ root, file[0] }), .data = file[1] });
+        var index: std.Io.Writer.Allocating = .init(a);
+        defer index.deinit();
+        var templates = try dump_source.TemplateSourceWriter.init(io, a, root);
+        defer templates.deinit();
+        for (rows, 0..) |row, ordinal| {
+            try index.writer.print("0\t{d}\t{s}\t{s}\t3123\t177994\t2022-04-18T00:57:44Z\tKwamikagami\t{s}\t{d}\t{d}\t{d}\n",
+                .{ row.source.len, row.title, row.redirect, row.model, row.namespace, row.has_source, row.decode });
+            try templates.append(ordinal, row.sidecar_page, row.sidecar_revision, row.source);
+        }
+        const index_path = try std.fs.path.join(a, &.{ root, "page-index.tsv" });
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = index_path, .data = index.written() });
+        try templates.finish(index_path);
+    }
+    fn loaded(a: std.mem.Allocator, ns: *const namespace_registry.Registry, rows: []const Row,
+        expected: enum { admitted, refused, duplicate, identity }) !void
+    {
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+        try install(a, root, rows);
+        if (expected == .duplicate) {
+            try std.testing.expectError(error.DuplicateLanguageTemplateSource, loadLanguageRegistry(std.testing.io, a, root, ns));
+            return;
+        }
+        if (expected == .identity) {
+            try std.testing.expectError(error.TemplateSourceIdentityMismatch, loadLanguageRegistry(std.testing.io, a, root, ns));
+            return;
+        }
+        var registry = try loadLanguageRegistry(std.testing.io, a, root, ns);
+        defer registry.deinit();
+        try premises(&registry);
+        try std.testing.expectEqual(expected == .admitted, registry.matchesSourceLanguageBanner("hi", heading, 1));
+        try std.testing.expectEqual(expected == .admitted, registry.matchesSourceLanguageBannerPrefix("hi", heading, 1, prefix));
+        if (expected == .admitted) {
+            const proof = registry.source_banners.get("hi").?.?;
+            try std.testing.expectEqual(.literal_code, proof.authority);
+            try std.testing.expectEqualStrings("Vosa Vaka-Indi", proof.target);
+            try std.testing.expectEqualStrings(proof.target, proof.label);
+            try std.testing.expectEqualStrings("[[Category:Na Vosa Vaka-Idi]]", proof.emitted_prefix.?.category);
+        }
+    }
+};
+
+test "source FJ Hindi explicit literal code preserves the positive Idi collision" {
+    const F = FjHindiLiteralTest;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try F.hash(F.source, "5bdb1701928f538f96a3d5d189dfe2d7a08c753afefb6a2eaa3ddbdf2bde96c3");
+    try F.hash(F.encoded, "314d299c1b38c5c96ed81a062b708c586903510c0d33bb65b2dac3df991eb908");
+    try std.testing.expectEqualStrings(F.source, try xml_decode.decodeSinglePassAlloc(a, F.encoded));
+    var ns = try namespace_registry.Registry.init(a, F.namespaces);
+    defer ns.deinit();
+    var registry = language_registry.Registry.empty(a);
+    defer registry.deinit();
+    try registry.addTsv(F.languages);
+    try F.premises(&registry);
+    const proof = source_language_banner.parse(F.source, &ns, null, &registry, "hi") orelse return error.MissingHindiLiteralProof;
+    try std.testing.expectEqual(.literal_code, proof.authority);
+    try std.testing.expectEqualStrings(F.heading, proof.heading);
+    try std.testing.expectEqualStrings("Vosa Vaka-Indi", proof.target);
+    try std.testing.expectEqualStrings(proof.target, proof.label);
+    try registry.addSourceLanguageBanner("hi", proof);
+    try F.premises(&registry);
+    try std.testing.expect(registry.matchesSourceLanguageBannerPrefix("hi", F.heading, 1, F.prefix));
+    try std.testing.expect(!registry.matchesSourceLanguageBanner("hi", F.heading, 2));
+    try std.testing.expect(!registry.matchesSourceLanguageBanner("idi", F.heading, 1));
+    try std.testing.expect(!registry.matchesSourceLanguageBannerPrefix("hi", F.heading, 1, ""));
+    for ([_][]const u8{ "idi", "en", "unknown-owner" }) |code|
+        try std.testing.expect(source_language_banner.parse(F.source, &ns, null, &registry, code) == null);
+    for ([_][2][]const u8{
+        .{ "(hi)", "" }, .{ "(hi)", "(idi)" },
+        .{ "A [[Vosa Vaka-Indi]]", "A [[Unknown local name]]" },
+        .{ "A [[Vosa Vaka-Indi]]", "B [[Vosa Vaka-Indi]]" },
+        .{ "Category:Na Vosa Vaka-Idi", "Category:Na Vosa Vaka-Other" },
+        .{ "__NOEDITSECTION__", "__TOC__" },
+    }) |change| {
+        const changed = try std.mem.replaceOwned(u8, a, F.source, change[0], change[1]);
+        try std.testing.expect(source_language_banner.parse(changed, &ns, null, &registry, "hi") == null);
+    }
+    try std.testing.expect(source_language_banner.parse(try std.mem.concat(a, u8, &.{ F.source, "visible" }), &ns, null, &registry, "hi") == null);
+    for (0..3) |which| {
+        var foreign = ns;
+        switch (which) {
+            0 => foreign.wiki = "enwiktionary",
+            1 => foreign.content_language = "en",
+            2 => foreign.dump_date = "20261002",
+            else => unreachable,
+        }
+        try std.testing.expect(source_language_banner.parse(F.source, &foreign, null, &registry, "hi") == null);
+    }
+    // A real conflict on the displayed name refuses parsing and retained use.
+    // The bare Idi collision above is deliberately positive, not removed.
+    try registry.addLocalAlias("Vosa Vaka-Indi", "en");
+    try std.testing.expect(source_language_banner.parse(F.source, &ns, null, &registry, "hi") == null);
+    try std.testing.expect(!registry.matchesSourceLanguageBanner("hi", F.heading, 1));
+    try std.testing.expectEqualStrings("idi", registry.resolve("Idi").?.code);
+    var ambiguous = language_registry.Registry.empty(a);
+    defer ambiguous.deinit();
+    try ambiguous.addTsv(F.languages);
+    try ambiguous.ambiguous.put(ambiguous.arena.allocator(), "Vosa Vaka-Indi", {});
+    try std.testing.expect(source_language_banner.parse(F.source, &ns, null, &ambiguous, "hi") == null);
+}
+
+test "source FJ Hindi indexed literal provider binds row identity and filtered duplicates" {
+    const F = FjHindiLiteralTest;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespace_registry.Registry.init(a, F.namespaces);
+    defer ns.deinit();
+    try F.loaded(a, &ns, &.{.{}}, .admitted);
+    for ([_]F.Row{
+        .{ .title = "Template:-idi-" }, .{ .namespace = 0 }, .{ .model = "json" },
+        .{ .redirect = "Template:-en-" }, .{ .has_source = 0 }, .{ .decode = 0 },
+        .{ .source = try std.mem.concat(a, u8, &.{ F.encoded, " " }) },
+    }) |row| try F.loaded(a, &ns, &.{row}, .refused);
+    // Sidecar/index disagreement is fatal. The parser does not itself pin a
+    // revision number; identical text under another consistent revision is not
+    // represented as an identity refusal.
+    try F.loaded(a, &ns, &.{.{ .sidecar_page = 3124 }}, .identity);
+    try F.loaded(a, &ns, &.{.{ .sidecar_revision = 177995 }}, .identity);
+    for ([_]F.Row{ .{}, .{ .model = "json" }, .{ .redirect = "Template:-en-" }, .{ .has_source = 0 } }) |second|
+        try F.loaded(a, &ns, &.{ .{}, second }, .duplicate);
+}
+
+const FjEnglishLiteralTest = struct {
+    const Provider = struct {
+        title: []const u8, page: u64, revision: u64,
+        source: []const u8, encoded: []const u8, decode: u8,
+    };
+    const languages = @embedFile("testdata/fj-static-language-owner01/languages.tsv");
+    const namespaces = @embedFile("testdata/fj-static-language-owner01/namespaces.tsv");
+    const heading = "<div id=\"toc\" class=\"toccolours\" ><big>A [[Vosa Vakavalagi]] <small><small>(en)</small></small></big></div>";
+    const prefix = "[[Category:Na Vosa Vaka-Vavalagi]]__NOEDITSECTION__\n<br>\n";
+    fn providers(a: std.mem.Allocator) ![]Provider {
+        return std.json.parseFromSliceLeaky([]Provider, a,
+            @embedFile("testdata/fj-en-literal01/providers.json"), .{});
+    }
+    fn english(rows: []const Provider) Provider {
+        for (rows) |row| if (std.mem.eql(u8, row.title, "Template:-en-")) return row;
+        unreachable;
+    }
+    fn noAliases(registry: *const language_registry.Registry) !void {
+        for ([_][]const u8{ "Vavalagi", "Vosa Vakavalagi", "Na Vosa Vaka-Vavalagi" }) |label| {
+            try std.testing.expect(registry.resolve(label) == null);
+            try std.testing.expect(registry.resolveStrong(label) == null);
+            try std.testing.expect(registry.resolveSourceTrusted(label) == null);
+        }
+        try std.testing.expectEqualStrings("en", registry.resolve("en").?.code);
+        try std.testing.expectEqualStrings("English", registry.resolve("en").?.heading);
+        try std.testing.expectEqualStrings("idi", registry.resolve("Idi").?.code);
+        try std.testing.expect(!registry.sourceBannerCategoryNameCompatible("hi", "Idi"));
+    }
+    const EnglishProviderOptions = struct {
+        english_model: []const u8 = "wikitext",
+        english_source: ?[]const u8 = null,
+        english_sidecar_revision: u64 = 177925,
+        duplicate_english: bool = false,
+    };
+    fn install(a: std.mem.Allocator, root: []const u8, rows: []const Provider, options: EnglishProviderOptions) !void {
+        const io = std.testing.io;
+        for ([_][2][]const u8{ .{ "manifest.jsonl", "" }, .{ "language-registry.tsv", languages } }) |file|
+            try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{root, file[0]}), .data = file[1] });
+        var index: std.Io.Writer.Allocating = .init(a);
+        defer index.deinit();
+        var store = try dump_source.TemplateSourceWriter.init(io, a, root);
+        defer store.deinit();
+        for (0..rows.len + @intFromBool(options.duplicate_english)) |ordinal| {
+            const duplicate = ordinal == rows.len;
+            const row = if (duplicate) english(rows) else rows[ordinal];
+            const is_en = std.mem.eql(u8, row.title, "Template:-en-");
+            const source = if (is_en) options.english_source orelse row.encoded else row.encoded;
+            const model = if (duplicate) "json" else if (is_en) options.english_model else "wikitext";
+            try index.writer.print("0\t{d}\t{s}\t\t{d}\t{d}\t2022-04-18T00:00:00Z\tfixture\t{s}\t10\t1\t{d}\n",
+                .{ source.len, row.title, row.page, row.revision, model, row.decode });
+            try store.append(ordinal, row.page, if (is_en) options.english_sidecar_revision else row.revision, source);
+        }
+        const index_path = try std.fs.path.join(a, &.{root, "page-index.tsv"});
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = index_path, .data = index.written() });
+        try store.finish(index_path);
+    }
+    fn loaded(a: std.mem.Allocator, ns: *const namespace_registry.Registry, rows: []const Provider,
+        options: EnglishProviderOptions, expected: enum { admitted, refused, identity, duplicate }) !void
+    {
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+        try install(a, root, rows, options);
+        if (expected == .identity) {
+            try std.testing.expectError(error.TemplateSourceIdentityMismatch, loadLanguageRegistry(std.testing.io, a, root, ns));
+            return;
+        }
+        if (expected == .duplicate) {
+            try std.testing.expectError(error.DuplicateLanguageTemplateSource, loadLanguageRegistry(std.testing.io, a, root, ns));
+            return;
+        }
+        var registry = try loadLanguageRegistry(std.testing.io, a, root, ns);
+        defer registry.deinit();
+        try noAliases(&registry);
+        try std.testing.expectEqual(expected == .admitted, registry.matchesSourceLanguageBanner("en", heading, 1));
+        try std.testing.expectEqual(expected == .admitted, registry.matchesSourceLanguageBannerPrefix("en", heading, 1, prefix));
+        // English withholding must leave every independently authenticated peer
+        // intact. This checks the provider set, not a fabricated Worker result.
+        for ([_][3][]const u8{
+            .{ "de", "Vakeramana", "German" }, .{ "nl", "Dautia", "Dutch" },
+            .{ "it", "Italiya", "Italian" }, .{ "la", "Lateina", "Latin" },
+            .{ "sl", "Silovena", "Slovenian" },
+        }) |peer| {
+            const code = peer[0];
+            const target = try std.fmt.allocPrint(a, "Vosa Vaka-{s}", .{peer[1]});
+            const suffix = if (std.mem.eql(u8, code, "de")) "(de)" else "";
+            const peer_heading = try std.fmt.allocPrint(a,
+                "<div id=\"toc\" class=\"toccolours\" ><big>A [[{s}]] <small><small>{s}</small></small></big></div>", .{target, suffix});
+            try std.testing.expect(registry.matchesSourceLanguageBanner(code, peer_heading, 1));
+            try std.testing.expectEqualStrings(peer[2], registry.resolve(code).?.heading);
+            try std.testing.expect(registry.resolve(target) == null);
+        }
+    }
+};
+
+test "source FJ English exact literal authority stays independent of category spelling and Hindi" {
+    const F = FjEnglishLiteralTest;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const row = F.english(try F.providers(a));
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(row.source, &digest, .{});
+    try std.testing.expectEqualStrings("805b9b628fd562b98115d6f41a42ce2bc5850a968638bd8b2e69b78a99aa4687", &std.fmt.bytesToHex(digest, .lower));
+    try std.testing.expectEqual(@as(u64, 2141), row.page);
+    try std.testing.expectEqual(@as(u64, 177925), row.revision);
+    try std.testing.expectEqualStrings(row.source, try xml_decode.decodeSinglePassAlloc(a, row.encoded));
+    var ns = try namespace_registry.Registry.init(a, F.namespaces);
+    defer ns.deinit();
+    var registry = language_registry.Registry.empty(a);
+    defer registry.deinit();
+    try registry.addTsv(F.languages);
+    try F.noAliases(&registry);
+    const proof = source_language_banner.parse(row.source, &ns, null, &registry, "en") orelse return error.MissingEnglishLiteralProof;
+    try std.testing.expectEqual(.literal_code, proof.authority);
+    try std.testing.expectEqualStrings(F.heading, proof.heading);
+    try std.testing.expectEqualStrings("Vosa Vakavalagi", proof.target);
+    try std.testing.expectEqualStrings(proof.target, proof.label);
+    try std.testing.expectEqualStrings("[[Category:Na Vosa Vaka-Vavalagi]]", proof.emitted_prefix.?.category);
+    try registry.addSourceLanguageBanner("en", proof);
+    try F.noAliases(&registry);
+    try std.testing.expect(registry.matchesSourceLanguageBannerPrefix("en", F.heading, 1, F.prefix));
+    try std.testing.expect(!registry.matchesSourceLanguageBanner("en", F.heading, 2));
+    try std.testing.expect(!registry.matchesSourceLanguageBanner("hi", F.heading, 1));
+    try std.testing.expect(!registry.matchesSourceLanguageBannerPrefix("en", F.heading, 1, ""));
+    for ([_][]const u8{ "hi", "de", "unknown-owner" }) |code|
+        try std.testing.expect(source_language_banner.parse(row.source, &ns, null, &registry, code) == null);
+    for ([_][2][]const u8{
+        .{ "(en)", "" }, .{ "(en)", "(hi)" },
+        .{ "A [[Vosa Vakavalagi]]", "A [[Unknown local name]]" },
+        .{ "A [[Vosa Vakavalagi]]", "B [[Vosa Vakavalagi]]" },
+        .{ "Category:Na Vosa Vaka-Vavalagi", "Category:Na Vosa Vaka-Other" },
+        .{ "__NOEDITSECTION__", "__TOC__" },
+    }) |change| {
+        const changed = try std.mem.replaceOwned(u8, a, row.source, change[0], change[1]);
+        try std.testing.expect(source_language_banner.parse(changed, &ns, null, &registry, "en") == null);
+    }
+    for (0..3) |which| {
+        var foreign = ns;
+        switch (which) {
+            0 => foreign.wiki = "enwiktionary",
+            1 => foreign.content_language = "en",
+            2 => foreign.dump_date = "20261002",
+            else => unreachable,
+        }
+        try std.testing.expect(source_language_banner.parse(row.source, &foreign, null, &registry, "en") == null);
+    }
+    try registry.addLocalAlias("Vosa Vakavalagi", "de");
+    try std.testing.expect(source_language_banner.parse(row.source, &ns, null, &registry, "en") == null);
+    try std.testing.expect(!registry.matchesSourceLanguageBanner("en", F.heading, 1));
+    var ambiguous = language_registry.Registry.empty(a);
+    defer ambiguous.deinit();
+    try ambiguous.addTsv(F.languages);
+    try ambiguous.ambiguous.put(ambiguous.arena.allocator(), "Vosa Vakavalagi", {});
+    try std.testing.expect(source_language_banner.parse(row.source, &ns, null, &ambiguous, "en") == null);
+}
+
+test "source FJ English indexed authority preserves all mixed an and in peer providers" {
+    const F = FjEnglishLiteralTest;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const rows = try F.providers(a);
+    var ns = try namespace_registry.Registry.init(a, F.namespaces);
+    defer ns.deinit();
+    try F.loaded(a, &ns, rows, .{}, .admitted);
+    try F.loaded(a, &ns, rows, .{ .english_model = "json" }, .refused);
+    const changed = try std.mem.replaceOwned(u8, a, F.english(rows).encoded, "(en)", "(hi)");
+    try F.loaded(a, &ns, rows, .{ .english_source = changed }, .refused);
+    try F.loaded(a, &ns, rows, .{ .english_sidecar_revision = 177926 }, .identity);
+    try F.loaded(a, &ns, rows, .{ .duplicate_english = true }, .duplicate);
+}

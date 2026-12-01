@@ -470,7 +470,22 @@ fn unwrapNeutral(input: []const u8, name: []const u8) ?[]const u8 {
     return std.mem.trim(u8, input[tag.end..pair.inner_end], " \t");
 }
 
-fn literalCodeHeading(heading: []const u8, level: u8, behavior: ?*const Behavior, registry: *const languages.Registry, code: []const u8) ?languages.SourceLanguageBanner {
+// Only these complete dated providers admit the neutral article in the
+// existing literal-code parser. The explicit visible code supplies the owner;
+// neither the category spelling nor an ordinary name alias supplies authority.
+// Keep the category parser and its positive Idi/idi conflict unchanged.
+pub fn fijianLiteralCodeArticleDeclaration(source: []const u8, ns: *const namespaces.Registry, code: []const u8) bool {
+    if (!std.mem.eql(u8, ns.wiki, "fjwiktionary") or !std.mem.eql(u8, ns.content_language, "fj") or
+        !std.mem.eql(u8, ns.dump_date, "20261001")) return false;
+    const expected = if (std.mem.eql(u8, code, "hi"))
+        "<includeonly>[[Category:Na Vosa Vaka-Idi]]</includeonly>__NOEDITSECTION__\n<br>\n=<div id=\"toc\" class=\"toccolours\" ><big>A [[Vosa Vaka-Indi]] <small><small>(hi)</small></small></big></div>="
+    else if (std.mem.eql(u8, code, "en"))
+        "<includeonly>[[Category:Na Vosa Vaka-Vavalagi]]</includeonly>__NOEDITSECTION__\n<br>\n=<div id=\"toc\" class=\"toccolours\" ><big>A [[Vosa Vakavalagi]] <small><small>(en)</small></small></big></div>="
+    else return false;
+    return std.mem.eql(u8, source, expected);
+}
+
+fn literalCodeHeading(heading: []const u8, level: u8, behavior: ?*const Behavior, registry: *const languages.Registry, code: []const u8, fj_literal_article: bool) ?languages.SourceLanguageBanner {
     if (containsControl(behavior, heading)) return null;
     const div = syntax.tagAt(heading, 0) orelse return null;
     // The source-observed neutral presentation attributes are exact. In
@@ -480,7 +495,11 @@ fn literalCodeHeading(heading: []const u8, level: u8, behavior: ?*const Behavior
     const pair = syntax.matchingTag(heading, div) orelse return null;
     if (pair.end != heading.len) return null;
     const inner = std.mem.trim(u8, heading[div.end..pair.inner_end], " \t");
-    const body = unwrapNeutral(inner, "big") orelse return null;
+    var body = unwrapNeutral(inner, "big") orelse return null;
+    if (fj_literal_article) {
+        if (!std.mem.startsWith(u8, body, "A [[")) return null;
+        body = body[2..];
+    }
     if (!std.mem.startsWith(u8, body, "[[")) return literalCodeBareHeading(heading, level, body, registry, code);
     const link = syntax.balanced(body, 0) orelse return null;
     const label_body = body[2..link.inner_end];
@@ -538,7 +557,7 @@ fn parseLiteralCode(source: []const u8, ns: *const namespaces.Registry, behavior
         if (std.mem.indexOfAny(u8, line, "\r\n") != null) return null;
         const heading = syntax.controlHeading(line, null) orelse return null;
         if (heading.level != 1) return null;
-        var proof = literalCodeHeading(heading.title, heading.level, behavior, registry, code) orelse return null;
+        var proof = literalCodeHeading(heading.title, heading.level, behavior, registry, code, false) orelse return null;
         if (!std.mem.eql(u8, name, proof.target) or !std.mem.eql(u8, name, proof.label)) return null;
         proof.emitted_prefix = .{ .category = category_link, .suffix = rest[0..prefix.len] };
         return proof;
@@ -597,7 +616,8 @@ fn parseLiteralCode(source: []const u8, ns: *const namespaces.Registry, behavior
         const line = std.mem.trimEnd(u8, source[cursor..end], " \t\r");
         const parsed = syntax.controlHeading(line, null) orelse return null;
         if (parsed.level < 1 or parsed.level > 2) return null;
-        result = literalCodeHeading(parsed.title, parsed.level, behavior, registry, code) orelse return null;
+        result = literalCodeHeading(parsed.title, parsed.level, behavior, registry, code,
+            fijianLiteralCodeArticleDeclaration(source, ns, code)) orelse return null;
         // The parser above proves the complete static body. Retain only this
         // exact inclusion projection; neither arbitrary prefix text nor a later
         // matching heading can manufacture a template-to-prefix association.
@@ -1344,6 +1364,22 @@ test "FJ dated static banners respect captured registry collisions" {
     var accepted: usize = 0;
     for (cases.value) |case| {
         const proof = parse(case.source, &ns, null, &registry, case.code);
+        if (std.mem.eql(u8, case.code, "hi")) {
+            // Preserve the original positive Idi collision and category-route
+            // refusal. Only the independent explicit-code route now succeeds.
+            try std.testing.expectEqualStrings("idi", registry.resolve("Idi").?.code);
+            try std.testing.expect(!registry.sourceBannerCategoryNameCompatible("hi", "Idi"));
+            try std.testing.expect(parseFjStaticCategoryBanner(case.source, &ns, null, &registry, "hi") == null);
+            try std.testing.expectEqual(.literal_code, (proof orelse return error.MissingHindiLiteralProof).authority);
+            continue;
+        }
+        if (std.mem.eql(u8, case.code, "en")) {
+            // The original English category spelling still cannot establish
+            // this target. Its independently explicit (en) now can.
+            try std.testing.expect(parseFjStaticCategoryBanner(case.source, &ns, null, &registry, "en") == null);
+            try std.testing.expectEqual(.literal_code, (proof orelse return error.MissingEnglishLiteralProof).authority);
+            continue;
+        }
         if (!case.accepted_shape) { try std.testing.expect(proof == null); continue; }
         const actual = proof orelse return error.TestUnexpectedResult;
         try std.testing.expectEqual(@as(u8, 1), actual.level);
