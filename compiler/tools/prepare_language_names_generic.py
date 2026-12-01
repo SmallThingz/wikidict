@@ -133,8 +133,51 @@ FJ_SOURCE_PINS = {
 }
 FJ_SOURCE_PATHS = {**ENGLISH_SOURCE_PATHS, 'cldr-commit.json': None}
 
+# Independently retrieved GD and Cherokee API/core/extension tuples. These
+# seven files at this exact core match the reviewed FJ behavior byte-for-byte;
+# no other core revision or display-language tuple is admitted by this review.
+GD_CHR_CORE = '0166e5e0b2b36580c0e973edc627ca5436b8d51f'
+GD_CHR_CORE_PINS = {
+    'ApiQueryLanguageinfo.php': '3f37142b0d676c68b1cac50fd510ac039ff52de186388b92083428e445fe3e96',
+    'ApiQuerySiteinfo.php': 'c940c5a88f83d8c18e2844ff5886095c34c8f9b5dc6db657e1963b1d9723d38f',
+    'LanguageCode.php': '17962f89468aa25369f126cc7a4edd8c074cb73497c8d4de77e8cbb04858d60d',
+    'Names.php': '0b0c62791924c139d7d476530c2ad9a58d053c0f34e1195595b0c2e43776b11f',
+    'LanguageNameUtils.php': '2dc72ee00d7df558f80ec4ef66c1b3665d006989ad63b26702c63372efa4252a',
+    'LanguageFallback.php': 'ce6508ec338120c6d86f25681ec8f0a1f43ded08ac967507ba4c100aa497d4ed',
+    'LocalisationCache.php': 'b33f60a6e21a0550c59b7bc00a4d03803025f3eb99c242674a9672b03c12d459',
+}
+GD_SOURCE_PROFILE = 'cldr-a37b-gd-en-core0166-v1'
+CHR_SOURCE_PROFILE = 'cldr-a37b-chr-en-core0166-v1'
+GD_CHR_PROFILES = {GD_SOURCE_PROFILE: 'gd', CHR_SOURCE_PROFILE: 'chr'}
+GD_CHR_CLDR_COMMIT = 'a37b26a64b0dea550b8c9ac6571789ad630d8bb0'
+GD_CHR_CLDR_TREE = '5b67c3a63753dcec7654487da3f812c735ca9b42'
+GD_CHR_SCRIBUNTO_COMMIT = '950d27e5449c1197a4728ec7984441a2ec9cd0d8'
+GD_CHR_SOURCE_PINS = {
+    **ENGLISH_SOURCE_PINS,
+    'cldr-en.json': '8a08836983374f550f8ed96216aef7261c9ceae682781e89dd75b43556184bdc',
+    'cldr-tree.json': '671b99a053ca971b195d22d0bce1ffb983d1fc3de2d9e2059c6b2acb8d681cda',
+    'cldr-commit.json': '9c4caa3bb2af41254e9156e1ced072e255bfec3dbb876fdd340fa02828ea45d5',
+    'mw.language.lua': 'f3623631bc6d5a33b936292ef40f8ad9028dded3466d4ecce701262a97ddbb83',
+}
+GD_CHR_LOCALE_PINS = {
+    'gd': 'beb57c8d9825d5cbfad09980317a755b1ecc93213ae537adfe8296dc2fb296d1',
+    'chr': '005f6ad76cace58da89275ad889200c767cc8b1322fe27fb679941105ceba424',
+}
+SCRIBUNTO_RECEIPTS = 'scribunto-source-receipts.json'
+GD_CHR_SCRIBUNTO_PATHS = {
+    'LanguageLibrary.php': 'includes/Engines/LuaCommon/LanguageLibrary.php',
+    'mw.language.lua': 'includes/Engines/LuaCommon/lualib/mw.language.lua',
+}
+
 
 def explicit_source_profile(profile):
+    if profile in GD_CHR_PROFILES:
+        language = GD_CHR_PROFILES[profile]
+        locale = 'cldr-' + language + '.json'
+        return (GD_CHR_CORE, [language], GD_CHR_CLDR_COMMIT, ('en', language),
+                {**GD_CHR_SOURCE_PINS, locale: GD_CHR_LOCALE_PINS[language]},
+                {**ENGLISH_SOURCE_PATHS, 'cldr-commit.json': None,
+                 locale: 'i18n/LanguageNames/' + language + '.json'})
     if profile == FJ_SOURCE_PROFILE:
         return FJ_CORE, ['fj'], FJ_CLDR_COMMIT, ('en',), FJ_SOURCE_PINS, FJ_SOURCE_PATHS
     if profile == ITALIAN_SOURCE_PROFILE:
@@ -147,10 +190,14 @@ def explicit_source_profile(profile):
 def name_source_config(config):
     fields = {'name_source_profile', 'name_source_profile_scope'} & set(config)
     if not fields:
-        if config.get('core') in (ENGLISH_CORE, FJ_CORE):
+        if config.get('core') in (ENGLISH_CORE, FJ_CORE, GD_CHR_CORE):
             raise ValueError('Reviewed current core requires its explicit language-name source profile')
         return None
     core, languages, *_ = explicit_source_profile(config.get('name_source_profile'))
+    if config.get('name_source_profile') in GD_CHR_PROFILES:
+        language = GD_CHR_PROFILES[config['name_source_profile']]
+        if config.get('wiki') != language + 'wiktionary' or config.get('content_language') != language:
+            raise ValueError('Explicit language-name source edition differs')
     if (fields != {'name_source_profile', 'name_source_profile_scope'}
             or config['name_source_profile_scope'] != NAME_SOURCE_SCOPE
             or config.get('core') != core or config.get('languages') != languages):
@@ -169,6 +216,12 @@ def explicit_source_tables(root, prefix, sources, profile):
     _, _, commit, locales, _, paths = explicit_source_profile(profile)
     tree = evidence.decode(sources['cldr-tree.json'])
     expected_tree = FJ_CLDR_TREE if profile == FJ_SOURCE_PROFILE else commit
+    if profile in GD_CHR_PROFILES:
+        expected_tree = GD_CHR_CLDR_TREE
+        commit_record = evidence.decode(sources['cldr-commit.json'])
+        if (commit_record.get('sha') != commit
+                or commit_record.get('tree', {}).get('sha') != expected_tree):
+            raise ValueError('Reviewed CLDR commit/tree identity differs')
     if profile == FJ_SOURCE_PROFILE:
         commit_record = evidence.decode(sources['cldr-commit.json'])
         if (commit_record.get('sha') != commit
@@ -197,6 +250,8 @@ def explicit_source_tables(root, prefix, sources, profile):
                if path else f'https://api.github.com/repos/wikimedia/mediawiki-extensions-cldr/git/trees/{expected_tree}?recursive=1')
         if name == 'cldr-commit.json' and profile == FJ_SOURCE_PROFILE:
             url = FJ_CLDR_COMMIT_URL
+        if name == 'cldr-commit.json' and profile in GD_CHR_PROFILES:
+            url = f'https://api.github.com/repos/wikimedia/mediawiki-extensions-cldr/git/commits/{commit}'
         body = sources[name]
         if (row.get('source_path') != path or row.get('url') != url or row.get('status') != 200
                 or row.get('bytes') != len(body) or row.get('sha256') != evidence.digest(body)):
@@ -232,7 +287,7 @@ def explicit_source_tables(root, prefix, sources, profile):
 
 
 def core_revision(value):
-    if not isinstance(value, str) or value not in (*CORE_TREE_SHA256, CURRENT_CORE, ENGLISH_CORE, FJ_CORE):
+    if not isinstance(value, str) or value not in (*CORE_TREE_SHA256, CURRENT_CORE, ENGLISH_CORE, FJ_CORE, GD_CHR_CORE):
         raise ValueError('Unreviewed core source revision')
     return value
 
@@ -264,6 +319,10 @@ def namespace_identity(raw, wiki, date):
 def primary_contract(root, prefix='', core=CORE, name_source_profile=None):
     core = core_revision(core)
     pins = SOURCE_PINS if core not in (CURRENT_CORE, ENGLISH_CORE, FJ_CORE) else {**SOURCE_PINS, **CURRENT_CORE_OVERRIDES}
+    if core == GD_CHR_CORE:
+        if name_source_profile not in GD_CHR_PROFILES:
+            raise ValueError('Reviewed GD/CHR core requires its explicit language-name source profile')
+        pins = {**SOURCE_PINS, **GD_CHR_CORE_PINS}
     if core == FJ_CORE:
         pins = {**pins, **ENGLISH_CORE_OVERRIDES, **FJ_CORE_OVERRIDES}
     if core == ENGLISH_CORE:
@@ -283,7 +342,7 @@ def primary_contract(root, prefix='', core=CORE, name_source_profile=None):
         if evidence.digest(raw) != digest:
             raise ValueError('Unreviewed primary source: ' + name)
         sources[name] = raw
-    if core in (CURRENT_CORE, ENGLISH_CORE, FJ_CORE):
+    if core in (CURRENT_CORE, ENGLISH_CORE, FJ_CORE, GD_CHR_CORE):
         raw = evidence.small(root / (prefix + CORE_RECEIPTS), MAX_MANIFEST)
         record = evidence.decode(raw)
         rows = record.get('sources') if isinstance(record, dict) else None
@@ -302,6 +361,25 @@ def primary_contract(root, prefix='', core=CORE, name_source_profile=None):
                 raise ValueError('Reviewed core source receipt differs')
             found.add(name)
         sources[CORE_RECEIPTS] = raw
+    if name_source_profile in GD_CHR_PROFILES:
+        raw = evidence.small(root / (prefix + SCRIBUNTO_RECEIPTS), MAX_MANIFEST)
+        record = evidence.decode(raw)
+        rows = record.get('sources') if isinstance(record, dict) else None
+        if (not isinstance(record, dict) or record.get('commit') != GD_CHR_SCRIBUNTO_COMMIT
+                or not isinstance(rows, list) or len(rows) != len(GD_CHR_SCRIBUNTO_PATHS)):
+            raise ValueError('Incomplete reviewed Scribunto source receipts')
+        found = set()
+        for row in rows:
+            name = row.get('file') if isinstance(row, dict) else None
+            if name not in GD_CHR_SCRIBUNTO_PATHS or name in found:
+                raise ValueError('Unexpected or duplicate Scribunto source role')
+            path = GD_CHR_SCRIBUNTO_PATHS[name]
+            if (row.get('source_path') != path or row.get('status') != 200
+                    or row.get('url') != f'https://raw.githubusercontent.com/wikimedia/mediawiki-extensions-Scribunto/{GD_CHR_SCRIBUNTO_COMMIT}/{path}'
+                    or row.get('bytes') != len(sources[name]) or row.get('sha256') != pins[name]):
+                raise ValueError('Reviewed Scribunto source receipt differs')
+            found.add(name)
+        sources[SCRIBUNTO_RECEIPTS] = raw
     source = sources['LanguageCode.php'].decode()
     def mapping(name):
         block = source.split('private const ' + name + ' = [', 1)[1].split('\n\t];', 1)[0]
@@ -466,14 +544,15 @@ def direction_provenance(derived):
     return 'current-api-plus-pinned-core' if derived else 'current-api'
 
 
-def request_query(display, include_dir, continuation):
+def request_query(display, include_dir, continuation, source_profile=None):
     return {'action': 'query', 'format': 'json', 'formatversion': '2',
-            'meta': 'siteinfo|languageinfo', 'siprop': 'general|languages',
+            'meta': 'siteinfo|languageinfo',
+            'siprop': 'general|languages|extensions' if source_profile in GD_CHR_PROFILES else 'general|languages',
             'siinlanguagecode': display, 'uselang': display, 'licode': '*',
             'liprop': 'code|name|dir|fallbacks' if include_dir else 'code|name', 'maxlag': '5', **continuation}
 
 
-def parse_response(data, wiki, content_language, include_dir, core=CORE):
+def parse_response(data, wiki, content_language, include_dir, core=CORE, source_profile=None):
     core = core_revision(core)
     if not isinstance(data, dict) or any(key in data for key in ('error', 'errors', 'warnings')):
         raise ValueError('Unsuccessful or warning-bearing API response')
@@ -482,6 +561,19 @@ def parse_response(data, wiki, content_language, include_dir, core=CORE):
     if (not isinstance(general, dict) or general.get('wikiid') != wiki
             or general.get('lang') != content_language or general.get('git-hash') != core):
         raise ValueError('API edition/language/source contract mismatch')
+    if core == GD_CHR_CORE:
+        name_source_config({'wiki': wiki, 'content_language': content_language, 'core': core,
+                            'languages': [content_language], 'name_source_profile': source_profile,
+                            'name_source_profile_scope': NAME_SOURCE_SCOPE})
+        extensions = query.get('extensions')
+        expected = {'Scribunto': GD_CHR_SCRIBUNTO_COMMIT, 'cldr': GD_CHR_CLDR_COMMIT}
+        if not isinstance(extensions, list) or any(not isinstance(row, dict) for row in extensions):
+            raise ValueError('API language-name extension source contract mismatch')
+        observed = [row for row in extensions if row.get('name') in expected]
+        if (len(observed) != len(expected) or {row['name'] for row in observed} != set(expected)
+                or any(row.get('vcs-system') != 'git' or row.get('vcs-version') != expected[row['name']]
+                       for row in observed)):
+            raise ValueError('API language-name extension source contract mismatch')
     info, languages = query.get('languageinfo'), query.get('languages')
     if not isinstance(info, dict) or not 1 <= len(info) <= MAX_ROWS:
         raise ValueError('Missing or excessive languageinfo inventory')
@@ -865,7 +957,7 @@ def observe(root, number, query, transport, sleep, delay, deadline):
             data = evidence.decode(raw)
             if isinstance(data, dict) and isinstance(data.get('error'), dict):
                 retry = data['error'].get('code') in ('maxlag', 'ratelimited', 'readonly')
-            result = parse_response(data, config['wiki'], config['content_language'], 'dir' in query['liprop'].split('|'), config['core'])
+            result = parse_response(data, config['wiki'], config['content_language'], 'dir' in query['liprop'].split('|'), config['core'], name_source_config(config))
             receipt.update(accepted=True, ended_utc=evidence.utc())
             evidence.document(root / (name + '.receipt.json'), receipt)
             return result, {'request': request_name, 'accepted_receipt': name + '.receipt.json'}
@@ -893,10 +985,10 @@ def reconstruct(config, batches, aliases, tables):
             if index >= len(batches):
                 raise ValueError('Incomplete display-language profile')
             query, data = batches[index]
-            expected = request_query(display, display_index == 0, continuation)
+            expected = request_query(display, display_index == 0, continuation, source_profile)
             if query != expected:
                 raise ValueError('Reordered or unrequested capture query')
-            rows, part_mw, part_dir, continuation = parse_response(data, config['wiki'], config['content_language'], display_index == 0, config['core'])
+            rows, part_mw, part_dir, continuation = parse_response(data, config['wiki'], config['content_language'], display_index == 0, config['core'], source_profile)
             if set(rows) & set(single) or len(single) + len(rows) > MAX_ROWS:
                 raise ValueError('Duplicate or excessive continued name rows')
             if mw is not None and mw != part_mw:
@@ -967,7 +1059,7 @@ def capture(args, transport=None, sleep=time.sleep):
                     if time.monotonic() + args.delay >= deadline:
                         raise ValueError('Capture deadline reached')
                     sleep(args.delay)
-                query = request_query(display, index == 0, continuation)
+                query = request_query(display, index == 0, continuation, name_source_config(config))
                 result, record = observe(root, len(requests) + 1, query, transport or evidence.get_response,
                                          sleep, args.delay, deadline)
                 receipt = evidence.decode(evidence.small(root / record['accepted_receipt']))
@@ -1132,9 +1224,9 @@ def main():
     for name in ('namespace-registry', 'primary-sources', 'output'):
         collect.add_argument('--' + name, required=True, type=Path)
     collect.add_argument('--languages', nargs='+', default=[])
-    collect.add_argument('--core', choices=sorted((*CORE_TREE_SHA256, CURRENT_CORE, ENGLISH_CORE, FJ_CORE)), default=CORE,
+    collect.add_argument('--core', choices=sorted((*CORE_TREE_SHA256, CURRENT_CORE, ENGLISH_CORE, FJ_CORE, GD_CHR_CORE)), default=CORE,
                          help='Exact reviewed API core revision for this complete capture')
-    collect.add_argument('--name-source-profile', choices=[ITALIAN_SOURCE_PROFILE, ENGLISH_SOURCE_PROFILE, FJ_SOURCE_PROFILE])
+    collect.add_argument('--name-source-profile', choices=[ITALIAN_SOURCE_PROFILE, ENGLISH_SOURCE_PROFILE, FJ_SOURCE_PROFILE, *GD_CHR_PROFILES])
     collect.add_argument('--extra-direction-codes', nargs='+', default=[])
     collect.add_argument('--direction-primary-sources', type=Path)
     collect.add_argument('--delay', type=float, default=1)

@@ -1,0 +1,110 @@
+{
+  "core": "0166e5e0b2b36580c0e973edc627ca5436b8d51f",
+  "sources": [
+    {
+      "bytes": 8646,
+      "ended_utc": "2026-12-01T16:26:40.203603+00:00",
+      "file": "ApiQueryLanguageinfo.php",
+      "headers": {
+        "content-type": "text/plain; charset=utf-8",
+        "date": "Tue, 01 Dec 2026 16:26:40 GMT",
+        "etag": "W/\"9ba27dfc0434a05bb139c681e3dca73010790bad7cd4d196ea3550b65b99a32c\""
+      },
+      "sha256": "3f37142b0d676c68b1cac50fd510ac039ff52de186388b92083428e445fe3e96",
+      "source_path": "includes/Api/ApiQueryLanguageinfo.php",
+      "started_utc": "2026-12-01T16:26:40.045617+00:00",
+      "status": 200,
+      "url": "https://raw.githubusercontent.com/wikimedia/mediawiki/0166e5e0b2b36580c0e973edc627ca5436b8d51f/includes/Api/ApiQueryLanguageinfo.php"
+    },
+    {
+      "bytes": 38363,
+      "ended_utc": "2026-12-01T16:26:41.332297+00:00",
+      "file": "ApiQuerySiteinfo.php",
+      "headers": {
+        "content-type": "text/plain; charset=utf-8",
+        "date": "Tue, 01 Dec 2026 16:26:41 GMT",
+        "etag": "W/\"51b4489ea278b29cfc9f8297cda6f19728849549bdbde737496fca7e634f9072\""
+      },
+      "sha256": "c940c5a88f83d8c18e2844ff5886095c34c8f9b5dc6db657e1963b1d9723d38f",
+      "source_path": "includes/Api/ApiQuerySiteinfo.php",
+      "started_utc": "2026-12-01T16:26:41.204476+00:00",
+      "status": 200,
+      "url": "https://raw.githubusercontent.com/wikimedia/mediawiki/0166e5e0b2b36580c0e973edc627ca5436b8d51f/includes/Api/ApiQuerySiteinfo.php"
+    },
+    {
+      "bytes": 13214,
+      "ended_utc": "2026-12-01T16:26:42.499426+00:00",
+      "file": "LanguageCode.php",
+      "headers": {
+        "content-type": "text/plain; charset=utf-8",
+        "date": "Tue, 01 Dec 2026 16:26:42 GMT",
+        "etag": "W/\"da4071ee8d5db1365cd6934504a3c15225bea276d8f2901a91cdd31893ee684b\""
+      },
+      "sha256": "17962f89468aa25369f126cc7a4edd8c074cb73497c8d4de77e8cbb04858d60d",
+      "source_path": "includes/Language/LanguageCode.php",
+      "started_utc": "2026-12-01T16:26:42.332584+00:00",
+      "status": 200,
+      "url": "https://raw.githubusercontent.com/wikimedia/mediawiki/0166e5e0b2b36580c0e973edc627ca5436b8d51f/includes/Language/LanguageCode.php"
+    },
+    {
+      "bytes": 28645,
+      "ended_utc": "2026-12-01T16:26:43.661573+00:00",
+      "file": "Names.php",
+      "headers": {
+        "content-type": "text/plain; charset=utf-8",
+        "date": "Tue, 01 Dec 2026 16:26:43 GMT",
+        "etag": "W/\"3aed969b353a6ab98074623f3aa0d8fe73d9c37c0e304c25dd2835a86bb16c89\""
+      },
+      "sha256": "0b0c62791924c139d7d476530c2ad9a58d053c0f34e1195595b0c2e43776b11f",
+      "source_path": "includes/Languages/Data/Names.php",
+      "started_utc": "2026-12-01T16:26:43.499678+00:00",
+      "status": 200,
+      "url": "https://raw.githubusercontent.com/wikimedia/mediawiki/0166e5e0b2b36580c0e973edc627ca5436b8d51f/includes/Languages/Data/Names.php"
+    },
+    {
+      "bytes": 9901,
+      "ended_utc": "2026-12-01T16:26:44.773961+00:00",
+      "file": "LanguageNameUtils.php",
+      "headers": {
+        "content-type": "text/plain; charset=utf-8",
+        "date": "Tue, 01 Dec 2026 16:26:44 GMT",
+        "etag": "W/\"6b4013f188471ab6e84dceef81db87e2543e601f2a603d4e09a91683d40dff4a\""
+      },
+      "sha256": "2dc72ee00d7df558f80ec4ef66c1b3665d006989ad63b26702c63372efa4252a",
+      "source_path": "includes/Language/LanguageNameUtils.php",
+      "started_utc": "2026-12-01T16:26:44.661834+00:00",
+      "status": 200,
+      "url": "https://raw.githubusercontent.com/wikimedia/mediawiki/0166e5e0b2b36580c0e973edc627ca5436b8d51f/includes/Language/LanguageNameUtils.php"
+    },
+    {
+      "bytes": 4057,
+      "ended_utc": "2026-12-01T16:26:46.061086+00:00",
+      "file": "LanguageFallback.php",
+      "headers": {
+        "content-type": "text/plain; charset=utf-8",
+        "date": "Tue, 01 Dec 2026 16:26:46 GMT",
+        "etag": "W/\"a38609651d1bc89b0dd370158060459f784e3a63ea8c7623d78ad3dffcbfdf52\""
+      },
+      "sha256": "ce6508ec338120c6d86f25681ec8f0a1f43ded08ac967507ba4c100aa497d4ed",
+      "source_path": "includes/Language/LanguageFallback.php",
+      "started_utc": "2026-12-01T16:26:45.774387+00:00",
+      "status": 200,
+      "url": "https://raw.githubusercontent.com/wikimedia/mediawiki/0166e5e0b2b36580c0e973edc627ca5436b8d51f/includes/Language/LanguageFallback.php"
+    },
+    {
+      "bytes": 46724,
+      "ended_utc": "2026-12-01T16:26:47.373658+00:00",
+      "file": "LocalisationCache.php",
+      "headers": {
+        "content-type": "text/plain; charset=utf-8",
+        "date": "Tue, 01 Dec 2026 16:26:47 GMT",
+        "etag": "W/\"ee6204f739f55f2c5dd7636de34830e1f8cf6e7175b28017e7e58db07246c2ef\""
+      },
+      "sha256": "b33f60a6e21a0550c59b7bc00a4d03803025f3eb99c242674a9672b03c12d459",
+      "source_path": "includes/Language/LocalisationCache.php",
+      "started_utc": "2026-12-01T16:26:47.061307+00:00",
+      "status": 200,
+      "url": "https://raw.githubusercontent.com/wikimedia/mediawiki/0166e5e0b2b36580c0e973edc627ca5436b8d51f/includes/Language/LocalisationCache.php"
+    }
+  ]
+}

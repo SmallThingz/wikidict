@@ -1,0 +1,150 @@
+{
+  "artifacts": {
+    "language-names.0001-01.raw.json": {
+      "sha256": "2a3bc3f392356bf7373d067fda92b90b8329612fc735000c6480a8e9d6ddcc88",
+      "size": 214337
+    },
+    "language-names.0001-01.receipt.json": {
+      "sha256": "db9094f06624a4b6376d3329554a6646ca5b9e7a847d75869ac5a13a1d5a7403",
+      "size": 478
+    },
+    "language-names.0001.request.json": {
+      "sha256": "6b6e199beaeace7eb132e94e91361cf9f501f182cc6b38ee42823d191b585ddf",
+      "size": 550
+    },
+    "language-names.namespace-registry.tsv": {
+      "sha256": "58c03ee3fb3576a76829bf8905184005495aa72fe085e03857471c5cb89fbf0c",
+      "size": 2119
+    },
+    "language-names.requested.json": {
+      "sha256": "96cf10f7634bf5e12cf262c1534bc9d8719fcdb47552d58b404104bdedc3e3df",
+      "size": 483
+    },
+    "language-names.source-ApiQueryLanguageinfo.php": {
+      "sha256": "3f37142b0d676c68b1cac50fd510ac039ff52de186388b92083428e445fe3e96",
+      "size": 8646
+    },
+    "language-names.source-ApiQuerySiteinfo.php": {
+      "sha256": "c940c5a88f83d8c18e2844ff5886095c34c8f9b5dc6db657e1963b1d9723d38f",
+      "size": 38363
+    },
+    "language-names.source-LanguageCode.php": {
+      "sha256": "17962f89468aa25369f126cc7a4edd8c074cb73497c8d4de77e8cbb04858d60d",
+      "size": 13214
+    },
+    "language-names.source-LanguageFallback.php": {
+      "sha256": "ce6508ec338120c6d86f25681ec8f0a1f43ded08ac967507ba4c100aa497d4ed",
+      "size": 4057
+    },
+    "language-names.source-LanguageLibrary.php": {
+      "sha256": "017462f0c5ae7a1ffefdd44839845dbeea1e11a4a637fc7db8b9ec99dbd3baeb",
+      "size": 14220
+    },
+    "language-names.source-LanguageNameUtils.php": {
+      "sha256": "2dc72ee00d7df558f80ec4ef66c1b3665d006989ad63b26702c63372efa4252a",
+      "size": 9901
+    },
+    "language-names.source-LocalisationCache.php": {
+      "sha256": "b33f60a6e21a0550c59b7bc00a4d03803025f3eb99c242674a9672b03c12d459",
+      "size": 46724
+    },
+    "language-names.source-Names.php": {
+      "sha256": "0b0c62791924c139d7d476530c2ad9a58d053c0f34e1195595b0c2e43776b11f",
+      "size": 28645
+    },
+    "language-names.source-cldr-Hooks.php": {
+      "sha256": "4fdbd86bfa8ecb8ca319ec7166c13cb4878cc742b96083fd3ffc678114b78cf9",
+      "size": 4398
+    },
+    "language-names.source-cldr-LanguageNames.php": {
+      "sha256": "b5d4eebe24ed03d81530a19223537838181010574652f19dfc1d2f2647b38f87",
+      "size": 5207
+    },
+    "language-names.source-cldr-commit.json": {
+      "sha256": "9c4caa3bb2af41254e9156e1ced072e255bfec3dbb876fdd340fa02828ea45d5",
+      "size": 1987
+    },
+    "language-names.source-cldr-en.json": {
+      "sha256": "8a08836983374f550f8ed96216aef7261c9ceae682781e89dd75b43556184bdc",
+      "size": 67265
+    },
+    "language-names.source-cldr-extension.json": {
+      "sha256": "feeab5e5e60c2c4ae3dc146386adea7ff8e1849b461773f54ae68f0087169c70",
+      "size": 934
+    },
+    "language-names.source-cldr-gd.json": {
+      "sha256": "beb57c8d9825d5cbfad09980317a755b1ecc93213ae537adfe8296dc2fb296d1",
+      "size": 25948
+    },
+    "language-names.source-cldr-source-receipts.json": {
+      "sha256": "bcb6d4f1bc986391254b5c416d2a855a7d0bb4f2495f8dddaba8d2cd84798d55",
+      "size": 5044
+    },
+    "language-names.source-cldr-tree.json": {
+      "sha256": "671b99a053ca971b195d22d0bce1ffb983d1fc3de2d9e2059c6b2acb8d681cda",
+      "size": 179141
+    },
+    "language-names.source-core-source-receipts.json": {
+      "sha256": "badae60429659eedd2a3679df0a25c2a62e2cea3d870d1501bbaf4d8e2569926",
+      "size": 5085
+    },
+    "language-names.source-mw.language.lua": {
+      "sha256": "f3623631bc6d5a33b936292ef40f8ad9028dded3466d4ecce701262a97ddbb83",
+      "size": 4399
+    },
+    "language-names.source-scribunto-source-receipts.json": {
+      "sha256": "08f3066cf9d72436a358ab3b147abe8e951a3f9433b8a3a26dee51c2a31427af",
+      "size": 1593
+    },
+    "language-names.tsv": {
+      "sha256": "f217712f1728259ef16eb4af50ad6d8ceb9bcb97a877c4fe8f73435b55331f15",
+      "size": 121402
+    }
+  },
+  "candidate_queries_complete": true,
+  "content_language": "gd",
+  "core": "0166e5e0b2b36580c0e973edc627ca5436b8d51f",
+  "corpus_query_closure_proven": false,
+  "date": "20261001",
+  "dependency_sha256": {
+    "download_wiktionaries.py": "8eb9944358350ad5d2b344b93a86ac04c151189714080981e299d790c99730b5",
+    "prepare_file_metadata.py": "cc8684fd9d0b8e38d4ccf53730cb0863249b2706132c474a2c5c42c0e738d802"
+  },
+  "direction_provenance": "current-api",
+  "direction_rows": 1524,
+  "direction_source_profile_scope": null,
+  "dump_date": null,
+  "generator_sha256": "dbc19a4387fc6e3c4e96550380f0187691acd0051cbc28866a70162e3d75cb26",
+  "header_version": 1,
+  "kind": "language-names",
+  "languages": [
+    "gd"
+  ],
+  "name_source_profile": "cldr-a37b-gd-en-core0166-v1",
+  "name_source_profile_scope": "immutable-public-source-profile-not-deployment-observation",
+  "namespace_registry_sha256": "58c03ee3fb3576a76829bf8905184005495aa72fe085e03857471c5cb89fbf0c",
+  "output_bytes": 121402,
+  "output_sha256": "f217712f1728259ef16eb4af50ad6d8ceb9bcb97a877c4fe8f73435b55331f15",
+  "profiles": {
+    "gd": {
+      "all": 1508,
+      "mw": 575,
+      "single": 1526
+    }
+  },
+  "requests": [
+    {
+      "accepted_receipt": "language-names.0001-01.receipt.json",
+      "request": "language-names.0001.request.json"
+    }
+  ],
+  "retrieved_utc": "2026-12-01T16:29:31.854944+00:00",
+  "rows": 5133,
+  "schema": "wikidict.language-names-capture.v2",
+  "scope": "explicit-display-mw-all-single-and-enumerated-directions",
+  "source_derived_directions": {},
+  "source_url": "https://gd.wiktionary.org/w/api.php",
+  "started_utc": "2026-12-01T16:29:31.377979+00:00",
+  "temporal_scope": "current-api-observation",
+  "wiki": "gdwiktionary"
+}

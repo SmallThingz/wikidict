@@ -1,0 +1,13 @@
+{
+  "content_language": "gd",
+  "core": "0166e5e0b2b36580c0e973edc627ca5436b8d51f",
+  "date": "20261001",
+  "languages": [
+    "gd"
+  ],
+  "name_source_profile": "cldr-a37b-gd-en-core0166-v1",
+  "name_source_profile_scope": "immutable-public-source-profile-not-deployment-observation",
+  "namespace_registry_sha256": "58c03ee3fb3576a76829bf8905184005495aa72fe085e03857471c5cb89fbf0c",
+  "scope": "explicit-display-mw-all-single-and-enumerated-directions",
+  "wiki": "gdwiktionary"
+}

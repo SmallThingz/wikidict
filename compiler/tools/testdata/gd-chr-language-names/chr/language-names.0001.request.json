@@ -1,0 +1,15 @@
+{
+  "query": {
+    "action": "query",
+    "format": "json",
+    "formatversion": "2",
+    "licode": "*",
+    "liprop": "code|name|dir|fallbacks",
+    "maxlag": "5",
+    "meta": "siteinfo|languageinfo",
+    "siinlanguagecode": "chr",
+    "siprop": "general|languages|extensions",
+    "uselang": "chr"
+  },
+  "url": "https://chr.wiktionary.org/w/api.php?action=query&format=json&formatversion=2&licode=%2A&liprop=code%7Cname%7Cdir%7Cfallbacks&maxlag=5&meta=siteinfo%7Clanguageinfo&siinlanguagecode=chr&siprop=general%7Clanguages%7Cextensions&uselang=chr"
+}
