@@ -6179,7 +6179,7 @@ pub const Book = struct {
                 for (roots[0..index]) |prior| if (prior.page_id == root.page_id or
                     (prior.namespace_id == root.namespace_id and equal(prior.title, root.title))) return invalid;
                 if (root.standalone_svg != null and !image_map_contract) return invalid;
-                out.* = try preparedTableRootAlloc(a, ns, root);
+                out.* = try prepareTableRoot(a, parent, ns, root, prepared[0..index]);
             }
             break :blk prepared;
         } else &.{};
@@ -21713,6 +21713,28 @@ fn sunStandaloneSvg(a: A, ns: *const namespaces.Registry, input: RawTableRoot) !
     };
 }
 fn preparedTableRootAlloc(a: A, ns: *const namespaces.Registry, input: RawTableRoot) !PreparedTableRoot {
+    return prepareTableRoot(a, a, ns, input, &.{});
+}
+
+fn tableRootScreenProfile(a: A, sources: []const profile.Source, prior: []const PreparedTableRoot) !*const profile.Profile {
+    // Each root has authenticated its own ordered head sources. Only the
+    // immutable CSS parse is reusable across those independent DOM proofs.
+    for (prior) |prepared| {
+        const styles = prepared.contexts[0].styles;
+        if (styles.retained_sources.len != sources.len) continue;
+        for (styles.retained_sources, sources) |held, source| {
+            if (held.byte_start != source.byte_start or held.unknown_applicability != source.unknown_applicability or
+                !equal(held.base_url, source.base_url) or !equal(held.css, source.css)) break;
+        } else return styles;
+    }
+    const styles = try a.create(profile.Profile);
+    styles.* = try profile.parseSourcesForTargetAlloc(a, sources, .screen);
+    return styles;
+}
+
+fn prepareTableRoot(a: A, scratch_parent: A, ns: *const namespaces.Registry, input: RawTableRoot,
+    prior: []const PreparedTableRoot) !PreparedTableRoot
+{
     try tableRootCurrentReceipt(a, ns, input);
     const outer = try observedOuterPrefix(a, input.response, true);
     const root_start = outer.root_start orelse return invalid;
@@ -21848,8 +21870,7 @@ fn preparedTableRootAlloc(a: A, ns: *const namespaces.Registry, input: RawTableR
     const selected_table: u32 = @intCast(at);
     graph[at] = .{ .tag = "table", .attributes = try tableDirectionCopiedAttributes(a, table.attributes), .parent = graph_parent,
         .known_no_previous_element_sibling = no_previous_table };
-    const styles = try a.create(profile.Profile);
-    styles.* = try profile.parseSourcesForTargetAlloc(a, root.sources, .screen);
+    const styles = try tableRootScreenProfile(a, root.sources, prior);
     const contexts = try a.alloc(profile.TableContainingDirectionContext, 1);
     contexts[0] = .{ .styles = styles, .nodes = graph, .root = root.root, .table = selected_table };
     const parent_container = if (parents.len == 1)
@@ -21857,7 +21878,7 @@ fn preparedTableRootAlloc(a: A, ns: *const namespaces.Registry, input: RawTableR
             parent_index, table_index, contexts[0], root.sources) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory, else => null,
             }) else null;
-    return .{ .cell_paint = tableRootCellPaintAlloc(a, ns, input, root.nodes, nodes.items, table_index, styles) catch |err| switch (err) { error.OutOfMemory => return err, else => null },
+    return .{ .cell_paint = tableRootCellPaintAlloc(a, scratch_parent, ns, input, root.nodes, nodes.items, table_index, styles) catch |err| switch (err) { error.OutOfMemory => return err, else => null },
         .input = input, .contexts = contexts, .standalone_svg = try sunStandaloneSvg(a, ns, input),
         .parent_container = parent_container, .parent = if (parents.len == 1) .{
         .start = @intFromPtr(parents[0].opening.ptr) - @intFromPtr(input.source.ptr),
@@ -37594,7 +37615,7 @@ fn rootCellColorSame(left: encoder.presentation_types.FigureColor, right: encode
 
 // Called only after the existing complete receipt and unique source/table/TH
 // signature joins. It retains actual body siblings; outer siblings stay unknown.
-fn tableRootCellPaintAlloc(a: A, ns: *const namespaces.Registry, input: RawTableRoot,
+fn tableRootCellPaintAlloc(retained: A, scratch_parent: A, ns: *const namespaces.Registry, input: RawTableRoot,
     ancestors: []const profile.ObservedStyleNode, nodes: []const ObservedSiblingNode,
     table: usize, screen: *const profile.Profile) !?TableRootCellPaint
 {
@@ -37604,6 +37625,11 @@ fn tableRootCellPaintAlloc(a: A, ns: *const namespaces.Registry, input: RawTable
     if (!nodes[row].tag.is("tr")) return null;
     const header = nodes[row].first_child orelse return null;
     if (!nodes[header].tag.is("th") or nodes[header].first_child != null) return null;
+    // The DOM projections, print rules and intermediate cascade values are
+    // needed only until this header's three colors have been resolved.
+    var scratch = std.heap.ArenaAllocator.init(scratch_parent);
+    defer scratch.deinit();
+    const a = scratch.allocator();
     const graph = (try observedArticleStyleNodes(a, ancestors, nodes)) orelse return null;
     const schemes = (try selectedArticleSchemeNodes(a, input.response, ns.wiki, graph)) orelse return null;
     const root: u32 = @intCast(ancestors.len-1);
@@ -37645,7 +37671,7 @@ fn tableRootCellPaintAlloc(a: A, ns: *const namespaces.Registry, input: RawTable
     const daylight = day.value orelse return null;
     const night_rgb = std.fmt.parseInt(u24, (night.value orelse return null)[1..], 16) catch return null;
     const print_rgb = std.fmt.parseInt(u24, (printed.value orelse return null)[1..], 16) catch return null;
-    return .{ .start = range.start, .end = range.end, .paint = .{ .day = try a.dupe(u8, daylight),
+    return .{ .start = range.start, .end = range.end, .paint = .{ .day = try retained.dupe(u8, daylight),
         .alternatives = .init(if (rootCellColorSame(day, night)) null else night_rgb,
             if (rootCellColorSame(day, printed)) null else print_rgb) } };
 }
