@@ -16,7 +16,7 @@ internal data class NativeInlineBoxEdges(val top: Float, val right: Float, val b
 }
 
 /** A null color means the declaring owner's current color, including its actual action state. */
-internal data class NativeInlineBoxBorder(val width: Float, val color: Int?, val dotted: Boolean = false) {
+internal data class NativeInlineBoxBorder(val width: Float, val color: Int?, val dotted: Boolean = false, val dashed: Boolean = false) {
     init { nativeInlineBoxCoordinates(width); require(width >= 0f) }
 }
 internal data class NativeInlineBoxBorders(val top: NativeInlineBoxBorder, val right: NativeInlineBoxBorder,

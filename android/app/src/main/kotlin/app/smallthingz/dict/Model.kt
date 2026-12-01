@@ -42,7 +42,7 @@ data class Span(
     internal val isQualifiedCitationBacklink: Boolean get() = citationBacklinkWitness != null
     init {
         inlineStyle?.darkForeground?.let { dark ->
-            require(kind == "text" && text.isNotEmpty() && foreground != null &&
+            require((kind == "text" && text.isNotEmpty() || audioControl?.iconOnly == true) && foreground != null &&
                 canonicalColorArgb(foreground) != null && foreground != dark && image == null && ruby == null &&
                 inlinePaddingGroup == null && inlineActionGroup == null && inlineBoxGroup == null && clippedAbsolute == null) {
                 "Conditional foreground requires one original text leaf and distinct day and night colors"
@@ -115,11 +115,11 @@ data class Span(
         inlineStyle?.let { policy ->
             require(image == null && when (kind) {
                 "text" -> target.isEmpty() && (text.isNotEmpty() || policy.lineHeight != null || ruby != null || inlinePaddingGroup != null || inlineBoxGroup != null || clippedAbsolute != null)
-                "link", "external_link" -> (target.isNotEmpty() || citationLocal) && (text.isNotEmpty() || inlinePaddingGroup != null || inlineActionGroup != null || inlineBoxGroup != null || clippedAbsolute != null)
+                "link", "external_link" -> (target.isNotEmpty() || citationLocal) && (text.isNotEmpty() || audioControl?.iconOnly == true || inlinePaddingGroup != null || inlineActionGroup != null || inlineBoxGroup != null || clippedAbsolute != null)
                 else -> false
             }) { "Inline effects require an ordinary text owner or an empty line-height strut" }
-            require(policy.cursor == null || text.isNotEmpty() || ruby != null || inlinePaddingGroup != null || inlineActionGroup != null || inlineBoxGroup != null || clippedAbsolute != null) { "Empty inline struts cannot own a cursor" }
-            require(policy.wrap == null || text.isNotEmpty() || ruby != null || inlinePaddingGroup != null || inlineActionGroup != null || inlineBoxGroup != null || clippedAbsolute != null) { "Empty inline struts cannot own wrapping" }
+            require(policy.cursor == null || text.isNotEmpty() || audioControl?.iconOnly == true || ruby != null || inlinePaddingGroup != null || inlineActionGroup != null || inlineBoxGroup != null || clippedAbsolute != null) { "Empty inline struts cannot own a cursor" }
+            require(policy.wrap == null || text.isNotEmpty() || audioControl?.iconOnly == true || ruby != null || inlinePaddingGroup != null || inlineActionGroup != null || inlineBoxGroup != null || clippedAbsolute != null) { "Empty inline struts cannot own wrapping" }
             require(fontScale == null || fontScale.isFinite() && fontScale >= 0f) { "Invalid inline owner font scale" }
             require(!policy.fontNormalized || fontScale != null && fontScaleBasis != FontScaleBasis.Context) {
                 "Normalized inline font requires an explicit non-context scale"
@@ -206,8 +206,9 @@ data class AudioControlFocusPaint(val mode: AudioControlFocusMode, val color: Fi
 }
 enum class AudioControlPresentation { Transport, PhonosButton }
 data class AudioControl(val width: StyleWidth? = null, val height: StyleLength? = null,
-    val focus: AudioControlFocusPaint? = null, val presentation: AudioControlPresentation = AudioControlPresentation.Transport) {
+    val focus: AudioControlFocusPaint? = null, val presentation: AudioControlPresentation = AudioControlPresentation.Transport, val iconOnly: Boolean = false) {
     init {
+        require(!iconOnly || presentation == AudioControlPresentation.PhonosButton) { "Icon-only audio requires Phonos" }
         require(presentation != AudioControlPresentation.PhonosButton || width == null && height == null) {
             "Compact Phonos buttons require intrinsic sizing"
         }
@@ -219,7 +220,8 @@ data class AudioControl(val width: StyleWidth? = null, val height: StyleLength? 
 internal val Span.isPhonosButton: Boolean get() = audioControl?.presentation == AudioControlPresentation.PhonosButton
 
 private fun validAudioControlOwner(span: Span): Boolean {
-    if (span.isPhonosButton && (span.text.isEmpty() || span.tooltip.isNullOrEmpty())) return false
+    if (span.isPhonosButton && (span.tooltip.isNullOrEmpty() ||
+            if (span.audioControl?.iconOnly == true) span.text.isNotEmpty() else span.text.isEmpty())) return false
     if (span.kind != "link" || !span.target.startsWith("File:") || span.target.length == 5 ||
         span.trail.isNotEmpty() || span.targetFragment != null || span.image != null || span.ruby != null ||
         span.inlinePaddingGroup != null || span.inlineActionGroup != null || span.inlineBoxGroup != null ||
@@ -314,6 +316,7 @@ sealed interface InlineBoxBorderEdge {
     data object Hidden : InlineBoxBorderEdge
     data class Solid(val width: StyleLength, val color: InlineBoxColor) : InlineBoxBorderEdge
     data class Dotted(val width: StyleLength, val color: InlineBoxColor) : InlineBoxBorderEdge
+    data class Dashed(val width: StyleLength, val color: InlineBoxColor) : InlineBoxBorderEdge
 }
 data class InlineBoxBorderEdges(val top: InlineBoxBorderEdge, val right: InlineBoxBorderEdge,
     val bottom: InlineBoxBorderEdge, val left: InlineBoxBorderEdge)
@@ -485,9 +488,9 @@ data class InlineBoxGroup(val padding: StyleEdges, val border: InlineBoxBorderEd
     val overlays: List<InlineBoxOverlay> = emptyList(), val spans: List<Span>, val radius: StyleWidth? = null,
     val atomicLayout: InlineBoxAtomicLayout? = null, val atomicAutoLayout: InlineBoxAtomicAutoLayout? = null,
     val intrinsicLinesLayout: InlineBoxIntrinsicLinesLayout? = null,
-    val verticalAlign: InlineBoxGroupVerticalAlign? = null) {
+    val verticalAlign: InlineBoxGroupVerticalAlign? = null, val atomic: AtomicInlineBox? = null) {
     internal val isEmptyTopEdge: Boolean get() = spans.isEmpty() && overlays.isEmpty() && radius == null &&
-        atomicLayout == null && atomicAutoLayout == null && intrinsicLinesLayout == null && verticalAlign == null &&
+        atomicLayout == null && atomicAutoLayout == null && intrinsicLinesLayout == null && verticalAlign == null && atomic == null &&
         listOf(padding.top, padding.right, padding.bottom, padding.left).all { it.value == 0f } &&
         border.top == InlineBoxBorderEdge.Solid(StyleLength(StyleLengthUnit.Px, 1f), InlineBoxColor.CurrentColor) &&
         listOf(border.right, border.bottom, border.left).all { it == InlineBoxBorderEdge.None }
@@ -1566,7 +1569,7 @@ private fun hasAtomicOrOverlayContent(values: List<Span>): Boolean {
         if (seen.put(span, true) != null) continue
         val box = span.inlineBoxGroup
         if (box != null) {
-            if (box.atomicLayout != null || box.atomicAutoLayout != null || box.intrinsicLinesLayout != null ||
+            if (box.atomic != null || box.atomicLayout != null || box.atomicAutoLayout != null || box.intrinsicLinesLayout != null ||
                 box.overlays.any { it.content != null }) return true
             work.addLast(box.spans.iterator())
         }
@@ -1660,7 +1663,7 @@ internal class PresentationSpanVisitor(private val visit: (List<Span>, Boolean) 
     }
     private fun spanList(value: List<Span>, preformatted: Boolean, contentDepth: Int,
         display: Boolean, rubyChild: Boolean, gap: Boolean = false, actionOwner: Span? = null, boxChild: Boolean = false,
-        citationBacklink: Boolean = false, clippedChild: Boolean = false) {
+        citationBacklink: Boolean = false, clippedChild: Boolean = false, atomicChild: Boolean = false) {
         charge(value.size)
         for (span in value) {
             citation(span, citationBacklink)
@@ -1668,10 +1671,11 @@ internal class PresentationSpanVisitor(private val visit: (List<Span>, Boolean) 
                 "Clipped absolute inline cannot nest in a structural inline owner"
             }
             require(span.inlineBoxGroup?.let { it.atomicLayout == null && it.atomicAutoLayout == null &&
-                it.intrinsicLinesLayout == null } != false ||
+                it.intrinsicLinesLayout == null && it.atomic == null } != false ||
                 !rubyChild && !boxChild && !clippedChild && actionOwner == null) {
                 "Atomic inline box cannot nest in another structural inline owner"
             }
+            require(span.audioControl?.iconOnly != true || atomicChild) { "Icon-only audio requires its atomic box" }
             if (clippedChild) require(validClippedAbsoluteChild(span)) { "Invalid clipped absolute inline child" }
             if (rubyChild) require(if (gap) validRubyChild(span) else validRubyBodyChild(span)) {
                 "Invalid ruby child for its body or gap context"
@@ -1723,8 +1727,20 @@ internal class PresentationSpanVisitor(private val visit: (List<Span>, Boolean) 
     }
     fun inlineBoxGroup(value: InlineBoxGroup, contentDepth: Int = 0, actionOwner: Span? = null,
         strictBody: Boolean = false, owner: Span? = null) {
-        require(listOf(value.atomicLayout, value.atomicAutoLayout, value.intrinsicLinesLayout).count { it != null } <= 1) {
+        require(listOf(value.atomicLayout, value.atomicAutoLayout, value.intrinsicLinesLayout, value.atomic).count { it != null } <= 1) {
             "Inline box atomic variants are exclusive"
+        }
+        value.atomic?.let {
+            require(!strictBody && actionOwner == null && value.verticalAlign == null && value.overlays.isEmpty() &&
+                value.spans.size == 2 && value.spans.all(::validAtomicActionChild)) { "Invalid atomic action box" }
+            val audio = value.spans[0]; val credit = value.spans[1]
+            require(audio.audioControl?.iconOnly == true && credit.kind == "external_link" && credit.superscript &&
+                credit.text.isNotEmpty() && validPhonosCreditDestination(credit.target, credit.tooltip)) {
+                "Atomic action box requires its audio action and source credit"
+            }
+            if (owner != null) require(owner.kind == "text" && owner.target.isEmpty() && owner.tooltip == null) {
+                "Atomic action box cannot own its children's actions"
+            }
         }
         if (value.verticalAlign != null) {
             val edge = value.border.top as? InlineBoxBorderEdge.Dotted
@@ -1787,8 +1803,8 @@ internal class PresentationSpanVisitor(private val visit: (List<Span>, Boolean) 
             actualTextLeaves = beforeOverlay
         }
         val before = actualTextLeaves
-        spanList(value.spans, false, depth, display = false, rubyChild = strictBody, boxChild = true,
-            actionOwner = actionOwner)
+        spanList(value.spans, false, depth, display = false, rubyChild = strictBody, boxChild = value.atomic == null,
+            actionOwner = actionOwner, atomicChild = value.atomic != null)
         require(actualTextLeaves != before || value.isEmptyTopEdge) { "Inline box requires actual child text or an empty top edge" }
     }
     fun inlinePaddingGroup(value: InlinePaddingGroup, contentDepth: Int = 0, actionOwner: Span? = null) {

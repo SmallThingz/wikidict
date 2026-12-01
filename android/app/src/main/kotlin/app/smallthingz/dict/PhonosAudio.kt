@@ -71,16 +71,16 @@ internal fun PhonosPlaybackButton(source: Span, style: TextStyle, enabled: Boole
     val hovered by interactions.collectIsHoveredAsState()
     val focused by interactions.collectIsFocusedAsState()
     val density = LocalDensity.current
-    val sourceStyle = styledTextAnnotation(listOf(source.copy(kind = "text", target = "", classes = "", audioControl = null,
+    val sourceStyle = styledTextAnnotation(listOf(source.copy(kind = "text", text = if (control.iconOnly) " " else source.text, target = "", classes = "", audioControl = null,
         tooltip = null)), FontWeight.Normal, style) {}
     val em = sourceStyle.spanStyles.firstOrNull { it.item.fontSize.isSp }?.item?.fontSize ?: style.fontSize
     val icon = with(density) { em.toDp() }
-    val iconWidth = with(density) { (icon + 2.dp).toSp() }
+    val iconWidth = with(density) { (if (control.iconOnly) icon else icon + 2.dp).toSp() }
     val text = buildAnnotatedString {
         appendInlineContent("volume", "\uFFFC")
-        append(sourceStyle)
+        if (!control.iconOnly) append(sourceStyle)
     }
-    val foreground = canonicalColorArgb(source.foreground)?.let { Color(it.toInt()) } ?: LocalContentColor.current
+    val foreground = canonicalColorArgb(if (LocalReaderDarkTheme.current) source.inlineStyle?.darkForeground ?: source.foreground else source.foreground)?.let { Color(it.toInt()) } ?: LocalContentColor.current
     val theme = MaterialTheme.colorScheme
     val focusColor = (control.focus?.color as? FigureColor.Rgb)?.value?.let(::canonicalColorArgb)?.let { Color(it.toInt()) }
         ?: theme.primary

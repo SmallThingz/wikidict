@@ -510,7 +510,7 @@ internal class NativeInlineBoxBorderPaint(box: RectF, borders: NativeInlineBoxBo
             }
             val envelope = NativeFloatBounds(minOf(x0, x1, x2, x3), minOf(y0, y1, y2, y3),
                 maxOf(x0, x1, x2, x3), maxOf(y0, y1, y2, y3))
-            prepared += Side(border, path, envelope, if (border.dotted) segment() else null)
+            prepared += Side(border, path, envelope, if (border.dotted || border.dashed) segment() else null)
         }
         side(borders.top, left, top, right, top, innerRight, innerTop, innerLeft, innerTop) {
             val y = center(top, innerTop, borders.top)
@@ -545,7 +545,13 @@ internal class NativeInlineBoxBorderPaint(box: RectF, borders: NativeInlineBoxBo
                 val checkpoint = canvas.save()
                 try {
                     canvas.clipPath(side.path)
-                    paintNativeTableBorder(canvas, dotted, value)
+                    if (side.border.dashed) {
+                        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            this.color = value; style = Paint.Style.STROKE; strokeWidth = side.border.width
+                            pathEffect = android.graphics.DashPathEffect(floatArrayOf(3f * strokeWidth, 3f * strokeWidth), 0f)
+                        }
+                        canvas.drawLine(dotted.x1, dotted.y1, dotted.x2, dotted.y2, stroke)
+                    } else paintNativeTableBorder(canvas, dotted, value)
                 } finally { canvas.restoreToCount(checkpoint) }
             }
         }

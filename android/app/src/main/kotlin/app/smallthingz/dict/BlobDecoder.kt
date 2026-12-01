@@ -28,7 +28,7 @@ object BlobDecoder {
         val ownerGeometryFlags = if (cellForegroundHeader || principalHeader) r.u32().also {
             // Retain the implemented lower-word union; held Figure capabilities stay unknown.
             // Bits 30 and 31 carry heading destinations and caption disclosures.
-            require(principalHeader || it and 0xc07f0000L != 0L && it and 0xc07ff3ffL == it &&
+            require(principalHeader || it and 0xc47f0000L != 0L && it and 0xc47ff3ffL == it &&
                 (it and 0x4a0000L == 0L || it and 4L != 0L) &&
                 (it and 32768L == 0L || it and 16384L != 0L && it and 1L != 0L)) {
                 "Invalid wide presentation feature flags"
@@ -51,6 +51,8 @@ object BlobDecoder {
         r.ownerGeometry = ownerGeometry
         r.tableCaptionDisclosures = cellForegroundHeader && ownerGeometryFlags and Int.MIN_VALUE != 0
         r.cellForegrounds = ownerGeometryFlags and 0x10000 != 0
+        r.atomicInlineBoxes = ownerGeometryFlags and 0x04000000 != 0
+        require(!r.atomicInlineBoxes || ownerGeometryFlags and 8196 == 8196) { "Atomic boxes require box and audio capabilities" }
         r.atomicAutoLayouts = ownerGeometryFlags and 0x20000 != 0
         r.rubyAnnotationMargins = ownerGeometryFlags and 0x40000 != 0
         r.intrinsicLinesLayouts = ownerGeometryFlags and 0x80000 != 0
@@ -236,6 +238,7 @@ object BlobDecoder {
         }
         require(r.citationNavigation == r.hasCitationNavigation) { "Citation feature does not match payload" }
         require(r.cellForegrounds == r.hasCellForeground) { "Cell foreground feature does not match payload" }
+        require(r.atomicInlineBoxes == r.hasAtomicInlineBox) { "Atomic action box feature does not match payload" }
         require(r.atomicAutoLayouts == r.hasAtomicAutoLayout) { "Automatic inline box feature does not match payload" }
         require(r.rubyAnnotationMargins == r.hasRubyAnnotationMargins) { "Ruby annotation margins feature does not match payload" }
         require(r.intrinsicLinesLayouts == r.hasIntrinsicLinesLayout) { "Intrinsic inline lines feature does not match payload" }
@@ -296,6 +299,10 @@ object BlobDecoder {
         var hasTableMinimumWidth = false
         var columnLayouts = false
         var hasColumnLayout = false
+        var atomicInlineBoxes = false
+        var hasAtomicInlineBox = false
+        var inAtomicInlineBox = false
+        var inlineBoxDepth = 0
         var audioControls = false
         var hasAudioControl = false
         var containerOwnerFonts = false
@@ -470,7 +477,7 @@ object BlobDecoder {
             require(remainingItems > 0 && buffer.remaining() >= 1) { "Audio control is truncated or exceeds the item budget" }
             remainingItems--
             val fields = byte()
-            require(fields and 15 == fields) { "Unknown audio control fields" }
+            require(fields and (if (atomicInlineBoxes && inAtomicInlineBox) 31 else 15) == fields) { "Unknown audio control fields" }
             val width = if (fields and 1 != 0) StyleWidth(StyleWidthUnit.entries.getOrNull(byte())
                 ?: error("Unknown audio width unit"), buffer.float) else null
             val height = if (fields and 2 != 0) styleLength() else null
@@ -482,7 +489,7 @@ object BlobDecoder {
             } else null
             hasAudioControl = true
             return AudioControl(width, height, focus, if (fields and 8 != 0) AudioControlPresentation.PhonosButton
-                else AudioControlPresentation.Transport)
+                else AudioControlPresentation.Transport, iconOnly = fields and 16 != 0)
         }
         private fun citationMarker(): CitationMarker {
             require(remainingItems > 0) { "Citation marker exceeds the presentation budget" }
@@ -537,6 +544,7 @@ object BlobDecoder {
             1 -> InlineBoxBorderEdge.Hidden
             2 -> InlineBoxBorderEdge.Solid(styleLength(), inlineBoxColor())
             3 -> InlineBoxBorderEdge.Dotted(styleLength(), inlineBoxColor())
+            4 -> InlineBoxBorderEdge.Dashed(styleLength(), inlineBoxColor())
             else -> error("Unknown inline box border")
         }
         private fun inlineBoxBorders() = InlineBoxBorderEdges(inlineBoxBorderEdge(), inlineBoxBorderEdge(),
@@ -633,6 +641,12 @@ object BlobDecoder {
             InlineBoxOverlayContent(boundary, font, height, align, spans())
         }
         private fun inlineBoxGroup(radiusDeclared: Boolean, atomicDeclared: Boolean): InlineBoxGroup = content {
+            val actionAtomic = atomicInlineBoxes && presence()
+            require(!actionAtomic || !atomicDeclared && audioControls && inlineBoxDepth == 0) { "Invalid atomic box context" }
+            val previousAtomic = inAtomicInlineBox
+            inAtomicInlineBox = actionAtomic
+            inlineBoxDepth++
+            try {
             val verticalAlign = if (inlineBoxBottomAlignment) when (byte()) {
                 0 -> null
                 1 -> InlineBoxGroupVerticalAlign.Bottom.also { hasInlineBoxBottomAlignment = true }
@@ -666,6 +680,15 @@ object BlobDecoder {
                 require(buffer.remaining() >= 4) { "Truncated inline box radius" }
                 StyleWidth(unit, buffer.float)
             } else null
+            val actionBox = if (actionAtomic) {
+                val fields = byte()
+                require(fields and 7 == fields) { "Unknown atomic action box fields" }
+                val shadow = if (fields and 1 != 0) AtomicInlineBoxShadow(buffer.float, buffer.float,
+                    buffer.float, buffer.float, buffer.float, string()) else null
+                val align = if (fields and 2 != 0) InlineBoxOverlayTextAlign.entries.getOrNull(byte())
+                    ?: error("Unknown atomic action box alignment") else null
+                AtomicInlineBox(fields and 4 != 0, align, shadow).also { hasAtomicInlineBox = true }
+            } else null
             var atomic: InlineBoxAtomicLayout? = null
             var automatic: InlineBoxAtomicAutoLayout? = null
             var intrinsic: InlineBoxIntrinsicLinesLayout? = null
@@ -678,7 +701,8 @@ object BlobDecoder {
                 }
             }
             InlineBoxGroup(padding, border, overlays, children, radius, atomic, automatic, intrinsic,
-                verticalAlign = verticalAlign).also { hasInlineBoxGroup = true }
+                verticalAlign = verticalAlign, atomic = actionBox).also { hasInlineBoxGroup = true }
+            } finally { inAtomicInlineBox = previousAtomic; inlineBoxDepth-- }
         }
         fun bodyTypography(directions: Boolean): BodyTypography {
             require(remainingItems > 0) { "Body typography exceeds the presentation budget" }
