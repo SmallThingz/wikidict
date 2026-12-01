@@ -17,6 +17,7 @@
 #include <QSlider>
 #include "CompiledContent.hpp"
 #include "CompiledDisclosureHost.hpp"
+#include "CompiledInputBoxHost.hpp"
 #include "ReferenceRendering.hpp"
 #include "LogicalFlow.hpp"
 #include "FlowConstruction.hpp"
@@ -4200,6 +4201,205 @@ private slots:
             QCOMPARE(clipped.block().blockFormat(),storedBlock);
             QCOMPARE(document.defaultTextOption().textDirection(),sample.document);
         }
+    }
+
+    void readerPageCreationTypedContractAndRefusals()
+    {
+        // Semantic fields observed in TI p1634/r9392 authority95 (e049f249...),
+        // also present in the older Web fixture (36a80b03...). This is a typed
+        // client fixture, not a new Worker/FFI capture or a whole-page oracle.
+        const QJsonObject control{{"action_url","https://ti.wiktionary.org/w/index.php"},
+            {"button_label",QStringLiteral("ገጽ ፍጠር")},{"size_chars",50},
+            {"direction","ltr"},{"required",true},{"placeholder",""}};
+        const QJsonObject span{{"kind","text"},{"text",""},{"trail",""},{"target",""},{"inputbox_create",control}};
+        const auto original = QJsonDocument(span).toJson(QJsonDocument::Compact);
+        QCOMPARE(CompiledInputBox::validate(span,"ti.wiktionary.org"),control);
+        const auto paragraph = [](const QJsonObject &s) {
+            return QJsonObject{{"kind","paragraph"},{"depth",0},{"spans",QJsonArray{s}}};
+        };
+        const QJsonObject cell{{"blocks",QJsonArray{paragraph(span)}}};
+        const QJsonObject row{{"cells",QJsonArray{cell}}};
+        const QJsonObject table{{"rows",QJsonArray{row}}};
+        CompiledInputBox::validateTree(QJsonObject{{"table",table}},"ti.wiktionary.org");
+        QVERIFY_EXCEPTION_THROWN(CompiledInputBox::validate(span,"en.wiktionary.org"),DictApiError);
+        const QList<QPair<QString,QJsonValue>> badFields{
+            {"action_url","http://ti.wiktionary.org/w/index.php"},
+            {"action_url","https://TI.wiktionary.org/w/index.php"},
+            {"action_url","https://ti.wiktionary.org/w/index.php?action=submit"},
+            {"action_url","https://ti.wiktionary.org/w/index.php#edit"},
+            {"action_url","https://ti.wiktionary.org.example.test/w/index.php"},
+            {"action_url","https://ti.wiktionary.org/w/index.php\n"},
+            {"size_chars",0},{"size_chars",257},{"size_chars",1.5},{"size_chars",true},
+            {"required",1},{"required",QJsonValue(QJsonValue::Null)},
+            {"button_label",""},{"button_label","<create>"},{"button_label","line\nfeed"},
+            {"button_label",QString(513,QChar('x'))},{"title_label",""},
+            {"placeholder",QString(172,QChar(0x1200))},{"placeholder",true},
+            {"background","#FFF"},{"background","#00112233"},{"direction","LTR"},
+            {"button_label",QString(QChar(0xd800))},{"unknown",true}};
+        for (const auto &change : badFields) {
+            auto bad = span; auto value = control; value.insert(change.first,change.second); bad.insert("inputbox_create",value);
+            const auto before = QJsonDocument(bad).toJson(QJsonDocument::Compact);
+            QVERIFY_EXCEPTION_THROWN(CompiledInputBox::validate(bad),DictApiError);
+            QCOMPARE(QJsonDocument(bad).toJson(QJsonDocument::Compact),before);
+        }
+        for (const auto &change : QList<QPair<QString,QJsonValue>>{
+                {"text","hidden"},{"kind","link"},{"target","Other"},{"trail"," "},{"bold",true},
+                {"role","poem"},{"font_scale",1},{"font_scale_basis","normal_body"},
+                {"tooltip","help"},{"image",QJsonObject{}},{"audio_control",QJsonObject{}},
+                {"inline_style",QJsonObject{}},{"clipped_absolute",QJsonObject{}}}) {
+            auto bad = span; bad.insert(change.first,change.second);
+            QVERIFY_EXCEPTION_THROWN(CompiledInputBox::validate(bad),DictApiError);
+        }
+        for (const auto key : {"ruby","inline_padding_group","inline_action_group","inline_box_group","clipped_absolute"}) {
+            const QJsonObject nested{{key,QJsonObject{{"spans",QJsonArray{span}}}}};
+            QVERIFY_EXCEPTION_THROWN(CompiledInputBox::validateTree(nested),DictApiError);
+        }
+        MainWindow window{QString()};
+        const QJsonObject inert{{"kind","text"},{"text",""}};
+        auto absent = inert; absent.insert("inputbox_create",QJsonValue(QJsonValue::Null));
+        QVERIFY(window.blockHtml(paragraph(inert)).isEmpty());
+        QVERIFY(window.blockHtml(paragraph(absent)).isEmpty());
+        auto malformed = span; malformed.insert("inputbox_create",true);
+        QVERIFY_EXCEPTION_THROWN(window.blockHtml(paragraph(malformed)),DictApiError);
+        QCOMPARE(QJsonDocument(span).toJson(QJsonDocument::Compact),original);
+    }
+
+    void readerPageCreationNativeTitleAndGetActions()
+    {
+        MainWindow window{QString()}; window.resize(1000,720); window.show(); window.activateWindow();
+        QTRY_VERIFY_WITH_TIMEOUT(!window.loading_,120000);
+        ExternalUrlReceiver receiver; QDesktopServices::setUrlHandler("https",&receiver,"capture");
+        const auto restore = qScopeGuard([] { QDesktopServices::unsetUrlHandler("https"); });
+        const QJsonObject control{{"action_url","https://ti.wiktionary.org/w/index.php"},
+            {"button_label",QStringLiteral("ገጽ ፍጠር")},{"size_chars",50},
+            {"direction","ltr"},{"required",true},{"placeholder",""}};
+        const QJsonObject span{{"kind","text"},{"text",""},{"trail",""},{"target",""},{"inputbox_create",control}};
+        const auto paragraph = [](const QJsonArray &spans) {
+            return QJsonObject{{"kind","paragraph"},{"depth",0},{"spans",spans}};
+        };
+        const QJsonObject before{{"kind","text"},{"text","Before "}};
+        const QJsonObject link{{"kind","link"},{"text","Neighbor"},{"target","UnchangedTarget"}};
+        const auto form = paragraph(QJsonArray{span});
+        const auto table = [&](bool ordered) {
+            QJsonObject cell{{"header",false},{"rowspan",1},{"colspan",1},
+                {"spans",ordered ? QJsonArray{} : QJsonArray{span}}};
+            if (ordered) cell.insert("blocks",QJsonArray{form});
+            return QJsonObject{{"kind","table"},{"table",QJsonObject{{"caption",QJsonArray{}},
+                {"rows",QJsonArray{QJsonObject{{"cells",QJsonArray{cell}}}}}}}};
+        };
+        const QString entered = QStringLiteral("漢 &title=Other#part +%?");
+        // Independent literal oracle; no call to the URL constructor under test.
+        const QByteArray expected("https://ti.wiktionary.org/w/index.php?action=edit&title=%E6%BC%A2+%26title%3DOther%23part+%2B%25%3F&create=%E1%8C%88%E1%8C%BD+%E1%8D%8D%E1%8C%A0%E1%88%AD");
+        const QList<QJsonArray> routes{
+            QJsonArray{paragraph(QJsonArray{before,span,link})},
+            QJsonArray{paragraph(QJsonArray{before}),form,paragraph(QJsonArray{link})},
+            QJsonArray{table(false),paragraph(QJsonArray{link})},
+            QJsonArray{table(true),paragraph(QJsonArray{link})}};
+        for (const auto &blocks : routes) {
+            const auto source = QJsonDocument(blocks).toJson(QJsonDocument::Compact);
+            QVERIFY(composeReadingBlocks(window,blocks));
+            QVERIFY(window.readingInputBoxes_ && window.readingInputBoxes_->current());
+            const auto entryBefore = QJsonDocument(window.currentEntry_).toJson(QJsonDocument::Compact);
+            QCOMPARE(window.readingInputBoxes_->occurrences.size(),1);
+            const auto row = window.readingInputBoxes_->occurrences[0];
+            const QPointer<CompiledInputBox::Form> widget(row.widget); QVERIFY(widget);
+            QTRY_VERIFY_WITH_TIMEOUT(widget->isVisible() && widget->isEnabled(),5000);
+            QCOMPARE(widget->title->accessibleName(),QStringLiteral("ገጽ ፍጠር"));
+            QCOMPARE(widget->title->layoutDirection(),Qt::LeftToRight);
+            QCOMPARE(widget->title->property("sizeChars").toInt(),50);
+            QCOMPARE(widget->title->placeholderText(),QString());
+            auto *accessible = QAccessible::queryAccessibleInterface(widget->title);
+            QVERIFY(accessible && accessible->textInterface() && accessible->editableTextInterface());
+            QVERIFY(accessible->state().editable && !accessible->state().readOnly);
+            const int opened = receiver.opened.size();
+            widget->title->setFocus(); QTest::keyClick(widget->title,Qt::Key_Return);
+            QCOMPARE(receiver.opened.size(),opened); QVERIFY(widget->title->property("valueMissing").toBool());
+            QVERIFY(widget->title->hasFocus()); QVERIFY(!widget->title->accessibleDescription().isEmpty());
+            QTest::mouseClick(widget->create,Qt::LeftButton);
+            QCOMPARE(receiver.opened.size(),opened); QVERIFY(widget->title->hasFocus());
+            widget->title->setText(entered);
+            QVERIFY(!widget->title->property("valueMissing").toBool());
+            QCOMPARE(accessible->text(QAccessible::Value),entered);
+            QTest::keyClick(widget->title,Qt::Key_Return);
+            QCOMPARE(receiver.opened.size(),opened+1); QCOMPARE(receiver.opened.last().toEncoded(),expected);
+            QTest::mouseClick(widget->create,Qt::LeftButton);
+            QCOMPARE(receiver.opened.size(),opened+2); QCOMPARE(receiver.opened.last().toEncoded(),expected);
+            widget->title->setFocus(); QTest::keyClick(widget->title,Qt::Key_Tab);
+            QVERIFY(widget->create->hasFocus());
+            QTest::keyClick(widget->create,Qt::Key_Backtab); QVERIFY(widget->title->hasFocus());
+            const auto neighbor = window.reading_->document()->find(QStringLiteral("Neighbor"));
+            QVERIFY(!neighbor.isNull()); QCOMPARE(neighbor.charFormat().anchorHref(),QStringLiteral("dict:UnchangedTarget"));
+            const auto count = window.reading_->document()->characterCount();
+            const auto raw = window.reading_->document()->toRawText();
+            for (const int width : {320,640,320}) {
+                window.reading_->setFixedWidth(width);
+                QTRY_VERIFY_WITH_TIMEOUT(window.readingInputBoxes_->current()
+                    && window.readingInputBoxes_->allocatedWidth() == window.readingInputBoxes_->availableWidth()
+                    && widget && widget->width() <= window.readingInputBoxes_->availableWidth(),5000);
+                QCOMPARE(widget->title->text(),entered);
+                QCOMPARE(window.reading_->document()->characterCount(),count);
+                QCOMPARE(window.reading_->document()->toRawText(),raw);
+                QCOMPARE(window.readingInputBoxes_->occurrences.size(),1);
+                const auto rect = window.readingInputBoxes_->rectangle(window.readingInputBoxes_->occurrences[0]);
+                QVERIFY(rect.isValid()); QVERIFY(rect.width() > 0 && rect.height() > 0);
+                QCOMPARE(qRound(rect.width()),widget->width());
+                QVERIFY(widget->title->geometry().bottom() < widget->create->geometry().top());
+                QCOMPARE(QJsonDocument(blocks).toJson(QJsonDocument::Compact),source);
+                QCOMPARE(QJsonDocument(window.currentEntry_).toJson(QJsonDocument::Compact),entryBefore);
+            }
+            auto *readerAccessible = QAccessible::queryAccessibleInterface(window.reading_);
+            QVERIFY(readerAccessible && readerAccessible->textInterface());
+            const auto logical = readerAccessible->textInterface()->text(0,readerAccessible->textInterface()->characterCount());
+            QCOMPARE(logical.count(QStringLiteral("ገጽ ፍጠር")),1);
+            QVERIFY(!logical.contains(entered)); // The native field owns its editable value, not article source text.
+            const auto oldAction = widget->submit;
+            QVERIFY(window.refreshReading()); // Same entry, e.g. a fold/font recomposition.
+            QVERIFY(window.readingInputBoxes_->current());
+            const QPointer<CompiledInputBox::Form> replacement(window.readingInputBoxes_->occurrences[0].widget);
+            QVERIFY(replacement && replacement != widget);
+            QCOMPARE(replacement->title->text(),entered);
+            QVERIFY(!widget || !widget->isEnabled());
+            oldAction("stale same-entry form"); QCOMPARE(receiver.opened.size(),opened+2);
+            const auto staleAction = replacement->submit;
+            QVERIFY(composeReadingBlocks(window,QJsonArray{paragraph(QJsonArray{before,link})}));
+            QVERIFY(!replacement || !replacement->isEnabled());
+            staleAction(QStringLiteral("Stale")); QCOMPARE(receiver.opened.size(),opened+2);
+            QCOMPARE(QJsonDocument(blocks).toJson(QJsonDocument::Compact),source);
+        }
+    }
+
+    void readerPageCreationOptionalFieldsAndRetirement()
+    {
+        MainWindow window{QString()}; window.resize(900,700); window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(!window.loading_,120000);
+        ExternalUrlReceiver receiver; QDesktopServices::setUrlHandler("https",&receiver,"capture");
+        const auto restore = qScopeGuard([] { QDesktopServices::unsetUrlHandler("https"); });
+        // Derived contract case: optional labels/background, literal ampersand,
+        // and optional empty title. It is not an observed TI source form.
+        const QJsonObject control{{"action_url","https://ti.wiktionary.org/w/index.php"},
+            {"button_label","Create & continue"},{"title_label","Page title"},
+            {"placeholder","Enter title"},{"size_chars",1},{"required",false},
+            {"direction","rtl"},{"background","#f0F0fF"}};
+        const QJsonObject span{{"kind","text"},{"text",""},{"inputbox_create",control}};
+        const QJsonArray blocks{QJsonObject{{"kind","paragraph"},{"depth",0},{"spans",QJsonArray{span}}}};
+        const auto original = QJsonDocument(blocks).toJson(QJsonDocument::Compact);
+        QVERIFY(composeReadingBlocks(window,blocks)); QVERIFY(window.readingInputBoxes_->current());
+        const QPointer<CompiledInputBox::Form> widget(window.readingInputBoxes_->occurrences[0].widget); QVERIFY(widget);
+        QCOMPARE(widget->title->accessibleName(),QStringLiteral("Page title"));
+        QCOMPARE(widget->title->placeholderText(),QStringLiteral("Enter title"));
+        QCOMPARE(widget->title->layoutDirection(),Qt::RightToLeft);
+        QCOMPARE(widget->create->accessibleName(),QStringLiteral("Create & continue"));
+        QCOMPARE(widget->create->text(),QStringLiteral("Create && continue"));
+        QCOMPARE(widget->palette().color(QPalette::Window),QColor("#f0F0fF"));
+        widget->create->click(); QCOMPARE(receiver.opened.size(),1);
+        QCOMPARE(receiver.opened[0].toEncoded(),QByteArray("https://ti.wiktionary.org/w/index.php?action=edit&title=&create=Create+%26+continue"));
+        widget->title->setText(" "); widget->create->click(); QCOMPARE(receiver.opened.size(),2);
+        QCOMPARE(receiver.opened[1].toEncoded(),QByteArray("https://ti.wiktionary.org/w/index.php?action=edit&title=+&create=Create+%26+continue"));
+        const auto staleAction = widget->submit;
+        QTextCursor changed(window.reading_->document()); changed.movePosition(QTextCursor::End); changed.insertText("changed");
+        QVERIFY(!widget || !widget->isEnabled());
+        staleAction("late"); QCOMPARE(receiver.opened.size(),2);
+        QCOMPARE(QJsonDocument(blocks).toJson(QJsonDocument::Compact),original);
     }
 
     void readerRubyImportsTypedOwnersAndKeepsDistinctActions()
