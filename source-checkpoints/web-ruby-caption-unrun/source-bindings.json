@@ -1,0 +1,70 @@
+{
+  "canonical_sources_unchanged": true,
+  "forward": {
+    "bytes": 8029,
+    "sha256": "ac78b89d22fe92e235fe8523bd22c25185e98a6467b27d6e37f0a8f484ea6c10"
+  },
+  "inverse": {
+    "bytes": 8029,
+    "sha256": "4ced3bc3c61584a8aa9a1444def3777636c4ac82122aed12e9edbf3dd4def15d"
+  },
+  "leaves": [
+    {
+      "base": {
+        "bytes": 130256,
+        "sha256": "e25e8c25ae56daca0028c6a250dc88ddd378e42acd095ac6d12ed031d466f742"
+      },
+      "path": "desktop/web/renderer.js",
+      "post": {
+        "bytes": 130270,
+        "sha256": "c73582f9181078a2f3aaa46cfb7c00952f0b69709dde1ea38aff52edba4ddff7"
+      },
+      "unique_forward_inverse": true
+    },
+    {
+      "base": {
+        "bytes": 2963,
+        "sha256": "588061433580dd7eef3c9757f120f0f434b8bc3a624e7bfe42687ffdd39cef0a"
+      },
+      "path": "desktop/web/reference-blocks.browser.test.mjs",
+      "post": {
+        "bytes": 9741,
+        "sha256": "b0ea6555492e14934ce3cb201d7b0e4b5ae0980e4ae24778da6cbb503f174905"
+      },
+      "unique_forward_inverse": true
+    }
+  ],
+  "target_execution": 0,
+  "schema": "wikidict.reviewed-source-candidate.v1",
+  "status": "SOURCE_REVIEW_ACCEPTED_UNRUN",
+  "base_commit": "9d528f987da653994860f53f1c5a282a501b1867",
+  "ownership": {
+    "preparer": "Noether",
+    "reviewer": "Ohm",
+    "writer": "Parent"
+  },
+  "review": {
+    "verdict": "SOURCE_REVIEW_ACCEPTED_UNRUN",
+    "aggregate_pin_independently_verified": true,
+    "source_blockers": []
+  },
+  "verification": {
+    "complete_base_and_postimage_hashes": true,
+    "whole_file_unique_forward_inverse": true,
+    "forward_git_apply_check": "exit0",
+    "reversed_inverse_git_apply_check": "exit0"
+  },
+  "tests": "UNRUN",
+  "canonical_applied": false,
+  "fixture_scope": "Constructed compiled semantic data through renderEntry in the existing browser runner; no Worker/corpus/paint qualification",
+  "contract_paths": [
+    "renderer/src/format/presentation_types.zig:425",
+    "desktop/web/renderer.js:735",
+    "desktop/web/renderer.js:959",
+    "desktop/web/renderer.js:1273",
+    "desktop/web/renderer.js:1303",
+    "desktop/web/renderer.js:1355",
+    "desktop/web/ruby.test.mjs:67",
+    "android/app/src/test/kotlin/app/smallthingz/dict/RubyModelCodecTest.kt:1365"
+  ]
+}
