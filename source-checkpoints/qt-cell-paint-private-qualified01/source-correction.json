@@ -1,0 +1,1 @@
+{"path":"desktop/src/CMakeLists.txt","pre":[16129,"ad2e0395d49a368cb336854e8f4b0190df4c85761b98e5d35b291808b9bdd44e"],"post":[16145,"e0b8c8929a4b6e218ffe8560cf1bcd2b4a88f9443443253fd613f27dfd52002c"],"reason":"Actual selected build failed at CompiledContent.hpp QtGui/private/qtextinlinebox_p.h; declare required GuiPrivate usage dependency on cell-paint target."}
