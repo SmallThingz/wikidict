@@ -1,0 +1,550 @@
+diff --git a/desktop/src/MainWindow.cpp b/desktop/src/MainWindow.cpp
+--- a/desktop/src/MainWindow.cpp
++++ b/desktop/src/MainWindow.cpp
+@@ -1,5 +1,4 @@
+ #include "MainWindow.hpp"
+-#include "HeadingContentDestinations.hpp"
+ #include "InlineVectorImages.hpp"
+ #include "InlineAudioControls.hpp"
+ #include "CompiledDisclosureHost.hpp"
+@@ -3075,7 +3074,6 @@
+     const QJsonArray blocks = section.value(QStringLiteral("blocks")).toArray();
+     if (blocks.isEmpty()) return {};
+     const QJsonObject first = blocks.first().toObject();
+-    if (SemanticHtml::present(first.value(QStringLiteral("text_align")))) return {};
+     if (first.value(QStringLiteral("kind")).toString() != QStringLiteral("heading") ||
+         first.value(QStringLiteral("level")).toInt() != section.value(QStringLiteral("level")).toInt()) return {};
+     const QJsonArray spans = first.value(QStringLiteral("spans")).toArray();
+@@ -3084,7 +3082,7 @@
+     });
+     if (title.isEmpty() && !visual) return {};
+     QString label;
+-    bool rich = visual || section.contains(QStringLiteral("heading_content_destination"));
++    bool rich = visual;
+     for (const QJsonValue &value : spans) {
+         const QJsonObject span = value.toObject();
+         const QString kind = span.value(QStringLiteral("kind")).toString();
+@@ -3123,16 +3121,6 @@
+              || SemanticHtml::present(span.value(QStringLiteral("tooltip")))) && (!text.isEmpty() || !trail.isEmpty()))
+             rich = true;
+     }
+-    if (section.contains(QStringLiteral("heading_content_destination"))) {
+-        // A declared owner is validated by headingContentDestinations(). Its
+-        // final LF is structural; authored text keeps its exact-first match.
+-        if (spans.isEmpty()) return {};
+-        const auto terminal = spans.last().toObject();
+-        if (terminal.value(QStringLiteral("kind")) != QStringLiteral("line_break")
+-            || terminal.value(QStringLiteral("text")) != QStringLiteral("\n")
+-            || !terminal.value(QStringLiteral("trail")).toString().isEmpty()) return {};
+-        return HeadingContentDestinations::titleMatches(label.chopped(1), title) ? spans : QJsonArray{};
+-    }
+     const auto edgeSpace = [](QChar c) {
+         return c == QChar(' ') || c == QChar('\t') || c == QChar('\r') || c == QChar('\n') || c == QChar(0x00a0);
+     };
+@@ -3167,46 +3155,9 @@
+         .arg(reference.value(QStringLiteral("number")).toInteger()).arg(index).arg(block);
+ }
+ 
+-QVector<HeadingDestination> headingDestinations(const QJsonObject &entry, bool renderedNames = false) {
++QVector<HeadingDestination> headingDestinations(const QJsonObject &entry) {
+     QVector<HeadingDestination> result;
+-    const auto visitBlock = [&](auto &&visit, const QJsonObject &block, const QString &location, int rootBlock, bool cellLocal, int tableDepth, int sectionIndex, int contentDepth = 0) -> void {
+-        // The reserved-name census follows the same locations as blockHtml.
+-        // Keep the legacy navigation/menu traversal unchanged.
+-        if (renderedNames) {
+-            if (CompiledContent::present(block.value("description_body"))) {
+-                visit(visit, DescriptionBody::box(block), location, rootBlock, cellLocal, tableDepth, sectionIndex, contentDepth);
+-                return;
+-            }
+-            if (block.value("kind") == QStringLiteral("container") || CompiledContent::present(block.value("container"))) {
+-                const auto owned = CompiledContent::containerBlock(block);
+-                const auto next = CompiledContent::Depth{contentDepth, tableDepth - 1}.nestedContent();
+-                const auto children = owned.value("blocks").toArray();
+-                for (qsizetype i = 0; i < children.size(); ++i)
+-                    visit(visit, children[i].toObject(), location + QStringLiteral("/container/%1").arg(i),
+-                        rootBlock, cellLocal, tableDepth, sectionIndex, next.content);
+-                return;
+-            }
+-            const auto figure = [&](const QJsonObject &owner, int depth) {
+-                if (!CompiledContent::present(owner.value("caption_blocks"))) return;
+-                const auto next = CompiledContent::Depth{depth, tableDepth - 1}.nestedContent();
+-                for (const auto &child : owner.value("caption_blocks").toArray())
+-                    visit(visit, child.toObject(), {}, rootBlock, cellLocal, tableDepth, sectionIndex, next.content);
+-            };
+-            const auto parts = [&](auto &&self, const QJsonArray &values, int depth) -> void {
+-                for (const auto &raw : values) {
+-                    const auto part = raw.toObject();
+-                    if (part.value("kind") == QStringLiteral("figure")) figure(part.value("figure").toObject(), depth);
+-                    else if (part.value("kind") == QStringLiteral("scope")) {
+-                        const auto next = CompiledContent::Depth{depth, tableDepth - 1}.nestedContent();
+-                        self(self, part.value("scope").toObject().value("parts").toArray(), next.content);
+-                    }
+-                }
+-            };
+-            if (CompiledContent::present(block.value("flow"))) {
+-                const auto next = CompiledContent::Depth{contentDepth, tableDepth - 1}.nestedContent();
+-                parts(parts, block.value("flow").toArray(), next.content);
+-            } else if (CompiledContent::present(block.value("figure"))) figure(block.value("figure").toObject(), contentDepth);
+-        }
++    const auto visitBlock = [&](auto &&visit, const QJsonObject &block, const QString &location, int rootBlock, bool cellLocal, int tableDepth, int sectionIndex) -> void {
+         if (block.value(QStringLiteral("kind")).toString() == QStringLiteral("heading")) {
+             QString label;
+             for (const QJsonValue &value : block.value(QStringLiteral("spans")).toArray()) {
+@@ -3216,28 +3167,17 @@
+             }
+             const QString anchor = block.value(QStringLiteral("anchor")).toString();
+             const QString fallback = block.value(QStringLiteral("anchor_fallback")).toString();
+-            if (!label.isEmpty() || !anchor.isEmpty() || !fallback.isEmpty() || (renderedNames && !location.isEmpty()))
++            if (!label.isEmpty() || !anchor.isEmpty() || !fallback.isEmpty())
+                 result.append({label, anchor, fallback, sectionIndex, rootBlock, location, cellLocal});
+         }
+         const auto visitTable = [&](auto &&tables, const QJsonObject &table, const QString &tableLocation, int depth) -> void {
+             if (depth > CompiledContent::maxTableDepth) throw DictApiError("nested table depth exceeds presentation limit");
+-            if (renderedNames && CompiledContent::present(table.value("caption_blocks"))) {
+-                const auto next = CompiledContent::Depth{contentDepth, depth - 1}.nestedContent();
+-                const auto disclosure = CompiledContent::tableCaptionDisclosure(table);
+-                const auto children = table.value("caption_blocks").toArray();
+-                for (qsizetype i = 0; i < children.size(); ++i) {
+-                    const auto childLocation = disclosure && !tableLocation.isEmpty()
+-                        ? tableLocation + QStringLiteral("/caption/%1").arg(i) : QString();
+-                    visit(visit, children[i].toObject(), childLocation, rootBlock, true, depth + 1, sectionIndex, next.content);
+-                }
+-            }
+             const QJsonArray rows = table.value(QStringLiteral("rows")).toArray();
+             for (qsizetype r = 0; r < rows.size(); ++r) {
+                 const QJsonArray cells = rows[r].toObject().value(QStringLiteral("cells")).toArray();
+                 for (qsizetype c = 0; c < cells.size(); ++c) {
+                     const QJsonObject cell = cells[c].toObject();
+-                    const QString cellLocation = renderedNames && tableLocation.isEmpty() ? QString()
+-                        : tableLocation + QStringLiteral("-row-%1-cell-%2").arg(r).arg(c);
++                    const QString cellLocation = tableLocation + QStringLiteral("-row-%1-cell-%2").arg(r).arg(c);
+                     const QJsonValue contents = cell.value(QStringLiteral("blocks"));
+                     if (!contents.isUndefined() && !contents.isNull()) {
+                         if (!contents.isArray() || !cell.value(QStringLiteral("spans")).toArray().isEmpty() ||
+@@ -3245,9 +3185,9 @@
+                             throw DictApiError("invalid ordered table cell");
+                         const QJsonArray blocks = contents.toArray();
+                         for (qsizetype n = 0; n < blocks.size(); ++n)
+-                            visit(visit, blocks[n].toObject(), (renderedNames && cellLocation.isEmpty() ? QString() : cellLocation + QStringLiteral("-block-%1").arg(n)), rootBlock, true, depth + 1, sectionIndex, contentDepth);
++                            visit(visit, blocks[n].toObject(), cellLocation + QStringLiteral("-block-%1").arg(n), rootBlock, true, depth + 1, sectionIndex);
+                     } else if (cell.value(QStringLiteral("nested_table")).isObject()) {
+-                        tables(tables, cell.value(QStringLiteral("nested_table")).toObject(), (renderedNames && cellLocation.isEmpty() ? QString() : cellLocation + QStringLiteral("-table")), depth + 1);
++                        tables(tables, cell.value(QStringLiteral("nested_table")).toObject(), cellLocation + QStringLiteral("-table"), depth + 1);
+                     }
+                 }
+             }
+@@ -3279,37 +3219,6 @@
+     return result;
+ }
+ 
+-QMap<int, QString> headingContentDestinations(const QJsonObject &entry) {
+-    QSet<QString> reserved{QStringLiteral("wikidict-private-entry-body-begin/1"),
+-                           QStringLiteral("wikidict-private-entry-body-end/1")};
+-    for (const auto &heading : headingDestinations(entry)) {
+-        for (const auto &name : {heading.anchor, heading.anchorFallback, heading.destination})
+-            if (!name.isEmpty()) reserved.insert(name);
+-        // The ordinary legacy label route is also an actual destination.
+-        if (!heading.title.isEmpty()) {
+-            reserved.insert(heading.title);
+-            auto underscored = heading.title; underscored.replace(QChar(' '), QChar('_'));
+-            reserved.insert(underscored);
+-        }
+-    }
+-    // Only the default census supplies legacy label aliases used by jumpToFragment.
+-    // Expanded paths reserve actual rendered positions, never invented label routes.
+-    for (const auto &heading : headingDestinations(entry, true))
+-        if (!heading.destination.isEmpty()) reserved.insert(heading.destination);
+-    const auto sections = entry.value("sections").toArray();
+-    for (qsizetype i = 0; i < sections.size(); ++i) {
+-        reserved.insert(QStringLiteral("section-%1").arg(i));
+-        const auto blocks = sections[i].toObject().value("blocks").toArray();
+-        for (qsizetype j = 0; j < blocks.size(); ++j) reserved.insert(QStringLiteral("block-%1-%2").arg(i).arg(j));
+-    }
+-    for (const auto &raw : entry.value("references").toArray())
+-        reserved.insert(QStringLiteral("reference-%1").arg(raw.toObject().value("number").toInteger()));
+-    const auto references = CompiledReferences::validate(entry);
+-    for (auto it = references.citationSections.begin(); it != references.citationSections.end(); ++it) reserved.insert(it.key());
+-    for (auto it = references.referenceSections.begin(); it != references.referenceSections.end(); ++it) reserved.insert(it.key());
+-    return HeadingContentDestinations::validate(entry, reserved);
+-}
+-
+ // Layout whitespace has no words, actions or formatting metadata. In a
+ // section-heading edge it duplicates the enclosing block boundary; in an
+ // ordinary depth-zero paragraph it must not manufacture another empty block.
+@@ -3319,7 +3228,6 @@
+         || SemanticHtml::present(span.value(QStringLiteral("ruby")))
+         || SemanticHtml::present(span.value(QStringLiteral("inline_padding_group")))
+         || SemanticHtml::present(span.value(QStringLiteral("inline_box_group")))
+-        || SemanticHtml::present(span.value(QStringLiteral("clipped_absolute")))
+         || CompiledInlineAction::present(span)) return false;
+     if (SemanticHtml::present(span.value(QStringLiteral("tooltip")))) return false;
+     if (SemanticHtml::present(span.value(QStringLiteral("inline_style"))) || SemanticHtml::present(span.value(QStringLiteral("font_family")))) return false;
+@@ -3344,18 +3252,7 @@
+         if (c != QChar(' ') && c != QChar('\t') && c != QChar('\r') && c != QChar('\n')) return false;
+     return true;
+ }
+-QJsonArray compactSectionHeadingDisplaySpans(QJsonArray spans, bool validatedContentDestination = false) {
+-    if (validatedContentDestination) {
+-        // The declared owner was validated before rendering. Drop its one
+-        // structural terminator from this display copy, even with font_family.
+-        CompiledContent::require(!spans.isEmpty());
+-        const auto last = spans.last().toObject();
+-        CompiledContent::require(last.value("kind") == QStringLiteral("line_break")
+-            && last.value("text") == QStringLiteral("\n")
+-            && last.value("trail").toString().isEmpty());
+-        spans.removeLast();
+-        return spans;
+-    }
++QJsonArray compactSectionHeadingDisplaySpans(const QJsonArray &spans) {
+     if (SemanticHtml::hasInlineFamily(spans)) return spans;
+     qsizetype start = 0, end = spans.size();
+     while (start < end && ordinaryLayoutWhitespaceSpan(spans[start].toObject(), true)) ++start;
+@@ -6159,7 +6056,6 @@
+ }
+ 
+ bool MainWindow::jumpToFragment(const QString &fragment) {
+-    const auto contentDestinations = headingContentDestinations(currentEntry_);
+     const QPointer<MainWindow> guard(this);
+     const auto selectReferenceTarget = [&] {
+         if (!guard) return false;
+@@ -6174,13 +6070,6 @@
+         static_cast<ReadingBrowser *>(reading_)->requestMissingPaint(); reading_->viewport()->update();
+     }
+     if (fragment.isEmpty()) return true;
+-    for (auto it = contentDestinations.begin(); it != contentDestinations.end(); ++it) {
+-        if (it.value() != fragment) continue;
+-        if (!jumpToSection(it.key()) || !guard) return false;
+-        reading_->scrollToAnchor(fragment);
+-        reading_->setFocus();
+-        return true;
+-    }
+     const auto referencePlan = CompiledReferences::validate(currentEntry_);
+     if (referencePlan.citationSections.contains(fragment) || referencePlan.referenceSections.contains(fragment)) {
+         const int section = referencePlan.citationSections.contains(fragment)
+@@ -7600,7 +7489,6 @@
+ }
+ 
+ QString MainWindow::entryHtml(const QJsonObject &entry, bool bodyBoundary) const {
+-    const auto contentDestinations = headingContentDestinations(entry);
+     CompiledContent::requireSupportedFinalYGeometry(entry);
+     const auto referencePlan = CompiledReferences::validate(entry);
+     const auto bodyTypography = CompiledContent::bodyTypography(entry.value(QStringLiteral("body_typography")));
+@@ -7924,7 +7812,6 @@
+             level == 2 && title == entry.value(QStringLiteral("language")).toString();
+         const QJsonArray richHeading = sectionHeadingSpans(section);
+         const bool renderRichHeading = !richHeading.isEmpty();
+-        CompiledContent::require(!contentDestinations.contains(index) || renderRichHeading);
+         // Wrapped source headings are static. Ignore an old saved fold for one.
+         const bool folded = collapsedSections_.contains(index)
+             && !section.value("heading_style").toObject().value("wrappers").isObject();
+@@ -7976,27 +7863,10 @@
+             const int depth = companion.value(QStringLiteral("depth")).toInt();
+             const int margin = depth > 0 ? 30 + std::clamp(depth - 1, 0, 20) * 16 : 0;
+             const int headingLevel = level >= 1 && level <= 6 ? level : 2;
+-            // Generated heading destinations remain outside the authored full-content owner.
+-            QString generatedNames;
+-            QSet<QString> emitted;
+-            if (contentDestinations.contains(index)) for (const auto key : {"anchor", "anchor_fallback"}) {
+-                const auto name = section.value(QLatin1String(key)).toString();
+-                if (!name.isEmpty() && !emitted.contains(name)) {
+-                    generatedNames += QStringLiteral("<a name=\"%1\"></a>").arg(name.toHtmlEscaped());
+-                    emitted.insert(name);
+-                }
+-            }
+-            QString content = spansHtml(compactSectionHeadingDisplaySpans(richHeading, contentDestinations.contains(index)));
+-            if (contentDestinations.contains(index)) {
+-                CompiledContent::require(!richHeading.isEmpty());
+-                // QTextDocument has one real heading block. Put the named position
+-                // on its rich content, after the independent fold control.
+-                content.prepend(QStringLiteral("<a name=\"%1\"></a>").arg(contentDestinations.value(index).toHtmlEscaped()));
+-            }
+             // Section typography stays compact; the semantic heading level and indentation are authored.
+-            out += QStringLiteral("<h%1 class='wikidict-section-heading' style='font-family:sans-serif;font-size:%2pt;margin-top:20px;margin-left:%3px'>%7<a href='section:%4'>%5</a> %6</h%1>")
++            out += QStringLiteral("<h%1 class='wikidict-section-heading' style='font-family:sans-serif;font-size:%2pt;margin-top:20px;margin-left:%3px'><a href='section:%4'>%5</a> %6</h%1>")
+                 .arg(headingLevel).arg(readingPointSize_).arg(margin).arg(index)
+-                .arg(collapsedSections_.contains(index) ? QStringLiteral("▸") : QStringLiteral("▾"), content, generatedNames);
++                .arg(collapsedSections_.contains(index) ? QStringLiteral("▸") : QStringLiteral("▾"), spansHtml(compactSectionHeadingDisplaySpans(richHeading)));
+         } else if (!ownerLanguage && !bodyPrefix) {
+             out += QStringLiteral("<h2 class='wikidict-section-heading'><a href='section:%1'>%2 %3</a></h2>").arg(index)
+                 .arg(collapsedSections_.contains(index) ? QStringLiteral("▸") : QStringLiteral("▾"), title.toHtmlEscaped());
+diff --git a/desktop/src/HeadingContentDestinations.hpp b/desktop/src/HeadingContentDestinations.hpp
+deleted file mode 100644
+--- a/desktop/src/HeadingContentDestinations.hpp
++++ /dev/null
+@@ -1,127 +0,0 @@
+-#pragma once
+-#include "CompiledContent.hpp"
+-#include <QMap>
+-#include <QSet>
+-#include <QVector>
+-
+-namespace HeadingContentDestinations {
+-inline bool titleMatches(const QString &text, const QString &title) {
+-    if (text == title) return true;
+-    const auto edge = [](QChar c) {
+-        const auto u = c.unicode();
+-        return u == 0x09 || u == 0x0a || u == 0x0d || u == 0x20 || u == 0x00a0;
+-    };
+-    qsizetype first = 0, last = text.size();
+-    while (first < last && edge(text[first])) ++first;
+-    while (last > first && edge(text[last - 1])) --last;
+-    return QStringView(text).mid(first, last - first) == QStringView(title);
+-}
+-inline QMap<int, QString> validate(const QJsonObject &entry, QSet<QString> reserved) {
+-    using CompiledContent::present;
+-    using CompiledContent::require;
+-    const auto sections = entry.value("sections").toArray();
+-    bool any = false;
+-    for (const auto &raw : sections) any |= raw.toObject().contains("heading_content_destination");
+-    // Also reject misplaced new owners, even if no section declares one.
+-    struct Node { QJsonValue value; int depth; bool section; };
+-    QVector<Node> pending{{entry, 0, false}};
+-    qsizetype visited = 0;
+-    while (!pending.isEmpty()) {
+-        const auto node = pending.takeLast();
+-        require(++visited <= (1 << 22) && node.depth <= 256);
+-        if (node.value.isArray()) {
+-            for (const auto &child : node.value.toArray()) pending.append({child, node.depth + 1, false});
+-        } else if (node.value.isObject()) {
+-            const auto object = node.value.toObject();
+-            require(!object.contains("heading_content_destination") || node.section);
+-            for (const auto key : {"anchor", "anchor_fallback"})
+-                if (present(object.value(key))) {
+-                    require(object.value(key).isString());
+-                    if (!object.value(key).toString().isEmpty()) reserved.insert(object.value(key).toString());
+-                }
+-            if (present(object.value("inline_destinations"))) {
+-                require(object.value("inline_destinations").isArray());
+-                for (const auto &value : object.value("inline_destinations").toArray()) {
+-                    require(value.isObject() && value.toObject().value("id").isString());
+-                    reserved.insert(value.toObject().value("id").toString());
+-                }
+-            }
+-            for (auto it = object.begin(); it != object.end(); ++it) {
+-                if (node.depth == 0 && it.key() == "sections") {
+-                    require(it->isArray());
+-                    for (const auto &section : it->toArray()) {
+-                        require(section.isObject());
+-                        pending.append({section, node.depth + 1, true});
+-                    }
+-                } else if (it->isArray() || it->isObject()) pending.append({*it, node.depth + 1, false});
+-            }
+-        }
+-    }
+-    QMap<int, QString> result;
+-    if (!any) return result;
+-    const auto version = entry.value("presentation_version");
+-    require(!present(version) || version == QStringLiteral("DPRa"));
+-    QSet<QString> fresh;
+-    for (qsizetype i = 0; i < sections.size(); ++i) {
+-        const auto section = sections[i].toObject();
+-        if (!section.contains("heading_content_destination")) continue;
+-        const auto value = section.value("heading_content_destination");
+-        require(value.isString());
+-        const auto id = value.toString();
+-        require(!id.isEmpty() && id.toUtf8().size() <= 255);
+-        for (qsizetype j = 0; j < id.size(); ++j) {
+-            const auto c = id[j];
+-            require(c.unicode() > 0x20 && c.unicode() != 0x7f);
+-            if (c.isHighSurrogate()) { require(j + 1 < id.size() && id[++j].isLowSurrogate()); }
+-            else require(!c.isLowSurrogate());
+-        }
+-        require(!reserved.contains(id) && !fresh.contains(id));
+-        const auto level = section.value("level");
+-        require(level.isDouble() && level.toDouble() >= 1 && level.toDouble() <= 6
+-            && std::floor(level.toDouble()) == level.toDouble());
+-        require(!present(section.value("heading_style")) && section.value("title").isString()
+-            && !section.value("title").toString().isEmpty() && section.value("blocks").isArray());
+-        const auto blocks = section.value("blocks").toArray(); require(!blocks.isEmpty() && blocks.first().isObject());
+-        const auto block = blocks.first().toObject();
+-        require(block.value("kind") == QStringLiteral("heading") && block.value("level") == level);
+-        const auto depth = block.value("depth");
+-        require(!present(depth) || (depth.isDouble() && depth.toDouble() == 0));
+-        for (const auto key : {"path", "list_path", "number"})
+-            require(!present(block.value(key)) || (block.value(key).isString() && block.value(key).toString().isEmpty()));
+-        for (const auto key : {"anchor", "anchor_fallback"})
+-            require(block.value(key).toString() == section.value(key).toString());
+-        require(!present(block.value("inline_destinations"))
+-            || (block.value("inline_destinations").isArray() && block.value("inline_destinations").toArray().isEmpty()));
+-        for (const auto key : {"feature", "table", "figure", "flow", "container", "description_body",
+-                              "rule_style", "column_break_inside", "style", "text_align"})
+-            require(!present(block.value(key)));
+-        require(block.value("spans").isArray());
+-        const auto spans = block.value("spans").toArray(); require(spans.size() >= 2);
+-        QString text;
+-        for (qsizetype n = 0; n < spans.size(); ++n) {
+-            require(spans[n].isObject()); const auto span = spans[n].toObject();
+-            for (const auto key : {"image", "ruby", "inline_padding_group", "inline_action_group",
+-                                  "inline_box_group", "audio_control", "clipped_absolute", "inline_style"})
+-                require(!present(span.value(key)));
+-            if (n + 1 == spans.size()) {
+-                require(span.value("kind") == QStringLiteral("line_break") && span.value("text") == QStringLiteral("\n"));
+-                for (const auto key : {"target", "trail", "classes", "language", "direction"})
+-                    require(!present(span.value(key)) || (span.value(key).isString() && span.value(key).toString().isEmpty()));
+-                for (const auto key : {"bold", "italic", "code", "small", "superscript", "subscript", "strike", "underline"})
+-                    require(!span.contains(key) || (span.value(key).isBool() && !span.value(key).toBool()));
+-                for (const auto key : {"font_scale", "font_family", "font_features"})
+-                    require(!present(span.value(key)));
+-            } else {
+-                require(span.value("kind") == QStringLiteral("text") || span.value("kind") == QStringLiteral("link")
+-                    || span.value("kind") == QStringLiteral("external_link"));
+-                require(span.value("text").isString());
+-                require(!present(span.value("trail")) || span.value("trail").isString());
+-                text += span.value("text").toString() + span.value("trail").toString();
+-            }
+-        }
+-        require(titleMatches(text, section.value("title").toString()));
+-        result.insert(int(i), id); fresh.insert(id);
+-    }
+-    return result;
+-}
+-}
+diff --git a/desktop/tests/MainWindowTest.cpp b/desktop/tests/MainWindowTest.cpp
+--- a/desktop/tests/MainWindowTest.cpp
++++ b/desktop/tests/MainWindowTest.cpp
+@@ -3819,78 +3819,6 @@
+         QCOMPARE(retained,1);
+         text->scrollToSubstring(start,end);
+         QCOMPARE(text->text(first,start),QStringLiteral("Tmax"));
+-    }
+-
+-    void readerClippedTooltipOnlyParagraphKeepsOwnedText()
+-    {
+-        MainWindow window{QString()}; window.resize(1150,720); window.show();
+-        QTRY_VERIFY_WITH_TIMEOUT(!window.loading_,30000);
+-        const QString literal = QStringLiteral("Tooltip time to peak concentrations");
+-        const auto plain = [](const QString &text) {
+-            return QJsonObject{{"kind","text"},{"text",text},{"trail",""},{"target",""}};
+-        };
+-        const auto px = [](double value) { return QJsonObject{{"unit","px"},{"value",value}}; };
+-        const QJsonObject minus{{"length",px(-1)}};
+-        auto hidden = plain("");
+-        hidden.insert("clipped_absolute",QJsonObject{{"static_parent_direction","ltr"},
+-            {"width",px(1)},{"height",px(1)},
+-            {"margin",QJsonObject{{"top",minus},{"right",minus},{"bottom",minus},{"left",minus}}},
+-            {"children",QJsonArray{plain(literal)}}});
+-        const auto paragraph = [](const QJsonObject &span) {
+-            return QJsonObject{{"kind","paragraph"},{"depth",0},{"spans",QJsonArray{span}}};
+-        };
+-        const QJsonObject retained = paragraph(hidden);
+-        const auto original = QJsonDocument(retained).toJson(QJsonDocument::Compact);
+-        // Both ordinary-paragraph entry points must preserve the semantic owner.
+-        QVERIFY(!window.blockHtml(retained).isEmpty());
+-        QVERIFY(!window.blockContentsHtml(retained,{},1,{},{},{}).isEmpty());
+-        const auto inert = paragraph(plain(" \t\r\n"));
+-        QVERIFY(window.blockHtml(inert).isEmpty());
+-        QVERIFY(window.blockContentsHtml(inert,{},1,{},{},{}).isEmpty());
+-        auto absent = plain(""); absent.insert("clipped_absolute",QJsonValue(QJsonValue::Null));
+-        QVERIFY(window.blockHtml(paragraph(absent)).isEmpty());
+-
+-        // Unlike the older mixed flat-cell fixture, this ordered cell reaches
+-        // ordinary paragraph suppression with only the empty-text carrier.
+-        const QJsonObject cell{{"header",false},{"rowspan",1},{"colspan",1},{"spans",QJsonArray{}},
+-            {"blocks",QJsonArray{paragraph(plain("Before")),retained,paragraph(plain("After"))}}};
+-        const QJsonObject table{{"caption",QJsonArray{}},
+-            {"rows",QJsonArray{QJsonObject{{"cells",QJsonArray{cell}}}}}};
+-        const QJsonArray blocks{QJsonObject{{"kind","table"},{"table",table}}};
+-        const auto source = QJsonDocument(blocks).toJson(QJsonDocument::Compact);
+-        QVERIFY(composeReadingBlocks(window,blocks));
+-        auto *doc = window.reading_->document();
+-        const auto raw = doc->toRawText();
+-        QCOMPARE(raw.count(literal),1);
+-        const int start = raw.indexOf(literal), end = start + literal.size();
+-        QVERIFY(start >= 0);
+-        QCOMPARE(raw.count("Before"),1); QCOMPARE(raw.count("After"),1);
+-        const int before = raw.indexOf("Before"), after = raw.indexOf("After");
+-        QVERIFY(before < start && after >= end);
+-        const auto owner = LogicalFlow::position(doc,start);
+-        QCOMPARE(owner.status,LogicalFlow::Status::Handled);
+-        const auto rect = owner.values.value("articleClippedRect").toRectF();
+-        QVERIFY(rect.isValid()); QCOMPARE(rect.width(),rect.height());
+-        auto *accessible = QAccessible::queryAccessibleInterface(window.reading_);
+-        QVERIFY(accessible && accessible->textInterface());
+-        for (int pos=start;pos<end;++pos) {
+-            QVERIFY(accessible->textInterface()->characterRect(pos).isEmpty());
+-            QCOMPARE(LogicalFlow::position(doc,pos).values.value("articleClippedRect").toRectF(),rect);
+-        }
+-        QVERIFY(!LogicalFlow::position(doc,before).values.contains("articleClippedRect"));
+-        QVERIFY(!LogicalFlow::position(doc,after).values.contains("articleClippedRect"));
+-        QCOMPARE(accessible->textInterface()->text(start,end),literal);
+-        accessible->textInterface()->addSelection(start,end);
+-        QCOMPARE(window.reading_->textCursor().selectedText(),literal);
+-        QCOMPARE(QJsonDocument(retained).toJson(QJsonDocument::Compact),original);
+-        QCOMPARE(QJsonDocument(blocks).toJson(QJsonDocument::Compact),source);
+-
+-        // An unsupported payload must reach validation, never disappear silently.
+-        auto bad = hidden;
+-        auto payload = bad.value("clipped_absolute").toObject(); payload.insert("width",px(2));
+-        bad.insert("clipped_absolute",payload);
+-        QVERIFY_EXCEPTION_THROWN(window.blockHtml(paragraph(bad)),std::runtime_error);
+-        QVERIFY_EXCEPTION_THROWN(window.blockContentsHtml(paragraph(bad),{},1,{},{},{}),std::runtime_error);
+     }
+ 
+     void readerRubyImportsTypedOwnersAndKeepsDistinctActions()
+@@ -33583,66 +33511,6 @@
+         QCOMPARE(QUrl(document.find(QStringLiteral("la conchugazión benasquesa")).charFormat().anchorHref()).path(QUrl::FullyDecoded), QStringLiteral("templlar/conj.BEN"));
+     }
+ 
+-    void alignedFirstHeadingRemainsAnOwnedBodyBlock() {
+-        // Client-only compiled-data fixture: explicit block alignment is not a section-label style.
+-        MainWindow window{QString()};
+-        const QString label = QStringLiteral("Aligned heading action");
+-        const QString href = QStringLiteral("dict:AlignedTarget");
+-        const auto entryFor = [&](const QJsonValue &alignment) {
+-            QJsonObject heading{{"kind", "heading"}, {"level", 3}, {"depth", 0},
+-                {"spans", QJsonArray{QJsonObject{{"kind", "link"}, {"text", label}, {"target", "AlignedTarget"}}}}};
+-            if (!alignment.isUndefined()) heading.insert("text_align", alignment);
+-            return QJsonObject{{"kind", "language"}, {"title", "Alignment fixture"}, {"language", "English"},
+-                {"sections", QJsonArray{QJsonObject{{"title", label}, {"level", 3}, {"blocks", QJsonArray{heading}}}}}};
+-        };
+-        struct AlignmentCase { const char *name; Qt::Alignment expected; };
+-        for (const AlignmentCase &test : {AlignmentCase{"left", Qt::AlignLeft},
+-                AlignmentCase{"center", Qt::AlignHCenter}, AlignmentCase{"right", Qt::AlignRight}}) {
+-            const auto entry = entryFor(QString::fromLatin1(test.name));
+-            const auto before = QJsonDocument(entry).toJson(QJsonDocument::Compact);
+-            QTextDocument document;
+-            document.setHtml(window.entryHtml(entry));
+-            QCOMPARE(document.toPlainText().count(label), 2);
+-            const auto sectionLabel = document.find(label);
+-            QVERIFY(!sectionLabel.isNull());
+-            QCOMPARE(sectionLabel.charFormat().anchorHref(), QStringLiteral("section:0"));
+-            const auto body = document.find(label, sectionLabel.selectionEnd());
+-            QVERIFY(!body.isNull());
+-            QCOMPARE(body.charFormat().anchorHref(), href);
+-            QCOMPARE(body.blockFormat().headingLevel(), 3);
+-            QCOMPARE(body.blockFormat().alignment() & Qt::AlignHorizontal_Mask, test.expected);
+-            QVERIFY(hasAnchor(&document, QStringLiteral("block-0-0")));
+-            QCOMPARE(QJsonDocument(entry).toJson(QJsonDocument::Compact), before);
+-
+-            window.collapsedSections_.insert(0);
+-            document.setHtml(window.entryHtml(entry));
+-            QCOMPARE(document.toPlainText().count(label), 1);
+-            QCOMPARE(document.find(label).charFormat().anchorHref(), QStringLiteral("section:0"));
+-            QVERIFY(!hasAnchor(&document, QStringLiteral("block-0-0")));
+-            QCOMPARE(QJsonDocument(entry).toJson(QJsonDocument::Compact), before);
+-            window.collapsedSections_.clear();
+-        }
+-        // Missing and null alignment retain the ordinary rich-companion path.
+-        for (const QJsonValue &alignment : {QJsonValue(QJsonValue::Undefined), QJsonValue(QJsonValue::Null)}) {
+-            const auto entry = entryFor(alignment);
+-            const auto before = QJsonDocument(entry).toJson(QJsonDocument::Compact);
+-            QTextDocument document;
+-            document.setHtml(window.entryHtml(entry));
+-            QCOMPARE(document.toPlainText().count(label), 1);
+-            QCOMPARE(document.find(label).charFormat().anchorHref(), href);
+-            QCOMPARE(document.find(label).blockFormat().headingLevel(), 3);
+-            QVERIFY(!hasAnchor(&document, QStringLiteral("block-0-0")));
+-            QCOMPARE(QJsonDocument(entry).toJson(QJsonDocument::Compact), before);
+-        }
+-        // Invalid explicit alignment must reach its existing validator, not disappear with block zero.
+-        for (const QJsonValue &alignment : {QJsonValue(QStringLiteral("diagonal")), QJsonValue(true)}) {
+-            const auto entry = entryFor(alignment);
+-            const auto before = QJsonDocument(entry).toJson(QJsonDocument::Compact);
+-            QVERIFY_EXCEPTION_THROWN(window.entryHtml(entry), std::runtime_error);
+-            QCOMPARE(QJsonDocument(entry).toJson(QJsonDocument::Compact), before);
+-        }
+-    }
+-
+     void headingFixtureRendersNarrowLtrAndRtlWithoutClipping() {
+         MainWindow window(fixture_, QStringLiteral("cat"));
+         const auto section = [](const QString &label, const QString &target, const QString &direction, int depth, bool companion) {

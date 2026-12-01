@@ -1,0 +1,78 @@
+{
+  "after_extraction": {
+    "bytes": 20367,
+    "sha256": "e77859ec4942689eddfa1f993c8f1d2bf9d9938cf642dd0bc5d1c43a2367087c"
+  },
+  "after_matches_product": true,
+  "bases": {
+    "desktop/src/HeadingContentDestinations.hpp": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "desktop/src/MainWindow.cpp": {
+      "bytes": 539106,
+      "sha256": "dedac7e1e8bbae0bba98dce6921822251642201d2d4e58d101e55d47359d89db"
+    },
+    "desktop/tests/MainWindowTest.cpp": {
+      "bytes": 3078997,
+      "sha256": "95a1a54394d30cfd11f1eb81d14d714150011a3a48f81ffd4fdb235fcbd4f622"
+    }
+  },
+  "canonical_applied": false,
+  "driver_history_and_controls_unchanged": true,
+  "exact_inverse": true,
+  "files": {
+    "HeadingBridge13Test.cpp": {
+      "bytes": 70243,
+      "sha256": "119c39f6a1221da238b5d63a716a33b67a6d97723f4f342ce124f5b9d57af186"
+    },
+    "candidate.inverse.patch": {
+      "bytes": 35557,
+      "sha256": "983730313f1b2d4a9dae44cdda2ddd6cefca2494ac042c3593e52118e6463764"
+    },
+    "candidate.patch": {
+      "bytes": 35553,
+      "sha256": "f9de426a25e4530712ffa5a79909869ff97322e2352ddeb84e555c476ad84727"
+    }
+  },
+  "fit": 0,
+  "frozen_bridge14": "unchanged",
+  "inputs": {
+    "source-checkpoints/qt-aligned-heading-unrun/candidate.patch": {
+      "bytes": 5057,
+      "sha256": "5ad9317a06ea07e23d76ac9e44331358c5712a10ae4d2495fd3e87463b15f9da"
+    },
+    "source-checkpoints/qt-bridge14/product/owner-whitespace/bridge.patch": {
+      "bytes": 24747,
+      "sha256": "3672f4447aee8f87ef65ac5d158ddc6685c99230d610e38553620013065c38b6"
+    },
+    "source-checkpoints/qt-clipped-carrier-unrun/candidate.patch": {
+      "bytes": 5533,
+      "sha256": "c99d482d2605eaa0f29b9976137b56b85b06f6898fa48998ead922388ac5822a"
+    }
+  },
+  "native": 0,
+  "owner": "Ohm",
+  "parent_independently_recomputed_whole_postimages": true,
+  "patch_serialization": "Parent regenerated unified diff from exact joined whole source; resulting text has its own pins, not the relayed aggregate patch pin.",
+  "posts": {
+    "desktop/src/HeadingContentDestinations.hpp": {
+      "bytes": 7388,
+      "sha256": "73313307dd74fdcab52e808efa7e8b09e44a5628353655c4a4569e5417e2259a"
+    },
+    "desktop/src/MainWindow.cpp": {
+      "bytes": 547991,
+      "sha256": "a4e4cda1cf77f5b03e50867f76cdc2c7eed0ea9b238fe22c2d64864a0aacb6a3"
+    },
+    "desktop/tests/MainWindowTest.cpp": {
+      "bytes": 3087562,
+      "sha256": "289e02349d99be3e24ce5d69e23929804ae7a6af4855ee37e310b969697f7015"
+    }
+  },
+  "queue": 0,
+  "reviewer": "Noether",
+  "schema": "wikidict.qt.three-fix-parent-composition.v1",
+  "status": "SOURCE_REVIEW_ACCEPTED_UNRUN",
+  "tests": "UNRUN",
+  "writer": "Parent"
+}
