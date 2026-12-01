@@ -729,8 +729,23 @@ internal class NativeAnonymousFlowGeometry private constructor(
                             FigureClear.Both -> NativeFloatClear.Both
                         }, box.margins, { canvas, bounds -> drawFigure(canvas, box, bounds) })
                 } else {
-                    if (model.clear != FigureClear.None)
-                        throw UnsupportedFloatLayout("In-flow figure clear needs a line-position constraint")
+                    if (model.clear != FigureClear.None) {
+                        fun matches(side: TableFloatSide) = model.clear == FigureClear.Both ||
+                            model.clear == FigureClear.Left && side == TableFloatSide.Left ||
+                            model.clear == FigureClear.Right && side == TableFloatSide.Right
+                        // Clear has no effect without an earlier float on the selected
+                        // physical side. Incoming exclusions have no source offset, so
+                        // retain refusal for every matching carried float.
+                        val earlier = offsets.figures.any { previous ->
+                            previous.nativeOffset < anchor.nativeOffset && when (previous.event.figure.placement) {
+                                FigurePlacement.FloatLeft -> matches(TableFloatSide.Left)
+                                FigurePlacement.FloatRight -> matches(TableFloatSide.Right)
+                                else -> false
+                            }
+                        }
+                        if (earlier || carriedExclusions.any { matches(it.side) })
+                            throw UnsupportedFloatLayout("In-flow figure clear needs a line-position constraint")
+                    }
                     val bandWidth = kotlin.math.floor(width - insets.left - insets.right - insets.extraLeft - insets.extraRight).toInt().coerceAtLeast(0)
                     // An authored content minimum may overflow its containing block. The
                     // measured child keeps that width; the replacement still owns one block line.
