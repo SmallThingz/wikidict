@@ -1753,7 +1753,7 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
       if(authoredLevel)label.setAttribute('aria-label',inlineText(rich,'\n').trim());
       if(depth>0){label.style.display='inline-block';label.style.marginInlineStart=`${Math.min(depth,8)*.45}rem`;}
       const starts=destinations.length?[]:null;
-      const content=spans(contentDestination?rich.slice(0,-1):rich,followLink,!!starts,explanations,true,null,null,null,normalizedEmphasis,starts);
+      const content=spans(contentDestination?rich.slice(0,-1):rich,followLink,!!starts||!!contentDestination,explanations,true,null,null,null,normalizedEmphasis,starts);
       if(contentDestination){const owner=node('div',null,'heading-content-destination');owner.id=contentDestination;owner.append(content);label.append(owner);}
       else label.append(content);
       if(starts){
