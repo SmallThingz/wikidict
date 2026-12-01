@@ -84,6 +84,11 @@ FJ_FIGURE_SCRIBUNTO = '950d27e5449c1197a4728ec7984441a2ec9cd0d8'
 FJ_FIGURE_DEFAULTS = ('20261001', '629fb2a0deeb31798acb2811cef0f75da8c984f6b00c83116dd3bfb2dfeb31e3')
 FJ_SITE_STATISTICS = ('20261001', '5c788a152cd399a1f55c8d4b32915260503360553a31a7cc45bd843f91ec033c')
 FJ_FIGURE_NAMESPACE = '754e3527169b7eeb2cbb7a55df940938da00130ab8a8dc9c0584e009e03104a5'
+# RW's exact retained default-options observation and own deployment identity.
+# Its API/Scribunto leaves equal the reviewed WMF6 bytes; its core is not an alias.
+RW_FIGURE_CORE = '254d63631a948d3b0cdc0cb4646fe1e886703410'
+RW_FIGURE_NAMESPACE = '8c3d910d6417b931ac8031f0b8e4a6a770a8d0092b8678c977b57d5c2fa3dda6'
+RW_FIGURE_DEFAULTS = ('20261001', 'c4d576e7b20e7d62c86724e74e4b3c5c1544b1425229e32178f35e78c2444d65')
 # These two general/statistics observations use the same deployment. Its
 # API and Scribunto source files match the reviewed Fijian files.
 # The observation and namespace digests belong to each individual edition.
@@ -184,7 +189,7 @@ def validate_producer_provenance(manifest):
 
 def source_pins(core):
     if core in (WMF6_SITEINFO_CORE, SELECTED_JPEG_CORE, SD_FIGURE_CORE, ID_FIGURE_CORE, FJ_FIGURE_CORE,
-                GD_CHR_STATISTICS_CORE):
+                GD_CHR_STATISTICS_CORE, RW_FIGURE_CORE):
         return {**SOURCE_PINS, 'ApiQuerySiteinfo.php': WMF6_SITEINFO_API_SHA256}
     return SOURCE_PINS
 
@@ -264,6 +269,15 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
                 raise ValueError('Unreviewed Fijian Figure defaults')
         elif 'defaultoptions' in result:
             raise ValueError('Unexpected default options in the Fijian statistics response')
+    if core == RW_FIGURE_CORE and (
+            wiki != 'rwwiktionary' or language != 'rw' or profile != FIGURE_PROFILE or
+            (date, raw_sha) != RW_FIGURE_DEFAULTS or general.get('rtl') is not False or
+            general.get('server') != '//rw.wiktionary.org' or general.get('case') != 'case-sensitive' or
+            general.get('generator') != 'MediaWiki 1.48.0-wmf.6' or
+            general.get('thumblimits') != {'0': 180, '1': 250, '2': 400} or
+            type(result.get('defaultoptions', {}).get('thumbsize')) is not int or
+            result['defaultoptions']['thumbsize'] != 1):
+        raise ValueError('Unreviewed Rwandan Figure defaults')
     if core == ID_FIGURE_CORE and wiki == 'idwiktionary' and (language != 'id' or
             (date, raw_sha) != ID_FIGURE_DEFAULTS or general.get('rtl') is not False or
             general.get('server') != '//id.wiktionary.org' or general.get('case') != 'case-sensitive' or
@@ -311,6 +325,8 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
 
 
 def file_defaults_observation(core, wiki, profile=FIGURE_PROFILE):
+    if core == RW_FIGURE_CORE and wiki == 'rwwiktionary' and profile == FIGURE_PROFILE:
+        return RW_FIGURE_DEFAULTS
     if core == GD_CHR_STATISTICS_CORE and wiki == 'chrwiktionary' and profile == FIGURE_PROFILE:
         return CHR_FIGURE_DEFAULTS
     if core == FJ_FIGURE_CORE and wiki == 'fjwiktionary' and profile == FIGURE_PROFILE:
@@ -350,7 +366,7 @@ def reviewed_source(core, profile, wiki):
 
 
 def scribunto_reference(core):
-    if core in (FJ_FIGURE_CORE, GD_CHR_STATISTICS_CORE):
+    if core in (FJ_FIGURE_CORE, GD_CHR_STATISTICS_CORE, RW_FIGURE_CORE):
         return FJ_FIGURE_SCRIBUNTO
     if core in (WMF6_SITEINFO_CORE, SELECTED_JPEG_CORE, SD_FIGURE_CORE, ID_FIGURE_CORE):
         return WMF6_SITEINFO_SCRIBUNTO
@@ -363,6 +379,8 @@ def render(data, config, retrieved, raw_sha):
     if (result['general']['git-hash'] == GD_CHR_STATISTICS_CORE
             and config['namespace_registry_sha256'] != GD_CHR_SITE_STATISTICS[config['wiki']][2]):
         raise ValueError('Unreviewed site statistics namespace registry')
+    if result['general']['git-hash'] == RW_FIGURE_CORE and config['namespace_registry_sha256'] != RW_FIGURE_NAMESPACE:
+        raise ValueError('Unreviewed Rwandan Figure namespace registry')
     if result['general']['git-hash'] == FJ_FIGURE_CORE and config['namespace_registry_sha256'] != FJ_FIGURE_NAMESPACE:
         raise ValueError('Unreviewed Fijian Figure namespace registry')
     if (config['wiki'] == 'sdwiktionary' and config['profile'] == FIGURE_PROFILE

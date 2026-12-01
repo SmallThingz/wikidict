@@ -408,6 +408,17 @@ pub const Registry = struct {
             std.mem.eql(u8, &digest, &sha256Literal("9d31a83cd22ea74042071cb542a01f55bab6d8910923e50a74e1198812e16e1d"));
     }
 
+    // RW's separately authenticated Figure defaults retain its own actual core.
+    // The exact role does not grant main-page, language-conversion or File authority.
+    pub const rw_current_figure_core = "254d63631a948d3b0cdc0cb4646fe1e886703410";
+
+    pub fn isCurrentRwFigureDefaults(self: *const Registry, digest: [32]u8) bool {
+        return std.mem.eql(u8, self.wiki, "rwwiktionary") and
+            std.mem.eql(u8, self.content_language, "rw") and std.mem.eql(u8, self.dump_date, "20261001") and
+            std.mem.eql(u8, &self.source_sha256, &sha256Literal("8c3d910d6417b931ac8031f0b8e4a6a770a8d0092b8678c977b57d5c2fa3dda6")) and
+            std.mem.eql(u8, &digest, &sha256Literal("d99119e928a6dddf842200f520dc6c956fa550b7eb080b3c2ffbe4b006cbdd58"));
+    }
+
     /// Preserve the exact observed core without granting File handler authority.
     pub fn currentFigureDefaultsCore(self: *const Registry, digest: [32]u8, include_sql: bool) ?[]const u8 {
         if (self.isCurrentMonFigureDefaults(digest)) return mon_current_figure_core;
@@ -424,6 +435,7 @@ pub const Registry = struct {
         if (self.isCurrentRuFigureDefaults(digest)) return ru_current_figure_core;
         if (self.isCurrentFjFigureDefaults(digest)) return fj_current_figure_core;
         if (self.isCurrentChrFigureDefaults(digest)) return chr_current_figure_core;
+        if (self.isCurrentRwFigureDefaults(digest)) return rw_current_figure_core;
         return null;
     }
 

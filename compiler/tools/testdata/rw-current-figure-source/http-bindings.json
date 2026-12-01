@@ -1,0 +1,279 @@
+[
+  {
+    "batch": {
+      "request": "file-metadata.request-000001.json",
+      "accepted_receipt": "file-metadata.response-000001-01.receipt.json"
+    },
+    "response": "file-metadata.response-000001-01.raw.json",
+    "titles": [
+      "Dosiye:2rightarrow.png",
+      "Dosiye:A man walks through heavy rain under an umbrella in Kigali, Rwanda. Emmanuel Kwizera.jpg",
+      "Dosiye:Ambox notice.png",
+      "Dosiye:Animated-Flag-Sweden.gif",
+      "Dosiye:Animated-Flag-United-Kingdom.gif",
+      "Dosiye:Artículo bueno.svg",
+      "Dosiye:At sign.svg",
+      "Dosiye:BTS Surasak Aug2014.jpg",
+      "Dosiye:Bandeira pt.gif",
+      "Dosiye:Blue Glass Arrow.svg",
+      "Dosiye:Bot Bienvenido.png",
+      "Dosiye:CC-devnations.svg",
+      "Dosiye:CC-logo.svg",
+      "Dosiye:Ceres symbol (fixed width).svg",
+      "Dosiye:Charon symbol (fixed width).svg",
+      "Dosiye:Chiron symbol (fixed width).svg",
+      "Dosiye:Circle-icons-megaphone.svg",
+      "Dosiye:Comet symbol (fixed width).svg",
+      "Dosiye:Commons-logo.svg",
+      "Dosiye:Compact-language-links-list.png",
+      "Dosiye:Cross of Sacrifice crop.jpg",
+      "Dosiye:Crystal Clear action exit.svg",
+      "Dosiye:Crystal Clear action run.png",
+      "Dosiye:Crystal Clear action run.svg",
+      "Dosiye:Crystal Clear app package.png",
+      "Dosiye:Crystal Clear filesystem trashcan full.png",
+      "Dosiye:Crystal kdmconfig.png",
+      "Dosiye:Daily edit completion rates mobile talk pages.png",
+      "Dosiye:DerHexer.png",
+      "Dosiye:Desktop Improvements - how to enable globally.png",
+      "Dosiye:Earth symbol (fixed width).svg",
+      "Dosiye:Eris arrow symbol (fixed width).svg",
+      "Dosiye:Eris symbol (fixed width).svg",
+      "Dosiye:Extended IPA chart 2005.png",
+      "Dosiye:Face-grin.svg",
+      "Dosiye:Face-smile.svg",
+      "Dosiye:Feed-icon.svg",
+      "Dosiye:Flags of Brazil and Portugal.svg",
+      "Dosiye:Globus cruciger (fixed width).svg",
+      "Dosiye:Gnome-help-faq.svg",
+      "Dosiye:Gnome-home.svg",
+      "Dosiye:Gonggong symbol (fixed width).svg",
+      "Dosiye:Great Wave off Kanagawa2.jpg",
+      "Dosiye:Haumea symbol (fixed width).svg",
+      "Dosiye:Hygiea astrological symbol (fixed width).svg",
+      "Dosiye:Hygiea symbol (fixed width).svg",
+      "Dosiye:IM IN UR WIKI RVRTING UR EDITS lolcat.jpg",
+      "Dosiye:Imagejamesofur.png",
+      "Dosiye:Imbox notice.png",
+      "Dosiye:Info icon.svg"
+    ],
+    "artifacts": {
+      "file-metadata.request-000001.json": {
+        "size": 6445,
+        "sha256": "e97dca74d3eccac6e364c77da47ced297d9ae7eae7ab82263659f569d4660e90",
+        "fixture": "request-1.json.gz"
+      },
+      "file-metadata.response-000001-01.receipt.json": {
+        "size": 521,
+        "sha256": "e07accc9d3b9b554869d13489be6e4a1fd2548ff9225c6a781d398ba835096f2",
+        "fixture": "receipt-1.json.gz"
+      },
+      "file-metadata.response-000001-01.raw.json": {
+        "size": 109483,
+        "sha256": "11a5ce098dd94db2dd83fe96c40aaa3ec9e449a6620810495851cd3d756e4f4f",
+        "fixture": "batch-1.json.gz"
+      },
+      "file-metadata.namespace-registry.tsv": {
+        "size": 2078,
+        "sha256": "8c3d910d6417b931ac8031f0b8e4a6a770a8d0092b8678c977b57d5c2fa3dda6",
+        "fixture": "namespace-registry.tsv"
+      }
+    }
+  },
+  {
+    "batch": {
+      "request": "file-metadata.request-000002.json",
+      "accepted_receipt": "file-metadata.response-000002-01.receipt.json"
+    },
+    "response": "file-metadata.response-000002-01.raw.json",
+    "titles": [
+      "Dosiye:Information icon.svg",
+      "Dosiye:Internet-group-chat.svg",
+      "Dosiye:Junior Contributor New Topic Tool Completion Rate.png",
+      "Dosiye:Juno symbol (fixed width).svg",
+      "Dosiye:Jupiter symbol (fixed width).svg",
+      "Dosiye:Lavallens skugga.jpg",
+      "Dosiye:Mail-notification.svg",
+      "Dosiye:Makemake symbol (fixed width).svg",
+      "Dosiye:Mars symbol (fixed width).svg",
+      "Dosiye:Mercury symbol (fixed width).svg",
+      "Dosiye:Metawiki.svg",
+      "Dosiye:Moon crescent symbol (fixed width).svg",
+      "Dosiye:Moon decrescent symbol (fixed width).svg",
+      "Dosiye:Namespace MediaWiki.1.svg",
+      "Dosiye:Nature at Caracas (27).jpg",
+      "Dosiye:Neptune monogram (fixed width).svg",
+      "Dosiye:Neptune symbol (fixed width).svg",
+      "Dosiye:Ngc5866 hst big.png",
+      "Dosiye:Nospam at.svg",
+      "Dosiye:Nuvola apps edu languages.png",
+      "Dosiye:Nuvola apps edu languages.svg",
+      "Dosiye:Nuvola apps kworldclock.png",
+      "Dosiye:Nuvola filesystems www.png",
+      "Dosiye:Nuvola grave.png",
+      "Dosiye:Open book 01.svg",
+      "Dosiye:Orcus symbol (fixed width).svg",
+      "Dosiye:POTY barnstar 1 2008.svg",
+      "Dosiye:Page Frame Features on desktop.png",
+      "Dosiye:Pallas symbol (fixed width).svg",
+      "Dosiye:Pluto monogram (fixed width).svg",
+      "Dosiye:Pluto symbol (large orb, fixed width).svg",
+      "Dosiye:Ponte D. Luís, Sé e Jardim do Morro vistos de Gaia.JPG",
+      "Dosiye:Quaoar symbol (fixed width).svg",
+      "Dosiye:Razr Nation logo.png",
+      "Dosiye:Recife 2005 JAN 25 AncientAndModernCenter.jpg",
+      "Dosiye:Redirect arrow without text.png",
+      "Dosiye:Redirect arrow without text.svg",
+      "Dosiye:Redirectltr.png",
+      "Dosiye:Reply Tool A-B test comment completion.png",
+      "Dosiye:Revi logo (pink).png",
+      "Dosiye:Revi wikimedia image.jpg",
+      "Dosiye:Saturn symbol (fixed width).svg",
+      "Dosiye:Screenshot Historia da moeda do Tíbet - 2022-09-22 - Vector 2010 scrolled.png",
+      "Dosiye:Screenshot Historia da moeda do Tíbet - 2022-09-22 - Vector 2010 top.png",
+      "Dosiye:Screenshot Historia da moeda do Tíbet - 2022-09-22 - Vector 2022 scrolled.png",
+      "Dosiye:Screenshot Historia da moeda do Tíbet - 2022-09-22 - Vector 2022 top.png",
+      "Dosiye:Screenshot of Hubs on Wiktionary Cognate Dashboard.png",
+      "Dosiye:Screenshot of the Vector-2022 skin's fullscreen toggle.png",
+      "Dosiye:Sedna symbol (fixed width).svg",
+      "Dosiye:Sibling Project Lifecycle Conversation 3.png"
+    ],
+    "artifacts": {
+      "file-metadata.request-000002.json": {
+        "size": 7600,
+        "sha256": "5c6fe4015de25e6ad6ac9a3f211d3bd25a96c1a6b24df4c16da8806ffa47dcd5",
+        "fixture": "request-2.json.gz"
+      },
+      "file-metadata.response-000002-01.receipt.json": {
+        "size": 521,
+        "sha256": "5a64b5b5a666dfe9fd8686ceae12d1e7cb9a2f0d022b01e7df75cfdcb90ea1ab",
+        "fixture": "receipt-2.json.gz"
+      },
+      "file-metadata.response-000002-01.raw.json": {
+        "size": 106373,
+        "sha256": "8f40f9d91d12ed044b446cc4ea12d3b36ef881561f8b4b773ab2f292ba045a88",
+        "fixture": "batch-2.json.gz"
+      },
+      "file-metadata.namespace-registry.tsv": {
+        "size": 2078,
+        "sha256": "8c3d910d6417b931ac8031f0b8e4a6a770a8d0092b8678c977b57d5c2fa3dda6",
+        "fixture": "namespace-registry.tsv"
+      }
+    }
+  },
+  {
+    "batch": {
+      "request": "file-metadata.request-000003.json",
+      "accepted_receipt": "file-metadata.response-000003-01.receipt.json"
+    },
+    "response": "file-metadata.response-000003-01.raw.json",
+    "titles": [
+      "Dosiye:Spleen et ideal.jpg",
+      "Dosiye:Sterkebak.jpg",
+      "Dosiye:Stop bad orthography nuvola.svg",
+      "Dosiye:Sub-referencing reuse visual.png",
+      "Dosiye:Sun symbol (fixed width).svg",
+      "Dosiye:TCN7JM Global Userpage.png",
+      "Dosiye:Temporary account banner and empty talk page.png",
+      "Dosiye:Test wiki logo.png",
+      "Dosiye:Traducción.png",
+      "Dosiye:Types of Lang Link changes.png",
+      "Dosiye:Uranus monogram (fixed width).svg",
+      "Dosiye:Uranus symbol (fixed width).svg",
+      "Dosiye:Venus symbol (fixed width).svg",
+      "Dosiye:Vesta symbol (fixed width).svg",
+      "Dosiye:WP20Symbols WIKI INCUBATOR.svg",
+      "Dosiye:Wbar blue.jpg",
+      "Dosiye:Wikibooks-logo.png",
+      "Dosiye:Wikidata-logo-en.svg",
+      "Dosiye:Wikimania 2022 Vector (2022) Presentation.pdf",
+      "Dosiye:Wikimania Singapore Logo.svg",
+      "Dosiye:Wikimania logo with text 2.svg",
+      "Dosiye:Wikimania.svg",
+      "Dosiye:Wikimedia Argentina logo.svg",
+      "Dosiye:Wikimedia Cloud Services small logo.png",
+      "Dosiye:Wikimedia Community Logo optimized.svg",
+      "Dosiye:Wikimedia Community Logo-Toolserver.svg",
+      "Dosiye:Wikimedia Community Logo.svg",
+      "Dosiye:Wikimedia Foundation Sue Gardner Red BG Sept 2010.jpg",
+      "Dosiye:Wikimedia Portugal logo 135px.png",
+      "Dosiye:Wikimedia logo family complete 2009.svg",
+      "Dosiye:Wikimedia-logo.svg",
+      "Dosiye:Wikinews-logo.svg",
+      "Dosiye:Wikipedia h2g2.jpg",
+      "Dosiye:Wikipedia svg logo.svg",
+      "Dosiye:Wikipedia-logo-en.png",
+      "Dosiye:Wikipedia-logo-pt.png",
+      "Dosiye:Wikipedia-logo-test.png",
+      "Dosiye:Wikipedia-logo-v2.svg",
+      "Dosiye:Wikipedia-logo.png",
+      "Dosiye:Wikiquote-logo.png",
+      "Dosiye:Wikisource-logo.svg",
+      "Dosiye:Wikispecies-logo-en.png",
+      "Dosiye:Wikispecies-logo.png",
+      "Dosiye:Wikistress3D 2 v3.jpg",
+      "Dosiye:Wikiversity-logo.svg",
+      "Dosiye:Wiktionary small.svg",
+      "Dosiye:Wiktionary-logo-en.svg",
+      "Dosiye:Wiktionary-logo-pt.png",
+      "Dosiye:Wiktionary-logo.svg",
+      "Dosiye:Wiktprintable without text.svg"
+    ],
+    "artifacts": {
+      "file-metadata.request-000003.json": {
+        "size": 6299,
+        "sha256": "47346d9818c89ed3d94d5184af97e8e3e7aed8b8874a37cb3b92bf74795f800a",
+        "fixture": "request-3.json.gz"
+      },
+      "file-metadata.response-000003-01.receipt.json": {
+        "size": 521,
+        "sha256": "4c1cbec86d9a815986da5bab7b3e1a13b454a59399eff6c5a01951feb442af15",
+        "fixture": "receipt-3.json.gz"
+      },
+      "file-metadata.response-000003-01.raw.json": {
+        "size": 120632,
+        "sha256": "cc5ac7bc5be399ae132f0fbf7465f7f2ee112bbd55f209f0ab4c1facf0deed49",
+        "fixture": "batch-3.json.gz"
+      },
+      "file-metadata.namespace-registry.tsv": {
+        "size": 2078,
+        "sha256": "8c3d910d6417b931ac8031f0b8e4a6a770a8d0092b8678c977b57d5c2fa3dda6",
+        "fixture": "namespace-registry.tsv"
+      }
+    }
+  },
+  {
+    "batch": {
+      "request": "file-metadata.request-000004.json",
+      "accepted_receipt": "file-metadata.response-000004-01.receipt.json"
+    },
+    "response": "file-metadata.response-000004-01.raw.json",
+    "titles": [
+      "Dosiye:Wilhelm von Kaulbach 004.jpg",
+      "Dosiye:achtung.svg",
+      "Dosiye:comet symbol (fixed width).svg"
+    ],
+    "artifacts": {
+      "file-metadata.request-000004.json": {
+        "size": 964,
+        "sha256": "486b8bdc8c4d8b618047529736af04ffc25a85f7f840a3b22b6f9871f95d6320",
+        "fixture": "request-4.json.gz"
+      },
+      "file-metadata.response-000004-01.receipt.json": {
+        "size": 520,
+        "sha256": "53c36f15d8cd256678137226db09fa388e5966e25a2c799caf272c563652a1e6",
+        "fixture": "receipt-4.json.gz"
+      },
+      "file-metadata.response-000004-01.raw.json": {
+        "size": 72473,
+        "sha256": "6f4b13100a58e64d665a05a793772ed6be215cfaba66c3766e0049e0974c4eaa",
+        "fixture": "batch-4.json.gz"
+      },
+      "file-metadata.namespace-registry.tsv": {
+        "size": 2078,
+        "sha256": "8c3d910d6417b931ac8031f0b8e4a6a770a8d0092b8678c977b57d5c2fa3dda6",
+        "fixture": "namespace-registry.tsv"
+      }
+    }
+  }
+]
