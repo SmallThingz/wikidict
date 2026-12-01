@@ -1,0 +1,342 @@
+{
+  "component": {
+    "bytes": 18590,
+    "sha256": "90cb84558160be02a3ff3c7199c9030a6f65847435619ef6bbe7565f03c1bedd"
+  },
+  "controls": {
+    "bytes": 23730,
+    "sha256": "a2b56f64ef9dd01f527857cc340753347bef7603e1b4009a8e65e46016f501fc"
+  },
+  "manifest": {
+    "bytes": 32142,
+    "sha256": "5ab8e95f4093bd711eab0809efb1860705532581cfc8ae54b9c50a0ebc612c08"
+  },
+  "original_controls": {
+    "bytes": 22525,
+    "sha256": "6124c8d4999d1024525a942e5946f2478136572060b29739b56becac09c1aa61"
+  },
+  "post_controller_observation": {
+    "empty_bytecode_empty": true,
+    "lock_identity": [
+      27,
+      150677
+    ],
+    "lock_reacquired_and_returned": true,
+    "ram_empty": true
+  },
+  "profile": {
+    "address_space": 536870912,
+    "cpus": 1,
+    "hard_ram": 67108864,
+    "open_files": 512,
+    "own_growth": 1048576,
+    "peer_growth": 8388608,
+    "pss": 268435456,
+    "queue_seconds": 60,
+    "reserve": 536870912,
+    "source_cap": 1048576,
+    "stage_seconds": 60,
+    "tasks": 48,
+    "tmpfs": 16777216,
+    "total_seconds": 240
+  },
+  "receipts": {
+    "admission.json": {
+      "pin": {
+        "bytes": 553,
+        "sha256": "43eaa4eed21e6d0a33389842ca65f0a7eec10c60a69bc64d65c70416836ace6e"
+      },
+      "value": {
+        "controller_pid": 2066958,
+        "lock_held": true,
+        "manifest_sha256": "5ab8e95f4093bd711eab0809efb1860705532581cfc8ae54b9c50a0ebc612c08",
+        "profile": {
+          "address_space": 536870912,
+          "cpus": 1,
+          "hard_ram": 67108864,
+          "open_files": 512,
+          "own_growth": 1048576,
+          "peer_growth": 8388608,
+          "pss": 268435456,
+          "queue_seconds": 60,
+          "reserve": 536870912,
+          "source_cap": 1048576,
+          "stage_seconds": 60,
+          "tasks": 48,
+          "tmpfs": 16777216,
+          "total_seconds": 240
+        },
+        "sample": {
+          "cpus": [
+            0,
+            1,
+            2
+          ],
+          "disk": 546369536,
+          "host": 8966332416,
+          "memory": 6188822528,
+          "psi": null,
+          "tasks": null
+        }
+      }
+    },
+    "closure-synthetic.json": {
+      "pin": {
+        "bytes": 248,
+        "sha256": "70fda6b8167db9949ee01fefd4533bb8ceaa129baa2413e53bf95418282533c6"
+      },
+      "value": {
+        "errors": [],
+        "handles": [
+          {
+            "exit": 0,
+            "pid": 2066964,
+            "start": 59446427
+          },
+          {
+            "exit": 0,
+            "pid": 2066965,
+            "start": 59446444
+          }
+        ],
+        "no_launch": false,
+        "proved": true,
+        "provider_cleanup_complete": true,
+        "returned_handles_reaped": true,
+        "tree_empty": true
+      }
+    },
+    "guard-synthetic-guardian.json": {
+      "pin": {
+        "bytes": 199,
+        "sha256": "8363655657ad7a036e84871c48114257f20f7ac6274d3b3c90e4119f3cf0859b"
+      },
+      "value": {
+        "guardian_pid": 2066964,
+        "reason": "normal_done",
+        "root_pid": 2066965,
+        "root_start": 59446444,
+        "status": "disarmed",
+        "supervisor_pid": 2066958,
+        "supervisor_start": 59446390,
+        "tracked_processes": 2
+      }
+    },
+    "guard-synthetic.json": {
+      "pin": {
+        "bytes": 2523,
+        "sha256": "8dae68142c789c0fc098467f7c84c6dd39a65e5f034e47b7c308bdc3e8f216f8"
+      },
+      "value": {
+        "address_space_limit_bytes": 536870912,
+        "admission_refused": false,
+        "aggregate_limit": "sampled best effort, not kernel hard cap",
+        "child_exit_status": 0,
+        "child_nice": 0,
+        "child_pid": 2066965,
+        "child_start_time_ticks": 59446444,
+        "cleanup_complete": true,
+        "cleanup_scope": "watchdog_owned_processes",
+        "cpus": [
+          0
+        ],
+        "deadline_monotonic": 594524.27568246,
+        "disk_floor_bytes": 536870912,
+        "disk_limit": "sampled free-space reserve; expansion and concurrent writes are not bounded",
+        "disk_sample_interval_seconds": 0.2,
+        "disk_space": [
+          {
+            "available_bytes": 546353152,
+            "device": 27,
+            "minimum_available_bytes": 546353152,
+            "path": "/workspace/wikidict"
+          }
+        ],
+        "elapsed_seconds": 1.3046661289408803,
+        "expected_child_nice": 0,
+        "guardian_cpu": 0,
+        "guardian_exit_status": 0,
+        "guardian_pid": 2066964,
+        "guardian_report": "/workspace/wikidict/.tmp/parent-qt-map-observer-controls02/guard-synthetic-guardian.json",
+        "guardian_start_time_ticks": 59446427,
+        "inherited_nice": 0,
+        "last_pss_sample_elapsed_seconds": 0.6973952759290114,
+        "last_pss_sample_trigger": "new_owned_identity",
+        "max_cpus": 1,
+        "max_open_files": 512,
+        "max_tasks": 48,
+        "memory_limit_bytes": 268435456,
+        "memory_sampling_policy": "periodic PSS plus immediate new-owned-identity sample; no hard cap or unchanged detection latency",
+        "memory_swap_accounting": "existing resident PSS arithmetic; swap exclusion unchanged",
+        "mode": "watchdog",
+        "ownership_sample_interval_seconds": 0.2,
+        "peak_child_pss_bytes": 10052608,
+        "peak_pss_bytes": 41924608,
+        "peak_pss_observation": {
+          "elapsed_seconds": 0.4377296589082107,
+          "processes": [
+            {
+              "accounting": "smaps_rollup",
+              "parent_pid": 2066958,
+              "pid": 2066965,
+              "pss_bytes": 10052608,
+              "role": "child_tree",
+              "rss_bytes": 13312000,
+              "start_time_ticks": 59446444,
+              "tasks": 1
+            },
+            {
+              "accounting": "smaps_rollup",
+              "pid": 2066958,
+              "pss_bytes": 17190912,
+              "role": "supervisor",
+              "rss_bytes": 20647936,
+              "start_time_ticks": 59446390,
+              "tasks": 1
+            },
+            {
+              "accounting": "smaps_rollup",
+              "pid": 2066964,
+              "pss_bytes": 14681088,
+              "role": "guardian",
+              "rss_bytes": 18132992,
+              "start_time_ticks": 59446427,
+              "tasks": 1
+            }
+          ],
+          "pss_bytes": 41924608,
+          "rss_bytes": 52092928,
+          "sample_finished_unix": 1796100390.6055937,
+          "sequential_sample": true,
+          "tasks": 3
+        },
+        "peak_rss_bytes": 60928000,
+        "peak_tasks": 4,
+        "peak_watchdog_overhead_pss_bytes": 32169984,
+        "pss_sample_age_seconds": 0.4891185340238735,
+        "pss_sample_interval_seconds": 1.0,
+        "pss_samples": 2,
+        "requested_child_nice": null,
+        "requested_max_open_files": 512,
+        "runtime_started": true,
+        "termination_reason": "child_exit",
+        "wall_seconds": 60
+      }
+    },
+    "release.json": {
+      "pin": {
+        "bytes": 194,
+        "sha256": "932ef2b8882bffb59416ead2541c1c223df98a360c4278172d2fd6ce3774e7e8"
+      },
+      "value": {
+        "admission_clearance": true,
+        "closed": true,
+        "deadline_met": true,
+        "errors": [],
+        "passed": true,
+        "physical_lock_released": true,
+        "status": "CLOSED",
+        "unlock_attempted": true,
+        "unlocked": true
+      }
+    },
+    "result-synthetic.json": {
+      "pin": {
+        "bytes": 4497,
+        "sha256": "76d8de22fe0ba301e6a63c6d6ff5702889eee0badfb82c7752b2add9fdaaa246"
+      },
+      "value": {
+        "errors": 0,
+        "expected_failures": 0,
+        "failures": 0,
+        "log": "test_birth_change_between_complete_maps_refuses (map_observer_control_controls.suite.<locals>.Controls.test_birth_change_between_complete_maps_refuses) ... ok\ntest_changed_executable_after_capture_still_closes_owned_fd (map_observer_control_controls.suite.<locals>.Controls.test_changed_executable_after_capture_still_closes_owned_fd) ... ok\ntest_changed_returned_handle_pid_is_not_waited (map_observer_control_controls.suite.<locals>.Controls.test_changed_returned_handle_pid_is_not_waited) ... ok\ntest_closing_clock_failure_still_stops_joins_waits_and_closes (map_observer_control_controls.suite.<locals>.Controls.test_closing_clock_failure_still_stops_joins_waits_and_closes) ... ok\ntest_complete_short_reads_bind_birth_executable_and_full_bytes (map_observer_control_controls.suite.<locals>.Controls.test_complete_short_reads_bind_birth_executable_and_full_bytes) ... ok\ntest_completed_last_read_after_deadline_is_refused (map_observer_control_controls.suite.<locals>.Controls.test_completed_last_read_after_deadline_is_refused) ... ok\ntest_final_close_crossing_deadline_refuses_even_with_maps (map_observer_control_controls.suite.<locals>.Controls.test_final_close_crossing_deadline_refuses_even_with_maps) ... ok\ntest_join_timeout_retains_fd_and_cannot_report_closure (map_observer_control_controls.suite.<locals>.Controls.test_join_timeout_retains_fd_and_cannot_report_closure) ... ok\ntest_missing_required_map_never_earns_a_snapshot (map_observer_control_controls.suite.<locals>.Controls.test_missing_required_map_never_earns_a_snapshot) ... ok\ntest_nonzero_exit_and_unreturned_handle_refuse_after_capture (map_observer_control_controls.suite.<locals>.Controls.test_nonzero_exit_and_unreturned_handle_refuse_after_capture) ... ok\ntest_partial_read_error_and_close_fault_keep_original (map_observer_control_controls.suite.<locals>.Controls.test_partial_read_error_and_close_fault_keep_original) ... ok\ntest_pin_refusal_before_proc_access (map_observer_control_controls.suite.<locals>.Controls.test_pin_refusal_before_proc_access) ... ok\ntest_primary_stop_join_wait_close_faults_attempt_every_phase (map_observer_control_controls.suite.<locals>.Controls.test_primary_stop_join_wait_close_faults_attempt_every_phase) ... ok\ntest_start_failure_and_no_start_cannot_earn_map_credit (map_observer_control_controls.suite.<locals>.Controls.test_start_failure_and_no_start_cannot_earn_map_credit) ... ok\ntest_truncated_frame_and_oversized_map_refuse (map_observer_control_controls.suite.<locals>.Controls.test_truncated_frame_and_oversized_map_refuse) ... ok\ntest_unstable_pair_retries_and_requires_a_later_identical_pair (map_observer_control_controls.suite.<locals>.Controls.test_unstable_pair_retries_and_requires_a_later_identical_pair) ... ok\ntest_wrong_executable_path_and_opened_identity_refuse (map_observer_control_controls.suite.<locals>.Controls.test_wrong_executable_path_and_opened_identity_refuse) ... ok\ntest_wrong_pid_birth_parent_and_zombie_refuse (map_observer_control_controls.suite.<locals>.Controls.test_wrong_pid_birth_parent_and_zombie_refuse) ... ok\n\n----------------------------------------------------------------------\nRan 18 tests in 0.019s\n\nOK\n",
+        "log_pin": {
+          "bytes": 3171,
+          "sha256": "6f5a61b95c69690eb27e109086443db6d4589497ba087e738baedd08cd065dea"
+        },
+        "mode": "synthetic",
+        "passed": true,
+        "selectors": [
+          "test_birth_change_between_complete_maps_refuses",
+          "test_changed_executable_after_capture_still_closes_owned_fd",
+          "test_changed_returned_handle_pid_is_not_waited",
+          "test_closing_clock_failure_still_stops_joins_waits_and_closes",
+          "test_complete_short_reads_bind_birth_executable_and_full_bytes",
+          "test_completed_last_read_after_deadline_is_refused",
+          "test_final_close_crossing_deadline_refuses_even_with_maps",
+          "test_join_timeout_retains_fd_and_cannot_report_closure",
+          "test_missing_required_map_never_earns_a_snapshot",
+          "test_nonzero_exit_and_unreturned_handle_refuse_after_capture",
+          "test_partial_read_error_and_close_fault_keep_original",
+          "test_pin_refusal_before_proc_access",
+          "test_primary_stop_join_wait_close_faults_attempt_every_phase",
+          "test_start_failure_and_no_start_cannot_earn_map_credit",
+          "test_truncated_frame_and_oversized_map_refuse",
+          "test_unstable_pair_retries_and_requires_a_later_identical_pair",
+          "test_wrong_executable_path_and_opened_identity_refuse",
+          "test_wrong_pid_birth_parent_and_zombie_refuse"
+        ],
+        "skipped": 0,
+        "tests_run": 18,
+        "unexpected_successes": 0
+      }
+    },
+    "terminal.json": {
+      "pin": {
+        "bytes": 279,
+        "sha256": "0819e69077b3331d757dcbe7b109e723e5d3cc9e6a0237106c41c5b19a2ab4f8"
+      },
+      "value": {
+        "errors": [],
+        "passed": true,
+        "process_closure_proved": true,
+        "stages": [
+          {
+            "child_exit_status": 0,
+            "cleanup_complete": true,
+            "failure": null,
+            "guard_exit": 0,
+            "guardian_exit_status": 0,
+            "mode": "synthetic",
+            "returned_handles_reaped": true
+          }
+        ],
+        "terminal_written_under_lock": true
+      }
+    }
+  },
+  "reviews": {
+    "component_and_original_controls": "No definite product blocker found. The supplied suite invokes actual observer methods with mocked effectful interfaces. Primary-error preservation, cleanup attempts, zero-timeout child wait, and retaining the executable FD when the observer remains alive are consistent.\n\nTwo concrete control gaps:\n\n- `test_partial_read_error_and_close_fault_keep_original` raises on the **first** maps read; it does not exercise failure after partial data.\n- Mock `read`/`pread`/`fstat` and anchored operations ignore `closed_set`, so they cannot detect use-after-close. Only double-close is detected.\n\nThese limit the control claims, rather than establish a current observer defect. The synchronous fake thread provides no real concurrency qualification; stable maps correctly retain `loader_closure_verified=False`.\n\nSource-only review; no execution or writes.",
+    "corrected_controls": "Both reported gaps are corrected in source; no new blocker found.\n\n- Read failure now occurs after three bytes, with offset `[3]` explicitly asserted.\n- `live(fd)` rejects closed descriptors before the listed operations; six assertions verify rejection.\n- Independently matched controls02, delta and unchanged-component pins.\n- All 12 splices and reverse splices are unique; forward/inverse byte comparisons pass. Test count remains 18.\n\nInert reads/data checks only; suite unrun, no writes.",
+    "runner": "Source review accepted for the requested scope, **UNRUN**.\n\n- Runner `20640/d0f6f8b0…` and manifest `31932/db1312cd…` hashes match.\n- Exact observer/control pins map to the correct current-root targets; sealed source bytes are rechecked and compiled directly with `optimize=0`.\n- `suite(api)` routing, sorted 18-selector census, and all three 18-test gates agree.\n- No stale provisioning invocation or concrete source-loading/count/routing blocker found.\n\nRead/hash only; no AST, tests, target execution or writes. Original provisioning source/profile unchanged."
+  },
+  "runner": {
+    "bytes": 20640,
+    "path": "/workspace/wikidict/.tmp/parent-qt-map-observer-controls02/run.py",
+    "sha256": "d0f6f8b0e99f00be036d2f829ee9b044c51733bb73ae94f09ec5ebbbeb86a044"
+  },
+  "runtime_roster_rows": 142,
+  "schema": "wikidict.qt-owned-map-observer.synthetic-qualification.v1",
+  "scope": "Actual component functions exercised through scripted OS/procfs/clock/Event/Thread/returned child interfaces. No real observer thread, procfs sampling, native Qt/FFI loading, package compatibility, whole runtime loader closure or publication qualified. Original component text labels remain historical prepared status; this separate receipt records later synthetic18 execution. Original controls01 were never run; controls02 fixes partial-read and closed-FD fixture coverage without changing the component.",
+  "selectors": [
+    "test_birth_change_between_complete_maps_refuses",
+    "test_changed_executable_after_capture_still_closes_owned_fd",
+    "test_changed_returned_handle_pid_is_not_waited",
+    "test_closing_clock_failure_still_stops_joins_waits_and_closes",
+    "test_complete_short_reads_bind_birth_executable_and_full_bytes",
+    "test_completed_last_read_after_deadline_is_refused",
+    "test_final_close_crossing_deadline_refuses_even_with_maps",
+    "test_join_timeout_retains_fd_and_cannot_report_closure",
+    "test_missing_required_map_never_earns_a_snapshot",
+    "test_nonzero_exit_and_unreturned_handle_refuse_after_capture",
+    "test_partial_read_error_and_close_fault_keep_original",
+    "test_pin_refusal_before_proc_access",
+    "test_primary_stop_join_wait_close_faults_attempt_every_phase",
+    "test_start_failure_and_no_start_cannot_earn_map_credit",
+    "test_truncated_frame_and_oversized_map_refuse",
+    "test_unstable_pair_retries_and_requires_a_later_identical_pair",
+    "test_wrong_executable_path_and_opened_identity_refuse",
+    "test_wrong_pid_birth_parent_and_zombie_refuse"
+  ],
+  "status": "SYNTHETIC18_QUALIFIED"
+}
