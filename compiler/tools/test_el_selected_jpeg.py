@@ -81,3 +81,26 @@ class ElSelectedJpegTests(unittest.TestCase):
         self.assertTrue(f.bound_file_core(f.EL_SELECTED_JPEG_CORE,f.FIGURE_CURRENT_CORE,None,wiki='elwiktionary'))
         self.assertFalse(f.bound_file_core(f.EL_SELECTED_JPEG_CORE,f.EL_SELECTED_JPEG_CORE,None,wiki='elwiktionary'))
         self.assertFalse(f.bound_file_core(f.EL_SELECTED_JPEG_CORE,f.FIGURE_CURRENT_CORE,None,wiki='nnwiktionary'))
+
+    def test_two_original_pea_images_share_one_ordered_response(self):
+        root = ROOT.parent / 'el-pea-selected'
+        response = (root / 'figure-sizing.site.json').read_bytes()
+        page = json.loads((root / 'selected-page.json').read_bytes())
+        titles = [occurrence['file'] for occurrence in page['occurrences']]
+        inventory = {**self.inventory, 'selected_page': page, 'titles': titles}
+        self.assertEqual(list(f.selected_jpeg_page_titles(inventory, self.ns, self.defaults, response)), titles)
+        batch = {'requests': titles, 'response': response.decode()}
+
+        def reduce(requests):
+            return f.file_records([{**batch, 'requests': requests}], self.ns, 'elwiktionary', '20261001',
+                response, has_batches=True, record_limit=2, profile_kind=f.FIGURE_PROFILE_V4,
+                allow_compatible_epochs=True, current_file_supplements=True)
+
+        records = reduce(titles)['records']
+        self.assertEqual([(row['requested_file'], row['original_width'], row['original_height']) for row in records],
+                         [(titles[0], 2736, 3648), (titles[1], 3888, 2600)])
+        for changed in (titles[:1], titles[::-1], [titles[0], titles[0]], [*titles, 'Αρχείο:Arsen 11.jpg']):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                reduce(changed)
+            with self.assertRaises(ValueError):
+                f.selected_jpeg_page_titles({**inventory, 'titles': changed}, self.ns, self.defaults, response)
