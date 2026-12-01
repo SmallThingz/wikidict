@@ -146158,11 +146158,11 @@ test "source FJ rejected comma opener requires an independent literal close" {
     for ([_][]const u8{ "[[one]], [[two", "one, [[two", "one&#93;&#93;, [[two", "one]], other [[two", "[[Page|<nowiki>]]</nowiki>]], [[two" }) |source| {
         var renderer: Renderer = .{ .a = a, .context = .{ .title = "Page" } };
         const spans = try renderer.parseSpans(source, .{});
-        var diagnostics: usize = 0;
+        var diagnostic_count: usize = 0;
         for (spans) |span| {
-            if (span.generated_diagnostic and std.mem.indexOf(u8, span.text, "[malformed link]") != null) diagnostics += 1;
+            if (span.generated_diagnostic and std.mem.indexOf(u8, span.text, "[malformed link]") != null) diagnostic_count += 1;
         }
-        try std.testing.expectEqual(@as(usize, 1), diagnostics);
+        try std.testing.expectEqual(@as(usize, 1), diagnostic_count);
     }
     var normal: Renderer = .{ .a = a, .context = .{} };
     const spans = try normal.parseSpans("one]], [[two]]", .{});
