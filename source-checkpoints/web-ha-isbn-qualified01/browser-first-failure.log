@@ -1,0 +1,17 @@
+/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/esbuild@0.28.2/node_modules/esbuild/lib/main.js:2044
+        throw new Error(`The package "${pkg}" could not be found, and is needed by esbuild.
+              ^
+
+Error: The package "@esbuild/linux-x64" could not be found, and is needed by esbuild.
+
+If you are installing esbuild with npm, make sure that you don't specify the
+"--no-optional" or "--omit=optional" flags. The "optionalDependencies" feature
+of "package.json" is used by esbuild to install the correct binary executable
+for your current platform.
+    at generateBinPath (/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/esbuild@0.28.2/node_modules/esbuild/lib/main.js:2044:15)
+    at esbuildCommandAndArgs (/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/esbuild@0.28.2/node_modules/esbuild/lib/main.js:2114:33)
+    at ensureServiceIsRunning (/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/esbuild@0.28.2/node_modules/esbuild/lib/main.js:2271:25)
+    at build (/workspace/wikidict/.tmp/completion-council/S4-web/desktop/web/node_modules/.pnpm/esbuild@0.28.2/node_modules/esbuild/lib/main.js:2170:26)
+    at file:///workspace/wikidict/desktop/web/browser.test.mjs:23:22
+
+Node.js v24.22.3

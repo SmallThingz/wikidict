@@ -124,7 +124,8 @@ try{
   assert.equal(componentLink('Literal reference title').href,'#%23reference-1#');
   assert.equal(componentLink('Book literal').href,'https://de.wiktionary.org/wiki/'+encodeURIComponent('Special:Booksources/978#/%?&Ω'));
   assert.equal(componentLink('Book fragment').href,'https://de.wiktionary.org/wiki/'+encodeURIComponent('Special:Booksources/978#/%?&Ω')+'#'+encodeURIComponent('Part#Ω'));
-  assert.equal(componentLink('Legacy uppercase').target,'');
+  assert.equal(componentLink('Legacy uppercase').href,'https://de.wiktionary.org/wiki/Special%3ABookSources%2F9788323999997');
+  assert.equal(componentLink('Legacy uppercase').target,'_blank');
   assert.deepEqual(componentDOM.poem.map(line=>line.link),['poem','line']);assert.equal(componentDOM.poem[1].text,'line!');
   for(const label of ['Legacy combined','Literal title'])await page.getByRole('link',{name:label,exact:true}).click();
   await page.getByRole('link',{name:'Separate fragment',exact:true}).focus();await page.keyboard.press('Enter');
@@ -133,6 +134,28 @@ try{
   await page.getByRole('link',{name:'Literal reference title',exact:true}).click();
   await page.getByRole('link',{name:'line',exact:true}).click();
   assert.deepEqual(await page.evaluate(()=>window.componentActions),[['Literal#tail'],['Literal#tail',''],['Literal#tail','Part#Ω'],['','Local#Ω'],['#reference-1',''],['Title#literal','']]);
+
+  // Route fixture derived from the retained Hausa Babi p4341/r35635 ISBN target.
+  // It checks current rendering and activation, not a replay of the full article.
+  const isbnURL='https://ha.wiktionary.org/wiki/Special%3ABookSources%2F9789781601157',isbnRequests=[];
+  await page.context().route(isbnURL,route=>{isbnRequests.push(route.request().url());return route.fulfill({contentType:'text/html',body:'<title>Intercepted ISBN destination</title>'});});
+  const isbnDOM=await page.evaluate(()=>{
+   const entry={title:'Babi',source_edition:'hawiktionary',sections:[{title:'',blocks:[{kind:'paragraph',spans:[{kind:'link',text:'ISBN 9789781601157',target:'Special:BookSources/9789781601157'}]}]}]};
+   const before=JSON.stringify(entry);window.isbnOfflineActions=[];
+   const host=document.getElementById('reference-items');
+   host.replaceChildren(WikidictRendererQA.renderEntry(entry,(...args)=>window.isbnOfflineActions.push(args),{collapseOtherSections:false}));
+   const link=host.querySelector('a');
+   return {href:link.href,target:link.target,rel:link.rel,unchanged:JSON.stringify(entry)===before};
+  });
+  assert.deepEqual(isbnDOM,{href:isbnURL,target:'_blank',rel:'noopener noreferrer',unchanged:true});
+  const isbnLink=page.getByRole('link',{name:'ISBN 9789781601157',exact:true});
+  await isbnLink.focus();
+  for(const activate of [()=>page.keyboard.press('Enter'),()=>isbnLink.click()]){
+   const popupReady=page.context().waitForEvent('page');await activate();
+   const popup=await popupReady;await popup.waitForURL(isbnURL);await popup.waitForLoadState();await popup.close();
+  }
+  assert.deepEqual(isbnRequests,[isbnURL,isbnURL]);
+  assert.deepEqual(await page.evaluate(()=>window.isbnOfflineActions),[]);
 
   const initial=await page.evaluate(()=>{
    const text=value=>({kind:'text',text:value}),host=document.getElementById('reference-items');window.fragmentLinks=[];window.fragmentMedia=[];

@@ -170,7 +170,7 @@ export function linkTargetParts(target,targetFragment){
  if(targetFragment!=null)return {title:target,fragment:targetFragment};
  const hash=target.indexOf('#');return {title:hash<0?target:target.slice(0,hash),fragment:hash<0?undefined:target.slice(hash+1)};
 }
-const sourceSpecialPages = ['Special:Booksources/', 'Special:Prefixindex/'];
+const sourceSpecialPages = ['Special:Booksources/', 'Special:BookSources/', 'Special:Prefixindex/'];
 export const isSourceSpecialPageTitle = title => typeof title === 'string' &&
   sourceSpecialPages.some(page => title.startsWith(page) && title.length > page.length);
 export function sourceSpecialPageURL(target,sourceEdition,targetFragment){
