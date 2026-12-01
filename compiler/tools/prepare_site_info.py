@@ -78,6 +78,11 @@ TI_FIGURE_NAMESPACE = '6c11b2e1915001bdec98888f5cc135033994c5aad74090ed76abe61de
 # namespace and body remain independent of this Figure-only source role.
 ROA_FIGURE_NAMESPACE = '63ca4ebafa2b121d758c65092c12bbff728d9fc0f9fcce77e521421954f298c8'
 ROA_FIGURE_DEFAULTS = ('20261001', 'fde61e7f00c6a1db92f8a80331b6fe08fffc157b9500313be27f725a65d5f97d')
+# Frozen Fijian Figure defaults, observed with the dated namespace registry.
+FJ_FIGURE_CORE = 'd982e4b2e593940227678d8197e09fd708ef09b4'
+FJ_FIGURE_SCRIBUNTO = '950d27e5449c1197a4728ec7984441a2ec9cd0d8'
+FJ_FIGURE_DEFAULTS = ('20261001', '629fb2a0deeb31798acb2811cef0f75da8c984f6b00c83116dd3bfb2dfeb31e3')
+FJ_FIGURE_NAMESPACE = '754e3527169b7eeb2cbb7a55df940938da00130ab8a8dc9c0584e009e03104a5'
 FIGURE_WMF5_CORE = '87f311882d8c84ec21e288d0bde8aa289df8dc56'
 FIGURE_WMF5_SCRIBUNTO = '25f7cdefa45a3b8417d7fa296f86b76537927f43'
 # Retained CSB response: current Figure defaults only, never main site-info.
@@ -166,7 +171,7 @@ def validate_producer_provenance(manifest):
 
 
 def source_pins(core):
-    if core in (WMF6_SITEINFO_CORE, SELECTED_JPEG_CORE, SD_FIGURE_CORE, ID_FIGURE_CORE):
+    if core in (WMF6_SITEINFO_CORE, SELECTED_JPEG_CORE, SD_FIGURE_CORE, ID_FIGURE_CORE, FJ_FIGURE_CORE):
         return {**SOURCE_PINS, 'ApiQuerySiteinfo.php': WMF6_SITEINFO_API_SHA256}
     return SOURCE_PINS
 
@@ -222,6 +227,12 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
     core = general.get('git-hash')
     if core == SEPTEMBER_EN_CORE and (date, raw_sha) != SEPTEMBER_EN_OBSERVATIONS[profile]:
         raise ValueError('Unreviewed September English site-info observation')
+    if core == FJ_FIGURE_CORE and (language != 'fj' or (date, raw_sha) != FJ_FIGURE_DEFAULTS
+            or general.get('rtl') is not False or general.get('server') != '//fj.wiktionary.org'
+            or general.get('case') != 'case-sensitive' or general.get('generator') != 'MediaWiki 1.48.0-wmf.6'
+            or general.get('thumblimits') != {'0': 180, '1': 250, '2': 400}
+            or not isinstance(result.get('defaultoptions'), dict) or result['defaultoptions'].get('thumbsize') != 1):
+        raise ValueError('Unreviewed Fijian Figure defaults')
     if core == ID_FIGURE_CORE and wiki == 'idwiktionary' and (language != 'id' or
             (date, raw_sha) != ID_FIGURE_DEFAULTS or general.get('rtl') is not False or
             general.get('server') != '//id.wiktionary.org' or general.get('case') != 'case-sensitive' or
@@ -269,6 +280,8 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
 
 
 def file_defaults_observation(core, wiki):
+    if core == FJ_FIGURE_CORE and wiki == 'fjwiktionary':
+        return FJ_FIGURE_DEFAULTS
     if core == ID_FIGURE_CORE and wiki == 'roa_rupwiktionary':
         return ROA_FIGURE_DEFAULTS
     if core == ID_FIGURE_CORE and wiki == 'tiwiktionary':
@@ -301,6 +314,8 @@ def reviewed_source(core, profile, wiki):
 
 
 def scribunto_reference(core):
+    if core == FJ_FIGURE_CORE:
+        return FJ_FIGURE_SCRIBUNTO
     if core in (WMF6_SITEINFO_CORE, SELECTED_JPEG_CORE, SD_FIGURE_CORE, ID_FIGURE_CORE):
         return WMF6_SITEINFO_SCRIBUNTO
     # These observed core revisions select Scribunto with the same pinned library leaves.
@@ -309,6 +324,8 @@ def scribunto_reference(core):
 
 def render(data, config, retrieved, raw_sha):
     result = response(data, config['wiki'], config['content_language'], config['profile'], raw_sha=raw_sha, date=config['date'])
+    if result['general']['git-hash'] == FJ_FIGURE_CORE and config['namespace_registry_sha256'] != FJ_FIGURE_NAMESPACE:
+        raise ValueError('Unreviewed Fijian Figure namespace registry')
     if (config['wiki'] == 'sdwiktionary' and config['profile'] == FIGURE_PROFILE
             and result['general']['git-hash'] == SD_FIGURE_CORE
             and config['namespace_registry_sha256'] != SD_FIGURE_NAMESPACE):
