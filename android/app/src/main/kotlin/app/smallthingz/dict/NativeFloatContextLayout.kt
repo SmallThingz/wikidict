@@ -843,17 +843,22 @@ internal fun NativeFloatContextLayout(
                                 }
                                 val fixedMargins = fixedTable?.let { part.margins(containingWidth) }
                                 val tableStyle = part.blockViewport?.boxStyle ?: autoTable?.style
+                                val principal = autoTable?.principalViewport
                                 val containingDirection = if (autoTable != null || autoMargins != null) {
                                     if (autoTable == null || autoMargins == null ||
-                                        (!separateCornerGrid && tableStyle?.marginValues == null) ||
+                                        (principal == null && !separateCornerGrid && tableStyle?.marginValues == null) ||
                                         (separateCornerGrid && (part.autoMargins != null || autoMargins.leftAuto || autoMargins.rightAuto ||
                                             part.overflowViewport || autoTable.blockViewport?.focusPaint == null ||
                                             (if (part.blockViewport == null) numericBlockBox != null else
                                                 numericBlockBox == null || numericBlockBox.policy !== part.blockViewport || numericBlockBox.floatPolicy != null))) ||
-                                        tableStyle == null || tableStyle.isInline || tableStyle.floatSide != null ||
+                                        (principal == null && tableStyle == null) || tableStyle?.isInline == true || tableStyle?.floatSide != null ||
                                         part.atomicInline || part.floatSide != null || !part.widthFromContent || part.scrollport != null)
                                         throw UnsupportedFloatLayout("Table automatic margin owner is inconsistent")
-                                    tableStyle.containingDirection
+                                    if (principal != null && (part.blockViewport != null || part.blockBox != null ||
+                                            part.overflowViewport || part.preferredWidth(containingWidth) != null ||
+                                            autoMargins != NativeTableAutoMargins(FloatMargins(0f, 0f, 0f, 0f), true, true)))
+                                        throw UnsupportedFloatLayout("Principal table requires its own physical automatic margins")
+                                    principal?.containingDirection ?: tableStyle?.containingDirection
                                         ?: throw UnsupportedFloatLayout("Table containing direction is unavailable")
                                 } else null
                                 if ((part.blockViewport != null) != (part.blockBox != null) ||
@@ -870,6 +875,7 @@ internal fun NativeFloatContextLayout(
                                 if (minimumFloor != null && atomic != null && atomic.width < minimumFloor)
                                     throw UnsupportedFloatLayout("Inline table minimum exceeds its represented atomic allocation")
                                 var intrinsicMinimum: Int? = null
+                                var principalAllocation: NativeTablePrincipalAllocation? = null
                                 val allocated = exactAllocation?.let { ceil(it).toInt() } ?:
                                     blockBox?.let { ceil(it.borderWidth).toInt() } ?: atomic?.width ?: if (part.widthFromContent) {
                                     val measurable = childMeasurables.getValue(index)
@@ -879,17 +885,25 @@ internal fun NativeFloatContextLayout(
                                         throw UnsupportedFloatLayout("Rich child intrinsic width exceeds the native range")
                                     val minimum = maxOf(naturalMinimum, minimumFloor ?: 0)
                                     intrinsicMinimum = minimum
-                                    val margins = fixedMargins ?: part.margins(containingWidth)
-                                    val available = (containingWidth - ceil(margins.left + margins.right).toInt()).coerceAtLeast(0)
-                                    val used = maxOf(minimum, part.preferredWidth(containingWidth) ?: minOf(available, maximum))
-                                    // Only a top-level scrolling table has a viewport distinct from its
-                                    // real overwide grid. Nested grids stay on their outer table's surface.
-                                    if (part.overflowViewport) minOf(available, used) else used
+                                    if (principal != null) {
+                                        val input = tableMarginInputs[index]
+                                            ?: throw UnsupportedFloatLayout("Principal table measure owner is unavailable")
+                                        input.principalAllocation(containingWidth, minimum, maximum).also {
+                                            principalAllocation = it
+                                        }.width
+                                    } else {
+                                        val margins = fixedMargins ?: part.margins(containingWidth)
+                                        val available = (containingWidth - ceil(margins.left + margins.right).toInt()).coerceAtLeast(0)
+                                        val used = maxOf(minimum, part.preferredWidth(containingWidth) ?: minOf(available, maximum))
+                                        // Only a top-level scrolling table has a viewport distinct from its
+                                        // real overwide grid. Nested grids stay on their outer table's surface.
+                                        if (part.overflowViewport) minOf(available, used) else used
+                                    }
                                 } else part.width(containingWidth).let { if (part.documentScrollable) it else it.coerceAtLeast(0) }
                                 if (part.documentScrollable && allocated !in 0..TablePixelLimit)
                                     throw UnsupportedFloatLayout("Audio control allocation exceeds native geometry")
                                 if (autoTable != null || fixedTable != null) {
-                                    val minimum = blockBox?.let { allocated } ?: intrinsicMinimum
+                                    val minimum = blockBox?.let { allocated } ?: principalAllocation?.minimum ?: intrinsicMinimum
                                         ?: throw UnsupportedFloatLayout("Table intrinsic minimum is unavailable")
                                     if (minimum !in 0..TablePixelLimit || allocated !in 0..TablePixelLimit)
                                         throw UnsupportedFloatLayout("Table automatic margin measurement exceeds the native range")

@@ -58,6 +58,28 @@ internal class NativeTableMarginMeasureInput(val table: Table) {
     private var intrinsicQuery: Any? = null
     private var intrinsicBinding: Any? = null
     private var intrinsicWidths: ContainerWidths? = null
+    private data class PrincipalBinding(val owner: Any, val policy: TablePrincipalViewport,
+        val box: TablePrincipalBox, val edges: Float)
+    private var principalBinding: PrincipalBinding? = null
+    fun bindPrincipal(owner: Any, policy: TablePrincipalViewport, box: TablePrincipalBox, edges: Float) {
+        if (table.principalViewport !== policy || box !== policy.narrow && box !== policy.wide ||
+            !edges.isFinite() || edges !in 0f..TablePixelLimit.toFloat())
+            throw UnsupportedFloatLayout("Principal table binding has no original source policy")
+        bind(owner)
+        val next = PrincipalBinding(owner, policy, box, edges)
+        if (principalBinding != next) {
+            principalBinding = next
+            clear()
+            input.invalidate()
+        }
+    }
+    fun principalAllocation(containingWidth: Int, minimum: Int, maximum: Int): NativeTablePrincipalAllocation {
+        val original = principalBinding
+        if (original == null || original.owner !== binding || original.policy !== table.principalViewport)
+            throw UnsupportedFloatLayout("Principal table allocation has no current source binding")
+        return principalTableAllocation(containingWidth, minimum, maximum, original.edges,
+            original.box === original.policy.narrow)
+    }
     val blockIntrinsicQuery: Any? get() = intrinsicQuery
     fun beginBlockIntrinsicQuery(): Any {
         if (table.blockViewport == null ||
@@ -89,12 +111,14 @@ internal class NativeTableMarginMeasureInput(val table: Table) {
     fun bind(owner: Any) {
         if (binding === owner) return
         binding = owner
+        principalBinding = null
         clear()
         input.update(owner)
     }
     fun unbind(owner: Any) {
         if (binding !== owner) return
         binding = null
+        principalBinding = null
         clear()
         input.update(null)
     }

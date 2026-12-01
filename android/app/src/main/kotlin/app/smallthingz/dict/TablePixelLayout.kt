@@ -133,6 +133,7 @@ internal fun tableRenderMetricsWithProjection(table: Table, preferredColumnWidth
                                 rootViewportCssWidth: Double? = null,
                                 rowProjection: NativeTableRowProjection?): TableRenderMetrics? {
     val anonymous = anonymousGridStyle != null
+    val principal = table.principalViewport != null
     if ((table.blockViewport != null || table.floatViewport != null) && table.style?.minWidth != null) return null
     val pairedViewport = table.blockViewport != null && table.floatViewport != null
     val separateCornerTable = table.blockViewport?.isSeparateCornerGrid == true
@@ -152,7 +153,7 @@ internal fun tableRenderMetricsWithProjection(table: Table, preferredColumnWidth
     if (anonymous && ((!separateCornerGrid && !intrinsicGrid && table.geometry != null) ||
             !supportedAnonymousTableStyle(checkNotNull(anonymousGridStyle), separateCornerGrid) || decorationScale != 1.0)) return null
     if (depth !in 1..MaxTableDepth || preferredColumnWidth <= 0 || defaultPadding < 0 ||
-        defaultMinRowHeight < 0 || !anonymous && !pairedViewport && !separateCornerTable && !intrinsicTable && defaultMinRowHeight == 0 ||
+        defaultMinRowHeight < 0 || !anonymous && !pairedViewport && !separateCornerTable && !intrinsicTable && !principal && defaultMinRowHeight == 0 ||
         !cssPixelScale.isFinite() || cssPixelScale <= 0f) return null
     if (!decorationScale.isFinite() || decorationScale !in 0.0..1.0) return null
     fun pixels(value: Long): Int? {
@@ -161,12 +162,12 @@ internal fun tableRenderMetricsWithProjection(table: Table, preferredColumnWidth
     }
     val geometry = table.geometry
     val selectedStyle = anonymousGridStyle ?: table.style
-    val minRowHeight = if (anonymous || separateCornerTable || intrinsicTable) 0 else defaultMinRowHeight
+    val minRowHeight = if (anonymous || separateCornerTable || intrinsicTable || principal) 0 else defaultMinRowHeight
     if (listOfNotNull(geometry?.border, geometry?.cellSpacing, geometry?.cellPadding).any { it !in 0..65535 }) return null
     val legacyBorder = geometry?.border?.let { pixels(it.toLong()) ?: return null } ?: 0
     val legacySpacing = geometry?.cellSpacing?.let { pixels(it.toLong()) ?: return null } ?: 0
     // Absent intrinsic-table hints do not acquire the ordinary reader's cell-padding default.
-    val padding = if (anonymous && !separateCornerGrid && !intrinsicGrid || intrinsicTable && geometry == null) 0
+    val padding = if (anonymous && !separateCornerGrid && !intrinsicGrid || intrinsicTable && geometry == null || principal && geometry?.cellPadding == null) 0
         else geometry?.cellPadding?.let { pixels(it.toLong()) ?: return null } ?: defaultPadding
     if (rowProjection != null && rowProjection.source !== table) return null
     val projection = rowProjection
@@ -178,7 +179,7 @@ internal fun tableRenderMetricsWithProjection(table: Table, preferredColumnWidth
         val original = runCatching { resolveTableStyle(table, grid, cssPixelScale, font, padding, legacyBorder, decorationScale, rtl, selectedStyle, suppressOuterHint = intrinsicGrid) }
             .getOrNull()?.let { if (marginsConsumed) it.copy(margins = TablePixelInsets(0, 0, 0, 0)) else it } ?: return null
         val projectedSpacing = if (original.collapse) 0 else kotlin.math.round(legacySpacing * decorationScale).toInt()
-        val factor = if (table.rowsHiddenMaxWidthPx != null || anonymous || intrinsicTable || selectedStyle?.cornerRadii != null || selectedStyle?.minWidth != null || tableHasComputedCellStyle(table)) 1.0 else tableDecorationProjection(grid, original, preferredColumnWidth, defaultMinRowHeight, projectedSpacing,
+        val factor = if (table.rowsHiddenMaxWidthPx != null || anonymous || intrinsicTable || principal || selectedStyle?.cornerRadii != null || selectedStyle?.minWidth != null || tableHasComputedCellStyle(table)) 1.0 else tableDecorationProjection(grid, original, preferredColumnWidth, defaultMinRowHeight, projectedSpacing,
             decorationViewportWidth, decorationViewportHeight)
         if (factor == 1.0) original else resolveTableStyle(table, grid, cssPixelScale, font, padding, legacyBorder, decorationScale * factor, rtl, selectedStyle)
             .let { if (marginsConsumed) it.copy(margins = TablePixelInsets(0, 0, 0, 0)) else it }
@@ -217,7 +218,7 @@ internal fun tableRenderMetricsWithProjection(table: Table, preferredColumnWidth
             column = maxOf(column, bodyColumn + (horizontalInset + placed.colspan - 1) / placed.colspan)
         }
         // The new grid receives nested-child minima from its real composed cells below.
-        if (anonymous || pairedViewport || intrinsicTable) continue
+        if (anonymous || pairedViewport || intrinsicTable || principal) continue
         val children = if (cell.blocks != null) cell.blocks.mapNotNull { block -> block.table?.let { it to blockIndentDp(block) } }
             else listOfNotNull(cell.nestedTable?.let { it to 0 })
         for ((child, indent) in children) {

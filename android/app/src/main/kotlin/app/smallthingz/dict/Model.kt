@@ -1197,16 +1197,73 @@ data class CellLineHeight(val height: CellLineHeightValue, val strut: CellTextSt
 /** Explicit enclosing ink; null keeps this cell's established automatic contrast policy. */
 enum class CellForeground { Inherit }
 
+
+/** Resolved RGB paint only; absent channels are zero and black may be explicitly present. */
+data class CellBackgroundAlternates(val packed: Long) {
+    init {
+        require(packed ushr 50 == 0L &&
+            (packed and (1L shl 48) != 0L || packed and 0xffffffL == 0L) &&
+            (packed and (1L shl 49) != 0L || packed ushr 24 and 0xffffffL == 0L)) {
+            "Invalid cell background alternates"
+        }
+    }
+    val dark: Int? get() = if (packed and (1L shl 48) == 0L) null else (packed and 0xffffffL).toInt()
+    val print: Int? get() = if (packed and (1L shl 49) == 0L) null else (packed ushr 24 and 0xffffffL).toInt()
+    internal val present: Boolean get() = packed ushr 48 and 3L != 0L
+}
+
+enum class TablePrincipalDisplay { Table, Block }
+enum class TablePrincipalWidth { Auto, FitContent }
+enum class TablePrincipalMaxWidth { None, Containing100Percent }
+enum class TablePrincipalOverflow { Visible, Auto }
+/** One authored TABLE border box; no anonymous grid, font, focus or fixed height is implied. */
+data class TablePrincipalBox(val display: TablePrincipalDisplay, val width: TablePrincipalWidth,
+    val maxWidth: TablePrincipalMaxWidth, val overflowX: TablePrincipalOverflow,
+    val overflowY: TablePrincipalOverflow, val boxSizing: ContainerBoxSizing, val margins: ContainerMargins)
+
+data class TablePrincipalViewport(val maxViewportWidthPx: Long,
+    val containingDirection: TableContainingDirection, val language: String,
+    val narrow: TablePrincipalBox, val wide: TablePrincipalBox) {
+    init {
+        require(maxViewportWidthPx in 1L..16777216L && language.isNotEmpty() &&
+            validPresentationString(language, 1024)) { "Invalid principal viewport identity" }
+        fun zeroAuto(m: ContainerMargins): Boolean {
+            fun positiveZero(v: ContainerMargin): Boolean = v is ContainerMargin.Length &&
+                v.value.unit == StyleLengthUnit.Px && v.value.value.toRawBits() == 0
+            return positiveZero(m.top) && positiveZero(m.bottom) &&
+                m.left == ContainerMargin.Auto && m.right == ContainerMargin.Auto
+        }
+        require(narrow.display == TablePrincipalDisplay.Block && narrow.width == TablePrincipalWidth.FitContent &&
+            narrow.maxWidth == TablePrincipalMaxWidth.Containing100Percent &&
+            narrow.overflowX == TablePrincipalOverflow.Auto && narrow.overflowY == TablePrincipalOverflow.Auto &&
+            narrow.boxSizing == ContainerBoxSizing.BorderBox && zeroAuto(narrow.margins) &&
+            wide.display == TablePrincipalDisplay.Table && wide.width == TablePrincipalWidth.Auto &&
+            wide.maxWidth == TablePrincipalMaxWidth.None &&
+            wide.overflowX == TablePrincipalOverflow.Visible && wide.overflowY == TablePrincipalOverflow.Visible &&
+            wide.boxSizing == ContainerBoxSizing.BorderBox && zeroAuto(wide.margins)) {
+            "Unsupported principal viewport boxes"
+        }
+    }
+    fun atViewport(viewportCssPx: Float): TablePrincipalBox {
+        require(viewportCssPx.isFinite() && viewportCssPx >= 0f) { "Invalid actual CSS viewport width" }
+        return if (viewportCssPx <= maxViewportWidthPx.toFloat()) narrow else wide
+    }
+}
+
 data class CellStyle(val border: StyleBorder? = null, val padding: StyleEdges? = null,
     val textAlign: CellTextAlign? = null, val borderEdges: CellBorderEdges? = null,
     val letterSpacing: StyleLength? = null, val width: StyleWidth? = null,
     val minWidth: StyleLength? = null, val verticalAlign: CellVerticalAlign? = null,
     val lineHeight: CellLineHeight? = null, val opacity: Float? = null,
-    val foreground: CellForeground? = null) {
+    val foreground: CellForeground? = null,
+    val backgroundAlternates: CellBackgroundAlternates? = null) {
     init {
         require(border != null || padding != null || textAlign != null || borderEdges != null ||
             letterSpacing != null || width != null || minWidth != null || verticalAlign != null ||
-            lineHeight != null || opacity != null || foreground != null) { "Empty cell style" }
+            lineHeight != null || opacity != null || foreground != null || backgroundAlternates?.present == true) { "Empty cell style" }
+        require(backgroundAlternates == null || backgroundAlternates.present) {
+            "Absent alternate cell paint must use null"
+        }
         require(opacity == null || opacity.isFinite() && opacity in 0f..1f) { "Invalid cell opacity" }
         require(border !is StyleBorder.ResolvedEdges || borderEdges == null) {
             "Resolved cell edges cannot also carry per-side border overrides"
@@ -1217,6 +1274,9 @@ data class Cell(val spans: List<Span>, val header: Boolean, val colspan: Int, va
                 val background: String? = null, val nestedTable: Table? = null, val blocks: List<Block>? = null,
                 val style: CellStyle? = null) {
     init {
+        require(style?.backgroundAlternates?.present != true || background != null && Regex("#[0-9a-f]{6}").matches(background)) {
+            "Alternate cell paint requires canonical day background"
+        }
         require(nestedTable == null || spans.isEmpty()) { "A nested table cell cannot also contain spans" }
         require(blocks == null || (spans.isEmpty() && nestedTable == null)) { "Ordered cell blocks cannot also contain legacy content" }
         blocks?.let(::validatePositionedRootBlocks)
@@ -1325,8 +1385,18 @@ data class Table(val caption: List<Span>, val rows: List<List<Cell>>, val geomet
     val style: TableStyle? = null, val captionBlocks: List<Block>? = null,
     val blockViewport: TableBlockViewport? = null, val floatViewport: TableFloatViewport? = null,
     val rowsHiddenMaxWidthPx: Long? = null, val disclosure: TableDisclosure? = null,
-    val captionDisclosure: TableCaptionDisclosure? = null) {
+    val captionDisclosure: TableCaptionDisclosure? = null,
+    val principalViewport: TablePrincipalViewport? = null) {
     init {
+        principalViewport?.let {
+            require(blockViewport == null && floatViewport == null && rowsHiddenMaxWidthPx == null &&
+                disclosure == null && captionDisclosure == null && geometry?.width == null &&
+                style?.width == null && style?.minWidth == null && style?.margins == null &&
+                style?.marginValues == null && style?.containingDirection == null && style?.display == null &&
+                style?.floatSide == null && style?.clear == null && rows.any { row -> row.isNotEmpty() }) {
+                "Invalid principal viewport table owner"
+            }
+        }
         disclosure?.let { policy ->
             require(policy.rowModes.size == rows.size && rows[policy.headerRow].getOrNull(policy.headerCell)?.header == true &&
                 rowsHiddenMaxWidthPx == null && blockViewport == null && floatViewport == null && style?.isInline != true) {
