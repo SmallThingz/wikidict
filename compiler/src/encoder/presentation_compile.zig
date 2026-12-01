@@ -42593,6 +42593,18 @@ pub const Renderer = struct {
                 it.cursor += 4;
                 continue;
             }
+            if (s.provenance == .parsed and starts(input[it.cursor..], "[[]")) {
+                // The complete empty pair above keeps its existing path. This
+                // empty single-close token is authored text, not a link body.
+                var nonaction = s;
+                nonaction.kind = .text;
+                nonaction.target = "";
+                nonaction.self_link_target = null;
+                self.fallbacks.literal_markup = true;
+                try self.protectedLiteral(input[it.cursor .. it.cursor + 3], nonaction);
+                it.cursor += 3;
+                continue;
+            }
             if (starts(input[it.cursor..], "[[") and !ir.doubleOpeningExternalToken(input, it.cursor) and
                 (last_internal_close == null or last_internal_close.? <= it.cursor))
             {
@@ -61375,6 +61387,96 @@ test "NAH adjacent IPA brackets retain the visible shell and only the inner acti
         try std.testing.expect(saw_link);
     }
 }
+
+test "FJ karl empty single-close literal preserves adjacent actions and source style" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Exact source line from FJ karl p7836/r176071, copied unchanged by Worker81.
+    // The retained oldid LI independently reads "daulokarli, [[]" with one action.
+    const line = @embedFile("testdata/fj-karl-7836-definition.wikitext");
+    try std.testing.expect(std.mem.startsWith(u8, line, "# "));
+    const body = std.mem.trimEnd(u8, line[2..], "\n");
+    const cases = [_]struct { source: []const u8, visible: []const u8, targets: []const []const u8, bold: bool = false }{
+        .{ .source = body, .visible = "daulokarli, [[]", .targets = &.{"daulokarli"} },
+        // A later valid close must not send this empty literal through another recovery path.
+        .{ .source = "[[daulokarli]], [[] [[vatu]]", .visible = "daulokarli, [[] vatu", .targets = &.{ "daulokarli", "vatu" } },
+        .{ .source = "[[daulokarli]], <b>[[]</b>", .visible = "daulokarli, [[]", .targets = &.{"daulokarli"}, .bold = true },
+        .{ .source = "[[]", .visible = "[[]", .targets = &.{} },
+    };
+    for (cases) |case| {
+        const source = try a.dupe(u8, case.source);
+        var renderer: Renderer = .{ .a = a, .context = .{ .title = "karl", .language = "Dutch" } };
+        const spans = try renderer.parseSpans(source, .{});
+        var visible: std.ArrayList(u8) = .empty;
+        var actions: usize = 0;
+        var literals: usize = 0;
+        for (spans) |span| {
+            try visible.appendSlice(a, span.text);
+            try std.testing.expect(!span.generated_diagnostic);
+            if (span.kind == .link) {
+                try std.testing.expect(actions < case.targets.len);
+                try std.testing.expectEqualStrings(case.targets[actions], span.target);
+                try std.testing.expectEqualStrings(case.targets[actions], span.text);
+                try std.testing.expect(span.target_fragment == null);
+                actions += 1;
+            } else {
+                try std.testing.expect(span.kind == .text and span.target.len == 0);
+            }
+            if (std.mem.indexOf(u8, span.text, "[[]") != null) {
+                try std.testing.expectEqualStrings("[[]", span.text);
+                try std.testing.expect(span.kind == .text and span.target.len == 0);
+                try std.testing.expectEqual(Provenance.protected_literal, span.provenance);
+                try std.testing.expectEqual(case.bold, span.flags.bold);
+                literals += 1;
+            }
+        }
+        try std.testing.expectEqualStrings(case.visible, visible.items);
+        try std.testing.expectEqual(case.targets.len, actions);
+        try std.testing.expectEqual(@as(usize, 1), literals);
+        try std.testing.expect(renderer.fallbacks.literal_markup and !renderer.fallbacks.missing_template);
+        try std.testing.expectEqualStrings(case.source, source);
+    }
+}
+
+test "FJ karl literal repair preserves distinct malformed and protected bracket behavior" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cases = [_]struct { source: []const u8, visible: []const u8, targets: []const []const u8 = &.{}, diagnostic: bool = false, markup: bool = true }{
+        .{ .source = "[[khrisma]", .visible = "khrisma [malformed link]", .diagnostic = true },
+        .{ .source = "[[taking#x[y]]]", .visible = "taking#x[y [malformed link] ]", .diagnostic = true },
+        .{ .source = "[[A|[[B]]]]", .visible = "A|B [malformed link]", .targets = &.{"B"}, .diagnostic = true },
+        .{ .source = "[[Engle]] [[-", .visible = "Engle [malformed link] -", .targets = &.{"Engle"}, .diagnostic = true },
+        .{ .source = "[[]]", .visible = "[[]]" },
+        .{ .source = "[[ ]]", .visible = "[[ ]]" },
+        .{ .source = "<nowiki>[[]</nowiki>", .visible = "[[]", .markup = false },
+    };
+    for (cases) |case| {
+        const source = try a.dupe(u8, case.source);
+        var renderer: Renderer = .{ .a = a, .context = .{} };
+        const spans = try renderer.parseSpans(source, .{});
+        var visible: std.ArrayList(u8) = .empty;
+        var actions: usize = 0;
+        var diagnostic = false;
+        for (spans) |span| {
+            try visible.appendSlice(a, span.text);
+            diagnostic = diagnostic or span.generated_diagnostic;
+            if (span.kind == .link) {
+                try std.testing.expect(actions < case.targets.len);
+                try std.testing.expectEqualStrings(case.targets[actions], span.target);
+                actions += 1;
+            } else try std.testing.expectEqualStrings("", span.target);
+        }
+        try std.testing.expectEqualStrings(case.visible, visible.items);
+        try std.testing.expectEqual(case.targets.len, actions);
+        try std.testing.expectEqual(case.diagnostic, diagnostic);
+        try std.testing.expectEqual(case.markup, renderer.fallbacks.literal_markup);
+        try std.testing.expect(!renderer.fallbacks.missing_template);
+        try std.testing.expectEqualStrings(case.source, source);
+    }
+}
+
 
 test "nested label fixture rejected outer preserves body and independent child actions" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
