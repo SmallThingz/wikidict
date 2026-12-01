@@ -60,6 +60,21 @@ class RwandanFigureBindingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             site.render(self.defaults, self.config, '2026-12-01T19:42:20Z', site.FJ_FIGURE_DEFAULTS[1])
 
+    def test_site_statistics_bind_the_main_page_independently_of_figure_defaults(self):
+        raw = gzip.decompress((FIXTURE / 'general-statistics.json.gz').read_bytes())
+        observation = json.loads(raw)
+        config = self.config | {'profile': site.PROFILE}
+        raw_sha = hashlib.sha256(raw).hexdigest()
+        retrieved = observation['query']['general']['time']
+        result = json.loads(site.render(observation, config, retrieved, raw_sha))
+        self.assertEqual(result['query']['general']['mainpage'], 'Main Page')
+        self.assertEqual(result['query']['statistics'], observation['query']['statistics'])
+        self.assertNotIn('defaultoptions', result['query'])
+        for other, digest in ((self.config, raw_sha), (config, DEFAULT_SHA),
+                              (config | {'namespace_registry_sha256': site.FJ_FIGURE_NAMESPACE}, raw_sha)):
+            with self.subTest(other=other, digest=digest), self.assertRaises(ValueError):
+                site.render(observation, other, retrieved, digest)
+
     def test_changed_default_facts_are_not_the_captured_response(self):
         for key, value in (('thumbsize',2), ('thumbsize',True)):
             changed = copy.deepcopy(self.defaults);changed['query']['defaultoptions'][key] = value

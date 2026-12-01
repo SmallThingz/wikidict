@@ -88,6 +88,7 @@ FJ_FIGURE_NAMESPACE = '754e3527169b7eeb2cbb7a55df940938da00130ab8a8dc9c0584e009e
 # Its API/Scribunto leaves equal the reviewed WMF6 bytes; its core is not an alias.
 RW_FIGURE_CORE = '254d63631a948d3b0cdc0cb4646fe1e886703410'
 RW_FIGURE_NAMESPACE = '8c3d910d6417b931ac8031f0b8e4a6a770a8d0092b8678c977b57d5c2fa3dda6'
+RW_SITE_STATISTICS = ('20261001', 'ac6f403ea0e300fd7886ef0487e16b455bc980b9a92c9d94b01476d794f3a0dd')
 RW_FIGURE_DEFAULTS = ('20261001', 'c4d576e7b20e7d62c86724e74e4b3c5c1544b1425229e32178f35e78c2444d65')
 # These two general/statistics observations use the same deployment. Its
 # API and Scribunto source files match the reviewed Fijian files.
@@ -269,15 +270,19 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
                 raise ValueError('Unreviewed Fijian Figure defaults')
         elif 'defaultoptions' in result:
             raise ValueError('Unexpected default options in the Fijian statistics response')
-    if core == RW_FIGURE_CORE and (
-            wiki != 'rwwiktionary' or language != 'rw' or profile != FIGURE_PROFILE or
-            (date, raw_sha) != RW_FIGURE_DEFAULTS or general.get('rtl') is not False or
-            general.get('server') != '//rw.wiktionary.org' or general.get('case') != 'case-sensitive' or
-            general.get('generator') != 'MediaWiki 1.48.0-wmf.6' or
-            general.get('thumblimits') != {'0': 180, '1': 250, '2': 400} or
-            type(result.get('defaultoptions', {}).get('thumbsize')) is not int or
-            result['defaultoptions']['thumbsize'] != 1):
-        raise ValueError('Unreviewed Rwandan Figure defaults')
+    if core == RW_FIGURE_CORE:
+        observation = RW_FIGURE_DEFAULTS if profile == FIGURE_PROFILE else RW_SITE_STATISTICS
+        if (wiki != 'rwwiktionary' or language != 'rw' or (date, raw_sha) != observation or
+                general.get('rtl') is not False or general.get('server') != '//rw.wiktionary.org' or
+                general.get('case') != 'case-sensitive' or general.get('generator') != 'MediaWiki 1.48.0-wmf.6'):
+            raise ValueError('Unreviewed Rwandan site-info observation')
+        if profile == FIGURE_PROFILE:
+            options = result.get('defaultoptions')
+            if (general.get('thumblimits') != {'0': 180, '1': 250, '2': 400} or
+                    not isinstance(options, dict) or type(options.get('thumbsize')) is not int or options['thumbsize'] != 1):
+                raise ValueError('Unreviewed Rwandan Figure defaults')
+        elif set(result) != {'general', 'statistics'} or general.get('mainpage') != 'Main Page':
+            raise ValueError('Unreviewed Rwandan site statistics')
     if core == ID_FIGURE_CORE and wiki == 'idwiktionary' and (language != 'id' or
             (date, raw_sha) != ID_FIGURE_DEFAULTS or general.get('rtl') is not False or
             general.get('server') != '//id.wiktionary.org' or general.get('case') != 'case-sensitive' or
@@ -361,6 +366,7 @@ def reviewed_source(core, profile, wiki):
             or (core == GD_CHR_STATISTICS_CORE and profile == PROFILE
                 and isinstance(wiki, str) and wiki in GD_CHR_SITE_STATISTICS)
             or (core == FJ_FIGURE_CORE and wiki == 'fjwiktionary' and profile == PROFILE)
+            or (core == RW_FIGURE_CORE and wiki == 'rwwiktionary' and profile == PROFILE)
             or (core == SEPTEMBER_EN_CORE and wiki == 'enwiktionary' and profile in SEPTEMBER_EN_OBSERVATIONS)
             or (profile == FIGURE_PROFILE and file_defaults_observation(core, wiki) is not None))
 
