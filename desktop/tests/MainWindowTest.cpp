@@ -479,6 +479,113 @@ private:
         return window.currentEntry_.value(QStringLiteral("title")).toString();
     }
 
+    // A projected position may expose only a caret. These owners contain a
+    // single native image, whose used source line remains the image oracle.
+    static std::optional<QPointF> intrinsicImagePoint(QTextDocument *document, const QTextCursor &image, qreal expectedWidth) {
+        if (image.document() != document || image.selectionEnd() - image.selectionStart() != 1
+            || image.selectedText() != QString(QChar::ObjectReplacementCharacter)
+            || !image.charFormat().isImageFormat() || !qIsFinite(expectedWidth) || expectedWidth <= 0) return std::nullopt;
+        auto *native = document->documentLayout();
+        const auto position = LogicalFlow::position(document, image.selectionStart());
+        qInfo() << "VI_INTRINSIC_IMAGE_QUERY" << image.selectionStart() << int(position.status)
+            << position.values.contains("characterRect") << position.values.value("characterRect");
+        if (position.status == LogicalFlow::Status::Refused) return std::nullopt;
+        if (position.values.contains("characterRect")) {
+            const auto rect = position.values.value("characterRect").toRectF();
+            if (!qIsFinite(rect.x()) || !qIsFinite(rect.y()) || !qIsFinite(rect.width())
+                || !qIsFinite(rect.height()) || rect.width() < 0 || rect.height() <= 0) return std::nullopt;
+            if (rect.width() > 0) {
+                if (qAbs(rect.width() - expectedWidth) > .1) return std::nullopt;
+                return rect.center();
+            }
+            // TabOrObject positions may expose a zero-width projected caret
+            // cell. This single native image still has its used source line.
+            qInfo() << "VI_INTRINSIC_ZERO_CARET_SOURCE_LINE" << rect;
+
+        }
+        const auto block = image.block();
+        if (!block.isValid() || !block.layout()) return std::nullopt;
+        const int local = image.selectionStart() - block.position();
+        const auto line = block.layout()->lineForTextPosition(local);
+        if (!line.isValid()) {
+            // Logical-flow painting supersedes the storage block layout.
+            // Measure its source-mapped native action region independently;
+            // this is not a claim about the image's painted ink.
+            const QRectF frame = native->frameBoundingRect(image.currentFrame());
+            const QRectF caret = position.values.value("characterRect", position.values.value("cursorRect")).toRectF();
+            qInfo() << "VI_INTRINSIC_PROJECTED_QUERY" << position.values << frame;
+            if (!qIsFinite(frame.x()) || !qIsFinite(frame.y()) || !qIsFinite(frame.width())
+                || !qIsFinite(frame.height()) || frame.height() <= 0
+                || qAbs(frame.width() - expectedWidth) > .1 || !qIsFinite(caret.center().y())
+                || caret.height() <= 0 || caret.center().y() < frame.top() || caret.center().y() > frame.bottom()) return std::nullopt;
+            constexpr qreal step = .125;
+            const qreal left = frame.left() - 2;
+            const int samples = qCeil((frame.width() + 4) / step);
+            if (samples < 3 || samples > 8192) return std::nullopt;
+            int first = -1, last = -1, runs = 0; bool previousHit = false;
+            for (int index = 0; index < samples; ++index) {
+                const QPointF point(left + (index + .5) * step, caret.center().y());
+                const bool hit = native->hitTest(point, Qt::ExactHit) == image.selectionStart();
+                if (hit) { if (!previousHit) ++runs; if (first < 0) first = index; last = index; }
+                previousHit = hit;
+            }
+            const qreal measuredWidth = first >= 0 ? (last - first + 1) * step : 0;
+            const QPointF measured(left + (first + last + 1) * step / 2, caret.center().y());
+            qInfo() << "VI_INTRINSIC_NATIVE_ACTION_REGION" << first << last << runs << samples
+                << measuredWidth << expectedWidth << measured;
+            if (runs != 1 || first <= 0 || last >= samples - 1 || qAbs(measuredWidth - expectedWidth) > step) return std::nullopt;
+            return measured;
+        }
+        const qreal leading = line.cursorToX(local, QTextLine::Leading), trailing = line.cursorToX(local, QTextLine::Trailing);
+        const auto point = native->blockBoundingRect(block).topLeft() + QPointF((leading + trailing) / 2, line.y() + line.height() / 2);
+        qInfo() << "VI_INTRINSIC_IMAGE_SOURCE_LINE" << block.position() << local << leading << trailing << expectedWidth << point;
+        if (qAbs(qAbs(trailing - leading) - expectedWidth) > .1 || line.height() <= 0) return std::nullopt;
+        return point;
+    }
+
+    static QRectF documentCharacterRect(QTextDocument *doc, int position, const LogicalFlow::Position &mapped) {
+        if (mapped.status == LogicalFlow::Status::Refused) return {};
+        if (mapped.status == LogicalFlow::Status::Handled)
+            return mapped.values.value(QStringLiteral("characterRect")).toRectF();
+        if (mapped.values.contains(QStringLiteral("inlineCharacterRect")))
+            return mapped.values.value(QStringLiteral("inlineCharacterRect")).toRectF();
+        const auto block = doc->findBlock(position);
+        if (!block.isValid() || !block.layout()) return {};
+        const int offset = position - block.position();
+        const auto line = block.layout()->lineForTextPosition(offset);
+        if (!line.isValid()) return {};
+        const qreal leading = line.cursorToX(offset, QTextLine::Leading);
+        const qreal trailing = line.cursorToX(offset, QTextLine::Trailing);
+        return QRectF(doc->documentLayout()->blockBoundingRect(block).topLeft() + QPointF(qMin(leading, trailing), line.y()),
+                      QSizeF(qMax(qreal(1), qAbs(trailing - leading)), line.height()));
+    }
+
+    // Exact complete entries from Parent's real 580px Sindhi refusal audit.
+    static QJsonArray sindhiFloatRecords() {
+        QFile file(QFINDTESTDATA("fixtures/sd-qt-float-actual-records01.qz"));
+        CompiledContent::require(file.open(QIODevice::ReadOnly));
+        const auto bytes = qUncompress(file.readAll());
+        CompiledContent::require(bytes.size() == 3139580
+            && QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex()
+                == QByteArrayLiteral("209eff03fc93ac44634abafa286082cb7d62a06b9085e46c5252e40bd5a187f0"));
+        QJsonParseError error; const auto document = QJsonDocument::fromJson(bytes, &error);
+        CompiledContent::require(error.error == QJsonParseError::NoError && document.isObject()
+            && document.object().value("schema") == QStringLiteral("wikidict.sd-qt-float-actual-records01.v1"));
+        return document.object().value("rows").toArray();
+    }
+    static QJsonArray sindhiFloatSources(const QJsonValue &value) {
+        QJsonArray result;
+        const auto visit = [&](auto &&self, const QJsonValue &item) -> void {
+            if (item.isObject()) {
+                const auto object = item.toObject();
+                if (object.value("kind") == QStringLiteral("container")
+                    && !object.value("container").toObject().value("style").toObject().value("float_side").toString().isEmpty()) result.append(object);
+                for (auto it = object.begin(); it != object.end(); ++it) self(self, it.value());
+            } else if (item.isArray()) for (const auto &child : item.toArray()) self(self, child);
+        };
+        visit(visit, value); return result;
+    }
+
     static bool composeReadingEntry(MainWindow &window, const QJsonObject &entry, bool clearFolds = true) {
         window.currentEntry_ = entry;
         window.media_->setEntry(entry);
@@ -2363,17 +2470,8 @@ private slots:
             QCOMPARE(imageCursor.selectedText(),QString(QChar::ObjectReplacementCharacter));
             const auto imageFormat=imageCursor.charFormat().toImageFormat(); QVERIFY(imageFormat.isAnchor());
             const QString imageHref=imageFormat.anchorHref(); QVERIFY(!imageHref.isEmpty());
-            const auto character=[&](int position) {
-                const auto result=LogicalFlow::position(doc,position);
-                if(result.status==LogicalFlow::Status::Refused)return QRectF();
-                if(result.status==LogicalFlow::Status::Handled||result.values.contains("inlineCharacterRect"))
-                    return result.values.value(result.status==LogicalFlow::Status::Handled?"characterRect":"inlineCharacterRect").toRectF();
-                const auto block=doc->findBlock(position); if(!block.isValid()||!block.layout())return QRectF();
-                const int offset=position-block.position(); const auto line=block.layout()->lineForTextPosition(offset);
-                if(!line.isValid())return QRectF();
-                const qreal leading=line.cursorToX(offset,QTextLine::Leading),trailing=line.cursorToX(offset,QTextLine::Trailing);
-                return QRectF(native->blockBoundingRect(block).topLeft()+QPointF(qMin(leading,trailing),line.y()),
-                    QSizeF(qMax(qreal(1),qAbs(trailing-leading)),line.height()));
+            const auto character = [&](int position) {
+                return documentCharacterRect(doc, position, LogicalFlow::position(doc, position));
             };
             const auto portForOwner=[&]() {
                 for(const auto &row:native->wikidictScrollports())if(row.toMap().value("owner").toInt()==ownerId)return row.toMap();
@@ -11048,69 +11146,6 @@ private slots:
     }
     void relativeFloatImageKeepsAutoGeometryAndAbsoluteLabelActions() {
         const auto checkpoint = [](const char *stage) { qInfo().noquote() << "VI_RELATIVE_BOUNDARY" << stage; };
-        // A projected position may expose only a caret. These owners contain a
-        // single native image, whose used source line remains the image oracle.
-        const auto intrinsicImagePoint = [](QTextDocument *document, const QTextCursor &image, qreal expectedWidth) -> std::optional<QPointF> {
-            if (image.document() != document || image.selectionEnd() - image.selectionStart() != 1
-                || image.selectedText() != QString(QChar::ObjectReplacementCharacter)
-                || !image.charFormat().isImageFormat() || !qIsFinite(expectedWidth) || expectedWidth <= 0) return std::nullopt;
-            auto *native = document->documentLayout();
-            const auto position = LogicalFlow::position(document, image.selectionStart());
-            qInfo() << "VI_INTRINSIC_IMAGE_QUERY" << image.selectionStart() << int(position.status)
-                << position.values.contains("characterRect") << position.values.value("characterRect");
-            if (position.status == LogicalFlow::Status::Refused) return std::nullopt;
-            if (position.values.contains("characterRect")) {
-                const auto rect = position.values.value("characterRect").toRectF();
-                if (!qIsFinite(rect.x()) || !qIsFinite(rect.y()) || !qIsFinite(rect.width())
-                    || !qIsFinite(rect.height()) || rect.width() < 0 || rect.height() <= 0) return std::nullopt;
-                if (rect.width() > 0) {
-                    if (qAbs(rect.width() - expectedWidth) > .1) return std::nullopt;
-                    return rect.center();
-                }
-                // TabOrObject positions may expose a zero-width projected caret
-                // cell. This single native image still has its used source line.
-                qInfo() << "VI_INTRINSIC_ZERO_CARET_SOURCE_LINE" << rect;
-
-            }
-            const auto block = image.block();
-            if (!block.isValid() || !block.layout()) return std::nullopt;
-            const int local = image.selectionStart() - block.position();
-            const auto line = block.layout()->lineForTextPosition(local);
-            if (!line.isValid()) {
-                // Logical-flow painting supersedes the storage block layout.
-                // Measure its source-mapped native action region independently;
-                // this is not a claim about the image's painted ink.
-                const QRectF frame = native->frameBoundingRect(image.currentFrame());
-                const QRectF caret = position.values.value("characterRect", position.values.value("cursorRect")).toRectF();
-                qInfo() << "VI_INTRINSIC_PROJECTED_QUERY" << position.values << frame;
-                if (!qIsFinite(frame.x()) || !qIsFinite(frame.y()) || !qIsFinite(frame.width())
-                    || !qIsFinite(frame.height()) || frame.height() <= 0
-                    || qAbs(frame.width() - expectedWidth) > .1 || !qIsFinite(caret.center().y())
-                    || caret.height() <= 0 || caret.center().y() < frame.top() || caret.center().y() > frame.bottom()) return std::nullopt;
-                constexpr qreal step = .125;
-                const qreal left = frame.left() - 2;
-                const int samples = qCeil((frame.width() + 4) / step);
-                if (samples < 3 || samples > 8192) return std::nullopt;
-                int first = -1, last = -1, runs = 0; bool previousHit = false;
-                for (int index = 0; index < samples; ++index) {
-                    const QPointF point(left + (index + .5) * step, caret.center().y());
-                    const bool hit = native->hitTest(point, Qt::ExactHit) == image.selectionStart();
-                    if (hit) { if (!previousHit) ++runs; if (first < 0) first = index; last = index; }
-                    previousHit = hit;
-                }
-                const qreal measuredWidth = first >= 0 ? (last - first + 1) * step : 0;
-                const QPointF measured(left + (first + last + 1) * step / 2, caret.center().y());
-                qInfo() << "VI_INTRINSIC_NATIVE_ACTION_REGION" << first << last << runs << samples
-                    << measuredWidth << expectedWidth << measured;
-                if (runs != 1 || first <= 0 || last >= samples - 1 || qAbs(measuredWidth - expectedWidth) > step) return std::nullopt;
-                return measured;
-            }
-            const qreal leading = line.cursorToX(local, QTextLine::Leading), trailing = line.cursorToX(local, QTextLine::Trailing);
-            const auto point = native->blockBoundingRect(block).topLeft() + QPointF((leading + trailing) / 2, line.y() + line.height() / 2);
-            qInfo() << "VI_INTRINSIC_IMAGE_SOURCE_LINE" << block.position() << local << leading << trailing << expectedWidth << point;
-            if (qAbs(qAbs(trailing - leading) - expectedWidth) > .1 || line.height() <= 0) return std::nullopt;
-            return point;
-        };
         checkpoint("settings-disable-before");
         QSettings().setValue("media/allowImages", false);
         checkpoint("settings-disable-after");
@@ -20990,6 +21025,273 @@ private slots:
         QVERIFY(FlowConstruction::decode(firstImageName(ordinary)).value("html").toString().contains(QStringLiteral("Container action body")));
     }
 
+    void sindhiActualFloatEntriesRetainCompleteSourceAndNativeOwners() {
+        const auto previousImages = QSettings().value("media/allowImages");
+        const auto previousAudio = QSettings().value("media/allowAudio");
+        const auto restoreMedia = qScopeGuard([&] {
+            if (previousImages.isValid()) QSettings().setValue("media/allowImages", previousImages); else QSettings().remove("media/allowImages");
+            if (previousAudio.isValid()) QSettings().setValue("media/allowAudio", previousAudio); else QSettings().remove("media/allowAudio");
+        });
+        QSettings().setValue("media/allowImages", false); QSettings().setValue("media/allowAudio", false);
+        const auto rows = sindhiFloatRecords(); QCOMPARE(rows.size(), 71);
+        MainWindow window{QString()}; window.resize(640, 650); window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(!window.loading_, 30000);
+        window.readingPaneAction_->trigger(); QTRY_VERIFY(window.reading_->isVisible());
+        for (const auto &value : rows) {
+            const auto row = value.toObject(), entry = row.value("entry").toObject();
+            const auto bytes = QJsonDocument(entry).toJson(QJsonDocument::Compact);
+            QVERIFY2(composeReadingEntry(window, entry), qPrintable(row.value("title").toString()));
+            auto *doc = window.reading_->document(); auto *layout = doc->documentLayout();
+            doc->setTextWidth(580); layout->documentSize();
+            QCOMPARE(layout->property("_wikidictParagraphBoxLayoutError").toInt(), 0);
+            const auto sources = sindhiFloatSources(entry);
+            QList<QTextFrame *> frames;
+            const auto visit = [&](auto &&self, QTextFrame *frame) -> void {
+                if (frame->frameFormat().hasProperty(FlowConstruction::containerFixedFloatProperty)) frames.append(frame);
+                for (auto *child : frame->childFrames()) self(self, child);
+            };
+            visit(visit, doc->rootFrame()); QCOMPARE(frames.size(), sources.size());
+            QJsonArray remaining = sources;
+            for (auto *frame : frames) {
+                const auto source = QJsonDocument::fromJson(frame->frameFormat()
+                    .property(FlowConstruction::containerSourceProperty).toByteArray()).object();
+                int found = -1;
+                for (int i = 0; i < remaining.size(); ++i) if (remaining[i].toObject() == source) { found = i; break; }
+                QVERIFY(found >= 0); remaining.removeAt(found);
+                const auto rect = layout->frameBoundingRect(frame);
+                for (qreal n : {rect.x(), rect.y(), rect.width(), rect.height()}) QVERIFY(qIsFinite(n));
+                QVERIFY(rect.width() >= 0 && rect.height() >= 0);
+                if (source.value("container").toObject().value("blocks").toArray().isEmpty()) {
+                    QCOMPARE(rect.size(), QSizeF(0, 0));
+                    const auto storage = doc->findBlock(frame->firstPosition());
+                    QVERIFY(!storage.isVisible()); QCOMPARE(storage.length(), 1);
+                }
+                // Real link/image runs stay attached to their native owner, with
+                // their issued destination and current hit geometry intact.
+                for (auto block = doc->findBlock(frame->firstPosition()); block.isValid()
+                     && block.position() <= frame->lastPosition(); block = block.next()) {
+                    for (auto it = block.begin(); !it.atEnd(); ++it) {
+                        const auto run = it.fragment(); const auto format = run.charFormat();
+                        if (!format.isAnchor() || format.anchorHref().isEmpty()) continue;
+                        bool observed = false;
+                        for (int pos = run.position(); pos < run.position() + run.length(); ++pos) {
+                            const auto mapped = LogicalFlow::position(doc, pos);
+                            QVERIFY(mapped.status != LogicalFlow::Status::Refused);
+                            const auto glyph = documentCharacterRect(doc, pos, mapped);
+                            if (!glyph.isEmpty()) {
+                                QCOMPARE(layout->anchorAt(glyph.center()), format.anchorHref());
+                                observed = true;
+                                break;
+                            }
+                            if (format.isImageFormat()) {
+                                QTextCursor image(doc);
+                                image.setPosition(pos); image.setPosition(pos + 1, QTextCursor::KeepAnchor);
+                                const qreal scale = layout->paintDevice() ? layout->paintDevice()->logicalDpiY() / 96.0
+                                    : QFontMetricsF(doc->defaultFont()).fontDpi() / 96.0;
+                                const auto hit = intrinsicImagePoint(doc, image, format.toImageFormat().width() * scale);
+                                if (hit) {
+                                    QCOMPARE(layout->hitTest(*hit, Qt::ExactHit), pos);
+                                    QCOMPARE(layout->anchorAt(*hit), format.anchorHref());
+                                    observed = true;
+                                    break;
+                                }
+                            }
+                        }
+                        QVERIFY2(observed, qPrintable(QStringLiteral("%1 offset %2 length %3 text [%4] href [%5]")
+                            .arg(row.value("title").toString()).arg(run.position()).arg(run.length())
+                            .arg(run.text(), format.anchorHref())));
+                    }
+                }
+            }
+            QVERIFY(remaining.isEmpty()); QCOMPARE(window.currentEntry_, entry);
+            QCOMPARE(QJsonDocument(entry).toJson(QJsonDocument::Compact), bytes);
+        }
+    }
+
+    void sindhiWikipediaFloatMarginsPaintWrapAndActionsFollowActualSource() {
+        const auto previousImages = QSettings().value("media/allowImages");
+        const auto previousAudio = QSettings().value("media/allowAudio");
+        const auto restoreMedia = qScopeGuard([&] {
+            if (previousImages.isValid()) QSettings().setValue("media/allowImages", previousImages); else QSettings().remove("media/allowImages");
+            if (previousAudio.isValid()) QSettings().setValue("media/allowAudio", previousAudio); else QSettings().remove("media/allowAudio");
+        });
+        QSettings().setValue("media/allowImages", false); QSettings().setValue("media/allowAudio", false);
+        const auto rows = sindhiFloatRecords();
+        const auto entry = rows.first().toObject().value("entry").toObject();
+        QCOMPARE(entry.value("title").toString(), QStringLiteral("Mac"));
+        const auto original = sindhiFloatSources(entry).first().toObject();
+        const auto sourceBytes = QJsonDocument(original).toJson(QJsonDocument::Compact);
+        MainWindow window{QString()}; window.resize(900, 700); window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(!window.loading_, 30000);
+        auto *browser = window.reading_;
+        const QString previousTheme = window.learning_.settings().theme;
+        const auto restoreTheme = qScopeGuard([&] { window.learning_.setTheme(previousTheme); window.applyTheme(); });
+        window.learning_.setTheme(QStringLiteral("light")); window.applyTheme();
+        QObject::disconnect(browser, nullptr, &window, nullptr);
+        browser->setOpenLinks(false); browser->setOpenExternalLinks(false);
+        QSignalSpy actions(browser, &QTextBrowser::anchorClicked);
+        const auto paragraph = [](const QString &text) { return QJsonObject{{"kind", "paragraph"},
+            {"spans", QJsonArray{QJsonObject{{"kind", "text"}, {"text", text}}}}}; };
+        const QJsonObject clear{{"kind", "container"}, {"spans", QJsonArray{}},
+            {"container", QJsonObject{{"style", QJsonObject{{"clear", "both"}}},
+                {"blocks", QJsonArray{paragraph("After-clear")}}}}};
+        for (auto direction : {Qt::LeftToRight, Qt::RightToLeft})
+            for (const QString &side : {QStringLiteral("left"), QStringLiteral("right")})
+                for (qreal em : {16.0, 20.0}) for (bool extraEdges : {false, true}) {
+            // Right-side placement and added top/right margins are synthetic.
+            // Physical edges never mirror with the containing direction.
+            const qreal topMargin = extraEdges ? 7 : 0, rightMargin = extraEdges ? 9 : 0;
+            auto box = original; auto owned = box.value("container").toObject();
+            auto style = owned.value("style").toObject(); style.insert("float_side", side);
+            if (extraEdges) {
+                auto margins = style.value("margins").toObject();
+                margins.insert("top", QJsonObject{{"unit", "px"}, {"value", topMargin}});
+                margins.insert("right", QJsonObject{{"unit", "px"}, {"value", rightMargin}});
+                style.insert("margins", margins);
+            }
+            owned.insert("style", style); box.insert("container", owned);
+            window.readingPointSize_ = em * 72.0 / 96.0;
+            const auto format = FlowConstruction::plainContainerFormat(box, em, false);
+            QCOMPARE(format.width().rawValue(), qreal(260 + em + rightMargin));
+            QCOMPARE(format.leftMargin(), em); QCOMPARE(format.bottomMargin(), em);
+            QCOMPARE(format.topMargin(), topMargin); QCOMPARE(format.rightMargin(), rightMargin);
+            QVERIFY(!format.hasProperty(FlowConstruction::containerMarginsProperty));
+            const QJsonArray body{box, paragraph(QStringLiteral("Following wrapping text ").repeated(50)), clear};
+            QVERIFY(composeReadingBlocks(window, body, direction));
+            window.readingPaneAction_->trigger(); QTRY_VERIFY(browser->isVisible());
+            auto *doc = browser->document(); auto *layout = doc->documentLayout();
+            QTextFrame *outer = nullptr, *logo = nullptr;
+            const auto visit = [&](auto &&self, QTextFrame *frame) -> void {
+                const auto source = QJsonDocument::fromJson(frame->frameFormat()
+                    .property(FlowConstruction::containerSourceProperty).toByteArray()).object();
+                if (source == box) outer = frame;
+                if (frame->frameFormat().property(FlowConstruction::containerFixedFloatProperty).toMap()
+                    .value("capability") == QStringLiteral("wikidict.intrinsic-float-image/1")) logo = frame;
+                for (auto *child : frame->childFrames()) self(self, child);
+            };
+            visit(visit, doc->rootFrame()); QVERIFY(outer && logo); QCOMPARE(logo->parentFrame(), outer);
+            const qreal scale = layout->paintDevice() ? layout->paintDevice()->logicalDpiY() / 96.0
+                : QFontMetricsF(doc->defaultFont()).fontDpi() / 96.0;
+            const auto raw = doc->toRawText();
+            QList<QRectF> initial;
+            for (qreal available : {580.0, 320.0, 880.0, 580.0}) {
+                doc->setTextWidth(available * scale); layout->documentSize();
+                QCOMPARE(layout->property("_wikidictParagraphBoxLayoutError").toInt(), 0);
+                const auto marginBox = layout->frameBoundingRect(outer), imageBox = layout->frameBoundingRect(logo);
+                const auto borderBox = marginBox.adjusted(em * scale, topMargin * scale, -rightMargin * scale, -em * scale);
+                QVERIFY(qAbs(marginBox.width() - (260 + em + rightMargin) * scale) < .08);
+                QVERIFY(qAbs(borderBox.width() - 260 * scale) < .08);
+                QVERIFY(qAbs(imageBox.width() - 50 * scale) < .08);
+                QVERIFY(qAbs(imageBox.left() - borderBox.left() - 5 * scale) < .08);
+                QVERIFY(imageBox.bottom() <= borderBox.bottom() - 5 * scale + .08);
+                const auto after = doc->find("After-clear"); QVERIFY(!after.isNull());
+                QVERIFY(layout->blockBoundingRect(after.block()).top() >= marginBox.bottom() - .08);
+                const auto following = doc->find("Following wrapping text"); QVERIFY(!following.isNull());
+                const auto first = LogicalFlow::position(doc, following.selectionStart());
+                QCOMPARE(first.status, LogicalFlow::Status::Handled);
+                const auto point = first.values.value("characterRect").toRectF().center();
+                QVERIFY(!marginBox.contains(point));
+                const auto text = doc->find(QString::fromUtf8("وڪيپيڊيا")); QVERIFY(!text.isNull());
+                QVERIFY(text.charFormat().isAnchor()); QVERIFY(!text.charFormat().anchorHref().isEmpty());
+                const auto mapped = LogicalFlow::position(doc, text.selectionStart());
+                QCOMPARE(mapped.status, LogicalFlow::Status::Handled);
+                QCOMPARE(layout->anchorAt(mapped.values.value("characterRect").toRectF().center()), text.charFormat().anchorHref());
+                // Native paint must cover every border/fill edge, but never the
+                // physical margin band. No replacement/flattened card is used.
+                QImage image(qCeil(qMax(layout->documentSize().width(), marginBox.right()) + 8),
+                    qCeil(marginBox.bottom() + 8), QImage::Format_ARGB32_Premultiplied); image.fill(Qt::white);
+                { QPainter painter(&image); QAbstractTextDocumentLayout::PaintContext context; layout->draw(&painter, context); }
+                const auto nearColor = [&](QPointF at, QColor expected) {
+                    for (int y = qFloor(at.y()) - 1; y <= qCeil(at.y()) + 1; ++y)
+                        for (int x = qFloor(at.x()) - 1; x <= qCeil(at.x()) + 1; ++x)
+                            if (image.rect().contains(x, y) && image.pixelColor(x, y) == expected) return true;
+                    return false;
+                };
+                for (const auto edge : {QPointF(borderBox.center().x(), borderBox.top() + .5 * scale),
+                        QPointF(borderBox.center().x(), borderBox.bottom() - .5 * scale),
+                        QPointF(borderBox.left() + .5 * scale, borderBox.center().y()),
+                        QPointF(borderBox.right() - .5 * scale, borderBox.center().y())})
+                    QVERIFY(nearColor(edge, QColor("#aaaaaa")));
+                QVERIFY(nearColor(borderBox.topLeft() + QPointF(3 * scale, 3 * scale), QColor("#f9f9f9")));
+                const QPoint marginPoint(qFloor(marginBox.left() + em * scale / 2), qFloor(borderBox.center().y()));
+                QVERIFY(image.rect().contains(marginPoint)); QCOMPARE(image.pixelColor(marginPoint), QColor(Qt::white));
+                QCOMPARE(doc->toRawText(), raw);
+                if (available == 580) {
+                    const QList<QRectF> current{marginBox, imageBox};
+                    if (initial.isEmpty()) initial = current; else QCOMPARE(current, initial);
+                }
+            }
+            if (direction == Qt::LeftToRight && side == "left" && em == 16 && !extraEdges) {
+                auto *accessible = QAccessible::queryAccessibleInterface(browser);
+                QVERIFY(accessible && accessible->textInterface());
+                QVERIFY(accessible->textInterface()->text(0, accessible->textInterface()->characterCount()).contains(QString::fromUtf8("وڪيپيڊيا")));
+                const auto target = doc->find(QString::fromUtf8("وڪيپيڊيا"));
+                const auto href = target.charFormat().anchorHref();
+                window.activateWindow(); browser->setFocus(Qt::TabFocusReason); QTRY_VERIFY(browser->hasFocus());
+                browser->setTextCursor(QTextCursor(doc));
+                for (int i = 0; i < 12 && browser->textCursor().charFormat().anchorHref() != href; ++i)
+                    QTest::keyClick(browser, Qt::Key_Tab);
+                QCOMPARE(browser->textCursor().charFormat().anchorHref(), href);
+                const auto count = actions.size(); QTest::keyClick(browser, Qt::Key_Return);
+                QTRY_COMPARE(actions.size(), count + 1); QCOMPARE(actions.last().first().toUrl(), QUrl(href));
+                QCOMPARE(doc->toRawText(), raw);
+            }
+        }
+        QCOMPARE(QJsonDocument(original).toJson(QJsonDocument::Compact), sourceBytes);
+    }
+
+    void sindhiFloatSourceAndCapabilityMutationsRemainRefused() {
+        const auto previousImages = QSettings().value("media/allowImages");
+        const auto previousAudio = QSettings().value("media/allowAudio");
+        const auto restoreMedia = qScopeGuard([&] {
+            if (previousImages.isValid()) QSettings().setValue("media/allowImages", previousImages); else QSettings().remove("media/allowImages");
+            if (previousAudio.isValid()) QSettings().setValue("media/allowAudio", previousAudio); else QSettings().remove("media/allowAudio");
+        });
+        QSettings().setValue("media/allowImages", false); QSettings().setValue("media/allowAudio", false);
+        const auto original = sindhiFloatSources(sindhiFloatRecords().first().toObject().value("entry")).first().toObject();
+        const auto owned = original.value("container").toObject(), style = owned.value("style").toObject();
+        const auto changed = [&](const QJsonObject &replacement) {
+            auto result = original; auto content = owned; content.insert("style", replacement); result.insert("container", content); return result;
+        };
+        for (int which = 0; which < 5; ++which) {
+            auto invalid = style;
+            if (which == 0) { auto margins = invalid.value("margins").toObject(); margins.insert("left", QJsonObject{{"unit", "em"}, {"value", -1}}); invalid.insert("margins", margins); }
+            if (which == 1) invalid.insert("width", QJsonObject{{"length", QJsonObject{{"unit", "percent"}, {"value", 50}}}});
+            if (which == 2) invalid.insert("height", QJsonObject{{"unit", "px"}, {"value", 50}});
+            if (which == 3) invalid.insert("max_width", QJsonObject{{"length", QJsonObject{{"unit", "px"}, {"value", 300}}}});
+            if (which == 4) invalid.insert("overflow", "auto");
+            QVERIFY_EXCEPTION_THROWN(FlowConstruction::plainContainerFormat(changed(invalid), 16, false), std::runtime_error);
+        }
+        MainWindow window{QString()}; QTRY_VERIFY_WITH_TIMEOUT(!window.loading_, 30000);
+        QVERIFY(composeReadingBlocks(window, QJsonArray{original}));
+        auto *doc = window.reading_->document(); auto *layout = doc->documentLayout();
+        const auto capability = layout->property("_wikidictContainerFlowFloatCapability");
+        layout->setProperty("_wikidictContainerFlowFloatCapability", QVariant());
+        QVERIFY(!composeReadingBlocks(window, QJsonArray{original}));
+        layout->setProperty("_wikidictContainerFlowFloatCapability", capability);
+        for (int which = 0; which < 3; ++which) {
+            QVERIFY(composeReadingBlocks(window, QJsonArray{original}));
+            QTextFrame *frame = nullptr;
+            const auto visit = [&](auto &&self, QTextFrame *child) -> void {
+                if (QJsonDocument::fromJson(child->frameFormat().property(FlowConstruction::containerSourceProperty).toByteArray()).object() == original) frame = child;
+                for (auto *nested : child->childFrames()) self(self, nested);
+            };
+            visit(visit, doc->rootFrame());
+            QVERIFY(frame); auto format = frame->frameFormat();
+            if (which == 0) format.setLeftMargin(format.leftMargin() + 1);
+            if (which == 1) format.setWidth(QTextLength(QTextLength::FixedLength, format.width().rawValue() + 1));
+            if (which == 2) {
+                auto source = original, content = owned, altered = style, margins = style.value("margins").toObject();
+                margins.insert("bottom", QJsonObject{{"unit", "px"}, {"value", 99}}); altered.insert("margins", margins);
+                content.insert("style", altered); source.insert("container", content);
+                format.setProperty(FlowConstruction::containerSourceProperty, QJsonDocument(source).toJson(QJsonDocument::Compact));
+            }
+            frame->setFrameFormat(format); doc->markContentsDirty(0, doc->characterCount()); layout->documentSize();
+            QVERIFY(layout->property("_wikidictParagraphBoxLayoutError").toInt() != 0);
+        }
+        QVERIFY(composeReadingBlocks(window, QJsonArray{original}));
+    }
+
     void ordinaryCellFixedFloatsKeepTypedOwnersAndPhysicalSides() {
         MainWindow window(fixture_); QTRY_VERIFY_WITH_TIMEOUT(!window.loading_ && window.api_, 30000);
         window.resize(900, 700); window.show();
@@ -21176,7 +21478,7 @@ private slots:
                 QJsonObject{{"spans", QJsonArray{}}, {"blocks", QJsonArray{child}}}}}}}}};
             return QJsonObject{{"kind", "table"}, {"spans", QJsonArray{}}, {"table", table}};
         };
-        QVERIFY(!composeReadingBlocks(window, QJsonArray{valid})); // No real cell owner.
+        QVERIFY(composeReadingBlocks(window, QJsonArray{valid})); // Ordinary root flow owns the same physical float.
         QVERIFY_EXCEPTION_THROWN(window.blockHtml(valid, {}, 2), DictApiError); // Depth alone grants no cell context.
         const auto source = wrap(valid); const auto bytes = QJsonDocument(source).toJson(QJsonDocument::Compact);
         QVERIFY(composeReadingBlocks(window, QJsonArray{source}));
@@ -21193,7 +21495,7 @@ private slots:
         bad = style; bad.insert("height", length(30)); badStyles.append(bad);
         bad = style; bad.insert("max_width", QJsonObject{{"length", length(20)}}); badStyles.append(bad);
         bad = style; bad.insert("overflow", "auto"); badStyles.append(bad);
-        bad = style; bad.insert("margins", QJsonObject{{"top", length(0)}, {"right", length(1)}, {"bottom", length(0)}, {"left", length(0)}}); badStyles.append(bad);
+        bad = style; bad.insert("margins", QJsonObject{{"top", length(0)}, {"right", length(-1)}, {"bottom", length(0)}, {"left", length(0)}}); badStyles.append(bad);
         for (const auto &unsupported : badStyles) {
             const auto input = box(unsupported, content); const auto before = QJsonDocument(input).toJson(QJsonDocument::Compact);
             QVERIFY_EXCEPTION_THROWN(FlowConstruction::plainContainerFormat(input, 16, false), std::runtime_error);

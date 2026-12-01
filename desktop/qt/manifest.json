@@ -401,6 +401,20 @@
           "bytes": 1034262
         }
       ]
+    },
+    {
+      "file": "0012-source-float-container-layout.patch",
+      "sha256": "9bfccd9eea8584ca23691cb682cc67b5ec2e15afc118f2ff9f6b70cc3449a6f9",
+      "bytes": 12894,
+      "files": [
+        {
+          "path": "src/gui/text/qtextdocumentlayout.cpp",
+          "new_file": false,
+          "upstream_sha256": "424f9d4459974dabe12f589c2a380fb13718e431aebced30a2f26f2e82325722",
+          "qualified_sha256": "d2ad3508dffb2b27fda03ef392716138318906810a462afbb06151a2be2cc359",
+          "bytes": 1036164
+        }
+      ]
     }
   ],
   "qualification": {

@@ -467,7 +467,8 @@ inline QJsonObject intrinsicFloatImageSource(const QJsonObject &owned) {
             && !CompiledContent::present(paragraph.value(QStringLiteral("text_align")))
         : span.value(QStringLiteral("kind")) == QStringLiteral("link")
             && span.value(QStringLiteral("target")) == QStringLiteral("File:") + image.value(QStringLiteral("file")).toString()
-            && paragraph.value(QStringLiteral("text_align")) == QStringLiteral("center")
+            && (paragraph.value(QStringLiteral("text_align")) == QStringLiteral("center")
+                || paragraph.value(QStringLiteral("text_align")) == QStringLiteral("left"))
             && !CompiledContent::present(image.value(QStringLiteral("height_px"))));
     CompiledContent::require(span.value(QStringLiteral("text")).toString().isEmpty() && span.value(QStringLiteral("trail")).toString().isEmpty()
         && axis.isDouble() && axis.toDouble() > 0 && axis.toDouble() <= 10000
@@ -565,6 +566,9 @@ inline QTextFrameFormat plainContainerFormat(const QJsonObject &block, qreal nor
     const auto &style = input.effectiveStyle;
     const bool marginValues = input.marginValuesAuthored && !input.absolutePosition;
     const bool fixedFloat = !input.floatSide.isEmpty();
+    // An empty auto-width float has zero content contribution, not a full line.
+    const bool emptyAutoFloat = fixedFloat && input.width.mode == ContainerWidthInput::Mode::Auto
+        && owned.value(QStringLiteral("blocks")).toArray().isEmpty();
     const bool intrinsicImage = !intrinsicFloatImageSource(owned).isEmpty();
     const bool relativeImage = !relativeFloatImageSource(owned).isEmpty();
     const bool maxContent = input.width.mode == ContainerWidthInput::Mode::MaxContent;
@@ -576,12 +580,13 @@ inline QTextFrameFormat plainContainerFormat(const QJsonObject &block, qreal nor
     if (fixedFloat && !relativeImage && !intrinsicImage) {
         const auto unit = style.value(QStringLiteral("width")).toObject()
             .value(QStringLiteral("length")).toObject().value(QStringLiteral("unit"));
-        CompiledContent::require(input.width.mode == ContainerWidthInput::Mode::Length
-            && (unit == QStringLiteral("px") || unit == QStringLiteral("em"))
+        CompiledContent::require((emptyAutoFloat || (input.width.mode == ContainerWidthInput::Mode::Length
+            && (unit == QStringLiteral("px") || unit == QStringLiteral("em"))))
             && !input.maximumWidth.authored
             && !input.heightAuthored && !input.minimumHeightAuthored && !input.hasColumns
             && !input.relativeAuto && !input.localScrollport && !marginValues
-            && input.margins == QMarginsF());
+            && input.margins.top() >= 0 && input.margins.right() >= 0
+            && input.margins.bottom() >= 0 && input.margins.left() >= 0);
     }
     CompiledContent::require(!CompiledContent::present(style.value(QStringLiteral("screen_max_width")))
         && input.layout == QStringLiteral("flow") && !input.flexNone
@@ -597,7 +602,8 @@ inline QTextFrameFormat plainContainerFormat(const QJsonObject &block, qreal nor
             && style.value(QStringLiteral("margins")).isObject());
         for (const auto &edge : input.borderEdges) CompiledContent::require(edge.width == 0);
     }
-    const bool adjoining = !relativeImage && (input.margins.top() != 0 || input.margins.bottom() != 0
+    // Float margins belong to its exclusion box and never collapse with flow.
+    const bool adjoining = !fixedFloat && (input.margins.top() != 0 || input.margins.bottom() != 0
         || input.margins.left() < 0 || input.margins.right() < 0 || marginValues || input.localScrollport || intrinsicWidth || boundedWidth);
     CompiledContent::require(!adjoining || !input.hasColumns);
     QTextFrameFormat format;
@@ -671,7 +677,7 @@ inline QTextFrameFormat plainContainerFormat(const QJsonObject &block, qreal nor
             {QStringLiteral("auto_width"), marginValues || input.width.mode == ContainerWidthInput::Mode::Auto || intrinsicWidth || boundedWidth}});
     } else {
         format.setLeftMargin(input.margins.left()); format.setRightMargin(input.margins.right());
-        if (relativeImage) { format.setTopMargin(input.margins.top()); format.setBottomMargin(input.margins.bottom()); }
+        if (fixedFloat) { format.setTopMargin(input.margins.top()); format.setBottomMargin(input.margins.bottom()); }
     }
     format.setPadding(input.padding.top());
     format.setBorder(input.borderWidth);
@@ -721,6 +727,10 @@ inline QTextFrameFormat plainContainerFormat(const QJsonObject &block, qreal nor
         // measures its real line and includes the source margin area.
         format.setWidth(QTextLength(QTextLength::VariableLength, 0));
         format.setHeight(QTextLength(QTextLength::VariableLength, 0));
+        return format;
+    }
+    if (emptyAutoFloat) {
+        format.setWidth(QTextLength(QTextLength::FixedLength, insets + margins));
         return format;
     }
     if (marginValues || input.localScrollport || intrinsicWidth || boundedWidth) {
@@ -1566,6 +1576,19 @@ inline QVector<Owner> expand(QTextDocument *document, QVector<QPointer<QTextFram
                     && ordinaryCell();
                 sourceRow = cell.row(); sourceColumn = cell.column();
             }
+            bool floatingAncestor = false;
+            for (auto *ancestor = parent.data(); ancestor && ancestor != document->rootFrame(); ancestor = ancestor->parentFrame())
+                floatingAncestor |= ancestor->frameFormat().position() != QTextFrameFormat::InFlow;
+            const bool extendedIntrinsic = intrinsicImage && (floatingAncestor
+                || owned.value(QStringLiteral("blocks")).toArray().first().toObject().value(QStringLiteral("text_align")) == QStringLiteral("left"));
+            const bool extendedFixed = format.hasProperty(containerFixedFloatProperty) && !intrinsicImage && !relativeImage
+                && (!containingTable || format.topMargin() != 0 || format.rightMargin() != 0
+                    || format.bottomMargin() != 0 || format.leftMargin() != 0
+                    || !CompiledContent::present(shape.value(QStringLiteral("width")))
+                    || shape.value(QStringLiteral("width")).toObject().contains(QStringLiteral("auto")));
+            if (extendedIntrinsic || extendedFixed)
+                CompiledContent::require(layout->property("_wikidictContainerFlowFloatCapability").toString()
+                    == QStringLiteral("wikidict.container-flow-float/1"));
             if (intrinsicImage) {
                 CompiledContent::require(layout->property("_wikidictIntrinsicFloatImageCapability").toString()
                     == QStringLiteral("wikidict.intrinsic-float-image/1"));
@@ -1577,7 +1600,7 @@ inline QVector<Owner> expand(QTextDocument *document, QVector<QPointer<QTextFram
                 CompiledContent::require(layout->property("_wikidictRelativeFloatImageCapability").toString()
                     == QStringLiteral("wikidict.relative-float-image/1"));
             else if (format.hasProperty(containerFixedFloatProperty))
-                CompiledContent::require(containingTable && layout->property("_wikidictContainerFixedFloatCapability").toString()
+                CompiledContent::require(layout->property("_wikidictContainerFixedFloatCapability").toString()
                     == QStringLiteral("wikidict.container-fixed-float/1"));
             if (!columns && !positioned && !absolute) for (auto *ancestor = parent.data(); ancestor; ancestor = ancestor->parentFrame())
                 if (qobject_cast<QTextTable *>(ancestor))

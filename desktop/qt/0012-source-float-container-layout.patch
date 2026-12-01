@@ -1,0 +1,156 @@
+--- a/src/gui/text/qtextdocumentlayout.cpp
++++ b/src/gui/text/qtextdocumentlayout.cpp
+@@ -14531,7 +14531,10 @@
+             const auto inherited = parent->frameFormat();
+             valid = valid && parent->document() == document && document->object(parent->objectIndex()) == parent
+                 && wikidictPlainContainer(parent) && !qobject_cast<QTextTable *>(parent)
+-                && inherited.position() == QTextFrameFormat::InFlow && !wikidictAbsoluteContainer(parent)
++                && (inherited.position() == QTextFrameFormat::InFlow
++                    || (wikidictFixedContainerFloat(parent) && !wikidictIntrinsicFloatImage(parent)
++                        && !wikidictRelativeFloatImage(parent) && validatePlainContainer(parent)))
++                && !wikidictAbsoluteContainer(parent)
+                 && !wikidictRelativeAuto(parent) && !inherited.hasProperty(WikidictContainerTextWrap)
+                 && !inherited.hasProperty(WikidictContainerScrollport) && !inherited.hasProperty(WikidictContainerFlex)
+                 && !inherited.hasProperty(WikidictContainerFlexItem) && !inherited.hasProperty(QTextFormat::UserProperty + 0x57e5);
+@@ -14570,7 +14573,8 @@
+     }
+     if (!relativeMode) {
+         valid = valid && (heightOnly ? absent(paragraph.value(QStringLiteral("text_align")))
+-                : paragraph.value(QStringLiteral("text_align")) == QStringLiteral("center"))
++                : (paragraph.value(QStringLiteral("text_align")) == QStringLiteral("center")
++                    || paragraph.value(QStringLiteral("text_align")) == QStringLiteral("left")))
+             && paragraph.value(QStringLiteral("depth")).toInt() == 0
+             && paragraph.value(QStringLiteral("list_path")).toString().isEmpty()
+             && absent(image.value(QStringLiteral("dark_mode_filter"))) && absent(span.value(QStringLiteral("target_fragment")));
+@@ -14587,8 +14591,10 @@
+         const auto stored = it.currentBlock(); if (!stored.isValid()) { valid = false; continue; }
+         if (!stored.isVisible()) { valid = valid && stored.length() == 1; continue; }
+         ++paragraphs; valid = valid && !stored.textList() && stored.text() == QString(QChar::ObjectReplacementCharacter)
+-            && (relativeMode || (stored.blockFormat().alignment() & Qt::AlignHorizontal_Mask)
+-                == (heightOnly ? Qt::AlignLeft : Qt::AlignHCenter));
++            && (relativeMode || (stored.blockFormat().alignment()
++                & (Qt::AlignLeft | Qt::AlignRight | Qt::AlignHCenter | Qt::AlignJustify))
++                == (heightOnly || paragraph.value(QStringLiteral("text_align")) == QStringLiteral("left")
++                    ? Qt::AlignLeft : Qt::AlignHCenter));
+         for (auto fragment = stored.begin(); !fragment.atEnd(); ++fragment) {
+             const auto run = fragment.fragment(); const auto character = run.charFormat(); ++images;
+             const auto imageFormat = character.toImageFormat();
+@@ -15141,8 +15147,9 @@
+         && clear.metaType().id() == QMetaType::Int && clear.toInt() >= 0 && clear.toInt() <= 3
+         && frame->parentFrame() && !qobject_cast<QTextTable *>(frame)
+         && (format.position() == QTextFrameFormat::InFlow || fixedFloat)
+-        && format.topMargin() == 0 && (format.bottomMargin() == 0 || relativeFloatImage)
+-        && finiteLength(format.bottomMargin()) && finiteLength(format.leftMargin()) && finiteLength(format.rightMargin())
++        && (format.topMargin() == 0 || fixedFloat) && (format.bottomMargin() == 0 || fixedFloat)
++        && finiteLength(format.topMargin()) && finiteLength(format.bottomMargin())
++        && finiteLength(format.leftMargin()) && finiteLength(format.rightMargin())
+         && finiteLength(format.padding()) && finiteLength(format.border())
+         && finiteLength(format.width().rawValue())
+         && (format.width().type() == QTextLength::VariableLength
+@@ -15170,6 +15177,12 @@
+         const auto length = width.value(QStringLiteral("length")).toObject();
+         const auto unit = length.value(QStringLiteral("unit")), amount = length.value(QStringLiteral("value"));
+         const auto absent = [](const QJsonValue &v) { return v.isUndefined() || v.isNull(); };
++        const auto authoredWidth = style.value(QStringLiteral("width"));
++        const bool emptyAuto = container.value(QStringLiteral("blocks")).isArray()
++            && container.value(QStringLiteral("blocks")).toArray().isEmpty()
++            && (absent(authoredWidth) || (authoredWidth.isObject() && width.size() == 1
++                && width.value(QStringLiteral("auto")).isObject()
++                && width.value(QStringLiteral("auto")).toObject().isEmpty()));
+         valid = valid && value.metaType().id() == QMetaType::QVariantMap && spec.size() == 2
+             && spec.value(QStringLiteral("capability")).metaType().id() == QMetaType::QString
+             && spec.value(QStringLiteral("capability")).toString() == QStringLiteral("wikidict.container-fixed-float/1")
+@@ -15178,8 +15191,8 @@
+             && block.value(QStringLiteral("kind")) == QStringLiteral("container")
+             && block.value(QStringLiteral("spans")).isArray() && block.value(QStringLiteral("spans")).toArray().isEmpty()
+             && container.value(QStringLiteral("blocks")).isArray() && container.value(QStringLiteral("style")).isObject()
+-            && width.size() == 1 && length.size() == 2 && amount.isDouble() && finiteLength(amount.toDouble())
+-            && (unit == QStringLiteral("px") || unit == QStringLiteral("em"))
++            && (emptyAuto || (width.size() == 1 && length.size() == 2 && amount.isDouble() && finiteLength(amount.toDouble())
++                && (unit == QStringLiteral("px") || unit == QStringLiteral("em"))))
+             && (style.value(QStringLiteral("float_side")) == QStringLiteral("left")
+                 ? format.position() == QTextFrameFormat::FloatLeft
+                 : style.value(QStringLiteral("float_side")) == QStringLiteral("right") && format.position() == QTextFrameFormat::FloatRight)
+@@ -15187,42 +15200,47 @@
+             && (absent(style.value(QStringLiteral("box_sizing"))) || style.value(QStringLiteral("box_sizing")) == QStringLiteral("content_box")
+                 || style.value(QStringLiteral("box_sizing")) == QStringLiteral("border_box"))
+             && format.width().type() == QTextLength::FixedLength
+-            && format.height().type() == QTextLength::VariableLength && format.height().rawValue() == 0
+-            && format.leftMargin() == 0 && format.rightMargin() == 0;
++            && format.height().type() == QTextLength::VariableLength && format.height().rawValue() == 0;
+         for (const auto &key : {"screen_max_width", "max_width", "height", "min_height", "columns", "positioning", "margin_values", "flex_item"})
+             valid = valid && absent(style.value(QLatin1StringView(key)));
+         valid = valid && (absent(style.value(QStringLiteral("overflow"))) || style.value(QStringLiteral("overflow")) == QStringLiteral("visible"));
+         for (int property : {WikidictContainerMargins, WikidictContainerAutoMargins, WikidictContainerScrollport,
+                             WikidictContainerMinimumHeight, QTextFormat::UserProperty + 0x57e5, QTextFormat::UserProperty + 0x57e6})
+             valid = valid && !format.hasProperty(property);
++        const qreal actualMargins[] = {format.topMargin(), format.rightMargin(), format.bottomMargin(), format.leftMargin()};
+         if (!absent(style.value(QStringLiteral("margins")))) {
+             const auto margins = style.value(QStringLiteral("margins")).toObject();
+             valid = valid && margins.size() == 4;
+-            for (const auto &side : {"top", "right", "bottom", "left"}) {
+-                const auto edge = margins.value(QLatin1StringView(side)).toObject();
+-                valid = valid && edge.size() == 2 && edge.value(QStringLiteral("value")).isDouble()
+-                    && edge.value(QStringLiteral("value")).toDouble() == 0
+-                    && (edge.value(QStringLiteral("unit")) == QStringLiteral("px") || edge.value(QStringLiteral("unit")) == QStringLiteral("em"));
+-            }
+-        }
++            const QStringList sides{QStringLiteral("top"), QStringLiteral("right"), QStringLiteral("bottom"), QStringLiteral("left")};
++            for (int side = 0; side != 4; ++side) {
++                const auto edge = margins.value(sides[side]).toObject();
++                const auto edgeUnit = edge.value(QStringLiteral("unit"));
++                const auto edgeValue = edge.value(QStringLiteral("value"));
++                const qreal resolved = edgeValue.toDouble() * (edgeUnit == QStringLiteral("em") ? em.toDouble() : 1);
++                valid = valid && edge.size() == 2 && edgeValue.isDouble()
++                    && (edgeUnit == QStringLiteral("px") || edgeUnit == QStringLiteral("em"))
++                    && finiteLength(resolved) && finiteLength(scaleToDevice(resolved)) && actualMargins[side] == resolved;
++            }
++        } else for (qreal margin : actualMargins) valid = valid && margin == 0;
+         qreal insets = 2 * (format.padding() + format.border());
+         if (format.hasProperty(WikidictContainerPhysicalEdges)) {
+             WikidictPhysicalEdges edges;
+             if (!wikidictPhysicalEdges(format.property(WikidictContainerPhysicalEdges), &edges, true)) valid = false;
+             else insets = edges.padding[1] + edges.padding[3] + edges.width[1] + edges.width[3];
+         }
+-        const qreal requested = amount.toDouble() * (unit == QStringLiteral("em") ? em.toDouble() : 1);
+-        const qreal expected = style.value(QStringLiteral("box_sizing")) == QStringLiteral("border_box")
++        const qreal requested = emptyAuto ? 0 : amount.toDouble() * (unit == QStringLiteral("em") ? em.toDouble() : 1);
++        const qreal borderWidth = style.value(QStringLiteral("box_sizing")) == QStringLiteral("border_box")
+             ? qMax(insets, requested) : requested + insets;
++        const qreal expected = borderWidth + format.leftMargin() + format.rightMargin();
+         valid = valid && finiteLength(expected) && format.width().rawValue() == expected;
+-        if (expected <= insets) {
++        if (borderWidth <= insets) {
+             const auto storage = document->findBlock(frame->firstPosition());
+             valid = valid && container.value(QStringLiteral("blocks")).toArray().isEmpty()
+                 && frame->firstPosition() == frame->lastPosition() && frame->childFrames().isEmpty()
+                 && storage.isValid() && storage.length() == 1 && !storage.isVisible();
+         }
+         QTextTable *table = nullptr;
+-        for (auto *parent = frame->parentFrame(); parent; parent = parent->parentFrame()) {
++        for (auto *parent = frame->parentFrame(); parent && parent != document->rootFrame(); parent = parent->parentFrame()) {
+             if (parent->document() != document || document->object(parent->objectIndex()) != parent) { valid = false; break; }
+             if ((table = qobject_cast<QTextTable *>(parent))) break;
+             const auto parentFormat = parent->frameFormat();
+@@ -15232,9 +15250,11 @@
+                 && !parentFormat.hasProperty(QTextFormat::UserProperty + 0x57e6)
+                 && (parentFormat.position() == QTextFrameFormat::InFlow || wikidictFixedContainerFloat(parent));
+         }
+-        valid = valid && table && table->format().stringProperty(WikidictTableBoxOwner) == QStringLiteral("wikidict.table-box/1")
+-            && !table->format().hasProperty(WikidictFigureOwner) && table->format().position() == QTextFrameFormat::InFlow;
++        // Root flow and ordinary Container ancestry share the same float allocator.
++        // A table ancestor still requires one real authored cell, never a forged depth.
+         if (table) {
++            valid = valid && table->format().stringProperty(WikidictTableBoxOwner) == QStringLiteral("wikidict.table-box/1")
++                && !table->format().hasProperty(WikidictFigureOwner) && table->format().position() == QTextFrameFormat::InFlow;
+             const auto first = table->cellAt(frame->firstPosition()), last = table->cellAt(frame->lastPosition());
+             valid = valid && first.isValid() && last.isValid() && first.row() == last.row() && first.column() == last.column();
+         }
+@@ -16102,6 +16122,7 @@
+ #endif
+     setProperty("_wikidictContainerScrollportCapability", QStringLiteral("wikidict.container-scrollport/1"));
+     setProperty("_wikidictContainerFixedFloatCapability", QStringLiteral("wikidict.container-fixed-float/1"));
++    setProperty("_wikidictContainerFlowFloatCapability", QStringLiteral("wikidict.container-flow-float/1"));
+ #ifndef QT_NO_CSSPARSER
+     setProperty("_wikidictContainerClipYCapability", QStringLiteral("wikidict.container-clip-y/1"));
+     setProperty("_wikidictContainerDashCapability", true);
