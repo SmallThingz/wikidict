@@ -1,0 +1,667 @@
+{
+  "templates": [
+    {
+      "title": "Template:-sq-",
+      "page_id": 34057,
+      "revision_id": 122598,
+      "ordinal": 31788,
+      "source_offset": 411968,
+      "raw_pin": {
+        "bytes": 16,
+        "sha256": "d6ca8709a94404d50464a5ec7992ca784f860c49869fe97877dd8c570cff1b8c"
+      },
+      "body_pin": {
+        "bytes": 16,
+        "sha256": "d6ca8709a94404d50464a5ec7992ca784f860c49869fe97877dd8c570cff1b8c"
+      },
+      "body": "{{vosa|Albania}}"
+    },
+    {
+      "title": "Template:-az-",
+      "page_id": 34182,
+      "revision_id": 136758,
+      "ordinal": 31894,
+      "source_offset": 412912,
+      "raw_pin": {
+        "bytes": 28,
+        "sha256": "660d2b3b92d1b7184b8e7493ac8efd3801fe0abc27f979b0be6c3ecda40ba671"
+      },
+      "body_pin": {
+        "bytes": 28,
+        "sha256": "660d2b3b92d1b7184b8e7493ac8efd3801fe0abc27f979b0be6c3ecda40ba671"
+      },
+      "body": "{{vosa|{{#language:az|fj}}}}"
+    },
+    {
+      "title": "Template:-eu-",
+      "page_id": 34181,
+      "revision_id": 136757,
+      "ordinal": 31893,
+      "source_offset": 412884,
+      "raw_pin": {
+        "bytes": 28,
+        "sha256": "c62a51fd6fb5c67c191a5ad7e4df8d7d075d5692a6484b202b9acf1e108ea099"
+      },
+      "body_pin": {
+        "bytes": 28,
+        "sha256": "c62a51fd6fb5c67c191a5ad7e4df8d7d075d5692a6484b202b9acf1e108ea099"
+      },
+      "body": "{{vosa|{{#language:eu|fj}}}}"
+    },
+    {
+      "title": "Template:-br-",
+      "page_id": 34189,
+      "revision_id": 136765,
+      "ordinal": 31901,
+      "source_offset": 413108,
+      "raw_pin": {
+        "bytes": 28,
+        "sha256": "b7fc08a4e0b0d4e12adf9104392afae6bb50ad02d364b0f8cd2f7ca9b4fc7e21"
+      },
+      "body_pin": {
+        "bytes": 28,
+        "sha256": "b7fc08a4e0b0d4e12adf9104392afae6bb50ad02d364b0f8cd2f7ca9b4fc7e21"
+      },
+      "body": "{{vosa|{{#language:br|fj}}}}"
+    },
+    {
+      "title": "Template:-ca-",
+      "page_id": 34171,
+      "revision_id": 136745,
+      "ordinal": 31883,
+      "source_offset": 412604,
+      "raw_pin": {
+        "bytes": 28,
+        "sha256": "f9f6172ba4ed4acef28621f056130149d8879f52de5c1a2508edafa63635161f"
+      },
+      "body_pin": {
+        "bytes": 28,
+        "sha256": "f9f6172ba4ed4acef28621f056130149d8879f52de5c1a2508edafa63635161f"
+      },
+      "body": "{{vosa|{{#language:ca|fj}}}}"
+    },
+    {
+      "title": "Template:-cs-",
+      "page_id": 34153,
+      "revision_id": 136707,
+      "ordinal": 31865,
+      "source_offset": 412052,
+      "raw_pin": {
+        "bytes": 14,
+        "sha256": "cdfc1ddc324fecf27c5aeff7f7d26463b6362a00a4ddc7056abebaab0d42eaa6"
+      },
+      "body_pin": {
+        "bytes": 14,
+        "sha256": "cdfc1ddc324fecf27c5aeff7f7d26463b6362a00a4ddc7056abebaab0d42eaa6"
+      },
+      "body": "{{vosa|Czech}}"
+    },
+    {
+      "title": "Template:-ku-",
+      "page_id": 34187,
+      "revision_id": 136763,
+      "ordinal": 31899,
+      "source_offset": 413052,
+      "raw_pin": {
+        "bytes": 28,
+        "sha256": "4b0ced1282e4be3c5f53c242666fb8aedf9b080dff337b2e0df94133e4489490"
+      },
+      "body_pin": {
+        "bytes": 28,
+        "sha256": "4b0ced1282e4be3c5f53c242666fb8aedf9b080dff337b2e0df94133e4489490"
+      },
+      "body": "{{vosa|{{#language:ku|fj}}}}"
+    },
+    {
+      "title": "Template:-da-",
+      "page_id": 34168,
+      "revision_id": 136742,
+      "ordinal": 31880,
+      "source_offset": 412520,
+      "raw_pin": {
+        "bytes": 28,
+        "sha256": "adf10008ed5bb686efcf9883258c30653452717ceba3aaa817c6f83619c6a5c0"
+      },
+      "body_pin": {
+        "bytes": 28,
+        "sha256": "adf10008ed5bb686efcf9883258c30653452717ceba3aaa817c6f83619c6a5c0"
+      },
+      "body": "{{vosa|{{#language:da|fj}}}}"
+    },
+    {
+      "title": "Template:-sk-",
+      "page_id": 34058,
+      "revision_id": 122599,
+      "ordinal": 31789,
+      "source_offset": 411984,
+      "raw_pin": {
+        "bytes": 19,
+        "sha256": "696c4ab3ab353410213ce532a8dc7dcabbcb0c7b62f92fd2a722b84e6ef77660"
+      },
+      "body_pin": {
+        "bytes": 19,
+        "sha256": "696c4ab3ab353410213ce532a8dc7dcabbcb0c7b62f92fd2a722b84e6ef77660"
+      },
+      "body": "{{vosa|Silovakiya}}"
+    },
+    {
+      "title": "Template:-sl-",
+      "page_id": 10162,
+      "revision_id": 14006,
+      "ordinal": 8072,
+      "source_offset": 407821,
+      "raw_pin": {
+        "bytes": 17,
+        "sha256": "fe38470ebad12d1b601b4d54a105be72d6434a2fd9f1ec2cfab5627e5049ecea"
+      },
+      "body_pin": {
+        "bytes": 17,
+        "sha256": "fe38470ebad12d1b601b4d54a105be72d6434a2fd9f1ec2cfab5627e5049ecea"
+      },
+      "body": "{{vosa|Silovena}}"
+    },
+    {
+      "title": "Template:-es-",
+      "page_id": 3118,
+      "revision_id": 6468,
+      "ordinal": 1101,
+      "source_offset": 403809,
+      "raw_pin": {
+        "bytes": 282,
+        "sha256": "6dc61ad7a54e2ac4eb0e94b50d92fdbec7aff765aa06f29b41c7a3b44210493e"
+      },
+      "body_pin": {
+        "bytes": 196,
+        "sha256": "c7c2d7d1eb0ba9d8f18d4f692f55e5745a26030c77d265556d3d06ba7bc40975"
+      },
+      "body": "<includeonly>[[Category:Na Vosa Vaka-Vasipani]]</includeonly>__NOEDITSECTION__\n<br>\n=<div id=\"toc\" class=\"toccolours\" ><big>A [[Vosa Vaka-Vasipani]] <small><small>(es)</small></small></big></div>="
+    },
+    {
+      "title": "Template:-et-",
+      "page_id": 33875,
+      "revision_id": 102415,
+      "ordinal": 31676,
+      "source_offset": 410540,
+      "raw_pin": {
+        "bytes": 16,
+        "sha256": "68dcbe7f35ed755cee369f53f4285f2eeaf6cb2ffc8dcf8a3e9e603741132174"
+      },
+      "body_pin": {
+        "bytes": 16,
+        "sha256": "68dcbe7f35ed755cee369f53f4285f2eeaf6cb2ffc8dcf8a3e9e603741132174"
+      },
+      "body": "{{vosa|Estonia}}"
+    },
+    {
+      "title": "Template:-fi-",
+      "page_id": 10201,
+      "revision_id": 106022,
+      "ordinal": 8111,
+      "source_offset": 407853,
+      "raw_pin": {
+        "bytes": 15,
+        "sha256": "f1768d73890fee4b1de3db1806716654c1773fb02bfed016264e584b5b3fdcb7"
+      },
+      "body_pin": {
+        "bytes": 15,
+        "sha256": "f1768d73890fee4b1de3db1806716654c1773fb02bfed016264e584b5b3fdcb7"
+      },
+      "body": "{{vosa|Finisi}}"
+    },
+    {
+      "title": "Template:-gl-",
+      "page_id": 34201,
+      "revision_id": 136777,
+      "ordinal": 31913,
+      "source_offset": 413448,
+      "raw_pin": {
+        "bytes": 28,
+        "sha256": "80024d48a0d1ec5eba88a60df1e17558c1820628dcc13414bea809cb9a1df770"
+      },
+      "body_pin": {
+        "bytes": 28,
+        "sha256": "80024d48a0d1ec5eba88a60df1e17558c1820628dcc13414bea809cb9a1df770"
+      },
+      "body": "{{vosa|{{#language:gl|fj}}}}"
+    },
+    {
+      "title": "Template:-cy-",
+      "page_id": 34196,
+      "revision_id": 136772,
+      "ordinal": 31908,
+      "source_offset": 413306,
+      "raw_pin": {
+        "bytes": 28,
+        "sha256": "7b275b8c263dc561e06637da4906eaba291d9deec883022aa690c8598a70b6cc"
+      },
+      "body_pin": {
+        "bytes": 28,
+        "sha256": "7b275b8c263dc561e06637da4906eaba291d9deec883022aa690c8598a70b6cc"
+      },
+      "body": "{{vosa|{{#language:cy|fj}}}}"
+    },
+    {
+      "title": "Template:-en-",
+      "page_id": 2141,
+      "revision_id": 177925,
+      "ordinal": 239,
+      "source_offset": 401814,
+      "raw_pin": {
+        "bytes": 279,
+        "sha256": "af3885aac6d8400aee47ad500fdae525ef9c8718349f90bf6342706cf63a2712"
+      },
+      "body_pin": {
+        "bytes": 193,
+        "sha256": "805b9b628fd562b98115d6f41a42ce2bc5850a968638bd8b2e69b78a99aa4687"
+      },
+      "body": "<includeonly>[[Category:Na Vosa Vaka-Vavalagi]]</includeonly>__NOEDITSECTION__\n<br>\n=<div id=\"toc\" class=\"toccolours\" ><big>A [[Vosa Vakavalagi]] <small><small>(en)</small></small></big></div>="
+    },
+    {
+      "title": "Template:-fj-",
+      "page_id": 2140,
+      "revision_id": 5201,
+      "ordinal": 238,
+      "source_offset": 401540,
+      "raw_pin": {
+        "bytes": 274,
+        "sha256": "39313490c834df509c4512c3eb7fac7a3e2e98fada8bad0a90c7817a1f6573de"
+      },
+      "body_pin": {
+        "bytes": 188,
+        "sha256": "45410cba22efec86c5822ad585ed1a1dca3851ebb47e69e950911caf2803c891"
+      },
+      "body": "<includeonly>[[Category:Na Vosa Vaka-Viti]]</includeonly>__NOEDITSECTION__\n<br>\n=<div id=\"toc\" class=\"toccolours\" ><big>A [[Vosa Vaka-Viti]] <small><small>(fj)</small></small></big></div>="
+    },
+    {
+      "title": "Template:-nl-",
+      "page_id": 6713,
+      "revision_id": 10265,
+      "ordinal": 4655,
+      "source_offset": 407436,
+      "raw_pin": {
+        "bytes": 15,
+        "sha256": "f5faddaae43aca3b5175349c7af4f180e8899ef5e18507ae92a9c0afe5714a78"
+      },
+      "body_pin": {
+        "bytes": 15,
+        "sha256": "f5faddaae43aca3b5175349c7af4f180e8899ef5e18507ae92a9c0afe5714a78"
+      },
+      "body": "{{vosa|Dautia}}"
+    },
+    {
+      "title": "Template:-hu-",
+      "page_id": 34164,
+      "revision_id": 136738,
+      "ordinal": 31876,
+      "source_offset": 412158,
+      "raw_pin": {
+        "bytes": 28,
+        "sha256": "b179b61295352c259a3d28c7340b6c0250813070bd793b64a321e7fed48eeb36"
+      },
+      "body_pin": {
+        "bytes": 28,
+        "sha256": "b179b61295352c259a3d28c7340b6c0250813070bd793b64a321e7fed48eeb36"
+      },
+      "body": "{{vosa|{{#language:hu|fj}}}}"
+    },
+    {
+      "title": "Template:-id-",
+      "page_id": 6686,
+      "revision_id": 10208,
+      "ordinal": 4629,
+      "source_offset": 407197,
+      "raw_pin": {
+        "bytes": 239,
+        "sha256": "3aac322e91c29c3cd866041af75d97b7a324546362474cc98e0e78ee673850da"
+      },
+      "body_pin": {
+        "bytes": 165,
+        "sha256": "9c0cb036282bc3e0ace5f7cb7b083013bdc14b50e420c47a53b8472e5ed5e84d"
+      },
+      "body": "[[Category:Na Vosa Vaka-Idonesia]]__NOEDITSECTION__\n<br>\n=<div id=\"toc\" class=\"toccolours\" ><big>A [[Vosa Vaka-Idonesia]] <small><small></small></small></big></div>="
+    },
+    {
+      "title": "Template:-is-",
+      "page_id": 34167,
+      "revision_id": 136741,
+      "ordinal": 31879,
+      "source_offset": 412492,
+      "raw_pin": {
+        "bytes": 28,
+        "sha256": "0b02b402138724c07cb64b589eab3dac3e53e6073da893151c13a5daccbbf901"
+      },
+      "body_pin": {
+        "bytes": 28,
+        "sha256": "0b02b402138724c07cb64b589eab3dac3e53e6073da893151c13a5daccbbf901"
+      },
+      "body": "{{vosa|{{#language:is|fj}}}}"
+    },
+    {
+      "title": "Template:-it-",
+      "page_id": 5778,
+      "revision_id": 9261,
+      "ordinal": 3722,
+      "source_offset": 406480,
+      "raw_pin": {
+        "bytes": 237,
+        "sha256": "461b5a512d2a2f27d430453a52c44ae0aeb2a32488d787f3b15a775b3dda558b"
+      },
+      "body_pin": {
+        "bytes": 163,
+        "sha256": "4ee002bf3505ad2bf2135981f7df02c106057a2bc6e86fc65ff85785defb61ba"
+      },
+      "body": "[[Category:Na Vosa Vaka-Italiya]]__NOEDITSECTION__\n<br>\n=<div id=\"toc\" class=\"toccolours\" ><big>A [[Vosa Vaka-Italiya]] <small><small></small></small></big></div>="
+    },
+    {
+      "title": "Template:-ms-",
+      "page_id": 34179,
+      "revision_id": 136754,
+      "ordinal": 31891,
+      "source_offset": 412828,
+      "raw_pin": {
+        "bytes": 28,
+        "sha256": "8000f1b1b8dc832a7eccf4d8fc89800648f434fc294d4192ffe0f6f4e0f1fa15"
+      },
+      "body_pin": {
+        "bytes": 28,
+        "sha256": "8000f1b1b8dc832a7eccf4d8fc89800648f434fc294d4192ffe0f6f4e0f1fa15"
+      },
+      "body": "{{vosa|{{#language:ms|fj}}}}"
+    },
+    {
+      "title": "Template:-mg-",
+      "page_id": 5759,
+      "revision_id": 177996,
+      "ordinal": 3704,
+      "source_offset": 406232,
+      "raw_pin": {
+        "bytes": 248,
+        "sha256": "2fe7c0158ba9d890dc8c2c6b5514df4705f115df79509457bfea291c27e4fba2"
+      },
+      "body_pin": {
+        "bytes": 174,
+        "sha256": "2f1c66795ffa2649d12f0731c1e7e14a008aa3e4dfb5f6230853c46c8f093946"
+      },
+      "body": "[[Category:Na Vosa Vaka-Mandakasikara]]__NOEDITSECTION__\n<br>\n=<div id=\"toc\" class=\"toccolours\" ><big>A [[Vosa Vaka-Madakasikara]] <small><small></small></small></big></div>="
+    },
+    {
+      "title": "Template:-no-",
+      "page_id": 10148,
+      "revision_id": 13992,
+      "ordinal": 8058,
+      "source_offset": 407802,
+      "raw_pin": {
+        "bytes": 19,
+        "sha256": "162e109f454096ef12a44622b27f08f35a1bf80839d6b14eed8c3fb0cacaa248"
+      },
+      "body_pin": {
+        "bytes": 19,
+        "sha256": "162e109f454096ef12a44622b27f08f35a1bf80839d6b14eed8c3fb0cacaa248"
+      },
+      "body": "{{vosa|Noruitiana}}"
+    },
+    {
+      "title": "Template:-oc-",
+      "page_id": 34200,
+      "revision_id": 136776,
+      "ordinal": 31912,
+      "source_offset": 413420,
+      "raw_pin": {
+        "bytes": 28,
+        "sha256": "72a3aeecf423daa25cf0e9f1da07de5fdc7cbef15f4c7ff964eadb6b7736209e"
+      },
+      "body_pin": {
+        "bytes": 28,
+        "sha256": "72a3aeecf423daa25cf0e9f1da07de5fdc7cbef15f4c7ff964eadb6b7736209e"
+      },
+      "body": "{{vosa|{{#language:oc|fj}}}}"
+    },
+    {
+      "title": "Template:-pl-",
+      "page_id": 34155,
+      "revision_id": 177629,
+      "ordinal": 31867,
+      "source_offset": 412083,
+      "raw_pin": {
+        "bytes": 16,
+        "sha256": "b8a62f2221f661bf69eda1a1d002e359c964f2a1627a5507ec0e39ff98224d7f"
+      },
+      "body_pin": {
+        "bytes": 16,
+        "sha256": "b8a62f2221f661bf69eda1a1d002e359c964f2a1627a5507ec0e39ff98224d7f"
+      },
+      "body": "{{vosa|Poladia}}"
+    },
+    {
+      "title": "Template:-rm-",
+      "page_id": 34186,
+      "revision_id": 136762,
+      "ordinal": 31898,
+      "source_offset": 413024,
+      "raw_pin": {
+        "bytes": 28,
+        "sha256": "40bb5e04123d968739ea4848e3980ed2f1b51b33d6968bd224b2d66d2c895597"
+      },
+      "body_pin": {
+        "bytes": 28,
+        "sha256": "40bb5e04123d968739ea4848e3980ed2f1b51b33d6968bd224b2d66d2c895597"
+      },
+      "body": "{{vosa|{{#language:rm|fj}}}}"
+    },
+    {
+      "title": "Template:-sh-",
+      "page_id": 34165,
+      "revision_id": 136739,
+      "ordinal": 31877,
+      "source_offset": 412186,
+      "raw_pin": {
+        "bytes": 28,
+        "sha256": "c36bde0f00865259b110ae0aef8b3bf87091629b3cf26bdb264fc680cb369a1b"
+      },
+      "body_pin": {
+        "bytes": 28,
+        "sha256": "c36bde0f00865259b110ae0aef8b3bf87091629b3cf26bdb264fc680cb369a1b"
+      },
+      "body": "{{vosa|{{#language:sh|fj}}}}"
+    },
+    {
+      "title": "Template:-sv-",
+      "page_id": 7577,
+      "revision_id": 11183,
+      "ordinal": 5510,
+      "source_offset": 407688,
+      "raw_pin": {
+        "bytes": 17,
+        "sha256": "c0fdfcbad5884eec89a82d3af615ddc8f61a91ce44b39364e8cdd09f8c612a3c"
+      },
+      "body_pin": {
+        "bytes": 17,
+        "sha256": "c0fdfcbad5884eec89a82d3af615ddc8f61a91ce44b39364e8cdd09f8c612a3c"
+      },
+      "body": "{{vosa|Suwedisi}}"
+    },
+    {
+      "title": "Template:-tl-",
+      "page_id": 34199,
+      "revision_id": 136775,
+      "ordinal": 31911,
+      "source_offset": 413392,
+      "raw_pin": {
+        "bytes": 28,
+        "sha256": "9ff400511d530fef2d880259ad31cc8afad2b470bba5335c264e91d3dc3517dc"
+      },
+      "body_pin": {
+        "bytes": 28,
+        "sha256": "9ff400511d530fef2d880259ad31cc8afad2b470bba5335c264e91d3dc3517dc"
+      },
+      "body": "{{vosa|{{#language:tl|fj}}}}"
+    },
+    {
+      "title": "Template:-tr-",
+      "page_id": 34026,
+      "revision_id": 122463,
+      "ordinal": 31757,
+      "source_offset": 411120,
+      "raw_pin": {
+        "bytes": 276,
+        "sha256": "4abf4762c089a66d3620c9447bea8bcf176248819b16d597380c5ddf8df28f8d"
+      },
+      "body_pin": {
+        "bytes": 190,
+        "sha256": "0446368d167e4745df869bcf5be0c335de6000176f5decef3689d2a659b2f136"
+      },
+      "body": "<includeonly>[[Category:Na Vosa Vaka-Turki]]</includeonly>__NOEDITSECTION__\n<br>\n=<div id=\"toc\" class=\"toccolours\" ><big>A [[Vosa Vaka-Turki]] <small><small>(tr)</small></small></big></div>="
+    },
+    {
+      "title": "Template:-uz-",
+      "page_id": 34156,
+      "revision_id": 136710,
+      "ordinal": 31868,
+      "source_offset": 412099,
+      "raw_pin": {
+        "bytes": 14,
+        "sha256": "162d738aa5af13d7c60d547a4482b221c5093463d35ff39132fc6efeee39f540"
+      },
+      "body_pin": {
+        "bytes": 14,
+        "sha256": "162d738aa5af13d7c60d547a4482b221c5093463d35ff39132fc6efeee39f540"
+      },
+      "body": "{{vosa|Uzbek}}"
+    },
+    {
+      "title": "Template:-vi-",
+      "page_id": 5788,
+      "revision_id": 18611,
+      "ordinal": 3732,
+      "source_offset": 406717,
+      "raw_pin": {
+        "bytes": 245,
+        "sha256": "049584acf91142c4fd14936cf7f75bed39cef2d1f6e2615b86944889de623e26"
+      },
+      "body_pin": {
+        "bytes": 171,
+        "sha256": "6cd107311d61b66727a08fd703baa077754c151017f7d23354d666fbcd493422"
+      },
+      "body": "[[Category:Na Vosa Vaka-Vietenama]]__NOEDITSECTION__\n<br>\n=<div id=\"toc\" class=\"toccolours\" ><big>A [[Vosa Vaka-Vietenama]] <small><small>(vi)</small></small></big></div>="
+    },
+    {
+      "title": "Template:vosa",
+      "page_id": 6720,
+      "revision_id": 106027,
+      "ordinal": 4662,
+      "source_offset": 407451,
+      "raw_pin": {
+        "bytes": 237,
+        "sha256": "2718ec5b4fa7bd8275f420ce04945e7b7251af71863be2d6e7ca0328e52f4383"
+      },
+      "body_pin": {
+        "bytes": 163,
+        "sha256": "2de714af0d6663709b5490a79fbdf12429040c57ff2bb1a23f47e089c001509a"
+      },
+      "body": "[[Category:Na Vosa Vaka-{{{1}}}]]__NOEDITSECTION__\n<br>\n=<div id=\"toc\" class=\"toccolours\" ><big>A [[Vosa Vaka-{{{1}}}]] <small><small></small></small></big></div>="
+    }
+  ],
+  "names": [
+    {
+      "code": "az",
+      "display": "fj",
+      "name": "Azerbaijani",
+      "raw_row": "N\tfj\tall\taz\tAzerbaijani"
+    },
+    {
+      "code": "br",
+      "display": "fj",
+      "name": "Breton",
+      "raw_row": "N\tfj\tall\tbr\tBreton"
+    },
+    {
+      "code": "ca",
+      "display": "fj",
+      "name": "Catalan",
+      "raw_row": "N\tfj\tall\tca\tCatalan"
+    },
+    {
+      "code": "cy",
+      "display": "fj",
+      "name": "Welsh",
+      "raw_row": "N\tfj\tall\tcy\tWelsh"
+    },
+    {
+      "code": "da",
+      "display": "fj",
+      "name": "Danish",
+      "raw_row": "N\tfj\tall\tda\tDanish"
+    },
+    {
+      "code": "eu",
+      "display": "fj",
+      "name": "Basque",
+      "raw_row": "N\tfj\tall\teu\tBasque"
+    },
+    {
+      "code": "gl",
+      "display": "fj",
+      "name": "Galician",
+      "raw_row": "N\tfj\tall\tgl\tGalician"
+    },
+    {
+      "code": "hu",
+      "display": "fj",
+      "name": "Hungarian",
+      "raw_row": "N\tfj\tall\thu\tHungarian"
+    },
+    {
+      "code": "is",
+      "display": "fj",
+      "name": "Icelandic",
+      "raw_row": "N\tfj\tall\tis\tIcelandic"
+    },
+    {
+      "code": "ku",
+      "display": "fj",
+      "name": "Kurdish",
+      "raw_row": "N\tfj\tall\tku\tKurdish"
+    },
+    {
+      "code": "ms",
+      "display": "fj",
+      "name": "Malay",
+      "raw_row": "N\tfj\tall\tms\tMalay"
+    },
+    {
+      "code": "oc",
+      "display": "fj",
+      "name": "Occitan",
+      "raw_row": "N\tfj\tall\toc\tOccitan"
+    },
+    {
+      "code": "rm",
+      "display": "fj",
+      "name": "Romansh",
+      "raw_row": "N\tfj\tall\trm\tRomansh"
+    },
+    {
+      "code": "sh",
+      "display": "fj",
+      "name": "Serbo-Croatian",
+      "raw_row": "N\tfj\tall\tsh\tSerbo-Croatian"
+    },
+    {
+      "code": "tl",
+      "display": "fj",
+      "name": "Tagalog",
+      "raw_row": "N\tfj\tall\ttl\tTagalog"
+    }
+  ],
+  "missing": [
+    "Template:-an-",
+    "Template:-fy-",
+    "Template:-ht-",
+    "Template:-ia-",
+    "Template:-nn-",
+    "Template:-rw-",
+    "Template:-scn-",
+    "Template:-vec-",
+    "Template:-wa-"
+  ]
+}
