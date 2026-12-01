@@ -77,6 +77,12 @@ pub const LanguageCodes = struct {
     content_fn: ?*const fn (?*const anyopaque) ?ResolvedLanguage = null,
     boundary_fn: ?*const fn (?*const anyopaque, []const u8) bool = null,
     source_banner_fn: ?*const fn (?*const anyopaque, []const u8, []const u8, u8) bool = null,
+    // Normal loader's two-provider proof for this dated TI peer-field grammar only.
+    source_tigrinya_peer_am_fn: ?*const fn (?*const anyopaque) ?ResolvedLanguage = null,
+    source_code_banner: ?struct {
+        namespace_sha256: [32]u8,
+        resolve: *const fn (?*const anyopaque, []const u8, []const u8, u8, []const u8) ?ResolvedLanguage,
+    } = null,
     source_parameterized_banner: ?struct {
         namespace_sha256: [32]u8,
         resolve: *const fn (?*const anyopaque, []const u8, []const u8, u8) ?ResolvedLanguage,
@@ -3233,6 +3239,44 @@ fn sourceParameterizedBannerOwner(codes: LanguageCodes, raw: []const u8, source:
     return proof.resolve(codes.ctx, call, heading.title, heading.level);
 }
 
+
+// This route pairs a selected source-code provider with one complete root H1.
+// It never repairs a generic alias or assigns a later/nested region an owner.
+fn sourceCodeBannerOwner(codes: LanguageCodes, raw: []const u8, source: MissingText,
+    authored: []const language_source.Section, rendered: []const language_source.Section,
+    observed: presentation_document.HeadingObservation) ?ResolvedLanguage
+{
+    const proof = codes.source_code_banner orelse return null;
+    const ns = codes.namespace_catalog orelse return null;
+    const observed_source = observed.page_html_source orelse return null;
+    if (!std.mem.eql(u8, &proof.namespace_sha256, &ns.source_sha256) or
+        !observed.page_wiki_scope_complete or observed_source.ptr != source.bytes.ptr or observed_source.len != source.bytes.len or
+        source.unknown or source.lost_missing_range or authored.len != 1 or rendered.len != 1) return null;
+    const original = authored[0];
+    const section = rendered[0];
+    const raw_start = SourceHeadword.offset(raw, original.source) orelse return null;
+    const start = SourceHeadword.offset(source.bytes, section.source) orelse return null;
+    if (raw_start != 0 or !original.hyphen_marker or section.hyphen_marker or
+        !SourceHeadword.root(observed.page_wiki_content_openings, start)) return null;
+    const raw_end = std.mem.indexOfScalar(u8, raw, '\n') orelse raw.len;
+    // The callback still authenticates the exact token; parameters, indentation
+    // and alternate spellings cannot borrow the retained declaration.
+    const call = raw[0..raw_end];
+    if (call.len != original.heading.len + 6 or !std.mem.startsWith(u8, call, "{{-") or
+        !std.mem.endsWith(u8, call, "-}}") or !std.mem.eql(u8, call[3..call.len-3], original.heading)) return null;
+    if (raw_end < raw.len and std.mem.indexOf(u8, raw[raw_end..], call) != null) return null;
+    const end = std.mem.indexOfScalar(u8, section.source, '\n') orelse section.source.len;
+    const line = section.source[0..end];
+    const heading = blobs.wikitext_syntax.controlHeading(line, null) orelse return null;
+    if (heading.level != 1 or !std.mem.eql(u8, heading.title, section.heading) or
+        !calibratedBoundaryRangesClean(source, 0, start + end)) return null;
+    missing_dependency.generated_link.validateRanges(source.bytes, source.generated_source, source.generated_links) catch return null;
+    const owner = proof.resolve(codes.ctx, original.heading, heading.title, heading.level, source.bytes[0..start]) orelse return null;
+    const ordinary = codes.resolve(original.heading) orelse return null;
+    if (!std.mem.eql(u8, ordinary.code, owner.code) or !std.mem.eql(u8, ordinary.heading, owner.heading)) return null;
+    return owner;
+}
+
 fn rawPrefixBannerLanguage(codes: LanguageCodes, raw: []const u8, raw_sections: []const language_source.Section, rendered: []const language_source.Section, paired_prefix: bool) ?ResolvedLanguage {
     if (raw_sections.len == 0 or rendered.len == 0) return null;
     const first = raw_sections[0];
@@ -4513,6 +4557,14 @@ fn rawPrefixParagraphLanguage(codes: LanguageCodes, raw_source: ?[]const u8, tra
             !std.mem.endsWith(u8, line, "-}}") or !std.mem.eql(u8, line[3 .. line.len - 3], canonical.code)) return null;
         const expanded_line = std.mem.trimEnd(u8, expanded[0..first_end], "\r");
         if (!matches(codes.ctx, canonical.code, "", expanded_line)) return null;
+        if (std.mem.eql(u8, namespaces.wiki, "tiwiktionary") and
+            std.mem.eql(u8, namespaces.content_language, "ti") and
+            std.mem.eql(u8, namespaces.dump_date, "20261001") and std.mem.eql(u8, canonical.code, "pl"))
+        {
+            const start = source.len - expanded.len;
+            if (tracked.unknown or tracked.lost_missing_range or
+                !calibratedBoundaryRangesClean(tracked, start, start + first_end)) return null;
+        }
     } else {
         const call = declaration orelse return null;
         if (!std.mem.eql(u8, call.code, canonical.code) or first_end == expanded.len) return null;
@@ -4960,6 +5012,67 @@ fn unsectionedPairedOrthographyLanguage(codes: LanguageCodes, raw_source: ?[]con
     return declared;
 }
 
+// The dated TI root headword is distinct from its following translation label.
+// No punctuation default or category-only attribution is added to other routes.
+fn tigrinyaLabelledHeadword(codes: LanguageCodes, title: []const u8, raw_source: ?[]const u8, expanded: MissingText) !?ResolvedLanguage {
+    const ns = codes.namespace_catalog orelse return null;
+    if (!std.mem.eql(u8, ns.wiki, "tiwiktionary") or !std.mem.eql(u8, ns.content_language, "ti") or
+        !std.mem.eql(u8, ns.dump_date, "20261001")) return null;
+    const raw = raw_source orelse return null;
+    if (raw.len > 4096 or title.len == 0 or expanded.unknown or expanded.lost_missing_range or
+        expanded.ranges.len != 0 or expanded.literal_curly_ranges.len != 0 or
+        expanded.generated_links.len != 0 or expanded.generated_source != null or
+        !std.mem.eql(u8, raw, expanded.bytes) or !std.mem.startsWith(u8, raw, "'''")) return null;
+    const ordinary = codes.resolve_fn orelse return null;
+    const agrees = codes.source_category_agreement_fn orelse return null;
+    const Shape = struct {
+        const Field = struct { label: []const u8, value: []const u8 };
+        fn field(line: []const u8) ?Field {
+            if (!std.mem.startsWith(u8, line, "'''")) return null;
+            const end = std.mem.indexOfPos(u8, line, 3, "''': ") orelse return null;
+            const label = line[3..end];
+            const value = line[end + "''': ".len ..];
+            if (label.len == 0 or value.len == 0 or
+                !std.mem.eql(u8, label, std.mem.trim(u8, label, " ")) or
+                std.mem.indexOfAny(u8, label, "'{}[]<>&|=:\t\r\n") != null) return null;
+            return .{ .label = label, .value = value };
+        }
+    };
+    var lines = std.mem.tokenizeScalar(u8, raw, '\n');
+    const first = Shape.field(lines.next() orelse return null) orelse return null;
+    if (!std.mem.eql(u8, first.value, title) or
+        std.mem.indexOfAny(u8, title, "'{}[]<>&|=:\t\r\n") != null) return null;
+    const labelled = ordinary(codes.ctx, first.label) orelse return null;
+    const owner = plainBoldPrefixAuthority(codes, first.label) orelse return null;
+    if (!std.mem.eql(u8, labelled.code, owner.code) or !std.mem.eql(u8, owner.code, "en")) return null;
+    if (!std.mem.eql(u8, lines.next() orelse return null, "'''''ተርጓሚ'''''<br/>")) return null;
+    const translation = Shape.field(lines.next() orelse return null) orelse return null;
+    if (!std.mem.eql(u8, translation.label, "ትግርኛ")) return null;
+    const translation_owner = plainBoldPrefixAuthority(codes, translation.label) orelse return null;
+    if (!std.mem.eql(u8, translation_owner.code, "ti")) return null;
+    const link = translation.value;
+    if (link.len <= 4 or !std.mem.startsWith(u8, link, "[[") or !std.mem.endsWith(u8, link, "]]")) return null;
+    const target = link[2 .. link.len - 2];
+    if (std.mem.trim(u8, target, " ").len == 0 or
+        std.mem.indexOfAny(u8, target, "'{}[]<>&|=:#\t\r\n") != null) return null;
+    const category_line = lines.next() orelse return null;
+    if (lines.next() != null or category_line.len <= 4 or
+        !std.mem.startsWith(u8, category_line, "[[") or !std.mem.endsWith(u8, category_line, "]]")) return null;
+    const category = category_line[2 .. category_line.len - 2];
+    if (category.len == 0 or category[0] == ':' or !std.mem.eql(u8, category, std.mem.trim(u8, category, " ")) or
+        std.mem.indexOfAny(u8, category, "'{}[]<>&|=#\t\r\n") != null) return null;
+    const selected = ns.ofTitle(category);
+    if (selected.id != 14) return null;
+    // Ordinary as well as trusted conflicting category meanings veto recovery.
+    if (ordinary(codes.ctx, selected.text)) |other|
+        if (!std.mem.eql(u8, owner.code, other.code)) return null;
+    if (plainBoldPrefixAuthority(codes, selected.text)) |other|
+        if (!std.mem.eql(u8, owner.code, other.code)) return null;
+    if (!try agrees(codes.source_category_ctx, category, owner)) return null;
+    // Only attribution changes: the complete authored body and link stay intact.
+    return owner;
+}
+
 fn unsectionedPlainBoldPrefixLanguage(codes: LanguageCodes, raw_source: ?[]const u8, source: []const u8) ?ResolvedLanguage {
     const raw = raw_source orelse return null;
     // A root label and a literal category must independently agree in both
@@ -4968,6 +5081,101 @@ fn unsectionedPlainBoldPrefixLanguage(codes: LanguageCodes, raw_source: ?[]const
     const expanded_owner = plainBoldPrefixOwner(codes, source) orelse return null;
     if (!std.mem.eql(u8, raw_owner.code, expanded_owner.code)) return null;
     return raw_owner;
+}
+
+// An explicit headword field and one complete translation block.
+// The edition gates this authored grammar; the trusted field supplies its owner.
+// Category-bearing, linked, templated and peer-block forms remain outside it.
+const TigrinyaSingleTranslationField = struct {
+    fn afterLabel(text: []const u8, labels: []const []const u8) ?[]const u8 {
+        for (labels) |label| {
+            if (!std.mem.startsWith(u8, text, label)) continue;
+            const rest = text[label.len..];
+            if (rest.len == 0 or (rest[0] != ' ' and rest[0] != '\t')) return null;
+            return rest;
+        }
+        return null;
+    }
+
+    fn afterBreaks(text: []const u8) ?[]const u8 {
+        var rest = text;
+        var observed_break = false;
+        while (rest.len != 0) {
+            if (std.mem.indexOfScalar(u8, " \t\r\n", rest[0]) != null) {
+                observed_break = observed_break or rest[0] == '\n';
+                rest = rest[1..];
+                continue;
+            }
+            const width = for ([_][]const u8{ "<br>", "<br/>", "<br />" }) |token| {
+                if (std.mem.startsWith(u8, rest, token)) break token.len;
+            } else 0;
+            if (width == 0) break;
+            observed_break = true;
+            rest = rest[width..];
+        }
+        return if (observed_break) rest else null;
+    }
+
+    fn matches(title: []const u8, text: []const u8) bool {
+        if (title.len == 0 or std.mem.indexOfAny(u8, title, "'{}[]<>|=\x00\r\n") != null) return false;
+        const field = afterLabel(text, &.{ "'''ትግርኛ''':", "'''ትግርኛ:'''" }) orelse return false;
+        const end = std.mem.indexOfAny(u8, field, "<\r\n") orelse return false;
+        if (!std.mem.eql(u8, std.mem.trim(u8, field[0..end], " \t"), title)) return false;
+        const marker = "'''''ተርጓሚ'''''";
+        const translation = afterBreaks(field[end..]) orelse return false;
+        if (!std.mem.startsWith(u8, translation, marker)) return false;
+        const labelled = afterBreaks(translation[marker.len..]) orelse return false;
+        const translated = afterLabel(labelled, &.{ "'''እንግሊዝኛ''':", "'''እንግሊዝኛ:'''" }) orelse return false;
+        const gloss = std.mem.trim(u8, translated, " \t\r\n");
+        // Consume the entire body. Even an unrecognized peer label cannot hide
+        // beyond the first translation, and categories never grant this owner.
+        if (gloss.len == 0 or std.mem.indexOfAny(u8, gloss, "{}[]<>|=\x00\r\n") != null or
+            std.mem.indexOf(u8, gloss, "----") != null) return false;
+        // An isolated ASCII word apostrophe is text, not quote markup.
+        // Keep quote runs, edge quotes and quoted peer labels outside this arm.
+        for (gloss, 0..) |byte, at| {
+            if (byte != '\'') continue;
+            if (at == 0 or at + 1 == gloss.len or
+                !std.ascii.isAlphabetic(gloss[at - 1]) or !std.ascii.isAlphabetic(gloss[at + 1])) return false;
+        }
+        return true;
+    }
+};
+
+fn unsectionedTigrinyaSingleTranslationLanguage(codes: LanguageCodes, title: []const u8,
+    raw_source: ?[]const u8, original: MissingText, source: MissingText) ?ResolvedLanguage
+{
+    const ns = codes.namespace_catalog orelse return null;
+    if (!std.mem.eql(u8, ns.wiki, "tiwiktionary") or !std.mem.eql(u8, ns.content_language, "ti") or
+        !std.mem.eql(u8, ns.dump_date, "20261001") or
+        !std.mem.eql(u8, &std.fmt.bytesToHex(ns.source_sha256, .lower),
+            "6c11b2e1915001bdec98888f5cc135033994c5aad74090ed76abe61de1025d29")) return null;
+    const raw = raw_source orelse return null;
+    for ([_]MissingText{ original, source }) |text| {
+        if (text.unknown or text.lost_missing_range or text.ranges.len != 0 or text.literal_curly_ranges.len != 0 or
+            text.generated_links.len != 0 or text.generated_source != null or !std.mem.eql(u8, raw, text.bytes)) return null;
+    }
+    if (!TigrinyaSingleTranslationField.matches(title, raw)) return null;
+    const ordinary = codes.resolve_fn orelse return null;
+    var owner: ?ResolvedLanguage = null;
+    for ([_]struct { label: []const u8, code: []const u8 }{
+        .{ .label = "ትግርኛ", .code = "ti" }, .{ .label = "እንግሊዝኛ", .code = "en" },
+    }) |expected| {
+        const resolved = ordinary(codes.ctx, expected.label) orelse return null;
+        if (!std.mem.eql(u8, resolved.code, expected.code) or
+            !std.mem.eql(u8, resolved.heading, expected.label)) return null;
+        var corroborated = false;
+        inline for (.{ codes.strong_fn, codes.trusted_fn }) |callback| {
+            if (callback) |resolve| if (resolve(codes.ctx, expected.label)) |trusted| {
+                if (!std.mem.eql(u8, trusted.code, resolved.code) or
+                    !std.mem.eql(u8, trusted.heading, resolved.heading)) return null;
+                corroborated = true;
+            };
+        }
+        if (!corroborated) return null;
+        if (std.mem.eql(u8, expected.code, "ti")) owner = resolved;
+    }
+    return owner;
 }
 
 fn unsectionedLanguage(codes: LanguageCodes, source: []const u8) ?ResolvedLanguage {
@@ -5353,6 +5561,68 @@ fn unsectionedAfrikaansExpandedLanguage(codes: LanguageCodes, source: []const u8
     }
     return found;
 }
+
+// Two explicitly labelled flat blocks. Their exact disjoint ranges remain
+// presentation input; the category and separator never establish an owner.
+const TigrinyaPeerTranslationFields = struct {
+    const Partition = struct { split: usize, first: ResolvedLanguage, second: ResolvedLanguage };
+    const separator = "\n\n----\n\n";
+    const category_tail = "\n\n[[Category:ናይ ኣምሓረኛ ቛንቋ]]";
+    const translation = "\n\n'''''ተርጓሚ'''''<br/>\n'''እንግሊዝኛ''': ";
+
+    fn flatBlock(title: []const u8, text: []const u8, field: []const u8) bool {
+        if (!std.mem.startsWith(u8, text, field)) return false;
+        const rest = text[field.len..];
+        if (!std.mem.startsWith(u8, rest, title)) return false;
+        const tail = rest[title.len..];
+        if (!std.mem.startsWith(u8, tail, translation)) return false;
+        const gloss = tail[translation.len..];
+        if (gloss.len == 0 or !std.mem.eql(u8, gloss, std.mem.trim(u8, gloss, " \t\r\n")) or
+            std.mem.indexOfAny(u8, gloss, "{}[]<>|=\r\n") != null or
+            std.mem.indexOf(u8, gloss, "----") != null) return false;
+        for (gloss, 0..) |byte, at| {
+            if (byte < 0x20 or byte == 0x7f) return false;
+            if (byte != '\'') continue;
+            if (at == 0 or at + 1 == gloss.len or
+                !std.ascii.isAlphabetic(gloss[at - 1]) or !std.ascii.isAlphabetic(gloss[at + 1])) return false;
+        }
+        return true;
+    }
+
+    fn clean(text: MissingText) bool {
+        return !text.unknown and !text.lost_missing_range and text.ranges.len == 0 and
+            text.literal_curly_ranges.len == 0 and text.generated_links.len == 0 and text.generated_source == null;
+    }
+
+    fn partition(codes: LanguageCodes, title: []const u8, raw_source: ?[]const u8,
+        original: MissingText, prepared: MissingText) ?Partition
+    {
+        const ns = codes.namespace_catalog orelse return null;
+        if (!std.mem.eql(u8, ns.wiki, "tiwiktionary") or !std.mem.eql(u8, ns.content_language, "ti") or
+            !std.mem.eql(u8, ns.dump_date, "20261001") or
+            !std.mem.eql(u8, &std.fmt.bytesToHex(ns.source_sha256, .lower),
+                "6c11b2e1915001bdec98888f5cc135033994c5aad74090ed76abe61de1025d29")) return null;
+        const raw = raw_source orelse return null;
+        if (!clean(original) or !clean(prepared) or !std.mem.eql(u8, raw, original.bytes) or
+            !std.mem.eql(u8, raw, prepared.bytes)) return null;
+        if (title.len == 0 or std.mem.indexOfAny(u8, title, "'{}[]<>|=") != null) return null;
+        for (title) |byte| if (byte < 0x20 or byte == 0x7f) return null;
+        const at = std.mem.indexOf(u8, raw, separator) orelse return null;
+        const split = at + separator.len;
+        if (!std.mem.endsWith(u8, raw[split..], category_tail)) return null;
+        const end = raw.len - category_tail.len;
+        if (!flatBlock(title, raw[0..at], "'''ትግርኛ''': ") or
+            !flatBlock(title, raw[split..end], "'''ኣምሓረኛ''': ")) return null;
+        const first = plainBoldPrefixAuthority(codes, "ትግርኛ") orelse return null;
+        const target = plainBoldPrefixAuthority(codes, "እንግሊዝኛ") orelse return null;
+        const resolve_second = codes.source_tigrinya_peer_am_fn orelse return null;
+        const second = resolve_second(codes.ctx) orelse return null;
+        if (!std.mem.eql(u8, first.code, "ti") or !std.mem.eql(u8, first.heading, "ትግርኛ") or
+            !std.mem.eql(u8, target.code, "en") or !std.mem.eql(u8, target.heading, "እንግሊዝኛ") or
+            !std.mem.eql(u8, second.code, "am") or !std.mem.eql(u8, second.heading, "ኣምሓርኛ")) return null;
+        return .{ .split = split, .first = first, .second = second };
+    }
+};
 
 const PageSourceFragment = struct {
     source: []const u8,
@@ -6683,7 +6953,7 @@ fn processMain(
         codes.image_options,
         reference_context,
         poem_phase,
-        codes.source_banner_snapshot_owner_fn != null or codes.source_equals_fn != null or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_parameterized_banner != null or codes.source_headword_fn != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
+        codes.source_banner_snapshot_owner_fn != null or codes.source_equals_fn != null or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.source_headword_fn != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
     )
     else
         null;
@@ -6988,7 +7258,7 @@ fn processMain(
         codes.image_options,
         reference_context,
         poem_phase,
-        zulu_link_candidate or dated_banner_candidate or equals_prefix_candidate or literal_alias_candidate or finnish_category_page or template_peer_candidate or simple_pos_candidate != null or source_category_candidate or calibrated_peer_candidate or linked_peer_candidate or headword_candidate or sr_mul_candidate or direct_leading_candidate or codes.source_naslov_noun or codes.source_numbered_pos[0] or codes.source_numbered_pos[1] or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_parameterized_banner != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
+        zulu_link_candidate or dated_banner_candidate or equals_prefix_candidate or literal_alias_candidate or finnish_category_page or template_peer_candidate or simple_pos_candidate != null or source_category_candidate or calibrated_peer_candidate or linked_peer_candidate or headword_candidate or sr_mul_candidate or direct_leading_candidate or codes.source_naslov_noun or codes.source_numbered_pos[0] or codes.source_numbered_pos[1] or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
     );
 
     var raw_heading_proof: PageRawHeadingProof = .{ .a = heading_arena.allocator(), .codes = codes, .title = title, .raw = raw_source };
@@ -7182,6 +7452,10 @@ fn processMain(
             resolved = sourceParameterizedBannerOwner(codes, raw, source_missing, section);
             source_banner_scoped_owner = resolved != null;
         };
+        if (resolved == null and index == 0 and !raw_conflicts.present and !sections.mixed_levels) if (raw_source) |raw| {
+            resolved = sourceCodeBannerOwner(codes, raw, source_missing, raw_sections.items, page_sections.items, heading_observation);
+            source_banner_scoped_owner = resolved != null;
+        };
         if (resolved == null) resolved = sourceLinkedHeadingOwner(codes, source_missing, section);
         if (resolved == null and index == 0) {
             if (raw_source) |raw| {
@@ -7323,6 +7597,18 @@ fn processMain(
         }
     }
 
+    const ti_translation_pair = if (groups.items.len == 0 and pending.items.len == 0 and
+        pending_fragments.items.len == 0 and raw_sections.items.len == 0 and page_sections.items.len == 0 and
+        heading_observation.page_wiki_scope_complete)
+        TigrinyaPeerTranslationFields.partition(codes, title, raw_source, raw_missing, source_missing)
+    else null;
+    if (ti_translation_pair) |pair| {
+        try groups.append(page_allocator, .{ .language = pair.first });
+        try groups.items[0].appendSource(page_allocator, .{ .source = source[0..pair.split], .original_start = 0 });
+        try groups.append(page_allocator, .{ .language = pair.second });
+        try groups.items[1].appendSource(page_allocator, .{ .source = source[pair.split..], .original_start = pair.split });
+    }
+
     if (groups.items.len == 0) {
         const simple_support: ?ResolvedLanguage = simple: {
             const english = simple_pos_candidate orelse break :simple null;
@@ -7356,6 +7642,7 @@ fn processMain(
             } orelse simple_support;
         var amharic_category_owner: ?ResolvedLanguage = null;
         var paragraph_support: ?ResolvedLanguage = null;
+        var ti_bold_field_owner: ?ResolvedLanguage = null;
         const explicit = if (page_sections.items.len == 0)
             (try slovenianSupportCategoryLanguage(codes, title, source, raw_source, raw_sections.items, page_sections.items)) orelse
                 paragraph: {
@@ -7363,9 +7650,15 @@ fn processMain(
                     paragraph_support = rawPrefixParagraphLanguage(codes, raw_source, source_missing, raw_sections.items, page_sections.items);
                     break :paragraph paragraph_support;
                 } orelse
+                (try tigrinyaLabelledHeadword(codes, title, raw_source, source_missing)) orelse
                 tsongaLabelledHeadword(codes, title, raw_source, source_missing) orelse
                 unsectionedPairedOrthographyLanguage(codes, raw_source, source_missing) orelse
                 unsectionedPlainBoldPrefixLanguage(codes, raw_source, source) orelse
+                ti_bold_field: {
+                    if (raw_sections.items.len == 0 and pending.items.len == 0 and pending_fragments.items.len == 0)
+                        ti_bold_field_owner = unsectionedTigrinyaSingleTranslationLanguage(codes, title, raw_source, raw_missing, source_missing);
+                    break :ti_bold_field ti_bold_field_owner;
+                } orelse
                 category: {
                     const resolved = unsectionedLanguage(codes, raw_source orelse source);
                     if (resolved) |proved| {
@@ -7429,6 +7722,11 @@ fn processMain(
             break :lexical try sourceNumberedLexemes(page_allocator, codes, raw_source, source_missing, proved, heading_observation);
         };
         defer if (support_numbered_lexemes.len != 0) page_allocator.free(support_numbered_lexemes);
+        // The early path compiles the entire prepared source. Retain its
+        // authenticated heading destinations even when the language is unknown.
+        const project_whole_headings = support_numbered_lexemes.len != 0 or for (heading_observation.items) |item| {
+            if (item.heading_content_destination.len != 0) break true;
+        } else false;
         // A selected root TABLE can belong to an unclassified page. Keep
         // the same final whole-body render and attach only its prior exact
         // source projection. Language classification conveys no authority.
@@ -7471,14 +7769,16 @@ fn processMain(
             fallbacks,
             poem_phase,
             if (root_table_fragments.len != 0) root_table_fragments else whole_audio_fragments,
-            if (support_numbered_lexemes.len != 0) &heading_observation else null,
-            if (support_numbered_lexemes.len != 0)
+            if (project_whole_headings) &heading_observation else null,
+            if (project_whole_headings)
                 &.{.{ .owner_start = 0, .page_start = 0, .len = source.len }}
             else &.{},
             // A successful paragraph arm selected the heading-free owner, so
             // earlier unrelated support cannot shadow its proof. Otherwise keep
             // the proved AM category or existing SIMPLE/Telugu authority.
-            if (support_numbered_lexemes.len != 0)
+            // This exact flat arm grants ownership, not heading/POS evidence.
+            if (ti_bold_field_owner != null) null
+            else if (support_numbered_lexemes.len != 0)
                 .{ .heading = language.heading, .code = language.code, .source_numbered_lexemes = support_numbered_lexemes }
             else if (paragraph_support orelse amharic_category_owner orelse simple_support orelse telugu_support) |proved| if (std.mem.eql(u8, proved.code, language.code) and
                 std.mem.eql(u8, proved.heading, language.heading))
@@ -7715,7 +8015,8 @@ fn processMain(
             heading_projection,
             // This token follows source ownership resolution and grouping. An
             // unresolved group cannot turn arbitrary L2 labels into owners.
-            if (group.language.code.len != 0) .{ .heading = group.language.heading, .code = group.language.code, .source_lexeme = source_lexeme, .source_numbered_lexemes = source_numbered_lexemes } else null,
+            // Flat field ownership grants no authored-heading/POS evidence.
+            if (ti_translation_pair == null and group.language.code.len != 0) .{ .heading = group.language.heading, .code = group.language.code, .source_lexeme = source_lexeme, .source_numbered_lexemes = source_numbered_lexemes } else null,
             codes.table_styles,
             codes.figure_sizing,
             if (completeContentRanges(source, group.fragments.items, if (preserve_prefix) page_prefix else "") or

@@ -1189,10 +1189,12 @@ const AssignHeadings = struct {
                 const page=std.math.add(usize,range.page_start,local-range.owner_start) catch return error.InvalidHeadingProjection;
                 for(observation.items)|item|if(item.source_offset==page){
                     if(item.heading_content_destination.len==0)return "";
-                    if(owner.unknown or owner.lost_missing_range or owner.ranges.len!=0)return error.InvalidHeadingProjection;
+                    if(owner.unknown or owner.lost_missing_range)return error.InvalidHeadingProjection;
                     const page_source=observation.page_html_source orelse return error.InvalidHeadingProjection;
                     const original=(try @import("heading_content_destinations.zig").candidate(page_source,page)) orelse return error.InvalidHeadingProjection;
                     const current=(try @import("heading_content_destinations.zig").candidate(owner.bytes,local)) orelse return error.InvalidHeadingProjection;
+                    const owner_slice=try missing_dependency.slice(self.a,owner,local,current.end);
+                    if(owner_slice.unknown or owner_slice.lost_missing_range or owner_slice.ranges.len!=0)return error.InvalidHeadingProjection;
                     const length=original.end-page;
                     if(!std.mem.eql(u8,item.heading_content_destination,original.id) or current.end-local!=length or length>range.len-(local-range.owner_start) or
                         !std.mem.eql(u8,page_source[page..original.end],owner.bytes[local..current.end]))return error.InvalidHeadingProjection;

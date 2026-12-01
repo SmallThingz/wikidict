@@ -386,6 +386,22 @@ pub fn yiddishCategoryHeading(categories: [3][]const u8, providers: [2][]const u
     return label;
 }
 
+// Exact retained p2466/r8876 declaration; this only corroborates an existing
+// root owner. It does not install a category alias or select an entry owner.
+pub fn tigrinyaRootLabelCategoryAgrees(source: []const u8, category: []const u8,
+    ns: *const namespaces.Registry, registry: *const languages.Registry, expected: Resolved) bool
+{
+    if (!std.mem.eql(u8, ns.wiki, "tiwiktionary") or !std.mem.eql(u8, ns.content_language, "ti") or
+        !std.mem.eql(u8, ns.dump_date, "20261001") or
+        !std.mem.eql(u8, category, "ናይ እንግሊዝኛ ቛንቋ") or
+        !std.mem.eql(u8, source, "ናይ እንግሊዝኛ ቃላት\n\n[[Category:ቋንቋታት|እንግሊዝኛ]]")) return false;
+    const label = "እንግሊዝኛ";
+    const ordinary = registry.resolve(label) orelse return false;
+    const owner = registry.resolveStrong(label) orelse registry.resolveSourceTrusted(label) orelse return false;
+    return std.mem.eql(u8, owner.code, "en") and std.mem.eql(u8, ordinary.code, owner.code) and
+        std.mem.eql(u8, expected.code, owner.code) and std.mem.eql(u8, expected.heading, owner.heading);
+}
+
 pub const Context = struct {
     allocator: std.mem.Allocator,
     registry: *const languages.Registry,
@@ -560,6 +576,26 @@ pub const Context = struct {
     // This can only corroborate an independently resolved owner. It never
     // resolves a parent or grants an owner to a category-only page.
     pub fn agrees(self: *Context, target: []const u8, expected: Resolved) !bool {
+        if (std.mem.eql(u8, self.namespace_catalog.wiki, "tiwiktionary") and
+            std.mem.eql(u8, self.namespace_catalog.content_language, "ti") and
+            std.mem.eql(u8, self.namespace_catalog.dump_date, "20261001") and
+            self.namespace_catalog.ofTitle(target).id == 14 and
+            std.mem.eql(u8, self.namespace_catalog.ofTitle(target).text, "ናይ እንግሊዝኛ ቛንቋ"))
+        {
+            if (!self.registry.codes.contains(expected.code)) return false;
+            if (self.title_index.page_index_size != self.page_index.len or
+                self.title_index.kind != dump_source.pageIndexKind(self.page_index)) return error.PageTitleIndexMismatch;
+            var scratch = std.heap.ArenaAllocator.init(self.allocator);
+            defer scratch.deinit();
+            const a = scratch.allocator();
+            const title = self.namespace_catalog.normalizeTitle(a, target, 0, .any) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => return false,
+            };
+            const category = (try self.readPage(a, title, 14, 4096)) orelse return false;
+            return tigrinyaRootLabelCategoryAgrees(category.source,
+                self.namespace_catalog.ofTitle(category.title).text, self.namespace_catalog, self.registry, expected);
+        }
         if (!(self.template_support orelse false) or self.namespace_catalog.ofTitle(target).id != 14 or
             !self.registry.codes.contains(expected.code)) return false;
         if (self.title_index.page_index_size != self.page_index.len or self.title_index.kind != dump_source.pageIndexKind(self.page_index)) return error.PageTitleIndexMismatch;

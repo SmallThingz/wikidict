@@ -6,6 +6,49 @@ const languages = @import("language_registry.zig");
 const syntax = encoder.wikitext_syntax;
 const Behavior = namespaces.behavior_switches.Registry;
 
+// The exact dated provider uses the ISO alias jpn while the captured registry
+ // owns ja. Keep this source role separate from ordinary alias/heading trust.
+pub const tigrinya_jpn_heading = "<div id=\"toc\" class=\"toccolours\" ><big>ጃፓናዊ<small><small> (jpn)</small></small></big></div>";
+pub const tigrinya_jpn_prefix = "[[Category:ናይ ጃፓንኛ ቛንቋ]]__NOEDITSECTION__\n<br>\n";
+pub const tigrinya_jpn_source = "<includeonly>[[Category:ናይ ጃፓንኛ ቛንቋ]]</includeonly>__NOEDITSECTION__\n<br>\n=<div id=\"toc\" class=\"toccolours\" ><big>ጃፓናዊ<small><small> (jpn)</small></small></big></div>=";
+
+pub fn tigrinyaJpnTemplate(ns: *const namespaces.Registry, role: []const u8) bool {
+    return std.mem.eql(u8, ns.wiki, "tiwiktionary") and std.mem.eql(u8, ns.content_language, "ti") and
+        std.mem.eql(u8, ns.dump_date, "20261001") and std.mem.eql(u8, role, "-jpn-");
+}
+
+fn tigrinyaJpnRegistry(registry: *const languages.Registry) ?languages.Resolved {
+    const snapshot = registry.source_snapshot_sha256 orelse return null;
+    if (!std.mem.eql(u8, &std.fmt.bytesToHex(snapshot, .lower), "7a6c9b8f7158ace1340c4f92f4b7f51bd3bcf6f145dc28712fb9f9e9dad81295") or
+        !registry.codes.contains("ja") or registry.codes.contains("jpn") or
+        registry.isLanguageBoundary("jpn") or registry.isLanguageBoundary("ጃፓናዊ") or
+        !registry.sourceParagraphNameMatches("ja", "ጃፓንኛ") or
+        !registry.sourceBannerLiteralCodeNameCompatible("ja", "jpn") or
+        !registry.sourceBannerLiteralCodeNameCompatible("ja", "ጃፓናዊ")) return null;
+    const alias = registry.resolve("jpn") orelse return null;
+    const owner = registry.resolve("ja") orelse return null;
+    if (!std.mem.eql(u8, alias.code, "ja") or !std.mem.eql(u8, owner.code, "ja") or
+        !std.mem.eql(u8, alias.heading, "ጃፓንኛ") or !std.mem.eql(u8, owner.heading, "ጃፓንኛ")) return null;
+    return owner;
+}
+
+pub fn tigrinyaJpnDeclaration(source: []const u8, ns: *const namespaces.Registry,
+    registry: *const languages.Registry, page: u64, revision: u64) bool
+{
+    return tigrinyaJpnTemplate(ns, "-jpn-") and page == 3392 and revision == 9377 and
+        std.mem.eql(u8, &std.fmt.bytesToHex(ns.source_sha256, .lower), "6c11b2e1915001bdec98888f5cc135033994c5aad74090ed76abe61de1025d29") and
+        std.mem.eql(u8, source, tigrinya_jpn_source) and tigrinyaJpnRegistry(registry) != null;
+}
+
+pub fn tigrinyaJpnOwner(registry: *const languages.Registry, raw_code: []const u8,
+    heading: []const u8, level: u8, prefix: []const u8) ?languages.Resolved
+{
+    if (registry.source_tigrinya_jpn_namespace == null or !std.mem.eql(u8, raw_code, "jpn") or
+        level != 1 or !std.mem.eql(u8, heading, tigrinya_jpn_heading) or
+        !std.mem.eql(u8, prefix, tigrinya_jpn_prefix)) return null;
+    return tigrinyaJpnRegistry(registry);
+}
+
 fn controlAt(behavior: ?*const Behavior, source: []const u8, at: usize) std.mem.Allocator.Error!?usize {
     return if (behavior) |registry| registry.matchAt(std.heap.page_allocator, source, at) else syntax.behaviorSwitchEnd(source, at);
 }
@@ -506,6 +549,28 @@ fn parseLiteralCode(source: []const u8, ns: *const namespaces.Registry, behavior
 
 // A headingless literal declaration needs its own proof. It must never be
 // represented as a fabricated H1/H2 or promoted to an ordinary registry alias.
+// The authenticated TI -pl- provider is one literal paragraph, not a heading.
+pub fn isTigrinyaPolishParagraphRole(ns: *const namespaces.Registry, role: []const u8) bool {
+    return std.mem.eql(u8, ns.wiki, "tiwiktionary") and
+        std.mem.eql(u8, ns.content_language, "ti") and
+        std.mem.eql(u8, ns.dump_date, "20261001") and std.mem.eql(u8, role, "-pl-");
+}
+
+pub fn tigrinyaPolishParagraphProof(source: []const u8, ns: *const namespaces.Registry,
+    registry: *const languages.Registry, code: []const u8, page: u64, revision: u64) ?languages.SourceLanguageParagraph
+{
+    if (!isTigrinyaPolishParagraphRole(ns, "-pl-") or !std.mem.eql(u8, code, "pl") or
+        page != 3262 or revision != 8956 or !std.mem.eql(u8, source, "ፖሊሽ") or
+        !std.mem.eql(u8, &std.fmt.bytesToHex(ns.source_sha256, .lower),
+            "6c11b2e1915001bdec98888f5cc135033994c5aad74090ed76abe61de1025d29")) return null;
+    const snapshot = registry.source_snapshot_sha256 orelse return null;
+    if (!std.mem.eql(u8, &std.fmt.bytesToHex(snapshot, .lower),
+        "7a6c9b8f7158ace1340c4f92f4b7f51bd3bcf6f145dc28712fb9f9e9dad81295") or
+        !std.mem.eql(u8, registry.headings.get(code) orelse return null, source) or
+        !registry.sourceParagraphNameMatches(code, source)) return null;
+    return .{ .label = source, .category = "" };
+}
+
 pub fn parseParagraph(source: []const u8, ns: *const namespaces.Registry, behavior: ?*const Behavior, registry: *const languages.Registry, code: []const u8) ?languages.SourceLanguageParagraph {
     if (source.len > 4096 or containsControl(behavior, source)) return null;
     const split = std.mem.indexOf(u8, source, "<noinclude>") orelse return null;

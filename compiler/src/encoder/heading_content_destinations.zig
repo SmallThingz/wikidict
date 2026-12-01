@@ -66,7 +66,13 @@ pub fn assign(a:A,source:Text,items:anytype) !void {
     var count:usize=0;
     for(items,selected)|item,*slot|{slot.*=try candidate(source.bytes,item.source_offset);if(slot.*!=null)count+=1;}
     if(count==0)return;
-    if(source.unknown or source.lost_missing_range or source.ranges.len!=0)return error.UncompiledPresentation;
+    if(source.unknown or source.lost_missing_range)return error.UncompiledPresentation;
+    // Complete known coordinates may belong to unrelated body text. The exact
+    // author owner must remain clean; global unknown/lost provenance never does.
+    for(selected)|value|if(value)|v|{
+        const owner=try @import("missing_dependency").slice(a,source,v.opening,v.end);
+        if(owner.unknown or owner.lost_missing_range or owner.ranges.len!=0)return error.UncompiledPresentation;
+    };
     // Closed source domain: any other literal ID owner is an unresolved possible
     // collision, including opaque/protected source. Never guess past it.
     var cursor:usize=0;
