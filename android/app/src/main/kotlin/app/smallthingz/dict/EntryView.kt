@@ -1997,7 +1997,7 @@ private fun UnavailableAnonymousGrid(table: Table, onLink: (EntryLink) -> Unit, 
 
 /** These actual cell owners expose synchronous height intrinsics; richer surfaces fail closed. */
 internal fun pairedTableCellHasIntrinsicHeight(cell: Cell): Boolean = cell.blocks == null && cell.nestedTable == null &&
-    cell.spans.all { it.ruby == null && it.inlinePaddingGroup == null && it.inlineActionGroup == null && it.inlineBoxGroup == null && it.clippedAbsolute == null && it.image == null && !it.hasClassToken("wikidict-media") &&
+    cell.spans.all { it.inputBoxCreate == null && it.ruby == null && it.inlinePaddingGroup == null && it.inlineActionGroup == null && it.inlineBoxGroup == null && it.clippedAbsolute == null && it.image == null && !it.hasClassToken("wikidict-media") &&
         it.kind in setOf("text", "link", "external_link", "line_break") } && egyptianTextRuns(cell.spans).isEmpty()
 
 /** One unchanged centered paragraph has the same real text height as a spans-only cell. */
@@ -2005,7 +2005,7 @@ internal fun intrinsicTableSingleParagraph(cell: Cell): Block? {
     if (cell.spans.isNotEmpty() || cell.nestedTable != null) return null
     val block = cell.blocks?.singleOrNull() ?: return null
     if (block != Block("paragraph", 0, block.spans, textAlign = CellTextAlign.Center) ||
-        !block.spans.hasCompiledInlineContent() || block.spans.any { it.ruby != null || it.inlinePaddingGroup != null || it.inlineActionGroup != null || it.inlineBoxGroup != null || it.clippedAbsolute != null || it.image != null ||
+        !block.spans.hasCompiledInlineContent() || block.spans.any { it.inputBoxCreate != null || it.ruby != null || it.inlinePaddingGroup != null || it.inlineActionGroup != null || it.inlineBoxGroup != null || it.clippedAbsolute != null || it.image != null ||
             it.hasClassToken("wikidict-media") || it.kind !in setOf("text", "link", "external_link", "line_break") } ||
         egyptianTextRuns(block.spans).isNotEmpty()) return null
     return block
@@ -2754,6 +2754,22 @@ private fun EntryTitle(entry: Entry, onLink: (EntryLink) -> Unit) {
 @Composable
 internal fun StyledText(source: List<Span>, modifier: Modifier = Modifier, weight: FontWeight? = null, style: TextStyle = inheritedContainerBodyStyle(), onLink: (EntryLink) -> Unit = {}, preserveWhitespace: Boolean = false,
     measuredCellGeometry: NativeCellOpacityText? = null) {
+    if (source.any { it.inputBoxCreate != null }) {
+        Column(modifier) {
+            var start = 0
+            source.forEachIndexed { index, span ->
+                span.inputBoxCreate?.let { control ->
+                    if (start < index) StyledText(source.subList(start, index), weight = weight, style = style,
+                        onLink = onLink, preserveWhitespace = preserveWhitespace)
+                    key(index) { InputBoxCreateView(control) }
+                    start = index + 1
+                }
+            }
+            if (start < source.size) StyledText(source.subList(start, source.size), weight = weight, style = style,
+                onLink = onLink, preserveWhitespace = preserveWhitespace)
+        }
+        return
+    }
     val nativeRuby = LocalRubyNative.current
     val terminalClipped = LocalClippedAbsoluteTerminalFallback.current
     if (!nativeRuby && !terminalClipped && source.any { it.clippedAbsolute != null }) {
@@ -3281,7 +3297,7 @@ internal fun NativeFloatBlockContext(blocks: List<Block>, onLink: (EntryLink) ->
                         LocalNativeDelegatedAbsoluteFlow provides occurrence, content = content)
             })
         } else if (block.kind in nativeBodyTextBlockKinds && block.table == null && block.feature == null &&
-            block.spans.none { it.isPhonosButton || it.inlineBoxGroup?.atomic != null }) {
+            block.spans.none { it.inputBoxCreate != null || it.isPhonosButton || it.inlineBoxGroup?.atomic != null }) {
             val displayed = referenceParagraph?.spans ?: if (preserveCompiledText) block.spans else paragraphDisplaySpans(block)
             val embedded = mediaOwners.embeddedControls(displayed.filter { it.image == null })
             // StyledText already separates these controls. Keep its text in the shared float owner.

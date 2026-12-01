@@ -20,6 +20,8 @@ internal fun ordinaryInlineDisplaySpans(block: Block): List<Span> {
     }
     val result = ArrayList<Span>(source.size)
     for (span in source) {
+        // A form is an independent typed owner, not a zero-length text leaf.
+        if (span.inputBoxCreate != null) { inAsciiSpace = false; result.add(span); continue }
         // Native admission reports this source-valid domain; keep its original owner for fallback.
         if (span.isUnsupportedAuthoredWhitespaceOwner()) { result.add(span); continue }
         if (span.code || span.kind == "line_break" || span.background != null) {

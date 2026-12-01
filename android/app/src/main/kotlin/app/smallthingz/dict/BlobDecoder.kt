@@ -4,15 +4,24 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.CodingErrorAction
 
-/** Direct presentation decoder, including the closed DPRc principal arm and DPRd cell-paint envelope. DPRe remains unsupported. */
+/** Direct presentation decoder, including the closed DPRc principal arm and DPRd cell-paint envelope. DPRe wraps an inner presentation with typed page creation controls. */
 object BlobDecoder {
     private val kinds = listOf("paragraph", "blank", "definition", "example", "quotation", "list_item", "list_detail", "indent", "term", "heading", "preformatted", "rule", "table", "container")
     private val roles = listOf("normal", "label", "pronunciation", "headword", "example", "quotation", "citation", "reference")
     private val inline = listOf("text", "link", "external_link", "line_break")
-    fun decode(bytes: ByteArray, title: String, kind: String, language: String?, code: String): Entry {
+    fun decode(bytes: ByteArray, title: String, kind: String, language: String?, code: String): Entry =
+        decode(bytes, title, kind, language, code, edition = "")
+
+    fun decode(bytes: ByteArray, title: String, kind: String, language: String?, code: String, edition: String): Entry {
         val r = Reader(bytes)
         require(r.byte() == 68 && r.byte() == 80 && r.byte() == 82) { "Unsupported presentation format" }
         var magicVersion = r.byte()
+        if (magicVersion == 101) {
+            require(r.byte() == 1) { "Unknown page creation envelope flags" }
+            r.pageCreation = true
+            require(r.byte() == 68 && r.byte() == 80 && r.byte() == 82) { "Unsupported inner presentation format" }
+            magicVersion = r.byte()
+        }
         if (magicVersion == 100) { // DPRd wraps one unchanged inner presentation.
             require(r.byte() == 1) { "Unknown cell-paint envelope flags" }
             r.cellPaints = true
@@ -247,10 +256,11 @@ object BlobDecoder {
         require(r.inlineBoxBottomAlignment == r.hasInlineBoxBottomAlignment) { "Inline box bottom feature does not match payload" }
         require(r.tableCaptionDisclosures == r.hasTableCaptionDisclosure) { "Table caption disclosure feature does not match payload" }
         require(r.principalViewports == r.hasPrincipalViewport) { "Principal viewport census does not match payload" }
+        require(r.pageCreation == r.hasPageCreation) { "Page creation envelope census does not match payload" }
         require(r.cellPaints == r.hasCellPaint) { "Cell-paint envelope census does not match payload" }
         require(!r.buffer.hasRemaining()) { "Trailing presentation data" }
         val entry = Entry(title, display, kind, language, code, styledSections, navigationReferences, preamble, media,
-            etymologySections = etymologySections.toSet(), organization = organization.takeIf { r.containers },
+            edition = edition, etymologySections = etymologySections.toSet(), organization = organization.takeIf { r.containers },
             bodyAdjoining = bodyAdjoining, bodyTypography = bodyTypography, referenceBatches = referenceBatches)
         // G uses the shared count/byte budget; C/D and E/F retain their wire limits.
         // Historical media-only entries do not acquire a typed-image catalog limit.
@@ -264,6 +274,8 @@ object BlobDecoder {
         private val utf8 = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT)
         var remainingItems = 1_000_000
+        var pageCreation = false
+        var hasPageCreation = false
         var cellPaints = false
         var hasCellPaint = false
         var principalViewports = false
@@ -393,7 +405,7 @@ object BlobDecoder {
             return List(size) { index(Int.MAX_VALUE) }
         }
         fun blockPaths(): List<List<Int>> = List(count(4)) { blockPath() }
-        fun spans(): List<Span> = List(count((if (inlineBoxGroups) 41 else if (inlineActionGroups) 40 else if (inlinePaddingGroups) 39 else if (rubySpans) 38 else if (tooltips) 37 else if (targetFragments) 36 else if (inlineImages) 35 else if (fontScales) 34 else if (spanBackgrounds) 33 else if (colors) 32 else if (explanations) 31 else 27) + (if (audioControls) 1 else 0) + (if (clippedAbsolutes) 1 else 0))) { span() }
+        fun spans(): List<Span> = List(count((if (inlineBoxGroups) 41 else if (inlineActionGroups) 40 else if (inlinePaddingGroups) 39 else if (rubySpans) 38 else if (tooltips) 37 else if (targetFragments) 36 else if (inlineImages) 35 else if (fontScales) 34 else if (spanBackgrounds) 33 else if (colors) 32 else if (explanations) 31 else 27) + (if (audioControls) 1 else 0) + (if (clippedAbsolutes) 1 else 0) + (if (pageCreation) 1 else 0))) { span() }
         private fun span(citationBacklink: Boolean = false): Span {
             val kind = enum(inline); val role = enum(roles); val f = byte()
             val text = string(); val target = string(); val trail = string()
@@ -464,15 +476,43 @@ object BlobDecoder {
             val citationMarker = if (citationNavigation && presence()) citationMarker() else null
             val audioControl = if (audioControls && presence()) audioControl() else null
             val clippedAbsolute = if (clippedAbsolutes && presence()) clippedAbsolute() else null
+            val create = if (pageCreation && presence()) {
+                require(!citationBacklink && (rawScale == null || tooltips && fontScale == null)) {
+                    "Invalid page creation span owner"
+                }
+                inputBoxCreate()
+            } else null
             if (image != null && linkPaint != null) {
                 require(imageLinkPaints) { "Image link paint requires R" }
                 hasImageLinkPaintFeature = true
             }
             val source = Span(kind, text, target, trail, language, classes, direction,
                 bold=f and 1 != 0, italic=f and 2 != 0, code=f and 4 != 0, small=f and 8 != 0,
-                superscript=f and 16 != 0, subscript=f and 32 != 0, strike=f and 64 != 0, underline=f and 128 != 0, role=role, explanation=explanation, foreground=foreground, background=background, fontScale=fontScale, fontScaleBasis=basis, image=image, targetFragment=targetFragment, tooltip=tooltip, fontFeatures=fontFeatures, linkPaint=linkPaint.takeUnless { citationBacklink }, inlineStyle=inlineStyle.takeUnless { citationBacklink }, fontFamily=fontFamily, ruby=ruby, inlinePaddingGroup=inlinePaddingGroup, inlineActionGroup=inlineActionGroup, inlineBoxGroup=inlineBoxGroup, citationMarker=citationMarker, audioControl=audioControl, clippedAbsolute=clippedAbsolute)
+                superscript=f and 16 != 0, subscript=f and 32 != 0, strike=f and 64 != 0, underline=f and 128 != 0, role=role, explanation=explanation, foreground=foreground, background=background, fontScale=fontScale, fontScaleBasis=basis, image=image, targetFragment=targetFragment, tooltip=tooltip, fontFeatures=fontFeatures, linkPaint=linkPaint.takeUnless { citationBacklink }, inlineStyle=inlineStyle.takeUnless { citationBacklink }, fontFamily=fontFamily, ruby=ruby, inlinePaddingGroup=inlinePaddingGroup, inlineActionGroup=inlineActionGroup, inlineBoxGroup=inlineBoxGroup, citationMarker=citationMarker, audioControl=audioControl, clippedAbsolute=clippedAbsolute, inputBoxCreate=create)
             return if (citationBacklink) CitationBacklinkSpanWitness.withPolicies(source, linkPaint, inlineStyle) else source
         }
+        private fun inputBoxCreate(): InputBoxCreate {
+            require(remainingItems > 0) { "Page creation exceeds the presentation budget" }
+            remainingItems--
+            val action = string(maxBytes = 2048)
+            val button = string(maxBytes = 512)
+            val size = u32()
+            require(size in 1L..256L) { "Invalid page creation title size" }
+            val flags = byte()
+            require(flags and 0xc0 == 0) { "Unknown page creation fields" }
+            val title = if (flags and 1 != 0) string(maxBytes = 512) else null
+            val placeholder = if (flags and 2 != 0) string(maxBytes = 512) else null
+            val background = if (flags and 4 != 0) string(maxBytes = 7) else null
+            val direction = when (flags ushr 4) {
+                1 -> "ltr"
+                2 -> "rtl"
+                3 -> "auto"
+                else -> null
+            }
+            hasPageCreation = true
+            return InputBoxCreate(action, button, size.toInt(), title, placeholder, background, flags and 8 != 0, direction)
+        }
+
         private fun audioControl(): AudioControl {
             require(remainingItems > 0 && buffer.remaining() >= 1) { "Audio control is truncated or exceeds the item budget" }
             remainingItems--
@@ -504,7 +544,7 @@ object BlobDecoder {
             hasCitationNavigation = true
             return CitationMarker(reference, occurrence, anchor, policy and 1 != 0, isolation, targeted)
         }
-        fun citationBacklinks(): List<ReferenceBacklink> = List(count(7 + (if (audioControls) 1 else 0) + (if (clippedAbsolutes) 1 else 0))) {
+        fun citationBacklinks(): List<ReferenceBacklink> = List(count(7 + (if (audioControls) 1 else 0) + (if (clippedAbsolutes) 1 else 0) + (if (pageCreation) 1 else 0))) {
             val occurrence = u32()
             require(remainingItems > 0) { "Citation backlink span exceeds the presentation budget" }
             remainingItems--
