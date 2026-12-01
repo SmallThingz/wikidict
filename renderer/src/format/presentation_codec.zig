@@ -4,6 +4,8 @@ const types = @import("presentation_types.zig");
 const A = std.mem.Allocator;
 // Orthogonal envelope: preserve every inner format's feature/census restrictions.
 // Flag1 means at least one cell carries alternate resolved RGB paint.
+const inputbox_create_magic = "DPRe";
+const inputbox_create_revision: u8 = 1;
 const cell_paint_magic = "DPRd";
 const cell_paint_feature: u8 = 1;
 
@@ -198,6 +200,8 @@ const Encoder = struct {
     cell_box_heights_enabled: bool = false,
     cell_paint_enabled: bool = false,
     cell_paint_found: bool = false,
+    inputbox_create_enabled: bool = false,
+    inputbox_create_found: bool = false,
     principal_viewports_enabled: bool = false,
     responsive_caption_tables_enabled: bool = false,
     caption_disclosure_enabled: bool = false,
@@ -247,7 +251,7 @@ const Encoder = struct {
     }
     fn count(self: *Encoder, value: usize) !void {
         if (value > max_items) return error.PresentationTooLarge;
-        if (hasNestedFields(self.version)) {
+        if (hasNestedFields(self.version) or self.inputbox_create_enabled) {
             if (value > self.remaining_items) return error.PresentationTooLarge;
             self.remaining_items -= value;
         }
@@ -400,6 +404,10 @@ const Encoder = struct {
         if (self.link_paint) |paint| if (!types.validFigureLinkPaintSpan(paint, value)) return error.InvalidPresentation;
         if (comptime @hasField(@TypeOf(value), "pending_container"))
             if (value.pending_container != null) return error.InvalidPresentation;
+        const create = types.spanInputBoxCreate(value);
+        if (create != null and (!self.inputbox_create_enabled or !types.validSpanInputBoxCreate(value) or
+            self.ruby_depth != 0 or self.in_inline_padding_group or self.in_inline_action_group or
+            self.in_inline_box_group or self.in_clipped_absolute)) return error.InvalidPresentation;
         const kind = try enumByteValue(types.InlineKind, value.kind);
         const trail: []const u8 = if (comptime @hasField(@TypeOf(value), "trail")) value.trail else "";
         if (spanImage(value)) |image| {
@@ -546,7 +554,30 @@ const Encoder = struct {
             if (comptime @hasField(@TypeOf(value), "clipped_absolute")) if (value.clipped_absolute) |clipped|
                 try self.clippedAbsolute(clipped.*, types.InlinePaddingGroupAction.from(value));
         }
+        if (self.inputbox_create_enabled) {
+            try self.byte(@intFromBool(create != null));
+            if (create) |control| try self.inputBoxCreate(control);
+        }
     }
+    fn inputBoxCreate(self: *Encoder, value: types.InputBoxCreate) !void {
+        if (!types.validInputBoxCreate(value)) return error.InvalidPresentation;
+        if (self.remaining_items == 0) return error.PresentationTooLarge;
+        self.remaining_items -= 1;
+        try self.string(value.action_url);
+        try self.string(value.button_label);
+        try self.writeU32(value.size_chars);
+        const direction: u8 = if (value.direction) |text|
+            (if (std.mem.eql(u8, text, "ltr")) 1 else if (std.mem.eql(u8, text, "rtl")) 2 else 3) else 0;
+        const fields: u8 = @as(u8, @intFromBool(value.title_label != null)) |
+            (@as(u8, @intFromBool(value.placeholder != null)) << 1) |
+            (@as(u8, @intFromBool(value.background != null)) << 2) |
+            (@as(u8, @intFromBool(value.required)) << 3) | (direction << 4);
+        try self.byte(fields);
+        inline for (.{ "title_label", "placeholder", "background" }) |name|
+            if (@field(value, name)) |text| try self.string(text);
+        self.inputbox_create_found = true;
+    }
+
     fn clippedAbsolute(self: *Encoder, value: anytype, action: ?types.InlinePaddingGroupAction) error{ OutOfMemory, InvalidPresentation, PresentationTooLarge, UncompiledTemplate }!void {
         if (!self.clipped_absolute_enabled or !types.validClippedAbsoluteInline(value) or
             self.content_depth >= types.max_content_depth or self.in_clipped_absolute or self.ruby_depth != 0 or
@@ -2457,6 +2488,8 @@ const Reader = struct {
     cell_box_heights_enabled: bool = false,
     cell_paint_enabled: bool = false,
     cell_paint_found: bool = false,
+    inputbox_create_enabled: bool = false,
+    inputbox_create_found: bool = false,
     principal_viewports_enabled: bool = false,
     responsive_caption_tables_enabled: bool = false,
     caption_disclosure_enabled: bool = false,
@@ -2507,7 +2540,7 @@ const Reader = struct {
     fn count(self: *Reader, min_bytes: usize) !usize {
         const value: usize = try self.readU32();
         if (value > max_items) return error.InvalidPresentation;
-        if (hasNestedFields(self.version)) {
+        if (hasNestedFields(self.version) or self.inputbox_create_enabled) {
             if (value > self.remaining_items) return error.InvalidPresentation;
             self.remaining_items -= value;
         }
@@ -2702,6 +2735,12 @@ const Reader = struct {
         if (!types.validSpanAudioControlInBox(result, self.inline_box_audio_capability and
             self.in_inline_box_group and self.allow_box_phonos_child)) return error.InvalidPresentation;
         if (self.clipped_absolute_enabled and try self.presence()) result.clipped_absolute = try self.clippedAbsolute(types.InlinePaddingGroupAction.from(result));
+        if (self.inputbox_create_enabled and try self.presence()) {
+            if (self.ruby_depth != 0 or self.in_inline_padding_group or self.in_inline_action_group or
+                self.in_inline_box_group or self.in_clipped_absolute) return error.InvalidPresentation;
+            result.inputbox_create = try self.inputBoxCreate();
+            if (!types.validSpanInputBoxCreate(result)) return error.InvalidPresentation;
+        }
         if (self.in_clipped_absolute and !types.validClippedAbsoluteInlineChild(result)) return error.InvalidPresentation;
         if (result.clipped_absolute != null) {
             if (self.ruby_depth != 0 or self.in_inline_padding_group or self.in_inline_action_group or
@@ -2722,6 +2761,36 @@ const Reader = struct {
         if (!types.validSpanActionDestination(result) or !types.validSpanInlineStyle(result) or !types.validSpanLinkPaint(result)) return error.InvalidPresentation;
         return result;
     }
+    fn inputBoxString(self: *Reader, maximum: usize) ![]const u8 {
+        const len: usize = try self.readU32();
+        if (len > maximum) return error.InvalidPresentation;
+        const value = try self.take(len);
+        if (!std.unicode.utf8ValidateSlice(value)) return error.InvalidPresentation;
+        if (self.metrics) |metrics| metrics.largest_string_bytes = @max(metrics.largest_string_bytes, len);
+        return value;
+    }
+    fn inputBoxCreate(self: *Reader) !types.InputBoxCreate {
+        if (self.remaining_items == 0) return error.InvalidPresentation;
+        self.remaining_items -= 1;
+        if (self.metrics) |metrics| metrics.total_items = std.math.add(u64, metrics.total_items, 1) catch return error.InvalidPresentation;
+        const action_url = try self.inputBoxString(2048);
+        const button_label = try self.inputBoxString(512);
+        const size_chars = try self.readU32();
+        const fields = try self.byte();
+        if (fields & 0xc0 != 0) return error.InvalidPresentation;
+        const direction: ?[]const u8 = switch ((fields >> 4) & 3) {
+            0 => null, 1 => "ltr", 2 => "rtl", 3 => "auto", else => unreachable,
+        };
+        const value: types.InputBoxCreate = .{ .action_url = action_url, .button_label = button_label,
+            .size_chars = size_chars, .required = fields & 8 != 0, .direction = direction,
+            .title_label = if (fields & 1 != 0) try self.inputBoxString(512) else null,
+            .placeholder = if (fields & 2 != 0) try self.inputBoxString(512) else null,
+            .background = if (fields & 4 != 0) try self.inputBoxString(7) else null };
+        if (!types.validInputBoxCreate(value)) return error.InvalidPresentation;
+        self.inputbox_create_found = true;
+        return value;
+    }
+
     fn clippedAbsolute(self: *Reader, action: ?types.InlinePaddingGroupAction) error{ OutOfMemory, InvalidPresentation }!*const types.ClippedAbsoluteInline {
         if (!self.clipped_absolute_enabled or self.content_depth >= types.max_content_depth or self.remaining() < 35 or
             self.in_clipped_absolute or self.ruby_depth != 0 or self.in_inline_padding_group or
@@ -3123,7 +3192,7 @@ const Reader = struct {
     }
     fn spans(self: *Reader) error{ OutOfMemory, InvalidPresentation }![]const types.Span {
         const base_minimum: usize = if (self.inline_box_groups) 41 else if (self.capability_v) 40 else if (self.capability_u) 39 else if (self.capability_s) 38 else if ((self.version == .tooltips or (self.version == .block_geometry or (self.version == .image_maps or hasKFields(self.version))))) 37 else if ((self.version == .explicit_targets or (self.version == .dynamic_catalog or (self.version == .tooltips or (self.version == .block_geometry or (self.version == .image_maps or hasKFields(self.version))))))) 36 else if (hasReferenceBlockFields(self.version)) 35 else if (hasFontScaleFields(self.version)) 34 else if (hasSpanBackgroundFields(self.version)) 33 else if (hasRgb(self.version)) 32 else if (self.version == .explained) 31 else 27;
-        const len = try self.count(@as(usize, @intFromBool(self.audio_controls)) + @as(usize, @intFromBool(self.clipped_absolute_enabled)) + base_minimum);
+        const len = try self.count(@as(usize, @intFromBool(self.inputbox_create_enabled)) + @as(usize, @intFromBool(self.audio_controls)) + @as(usize, @intFromBool(self.clipped_absolute_enabled)) + base_minimum);
         const out = try self.a.alloc(types.Span, len);
         for (out) |*value| value.* = try self.span();
         return out;
@@ -5404,6 +5473,7 @@ pub fn encodeAlloc(a: A, stored: types.Stored) ![]u8 {
     if ((stored.entry.presentation_version != null) != (stored.entry.presentation_features != null)) return error.InvalidPresentation;
     if (stored.entry.presentation_version) |declared|
         if (!std.mem.eql(u8, declared, video_figures_magic)) return error.InvalidPresentation;
+    const inputbox_required = DeepTableWork.hasInputBoxCreates(stored.entry.display_title, stored.entry.sections, stored.entry.preamble_spans, stored.entry.references);
     const body_typography = stored.entry.body_typography;
     const video_required = hasVideoFigures(stored.entry.display_title, stored.entry.sections, stored.entry.preamble_spans, stored.entry.references);
     if (stored.entry.presentation_version != null and !video_required) return error.InvalidPresentation;
@@ -5484,8 +5554,12 @@ pub fn encodeAlloc(a: A, stored: types.Stored) ![]u8 {
     var inline_catalog: ?types.ImageCatalogIndex = null;
     defer if (inline_catalog) |*catalog| catalog.deinit(a);
     if (audio_required or hasInlineTableMedia(stored.entry.sections, stored.entry.references)) inline_catalog = try types.ImageCatalogIndex.init(a, stored.entry.media);
-    var encoder: Encoder = .{ .a = a, .cell_paint_enabled = container_layouts.cell_background_alternates, .video_figures_enabled = video_required, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = s_required or r_required or q_required or pending_features != 0, .capability_q = s_required or r_required or q_required, .capability_r = s_required or r_required, .capability_s = s_required, .capability_t = t_required, .capability_u = u_required, .capability_v = v_required or a_required, .capability_w = w_required, .positioned_containers_enabled = positioned_required, .table_min_width_enabled = table_min_width_required, .column_layout_enabled = columns_required, .resolved_style_borders_enabled = resolved_style_borders_required, .ruby_annotation_margins_enabled = ruby_annotation_margins_required, .responsive_container_flow_enabled = responsive_flow_required, .source_anchors_enabled = source_anchors_required, .inline_destinations_enabled = inline_destinations_required, .heading_content_destinations_enabled = heading_content_destinations_required, .cell_box_heights_enabled = cell_heights_required, .principal_viewports_enabled = principal_required, .caption_disclosure_enabled = disclosure_required, .responsive_caption_tables_enabled = caption_tables_required, .body_typography_enabled = body_required, .inline_box_groups = box_required, .atomic_inline_boxes = atomic_required, .clipped_absolute_enabled = clipped_required, .image_occurrences = occurrence_required, .audio_controls = audio_required, .inline_box_audio_capability = phonos_required, .text_flow = pending_features & 16 != 0, .inline_media_catalog = if (inline_catalog) |*catalog| catalog else null };
+    var encoder: Encoder = .{ .a = a, .inputbox_create_enabled = inputbox_required, .cell_paint_enabled = container_layouts.cell_background_alternates, .video_figures_enabled = video_required, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = s_required or r_required or q_required or pending_features != 0, .capability_q = s_required or r_required or q_required, .capability_r = s_required or r_required, .capability_s = s_required, .capability_t = t_required, .capability_u = u_required, .capability_v = v_required or a_required, .capability_w = w_required, .positioned_containers_enabled = positioned_required, .table_min_width_enabled = table_min_width_required, .column_layout_enabled = columns_required, .resolved_style_borders_enabled = resolved_style_borders_required, .ruby_annotation_margins_enabled = ruby_annotation_margins_required, .responsive_container_flow_enabled = responsive_flow_required, .source_anchors_enabled = source_anchors_required, .inline_destinations_enabled = inline_destinations_required, .heading_content_destinations_enabled = heading_content_destinations_required, .cell_box_heights_enabled = cell_heights_required, .principal_viewports_enabled = principal_required, .caption_disclosure_enabled = disclosure_required, .responsive_caption_tables_enabled = caption_tables_required, .body_typography_enabled = body_required, .inline_box_groups = box_required, .atomic_inline_boxes = atomic_required, .clipped_absolute_enabled = clipped_required, .image_occurrences = occurrence_required, .audio_controls = audio_required, .inline_box_audio_capability = phonos_required, .text_flow = pending_features & 16 != 0, .inline_media_catalog = if (inline_catalog) |*catalog| catalog else null };
     defer encoder.deinit();
+    // DPRe is outermost; the existing inner header and feature census remain intact.
+    if (encoder.inputbox_create_enabled) {
+        try encoder.out.appendSlice(a, inputbox_create_magic); try encoder.byte(inputbox_create_revision);
+    }
     if (encoder.cell_paint_enabled) {
         try encoder.out.appendSlice(a, cell_paint_magic); try encoder.byte(cell_paint_feature);
     }
@@ -5528,6 +5602,7 @@ pub fn encodeAlloc(a: A, stored: types.Stored) ![]u8 {
         if (pending_features & 2 != 0) try encoder.sectionHeadingStyles(stored.entry.sections);
     }
     if (body_typography) |body| try encoder.bodyTypography(body);
+    if (encoder.inputbox_create_enabled != encoder.inputbox_create_found) return error.InvalidPresentation;
     if (encoder.cell_paint_enabled != encoder.cell_paint_found) return error.InvalidPresentation;
     return encoder.out.toOwnedSlice(a);
 }
@@ -5561,6 +5636,7 @@ pub fn encodeBuildWithBodyTypographyAlloc(
     body_adjoining: ?types.BodyAdjoiningPolicy,
     body_typography: ?types.BodyTypography,
 ) ![]u8 {
+    const inputbox_required = DeepTableWork.hasInputBoxCreates(display_title, sections, @as([]const types.Span, &.{}), references_value);
     const video_required = hasVideoFigures(display_title, sections, @as([]const types.Span, &.{}), references_value);
     const body_required = body_typography != null;
     const w_required = DeepTableWork.hasContainerOwnerFonts(display_title, sections, @as([]const types.Span, &.{}), references_value);
@@ -5639,8 +5715,12 @@ pub fn encodeBuildWithBodyTypographyAlloc(
     var inline_catalog: ?types.ImageCatalogIndex = null;
     defer if (inline_catalog) |*catalog| catalog.deinit(a);
     if (audio_required or hasInlineTableMedia(sections, references_value)) inline_catalog = try types.ImageCatalogIndex.init(a, media_value);
-    var encoder: Encoder = .{ .a = a, .cell_paint_enabled = container_layouts.cell_background_alternates, .video_figures_enabled = video_required, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = s_required or r_required or q_required or pending_features != 0, .capability_q = s_required or r_required or q_required, .capability_r = s_required or r_required, .capability_s = s_required, .capability_t = t_required, .capability_u = u_required, .capability_v = v_required or a_required, .capability_w = w_required, .positioned_containers_enabled = positioned_required, .table_min_width_enabled = table_min_width_required, .column_layout_enabled = columns_required, .resolved_style_borders_enabled = resolved_style_borders_required, .ruby_annotation_margins_enabled = ruby_annotation_margins_required, .responsive_container_flow_enabled = responsive_flow_required, .source_anchors_enabled = source_anchors_required, .inline_destinations_enabled = inline_destinations_required, .heading_content_destinations_enabled = heading_content_destinations_required, .cell_box_heights_enabled = cell_heights_required, .principal_viewports_enabled = principal_required, .caption_disclosure_enabled = disclosure_required, .responsive_caption_tables_enabled = caption_tables_required, .body_typography_enabled = body_required, .inline_box_groups = box_required, .atomic_inline_boxes = atomic_required, .clipped_absolute_enabled = clipped_required, .image_occurrences = occurrence_required, .audio_controls = audio_required, .inline_box_audio_capability = phonos_required, .text_flow = pending_features & 16 != 0, .inline_media_catalog = if (inline_catalog) |*catalog| catalog else null };
+    var encoder: Encoder = .{ .a = a, .inputbox_create_enabled = inputbox_required, .cell_paint_enabled = container_layouts.cell_background_alternates, .video_figures_enabled = video_required, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = s_required or r_required or q_required or pending_features != 0, .capability_q = s_required or r_required or q_required, .capability_r = s_required or r_required, .capability_s = s_required, .capability_t = t_required, .capability_u = u_required, .capability_v = v_required or a_required, .capability_w = w_required, .positioned_containers_enabled = positioned_required, .table_min_width_enabled = table_min_width_required, .column_layout_enabled = columns_required, .resolved_style_borders_enabled = resolved_style_borders_required, .ruby_annotation_margins_enabled = ruby_annotation_margins_required, .responsive_container_flow_enabled = responsive_flow_required, .source_anchors_enabled = source_anchors_required, .inline_destinations_enabled = inline_destinations_required, .heading_content_destinations_enabled = heading_content_destinations_required, .cell_box_heights_enabled = cell_heights_required, .principal_viewports_enabled = principal_required, .caption_disclosure_enabled = disclosure_required, .responsive_caption_tables_enabled = caption_tables_required, .body_typography_enabled = body_required, .inline_box_groups = box_required, .atomic_inline_boxes = atomic_required, .clipped_absolute_enabled = clipped_required, .image_occurrences = occurrence_required, .audio_controls = audio_required, .inline_box_audio_capability = phonos_required, .text_flow = pending_features & 16 != 0, .inline_media_catalog = if (inline_catalog) |*catalog| catalog else null };
     defer encoder.deinit();
+    // DPRe is outermost; the existing inner header and feature census remain intact.
+    if (encoder.inputbox_create_enabled) {
+        try encoder.out.appendSlice(a, inputbox_create_magic); try encoder.byte(inputbox_create_revision);
+    }
     if (encoder.cell_paint_enabled) {
         try encoder.out.appendSlice(a, cell_paint_magic); try encoder.byte(cell_paint_feature);
     }
@@ -5681,6 +5761,7 @@ pub fn encodeBuildWithBodyTypographyAlloc(
         if (pending_features & 2 != 0) try encoder.sectionHeadingStyles(sections);
     }
     if (body_typography) |body| try encoder.bodyTypography(body);
+    if (encoder.inputbox_create_enabled != encoder.inputbox_create_found) return error.InvalidPresentation;
     if (encoder.cell_paint_enabled != encoder.cell_paint_found) return error.InvalidPresentation;
     return encoder.out.toOwnedSlice(a);
 }
@@ -5721,11 +5802,18 @@ fn decodeImpl(
     metrics: ?*DecodeMetrics,
 ) !types.Stored {
     var payload = input_payload;
+    const inputbox_header = std.mem.startsWith(u8, payload, inputbox_create_magic);
+    if (inputbox_header) {
+        if (payload.len < 9 or payload[4] != inputbox_create_revision) return error.InvalidPresentation;
+        payload = payload[5..];
+        if (std.mem.startsWith(u8, payload, inputbox_create_magic)) return error.InvalidPresentation;
+    }
     const cell_paint_header = std.mem.startsWith(u8, payload, cell_paint_magic);
     if (cell_paint_header) {
         if (payload.len < 5 or payload[4] != cell_paint_feature) return error.InvalidPresentation;
         payload = payload[5..];
-        if (std.mem.startsWith(u8, payload, cell_paint_magic)) return error.InvalidPresentation;
+        if (std.mem.startsWith(u8, payload, cell_paint_magic) or
+            std.mem.startsWith(u8, payload, inputbox_create_magic)) return error.InvalidPresentation;
     }
     if (payload.len < magic.len) return error.InvalidPresentation;
     const owner_geometry_header = std.mem.eql(u8, payload[0..magic.len], owner_geometry_magic);
@@ -5797,7 +5885,7 @@ fn decodeImpl(
         if (std.mem.eql(u8, payload[0..3], "DPR")) return error.UnsupportedPresentationVersion;
         return error.InvalidPresentation;
     };
-    var reader: Reader = .{ .a = a, .cell_paint_enabled = cell_paint_header, .video_figures_enabled = video_header, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = body_adjoining_header, .capability_q = ruby_header or intrinsic_header or table_corners_header, .capability_r = ruby_header or intrinsic_header, .capability_s = ruby_header, .capability_t = deep_tables_header, .capability_u = inline_groups_header, .capability_v = action_groups_header, .capability_w = owner_fonts_header, .positioned_containers_enabled = positioned_header, .table_min_width_enabled = table_min_width_header, .column_layout_enabled = column_layout_header, .resolved_style_borders_enabled = resolved_style_borders_enabled, .ruby_annotation_margins_enabled = ruby_annotation_margins_enabled, .responsive_container_flow_enabled = responsive_container_flow_enabled, .source_anchors_enabled = source_anchors_enabled, .inline_destinations_enabled = inline_destinations_enabled, .heading_content_destinations_enabled = heading_content_destinations_enabled, .cell_box_heights_enabled = cell_heights_enabled, .principal_viewports_enabled = principal_enabled, .caption_disclosure_enabled = caption_disclosure_enabled, .responsive_caption_tables_enabled = responsive_caption_tables_enabled, .body_typography_enabled = body_typography_header, .inline_box_groups = inline_box_header, .atomic_inline_boxes = atomic_inline_box_header, .clipped_absolute_enabled = clipped_absolute_header, .image_occurrences = image_occurrence_header, .audio_controls = audio_control_header, .inline_box_audio_capability = phonos_enabled, .bytes = payload, .pos = magic.len + @as(usize, @intFromBool(authored_presentation_header or video_header)) + (if (a_header) @as(usize, 4) else if (z_header) @as(usize, 2) else @as(usize, @intFromBool(owner_geometry_header))), .metrics = metrics };
+    var reader: Reader = .{ .a = a, .inputbox_create_enabled = inputbox_header, .cell_paint_enabled = cell_paint_header, .video_figures_enabled = video_header, .version = version, .rule_styles = rule_styles, .inline_styles = inline_styles, .capability_p = body_adjoining_header, .capability_q = ruby_header or intrinsic_header or table_corners_header, .capability_r = ruby_header or intrinsic_header, .capability_s = ruby_header, .capability_t = deep_tables_header, .capability_u = inline_groups_header, .capability_v = action_groups_header, .capability_w = owner_fonts_header, .positioned_containers_enabled = positioned_header, .table_min_width_enabled = table_min_width_header, .column_layout_enabled = column_layout_header, .resolved_style_borders_enabled = resolved_style_borders_enabled, .ruby_annotation_margins_enabled = ruby_annotation_margins_enabled, .responsive_container_flow_enabled = responsive_container_flow_enabled, .source_anchors_enabled = source_anchors_enabled, .inline_destinations_enabled = inline_destinations_enabled, .heading_content_destinations_enabled = heading_content_destinations_enabled, .cell_box_heights_enabled = cell_heights_enabled, .principal_viewports_enabled = principal_enabled, .caption_disclosure_enabled = caption_disclosure_enabled, .responsive_caption_tables_enabled = responsive_caption_tables_enabled, .body_typography_enabled = body_typography_header, .inline_box_groups = inline_box_header, .atomic_inline_boxes = atomic_inline_box_header, .clipped_absolute_enabled = clipped_absolute_header, .image_occurrences = image_occurrence_header, .audio_controls = audio_control_header, .inline_box_audio_capability = phonos_enabled, .bytes = payload, .pos = magic.len + @as(usize, @intFromBool(authored_presentation_header or video_header)) + (if (a_header) @as(usize, 4) else if (z_header) @as(usize, 2) else @as(usize, @intFromBool(owner_geometry_header))), .metrics = metrics };
     const display_title = try reader.spans();
     const sections = try reader.sections();
     const preamble = try reader.spans();
@@ -5853,6 +5941,7 @@ fn decodeImpl(
         hasRuleClearStyles(sections, references) or hasImageLinkPaint(display_title, sections, preamble, references))) return error.InvalidPresentation;
     if (!inline_groups_header and !deep_tables_header and ruby_header != hasRuby(display_title, sections, preamble, references)) return error.InvalidPresentation;
     if (!inline_groups_header and deep_tables_header != hasDeepTables(sections, references)) return error.InvalidPresentation;
+    if (inputbox_header != reader.inputbox_create_found) return error.InvalidPresentation;
     if (cell_paint_header != reader.cell_paint_found) return error.InvalidPresentation;
     if (reader.pos != payload.len) return error.InvalidPresentation;
 
@@ -22537,4 +22626,293 @@ test "DPRa atomic discriminator preserves current fixed-layout flag and rejects 
     var conflicting = F.group; conflicting.shadow = .{ .offset_x = 0, .offset_y = 4,
         .blur = 6, .spread = 0, .color = "#000000", .alpha = 0.12 };
     try std.testing.expect(!types.validInlineBoxGroup(conflicting));
+}
+// Independent Web v1 fixture transcription; historical TI response36a80..., not authority95.
+const DPReWebFixture = struct {
+    const ti =
+        "\x44\x50\x52\x65\x01\x44\x50\x52\x32\x00\x00\x00\x00\x01\x00\x00\x00\x02\x05\x00\x00\x00\x46\x6f" ++
+        "\x72\x6d\x73\x01\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" ++
+        "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x25\x00\x00\x00\x68\x74" ++
+        "\x74\x70\x73\x3a\x2f\x2f\x74\x69\x2e\x77\x69\x6b\x74\x69\x6f\x6e\x61\x72\x79\x2e\x6f\x72\x67\x2f" ++
+        "\x77\x2f\x69\x6e\x64\x65\x78\x2e\x70\x68\x70\x10\x00\x00\x00\xe1\x8c\x88\xe1\x8c\xbd\x20\xe1\x8d" ++
+        "\x8d\xe1\x8c\xa0\xe1\x88\xad\x32\x00\x00\x00\x1a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" ++
+        "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+    const dv_cell =
+        "\x44\x50\x52\x65\x01\x44\x50\x52\x32\x00\x00\x00\x00\x01\x00\x00\x00\x02\x05\x00\x00\x00\x46\x6f" ++
+        "\x72\x6d\x73\x01\x00\x00\x00\x0c\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01" ++
+        "\x00\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00\x00\x01\x00\x01\x00\x01\x00\x00\x00\x00\x00\x00" ++
+        "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" ++
+        "\x01\x25\x00\x00\x00\x68\x74\x74\x70\x73\x3a\x2f\x2f\x64\x76\x2e\x77\x69\x6b\x74\x69\x6f\x6e\x61" ++
+        "\x72\x79\x2e\x6f\x72\x67\x2f\x77\x2f\x69\x6e\x64\x65\x78\x2e\x70\x68\x70\x25\x00\x00\x00\xde\x89" ++
+        "\xde\xa6\xde\x92\xde\xaa\xde\x89\xde\xab\xde\x82\xde\xac\xde\x87\xde\xb0\x20\xde\x8a\xde\xa6\xde" ++
+        "\x87\xde\xb0\xde\x93\xde\xa6\xde\x88\xde\xa7\x32\x00\x00\x00\x2e\x00\x00\x00\x00\x07\x00\x00\x00" ++
+        "\x23\x46\x30\x46\x30\x46\x46\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" ++
+        "\x00\x00\x00";
+    const empty_envelope =
+        "\x44\x50\x52\x65\x01\x44\x50\x52\x32\x00\x00\x00\x00\x01\x00\x00\x00\x02\x05\x00\x00\x00\x46\x6f" ++
+        "\x72\x6d\x73\x01\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" ++
+        "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" ++
+        "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+    const legacy =
+        "\x44\x50\x52\x32\x00\x00\x00\x00\x01\x00\x00\x00\x02\x05\x00\x00\x00\x46\x6f\x72\x6d\x73\x01\x00" ++
+        "\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" ++
+        "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" ++
+        "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+    const legacy_text =
+        "\x44\x50\x52\x32\x00\x00\x00\x00\x01\x00\x00\x00\x02\x05\x00\x00\x00\x46\x6f\x72\x6d\x73\x01\x00" ++
+        "\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x06\x00\x00\x00\x6c\x65\x67\x61\x63\x79\x00\x00" ++
+        "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" ++
+        "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+    const span_start: usize = 38;
+    const span_end: usize = 136;
+    const presence: usize = 65;
+    const url_length: usize = 66;
+    const size: usize = 127;
+    const flags: usize = 131;
+};
+
+
+// Ordinary codec tests. No form is executed and no external request is issued.
+const DPReControls = struct {
+    const control: types.InputBoxCreate = .{ .action_url = "https://ti.wiktionary.org/w/index.php",
+        .button_label = "ገጽ ፍጠር", .size_chars = 50, .direction = "ltr", .required = true, .placeholder = "" };
+    fn decode(a: A, bytes: []const u8) !types.Stored {
+        return decodeAlloc(a, bytes, "Forms", .supplemental, null);
+    }
+    fn stored(a: A, span_value: types.Span) !types.Stored {
+        const spans_value = try a.alloc(types.Span, 1); spans_value[0] = span_value;
+        const blocks_value = try a.alloc(types.Block, 1); blocks_value[0] = .{ .kind = .paragraph, .spans = spans_value };
+        const sections_value = try a.alloc(types.Section, 1); sections_value[0] = .{ .level = 2, .title = "Forms", .blocks = blocks_value };
+        return .{ .entry = .{ .title = "Forms", .kind = .supplemental, .sections = sections_value } };
+    }
+    fn both(a: A, value: types.Stored, expected: []const u8) !void {
+        try std.testing.expectEqualSlices(u8, expected, try encodeAlloc(a, value));
+        try std.testing.expectEqualSlices(u8, expected, try encodeBuildAlloc(a, value.entry.display_title,
+            value.entry.sections, value.entry.organization, value.entry.references, value.entry.media));
+    }
+    fn refused(a: A, bytes: []const u8) !void {
+        try std.testing.expectError(error.InvalidPresentation, decode(a, bytes));
+    }
+};
+
+test "DPRe source01 Web TI9392 and ordinary table fixtures exact wire and JSON" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator(); const F = DPReControls;
+    const decoded = try F.decode(a, DPReWebFixture.ti);
+    const span_value = decoded.entry.sections[0].blocks[0].spans[0];
+    try std.testing.expectEqualDeep(F.control, span_value.inputbox_create.?);
+    try std.testing.expect(types.validSpanInputBoxCreate(span_value));
+    try F.both(a, decoded, DPReWebFixture.ti);
+    try F.both(a, try F.stored(a, .{ .inputbox_create = F.control }), DPReWebFixture.ti);
+    const url = span_value.inputbox_create.?.action_url;
+    const first = @intFromPtr(DPReWebFixture.ti.ptr);
+    try std.testing.expect(@intFromPtr(url.ptr) >= first and @intFromPtr(url.ptr) + url.len <= first + DPReWebFixture.ti.len);
+    // This is the ordinary Stored JSON path used by frontend/c_api.jsonBuffer.
+    const projected = try std.json.Stringify.valueAlloc(a, decoded, .{});
+    try std.testing.expect(std.mem.indexOf(u8, projected, "\"inputbox_create\":{") != null);
+    const parsed = try std.json.parseFromSlice(types.Stored, a, projected, .{}); defer parsed.deinit();
+    try types.validateStored(a, parsed.value, "Forms", .supplemental, null);
+    try std.testing.expectEqualDeep(decoded, parsed.value);
+    const in_cell = try F.decode(a, DPReWebFixture.dv_cell);
+    const cell_control = in_cell.entry.sections[0].blocks[0].table.?.rows[0].cells[0].spans[0].inputbox_create.?;
+    try std.testing.expectEqualStrings("https://dv.wiktionary.org/w/index.php", cell_control.action_url);
+    try std.testing.expectEqualStrings("rtl", cell_control.direction.?);
+    try std.testing.expectEqualStrings("#F0F0FF", cell_control.background.?);
+    try F.both(a, in_cell, DPReWebFixture.dv_cell);
+}
+
+test "DPRe source01 generic compiler flags propagate controls and preserve legacy bytes" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator(); const F = DPReControls;
+    // Compiler-shaped, deliberately not presentation_types.Span.
+    const BuildSpan = struct {
+        kind: enum { text, link, external_link } = .text, role: types.Role = .normal,
+        text: []const u8 = "", target: []const u8 = "", language: []const u8 = "", classes: []const u8 = "", direction: []const u8 = "",
+        flags: packed struct(u8) { bold: bool = false, rest: u7 = 0 } = .{},
+        inputbox_create: ?types.InputBoxCreate = null,
+    };
+    var build_spans = [_]BuildSpan{.{ .inputbox_create = F.control }};
+    const built = try encodeBuildAlloc(a, &build_spans, @as([]const types.Section, &.{}), types.Layout{},
+        @as([]const types.Reference, &.{}), @as([]const types.Media, &.{}));
+    const decoded = try F.decode(a, built);
+    try std.testing.expectEqualDeep(F.control, decoded.entry.display_title[0].inputbox_create.?);
+    try std.testing.expectEqualSlices(u8, built, try encodeAlloc(a, decoded));
+    build_spans[0].flags.bold = true;
+    try std.testing.expect(!types.validSpanInputBoxCreate(build_spans[0]));
+    try std.testing.expectError(error.InvalidPresentation, encodeBuildAlloc(a, &build_spans,
+        @as([]const types.Section, &.{}), types.Layout{}, @as([]const types.Reference, &.{}), @as([]const types.Media, &.{})));
+    inline for (.{ DPReWebFixture.legacy, DPReWebFixture.legacy_text }) |bytes| {
+        const old = try F.decode(a, bytes);
+        try F.both(a, old, bytes);
+        const json = try std.json.Stringify.valueAlloc(a, old, .{});
+        try std.testing.expect(std.mem.indexOf(u8, json, "inputbox_create") == null);
+    }
+}
+
+test "DPRe source01 remove sole control paragraph restores complete original wire and metadata" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator(); const F = DPReControls;
+    const baseline = try F.decode(a, DPReWebFixture.legacy_text);
+    const sections_value = try a.dupe(types.Section, baseline.entry.sections);
+    const blocks_value = try a.alloc(types.Block, 2);
+    blocks_value[0] = sections_value[0].blocks[0];
+    blocks_value[1] = .{ .kind = .paragraph, .spans = &.{.{ .inputbox_create = F.control }} };
+    sections_value[0].blocks = blocks_value;
+    var with_control = baseline; with_control.entry.sections = sections_value;
+    const encoded = try encodeAlloc(a, with_control);
+    try std.testing.expectEqualStrings("DPRe\x01DPR2", encoded[0..9]);
+    var decoded = try F.decode(a, encoded);
+    try std.testing.expectEqualDeep(baseline.entry.presentation_version, decoded.entry.presentation_version);
+    try std.testing.expectEqualDeep(baseline.entry.presentation_features, decoded.entry.presentation_features);
+    try std.testing.expectEqualDeep(with_control, decoded);
+    const retained = try a.dupe(types.Section, decoded.entry.sections);
+    try std.testing.expectEqual(@as(usize, 2), retained[0].blocks.len);
+    const added = retained[0].blocks[1];
+    try std.testing.expectEqualDeep(blocks_value[1], added);
+    retained[0].blocks = retained[0].blocks[0..1];
+    decoded.entry.sections = retained;
+    try std.testing.expectEqualDeep(baseline, decoded);
+    try F.both(a, decoded, DPReWebFixture.legacy_text);
+}
+
+test "DPRe source01 complete scalar vocabulary and strict owner validation" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator(); const F = DPReControls;
+    for ([_]?[]const u8{ null, "ltr", "rtl", "auto" }) |direction_value| {
+        for ([_]bool{ false, true }) |required_value| {
+            var control = F.control; control.direction = direction_value; control.required = required_value;
+            control.title_label = "Page title"; control.placeholder = ""; control.background = "#aB09fF";
+            control.size_chars = if (required_value) 256 else 1;
+            const value = try F.stored(a, .{ .inputbox_create = control });
+            const encoded = try encodeAlloc(a, value);
+            const restored = try F.decode(a, encoded);
+            try std.testing.expectEqualDeep(control, restored.entry.sections[0].blocks[0].spans[0].inputbox_create.?);
+            try F.both(a, restored, encoded);
+        }
+    }
+    for ([_][]const u8{ "http://ti.wiktionary.org/w/index.php", "https://TI.wiktionary.org/w/index.php",
+        "https://ti.wiktionary.org/w/index.php?x=1", "https://ti.wiktionary.org/w/index.php\n",
+        "https://ti--x.wiktionary.org/w/index.php", "https://-ti.wiktionary.org/w/index.php",
+        "https://ti-.wiktionary.org/w/index.php", "https://ti.wiktionary.org.evil/w/index.php" }) |url| {
+        var control = F.control; control.action_url = url;
+        try std.testing.expect(!types.validInputBoxCreate(control));
+    }
+    for ([_][]const u8{ "", "<title>", "bad\nlabel", "bad\x7f", "\xff" }) |label_value| {
+        var control = F.control; control.button_label = label_value;
+        try std.testing.expect(!types.validInputBoxCreate(control));
+    }
+    const too_long: [513]u8 = @splat('x');
+    var invalid = F.control; invalid.button_label = &too_long;
+    try std.testing.expect(!types.validInputBoxCreate(invalid));
+    invalid = F.control; invalid.placeholder = &too_long; try std.testing.expect(!types.validInputBoxCreate(invalid));
+    invalid = F.control; invalid.title_label = ""; try std.testing.expect(!types.validInputBoxCreate(invalid));
+    invalid = F.control; invalid.direction = "LTR"; try std.testing.expect(!types.validInputBoxCreate(invalid));
+    invalid = F.control; invalid.background = "#gggggg"; try std.testing.expect(!types.validInputBoxCreate(invalid));
+    for ([_]u32{ 0, 257 }) |size| {
+        invalid = F.control; invalid.size_chars = size; try std.testing.expect(!types.validInputBoxCreate(invalid));
+    }
+    inline for (.{ "bold", "italic", "code", "small", "superscript", "subscript", "strike", "underline" }) |name| {
+        var owner: types.Span = .{ .inputbox_create = F.control }; @field(owner, name) = true;
+        try std.testing.expect(!types.validSpanInputBoxCreate(owner));
+        try std.testing.expectError(error.InvalidPresentation, encodeAlloc(a, try F.stored(a, owner)));
+    }
+    inline for (.{ "text", "target", "trail", "explanation", "classes", "direction", "language" }) |name| {
+        var owner: types.Span = .{ .inputbox_create = F.control }; @field(owner, name) = "x";
+        try std.testing.expect(!types.validSpanInputBoxCreate(owner));
+    }
+    inline for (.{ "target_fragment", "tooltip", "foreground", "background" }) |name| {
+        var owner: types.Span = .{ .inputbox_create = F.control }; @field(owner, name) = "";
+        try std.testing.expect(!types.validSpanInputBoxCreate(owner));
+    }
+    var owner: types.Span = .{ .inputbox_create = F.control, .font_scale = 1 };
+    try std.testing.expect(!types.validSpanInputBoxCreate(owner));
+    owner = .{ .inputbox_create = F.control, .kind = .link }; try std.testing.expect(!types.validSpanInputBoxCreate(owner));
+    owner = .{ .inputbox_create = F.control, .role = .headword }; try std.testing.expect(!types.validSpanInputBoxCreate(owner));
+}
+
+test "DPRe source01 envelope ordering census bounds flags and truncation refuse" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator(); const F = DPReControls; const W = DPReWebFixture;
+    try F.refused(a, W.empty_envelope);
+    const unknown_inner = try a.dupe(u8, W.ti); unknown_inner[8] = 'f';
+    try std.testing.expectError(error.UnsupportedPresentationVersion, F.decode(a, unknown_inner));
+    for ([_][]const u8{ "DPRe\x01", "DPRe\x01DPRe\x01", "DPRd\x01" }) |prefix| {
+        try F.refused(a, try std.mem.concat(a, u8, &.{ prefix, W.ti }));
+    }
+    for (0..W.ti.len) |end| try F.refused(a, W.ti[0..end]);
+    try F.refused(a, try std.mem.concat(a, u8, &.{ W.ti, "\x00" }));
+    const mutations = [_]struct { at: usize, value: u8 }{
+        .{ .at = 4, .value = 2 }, .{ .at = W.presence, .value = 2 },
+        .{ .at = W.flags, .value = 0x40 }, .{ .at = W.flags, .value = 0x80 },
+        .{ .at = W.size, .value = 0 }, .{ .at = W.url_length + 4, .value = 0xff },
+        .{ .at = W.span_start, .value = 2 }, .{ .at = W.span_start + 1, .value = 1 },
+        .{ .at = W.span_start + 2, .value = 1 },
+    };
+    for (mutations) |mutation| {
+        const bad = try a.dupe(u8, W.ti); bad[mutation.at] = mutation.value; try F.refused(a, bad);
+    }
+    const oversized_url = try a.dupe(u8, W.ti);
+    std.mem.writeInt(u32, oversized_url[W.url_length..][0..4], 2049, .little); try F.refused(a, oversized_url);
+    var metrics: DecodeMetrics = .{}; var old_metrics: DecodeMetrics = .{};
+    _ = try decodeWithMetricsAlloc(a, W.ti, "Forms", .supplemental, null, &metrics);
+    _ = try decodeWithMetricsAlloc(a, W.legacy, "Forms", .supplemental, null, &old_metrics);
+    try std.testing.expectEqual(old_metrics.total_items + 1, metrics.total_items);
+}
+
+test "DPRe source01 excludes every rich inline nesting context" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator(); const F = DPReControls; const W = DPReWebFixture;
+    // Exercise the actual generic span writer and span reader in each established context.
+    inline for (.{ "in_inline_padding_group", "in_inline_action_group", "in_inline_box_group", "in_clipped_absolute" }) |name| {
+        var writer: Encoder = .{ .a = a, .inputbox_create_enabled = true }; defer writer.deinit();
+        @field(writer, name) = true;
+        try std.testing.expectError(error.InvalidPresentation, writer.span(types.Span{ .inputbox_create = F.control }));
+        var reader: Reader = .{ .a = a, .inputbox_create_enabled = true, .bytes = W.ti[W.span_start..W.span_end] };
+        @field(reader, name) = true;
+        try std.testing.expectError(error.InvalidPresentation, reader.span());
+    }
+    var writer: Encoder = .{ .a = a, .inputbox_create_enabled = true, .ruby_depth = 1 }; defer writer.deinit();
+    try std.testing.expectError(error.InvalidPresentation, writer.span(types.Span{ .inputbox_create = F.control }));
+    var reader: Reader = .{ .a = a, .inputbox_create_enabled = true, .ruby_depth = 1, .bytes = W.ti[W.span_start..W.span_end] };
+    try std.testing.expectError(error.InvalidPresentation, reader.span());
+    try std.testing.expect(!types.validRubyChild(types.Span{ .inputbox_create = F.control }));
+    writer.ruby_depth = 0; writer.remaining_items = 0;
+    try std.testing.expectError(error.PresentationTooLarge, writer.span(types.Span{ .inputbox_create = F.control }));
+}
+
+test "DPRe source01 wraps DPRd table paint without changing inner feature semantics" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator(); const F = DPReControls;
+    const value: types.Stored = .{ .entry = .{ .title = "Forms", .kind = .supplemental,
+        .sections = &.{.{ .level = 2, .title = "Forms", .blocks = &.{.{ .kind = .table,
+            .table = .{ .rows = &.{.{ .cells = &.{.{ .spans = &.{.{ .inputbox_create = F.control }},
+                .background = "#ffffff", .style = .{ .background_alternates = types.CellBackgroundAlternates.init(0, 0x123456) } }} }} },
+        }} }} } };
+    const encoded = try encodeAlloc(a, value);
+    try std.testing.expectEqualStrings("DPRe\x01DPRd\x01", encoded[0..10]);
+    const decoded = try F.decode(a, encoded);
+    try std.testing.expectEqualDeep(value, decoded);
+    try F.both(a, decoded, encoded);
+    const swapped = try std.mem.concat(a, u8, &.{ encoded[5..10], encoded[0..5], encoded[10..] });
+    try F.refused(a, swapped);
+    const duplicate = try std.mem.concat(a, u8, &.{ encoded[0..10], encoded[5..] });
+    try F.refused(a, duplicate);
+    const bad_census = try a.dupe(u8, encoded); bad_census[9] = 2; try F.refused(a, bad_census);
+}
+
+test "DPRe source01 JSON refuses wrong scalars duplicate unknown fields and invalid owner" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator(); const F = DPReControls;
+    const prefix = "{\"action_url\":\"https://ti.wiktionary.org/w/index.php\",\"button_label\":\"Create\",";
+    for ([_][]const u8{ "\"size_chars\":0,\"required\":true}", "\"size_chars\":1.5,\"required\":true}",
+        "\"size_chars\":50,\"required\":1}", "\"size_chars\":50}",
+        "\"size_chars\":50,\"required\":true,\"required\":false}",
+        "\"size_chars\":50,\"required\":true,\"unknown\":0}" }) |tail| {
+        const json = try std.mem.concat(a, u8, &.{ prefix, tail });
+        if (std.json.parseFromSlice(types.InputBoxCreate, a, json, .{ .ignore_unknown_fields = true })) |parsed| {
+            parsed.deinit(); return error.TestUnexpectedResult;
+        } else |_| {}
+    }
+    const bad_owner = try F.stored(a, .{ .inputbox_create = F.control, .bold = true });
+    try std.testing.expectError(error.InvalidPresentation, types.validateStored(a, bad_owner, "Forms", .supplemental, null));
 }

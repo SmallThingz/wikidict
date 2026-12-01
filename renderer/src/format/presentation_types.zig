@@ -433,6 +433,7 @@ pub fn validRubyOwner(span: anytype) bool {
 }
 /// This first subset contains rich text and nested ruby, never media or forced breaks.
 pub fn validRubyChild(span: anytype) bool {
+    if (spanInputBoxCreate(span) != null) return false;
     if (spanAudioControl(span) != null) return false;
     const kind = @tagName(span.kind);
     if (!std.mem.eql(u8, kind, "text") and !std.mem.eql(u8, kind, "link") and !std.mem.eql(u8, kind, "external_link")) return false;
@@ -1613,6 +1614,7 @@ pub const Span = struct {
     inline_action_group: ?*const InlineActionGroup(@This()) = null,
     inline_box_group: ?*const InlineBoxGroup(@This()) = null,
     audio_control: ?AudioControl = null,
+    inputbox_create: ?InputBoxCreate = null,
     clipped_absolute: ?*const ClippedAbsoluteInline = null,
     bold: bool = false,
     italic: bool = false,
@@ -1637,13 +1639,14 @@ pub const Span = struct {
             const padding_group_field = comptime std.mem.eql(u8, field_name, "inline_padding_group");
             const action_group_field = comptime std.mem.eql(u8, field_name, "inline_action_group");
             const box_group_field = comptime std.mem.eql(u8, field_name, "inline_box_group");
+            const inputbox_create_field = comptime std.mem.eql(u8, field_name, "inputbox_create");
             const audio_control_field = comptime std.mem.eql(u8, field_name, "audio_control");
             const clipped_absolute_field = comptime std.mem.eql(u8, field_name, "clipped_absolute");
             const features_field = comptime std.mem.eql(u8, field_name, "font_features");
             const family_field = comptime std.mem.eql(u8, field_name, "font_family");
             const link_paint_field = comptime std.mem.eql(u8, field_name, "link_paint");
             const inline_style_field = comptime std.mem.eql(u8, field_name, "inline_style");
-            if ((!audio_control_field or self.audio_control != null) and (!clipped_absolute_field or self.clipped_absolute != null) and (!box_group_field or self.inline_box_group != null) and (!action_group_field or self.inline_action_group != null) and (!padding_group_field or self.inline_padding_group != null) and (!ruby_field or self.ruby != null) and (!fragment_field or self.target_fragment != null) and (!image_field or self.image != null) and (!background_field or self.background != null) and
+            if ((!inputbox_create_field or self.inputbox_create != null) and (!audio_control_field or self.audio_control != null) and (!clipped_absolute_field or self.clipped_absolute != null) and (!box_group_field or self.inline_box_group != null) and (!action_group_field or self.inline_action_group != null) and (!padding_group_field or self.inline_padding_group != null) and (!ruby_field or self.ruby != null) and (!fragment_field or self.target_fragment != null) and (!image_field or self.image != null) and (!background_field or self.background != null) and
                 (!scale_field or (self.font_scale != null and (self.font_scale.? != 1 or self.font_scale_basis != .context))) and
                 (!basis_field or self.font_scale_basis != .context) and (!features_field or self.font_features != null) and
                 (!link_paint_field or self.link_paint != null) and (!inline_style_field or self.inline_style != null) and (!family_field or self.font_family != null))
@@ -2145,6 +2148,105 @@ pub fn validAudioControlFocusPaint(value: AudioControlFocusPaint) bool {
     return true;
 }
 pub const AudioControlPresentation = enum { transport, phonos_button };
+/// DPRe v1 source-page creation control. This is inert presentation data;
+/// the consumer owns installed-edition binding and any explicit user action.
+pub const InputBoxCreate = struct {
+    action_url: []const u8,
+    button_label: []const u8,
+    size_chars: u32,
+    title_label: ?[]const u8 = null,
+    placeholder: ?[]const u8 = null,
+    background: ?[]const u8 = null,
+    required: bool,
+    direction: ?[]const u8 = null,
+
+    const JsonFields = struct {
+        action_url: []const u8,
+        button_label: []const u8,
+        size_chars: u32,
+        title_label: ?[]const u8 = null,
+        placeholder: ?[]const u8 = null,
+        background: ?[]const u8 = null,
+        required: bool,
+        direction: ?[]const u8 = null,
+    };
+    pub fn jsonParse(a: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) std.json.ParseError(@TypeOf(source.*))!@This() {
+        var strict = options; strict.ignore_unknown_fields = false; strict.duplicate_field_behavior = .@"error";
+        return fromJson(try std.json.innerParse(JsonFields, a, source, strict));
+    }
+    pub fn jsonParseFromValue(a: std.mem.Allocator, source: std.json.Value, options: std.json.ParseOptions) std.json.ParseFromValueError!@This() {
+        var strict = options; strict.ignore_unknown_fields = false; strict.duplicate_field_behavior = .@"error";
+        return fromJson(try std.json.innerParseFromValue(JsonFields, a, source, strict));
+    }
+    fn fromJson(value: JsonFields) error{UnexpectedToken}!@This() {
+        const result: @This() = .{ .action_url = value.action_url, .button_label = value.button_label,
+            .size_chars = value.size_chars, .title_label = value.title_label, .placeholder = value.placeholder,
+            .background = value.background, .required = value.required, .direction = value.direction };
+        if (!validInputBoxCreate(result)) return error.UnexpectedToken;
+        return result;
+    }
+};
+fn validInputBoxLabel(value: []const u8, allow_empty: bool) bool {
+    if ((!allow_empty and value.len == 0) or value.len > 512 or !std.unicode.utf8ValidateSlice(value)) return false;
+    for (value) |byte| if (byte < 0x20 or byte == 0x7f or byte == '<' or byte == '>') return false;
+    return true;
+}
+pub fn validInputBoxCreate(value: InputBoxCreate) bool {
+    const prefix = "https://";
+    const suffix = ".wiktionary.org/w/index.php";
+    const url = value.action_url;
+    if (url.len > 2048 or url.len <= prefix.len + suffix.len or
+        !std.mem.startsWith(u8, url, prefix) or !std.mem.endsWith(u8, url, suffix)) return false;
+    const edition = url[prefix.len .. url.len - suffix.len];
+    var previous_hyphen = true;
+    for (edition) |byte| {
+        if (byte == '-') {
+            if (previous_hyphen) return false;
+            previous_hyphen = true;
+        } else {
+            if (!((byte >= 'a' and byte <= 'z') or std.ascii.isDigit(byte))) return false;
+            previous_hyphen = false;
+        }
+    }
+    if (previous_hyphen or value.size_chars < 1 or value.size_chars > 256 or
+        !validInputBoxLabel(value.button_label, false)) return false;
+    if (value.title_label) |label| if (!validInputBoxLabel(label, false)) return false;
+    if (value.placeholder) |label| if (!validInputBoxLabel(label, true)) return false;
+    if (value.background) |color| {
+        if (color.len != 7 or color[0] != '#') return false;
+        for (color[1..]) |byte| if (!std.ascii.isDigit(byte) and
+            !(byte >= 'a' and byte <= 'f') and !(byte >= 'A' and byte <= 'F')) return false;
+    }
+    if (value.direction) |direction| if (!std.mem.eql(u8, direction, "ltr") and
+        !std.mem.eql(u8, direction, "rtl") and !std.mem.eql(u8, direction, "auto")) return false;
+    return true;
+}
+pub fn spanInputBoxCreate(span: anytype) ?InputBoxCreate {
+    return if (comptime @hasField(@TypeOf(span), "inputbox_create")) span.inputbox_create else null;
+}
+pub fn validSpanInputBoxCreate(span: anytype) bool {
+    const control = spanInputBoxCreate(span) orelse return true;
+    if (!validInputBoxCreate(control) or !std.mem.eql(u8, @tagName(span.kind), "text")) return false;
+    if (comptime @hasField(@TypeOf(span), "role")) if (!std.mem.eql(u8, @tagName(span.role), "normal")) return false;
+    inline for (.{ "text", "target", "trail", "explanation", "classes", "direction", "language" }) |name| {
+        if (comptime @hasField(@TypeOf(span), name)) if (@field(span, name).len != 0) return false;
+    }
+    inline for (.{ "target_fragment", "tooltip", "foreground", "background", "font_scale", "font_features",
+        "font_family", "link_paint", "inline_style", "image", "ruby", "inline_padding_group", "inline_action_group",
+        "inline_box_group", "audio_control", "clipped_absolute", "pending_container" }) |name|
+    {
+        if (comptime @hasField(@TypeOf(span), name)) if (@field(span, name) != null) return false;
+    }
+    if (comptime @hasField(@TypeOf(span), "font_scale_basis")) if (span.font_scale_basis != .context) return false;
+    if (comptime @hasField(@TypeOf(span), "flags")) {
+        if (@as(u8, @bitCast(span.flags)) != 0) return false;
+    }
+    inline for (.{ "bold", "italic", "code", "small", "superscript", "subscript", "strike", "underline" }) |name| {
+        if (comptime @hasField(@TypeOf(span), name)) if (@field(span, name)) return false;
+    }
+    return true;
+}
+
 pub const AudioControl = struct {
     presentation: AudioControlPresentation = .transport,
     icon_only: bool = false,
@@ -4912,6 +5014,8 @@ pub const DeepTableWork = struct {
     image_occurrence_found: bool = false,
     audio_control_found: bool = false,
     discover_audio_control: bool = false,
+    inputbox_create_found: bool = false,
+    discover_inputbox_create: bool = false,
     discover_image_occurrence: bool = false,
     container_owner_font_found: bool = false,
     discover_container_owner_font: bool = false,
@@ -4985,6 +5089,13 @@ pub const DeepTableWork = struct {
         try self.take(values.len);
         for (values) |value| {
             self.inlineFeatures(value);
+            if (spanInputBoxCreate(value) != null) {
+                self.inputbox_create_found = true;
+                if (self.discover_inputbox_create) return error.InvalidPresentation;
+                if (self.inline_structure_depth != 0 or ruby_depth != 0 or
+                    !validSpanInputBoxCreate(value)) return error.InvalidPresentation;
+                try self.take(1);
+            }
             if (spanAudioControl(value)) |control| {
                 self.audio_control_found = true;
                 if (self.discover_audio_control) return error.InvalidPresentation;
@@ -5141,6 +5252,11 @@ pub const DeepTableWork = struct {
         var work: DeepTableWork = .{};
         work.entry(display, sections, preamble, references) catch {};
         return work.video_figures_found;
+    }
+    pub fn hasInputBoxCreates(display: anytype, sections: anytype, preamble: anytype, references: anytype) bool {
+        var work: DeepTableWork = .{ .discover_inputbox_create = true };
+        work.entry(display, sections, preamble, references) catch {};
+        return work.inputbox_create_found;
     }
     pub fn hasAudioControls(display: anytype, sections: anytype, preamble: anytype, references: anytype) bool {
         var work: DeepTableWork = .{ .discover_audio_control = true };
@@ -5567,6 +5683,10 @@ fn validateRubyContent(value: Ruby(Span), media: *ImageValidation) ValidationErr
 fn validateSpanColors(spans: []const Span, media: *ImageValidation) ValidationError!void {
     for (spans) |span| {
         try media.validateAudioControl(span);
+        if (!validSpanInputBoxCreate(span)) return error.InvalidPresentation;
+        if (span.inputbox_create != null and (media.ruby_depth != 0 or media.in_inline_padding_group or
+            media.in_inline_action_group or media.in_inline_box_group or media.in_clipped_absolute or
+            !media.maps.items(1))) return error.InvalidPresentation;
         if (media.in_clipped_absolute and !validClippedAbsoluteInlineChild(span)) return error.InvalidPresentation;
         if ((media.in_inline_padding_group or media.in_inline_action_group) and !validRubyBodyChild(span)) return error.InvalidPresentation;
         if (media.in_inline_box_group and !(if (media.in_atomic_inline_box) validAtomicInlineBoxChild(span) else validInlineBoxChild(span, media.allow_box_phonos_child))) return error.InvalidPresentation;
@@ -7217,7 +7337,7 @@ pub fn validateStored(
     if (entry.presentation_version) |version|
         if (!std.mem.eql(u8, version, "DPRb") or !video_found) return error.InvalidPresentation;
     if (video_found) for (entry.sections) |section| { if (section.heading_content_destination.len != 0) return error.InvalidPresentation; };
-    if (video_found or DeepTableWork.hasImageOccurrences(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or entry.body_typography != null or DeepTableWork.hasClippedAbsolutes(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasInlineBoxGroups(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasContainerOwnerFonts(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasPositionedContainers(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasTablePolicyWork(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasResolvedStyleBorders(entry.display_title, entry.sections, entry.preamble_spans, entry.references)) {
+    if (video_found or DeepTableWork.hasInputBoxCreates(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasImageOccurrences(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or entry.body_typography != null or DeepTableWork.hasClippedAbsolutes(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasInlineBoxGroups(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasContainerOwnerFonts(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasPositionedContainers(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasTablePolicyWork(entry.display_title, entry.sections, entry.preamble_spans, entry.references) or DeepTableWork.hasResolvedStyleBorders(entry.display_title, entry.sections, entry.preamble_spans, entry.references)) {
         var work: DeepTableWork = .{};
         if (entry.body_typography) |body| work.bodyTypography(body) catch return error.InvalidPresentation;
         work.entry(entry.display_title, entry.sections, entry.preamble_spans, entry.references) catch return error.InvalidPresentation;
