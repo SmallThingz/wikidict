@@ -852,5 +852,35 @@ class FijianDefaultsTests(unittest.TestCase):
             s.render(data, config, observed, s.TI_FIGURE_DEFAULTS[1])
 
 
+class FijianSiteStatisticsTests(unittest.TestCase):
+    def test_dated_primary_response_and_file_defaults_use_independent_captures(self):
+        fixture = Path(__file__).parent / 'testdata/fj-current-site-statistics/response.json.gz'
+        raw = gzip.decompress(fixture.read_bytes())
+        data = json.loads(raw)
+        digest = s.evidence.digest(raw)
+        config = dict(wiki='fjwiktionary', date='20261001', content_language='fj',
+                      namespace_registry_sha256=s.FJ_FIGURE_NAMESPACE, profile=s.PROFILE)
+        observed = data['query']['general']['time']
+        output = json.loads(s.render(data, config, observed, digest))
+        self.assertEqual(output['query'], data['query'])
+        self.assertEqual({name: output['query']['statistics'][field] for name, field in s.FIELDS.items()},
+                         {'pages': 32195, 'articles': 31358, 'files': 0, 'edits': 178400,
+                          'users': 6254, 'activeUsers': 0, 'admins': 1})
+        for key, value in (('wiki', 'tiwiktionary'), ('date', '20260901'), ('content_language', 'vi'),
+                           ('namespace_registry_sha256', s.TI_FIGURE_NAMESPACE), ('profile', s.FIGURE_PROFILE)):
+            with self.subTest(field=key), self.assertRaises(ValueError):
+                s.render(data, {**config, key: value}, observed, digest)
+        with self.assertRaises(ValueError):
+            s.render(data, config, observed, s.FJ_FIGURE_DEFAULTS[1])
+        changed = copy.deepcopy(data)
+        changed['query']['defaultoptions'] = {'thumbsize': 1}
+        with self.assertRaises(ValueError):
+            s.render(changed, config, observed, digest)
+        stale = copy.deepcopy(data)
+        stale['query']['general']['git-hash'] = '0' * 40
+        with self.assertRaises(ValueError):
+            s.render(stale, config, observed, digest)
+
+
 if __name__ == '__main__':
     unittest.main()
