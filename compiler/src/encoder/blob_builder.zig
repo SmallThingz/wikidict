@@ -5142,6 +5142,33 @@ const TigrinyaSingleTranslationField = struct {
     }
 };
 
+fn tigrinyaTranslationFieldsMatch(title: []const u8, raw: []const u8) bool {
+    // The dated verb entries place their category on a separate final line.
+    // Inspect the fields before that line; compilation still consumes all of raw.
+    const verb_category = "\n\n[[Category:ግስታት]]";
+    const fields = if (std.mem.endsWith(u8, raw, verb_category)) raw[0 .. raw.len - verb_category.len] else raw;
+    return TigrinyaSingleTranslationField.matches(title, fields);
+}
+
+test "source TI verb category preserves the explicit headword and translation requirements" {
+    // ምሓዝ, page 2333 revision 5088 in the 20261001 dump.
+    const title = "ምሓዝ";
+    const fields = "'''ትግርኛ''': ምሓዝ\n\n'''''ተርጓሚ'''''<br/>\n'''እንግሊዝኛ''': to catch";
+    const category = "\n\n[[Category:ግስታት]]";
+    try std.testing.expect(tigrinyaTranslationFieldsMatch(title, fields ++ category));
+    try std.testing.expect(tigrinyaTranslationFieldsMatch(title, fields));
+    try std.testing.expect(!tigrinyaTranslationFieldsMatch("other", fields ++ category));
+    for ([_][]const u8{
+        category,
+        "to catch" ++ category,
+        fields ++ category ++ category,
+        fields ++ category ++ "\nadditional text",
+        fields ++ "\n\n[[Category:ትግርኛ]]",
+        fields ++ "\n\n[[Category:ግስታት|sort key]]",
+        fields ++ "\n\n* {{am}}: [[መያዝ]]" ++ category,
+    }) |source| try std.testing.expect(!tigrinyaTranslationFieldsMatch(title, source));
+}
+
 fn unsectionedTigrinyaSingleTranslationLanguage(codes: LanguageCodes, title: []const u8,
     raw_source: ?[]const u8, original: MissingText, source: MissingText) ?ResolvedLanguage
 {
@@ -5155,7 +5182,7 @@ fn unsectionedTigrinyaSingleTranslationLanguage(codes: LanguageCodes, title: []c
         if (text.unknown or text.lost_missing_range or text.ranges.len != 0 or text.literal_curly_ranges.len != 0 or
             text.generated_links.len != 0 or text.generated_source != null or !std.mem.eql(u8, raw, text.bytes)) return null;
     }
-    if (!TigrinyaSingleTranslationField.matches(title, raw)) return null;
+    if (!tigrinyaTranslationFieldsMatch(title, raw)) return null;
     const ordinary = codes.resolve_fn orelse return null;
     var owner: ?ResolvedLanguage = null;
     for ([_]struct { label: []const u8, code: []const u8 }{
