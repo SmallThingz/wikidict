@@ -216,6 +216,38 @@ class FigureFileTests(unittest.TestCase):
                 value[0] += seconds
         return now, advance
 
+    def transport_clock(self):
+        # Advance simulated time only after the transport has observed the
+        # current instant. OS scheduling between admission and the callback
+        # must not create or erase a second in this timing oracle.
+        condition = threading.Condition()
+        current, entered = 0.0, None
+
+        def now():
+            with condition:
+                return current
+
+        def arrival():
+            nonlocal entered
+            with condition:
+                entered = current
+                condition.notify_all()
+                return current
+
+        def sleep(seconds):
+            nonlocal current
+            with condition:
+                start = current
+                self.assertTrue(condition.wait_for(
+                    lambda: entered == start or current != start, timeout=5),
+                    'admitted request never entered transport')
+                if current == start:
+                    current += seconds
+                    condition.notify_all()
+
+        self.enterContext(patch.object(figure.time, 'monotonic', side_effect=now))
+        return arrival, sleep
+
 
     def overlap_wall_stop(self):
         args = self.args(links=('Example.svg', 'Second.svg', 'Third.svg', 'Zlast.svg'))
@@ -250,10 +282,11 @@ class FigureFileTests(unittest.TestCase):
         args.batch_size, args.max_inflight = 1, 2
         second, third, starts, finishes = threading.Event(), threading.Event(), [], []
         active, peak, lock = [0], [0], threading.Lock()
+        arrival, sleep = self.transport_clock()
         def transport(url, timeout):
             title = parse_qs(urlsplit(url).query)['titles'][0]
             with lock:
-                starts.append((title, time.monotonic()));active[0] += 1;peak[0] = max(peak[0], active[0])
+                starts.append((title, arrival()));active[0] += 1;peak[0] = max(peak[0], active[0])
             self.assertFalse((args.output/figure.COMPLETE).exists())
             if title.endswith('Second.svg'):
                 second.set()
@@ -266,10 +299,7 @@ class FigureFileTests(unittest.TestCase):
             with lock:
                 active[0] -= 1
             return 200, {}, figure.encoded(self.response(title))
-        # Real monotonic start times avoid a fake clock jumping past an admitted
-        # worker before that worker enters its transport. A small oversleep is
-        # permitted by the policy; the asserted start interval remains one second.
-        result = figure.capture_files(args, transport=transport, sleep=lambda seconds:time.sleep(seconds+0.01))
+        result = figure.capture_files(args, transport=transport, sleep=sleep)
         self.assertEqual(peak[0], 2)
         self.assertEqual(active[0], 0)
         self.assertTrue(all(right[1]-left[1] >= 1 for left, right in zip(starts, starts[1:])))
@@ -284,7 +314,7 @@ class FigureFileTests(unittest.TestCase):
     def test_two_slots_retry_after_pauses_all_new_starts_and_preserves_attempt_evidence(self):
         root = self.root/'retry-slots';root.mkdir()
         registry = figure.evidence.Registry(self.namespace.read_bytes(), self.wiki, self.date)
-        sleep = lambda seconds:time.sleep(seconds+0.01)
+        arrival, sleep = self.transport_clock()
         pacing = metadata.RequestStartPacing(1, sleep)
         second, paused = threading.Event(), threading.Event()
         starts, attempts, pauses = [], {}, []
@@ -294,7 +324,7 @@ class FigureFileTests(unittest.TestCase):
         pacing.pause = pause
         def transport(url, timeout):
             title = parse_qs(urlsplit(url).query)['titles'][0]
-            starts.append((title, time.monotonic()));attempts[title] = attempts.get(title, 0)+1
+            starts.append((title, arrival()));attempts[title] = attempts.get(title, 0)+1
             if title.endswith('First.svg') and attempts[title] == 1:
                 self.assertTrue(second.wait(5))
                 return 429, {'Retry-After': '5'}, b'{"error":{"code":"ratelimited"}}'
@@ -4374,16 +4404,17 @@ class FigureFileTests(unittest.TestCase):
             args = self.args(links=names)
         args.metadata_mode, args.figure_profile = 'lean-tiff-v1', figure.FIGURE_PROFILE_V4
         args.batch_size, args.max_inflight = 1, 2
-        calls, third = [], threading.Event()
+        calls = []
+        pending_started = threading.Barrier(2)
         now, advance = self.overlap_clock()
         original_compatible = figure.figure_source_compatible
         def transport(url, timeout):
             title = parse_qs(urlsplit(url).query)['titles'][0]
             calls.append(title)
-            if title.endswith('B.ogg'):
-                self.assertTrue(third.wait(5), 'second accepted slot did not run')
-            if title.endswith('C.ogg'):
-                third.set()
+            if title.endswith(('B.ogg', 'C.ogg')):
+                # The retained failure has two pending responses. Both requests
+                # must enter transport before either can report the epoch change.
+                pending_started.wait(timeout=5)
             core = figure.FIGURE_CURRENT_CORE if title.endswith('A.png') else figure.FIGURE_RESPONSE_CORE
             return 200, {}, figure.encoded(self.epoch_response([title], core))
         # Model the old producer's exact rejected boundary, while all capture,
