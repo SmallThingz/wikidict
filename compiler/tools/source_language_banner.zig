@@ -528,6 +528,12 @@ fn parseLiteralCode(source: []const u8, ns: *const namespaces.Registry, behavior
     var documentation = false;
     while (cursor < source.len) {
         if (std.ascii.isWhitespace(source[cursor])) { cursor += 1; continue; }
+        if (std.mem.startsWith(u8, source[cursor..], "<noinclude>")) {
+            if (result == null) return null;
+            cursor = excludedDocumentationEnd(source, cursor) orelse return null;
+            documentation = true;
+            continue;
+        }
         if (documentation) return null;
         if (controlAt(behavior, source, cursor) catch return null) |end| {
             if (std.mem.indexOfAny(u8, source[cursor..end], "[]{}<>&|=\"'") != null) return null;
@@ -543,12 +549,6 @@ fn parseLiteralCode(source: []const u8, ns: *const namespaces.Registry, behavior
             if (!hiddenCategory(source[begin..close], ns, behavior)) return null;
             category = true;
             cursor = close + "</includeonly>".len;
-            continue;
-        }
-        if (std.mem.startsWith(u8, source[cursor..], "<noinclude>")) {
-            if (result == null) return null;
-            cursor = excludedDocumentationEnd(source, cursor) orelse return null;
-            documentation = true;
             continue;
         }
         if (syntax.tagAt(source, cursor)) |tag| if (tag.is("br") and !tag.closing and
@@ -1392,5 +1392,45 @@ test "Cherokee original literal code providers keep the heading before terminal 
         try std.testing.expect(parse(missing_equals, &ns, &behavior, &registry, code) == null);
         const visible_before = try std.mem.replaceOwned(u8, a, raw, "=<noinclude>", "=visible<noinclude>");
         try std.testing.expect(parse(visible_before, &ns, &behavior, &registry, code) == null);
+    }
+}
+
+test "Cherokee literal code headings survive consecutive closed documentation blocks" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, @embedFile("testdata/chr-terminal-doc/namespace-registry.tsv"));
+    defer ns.deinit();
+    var behavior = try Behavior.init(a, @embedFile("testdata/chr-terminal-doc/behavior-switches.tsv"),
+        ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256);
+    defer behavior.deinit();
+    var registry = languages.Registry.empty(a);
+    defer registry.deinit();
+    try registry.addTsv(@embedFile("testdata/chr-terminal-doc/language-registry.tsv"));
+    inline for (.{ "de", "fr", "it" }) |code| {
+        const raw = @embedFile("testdata/chr-terminal-doc/" ++ code ++ ".wikitext");
+        const proof = parse(raw, &ns, &behavior, &registry, code) orelse return error.MissingIndexedBannerProof;
+        const start = std.mem.indexOf(u8, raw, "=<div").? + 1;
+        const end = std.mem.indexOfPos(u8, raw, start, "=\n<br>").?;
+        try std.testing.expectEqualStrings(raw[start..end], proof.heading);
+        try std.testing.expectEqual(.literal_code, proof.authority);
+        try std.testing.expectEqualStrings("__NOEDITSECTION__\n<br>\n", proof.emitted_prefix.?.suffix);
+        try registry.addSourceLanguageBanner(code, proof);
+        try std.testing.expect(registry.matchesSourceLanguageBanner(code, proof.heading, 1));
+        try std.testing.expect(!registry.matchesSourceLanguageBanner(code, proof.heading, 2));
+        try std.testing.expect(parse(raw, &ns, &behavior, &registry, "en") == null);
+        const boundary = "</noinclude><noinclude>";
+        for ([_][]const u8{
+            "</noinclude>x<noinclude>",
+            "</noinclude><br><noinclude>",
+            "</noinclude>\n==Other==\n<noinclude>",
+            "</noinclude><noinclude><nowiki>",
+            "</noinclude><noinclude><!--",
+        }) |damaged| {
+            const altered = try std.mem.replaceOwned(u8, a, raw, boundary, damaged);
+            try std.testing.expect(parse(altered, &ns, &behavior, &registry, code) == null);
+        }
+        try std.testing.expect(parse(raw[0 .. raw.len - "</noinclude>".len], &ns, &behavior, &registry, code) == null);
+        try std.testing.expect(parse(raw ++ "visible", &ns, &behavior, &registry, code) == null);
     }
 }

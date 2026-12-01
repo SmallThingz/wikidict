@@ -1,0 +1,11 @@
+<includeonly>[[Category:ᎠᏛᏥ]]</includeonly>__NOEDITSECTION__
+<br>
+=<div id="toc" class="toccolours" ><big>[[ᎠᏛᏥ]] <small><small>(de)</small></small></big></div>=
+<br><noinclude>
+<!--[[Category:Language headings]] Please translate "language headings" and remove this warning-->
+</noinclude><noinclude>
+
+[[Category:Wiktionary/translate]]
+
+
+[[my:Template:-de-]]</noinclude>
