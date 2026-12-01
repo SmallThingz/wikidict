@@ -76,6 +76,17 @@ pub const Expansion = struct {
 pub const Failure = protocol.ErrorReply;
 pub const PageIdentity = protocol.PageIdentity;
 
+pub const missing_input_errors = .{
+    error.InterfaceMessageSnapshotMissing, error.FileMetadataSnapshotMissing,
+    error.FileMetadataMediaTypeMissing, error.FileMetadataCanonicalTitleMissing,
+    error.LanguageNameSnapshotMissing, error.CommonsDataSnapshotMissing,
+};
+
+pub fn isMissingInput(err: anyerror) bool {
+    inline for (missing_input_errors) |missing| if (err == missing) return true;
+    return false;
+}
+
 // Transporting an error must not turn resource exhaustion into a semantic
 // fallback. Keep this shared with the blob writer's defensive classification.
 pub fn operationalFailure(failure: Failure) ?anyerror {
@@ -84,19 +95,16 @@ pub fn operationalFailure(failure: Failure) ?anyerror {
     // Asset loading, protocol validation and bootstrap are compiler operations,
     // not per-page MediaWiki semantics. Never publish empty pages for them.
     if (!std.mem.eql(u8, failure.stage, "expand")) return error.BundleInfrastructureFailed;
-    // An uncaptured pair is missing build input, not an upstream M or V-empty result.
-    if (std.mem.eql(u8, failure.error_name, "InterfaceMessageSnapshotMissing")) return error.InterfaceMessageSnapshotMissing;
-    // An absent snapshot or uncaptured file is not a captured exists=false fact.
-    if (std.mem.eql(u8, failure.error_name, "FileMetadataSnapshotMissing")) return error.FileMetadataSnapshotMissing;
-    if (std.mem.eql(u8, failure.error_name, "LanguageNameSnapshotMissing")) return error.LanguageNameSnapshotMissing;
-    if (std.mem.eql(u8, failure.error_name, "CommonsDataSnapshotMissing")) return error.CommonsDataSnapshotMissing;
+    inline for (missing_input_errors) |err| {
+        if (std.mem.eql(u8, failure.error_name, @errorName(err))) return err;
+    }
     inline for (&.{ "BundleRootChanged", "BundleDumpChanged", "BundleTimeChanged", "InvalidPageIndex", "InvalidPageTitleIndex", "NamespaceTitleCollision", "NamespaceTitleMismatch", "InvalidNamespace", "UnsupportedStoredInterwikiNamespace", "UnsupportedStoredLocalInterwiki", "InvalidStoredRedirectTarget", "PageIndexChanged", "InvalidProgramMetadata", "InvalidPoemMetadata", "MissingPoemMetadata", "OrphanPoemMarker", "FrameTooLarge" }) |name|
         if (std.mem.eql(u8, failure.error_name, name)) return error.BundleInfrastructureFailed;
     return null;
 }
 
 fn coldRetryFailure(err: anyerror, remote_oom: bool) anyerror {
-    if (err == error.InterfaceMessageSnapshotMissing or err == error.FileMetadataSnapshotMissing or err == error.LanguageNameSnapshotMissing or err == error.CommonsDataSnapshotMissing) return err;
+    if (isMissingInput(err)) return err;
     return if (remote_oom and err == error.OutOfMemory) error.OutOfMemory else error.ColdRetryFailed;
 }
 
@@ -449,7 +457,8 @@ pub const Worker = struct {
 };
 
 test "remote operational failures retain their error identity" {
-    inline for (.{ error.InterfaceMessageSnapshotMissing, error.FileMetadataSnapshotMissing, error.LanguageNameSnapshotMissing, error.CommonsDataSnapshotMissing }) |err| {
+    inline for (missing_input_errors) |err| {
+        try std.testing.expectEqual(err, operationalFailure(.{ .stage = "expand", .error_name = @errorName(err), .detail = "" }).?);
         try std.testing.expectEqual(err, coldRetryFailure(err, false));
         try std.testing.expectEqual(err, coldRetryFailure(err, true));
     }

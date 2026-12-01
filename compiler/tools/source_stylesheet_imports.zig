@@ -720,6 +720,15 @@ pub fn joinIndexedArticleStylesAlloc(a: A, root_css: []const u8, root: Root, sna
         if (identity.stylesheet_path_complete) {
             errdefer result.profile.deinit();
             result.indexed_box = try indexedBoxSource(&result.profile, observed, page_index, titles);
+            const sheets = try sa.alloc(styles.Source, observed.sources.len);
+            for (observed.sources, sheets) |leaf, *sheet| sheet.* = .{ .css = leaf.css, .base_url = leaf.url };
+            const buttons = @import("figure_page_observations.zig").selectedIndexedArticlePhonosAlloc(
+                sa, result.profile.arena.allocator(), namespaces, observed.page_html, observed.page_url, sheets,
+                article.page_id, article.revision_id, observed.page_title, observed.generator,
+            ) catch |err| switch (err) { error.OutOfMemory => return err, else => null };
+            if (buttons) |present| @constCast(result.profile.custom_properties.?).phonos_article = .{
+                .page_id = article.page_id, .revision_id = article.revision_id, .buttons = present,
+            };
         }
         result.proof.custom.?.article = .{ .page_id = article.page_id, .revision_id = article.revision_id };
         joined_count += 1;

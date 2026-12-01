@@ -20249,6 +20249,21 @@ fn phonosClass(node: ObservedSiblingNode, tag: []const u8, token: []const u8) bo
 // The old worker preserves the label and file, but omits the localized
 // accessible name and attribution action. Read them from the same served
 // extension, verifying both are owned by that file before retaining them.
+pub fn selectedIndexedArticlePhonosAlloc(a: A, keep: A, ns: *const namespaces.Registry, html: []const u8,
+    url: []const u8, sheets: []const profile.Source, page_id: u64, revision_id: u64, title: []const u8,
+    generator: []const u8) !?[]profile.PhonosButton
+{
+    if (std.mem.indexOf(u8, html, "mw:Extension/phonos") == null) return null;
+    const version: @import("page_language_prefix.zig").SelectedGetGenerator =
+        if (equal(generator, "MediaWiki 1.48.0-wmf.5")) .wmf5
+        else if (equal(generator, "MediaWiki 1.48.0-wmf.6")) .wmf6
+        else return null;
+    // Validate the oldid, document URL, complete stylesheet order and document ancestry
+    // before resolving the button's relative attribution link against this origin.
+    _ = try selectedArticleFontAncestorsWithGenerator(a, ns, html, url, sheets, page_id, revision_id, title, version);
+    return selectedPhonosAlloc(a, keep, ns, html, url);
+}
+
 pub fn selectedPhonosAlloc(a: A, keep: A, ns: *const namespaces.Registry, html: []const u8, page_url: []const u8) !?[]profile.PhonosButton {
     // The caller binds this indexed oldid to the complete served article.
     // Keep the observed origin and href; a localized File title is not a
