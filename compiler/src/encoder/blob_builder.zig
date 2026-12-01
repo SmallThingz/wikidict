@@ -3283,6 +3283,106 @@ fn sourceCodeBannerOwner(codes: LanguageCodes, raw: []const u8, source: MissingT
     return owner;
 }
 
+// A certified first FJ banner cannot own a following missing language marker.
+// This proof cuts only the exact copied leaf before that marker. It never
+// assigns a language to the missing expansion or repairs a registry alias.
+const FirstMissingBannerBoundary = struct {
+    fn markerBody(section: language_source.Section) ?[]const u8 {
+        if (!section.hyphen_marker) return null;
+        const end = std.mem.indexOfScalar(u8, section.source, '\n') orelse return null;
+        const line = section.source[0..end];
+        if (line.len != section.heading.len + 6 or !std.mem.startsWith(u8, line, "{{-") or
+            !std.mem.endsWith(u8, line, "-}}") or !std.mem.eql(u8, line[3..line.len-3], section.heading)) return null;
+        return section.source[end+1..];
+    }
+    fn plainLeaf(bytes: []const u8) bool {
+        // This arm is for retained literal headword leaves (including bold),
+        // never another template, link, heading, table, HTML or opaque owner.
+        return std.mem.trim(u8, bytes, " \t\r\n'").len != 0 and std.mem.indexOfAny(u8, bytes, "{}[]<>=|") == null;
+    }
+    fn cut(codes: LanguageCodes, original: []const u8, source: MissingText,
+        phase: ?*const missing_dependency.Phase, authored: []const language_source.Section,
+        section: language_source.Section, root_openings: []const usize) ?usize
+    {
+        const ns = codes.namespace_catalog orelse return null;
+        if (!std.mem.eql(u8, ns.wiki, "fjwiktionary") or !std.mem.eql(u8, ns.content_language, "fj") or
+            !std.mem.eql(u8, ns.dump_date, "20261001")) return null;
+        const bound = phase orelse return null;
+        const complete = bound.output();
+        for ([_]MissingText{ source, complete }) |text| {
+            if (text.unknown or text.lost_missing_range or text.literal_curly_ranges.len != 0 or
+                text.generated_links.len != 0 or text.generated_source != null) return null;
+        }
+        if (source.ranges.len != complete.ranges.len) return null;
+        for (source.ranges, complete.ranges) |a, b| {
+            if (!std.meta.eql(a, b) or a.start > a.end or a.end > source.bytes.len or b.end > complete.bytes.len or
+                !std.mem.eql(u8, source.bytes[a.start..a.end], complete.bytes[b.start..b.end])) return null;
+        }
+        if (authored.len < 3 or @intFromPtr(authored[0].source.ptr) != @intFromPtr(original.ptr)) return null;
+        var raw_end: usize = 0;
+        for (authored[0..3]) |raw| {
+            if (raw_end > original.len or raw.source.len > original.len - raw_end or
+                @intFromPtr(raw.source.ptr) != @intFromPtr(original.ptr) + raw_end or
+                !language_source.outsideNestedOrOpaque(original, raw_end)) return null;
+            _ = markerBody(raw) orelse return null;
+            raw_end += raw.source.len;
+        }
+        const first_body = markerBody(authored[0]).?;
+        const missing_body = markerBody(authored[1]).?;
+        if (!plainLeaf(first_body) or !plainLeaf(missing_body)) return null;
+        const first_owner = codes.resolve(authored[0].heading) orelse return null;
+        const missing_code = codes.resolve(authored[1].heading) orelse return null;
+        if (!std.mem.eql(u8, first_owner.code, authored[0].heading) or
+            !std.mem.eql(u8, missing_code.code, authored[1].heading) or
+            std.mem.eql(u8, first_owner.code, missing_code.code) or
+            !sourceBannerPairMatches(codes, authored[0], section)) return null;
+        const start = SourceHeadword.offset(source.bytes, section.source) orelse return null;
+        if (!SourceHeadword.root(root_openings, start) or !sourceCategoryHeaderRangesClean(source, section)) return null;
+        const line_end = std.mem.indexOfScalar(u8, section.source, '\n') orelse return null;
+        const parsed = blobs.wikitext_syntax.controlHeading(section.source[0..line_end], null) orelse return null;
+        if (parsed.level != 1) return null;
+        const body_start = start + line_end + 1;
+        const end = start + section.source.len;
+        // Preparation can consume trailing interwiki metadata. This cut owns
+        // only the first region, whose entire prefix must still match the Worker.
+        if (end > complete.bytes.len or !std.mem.eql(u8, source.bytes[0..end], complete.bytes[0..end])) return null;
+        if (first_body.len > end - body_start) return null;
+        const cut_at = body_start + first_body.len;
+        if (cut_at == end or !std.mem.eql(u8, source.bytes[body_start..cut_at], first_body)) return null;
+        // Identity is from the authentic phase, not the visible spelling alone.
+        var selected: ?missing_dependency.Range = null;
+        for (source.ranges) |range| {
+            if (range.start < end and start < range.end) {
+                if (selected != null or range.start != cut_at) return null;
+                selected = range;
+            }
+        }
+        const range = selected orelse return null;
+        const occurrences = bound.occurrences();
+        if (range.occurrence == 0 or range.occurrence > occurrences.len or range.end >= end) return null;
+        const occurrence = occurrences[range.occurrence - 1];
+        const target = ns.ofTitle(occurrence.title);
+        const code = authored[1].heading;
+        if (target.id != 10 or target.text.len != code.len + 2 or target.text[0] != '-' or
+            target.text[target.text.len-1] != '-' or !std.mem.eql(u8, target.text[1..target.text.len-1], code)) return null;
+        const carrier = source.bytes[range.start..range.end];
+        if (carrier.len != occurrence.title.len + 5 or !std.mem.startsWith(u8, carrier, "[[:") or
+            !std.mem.endsWith(u8, carrier, "]]") or !std.mem.eql(u8, carrier[3..carrier.len-2], occurrence.title) or
+            source.bytes[range.end] != '\n') return null;
+        const after = @as(usize, range.end) + 1;
+        if (missing_body.len > end - after or !std.mem.eql(u8, source.bytes[after..after+missing_body.len], missing_body)) return null;
+        // Repeated invocations or copied occurrences have no unique relation.
+        for (source.ranges) |other| if (other.occurrence == range.occurrence and other.start != range.start) return null;
+        for (occurrences) |other| if (other.id != occurrence.id and std.mem.eql(u8, other.title, occurrence.title)) return null;
+        const raw_call_end = std.mem.indexOfScalar(u8, authored[1].source, '\n').?;
+        const raw_call = authored[1].source[0..raw_call_end];
+        const raw_at = authored[0].source.len;
+        if ((std.mem.indexOf(u8, original, raw_call) orelse return null) != raw_at or
+            std.mem.indexOfPos(u8, original, raw_at + raw_call.len, raw_call) != null) return null;
+        return cut_at;
+    }
+};
+
 fn rawPrefixBannerLanguage(codes: LanguageCodes, raw: []const u8, raw_sections: []const language_source.Section, rendered: []const language_source.Section, paired_prefix: bool) ?ResolvedLanguage {
     if (raw_sections.len == 0 or rendered.len == 0) return null;
     const first = raw_sections[0];
@@ -7644,6 +7744,29 @@ fn processMain(
                 pending.clearRetainingCapacity();
                 pending_fragments.clearRetainingCapacity();
             }
+            // Preserve the certified first leaf while fencing a uniquely bound
+            // missing neighboring marker. The ordinary fragment machinery keeps
+            // every original coordinate, missing range and heading destination.
+            if (index == 0 and source_banner_scoped_owner and language.code.len != 0 and
+                shared_prefix == null and heading_observation.page_wiki_scope_complete) if (raw_source) |original| {
+                if (FirstMissingBannerBoundary.cut(codes, original, source_missing, missing_phase,
+                    raw_sections.items, section, heading_observation.page_wiki_content_openings)) |cut_at| {
+                    const start = @intFromPtr(section.source.ptr) - @intFromPtr(source.ptr);
+                    try groups.items[group_index].appendSource(page_allocator, .{ .source = source[start..cut_at], .original_start = start });
+                    const unowned: ResolvedLanguage = .{ .code = "", .heading = "Unclassified" };
+                    const unowned_index = groupIndex(groups.items, unowned) orelse blk: {
+                        try groups.append(page_allocator, .{ .language = unowned });
+                        break :blk groups.items.len - 1;
+                    };
+                    try groups.items[unowned_index].appendSource(page_allocator, .{ .source = source[cut_at..start+section.source.len], .original_start = cut_at });
+                    current = unowned_index;
+                    source_banner_scope_active = false;
+                    headword_scope_active = false;
+                    sr_mul_scope_active = false;
+                    fallbacks.unresolved_language_heading = true;
+                    continue;
+                }
+            };
             try groups.items[group_index].appendSource(page_allocator, .{ .source = section.source, .original_start = @intFromPtr(section.source.ptr) - @intFromPtr(source.ptr) });
         } else if (current) |group_index| {
             if (groups.items[group_index].language.code.len != 0 and
@@ -26184,4 +26307,233 @@ test "source TI greeting PreparedPage keeps hello action and complete unclassifi
     var expected_fallbacks = pages[1].fallbacks;
     expected_fallbacks.missing_language_heading = false;
     try std.testing.expectEqualDeep(expected_fallbacks, pages[0].fallbacks);
+}
+
+const FijianFirstMissingBoundaryFixture = struct {
+    const directory = "testdata/fj-sq-missing-boundary/";
+    const raw = @embedFile(directory ++ "raw.wikitext");
+    const expanded = @embedFile(directory ++ "expanded.wikitext");
+    const metadata = @embedFile(directory ++ "missing-dependency.json");
+    const registry = @embedFile(directory ++ "language-registry.tsv");
+    const first_heading = "<div id=\"toc\" class=\"toccolours\" ><big>A [[Vosa Vaka-Albania]] <small><small></small></small></big></div>";
+    fn resolve(_: ?*const anyopaque, label: []const u8) ?ResolvedLanguage {
+        // Exact code/preferred-name rows from the actual selected registry.
+        // This fixture does not invent an alias for any translated banner.
+        var lines = std.mem.splitScalar(u8, registry, '\n');
+        while (lines.next()) |line| {
+            if (line.len == 0 or line[0] == '#') continue;
+            var fields = std.mem.splitScalar(u8, line, '\t');
+            const code = fields.next() orelse continue;
+            const name = fields.next() orelse continue;
+            if (std.mem.eql(u8, label, code) or std.mem.eql(u8, label, name))
+                return .{ .code = code, .heading = name };
+        }
+        return null;
+    }
+    fn noName(_: ?*const anyopaque, _: []const u8) ?ResolvedLanguage { return null; }
+    fn matches(_: ?*const anyopaque, code: []const u8, heading: []const u8, level: u8) bool {
+        // Selected dated -sq-/vosa bodies are retained beside this fixture.
+        // Other markers contribute no source-banner certificate in this test.
+        return level == 1 and std.mem.eql(u8, code, "sq") and std.mem.eql(u8, heading, first_heading);
+    }
+    fn prefix(ctx: ?*const anyopaque, code: []const u8, heading: []const u8, level: u8, value: []const u8) bool {
+        return matches(ctx, code, heading, level) and
+            std.mem.eql(u8, value, "[[Category:Na Vosa Vaka-Albania]]__NOEDITSECTION__\n<br>");
+    }
+    fn noSingleBanner(_: ?*const anyopaque, _: []const u8, _: []const u8, _: u8, _: []const u8) ?ResolvedLanguage {
+        return null;
+    }
+    fn codes(ns: *const @import("namespace_registry").Registry) LanguageCodes {
+        // The Fijian registry supplies a prefix proof for -sq-. Its separate
+        // single-banner owner requires a clean page and refuses this mixed entry.
+        return .{ .namespace_catalog = ns, .resolve_fn = resolve, .trusted_fn = noName,
+            .strong_fn = noName, .source_banner_fn = matches, .source_banner_prefix_fn = prefix,
+            .source_code_banner = .{ .namespace_sha256 = ns.source_sha256,
+                .require_clean_single_marker = true, .resolve = noSingleBanner } };
+    }
+    fn authored(bytes: []const u8) [3]language_source.Section {
+        return .{
+            .{ .heading = "sq", .source = bytes[0..23], .hyphen_marker = true },
+            .{ .heading = "an", .source = bytes[23..46], .hyphen_marker = true },
+            .{ .heading = "az", .source = bytes[46..69], .hyphen_marker = true },
+        };
+    }
+    fn rendered(bytes: []const u8) language_source.Section {
+        return .{ .heading = first_heading, .source = bytes[56..271], .root_wiki_heading = true };
+    }
+    fn pin(bytes: []const u8) [64]u8 {
+        var hash: [32]u8 = undefined; std.crypto.hash.sha2.Sha256.hash(bytes, &hash, .{});
+        return std.fmt.bytesToHex(hash, .lower);
+    }
+};
+
+test "FJ karate first missing boundary binds original phase identity and copied bodies" {
+    const F = FijianFirstMissingBoundaryFixture;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
+    var ns = try @import("namespace_registry").Registry.init(a, @embedFile(F.directory ++ "namespace-registry.tsv")); defer ns.deinit();
+    var phase = try missing_dependency.decode(a, F.metadata, F.expanded, ""); defer phase.deinit();
+    const codes = F.codes(&ns); const authored = F.authored(F.raw);
+    try std.testing.expectEqualStrings("109c9be6d7a5b9acf8fc2412aeea92e24c73ca880d6ade4bd820b61013a2e774", &F.pin(F.raw));
+    try std.testing.expectEqualStrings("5a2bf6d1acfe2fb3e2a44c1f5bf555af25f7ec8b99e56e336f9a0f0246fa61b3", &F.pin(F.expanded));
+    try std.testing.expectEqualStrings("5aebe6924306aa8a543c275b87ac62e55af5fc1d627b439110439b784501e28d", &F.pin(F.registry));
+    try std.testing.expectEqualStrings("sq", codes.resolve("sq").?.code);
+    try std.testing.expectEqualStrings("Aragonese", codes.resolve("an").?.heading);
+    try std.testing.expectEqualStrings("Azerbaijani", codes.resolve("az").?.heading);
+    try std.testing.expectEqualStrings("{{-an-}}\n'''karate'''\n\n", authored[1].source);
+    try std.testing.expectEqualStrings("[[:Template:-an-]]", F.expanded[178..196]);
+    try std.testing.expectEqualStrings("'''karate'''\n\n", F.raw[9..23]);
+    try std.testing.expectEqualStrings(F.raw[9..23], F.expanded[164..178]);
+    try std.testing.expectEqualStrings(F.raw[32..46], F.expanded[197..211]);
+    try std.testing.expectEqual(@as(?usize, 178), FirstMissingBannerBoundary.cut(codes, F.raw, phase.output(), &phase,
+        &authored, F.rendered(F.expanded), &.{56, 271}));
+    try std.testing.expectEqual(@as(usize, 9), phase.output().ranges.len);
+    try std.testing.expect(!phase.output().unknown);
+}
+
+test "FJ karate normal preparation keeps sq leaf and transfers only missing region without changing peers" {
+    const F = FijianFirstMissingBoundaryFixture; const codec = blobs.presentation_codec;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
+    var ns = try @import("namespace_registry").Registry.init(a, @embedFile(F.directory ++ "namespace-registry.tsv")); defer ns.deinit();
+    try ns.attachInterwikiMap(@embedFile(F.directory ++ "interwiki-map.tsv"));
+    const before_raw = F.pin(F.raw); const before_expanded = F.pin(F.expanded); const before_phase = F.pin(F.metadata);
+    const old_sq = try codec.decodeAlloc(a, @embedFile(F.directory ++ "baseline-albanian.dpr"), "karate", .language, .{ .heading = "Albanian", .code = "sq" });
+    const old_unknown = try codec.decodeAlloc(a, @embedFile(F.directory ++ "baseline-unclassified.dpr"), "karate", .language, .{ .heading = "Unclassified", .code = "" });
+    var page: PreparedPage = .{ .ns = .{ .id = 0, .kind = .language }, .title = "karate" };
+    try page.compileWithPhasesAndRoot(a, F.codes(&ns), F.expanded, F.raw, null, null, F.metadata, null, .parser_output);
+    errdefer {
+        for (page.records.items) |record| {
+            const stored = codec.decodeAlloc(a, record.payload, record.title, record.kind,
+                .{ .heading = record.key, .code = record.language_code }) catch continue;
+            std.debug.print("karate record {s} has {d} sections", .{ record.key, stored.entry.sections.len });
+            if (stored.entry.sections.len != 0) std.debug.print(", first section has {d} blocks", .{stored.entry.sections[0].blocks.len});
+            std.debug.print("\n", .{});
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 2), page.records.items.len);
+    var sq_seen: usize = 0; var unowned_seen: usize = 0; var toc_count: usize = 0;
+    var missing_count: usize = 0; var headword_count: usize = 0;
+    var phase = try missing_dependency.decode(a, F.metadata, F.expanded, ""); defer phase.deinit();
+    for (page.records.items) |record| {
+        const actual = try codec.decodeAlloc(a, record.payload, "karate", .language, .{ .heading = record.key, .code = record.language_code });
+        try std.testing.expectEqualSlices(u8, record.payload, try codec.encodeAlloc(a, actual));
+        if (std.mem.eql(u8, record.language_code, "sq")) {
+            sq_seen += 1;
+            try std.testing.expectEqual(@as(usize, 1), actual.entry.sections.len);
+            const section = actual.entry.sections[0];
+            try std.testing.expectEqualStrings("toc", section.heading_content_destination);
+            try std.testing.expectEqualStrings(old_sq.entry.sections[0].anchor, section.anchor);
+            try std.testing.expectEqualStrings(old_sq.entry.sections[0].anchor_fallback, section.anchor_fallback);
+            try std.testing.expectEqual(@as(usize, 2), section.blocks.len);
+            try std.testing.expectEqualDeep(old_sq.entry.sections[0].blocks[0..2], section.blocks);
+        } else {
+            unowned_seen += 1; try std.testing.expectEqualStrings("", record.language_code);
+            try std.testing.expectEqualStrings("Unclassified", record.key);
+            try std.testing.expectEqual(@as(usize, 34), actual.entry.sections.len);
+            // All 33 existing peer sections, including heading styling/actions,
+            // toc absence and anchors, remain the exact retained native values.
+            try std.testing.expectEqualDeep(old_unknown.entry.sections, actual.entry.sections[1..]);
+            const first = actual.entry.sections[0];
+            try std.testing.expectEqualStrings("Unclassified", first.title);
+            try std.testing.expectEqualStrings("", first.heading_content_destination);
+            var found_link = false; var found_word = false;
+            for (first.blocks) |block| for (block.spans) |span| {
+                if (span.kind == .link and std.mem.eql(u8, span.target, "Template:-an-")) {
+                    try std.testing.expect(!found_link and !found_word); found_link = true;
+                    try std.testing.expectEqualStrings("Template:-an-", span.text);
+                }
+                if (std.mem.eql(u8, span.text, "karate")) {
+                    try std.testing.expect(found_link and !found_word and span.bold); found_word = true;
+                }
+            };
+            try std.testing.expect(found_link and found_word);
+        }
+        for (actual.entry.sections) |section| {
+            if (std.mem.eql(u8, section.heading_content_destination, "toc")) toc_count += 1;
+            for (section.blocks) |block| for (block.spans) |span| {
+                if (span.kind == .link and std.mem.startsWith(u8, span.target, "Template:")) {
+                    try std.testing.expectEqualStrings("", record.language_code);
+                    try std.testing.expect(missing_count < phase.occurrences().len);
+                    try std.testing.expectEqualStrings(phase.occurrences()[missing_count].title, span.target);
+                    try std.testing.expectEqualStrings(span.target, span.text); missing_count += 1;
+                }
+                if (std.mem.eql(u8, span.text, "karate")) { try std.testing.expect(span.bold); headword_count += 1; }
+            };
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 1), sq_seen); try std.testing.expectEqual(@as(usize, 1), unowned_seen);
+    try std.testing.expectEqual(@as(usize, 1), toc_count); try std.testing.expectEqual(@as(usize, 9), missing_count);
+    try std.testing.expectEqual(@as(usize, 43), headword_count);
+    try std.testing.expect(page.fallbacks.missing_template and page.fallbacks.unresolved_language_heading);
+    try std.testing.expectEqualSlices(u8, &before_raw, &F.pin(F.raw));
+    try std.testing.expectEqualSlices(u8, &before_expanded, &F.pin(F.expanded));
+    try std.testing.expectEqualSlices(u8, &before_phase, &F.pin(F.metadata));
+}
+
+test "FJ missing boundary refuses missing phase unknown lost generated and absent root proof" {
+    const F = FijianFirstMissingBoundaryFixture;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
+    var ns = try @import("namespace_registry").Registry.init(a, @embedFile(F.directory ++ "namespace-registry.tsv")); defer ns.deinit();
+    var phase = try missing_dependency.decode(a, F.metadata, F.expanded, ""); defer phase.deinit();
+    const codes = F.codes(&ns); const authored = F.authored(F.raw); const section = F.rendered(F.expanded);
+    try std.testing.expect(FirstMissingBannerBoundary.cut(codes, F.raw, phase.output(), null, &authored, section, &.{56}) == null);
+    try std.testing.expect(FirstMissingBannerBoundary.cut(codes, F.raw, phase.output(), &phase, &authored, section, &.{271}) == null);
+    for (0..5) |variant| {
+        var text = phase.output();
+        switch (variant) {
+            0 => text.unknown = true, 1 => text.lost_missing_range = true,
+            2 => text.ranges = &.{}, 3 => text.literal_curly_ranges = &.{.{ .start = 164, .end = 165 }},
+            4 => text.generated_source = "", else => unreachable,
+        }
+        try std.testing.expect(FirstMissingBannerBoundary.cut(codes, F.raw, text, &phase, &authored, section, &.{56}) == null);
+    }
+    var absent = codes; absent.source_banner_fn = null;
+    try std.testing.expect(FirstMissingBannerBoundary.cut(absent, F.raw, phase.output(), &phase, &authored, section, &.{56}) == null);
+    absent = codes; absent.namespace_catalog = null;
+    try std.testing.expect(FirstMissingBannerBoundary.cut(absent, F.raw, phase.output(), &phase, &authored, section, &.{56}) == null);
+    const copied = try a.dupe(u8, F.expanded);
+    try std.testing.expect(FirstMissingBannerBoundary.cut(codes, F.raw, phase.output(), &phase, &authored, F.rendered(copied), &.{56}) == null);
+    var prepared = phase.output();
+    prepared.bytes = copied;
+    copied[0] = 'x';
+    try std.testing.expect(FirstMissingBannerBoundary.cut(codes, F.raw, prepared, &phase, &authored, F.rendered(copied), &.{56}) == null);
+    copied[0] = F.expanded[0];
+    const last_range = prepared.ranges[prepared.ranges.len - 1];
+    copied[last_range.start] = 'x';
+    try std.testing.expect(FirstMissingBannerBoundary.cut(codes, F.raw, prepared, &phase, &authored, F.rendered(copied), &.{56}) == null);
+}
+
+test "FJ missing boundary refuses changed copied leaf marker and ambiguous invocation" {
+    const F = FijianFirstMissingBoundaryFixture;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
+    var ns = try @import("namespace_registry").Registry.init(a, @embedFile(F.directory ++ "namespace-registry.tsv")); defer ns.deinit();
+    var phase = try missing_dependency.decode(a, F.metadata, F.expanded, ""); defer phase.deinit();
+    const codes = F.codes(&ns); const section = F.rendered(F.expanded);
+    for ([_]usize{12, 26, 35}) |at| {
+        const raw = try a.dupe(u8, F.raw); raw[at] = 'X'; const authored = F.authored(raw);
+        try std.testing.expect(FirstMissingBannerBoundary.cut(codes, raw, phase.output(), &phase, &authored, section, &.{56}) == null);
+    }
+    const duplicate = try std.fmt.allocPrint(a, "{s}\n{{{{-an-}}}}\n", .{F.raw});
+    const authored_duplicate = F.authored(duplicate);
+    try std.testing.expect(FirstMissingBannerBoundary.cut(codes, duplicate, phase.output(), &phase, &authored_duplicate, section, &.{56}) == null);
+    const authored = F.authored(F.raw);
+    try std.testing.expect(FirstMissingBannerBoundary.cut(codes, F.raw, phase.output(), &phase, authored[0..2], section, &.{56}) == null);
+    const raw_copy = try a.dupe(u8, F.raw);
+    try std.testing.expect(FirstMissingBannerBoundary.cut(codes, raw_copy, phase.output(), &phase, &authored, section, &.{56}) == null);
+}
+
+test "FJ missing boundary refuses forged occurrence identity despite unchanged visible carrier" {
+    const F = FijianFirstMissingBoundaryFixture;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit(); const a = arena.allocator();
+    var ns = try @import("namespace_registry").Registry.init(a, @embedFile(F.directory ++ "namespace-registry.tsv")); defer ns.deinit();
+    var phase = try missing_dependency.decode(a, F.metadata, F.expanded, ""); defer phase.deinit();
+    const authored = F.authored(F.raw); const codes = F.codes(&ns);
+    const occurrences = try a.dupe(missing_dependency.Occurrence, phase.occurrences());
+    var forged = phase; forged.parsed.value.occurrences = occurrences;
+    for ([_][]const u8{ "Template:-az-", "Category:-an-", "Template:an", "Template:-AN-" }) |title| {
+        occurrences[0].title = title;
+        try std.testing.expect(FirstMissingBannerBoundary.cut(codes, F.raw, forged.output(), &forged, &authored, F.rendered(F.expanded), &.{56}) == null);
+    }
+    try std.testing.expectEqualStrings("Template:-an-", phase.occurrences()[0].title);
+    try std.testing.expectEqual(@as(?usize, 178), FirstMissingBannerBoundary.cut(codes, F.raw, phase.output(), &phase,
+        &authored, F.rendered(F.expanded), &.{56}));
 }
