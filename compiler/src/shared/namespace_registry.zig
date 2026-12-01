@@ -397,6 +397,17 @@ pub const Registry = struct {
             std.mem.eql(u8, &digest, &sha256Literal("c5b70ccb88e8c1eeac682296323d930872f93d4e1f37a8bd01ca0ca4f438233c"));
     }
 
+    // Cherokee's separately captured Figure role retains its actual deployment.
+    // It does not authorize general site/conversion or another edition's files.
+    pub const chr_current_figure_core = "0166e5e0b2b36580c0e973edc627ca5436b8d51f";
+
+    pub fn isCurrentChrFigureDefaults(self: *const Registry, digest: [32]u8) bool {
+        return std.mem.eql(u8, self.wiki, "chrwiktionary") and
+            std.mem.eql(u8, self.content_language, "chr") and std.mem.eql(u8, self.dump_date, "20261001") and
+            std.mem.eql(u8, &self.source_sha256, &sha256Literal("283f71fd3348c3dc9d2b670f17963dc5dbf30b94d61eb325c8671a83b363137b")) and
+            std.mem.eql(u8, &digest, &sha256Literal("9d31a83cd22ea74042071cb542a01f55bab6d8910923e50a74e1198812e16e1d"));
+    }
+
     /// Preserve the exact observed core without granting File handler authority.
     pub fn currentFigureDefaultsCore(self: *const Registry, digest: [32]u8, include_sql: bool) ?[]const u8 {
         if (self.isCurrentMonFigureDefaults(digest)) return mon_current_figure_core;
@@ -412,6 +423,7 @@ pub const Registry = struct {
         if (self.isCurrentIdFigureDefaults(digest) or self.isCurrentFyFigureDefaults(digest) or self.isCurrentTiFigureDefaults(digest) or self.isCurrentRoaFigureDefaults(digest)) return id_current_figure_core;
         if (self.isCurrentRuFigureDefaults(digest)) return ru_current_figure_core;
         if (self.isCurrentFjFigureDefaults(digest)) return fj_current_figure_core;
+        if (self.isCurrentChrFigureDefaults(digest)) return chr_current_figure_core;
         return null;
     }
 
