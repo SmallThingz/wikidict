@@ -1,0 +1,45 @@
+{
+  "edition": "dvwiktionary",
+  "dump": "20261001",
+  "original_sha256": "d7d6d0237cea0eff1c0c0d88304aa6dae6dc5b242ad01ee2e754443d916a1e6e",
+  "worker_sha256": "9284ff36fa72b476ae46c379bcb3754f287518770c01aaa859fe44a9fe0881f1",
+  "namespace_sha256": "205dc3bcccdc8cb2a040af07ecc995bd809161555c70efe72c00caf855b62d3a",
+  "site_info_sha256": "75dcb24c1f778648290f4e7c4676ad0de30ada53537dff4358189da51582d90c",
+  "statistics_format_sha256": "16f48ced82122d74cb7a97684ee9f9ac328724e1c6270a6d8340de25f3f4c0e6",
+  "pages": {
+    "Old Main Page": {
+      "page_id": "1483",
+      "revision": 3487,
+      "raw_sha256": "bfbcb17254bc78ad7130de82c2135a1f33bc97fde18b2a1331077ee142b6d8dc",
+      "observed_revision_html_sha256": "3b86d0fa9c6ac7413f4a3ab58a57d3ede3430f8eee654ed87fdd29467af18a00",
+      "revision_url": "https://dv.wiktionary.org/w/index.php?oldid=3487",
+      "expanded_sha256": "06136a95545df724331ce7f8b632442053416c6031c125485cf24d79fd489100",
+      "frame_sha256": "0a9ee68807315c19ed8d496ff921a059590c6da69b2abec28e84d73c950999a6",
+      "source_interval": [
+        573,
+        814
+      ],
+      "expanded_interval": [
+        4533,
+        4774
+      ]
+    },
+    "Future Main Page": {
+      "page_id": "1867",
+      "revision": 3485,
+      "raw_sha256": "c4c26038119e91ba0d996591086b57e7475541c38b7e6fb01dbe0d72c9ffcde8",
+      "observed_revision_html_sha256": "0242d8498714bcf77d4f47cfd9e8b2747b60d453a79f0e7efb4617fb93ef2c99",
+      "revision_url": "https://dv.wiktionary.org/w/index.php?oldid=3485",
+      "expanded_sha256": "1a83b3d2b474cf08dcc6dc72e37301461c49602dd647a066a67a19c55475adbb",
+      "frame_sha256": "c205f167e0991a137a0ca681073e5582e5abdd394e5ae8ddd5de85a01ebabd88",
+      "source_interval": [
+        1176,
+        1646
+      ],
+      "expanded_interval": [
+        1159,
+        1629
+      ]
+    }
+  }
+}

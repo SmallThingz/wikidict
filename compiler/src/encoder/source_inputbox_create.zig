@@ -39,7 +39,7 @@ fn hashMatches(bytes: []const u8, hex: []const u8) bool {
     return std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), hex);
 }
 
-fn edition(ns: ?*const Namespace, page_title: []const u8) bool {
+fn tigrinyaEdition(ns: ?*const Namespace, page_title: []const u8) bool {
     const value = ns orelse return false;
     return std.mem.eql(u8, value.wiki, "tiwiktionary") and
         std.mem.eql(u8, value.content_language, "ti") and
@@ -70,33 +70,104 @@ pub fn cleanRange(source: missing.Text, start: usize, end: usize) bool {
     return true;
 }
 
+const Page = enum {
+    tigrinya,
+    divehi_old,
+    divehi_future,
+
+    fn literal(page: Page) []const u8 {
+        return if (page == .tigrinya) token else divehi_token;
+    }
+
+    fn value(page: Page) types.InputBoxCreate {
+        return if (page == .tigrinya) control else divehi_control;
+    }
+
+    fn matches(page: Page, ns: ?*const Namespace, page_title: []const u8) bool {
+        if (page == .tigrinya) return tigrinyaEdition(ns, page_title);
+        const registry = ns orelse return false;
+        const expected = if (page == .divehi_old) "Old Main Page" else "Future Main Page";
+        return std.mem.eql(u8, page_title, expected) and
+            std.mem.eql(u8, registry.wiki, "dvwiktionary") and
+            std.mem.eql(u8, registry.content_language, "dv") and
+            std.mem.eql(u8, registry.dump_date, "20261001") and
+            std.mem.eql(u8, &std.fmt.bytesToHex(registry.source_sha256, .lower), divehi_namespace) and
+            types.validInputBoxCreate(divehi_control);
+    }
+};
+
+const divehi_namespace = "205dc3bcccdc8cb2a040af07ecc995bd809161555c70efe72c00caf855b62d3a";
+const divehi_token = "<inputbox>\nbgcolor=#F0F0FF\ntype=create\n</inputbox>";
+const divehi_control: types.InputBoxCreate = .{
+    .action_url = "https://dv.wiktionary.org/w/index.php",
+    .button_label = "މަޒުމޫނެއް ފައްޓަވާ",
+    .size_chars = 50,
+    .placeholder = "",
+    .background = "#F0F0FF",
+    .required = true,
+    .direction = "rtl",
+};
+
+// The complete literal region between adjacent template calls survives in each
+// indexed Worker reply. The old page encloses its form in a table cell. The
+// future page expands NUMBEROFARTICLES before the paragraph containing its form.
+const DivehiWitness = struct {
+    raw_hash: []const u8,
+    expanded_hash: []const u8,
+    source_start: usize,
+    output_start: usize,
+    length: usize,
+    start: usize,
+};
+
+const divehi_old: DivehiWitness = .{
+    .raw_hash = "bfbcb17254bc78ad7130de82c2135a1f33bc97fde18b2a1331077ee142b6d8dc",
+    .expanded_hash = "06136a95545df724331ce7f8b632442053416c6031c125485cf24d79fd489100",
+    .source_start = 573,
+    .output_start = 4533,
+    .length = 241,
+    .start = 4700,
+};
+
+const divehi_future: DivehiWitness = .{
+    .raw_hash = "c4c26038119e91ba0d996591086b57e7475541c38b7e6fb01dbe0d72c9ffcde8",
+    .expanded_hash = "1a83b3d2b474cf08dcc6dc72e37301461c49602dd647a066a67a19c55475adbb",
+    .source_start = 1176,
+    .output_start = 1159,
+    .length = 470,
+    .start = 1429,
+};
+
 pub const Bound = struct {
+    page: Page = .tigrinya,
     root: missing.Text,
     start: usize,
 
-    pub fn source(self: Bound) []const u8 { return self.root.bytes[self.start..][0..token.len]; }
+    pub fn source(self: Bound) []const u8 { return self.root.bytes[self.start..][0..self.page.literal().len]; }
 
     // The caller supplies a complete ordinary preparation/copy projection.
     // Merely finding equal text in another fragment cannot call current().
     pub fn projected(self: Bound, prepared: missing.Text, start: usize) ?Bound {
-        if (self.start > self.root.bytes.len or token.len > self.root.bytes.len - self.start or
-            start > prepared.bytes.len or token.len > prepared.bytes.len - start or
-            !cleanRange(self.root, self.start, self.start + token.len) or
-            !cleanRange(prepared, start, start + token.len) or
-            !std.mem.eql(u8, self.source(), token) or
-            !std.mem.eql(u8, prepared.bytes[start..][0..token.len], token)) return null;
-        return .{ .root = prepared, .start = start };
+        const expected = self.page.literal();
+        if (self.start > self.root.bytes.len or expected.len > self.root.bytes.len - self.start or
+            start > prepared.bytes.len or expected.len > prepared.bytes.len - start or
+            !cleanRange(self.root, self.start, self.start + expected.len) or
+            !cleanRange(prepared, start, start + expected.len) or
+            !std.mem.eql(u8, self.source(), expected) or
+            !std.mem.eql(u8, prepared.bytes[start..][0..expected.len], expected)) return null;
+        return .{ .page = self.page, .root = prepared, .start = start };
     }
 
     pub fn current(self: Bound, ns: ?*const Namespace, page_title: []const u8,
         occurrence: []const u8) ?types.InputBoxCreate
     {
-        if (!edition(ns, page_title) or self.start > self.root.bytes.len or token.len > self.root.bytes.len - self.start or
-            !cleanRange(self.root, self.start, self.start + token.len)) return null;
+        const expected = self.page.literal();
+        if (!self.page.matches(ns, page_title) or self.start > self.root.bytes.len or expected.len > self.root.bytes.len - self.start or
+            !cleanRange(self.root, self.start, self.start + expected.len)) return null;
         const owned = self.source();
         if (occurrence.ptr != owned.ptr or occurrence.len != owned.len or
-            !std.mem.eql(u8, occurrence, token)) return null;
-        return control;
+            !std.mem.eql(u8, occurrence, expected)) return null;
+        return self.page.value();
     }
 };
 
@@ -104,7 +175,20 @@ pub fn bind(ns: ?*const Namespace, page_title: []const u8, original: ?[]const u8
     expanded: missing.Text) ?Bound
 {
     if (@import("builtin").is_test) if (Qualification.withheld) return null;
-    if (!edition(ns, page_title)) return null;
+    if (!tigrinyaEdition(ns, page_title)) {
+        const page: Page = if (std.mem.eql(u8, page_title, "Old Main Page")) .divehi_old else .divehi_future;
+        if (!page.matches(ns, page_title)) return null;
+        const raw = original orelse return null;
+        const witness = if (page == .divehi_old) divehi_old else divehi_future;
+        if (!hashMatches(raw, witness.raw_hash) or !hashMatches(expanded.bytes, witness.expanded_hash) or
+            !cleanRange(expanded, witness.start, witness.start + divehi_token.len)) return null;
+        const authored_region = raw[witness.source_start..][0..witness.length];
+        const copied_region = expanded.bytes[witness.output_start..][0..witness.length];
+        if (!std.mem.eql(u8, authored_region, copied_region)) return null;
+        const result: Bound = .{ .page = page, .root = expanded, .start = witness.start };
+        if (!std.mem.eql(u8, result.source(), divehi_token)) return null;
+        return result;
+    }
     const raw = original orelse return null;
     if (raw.len != 11291 or !hashMatches(raw, authority.article_sha256)) return null;
     const raw_start = std.mem.indexOf(u8, raw, token) orelse return null;
@@ -160,3 +244,7 @@ pub fn bind(ns: ?*const Namespace, page_title: []const u8, original: ?[]const u8
 pub const Qualification = if (@import("builtin").is_test) struct {
     pub threadlocal var withheld: bool = false;
 } else struct {};
+
+test {
+    _ = @import("source_inputbox_create_test.zig");
+}

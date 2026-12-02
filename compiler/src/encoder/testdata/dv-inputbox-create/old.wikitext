@@ -1,0 +1,21 @@
+<p align="center">[[Image:Suvaasthi.png]]<br><font face="times new roman" size="3">[[w:Tāna Support|Tāna Support]]</font> <font face="Faruma, times new roman" size="4"> | [[w:FAQs on composing Thaana on the computer|ކޮންޕީޓަރުން ތާނަ ލިޔެކިޔުމަށް މަގެއް]]</font> | <font face="times new roman" size="3">[[w:Word translations|Translation of useful words]]</font></p>
+{{Welcome}}
+<br>
+<font face="Faruma, times new roman" size="4">ދިވެހި - ދިވެހި - އިނގިރޭސި<BR><BR>
+<table width="100%"><tr><td>
+{{Template:All pages}}
+</td><td>
+<br/></font><font face="Faruma, ,Arial" size="3" color="B12F21">
+<p align=center>
+<big>'''އައު ބަހެއް ރަދީފަށް ލައްވާ'''</big>
+</p>
+<inputbox>
+bgcolor=#F0F0FF
+type=create
+</inputbox>
+</td></tr></table><br>
+{{Template:English pages}}
+[[en:]]
+[[ar:]]
+[[ur:]]
+[[hi:]]
