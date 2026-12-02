@@ -1591,3 +1591,14 @@ overlap glyph hits, and proof refusals. Run it together with
 `tableUsedRowSpanKeepsDeclaredMetadataAndRejectsForeignShape` after rebuilding
 the normal Qt and desktop targets. The standalone controls passed; this ordinary
 test-graph integration still requires its own build/run qualification.
+
+Patch `0016-intrinsic-text-float.patch` adds intrinsic sizing for a right
+float containing one source-owned text paragraph with supported inline links.
+The app preserves a variable width of zero in the frame format. Qt measures
+the text and includes the physical padding in the used width. The paired
+layout checks the visible paragraph and the exact href on each character run.
+
+The ordinary `tokPisinAutoWidthRightFloatKeepsTextActions` test uses the
+decoded float and following clear from Tok Pisin page 4183, revision 11658.
+It exercises link hits, the empty fixed-width clear, altered character
+ownership, forged frame widths and the missing layout capability.

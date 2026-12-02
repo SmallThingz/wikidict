@@ -21793,6 +21793,239 @@ private slots:
         }
     }
 
+    void tokPisinAutoWidthRightFloatKeepsTextActions() {
+        QFile source(QFINDTESTDATA("fixtures/tpi-col3-auto-text-float.json"));
+        QVERIFY(source.open(QIODevice::ReadOnly));
+        const auto fixture = QJsonDocument::fromJson(source.readAll()).object();
+        const auto box = fixture.value("float").toObject();
+        const auto clear = fixture.value("empty_clear").toObject();
+        QVERIFY(!box.isEmpty() && !clear.isEmpty());
+        MainWindow window(fixture_); QTRY_VERIFY_WITH_TIMEOUT(!window.loading_ && window.api_, 30000);
+        QSet<QString> expected;
+        const auto paragraph = box.value("container").toObject().value("blocks").toArray().first().toObject();
+        for (const auto &value : paragraph.value("spans").toArray()) {
+            const auto span = value.toObject();
+            if (span.value("kind") == QStringLiteral("link") || span.value("kind") == QStringLiteral("external_link"))
+                expected.insert(CompiledInlineAction::href(span));
+        }
+        QCOMPARE(expected.size(), 4);
+        const QJsonArray blocks{box, clear};
+        for (const auto width : {580, 776}) {
+            QVERIFY(composeReadingBlocks(window, blocks));
+            auto *document = window.reading_->document();
+            document->setTextWidth(width);
+            auto *layout = document->documentLayout();
+            layout->documentSize();
+            QCOMPARE(layout->property("_wikidictParagraphBoxLayoutError").toInt(), 0);
+            QTextFrame *floating = nullptr, *clearFrame = nullptr;
+            const auto visit = [&](auto &&self, QTextFrame *owner) -> void {
+                const auto format = owner->frameFormat();
+                const auto retained = QJsonDocument::fromJson(format.property(FlowConstruction::containerSourceProperty).toByteArray()).object();
+                if (retained == box) floating = owner;
+                if (retained == clear) clearFrame = owner;
+                for (auto *child : owner->childFrames()) self(self, child);
+            };
+            visit(visit, document->rootFrame());
+            QVERIFY(floating && clearFrame);
+            const auto floatFormat = floating->frameFormat();
+            QCOMPARE(floatFormat.width().type(), QTextLength::VariableLength);
+            QCOMPARE(floatFormat.width().rawValue(), qreal(0));
+            const auto padding = floatFormat.property(FlowConstruction::containerPhysicalEdgesProperty)
+                .toMap().value(QStringLiteral("padding")).toList();
+            QCOMPARE(padding.size(), 4);
+            QCOMPARE(padding.at(1).toDouble(), floatFormat.property(FlowConstruction::containerFixedFloatProperty)
+                .toMap().value(QStringLiteral("em")).toDouble());
+            QVERIFY(padding.at(1).toDouble() > 0);
+            const auto clearFormat = clearFrame->frameFormat();
+            QCOMPARE(clearFormat.width().type(), QTextLength::FixedLength);
+            QCOMPARE(clearFormat.width().rawValue(), clearFormat.leftMargin() + clearFormat.rightMargin());
+            const auto rectangle = layout->frameBoundingRect(floating);
+            QVERIFY(rectangle.width() > 0 && rectangle.width() < width && rectangle.height() > 0);
+            QCOMPARE(floating->frameFormat().position(), QTextFrameFormat::FloatRight);
+            QCOMPARE(clearFrame->frameFormat().intProperty(FlowConstruction::containerClearProperty), 2);
+            QSet<QString> actual;
+            for (auto it = floating->begin(); !it.atEnd(); ++it) {
+                const auto block = it.currentBlock();
+                if (!block.isValid()) continue;
+                for (auto run = block.begin(); !run.atEnd(); ++run) {
+                    const auto format = run.fragment().charFormat();
+                    if (format.isAnchor() && !actual.contains(format.anchorHref())) {
+                        const auto fragment = run.fragment();
+                        const auto mapped = LogicalFlow::position(document, fragment.position());
+                        QPointF point;
+                        if (mapped.status == LogicalFlow::Status::Handled) {
+                            const auto area = mapped.values.value("characterRect").toRectF();
+                            QVERIFY(area.isValid());
+                            point = area.center();
+                        } else {
+                            QCOMPARE(mapped.status, LogicalFlow::Status::Stock);
+                            const int local = fragment.position() - block.position();
+                            QVERIFY(block.layout());
+                            const auto line = block.layout()->lineForTextPosition(local);
+                            QVERIFY(line.isValid());
+                            const qreal leading = line.cursorToX(local, QTextLine::Leading);
+                            const qreal trailing = line.cursorToX(local, QTextLine::Trailing);
+                            QVERIFY(leading != trailing);
+                            point = layout->blockBoundingRect(block).topLeft()
+                                + QPointF((leading + trailing) / 2, line.y() + line.height() / 2);
+                        }
+                        QCOMPARE(layout->anchorAt(point), format.anchorHref());
+                        const int hit = layout->hitTest(point, Qt::ExactHit);
+                        QVERIFY(hit >= fragment.position() && hit < fragment.position() + fragment.length());
+                        actual.insert(format.anchorHref());
+                    }
+                }
+            }
+            QCOMPARE(actual, expected);
+            const auto key = "_wikidictIntrinsicFloatTextCapability";
+            const auto capability = layout->property(key);
+            layout->setProperty(key, QVariant());
+            QVERIFY(!composeReadingBlocks(window, blocks));
+            layout->setProperty(key, capability);
+        }
+        const auto rejectParagraph = [&](const QJsonObject &changed) {
+            auto unsupported = box;
+            auto owner = unsupported.value("container").toObject();
+            owner.insert("blocks", QJsonArray{changed});
+            unsupported.insert("container", owner);
+            QVERIFY_EXCEPTION_THROWN(FlowConstruction::plainContainerFormat(unsupported, 16, false), std::runtime_error);
+        };
+        const auto rejectSpan = [&](const QJsonObject &extra) {
+            auto changed = paragraph;
+            auto spans = changed.value("spans").toArray();
+            spans.append(extra);
+            changed.insert("spans", spans);
+            rejectParagraph(changed);
+        };
+        // Same typed TI control fields as readerPageCreationTypedContractAndRefusals.
+        const QJsonObject inputbox{{"action_url","https://ti.wiktionary.org/w/index.php"},
+            {"button_label",QStringLiteral("ገጽ ፍጠር")},{"size_chars",50},
+            {"direction","ltr"},{"required",true},{"placeholder",""}};
+        const QJsonObject create{{"kind","text"},{"text",""},{"trail",""},{"target",""},{"inputbox_create",inputbox}};
+        QCOMPARE(CompiledInputBox::validate(create,"ti.wiktionary.org"),inputbox);
+        rejectSpan(create);
+        for (const auto key : {"ruby", "inline_padding_group", "inline_action_group", "inline_box_group",
+                 "audio_control", "clipped_absolute", "inline_style", "link_paint", "background", "font_family",
+                 "font_features", "font_scale", "target_fragment", "action", "children"}) {
+            const QString k=QString::fromLatin1(key);
+            rejectSpan(QJsonObject{{"kind","text"},{"text","same text"},{k,QJsonObject{}}});
+        }
+        for (const auto key : {"description_body", "rule_style", "column_break_inside", "inline_destinations", "style", "flow"}) {
+            auto changed = paragraph;
+            changed.insert(QString::fromLatin1(key), QJsonArray{});
+            rejectParagraph(changed);
+        }
+        // Exercise the same edit transaction twice per shape. Its registration must be current
+        // before the layout compares the final native width or character owner with the source.
+        for (const QString &mutation : {QStringLiteral("variable-width"), QStringLiteral("fixed-width"),
+                 QStringLiteral("removed-anchor"), QStringLiteral("retargeted-anchor"), QStringLiteral("passive-anchor")}) {
+            int neutralDelta = -1;
+            for (const bool neutral : {true, false}) {
+                QVERIFY(composeReadingBlocks(window, blocks));
+                auto *document = window.reading_->document();
+                auto *layout = document->documentLayout();
+                layout->documentSize();
+                QCOMPARE(layout->property("_wikidictParagraphBoxLayoutError").toInt(), 0);
+                const bool fixed = mutation == QStringLiteral("fixed-width");
+                const bool width = fixed || mutation == QStringLiteral("variable-width");
+                const auto target = fixed ? clear : box;
+                QList<QTextFrame *> frames{document->rootFrame()};
+                QTextFrame *owner = nullptr;
+                while (!frames.isEmpty()) {
+                    auto *frame = frames.takeLast();
+                    frames.append(frame->childFrames());
+                    const auto source = frame->frameFormat().property(FlowConstruction::containerSourceProperty);
+                    if (QJsonDocument::fromJson(source.toByteArray()).object() == target) {
+                        QVERIFY(!owner);
+                        owner = frame;
+                    }
+                }
+                QVERIFY(owner);
+                const auto source = owner->frameFormat().property(FlowConstruction::containerSourceProperty);
+                const auto originalText = document->toRawText();
+                const int first = owner->firstPosition(), last = owner->lastPosition();
+                const int prior = document->revision();
+                const auto descriptors = window.readingLogicalOwners_;
+                if (!descriptors.isEmpty()) QCOMPARE(window.readingLogicalRevision_, prior);
+                auto frameFormat = owner->frameFormat();
+                const auto length = frameFormat.width();
+                QTextCursor cursor(document);
+                QTextCharFormat character;
+                if (!width) {
+                    const bool passive = mutation == QStringLiteral("passive-anchor");
+                    int selected = -1;
+                    for (auto it = owner->begin(); !it.atEnd() && selected < 0; ++it) {
+                        const auto block = it.currentBlock();
+                        if (!block.isValid() || !block.isVisible()) continue;
+                        for (auto run = block.begin(); !run.atEnd(); ++run) {
+                            const auto fragment = run.fragment();
+                            if (fragment.isValid() && fragment.length() && fragment.charFormat().isAnchor() != passive) {
+                                selected = fragment.position();
+                                break;
+                            }
+                        }
+                    }
+                    QVERIFY(selected >= first && selected < last);
+                    cursor.setPosition(selected);
+                    cursor.setPosition(selected + 1, QTextCursor::KeepAnchor);
+                    character = cursor.charFormat();
+                }
+                int writes = 0;
+                QVERIFY(window.editDocumentFormats(window.reading_, [&] {
+                    if (width) {
+                        auto temporary = frameFormat;
+                        temporary.setWidth(QTextLength(length.type(), length.rawValue() + 2));
+                        owner->setFrameFormat(temporary);
+                        ++writes;
+                        if (!neutral) frameFormat.setWidth(QTextLength(length.type(), length.rawValue() + 1));
+                        owner->setFrameFormat(frameFormat);
+                        ++writes;
+                    } else {
+                        auto temporary = character;
+                        temporary.setToolTip(temporary.toolTip() + QStringLiteral(" (control)"));
+                        cursor.setCharFormat(temporary);
+                        ++writes;
+                        if (!neutral) {
+                            if (mutation == QStringLiteral("removed-anchor")) {
+                                character.setAnchor(false);
+                                character.clearProperty(QTextFormat::AnchorHref);
+                            } else {
+                                character.setAnchor(true);
+                                character.setAnchorHref(QStringLiteral("https://tpi.wiktionary.org/wiki/Unexpected"));
+                            }
+                        }
+                        cursor.setCharFormat(character);
+                        ++writes;
+                    }
+                }));
+                layout->documentSize();
+                QCOMPARE(writes, 2);
+                QVERIFY(document->revision() > prior);
+                if (neutral) neutralDelta = document->revision() - prior;
+                else QCOMPARE(document->revision() - prior, neutralDelta);
+                QCOMPARE(window.readingLogicalOwners_, descriptors);
+                if (!descriptors.isEmpty()) QCOMPARE(window.readingLogicalRevision_, document->revision());
+                QCOMPARE(document->toRawText(), originalText);
+                QCOMPARE(owner->firstPosition(), first);
+                QCOMPARE(owner->lastPosition(), last);
+                QCOMPARE(owner->frameFormat(), frameFormat);
+                QCOMPARE(owner->frameFormat().property(FlowConstruction::containerSourceProperty), source);
+                if (!width) QCOMPARE(cursor.charFormat(), character);
+                const auto error = layout->property("_wikidictParagraphBoxLayoutError");
+                QCOMPARE(error.metaType().id(), int(QMetaType::Int));
+                QCOMPARE(error.toInt(), neutral ? 0 : 1);
+                if (!neutral) QCOMPARE(layout->property("_wikidictParagraphBoxLayoutErrorPosition").toInt(), first);
+            }
+        }
+        auto unsupported = box;
+        auto owner = unsupported.value("container").toObject();
+        auto style = owner.value("style").toObject();
+        style.insert("float_side", QStringLiteral("left"));
+        owner.insert("style", style);
+        unsupported.insert("container", owner);
+        QVERIFY_EXCEPTION_THROWN(FlowConstruction::plainContainerFormat(unsupported, 16, false), std::runtime_error);
+    }
+
     void ordinaryCellFixedFloatAdmissionKeepsEmptyAndUnsupportedDistinct() {
         MainWindow window(fixture_); QTRY_VERIFY_WITH_TIMEOUT(!window.loading_ && window.api_, 30000);
         const auto length = [](double n, const QString &unit = QStringLiteral("px")) { return QJsonObject{{"unit", unit}, {"value", n}}; };
