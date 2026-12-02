@@ -176,6 +176,7 @@ const State = struct {
     disclosures: output.DisclosureState = .{},
     body_links: output.BodyLinkState = .{},
     body_links_open: bool = false,
+    edition_offer: ?[32]u8 = null,
     form_editor: ?creation.Editor = null,
     jump_disclosure: bool = false,
     game: enum { cards, quiz, scramble } = .cards,
@@ -642,7 +643,109 @@ const State = struct {
         return index;
     }
 
-    fn openBodyLink(self: *State) !void {
+    // Only a direct unqualified definition link can use the edition's own
+    // language as its candidate. The catalog lists headings, not language codes.
+    fn openEditionGloss(self: *State, title: []const u8, confirmation: ?[32]u8) !?usize {
+        const storage = @import("blob_storage");
+        const origin = self.db.metadata() orelse return null;
+        if (self.reading == null or self.db.root.len == 0) return null;
+        const scope = (try library.installedEditionScope(self.io, self.a, self.db.root)) orelse return null;
+        defer self.a.free(scope);
+        const wiki = library.editionWiki(scope) orelse return error.InvalidEditionScope;
+        const code = wiki[0 .. wiki.len - "wiktionary".len];
+        if (std.mem.eql(u8, code, origin.code)) return null;
+
+        // Refresh the catalog without borrowing its old names across loadLibrary.
+        const offered_name = if (confirmation != null)
+            try self.a.dupe(u8, self.library_names.items[self.library_selected])
+        else null;
+        defer if (offered_name) |name| self.a.free(name);
+        self.loadLibrary() catch |err| switch (err) {
+            error.FileNotFound => return null,
+            else => return err,
+        };
+        for (self.library_names.items) |heading| {
+            if (std.mem.eql(u8, heading, origin.heading)) break;
+        } else return null;
+        var edition_member: ?usize = null;
+        for (self.library_names.items, 0..) |heading, i| {
+            if (offered_name) |name| {
+                if (std.mem.eql(u8, name, heading)) {
+                    edition_member = i;
+                    break;
+                }
+                continue;
+            }
+            if (std.mem.eql(u8, heading, origin.heading)) continue;
+            const path = try store.pathAlloc(self.a, self.db.root, .language, heading);
+            defer self.a.free(path);
+            const header = storage.headerAlloc(self.io, self.a, path) catch |err| switch (err) {
+                error.FileNotFound => continue,
+                else => return err,
+            };
+            defer self.a.free(header);
+            const view = try enc.blob_format.openTrusted(header);
+            const meta = try view.languageMetadata();
+            if (!std.mem.eql(u8, meta.heading, heading)) return error.UnexpectedLanguageBlob;
+            if (!std.mem.eql(u8, meta.code, code)) continue;
+            if (edition_member != null) return error.AmbiguousEditionLanguage;
+            edition_member = i;
+        }
+        const candidate = edition_member orelse return null;
+        const name = self.library_names.items[candidate];
+        var sibling = try store.Store.open(self.io, self.a, self.db.root, .language, name);
+        var adopted = false;
+        defer if (!adopted) sibling.deinit();
+        const meta = sibling.metadata() orelse return error.UnexpectedLanguageBlob;
+        if (!std.mem.eql(u8, meta.code, code)) return error.SourceChanged;
+        if (sibling.file.find(title) == null) return null;
+        var digest = std.crypto.hash.sha2.Sha256.init(.{});
+        digest.update(&sibling.file.fingerprint);
+        digest.update(scope);
+        digest.update("\x00");
+        digest.update(name);
+        digest.update("\x00");
+        digest.update(title);
+        const binding = digest.finalResult();
+        if (confirmation) |expected| {
+            if (!std.mem.eql(u8, &expected, &binding)) return error.ChangedEditionOffer;
+            try self.db.requireUnchanged();
+            try sibling.requireUnchanged();
+        } else {
+            // An exact edition-language definition exists. Check for a competing
+            // physical owner before switching. A cold XZ member has unknown titles.
+            var unknown = false;
+            for (self.library_names.items, 0..) |heading, i| {
+                if (i == candidate or std.mem.eql(u8, heading, origin.heading)) continue;
+                const path = try store.pathAlloc(self.a, self.db.root, .language, heading);
+                defer self.a.free(path);
+                var file = storage.File.openForTitleCheck(self.io, self.a, path) catch |err| switch (err) {
+                    error.FileNotFound => continue,
+                    error.ColdCompressedDirectory => { unknown = true; continue; },
+                    else => return err,
+                };
+                defer file.deinit();
+                const peer = try file.view.languageMetadata();
+                if (!std.mem.eql(u8, peer.heading, heading)) return error.UnexpectedLanguageBlob;
+                if (file.find(title) != null) {
+                    self.edition_offer = binding;
+                    self.library_selected = candidate;
+                    return error.AmbiguousLinkedTitle;
+                }
+            }
+            if (unknown) {
+                self.edition_offer = binding;
+                self.library_selected = candidate;
+                return error.UnverifiedLinkedTitle;
+            }
+        }
+        const index = (try sibling.find(title)) orelse return error.SourceChanged;
+        try self.adoptDictionary(sibling);
+        adopted = true;
+        return index;
+    }
+
+    fn openBodyLink(self: *State, confirmation: ?[32]u8) !void {
         const link = self.body_links.current() orelse return;
         switch (link.action) {
             .create_page => {
@@ -707,8 +810,33 @@ const State = struct {
         var pending: @TypeOf(self.pending_heading) = if (fragment) |value|
             .{ .record = 0, .fragment = try self.a.dupe(u8, value) } else null;
         defer if (pending) |owned| self.a.free(owned.fragment);
+        if (confirmation != null and (local != null or pending != null or !link.direct_definition or link.language.len != 0)) return;
         const sibling = if (target.len > 0 and pending != null)
             try self.openLinkedLanguage(target, pending.?.fragment, local)
+        else if (local == null and target.len != 0 and link.language.len == 0 and link.direct_definition)
+            self.openEditionGloss(target, confirmation) catch |err| switch (err) {
+                error.OutOfMemory, error.Canceled => return err,
+                error.ChangedEditionOffer => {
+                    self.notice = "Edition match changed. Press Enter to check.";
+                    return;
+                },
+                error.AmbiguousEditionLanguage => {
+                    self.notice = "Several dictionaries use the edition language. Choose one in Library (L).";
+                    return;
+                },
+                error.AmbiguousLinkedTitle => {
+                    self.notice = "O opens edition match. L for other owners.";
+                    return;
+                },
+                error.UnverifiedLinkedTitle => {
+                    self.notice = "O opens edition match. L for Library.";
+                    return;
+                },
+                else => {
+                    self.notice = "Could not verify the installed language dictionaries.";
+                    return;
+                },
+            }
         else null;
         const index = sibling orelse local orelse {
             self.notice = "Linked entry is not installed in this dictionary."; return;
@@ -774,7 +902,16 @@ const State = struct {
     }
 
     fn bodyLinkKey(self: *State, event: term.Event) !bool {
-        if (self.focus != .entry or self.nav == .learn or self.nav == .settings or self.nav == .library or self.help or event.pasted) return false;
+        if (self.focus != .entry or self.nav == .learn or self.nav == .settings or self.nav == .library or self.help) return false;
+        if (self.edition_offer) |offered| {
+            self.edition_offer = null;
+            self.notice = "";
+            if (!event.pasted and self.body_links_open and event.key == .text and event.len == 1 and event.bytes[0] == 'O') {
+                try self.openBodyLink(offered);
+                return true;
+            }
+        }
+        if (event.pasted) return false;
         if (event.key == .text and event.len == 1 and event.bytes[0] == 'l') {
             self.body_links_open = !self.body_links_open;
             self.notice = "";
@@ -793,7 +930,7 @@ const State = struct {
                 for (0..@max(1, self.screen.rows -| 12)) |_| _ = self.body_links.move(event.key == .page_down);
                 self.notice = "";
             },
-            .enter => try self.openBodyLink(),
+            .enter => try self.openBodyLink(null),
             .escape => { self.body_links_open = false; self.notice = ""; },
             .tab => { self.body_links_open = false; return false; }, // Existing pane action remains authoritative.
             else => return false,
@@ -842,7 +979,10 @@ const State = struct {
             try line.writer.print("target: {s}", .{link.target});
             try self.putLine(w, 5, 3, sz.cols - 4, line.written(), p.base, .ellipsis);
             line.clearRetainingCapacity();
-            try line.writer.print("{s}; language: {s}; anchor: {s}", .{ @tagName(link.action), if (link.language.len == 0) "current" else link.language, link.fragment orelse "none" });
+            if (self.edition_offer != null)
+                try line.writer.print("Dictionary: {s}", .{self.library_names.items[self.library_selected]})
+            else
+                try line.writer.print("{s}; language: {s}; anchor: {s}", .{ @tagName(link.action), if (link.language.len == 0) "current" else link.language, link.fragment orelse "none" });
             try self.putLine(w, 6, 3, sz.cols - 4, line.written(), p.base, .ellipsis);
             line.clearRetainingCapacity();
             try line.writer.print("Link {d} of {d}", .{ self.body_links.focusedIndex().? + 1, self.body_links.items.items.len });
@@ -1290,6 +1430,11 @@ const State = struct {
             const previous_scroll = self.scroll;
             if (self.pending_heading == null and self.format_width != width and self.disclosures.focused != null) self.jump_disclosure = true;
             self.disclosures.begin();
+            // The offer belongs to the projection that displayed this occurrence.
+            if (self.edition_offer != null) {
+                self.edition_offer = null;
+                self.notice = "";
+            }
             self.body_links.begin(self.a);
             var formatted: std.Io.Writer.Allocating = .init(self.a);
             defer formatted.deinit();
@@ -4238,4 +4383,233 @@ test "TUI Manx English definition link opens the installed Gaelg heading" {
     try std.testing.expectEqual(@as(usize, 0), state.section);
     try std.testing.expectEqualStrings("", state.notice);
     try std.testing.expect(std.mem.indexOf(u8, state.text, "aym") == null);
+}
+
+const PlainEditionLinkTest = struct {
+    fn writeMember(a: std.mem.Allocator, root: []const u8, heading: []const u8, code: []const u8, rows: []const enc.blob_format.RecordInput) !void {
+        const meta = try enc.blob_format.buildLanguageMetadataAlloc(a, code, heading);
+        const bytes = try enc.blob_format.buildAlloc(a, .language, meta, rows);
+        const path = try store.pathAlloc(a, root, .language, heading);
+        try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = path, .data = bytes });
+    }
+
+    fn payload(a: std.mem.Allocator, title: []const u8, heading: []const u8, code: []const u8, spans: []const model.Span) ![]const u8 {
+        return enc.presentation_codec.encodeAlloc(a, .{ .entry = .{ .title = title, .kind = .language,
+            .language = heading, .language_code = code, .sections = &.{.{ .title = heading, .level = 2,
+                .blocks = &.{.{ .kind = .definition, .depth = 1, .spans = spans }} }} } });
+    }
+
+    const Outcome = enum { local, sibling, ambiguous, missing, other_language, external, unavailable, unknown };
+    const Case = struct { origin: []const u8, source: []const u8, target: []const u8, item: usize = 0, outcome: Outcome, choice: enum { open, library, changed_scope, paste } = .open };
+
+    fn follow(root: []const u8, c: Case) !void {
+        const a = std.testing.allocator;
+        const io = std.testing.io;
+        var db = try store.Store.open(io, a, root, .language, c.origin);
+        defer db.deinit();
+        const origin_label = try db.labelAlloc(a);
+        defer a.free(origin_label);
+        var reading = ReadingState.init(a);
+        defer reading.deinit();
+        try reading.load(io, root, origin_label);
+        var state: State = .{ .io = io, .a = a, .db = &db, .label = origin_label, .reading = &reading,
+            .theme = .terminal, .color = false, .details = true, .screen = .{ .cols = 100, .rows = 30 } };
+        defer state.deinit();
+        try state.insert(c.source);
+        try state.openSelected();
+        try state.prepare(63);
+        if (state.body_links.items.items.len == 0) {
+            try HeadingFragmentTest.key(&state, ']');
+            try state.prepare(63);
+        }
+        try HeadingFragmentTest.key(&state, 'l');
+        _ = try state.key(.{ .key = .home });
+        for (0..c.item) |_| _ = try state.key(.{ .key = .down });
+        try std.testing.expectEqualStrings(c.target, state.body_links.current().?.target);
+        _ = try state.key(.{ .key = .enter });
+        switch (c.outcome) {
+            .local, .sibling => {
+                const owner = if (c.outcome == .local) c.origin else "Gaelg";
+                try std.testing.expectEqualStrings(owner, db.heading().?);
+                try std.testing.expectEqualStrings(c.target, state.query[0..state.len]);
+                try std.testing.expectEqualStrings(c.target, try db.titleAt(state.recordIndex(state.selected)));
+                try std.testing.expect(!state.body_links_open and state.focus == .entry);
+                if (c.outcome == .sibling) {
+                    try std.testing.expectEqualStrings("gv", db.metadata().?.code);
+                    var source_reading = ReadingState.init(a);
+                    defer source_reading.deinit();
+                    try source_reading.load(io, root, origin_label);
+                    try std.testing.expectEqualStrings(c.source, source_reading.data.last_title);
+                    try std.testing.expect(!ReadingState.contains(source_reading.data.history, c.target));
+                }
+            },
+            else => {
+                const notice = switch (c.outcome) {
+                    .ambiguous => "O opens edition match. L for other owners.",
+                    .other_language => "Open the target language in Library (L).",
+                    .external => external_notice,
+                    .unknown => "O opens edition match. L for Library.",
+                    .unavailable => "Could not verify the installed language dictionaries.",
+                    .missing => "Linked entry is not installed in this dictionary.",
+                    else => unreachable,
+                };
+                try std.testing.expectEqualStrings(notice, state.notice);
+                try std.testing.expectEqualStrings(c.origin, db.heading().?);
+                try std.testing.expectEqualStrings(c.source, state.query[0..state.len]);
+                try std.testing.expectEqualStrings(c.target, state.body_links.current().?.target);
+                try std.testing.expect(state.body_links_open and state.focus == .entry);
+                try std.testing.expectEqualStrings(c.source, reading.data.last_title);
+                if (c.outcome != .ambiguous and c.outcome != .unknown) {
+                    try HeadingFragmentTest.key(&state, 'O');
+                    try std.testing.expectEqualStrings(c.origin, db.heading().?);
+                    try std.testing.expectEqualStrings(c.source, reading.data.last_title);
+                    return;
+                }
+                try std.testing.expectEqualStrings("Gaelg", state.library_names.items[state.library_selected]);
+                if (c.choice == .library) {
+                    try HeadingFragmentTest.key(&state, 'L');
+                    try std.testing.expectEqual(Page.library, state.nav);
+                    try std.testing.expectEqualStrings("Gaelg", state.library_names.items[state.library_selected]);
+                    _ = try state.key(.{ .key = .enter });
+                    try std.testing.expectEqualStrings("Gaelg", db.heading().?);
+                    try std.testing.expect(state.focus == .search and state.len == 0);
+                    return;
+                }
+                // Ordinary movement cancels the offer, even on returning to the same occurrence.
+                _ = try state.key(.{ .key = .home });
+                try HeadingFragmentTest.key(&state, 'O');
+                try std.testing.expectEqualStrings(c.origin, db.heading().?);
+                try std.testing.expectEqualStrings(c.source, reading.data.last_title);
+                try std.testing.expect(state.body_links_open and state.focus == .entry);
+                _ = try state.key(.{ .key = .enter });
+                try std.testing.expectEqualStrings(notice, state.notice);
+                if (c.choice == .paste) {
+                    _ = try state.key(.{ .key = .text, .bytes = .{ 'O', 0, 0, 0 }, .len = 1, .pasted = true });
+                    try std.testing.expectEqualStrings(c.origin, db.heading().?);
+                    try std.testing.expectEqualStrings(c.source, reading.data.last_title);
+                    try std.testing.expect(state.focus == .search and state.edition_offer == null);
+                    return;
+                }
+                if (c.choice == .changed_scope) {
+                    const seal_path = try std.fs.path.join(a, &.{root, "complete.json"});
+                    defer a.free(seal_path);
+                    const dir = std.Io.Dir.cwd();
+                    try dir.writeFile(io, .{ .sub_path = seal_path, .data = "{\"edition\":\"gvwiktionary\",\"date\":\"20261002\"}" });
+                    try HeadingFragmentTest.key(&state, 'O');
+                    try std.testing.expectEqualStrings("Edition match changed. Press Enter to check.", state.notice);
+                    try std.testing.expectEqualStrings(c.origin, db.heading().?);
+                    try std.testing.expectEqualStrings(c.source, reading.data.last_title);
+                    try std.testing.expect(state.body_links_open and state.focus == .entry);
+                    try dir.writeFile(io, .{ .sub_path = seal_path, .data = "{\"edition\":\"gvwiktionary\",\"date\":\"20261001\"}" });
+                    return;
+                }
+                try HeadingFragmentTest.key(&state, 'O');
+                try std.testing.expectEqualStrings("Gaelg", db.heading().?);
+                try std.testing.expectEqualStrings("gv", db.metadata().?.code);
+                try std.testing.expectEqualStrings(c.target, state.query[0..state.len]);
+                try std.testing.expect(state.nav == .search and state.focus == .entry and !state.body_links_open);
+                const index = state.recordIndex(state.selected);
+                try std.testing.expectEqualStrings(c.target, try db.titleAt(index));
+                try std.testing.expectEqualStrings(c.target, reading.data.last_title);
+                var record = try db.recordAlloc(a, index);
+                defer record.deinit();
+                var doc = (try state.decodeEntry(&record)) orelse return error.TestUnexpectedResult;
+                defer doc.deinit();
+                try std.testing.expectEqualStrings("destination", doc.entry.sections[0].blocks[0].spans[0].text);
+                var source_reading = ReadingState.init(a);
+                defer source_reading.deinit();
+                try source_reading.load(io, root, origin_label);
+                try std.testing.expectEqualStrings(c.source, source_reading.data.last_title);
+                try std.testing.expect(!ReadingState.contains(source_reading.data.history, c.target));
+            },
+        }
+    }
+};
+
+test "terminal plain links open only a unique installed edition title and preserve source language history" {
+    const T = PlainEditionLinkTest;
+    const io = std.testing.io;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const dir = std.Io.Dir.cwd();
+    try dir.createDirPath(io, try std.fs.path.join(a, &.{root, "languages"}));
+    const catalog_path = try std.fs.path.join(a, &.{root, store.catalog.manifest_filename});
+    try dir.writeFile(io, .{ .sub_path = catalog_path, .data = "heading\nGaelg\nVietnamese\nWelsh\n" });
+    const seal = try std.fs.path.join(a, &.{root, "complete.json"});
+    try dir.writeFile(io, .{ .sub_path = seal, .data = "{\"edition\":\"gvwiktionary\",\"date\":\"20261001\"}" });
+    // Exact original Vietnamese and alias members. The other two members below are controlled.
+    const vi_path = try store.pathAlloc(a, root, .language, "Vietnamese");
+    try dir.writeFile(io, .{ .sub_path = vi_path, .data = @embedFile("testdata/manx-plain-links/vietnamese.wikblb") });
+    try dir.writeFile(io, .{ .sub_path = try store.pathAlloc(a, root, .alias, ""), .data = @embedFile("testdata/manx-plain-links/aliases.wikblb") });
+    const gv_titles = [_][]const u8{ "kayt", "local", "moddey", "shared", "ushag" };
+    var gv: [gv_titles.len]enc.blob_format.RecordInput = undefined;
+    for (gv_titles, &gv) |title, *row| row.* = .{ .title = title,
+        .payload = try T.payload(a, title, "Gaelg", "gv", &.{.{ .text = "destination" }}) };
+    try T.writeMember(a, root, "Gaelg", "gv", &gv);
+    const links = [_]model.Span{
+        .{ .kind = .link, .text = "local", .target = "local" },
+        .{ .kind = .link, .text = "shared", .target = "shared" },
+        .{ .kind = .link, .text = "scoped", .target = "moddey", .language = "cy" },
+        .{ .kind = .link, .text = "foreign", .target = "moddey", .language = "gv" },
+        .{ .kind = .link, .text = "legacy fragment", .target = "moddey#absent" },
+        .{ .kind = .link, .text = "separate fragment", .target = "moddey", .target_fragment = "absent" },
+        .{ .kind = .external_link, .text = "website", .target = "https://example.invalid" },
+        .{ .kind = .link, .text = "alias", .target = "Yn Rank" },
+        .{ .kind = .link, .text = "case variant", .target = "Moddey" },
+    };
+    try T.writeMember(a, root, "Welsh", "cy", &.{
+        .{ .title = "Links", .payload = try T.payload(a,"Links","Welsh","cy",&links) },
+        .{ .title = "local", .payload = try T.payload(a,"local","Welsh","cy",&.{.{ .text = "local body" }}) },
+        .{ .title = "shared", .payload = try T.payload(a,"shared","Welsh","cy",&.{.{ .text = "Welsh body" }}) },
+    });
+    for ([_]T.Case{
+        .{ .origin = "Vietnamese", .source = "chim", .target = "ushag", .outcome = .sibling },
+        .{ .origin = "Vietnamese", .source = "chó", .target = "moddey", .outcome = .sibling },
+        .{ .origin = "Vietnamese", .source = "mèo", .target = "kayt", .outcome = .sibling },
+        .{ .origin = "Vietnamese", .source = "cà phê", .target = "caffee", .outcome = .missing },
+        .{ .origin = "Welsh", .source = "Links", .target = "local", .outcome = .local },
+        .{ .origin = "Welsh", .source = "Links", .target = "moddey", .item = 2, .outcome = .missing },
+        .{ .origin = "Welsh", .source = "Links", .target = "moddey", .item = 3, .outcome = .other_language },
+        .{ .origin = "Welsh", .source = "Links", .target = "moddey#absent", .item = 4, .outcome = .missing },
+        .{ .origin = "Welsh", .source = "Links", .target = "moddey", .item = 5, .outcome = .missing },
+        .{ .origin = "Welsh", .source = "Links", .target = "https://example.invalid", .item = 6, .outcome = .external },
+        .{ .origin = "Welsh", .source = "Links", .target = "Yn Rank", .item = 7, .outcome = .local },
+        .{ .origin = "Welsh", .source = "Links", .target = "Moddey", .item = 8, .outcome = .missing },
+    }) |c| try T.follow(root,c);
+    // Add a second physical owner of an actual target, keeping the source member byte-exact.
+    try T.writeMember(a, root, "Welsh", "cy", &.{.{
+        .title = "moddey", .payload = try T.payload(a,"moddey","Welsh","cy",&.{.{ .text = "another owner" }}),
+    }});
+    try T.follow(root,.{ .origin = "Vietnamese", .source = "chó", .target = "moddey", .outcome = .ambiguous });
+    // A missing candidate never builds an unrelated cold XZ title directory.
+    // A viable candidate plus an unknown peer offers a manual choice. A normal
+    // open of that peer builds its directory and makes the same lookup decidable.
+    const welsh = try store.pathAlloc(a, root, .language, "Welsh");
+    try dir.deleteFile(io, welsh);
+    const compressed_path = try std.mem.concat(a, u8, &.{welsh, ".xz"});
+    try dir.writeFile(io, .{ .sub_path = compressed_path, .data = @embedFile("testdata/manx-plain-links/welsh.wikblb.xz") });
+    const cache = try std.fmt.allocPrint(a, "{s}/.dict-cache/{s}.idx", .{std.fs.path.dirname(compressed_path).?,std.fs.path.basename(compressed_path)});
+    try T.follow(root,.{ .origin = "Vietnamese", .source = "cà phê", .target = "caffee", .outcome = .missing });
+    try std.testing.expectError(error.FileNotFound,dir.access(io,cache,.{}));
+    try T.follow(root,.{ .origin = "Vietnamese", .source = "chim", .target = "ushag", .outcome = .unknown });
+    try T.follow(root,.{ .origin = "Vietnamese", .source = "chim", .target = "ushag", .outcome = .unknown, .choice = .changed_scope });
+    try T.follow(root,.{ .origin = "Vietnamese", .source = "chim", .target = "ushag", .outcome = .unknown, .choice = .library });
+    try T.follow(root,.{ .origin = "Vietnamese", .source = "chim", .target = "ushag", .outcome = .unknown, .choice = .paste });
+    try std.testing.expectError(error.FileNotFound,dir.access(io,cache,.{}));
+    {
+        var warmed = try store.Store.open(io, a, root, .language, "Welsh");
+        defer warmed.deinit();
+        try std.testing.expect(warmed.file.cache_saved);
+    }
+    try T.follow(root,.{ .origin = "Vietnamese", .source = "chim", .target = "ushag", .outcome = .sibling });
+    // An unscoped import or conflicting metadata cannot authorize a cross-member choice.
+    try dir.deleteFile(io, seal);
+    try T.follow(root,.{ .origin = "Vietnamese", .source = "chim", .target = "ushag", .outcome = .missing });
+    try dir.writeFile(io, .{ .sub_path = seal, .data = "{\"edition\":\"gvwiktionary\",\"date\":\"20261001\"}" });
+    try dir.writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{root, ".desktop-edition"}), .data = "cywiktionary-20261001\n" });
+    try T.follow(root,.{ .origin = "Vietnamese", .source = "chim", .target = "ushag", .outcome = .unavailable });
 }
