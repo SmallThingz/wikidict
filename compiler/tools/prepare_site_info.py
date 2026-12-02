@@ -39,6 +39,11 @@ CORE_PROFILES = (CORE, '79b81ba96674efc8a803fc956bc501d347d440d2',
                  '6e76237de1cf29c08427d191f110a2c38c2b4cf9',
                  'd1919ec5e4ebd7b0dea1ff6ea1cb4347a9349ca2')
 SCRIBUNTO = 'b109cb6e5866c13871e308859ef78249b1bd3ea2'
+# Abkhazian general/statistics, exact deployment and HTTP observation only.
+AB_STATISTICS_CORE = '1890c5f500f06eb212a67a0588cb36fdbe010f61'
+AB_STATISTICS_SCRIBUNTO = '0d67cf3d21d01c6a1defd4e38848daec1a13fe08'
+AB_STATISTICS = ('20261001', 'b748a3e094785ec9659fd088a246919b3fac1415673f7051257d7090cf93faff')
+AB_STATISTICS_NAMESPACE = '4f8a585c914a34da689ca5dff08fe536d936ab3e1323278d5f56b8e3d261a3ab'
 # This source changed appendNamespaces(), not the queried general, statistics
 # or defaultoptions methods. Keep its actual source bundle and Scribunto ID;
 # it is not a byte-identical CORE_PROFILES entry or a Figure-handler grant.
@@ -190,7 +195,7 @@ def validate_producer_provenance(manifest):
 
 def source_pins(core):
     if core in (WMF6_SITEINFO_CORE, SELECTED_JPEG_CORE, SD_FIGURE_CORE, ID_FIGURE_CORE, FJ_FIGURE_CORE,
-                GD_CHR_STATISTICS_CORE, RW_FIGURE_CORE):
+                GD_CHR_STATISTICS_CORE, RW_FIGURE_CORE, AB_STATISTICS_CORE):
         return {**SOURCE_PINS, 'ApiQuerySiteinfo.php': WMF6_SITEINFO_API_SHA256}
     return SOURCE_PINS
 
@@ -244,6 +249,12 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
             or general.get('lang') != language or not reviewed_source(general.get('git-hash'), profile, wiki)):
         raise ValueError('Site-info edition/language/source mismatch')
     core = general.get('git-hash')
+    if core == AB_STATISTICS_CORE and (
+            wiki != 'abwiktionary' or language != 'ab' or profile != PROFILE
+            or (date, raw_sha) != AB_STATISTICS or set(result) != {'general', 'statistics'}
+            or general.get('server') != '//ab.wiktionary.org'
+            or general.get('generator') != 'MediaWiki 1.48.0-wmf.7'):
+        raise ValueError('Unreviewed Abkhazian site statistics observation')
     if core == GD_CHR_STATISTICS_CORE and profile == PROFILE:
         expected_language, digest, _ = GD_CHR_SITE_STATISTICS[wiki]
         if (language != expected_language or date != '20261001' or raw_sha != digest
@@ -367,11 +378,14 @@ def reviewed_source(core, profile, wiki):
                 and isinstance(wiki, str) and wiki in GD_CHR_SITE_STATISTICS)
             or (core == FJ_FIGURE_CORE and wiki == 'fjwiktionary' and profile == PROFILE)
             or (core == RW_FIGURE_CORE and wiki == 'rwwiktionary' and profile == PROFILE)
+            or (core == AB_STATISTICS_CORE and wiki == 'abwiktionary' and profile == PROFILE)
             or (core == SEPTEMBER_EN_CORE and wiki == 'enwiktionary' and profile in SEPTEMBER_EN_OBSERVATIONS)
             or (profile == FIGURE_PROFILE and file_defaults_observation(core, wiki) is not None))
 
 
 def scribunto_reference(core):
+    if core == AB_STATISTICS_CORE:
+        return AB_STATISTICS_SCRIBUNTO
     if core in (FJ_FIGURE_CORE, GD_CHR_STATISTICS_CORE, RW_FIGURE_CORE):
         return FJ_FIGURE_SCRIBUNTO
     if core in (WMF6_SITEINFO_CORE, SELECTED_JPEG_CORE, SD_FIGURE_CORE, ID_FIGURE_CORE):
@@ -382,6 +396,9 @@ def scribunto_reference(core):
 
 def render(data, config, retrieved, raw_sha):
     result = response(data, config['wiki'], config['content_language'], config['profile'], raw_sha=raw_sha, date=config['date'])
+    if (result['general']['git-hash'] == AB_STATISTICS_CORE
+            and config['namespace_registry_sha256'] != AB_STATISTICS_NAMESPACE):
+        raise ValueError('Unreviewed Abkhazian statistics namespace registry')
     if (result['general']['git-hash'] == GD_CHR_STATISTICS_CORE
             and config['namespace_registry_sha256'] != GD_CHR_SITE_STATISTICS[config['wiki']][2]):
         raise ValueError('Unreviewed site statistics namespace registry')

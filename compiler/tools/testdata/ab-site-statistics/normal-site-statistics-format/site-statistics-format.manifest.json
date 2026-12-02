@@ -1,0 +1,119 @@
+{
+  "artifacts": {
+    "01-01.raw.json": {
+      "bytes": 3515,
+      "sha256": "ee5d01a2c7544669727dd99df844b62f1c259b8a9fba903a8c4505940dfe3d30"
+    },
+    "01-01.receipt.json": {
+      "bytes": 323,
+      "sha256": "a220af433dad8ede499da72541361c36ee0a8250b11767a5fe69cb21cdc5c47b"
+    },
+    "01.request.json": {
+      "bytes": 286,
+      "sha256": "65b9b1829b495d29efe3ea7e5162be5db63eda35021eed1e094f186d80fb928a"
+    },
+    "02-01.raw.json": {
+      "bytes": 309,
+      "sha256": "8b03faf650e4ea13d3841bbc6d183dbfbb1ece2738d1d0d1f15ad8caadda5881"
+    },
+    "02-01.receipt.json": {
+      "bytes": 322,
+      "sha256": "e887928f03d208f89248312d41267c45bcd611320c6c6545e9a23a78feb8a6d7"
+    },
+    "02.request.json": {
+      "bytes": 1515,
+      "sha256": "b28cea3aad6ff50275ce163fbba94722a02e0535469f45897c0510f1fa112cff"
+    },
+    "03-01.raw.json": {
+      "bytes": 3515,
+      "sha256": "557e7b6531c67e2e0fc5dbedb33130c79ca2fb73043ac62d142f26564f228ecf"
+    },
+    "03-01.receipt.json": {
+      "bytes": 323,
+      "sha256": "446b89f9f44a5e31944956d4fa3469222013869fe93128cbb2ebeb2050e11666"
+    },
+    "03.request.json": {
+      "bytes": 286,
+      "sha256": "65b9b1829b495d29efe3ea7e5162be5db63eda35021eed1e094f186d80fb928a"
+    },
+    "capture-evidence-helper.py": {
+      "bytes": 38439,
+      "sha256": "cc8684fd9d0b8e38d4ccf53730cb0863249b2706132c474a2c5c42c0e738d802"
+    },
+    "capture-producer.py": {
+      "bytes": 13154,
+      "sha256": "805ddd929aee2f994e0c78cd8fb7267b0e0baf1edf9f201985d6521821d1eac8"
+    },
+    "date-numbering-helper.py": {
+      "bytes": 30197,
+      "sha256": "4d1ad71b4bca9e6b74428a87f78b91bcce8060c6d6444ab3eaf4134bff343a5f"
+    },
+    "original-site-info.json": {
+      "bytes": 5942,
+      "sha256": "71b3d46b5de8e0b5c4a3a2664415870a94a27f8af590995a567002e339ec3240"
+    },
+    "profile-producer.py": {
+      "bytes": 4079,
+      "sha256": "fc1b3ec40040923636607bd24afa3d3effb7e7845ff47d1881fc3a539ae91d0f"
+    },
+    "requested.json": {
+      "bytes": 427,
+      "sha256": "809712b2334263b2b0989bcbf60ba16a8cf97303cf9e1772118a29a09e8bc57f"
+    },
+    "site-statistics-format.json": {
+      "bytes": 623,
+      "sha256": "67a4b98f290f465856d57a9446e82ceeec95673609bfc9b67f39f02771063c19"
+    }
+  },
+  "configuration": {
+    "content_language": "ab",
+    "date": "20261001",
+    "namespace_registry_sha256": "4f8a585c914a34da689ca5dff08fe536d936ab3e1323278d5f56b8e3d261a3ab",
+    "raw": {
+      "activeusers": "0",
+      "admins": "1",
+      "articles": "0",
+      "edits": "8985",
+      "images": "0",
+      "pages": "248",
+      "users": "652"
+    },
+    "site_info_sha256": "71b3d46b5de8e0b5c4a3a2664415870a94a27f8af590995a567002e339ec3240",
+    "wiki": "abwiktionary"
+  },
+  "content_language": "ab",
+  "cross_request_configuration_atomicity": false,
+  "date": "20261001",
+  "namespace_registry_sha256": "4f8a585c914a34da689ca5dff08fe536d936ab3e1323278d5f56b8e3d261a3ab",
+  "original_site_info": {
+    "bytes": 5942,
+    "path": "/dev/shm/wikidict-parent-ab-whole118/stat-authority/normal-site-info/namespace-siteinfo.raw.json",
+    "sha256": "71b3d46b5de8e0b5c4a3a2664415870a94a27f8af590995a567002e339ec3240"
+  },
+  "output": "site-statistics-format.json",
+  "output_bytes": 623,
+  "output_sha256": "67a4b98f290f465856d57a9446e82ceeec95673609bfc9b67f39f02771063c19",
+  "requests": [
+    {
+      "receipt": "01-01.receipt.json",
+      "request": "01.request.json"
+    },
+    {
+      "receipt": "02-01.receipt.json",
+      "request": "02.request.json"
+    },
+    {
+      "receipt": "03-01.receipt.json",
+      "request": "03.request.json"
+    }
+  ],
+  "retrieved_utc": "2026-12-02T02:25:54.061152+00:00",
+  "schema": "wikidict.site-statistics-format-capture.v1",
+  "server_identity": {
+    "generator": "MediaWiki 1.48.0-wmf.7",
+    "lang": "ab",
+    "wikiid": "abwiktionary"
+  },
+  "temporal_scope": "current-api-formatting-of-pinned-site-info-counts",
+  "wiki": "abwiktionary"
+}

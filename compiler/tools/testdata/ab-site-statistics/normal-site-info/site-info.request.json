@@ -1,0 +1,16 @@
+{
+  "content_language": "ab",
+  "date": "20261001",
+  "namespace_registry_sha256": "4f8a585c914a34da689ca5dff08fe536d936ab3e1323278d5f56b8e3d261a3ab",
+  "profile": "general-and-seven-scribunto-statistics",
+  "query": {
+    "action": "query",
+    "format": "json",
+    "formatversion": "2",
+    "maxlag": "5",
+    "meta": "siteinfo",
+    "siprop": "general|statistics"
+  },
+  "url": "https://ab.wiktionary.org/w/api.php?action=query&format=json&formatversion=2&maxlag=5&meta=siteinfo&siprop=general%7Cstatistics",
+  "wiki": "abwiktionary"
+}

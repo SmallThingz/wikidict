@@ -1,0 +1,28 @@
+# wikidict-namespace-registry-v1
+# wiki	abwiktionary
+# dump-date	20261001
+# content-language	ab
+-2	Амедиа	Media	case-sensitive	0	0	0		compile_only	virtual_namespace	Медиа
+-1	Цастәи	Special	first-letter	0	0	0		compile_only	virtual_namespace	Служебная
+0			case-sensitive	0	1	0		main	dictionary_entries
+1	Ахцәажәара	Talk	case-sensitive	1	0	0		compile_only	discussion_namespace	Обсуждение
+2	Алахәыла	User	first-letter	1	0	0		compile_only	standard_build_input	Иалахә	Участник
+3	Алахәыла ахцәажәара	User talk	first-letter	1	0	0		compile_only	discussion_namespace	Обсуждение участника
+4	Wiktionary	Project	case-sensitive	1	0	0		compile_only	standard_build_input	WT
+5	Wiktionary ахцәажәара	Project talk	case-sensitive	1	0	0		compile_only	discussion_namespace	Wiktionary talk	Обсуждение Wiktionary
+6	Афаил	File	case-sensitive	0	0	0		compile_only	standard_build_input	Image	Изображение	Файл
+7	Афаил ахцәажәара	File talk	case-sensitive	1	0	0		compile_only	discussion_namespace	Image talk	Обсуждение изображения	Обсуждение файла
+8	Амедиавики	MediaWiki	first-letter	1	0	0		compile_only	standard_build_input	MediaWiki
+9	Амедиавики ахцәажәара	MediaWiki talk	first-letter	1	0	0		compile_only	discussion_namespace	Обсуждение MediaWiki
+10	Ашаблон	Template	case-sensitive	1	0	0		compile_only	standard_build_input	Шаблон
+11	Ашаблон ахцәажәара	Template talk	case-sensitive	1	0	0		compile_only	discussion_namespace	Обсуждение шаблона
+12	Ацхыраара	Help	case-sensitive	1	0	0		compile_only	standard_build_input	Справка
+13	Ацхыраара ахцәажәара	Help talk	case-sensitive	1	0	0		compile_only	discussion_namespace	Обсуждение справки
+14	Акатегориа	Category	case-sensitive	0	0	0		compile_only	standard_build_input	Категория
+15	Акатегориа ахцәажәара	Category talk	case-sensitive	1	0	0		compile_only	discussion_namespace	Обсуждение категории
+710	TimedText	TimedText	case-sensitive	0	0	0		compile_only	ancillary_site_input
+711	TimedText talk	TimedText talk	case-sensitive	0	0	0		compile_only	discussion_namespace
+828	Амодуль	Module	case-sensitive	1	0	0		compile_only	standard_build_input	Амодул
+829	Амодуль ахцәажәара	Module talk	case-sensitive	1	0	0		compile_only	discussion_namespace	Амодул ахцәажәара
+1728	Event	Event	case-sensitive	1	0	0		compile_only	ancillary_site_input
+1729	Event talk	Event talk	case-sensitive	1	0	0		compile_only	discussion_namespace
