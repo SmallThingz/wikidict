@@ -3668,6 +3668,8 @@ pub fn entryTextWithDetailsProjected(w: *std.Io.Writer, entry: model.Entry, colo
                 try captions.emitSection(w, section, color, projection);
         }
     } else {
+        var emitted_section_titles: std.AutoHashMapUnmanaged(usize, void) = .empty;
+        defer emitted_section_titles.deinit(caption_arena.allocator());
         for (organization.lexemes, 0..) |lexeme, l| {
             var seen = false;
             for (organization.lexemes[0..l]) |previous| if (std.mem.eql(u8, previous.kind, lexeme.kind) and std.mem.eql(u8, previous.language, lexeme.language)) {
@@ -3720,6 +3722,17 @@ pub fn entryTextWithDetailsProjected(w: *std.Io.Writer, entry: model.Entry, colo
                     }
                     if (color) try w.writeAll("\x1b[0m");
                     try w.writeByte('\n');
+                }
+                // The group label describes the lexeme. Its section can also have
+                // an authored title, even when the heading has no rich spans.
+                if (details and section.level > 0 and section.title.len != 0 and
+                    !std.mem.eql(u8, section.title, part.kind) and
+                    !(per_part_headers and (companion != null or section.heading_style != null)))
+                {
+                    const seen_title = try emitted_section_titles.getOrPut(caption_arena.allocator(), part.section);
+                    if (!seen_title.found_existing) {
+                        _ = try sectionHeadingTextProjected(w, section, color, projection, "", "");
+                    }
                 }
                 if (details) if (part.etymology) |e| {
                     try w.writeAll("  [");
@@ -4900,6 +4913,39 @@ test "organized rich homonyms preserve each target heading and shifted sense ind
         try json(&out.writer, .{ .operation = .search, .query = "cat", .kind = .language, .language = "English", .record_count = 1, .total_matches = 1, .entries = &.{entry} });
         try std.testing.expect(std.mem.indexOf(u8, out.written(), "NounTargetA") != null);
         if (parts == 2) try std.testing.expect(std.mem.indexOf(u8, out.written(), "NounTargetB") != null);
+    }
+}
+
+test "detailed text retains the plain section title of both Manx karr nouns" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const codec = @import("blob_encoder").presentation_codec;
+    const cases = .{
+        .{ "br", "Breton", @embedFile("testdata/manx-karr-br.dpr"), "cairt", "gleashtan" },
+        .{ "kw", "Cornish", @embedFile("testdata/manx-karr-kw.dpr"), "gleashtan", "ciart" },
+    };
+    inline for (cases) |case| {
+        const doc = try codec.decodeAlloc(a, case[2], "karr", .language, .{ .code = case[0], .heading = case[1] });
+        const entry = doc.entry;
+        const part = entry.organization.lexemes[0];
+        try std.testing.expectEqualStrings("Noun", part.kind);
+        try std.testing.expectEqualStrings("Ennymockle", entry.sections[part.section].title);
+        for ([_]bool{ false, true }) |details| {
+            var text: std.Io.Writer.Allocating = .init(a);
+            defer text.deinit();
+            try entryTextWithDetails(&text.writer, entry, false, details);
+            const bytes = text.written();
+            try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, bytes, "\nNoun\n"));
+            try std.testing.expectEqual(@as(usize, @intFromBool(details)), std.mem.count(u8, bytes, "\nEnnymockle\n"));
+            const first = std.mem.indexOf(u8, bytes, "1. " ++ case[3]) orelse return error.TestExpectedEqual;
+            const second = std.mem.indexOf(u8, bytes, "2. " ++ case[4]) orelse return error.TestExpectedEqual;
+            try std.testing.expect(first < second);
+            if (details) {
+                const heading = std.mem.indexOf(u8, bytes, "\nEnnymockle\n") orelse return error.TestExpectedEqual;
+                try std.testing.expect(heading < first);
+            }
+        }
     }
 }
 
