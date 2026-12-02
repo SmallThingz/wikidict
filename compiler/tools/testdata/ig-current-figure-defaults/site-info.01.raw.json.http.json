@@ -1,0 +1,13 @@
+{
+  "bytes": 11015,
+  "content_length": null,
+  "final_url": "https://ig.wiktionary.org/w/api.php?action=query&meta=siteinfo&siprop=general%7Cstatistics%7Cdefaultoptions&format=json&formatversion=2&maxlag=5",
+  "headers": {
+    "Content-Type": "application/json; charset=utf-8",
+    "Date": "Wed, 02 Dec 2026 06:49:35 GMT"
+  },
+  "retrieved_utc": "2026-12-02T06:49:35.416606+00:00",
+  "sha256": "93ec51f8737772be446b9cc8a9c1a55f540ae0b30e9fd325db311ecc5e3586c5",
+  "status": 200,
+  "url": "https://ig.wiktionary.org/w/api.php?action=query&meta=siteinfo&siprop=general%7Cstatistics%7Cdefaultoptions&format=json&formatversion=2&maxlag=5"
+}
