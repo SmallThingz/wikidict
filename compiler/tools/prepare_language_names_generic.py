@@ -196,8 +196,36 @@ TT_PROFILES = {
 TT_CORES = tuple(row[0] for row in TT_PROFILES.values())
 TT_NAMESPACE_SHA256 = '3fc3fced067d56b1189b30365748b7282d5e773c11b8bfe2a6ae6ae421388de0'
 
+GV_CORE = '6f6f13ea53ad573e23fd4b1bad51773039f18b5a'
+GV_SOURCE_PROFILE = 'cldr-a37b-gv-core6f6f13-v1'
+GV_NAMESPACE_SHA256 = '0108c61ae876d73ab9ae01a63e448f83441eb9ed595b536c038726dae00bd464'
+# Content language plus all explicit #language display arguments in the dated index.
+GV_DISPLAYS = ('ar', 'de', 'en', 'eo', 'es', 'fr', 'gv', 'he', 'hi', 'it', 'ru', 'zh')
+GV_ABSENT_LOCALES = ('zh', 'zh-cn', 'zh-hk', 'zh-tw')
+GV_LOCALE_PINS = {
+    'cldr-ar.json': 'cde1f611e056c6ec152186b33f395662332508d79547595d2aee23f14827a116',
+    'cldr-de.json': '7b8acca7b31cf3f3384a706f0691104467b3cd655875580d5df6905f5b6a0209',
+    'cldr-eo.json': '89106906e057915089cccbf3ca01fd8559222cefbb1444e49fe8855ceb1bdd5b',
+    'cldr-es.json': '3462b5a9ac2f229bfdd13a1c0f17a7bcd25740e58fcc2452caf4995b973a1ab6',
+    'cldr-fr.json': 'cb26dda6819e621a11cd70bcfc616baff8822d339ac400a8f3213f46b2ce24ea',
+    'cldr-gv.json': '3a91598c3a3e915038a7a60028eaa1bf6367cc83670d2588204e1c9d66d8f70a',
+    'cldr-he.json': 'd29321c663710f21039c0990a7981742f0f137d0285ebcf4d5f0f023140c20a5',
+    'cldr-hi.json': '284800d0b3185f9e81262597f9ebd528b232e1562b331b876908dadb6a38c768',
+    'cldr-it.json': '4cb2be6686c956a30bae9c33cc3d82cc9daa3e8c6677450651ca210dbe8ad579',
+    'cldr-ru.json': '843b4f93600c0a448b252e64b98756c069e8559025d65e7e6f9290ec9461682b',
+    'cldr-zh-hans.json': '89e865a3a03e487d35b5803dfb49ebff9d059b4fdb0f5e6d7a9df21f0dddd9c6',
+    'cldr-zh-hant.json': '2ee0c90191153410617cb2760992a438beebb6eb5c21258b019ba73b24061691',
+}
+DEPLOYED_EXTENSION_PROFILES = (*GD_CHR_PROFILES, GV_SOURCE_PROFILE)
+
 
 def explicit_source_profile(profile):
+    if profile == GV_SOURCE_PROFILE:
+        locales = tuple(name[5:-5] for name in GV_LOCALE_PINS)
+        paths = {name: 'i18n/LanguageNames/' + name[5:] for name in GV_LOCALE_PINS}
+        return (GV_CORE, list(GV_DISPLAYS), GD_CHR_CLDR_COMMIT, ('en', *locales),
+                {**GD_CHR_SOURCE_PINS, **GV_LOCALE_PINS},
+                {**ENGLISH_SOURCE_PATHS, 'cldr-commit.json': None, **paths})
     if profile in TT_PROFILES:
         return TT_PROFILES[profile][0], ['en', 'tt'], FJ_CLDR_COMMIT, ('en', 'tt', 'ru'), TT_SOURCE_PINS, TT_SOURCE_PATHS
     if profile in GD_CHR_PROFILES:
@@ -219,10 +247,14 @@ def explicit_source_profile(profile):
 def name_source_config(config):
     fields = {'name_source_profile', 'name_source_profile_scope'} & set(config)
     if not fields:
-        if config.get('core') in (ENGLISH_CORE, FJ_CORE, GD_CHR_CORE, *TT_CORES):
+        if config.get('core') in (ENGLISH_CORE, FJ_CORE, GD_CHR_CORE, GV_CORE, *TT_CORES):
             raise ValueError('Reviewed current core requires its explicit language-name source profile')
         return None
     core, languages, *_ = explicit_source_profile(config.get('name_source_profile'))
+    if config.get('name_source_profile') == GV_SOURCE_PROFILE and (
+            config.get('wiki'), config.get('date'), config.get('content_language'),
+            config.get('namespace_registry_sha256')) != ('gvwiktionary', '20261001', 'gv', GV_NAMESPACE_SHA256):
+        raise ValueError('Manx language-name source profile requires its edition, date and namespace')
     if config.get('name_source_profile') in TT_PROFILES and (
             config.get('wiki'), config.get('date'), config.get('content_language'),
             config.get('namespace_registry_sha256')) != ('ttwiktionary', '20261001', 'tt', TT_NAMESPACE_SHA256):
@@ -250,7 +282,7 @@ def explicit_source_tables(root, prefix, sources, profile):
     tree = evidence.decode(sources['cldr-tree.json'])
     fj_or_tt = profile == FJ_SOURCE_PROFILE or profile in TT_PROFILES
     expected_tree = FJ_CLDR_TREE if fj_or_tt else commit
-    if profile in GD_CHR_PROFILES:
+    if profile in DEPLOYED_EXTENSION_PROFILES:
         expected_tree = GD_CHR_CLDR_TREE
         commit_record = evidence.decode(sources['cldr-commit.json'])
         if (commit_record.get('sha') != commit
@@ -265,8 +297,10 @@ def explicit_source_tables(root, prefix, sources, profile):
             or not isinstance(tree.get('tree'), list)):
         raise ValueError('Incomplete reviewed CLDR source tree')
     absent_locale = 'tt-cyrl' if profile in TT_PROFILES else 'fj'
-    if fj_or_tt and any(row.get('path') == f'i18n/LanguageNames/{absent_locale}.json' for row in tree['tree']):
-        raise ValueError(f'{absent_locale.upper()} CLDR locale absence not established')
+    absent_locales = GV_ABSENT_LOCALES if profile == GV_SOURCE_PROFILE else ((absent_locale,) if fj_or_tt else ())
+    for locale in absent_locales:
+        if any(row.get('path') == f'i18n/LanguageNames/{locale}.json' for row in tree['tree']):
+            raise ValueError(f'{locale.upper()} CLDR locale absence not established')
     blobs = {row['path']: row for row in tree['tree'] if row.get('type') == 'blob'}
     raw = evidence.small(root / (prefix + CLDR_RECEIPTS), MAX_MANIFEST)
     record = evidence.decode(raw)
@@ -285,7 +319,7 @@ def explicit_source_tables(root, prefix, sources, profile):
                if path else f'https://api.github.com/repos/wikimedia/mediawiki-extensions-cldr/git/trees/{expected_tree}?recursive=1')
         if name == 'cldr-commit.json' and fj_or_tt:
             url = FJ_CLDR_COMMIT_URL
-        if name == 'cldr-commit.json' and profile in GD_CHR_PROFILES:
+        if name == 'cldr-commit.json' and profile in DEPLOYED_EXTENSION_PROFILES:
             url = f'https://api.github.com/repos/wikimedia/mediawiki-extensions-cldr/git/commits/{commit}'
         body = sources[name]
         if (row.get('source_path') != path or row.get('url') != url or row.get('status') != 200
@@ -315,14 +349,14 @@ def explicit_source_tables(root, prefix, sources, profile):
                 raise ValueError('Invalid complete CLDR name row')
             table[language] = value
         tables[locale] = table
-    if fj_or_tt:
+    for locale in absent_locales:
         # Complete pinned tree proves no locale file; loadLanguage returns [].
-        tables[absent_locale] = {}
+        tables[locale] = {}
     return tables
 
 
 def core_revision(value):
-    if not isinstance(value, str) or value not in (*CORE_TREE_SHA256, CURRENT_CORE, ENGLISH_CORE, FJ_CORE, GD_CHR_CORE, *TT_CORES):
+    if not isinstance(value, str) or value not in (*CORE_TREE_SHA256, CURRENT_CORE, ENGLISH_CORE, FJ_CORE, GD_CHR_CORE, GV_CORE, *TT_CORES):
         raise ValueError('Unreviewed core source revision')
     return value
 
@@ -354,6 +388,11 @@ def namespace_identity(raw, wiki, date):
 def primary_contract(root, prefix='', core=CORE, name_source_profile=None):
     core = core_revision(core)
     pins = SOURCE_PINS if core not in (CURRENT_CORE, ENGLISH_CORE, FJ_CORE, *TT_CORES) else {**SOURCE_PINS, **CURRENT_CORE_OVERRIDES}
+    if core == GV_CORE:
+        if name_source_profile != GV_SOURCE_PROFILE:
+            raise ValueError('Reviewed Manx core requires its explicit language-name source profile')
+        # All seven source bytes matched independently at this deployment revision.
+        pins = {**SOURCE_PINS, **GD_CHR_CORE_PINS}
     if core == GD_CHR_CORE:
         if name_source_profile not in GD_CHR_PROFILES:
             raise ValueError('Reviewed GD/CHR core requires its explicit language-name source profile')
@@ -379,7 +418,7 @@ def primary_contract(root, prefix='', core=CORE, name_source_profile=None):
         if evidence.digest(raw) != digest:
             raise ValueError('Unreviewed primary source: ' + name)
         sources[name] = raw
-    if core in (CURRENT_CORE, ENGLISH_CORE, FJ_CORE, GD_CHR_CORE, *TT_CORES):
+    if core in (CURRENT_CORE, ENGLISH_CORE, FJ_CORE, GD_CHR_CORE, GV_CORE, *TT_CORES):
         raw = evidence.small(root / (prefix + CORE_RECEIPTS), MAX_MANIFEST)
         record = evidence.decode(raw)
         source_paths = CORE_SOURCE_PATHS
@@ -414,7 +453,7 @@ def primary_contract(root, prefix='', core=CORE, name_source_profile=None):
                 raise ValueError('Reviewed core source receipt differs')
             found.add(name)
         sources[CORE_RECEIPTS] = raw
-    if name_source_profile in GD_CHR_PROFILES:
+    if name_source_profile in DEPLOYED_EXTENSION_PROFILES:
         raw = evidence.small(root / (prefix + SCRIBUNTO_RECEIPTS), MAX_MANIFEST)
         record = evidence.decode(raw)
         rows = record.get('sources') if isinstance(record, dict) else None
@@ -600,7 +639,7 @@ def direction_provenance(derived):
 def request_query(display, include_dir, continuation, source_profile=None):
     return {'action': 'query', 'format': 'json', 'formatversion': '2',
             'meta': 'siteinfo|languageinfo',
-            'siprop': 'general|languages|extensions' if source_profile in GD_CHR_PROFILES else 'general|languages',
+            'siprop': 'general|languages|extensions' if source_profile in DEPLOYED_EXTENSION_PROFILES else 'general|languages',
             'siinlanguagecode': display, 'uselang': display, 'licode': '*',
             'liprop': 'code|name|dir|fallbacks' if include_dir else 'code|name', 'maxlag': '5', **continuation}
 
@@ -618,6 +657,9 @@ def parse_response(data, wiki, content_language, include_dir, core=CORE, source_
         name_source_config({'wiki': wiki, 'content_language': content_language, 'core': core,
                             'languages': [content_language], 'name_source_profile': source_profile,
                             'name_source_profile_scope': NAME_SOURCE_SCOPE})
+    if core == GV_CORE and (source_profile, wiki, content_language) != (GV_SOURCE_PROFILE, 'gvwiktionary', 'gv'):
+        raise ValueError('API Manx language-name source contract mismatch')
+    if core in (GV_CORE, GD_CHR_CORE):
         extensions = query.get('extensions')
         expected = {'Scribunto': GD_CHR_SCRIBUNTO_COMMIT, 'cldr': GD_CHR_CLDR_COMMIT}
         if not isinstance(extensions, list) or any(not isinstance(row, dict) for row in extensions):
@@ -1277,9 +1319,9 @@ def main():
     for name in ('namespace-registry', 'primary-sources', 'output'):
         collect.add_argument('--' + name, required=True, type=Path)
     collect.add_argument('--languages', nargs='+', default=[])
-    collect.add_argument('--core', choices=sorted((*CORE_TREE_SHA256, CURRENT_CORE, ENGLISH_CORE, FJ_CORE, GD_CHR_CORE, *TT_CORES)), default=CORE,
+    collect.add_argument('--core', choices=sorted((*CORE_TREE_SHA256, CURRENT_CORE, ENGLISH_CORE, FJ_CORE, GD_CHR_CORE, GV_CORE, *TT_CORES)), default=CORE,
                          help='Exact reviewed API core revision for this complete capture')
-    collect.add_argument('--name-source-profile', choices=[ITALIAN_SOURCE_PROFILE, ENGLISH_SOURCE_PROFILE, FJ_SOURCE_PROFILE, *GD_CHR_PROFILES, *TT_PROFILES])
+    collect.add_argument('--name-source-profile', choices=[ITALIAN_SOURCE_PROFILE, ENGLISH_SOURCE_PROFILE, FJ_SOURCE_PROFILE, *DEPLOYED_EXTENSION_PROFILES, *TT_PROFILES])
     collect.add_argument('--extra-direction-codes', nargs='+', default=[])
     collect.add_argument('--direction-primary-sources', type=Path)
     collect.add_argument('--delay', type=float, default=1)
