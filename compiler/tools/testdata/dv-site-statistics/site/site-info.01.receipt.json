@@ -1,0 +1,15 @@
+{
+  "accepted": false,
+  "ended_utc": "2026-12-02T04:17:53.881724+00:00",
+  "error": "Site-info edition/language/source mismatch",
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "date": "Wed, 02 Dec 2026 04:17:53 GMT"
+  },
+  "request": "site-info.request.json",
+  "response": "site-info.01.raw.json",
+  "response_bytes": 3585,
+  "response_sha256": "9df2df5e4410dde87bab3767fcd64194a90e782ef505abfb1f64a7cc4a5309a8",
+  "started_utc": "2026-12-02T04:17:53.167975+00:00",
+  "status": 200
+}

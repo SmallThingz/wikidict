@@ -44,6 +44,11 @@ AB_STATISTICS_CORE = '1890c5f500f06eb212a67a0588cb36fdbe010f61'
 AB_STATISTICS_SCRIBUNTO = '0d67cf3d21d01c6a1defd4e38848daec1a13fe08'
 AB_STATISTICS = ('20261001', 'b748a3e094785ec9659fd088a246919b3fac1415673f7051257d7090cf93faff')
 AB_STATISTICS_NAMESPACE = '4f8a585c914a34da689ca5dff08fe536d936ab3e1323278d5f56b8e3d261a3ab'
+# Divehi general/statistics from one exact retained f74 observation.
+DV_STATISTICS_CORE = 'f74cd9c2a46b176e91f3d374c5860a1cc7942974'
+DV_STATISTICS_SCRIBUNTO = '950d27e5449c1197a4728ec7984441a2ec9cd0d8'
+DV_STATISTICS = ('20261001', '9df2df5e4410dde87bab3767fcd64194a90e782ef505abfb1f64a7cc4a5309a8')
+DV_STATISTICS_NAMESPACE = '205dc3bcccdc8cb2a040af07ecc995bd809161555c70efe72c00caf855b62d3a'
 # This source changed appendNamespaces(), not the queried general, statistics
 # or defaultoptions methods. Keep its actual source bundle and Scribunto ID;
 # it is not a byte-identical CORE_PROFILES entry or a Figure-handler grant.
@@ -195,7 +200,7 @@ def validate_producer_provenance(manifest):
 
 def source_pins(core):
     if core in (WMF6_SITEINFO_CORE, SELECTED_JPEG_CORE, SD_FIGURE_CORE, ID_FIGURE_CORE, FJ_FIGURE_CORE,
-                GD_CHR_STATISTICS_CORE, RW_FIGURE_CORE, AB_STATISTICS_CORE):
+                GD_CHR_STATISTICS_CORE, RW_FIGURE_CORE, AB_STATISTICS_CORE, DV_STATISTICS_CORE):
         return {**SOURCE_PINS, 'ApiQuerySiteinfo.php': WMF6_SITEINFO_API_SHA256}
     return SOURCE_PINS
 
@@ -255,6 +260,12 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
             or general.get('server') != '//ab.wiktionary.org'
             or general.get('generator') != 'MediaWiki 1.48.0-wmf.7'):
         raise ValueError('Unreviewed Abkhazian site statistics observation')
+    if core == DV_STATISTICS_CORE and (
+            wiki != 'dvwiktionary' or language != 'dv' or profile != PROFILE
+            or (date, raw_sha) != DV_STATISTICS or set(result) != {'general', 'statistics'}
+            or general.get('server') != '//dv.wiktionary.org' or general.get('rtl') is not True
+            or general.get('case') != 'case-sensitive' or general.get('generator') != 'MediaWiki 1.48.0-wmf.6'):
+        raise ValueError('Unreviewed Divehi site statistics observation')
     if core == GD_CHR_STATISTICS_CORE and profile == PROFILE:
         expected_language, digest, _ = GD_CHR_SITE_STATISTICS[wiki]
         if (language != expected_language or date != '20261001' or raw_sha != digest
@@ -379,6 +390,7 @@ def reviewed_source(core, profile, wiki):
             or (core == FJ_FIGURE_CORE and wiki == 'fjwiktionary' and profile == PROFILE)
             or (core == RW_FIGURE_CORE and wiki == 'rwwiktionary' and profile == PROFILE)
             or (core == AB_STATISTICS_CORE and wiki == 'abwiktionary' and profile == PROFILE)
+            or (core == DV_STATISTICS_CORE and wiki == 'dvwiktionary' and profile == PROFILE)
             or (core == SEPTEMBER_EN_CORE and wiki == 'enwiktionary' and profile in SEPTEMBER_EN_OBSERVATIONS)
             or (profile == FIGURE_PROFILE and file_defaults_observation(core, wiki) is not None))
 
@@ -386,6 +398,8 @@ def reviewed_source(core, profile, wiki):
 def scribunto_reference(core):
     if core == AB_STATISTICS_CORE:
         return AB_STATISTICS_SCRIBUNTO
+    if core == DV_STATISTICS_CORE:
+        return DV_STATISTICS_SCRIBUNTO
     if core in (FJ_FIGURE_CORE, GD_CHR_STATISTICS_CORE, RW_FIGURE_CORE):
         return FJ_FIGURE_SCRIBUNTO
     if core in (WMF6_SITEINFO_CORE, SELECTED_JPEG_CORE, SD_FIGURE_CORE, ID_FIGURE_CORE):
@@ -399,6 +413,9 @@ def render(data, config, retrieved, raw_sha):
     if (result['general']['git-hash'] == AB_STATISTICS_CORE
             and config['namespace_registry_sha256'] != AB_STATISTICS_NAMESPACE):
         raise ValueError('Unreviewed Abkhazian statistics namespace registry')
+    if (result['general']['git-hash'] == DV_STATISTICS_CORE
+            and config['namespace_registry_sha256'] != DV_STATISTICS_NAMESPACE):
+        raise ValueError('Unreviewed Divehi statistics namespace registry')
     if (result['general']['git-hash'] == GD_CHR_STATISTICS_CORE
             and config['namespace_registry_sha256'] != GD_CHR_SITE_STATISTICS[config['wiki']][2]):
         raise ValueError('Unreviewed site statistics namespace registry')
@@ -699,7 +716,8 @@ def validate_snapshot(path, wiki=None, date=None, *, file_defaults=False):
         raise ValueError('Figure defaults are scoped to the separate Writer defaults input')
     defaults_only = (file_defaults_observation(manifest['core'], manifest['wiki'], manifest['profile']) is not None
                      or (manifest['core'] == SEPTEMBER_EN_CORE and manifest['profile'] == FIGURE_PROFILE))
-    if file_defaults and manifest['core'] == GD_CHR_STATISTICS_CORE and manifest['profile'] == PROFILE:
+    if (file_defaults and manifest['core'] in (GD_CHR_STATISTICS_CORE, DV_STATISTICS_CORE)
+            and manifest['profile'] == PROFILE):
         raise ValueError('Site statistics do not contain file defaults')
     if file_defaults and manifest['core'] == FJ_FIGURE_CORE and manifest['profile'] != FIGURE_PROFILE:
         raise ValueError('Fijian file defaults require their own same-response observation')

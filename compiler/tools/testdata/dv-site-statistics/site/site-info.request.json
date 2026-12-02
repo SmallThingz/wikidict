@@ -1,0 +1,16 @@
+{
+  "content_language": "dv",
+  "date": "20261001",
+  "namespace_registry_sha256": "205dc3bcccdc8cb2a040af07ecc995bd809161555c70efe72c00caf855b62d3a",
+  "profile": "general-and-seven-scribunto-statistics",
+  "query": {
+    "action": "query",
+    "format": "json",
+    "formatversion": "2",
+    "maxlag": "5",
+    "meta": "siteinfo",
+    "siprop": "general|statistics"
+  },
+  "url": "https://dv.wiktionary.org/w/api.php?action=query&format=json&formatversion=2&maxlag=5&meta=siteinfo&siprop=general%7Cstatistics",
+  "wiki": "dvwiktionary"
+}

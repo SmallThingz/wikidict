@@ -1,0 +1,69 @@
+{
+  "accepted_receipt": "site-info.01.receipt.json",
+  "artifacts": {
+    "namespace-siteinfo.raw.json": {
+      "sha256": "75dcb24c1f778648290f4e7c4676ad0de30ada53537dff4358189da51582d90c",
+      "size": 5806
+    },
+    "site-info.01.raw.json": {
+      "sha256": "9df2df5e4410dde87bab3767fcd64194a90e782ef505abfb1f64a7cc4a5309a8",
+      "size": 3585
+    },
+    "site-info.01.receipt.json": {
+      "sha256": "8956d76b570636ef0adecafcb3c2fc0152ff1c749597db76fbbad9f141cc274f",
+      "size": 514
+    },
+    "site-info.failure.json": {
+      "sha256": "05e2e45fdf588fd8555c9a09bf000c55be1026b5d6738c714a2c906c4db6cf95",
+      "size": 111
+    },
+    "site-info.namespace-registry.tsv": {
+      "sha256": "205dc3bcccdc8cb2a040af07ecc995bd809161555c70efe72c00caf855b62d3a",
+      "size": 2375
+    },
+    "site-info.request.json": {
+      "sha256": "81be7e6b050e16b1bd384145bf09e3390db5150c95c3e781c8ac9d08c6610a4a",
+      "size": 540
+    },
+    "site-info.source-ApiQuerySiteinfo.php": {
+      "sha256": "c940c5a88f83d8c18e2844ff5886095c34c8f9b5dc6db657e1963b1d9723d38f",
+      "size": 38363
+    },
+    "site-info.source-SiteLibrary.php": {
+      "sha256": "564db2fbec6c5e9bb46e02eccf1d1b9cde9fac7f5e02efaccf185b2f7c69e60d",
+      "size": 8754
+    },
+    "site-info.source-mw.site.lua": {
+      "sha256": "97555f7f9c575fd098f78a72ad590ef753b7389c5715d521168635c63dabbab8",
+      "size": 2520
+    }
+  },
+  "content_language": "dv",
+  "core": "f74cd9c2a46b176e91f3d374c5860a1cc7942974",
+  "date": "20261001",
+  "dependency_sha256": {
+    "download_wiktionaries.py": "8eb9944358350ad5d2b344b93a86ac04c151189714080981e299d790c99730b5",
+    "namespace_registry_snapshot.py": "31986aee35996a443f9d56c1b618d878030f832638aabb51bfd3cdc41addd5ef",
+    "prepare_file_metadata.py": "cc8684fd9d0b8e38d4ccf53730cb0863249b2706132c474a2c5c42c0e738d802",
+    "site_info_snapshot.py": "fe32b8bb73482cec6d71cd63d222257b8bd5113f59ed25d05e48e1dfec9dffba"
+  },
+  "dump_date": null,
+  "generator_sha256": "eeb348c5cfbfd3a46fd219f6849ccc780c7d0876efc4f9ef83ee0c8a9ca36783",
+  "namespace_registry_sha256": "205dc3bcccdc8cb2a040af07ecc995bd809161555c70efe72c00caf855b62d3a",
+  "output_bytes": 5806,
+  "output_sha256": "75dcb24c1f778648290f4e7c4676ad0de30ada53537dff4358189da51582d90c",
+  "profile": "general-and-seven-scribunto-statistics",
+  "retrieved_utc": "2026-12-02T04:17:53.881724+00:00",
+  "revalidation": {
+    "failure_sha256": "05e2e45fdf588fd8555c9a09bf000c55be1026b5d6738c714a2c906c4db6cf95",
+    "kind": "retained-source-profile-refusal",
+    "receipt_sha256": "8956d76b570636ef0adecafcb3c2fc0152ff1c749597db76fbbad9f141cc274f",
+    "reviewed_utc": "2026-12-02T04:19:08.496699+00:00"
+  },
+  "schema": "wikidict.site-info-capture.v2",
+  "scribunto": "950d27e5449c1197a4728ec7984441a2ec9cd0d8",
+  "source_url": "https://dv.wiktionary.org/w/api.php?action=query&format=json&formatversion=2&maxlag=5&meta=siteinfo&siprop=general%7Cstatistics",
+  "started_utc": "2026-12-02T04:17:53.167975+00:00",
+  "temporal_scope": "current-api-observation",
+  "wiki": "dvwiktionary"
+}

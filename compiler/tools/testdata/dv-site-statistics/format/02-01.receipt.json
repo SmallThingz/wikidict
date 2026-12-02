@@ -1,0 +1,10 @@
+{
+  "accepted": true,
+  "ended_utc": "2026-12-02T04:19:10.128274+00:00",
+  "request": "02.request.json",
+  "response": "02-01.raw.json",
+  "response_bytes": 320,
+  "response_sha256": "23af2423fb0b343dd829d462c80359383a207c79ce0ab810ce8bc048584975c5",
+  "started_utc": "2026-12-02T04:19:09.967516+00:00",
+  "status": 200
+}
