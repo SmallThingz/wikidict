@@ -34307,6 +34307,55 @@ private slots:
         QVERIFY(textIsVisible(window.reading_, QStringLiteral("Reference content.")));
     }
 
+    void numberedSensesOwnTheirUnorderedQuotationLists() {
+        MainWindow window{QString()};
+        QTRY_VERIFY_WITH_TIMEOUT(!window.loading_, 30000);
+        const auto row = [](QString kind, QString path, QString number, QString text, QString target = {}) {
+            QJsonObject span{{"kind", target.isEmpty() ? "text" : "link"}, {"text", text},
+                             {"target", target}, {"trail", ""}};
+            return QJsonObject{{"kind", kind}, {"list_path", path}, {"number", number},
+                               {"depth", int(path.size())}, {"spans", QJsonArray{span}}};
+        };
+        const QJsonArray rows{
+            row("quotation", "#*", "", "Unattached quote"),
+            row("definition", "#", "3", "Third definition"),
+            row("quotation", "#*", "", "First quotation", "Samuel"),
+            row("quotation", "#*", "", "Second quotation"),
+            row("definition", "#", "4", "Fourth definition"),
+            row("example", "#:", "", "Example beside sense"),
+            row("quotation", "#*:", "", "Indented continuation"),
+            row("definition", "#", "3.1", "Compound label")
+        };
+        QVERIFY(composeReadingBlocks(window, rows));
+        const auto *doc = window.reading_->document();
+        const auto owner = doc->find("Third definition").block();
+        const auto next = doc->find("Fourth definition").block();
+        const auto first = doc->find("First quotation").block();
+        const auto second = doc->find("Second quotation").block();
+        QVERIFY(owner.isValid() && next.isValid() && first.isValid() && second.isValid());
+        auto *ordered = owner.textList();
+        auto *unordered = first.textList();
+        QVERIFY(ordered && unordered && ordered != unordered);
+        QCOMPARE(ordered, next.textList());
+        QCOMPARE(ordered->format().style(), QTextListFormat::ListDecimal);
+        QCOMPARE(ordered->itemText(owner), QStringLiteral("3."));
+        QCOMPARE(ordered->itemText(next), QStringLiteral("4."));
+        QCOMPARE(ordered->count(), 2);
+        QCOMPARE(unordered, second.textList());
+        QVERIFY(unordered->format().style() == QTextListFormat::ListCircle ||
+                unordered->format().style() == QTextListFormat::ListDisc ||
+                unordered->format().style() == QTextListFormat::ListSquare);
+        QVERIFY(unordered->format().indent() > ordered->format().indent());
+        QCOMPARE(unordered->itemNumber(first), 0);
+        QCOMPARE(unordered->itemNumber(second), 1);
+        QCOMPARE(doc->find("First quotation").charFormat().anchorHref(), QStringLiteral("dict:Samuel"));
+        for (auto label : {"Unattached quote", "Example beside sense", "Indented continuation", "Compound label"}) {
+            const auto cursor = doc->find(QString::fromLatin1(label));
+            QVERIFY(!cursor.isNull() && !cursor.block().textList());
+        }
+        QVERIFY(doc->find("Compound label").block().text().contains("3.1"));
+    }
+
     void emptyReferenceLeafUsesMetadataHeadingAndLinks() {
         MainWindow window(fixture_, QStringLiteral("cat"));
         window.resize(780, 480);
