@@ -1066,6 +1066,23 @@ pub fn markRootSingletonLiteralCurly(a: std.mem.Allocator, out: *dependency.Buil
     if (start > end or end > source.len or output_start > out.bytes.items.len) return;
     const literal = source[start..end];
     if (literal.len > 4096 or !std.mem.eql(u8, out.bytes.items[output_start..], literal)) return;
+    // This complete first source line is copied before any expansion. A banner
+    // with only one opening brace has no template owner for its closing pair.
+    if (start == 0 and output_start == 0 and std.mem.startsWith(u8, literal, "{-")) {
+        if (std.mem.indexOfScalar(u8, literal, '\n')) |newline| {
+            const line = std.mem.trimEnd(u8, literal[0..newline], "\r");
+            if ((line.len == 7 or line.len == 8) and std.mem.endsWith(u8, line, "-}}")) {
+                const code = line[2 .. line.len - 3];
+                const lowercase = for (code) |byte| {
+                    if (byte < 'a' or byte > 'z') break false;
+                } else true;
+                if (lowercase) {
+                    try out.markLiteralCurly(a, 0, 1);
+                    try out.markLiteralCurly(a, line.len - 2, line.len);
+                }
+            }
+        }
+    }
     const local_open = std.mem.indexOf(u8, literal, "{{") orelse return;
     const opening = start + local_open;
     if (std.mem.indexOfAny(u8, source[0..opening], "<>&\x7f") != null or
@@ -2389,4 +2406,42 @@ test "RW vista heading proof refuses incomplete copies active or ambiguous sourc
     try partial.append(a, dependency.Text.untracked(raw));
     try markRootSingletonLiteralCurly(a, &partial, longer, 0, raw.len, 0);
     try std.testing.expectEqual(@as(usize, 0), partial.literal_curly_ranges.items.len);
+}
+
+test "Somali copied malformed first banner remains literal before ordinary translation calls" {
+    const source = @embedFile("testdata/so-ka-sakow.wikitext");
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var scan: ExpansionScan = .{};
+    const node = scan.next(source, 0, true) orelse return error.TestUnexpectedResult;
+    const token = node.construct;
+    try std.testing.expectEqualStrings("{{en}}", source[token.open .. token.close + 2]);
+    const literal = source[0..token.open];
+    var out: dependency.Builder = .{};
+    try out.append(a, dependency.Text.untracked(literal));
+    try markRootSingletonLiteralCurly(a, &out, source, 0, token.open, 0);
+    const escaped = try dependency.escapeLiteralCurly(a, try out.finish(a));
+    const expected = try std.mem.concat(a, u8, &.{ "&#123;-so-&#125;&#125;", literal["{-so-}}".len..] });
+    try std.testing.expectEqualStrings(expected, escaped.bytes);
+}
+
+test "malformed banner proof requires a whole copied first line" {
+    const a = std.testing.allocator;
+    for ([_][]const u8{ "{{-so-}}\n", "{-so-}}}\n", "{-so-}} tail\n",
+        "prefix {-so-}}\n", "<nowiki>{-so-}}</nowiki>\n", "{-SO-}}\n", "{-so-}}",
+        "{-s|-}}\n", "title\n{-so-}}\n" }) |source| {
+        var out: dependency.Builder = .{};
+        defer out.deinit(a);
+        try out.append(a, dependency.Text.untracked(source));
+        try markRootSingletonLiteralCurly(a, &out, source, 0, source.len, 0);
+        try std.testing.expectEqual(@as(usize, 0), out.literal_curly_ranges.items.len);
+    }
+    const original = "{-so-}}\n";
+    const changed = "{-sv-}}\n";
+    var out: dependency.Builder = .{};
+    defer out.deinit(a);
+    try out.append(a, dependency.Text.untracked(changed));
+    try markRootSingletonLiteralCurly(a, &out, original, 0, original.len, 0);
+    try std.testing.expectEqual(@as(usize, 0), out.literal_curly_ranges.items.len);
 }
