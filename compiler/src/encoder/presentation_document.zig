@@ -879,6 +879,7 @@ pub const HeadingObservation = struct {
 };
 
 const WorkSection = struct {
+    manx_breton_noun: bool = false,
     heading_content_destination: []const u8 = "",
     heading_style: ?types.SectionHeadingStyle = null,
     expected_heading_pair: @FieldType(compiler.Block,"expected_heading_pair") = null,
@@ -2350,7 +2351,8 @@ pub const SourceNumberedLexeme = struct { source: []const u8, heading_offset: us
 pub const SourceLexeme = struct {
     source: []const u8, heading_offset: usize, kind: []const u8, definition_text: []const u8,
 };
-pub const ClassifiedLanguage = struct { heading: []const u8, code: []const u8, source_lexeme: ?SourceLexeme = null, source_numbered_lexemes: []const SourceNumberedLexeme = &.{} };
+pub const ManxBretonNounHeadings = struct { source: []const u8, parent_title_offset: usize, noun_title_offset: usize };
+pub const ClassifiedLanguage = struct { heading: []const u8, code: []const u8, manx_breton_noun: ?ManxBretonNounHeadings = null, source_lexeme: ?SourceLexeme = null, source_numbered_lexemes: []const SourceNumberedLexeme = &.{} };
 pub fn compileReportedWithReferencesAndPhasesFragmentsAndHeadingAnchorsAlloc(
     a: A,
     title: []const u8,
@@ -2626,6 +2628,22 @@ pub fn compileClassifiedWithHeadingAnchorsAndSourceMediaRootAlloc(
             selected = index;
         }
         break :lexical .{ .section = selected orelse break :lexical null, .kind = proof.kind, .definition_text = proof.definition_text };
+    };
+    // This flag is build-only. It addresses one child of one already-classified
+    // language record and never changes either serialized heading or language.
+    if (classified_owner) |owner| if (owner.manx_breton_noun) |proof| {
+        if (namespace_catalog != null and std.mem.eql(u8, namespace_catalog.?.wiki, "gvwiktionary") and
+            std.mem.eql(u8, owner.code, "br") and std.mem.eql(u8, owner.heading, "Breton") and
+            work.sections.len >= 2 and !source.unknown and !source.lost_missing_range and
+            proof.source.ptr == source.bytes.ptr and proof.source.len == source.bytes.len)
+        {
+            for (@constCast(work.sections[1..]), work.sections[0 .. work.sections.len - 1]) |*child, parent| {
+                if (parent.is_heading and parent.level == 2 and parent.heading_source_offset == proof.parent_title_offset and
+                    std.mem.eql(u8, parent.title, "Britaanish") and child.is_heading and child.level == 3 and
+                    child.heading_source_offset == proof.noun_title_offset and std.mem.eql(u8, child.title, "Ennymockle"))
+                    child.manx_breton_noun = true;
+            }
+        }
     };
     const layout = try semantic.buildForEntryWithClassifiedCode(a, work.sections, synthetic_unclassified,
         if (classified_owner) |owner| owner.heading else null,

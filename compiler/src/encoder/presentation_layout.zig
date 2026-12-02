@@ -3214,9 +3214,11 @@ pub fn buildForEntryWithClassifiedCode(a: A, sections: anytype, unclassified: bo
         const amharic_noun = !unclassified and amharicNounGloss(sections, i, owner, owner_code, wiki_id);
         const spanish_part = if (unclassified) null else spanishDefinitionPart(section, owner, owner_code, wiki_id);
         const gun_part = if (std.mem.eql(u8, wiki_id, "guwwiktionary")) gunDefinitionPart(section) else null;
+        const scoped_breton_parent = @hasField(@TypeOf(section), "manx_breton_noun") and section.manx_breton_noun and
+            std.mem.eql(u8, wiki_id, "gvwiktionary") and std.mem.eql(u8, owner_code, "br") and std.mem.eql(u8, owner orelse "", "Breton");
         const declared_kind = gun_part orelse if (unclassified and section.level == 2) null else
             partOfSpeech(section.title) orelse spanish_part orelse if (quechua) quechuaDefinitionPart(section) else if
-                (dictionaryNounSection(section, owner, wiki_id) or amharic_noun or (owned_noun_label != null and classifiedNounSection(sections, i, owner.?, owned_noun_label.?))) @as(?[]const u8, "Noun") else declared_aromanian;
+                (dictionaryNounSection(section, owner, wiki_id) or amharic_noun or (owned_noun_label != null and classifiedNounSection(sections, i, if (scoped_breton_parent) "Britaanish" else owner.?, owned_noun_label.?))) @as(?[]const u8, "Noun") else declared_aromanian;
         const grammar_kind = if (unclassified) null else ownedBulgarianVerbPart(section, owner);
         const decimal_noun = decimal: {
             const kind = if (unclassified) null else aragoneseGrammarPart(section, owner, wiki_id);
@@ -16871,5 +16873,55 @@ test "actual French chino and desaparecido preserve six complete records while o
         restored.entry.organization = before.organization;
         try std.testing.expectEqualDeep(T.Stored{ .entry = before }, restored);
         try std.testing.expectEqualSlices(u8, try codec.encodeAlloc(a, .{ .entry = before }), try codec.encodeAlloc(a, restored));
+    }
+}
+
+test "Manx karr noun parent proof is local to the numbered H3 and preserves ordinary foreign refusals" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    const Section = struct {
+        title: []const u8, level: u8, is_heading: bool = true, title_depth: u8 = 0,
+        title_list_path: []const u8 = "", blocks: []const wiki.Block = &.{}, manx_breton_noun: bool = false,
+    };
+    var renderer: wiki.Renderer = .{ .a = a, .context = .{ .title = "karr" } };
+    // Exact two numbered lines of each noun, p2499/r13092. Document normally
+    // issues the child flag after matching both physical heading coordinates.
+    const glosses = try renderer.renderBody("# [[cairt]]\n# [[gleashtan]]\n");
+    var ss = [_]Section{
+        .{ .title = "Britaanish", .level = 2 },
+        .{ .title = "Ennymockle", .level = 3, .blocks = glosses, .manx_breton_noun = true },
+        .{ .title = "Cornish", .level = 2 },
+        .{ .title = "Ennymockle", .level = 3, .blocks = try renderer.renderBody("# [[gleashtan]]\n# [[ciart]]\n") },
+    };
+    const before = ss;
+    for (0..10) |i| {
+        ss = before;
+        var wiki_id: []const u8 = "gvwiktionary";
+        var code: []const u8 = "br";
+        var owner: []const u8 = "Breton";
+        switch (i) {
+            0 => {},
+            1 => ss[1].manx_breton_noun = false,
+            2 => ss[0].title = "Cornish",
+            3 => ss[0].title = "Unknown language",
+            4 => ss[1].title_depth = 1,
+            5 => ss[1].blocks = try renderer.renderBody("* [[cairt]]\n"),
+            6 => wiki_id = "brwiktionary",
+            7 => code = "kw",
+            8 => ss[0].is_heading = false,
+            9 => { code = "kw"; owner = "Cornish"; },
+            else => unreachable,
+        }
+        const layout = try buildForEntryWithClassifiedCode(a, &ss, false, owner, code, null, wiki_id, &.{}, "karr");
+        const expected: usize = if (i == 0 or i == 9) 1 else 0;
+        try std.testing.expectEqual(expected, layout.lexemes.len);
+        if (expected == 1) {
+            const noun = layout.lexemes[0];
+            try std.testing.expectEqualStrings("Noun", noun.kind);
+            try std.testing.expectEqualStrings(owner, noun.language);
+            try std.testing.expectEqual(@as(usize, if (i == 0) 1 else 3), noun.section);
+            try std.testing.expectEqual(@as(usize, 2), noun.definitions.len);
+            for (noun.definitions, 0..) |sense, index| try std.testing.expectEqual(index, sense.block);
+        }
     }
 }

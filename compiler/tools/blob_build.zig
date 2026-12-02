@@ -3208,6 +3208,72 @@ const ItalianInlineLanguageRoles = struct {
     }
 };
 
+// In the dated Manx index these three hyphen tokens transclude grammatical
+// headings. Their unadorned ISO codes remain available to explicit language
+// declarations. The literal Welsh name is evidence only for this provider set.
+fn installManxStaticSupport(a: std.mem.Allocator, view: *LanguageTemplateRows, root: []const u8,
+    ns: *const namespace_registry.Registry, registry: *language_registry.Registry,
+    rows: []const SourceEquivalentTemplate, names: *const std.StringHashMapUnmanaged(usize)) !void
+{
+    if (!std.mem.eql(u8, ns.wiki, "gvwiktionary") or !std.mem.eql(u8, ns.content_language, "gv") or
+        !std.mem.eql(u8, ns.dump_date, "20261001") or
+        !std.mem.eql(u8, &std.fmt.bytesToHex(ns.source_sha256, .lower), "0108c61ae876d73ab9ae01a63e448f83441eb9ed595b536c038726dae00bd464")) return;
+    const snapshot = registry.source_snapshot_sha256 orelse return;
+    if (!std.mem.eql(u8, &std.fmt.bytesToHex(snapshot, .lower), "1090d56ab2249135982d548f3d39d37884f98cbea9f2a723a292c64d98595f85") or
+        !registry.sourceBannerLiteralCodeNameCompatible("cy", "Bretnish") or registry.isLanguageBoundary("Bretnish")) return;
+    const provider = (try view.templates(root, ns)) orelse return;
+    const Role = struct { name: []const u8, page: u64, revision: u64, sha: []const u8 };
+    const roles = [_]Role{
+        .{ .name = "=cy=", .page = 2136, .revision = 5791, .sha = "566755e4ed61cad47dbf936674aa6d9170dc6d2a2192363c12d2f410165d9c6b" },
+        .{ .name = "cy", .page = 1966, .revision = 4710, .sha = "cfd4aa407c17c86270e09dcd9371554ee907369c1ca257db87f3ef1f3b0a13e7" },
+        .{ .name = "-adj-", .page = 2048, .revision = 6676, .sha = "295c2673f951d5a679d945a221e67142dc40ee7057315c3f845843b3ce890cc9" },
+        .{ .name = "-syn-", .page = 2067, .revision = 6663, .sha = "f811dc01b580afc872a8edfd683e5d2979167c8234abee008e9fb335fe28c220" },
+        .{ .name = "-ant-", .page = 2068, .revision = 6675, .sha = "16452aef0628fa6c2498db6a3cd7ea34e7530bce428bb82f7dafd4e7d4459b24" },
+    };
+    for (roles) |role| {
+        const entry = rows[names.get(role.name) orelse return];
+        if (entry.row.page_id != role.page or entry.row.revision_id != role.revision) return;
+        const body = (try boundedLanguageTemplateSource(a, provider, entry)) orelse return;
+        defer a.free(body);
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(body, &digest, .{});
+        if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), role.sha)) return;
+    }
+    try registry.addSourceStaticSupport("adj", .{ .level = 3, .heading = "Marennym" });
+    try registry.addSourceStaticSupport("syn", .{ .level = 4, .heading = "Co-Cheayllagh" });
+    try registry.addSourceStaticSupport("ant", .{ .level = 4, .heading = "Noi-Cheeayl" });
+}
+
+fn hasManxBretonNounProviders(a: std.mem.Allocator, view: *LanguageTemplateRows, root: []const u8,
+    ns: *const namespace_registry.Registry, registry: *const language_registry.Registry,
+    rows: []const SourceEquivalentTemplate, names: *const std.StringHashMapUnmanaged(usize)) !bool
+{
+    if (!std.mem.eql(u8, ns.wiki, "gvwiktionary") or !std.mem.eql(u8, ns.content_language, "gv") or
+        !std.mem.eql(u8, ns.dump_date, "20261001") or !std.mem.eql(u8, &std.fmt.bytesToHex(ns.source_sha256, .lower),
+            "0108c61ae876d73ab9ae01a63e448f83441eb9ed595b536c038726dae00bd464")) return false;
+    const snapshot = registry.source_snapshot_sha256 orelse return false;
+    if (!std.mem.eql(u8, &std.fmt.bytesToHex(snapshot, .lower),
+        "1090d56ab2249135982d548f3d39d37884f98cbea9f2a723a292c64d98595f85")) return false;
+    const Role = struct { name: []const u8, page: u64, revision: u64, sha256: []const u8 };
+    const roles = [_]Role{
+        .{ .name = "=br=", .page = 2015, .revision = 5794, .sha256 = "4ffb5cd56f40feec58d0fbf90e80ca582e8d2d8c92c50eaf79fbab66eb58ed07" },
+        .{ .name = "br", .page = 1981, .revision = 13406, .sha256 = "cf8bba26ab9846229f12e316f8d20f6ea3e6ca774c540f2628dcd53279ad7e09" },
+        .{ .name = "-noun-", .page = 2046, .revision = 6670, .sha256 = "6b7ae8be7eb32124ff49a1a5a4b41c53169bca01d62a803407cdc6d85e932323" },
+    };
+    var source: ?*const dump_source.TemplateSource = null;
+    for (roles) |role| {
+        const entry = rows[names.get(role.name) orelse return false];
+        if (entry.row.page_id != role.page or entry.row.revision_id != role.revision) return false;
+        if (source == null) source = (try view.templates(root, ns)) orelse return false;
+        const body = (try boundedLanguageTemplateSource(a, source.?, entry)) orelse return false;
+        defer a.free(body);
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(body, &digest, .{});
+        if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), role.sha256)) return false;
+    }
+    return true;
+}
+
 fn loadSourceEquivalentLanguageTemplates(io: std.Io, a: std.mem.Allocator, root: []const u8, namespaces: *const namespace_registry.Registry, registry: *language_registry.Registry) !void {
     var view: LanguageTemplateRows = .{ .io = io, .a = a, .root = root, .namespaces = namespaces };
     defer view.deinit();
@@ -3320,7 +3386,9 @@ fn loadSourceEquivalentLanguageTemplatesWithRows(io: std.Io, a: std.mem.Allocato
             }
         }
     };
+    registry.manx_breton_noun_namespace = if (try hasManxBretonNounProviders(a, view, root, namespaces, registry, rows.items, &names)) namespaces.source_sha256 else null;
     try ItalianInlineLanguageRoles.install(a, view, root, namespaces, registry, rows.items, &names);
+    try installManxStaticSupport(a, view, root, namespaces, registry, rows.items, &names);
 }
 
 fn addTsongaEnglishLink(registry: *language_registry.Registry, code: []const u8, source: []const u8) !void {
@@ -3337,6 +3405,9 @@ fn languageCodes(registry: *const language_registry.Registry, namespaces: ?*cons
         .namespace_catalog = namespaces,
         .ctx = registry,
         .source_nom_name_format = registry.source_nom_role and registry.source_nom_name_format,
+        .manx_breton_noun_namespace = if (registry.manx_breton_noun_namespace != null and registry.source_snapshot_sha256 != null and
+            !registry.isLanguageBoundary("Britaanish") and registry.sourceBannerLiteralCodeNameCompatible("br", "Britaanish"))
+            registry.manx_breton_noun_namespace else null,
         .source_naslov_noun = registry.source_naslov_noun,
         .source_numbered_pos = registry.source_numbered_pos,
         .source_nom_label_fn = if (registry.source_nom_role) struct {
@@ -79451,4 +79522,474 @@ test "normal RW role loader binds Itumba actual defaults and full dated File tup
     try std.testing.expect(ns.figure_source_defaults == null);
     try std.testing.expectEqual(conversion_before, ns.manual_conversion_context);
     try std.testing.expectEqual(literal_before, ns.literal_link_titles);
+}
+
+const ManxPreparedPageTest = struct {
+    const B = encoder.blob_builder;
+    const C = encoder.presentation_codec;
+    const T = encoder.presentation_types;
+    fn compilePage(a: std.mem.Allocator, codes: B.LanguageCodes, title: []const u8,
+        raw: []const u8, expanded: []const u8, display: ?[]const u8, poem: ?[]const u8, metadata: ?[]const u8) !B.PreparedPage
+    {
+        var page: B.PreparedPage = .{ .ns = .{ .id = 0, .kind = .language }, .title = title };
+        try page.compileWithPhasesAndRoot(a, codes, expanded, raw, display, poem, metadata, null, .parser_output);
+        return page;
+    }
+    fn stored(a: std.mem.Allocator, record: B.PreparedPage.Record) !T.Stored {
+        const value = try C.decodeAlloc(a, record.payload, record.title, record.kind,
+            .{ .heading = record.key, .code = record.language_code });
+        try std.testing.expectEqualSlices(u8, record.payload, try C.encodeAlloc(a, value));
+        return value;
+    }
+    fn requireFields(comptime Value: type, comptime names: []const []const u8) void {
+        comptime {
+            if (@typeInfo(Value).@"struct".field_names.len != names.len)
+                @compileError("Review section conservation field coverage after a presentation schema change");
+            for (names) |name| if (!@hasField(Value, name))
+                @compileError("Review section conservation field coverage after a presentation schema change");
+        }
+    }
+
+    fn sectionWire(a: std.mem.Allocator, sections: []const T.Section) ![]const u8 {
+        requireFields(T.Section, &.{ "level", "heading_content_destination", "title", "anchor", "anchor_fallback", "blocks", "heading_style" });
+        const other_sections = try a.alloc(usize, sections.len);
+        defer a.free(other_sections);
+        for (other_sections, 0..) |*index, at| index.* = at;
+        // Inputs come from independently round-tripped decoded records (or the
+        // independently compiled prefix). Keep every Section field and body byte;
+        // the existing caller alone normalizes the synthetic nonheading title.
+        return C.encodeAlloc(a, .{ .entry = .{
+            .title = "Section comparison", .kind = .language,
+            .sections = sections, .organization = .{ .other_sections = other_sections },
+        } });
+    }
+
+    fn expectSectionsEqual(a: std.mem.Allocator, expected: []const T.Section, actual: []const T.Section) !void {
+        try std.testing.expectEqual(expected.len, actual.len);
+        const left = try sectionWire(a, expected);
+        defer a.free(left);
+        const right = try sectionWire(a, actual);
+        defer a.free(right);
+        try std.testing.expectEqualSlices(u8, left, right);
+    }
+
+};
+
+const ManxBitwTest = struct {
+    const base = "testdata/gv-bitw/";
+    const ns_source = @embedFile("testdata/gv-bitw/namespace-registry.tsv");
+    const lang = @embedFile("testdata/gv-bitw/language-registry.tsv");
+    const switches = @embedFile("testdata/gv-bitw/behavior-switches.tsv");
+    const raw = @embedFile(base ++ "bitw.wikitext");
+    const Row = struct {
+        name: []const u8, line: []const u8, ordinal: usize, page: u64,
+        revision: u64, body: []const u8, encoded: []const u8,
+    };
+
+    fn rows(a: std.mem.Allocator) ![]Row {
+        return std.json.parseFromSliceLeaky([]Row, a, @embedFile(base ++ "providers.json"), .{});
+    }
+
+    fn put(a: std.mem.Allocator, root: []const u8, name: []const u8, bytes: []const u8) !void {
+        const path = try std.fs.path.join(a, &.{root, name});
+        defer a.free(path);
+        try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = path, .data = bytes });
+    }
+
+    fn install(a: std.mem.Allocator, root: []const u8, selected: []const Row) !void {
+        try put(a, root, "language-registry.tsv", lang);
+        try put(a, root, "behavior-switches.tsv", switches);
+        try put(a, root, "manifest.jsonl", "");
+        var index: std.Io.Writer.Allocating = .init(a); defer index.deinit();
+        var store = try dump_source.TemplateSourceWriter.init(std.testing.io, a, root); defer store.deinit();
+        // Local ordinal only; original index lines, XML slices and IDs are intact.
+        for (selected, 0..) |row, ordinal| {
+            try index.writer.print("{s}\n", .{row.line});
+            try store.append(ordinal, row.page, row.revision, row.encoded);
+        }
+        const path = try std.fs.path.join(a, &.{root, "page-index.tsv"}); defer a.free(path);
+        try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = path, .data = index.written() });
+        try store.finish(path);
+    }
+
+    const roles = .{ .{ "adj", "Adioukrou", "Marennym", 3 }, .{ "syn", "Senaya", "Co-Cheayllagh", 4 }, .{ "ant", "Antakarinya", "Noi-Cheeayl", 4 } };
+
+    fn expectRoles(reg: *const language_registry.Registry, support: bool) !void {
+        inline for (roles) |r| {
+            const resolved = reg.resolve(r[0]) orelse return error.MissingIsoCode;
+            try std.testing.expectEqualStrings(r[0], resolved.code);
+            try std.testing.expectEqualStrings(r[1], resolved.heading);
+            const proof = reg.sourceStaticSupport(r[0]);
+            try std.testing.expectEqual(support, proof != null);
+            if (proof) |p| {
+                try std.testing.expectEqualStrings(r[2], p.heading);
+                try std.testing.expectEqual(@as(u8, r[3]), p.level);
+            }
+        }
+        try std.testing.expectEqualStrings("Welsh", reg.resolve("cy").?.heading);
+        try std.testing.expectEqualStrings("diq", reg.resolve("Zazaki").?.code);
+        try std.testing.expectEqualStrings("zza", reg.resolve("zza").?.code);
+        try std.testing.expect(reg.sourceEqualsLabel("cy") == null and reg.sourceEqualsLabel("zza") == null);
+    }
+
+    fn expectUnclassified(a: std.mem.Allocator, codes: encoder.blob_builder.LanguageCodes, expanded: []const u8, metadata: ?[]const u8) !void {
+        const page = try ManxPreparedPageTest.compilePage(a, codes, "bitw", raw, expanded, null, null, metadata);
+        try std.testing.expectEqual(@as(usize, 1), page.records.items.len);
+        try std.testing.expectEqualStrings("", page.records.items[0].language_code);
+        try std.testing.expectEqualStrings("Unclassified", page.records.items[0].key);
+    }
+
+    const Source = struct {
+        ns: *const namespace_registry.Registry,
+        selected: []const Row,
+        seen: [6]bool = @splat(false),
+
+        fn get(ctx: ?*anyopaque, _: std.mem.Allocator, title: []const u8) anyerror!?[]const u8 {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            const t = self.ns.ofTitle(title);
+            if (t.id != 10) return null;
+            for (self.selected, 0..) |row, i| if (std.mem.eql(u8, t.text, row.name)) {
+                self.seen[i] = true;
+                return row.body;
+            };
+            return null;
+        }
+        fn exists(ctx: ?*anyopaque, title: []const u8) anyerror!bool {
+            return (try get(ctx, std.heap.page_allocator, title)) != null;
+        }
+    };
+};
+
+test "source Manx bitw aligned standalone equals preserves the three senses without a label alias" {
+    const F = ManxBitwTest;
+    const rt = @import("zig_runtime");
+    const wikitext = @import("fj_wikitext");
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const selected = try F.rows(a);
+    try std.testing.expectEqual(@as(usize, 6), selected.len);
+    try F.install(a, root, selected);
+    var ns = try namespace_registry.Registry.init(a, F.ns_source); defer ns.deinit();
+    var behavior = try namespace_registry.behavior_switches.Registry.init(a, F.switches, ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256); defer behavior.deinit();
+    var reg = try loadLanguageRegistry(std.testing.io, a, root, &ns); defer reg.deinit();
+    try F.expectRoles(&reg, true);
+    try std.testing.expect(reg.resolve("Bretnish") == null and reg.resolveStrong("Bretnish") == null and reg.resolveTrusted("Bretnish") == null);
+    var codes = languageCodes(&reg, &ns); codes.behavior_switches = &behavior;
+    codes.source_equals_fn = null;
+    var source: F.Source = .{ .ns = &ns, .selected = selected };
+    var runtime = try rt.Context.init(a, 24); defer runtime.deinit(); runtime.namespace_catalog = &ns;
+    try rt.bindGlobalTable(&runtime, null, 0); try @import("zig_stdlib").install(&runtime);
+    var expander: wikitext.Expander = .{ .runtime = &runtime, .env_slot = 0, .string_slot = 18, .mw_slot = 23,
+        .provider = .{ .ctx = &source, .get = F.Source.get, .exists = F.Source.exists } };
+    const expanded = try expander.expandFragment("bitw", F.raw, 1791731560);
+    for (source.seen) |seen| try std.testing.expect(seen);
+    try std.testing.expect(!expander.unsupported_parser_function);
+    try std.testing.expect(expander.display_title == null and expander.poem_metadata == null);
+    const metadata = expander.missing_dependency_metadata;
+    const page = try ManxPreparedPageTest.compilePage(a, codes, "bitw", F.raw, expanded, null, null, metadata);
+    try std.testing.expectEqual(@as(usize, 1), page.records.items.len);
+    const record = page.records.items[0];
+    try std.testing.expectEqualStrings("cy", record.language_code);
+    try std.testing.expectEqualStrings("Welsh", record.key);
+    const value = try ManxPreparedPageTest.stored(a, record);
+    const sections = value.entry.sections;
+    try std.testing.expectEqual(@as(usize, 4), sections.len);
+    inline for (.{ .{ "Bretnish", 2 }, .{ "Marennym", 3 }, .{ "Co-Cheayllagh", 4 }, .{ "Noi-Cheeayl", 4 } }, 0..) |s, i| {
+        try std.testing.expectEqualStrings(s[0], sections[i].title);
+        try std.testing.expectEqual(@as(u8, s[1]), sections[i].level);
+    }
+    const actions = [_][2][]const u8{ .{ "feer", "feer" }, .{ "veg", "beg" }, .{ "mân", "mân" }, .{ "anferth", "anferth" } };
+    var links: usize = 0;
+    var definitions: usize = 0;
+    for (sections) |s| for (s.blocks) |b| {
+        if (b.kind != .definition) continue;
+        definitions += 1;
+        for (b.spans) |span| if (span.kind == .link) {
+            try std.testing.expect(links < actions.len);
+            try std.testing.expectEqualStrings(actions[links][0], span.text);
+            try std.testing.expectEqualStrings(actions[links][1], span.target);
+            links += 1;
+        };
+    };
+    try std.testing.expectEqual(@as(usize, 3), definitions);
+    try std.testing.expectEqual(actions.len, links);
+    try std.testing.expect(!page.fallbacks.missing_template);
+    var baseline_codes = codes;
+    baseline_codes.source_static_support_fn = null;
+    const baseline = try ManxPreparedPageTest.compilePage(a, baseline_codes, "bitw", F.raw, expanded, null, null, metadata);
+    try std.testing.expectEqual(@as(usize, 1), baseline.records.items.len);
+    try std.testing.expectEqualStrings("", baseline.records.items[0].language_code);
+    try std.testing.expectEqualStrings("Unclassified", baseline.records.items[0].key);
+    const prior = try ManxPreparedPageTest.stored(a, baseline.records.items[0]);
+    try ManxPreparedPageTest.expectSectionsEqual(a, prior.entry.sections, sections);
+    // Leave each individual raw ISO collision visible, with all other inputs held fixed.
+    inline for (F.roles) |r| {
+        const slot = reg.source_static_support.getPtr(r[0]).?;
+        const saved = slot.*; slot.* = null;
+        defer slot.* = saved;
+        try F.expectUnclassified(a, codes, expanded, metadata);
+    }
+    // Even an explicit test-local literal certificate cannot admit the bare call via the H2-prefix path.
+    try reg.addSourceEqualsLabel("cy", "Bretnish");
+    var unaligned = languageCodes(&reg, &ns); unaligned.behavior_switches = &behavior;
+    try std.testing.expectEqualStrings("Bretnish", unaligned.source_equals_fn.?(unaligned.ctx, "cy").?);
+    unaligned.source_static_support_fn = null;
+    try F.expectUnclassified(a, unaligned, expanded, metadata);
+}
+
+test "source Manx bitw requires every indexed provider and current roles before registering any support" {
+    const F = ManxBitwTest;
+    const Mode = enum { exact, changed_body, missing, wrong_snapshot, wrong_namespace, competing_label, sidecar_identity, duplicate };
+    for (std.enums.values(Mode)) |mode| {
+        const by_provider = mode == .changed_body or mode == .missing;
+        for (0..@as(usize, if (by_provider) 5 else 1)) |which| {
+            var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+            const a = arena.allocator();
+            var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+            const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+            const original = try F.rows(a);
+            // Authenticate the five custody roles; pn supplies article text only.
+            try std.testing.expectEqualStrings("pn", original[5].name);
+            var selected: std.ArrayList(F.Row) = .empty;
+            for (original, 0..) |source, i| {
+                if (mode == .missing and i == which) continue;
+                var row = source;
+                if (mode == .changed_body and i == which) {
+                    const changed = try a.dupe(u8, row.encoded); changed[0] = '!';
+                    row.encoded = changed;
+                }
+                if (mode == .sidecar_identity and i == which) row.revision += 1;
+                try selected.append(a, row);
+            }
+            if (mode == .duplicate) try selected.append(a, original[which]);
+            try F.install(a, root, selected.items);
+            var ns = try namespace_registry.Registry.init(a, F.ns_source); defer ns.deinit();
+            var reg = language_registry.Registry.empty(a); defer reg.deinit();
+            try reg.addTsv(F.lang);
+            var digest: [32]u8 = undefined;
+            std.crypto.hash.sha2.Sha256.hash(F.lang, &digest, .{});
+            if (mode == .wrong_snapshot) digest[0] ^= 1;
+            reg.source_snapshot_sha256 = digest;
+            if (mode == .wrong_namespace) ns.source_sha256[0] ^= 1;
+            if (mode == .competing_label) try reg.addLocalAlias("Bretnish", "br");
+            const before = reg.resolve("Bretnish");
+            const aliases = reg.local_aliases.count();
+            const result = loadSourceEquivalentLanguageTemplates(std.testing.io, a, root, &ns, &reg);
+            if (mode == .sidecar_identity or mode == .duplicate) {
+                try std.testing.expectError(if (mode == .duplicate) error.DuplicateLanguageTemplateSource else error.TemplateSourceIdentityMismatch, result);
+            } else try result;
+            try F.expectRoles(&reg, mode == .exact);
+            try std.testing.expectEqualDeep(before, reg.resolve("Bretnish"));
+            try std.testing.expectEqual(aliases, reg.local_aliases.count());
+        }
+    }
+}
+
+const ManxKarrNounTest = struct {
+    const base = "testdata/gv-karr-noun/";
+    const ns_bytes = @embedFile("testdata/gv-bitw/namespace-registry.tsv");
+    const lang = @embedFile("testdata/gv-bitw/language-registry.tsv");
+    const switches = @embedFile("testdata/gv-bitw/behavior-switches.tsv");
+    const article = @embedFile(base ++ "karr.wikitext");
+    const Row = struct {
+        name: []const u8, page: u64, revision: u64, line: []const u8, encoded: []const u8, body: []const u8,
+    };
+    fn install(a: std.mem.Allocator, root: []const u8, rows: []const Row, forged: ?[]const u8) !void {
+        const io = std.testing.io;
+        for ([_][2][]const u8{ .{"manifest.jsonl", ""}, .{"language-registry.tsv", lang}, .{"behavior-switches.tsv", switches} }) |f| {
+            const path = try std.fs.path.join(a, &.{root, f[0]}); defer a.free(path);
+            try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = f[1] });
+        }
+        var index: std.Io.Writer.Allocating = .init(a); defer index.deinit();
+        var store = try dump_source.TemplateSourceWriter.init(io, a, root); defer store.deinit();
+        for (rows, 0..) |r, ordinal| {
+            try index.writer.print("{s}\n", .{r.line});
+            const enc = try a.dupe(u8, r.encoded); defer a.free(enc);
+            if (forged) |name| if (std.mem.eql(u8, name, r.name)) { enc[0] = '!'; };
+            try store.append(ordinal, r.page, r.revision, enc);
+        }
+        const path = try std.fs.path.join(a, &.{root, "page-index.tsv"}); defer a.free(path);
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = index.written() });
+        try store.finish(path);
+    }
+    fn capture(a: std.mem.Allocator, codes: encoder.blob_builder.LanguageCodes, raw: []const u8,
+        expanded: []const u8, phase: ?[]const u8, code: []const u8) !encoder.presentation_types.Stored
+    {
+        const page = try ManxPreparedPageTest.compilePage(a, codes, "karr", raw, expanded, null, null, phase);
+        try std.testing.expect(!page.fallbacks.missing_template);
+        try std.testing.expectEqual(@as(usize, 1), page.records.items.len);
+        const record = page.records.items[0];
+        try std.testing.expectEqualStrings(code, record.language_code);
+        return ManxPreparedPageTest.stored(a, record);
+    }
+    fn noun(value: encoder.presentation_types.Stored, owner: []const u8, parent: []const u8, targets: [2][]const u8) !void {
+        try std.testing.expectEqualStrings(owner, value.entry.language.?);
+        const sections = value.entry.sections;
+        try std.testing.expectEqual(@as(usize, 2), sections.len);
+        try std.testing.expectEqualStrings(parent, sections[0].title);
+        try std.testing.expectEqualStrings("Ennymockle", sections[1].title);
+        try std.testing.expectEqual(@as(usize, 3), sections[1].blocks.len);
+        for (targets, 1..) |target, block| {
+            try std.testing.expectEqual(.definition, sections[1].blocks[block].kind);
+            const spans = sections[1].blocks[block].spans;
+            try std.testing.expectEqual(@as(usize, 1), spans.len);
+            try std.testing.expectEqual(.link, spans[0].kind);
+            try std.testing.expectEqualStrings(target, spans[0].text);
+            try std.testing.expectEqualStrings(target, spans[0].target);
+        }
+        // The unmodified predecessor reaches this assertion with zero Breton nouns.
+        try std.testing.expectEqual(@as(usize, 1), value.entry.organization.lexemes.len);
+        const lexeme = value.entry.organization.lexemes[0];
+        try std.testing.expectEqualStrings("Noun", lexeme.kind);
+        try std.testing.expectEqualStrings(owner, lexeme.language);
+        try std.testing.expectEqual(@as(usize, 1), lexeme.section);
+        try std.testing.expectEqualSlices(usize, &.{0}, lexeme.introduction);
+        try std.testing.expectEqual(@as(usize, 2), lexeme.definitions.len);
+        for (lexeme.definitions, 1..) |sense, block| try std.testing.expectEqual(block, sense.block);
+        try std.testing.expectEqualSlices(usize, &.{0}, value.entry.organization.other_sections);
+    }
+};
+
+test "source Manx karr noun keeps two numbered Breton senses under the authenticated wrapped H2" {
+    const F = ManxKarrNounTest;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    const rows = try std.json.parseFromSliceLeaky([]F.Row, a, @embedFile(F.base ++ "providers.json"), .{});
+    var ns = try namespace_registry.Registry.init(a, F.ns_bytes); defer ns.deinit();
+    var behavior = try namespace_registry.behavior_switches.Registry.init(a, F.switches, ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256); defer behavior.deinit();
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try F.install(a, root, rows, null);
+    var registry = try loadLanguageRegistry(io, a, root, &ns); defer registry.deinit();
+    var codes = languageCodes(&registry, &ns); codes.behavior_switches = &behavior;
+    try std.testing.expect(registry.resolve("Britaanish") == null);
+    try std.testing.expectEqualStrings("Breton", registry.resolve("br").?.heading);
+    // Contiguous paired excerpts from karr p2499/r13092 and its observed stock Expander
+    // return with the GV title-magic role. The return has no missing/display/poem phase.
+    const expanded = @embedFile(F.base ++ "karr.expanded");
+    const br_raw = F.article[0..std.mem.indexOf(u8, F.article, "{{-syn-}}").?];
+    const kw_start = std.mem.indexOf(u8, F.article, "{{=kw=}}").?;
+    const kw_raw = F.article[kw_start..std.mem.indexOf(u8, F.article, "=== Lettraghey elley").?];
+    const br = expanded[0..std.mem.indexOf(u8, expanded, "__NOEDITSECTION__\n====Co-Cheayllagh====").?];
+    const kw_output = std.mem.indexOf(u8, expanded, "__NOEDITSECTION__[[Ronney:Cornish]]").?;
+    const kw = expanded[kw_output..std.mem.indexOf(u8, expanded, "=== Lettraghey elley").?];
+    try F.noun(try F.capture(a, codes, kw_raw, kw, null, "kw"), "Cornish", "Cornish", .{ "gleashtan", "ciart" });
+    const entitled = try F.capture(a, codes, br_raw, br, null, "br");
+    for ([_][]const u8{ "=br=", "br", "-noun-" }) |changed| {
+        var other = std.testing.tmpDir(.{}); defer other.cleanup();
+        const path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{other.sub_path});
+        try F.install(a, path, rows, changed);
+        var forged = try loadLanguageRegistry(io, a, path, &ns); defer forged.deinit();
+        var denied = languageCodes(&forged, &ns); denied.behavior_switches = &behavior;
+        const refused = try F.capture(a, denied, br_raw, br, null, "br");
+        try std.testing.expectEqual(@as(usize, 0), refused.entry.organization.lexemes.len);
+        try ManxPreparedPageTest.expectSectionsEqual(a, entitled.entry.sections, refused.entry.sections);
+    }
+    // The exact same output bytes cannot authenticate a different raw declaration.
+    const padded = try std.mem.concat(a, u8, &.{ "\n", br_raw });
+    const detached = try F.capture(a, codes, padded, br, null, "br");
+    try std.testing.expectEqual(@as(usize, 0), detached.entry.organization.lexemes.len);
+    try F.noun(entitled, "Breton", "Britaanish", .{ "cairt", "gleashtan" });
+}
+
+test "source Manx full karr Worker frame indexes only the two real noun sections" {
+    const F = ManxKarrNounTest;
+    const H = ManxPreparedPageTest;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    const rows = try std.json.parseFromSliceLeaky([]F.Row, a, @embedFile(F.base ++ "providers.json"), .{});
+    const expanded = @embedFile(F.base ++ "karr.expanded");
+    var ns = try namespace_registry.Registry.init(a, F.ns_bytes);
+    defer ns.deinit();
+    var behavior = try namespace_registry.behavior_switches.Registry.init(a, F.switches, ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256);
+    defer behavior.deinit();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    // The ordinary registrar grants the grammatical -syn- only after
+    // validating the complete support cohort, including the Welsh providers.
+    var all: std.ArrayList(F.Row) = .empty;
+    try all.appendSlice(a, rows);
+    for (try ManxBitwTest.rows(a)) |support| {
+        for (rows) |existing| {
+            if (std.mem.eql(u8, existing.name, support.name)) {
+                try std.testing.expectEqualStrings(existing.line, support.line);
+                try std.testing.expectEqualStrings(existing.encoded, support.encoded);
+                break;
+            }
+        } else try all.append(a, .{ .name = support.name, .page = support.page, .revision = support.revision,
+            .line = support.line, .encoded = support.encoded, .body = support.body });
+    }
+    try std.testing.expectEqual(@as(usize, 13), all.items.len);
+    std.mem.sort(F.Row, all.items, {}, struct {
+        fn less(_: void, left: F.Row, right: F.Row) bool {
+            return left.page < right.page;
+        }
+    }.less);
+    try F.install(a, root, all.items, null);
+    var registry = try loadLanguageRegistry(io, a, root, &ns);
+    defer registry.deinit();
+    var codes = languageCodes(&registry, &ns);
+    codes.behavior_switches = &behavior;
+    try std.testing.expect(codes.manx_breton_noun_namespace != null);
+    try std.testing.expect(registry.resolve("Britaanish") == null);
+
+    // Check the actual ordinary observer before the owner cut. Both positions
+    // are distinct from the source offsets of the rendered heading titles.
+    const observed = try encoder.presentation_document.observeHeadingAnchorsWithWikiScopeAlloc(
+        a, "karr", .untracked(expanded), .{}, &ns, &behavior, null, .{}, null, true,
+    );
+    try std.testing.expect(observed.page_wiki_scope_complete);
+    try std.testing.expectEqualSlices(usize, &.{ 41, 273 }, observed.page_wiki_openings);
+    for ([_]usize{ 74, 303 }) |at|
+        try std.testing.expect(std.mem.indexOfScalar(usize, observed.page_wiki_all_openings, at) != null);
+    for ([_]usize{ 43, 77, 275, 306 }) |at| {
+        var found = false;
+        for (observed.items) |item| if (item.source_offset == at) {
+            found = true;
+            break;
+        };
+        try std.testing.expect(found);
+    }
+
+    const enabled = try H.compilePage(a, codes, "karr", F.article, expanded, null, null, null);
+    var withheld = codes;
+    withheld.manx_breton_noun_namespace = null;
+    const control = try H.compilePage(a, withheld, "karr", F.article, expanded, null, null, null);
+    try std.testing.expect(!enabled.fallbacks.missing_template);
+    try std.testing.expectEqual(@as(usize, 2), enabled.records.items.len);
+    try std.testing.expectEqual(@as(usize, 2), control.records.items.len);
+
+    for (enabled.records.items, control.records.items, 0..) |record, before, index| {
+        const breton = index == 0;
+        try std.testing.expectEqualStrings(if (breton) "br" else "kw", record.language_code);
+        try std.testing.expectEqualStrings(record.language_code, before.language_code);
+        const value = try H.stored(a, record);
+        const old = try H.stored(a, before);
+        try H.expectSectionsEqual(a, old.entry.sections, value.entry.sections);
+        try std.testing.expectEqual(@as(usize, 1), value.entry.organization.lexemes.len);
+        const noun = value.entry.organization.lexemes[0];
+        try std.testing.expectEqualStrings(if (breton) "Breton" else "Cornish", noun.language);
+        try std.testing.expectEqualStrings("Noun", noun.kind);
+        try std.testing.expectEqual(@as(usize, 1), noun.section);
+        try std.testing.expectEqualSlices(usize, &.{0}, noun.introduction);
+        try std.testing.expectEqual(@as(usize, 2), noun.definitions.len);
+        const expected: [2][]const u8 = if (breton) .{ "cairt", "gleashtan" } else .{ "gleashtan", "ciart" };
+        for (noun.definitions, expected, 1..) |sense, target, block| {
+            try std.testing.expectEqual(block, sense.block);
+            const spans = value.entry.sections[noun.section].blocks[block].spans;
+            try std.testing.expectEqual(@as(usize, 1), spans.len);
+            try std.testing.expectEqualStrings(target, spans[0].target);
+        }
+        if (breton) {
+            try std.testing.expectEqual(@as(usize, 0), old.entry.organization.lexemes.len);
+            try std.testing.expectEqualSlices(usize, &.{2}, noun.related_sections);
+            try std.testing.expectEqualSlices(usize, &.{0}, value.entry.organization.other_sections);
+        } else try std.testing.expectEqualSlices(u8, before.payload, record.payload);
+    }
 }

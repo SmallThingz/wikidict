@@ -98,6 +98,7 @@ pub const LanguageCodes = struct {
     source_nom_label_fn: ?*const fn (?*const anyopaque, []const u8) ?[]const u8 = null,
     // Selected source formatter only; false retains the complete older grammar.
     source_nom_name_format: bool = false,
+    manx_breton_noun_namespace: ?[32]u8 = null,
     source_naslov_noun: bool = false,
     source_numbered_pos: [2]bool = .{ false, false },
     source_section_fn: ?*const fn (?*const anyopaque, []const u8) ?SourceSectionHeading = null,
@@ -6918,6 +6919,63 @@ fn checkedWriterNumbering(a: std.mem.Allocator, numbered: @import("presentation_
     return numbered;
 }
 
+// The two unparameterized initial calls and their complete visible/control prefix
+// identify one pair of headings. This evidence cannot choose or split an owner.
+const ManxBretonNoun = struct {
+    const calls = "{{=br=}}\n{{-noun-}}\n";
+    const prelude = "__NOEDITSECTION__[[Category:Britaanish]]\n";
+    const parent_opening = "==";
+    const parent = parent_opening ++ "Britaanish==\n";
+    const control = "__NOEDITSECTION__\n";
+    const noun_opening = "===";
+    const noun = noun_opening ++ "Ennymockle===\n";
+    const prefix = prelude ++ parent ++ control ++ noun;
+
+    fn candidate(codes: LanguageCodes, raw: ?[]const u8) bool {
+        const digest = codes.manx_breton_noun_namespace orelse return false;
+        const ns = codes.namespace_catalog orelse return false;
+        if (!std.mem.eql(u8, &ns.source_sha256, &digest) or !std.mem.startsWith(u8, raw orelse return false, calls)) return false;
+        const switches = codes.behavior_switches orelse return false;
+        const end = (switches.matchAt(std.heap.page_allocator, prelude, 0) catch return false) orelse return false;
+        return std.mem.eql(u8, &switches.namespace_sha256, &digest) and end == "__NOEDITSECTION__".len;
+    }
+
+    fn clean(source: MissingText, end: usize) bool {
+        return !source.unknown and !source.lost_missing_range and calibratedBoundaryRangesClean(source, 0, end);
+    }
+
+    fn project(owner: ResolvedLanguage, returned: MissingText, page: MissingText, observed: presentation_document.HeadingObservation,
+        ranges: []const presentation_document.HeadingSourceRange, local: MissingText) ?presentation_document.ManxBretonNounHeadings
+    {
+        if (!std.mem.eql(u8, owner.code, "br") or !std.mem.eql(u8, owner.heading, "Breton") or
+            !std.mem.startsWith(u8, returned.bytes, prefix) or !std.mem.startsWith(u8, page.bytes, prefix) or
+            !clean(returned, prefix.len) or !clean(page, prefix.len)) return null;
+        const observed_source = observed.page_html_source orelse return null;
+        const h2 = prelude.len;
+        const h3 = h2 + parent.len + control.len;
+        if (!observed.page_wiki_scope_complete or observed_source.ptr != page.bytes.ptr or observed_source.len != page.bytes.len or
+            !observedContentBoundary(observed.page_wiki_openings, h2) or !observedContentBoundary(observed.page_wiki_all_openings, h3)) return null;
+        // Both headings must survive in a single original copy of this exact owner.
+        var result: ?presentation_document.ManxBretonNounHeadings = null;
+        for (ranges) |r| {
+            if (r.page_start > h2 or prefix.len - r.page_start > r.len) continue;
+            const begin = std.math.add(usize, r.owner_start, h2 - r.page_start) catch return null;
+            const len = prefix.len - h2;
+            if (result != null or begin > local.bytes.len or len > local.bytes.len - begin or
+                local.unknown or local.lost_missing_range or !calibratedBoundaryRangesClean(local, begin, begin + len) or
+                !std.mem.eql(u8, local.bytes[begin..][0..len], prefix[h2..])) return null;
+            // Root observation records markup openings; section offsets
+            // identify the title slices passed to the ordinary renderer.
+            result = .{
+                .source = local.bytes,
+                .parent_title_offset = begin + parent_opening.len,
+                .noun_title_offset = begin + (h3 - h2) + noun_opening.len,
+            };
+        }
+        return result;
+    }
+};
+
 fn processMain(
     page_allocator: std.mem.Allocator,
     spools: PageOutput,
@@ -7115,6 +7173,7 @@ fn processMain(
     // The precheck supplies no admission: only actual renderer scopes do that.
     var heading_arena = std.heap.ArenaAllocator.init(page_allocator);
     defer heading_arena.deinit();
+    const manx_noun = ManxBretonNoun.candidate(codes, raw_source);
     var early_heading_observation: ?presentation_document.HeadingObservation = if (language_source.mayHaveLanguageHtmlHeading(source, codes.namespace_catalog))
         try presentation_document.observeHeadingAnchorsWithWikiScopeAlloc(
         heading_arena.allocator(),
@@ -7126,7 +7185,7 @@ fn processMain(
         codes.image_options,
         reference_context,
         poem_phase,
-        codes.source_banner_snapshot_owner_fn != null or codes.source_equals_fn != null or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.source_headword_fn != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
+        codes.source_banner_snapshot_owner_fn != null or codes.source_equals_fn != null or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or manx_noun or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.source_headword_fn != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
     )
     else
         null;
@@ -7431,7 +7490,7 @@ fn processMain(
         codes.image_options,
         reference_context,
         poem_phase,
-        zulu_link_candidate or dated_banner_candidate or equals_prefix_candidate or literal_alias_candidate or finnish_category_page or template_peer_candidate or simple_pos_candidate != null or source_category_candidate or calibrated_peer_candidate or linked_peer_candidate or headword_candidate or sr_mul_candidate or direct_leading_candidate or codes.source_naslov_noun or codes.source_numbered_pos[0] or codes.source_numbered_pos[1] or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
+        zulu_link_candidate or dated_banner_candidate or equals_prefix_candidate or literal_alias_candidate or finnish_category_page or template_peer_candidate or simple_pos_candidate != null or source_category_candidate or calibrated_peer_candidate or linked_peer_candidate or headword_candidate or sr_mul_candidate or direct_leading_candidate or codes.source_naslov_noun or codes.source_numbered_pos[0] or codes.source_numbered_pos[1] or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or manx_noun or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
     );
 
     var raw_heading_proof: PageRawHeadingProof = .{ .a = heading_arena.allocator(), .codes = codes, .title = title, .raw = raw_source };
@@ -8214,7 +8273,10 @@ fn processMain(
             // This token follows source ownership resolution and grouping. An
             // unresolved group cannot turn arbitrary L2 labels into owners.
             // Flat field ownership grants no authored-heading/POS evidence.
-            if (ti_translation_pair == null and group.language.code.len != 0) .{ .heading = group.language.heading, .code = group.language.code, .source_lexeme = source_lexeme, .source_numbered_lexemes = source_numbered_lexemes } else null,
+            if (ti_translation_pair == null and group.language.code.len != 0) .{ .heading = group.language.heading, .code = group.language.code,
+                .manx_breton_noun = if (manx_noun) ManxBretonNoun.project(group.language, raw_missing, source_missing,
+                    heading_observation, heading_projection, group_missing) else null,
+                .source_lexeme = source_lexeme, .source_numbered_lexemes = source_numbered_lexemes } else null,
             codes.table_styles,
             codes.figure_sizing,
             if (completeContentRanges(source, group.fragments.items, if (preserve_prefix) page_prefix else "") or
@@ -26873,4 +26935,37 @@ test "source TI InputBox frozen indexed homepage Worker retains its one counter 
         }
         try std.testing.expect(F.S.bind(&ns, F.S.title, F.raw, bad) == null);
     }
+}
+
+test "Manx karr noun projection binds both original root openings and their complete owner range" {
+    const F = ManxBretonNoun;
+    const page: MissingText = .untracked(F.prefix ++ "# [[cairt]]\n# [[gleashtan]]\n");
+    const h2 = F.prelude.len;
+    const h3 = h2 + F.parent.len + F.control.len;
+    const local: MissingText = .untracked(page.bytes[h2..]);
+    const obs: presentation_document.HeadingObservation = .{ .page_html_source = page.bytes, .page_wiki_scope_complete = true,
+        .page_wiki_openings = &.{h2}, .page_wiki_all_openings = &.{h2,h3} };
+    const copy: presentation_document.HeadingSourceRange = .{ .page_start = h2, .owner_start = 0, .len = local.bytes.len };
+    const owner: ResolvedLanguage = .{ .code = "br", .heading = "Breton" };
+    const proof = F.project(owner, page, page, obs, &.{copy}, local).?;
+    try std.testing.expect(proof.source.ptr == local.bytes.ptr and proof.source.len == local.bytes.len);
+    try std.testing.expectEqual(@as(usize, 2), proof.parent_title_offset);
+    try std.testing.expectEqual(h3 - h2 + 3, proof.noun_title_offset);
+    for (0..9) |i| {
+        var actual = obs; var r = copy; var dst = local; var src = page; var language = owner;
+        switch (i) {
+            0 => actual.page_wiki_scope_complete = false,
+            1 => actual.page_wiki_openings = &.{},
+            2 => actual.page_wiki_all_openings = &.{h2},
+            3 => r.len = h3 - h2,
+            4 => r.page_start += 1,
+            5 => dst.unknown = true,
+            6 => src.ranges = &.{.{ .start = 1, .end = 3, .occurrence = 1 }},
+            7 => language.code = "kw",
+            8 => actual.page_html_source = page.bytes[1..],
+            else => unreachable,
+        }
+        try std.testing.expect(F.project(language, src, page, actual, &.{r}, dst) == null);
+    }
+    try std.testing.expect(F.project(owner, page, page, obs, &.{copy,copy}, local) == null);
 }
