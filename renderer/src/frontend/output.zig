@@ -4585,6 +4585,11 @@ pub fn entryTextFoldedProjected(frame: *std.Io.Writer.Allocating, entry: model.E
             try w.writeByte('\n');
         }
         const first: usize = if (sectionHeadingCompanion(section) != null) 1 else 0;
+        // A companion supplies the visible heading even when its section body is folded.
+        if (first != 0) {
+            if (projection) |p| if (p.body_links) |links| try links.collectBlock(section.blocks[0],
+                .{ .section = index, .block = 0 }, p.disclosures orelse return error.InvalidPresentation);
+        }
         var bullet_end: usize = 0;
         for (section.blocks[first..], first..) |block, block_index| {
             if (block.kind == .definition) bullet_end = senseBulletEnd(section.blocks, block_index);
@@ -13996,5 +14001,52 @@ test "Manx terminal quotation bullets preserve orphan rails detail breaks and pr
         try blocksTextProjected(&control.writer, &sequence, color, &q);
         try std.testing.expectEqualSlices(u8, control.written(), try std.mem.replaceOwned(u8, a, marked.written(), "• ", "│ "));
         try std.testing.expectEqualDeep(points.items, other.items);
+    }
+}
+
+test "terminal reading panel keeps visible section-heading actions across folds" {
+    const a = std.testing.allocator;
+    const entry: model.Entry = .{ .kind = .language, .title = "kayt", .sections = &.{
+        .{ .level = 3, .title = "Bun-ocklaght", .blocks = &.{
+            .{ .kind = .heading, .level = 3, .spans = &.{.{
+                .kind = .link, .text = "Bun-ocklaght", .target = "Wiktionary:Lhieggan magh#Bun-ocklaght / Etymology",
+            }} },
+            .{ .kind = .paragraph, .spans = &.{.{ .kind = .link, .text = "cat", .target = "cat#Baarle" }} },
+        } },
+        .{ .level = 3, .title = "Other", .blocks = &.{
+            .{ .kind = .heading, .level = 3, .spans = &.{.{ .kind = .link, .text = "Different", .target = "other-target" }} },
+        } },
+    } };
+    var links: BodyLinkState = .{};
+    defer links.deinit();
+    var controls: DisclosureState = .{};
+    defer controls.deinit(a);
+    for ([_]usize{ 0, 1 }) |section| {
+        for ([_]bool{ false, true, false }) |closed| {
+            var frame: std.Io.Writer.Allocating = .init(a);
+            defer frame.deinit();
+            var lines: std.ArrayList(terminal.PoemLine) = .empty;
+            defer lines.deinit(a);
+            var projection: PoemProjection = .{ .allocator = a, .frame = &frame, .lines = &lines,
+                .disclosures = &controls, .disclosure_allocator = a, .body_links = &links };
+            links.begin(a);
+            links.section = section;
+            _ = try entryTextFoldedProjected(&frame, entry, false,
+                .{ .details = false, .collapse_other = closed }, &.{}, section, &projection);
+            links.end();
+            try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, frame.written(), "Bun-ocklaght"));
+            if (section == 0) {
+                try std.testing.expectEqual(@as(usize, if (closed) 1 else 2), links.items.items.len);
+                const heading = links.items.items[0];
+                try std.testing.expectEqualStrings("Bun-ocklaght", heading.label);
+                try std.testing.expectEqualStrings("Wiktionary:Lhieggan magh#Bun-ocklaght / Etymology", heading.target);
+                try std.testing.expectEqual(@as(usize, 0), heading.id.path.section);
+                try std.testing.expectEqual(@as(usize, 0), heading.id.path.block);
+                if (!closed) try std.testing.expectEqualStrings("cat#Baarle", links.items.items[1].target);
+            } else {
+                try std.testing.expectEqual(@as(usize, if (closed) 0 else 1), links.items.items.len);
+                if (!closed) try std.testing.expectEqualStrings("other-target", links.items.items[0].target);
+            }
+        }
     }
 }
