@@ -307,16 +307,24 @@ pub const File = struct {
     fingerprint: [32]u8,
     cache_fingerprint: ?[32]u8 = null,
     pub fn open(io: std.Io, a: A, path: []const u8) !File {
-        return openExact(io, a, path) catch |err| switch (err) {
+        return openWithPolicy(io, a, path, .normal);
+    }
+    /// A competing language must not force a full XZ scan just to disambiguate a link.
+    pub fn openForTitleCheck(io: std.Io, a: A, path: []const u8) !File {
+        return openWithPolicy(io, a, path, .title_check);
+    }
+    const IndexPolicy = enum { normal, title_check };
+    fn openWithPolicy(io: std.Io, a: A, path: []const u8, policy: IndexPolicy) !File {
+        return openExact(io, a, path, policy) catch |err| switch (err) {
             error.FileNotFound => {
                 const x = try std.mem.concat(a, u8, &.{ path, ".xz" });
                 defer a.free(x);
-                return openExact(io, a, x);
+                return openExact(io, a, x, policy);
             },
             else => return err,
         };
     }
-    fn openExact(io: std.Io, a: A, path: []const u8) !File {
+    fn openExact(io: std.Io, a: A, path: []const u8, policy: IndexPolicy) !File {
         var handle = try std.Io.Dir.cwd().openFile(io, path, .{});
         errdefer handle.close(io);
         const stat = try handle.stat(io);
@@ -362,6 +370,7 @@ pub const File = struct {
                     cache_bytes = &.{};
                 }
             }
+            if (policy == .title_check and compressed != null) return error.ColdCompressedDirectory;
             var builder: Builder = .{ .a = a };
             defer builder.deinit();
             if (compressed) |*x| try x.scan(&builder) else try builder.feed(bytes);

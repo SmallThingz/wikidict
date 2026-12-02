@@ -33,6 +33,7 @@ pub const Occurrence = struct {
     action: Action,
     video: ?reader_media.VideoAction = null,
     title_field: ?TitleField = null,
+    direct_definition: bool = false,
 };
 pub const max_links = 4096;
 pub const max_owned_bytes = 2 * 1024 * 1024;
@@ -183,10 +184,19 @@ pub const State = struct {
         }
     }
     pub fn collectBlock(self: *State, value: model.Block, path: disclosure.Path, controls: *const disclosure.State) !void {
+        const first = self.items.items.len;
         self.block(value, path, controls) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             else => self.refuse(), // Navigation cannot suppress an otherwise readable body.
         };
+        if (self.unavailable or value.kind != .definition or path.len != 0) return;
+        for (self.items.items[first..]) |*item| {
+            if (item.action != .internal or item.id.path.len != 0 or item.id.field != .block_spans or item.id.leaf != 0) continue;
+            const source = value.spans[item.id.span];
+            item.direct_definition = source.kind == .link and source.language.len == 0 and source.target_fragment == null and
+                source.ruby == null and source.inline_box_group == null and source.inline_action_group == null and
+                source.inline_padding_group == null and source.clipped_absolute == null and std.mem.eql(u8, source.target, item.target);
+        }
     }
     pub fn block(self: *State, value: model.Block, path: disclosure.Path, controls: *const disclosure.State) anyerror!void {
         if (path.section != self.section or !self.charge()) return;
