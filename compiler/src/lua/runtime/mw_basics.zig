@@ -439,9 +439,13 @@ fn substituteMessageParams(runtime: *rt.Context, source: []const u8, params: []c
 // Extension renderers share the captured/local message lookup and substitution
 // contract with mw.message, rather than inventing English diagnostics.
 pub fn interfaceMessagePlain(runtime: *rt.Context, key: []const u8, params: []const Value) ![]const u8 {
-    const source = (try messageSource(runtime, &.{ .key = key })) orelse
-        return std.fmt.allocPrint(runtime.allocator, "⧼{s}⧽", .{key});
-    return substituteMessageParams(runtime, source, params);
+    return try interfaceMessagePlainIfPresent(runtime, key, params) orelse
+        std.fmt.allocPrint(runtime.allocator, "⧼{s}⧽", .{key});
+}
+
+pub fn interfaceMessagePlainIfPresent(runtime: *rt.Context, key: []const u8, params: []const Value) !?[]const u8 {
+    const source = (try messageSource(runtime, &.{ .key = key })) orelse return null;
+    return try substituteMessageParams(runtime, source, params);
 }
 
 fn messagePlainCall(raw: ?*anyopaque, runtime: *rt.Context, _: []const Value) ![]const Value {

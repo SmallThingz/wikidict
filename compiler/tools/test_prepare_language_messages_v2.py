@@ -4,6 +4,7 @@ import contextlib
 import io
 import hashlib
 import json
+from functools import partial
 from http.client import HTTPMessage
 from pathlib import Path
 import tempfile
@@ -28,7 +29,9 @@ def keys(count):
 
 
 class Transport:
-    def __init__(self, retry=False):
+    def __init__(self, retry=False, *, wiki=WIKI, language='bn'):
+        self.wiki = wiki
+        self.language = language
         self.calls = []
         self.retry = retry
 
@@ -38,11 +41,11 @@ class Transport:
             self.retry = False
             return 503, {'Retry-After': '1'}, b'{"error":{"code":"maxlag"}}'
         query = parse_qs(urlsplit(url).query)
-        general = {'wikiid': WIKI, 'lang': 'bn'}
+        general = {'wikiid': self.wiki, 'lang': self.language}
         if query['meta'] == ['siteinfo|languageinfo']:
             value = {'query': {'general': general, 'languageinfo': {
                 code: {'code': code, 'fallbacks': chain}
-                for code, chain in {'bn': [], 'en': [], 'fr': ['en']}.items()}}}
+                for code, chain in {self.language: [], 'en': [], 'fr': ['en']}.items()}}}
         else:
             assert query['meta'] == ['siteinfo|allmessages']
             assert 'amenableparser' not in query and 'amargs' not in query
@@ -408,6 +411,7 @@ class MessageV2Test(unittest.TestCase):
         self.assertEqual(before, {p.name: p.read_bytes() for p in baseline.output.iterdir()})
         self.assertNotIn('phonos-aria-error', prior['interface-messages']['keys'])
         self.assertNotIn('scribunto-common-nosuchmodule', prior['interface-messages']['keys'])
+        self.assertFalse({'scribunto-module-line', 'scribunto-lua-error-location'} & set(prior['interface-messages']['keys']))
 
     def test_missing_module_message_preserves_full_profiles_and_existing_key_spelling(self):
         key = 'scribunto-common-nosuchmodule'
@@ -416,6 +420,49 @@ class MessageV2Test(unittest.TestCase):
         self.assertIn(key, capture.planned_capture_messages(full[:-1]))
         self.assertEqual([k for k in capture.planned_capture_messages(['Scribunto-common-nosuchmodule'])
                           if capture.normalize_key(k) == key], ['Scribunto-common-nosuchmodule'])
+
+    def test_cli_limits_implicit_loader_location_to_manx(self):
+        pair = {'scribunto-module-line', 'scribunto-lua-error-location'}
+        for wiki, language, extra, expected in (
+            ('gvwiktionary', 'gv', [], pair),
+            (WIKI, 'bn', ['Scribunto-module-line'], {'Scribunto-module-line'}),
+        ):
+            with self.subTest(wiki=wiki):
+                namespace = self.base / (wiki + '.tsv')
+                namespace.write_text(f'# wikidict-namespace-registry-v1\n# wiki\t{wiki}\n'
+                                     f'# dump-date\t{DATE}\n# content-language\t{language}\n')
+                output = self.base / wiki
+                transport = Transport(wiki=wiki, language=language)
+                argv = ['prepare_language_messages_v2.py', 'capture', '--wiki', wiki, '--date', DATE,
+                        '--namespace-registry', str(namespace), '--output', str(output), '--messages', 'show', *extra]
+                offline = partial(capture.capture, transport=transport, sleep=lambda _: None)
+                with (mock.patch.object(capture.sys, 'argv', argv), mock.patch.object(capture, 'capture', offline),
+                      contextlib.redirect_stdout(io.StringIO())):
+                    capture.main()
+                records = capture.verify(output)
+                self.assertEqual(set(records['interface-messages']['keys']),
+                                 {'show', 'parser-template-loop-warning', 'scribunto-common-nosuchmodule',
+                                  *capture.NATIVE_CAPTURE_MESSAGE_KEYS, *expected})
+                for url in transport.calls:
+                    self.assertEqual(urlsplit(url).hostname, language + '.wiktionary.org')
+
+    def test_located_error_pair_is_planned_atomically_at_the_key_limit(self):
+        location = {'scribunto-module-line', 'scribunto-lua-error-location'}
+        fully_planned = set(capture.planned_capture_messages(keys(61), wiki='gvwiktionary'))
+        self.assertEqual(len(fully_planned | capture.REQUIRED_MESSAGE_KEYS), capture.MAX_MESSAGE_KEYS)
+        self.assertTrue(location <= fully_planned)
+        one_slot = set(capture.planned_capture_messages(keys(62), wiki='gvwiktionary'))
+        self.assertFalse(location & one_slot)
+        self.assertIn('scribunto-common-nosuchmodule', one_slot)
+
+        # An explicitly selected spelling counts towards the pair and survives
+        # even when the second key cannot fit.
+        for count, fits in ((61, True), (62, False)):
+            caller = [*keys(count), 'Scribunto-module-line']
+            planned = capture.planned_capture_messages(caller, wiki='gvwiktionary')
+            self.assertTrue(set(caller) <= set(planned))
+            self.assertNotIn('scribunto-module-line', planned)
+            self.assertEqual('scribunto-lua-error-location' in planned, fits)
 
     def test_normal_cli_native_plan_preserves_bound_and_fails_before_transport(self):
         output = self.base / 'too-many-planned'

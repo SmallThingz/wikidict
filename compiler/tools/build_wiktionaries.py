@@ -3297,7 +3297,7 @@ def resolve_language_message_snapshot_options(root, edition, date, namespace, sn
                 or not {'en',language}<=set(record['languages'])):
             raise ValueError('Complete message pair differs from selected edition/namespace/languages')
         needed={(code,messages.normalize_key(key)) for code in {'en',language}
-                for key in messages.planned_capture_messages(['show','hide'])}
+                for key in messages.planned_capture_messages(['show','hide'], wiki=edition)}
         # Enumeration can omit a key. An explicit missing row is usable; an
         # unobserved lookup is not. The complete verifier authenticates all rows.
         raw=messages.evidence.small(folder/'interface-messages.tsv',messages.COMPLETE_TSV_BYTES)
@@ -3329,7 +3329,7 @@ def resolve_language_message_snapshot_options(root, edition, date, namespace, sn
     with acquire_build_resource_lock(Path(root)/'.language-messages.lock'):
         if generation.exists() or generation.is_symlink():return verified(generation)
         args=argparse.Namespace(wiki=edition,date=date,namespace_registry=namespace,output=generation,
-            languages=sorted({'en',language}),messages=messages.planned_capture_messages(['show','hide']),
+            languages=sorted({'en',language}),messages=messages.planned_capture_messages(['show','hide'], wiki=edition),
             complete_messages=True,api_sources=Path(api_sources),delay=1.0,wall_seconds=600)
         messages.capture_complete(args)
         return verified(generation)

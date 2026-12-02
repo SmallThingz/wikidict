@@ -926,7 +926,7 @@ NATIVE_CAPTURE_MESSAGE_KEYS = frozenset({
 })
 
 
-def planned_capture_messages(messages):
+def planned_capture_messages(messages, *, wiki=None):
     selected = set(messages)
     normalized = {normalize_key(key) for key in selected}
     selected.update(key for key in NATIVE_CAPTURE_MESSAGE_KEYS if normalize_key(key) not in normalized)
@@ -935,6 +935,11 @@ def planned_capture_messages(messages):
     missing_module = 'scribunto-common-nosuchmodule'
     if missing_module not in normalized and len(selected | REQUIRED_MESSAGE_KEYS) < MAX_MESSAGE_KEYS:
         selected.add(missing_module)
+    # Manx loader recovery uses both messages to format the package location.
+    if wiki == 'gvwiktionary':
+        location_keys = {'scribunto-module-line', 'scribunto-lua-error-location'} - normalized
+        if len(selected | REQUIRED_MESSAGE_KEYS | location_keys) <= MAX_MESSAGE_KEYS:
+            selected.update(location_keys)
     return sorted(selected)
 
 
@@ -965,7 +970,7 @@ def main():
         if not args.complete_messages and (not args.messages or args.api_sources is not None):
             parser.error('Explicit v2 capture requires --messages and no --api-sources')
     if args.command == 'capture':
-        args.messages = planned_capture_messages(args.messages)
+        args.messages = planned_capture_messages(args.messages, wiki=args.wiki)
     manifests = capture(args) if args.command == 'capture' else verify(args.output)
     print(json.dumps({kind: {k: record[k] for k in ('wiki', 'date', 'content_language', 'rows',
         'output_sha256', 'temporal_scope')} for kind, record in manifests.items()}, sort_keys=True))
