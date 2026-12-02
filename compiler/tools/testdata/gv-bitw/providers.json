@@ -1,0 +1,56 @@
+[
+ {
+  "name": "cy",
+  "line": "514547\t8\tClowan:cy\t\t1966\t4710\t2007-01-12T21:46:56Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t8",
+  "ordinal": 123,
+  "encoded": "Bretnish",
+  "body": "Bretnish",
+  "page": 1966,
+  "revision": 4710
+ },
+ {
+  "name": "-adj-",
+  "line": "570443\t93\tClowan:-adj-\t\t2048\t6676\t2010-09-02T19:36:53Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t81",
+  "ordinal": 205,
+  "encoded": "__NOEDITSECTION__\n===Marennym===&lt;noinclude&gt;\n\n[[Ronney:Clowanyn|adj]]\n&lt;/noinclude&gt;",
+  "body": "__NOEDITSECTION__\n===Marennym===<noinclude>\n\n[[Ronney:Clowanyn|adj]]\n</noinclude>",
+  "page": 2048,
+  "revision": 6676
+ },
+ {
+  "name": "-syn-",
+  "line": "583521\t100\tClowan:-syn-\t\t2067\t6663\t2010-09-02T19:31:32Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t88",
+  "ordinal": 224,
+  "encoded": "__NOEDITSECTION__\n====Co-Cheayllagh====&lt;noinclude&gt;\n\n[[Ronney:Clowanyn|syn]]\n&lt;/noinclude&gt;",
+  "body": "__NOEDITSECTION__\n====Co-Cheayllagh====<noinclude>\n\n[[Ronney:Clowanyn|syn]]\n</noinclude>",
+  "page": 2067,
+  "revision": 6663
+ },
+ {
+  "name": "-ant-",
+  "line": "584208\t98\tClowan:-ant-\t\t2068\t6675\t2010-09-02T19:36:17Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t86",
+  "ordinal": 225,
+  "encoded": "__NOEDITSECTION__\n====Noi-Cheeayl====&lt;noinclude&gt;\n\n[[Ronney:Clowanyn|ant]]\n&lt;/noinclude&gt;",
+  "body": "__NOEDITSECTION__\n====Noi-Cheeayl====<noinclude>\n\n[[Ronney:Clowanyn|ant]]\n</noinclude>",
+  "page": 2068,
+  "revision": 6675
+ },
+ {
+  "name": "=cy=",
+  "line": "629468\t143\tClowan:=cy=\t\t2136\t5791\t2009-11-20T00:10:36Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t119",
+  "ordinal": 293,
+  "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Category:{{cy}}]]&lt;/includeonly&gt;\n=={{cy}}==&lt;noinclude&gt;[[Ronney:Clowanyn|cy]]&lt;/noinclude&gt;",
+  "body": "__NOEDITSECTION__<includeonly>[[Category:{{cy}}]]</includeonly>\n=={{cy}}==<noinclude>[[Ronney:Clowanyn|cy]]</noinclude>",
+  "page": 2136,
+  "revision": 5791
+ },
+ {
+  "name": "pn",
+  "line": "638867\t18\tClowan:pn\t\t2148\t4913\t2007-01-14T06:17:59Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t18",
+  "ordinal": 305,
+  "encoded": "'''{{PAGENAME}}'''",
+  "body": "'''{{PAGENAME}}'''",
+  "page": 2148,
+  "revision": 4913
+ }
+]
