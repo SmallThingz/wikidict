@@ -10411,6 +10411,8 @@ pub const Renderer = struct {
     // Nested items cannot acquire other ordinary single-bullet responsibilities.
     box_bullet_line: ?*const OrdinaryBulletLink = null,
     plain_body_source_copy: ?HeadingSourceAlias = null,
+    // Only the actual quote pass may issue this unchanged paragraph copy.
+    incomplete_interlanguage_source_copy: ?HeadingSourceAlias = null,
     row_color_copy_owner: ?*const RowColorCopyOwner = null,
     reopened_external_domain: ?*const ReopenedExternalDomain = null,
     // Raw argument instructions never earn ordinary malformed-body provenance.
@@ -12756,6 +12758,44 @@ pub const Renderer = struct {
         }
         return style;
     }
+    // A physical line can share its paragraph with later category/control/br
+    // bytes. Recognize only its borrowed interval, before either malformed-link
+    // path; leave the newline and every following operation to ordinary parsing.
+    fn literalIncompleteInterlanguageEnd(self: *const Renderer, tracked: MissingText, at: usize, style: Style) ?usize {
+        const input = tracked.bytes;
+        if (at > input.len or !starts(input[at..], "[[") or
+            (at != 0 and input[at - 1] != '\n')) return null;
+        const line_end = std.mem.indexOfScalarPos(u8, input, at, '\n') orelse input.len;
+        const end = if (line_end > at and input[line_end - 1] == '\r') line_end - 1 else line_end;
+        if (end - at < 4 or input[end - 1] != ']' or
+            !self.literalIncompleteInterlanguageLine(tracked, input[at + 2 .. end - 1], style)) return null;
+        const domain = self.inline_source_domain orelse return null;
+        if (domain.parent != null or !inlineOverlaySameSourceSlice(domain.source, input)) return null;
+        const root = self.body_missing orelse return null;
+        if (root.unknown or root.lost_missing_range) return null;
+        var original = input;
+        if (self.incomplete_interlanguage_source_copy) |copy| {
+            if (inlineOverlaySameSourceSlice(copy.copied, input)) original = copy.original;
+        }
+        if (inlineOverlaySameSourceSlice(original, input)) if (self.plain_body_source_copy) |copy| {
+            if (inlineOverlaySameSourceSlice(copy.copied, input)) original = copy.original;
+        };
+        if (original.len != input.len or !wikiClassContains(root.bytes, original) or
+            !std.mem.eql(u8, original, input)) return null;
+        const offset = @intFromPtr(original.ptr) - @intFromPtr(root.bytes.ptr);
+        const first = offset + at;
+        const last = offset + end;
+        const proof_start = first -| 1;
+        const proof_end = @min(root.bytes.len, last +| 2);
+        for (root.ranges) |range| if (range.start < proof_end and range.end > proof_start) return null;
+        for (root.literal_curly_ranges) |range| if (range.start < proof_end and range.end > proof_start) return null;
+        for (root.generated_links) |range| if (range.start < proof_end and range.end > proof_start) return null;
+        if (first != 0 and root.bytes[first - 1] != '\n') return null;
+        if (last != root.bytes.len and root.bytes[last] != '\n' and
+            !(root.bytes[last] == '\r' and last + 1 < root.bytes.len and root.bytes[last + 1] == '\n')) return null;
+        return end;
+    }
+
     fn literalIncompleteInterlanguageLine(self: *const Renderer, tracked: MissingText, body: []const u8, style: Style) bool {
         if (!wikiClassCleanText(tracked) or !self.interruptedBodyTargetDomain() or
             self.body_depth != 1 or self.figure_caption_depth != 0 or self.typed_table_depth != 0 or
@@ -42661,6 +42701,12 @@ pub const Renderer = struct {
                 it.cursor += 3;
                 continue;
             }
+            if (self.literalIncompleteInterlanguageEnd(prepared_missing, it.cursor, s)) |end| {
+                self.fallbacks.literal_markup = true;
+                try self.protectedLiteral(input[it.cursor..end], s);
+                it.cursor = end;
+                continue;
+            }
             if (starts(input[it.cursor..], "[[") and !ir.doubleOpeningExternalToken(input, it.cursor) and
                 (last_internal_close == null or last_internal_close.? <= it.cursor))
             {
@@ -42673,17 +42719,9 @@ pub const Renderer = struct {
                     const body = input[body_start..close];
                     if ((input[close] == ']' or starts(input[close..], "}}")) and body.len != 0) {
                         const end = close + (if (input[close] == ']') @as(usize, 1) else 2);
-                        // A standalone interlanguage line for this article with
-                        // a single closing bracket displays its original text.
-                        if (it.cursor == 0 and end == input.len and input[close] == ']' and
-                            self.literalIncompleteInterlanguageLine(prepared_missing, body, s))
-                        {
-                            self.fallbacks.literal_markup = true;
-                            try self.protectedLiteral(input, s);
-                        } else {
-                            // Other rejected bodies still process authored controls and magic links.
-                            try self.malformedInternalBody(prepared_missing, body, "", input[end..], s, depth);
-                        }
+                        // The standalone physical-line case was handled before
+                        // both rejection paths. Other bodies retain ordinary recovery.
+                        try self.malformedInternalBody(prepared_missing, body, "", input[end..], s, depth);
                         it.cursor = end;
                         continue;
                     }
@@ -43951,6 +43989,20 @@ pub const Renderer = struct {
                         if (inlineOverlaySameSourceSlice(original, unmatched.bytes))
                             self.wiki_heading_span_title = quoted.bytes;
                     }
+                }
+            }
+            const previous_interlanguage_copy = self.incomplete_interlanguage_source_copy;
+            self.incomplete_interlanguage_source_copy = null;
+            defer self.incomplete_interlanguage_source_copy = previous_interlanguage_copy;
+            // Record only this live normalizer's complete, unchanged output.
+            // This is not a search for equal-looking text in another source.
+            if (figure_quote_input_live and wikiClassCleanText(unmatched) and wikiClassCleanText(quoted) and
+                unmatched.bytes.len == quoted.bytes.len and std.mem.eql(u8, unmatched.bytes, quoted.bytes))
+            {
+                if (self.plain_body_source_copy) |copy| {
+                    if (inlineOverlaySameSourceSlice(copy.copied, unmatched.bytes) and
+                        copy.original.len == quoted.bytes.len and std.mem.eql(u8, copy.original, quoted.bytes))
+                        self.incomplete_interlanguage_source_copy = .{ .copied = quoted.bytes, .original = copy.original };
                 }
             }
             try self.inlineNormalizedHtml(quoted, inherited, 0, inherited.kind != .link or inherited.poem_independent_parse);
@@ -45644,6 +45696,93 @@ pub const Renderer = struct {
             at += 1;
         }
         return null;
+    }
+
+    const BlankRunInterlanguage = struct { first_end: usize, last_start: usize, end: usize, line_feeds: usize };
+    fn blankRunPlainTitlePart(value: []const u8) bool {
+        if (value.len == 0 or value[0] == ' ' or value[value.len - 1] == ' ' or
+            !std.unicode.utf8ValidateSlice(value)) return false;
+        for (value) |byte| if (byte < 0x80 and !std.ascii.isAlphanumeric(byte) and byte != ' ' and byte != '-') return false;
+        return true;
+    }
+    // An unpiped interlanguage target containing physical blank lines is
+    // rejected before language metadata removal. Only two complete plain lines
+    // separated by one bounded blank run are admitted here. This is display
+    // recovery, not an action or an expansion/alias authority.
+    fn blankRunInterlanguage(self: *const Renderer, input: []const u8, start: usize) ?BlankRunInterlanguage {
+        if (!self.interruptedBodyTargetDomain() or self.body_depth != 1 or
+            self.figure_caption_depth != 0 or self.typed_table_depth != 0 or self.poem_depth != 0 or
+            self.html_list_item_flow or self.html_blockquote_flow or self.figure_implicit_list_context or
+            self.table_viewport_cell_source != null or self.inline_source_domain != null or
+            self.navigation_target_probe != null or self.inline_image_attribute or self.rejection_probe_scope or
+            self.orphan_close_inline_origin or start >= input.len or !starts(input[start..], "[[")) return null;
+        if (start != 0 and (start < 2 or input[start - 1] != '\n' or input[start - 2] != '\n')) return null;
+        const first_end = std.mem.indexOfScalarPos(u8, input, start, '\n') orelse return null;
+        if (first_end - start < 5 or first_end - start > 2048) return null;
+        const first_target = input[start + 2 .. first_end];
+        const colon = std.mem.indexOfScalar(u8, first_target, ':') orelse return null;
+        if (colon == 0 or !blankRunPlainTitlePart(first_target[colon + 1 ..])) return null;
+        for (first_target[0..colon]) |byte| if (!std.ascii.isAlphabetic(byte) and byte != '-') return null;
+        if (!self.isInterlanguageMetadata(first_target)) return null;
+        var last_start = first_end;
+        while (last_start < input.len and input[last_start] == '\n') : (last_start += 1) {
+            if (last_start - first_end >= 64) return null;
+        }
+        const line_feeds = last_start - first_end;
+        if (line_feeds < 2 or last_start == input.len) return null;
+        const end = std.mem.indexOfScalarPos(u8, input, last_start, '\n') orelse input.len;
+        if (end - start > 4096 or end - last_start < 3 or !std.mem.endsWith(u8, input[last_start..end], "]]")) return null;
+        if (!blankRunPlainTitlePart(input[last_start .. end - 2])) return null;
+        // Both neighbouring boundaries must already be real blank/EOF boundaries.
+        if (end < input.len and end + 1 < input.len and input[end + 1] != '\n') return null;
+        const tracked = self.body_missing orelse return null;
+        if (!inlineOverlaySameSourceSlice(tracked.bytes, input) or tracked.unknown or tracked.lost_missing_range) return null;
+        const proof_start = start -| 2;
+        const proof_end = @min(input.len, end +| 2);
+        var previous: usize = 0;
+        for (tracked.ranges) |range| {
+            if (range.start < previous or range.start >= range.end or range.end > input.len or range.occurrence == 0 or
+                (range.start < proof_end and range.end > proof_start)) return null;
+            previous = range.end;
+        }
+        previous = 0;
+        for (tracked.literal_curly_ranges) |range| {
+            if (range.start < previous or range.start >= range.end or range.end > input.len or
+                (range.start < proof_end and range.end > proof_start)) return null;
+            previous = range.end;
+        }
+        if (tracked.generated_source) |root| if (!inlineOverlaySameSourceSlice(root, input)) return null;
+        generated_link.validateRanges(input, tracked.generated_source, tracked.generated_links) catch return null;
+        for (tracked.generated_links) |range| if (range.start < proof_end and range.end > proof_start) return null;
+        return .{ .first_end = first_end, .last_start = last_start, .end = end, .line_feeds = line_feeds };
+    }
+    fn blankRunLiteralSpans(self: *Renderer, raw: []const u8, leading_break: bool) Error![]const Span {
+        const parent = self.spans;
+        self.spans = .empty;
+        defer self.spans = parent;
+        errdefer self.spans.deinit(self.a);
+        const style = self.bodyFormattingStyle(self.body_language_direction orelse .{});
+        if (leading_break) try self.lineBreak(style);
+        if (raw.len != 0) try self.protectedLiteral(raw, style);
+        return self.spans.toOwnedSlice(self.a);
+    }
+    fn appendBlankRunInterlanguage(self: *Renderer, blocks: *std.ArrayList(Block), input: []const u8,
+        start: usize, proof: BlankRunInterlanguage) Error!void
+    {
+        const first = input[start..proof.first_end];
+        try self.appendBlockBudgeted(blocks, .{ .kind = .paragraph, .text = first,
+            .spans = try self.blankRunLiteralSpans(first, false) });
+        // The first blank closes P; each further pair of blank lines contributes
+        // one BR paragraph. An odd LF count leaves BR before the last text.
+        // Nine original LFs therefore produce five paragraphs and four BRs.
+        for (0..((proof.line_feeds - 2) / 2)) |_| {
+            try self.appendBlockBudgeted(blocks, .{ .kind = .paragraph,
+                .spans = try self.blankRunLiteralSpans("", true) });
+        }
+        const last = input[proof.last_start..proof.end];
+        try self.appendBlockBudgeted(blocks, .{ .kind = .paragraph, .text = last,
+            .spans = try self.blankRunLiteralSpans(last, proof.line_feeds % 2 != 0) });
+        self.fallbacks.literal_markup = true;
     }
 
     fn bodyLinkAt(self: *Renderer, input: []const u8, start: usize, opaque_scan: *syntax.OpaqueScan) Error!?BodyLink {
@@ -47412,6 +47551,25 @@ pub const Renderer = struct {
                 self.fallbacks.literal_markup = true;
                 if (origin != null) if (self.pre_scope_observer) |observer|
                     try observer.enter(observer.ctx, input, origin, opening, opening, opening, opening, false, .refused_link, .{}, "", self.observerFormattingAttributes());
+            }
+            // Preserve this rejected root before balanced-link logical scanning
+            // can swallow its authored paragraph boundaries. No inline parser
+            // or existing admitted multiline-label route is relaxed.
+            if (!anchored_inline and !terminal_inline and !link_label_scope and initial_list == null and
+                para == null and !formatting_join_pending and link_inline_join == null)
+            {
+                if (self.blankRunInterlanguage(input, start)) |blank_run| {
+                    const quote = (try self.rawBodyQuoteSeed(input, input[start..blank_run.first_end], &body_quotes)) orelse initial_quote;
+                    if (quote == null or quote.?.state == .none) {
+                        try self.appendBlankRunInterlanguage(&blocks, input, start, blank_run);
+                        pos = if (blank_run.end < input.len) blank_run.end + 1 else blank_run.end;
+                        logical_line_end = null;
+                        inline_line_end = 0;
+                        @memset(&counts, 0);
+                        previous_list_path = "";
+                        continue;
+                    }
+                }
             }
             const root_candidate = if (!self.in_reference and self.body_link_target.len == 0 and list_prefix.path.len == 0 and
                 (anchored_inline or headingLineControlled(physical_line, control_matcher) == null) and
@@ -146218,4 +146376,536 @@ test "source FJ rejected comma opener requires an independent literal close" {
         }
     }
     try std.testing.expectEqual(@as(usize, 1), actions);
+}
+
+// FJ88 source02: retained Worker slices through the normal Encoder Renderer.
+const FjInterlanguage88Controls = struct {
+    const namespaces = @import("namespace_registry");
+    const F = @import("fj88/fixtures.zig");
+
+fn pinned(source: []const u8, expected: []const u8) !void {
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(source, &digest, .{});
+    try std.testing.expectEqualStrings(expected, &std.fmt.bytesToHex(digest, .lower));
+}
+
+fn registry(a: std.mem.Allocator) !namespaces.Registry {
+    try pinned(F.ns, F.ns_hash);
+    try pinned(F.interwiki, F.interwiki_hash);
+    var ns = try namespaces.Registry.init(a, F.ns);
+    errdefer ns.deinit();
+    try ns.attachInterwikiMap(F.interwiki);
+    return ns;
+}
+
+fn literal(a: std.mem.Allocator, title: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(a, "[[zh-min-nan:{s}]", .{title});
+}
+
+fn diagnostic(blocks: anytype) bool {
+    for (blocks) |block| for (block.spans) |span| {
+        if (span.generated_diagnostic and std.mem.indexOf(u8, span.text, "[malformed link]") != null) return true;
+    };
+    return false;
+}
+
+fn run0() !void {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try registry(a);
+    defer ns.deinit();
+    try pinned(F.behavior, F.behavior_hash);
+    var behavior = try namespaces.behavior_switches.Registry.init(a, F.behavior,
+        ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256);
+    defer behavior.deinit();
+    for (F.cases) |case| {
+        try pinned(case.source, case.hash);
+        const raw = try a.dupe(u8, case.source);
+        const line = try literal(a, case.title);
+        const expected_line = try std.fmt.allocPrint(a, "<nowiki>{s}</nowiki>", .{line});
+        // Explicit renderer reference, not fabricated Worker output. Only the
+        // malformed line is protected; all authentic neighbouring bytes remain.
+        const reference = try std.mem.replaceOwned(u8, a, raw, line, expected_line);
+        var actual: Renderer = .{ .a = a, .context = .{
+            .title = case.title, .namespace_catalog = &ns, .behavior_switches = &behavior,
+        } };
+        var expected: Renderer = .{ .a = a, .context = actual.context };
+        const blocks = try actual.renderBody(raw);
+        const before = try expected.renderBody(reference);
+        try std.testing.expectEqual(@as(usize, 2), blocks.len);
+        try std.testing.expectEqual(before.len, blocks.len);
+        try std.testing.expectEqualStrings(case.source, raw);
+        try std.testing.expect(!diagnostic(blocks));
+        var literals: usize = 0;
+        var actions: usize = 0;
+        var breaks: usize = 0;
+        for (blocks, before) |block, reference_block| {
+            // Block.text is build-only source. Prove its sole transport delta
+            // independently, then compare every other block/span field deeply.
+            try std.testing.expectEqualStrings(
+                try std.mem.replaceOwned(u8, a, block.text, line, expected_line), reference_block.text);
+            var normalized = reference_block;
+            normalized.text = block.text;
+            try std.testing.expectEqualDeep(normalized, block);
+            for (block.spans) |span| {
+                if (std.mem.eql(u8, span.text, line)) {
+                    try std.testing.expect(span.kind == .text and span.target.len == 0);
+                    try std.testing.expectEqual(Provenance.protected_literal, span.provenance);
+                    try std.testing.expect(!span.generated_diagnostic and !span.flags.bold and !span.flags.italic);
+                    literals += 1;
+                }
+                if (span.kind == .link or span.kind == .external_link) {
+                    try std.testing.expectEqual(.link, span.kind);
+                    try std.testing.expectEqualStrings(case.action, span.target);
+                    try std.testing.expectEqualStrings(case.action, span.text);
+                    try std.testing.expect(span.target_fragment == null);
+                    actions += 1;
+                }
+                if (span.kind == .line_break) breaks += 1;
+            }
+        }
+        try std.testing.expectEqual(@as(usize, 1), literals);
+        try std.testing.expectEqual(@as(usize, 1), actions);
+        try std.testing.expectEqual(@as(usize, if (case.first) 1 else 0), breaks);
+        try std.testing.expect(actual.fallbacks.literal_markup);
+        var allowed_fallbacks = expected.fallbacks;
+        allowed_fallbacks.literal_markup = true;
+        try std.testing.expectEqualDeep(allowed_fallbacks, actual.fallbacks);
+    }
+}
+
+fn run1() !void {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try registry(a);
+    defer ns.deinit();
+    for (F.cases) |case| {
+        if (!case.first) continue;
+        const line = try literal(a, case.title);
+        const rejected = [_][]const u8{
+            try std.fmt.allocPrint(a, "lead {s}", .{line}),
+            try std.fmt.allocPrint(a, "{s} tail", .{line}),
+            try std.fmt.allocPrint(a, "{s}[[Category:ordinary]]", .{line}),
+            try std.fmt.allocPrint(a, "{s}<br>", .{line}),
+            try std.fmt.allocPrint(a, "'''{s}'''", .{line}),
+            try std.fmt.allocPrint(a, "[[unknown:{s}]", .{case.title}),
+            "[[zh-min-nan:Different]",
+        };
+        for (rejected) |replacement| {
+            const input = try std.mem.replaceOwned(u8, a, case.source, line, replacement);
+            var r: Renderer = .{ .a = a, .context = .{ .title = case.title, .namespace_catalog = &ns } };
+            const blocks = try r.renderBody(input);
+            try std.testing.expect(diagnostic(blocks));
+            try std.testing.expect(r.fallbacks.literal_markup);
+        }
+        // A local slice boundary must not erase its real enclosing line.
+        const prefixed = try std.fmt.allocPrint(a, "lead {s}", .{line});
+        const suffixed = try std.fmt.allocPrint(a, "{s} tail", .{line});
+        const roots = [_][]const u8{ prefixed, suffixed, line };
+        const children = [_][]const u8{ prefixed[5..], suffixed[0..line.len], try a.dupe(u8, line) };
+        for (roots, children) |root, child| {
+            var r: Renderer = .{ .a = a, .body_depth = 1,
+                .body_missing = .{ .bytes = root },
+                .context = .{ .title = case.title, .namespace_catalog = &ns } };
+            try r.inlineTextWithMissing(.{ .bytes = child }, .{}, 0);
+            var found = false;
+            for (r.spans.items) |span| found = found or span.generated_diagnostic;
+            try std.testing.expect(found);
+        }
+    }
+}
+
+fn run2() !void {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try registry(a);
+    defer ns.deinit();
+    const line = try literal(a, "papilio");
+    // An ordinary preceding line and later actions do not change the original
+    // standalone line. This is explicitly a synthetic positioning control.
+    const source = try std.fmt.allocPrint(a, "prefix\n{s}\n[[bebe]]\n[[zh-min-nan:papilio]]", .{line});
+    var r: Renderer = .{ .a = a, .context = .{ .title = "papilio", .namespace_catalog = &ns } };
+    const blocks = try r.renderBody(source);
+    try std.testing.expect(!diagnostic(blocks));
+    var literals: usize = 0;
+    var actions: usize = 0;
+    for (blocks) |block| for (block.spans) |span| {
+        if (std.mem.eql(u8, span.text, line)) literals += 1;
+        if (span.kind == .link or span.kind == .external_link) {
+            try std.testing.expectEqual(.link, span.kind);
+            try std.testing.expectEqualStrings("bebe", span.target);
+            actions += 1;
+        }
+    };
+    try std.testing.expectEqual(@as(usize, 1), literals);
+    try std.testing.expectEqual(@as(usize, 1), actions);
+    // The old complete single-line acceptance remains through the public body API.
+    var alone: Renderer = .{ .a = a, .context = r.context };
+    const single = try alone.renderBody(line);
+    try std.testing.expectEqual(@as(usize, 1), single.len);
+    try std.testing.expectEqual(@as(usize, 1), single[0].spans.len);
+    try std.testing.expectEqualStrings(line, single[0].spans[0].text);
+    // Explicitly denied phase/domain values cannot mint this literal proof.
+    for (0..4) |mode| {
+        var refused: Renderer = .{ .a = a, .body_depth = 1,
+            .body_missing = .{ .bytes = line }, .context = r.context };
+        var tracked: @TypeOf(refused.body_missing.?) = .{ .bytes = line };
+        switch (mode) {
+            0 => tracked.unknown = true,
+            1 => tracked.lost_missing_range = true,
+            2 => tracked.ranges = &.{.{ .start = 0, .end = 2, .occurrence = 1 }},
+            3 => refused.in_template_literal_scope = true,
+            else => unreachable,
+        }
+        try refused.inlineTextWithMissing(tracked, .{}, 0);
+        for (refused.spans.items) |span| try std.testing.expect(
+            !(span.provenance == .protected_literal and std.mem.eql(u8, span.text, line)));
+    }
+}
+
+
+};
+
+test "source FJ88 authentic Worker paragraph lines retain literals controls and actions" {
+    try FjInterlanguage88Controls.run0();
+}
+
+test "source FJ88 original physical boundaries refuse prefixes suffixes and detached copies" {
+    try FjInterlanguage88Controls.run1();
+}
+
+test "source FJ88 complete metadata unrelated actions and line positioning stay independent" {
+    try FjInterlanguage88Controls.run2();
+}
+
+
+const FjVaardigheidBlankRunControl = struct {
+    const raw = @embedFile("testdata/fj-vaardigheid-6567/raw.wikitext");
+    const fragment = @embedFile("testdata/fj-vaardigheid-6567/fragment.wikitext");
+    const reference = @embedFile("testdata/fj-vaardigheid-6567/reference-fragment.html");
+    const namespaces = @embedFile("testdata/fj-sq-missing-boundary/namespace-registry.tsv");
+    const interwiki = @embedFile("testdata/fj-sq-missing-boundary/interwiki-map.tsv");
+    const first = "[[en:vaardigheiwww xnxx comgo";
+    const expected_text = [_][]const u8{ first, "\n", "\n", "\n", "\nd]]" };
+    const expected = [_]Block{
+        .{ .kind = .paragraph, .spans = &.{.{ .text = first, .provenance = .protected_literal }} },
+        .{ .kind = .paragraph, .spans = &.{.{ .kind = .line_break, .text = "\n" }} },
+        .{ .kind = .paragraph, .spans = &.{.{ .kind = .line_break, .text = "\n" }} },
+        .{ .kind = .paragraph, .spans = &.{.{ .kind = .line_break, .text = "\n" }} },
+        .{ .kind = .paragraph, .spans = &.{ .{ .kind = .line_break, .text = "\n" },
+            .{ .text = "d]]", .provenance = .protected_literal } } },
+    };
+    fn hash(value: []const u8, expected_hash: []const u8) !void {
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(value, &digest, .{});
+        try std.testing.expectEqualStrings(expected_hash, &std.fmt.bytesToHex(digest, .lower));
+    }
+    fn registry(a: A) !@import("namespace_registry").Registry {
+        var ns = try @import("namespace_registry").Registry.init(a, namespaces);
+        errdefer ns.deinit();
+        try ns.attachInterwikiMap(interwiki);
+        return ns;
+    }
+    fn checkBlocks(a: A, blocks: anytype) !void {
+        try std.testing.expectEqual(@as(usize, 5), blocks.len);
+        var breaks: usize = 0;
+        for (blocks, expected_text) |block_value, text| {
+            try std.testing.expect(block_value.kind == .paragraph and block_value.depth == 0);
+            var visible: std.ArrayList(u8) = .empty;
+            defer visible.deinit(a);
+            for (block_value.spans) |span| {
+                try std.testing.expect(span.kind == .text or span.kind == .line_break);
+                try std.testing.expectEqualStrings("", span.target);
+                try std.testing.expect(span.target_fragment == null);
+                if (span.kind == .line_break) {
+                    breaks += 1;
+                    try std.testing.expectEqualStrings("\n", span.text);
+                }
+                try visible.appendSlice(a, span.text);
+            }
+            try std.testing.expectEqualStrings(text, visible.items);
+        }
+        try std.testing.expectEqual(@as(usize, 4), breaks);
+    }
+    fn encoded(a: A, blocks: []const Block) ![]u8 {
+        const Section = struct {
+            level: u8 = 2,
+            title: []const u8 = "Dutch",
+            heading_style: ?@import("blob_encoder").presentation_types.SectionHeadingStyle = null,
+            anchor: []const u8 = "",
+            anchor_fallback: []const u8 = "",
+            blocks: []const Block,
+        };
+        const codec = @import("blob_encoder").presentation_codec;
+        return codec.encodeBuildAlloc(a, &[_]Span{}, &[_]Section{.{ .blocks = blocks }},
+            @import("blob_encoder").presentation_types.Layout{}, &[_]Reference{}, &[_]media_types.Media{});
+    }
+};
+
+test "source FJ vaardigheid frozen blank-run link keeps exact five paragraphs through document and codec" {
+    const F = FjVaardigheidBlankRunControl;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    try F.hash(F.raw, "80eb688f0bf831feb0b513d838d2627458b03ed2f36d8ec5cae3f171689daa0a");
+    try F.hash(F.fragment, "c2c5c3d9f904cef142d39da7b52707f3c163b7f6ec63cd8b7cbe86fa9129b370");
+    try F.hash(F.reference, "61b57ca4da840b61972127eb5876b372f3e26ef283a43ab65c0401d2567c86ff");
+    try F.hash(F.namespaces, "754e3527169b7eeb2cbb7a55df940938da00130ab8a8dc9c0584e009e03104a5");
+    try F.hash(F.interwiki, "26910a96a0cf3359a17e6c728464405365a02331de74bd6068ede53d89b30c6d");
+    try std.testing.expectEqualStrings(F.fragment, F.raw[54..95]);
+    try std.testing.expectEqual(@as(usize, 9), std.mem.count(u8, F.fragment, "\n"));
+    try std.testing.expectEqual(@as(usize, 5), std.mem.count(u8, F.reference, "<p "));
+    try std.testing.expectEqual(@as(usize, 4), std.mem.count(u8, F.reference, "<br "));
+    var ns = try F.registry(a); defer ns.deinit();
+    const source = try a.dupe(u8, F.fragment);
+    var renderer: Renderer = .{ .a = a, .context = .{ .title = "vaardigheid", .namespace_catalog = &ns } };
+    const blocks = try renderer.renderBodyWithMissing(.untracked(source));
+    try F.checkBlocks(a, blocks);
+    for (blocks) |block_value| for (block_value.spans) |span| {
+        try std.testing.expect(!span.generated_diagnostic);
+        if (span.kind == .text) try std.testing.expect(span.provenance == .protected_literal);
+    };
+    try std.testing.expect(renderer.fallbacks.literal_markup);
+    try std.testing.expectEqual(@as(usize, 0), renderer.media.items.len);
+    try std.testing.expectEqualStrings(F.fragment, source);
+    const codec = @import("blob_encoder").presentation_codec;
+    const expected = try codec.decodeAlloc(a, try F.encoded(a, &F.expected), "vaardigheid", .language, .{ .heading = "Dutch", .code = "nl" });
+    const actual = try codec.decodeAlloc(a, try F.encoded(a, blocks), "vaardigheid", .language, .{ .heading = "Dutch", .code = "nl" });
+    try F.checkBlocks(a, actual.entry.sections[0].blocks);
+    try std.testing.expectEqualDeep(expected.entry.sections[0].blocks, actual.entry.sections[0].blocks);
+    // The ordinary Document factory, not only the private Renderer helper,
+    // must carry this exact fragment to the normal encoded body.
+    const document = @import("presentation_document.zig");
+    var fallbacks: @import("presentation_document.zig").Fallbacks = .{};
+    const payload = try document.compileReportedWithLinkTrailAlloc(a, "vaardigheid", .language, "Dutch", "nl",
+        source, null, .{}, &ns, &fallbacks);
+    const decoded = try codec.decodeAlloc(a, payload, "vaardigheid", .language, .{ .heading = "Dutch", .code = "nl" });
+    try std.testing.expectEqual(@as(usize, 1), decoded.entry.sections.len);
+    try F.checkBlocks(a, decoded.entry.sections[0].blocks);
+    try std.testing.expectEqualDeep(expected.entry.sections[0].blocks, decoded.entry.sections[0].blocks);
+    try std.testing.expect(fallbacks.literal_markup);
+    try std.testing.expectEqualStrings(F.fragment, source);
+    // The complete original tail also contains six independent, valid language
+    // links. They stay metadata; no surrounding raw article byte is rewritten.
+    // This is the authentic tail, not a fabricated Worker expansion of templates.
+    const tail = try a.dupe(u8, F.raw[54..]);
+    var tail_fallbacks: @import("presentation_document.zig").Fallbacks = .{};
+    const tail_payload = try document.compileReportedWithLinkTrailAlloc(a, "vaardigheid", .language, "Dutch", "nl",
+        tail, null, .{}, &ns, &tail_fallbacks);
+    const tail_decoded = try codec.decodeAlloc(a, tail_payload, "vaardigheid", .language, .{ .heading = "Dutch", .code = "nl" });
+    try std.testing.expectEqual(@as(usize, 1), tail_decoded.entry.sections.len);
+    try F.checkBlocks(a, tail_decoded.entry.sections[0].blocks);
+    try std.testing.expectEqualDeep(decoded.entry.sections[0].blocks, tail_decoded.entry.sections[0].blocks);
+    try std.testing.expectEqualDeep(fallbacks, tail_fallbacks);
+    try std.testing.expectEqualStrings(F.raw[54..], tail);
+}
+
+test "source FJ blank-run literal keeps neighbouring actions and ordinary link domains" {
+    const F = FjVaardigheidBlankRunControl;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try F.registry(a); defer ns.deinit();
+    const context: Context = .{ .title = "vaardigheid", .namespace_catalog = &ns };
+    const prefix = "[[vuku]]\n\n" ++ F.fragment;
+    const metadata = "\n\n[[en:vaardigheid]]";
+    // Page preparation consumes the whitespace BEFORE the valid metadata.
+    // With one LF after it, the ordinary following link shares the last paragraph.
+    const joined = prefix ++ metadata ++ "\n[[Related]]";
+    const prepared_joined = try preparePageExternalLinksAlloc(a, joined, context);
+    try std.testing.expectEqualStrings(prefix ++ "\n[[Related]]", prepared_joined.source);
+    var adjacent: Renderer = .{ .a = a, .context = context };
+    const joined_blocks = try adjacent.renderBody(joined);
+    try std.testing.expectEqual(@as(usize, 2), joined_blocks.len);
+    const joined_text = [_][]const u8{ "vuku", "en:vaardigheiwww xnxx comgo d [malformed link] Related" };
+    const neighbours = [_][]const u8{ "vuku", "Related" };
+    for (joined_blocks, joined_text, neighbours, 0..) |block_value, visible, target, index| {
+        try std.testing.expectEqual(Kind.paragraph, block_value.kind);
+        try std.testing.expectEqualStrings(visible, try flattened(a, block_value.spans));
+        var links: usize = 0;
+        var diagnostic_spans: usize = 0;
+        for (block_value.spans) |span| {
+            if (span.kind == .link) {
+                try std.testing.expectEqualStrings(target, span.target);
+                try std.testing.expectEqualStrings(target, span.text);
+                links += 1;
+            } else try std.testing.expect(span.kind == .text and span.target.len == 0);
+            if (span.generated_diagnostic) {
+                try std.testing.expectEqualStrings(" [malformed link]", span.text);
+                diagnostic_spans += 1;
+            }
+        }
+        try std.testing.expectEqual(@as(usize, 1), links);
+        try std.testing.expectEqual(index, diagnostic_spans);
+    }
+    try std.testing.expect(adjacent.fallbacks.literal_markup);
+
+    // One additional authored LF AFTER the same metadata leaves a blank line.
+    const input = prefix ++ metadata ++ "\n\n[[Related]]";
+    const prepared_separate = try preparePageExternalLinksAlloc(a, input, context);
+    try std.testing.expectEqualStrings(prefix ++ "\n\n[[Related]]", prepared_separate.source);
+    const source = try a.dupe(u8, input);
+    var renderer: Renderer = .{ .a = a, .context = .{ .title = "vaardigheid", .namespace_catalog = &ns } };
+    const blocks = try renderer.renderBody(source);
+    try std.testing.expectEqual(@as(usize, 7), blocks.len);
+    try F.checkBlocks(a, blocks[1..6]);
+    try std.testing.expect(renderer.fallbacks.literal_markup);
+    try std.testing.expectEqualStrings("vuku", try flattened(a, blocks[0].spans));
+    try std.testing.expectEqualStrings("Related", try flattened(a, blocks[6].spans));
+    var actions: usize = 0;
+    const targets = [_][]const u8{ "vuku", "Related" };
+    for (blocks) |block_value| for (block_value.spans) |span| {
+        try std.testing.expect(!span.generated_diagnostic);
+        if (span.kind == .link) {
+            try std.testing.expect(actions < targets.len);
+            try std.testing.expectEqualStrings(targets[actions], span.target);
+            actions += 1;
+        }
+    };
+    try std.testing.expectEqual(@as(usize, 2), actions);
+    try std.testing.expectEqualStrings(input, source);
+    var ordinary: Renderer = .{ .a = a, .context = renderer.context };
+    const valid = try ordinary.parseSpans("[[Target|first\nsecond]] after [[C]].", .{});
+    try std.testing.expectEqualStrings("first second after C.", try flattened(a, valid));
+    try std.testing.expect(!ordinary.fallbacks.any());
+    var rejected: Renderer = .{ .a = a, .context = renderer.context };
+    const unchanged = try rejected.parseSpans("Before [[A\nB|label]] after [[C]].", .{});
+    try std.testing.expectEqualStrings("Before label [malformed link] after C.", try flattened(a, unchanged));
+    for ([_]struct { source: []const u8, visible: []const u8 }{
+        .{ .source = "[[en:word\nend]]", .visible = "en:word end [malformed link]" },
+        .{ .source = "[[unknown:word\n\nend]]", .visible = "unknown:word end [malformed link]" },
+    }) |case| {
+        var normal: Renderer = .{ .a = a, .context = renderer.context };
+        const refused = try normal.renderBody(case.source);
+        try std.testing.expectEqual(@as(usize, 1), refused.len);
+        try std.testing.expectEqualStrings(case.visible, try flattened(a, refused[0].spans));
+        var diagnostic_count: usize = 0;
+        for (refused[0].spans) |span| {
+            try std.testing.expectEqualStrings("", span.target);
+            if (span.generated_diagnostic) diagnostic_count += 1;
+        }
+        try std.testing.expectEqual(@as(usize, 1), diagnostic_count);
+        try std.testing.expect(normal.fallbacks.literal_markup);
+    }
+    var protected: Renderer = .{ .a = a, .context = renderer.context };
+    const protected_blocks = try protected.renderBody("<nowiki>" ++ F.fragment ++ "</nowiki>");
+    try std.testing.expectEqual(@as(usize, 1), protected_blocks.len);
+    try std.testing.expectEqualStrings("[[en:vaardigheiwww xnxx comgo d]]", try flattened(a, protected_blocks[0].spans));
+    try std.testing.expect(!protected.fallbacks.any());
+    for (protected_blocks[0].spans) |span|
+        try std.testing.expect(span.kind == .text and span.provenance == .protected_literal and
+            span.target.len == 0 and span.target_fragment == null and !span.generated_diagnostic);
+}
+
+test "source FJ blank-run paragraph boundaries follow physical blank runs without title special cases" {
+    const F = FjVaardigheidBlankRunControl;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try F.registry(a); defer ns.deinit();
+    // Constructed related controls; only the nine-LF vaardigheid case has the
+    // retained revision/reference oracle. These are independent literal shapes.
+    for ([_]struct { source: []const u8, paragraphs: []const []const u8 }{
+        .{ .source = "[[en:Other\n\nword]]", .paragraphs = &.{ "[[en:Other", "word]]" } },
+        .{ .source = "[[en:Other\n\n\nword]]", .paragraphs = &.{ "[[en:Other", "\nword]]" } },
+        .{ .source = "[[en:Other\n\n\n\nword]]", .paragraphs = &.{ "[[en:Other", "\n", "word]]" } },
+    }) |case| {
+        var renderer: Renderer = .{ .a = a, .context = .{ .title = "different", .namespace_catalog = &ns } };
+        const source = try a.dupe(u8, case.source);
+        const blocks = try renderer.renderBody(source);
+        try std.testing.expectEqual(case.paragraphs.len, blocks.len);
+        for (blocks, case.paragraphs) |block_value, visible| {
+            try std.testing.expect(block_value.kind == .paragraph and block_value.depth == 0);
+            try std.testing.expectEqualStrings(visible, try flattened(a, block_value.spans));
+            for (block_value.spans) |span| {
+                try std.testing.expectEqualStrings("", span.target);
+                try std.testing.expect(!span.generated_diagnostic);
+            }
+        }
+        try std.testing.expectEqualStrings(case.source, source);
+    }
+}
+
+test "source FJ blank-run proof refuses alternate syntax and nonroot domains" {
+    const F = FjVaardigheidBlankRunControl;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try F.registry(a); defer ns.deinit();
+    for ([_][]const u8{
+        "[[en:word\nend]]", "[[en:word|label\n\nend]]", "[[unknown:word\n\nend]]",
+        "[[:en:word\n\nend]]", "[[File:word\n\nend]]", "[[Category:word\n\nend]]",
+        " [[en:word\n\nend]]", "prefix [[en:word\n\nend]]", "[[en:word\r\n\r\nend]]",
+        "[[en:word\n\n[[end]]]]", "[[en:word\n\n''end'']]", "[[en:word\n\n<small>end</small>]]",
+        "[[en:word\n\nend]]trail", "[[en:word\n\nend]]\nnext", "[[en:word\n\nend]",
+        "[[en:word\n\ninterior\n\nend]]", "[[en:word\n\n end]]",
+    }) |source| {
+        var renderer: Renderer = .{ .a = a, .context = .{ .title = "vaardigheid", .namespace_catalog = &ns },
+            .body_depth = 1, .body_missing = MissingText.untracked(source) };
+        try std.testing.expect(renderer.blankRunInterlanguage(source, 0) == null);
+    }
+    for (0..12) |which| {
+        var renderer: Renderer = .{ .a = a, .context = .{ .title = "vaardigheid", .namespace_catalog = &ns },
+            .body_depth = 1, .body_missing = MissingText.untracked(F.fragment) };
+        switch (which) {
+            0 => renderer.body_depth = 2,
+            1 => renderer.in_reference = true,
+            2 => renderer.pre_block = true,
+            3 => renderer.parsed_pre = true,
+            4 => renderer.block_formatting.code = true,
+            5 => renderer.figure_caption_depth = 1,
+            6 => renderer.typed_table_depth = 1,
+            7 => renderer.html_list_item_flow = true,
+            8 => renderer.body_link_target = "Outer",
+            9 => renderer.poem_depth = 1,
+            10 => renderer.in_template_literal_scope = true,
+            11 => renderer.orphan_close_inline_origin = true,
+            else => unreachable,
+        }
+        try std.testing.expect(renderer.blankRunInterlanguage(F.fragment, 0) == null);
+    }
+    var no_map = try @import("namespace_registry").Registry.init(a, F.namespaces); defer no_map.deinit();
+    var absent: Renderer = .{ .a = a, .context = .{ .title = "vaardigheid", .namespace_catalog = &no_map },
+        .body_depth = 1, .body_missing = MissingText.untracked(F.fragment) };
+    try std.testing.expect(absent.blankRunInterlanguage(F.fragment, 0) == null);
+    const excessive = "[[en:word" ++ @as([65]u8, @splat('\n')) ++ "end]]";
+    var bounded: Renderer = .{ .a = a, .context = .{ .title = "vaardigheid", .namespace_catalog = &ns },
+        .body_depth = 1, .body_missing = MissingText.untracked(excessive) };
+    try std.testing.expect(bounded.blankRunInterlanguage(excessive, 0) == null);
+}
+
+test "source FJ blank-run custody refuses taint and retains disjoint missing occurrence" {
+    const F = FjVaardigheidBlankRunControl;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try F.registry(a); defer ns.deinit();
+    for (0..8) |which| {
+        var tracked = MissingText.untracked(F.fragment);
+        switch (which) {
+            0 => tracked.unknown = true,
+            1 => tracked.lost_missing_range = true,
+            2 => tracked.bytes = try a.dupe(u8, F.fragment),
+            3 => tracked.ranges = &.{.{ .start = 0, .end = 1, .occurrence = 1 }},
+            4 => tracked.ranges = &.{.{ .start = 0, .end = 0, .occurrence = 1 }},
+            5 => tracked.ranges = &.{.{ .start = 0, .end = 1, .occurrence = 0 }},
+            6 => tracked.literal_curly_ranges = &.{.{ .start = 28, .end = 29 }},
+            7 => tracked.generated_source = try a.dupe(u8, F.fragment),
+            else => unreachable,
+        }
+        var renderer: Renderer = .{ .a = a, .context = .{ .title = "vaardigheid", .namespace_catalog = &ns },
+            .body_depth = 1, .body_missing = tracked };
+        try std.testing.expect(renderer.blankRunInterlanguage(F.fragment, 0) == null);
+    }
+    const source = "Before\n\n" ++ F.fragment ++ "\n\nAfter";
+    const ranges = [_]missing_dependency.Range{.{ .start = 0, .end = 6, .occurrence = 1 }};
+    const tracked: MissingText = .{ .bytes = source, .ranges = &ranges };
+    var renderer: Renderer = .{ .a = a, .context = .{ .title = "vaardigheid", .namespace_catalog = &ns },
+        .body_depth = 1, .body_missing = tracked };
+    const proof = renderer.blankRunInterlanguage(source, 8) orelse return error.TestUnexpectedResult;
+    var blocks: std.ArrayList(Block) = .empty;
+    try renderer.appendBlankRunInterlanguage(&blocks, source, 8, proof);
+    try F.checkBlocks(a, blocks.items);
+    try std.testing.expectEqualDeep(tracked, renderer.body_missing.?);
+    try std.testing.expectEqual(@as(usize, 1), renderer.body_missing.?.ranges.len);
+    try std.testing.expectEqualDeep(ranges[0], renderer.body_missing.?.ranges[0]);
+    try std.testing.expectEqualStrings(source, renderer.body_missing.?.bytes);
 }
