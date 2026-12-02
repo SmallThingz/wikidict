@@ -1273,6 +1273,8 @@ const TableRenderContext = struct {
     table_calls: ?*usize = null,
 };
 const BlockDisplayContext = struct {
+    // A caller rendering one child separately has already verified its source siblings.
+    quotation_bullet: bool = false,
     // Only the selected interactive leaf overrides its body; the block shell remains shared.
     disclosure_body: ?DisclosureBodyProjection = null,
     table_render: TableRenderContext = .{},
@@ -2931,6 +2933,30 @@ fn containerText(w: *std.Io.Writer, block: model.Block, color: bool, projection:
     }
 }
 
+// The renderer can receive a whole section or a single organized/folded block.
+// Establish the direct # -> #* relationship on the original sequence before slicing.
+fn plainSenseBullet(block: model.Block) bool {
+    return block.kind == .quotation and block.depth == 2 and block.number.len == 0 and
+        std.mem.eql(u8, block.list_path, "#*") and block.table == null and block.figure == null and
+        block.flow == null and block.container == null and block.description_body == null and block.feature == null;
+}
+
+fn senseBulletEnd(blocks: []const model.Block, index: usize) usize {
+    const sense = blocks[index];
+    if (sense.kind != .definition or sense.depth != 1 or !std.mem.eql(u8, sense.list_path, "#")) return index;
+    var child_open = false;
+    for (blocks[index + 1 ..], index + 1..) |block, next| {
+        if (plainSenseBullet(block)) {
+            child_open = true;
+        } else if (block.kind == .example or block.kind == .list_detail or block.kind == .quotation) {
+            if (block.depth == 2 and std.mem.eql(u8, block.list_path, "#:")) {
+                child_open = false;
+            } else if (!child_open or block.depth != 3 or !std.mem.eql(u8, block.list_path, "#*:")) return next;
+        } else return next;
+    }
+    return blocks.len;
+}
+
 fn blocksTextInContext(w: *std.Io.Writer, blocks: []const model.Block, color: bool, projection: ?*PoemProjection, initial_context: BlockDisplayContext) anyerror!void {
     var local_budget: usize = 4 * 1024 * 1024;
     var context = initial_context;
@@ -2945,7 +2971,11 @@ fn blocksTextInContext(w: *std.Io.Writer, blocks: []const model.Block, color: bo
 
     var local_ordinal: usize = 0;
     const ordinal = context.ordinal orelse &local_ordinal;
-    for (blocks) |original_block| {
+    var bullet_end: usize = 0;
+    for (blocks, 0..) |original_block, index| {
+        if (original_block.kind == .definition) bullet_end = senseBulletEnd(blocks, index);
+        context.quotation_bullet = plainSenseBullet(original_block) and
+            (index < bullet_end or (blocks.len == 1 and initial_context.quotation_bullet));
         var block = original_block;
         if (block.rule_style) |style| {
             if (!ContainerTypes.validRuleStyle(style) or !ContainerTypes.validRuleStyleContext(block)) return error.InvalidPresentation;
@@ -3078,7 +3108,8 @@ fn blocksTextInContext(w: *std.Io.Writer, blocks: []const model.Block, color: bo
                     try w.writeAll(". ");
                 } else try w.print("{d}. ", .{ordinal.*});
             },
-            .example, .quotation => try w.writeAll("│ "),
+            .example => try w.writeAll("│ "),
+            .quotation => try w.writeAll(if (context.quotation_bullet) "• " else "│ "),
             .list_item => if (block.number.len != 0) {
                 try terminalText(w, block.number);
                 try w.writeAll(". ");
@@ -3531,6 +3562,12 @@ const VisibleMediaCaptions = struct {
         try blocksTextProjected(w, values, color, projection);
         try self.observeBlocks(values);
     }
+    fn emitSenseBullet(self: *VisibleMediaCaptions, w: *std.Io.Writer, block: model.Block, color: bool, projection: ?*PoemProjection) !void {
+        try blocksTextInContext(w, &.{block}, color, projection, .{
+            .columns = if (projection) |p| p.table_columns else null, .quotation_bullet = true,
+        });
+        try self.observeBlocks(&.{block});
+    }
     fn emitSection(self: *VisibleMediaCaptions, w: *std.Io.Writer, value: model.Section, color: bool, projection: ?*PoemProjection) !void {
         try sectionTextProjected(w, value, color, projection);
         // The companion, if any, was emitted as the section label instead.
@@ -3763,6 +3800,8 @@ pub fn entryTextWithDetailsProjected(w: *std.Io.Writer, entry: model.Entry, colo
                     if (details) {
                         // Each detail stream follows source order. Merge them so
                         // nested list children stay after their containing item.
+                        const bullet_end = if (sense.block_path.len == 0)
+                            senseBulletEnd(section.blocks, sense.block) else sense.block;
                         const streams = [_][]const usize{ sense.examples, sense.notes, sense.quotations };
                         const paths = [_][]const []const usize{ sense.example_paths, sense.note_paths, sense.quotation_paths };
                         var positions = [_]usize{ 0, 0, 0 };
@@ -3776,7 +3815,10 @@ pub fn entryTextWithDetailsProjected(w: *std.Io.Writer, entry: model.Entry, colo
                             const i = streams[stream_index][positions[stream_index]];
                             const suffix = try organizationSuffix(paths[stream_index], positions[stream_index]);
                             positions[stream_index] += 1;
-                            try captions.emitBlocks(w, &.{try organizationBlock(section.blocks, i, suffix)}, color, projection);
+                            const detail = try organizationBlock(section.blocks, i, suffix);
+                            if (stream_index == 2 and suffix.len == 0 and sense.block < i and i < bullet_end and plainSenseBullet(detail)) {
+                                try captions.emitSenseBullet(w, detail, color, projection);
+                            } else try captions.emitBlocks(w, &.{detail}, color, projection);
                         }
                     }
                 }
@@ -4543,13 +4585,18 @@ pub fn entryTextFoldedProjected(frame: *std.Io.Writer.Allocating, entry: model.E
             try w.writeByte('\n');
         }
         const first: usize = if (sectionHeadingCompanion(section) != null) 1 else 0;
-        for (section.blocks[first..], first..) |block, block_index| if (!closed or (meaning and block.kind == .definition)) {
+        var bullet_end: usize = 0;
+        for (section.blocks[first..], first..) |block, block_index| {
+            if (block.kind == .definition) bullet_end = senseBulletEnd(section.blocks, block_index);
+            if (closed and !(meaning and block.kind == .definition)) continue;
             if (projection) |p| if (p.body_links) |links| try links.collectBlock(block,
                 .{ .section = index, .block = block_index }, p.disclosures orelse return error.InvalidPresentation);
-            if (projection != null and projection.?.disclosures != null) {
+            if (block_index < bullet_end and plainSenseBullet(block)) {
+                try captions.emitSenseBullet(w, block, color, projection);
+            } else if (projection != null and projection.?.disclosures != null) {
                 try disclosureBlockText(projection.?, &captions, block, color, .{ .section = index, .block = block_index });
             } else try captions.emitBlocks(w, &.{block}, color, projection);
-        };
+        }
     }
     if (projection) |p| if (p.float_flow) |flow| try flow.stop();
     if (preferences.details) {
@@ -13837,4 +13884,117 @@ test "terminal form measurement includes neutral scale and complete placeholder 
     defer text.deinit();
     try tableCellText(&text.writer, .{ .header = true, .spans = &.{form} }, false, 64, 1, null);
     try std.testing.expectEqualStrings("[Wide title] [ገጽ ፍጠር]", text.written());
+}
+
+test "Manx terminal quotation bullets use the dated sense children in all nine entries" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const codec = @import("blob_encoder").presentation_codec;
+    const cases = [_]struct { title: []const u8, wire: []const u8, labels: []const []const u8 }{
+        .{ .title = "Samuel", .wire = @embedFile("testdata/gv-quotation-list/Samuel.dpr"), .labels = &.{
+            "1 Samuel: 31 bun-argids;",
+            "2 Samuel: 24 bun-argids",
+        } },
+        .{ .title = "Reeaghyn", .wire = @embedFile("testdata/gv-quotation-list/Reeaghyn.dpr"), .labels = &.{
+            "1 Reeaghyn: 22 bun-argids;",
+            "2 Reeaghyn: 25 bun-argids",
+        } },
+        .{ .title = "Recortyssyn", .wire = @embedFile("testdata/gv-quotation-list/Recortyssyn.dpr"), .labels = &.{
+            "1 Recortyssyn: 29 bun-argids;",
+            "2 Recortyssyn: 36 bun-argids",
+        } },
+        .{ .title = "Psalmyn", .wire = @embedFile("testdata/gv-quotation-list/Psalmyn.dpr"), .labels = &.{
+            "Lioar I: 1 aittyn 41;",
+            "Lioar II: 42 aittyn 72;",
+            "Lioar III: 73 aittyn 89;",
+            "Lioar IV: 90 aittyn 106;",
+            "Lioar V: 107 aittyn 150",
+        } },
+        .{ .title = "Juan", .wire = @embedFile("testdata/gv-quotation-list/Juan.dpr"), .labels = &.{
+            "1 Juan: 5 bun-argids;",
+            "2 Juan: 1 bun-argid covroojid 13 bingysyn. Beg lioar Yn Vible;",
+            "3 Juan: 1 bun-argid covroojid 15 bingysyn. Tullagh beg lioar Yn Vible",
+        } },
+        .{ .title = "Corinthianee", .wire = @embedFile("testdata/gv-quotation-list/Corinthianee.dpr"), .labels = &.{
+            "1 Corinthianee: 16 bun-argids;",
+            "2 Corinthianee: 13 bun-argids",
+        } },
+        .{ .title = "Thessalonianee", .wire = @embedFile("testdata/gv-quotation-list/Thessalonianee.dpr"), .labels = &.{
+            "1 Thessalonianee: 5 bun-argids;",
+            "2 Thessalonianee: 3 bun-argids",
+        } },
+        .{ .title = "Timothy", .wire = @embedFile("testdata/gv-quotation-list/Timothy.dpr"), .labels = &.{
+            "1 Timothy: 6 bun-argids;",
+            "2 Timothy: 4 bun-argids",
+        } },
+        .{ .title = "Peddyr", .wire = @embedFile("testdata/gv-quotation-list/Peddyr.dpr"), .labels = &.{
+            "1 Peddyr: 5 bun-argids;",
+            "2 Peddyr: 3 bun-argids",
+        } },
+    };
+    var count: usize = 0;
+    for (cases) |case| {
+        const stored = try codec.decodeAlloc(a, case.wire, case.title, .language, .{ .heading = "Gaelg", .code = "gv" });
+        const before = try codec.encodeAlloc(a, stored);
+        var cli: std.Io.Writer.Allocating = .init(a);
+        try entryTextWithDetails(&cli.writer, stored.entry, false, true);
+        for ([_]usize{ 40, 100 }) |width| {
+            var frame: std.Io.Writer.Allocating = .init(a);
+            var lines: std.ArrayList(terminal.PoemLine) = .empty;
+            var disclosures: DisclosureState = .{};
+            var p: PoemProjection = .{ .frame = &frame, .allocator = a, .lines = &lines,
+                .table_columns = width, .disclosures = &disclosures, .disclosure_allocator = a };
+            _ = try entryTextFoldedProjected(&frame, stored.entry, false, .{ .details = true }, &.{}, 0, &p);
+            for (case.labels) |label| {
+                const marked = try std.fmt.allocPrint(a, "\n    • {s}\n", .{label});
+                const old = try std.fmt.allocPrint(a, "\n    │ {s}\n", .{label});
+                for ([_][]const u8{ cli.written(), frame.written() }) |text| {
+                    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, text, marked));
+                    try std.testing.expect(std.mem.indexOf(u8, text, old) == null);
+                }
+            }
+        }
+        count += case.labels.len;
+        try std.testing.expectEqualSlices(u8, before, try codec.encodeAlloc(a, stored));
+    }
+    try std.testing.expectEqual(@as(usize, 22), count);
+}
+
+test "Manx terminal quotation bullets preserve orphan rails detail breaks and projection offsets" {
+    const spans = [_]model.Span{ .{ .kind = .link, .target = "one", .text = "One" }, .{ .kind = .line_break },
+        .{ .kind = .link, .target = "two", .text = "Two" } };
+    const quote: model.Block = .{ .kind = .quotation, .depth = 2, .list_path = "#*", .spans = &spans };
+    var sequence = [_]model.Block{
+        .{ .kind = .definition, .depth = 1, .number = "1", .list_path = "#", .spans = &.{.{ .text = "Sense" }} },
+        quote,
+        .{ .kind = .example, .depth = 2, .list_path = "#:", .spans = &.{.{ .text = "Example" }} },
+        quote,
+        .{ .kind = .quotation, .depth = 3, .list_path = "#*:", .spans = &.{.{ .text = "Continuation" }} },
+        .{ .kind = .paragraph, .spans = &.{.{ .text = "Boundary" }} },
+        quote,
+    };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_]bool{ false, true }) |color| {
+        var marked: std.Io.Writer.Allocating = .init(a);
+        var points: std.ArrayList(terminal.PoemLine) = .empty;
+        var p: PoemProjection = .{ .frame = &marked, .allocator = a, .lines = &points, .table_columns = 12 };
+        sequence[0].list_path = "#";
+        try blocksTextProjected(&marked.writer, &sequence, color, &p);
+        const plain = try NarrowTableTest.plain(a, marked.written());
+        try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, plain, "\n    • One\n    │ Two"));
+        try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, plain, "\n    │ One\n    │ Two"));
+        try std.testing.expect(std.mem.indexOf(u8, plain, "\n    │ Example\n") != null);
+        try std.testing.expect(std.mem.indexOf(u8, plain, "\n      │ Continuation\n") != null);
+        // Losing the original parent path with identical visible definition text revokes both bullets.
+        sequence[0].list_path = "";
+        var control: std.Io.Writer.Allocating = .init(a);
+        var other: std.ArrayList(terminal.PoemLine) = .empty;
+        var q: PoemProjection = .{ .frame = &control, .allocator = a, .lines = &other, .table_columns = 12 };
+        try blocksTextProjected(&control.writer, &sequence, color, &q);
+        try std.testing.expectEqualSlices(u8, control.written(), try std.mem.replaceOwned(u8, a, marked.written(), "• ", "│ "));
+        try std.testing.expectEqualDeep(points.items, other.items);
+    }
 }
