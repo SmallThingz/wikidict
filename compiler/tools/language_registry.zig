@@ -57,17 +57,24 @@ const DerivedPreferredName = struct {
 pub const SourceLanguageBannerPrefix = struct {
     category: []const u8,
     suffix: []const u8,
+    // Some callers pass the prelude through the heading delimiter; others pass the preceding line.
+    newline_before_heading: bool = false,
 
     pub fn matches(self: SourceLanguageBannerPrefix, emitted: []const u8) bool {
-        return emitted.len == self.category.len + self.suffix.len and
-            std.mem.startsWith(u8, emitted, self.category) and
-            std.mem.eql(u8, emitted[self.category.len..], self.suffix);
+        const prelude = if (self.newline_before_heading and std.mem.endsWith(u8, emitted, "\n"))
+            emitted[0 .. emitted.len - 1]
+        else
+            emitted;
+        return prelude.len == self.category.len + self.suffix.len and
+            std.mem.startsWith(u8, prelude, self.category) and
+            std.mem.eql(u8, prelude[self.category.len..], self.suffix);
     }
 
     fn same(left: ?SourceLanguageBannerPrefix, right: ?SourceLanguageBannerPrefix) bool {
         const a = left orelse return right == null;
         const b = right orelse return false;
-        return std.mem.eql(u8, a.category, b.category) and std.mem.eql(u8, a.suffix, b.suffix);
+        return a.newline_before_heading == b.newline_before_heading and
+            std.mem.eql(u8, a.category, b.category) and std.mem.eql(u8, a.suffix, b.suffix);
     }
 };
 
@@ -456,6 +463,7 @@ pub const Registry = struct {
             .emitted_prefix = if (proof.emitted_prefix) |prefix| .{
                 .category = try a.dupe(u8, prefix.category),
                 .suffix = try a.dupe(u8, prefix.suffix),
+                .newline_before_heading = prefix.newline_before_heading,
             } else null,
         });
     }
