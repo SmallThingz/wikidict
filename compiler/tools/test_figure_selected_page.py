@@ -1,7 +1,11 @@
+from argparse import Namespace
 import copy
+import gzip
 import json
+from pathlib import Path
+import tempfile
 import unittest
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, parse_qsl, urlsplit
 
 import build_wiktionaries as builder
 import prepare_figure_metadata as figure
@@ -194,3 +198,149 @@ class SelectedPageFigureTests(unittest.TestCase):
         receipt = json.loads((args.output / 'file-metadata.response-000001-01.receipt.json').read_bytes())
         self.assertEqual(receipt['status'], 403)
         self.assertFalse(receipt['accepted'])
+
+
+class IgboSelectedPngTests(unittest.TestCase):
+    wiki, date = 'igwiktionary', '20261001'
+    title = 'Faịlụ:Letter from Aubrey Hall to Helen, 1935-12-24, p1.png'
+    caption = 'Letter_from_Aubrey_Hall_to_Helen,_1935-12-24,_p1'
+    testdata = Path(__file__).with_name('testdata')
+    fixture = testdata / 'ig-selected-figure-png'
+    defaults_fixture = testdata / 'ig-current-figure-defaults'
+
+    def unpack(self, name):
+        return gzip.decompress((self.fixture / (name + '.gz')).read_bytes())
+
+    def source_profile(self, raw, registration):
+        leaves = figure.decode(self.unpack('source-leaves.json'))
+        return {**{role: leaves[name]['sha256'] for role, name in figure.FIGURE_SOURCE_FILES.items()},
+                'kind': figure.FIGURE_PROFILE_V4, 'site_family': 'wikimedia-wiktionary',
+                'handler_families': {'image/png': {'handler_class': 'MediaWiki\\Media\\PNGHandler',
+                                                   'mediatype': 'BITMAP'}},
+                'media_extensions': figure._figure_media_extensions(figure.decode(raw)),
+                'site_raw_sha256': figure.digest(registration)}
+
+    def defaults_capture(self, output, namespace_path):
+        body = (self.defaults_fixture / 'site-info.01.raw.json').read_bytes()
+        receipt = figure.decode((self.defaults_fixture / 'site-info.01.raw.json.http.json').read_bytes())
+        self.assertEqual((len(body), figure.digest(body)), (receipt['bytes'], receipt['sha256']))
+        args = Namespace(wiki=self.wiki, date=self.date, output=output,
+                         namespace_registry=namespace_path, figure_defaults=True, delay=0, wall_seconds=30,
+                         primary_sources=self.testdata / 'ab-site-statistics/normal-site-info',
+                         primary_sources_prefix='site-info.source-')
+
+        def offline_transport(url, _timeout):
+            expected, actual = urlsplit(receipt['url']), urlsplit(url)
+            self.assertEqual(actual._replace(query=''), expected._replace(query=''))
+            self.assertEqual(sorted(parse_qsl(actual.query)), sorted(parse_qsl(expected.query)))
+            return receipt['status'], receipt['headers'], body
+
+        record = figure.site_info.capture(args, transport=offline_transport)
+        self.assertEqual(record['core'], 'f74cd9c2a46b176e91f3d374c5860a1cc7942974')
+        return figure.decode(body)['query']
+
+    def test_retained_widthless_png_seals_only_the_exact_original_page(self):
+        work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        namespace_path = self.defaults_fixture / 'namespace-registry.tsv'
+        namespace = namespace_path.read_bytes()
+        defaults_query = self.defaults_capture(work / 'defaults', namespace_path)
+        width = figure.site_info.figure_thumbnail_width(defaults_query)
+        self.assertEqual(width, 250)
+        raw = self.unpack('figure-imageinfo-250.raw.json')
+        request = [{'canonical_file': self.title, 'format': 'thumbnail', 'width_px': width, 'height_px': None}]
+        profile = self.source_profile(raw, raw)
+        result = figure.figure_sizing_document(raw, namespace, self.wiki, self.date, request, profile, raw)
+        record, = result['records']
+        self.assertEqual((record['original_width'], record['original_height'], record['width_px']),
+                         (3224, 4080, 250))
+        self.assertEqual(record['file_sha1'], '42a2620cd86b078ad7db8b27ee5067d403c2172a')
+        observed, = figure.decode(raw)['query']['pages'][0]['imageinfo']
+        self.assertEqual((observed['thumbwidth'], observed['thumbheight']), (250, 316))
+        oldid = self.unpack('oldid27612.html')
+        self.assertIn(b'"wgRevisionId":27612', oldid)
+        fragment, = [fragment for fragment in oldid.split(b'</figure>')
+                     if fragment.endswith(('>' + self.caption + '</figcaption>').encode())]
+        html = figure.ObservedFigureHTML()
+        html.feed((b'<figure' + fragment.rsplit(b'<figure', 1)[1] + b'</figure>').decode())
+        html.close()
+        self.assertEqual(html.figures[0]['class'], 'mw-default-size')
+        self.assertEqual((html.images[0]['width'], html.images[0]['height']), ('250', '316'))
+        self.assertEqual(html.links[0]['href'], 'https://ig.wiktionary.org/wiki/' + self.title.replace(' ', '_'))
+
+        sql = [self.fixture / f'{self.wiki}-{self.date}-{table}.sql.gz'
+               for table in ('image', 'imagelinks', 'linktarget')]
+        catalogue = figure.source_inventory(namespace, self.wiki, self.date, self.unpack('dumpstatus.json'), sql)
+        self.assertEqual(len(catalogue['titles']), 5493)
+        selected = figure.decode(self.unpack('selected-page.json'))
+        body = selected['source_wikitext'].encode()
+        self.assertEqual(body[23:139], ('[[File:' + self.title.split(':', 1)[1] +
+                                       '|thumb|' + self.caption + ']]').encode())
+        inventory = figure.selected_page_inventory(catalogue, selected, namespace, self.wiki, self.date)
+        self.assertEqual(inventory['titles'], [self.title])
+        projection = work / 'projection'
+        projection.mkdir()
+        requests_path = projection / figure.REQUESTS
+        requests_path.write_bytes(figure.encoded(request))
+        (projection / figure.INVENTORY).write_bytes(figure.encoded(inventory))
+        (projection / 'oldid27612.html').write_bytes(oldid)
+        for name in ('figure-imageinfo-250.raw.json.http.json', 'commons-at-cutoff.raw.json',
+                     'commons-at-cutoff.raw.json.http.json'):
+            (projection / name).write_bytes((self.fixture / name).read_bytes())
+        authority = {'schema': figure.FIGURE_SIZING_SCHEMA + '.projection',
+                     'temporal_scope': 'fresh-current-api-observation-not-historical-equivalence',
+                     'inputs': {'api_response_sha256': figure.digest(raw),
+                                'namespace_registry_sha256': figure.digest(namespace),
+                                'requests_sha256': figure.digest(requests_path.read_bytes()),
+                                'sources': figure.decode(self.unpack('source-leaves.json'))}}
+        for key, role, member in (('raw', 'figure-sizing-raw', raw), ('site', 'figure-sizing-site', raw),
+                                  ('output', 'figure-sizing', figure.encoded(result))):
+            name = figure.ROLES[role]
+            (projection / name).write_bytes(member)
+            authority[key] = {'path': name, 'bytes': len(member), 'sha256': figure.digest(member)}
+        (projection / figure.PROJECTION).write_bytes(figure.encoded(authority))
+        output = work / 'figure-capture'
+        manifest = figure.stage(Namespace(wiki=self.wiki, date=self.date, defaults=work / 'defaults',
+                                          projection=projection, requests=requests_path, output=output))
+        coverage = manifest['coverage']
+        self.assertEqual((coverage['files'], coverage['occurrences']), (1, 1))
+        self.assertFalse(coverage['whole_edition'])
+        self.assertFalse(coverage['file_inventory_complete'])
+        identity = dict(wiki=self.wiki, date=self.date, page_id=5930, revision_id=27612, title='Akwụkwọ ozi',
+                        source_sha256='7bc66b5059f50fc32aaf3272e84d30e23c9d9daf2afffb39f42ad62ba5f0ffdc')
+        self.assertEqual(coverage['selected_page'], identity)
+        paths = {role: output / name for role, name in figure.ROLES.items()}
+        verified = figure.verify_tuple(paths, self.wiki, self.date, selected_page=identity)
+        self.assertEqual({role: result[0]['output_sha256'] for role, result in verified.items()},
+                         manifest['outputs'])
+        with self.assertRaisesRegex(ValueError, 'requires its exact page identity'):
+            builder.validated_figure_tuple(paths, self.wiki, self.date)
+        with self.assertRaisesRegex(ValueError, 'requires its exact page identity'):
+            figure.verify_tuple(paths, self.wiki, self.date, selected_page={**identity, 'revision_id': 27613})
+        with self.assertRaisesRegex(ValueError, 'cannot seed an unscoped file batch'):
+            figure.retained_file_batch(output, self.wiki, self.date)
+        (output / 'oldid27612.html').write_bytes(oldid.replace(b'height="316"', b'height="315"', 1))
+        with self.assertRaisesRegex(ValueError, 'Igbo PNG retained evidence differs: oldid27612.html'):
+            figure.verify(output)
+
+    def test_changed_axes_width_and_other_f74_edition_refuse(self):
+        namespace = (self.defaults_fixture / 'namespace-registry.tsv').read_bytes()
+        raw = self.unpack('figure-imageinfo-250.raw.json')
+        request = {'canonical_file': self.title, 'format': 'thumbnail', 'width_px': 250, 'height_px': None}
+        changed = figure.decode(raw)
+        changed['query']['pages'][0]['imageinfo'][0]['thumbheight'] = 315
+        changed = figure.encoded(changed)
+        dv = (self.testdata / 'dv-site-statistics/site/site-info.01.raw.json').read_bytes()
+        self.assertEqual(figure.decode(dv)['query']['general']['git-hash'],
+                         figure.decode(raw)['query']['general']['git-hash'])
+        for name, axes, registration, requested in (
+            ('axes', changed, changed, request),
+            ('width', raw, raw, {**request, 'width_px': 200}),
+            ('registration', raw, dv, request),
+        ):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'Unreviewed Igbo selected PNG'):
+                profile = self.source_profile(raw, registration)
+                figure.figure_sizing_document(axes, namespace, self.wiki, self.date, [requested], profile,
+                                              registration)
+        with self.assertRaisesRegex(ValueError, 'Unreviewed figure sizing source core'):
+            figure.figure_sizing_document(dv, namespace, 'dvwiktionary', self.date, [request],
+                                          self.source_profile(raw, dv), dv)

@@ -1119,6 +1119,48 @@ def _figure_tiff_default_page_axes(info, width, height):
                 raise ValueError('Unproved TIFF default-page axes')
 
 
+# Exact October Igbo selected-page PNG evidence. The f74 handler leaves
+# are reviewed independently of the edition, dated catalogue and occurrence.
+IG_PNG_AXES = 'e413d871935269c4e89d4c352806891017c6b116ccb2d2f72c2079db26830121'
+IG_PNG_PAGE = 'bfbb55074cfab617a8a36a43677fe945b5024bec01110e0ea8b0d9678a5b3bf8'
+IG_PNG_DUMPSTATUS = '88a013b337637e69be817052a2bda0e95d356e60f07997ffe837fef95cd80fca'
+IG_PNG_SQL = {
+    'igwiktionary-20261001-image.sql.gz': 'e1e827bccf161e4e742c16ffdd48464923a9d252268f64072cdec36bfe176062',
+    'igwiktionary-20261001-imagelinks.sql.gz': '719afbd8f1dbc25f523882cf489c9ec2caf146874f6be4284b4435c21a7b5529',
+    'igwiktionary-20261001-linktarget.sql.gz': '38626d750a590240a275611f3e9cd8d32d5b5f81ccfd19d11fbb43be22f12c93',
+}
+IG_PNG_FILE = 'Faịlụ:Letter from Aubrey Hall to Helen, 1935-12-24, p1.png'
+IG_PNG_EVIDENCE = {
+    'oldid27612.html': 'a43496e476bf994ebc17bdf994dcbd5212c871187118ff4a5d2a21ca1988b950',
+    'figure-imageinfo-250.raw.json.http.json': '1c738add0a2a57858a03951525814e9033d9b737735b001f3fd4668fb739d371',
+    'commons-at-cutoff.raw.json': '6804ab33d5a86c28eb9dd07b8a0cdc8007666f0d59d0261479fb610b4fdf2782',
+    'commons-at-cutoff.raw.json.http.json': '57cbd93cb3c929601b6514493492a5b91f7d39bffd6f90082a7576d51dcff852',
+}
+IG_PNG_REQUESTS = [{'canonical_file': IG_PNG_FILE, 'format': 'thumbnail', 'width_px': 250, 'height_px': None}]
+IG_PNG_PROFILE = {
+    **FIGURE_SOURCE_PROFILES[FIGURE_COMPATIBLE_CORE],
+    'kind': FIGURE_PROFILE_V4,
+    'handler_families': {'image/png': FIGURE_WMF4_PROFILE['handler_families']['image/png']},
+    'local_file_sha256': '067dff585a8028a92c897ca5a021c25ef80e55c891fe305803a70e3e7cde4352',
+    'bitmap_handler_sha256': '0adb3a33a92091f2612aa4523ab304f5c1186af3d6f56e59f6584e9194e02da9',
+    'imageinfo_api_sha256': 'b070f6cbf5d1fa780ce1636f1c44a2433434f9f9b82eaf6ece6681e05efcd386',
+    'media_handler_sha256': 'e40c1f45b7a314c4c71e481c0dc2d80d34a6ce80b69f50b2a73988c6158533be',
+    'svg_handler_sha256': '679fb0ddf86b0225ef270207776dad086006b9409861cb83d3e933b59260aa04',
+    'handler_factory_sha256': 'd39f3a9af1f52bc351fe83ad94ad1fdd9e380e461d97d5178b9cf5d1f3f45fa7',
+    'service_wiring_sha256': '0e2da3fe702c5eab5590a331245be05c6fd5cc8321c528101295f81f4bfe8c21',
+    'wmf_common_sha256': 'ff7c3b173e23b949a6235e21e2f7958940a3a3b6eec0c12e43d23da00856c5a3',
+    'wmf_initialise_sha256': 'd0659523c485c8124555a05dbe62713bbd21b3a174dafe4c4e4833f422b8f342',
+    'paged_tiff_manifest_sha256': 'efb7202e2b197fd160daae4c0d956c2f59b06e8f4315586a04f5b0dd702e121b',
+    'timed_media_manifest_sha256': '0d2bbd9a1280af0737d120ebbab18e794683ec3ab36d22c22e81ecdf902dd6fc',
+    'pdf_manifest_sha256': '4dc6cbcfb86ce40607fd7f3fcdbb491f05011c3b99616e297d7cda570cf46843',
+    'three_d_manifest_sha256': 'b8f65b4564dd11c13427e92427479c013a1f7d2d314d4451a17197c9e033c0a3',
+    'timed_media_registration_sha256': 'a3bea9ce1ce5026b983fa1f3a528f9560d02e152996151dc22d2e18320d94da9',
+    'timed_media_presets_sha256': '0576cdf9e81728d8980d2f841faeb27f37eab25307194d5c801f3bd94ee9b093',
+    'media_extensions': {**SELECTED_JPEG_REGISTRATION,
+                         'TimedMediaHandler': 'f0249d3edd22bc57468000a39959d2dfc959dc4e'},
+}
+
+
 def figure_sizing_document(raw, namespace_raw, wiki, date, requests, source_profile, site_raw):
     """Replay one same-response source; certify only explicit requested tuples.
 
@@ -1134,6 +1176,12 @@ def figure_sizing_document(raw, namespace_raw, wiki, date, requests, source_prof
     if not isinstance(core, str) or not re.fullmatch('[0-9a-f]{40}', core):
         raise ValueError('Invalid figure sizing core identity')
     approved = FIGURE_SOURCE_PROFILES.get(core)
+    ig_png = wiki == 'igwiktionary' and core == site_info.IG_FIGURE_CORE
+    if ig_png:
+        if (date != site_info.IG_FIGURE_DEFAULTS[0] or digest(namespace_raw) != site_info.IG_FIGURE_NAMESPACE
+                or digest(raw) != IG_PNG_AXES or site_raw != raw or encoded(requests) != encoded(IG_PNG_REQUESTS)):
+            raise ValueError('Unreviewed Igbo selected PNG sizing observation')
+        approved = IG_PNG_PROFILE
     if approved is None:
         raise ValueError('Unreviewed figure sizing source core')
     _figure_site_profile(site_raw, general, wiki, source_profile, approved)
@@ -1187,6 +1235,13 @@ def figure_sizing_document(raw, namespace_raw, wiki, date, requests, source_prof
             raise ValueError('Figure request is not proved by the source original axes')
         if mime == 'image/tiff':
             _figure_tiff_page_axes(info, row['width'], row['height'])
+        if ig_png:
+            frames = _figure_metadata_map(info.get('metadata')).get('frameCount')
+            width = request['width_px']
+            fit = (row['height'] * width + row['width'] // 2) // row['width']
+            if (type(frames) is not int or frames not in (0, 1) or info.get('thumbmime') != 'image/png'
+                    or (info.get('thumbwidth'), info.get('thumbheight')) != (width, fit)):
+                raise ValueError('Unproved Igbo static PNG thumbnail axes')
         records.append({**request, 'file_sha1': row['file_sha1'],
             'file_timestamp': row['file_timestamp'], 'original_width': row['width'],
             'original_height': row['height'], 'sizing': 'requested_fit',
@@ -2916,6 +2971,24 @@ def payload(root, *, _verified_raw=None, _expected=None, _written=None):
     return result
 
 
+def ig_selected_png_page(root, namespace, wiki, date, default_data, *, inventory_cache=None):
+    """Bind the one authored widthless thumb to its reviewed default and oldid."""
+    inventory = verify_inventory(inventory_document(root / INVENTORY),
+                                 namespace, wiki, date, inventory_cache=inventory_cache)
+    if inventory.get('schema') != SELECTED_PAGE_INVENTORY_SCHEMA:
+        raise ValueError('Igbo PNG requires its original selected-page inventory')
+    page = inventory['selected_page']
+    if (inventory['dumpstatus_sha256'] != IG_PNG_DUMPSTATUS
+            or {row['name']: row['sha256'] for row in inventory['sources']} != IG_PNG_SQL
+            or inventory['titles'] != [IG_PNG_FILE] or digest(encoded(page)) != IG_PNG_PAGE
+            or site_info.figure_thumbnail_width(default_data['query']) != IG_PNG_REQUESTS[0]['width_px']):
+        raise ValueError('Igbo PNG differs from its original page, dated SQL or default width')
+    for name, expected in IG_PNG_EVIDENCE.items():
+        if digest(small(root / name, MAX_RESPONSE)) != expected:
+            raise ValueError('Igbo PNG retained evidence differs: ' + name)
+    return {key: page[key] for key in ('wiki', 'date', 'page_id', 'revision_id', 'title', 'source_sha256')}
+
+
 def replay(root, wiki, date, *, retained_cache=None, inventory_cache=None, regenerate_projection=None, _reprojection_records=None, _raw_index_out=None, _inventory_sources_out=None, _raw_payload_out=None):
     """Replay original source captures, retaining their exact finite scope."""
     if _inventory_sources_out is not None and (type(_inventory_sources_out) is not dict or _inventory_sources_out):
@@ -2981,8 +3054,9 @@ def replay(root, wiki, date, *, retained_cache=None, inventory_cache=None, regen
         return defaults, coverage
     requests_raw = small(root / REQUESTS)
     requests = decode(requests_raw)
+    ig_png = wiki == 'igwiktionary' and general.get('git-hash') == site_info.IG_FIGURE_CORE
     if (not isinstance(projection, dict) or projection.get('schema') != FIGURE_SIZING_SCHEMA or
-            projection.get('generator_sha256') != LEGACY_GENERATOR or
+            (not ig_png and projection.get('generator_sha256') != LEGACY_GENERATOR) or
             projection.get('core_revision') != general.get('git-hash')):
         raise ValueError('Unreviewed or mismatched Figure projection source')
     verify_figure_sizing_document(projection, raw, namespace, wiki, date,
@@ -3017,6 +3091,10 @@ def replay(root, wiki, date, *, retained_cache=None, inventory_cache=None, regen
                 'requests_sha256': digest(requests_raw)}
     expected_files = {*defaults['artifacts'], site_info.MANIFEST, site_info.COMPLETE,
                       *ROLES.values(), REQUESTS, PROJECTION}
+    if ig_png:
+        page = ig_selected_png_page(root, namespace, wiki, date, default_data, inventory_cache=inventory_cache)
+        coverage.update(file_inventory_complete=False, selected_page_only=True, selected_page=page)
+        expected_files.update((INVENTORY, *IG_PNG_EVIDENCE))
     if set(payload(root)) != expected_files:
         raise ValueError('Unexpected or incomplete Figure evidence inventory')
     return defaults, coverage
@@ -3312,15 +3390,20 @@ def stage(args):
         if root.resolve().is_relative_to(source.resolve()):
             raise ValueError('Figure staging cannot modify a retained input directory')
     defaults_path = Path(args.defaults) / site_info.SNAPSHOT
-    defaults = site_info.validate_snapshot(defaults_path, args.wiki, args.date)
+    ig_png = (args.wiki == 'igwiktionary' and
+              decode(small(defaults_path.parent / site_info.MANIFEST)).get('core') == site_info.IG_FIGURE_CORE)
+    defaults = site_info.validate_snapshot(defaults_path, args.wiki, args.date, file_defaults=ig_png)
     if defaults['profile'] != site_info.FIGURE_PROFILE:
         raise ValueError('Missing Figure default-options capture; general site-info is insufficient')
-    artifacts = site_info.capture_artifacts(defaults_path, defaults)
+    artifacts = site_info.capture_artifacts(defaults_path, defaults, file_defaults=ig_png)
     saved = {name: small(defaults_path.with_name(name), MAX_METADATA) for name in artifacts}
     for name, expected in artifacts.items():
         if digest(saved[name]) != expected:
             raise ValueError('Figure defaults changed while packaging')
-    for filename in (*list(ROLES.values())[1:], PROJECTION):
+    figures = (*list(ROLES.values())[1:], PROJECTION)
+    if ig_png:
+        figures += (INVENTORY, *IG_PNG_EVIDENCE)
+    for filename in figures:
         saved[filename] = small(projection_root / filename, MAX_METADATA)
     saved[REQUESTS] = small(args.requests)
     saved[ROLES['figure-siteinfo']] = saved[site_info.SNAPSHOT]
@@ -3348,6 +3431,8 @@ def retained_file_batch(root, wiki, date):
     manifest = verify(root)
     if manifest['wiki'] != wiki or manifest['date'] != date or manifest['coverage']['kind'] != 'selected-occurrences':
         raise ValueError('Reuse requires a matching retained occurrence capture')
+    if manifest['coverage'].get('selected_page_only') is True:
+        raise ValueError('Page-bound Figure occurrence cannot seed an unscoped file batch')
     requests = decode(small(root / REQUESTS))
     titles = sorted({row['canonical_file'] for row in requests}, key=lambda value: value.encode())
     raw = small(root / ROLES['figure-sizing-raw'], MAX_RESPONSE)

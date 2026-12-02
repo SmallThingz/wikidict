@@ -1,0 +1,13 @@
+{
+  "bytes": 76579,
+  "content_length": null,
+  "final_url": "https://ig.wiktionary.org/w/api.php?action=query&format=json&formatversion=2&meta=siteinfo&siprop=general%7Cextensions&prop=imageinfo&iiprop=size%7Csha1%7Ctimestamp%7Ccanonicaltitle%7Cmediatype%7Cmime%7Cmetadata%7Curl%7Cthumbmime&iilimit=1&redirects=1&maxlag=5&titles=File%3ALetter+from+Aubrey+Hall+to+Helen%2C+1935-12-24%2C+p1.png&curtimestamp=1&iiurlwidth=250",
+  "headers": {
+    "Content-Type": "application/json; charset=utf-8",
+    "Date": "Wed, 02 Dec 2026 06:49:35 GMT"
+  },
+  "retrieved_utc": "2026-12-02T06:49:35.521717+00:00",
+  "sha256": "e413d871935269c4e89d4c352806891017c6b116ccb2d2f72c2079db26830121",
+  "status": 200,
+  "url": "https://ig.wiktionary.org/w/api.php?action=query&format=json&formatversion=2&meta=siteinfo&siprop=general%7Cextensions&prop=imageinfo&iiprop=size%7Csha1%7Ctimestamp%7Ccanonicaltitle%7Cmediatype%7Cmime%7Cmetadata%7Curl%7Cthumbmime&iilimit=1&redirects=1&maxlag=5&titles=File%3ALetter+from+Aubrey+Hall+to+Helen%2C+1935-12-24%2C+p1.png&curtimestamp=1&iiurlwidth=250"
+}
