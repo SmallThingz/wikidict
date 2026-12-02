@@ -11,6 +11,9 @@ pub const Theme = @import("args.zig").Theme;
 const ReadingState = @import("reading_state.zig").State;
 const Search = @import("search.zig").Task;
 const MediaJob = @import("media_job.zig");
+const creation = @import("page_creation.zig");
+const body_actions = @import("body_links.zig");
+const external_notice = "External links are unavailable in this terminal";
 const reader_media = @import("reader_media.zig");
 const library = @import("library.zig");
 const Page = enum { saved, history, search, learn, settings, library };
@@ -173,6 +176,7 @@ const State = struct {
     disclosures: output.DisclosureState = .{},
     body_links: output.BodyLinkState = .{},
     body_links_open: bool = false,
+    form_editor: ?creation.Editor = null,
     jump_disclosure: bool = false,
     game: enum { cards, quiz, scramble } = .cards,
     choices: [4]usize = @splat(0),
@@ -215,6 +219,7 @@ const State = struct {
         self.filtered.deinit(self.a);
         self.expanded.deinit(self.a);
         self.disclosures.deinit(self.a);
+        self.closeForm();
         self.body_links.deinit();
         self.section_indices.deinit(self.a);
         self.poem_lines.deinit(self.a);
@@ -236,6 +241,7 @@ const State = struct {
     }
     fn navigate(self: *State, page_name: Page) !void {
         self.clearPendingHeading();
+        self.closeForm();
         self.body_links_open = false;
         if (page_name == .library) try self.loadLibrary() else self.startup_library = false;
         self.notice = "";
@@ -311,6 +317,7 @@ const State = struct {
         self.loaded = null;
         self.fold_word = null;
         self.disclosures.reset();
+        self.closeForm();
         self.body_links.reset();
         self.body_links_open = false;
         self.jump_disclosure = false;
@@ -559,10 +566,47 @@ const State = struct {
             try r.save(self.io);
         };
     }
+    fn linkEditionScope(self: *State) !?[]u8 {
+        if (self.db.root.len == 0) {
+            self.notice = "The source edition for this link is unavailable.";
+            return null;
+        }
+        return library.installedEditionScope(self.io, self.a, self.db.root) catch |err| switch (err) {
+            error.InvalidEditionScope, error.StreamTooLong => {
+                self.notice = "Installed edition metadata is invalid or conflicting.";
+                return null;
+            },
+            else => return err,
+        } orelse {
+            self.notice = "The source edition for this link is unavailable.";
+            return null;
+        };
+    }
+
+    fn closeForm(self: *State) void {
+        if (self.form_editor) |*editor| editor.deinit(self.a);
+        self.form_editor = null;
+    }
+
+    fn checkFormEdition(self: *State, endpoint: []const u8) !bool {
+        const scope = (try self.linkEditionScope()) orelse return false;
+        defer self.a.free(scope);
+        if (creation.matchesSource(scope, endpoint)) return true;
+        self.notice = "The page creation action belongs to another edition.";
+        return false;
+    }
+
     fn openBodyLink(self: *State) !void {
         const link = self.body_links.current() orelse return;
         switch (link.action) {
-            .external => { self.notice = "External links are unavailable in this terminal"; return; },
+            .create_page => {
+                if (!try self.checkFormEdition(link.target)) return;
+                self.closeForm();
+                self.form_editor = .{ .id = link.id };
+                self.notice = "";
+                return;
+            },
+            .external => { self.notice = external_notice; return; },
             .media => { self.notice = "Media links cannot be opened from this list."; return; },
             .video_source, .video_play => {
                 if (self.reading == null or !self.reading.?.data.allow_video) {
@@ -581,22 +625,9 @@ const State = struct {
             // Source edition comes from the installed root, never the entry's
             // lexical language. Even unavailable source actions do not look up
             // a colliding local title. No URL or browser process is launched.
-            if (self.db.root.len == 0) {
-                self.notice = "The source edition for this link is unavailable.";
-                return;
-            }
-            const scope = library.installedEditionScope(self.io, self.a, self.db.root) catch |err| switch (err) {
-                error.InvalidEditionScope, error.StreamTooLong => {
-                    self.notice = "Installed edition metadata is invalid or conflicting.";
-                    return;
-                },
-                else => return err,
-            } orelse {
-                self.notice = "The source edition for this link is unavailable.";
-                return;
-            };
+            const scope = (try self.linkEditionScope()) orelse return;
             defer self.a.free(scope);
-            self.notice = "External links are unavailable in this terminal";
+            self.notice = external_notice;
             return;
         }
         if (link.language.len != 0) {
@@ -644,12 +675,35 @@ const State = struct {
         self.clearPendingHeading();
         self.pending_heading = pending;
         pending = null;
+        self.closeForm();
         self.body_links.reset();
         self.body_links_open = false;
         self.jump_disclosure = false;
         // Reformat even a same-entry jump; retain its scroll if the ID is absent.
         self.format_width = 0;
     }
+    fn formKey(self: *State, event: term.Event) !bool {
+        const editor = if (self.form_editor) |*active| active else return false;
+        if (event.key == .quit) return false;
+        const link = self.body_links.current();
+        if (!self.body_links_open or self.focus != .entry or link == null or link.?.action != .create_page or
+            !body_actions.Identity.equal(editor.id, link.?.id)) {
+            self.closeForm();
+            return false;
+        }
+        switch (event.key) {
+            .escape => { self.closeForm(); self.notice = ""; },
+            .tab => { editor.button_focused = !editor.button_focused; self.notice = ""; },
+            .enter => {
+                if (try self.checkFormEdition(link.?.target)) {
+                    self.notice = if (try editor.submit(self.a, link.?)) external_notice else "Enter a page title.";
+                } else editor.clearTarget(self.a);
+            },
+            else => { try editor.edit(self.a, event); self.notice = ""; },
+        }
+        return true;
+    }
+
     fn bodyLinkKey(self: *State, event: term.Event) !bool {
         if (self.focus != .entry or self.nav == .learn or self.nav == .settings or self.nav == .library or self.help or event.pasted) return false;
         if (event.key == .text and event.len == 1 and event.bytes[0] == 'l') {
@@ -683,6 +737,28 @@ const State = struct {
         const split_at = self.split();
         const content_col = if (split_at == 0) 3 else split_at + 3;
         try self.prepare(sz.cols - content_col - 1); // Same body width; the panel never rewrites its projection.
+        if (self.form_editor) |*editor| {
+            if (self.body_links_open) if (self.body_links.current()) |link| {
+                if (link.title_field) |field| if (body_actions.Identity.equal(editor.id, link.id)) {
+                    const cells = @min(sz.cols - 5, @as(usize, field.size_chars));
+                    const view = try queryDisplay(self.a, editor.title.items, editor.cursor, cells);
+                    defer self.a.free(view.text);
+                    try self.putLine(w, 2, 3, sz.cols - 4, link.label, p.accent, .ellipsis);
+                    try self.putLine(w, 3, 3, sz.cols - 4, self.notice, p.muted, .ellipsis);
+                    try self.putLine(w, 4, 3, sz.cols - 4, field.label orelse "Page title", p.base, .ellipsis);
+                    try self.put(w, 5, 3, 1, if (editor.button_focused) " " else ">", p.accent);
+                    try self.put(w, 5, 5, cells, if (editor.title.items.len == 0) field.placeholder orelse "" else view.text, p.base);
+                    try self.put(w, 7, 3, 1, if (editor.button_focused) ">" else " ", p.accent);
+                    try self.putLine(w, 7, 5, sz.cols - 6, link.label, if (editor.button_focused) p.selected else p.base, .ellipsis);
+                    if (editor.submitted) |url| try self.putLine(w, 9, 3, sz.cols - 4, url, p.muted, .ellipsis);
+                    try self.put(w, sz.rows - 1, 3, sz.cols - 4, "Tab field/button  Enter submit  Esc back", p.muted);
+                    try self.dock(w);
+                    if (!editor.button_focused) try w.print("\x1b[5;{d}H\x1b[?25h", .{5 + view.caret_cells});
+                    return;
+                };
+            };
+            self.closeForm();
+        }
         if (self.body_links.current() == null) _ = self.body_links.move(true);
         var line: std.Io.Writer.Allocating = .init(self.a);
         defer line.deinit();
@@ -731,6 +807,7 @@ const State = struct {
     }
 
     fn key(self: *State, event: term.Event) !bool {
+        if (try self.formKey(event)) return true;
         if (try self.bodyLinkKey(event)) return true;
         if (try self.disclosureKey(event)) return true;
         if (event.key == .quit) return false;
@@ -1134,6 +1211,7 @@ const State = struct {
             self.section = 0;
             self.fold_word = index;
             self.disclosures.reset();
+            self.closeForm();
             self.body_links.reset();
             self.body_links_open = false;
             self.jump_disclosure = false;
@@ -3815,4 +3893,80 @@ test "TUI Babi source01 ISBN shape case and fragments preserve ordinary routing"
     }) |target| try F.exercise(.{ .target = target, .marker = "invalid" });
     try F.exercise(.{ .fragment = "Noun", .marker = "invalid" });
     try F.exercise(.{ .target = F.target ++ "#literal", .fragment = "", .marker = "invalid" });
+}
+
+test "terminal form activation uses TI physical homepage and keyboard edition contracts" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    const title = "መበገሲ ገጽ";
+    const label = "ገጽ ፍጠር";
+    const meta = try enc.blob_format.buildLanguageMetadataAlloc(a, "", "Unclassified");
+    defer a.free(meta);
+    const bytes = try enc.blob_format.buildAlloc(a, .language, meta,
+        &.{.{ .title = title, .payload = @embedFile("ti-home-109.dpr") }});
+    defer a.free(bytes);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer a.free(root);
+    const path = try std.fs.path.join(a, &.{root, "sample"});
+    defer a.free(path);
+    try tmp.dir.writeFile(io, .{ .sub_path = "sample", .data = bytes });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".desktop-edition", .data = "tiwiktionary-20261001\n" });
+    var db: store.Store = .{ .file = try @import("blob_storage").File.open(io, a, path), .allocator = a, .root = root };
+    defer db.file.deinit();
+    var reading = ReadingState.init(a);
+    defer reading.deinit();
+    var state: State = .{ .io = io, .a = a, .db = &db, .reading = &reading, .label = "Unclassified",
+        .theme = .terminal, .color = false, .details = true, .screen = .{ .cols = 64, .rows = 32 } };
+    defer state.deinit();
+    try state.insert(title);
+    try state.openSelected();
+    try state.prepare(58);
+    var count: usize = 0;
+    for (state.body_links.items.items) |item| if (item.action == .create_page) {
+        count += 1;
+        try std.testing.expectEqualStrings(label, item.label);
+        try std.testing.expect(item.id.path.section == 0 and item.id.path.block == 3 and item.id.span == 0);
+    };
+    try std.testing.expectEqual(@as(usize, 1), count);
+    _ = try state.key(.{ .key = .text, .bytes = .{ 'l', 0, 0, 0 }, .len = 1 });
+    for (0..state.body_links.items.items.len) |_| {
+        if (state.body_links.current().?.action == .create_page) break;
+        _ = try state.key(.{ .key = .down });
+    }
+    _ = try state.key(.{ .key = .enter });
+    try std.testing.expect(state.form_editor != null);
+    _ = try state.key(.{ .key = .enter });
+    try std.testing.expectEqualStrings("Enter a page title.", state.notice);
+    // Pasted shortcuts, Unicode and query separators belong to the field.
+    var input: term.Input = .{};
+    for ("\x1b[200~q 名+&\x1b[201~") |byte| if (input.feed(byte)) |event| {
+        try std.testing.expect(try state.key(event));
+    };
+    _ = try state.key(.{ .key = .end });
+    _ = try state.key(.{ .key = .backspace });
+    _ = try state.key(.{ .key = .text, .bytes = .{ '#', 0, 0, 0 }, .len = 1 });
+    state.screen.cols = 120;
+    var frame: std.Io.Writer.Allocating = .init(a);
+    defer frame.deinit();
+    try state.drawBodyLinks(&frame.writer);
+    try std.testing.expect(std.mem.indexOf(u8, frame.written(), "q 名+#") != null);
+    _ = try state.key(.{ .key = .tab });
+    try std.testing.expect(state.form_editor.?.button_focused);
+    _ = try state.key(.{ .key = .enter });
+    try std.testing.expectEqualStrings("External links are unavailable in this terminal", state.notice);
+    try std.testing.expectEqualStrings("https://ti.wiktionary.org/w/index.php?action=edit&title=q+%E5%90%8D%2B%23&create=%E1%8C%88%E1%8C%BD+%E1%8D%8D%E1%8C%A0%E1%88%AD",
+        state.form_editor.?.submitted.?);
+    try std.testing.expectEqualStrings(title, state.query[0..state.len]);
+    try tmp.dir.writeFile(io, .{ .sub_path = ".desktop-edition", .data = "enwiktionary-20261001\n" });
+    _ = try state.key(.{ .key = .enter });
+    try std.testing.expectEqualStrings("The page creation action belongs to another edition.", state.notice);
+    try std.testing.expect(state.form_editor.?.submitted == null);
+    _ = try state.key(.{ .key = .escape });
+    try std.testing.expect(state.form_editor == null and state.body_links_open and state.body_links.current().?.action == .create_page);
+    _ = try state.key(.{ .key = .end });
+    try std.testing.expectEqualStrings("https://km.wiktionary.org/wiki/", state.body_links.current().?.target);
+    _ = try state.key(.{ .key = .enter });
+    try std.testing.expectEqualStrings("External links are unavailable in this terminal", state.notice);
 }

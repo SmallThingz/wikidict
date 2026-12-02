@@ -298,7 +298,7 @@ fn spansPresentIn(values: []const model.Span, comptime visual: bool) error{Inval
     const Present = struct {
         value: bool = false,
         fn span(self: *@This(), value: model.Span) error{InvalidPresentation}!void {
-            self.value = self.value or value.image != null or value.kind == .line_break or
+            self.value = self.value or value.image != null or value.inputbox_create != null or value.kind == .line_break or
                 value.text.len != 0 or value.trail.len != 0;
         }
     };
@@ -503,6 +503,10 @@ const SpanCursor = struct {
             }
             const span = self.spans[self.index];
             if (self.phase == 0 and self.offset == 0 and !self.raw_continuation) self.info = PoemInfo.parse(span.classes);
+            if (self.phase == 0) if (span.inputbox_create) |form| {
+                self.phase = 1;
+                return .{ .span = span, .bytes = form.button_label, .ends_line = false, .initial = true, .info = self.info };
+            };
             if (self.phase == 0 and span.image != null and span.text.len == 0) {
                 self.phase = 1;
                 return .{ .span = span, .bytes = "[image]", .ends_line = false, .initial = true, .info = self.info };
@@ -654,7 +658,16 @@ fn spanPieceText(w: *std.Io.Writer, piece: SpanPiece, color: bool, whitespace: ?
             try w.writeAll("\x1b[36m");
     }
     try scripts.prefix(w, span, piece.initial);
-    if (piece.initial and span.image != null) {
+    if (piece.initial and span.inputbox_create != null) {
+        if (!@import("blob_encoder").presentation_types.validSpanInputBoxCreate(span)) return error.InvalidPresentation;
+        const form = span.inputbox_create.?;
+        try w.writeByte('[');
+        if (form.placeholder) |placeholder| try terminalText(w, placeholder);
+        try w.writeAll("] [");
+        try terminalText(w, form.button_label);
+        try w.writeByte(']');
+        if (whitespace) |state| state.space = false;
+    } else if (piece.initial and span.image != null) {
         try w.writeAll("[image");
         if (span.image.?.alt) |alt| if (alt.len != 0) {
             try w.writeAll(": ");
@@ -2415,7 +2428,7 @@ fn containerUniformScale(block: model.Block) ?f32 {
     var scale: ?f32 = null;
     for (block.spans) |span| {
         if (span.ruby != null or span.inline_padding_group != null or span.inline_action_group != null or RubyTypes.spanHasInlineBoxGroup(span) or span.font_scale_basis == .css_px) return null;
-        if (span.text.len == 0 and span.trail.len == 0) continue;
+        if (span.inputbox_create == null and span.text.len == 0 and span.trail.len == 0) continue;
         const value = span.font_scale orelse 1;
         if (!std.math.isFinite(value) or value <= 0) return null;
         if (scale) |previous| { if (previous != value) return null; } else scale = value;
@@ -13737,4 +13750,31 @@ test "terminal cell alternate paint preserves issuer05 wire and source JSON" {
     try std.testing.expectEqualSlices(u8, bytes, recoded);
     const after = try std.json.Stringify.valueAlloc(a, decoded.entry, .{}); defer a.free(after);
     try std.testing.expectEqualStrings(before, after);
+}
+
+test "terminal text shows the compiled page creation placeholder and submit label" {
+    const form: model.Span = .{ .inputbox_create = .{
+        .action_url = "https://ti.wiktionary.org/w/index.php", .button_label = "ገጽ ፍጠር",
+        .title_label = "Accessible title", .placeholder = "Title", .size_chars = 50, .required = true,
+    } };
+    try std.testing.expect(try spansPresent(&.{form}));
+    var text: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer text.deinit();
+    try spansText(&text.writer, &.{ .{ .text = "Before " }, form, .{ .text = " after" } }, false);
+    try std.testing.expectEqualStrings("Before [Title] [ገጽ ፍጠር] after", text.written());
+}
+
+test "terminal form measurement includes neutral scale and complete placeholder in a cell" {
+    const a = std.testing.allocator;
+    const form: model.Span = .{ .inputbox_create = .{
+        .action_url = "https://ti.wiktionary.org/w/index.php", .button_label = "ገጽ ፍጠር",
+        .placeholder = "Wide title", .required = true, .size_chars = 50,
+    } };
+    const scaled: model.Span = .{ .text = "x", .font_scale = 2 };
+    try std.testing.expectEqual(@as(?f32, 2), containerUniformScale(.{ .kind = .paragraph, .spans = &.{scaled, .{}} }));
+    try std.testing.expect(containerUniformScale(.{ .kind = .paragraph, .spans = &.{scaled, form} }) == null);
+    var text: std.Io.Writer.Allocating = .init(a);
+    defer text.deinit();
+    try tableCellText(&text.writer, .{ .header = true, .spans = &.{form} }, false, 64, 1, null);
+    try std.testing.expectEqualStrings("[Wide title] [ገጽ ፍጠር]", text.written());
 }
