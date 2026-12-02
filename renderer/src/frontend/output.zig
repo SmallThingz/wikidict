@@ -3053,6 +3053,20 @@ fn blocksTextInContext(w: *std.Io.Writer, blocks: []const model.Block, color: bo
             }
             continue;
         }
+        var span_state: SpanDisplayState = .{};
+        if (block.kind == .indent and block.depth != 0 and !has_flow and
+            block.figure == null and context.disclosure_body == null)
+        {
+            // Write the grouped-link notice before the source line's indentation.
+            // The marker range below then belongs to the body on its own line.
+            for (block.spans) |span| {
+                if (span.inline_action_group == null) continue;
+                try RubyTypes.validateInlineActionGroupTree(span, 0, 0);
+                try w.writeAll(terminal_action_group_notice);
+                span_state.inline_action_reported = true;
+                break;
+            }
+        }
         const marker_start = if (projection) |p| p.frame.written().len else 0;
         if (color) if (context.cell_style) |style| if (style.header) try w.writeAll("\x1b[1m");
         try w.splatByteAll(' ', @as(usize, @min(block.depth, 12)) * 2);
@@ -3106,8 +3120,8 @@ fn blocksTextInContext(w: *std.Io.Writer, blocks: []const model.Block, color: bo
             if (block.figure) |figure| {
                 if (block.spans.len != 0) return error.InvalidPresentation;
                 try figureText(w, figure, color, projection, context, block.kind == .paragraph or block.kind == .definition);
-            } else try spansTextDisplayWithPaint(w, block.spans, color, projection, block.kind == .paragraph or block.kind == .definition, style.background, style.header or (context.cell_style != null and block.kind == .heading), detail_depth, spanPaintWithReport(context.container_paint orelse .{ .foreground = style.foreground }, context.container_report orelse style.container_report));
-        } else try spansTextDisplayWithPaint(w, block.spans, color, projection, block.kind == .paragraph or block.kind == .definition, style.background, style.header or (context.cell_style != null and block.kind == .heading), detail_depth, spanPaintWithReport(context.container_paint orelse .{ .foreground = style.foreground }, context.container_report orelse style.container_report));
+            } else try spansTextDisplayWithState(w, block.spans, color, projection, block.kind == .paragraph or block.kind == .definition, style.background, style.header or (context.cell_style != null and block.kind == .heading), detail_depth, spanPaintWithReport(context.container_paint orelse .{ .foreground = style.foreground }, context.container_report orelse style.container_report), &span_state);
+        } else try spansTextDisplayWithState(w, block.spans, color, projection, block.kind == .paragraph or block.kind == .definition, style.background, style.header or (context.cell_style != null and block.kind == .heading), detail_depth, spanPaintWithReport(context.container_paint orelse .{ .foreground = style.foreground }, context.container_report orelse style.container_report), &span_state);
         if (block.feature) |f| if (f.language.len != 0) {
             if (color and style.header) try w.writeAll("\x1b[1m");
             try w.writeAll("  [");
