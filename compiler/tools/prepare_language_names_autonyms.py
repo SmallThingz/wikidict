@@ -46,6 +46,21 @@ CURRENT_SOURCE_PINS = {
     **SOURCE_PINS,
     'LanguageNameUtils.php': '2dc72ee00d7df558f80ec4ef66c1b3665d006989ad63b26702c63372efa4252a',
 }
+TT_CORE = '2cc57e980dd9a87e4317e8bc149645123deaaed3'
+TT_SOURCE_PROFILE = 'core-2cc57-tt-autonyms-v1'
+TT_CURRENT_CORE = 'f74cd9c2a46b176e91f3d374c5860a1cc7942974'
+TT_CURRENT_SOURCE_PROFILE = 'core-f74cd9-tt-autonyms-v1'
+TT_SOURCE_PINS = {
+    **CURRENT_SOURCE_PINS,
+    'ApiQuerySiteinfo.php': 'c940c5a88f83d8c18e2844ff5886095c34c8f9b5dc6db657e1963b1d9723d38f',
+}
+TT_IDENTITY = ('ttwiktionary', '20261001', 'tt',
+               '3fc3fced067d56b1189b30365748b7282d5e773c11b8bfe2a6ae6ae421388de0')
+CURRENT_SOURCE_PROFILES = {
+    CURRENT_CORE: (CURRENT_SOURCE_PROFILE, CURRENT_SOURCE_PINS),
+    TT_CORE: (TT_SOURCE_PROFILE, TT_SOURCE_PINS),
+    TT_CURRENT_CORE: (TT_CURRENT_SOURCE_PROFILE, TT_SOURCE_PINS),
+}
 DEPENDENCIES = (
     'prepare_language_names.py',
     'prepare_language_names_generic.py',
@@ -194,35 +209,39 @@ def accepted_producer(record):
                for value in hashes)
 
 
-def validate_current_source_contract(root):
-    """Exact reviewed cache-initialization change; name lookup is unchanged."""
-    aliases = source_aliases(root, CURRENT_SOURCE_PINS)
+def validate_current_source_contract(root, core=CURRENT_CORE):
+    """Validate one reviewed current revision and its exact changed source set."""
+    if not isinstance(core, str) or core not in CURRENT_SOURCE_PROFILES:
+        raise ValueError('Unreviewed current autonym revision')
+    profile, pins = CURRENT_SOURCE_PROFILES[core]
+    aliases = source_aliases(root, pins)
+    changed = sorted(name for name in pins if pins[name] != SOURCE_PINS[name])
     comparison = evidence.decode(regular(root / (PREFIX + 'source-comparison.json'), MAX_MANIFEST))
     if (comparison.get('schema') != 'wikidict.observed-core-source-comparison.v2'
             or comparison.get('outcome') != 'completed-reviewed-source-comparison'
-            or comparison.get('core') != CURRENT_CORE or comparison.get('previous_core') != CORE
-            or comparison.get('source_profile') != CURRENT_SOURCE_PROFILE
+            or comparison.get('core') != core or comparison.get('previous_core') != CORE
+            or comparison.get('source_profile') != profile
             or comparison.get('source_profile_scope') != CURRENT_SOURCE_SCOPE
             or comparison.get('all_five_byte_identical') is not False
-            or comparison.get('changed_files') != ['LanguageNameUtils.php']
-            or comparison.get('source_requests') != len(CURRENT_SOURCE_PINS) or comparison.get('api_requests') != 0):
+            or comparison.get('changed_files') != changed
+            or comparison.get('source_requests') != len(pins) or comparison.get('api_requests') != 0):
         raise ValueError('Reviewed autonym source profile differs')
     rows = comparison.get('files')
-    if not isinstance(rows, list) or len(rows) != len(CURRENT_SOURCE_PINS):
+    if not isinstance(rows, list) or len(rows) != len(pins):
         raise ValueError('Incomplete reviewed autonym source set')
     seen = set()
     for row in rows:
         if not isinstance(row, dict):
             raise ValueError('Invalid reviewed autonym source row')
         name = row.get('file')
-        if name not in CURRENT_SOURCE_PINS or name in seen:
+        if name not in pins or name in seen:
             raise ValueError('Duplicate or unreviewed autonym source')
         raw = regular(root / (PREFIX + 'source-' + name))
-        url = f'https://raw.githubusercontent.com/wikimedia/mediawiki/{CURRENT_CORE}/{SOURCE_PATHS[name]}'
+        url = f'https://raw.githubusercontent.com/wikimedia/mediawiki/{core}/{SOURCE_PATHS[name]}'
         if (row.get('source_path') != SOURCE_PATHS[name] or row.get('url') != url or row.get('status') != 200
-                or row.get('bytes') != len(raw) or row.get('sha256') != CURRENT_SOURCE_PINS[name]
+                or row.get('bytes') != len(raw) or row.get('sha256') != pins[name]
                 or row.get('previous_sha256') != SOURCE_PINS[name]
-                or row.get('byte_identical_to_previous') is not (CURRENT_SOURCE_PINS[name] == SOURCE_PINS[name])):
+                or row.get('byte_identical_to_previous') is not (pins[name] == SOURCE_PINS[name])):
             raise ValueError('Changed reviewed autonym source receipt')
         seen.add(name)
     return aliases
@@ -233,8 +252,8 @@ def validate_source_contract(root, core):
     root = Path(root)
     if not isinstance(core, str) or not re.fullmatch('[0-9a-f]{40}', core):
         raise ValueError('Invalid observed core revision')
-    if core == CURRENT_CORE:
-        return validate_current_source_contract(root)
+    if core in CURRENT_SOURCE_PROFILES:
+        return validate_current_source_contract(root, core)
     aliases = source_aliases(root)
     comparison_path = root / (PREFIX + 'source-comparison.json')
     if not comparison_path.exists():
@@ -276,7 +295,7 @@ def accepted_receipt(root, record, receipt, core=CORE):
         if set(record) != {'request', 'accepted_receipt'}:
             raise ValueError('Unexpected normal observation record')
         return
-    if core == CURRENT_CORE:
+    if core in CURRENT_SOURCE_PROFILES:
         raise ValueError('Current autonym source profile requires an accepted observation')
     if set(record) != {'request', 'accepted_receipt', 'offline_revalidation'} or receipt.get('accepted') is not False or receipt.get('error') != 'Exact API wiki/content/core identity changed':
         raise ValueError('Unaccepted autonym response')
@@ -359,10 +378,18 @@ def adopt_observation(wiki, date, saved, sources, comparison, output):
     return observation
 
 
+def validate_tt_identity(config):
+    if config['core'] in (TT_CORE, TT_CURRENT_CORE) and (
+            config['wiki'], config['date'], config['content_language'],
+            config['namespace_registry_sha256']) != TT_IDENTITY:
+        raise ValueError('Unreviewed Tatar autonym namespace or dump date')
+
+
 def replay_observation(root, observation):
     config = observation['config']
     if set(config) != {'wiki', 'date', 'content_language', 'core', 'namespace_registry_sha256'}:
         raise ValueError('Invalid autonym configuration')
+    validate_tt_identity(config)
     aliases = validate_source_contract(root, config['core'])
     namespace = regular(Path(root) / (PREFIX + 'namespace-registry.tsv'))
     if legacy.namespace_identity(namespace, config['wiki'], config['date']) != config['content_language'] or evidence.digest(namespace) != config['namespace_registry_sha256']:
@@ -406,11 +433,14 @@ def capture_observation(wiki, date, namespace_path, sources, output, wall_second
     comparison_path = Path(sources) / 'comparison.json'
     comparison_raw = regular(comparison_path, MAX_MANIFEST) if comparison_path.exists() else None
     core = evidence.decode(comparison_raw).get('core') if comparison_raw is not None else CORE
+    if not isinstance(core, str) or not re.fullmatch('[0-9a-f]{40}', core):
+        raise ValueError('Invalid observed core revision')
     config = dict(wiki=wiki, date=date, content_language=content, core=core,
                   namespace_registry_sha256=evidence.digest(namespace))
+    validate_tt_identity(config)
     evidence.document(output / (PREFIX + 'requested.json'), config)
     evidence.put(output / (PREFIX + 'namespace-registry.tsv'), namespace)
-    pins = CURRENT_SOURCE_PINS if core == CURRENT_CORE else SOURCE_PINS
+    pins = CURRENT_SOURCE_PROFILES[core][1] if core in CURRENT_SOURCE_PROFILES else SOURCE_PINS
     for name, expected in pins.items():
         raw = regular(Path(sources) / name)
         if evidence.digest(raw) != expected:

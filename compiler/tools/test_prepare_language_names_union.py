@@ -16,14 +16,19 @@ class ProducerContractTests(unittest.TestCase):
         actual = m.producer()
         self.assertEqual(actual['generator_sha256'], m.identity(Path(m.__file__).read_bytes())['sha256'])
         self.assertEqual(actual['dependency_sha256'], {
-            'prepare_language_names_autonyms.py': '9534df03523fd2adf311961035fa1179ce2c30288fd03244f54dc13716236dd5',
-            'prepare_language_names_generic.py': '51239dab11a2ad403815b94769867a9a63865753b08a256ab51e803f692022d6',
+            'prepare_language_names_autonyms.py': '8e95426a5ed2d8223adaef57ba833a7dccd2c11dd2727f5ffd410a05bb6fd5c0',
+            'prepare_language_names_generic.py': 'd25f1783548d981b4204b087426c4bdcd73de1931a46cf614385e73cc81abfa4',
             'prepare_file_metadata.py': 'cc8684fd9d0b8e38d4ccf53730cb0863249b2706132c474a2c5c42c0e738d802',
         })
         for name, module in (('prepare_language_names_autonyms.py', m.autonyms),
                              ('prepare_language_names_generic.py', m.generic),
                              ('prepare_file_metadata.py', m.evidence)):
             self.assertEqual(actual['dependency_sha256'][name], m.identity(Path(module.__file__).read_bytes())['sha256'])
+
+    def test_prior_union_provenance_remains_readable_without_mixed_pairs(self):
+        legacy = dict(generator_sha256=m.LEGACY_GENERATOR_SHA256, dependency_sha256=m.LEGACY_DEPENDENCIES)
+        self.assertTrue(m.reviewed_manifest_producer(legacy))
+        self.assertFalse(m.reviewed_manifest_producer({**legacy, 'dependency_sha256': m.DEPENDENCIES}))
 
     def test_changed_dependency_bytes_cannot_issue_current_provenance(self):
         with tempfile.TemporaryDirectory() as directory:
