@@ -13801,6 +13801,20 @@ const Builder = struct {
         return host.len == 0 or (try self.figureNecessaryCompound(host)) != null;
     }
 
+    fn figureRequiredOwnAttribute(self: *Builder, raw: []const u8) !?[]const u8 {
+        if (try self.figureBeforeRequiredOwnAttribute(raw)) |name| return name;
+        const text = trim(raw);
+        const suffix = ":focus:not(:hover)";
+        const positive = if (std.ascii.endsWithIgnoreCase(text, suffix))
+            text[0 .. text.len - suffix.len]
+        else
+            text;
+        // This only proves a refutation when a positive terminal attribute
+        // is absent. Presence cannot resolve value or dynamic state.
+        if (!std.mem.endsWith(u8, positive, "]")) return null;
+        return self.containerRequiredOwnAttribute(positive);
+    }
+
     fn uncertainFigureSelector(self: *Builder, raw: []const u8) !TextSelector {
         var result = try self.uncertainTextSelector(raw);
         // The existing terminal scanner retains only positive classes outside
@@ -13815,7 +13829,7 @@ const Builder = struct {
             result.caption_class_guard = chain_classes;
             result.caption_class_guard_requires_complete = true;
         }
-        if (try self.figureBeforeRequiredOwnAttribute(raw)) |name| result.required_own_attribute = name;
+        if (try self.figureRequiredOwnAttribute(raw)) |name| result.required_own_attribute = name;
         result.root_predicate_unresolved = try self.contentRootPredicateUnresolved(raw, true);
         result.root_subject_excluded = try self.contentRootSubjectExcluded(raw);
         result.caption_subject_tag = try self.figureSubjectTag(raw);
@@ -14016,7 +14030,7 @@ const Builder = struct {
             .caption_class_guard = if (language_guard) |value| value.classes else if (chain.items.len == 1 and uncertain) chain.items[0].classes else chain_classes,
             .caption_class_guard_requires_complete = language_guard == null and ((chain.items.len == 1 and uncertain and chain.items[0].classes.len != 0) or chain_classes.len != 0),
             .caption_subject_tag = try self.figureSubjectTag(raw),
-            .required_own_attribute = try self.figureBeforeRequiredOwnAttribute(raw) };
+            .required_own_attribute = try self.figureRequiredOwnAttribute(raw) };
     }
 
     fn figureRootAlignmentOnly(self: *Builder, css: []const u8) !bool {
@@ -49316,3 +49330,42 @@ pub const ObservedCellPaint = struct {
     day: []const u8,
     alternatives: types.CellBackgroundAlternates,
 };
+
+test "HSB combined Figure profile refutes button selectors for observed ordinary anchors" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Attributes = struct {
+        fn get(ctx: ?*const anyopaque, name: []const u8) AttributePresence {
+            const role: *const AttributePresence = @ptrCast(@alignCast(ctx.?));
+            if (std.ascii.eqlIgnoreCase(name, "role")) return role.*;
+            return if (std.ascii.eqlIgnoreCase(name, "href") or std.ascii.eqlIgnoreCase(name, "class"))
+                .present
+            else
+                .absent;
+        }
+    };
+    // Retained indexed sheets in their ordinary default gadget order.
+    const prefix = "testdata/hsb-italic-caption01/";
+    const sheets = [_]Source{
+        .{ .css = @embedFile(prefix ++ "Gadget-LanguagesAndScripts.css"), .base_url = "" },
+        .{ .css = @embedFile(prefix ++ "Gadget-Palette.css"), .base_url = "" },
+        .{ .css = @embedFile(prefix ++ "Gadget-Site.css"), .base_url = "" },
+        .{ .css = @embedFile(prefix ++ "Common.css"), .base_url = "" },
+    };
+    var profile = try parseSourcesForTargetAlloc(a, &sheets, .screen);
+    defer profile.deinit();
+    const root: TextElement = .{ .tag = "div", .classes = "mw-content-ltr mw-parser-output", .ancestry_complete = true };
+    const table: TextElement = .{ .tag = "table", .parent = &root };
+    const row: TextElement = .{ .tag = "tr", .parent = &table };
+    const cell: TextElement = .{ .tag = "td", .parent = &row };
+    // The two frozen figure anchors have href and class, and no role.
+    for ([_]*const TextElement{ &root, &cell }) |parent| {
+        const figure: TextElement = .{ .tag = "figure", .classes = "mw-default-size", .typeof_tokens = "mw:File/Thumb", .parent = parent };
+        for ([_]AttributePresence{ .absent, .present, .unknown }) |role| {
+            const anchor: TextElement = .{ .tag = "a", .parent = &figure, .attribute_presence = .{ .ctx = &role, .get = Attributes.get } };
+            const style = try profile.resolveFigure(a, &anchor, 1, false);
+            try std.testing.expectEqual(role != .absent, style.unresolved);
+        }
+    }
+}
