@@ -170,7 +170,36 @@ GD_CHR_SCRIBUNTO_PATHS = {
 }
 
 
+TT_CORE = '2cc57e980dd9a87e4317e8bc149645123deaaed3'
+TT_SCRIBUNTO_PATH = 'includes/Engines/LuaCommon/LanguageLibrary.php'
+TT_DEPLOYMENT_OBSERVATION = 'tt-deployment-source-observation01.json'
+TT_SOURCE_PROFILE = 'cldr-a37b-tt-en-tt-v1'
+TT_SOURCE_PINS = {
+    **FJ_SOURCE_PINS,
+    'cldr-tt.json': '41ffd2a1999c2c0300e5dc13b07232d6f0a34d0ae0ca045ad0e9c937b713c6ed',
+    'cldr-ru.json': '843b4f93600c0a448b252e64b98756c069e8559025d65e7e6f9290ec9461682b',
+}
+TT_SOURCE_PATHS = {
+    **FJ_SOURCE_PATHS,
+    'cldr-tt.json': 'i18n/LanguageNames/tt.json',
+    'cldr-ru.json': 'i18n/LanguageNames/ru.json',
+}
+TT_CURRENT_CORE = 'f74cd9c2a46b176e91f3d374c5860a1cc7942974'
+TT_CURRENT_SOURCE_PROFILE = 'cldr-a37b-tt-en-tt-v1-f74cd9'
+# Each profile binds its own deployed core, Scribunto revision and source observation.
+TT_PROFILES = {
+    TT_SOURCE_PROFILE: (TT_CORE, 'ce115abd8ef15beb000c375d54a3137b4e56c52b',
+                        'b31b226dc774d60dc9e2694efbf2b5fa51b2c4a4bdf0016c2d65a8359cfc9bbd'),
+    TT_CURRENT_SOURCE_PROFILE: (TT_CURRENT_CORE, '950d27e5449c1197a4728ec7984441a2ec9cd0d8',
+                                'ab901f53489b9f8f2410c3de153e7cba9a22b3ca9363bac653156f67b2bab36f'),
+}
+TT_CORES = tuple(row[0] for row in TT_PROFILES.values())
+TT_NAMESPACE_SHA256 = '3fc3fced067d56b1189b30365748b7282d5e773c11b8bfe2a6ae6ae421388de0'
+
+
 def explicit_source_profile(profile):
+    if profile in TT_PROFILES:
+        return TT_PROFILES[profile][0], ['en', 'tt'], FJ_CLDR_COMMIT, ('en', 'tt', 'ru'), TT_SOURCE_PINS, TT_SOURCE_PATHS
     if profile in GD_CHR_PROFILES:
         language = GD_CHR_PROFILES[profile]
         locale = 'cldr-' + language + '.json'
@@ -190,10 +219,14 @@ def explicit_source_profile(profile):
 def name_source_config(config):
     fields = {'name_source_profile', 'name_source_profile_scope'} & set(config)
     if not fields:
-        if config.get('core') in (ENGLISH_CORE, FJ_CORE, GD_CHR_CORE):
+        if config.get('core') in (ENGLISH_CORE, FJ_CORE, GD_CHR_CORE, *TT_CORES):
             raise ValueError('Reviewed current core requires its explicit language-name source profile')
         return None
     core, languages, *_ = explicit_source_profile(config.get('name_source_profile'))
+    if config.get('name_source_profile') in TT_PROFILES and (
+            config.get('wiki'), config.get('date'), config.get('content_language'),
+            config.get('namespace_registry_sha256')) != ('ttwiktionary', '20261001', 'tt', TT_NAMESPACE_SHA256):
+        raise ValueError('TT language-name source profile requires its edition, date and namespace')
     if config.get('name_source_profile') in GD_CHR_PROFILES:
         language = GD_CHR_PROFILES[config['name_source_profile']]
         if config.get('wiki') != language + 'wiktionary' or config.get('content_language') != language:
@@ -215,14 +248,15 @@ def select_name_source(config, profile):
 def explicit_source_tables(root, prefix, sources, profile):
     _, _, commit, locales, _, paths = explicit_source_profile(profile)
     tree = evidence.decode(sources['cldr-tree.json'])
-    expected_tree = FJ_CLDR_TREE if profile == FJ_SOURCE_PROFILE else commit
+    fj_or_tt = profile == FJ_SOURCE_PROFILE or profile in TT_PROFILES
+    expected_tree = FJ_CLDR_TREE if fj_or_tt else commit
     if profile in GD_CHR_PROFILES:
         expected_tree = GD_CHR_CLDR_TREE
         commit_record = evidence.decode(sources['cldr-commit.json'])
         if (commit_record.get('sha') != commit
                 or commit_record.get('tree', {}).get('sha') != expected_tree):
             raise ValueError('Reviewed CLDR commit/tree identity differs')
-    if profile == FJ_SOURCE_PROFILE:
+    if fj_or_tt:
         commit_record = evidence.decode(sources['cldr-commit.json'])
         if (commit_record.get('sha') != commit
                 or commit_record.get('commit', {}).get('tree', {}).get('sha') != expected_tree):
@@ -230,8 +264,9 @@ def explicit_source_tables(root, prefix, sources, profile):
     if (tree.get('sha') != expected_tree or tree.get('truncated') is not False
             or not isinstance(tree.get('tree'), list)):
         raise ValueError('Incomplete reviewed CLDR source tree')
-    if profile == FJ_SOURCE_PROFILE and any(row.get('path') == 'i18n/LanguageNames/fj.json' for row in tree['tree']):
-        raise ValueError('FJ CLDR locale absence not established')
+    absent_locale = 'tt-cyrl' if profile in TT_PROFILES else 'fj'
+    if fj_or_tt and any(row.get('path') == f'i18n/LanguageNames/{absent_locale}.json' for row in tree['tree']):
+        raise ValueError(f'{absent_locale.upper()} CLDR locale absence not established')
     blobs = {row['path']: row for row in tree['tree'] if row.get('type') == 'blob'}
     raw = evidence.small(root / (prefix + CLDR_RECEIPTS), MAX_MANIFEST)
     record = evidence.decode(raw)
@@ -248,7 +283,7 @@ def explicit_source_tables(root, prefix, sources, profile):
         path = expected[name]
         url = (f'https://raw.githubusercontent.com/wikimedia/mediawiki-extensions-cldr/{commit}/{path}'
                if path else f'https://api.github.com/repos/wikimedia/mediawiki-extensions-cldr/git/trees/{expected_tree}?recursive=1')
-        if name == 'cldr-commit.json' and profile == FJ_SOURCE_PROFILE:
+        if name == 'cldr-commit.json' and fj_or_tt:
             url = FJ_CLDR_COMMIT_URL
         if name == 'cldr-commit.json' and profile in GD_CHR_PROFILES:
             url = f'https://api.github.com/repos/wikimedia/mediawiki-extensions-cldr/git/commits/{commit}'
@@ -280,14 +315,14 @@ def explicit_source_tables(root, prefix, sources, profile):
                 raise ValueError('Invalid complete CLDR name row')
             table[language] = value
         tables[locale] = table
-    if profile == FJ_SOURCE_PROFILE:
+    if fj_or_tt:
         # Complete pinned tree proves no locale file; loadLanguage returns [].
-        tables['fj'] = {}
+        tables[absent_locale] = {}
     return tables
 
 
 def core_revision(value):
-    if not isinstance(value, str) or value not in (*CORE_TREE_SHA256, CURRENT_CORE, ENGLISH_CORE, FJ_CORE, GD_CHR_CORE):
+    if not isinstance(value, str) or value not in (*CORE_TREE_SHA256, CURRENT_CORE, ENGLISH_CORE, FJ_CORE, GD_CHR_CORE, *TT_CORES):
         raise ValueError('Unreviewed core source revision')
     return value
 
@@ -318,12 +353,14 @@ def namespace_identity(raw, wiki, date):
 
 def primary_contract(root, prefix='', core=CORE, name_source_profile=None):
     core = core_revision(core)
-    pins = SOURCE_PINS if core not in (CURRENT_CORE, ENGLISH_CORE, FJ_CORE) else {**SOURCE_PINS, **CURRENT_CORE_OVERRIDES}
+    pins = SOURCE_PINS if core not in (CURRENT_CORE, ENGLISH_CORE, FJ_CORE, *TT_CORES) else {**SOURCE_PINS, **CURRENT_CORE_OVERRIDES}
     if core == GD_CHR_CORE:
         if name_source_profile not in GD_CHR_PROFILES:
             raise ValueError('Reviewed GD/CHR core requires its explicit language-name source profile')
         pins = {**SOURCE_PINS, **GD_CHR_CORE_PINS}
-    if core == FJ_CORE:
+    if core in TT_CORES and name_source_profile not in TT_PROFILES:
+        raise ValueError('Reviewed TT core requires its explicit language-name source profile')
+    if core in (FJ_CORE, *TT_CORES):
         pins = {**pins, **ENGLISH_CORE_OVERRIDES, **FJ_CORE_OVERRIDES}
     if core == ENGLISH_CORE:
         if name_source_profile != ENGLISH_SOURCE_PROFILE:
@@ -342,21 +379,37 @@ def primary_contract(root, prefix='', core=CORE, name_source_profile=None):
         if evidence.digest(raw) != digest:
             raise ValueError('Unreviewed primary source: ' + name)
         sources[name] = raw
-    if core in (CURRENT_CORE, ENGLISH_CORE, FJ_CORE, GD_CHR_CORE):
+    if core in (CURRENT_CORE, ENGLISH_CORE, FJ_CORE, GD_CHR_CORE, *TT_CORES):
         raw = evidence.small(root / (prefix + CORE_RECEIPTS), MAX_MANIFEST)
         record = evidence.decode(raw)
+        source_paths = CORE_SOURCE_PATHS
+        scribunto = None
+        if name_source_profile in TT_PROFILES:
+            _, scribunto, observation_sha = TT_PROFILES[name_source_profile]
+            observation = evidence.small(root / (prefix + TT_DEPLOYMENT_OBSERVATION), MAX_MANIFEST)
+            if evidence.digest(observation) != observation_sha:
+                raise ValueError('Reviewed TT deployment and site-info source observation differs')
+            sources[TT_DEPLOYMENT_OBSERVATION] = observation
+            # TT's independently pinned deployment receipt supplies ApiQuerySiteinfo.php.
+            source_paths = {name: path for name, path in CORE_SOURCE_PATHS.items() if name != 'ApiQuerySiteinfo.php'}
+            source_paths['LanguageLibrary.php'] = TT_SCRIBUNTO_PATH
+            if not isinstance(record, dict) or record.get('scribunto') != scribunto:
+                raise ValueError('Reviewed TT Scribunto revision differs')
         rows = record.get('sources') if isinstance(record, dict) else None
         if (not isinstance(record, dict) or record.get('core') != core or not isinstance(rows, list)
-                or len(rows) != len(CORE_SOURCE_PATHS)):
+                or len(rows) != len(source_paths)):
             raise ValueError('Incomplete reviewed core source receipts')
         found = set()
         for row in rows:
             name = row.get('file') if isinstance(row, dict) else None
-            if name not in CORE_SOURCE_PATHS or name in found:
+            if name not in source_paths or name in found:
                 raise ValueError('Unexpected or duplicate core source role')
-            path = CORE_SOURCE_PATHS[name]
+            path = source_paths[name]
+            url = f'https://raw.githubusercontent.com/wikimedia/mediawiki/{core}/{path}'
+            if scribunto is not None and name == 'LanguageLibrary.php':
+                url = f'https://raw.githubusercontent.com/wikimedia/mediawiki-extensions-Scribunto/{scribunto}/{path}'
             if (row.get('source_path') != path or row.get('status') != 200
-                    or row.get('url') != f'https://raw.githubusercontent.com/wikimedia/mediawiki/{core}/{path}'
+                    or row.get('url') != url
                     or row.get('bytes') != len(sources[name]) or row.get('sha256') != pins[name]):
                 raise ValueError('Reviewed core source receipt differs')
             found.add(name)
@@ -1224,9 +1277,9 @@ def main():
     for name in ('namespace-registry', 'primary-sources', 'output'):
         collect.add_argument('--' + name, required=True, type=Path)
     collect.add_argument('--languages', nargs='+', default=[])
-    collect.add_argument('--core', choices=sorted((*CORE_TREE_SHA256, CURRENT_CORE, ENGLISH_CORE, FJ_CORE, GD_CHR_CORE)), default=CORE,
+    collect.add_argument('--core', choices=sorted((*CORE_TREE_SHA256, CURRENT_CORE, ENGLISH_CORE, FJ_CORE, GD_CHR_CORE, *TT_CORES)), default=CORE,
                          help='Exact reviewed API core revision for this complete capture')
-    collect.add_argument('--name-source-profile', choices=[ITALIAN_SOURCE_PROFILE, ENGLISH_SOURCE_PROFILE, FJ_SOURCE_PROFILE, *GD_CHR_PROFILES])
+    collect.add_argument('--name-source-profile', choices=[ITALIAN_SOURCE_PROFILE, ENGLISH_SOURCE_PROFILE, FJ_SOURCE_PROFILE, *GD_CHR_PROFILES, *TT_PROFILES])
     collect.add_argument('--extra-direction-codes', nargs='+', default=[])
     collect.add_argument('--direction-primary-sources', type=Path)
     collect.add_argument('--delay', type=float, default=1)

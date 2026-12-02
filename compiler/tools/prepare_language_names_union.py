@@ -28,6 +28,12 @@ MAX_TOTAL = 64 * 1024 * 1024
 MAX_MANIFEST = 256 * 1024
 MAX_FILES = 1024
 DEPENDENCIES = {
+    'prepare_language_names_autonyms.py': '8e95426a5ed2d8223adaef57ba833a7dccd2c11dd2727f5ffd410a05bb6fd5c0',
+    'prepare_language_names_generic.py': 'd25f1783548d981b4204b087426c4bdcd73de1931a46cf614385e73cc81abfa4',
+    'prepare_file_metadata.py': 'cc8684fd9d0b8e38d4ccf53730cb0863249b2706132c474a2c5c42c0e738d802',
+}
+LEGACY_GENERATOR_SHA256 = '3d074bc90d2f4092f29cba61d98f01dcf8d3206640600cfb526270e2137a7d85'
+LEGACY_DEPENDENCIES = {
     'prepare_language_names_autonyms.py': '9534df03523fd2adf311961035fa1179ce2c30288fd03244f54dc13716236dd5',
     'prepare_language_names_generic.py': '51239dab11a2ad403815b94769867a9a63865753b08a256ab51e803f692022d6',
     'prepare_file_metadata.py': 'cc8684fd9d0b8e38d4ccf53730cb0863249b2706132c474a2c5c42c0e738d802',
@@ -47,6 +53,13 @@ def producer():
             raise ValueError('Union dependency changed: ' + name)
     return dict(generator_sha256=identity(autonyms.regular(Path(__file__)))['sha256'],
                 dependency_sha256=DEPENDENCIES)
+
+
+def reviewed_manifest_producer(manifest):
+    current = producer()
+    observed = {name: manifest.get(name) for name in current}
+    legacy = dict(generator_sha256=LEGACY_GENERATOR_SHA256, dependency_sha256=LEGACY_DEPENDENCIES)
+    return observed == current or observed == legacy
 
 
 def safe_root(path):
@@ -210,7 +223,7 @@ def validate_snapshot(path, wiki=None, date=None, require_complete=True):
         raise ValueError('Invalid union filename')
     raw = autonyms.regular(root / MANIFEST, MAX_MANIFEST); m = evidence.decode(raw)
     if (m.get('schema') != SCHEMA or m.get('kind') != KIND or m.get('header_version') != 1 or
-            any(m.get(k) != v for k, v in producer().items()) or
+            not reviewed_manifest_producer(m) or
             m.get('temporal_scope') != 'independent-current-api-observations' or
             m.get('atomic_observation') is not False or m.get('native_resolution_proven') is not False or
             m.get('corpus_query_closure_proven') is not False):
