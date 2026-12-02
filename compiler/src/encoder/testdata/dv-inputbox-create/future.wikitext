@@ -1,0 +1,58 @@
+<p align="center">[[Image:Suvaasthi.png]]<br><font face="times new roman" size="3">[[w:Tāna Support|Tāna Support]]</font> <font face="Faruma, times new roman" size="4"> | [[w:FAQs on composing Thaana on the computer|ކޮންޕީޓަރުން ތާނަ ލިޔެކިޔުމަށް މަގެއް]]</font> | <font face="times new roman" size="3">[[w:Word translations|Translation of useful words]]</font>
+
+<font face="Faruma, times new roman"></font></p>
+<div style="align: left; padding: 1em; border: solid 1.5px lavender; background-color: aliceblue;">
+<center>
+<div style="font-size:162%;border:none;margin: 0;padding:.1em;color:#000">ދިވެހި ރަދީފަށް މަރުޙަބާ!</div>
+<div style="top:+0.2em;font-size: 120%">މިރަދީފަށް ކޮންމެ ބޭފުޅަކަށްވެސް މިނިވަންކަމާއެކު އައުބަސް ލައްވަވާ އަދި މިހާރު ހިމެނޭ ބަސްތަކަށް އުނި އިތުރުގެނެވޭނެއެވެ.
+</div>
+<div id="articlecount" style="width:100%;text-align:center;font-size:120%;"> ދިވެހި ރަދީފުގައި މިވަގުތު [[Special:Allpages|ލަފްޒަކާއި]] [[Special:Statistics|{{NUMBEROFARTICLES}}]]</div> ގުޅޭ މައުލޫމާތު ހިމެނެއެވެ.
+</center>
+</div>
+<br>
+----
+<div align=center style="float: center"><br/></font><font face="Faruma, ,Arial" size="3" color="blue">
+<big>'''އައު ބަހެއް ރަދީފަށް ލައްވަވާ!'''</big>
+</p>
+<inputbox>
+bgcolor=#F0F0FF
+type=create
+</inputbox>
+----
+
+{| id="main page" width="100%" cellpadding="0" cellspacing="6"
+
+| width="50%" valign="top" style="border:1px solid #aaa; background:#f9f9ff" |
+{{Wiktionary:Main Page/Head|Alphabetic Pages}}
+| {{Template:English pages}}
+|}
+| rowspan="2" width="50%" valign="top" style="border:1px solid #aaa; background:#f9f9ff" |
+{{Wiktionary:Main Page/Head|އަކުރުތަކުގެ ސަފްޙާތައް}}
+{{Template:All pages}}
+|}
+|-
+<div style="display:none">
+
+{| id="main page" width="100%" cellpadding="0" cellspacing="6"
+
+| width="50%" valign="top" style="border:1px solid #aaa; background:#f9f9ff" |
+{{Wiktionary:Main Page/Head|Alphabetic Pages}}
+| {{Template:English pages}}
+|}
+| rowspan="2" width="50%" valign="top" style="border:1px solid #aaa; background:#f9f9ff" |
+{{Wiktionary:Main Page/Head|އަކުރުތަކުގެ ސަފްޙާތައް}}
+{{Template:All pages}}
+|}
+|-
+
+
+</div>
+
+==ވިކިޕީޑިޔާގެ އެހެނިހެން މަޝްރޫޢުތައް==
+<div id="lang_div" class="lang">
+ވިކިމީޑިޔާގެ ދިވެހި ރަދީފް ގާއިމުކުރެވުނީ 2001 ވަނަ އަހަރުގެ ޑިސެމްބަރު މަހުގެ ތެރޭގައެވެ. ދިވެހި ވިކިޕީޑިއާގެ އަމަލީ މަސައްކަތް ފެށުނީ 2006 ވަނަ އަހަރުގެ ފެބްރުއަދީ މަހުގެ ތެރޭގައެވެ.މި ރަދީފު (ބަސްފޮތް) އެކުލަވާލުމުގައި ތިޔަބޭފުޅުންނަށްވެސް ވަރަށް ފަސޭހަކަމާއެކު އަޅުގަނޑުމެންނާ ބައިވެރިވެ ވަޑައިގެންނެވިދާނެއެވެ. މިގޮތުން ކޮންމެ ބޭފުޅަކަށް އެނގިވަޑައިގަންނަވާ ބަހެއް މި ރަދީފަށް އިތުރު ކުރައްވައި، ނުވަތަ މިހާރު ރަދީފުގައި ހިމެނޭ ބަހަކާއި ގުޅޭ މައުލޫމާތަށް އުނިއިތުރު ގެނެސްދެވިދާނެއެވެ.</div>
+{| id="main page" width="100%" cellpadding="0" cellspacing="6"
+| colspan="2" width="100%" style="margin-left:0; border:1px solid #aaa; background:#f9f9ff" |
+{{Wiktionary:Main Page/Head|ވިކިމީޑިޔާގެ އެހެނިހެން މަޝްރޫޢުތައް}}
+|{{Wiktionary:Main Page/Sister}} 
+|}

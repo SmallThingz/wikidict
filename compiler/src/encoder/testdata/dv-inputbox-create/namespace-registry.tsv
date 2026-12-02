@@ -1,0 +1,28 @@
+# wikidict-namespace-registry-v1
+# wiki	dvwiktionary
+# dump-date	20261001
+# content-language	dv
+-2	މީޑިއާ	Media	case-sensitive	0	0	0		compile_only	virtual_namespace
+-1	ޚާއްސަ	Special	first-letter	0	0	0		compile_only	virtual_namespace	ހާއްޞަ
+0			case-sensitive	0	1	0		main	dictionary_entries
+1	ޚިޔާލު	Talk	case-sensitive	1	0	0		compile_only	discussion_namespace
+2	މެމްބަރު	User	first-letter	1	0	0		compile_only	standard_build_input
+3	މެމްބަރުގެ ވާހަކަ	User talk	first-letter	1	0	0		compile_only	discussion_namespace
+4	ވިކިރަދީފު	Project	case-sensitive	1	0	0		compile_only	standard_build_input	WT	Wiktionary
+5	ވިކިރަދީފު ޚިޔާލު	Project talk	case-sensitive	1	0	0		compile_only	discussion_namespace	Wiktionary talk
+6	ފައިލު	File	case-sensitive	0	0	0		compile_only	standard_build_input	Image	ފައިލް
+7	ފައިލުގެ ޚިޔާލު	File talk	case-sensitive	1	0	0		compile_only	discussion_namespace	Image talk	ފައިލް ޚިޔާލު
+8	މީޑިއާވިކީ	MediaWiki	first-letter	1	0	0		compile_only	standard_build_input
+9	މިޑިއާވިކީ ޚިޔާލު	MediaWiki talk	first-letter	1	0	0		compile_only	discussion_namespace	މީޑިޔާވިކި ޚިޔާލު
+10	ފަންވަތް	Template	case-sensitive	1	0	0		compile_only	standard_build_input
+11	ފަންވަތުގެ ޚިޔާލު	Template talk	case-sensitive	1	0	0		compile_only	discussion_namespace	ފަންވަތް ޚިޔާލު
+12	އެހީ	Help	case-sensitive	1	0	0		compile_only	standard_build_input
+13	އެހީގެ ޚިޔާލު	Help talk	case-sensitive	1	0	0		compile_only	discussion_namespace	އެހީ ޚިޔާލު
+14	ޤިސްމު	Category	case-sensitive	0	0	0		compile_only	standard_build_input
+15	ޤިސްމުގެ ޚިޔާލު	Category talk	case-sensitive	1	0	0		compile_only	discussion_namespace	ޤިސްމު ޚިޔާލު
+710	TimedText	TimedText	case-sensitive	0	0	0		compile_only	ancillary_site_input
+711	TimedText talk	TimedText talk	case-sensitive	0	0	0		compile_only	discussion_namespace
+828	މޮޑިއުލް	Module	case-sensitive	1	0	0		compile_only	standard_build_input
+829	މޮޑިއުލް ޚިޔާލު	Module talk	case-sensitive	1	0	0		compile_only	discussion_namespace
+1728	Event	Event	case-sensitive	1	0	0		compile_only	ancillary_site_input
+1729	Event talk	Event talk	case-sensitive	1	0	0		compile_only	discussion_namespace
