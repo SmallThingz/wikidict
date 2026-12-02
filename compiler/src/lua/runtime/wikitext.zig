@@ -3157,6 +3157,47 @@ pub const Expander = struct {
         return runtime.aotErrorName() orelse @errorName(err);
     }
 
+    fn missingRequireMessage(self: *Expander, requested: []const u8) !?[]const u8 {
+        const a = self.runtime.allocator;
+        // Manx revision 13441 and its deployed package.lua (679d08c2) both
+        // locate the exhausted loader search at line 80. A message capture
+        // from another edition alone cannot establish its loader location.
+        const catalog = self.runtime.namespace_catalog orelse return null;
+        if (!std.mem.eql(u8, &std.fmt.bytesToHex(catalog.source_sha256, .lower),
+            "0108c61ae876d73ab9ae01a63e448f83441eb9ed595b536c038726dae00bd464")) return null;
+        const location = (try message_lib.interfaceMessagePlainIfPresent(self.runtime, "scribunto-module-line", &.{
+            .{ .string = "package.lua" }, .{ .string = "80" },
+        })) orelse return null;
+        defer a.free(location);
+        const detail = try std.fmt.allocPrint(a, "module '{s}' not found", .{requested});
+        defer a.free(detail);
+        return message_lib.interfaceMessagePlainIfPresent(self.runtime, "scribunto-lua-error-location", &.{
+            .{ .string = location }, .{ .string = detail },
+        });
+    }
+
+    const InvokeErrorText = struct { module_name: ?[]const u8, detail: []const u8 };
+
+    fn takeInvokeError(self: *Expander, err: anyerror, module_name: []const u8) !InvokeErrorText {
+        const runtime = self.runtime;
+        defer clearInvokeFailure(runtime);
+        if (!runtime.last_error_present and runtime.last_error == .nil) {
+            if (runtime.aot_error_name.missing_require) |requested| {
+                const previous_missing = self.missing_provider_input;
+                const message = self.missingRequireMessage(requested) catch |lookup_error| switch (lookup_error) {
+                    // Existing captures may predate these two implicit message keys.
+                    error.InterfaceMessageSnapshotMissing => blk: {
+                        self.missing_provider_input = previous_missing;
+                        break :blk null;
+                    },
+                    else => return lookup_error,
+                };
+                if (message) |text| return .{ .module_name = null, .detail = text };
+            }
+        }
+        return .{ .module_name = module_name, .detail = try runtime.allocator.dupe(u8, invokeFailureDetail(runtime, err)) };
+    }
+
     fn isInvalidTitleInvokeFailure(detail: []const u8) bool {
         return std.mem.indexOf(u8, detail, "Invalid page title") != null;
     }
@@ -3278,9 +3319,9 @@ pub const Expander = struct {
                 if (std.mem.eql(u8, name, "LuaCpuClockUnavailable")) return error.LuaCpuClockUnavailable;
                 if (storedIdentityFailure(name)) |failure| return failure;
             }
-            const first_detail = try self.runtime.allocator.dupe(u8, invokeFailureDetail(self.runtime, err));
-            clearInvokeFailure(self.runtime);
-            if (isInvalidTitleInvokeFailure(first_detail)) {
+            const first = try self.takeInvokeError(err, module_name);
+            defer self.runtime.allocator.free(first.detail);
+            if (first.module_name != null and isInvalidTitleInvokeFailure(first.detail)) {
                 const repaired_invoke_args = try self.repairedInvokeArgs(invoke_args);
                 const repaired_parent_args: ?*rt.Table = if (parent_args) |source|
                     try self.repairedInvokeArgs(source)
@@ -3302,14 +3343,14 @@ pub const Expander = struct {
                             if (std.mem.eql(u8, name, "LuaCpuClockUnavailable")) return error.LuaCpuClockUnavailable;
                             if (storedIdentityFailure(name)) |failure| return failure;
                         }
-                        const retry_detail = try self.runtime.allocator.dupe(u8, invokeFailureDetail(self.runtime, retry_err));
-                        clearInvokeFailure(self.runtime);
-                        return .{ .error_markup = try self.scribuntoErrorMarkup(module_name, retry_detail) };
+                        const retry = try self.takeInvokeError(retry_err, module_name);
+                        defer self.runtime.allocator.free(retry.detail);
+                        return .{ .error_markup = try self.scribuntoErrorMarkup(retry.module_name, retry.detail) };
                     };
                     return .{ .generated = retried };
                 }
             }
-            return .{ .error_markup = try self.scribuntoErrorMarkup(module_name, first_detail) };
+            return .{ .error_markup = try self.scribuntoErrorMarkup(first.module_name, first.detail) };
         };
         return .{ .generated = generated };
     }
@@ -11335,6 +11376,95 @@ const StrictThenPnRollbackProbe = struct {
         return result(.{ .string = "" });
     }
 };
+
+test "Manx Wikiockleyr reports the missing inner require with localized package location" {
+    const P = struct {
+        const names = [_][]const u8{ "Module:Links/templates", "Module:parameters", "Module:Parameters" };
+        captured_location: bool = true,
+        fn lookup(_: ?*const anyopaque, name: []const u8) ?u32 {
+            for (names, 0..) |entry, i| if (std.mem.eql(u8, entry, name)) return @intCast(i);
+            return null;
+        }
+        fn moduleName(_: ?*const anyopaque, id: u32) ?[]const u8 {
+            return if (id < names.len) names[id] else null;
+        }
+        fn messages(raw: ?*anyopaque, _: std.mem.Allocator, lang: []const u8, key: []const u8) !?Provider.InterfaceMessage {
+            const self: *@This() = @ptrCast(@alignCast(raw.?));
+            try std.testing.expectEqualStrings("gv", lang);
+            if (std.mem.eql(u8, key, "scribunto-module-line")) return .{ .source = "in $1 at line $2" };
+            if (self.captured_location and std.mem.eql(u8, key, "scribunto-lua-error-location")) return .{ .source = "Lua error $1: $2." };
+            return error.InterfaceMessageSnapshotMissing;
+        }
+        fn require(ctx: *rt.Context, name: []const u8) ![]const Value {
+            return ctx.callValue(ctx.getGlobal(22), &.{.{ .string = name }});
+        }
+        fn links(ctx: *rt.Context, _: rt.Captures, _: []const Value) ![]const Value {
+            const exports = try ctx.newTable();
+            try exports.rawSet(ctx.allocator, .{ .string = "mention" }, try ctx.makeFunctionKnown(1, mention, &.{}));
+            try exports.rawSet(ctx.allocator, .{ .string = "caught" }, try ctx.makeFunctionKnown(2, caught, &.{}));
+            try exports.rawSet(ctx.allocator, .{ .string = "escaped" }, try ctx.makeFunctionKnown(3, escaped, &.{}));
+            const result = try std.heap.smp_allocator.alloc(Value, 1);
+            result[0] = .{ .table = exports };
+            return result;
+        }
+        fn mention(ctx: *rt.Context, _: rt.Captures, _: []const Value) ![]const Value {
+            return require(ctx, "Module:parameters");
+        }
+        fn alias(ctx: *rt.Context, _: rt.Captures, _: []const Value) ![]const Value {
+            return require(ctx, "Module:Parameters");
+        }
+        fn parameters(ctx: *rt.Context, _: rt.Captures, _: []const Value) ![]const Value {
+            return require(ctx, "Module:string");
+        }
+        fn escaped(ctx: *rt.Context, _: rt.Captures, _: []const Value) ![]const Value {
+            return require(ctx, "Module:<a>&$2");
+        }
+        fn caught(ctx: *rt.Context, _: rt.Captures, _: []const Value) ![]const Value {
+            const result = try ctx.callValue(ctx.getGlobal(16), &.{ ctx.getGlobal(22), .{ .string = "Module:absent" } });
+            defer rt.freeResults(result);
+            try std.testing.expect(result.len == 2 and result[0] == .boolean and !result[0].boolean);
+            try std.testing.expectEqualStrings("ModuleNotFound", result[1].string);
+            ctx.setLuaError(.{ .string = "ModuleNotFound" });
+            return error.LuaRaised;
+        }
+    };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var catalog = try rt.namespace_registry.Registry.init(a, @embedFile("testdata/gv-wikiockleyr-namespace.tsv"));
+    defer catalog.deinit();
+    var runtime = try rt.Context.initProgram(a, 24, P.names.len);
+    defer runtime.deinit();
+    runtime.namespace_catalog = &catalog;
+    runtime.module_root_entries = &.{ rt.stabilize(P.links), rt.stabilize(P.alias), rt.stabilize(P.parameters) };
+    runtime.configureModules(null, P.lookup, P.moduleName);
+    try rt.bindGlobalTable(&runtime, null, 0);
+    try stdlib.install(&runtime);
+    var source: P = .{};
+    var expander = Expander{ .runtime = &runtime, .env_slot = 0, .string_slot = 18, .mw_slot = 23,
+        .provider = .{ .ctx = &source, .get = TestProvider.get, .exists = TestProvider.exists, .interface_message = P.messages }, .install_scribunto = installTestInvoke };
+    const open = "<strong class=\"error\"><span class=\"scribunto-error\">";
+    const close = "</span></strong>";
+    const missing = open ++ "Lua error in package.lua at line 80: module 'Module:string' not found." ++ close;
+    const prefix = "[[Appendix:Glossary#blend|Blend]] of ";
+    const category = "[[Clowan:redlink category]]";
+    const call = "{{#invoke:Links/templates|mention}}";
+    try std.testing.expectEqualStrings(prefix ++ missing ++ category ++ " +‎ " ++ missing ++ category,
+        try expander.expandFragment("Wikiockleyr", prefix ++ call ++ category ++ " +‎ " ++ call ++ category, 1_791_000_000));
+    try std.testing.expectEqualStrings(open ++ "Lua error in Module:Links/templates: ModuleNotFound" ++ close ++
+        open ++ "Lua error in package.lua at line 80: module 'Module:&lt;a&gt;&amp;$2' not found." ++ close,
+        try expander.expandFragment("Wikiockleyr", "{{#invoke:Links/templates|caught}}{{#invoke:Links/templates|escaped}}", 1_791_000_000));
+    try std.testing.expect(runtime.aot_error_name.missing_require == null);
+    source.captured_location = false;
+    try std.testing.expectEqualStrings(open ++ "Lua error in Module:Links/templates: ModuleNotFound" ++ close,
+        try expander.expandFragment("Wikiockleyr", call, 1_791_000_000));
+    expander.missing_provider_input = error.CommonsDataSnapshotMissing;
+    runtime.setAotErrorName("ModuleNotFound");
+    runtime.aot_error_name.missing_require = "Module:string";
+    const fallback = try expander.takeInvokeError(error.AotCallFailed, "Module:Links/templates");
+    defer a.free(fallback.detail);
+    try std.testing.expectEqual(error.CommonsDataSnapshotMissing, expander.missing_provider_input orelse return error.TestUnexpectedResult);
+}
 
 test "ordinary reused invokes restore strict before a later Pn shaped module root on success and failure" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);

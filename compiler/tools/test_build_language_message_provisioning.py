@@ -65,6 +65,53 @@ class CompleteEditionProvisioningTests(unittest.TestCase):
     def assert_old_unchanged(self):
         self.assertEqual(self.old_bytes,{p.name:p.read_bytes() for p in self.old.iterdir()})
 
+    def manx_namespace(self):
+        namespace = self.root / 'gv-namespace.tsv'
+        namespace.write_text('# wikidict-namespace-registry-v1\n# wiki\tgvwiktionary\n'
+                             '# dump-date\t20261001\n# content-language\tgv\n')
+        return namespace
+
+    @staticmethod
+    def manx_response(query, response):
+        result = response['query']
+        result['general'].update(wikiid='gvwiktionary', lang='gv')
+        languages = result.get('languageinfo', {})
+        if 'bn' in languages:
+            languages['gv'] = dict(languages.pop('bn'), code='gv')
+
+    def test_manx_builder_captures_both_loader_keys_and_reuses_pair_offline(self):
+        namespace = self.manx_namespace()
+        self.transport.mutate = self.manx_response
+        args = (self.root, 'gvwiktionary', self.outer.date, namespace, {}, {})
+        selected = builder.resolve_language_message_snapshot_options(
+            *args, metadata_network='allow', api_sources=self.authority.sources)
+        rows = selected['interface-messages'].read_text().splitlines()
+        for language in ('gv', 'en'):
+            for key in ('scribunto-module-line', 'scribunto-lua-error-location'):
+                self.assertIn(f'{language}\t{key}\tV\texact {key}', rows)
+        self.capture.reset_mock()
+        calls = list(self.transport.calls)
+        self.assertEqual(builder.resolve_language_message_snapshot_options(*args), selected)
+        self.capture.assert_not_called()
+        self.assertEqual(self.transport.calls, calls)
+
+    def test_prior_manx_pair_without_loader_observations_verifies_but_refuses_default_reuse(self):
+        namespace = self.manx_namespace()
+        generation = self.root / 'language-messages-complete-v1'
+        self.authority.collect(wiki='gvwiktionary', languages=['gv', 'en'], output=generation,
+                               namespace_registry=namespace, mutate=self.manx_response,
+                               messages=messages.planned_capture_messages(['show', 'hide']))
+        messages.verify_complete(generation)
+        self.capture.reset_mock()
+        missing = ('en/scribunto-lua-error-location, en/scribunto-module-line, '
+                   'gv/scribunto-lua-error-location, gv/scribunto-module-line')
+        for network in ('offline', 'allow'):
+            with self.subTest(network=network), self.assertRaisesRegex(ValueError, missing):
+                builder.resolve_language_message_snapshot_options(
+                    self.root, 'gvwiktionary', self.outer.date, namespace, {}, {}, metadata_network=network)
+        self.capture.assert_not_called()
+        self.assertEqual(self.transport.calls, [])
+
     def test_offline_without_pair_does_not_inspect_unused_namespace(self):
         namespace=self.root/'namespace-alias.tsv'
         namespace.symlink_to(self.outer.namespace)
@@ -88,6 +135,7 @@ class CompleteEditionProvisioningTests(unittest.TestCase):
         starts=[q['amlang'] for q in requests if q.get('ammessages')=='*' and 'amfrom' not in q]
         self.assertCountEqual(starts,['bn','en'])
         record=messages.verify_complete(pair)['interface-messages']
+        self.assertTrue({'scribunto-module-line', 'scribunto-lua-error-location'}.isdisjoint(record['extra_keys']))
         self.assertIsNone(record['dump_date'])
         self.assertEqual(record['temporal_scope'],'current-api-sequential-observations')
         self.assertFalse(record['corpus_query_closure_proven'])

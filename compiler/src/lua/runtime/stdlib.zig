@@ -113,7 +113,7 @@ fn baseRequire(_: ?*anyopaque, ctx: *rt.Context, args: []const Value, result_buf
             return bufferedOne(result_buffer, value);
         return bufferedOne(result_buffer, try installStrict(ctx));
     }
-    return bufferedOne(result_buffer, try ctx.requireByName(args[0].string));
+    return bufferedOne(result_buffer, try ctx.requireFrom(args[0].string, .lua));
 }
 
 const ModuleLoaderCtx = struct { module_id: u32 };

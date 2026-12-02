@@ -165,15 +165,20 @@ pub const stable_error_name_capacity = 128;
 pub const StableErrorName = struct {
     bytes: [stable_error_name_capacity]u8 = @as([stable_error_name_capacity]u8, @splat(0)),
     len: u16 = 0,
+    // The operand of a failed package loader search, owned by this Context.
+    // Saving/restoring the error name across pcall also scopes its provenance.
+    missing_require: ?[]const u8 = null,
 
     pub fn clear(self: *StableErrorName) void {
         self.len = 0;
+        self.missing_require = null;
     }
 
     pub fn set(self: *StableErrorName, name: []const u8) void {
         const source = if (name.len <= self.bytes.len) name else "AotErrorNameTooLong";
         @memcpy(self.bytes[0..source.len], source);
         self.len = @intCast(source.len);
+        self.missing_require = null;
     }
 
     pub fn get(self: *const StableErrorName) ?[]const u8 {
@@ -2524,6 +2529,8 @@ pub const Context = struct {
         }
         if (child.aotErrorName()) |name| {
             self.setAotErrorName(name);
+            if (child.aot_error_name.missing_require) |requested|
+                self.aot_error_name.missing_require = try self.stringAllocator().dupe(u8, requested);
         } else {
             self.clearAotErrorName();
         }
@@ -4655,6 +4662,10 @@ pub const Context = struct {
     }
 
     pub fn requireByName(self: *Context, raw_name: []const u8) anyerror!Value {
+        return self.requireFrom(raw_name, .host);
+    }
+
+    pub fn requireFrom(self: *Context, raw_name: []const u8, origin: enum { host, lua }) anyerror!Value {
         if (std.mem.eql(u8, raw_name, "package")) try self.observePackage();
         if (self.package_loaded) |loaded| {
             if (self.program_shapes_validated and loaded.native_namespace == null and
@@ -4677,7 +4688,15 @@ pub const Context = struct {
                 };
             } else if (rawGetRuntimeBookkeeping(loaded, .{ .string = raw_name })) |value| if (value.truthy()) return self.cachedRequiredValue(raw_name, value);
         }
-        return self.requireModuleId(try self.resolveModule(raw_name), raw_name);
+        const module_id = self.resolveModule(raw_name) catch |err| {
+            if (origin == .lua and err == error.ModuleNotFound) {
+                const requested = try self.stringAllocator().dupe(u8, raw_name);
+                self.setAotErrorName(@errorName(err));
+                self.aot_error_name.missing_require = requested;
+            }
+            return err;
+        };
+        return self.requireModuleId(module_id, raw_name);
     }
 
     pub fn callValueFixed(self: *Context, callable: Value, args: []const Value, result_buffer: []Value) anyerror!FixedCallResult {
