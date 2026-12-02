@@ -1,0 +1,13 @@
+{
+  "bytes": 414,
+  "content_length": "414",
+  "final_url": "https://commons.wikimedia.org/w/api.php?action=query&prop=imageinfo&titles=File%3ALetter+from+Aubrey+Hall+to+Helen%2C+1935-12-24%2C+p1.png&iistart=2026-10-01T00%3A00%3A00Z&iidir=older&iilimit=1&iiprop=timestamp%7Csha1%7Csize%7Cmime%7Cmediatype&format=json&formatversion=2",
+  "headers": {
+    "Content-Type": "application/json; charset=utf-8",
+    "Date": "Wed, 02 Dec 2026 06:49:35 GMT"
+  },
+  "retrieved_utc": "2026-12-02T06:49:35.464945+00:00",
+  "sha256": "6804ab33d5a86c28eb9dd07b8a0cdc8007666f0d59d0261479fb610b4fdf2782",
+  "status": 200,
+  "url": "https://commons.wikimedia.org/w/api.php?action=query&prop=imageinfo&titles=File%3ALetter+from+Aubrey+Hall+to+Helen%2C+1935-12-24%2C+p1.png&iistart=2026-10-01T00%3A00%3A00Z&iidir=older&iilimit=1&iiprop=timestamp%7Csha1%7Csize%7Cmime%7Cmediatype&format=json&formatversion=2"
+}
