@@ -1362,7 +1362,11 @@ function appendBlocks(parent,values,render,sourceAnchors){
           else view.querySelector(':scope > .prefix')?.remove();
           if(!block.style?.margins)view.style.removeProperty('margin-inline-start');
         }
-        if(!block.number)view.querySelector(':scope > .prefix')?.setAttribute('aria-hidden','true');
+        if(!block.number){
+          const prefix=view.querySelector(':scope > .prefix');
+          if(quotationItem && prefix)prefix.textContent='•';
+          prefix?.setAttribute('aria-hidden','true');
+        }
         item.append(view);
       }
       current.list.append(item);current.item=item;

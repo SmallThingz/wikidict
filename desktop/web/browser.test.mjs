@@ -386,16 +386,20 @@ try{
    const host=document.getElementById('compiled-renderer-fixture');
    const row=(kind,path,number,text)=>({kind,path,number,depth:path.length,spans:[{kind:'text',text}]});
    const blocks=[row('definition','#','3','Outer'),row('definition','##','3.1','Inner'),row('example','##:','','Inner example'),
-     row('quotation','#*','','Outer quote'),row('definition','#','8','Next'),row('definition','','9','No path'),row('example','#:','','Orphan')];
+     row('quotation','#*','','Outer quote'),row('definition','#','8','Next'),row('definition','','9','No path'),row('example','#:','','Orphan'),row('quotation','#*','','Unattached quote')];
    host.replaceChildren(WikidictRendererQA.renderEntry({title:'Nested senses',sections:[{title:'Meaning',blocks}]},()=>{},{}));
    const [outer,inner,next,plain]=host.querySelectorAll('.definition');
    const [attached,orphan]=host.querySelectorAll('.example'),item=el=>el.closest('li');
+   const [quote,unattached]=host.querySelectorAll('.quotation');
+   const marker=el=>el.querySelector(':scope > .prefix');
    return {outer:item(outer).value,compound:inner.querySelector('.prefix').textContent,compoundMarker:getComputedStyle(item(inner)).listStyleType,
      innerOwner:item(inner).parentElement.parentElement===item(outer),exampleOwner:attached.closest('dd')?.closest('li')===item(inner),
-     quoteOwner:item(host.querySelector('.quotation')).parentElement.parentElement===item(outer),next:item(next).value,
+     quoteOwner:item(quote).parentElement.parentElement===item(outer),next:item(next).value,
+     quoteList:item(quote).parentElement.tagName,quoteMarker:marker(quote).textContent,markerHidden:marker(quote).getAttribute('aria-hidden'),
+     unattachedMarker:marker(unattached).textContent,unattachedItem:!!item(unattached),exampleMarker:marker(attached).textContent,
      sameList:item(next).parentElement===item(outer).parentElement,plain:!!item(plain),orphan:!!item(orphan)};
  });
- assert.deepEqual(nestedSenses,{outer:3,compound:'3.1.',compoundMarker:'none',innerOwner:true,exampleOwner:true,quoteOwner:true,next:8,sameList:true,plain:false,orphan:false});
+ assert.deepEqual(nestedSenses,{outer:3,compound:'3.1.',compoundMarker:'none',innerOwner:true,exampleOwner:true,quoteOwner:true,next:8,quoteList:'UL',quoteMarker:'•',markerHidden:'true',unattachedMarker:'│',unattachedItem:false,exampleMarker:'│',sameList:true,plain:false,orphan:false});
 
  const cellLists=await rendererPage.evaluate(()=>{
   const host=document.getElementById('compiled-renderer-fixture'),text=value=>[{kind:'text',text:value}],item=(label,path)=>({kind:'list_item',path,depth:path.length,spans:text(label)});
