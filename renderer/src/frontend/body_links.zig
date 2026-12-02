@@ -17,7 +17,13 @@ pub const Identity = struct {
         return disclosure.Path.equal(a.path, b.path) and a.field == b.field and a.span == b.span and a.leaf == b.leaf;
     }
 };
-pub const Action = enum { internal, external, media, video_source, video_play };
+pub const Action = enum { internal, external, media, video_source, video_play, create_page };
+pub const TitleField = struct {
+    label: ?[]const u8,
+    placeholder: ?[]const u8,
+    required: bool,
+    size_chars: u32,
+};
 pub const Occurrence = struct {
     id: Identity,
     label: []const u8,
@@ -26,9 +32,14 @@ pub const Occurrence = struct {
     fragment: ?[]const u8,
     action: Action,
     video: ?reader_media.VideoAction = null,
+    title_field: ?TitleField = null,
 };
 pub const max_links = 4096;
 pub const max_owned_bytes = 2 * 1024 * 1024;
+
+fn optionalLength(value: ?[]const u8) usize {
+    return if (value) |text| text.len else 0;
+}
 
 pub const State = struct {
     arena: ?std.heap.ArenaAllocator = null,
@@ -97,17 +108,29 @@ pub const State = struct {
             }
             return;
         }
-        if (span.kind != .link and span.kind != .external_link) return;
-        if (span.target.len == 0 and span.target_fragment == null) return;
-        const label = if (span.text.len == 0 and span.trail.len == 0) "[media or empty label]" else span.text;
-        const size = label.len + span.trail.len + span.target.len + span.language.len + (if (span.target_fragment) |fragment| fragment.len else 0);
+        const form = span.inputbox_create;
+        if (form != null) {
+            if (!T.validSpanInputBoxCreate(span)) return error.InvalidPresentation;
+        } else {
+            if (span.kind != .link and span.kind != .external_link) return;
+            if (span.target.len == 0 and span.target_fragment == null) return;
+        }
+        const label = if (form) |f| f.button_label else if (span.text.len == 0 and span.trail.len == 0) "[media or empty label]" else span.text;
+        const target = if (form) |f| f.action_url else span.target;
+        const field_bytes = if (form) |f| optionalLength(f.title_label) + optionalLength(f.placeholder) else 0;
+        const size = field_bytes + label.len + span.trail.len + target.len + span.language.len + (if (span.target_fragment) |fragment| fragment.len else 0);
         if (self.items.items.len == max_links or size > max_owned_bytes - self.owned_bytes) { self.refuse(); return; }
         const a = (if (self.arena) |*arena| arena.allocator() else return error.InvalidPresentation);
         for (self.items.items) |old| if (Identity.equal(old.id, id)) return error.InvalidPresentation;
         try self.items.append(a, .{ .id = id, .label = try std.mem.concat(a, u8, &.{ label, span.trail }),
-            .target = try a.dupe(u8, span.target), .language = try a.dupe(u8, span.language),
+            .target = try a.dupe(u8, target), .language = try a.dupe(u8, span.language),
             .fragment = if (span.target_fragment) |fragment| try a.dupe(u8, fragment) else null,
-            .action = action(span) });
+            .action = if (form != null) .create_page else action(span),
+            .title_field = if (form) |f| .{
+                .label = if (f.title_label) |v| try a.dupe(u8, v) else null,
+                .placeholder = if (f.placeholder) |v| try a.dupe(u8, v) else null,
+                .required = f.required, .size_chars = f.size_chars,
+            } else null });
         self.owned_bytes += size;
     }
     pub fn spans(self: *State, values: []const model.Span, path: disclosure.Path, field: Field) anyerror!void {
