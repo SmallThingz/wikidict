@@ -112,6 +112,7 @@ private data class TextCacheKey(val weight: FontWeight?, val direction: LayoutDi
 private class TextCache(val link: State<(EntryLink) -> Unit>) {
     val values = java.util.IdentityHashMap<List<Span>, MutableMap<TextCacheKey, AnnotatedString>>()
 }
+private val LocalQuotationMarkers = staticCompositionLocalOf<DefinitionQuotationMarkers?> { null }
 private val LocalEntryMedia = staticCompositionLocalOf<List<Media>> { emptyList() }
 private val LocalEntryMediaOwners = staticCompositionLocalOf { MediaOwners(emptyList()) }
 internal val LocalEntryEdition = staticCompositionLocalOf { "" }
@@ -263,7 +264,8 @@ fun EntryView(entry: Entry, bookmarked: Boolean, onBookmark: () -> Unit, onLink:
     val tablePolicies = remember(missingLinkOwner) { entry.tableVisibilityPolicies() }
     val tableVisibility = rememberTableVisibilityVisit(entry, missingLinkOwner, tablePolicies)
     val tableRecord = entry.contentDictionary?.let { dictionary -> entry.origin?.let { dictionary to it } }
-    CompositionLocalProvider(LocalNativeSemanticBorderInk provides semanticBorderInk, LocalReadingVisit provides readingState,
+    val quotationMarkers = remember(NativeContainerDisclosureSourceIdentity(entry)) { DefinitionQuotationMarkers(entry) }
+    CompositionLocalProvider(LocalQuotationMarkers provides quotationMarkers, LocalNativeSemanticBorderInk provides semanticBorderInk, LocalReadingVisit provides readingState,
         LocalTableRecord provides tableRecord, LocalTableVisibilityVisit provides tableVisibility,
         LocalEntryMedia provides entry.media, LocalEntryMediaOwners provides mediaOwners,
         LocalEntryEdition provides entry.edition, LocalReaderSettings provides settings, LocalMissingLinkVisits provides missingLinkVisits,
@@ -1087,6 +1089,10 @@ private fun ParagraphBoxLayout(box: ParagraphBox, outside: Boolean, hasContent: 
 }
 
 @Composable
+private fun readingBlockPrefix(block: Block, path: String?): String =
+    LocalQuotationMarkers.current?.prefix(block, path) ?: blockPrefix(block)
+
+@Composable
 private fun BlockContent(block: Block, onLink: (EntryLink) -> Unit, path: String?, inCell: Boolean, gridPath: String) {
     // Preserve the old bare-paragraph branch and spacing, without a line/strut grant
     // from the new reference metadata. Real empty metrics and BR remain source lines.
@@ -1106,7 +1112,7 @@ private fun BlockContent(block: Block, onLink: (EntryLink) -> Unit, path: String
         block.figure != null || block.flow != null -> {
             // List ownership is outside the figure/anonymous formatting owner.
             Row(Modifier.padding(start = blockIndentDp(block).dp)) {
-                val prefix = blockPrefix(block)
+                val prefix = readingBlockPrefix(block, path)
                 if (prefix.isNotEmpty()) Text(prefix, Modifier.widthIn(min = 28.dp).padding(top = 4.dp, end = 6.dp),
                     color = nativeMarkedCellForeground()?.let { Color(it) } ?: MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.labelMedium)
@@ -1152,7 +1158,7 @@ private fun BlockContent(block: Block, onLink: (EntryLink) -> Unit, path: String
             }
         }
         else -> {
-            val prefix = blockPrefix(block)
+            val prefix = readingBlockPrefix(block, path)
             Row(Modifier.padding(start = blockIndentDp(block).dp)) {
                 if (prefix.isNotEmpty()) Text(prefix, Modifier.widthIn(min = 28.dp).padding(top = 4.dp, end = 6.dp), color = nativeMarkedCellForeground()?.let { Color(it) } ?: canonicalColorArgb(LocalAuthoredBackground.current)?.let { Color(authoredSpanForegroundArgb(null, LocalAuthoredBackground.current)!!) } ?: MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
                 StyledText(if (LocalNativeContainerTextContext.current?.fontFamily is ContainerFontFamily.Stack) block.spans
@@ -3269,7 +3275,7 @@ internal fun NativeFloatBlockContext(blocks: List<Block>, onLink: (EntryLink) ->
                 listOf(NativeFloatContextSpec.Child(index, { it }, 0f, logicalObject = false))
             }
         } else if (block.figure != null || block.flow != null) {
-            val prefix = blockPrefix(block)
+            val prefix = readingBlockPrefix(block, leaf.path)
             listOf(NativeFloatContextSpec.Flow(index, box?.after ?: gap, leaf.path,
                 box, !paragraphHasContent(block, preserveCompiledText = preserveCompiledText) && prefix.isEmpty()) { carried, published ->
                 val content: @Composable () -> Unit = {
@@ -3313,7 +3319,7 @@ internal fun NativeFloatBlockContext(blocks: List<Block>, onLink: (EntryLink) ->
                 prepareCompiledReferenceParagraph(leaf, referenceParagraph, media, settings, edition, onLink, spans)
                 else prepareNativeFloatText(spans, annotated, egyptianTextRuns(spans), style, linkColor,
                 media, settings, edition, onLink, indentPixels = blockIndentDp(block) * density.density,
-                prefix = blockPrefix(block), prefixStyle = prefixStyle, heading = heading, headingActions = actions,
+                prefix = readingBlockPrefix(block, leaf.path), prefixStyle = prefixStyle, heading = heading, headingActions = actions,
                 nativeLineHeight = format?.lineHeight, sourceFamily = format?.sourceFamily,
                 ownerWrap = leaf.ownerWrap, ownerFont = format?.ownerFont,
                 rubyWeight = if (block.kind == "term") FontWeight.Bold else null,
