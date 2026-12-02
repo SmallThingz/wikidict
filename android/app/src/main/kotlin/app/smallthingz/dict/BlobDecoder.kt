@@ -260,7 +260,8 @@ object BlobDecoder {
         require(r.cellPaints == r.hasCellPaint) { "Cell-paint envelope census does not match payload" }
         require(!r.buffer.hasRemaining()) { "Trailing presentation data" }
         val entry = Entry(title, display, kind, language, code, styledSections, navigationReferences, preamble, media,
-            edition = edition, etymologySections = etymologySections.toSet(), organization = organization.takeIf { r.containers },
+            edition = edition, etymologySections = etymologySections.toSet(),
+            organization = organization.takeIf { r.containers || it.lexemes.isNotEmpty() || it.otherSections.isNotEmpty() },
             bodyAdjoining = bodyAdjoining, bodyTypography = bodyTypography, referenceBatches = referenceBatches)
         // G uses the shared count/byte budget; C/D and E/F retain their wire limits.
         // Historical media-only entries do not acquire a typed-image catalog limit.
