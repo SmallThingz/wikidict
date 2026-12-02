@@ -295,7 +295,12 @@ CHR_FIGURE_PROFILE = dict(FJ_FIGURE_PROFILE,
 # an unrelated frwiki experiment, and this profile records the actual bytes.
 RW_FIGURE_PROFILE = dict(FJ_FIGURE_PROFILE,
     wmf_initialise_sha256='3d3267e2f112364a4d2922aee868842756bfd0175b9c171fd61e1faff2f96fd4')
-WMF6_SQL_PROFILES = {site_info.GD_CHR_STATISTICS_CORE: CHR_FIGURE_PROFILE,
+# Manx uses the same byte-verified handlers and four media registrations.
+# Keep its own cluster configuration observation and exact SQL title roster.
+GV_FIGURE_PROFILE = dict(FJ_FIGURE_PROFILE,
+    wmf_initialise_sha256='9ba55e2a460262a584c37c5399372d9de3a7b0e12e1731313bcd9846ff8f0800')
+WMF6_SQL_PROFILES = {site_info.GV_FIGURE_CORE: GV_FIGURE_PROFILE,
+                     site_info.GD_CHR_STATISTICS_CORE: CHR_FIGURE_PROFILE,
                      site_info.ID_FIGURE_CORE: ID_FIGURE_PROFILE,
                      site_info.FJ_FIGURE_CORE: FJ_FIGURE_PROFILE,
                      site_info.RW_FIGURE_CORE: RW_FIGURE_PROFILE}
@@ -359,6 +364,7 @@ MON_CURRENT_DEFAULTS_SHA = '4835a6193e22b52a58ad189058ccc887b4d76a34065d3c016b49
 # Same-deployment File ImageInfo for a full dated SQL inventory. The first
 # response, all ordinary rows, and the site's own defaults must share one core.
 CURRENT_SQL_FILE_BINDINGS = {
+    'gvwiktionary': (site_info.GV_FIGURE_NAMESPACE, '887ae30e111ad5476f338eb2f2545f4c19d5139f3314f10bc00c68b1cbc219b2'),
     'rwwiktionary': (site_info.RW_FIGURE_NAMESPACE, 'd99119e928a6dddf842200f520dc6c956fa550b7eb080b3c2ffbe4b006cbdd58'),
     'chrwiktionary': (site_info.GD_CHR_SITE_STATISTICS['chrwiktionary'][2], '9d31a83cd22ea74042071cb542a01f55bab6d8910923e50a74e1198812e16e1d'),
     'fjwiktionary': (site_info.FJ_FIGURE_NAMESPACE, 'c5b70ccb88e8c1eeac682296323d930872f93d4e1f37a8bd01ca0ca4f438233c'),
@@ -383,6 +389,14 @@ class ExactSqlInventory(NamedTuple):
 # These editions share the WMF6 handler deployment, with independent
 # whole-inventory bindings for each dated source and ordered title stream.
 WMF6_SQL_INVENTORIES = {
+    'gvwiktionary': ExactSqlInventory(
+        215, 'ed83376a67e2be9750ddf7fc0e5abcd12cde21c3687011de0555aea649a1606b',
+        '27317010adfaee2635170159ef60c5f158ae47ae8bdba56f3630d9133c80d0a6',
+        {
+            'gvwiktionary-20261001-image.sql.gz': 'f4ad1396d793f31c0971e5d297a946cb98dd48683c4d4877275808f44993c191',
+            'gvwiktionary-20261001-imagelinks.sql.gz': '29b38035234104ad292ca7fd8b73e087cde73a8bfe3f1ed687bcd9952a9af057',
+            'gvwiktionary-20261001-linktarget.sql.gz': '3e98eb152ad84d0fc80afb923e815d6f7c3a0f3aeb0e08369b7c07d43da90e97',
+        }),
     'rwwiktionary': ExactSqlInventory(
         153, '03ee465b75863f2c59e45cb250d3e8ce3d04f1f0ae9e98ef33befa3540c1ccd4',
         '8849670c6b3adeae4637e308b203ff91b26a45ae4e14dec82629ff608de04577',
@@ -446,6 +460,8 @@ def require_wmf6_sql_inventory(wiki, inventory, query_inputs):
 
 
 def current_sql_file_core(wiki):
+    if wiki == 'gvwiktionary':
+        return site_info.GV_FIGURE_CORE
     if wiki == 'rwwiktionary':
         return site_info.RW_FIGURE_CORE
     if wiki == 'chrwiktionary':
