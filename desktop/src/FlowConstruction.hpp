@@ -568,6 +568,104 @@ inline void relativeAbsoluteContent(const QJsonObject &owned) {
         }
     }
 }
+inline bool intrinsicTextFloatParagraph(const QJsonObject &paragraph)
+{
+    const QStringList fields{QStringLiteral("kind"), QStringLiteral("depth"), QStringLiteral("spans"),
+        QStringLiteral("feature"), QStringLiteral("list_path"), QStringLiteral("number"), QStringLiteral("level"),
+        QStringLiteral("anchor"), QStringLiteral("anchor_fallback"), QStringLiteral("table")};
+    for (auto it = paragraph.begin(); it != paragraph.end(); ++it)
+        if (!fields.contains(it.key())) return false;
+    if (paragraph.value(QStringLiteral("kind")) != QStringLiteral("paragraph")) return false;
+    for (const auto key : {"depth", "level"}) {
+        const auto v = paragraph.value(QLatin1StringView(key));
+        if (!v.isUndefined() && (!v.isDouble() || v.toDouble() != 0)) return false;
+    }
+    for (const auto key : {"feature", "table"}) {
+        const auto v = paragraph.value(QLatin1StringView(key));
+        if (!v.isUndefined() && !v.isNull()) return false;
+    }
+    for (const auto key : {"list_path", "number", "anchor", "anchor_fallback"}) {
+        const auto v = paragraph.value(QLatin1StringView(key));
+        if (!v.isUndefined() && (!v.isString() || !v.toString().isEmpty())) return false;
+    }
+    const auto values = paragraph.value(QStringLiteral("spans"));
+    const auto spans = values.toArray();
+    if (!values.isArray() || spans.isEmpty() || spans.size() > 64) return false;
+    const QStringList spanFields{QStringLiteral("kind"), QStringLiteral("text"), QStringLiteral("target"),
+        QStringLiteral("trail"), QStringLiteral("language"), QStringLiteral("classes"),
+        QStringLiteral("direction"), QStringLiteral("explanation"), QStringLiteral("tooltip"),
+        QStringLiteral("foreground"), QStringLiteral("bold"), QStringLiteral("italic"),
+        QStringLiteral("code"), QStringLiteral("small"), QStringLiteral("superscript"),
+        QStringLiteral("subscript"), QStringLiteral("strike"), QStringLiteral("underline"), QStringLiteral("role")};
+    bool visible = false, previousAction = false;
+    qsizetype total = 0, targetUnits = 0;
+    for (const auto &item : spans) {
+        if (!item.isObject()) return false;
+        const auto span = item.toObject();
+        for (auto it = span.begin(); it != span.end(); ++it)
+            if (!spanFields.contains(it.key())) return false;
+        const auto text = span.value(QStringLiteral("text"));
+        const auto kind = span.value(QStringLiteral("kind"));
+        const auto target = span.value(QStringLiteral("target"));
+        const bool link = kind == QStringLiteral("link");
+        const bool external = kind == QStringLiteral("external_link");
+        const bool action = link || external;
+        if ((!action && kind != QStringLiteral("text")) || !text.isString()) return false;
+        const auto value = text.toString();
+        if (value.isEmpty() || !value.isValidUtf16() || value.size() > 2048 - total
+            || value.contains(QChar::ObjectReplacementCharacter) || value.contains(QChar::LineSeparator)
+            || value.contains(QChar::ParagraphSeparator) || value.contains(u'\r')
+            || value.contains(u'\n') || value.contains(u'\t')) return false;
+        total += value.size();
+        if (action) {
+            const auto destination = target.toString();
+            if (previousAction || !target.isString() || destination.trimmed().isEmpty()
+                || !destination.isValidUtf16() || destination.size() > 2048
+                || destination.size() > 8192 - targetUnits) return false;
+            targetUnits += destination.size();
+        }
+        if (!action && !target.isUndefined() && (!target.isString() || !target.toString().isEmpty())) return false;
+        if (external) {
+            QUrl url(target.toString());
+            if (target.toString().startsWith(QStringLiteral("//")) && url.scheme().isEmpty())
+                url.setScheme(QStringLiteral("https"));
+            if (!url.isValid() || url.host().isEmpty()
+                || (url.scheme() != QStringLiteral("http") && url.scheme() != QStringLiteral("https"))) return false;
+        }
+        for (const auto key : {"language", "direction", "explanation", "trail"}) {
+            const auto v = span.value(QLatin1StringView(key));
+            if (!v.isUndefined() && (!v.isString() || !v.toString().isEmpty())) return false;
+        }
+        for (const auto key : {"tooltip", "foreground"}) {
+            const auto v = span.value(QLatin1StringView(key));
+            if (!v.isUndefined() && !v.isNull()) return false;
+        }
+        for (const auto key : {"bold", "italic", "code", "small", "superscript", "subscript", "strike", "underline"}) {
+            const auto v = span.value(QLatin1StringView(key));
+            if (!v.isUndefined() && (!v.isBool() || v.toBool())) return false;
+        }
+        const auto classes = span.value(QStringLiteral("classes"));
+        const auto role = span.value(QStringLiteral("role"));
+        if ((!classes.isUndefined() && (!classes.isString()
+                || (!classes.toString().isEmpty() && classes != QStringLiteral("plainlinks"))))
+            || (!role.isUndefined() && role != QStringLiteral("normal"))) return false;
+        visible |= !value.trimmed().isEmpty();
+        previousAction = action;
+    }
+    return visible;
+}
+
+inline bool intrinsicTextFloatSource(const QJsonObject &owned) {
+    const auto style = owned.value(QStringLiteral("style")).toObject();
+    if (style.value(QStringLiteral("float_side")) != QStringLiteral("right")) return false;
+    for (auto it = style.begin(); it != style.end(); ++it)
+        if (CompiledContent::present(it.value()) && it.key() != QStringLiteral("float_side")
+            && it.key() != QStringLiteral("padding") && it.key() != QStringLiteral("clear")) return false;
+    const auto blocks = owned.value(QStringLiteral("blocks")).toArray();
+    if (blocks.size() != 1) return false;
+    return intrinsicTextFloatParagraph(blocks.first().toObject());
+}
+
 inline QTextFrameFormat plainContainerFormat(const QJsonObject &block, qreal normalBodyCssPixels, bool effectiveDark) {
     const auto owned = CompiledContent::containerBlock(block);
     const auto input = containerInputs(block, 0, 1, normalBodyCssPixels, effectiveDark);
@@ -585,7 +683,8 @@ inline QTextFrameFormat plainContainerFormat(const QJsonObject &block, qreal nor
         && input.maximumWidth.mode == ContainerWidthInput::Mode::Length
         && !fixedFloat && !input.hasColumns && !input.relativeAuto && !input.absolutePosition
         && !input.localScrollport && !marginValues;
-    if (fixedFloat && !relativeImage && !intrinsicImage) {
+    const bool intrinsicText = intrinsicTextFloatSource(owned);
+    if (fixedFloat && !relativeImage && !intrinsicImage && !intrinsicText) {
         const auto unit = style.value(QStringLiteral("width")).toObject()
             .value(QStringLiteral("length")).toObject().value(QStringLiteral("unit"));
         CompiledContent::require((emptyAutoFloat || (input.width.mode == ContainerWidthInput::Mode::Length
@@ -676,6 +775,7 @@ inline QTextFrameFormat plainContainerFormat(const QJsonObject &block, qreal nor
     if (fixedFloat) format.setProperty(containerFixedFloatProperty, QVariantMap{
         {QStringLiteral("capability"), intrinsicImage ? QStringLiteral("wikidict.intrinsic-float-image/1")
             : relativeImage ? QStringLiteral("wikidict.relative-float-image/1")
+            : intrinsicText ? QStringLiteral("wikidict.intrinsic-float-text/2")
             : QStringLiteral("wikidict.container-fixed-float/1")},
         {QStringLiteral("em"), normalBodyCssPixels}});
     format.setMargin(0);
@@ -730,6 +830,10 @@ inline QTextFrameFormat plainContainerFormat(const QJsonObject &block, qreal nor
         format.setHeight(QTextLength(QTextLength::FixedLength, outer));
     }
     const qreal margins = input.margins.left() + input.margins.right();
+    if (intrinsicText) {
+        format.setWidth(QTextLength(QTextLength::VariableLength, 0));
+        return format;
+    }
     if (relativeImage || intrinsicImage) {
         // Only the image has an authored axis. The native float allocator
         // measures its real line and includes the source margin area.
@@ -1607,6 +1711,11 @@ inline QVector<Owner> expand(QTextDocument *document, QVector<QPointer<QTextFram
             else if (relativeImage)
                 CompiledContent::require(layout->property("_wikidictRelativeFloatImageCapability").toString()
                     == QStringLiteral("wikidict.relative-float-image/1"));
+            else if (format.property(containerFixedFloatProperty).toMap().value(QStringLiteral("capability"))
+                     == QStringLiteral("wikidict.intrinsic-float-text/2"))
+                CompiledContent::require(!containingTable
+                    && layout->property("_wikidictIntrinsicFloatTextCapability").toString()
+                        == QStringLiteral("wikidict.intrinsic-float-text/2"));
             else if (format.hasProperty(containerFixedFloatProperty))
                 CompiledContent::require(layout->property("_wikidictContainerFixedFloatCapability").toString()
                     == QStringLiteral("wikidict.container-fixed-float/1"));

@@ -457,6 +457,20 @@
           "bytes": 1041752
         }
       ]
+    },
+    {
+      "file": "0016-intrinsic-text-float.patch",
+      "sha256": "4acd4e205081acfc76232697c6348a63bf24321c5ea7701fcbbac4451d25249b",
+      "bytes": 16094,
+      "files": [
+        {
+          "path": "src/gui/text/qtextdocumentlayout.cpp",
+          "new_file": false,
+          "upstream_sha256": "20dbbb60ab2229ef7ae6aff83f48b7bc996cfb08e4105cfa07194154850f24c0",
+          "qualified_sha256": "dc38ed864ecfdf189275bdfbe934e93255a60359cea882a6c0a2eb9f60d1565c",
+          "bytes": 1051427
+        }
+      ]
     }
   ],
   "qualification": {
