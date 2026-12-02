@@ -7577,7 +7577,7 @@ QString MainWindow::flowBlockHtml(const QJsonObject &block, const QString &cellB
 
 QString MainWindow::blockContentsHtml(const QJsonObject &block, const QString &cellBackground, int tableDepth,
                                      const QString &location, const QString &alignment,
-                                     const FlowConstruction::RenderContext &context, const QString *bodyOverride) const {
+                                     const FlowConstruction::RenderContext &context, const QString *bodyOverride, bool listItemBody) const {
     const QString kind = block.value(QStringLiteral("kind")).toString();
     if (kind == QStringLiteral("blank")) return {};
     if (kind == QStringLiteral("rule")) {
@@ -7720,6 +7720,7 @@ QString MainWindow::blockContentsHtml(const QJsonObject &block, const QString &c
             throw DictApiError("unable to resolve heading font context");
     }
     const QString body = bodyOverride ? *bodyOverride : spansHtml(bodyFontSpans(displaySpans), poem ? outerIndent : 0, prefix, cellBackground, contextPoints, context.inheritedInk, -1, context.zeroFontContext, context.typedScopeOwnsIsolation, context.captionLinkPaint, (context.computedCellTraits || !context.containerOwnerFont.isEmpty()), context.fontFamily);
+    if (listItemBody) return body;
     const QString anchor = kind == QStringLiteral("heading") && !location.isEmpty()
         ? QStringLiteral("<a name='%1'></a>").arg(location.toHtmlEscaped()) : QString();
     if (poem) {
@@ -7765,6 +7766,67 @@ QString MainWindow::blockContentsHtml(const QJsonObject &block, const QString &c
         return QStringLiteral("<p style='margin-left:%1px'>%2</p>")
             .arg(30 + std::clamp(depth - 1, 0, 20) * 16).arg(body);
     return QStringLiteral("<p>%1</p>").arg(body);
+}
+
+// Group consecutive numbered senses only when they own an authored unordered sublist.
+// The individual bodies still pass through the ordinary span and link renderer.
+struct SenseListTags {
+    QString before;
+    QString after;
+};
+
+static QHash<qsizetype, SenseListTags> senseListTags(const QJsonArray &blocks,
+                                                    const QSet<qsizetype> &referenceBoundaries) {
+    QHash<qsizetype, SenseListTags> tags;
+    const auto plain = [](const QJsonObject &block) {
+        for (const auto key : {"table", "feature", "figure", "flow", "style", "container",
+                               "description_body", "text_align"})
+            if (CompiledContent::present(block.value(QLatin1String(key)))) return false;
+        return !hasPoemSpans(block.value(QStringLiteral("spans")).toArray());
+    };
+    for (qsizetype start = 0; start < blocks.size();) {
+        const auto head = blocks.at(start).toObject();
+        const auto firstNumber = head.value(QStringLiteral("number")).toString().toInt();
+        if (head.value(QStringLiteral("kind")) != QStringLiteral("definition") || firstNumber < 1) {
+            ++start;
+            continue;
+        }
+        qsizetype end = start;
+        qint64 nextNumber = firstNumber;
+        bool hasChildren = false;
+        while (end < blocks.size() && (end == start || !referenceBoundaries.contains(end))) {
+            const auto block = blocks.at(end).toObject();
+            const auto kind = block.value(QStringLiteral("kind"));
+            const auto path = block.value(QStringLiteral("list_path"));
+            const auto depth = block.value(QStringLiteral("depth")).toInt();
+            const auto number = block.value(QStringLiteral("number")).toString();
+            if (kind == QStringLiteral("definition") && path == QStringLiteral("#") && depth == 1 &&
+                number == QString::number(nextNumber) && plain(block)) {
+                ++nextNumber;
+            } else if (end > start && kind == QStringLiteral("quotation") && path == QStringLiteral("#*") &&
+                       depth == 2 && number.isEmpty() && plain(block)) {
+                hasChildren = true;
+            } else break;
+            ++end;
+        }
+        if (hasChildren) {
+            bool children = false;
+            for (qsizetype i = start; i < end; ++i) {
+                auto &row = tags[i];
+                if (i == start) row.before = QStringLiteral("<ol start='%1'><li>").arg(firstNumber);
+                else if (blocks.at(i).toObject().value(QStringLiteral("kind")) == QStringLiteral("quotation")) {
+                    row.before = children ? QStringLiteral("</li><li>") : QStringLiteral("<ul><li>");
+                    children = true;
+                } else {
+                    row.before = children ? QStringLiteral("</li></ul></li><li>") : QStringLiteral("</li><li>");
+                    children = false;
+                }
+            }
+            tags[end - 1].after = children ? QStringLiteral("</li></ul></li></ol>") : QStringLiteral("</li></ol>");
+        }
+        start = std::max(start + 1, end);
+    }
+    return tags;
 }
 
 QString MainWindow::entryHtml(const QJsonObject &entry, bool bodyBoundary) const {
@@ -8172,6 +8234,10 @@ QString MainWindow::entryHtml(const QJsonObject &entry, bool bodyBoundary) const
         }
         if (!bodyPrefix && folded) continue;
         const QJsonArray blocks = section.value(QStringLiteral("blocks")).toArray();
+        QSet<qsizetype> referenceBoundaries;
+        for (const auto &batch : referencePlan.batches)
+            if (batch.section == index) referenceBoundaries.insert(batch.before);
+        const auto listTags = senseListTags(blocks, referenceBoundaries);
         for (qsizetype blockIndex = 0; blockIndex < blocks.size(); ++blockIndex) {
             if (blockIndex == 0 && renderRichHeading) continue;
             out += renderReferencesAt(index, blockIndex);
@@ -8189,8 +8255,13 @@ QString MainWindow::entryHtml(const QJsonObject &entry, bool bodyBoundary) const
                             collectEmbeddedMedia(block.value(QStringLiteral("spans")).toArray());
                         }
             }
-            out += blockHtml(block, {}, 1, QStringLiteral("block-%1-%2").arg(index).arg(blockIndex), {},
-                kind == QStringLiteral("heading") ? rootContext : bodyContext);
+            const auto location = QStringLiteral("block-%1-%2").arg(index).arg(blockIndex);
+            const auto listRow = listTags.constFind(blockIndex);
+            if (listRow == listTags.constEnd()) {
+                out += blockHtml(block, {}, 1, location, {}, kind == QStringLiteral("heading") ? rootContext : bodyContext);
+            } else {
+                out += listRow->before + blockContentsHtml(block, {}, 1, location, {}, bodyContext, nullptr, true) + listRow->after;
+            }
         }
         out += renderReferencesAt(index, blocks.size());
     }
