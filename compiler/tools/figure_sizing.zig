@@ -770,6 +770,7 @@ const id_current_core = namespaces.Registry.id_current_figure_core;
 const fj_current_core = namespaces.Registry.fj_current_figure_core;
 const chr_current_core = namespaces.Registry.chr_current_figure_core;
 const rw_current_core = namespaces.Registry.rw_current_figure_core;
+const gv_current_core = namespaces.Registry.gv_current_figure_core;
 fn gomCurrent(core: []const u8, wiki: []const u8) bool {
     return equal(core, gom_current_core) and equal(wiki, "gomwiktionary");
 }
@@ -783,8 +784,10 @@ const SqlFileEdition = enum {
     fijian,
     cherokee,
     rwandan,
+    manx,
 
     fn select(core: []const u8, wiki: []const u8) ?SqlFileEdition {
+        if (equal(core, gv_current_core)) return if (equal(wiki, "gvwiktionary")) .manx else null;
         if (equal(core, rw_current_core)) return if (equal(wiki, "rwwiktionary")) .rwandan else null;
         if (equal(core, chr_current_core)) return if (equal(wiki, "chrwiktionary")) .cherokee else null;
         if (equal(core, fj_current_core)) return if (equal(wiki, "fjwiktionary")) .fijian else null;
@@ -796,15 +799,15 @@ const SqlFileEdition = enum {
     }
 
     fn coreRevision(self: SqlFileEdition) []const u8 {
-        return switch (self) { .rwandan => rw_current_core, .cherokee => chr_current_core, .fijian => fj_current_core, else => id_current_core };
+        return switch (self) { .manx => gv_current_core, .rwandan => rw_current_core, .cherokee => chr_current_core, .fijian => fj_current_core, else => id_current_core };
     }
 
     fn language(self: SqlFileEdition) []const u8 {
-        return switch (self) { .indonesian => "id", .tigrinya => "ti", .aromanian => "rup", .fijian => "fj", .cherokee => "chr", .rwandan => "rw" };
+        return switch (self) { .indonesian => "id", .tigrinya => "ti", .aromanian => "rup", .fijian => "fj", .cherokee => "chr", .rwandan => "rw", .manx => "gv" };
     }
 
     fn titleCount(self: SqlFileEdition) u32 {
-        return switch (self) { .indonesian => 86_767, .tigrinya => 148, .aromanian => 205, .fijian => 223, .cherokee => 189, .rwandan => 153 };
+        return switch (self) { .indonesian => 86_767, .tigrinya => 148, .aromanian => 205, .fijian => 223, .cherokee => 189, .rwandan => 153, .manx => 215 };
     }
 
     fn matchesHeader(self: SqlFileEdition, header: StreamHeader) bool {
@@ -820,6 +823,7 @@ const SqlFileEdition = enum {
             .fijian => comptime titleDigest("3ded7c23efe667df17863a87fd5398f6173032e42dfdb65a0943d8f4f0d22f3c"),
             .cherokee => comptime titleDigest("2bc2dd8a3a1166159cb7890f7fae5fd4179d334352b60f9e06e1e77ffb8f0315"),
             .rwandan => comptime titleDigest("03ee465b75863f2c59e45cb250d3e8ce3d04f1f0ae9e98ef33befa3540c1ccd4"),
+            .manx => comptime titleDigest("ed83376a67e2be9750ddf7fc0e5abcd12cde21c3687011de0555aea649a1606b"),
         };
     }
 
@@ -837,6 +841,7 @@ const SqlFileEdition = enum {
             .fijian => ns.isCurrentFjFigureDefaults(digest),
             .cherokee => ns.isCurrentChrFigureDefaults(digest),
             .rwandan => ns.isCurrentRwFigureDefaults(digest),
+            .manx => ns.isCurrentGvFigureDefaults(digest),
         };
     }
 };
@@ -959,9 +964,12 @@ const it_current_profile_strings = [_][2][]const u8{
 };
 fn profileString(core: []const u8, wiki: []const u8, key: []const u8, historical: []const u8) []const u8 {
     const dated_sql = SqlFileEdition.select(core, wiki) != null;
+    if (SqlFileEdition.select(core, wiki) == .manx and equal(key, "wmf_initialise_sha256"))
+        return "9ba55e2a460262a584c37c5399372d9de3a7b0e12e1731313bcd9846ff8f0800";
+    // GV and RW share the other verified config and handler bytes.
     // RW's 29 retained handler/API/extension leaves match the reviewed model.
     // Keep its actual NOC capture and exact complete registration tuple separate.
-    if (SqlFileEdition.select(core, wiki) == .rwandan) {
+    if (SqlFileEdition.select(core, wiki) == .rwandan or SqlFileEdition.select(core, wiki) == .manx) {
         if (equal(key, "wmf_common_sha256")) return "ff7c3b173e23b949a6235e21e2f7958940a3a3b6eec0c12e43d23da00856c5a3";
         if (equal(key, "wmf_initialise_sha256")) return "3d3267e2f112364a4d2922aee868842756bfd0175b9c171fd61e1faff2f96fd4";
         if (equal(key, "timed_media_manifest_sha256")) return "0d2bbd9a1280af0737d120ebbab18e794683ec3ab36d22c22e81ecdf902dd6fc";
@@ -1035,7 +1043,7 @@ fn mediaRevision(core: []const u8, name: []const u8, prior: []const u8) []const 
 }
 // Keep complete reviewed sets, not independently interchangeable revisions.
 fn mediaVariant(core: []const u8) ?[media_extensions.len][]const u8 {
-    if (equal(core, rw_current_core) or equal(core, fj_current_core) or equal(core, chr_current_core)) return .{
+    if (equal(core, gv_current_core) or equal(core, rw_current_core) or equal(core, fj_current_core) or equal(core, chr_current_core)) return .{
         "0dd1254beafb560f2cd76923c1997fb7d4aacda8", "f0249d3edd22bc57468000a39959d2dfc959dc4e",
         "0ee572467a13edd54af80ab38fed86d71cab6ebf", "9d3ea849f1ebb3aafe7d4f75228d41ef018ea488",
     };
@@ -1066,7 +1074,7 @@ fn mediaSetAccepted(core: []const u8, actual: [media_extensions.len][]const u8) 
         return true;
     }
     // This newly observed epoch proves one complete set, not the older WMF set.
-    if (equal(core, rw_current_core) or equal(core, chr_current_core) or equal(core, fj_current_core) or equal(core, el_selected_jpeg_core) or equal(core, selected_jpeg_core) or equal(core, gom_current_core) or equal(core, d191_core) or equal(core, wmf5_imageinfo_core) or equal(core, wmf5_rollout_core)) {
+    if (equal(core, gv_current_core) or equal(core, rw_current_core) or equal(core, chr_current_core) or equal(core, fj_current_core) or equal(core, el_selected_jpeg_core) or equal(core, selected_jpeg_core) or equal(core, gom_current_core) or equal(core, d191_core) or equal(core, wmf5_imageinfo_core) or equal(core, wmf5_rollout_core)) {
         for (mediaVariant(core).?, actual) |expected, revision| if (!equal(expected, revision)) return false;
         return true;
     }
@@ -10976,4 +10984,162 @@ test "Rwandan Figure exact profile fields and media registration refuse borrowed
     try std.testing.expect(!acceptedResponseCore(rw_current_core, false));
     try std.testing.expect(SqlFileEdition.select(rw_current_core, "fjwiktionary") == null);
     try std.testing.expect(SqlFileEdition.select(fj_current_core, "rwwiktionary") == null);
+}
+
+const GvFigureCapture = struct {
+    const fixture = "testdata/gv-current-figure/";
+    const namespace = @embedFile(fixture ++ "namespace-registry.tsv");
+    const defaults = @embedFile(fixture ++ "figure-siteinfo.raw.json");
+    const projection = @embedFile(fixture ++ "figure-sizing.json");
+    const raw = @embedFile(fixture ++ "figure-sizing.raw.json");
+    const site = @embedFile(fixture ++ "figure-sizing.site.json");
+    const map = "Coadan:IsleOfMan SheadingsAndParishes-en.svg";
+    const logo = "Coadan:Wikipedia-logo-v2-gv.png";
+
+    fn source(ns: *const namespaces.Registry) !DefaultsSource {
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(defaults, &digest, .{});
+        return .{
+            .core = ns.currentFigureDefaultsCore(digest, true) orelse return error.MissingManxFigureDefaults,
+            .sha256 = digest,
+        };
+    }
+
+    fn load(a: A, ns: *const namespaces.Registry, pbytes: []const u8, rbytes: []const u8, sbytes: []const u8, binding: DefaultsSource) !Registry {
+        var p: StreamTestSource.Slice = .{ .bytes = pbytes };
+        var r: StreamTestSource.Slice = .{ .bytes = rbytes };
+        var projection_input = p.input();
+        var raw_input = r.input();
+        return Registry.initStreamWithDefaults(a, &projection_input, &raw_input, sbytes, ns, binding);
+    }
+
+    fn changeHeader(a: A, p: []const u8, key: []const u8, item: Value) ![]const u8 {
+        const end = std.mem.indexOfScalar(u8, p, '\n') orelse return error.MissingHeader;
+        var value = try std.json.parseFromSliceLeaky(Value, a, p[0..end], .{});
+        try value.object.put(a, key, item);
+        return std.mem.concat(a, u8, &.{ try std.json.Stringify.valueAlloc(a, value, .{}), p[end..] });
+    }
+};
+
+test "Manx current Figure replays the exact dated SQL inventory and both Mannin files" {
+    const a = std.testing.allocator;
+    var ns = try namespaces.Registry.init(a, GvFigureCapture.namespace);
+    defer ns.deinit();
+    const binding = try GvFigureCapture.source(&ns);
+    var registry = try GvFigureCapture.load(a, &ns, GvFigureCapture.projection, GvFigureCapture.raw, GvFigureCapture.site, binding);
+    defer registry.deinit();
+    var scratch = std.heap.ArenaAllocator.init(a);
+    defer scratch.deinit();
+    const temp = scratch.allocator();
+
+    var lines = std.mem.splitScalar(u8, GvFigureCapture.projection, '\n');
+    _ = lines.next() orelse return error.MissingHeader;
+    var eligible: usize = 0;
+    var unsupported: usize = 0;
+    var missing: usize = 0;
+    while (lines.next()) |line| {
+        if (line.len == 0) continue;
+        const fact = try std.json.parseFromSliceLeaky(FileFact, temp, line, .{});
+        const width = @max(1, @min(@as(u32, 250), fact.original_width));
+        const policy = try Registry.resolveWriter(&registry, temp, fact.requested_file, .thumbnail, width, null);
+        const is_missing = try Registry.isMissingFile(&registry, temp, fact.requested_file);
+        switch (fact.state) {
+            .eligible => {
+                eligible += 1;
+                try std.testing.expectEqual(@as(?types.FigureSizingPolicy, .requested_fit), policy);
+                try std.testing.expect(!is_missing);
+            },
+            .unsupported => {
+                unsupported += 1;
+                try std.testing.expect(policy == null);
+                try std.testing.expect(!is_missing);
+            },
+            .missing => {
+                missing += 1;
+                try std.testing.expect(policy == null);
+                try std.testing.expect(is_missing);
+            },
+            .tiff_default_page => return error.UnexpectedTiffInManxCapture,
+        }
+        _ = scratch.reset(.retain_capacity);
+    }
+    try std.testing.expectEqual(@as(usize, 211), eligible);
+    try std.testing.expectEqual(@as(usize, 4), unsupported);
+    try std.testing.expectEqual(@as(usize, 0), missing);
+
+    const files = [_]struct {
+        name: []const u8, sha: []const u8, timestamp: []const u8,
+        width: u32, height: u32, authored_width: u32,
+    }{
+        .{ .name = GvFigureCapture.map, .sha = "d0b469a406a7bddd33f6d594b3d967a3424cd501",
+            .timestamp = "2008-01-17T12:48:28Z", .width = 1200, .height = 1100, .authored_width = 150 },
+        .{ .name = GvFigureCapture.logo, .sha = "280bd526dcb1e3a74b9f23666dc9c3a87e356421",
+            .timestamp = "2013-03-10T13:43:09Z", .width = 135, .height = 155, .authored_width = 50 },
+    };
+    for (files) |file| {
+        const index = registry.fileRecordIndex(file.name) orelse return error.MissingManninFile;
+        const record = registry.records[index];
+        try std.testing.expectEqualStrings(file.name, registry.resolved_files[index]);
+        try std.testing.expectEqualStrings(file.sha, record.file_sha1);
+        try std.testing.expectEqualStrings(file.timestamp, record.file_timestamp);
+        try std.testing.expectEqual(file.width, record.original_width);
+        try std.testing.expectEqual(file.height, record.original_height);
+        try std.testing.expectEqual(@as(?types.FigureSizingPolicy, .requested_fit),
+            try Registry.resolveWriter(&registry, temp, file.name, .thumbnail, file.authored_width, null));
+        try std.testing.expect(try Registry.resolveWriter(&registry, temp, file.name, .thumbnail, 0, null) == null);
+        try std.testing.expect(try Registry.resolveWriter(&registry, temp, file.name, .framed, file.authored_width, null) == null);
+    }
+    const logo_axes = (try Registry.resolveIntrinsicSize(&registry, temp, GvFigureCapture.logo)) orelse return error.MissingManninIntrinsicAxes;
+    try std.testing.expectEqual(@as(u32, 135), logo_axes.width_px);
+    try std.testing.expectEqual(@as(u32, 155), logo_axes.height_px);
+    try std.testing.expect(try Registry.resolveWriter(&registry, temp, GvFigureCapture.logo, .thumbnail, 136, null) == null);
+    try std.testing.expect(try Registry.resolveWriter(&registry, temp, GvFigureCapture.map, .thumbnail, 150, 10) == null);
+    try std.testing.expect(try Registry.resolveWriter(&registry, temp, "Coadan:Qx-unlisted-test.png", .thumbnail, 50, null) == null);
+    try std.testing.expect(!try Registry.isMissingFile(&registry, temp, "Coadan:Qx-unlisted-test.png"));
+    std.debug.print("GV_FIGURE_REPLAY eligible={d} unsupported={d} missing={d} core={s}\n",
+        .{ eligible, unsupported, missing, binding.core.? });
+}
+
+test "Manx current Figure refuses borrowed and incomplete SQL Figure authority" {
+    const a = std.testing.allocator;
+    var ns = try namespaces.Registry.init(a, GvFigureCapture.namespace);
+    defer ns.deinit();
+    const binding = try GvFigureCapture.source(&ns);
+    var scratch = std.heap.ArenaAllocator.init(a);
+    defer scratch.deinit();
+    const temp = scratch.allocator();
+    try std.testing.expect(!acceptedResponseCore(gv_current_core, true));
+    try std.testing.expect(SqlFileEdition.select(gv_current_core, "rwwiktionary") == null);
+    try std.testing.expect(SqlFileEdition.select(rw_current_core, "gvwiktionary") == null);
+
+    for ([_]struct { key: []const u8, item: Value }{
+        .{ .key = "records_count", .item = .{ .integer = 214 } },
+        .{ .key = "observed_batches", .item = .{ .integer = 1 } },
+        .{ .key = "wiki", .item = .{ .string = "rwwiktionary" } },
+        .{ .key = "core_revision", .item = .{ .string = rw_current_core } },
+        .{ .key = "replay_contract", .item = .{ .string = "wikidict.figure-files-replay.v5" } },
+    }) |case| {
+        const changed = try GvFigureCapture.changeHeader(temp, GvFigureCapture.projection, case.key, case.item);
+        try std.testing.expectError(invalid, GvFigureCapture.load(a, &ns, changed, GvFigureCapture.raw, GvFigureCapture.site, binding));
+    }
+    const end = std.mem.indexOfScalar(u8, GvFigureCapture.projection, '\n') orelse return error.MissingHeader;
+    var header = try std.json.parseFromSliceLeaky(Value, temp, GvFigureCapture.projection[0..end], .{});
+    const source_profile = header.object.getPtr("source_profile").?;
+    const revisions = source_profile.object.getPtr("media_extensions").?;
+    try revisions.object.put(temp, "TimedMediaHandler", .{ .string = "8d9c271fb65e04e13a16acc5d5ed7da1cc51accc" });
+    const wrong_registration = try std.mem.concat(temp, u8, &.{
+        try std.json.Stringify.valueAlloc(temp, header, .{}), GvFigureCapture.projection[end..],
+    });
+    try std.testing.expectError(invalid, GvFigureCapture.load(a, &ns, wrong_registration, GvFigureCapture.raw, GvFigureCapture.site, binding));
+    var wrong_hash = binding.sha256.?;
+    wrong_hash[0] ^= 1;
+    for ([_]DefaultsSource{ .{ .core = null }, .{ .core = gv_current_core },
+        .{ .core = rw_current_core, .sha256 = binding.sha256 }, .{ .core = gv_current_core, .sha256 = wrong_hash },
+    }) |source| {
+        try std.testing.expectError(invalid, GvFigureCapture.load(a, &ns, GvFigureCapture.projection, GvFigureCapture.raw, GvFigureCapture.site, source));
+    }
+    const raw = GvFigureCapture.raw;
+    try std.testing.expectError(invalid, GvFigureCapture.load(a, &ns, GvFigureCapture.projection, raw[0 .. raw.len - 1], GvFigureCapture.site, binding));
+    ns.source_sha256[0] ^= 1;
+    try std.testing.expectError(invalid, GvFigureCapture.load(a, &ns, GvFigureCapture.projection, raw, GvFigureCapture.site, binding));
 }

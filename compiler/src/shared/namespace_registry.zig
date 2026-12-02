@@ -419,6 +419,16 @@ pub const Registry = struct {
             std.mem.eql(u8, &digest, &sha256Literal("d99119e928a6dddf842200f520dc6c956fa550b7eb080b3c2ffbe4b006cbdd58"));
     }
 
+    // Manx's exact current defaults are separate from general site authority.
+    pub const gv_current_figure_core = "6f6f13ea53ad573e23fd4b1bad51773039f18b5a";
+
+    pub fn isCurrentGvFigureDefaults(self: *const Registry, digest: [32]u8) bool {
+        return std.mem.eql(u8, self.wiki, "gvwiktionary") and
+            std.mem.eql(u8, self.content_language, "gv") and std.mem.eql(u8, self.dump_date, "20261001") and
+            std.mem.eql(u8, &self.source_sha256, &sha256Literal("0108c61ae876d73ab9ae01a63e448f83441eb9ed595b536c038726dae00bd464")) and
+            std.mem.eql(u8, &digest, &sha256Literal("887ae30e111ad5476f338eb2f2545f4c19d5139f3314f10bc00c68b1cbc219b2"));
+    }
+
     /// Preserve the exact observed core without granting File handler authority.
     pub fn currentFigureDefaultsCore(self: *const Registry, digest: [32]u8, include_sql: bool) ?[]const u8 {
         if (self.isCurrentMonFigureDefaults(digest)) return mon_current_figure_core;
@@ -436,6 +446,7 @@ pub const Registry = struct {
         if (self.isCurrentFjFigureDefaults(digest)) return fj_current_figure_core;
         if (self.isCurrentChrFigureDefaults(digest)) return chr_current_figure_core;
         if (self.isCurrentRwFigureDefaults(digest)) return rw_current_figure_core;
+        if (self.isCurrentGvFigureDefaults(digest)) return gv_current_figure_core;
         return null;
     }
 
@@ -1345,4 +1356,44 @@ test "Fijian Figure defaults refuse changed source namespace edition date and co
     try std.testing.expect(try registry.loadCurrentFigureDefaults(raw, true) == null);
     try std.testing.expect(registry.figure_source_defaults == null);
     try std.testing.expect(registry.manual_conversion_context == null);
+}
+
+test "Manx current Figure defaults bind exact role and refuse cross-source inputs" {
+    const a = std.testing.allocator;
+    const raw = @embedFile("testdata/gv-figure-defaults/figure-siteinfo.raw.json");
+    var registry = try Registry.init(a, @embedFile("testdata/gv-figure-defaults/namespace-registry.tsv"));
+    defer registry.deinit();
+
+    try registry.attachLanguageConversion(raw);
+    const literal_before = registry.literal_link_titles;
+    try std.testing.expect(registry.manual_conversion_context == null);
+    try std.testing.expect(registry.figure_source_defaults == null);
+    const loaded = (try registry.loadCurrentFigureDefaults(raw, true)) orelse return error.MissingManxFigureDefaults;
+    try std.testing.expectEqual(@as(?u32, 250), loaded.default_thumbnail_width);
+    try std.testing.expect(!loaded.rtl);
+    try std.testing.expectEqual(literal_before, registry.literal_link_titles);
+    try std.testing.expect(registry.figure_source_defaults == null);
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(raw, &digest, .{});
+    try std.testing.expectEqualStrings(Registry.gv_current_figure_core,
+        registry.currentFigureDefaultsCore(digest, true) orelse return error.MissingManxFigureDefaults);
+
+    try std.testing.expect(try registry.loadCurrentFigureDefaults(raw, false) == null);
+    try std.testing.expect(try registry.loadCurrentFigureDefaults(raw[0 .. raw.len - 1], true) == null);
+    try std.testing.expect(try registry.loadCurrentFigureDefaults(
+        @embedFile("testdata/fj-figure-defaults/figure-siteinfo.raw.json"), true) == null);
+    var other = try Registry.init(a, @embedFile("testdata/fj-figure-defaults/namespace-registry.tsv"));
+    defer other.deinit();
+    try std.testing.expect(try other.loadCurrentFigureDefaults(raw, true) == null);
+    registry.wiki = "fjwiktionary";
+    try std.testing.expect(try registry.loadCurrentFigureDefaults(raw, true) == null);
+    registry.wiki = "gvwiktionary";
+    registry.content_language = "ga";
+    try std.testing.expect(try registry.loadCurrentFigureDefaults(raw, true) == null);
+    registry.content_language = "gv";
+    registry.dump_date = "20260901";
+    try std.testing.expect(try registry.loadCurrentFigureDefaults(raw, true) == null);
+    registry.dump_date = "20261001";
+    registry.source_sha256[0] ^= 1;
+    try std.testing.expect(try registry.loadCurrentFigureDefaults(raw, true) == null);
 }
