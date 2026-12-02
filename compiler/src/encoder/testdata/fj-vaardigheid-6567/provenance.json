@@ -1,0 +1,65 @@
+{
+  "schema": "noether.fj.vaardigheid.authentic-fixture.v1",
+  "page": {
+    "title": "vaardigheid",
+    "id": 6567,
+    "revision": 162223,
+    "timestamp": "2016-09-08T01:31:52Z"
+  },
+  "raw_pin": [
+    211,
+    "80eb688f0bf831feb0b513d838d2627458b03ed2f36d8ec5cae3f171689daa0a"
+  ],
+  "fragment": {
+    "offset": 54,
+    "end": 95,
+    "pin": [
+      41,
+      "c2c5c3d9f904cef142d39da7b52707f3c163b7f6ec63cd8b7cbe86fa9129b370"
+    ]
+  },
+  "reference_fragment_pin": [
+    186,
+    "61b57ca4da840b61972127eb5876b372f3e26ef283a43ab65c0401d2567c86ff"
+  ],
+  "original_archive": {
+    "path": ".tmp/completion-council/CSB-fj-dated-source01/fjwiktionary-20261001-pages-meta-current.xml.bz2",
+    "pin": [
+      3594085,
+      "5a985980f8ed35b2b3df4230b0661aef6c968ecf2c105d15d3709212a9209360"
+    ]
+  },
+  "reference": {
+    "reported_revision": 162223,
+    "complete_html_pin": [
+      53395,
+      "7c7fdf279613440e460e56765a5fc56560614c995d6a6e1985a8ae7e1f13f25f"
+    ],
+    "retrieval": "Retained prior revision-matched reference; no new network requests. No unrelated content URL followed."
+  },
+  "selected_oracle": {
+    "paragraph_text": [
+      "[[en:vaardigheiwww xnxx comgo",
+      "\n",
+      "\n",
+      "\n",
+      "\nd]]"
+    ],
+    "paragraph_count": 5,
+    "line_break_spans": 4,
+    "fragment_actions": 0,
+    "generated_diagnostics": 0,
+    "normalization": "HTML source formatting LF around BR is HTML whitespace, not an additional BR; original wiki LF bytes stay unchanged."
+  },
+  "scope": "Authentic raw, borrowed exact fragment, retained reference HTML. Related shape controls constructed. No fabricated Worker expansion; full selected Writer/native/client qualification pending.",
+  "existing_fixture_reuse": {
+    "testdata/fj-sq-missing-boundary/namespace-registry.tsv": [
+      1946,
+      "754e3527169b7eeb2cbb7a55df940938da00130ab8a8dc9c0584e009e03104a5"
+    ],
+    "testdata/fj-sq-missing-boundary/interwiki-map.tsv": [
+      40760,
+      "26910a96a0cf3359a17e6c728464405365a02331de74bd6068ede53d89b30c6d"
+    ]
+  }
+}
