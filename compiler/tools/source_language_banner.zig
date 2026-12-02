@@ -808,7 +808,7 @@ pub fn fjVosaProofAlloc(a: std.mem.Allocator, wrapper: []const u8, formatter: []
     const category = try std.fmt.allocPrint(a, "[[Category:Na Vosa Vaka-{s}]]", .{label});
     return .{ .heading = heading, .level = 1, .target = target, .label = label,
         .authority = .category_declaration,
-        .emitted_prefix = .{ .category = category, .suffix = "__NOEDITSECTION__\n<br>" } };
+        .emitted_prefix = .{ .category = category, .suffix = "__NOEDITSECTION__\n<br>", .newline_before_heading = true } };
 }
 
 
@@ -1533,4 +1533,41 @@ test "Cherokee bare category and matching literal Portuguese heading prove the d
         try std.testing.expect(parse(invalid, &ns, &behavior, &registry, "pt") == null);
     }
     try std.testing.expect(parse(raw ++ "visible", &ns, &behavior, &registry, "pt") == null);
+}
+
+test "FJ vosa prefix owns the line break separating its category from its heading" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespaces.Registry.init(a, @embedFile("testdata/fj-static-language-owner01/namespaces.tsv"));
+    defer ns.deinit();
+    var registry = languages.Registry.empty(a);
+    defer registry.deinit();
+    try registry.addTsv(@embedFile("testdata/fj-static-language-owner01/languages.tsv"));
+    const formatter = @embedFile("testdata/fj-kopno/formatter.wikitext");
+    const header = @embedFile("testdata/fj-vosa-language-owner01/expanded.wikitext");
+    const heading_start = std.mem.indexOf(u8, header, "\n=") orelse return error.MissingHeading;
+    const full = header[0 .. heading_start + 1];
+    const proof = (try fjVosaProofAlloc(a, "{{vosa|Dautia}}", formatter, &ns, &registry, "nl")) orelse return error.MissingProvider;
+    try registry.addSourceLanguageBanner("nl", proof);
+    try std.testing.expect(registry.matchesSourceLanguageBannerPrefix("nl", proof.heading, 1, full[0..heading_start]));
+    if (!registry.matchesSourceLanguageBannerPrefix("nl", proof.heading, 1, full)) return error.FullVosaPrefixUnowned;
+    for ([_][]const u8{ "\n", " ", "x" }) |extra| {
+        const altered = try std.mem.concat(a, u8, &.{ full, extra });
+        try std.testing.expect(!registry.matchesSourceLanguageBannerPrefix("nl", proof.heading, 1, altered));
+    }
+    const crlf = try std.mem.concat(a, u8, &.{ full[0..heading_start], "\r\n" });
+    try std.testing.expect(!registry.matchesSourceLanguageBannerPrefix("nl", proof.heading, 1, crlf));
+    try std.testing.expect(!registry.matchesSourceLanguageBannerPrefix("nl", "Different", 1, full));
+    try std.testing.expect(!registry.matchesSourceLanguageBannerPrefix("fi", proof.heading, 1, full));
+
+    // Identical heading ownership can survive conflicting prelude declarations.
+    // Neither spelling is authoritative once the providers disagree.
+    var conflicting = proof;
+    const prefix = proof.emitted_prefix.?;
+    conflicting.emitted_prefix = .{ .category = prefix.category, .suffix = prefix.suffix };
+    try registry.addSourceLanguageBanner("nl", conflicting);
+    try std.testing.expect(registry.matchesSourceLanguageBanner("nl", proof.heading, 1));
+    try std.testing.expect(!registry.matchesSourceLanguageBannerPrefix("nl", proof.heading, 1, full));
+    try std.testing.expect(!registry.matchesSourceLanguageBannerPrefix("nl", proof.heading, 1, full[0..heading_start]));
 }
