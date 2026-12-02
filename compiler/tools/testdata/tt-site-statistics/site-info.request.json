@@ -1,0 +1,16 @@
+{
+  "content_language": "tt",
+  "date": "20261001",
+  "namespace_registry_sha256": "3fc3fced067d56b1189b30365748b7282d5e773c11b8bfe2a6ae6ae421388de0",
+  "profile": "general-and-seven-scribunto-statistics",
+  "query": {
+    "action": "query",
+    "format": "json",
+    "formatversion": "2",
+    "maxlag": "5",
+    "meta": "siteinfo",
+    "siprop": "general|statistics"
+  },
+  "url": "https://tt.wiktionary.org/w/api.php?action=query&format=json&formatversion=2&maxlag=5&meta=siteinfo&siprop=general%7Cstatistics",
+  "wiki": "ttwiktionary"
+}

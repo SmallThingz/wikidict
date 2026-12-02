@@ -76,6 +76,10 @@ OR_FIGURE_DEFAULTS = ('20261001', 'db3b0a09923e7f718234cf8b830da3905b3b4667b67b0
 ID_FIGURE_CORE = '2cc57e980dd9a87e4317e8bc149645123deaaed3'
 ID_FIGURE_DEFAULTS = ('20261001', 'b2463930ee8fb0c49890ef5ad8a7b5a7b5b39c1d01ac2425b53cff6817147960')
 ID_FIGURE_NAMESPACE = 'cffb635401039a36753b9e11d7c101631f238460578c5d6ca6bcabda8c54e082'
+# The Tatar statistics capture observed the same core and Scribunto leaves.
+TT_STATISTICS_CORE = '2cc57e980dd9a87e4317e8bc149645123deaaed3'
+TT_STATISTICS = ('20261001', '148091dfe37b45cea32f11d37caedeb3abb3d1da05791339ba9c481a865ab146')
+TT_STATISTICS_NAMESPACE = '3fc3fced067d56b1189b30365748b7282d5e773c11b8bfe2a6ae6ae421388de0'
 ID_FIGURE_SNAPSHOT = '9c6c1c15ab73bdc67d818e1d6f6c0d8572518b7cd3e08f6d34f33f7dcde33254'
 # Exact retained Vietnamese defaults; no ImageInfo registration grant.
 VI_FIGURE_CORE = '2cc57e980dd9a87e4317e8bc149645123deaaed3'
@@ -258,6 +262,10 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
             or general.get('lang') != language or not reviewed_source(general.get('git-hash'), profile, wiki)):
         raise ValueError('Site-info edition/language/source mismatch')
     core = general.get('git-hash')
+    if core == TT_STATISTICS_CORE and wiki == 'ttwiktionary' and (
+            language != 'tt' or profile != PROFILE or (date, raw_sha) != TT_STATISTICS
+            or set(result) != {'general', 'statistics'} or general.get('server') != '//tt.wiktionary.org'):
+        raise ValueError('Unreviewed Tatar site statistics observation')
     if core == AB_STATISTICS_CORE and (
             wiki != 'abwiktionary' or language != 'ab' or profile != PROFILE
             or (date, raw_sha) != AB_STATISTICS or set(result) != {'general', 'statistics'}
@@ -402,6 +410,7 @@ def reviewed_source(core, profile, wiki):
             or (core == GD_CHR_STATISTICS_CORE and profile == PROFILE
                 and isinstance(wiki, str) and wiki in GD_CHR_SITE_STATISTICS)
             or (core == FJ_FIGURE_CORE and wiki == 'fjwiktionary' and profile == PROFILE)
+            or (core == TT_STATISTICS_CORE and wiki == 'ttwiktionary' and profile == PROFILE)
             or (core == RW_FIGURE_CORE and wiki == 'rwwiktionary' and profile == PROFILE)
             or (core == AB_STATISTICS_CORE and wiki == 'abwiktionary' and profile == PROFILE)
             or (core == DV_STATISTICS_CORE and wiki == 'dvwiktionary' and profile == PROFILE)
@@ -424,6 +433,9 @@ def scribunto_reference(core):
 
 def render(data, config, retrieved, raw_sha):
     result = response(data, config['wiki'], config['content_language'], config['profile'], raw_sha=raw_sha, date=config['date'])
+    if (result['general']['git-hash'] == TT_STATISTICS_CORE and config['wiki'] == 'ttwiktionary'
+            and config['namespace_registry_sha256'] != TT_STATISTICS_NAMESPACE):
+        raise ValueError('Unreviewed Tatar statistics namespace registry')
     if (result['general']['git-hash'] == AB_STATISTICS_CORE
             and config['namespace_registry_sha256'] != AB_STATISTICS_NAMESPACE):
         raise ValueError('Unreviewed Abkhazian statistics namespace registry')
@@ -733,8 +745,9 @@ def validate_snapshot(path, wiki=None, date=None, *, file_defaults=False):
         raise ValueError('Figure defaults are scoped to the separate Writer defaults input')
     defaults_only = (file_defaults_observation(manifest['core'], manifest['wiki'], manifest['profile']) is not None
                      or (manifest['core'] == SEPTEMBER_EN_CORE and manifest['profile'] == FIGURE_PROFILE))
-    if (file_defaults and manifest['core'] in (GD_CHR_STATISTICS_CORE, DV_STATISTICS_CORE)
-            and manifest['profile'] == PROFILE):
+    if (file_defaults and manifest['profile'] == PROFILE
+            and (manifest['core'] in (GD_CHR_STATISTICS_CORE, DV_STATISTICS_CORE)
+                 or (manifest['core'] == TT_STATISTICS_CORE and manifest['wiki'] == 'ttwiktionary'))):
         raise ValueError('Site statistics do not contain file defaults')
     if file_defaults and manifest['core'] == FJ_FIGURE_CORE and manifest['profile'] != FIGURE_PROFILE:
         raise ValueError('Fijian file defaults require their own same-response observation')

@@ -1,0 +1,14 @@
+{
+  "accepted": true,
+  "ended_utc": "2026-11-27T02:41:15.042940+00:00",
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "date": "Fri, 27 Nov 2026 02:41:14 GMT"
+  },
+  "request": "site-info.request.json",
+  "response": "site-info.01.raw.json",
+  "response_bytes": 3661,
+  "response_sha256": "148091dfe37b45cea32f11d37caedeb3abb3d1da05791339ba9c481a865ab146",
+  "started_utc": "2026-11-27T02:41:14.566194+00:00",
+  "status": 200
+}
