@@ -3,6 +3,7 @@ import json
 import unittest
 from urllib.parse import parse_qs, urlsplit
 
+import build_wiktionaries as builder
 import prepare_figure_metadata as figure
 import test_prepare_figure_files as figure_fixtures
 
@@ -32,7 +33,7 @@ class SelectedPageFigureTests(unittest.TestCase):
         path.write_bytes(figure.encoded(page))
         return page, path
 
-    def capture(self):
+    def capture(self, capture_files=figure.capture_files):
         names = ['ملف:Example.svg', 'ملف:Missing.svg']
         args = self.args(links=('Example.svg', 'Missing.svg', 'Unselected.svg'))
         page, args.page_selection = self.selection(names)
@@ -43,8 +44,19 @@ class SelectedPageFigureTests(unittest.TestCase):
             value = self.response(names[0])
             value['query']['pages'].append(dict(ns=6, title=names[1], missing=True, imagerepository=''))
             return 200, {}, figure.encoded(value)
-        manifest = figure.capture_files(args, transport=transport, sleep=lambda _: None)
+        manifest = capture_files(args, transport=transport, sleep=lambda _: None)
         return args, page, calls, manifest
+
+    def test_builder_completes_selected_capture_and_withholds_general_tuple_replay(self):
+        args, page, calls, manifest = self.capture(builder.capture_figure_files)
+        self.assertEqual(calls, [['ملف:Example.svg', 'ملف:Missing.svg']])
+        self.assertEqual(manifest['coverage']['selected_page'],
+                         dict(wiki=self.wiki, date=self.date, page_id=1, revision_id=42,
+                              title='Original', source_sha256=page['source_sha256']))
+        self.assertEqual(figure.verify(args.output), manifest)
+        paths = {role: args.output / name for role, name in figure.output_roles(args.output).items()}
+        with self.assertRaisesRegex(ValueError, 'requires its exact page identity'):
+            builder.verified_figure_tuple(figure, paths, self.wiki, self.date)
 
     def test_actual_capture_replays_only_selected_positive_and_negative(self):
         args, page, calls, manifest = self.capture()
