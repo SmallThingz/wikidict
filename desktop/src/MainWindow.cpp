@@ -4884,6 +4884,30 @@ bool MainWindow::clearReadingProjection() {
     return true;
 }
 
+// Only an owned format transaction may carry a compiled action registry across
+// revisions. Include each painted fragment and each metric-only owner at its
+// original document position, including Ruby children and co-located empty links.
+static auto inlineActionFormats(const QTextDocument *document) {
+    struct Piece {
+        int first, length;
+        QVariant format;
+        bool operator==(const Piece &) const = default;
+    };
+    QList<Piece> result;
+    for (auto block = document->begin(); block.isValid(); block = block.next()) {
+        const auto empty = block.blockFormat().property(QCompiledInline::EmptyActionOwners);
+        if (empty.isValid()) result.append(Piece{block.position(), 0, empty});
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const auto fragment = it.fragment();
+            if (!fragment.isValid()) continue;
+            const auto format = fragment.charFormat();
+            if (format.hasProperty(QCompiledInline::ActionOwnerProperty))
+                result.append(Piece{fragment.position(), fragment.length(), QVariant::fromValue(QTextFormat(format))});
+        }
+    }
+    return result;
+}
+
 bool MainWindow::editDocumentFormats(QTextBrowser *browser, const std::function<void()> &mutation) {
     const QPointer<MainWindow> owner(this);
     const quint64 composition = readingComposition_, generation = inlineImageGeneration_;
@@ -4903,6 +4927,9 @@ bool MainWindow::editDocumentFormats(QTextBrowser *browser, const std::function<
     const auto ruby = scrollReader ? scrollReader->rubyProjection : nullptr;
     const int priorRevision = document->revision();
     if (ruby && ruby->sourceDocument() != document) return false;
+    const auto actions = scrollReader && scrollReader->inlineActionsCurrent()
+        ? scrollReader->inlineActionOwners : QVariantList{};
+    const auto actionFormats = actions.isEmpty() ? decltype(inlineActionFormats(document)){} : inlineActionFormats(document);
     const bool refreshAudioBindings = scrollReader && scrollReader->audioControls
         && !scrollReader->audioControls->empty() && scrollReader->audioControls->current();
     QPointer<InlineAudioControls> heldAudio;
@@ -4950,7 +4977,16 @@ bool MainWindow::editDocumentFormats(QTextBrowser *browser, const std::function<
         // beginEditBlock advances even a no-op format transaction. Only refresh
         // bindings validated before this successful, source-preserving edit.
         if ((refreshSourceTableBindings || refreshAudioBindings || heldDisclosures || heldForms) && scrollReader) scrollReader->syncLocalScrollports();
-        return current() && document->revision() == revision;
+        if (!current() || document->revision() != revision) return false;
+        if (!actions.isEmpty() && revision != priorRevision) {
+            if (!scrollReader || scrollReader->inlineActionDocument != document
+                || scrollReader->inlineActionRevision != priorRevision || scrollReader->inlineActionOwners != actions
+                || inlineActionFormats(document) != actionFormats) return false;
+            scrollReader->inlineActionRevision = revision;
+            scrollReader->accessibleLinkRevision = -1;
+            scrollReader->requestAccessibleLinks();
+        }
+        return true;
     };
     if (inventory == LogicalFlow::Status::Handled) {
         if (readingLogicalDocument_ != document || readingLogicalOwners_.isEmpty()) return false;

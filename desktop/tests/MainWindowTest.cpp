@@ -3612,6 +3612,64 @@ private slots:
         QVERIFY_EXCEPTION_THROWN(window.clueFor(entryFor(deep)), std::runtime_error);
     }
 
+    void inlineActionOwnersSurviveOwnedFormatEdits()
+    {
+        MainWindow window{QString()};
+        window.resize(640, 650); window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(!window.loading_, 30000);
+        const auto leaf = [](QString text) {
+            return QJsonObject{{"kind", "text"}, {"text", text}, {"target", ""}, {"trail", ""}};
+        };
+        const auto linked = [&](QString label) {
+            auto token = leaf(label); token.insert("italic", true);
+            auto sun = leaf(QStringLiteral("☉")); sun.insert("subscript", true);
+            auto group = leaf({}); group.insert("kind", "link"); group.insert("target", label + QStringLiteral("☉"));
+            group.insert("inline_action_group", QJsonObject{{"spans", QJsonArray{token, sun}}});
+            return group;
+        };
+        const QJsonArray spans{linked("L"), leaf(", "), linked("M"), leaf(", "), linked("R")};
+        QVERIFY(composeReadingBlocks(window, QJsonArray{QJsonObject{{"kind","paragraph"},{"spans",spans}}}));
+        auto *reader = window.reading_;
+        auto *document = reader->document();
+        auto *ax = QAccessible::queryAccessibleInterface(reader);
+        QVERIFY(ax && ax->textInterface());
+        const QStringList labels{QStringLiteral("L☉"), QStringLiteral("M☉"), QStringLiteral("R☉")};
+        const auto links = [&] {
+            QList<QAccessibleInterface *> result;
+            for (int i = 0; i < ax->childCount(); ++i) {
+                auto *child = ax->child(i);
+                if (child && child->role() == QAccessible::Link && child->isValid()
+                    && child->hyperlinkInterface() && labels.contains(child->text(QAccessible::Name))) result.append(child);
+            }
+            return result;
+        };
+        auto before = links(); QCOMPARE(before.size(), 3);
+        const int revision = document->revision();
+        const auto text = document->toRawText();
+        // Even a no-op accepted geometry transaction advances the document revision.
+        QVERIFY(window.editDocumentFormats(reader, [] {}));
+        QVERIFY(document->revision() != revision); QCOMPARE(document->toRawText(), text);
+        QVERIFY(!before.first()->isValid());
+        auto after = links(); QCOMPARE(after.size(), 3);
+        for (int i = 0; i < 3; ++i) {
+            const auto *range = after[i]->hyperlinkInterface();
+            QCOMPARE(after[i]->text(QAccessible::Name), labels[i]);
+            QCOMPARE(QUrl(range->anchorTarget()).path(QUrl::FullyDecoded), labels[i]);
+            QCOMPARE(ax->textInterface()->text(range->startIndex(), range->endIndex()), labels[i]);
+        }
+        const int first = document->find(labels.first()).selectionStart(); QVERIFY(first >= 0);
+        QVERIFY(!window.editDocumentFormats(reader, [&] {
+            QTextCursor cursor(document); cursor.setPosition(first);
+            cursor.movePosition(QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
+            auto format = cursor.charFormat(); format.setAnchorHref(QStringLiteral("dict:other"));
+            cursor.setCharFormat(format);
+        }));
+        QCOMPARE(document->toRawText(), text);
+        QVERIFY(!after.first()->isValid()); QVERIFY(links().isEmpty());
+        // A subsequent owned no-op cannot revive an already stale registry.
+        QVERIFY(window.editDocumentFormats(reader, [] {})); QVERIFY(links().isEmpty());
+    }
+
     void inlineActionGroupsKeepRichOccurrencesKeyboardAndCopy()
     {
         MainWindow window{QString()}; window.resize(900, 650); window.show();
