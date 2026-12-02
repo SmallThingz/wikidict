@@ -101,7 +101,6 @@ pub const State = struct {
         return changed;
     }
     fn observe(self: *State, id: Identity, span: model.Span) !void {
-        if (!self.charge()) return;
         if (self.media_query) |query| {
             for (query.catalogue, query.visible) |item, *visible| {
                 if (spanOwnsMedia(span, item.file)) visible.* = true;
@@ -133,15 +132,48 @@ pub const State = struct {
             } else null });
         self.owned_bytes += size;
     }
+    fn collectInlineActionGroup(self: *State, owner: model.Span, id: Identity) !void {
+        const a = (if (self.arena) |*arena| arena.child_allocator else return error.InvalidPresentation);
+        const Label = struct {
+            state: *State,
+            allocator: A,
+            text: std.ArrayList(u8) = .empty,
+
+            fn emit(label: *@This(), leaf: model.Span) !void {
+                if (!label.state.charge()) return;
+                const size = label.text.items.len +| leaf.text.len +| leaf.trail.len;
+                if (size > max_owned_bytes - label.state.owned_bytes) {
+                    label.state.refuse();
+                    return;
+                }
+                try label.text.appendSlice(label.allocator, leaf.text);
+                try label.text.appendSlice(label.allocator, leaf.trail);
+            }
+        };
+        var label: Label = .{ .state = self, .allocator = a };
+        defer label.text.deinit(a);
+        // Visual leaves supply the label and validate the tree. The stored
+        // group, rather than each painted leaf, owns the keyboard action.
+        try T.visitRubyVisualFallback(&[_]model.Span{owner}, &label, Label.emit);
+        if (self.unavailable) return;
+        var occurrence = owner;
+        occurrence.text = label.text.items;
+        try self.observe(id, occurrence);
+    }
+
     pub fn spans(self: *State, values: []const model.Span, path: disclosure.Path, field: Field) anyerror!void {
         for (values, 0..) |span, index| {
             if (!self.charge()) return;
+            if (span.inline_action_group != null and self.media_query == null) {
+                try self.collectInlineActionGroup(span, .{ .path = path, .field = field, .span = index, .leaf = 0 });
+                continue;
+            }
             const Emit = struct {
                 state: *State, path: disclosure.Path, field: Field, span: usize, leaf: usize = 0,
                 fn emit(context: *@This(), value: model.Span) !void {
                     const id: Identity = .{ .path = context.path, .field = context.field, .span = context.span, .leaf = context.leaf };
                     context.leaf += 1;
-                    try context.state.observe(id, value);
+                    if (context.state.charge()) try context.state.observe(id, value);
                 }
             };
             var context: Emit = .{ .state = self, .path = path, .field = field, .span = index };

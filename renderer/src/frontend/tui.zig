@@ -3970,3 +3970,150 @@ test "terminal form activation uses TI physical homepage and keyboard edition co
     _ = try state.key(.{ .key = .enter });
     try std.testing.expectEqualStrings("External links are unavailable in this terminal", state.notice);
 }
+
+const GvSymbolActionsTest = struct {
+    fn spans(a: std.mem.Allocator, symbol: []const u8, letters: []const u8, marker: []const u8, grouped: bool, adjacent: bool) ![]model.Span {
+        var result: std.ArrayList(model.Span) = .empty;
+        try result.append(a, .{ .text = marker });
+        for (letters, 0..) |letter, i| {
+            if (i != 0 and !adjacent) try result.append(a, .{ .text = ", " });
+            const left = try a.dupe(u8, &.{letter});
+            const destination = try std.mem.concat(a, u8, &.{ left, symbol });
+            if (grouped) {
+                const children = try a.dupe(model.Span, &.{
+                    .{ .text = left, .italic = true },
+                    .{ .text = symbol, .subscript = true },
+                });
+                const group = try a.create(enc.presentation_types.InlineActionGroup(model.Span));
+                group.* = .{ .spans = children };
+                try result.append(a, .{ .kind = .link, .target = destination, .inline_action_group = group });
+            } else {
+                try result.append(a, .{ .kind = .link, .target = destination, .text = left, .italic = true });
+                try result.append(a, .{ .kind = .link, .target = destination, .text = symbol, .subscript = true });
+            }
+        }
+        return result.toOwnedSlice(a);
+    }
+
+    fn entry(a: std.mem.Allocator, title: []const u8, values: []const model.Span) !model.Entry {
+        const blocks = try a.dupe(model.Block, &.{.{ .kind = .indent, .depth = 2, .list_path = "::", .spans = values }});
+        return .{ .title = title, .kind = .citations, .sections = try a.dupe(model.Section, &.{
+            .{ .level = 2, .title = "Focklyn fraueaghey veih", .blocks = blocks },
+        }) };
+    }
+};
+
+test "GV symbol terminal groups keep one action per authenticated solar and earth link" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Authenticated p3659/r13975 and p3663/r13955. The encoder's producer
+    // regression binds the source line. This fixture begins at the typed wire.
+    const cases = [_]struct { symbol: []const u8, letters: []const u8, marker: []const u8, text: []const u8 }{
+        .{ .symbol = "☉", .letters = "LMR", .marker = "[1]: ", .text = "L_☉, M_☉, R_☉" },
+        .{ .symbol = "🜨", .letters = "MR", .marker = "[2]: ", .text = "M_🜨, R_🜨" },
+    };
+    for (cases) |fixture| {
+        const grouped = try GvSymbolActionsTest.spans(a, fixture.symbol, fixture.letters, fixture.marker, true, false);
+        const legacy = try GvSymbolActionsTest.spans(a, fixture.symbol, fixture.letters, fixture.marker, false, false);
+        const wrapped = try GvSymbolActionsTest.entry(a, fixture.symbol, grouped);
+        const split = try GvSymbolActionsTest.entry(a, fixture.symbol, legacy);
+        const wire = try enc.presentation_codec.encodeAlloc(a, .{ .entry = wrapped });
+        const decoded = try enc.presentation_codec.decodeAlloc(a, wire, fixture.symbol, .citations, null);
+        var cli: std.Io.Writer.Allocating = .init(a);
+        try output.entryTextWithDetails(&cli.writer, decoded.entry, false, true);
+        try std.testing.expect(std.mem.indexOf(u8, cli.written(), fixture.text) != null);
+        var old_cli: std.Io.Writer.Allocating = .init(a);
+        try output.entryTextWithDetails(&old_cli.writer, split, false, true);
+        // The terminal explains grouped hit regions once, before the first
+        // marker. All bytes of the original CLI rendering otherwise survive.
+        const marker_at = std.mem.indexOf(u8, old_cli.written(), fixture.marker) orelse return error.TestUnexpectedResult;
+        const notice = "[grouped link hit regions unavailable; preserving semantic text and targets]\n";
+        const expected_cli = try std.mem.concat(a, u8, &.{
+            old_cli.written()[0..marker_at], notice, old_cli.written()[marker_at..],
+        });
+        try std.testing.expectEqualStrings(expected_cli, cli.written());
+
+        var links: output.BodyLinkState = .{};
+        defer links.deinit();
+        var controls: @import("disclosure_state.zig").State = .{};
+        defer controls.deinit(a);
+        const path: @import("disclosure_state.zig").Path = .{ .section = 0, .block = 0 };
+        links.begin(a);
+        try links.collectBlock(decoded.entry.sections[0].blocks[0], path, &controls);
+        links.end();
+        try std.testing.expectEqual(fixture.letters.len, links.items.items.len);
+        for (links.items.items, 0..) |item, i| {
+            const destination = try std.mem.concat(a, u8, &.{ fixture.letters[i..][0..1], fixture.symbol });
+            try std.testing.expectEqualStrings(destination, item.target);
+            try std.testing.expectEqualStrings(destination, item.label);
+            try std.testing.expect(item.action == .internal and item.id.leaf == 0);
+        }
+        // A consumer must not deduplicate independent old-wire link records.
+        links.begin(a);
+        try links.collectBlock(split.sections[0].blocks[0], path, &controls);
+        links.end();
+        try std.testing.expectEqual(2 * fixture.letters.len, links.items.items.len);
+    }
+}
+
+test "GV symbol terminal groups keep adjacent equal targets independently selectable" {
+    const a = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const fixture = arena.allocator();
+    const source = try GvSymbolActionsTest.spans(fixture, "☉", "MML", "", true, true);
+    const sun = try enc.presentation_codec.encodeAlloc(fixture, .{
+        .entry = try GvSymbolActionsTest.entry(fixture, "☉", source),
+    });
+    const installed = try enc.presentation_codec.encodeAlloc(fixture, .{ .entry = .{
+        .title = "M☉", .kind = .citations,
+        .sections = &.{.{ .level = 2, .title = "Target", .blocks = &.{.{ .kind = .paragraph, .spans = &.{.{ .text = "installed target" }} }} }},
+    } });
+    const bytes = try enc.blob_format.buildAlloc(fixture, .citations, "", &.{
+        .{ .title = "M☉", .payload = installed }, .{ .title = "☉", .payload = sun },
+    });
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(fixture, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const path = try std.fmt.allocPrint(fixture, "{s}/sample", .{root});
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = path, .data = bytes });
+    var db: store.Store = .{ .file = try @import("blob_storage").File.open(std.testing.io, a, path), .allocator = a };
+    defer db.file.deinit();
+    var reading = ReadingState.init(a);
+    defer reading.deinit();
+    try reading.load(std.testing.io, root, "test");
+    var state: State = .{ .io = std.testing.io, .a = a, .db = &db, .reading = &reading, .label = "test", .theme = .terminal,
+        .color = false, .details = true, .screen = .{ .cols = 100, .rows = 40 } };
+    defer state.deinit();
+    try state.insert("☉");
+    try state.openSelected();
+    try state.prepare(63);
+    try std.testing.expectEqual(@as(usize, 3), state.body_links.items.items.len);
+    const panel: term.Event = .{ .key = .text, .bytes = .{ 'l', 0, 0, 0 }, .len = 1 };
+    try std.testing.expect(try state.key(panel));
+    const first = state.body_links.current().?;
+    try std.testing.expectEqualStrings("M☉", first.label);
+    try std.testing.expect(try state.key(.{ .key = .down }));
+    const second = state.body_links.current().?;
+    try std.testing.expectEqualStrings(first.target, second.target);
+    try std.testing.expect(!body_actions.Identity.equal(first.id, second.id));
+    try state.prepare(47);
+    try std.testing.expect(body_actions.Identity.equal(second.id, state.body_links.current().?.id));
+    var panel_text: std.Io.Writer.Allocating = .init(a);
+    defer panel_text.deinit();
+    try state.drawBodyLinks(&panel_text.writer);
+    try std.testing.expect(std.mem.indexOf(u8, panel_text.written(), "Link 2 of 3") != null);
+    try std.testing.expect(try state.key(.{ .key = .end }));
+    try std.testing.expectEqualStrings("L☉", state.body_links.current().?.target);
+    try std.testing.expect(try state.key(.{ .key = .enter }));
+    try std.testing.expectEqualStrings("Linked entry is not installed in this dictionary.", state.notice);
+    try std.testing.expectEqualStrings("☉", state.query[0..state.len]);
+    try std.testing.expect(try state.key(.{ .key = .up }));
+    try std.testing.expect(body_actions.Identity.equal(second.id, state.body_links.current().?.id));
+    try std.testing.expect(try state.key(.{ .key = .enter }));
+    try std.testing.expectEqualStrings("M☉", state.query[0..state.len]);
+    try std.testing.expect(!state.body_links_open);
+    try state.prepare(63);
+    try std.testing.expect(std.mem.indexOf(u8, state.text, "installed target") != null);
+}
