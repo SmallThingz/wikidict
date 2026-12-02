@@ -28,6 +28,12 @@ MAX_TOTAL = 64 * 1024 * 1024
 MAX_MANIFEST = 256 * 1024
 MAX_FILES = 1024
 DEPENDENCIES = {
+    'prepare_language_names_autonyms.py': '39ad7dd24312e85d11e56997d2da78b0e6add128dff6442a4cb11f02890ad93a',
+    'prepare_language_names_generic.py': '765cc1d61a56c428479d51a3bcbb18619b4b2a5b9e1a6529afee2d93fe4cfc32',
+    'prepare_file_metadata.py': 'cc8684fd9d0b8e38d4ccf53730cb0863249b2706132c474a2c5c42c0e738d802',
+}
+PRE_MANX_GENERATOR_SHA256 = '33a94632aa68cbb94845e9ecfdc02603a3c00d8cf23ca343056689fe2720c45d'
+PRE_MANX_DEPENDENCIES = {
     'prepare_language_names_autonyms.py': '8e95426a5ed2d8223adaef57ba833a7dccd2c11dd2727f5ffd410a05bb6fd5c0',
     'prepare_language_names_generic.py': 'd25f1783548d981b4204b087426c4bdcd73de1931a46cf614385e73cc81abfa4',
     'prepare_file_metadata.py': 'cc8684fd9d0b8e38d4ccf53730cb0863249b2706132c474a2c5c42c0e738d802',
@@ -59,7 +65,8 @@ def reviewed_manifest_producer(manifest):
     current = producer()
     observed = {name: manifest.get(name) for name in current}
     legacy = dict(generator_sha256=LEGACY_GENERATOR_SHA256, dependency_sha256=LEGACY_DEPENDENCIES)
-    return observed == current or observed == legacy
+    previous = dict(generator_sha256=PRE_MANX_GENERATOR_SHA256, dependency_sha256=PRE_MANX_DEPENDENCIES)
+    return observed in (current, previous, legacy)
 
 
 def safe_root(path):

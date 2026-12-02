@@ -56,7 +56,12 @@ TT_SOURCE_PINS = {
 }
 TT_IDENTITY = ('ttwiktionary', '20261001', 'tt',
                '3fc3fced067d56b1189b30365748b7282d5e773c11b8bfe2a6ae6ae421388de0')
+GV_CORE = '6f6f13ea53ad573e23fd4b1bad51773039f18b5a'
+GV_SOURCE_PROFILE = 'core-6f6f13-gv-autonyms-v1'
+GV_IDENTITY = ('gvwiktionary', '20261001', 'gv',
+               '0108c61ae876d73ab9ae01a63e448f83441eb9ed595b536c038726dae00bd464')
 CURRENT_SOURCE_PROFILES = {
+    GV_CORE: (GV_SOURCE_PROFILE, TT_SOURCE_PINS),
     CURRENT_CORE: (CURRENT_SOURCE_PROFILE, CURRENT_SOURCE_PINS),
     TT_CORE: (TT_SOURCE_PROFILE, TT_SOURCE_PINS),
     TT_CURRENT_CORE: (TT_CURRENT_SOURCE_PROFILE, TT_SOURCE_PINS),
@@ -385,11 +390,19 @@ def validate_tt_identity(config):
         raise ValueError('Unreviewed Tatar autonym namespace or dump date')
 
 
+def validate_source_identity(config):
+    if config['core'] == GV_CORE and (
+            config['wiki'], config['date'], config['content_language'],
+            config['namespace_registry_sha256']) != GV_IDENTITY:
+        raise ValueError('Unreviewed Manx autonym namespace or dump date')
+    validate_tt_identity(config)
+
+
 def replay_observation(root, observation):
     config = observation['config']
     if set(config) != {'wiki', 'date', 'content_language', 'core', 'namespace_registry_sha256'}:
         raise ValueError('Invalid autonym configuration')
-    validate_tt_identity(config)
+    validate_source_identity(config)
     aliases = validate_source_contract(root, config['core'])
     namespace = regular(Path(root) / (PREFIX + 'namespace-registry.tsv'))
     if legacy.namespace_identity(namespace, config['wiki'], config['date']) != config['content_language'] or evidence.digest(namespace) != config['namespace_registry_sha256']:
@@ -437,7 +450,7 @@ def capture_observation(wiki, date, namespace_path, sources, output, wall_second
         raise ValueError('Invalid observed core revision')
     config = dict(wiki=wiki, date=date, content_language=content, core=core,
                   namespace_registry_sha256=evidence.digest(namespace))
-    validate_tt_identity(config)
+    validate_source_identity(config)
     evidence.document(output / (PREFIX + 'requested.json'), config)
     evidence.put(output / (PREFIX + 'namespace-registry.tsv'), namespace)
     pins = CURRENT_SOURCE_PROFILES[core][1] if core in CURRENT_SOURCE_PROFILES else SOURCE_PINS

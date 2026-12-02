@@ -16,8 +16,8 @@ class ProducerContractTests(unittest.TestCase):
         actual = m.producer()
         self.assertEqual(actual['generator_sha256'], m.identity(Path(m.__file__).read_bytes())['sha256'])
         self.assertEqual(actual['dependency_sha256'], {
-            'prepare_language_names_autonyms.py': '8e95426a5ed2d8223adaef57ba833a7dccd2c11dd2727f5ffd410a05bb6fd5c0',
-            'prepare_language_names_generic.py': 'd25f1783548d981b4204b087426c4bdcd73de1931a46cf614385e73cc81abfa4',
+            'prepare_language_names_autonyms.py': '39ad7dd24312e85d11e56997d2da78b0e6add128dff6442a4cb11f02890ad93a',
+            'prepare_language_names_generic.py': '765cc1d61a56c428479d51a3bcbb18619b4b2a5b9e1a6529afee2d93fe4cfc32',
             'prepare_file_metadata.py': 'cc8684fd9d0b8e38d4ccf53730cb0863249b2706132c474a2c5c42c0e738d802',
         })
         for name, module in (('prepare_language_names_autonyms.py', m.autonyms),
@@ -26,9 +26,22 @@ class ProducerContractTests(unittest.TestCase):
             self.assertEqual(actual['dependency_sha256'][name], m.identity(Path(module.__file__).read_bytes())['sha256'])
 
     def test_prior_union_provenance_remains_readable_without_mixed_pairs(self):
+        # Before the Manx update this exact generator used the two earlier helpers.
+        previous = {
+            'generator_sha256': '33a94632aa68cbb94845e9ecfdc02603a3c00d8cf23ca343056689fe2720c45d',
+            'dependency_sha256': {
+                'prepare_language_names_autonyms.py': '8e95426a5ed2d8223adaef57ba833a7dccd2c11dd2727f5ffd410a05bb6fd5c0',
+                'prepare_language_names_generic.py': 'd25f1783548d981b4204b087426c4bdcd73de1931a46cf614385e73cc81abfa4',
+                'prepare_file_metadata.py': 'cc8684fd9d0b8e38d4ccf53730cb0863249b2706132c474a2c5c42c0e738d802',
+            },
+        }
         legacy = dict(generator_sha256=m.LEGACY_GENERATOR_SHA256, dependency_sha256=m.LEGACY_DEPENDENCIES)
-        self.assertTrue(m.reviewed_manifest_producer(legacy))
-        self.assertFalse(m.reviewed_manifest_producer({**legacy, 'dependency_sha256': m.DEPENDENCIES}))
+        producers = {'legacy': legacy, 'pre-Manx': previous, 'current': m.producer()}
+        for generator, record in producers.items():
+            for dependencies, other in producers.items():
+                with self.subTest(generator=generator, dependencies=dependencies):
+                    candidate = {**record, 'dependency_sha256': other['dependency_sha256']}
+                    self.assertEqual(m.reviewed_manifest_producer(candidate), generator == dependencies)
 
     def test_changed_dependency_bytes_cannot_issue_current_provenance(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -270,6 +283,13 @@ class ArchiveAndBuilderTests(unittest.TestCase):
     def test_resealed_producer_changes_rejected_against_valid_archive(self):
         changes = (
             ('generator', {'generator_sha256': '0' * 64}),
+            ('pre-manx-generator-current-dependencies', {'generator_sha256': m.PRE_MANX_GENERATOR_SHA256}),
+            ('current-generator-pre-manx-dependencies', {'dependency_sha256': m.PRE_MANX_DEPENDENCIES}),
+            ('pre-manx-generator-mixed-helpers', {
+                'generator_sha256': m.PRE_MANX_GENERATOR_SHA256,
+                'dependency_sha256': {**m.PRE_MANX_DEPENDENCIES,
+                                      'prepare_language_names_generic.py': m.DEPENDENCIES['prepare_language_names_generic.py']},
+            }),
             ('historical-generator', {'generator_sha256': '027db1c6d7e87647c8b33c1d819d2f308bfca6728a088b2393e8a8f3c80eaf77'}),
             ('historical-dependency', {'dependency_sha256': dict(self.manifest['dependency_sha256'],
                 **{'prepare_file_metadata.py': 'd2a09c741c3fb12ee1a59ea5ce6eeb9611105ffa782d90ca25d3a7b37acf23ab'})}),
