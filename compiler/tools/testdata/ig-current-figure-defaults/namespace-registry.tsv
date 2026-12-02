@@ -1,0 +1,28 @@
+# wikidict-namespace-registry-v1
+# wiki	igwiktionary
+# dump-date	20261001
+# content-language	ig
+-2	Midia	Media	case-sensitive	0	0	0		compile_only	virtual_namespace	Nká
+-1	Ọpụrụiche	Special	first-letter	0	0	0		compile_only	virtual_namespace	Ihü kárírí
+0			case-sensitive	0	1	0		main	dictionary_entries
+1	Ńkàtá	Talk	case-sensitive	1	0	0		compile_only	discussion_namespace	Okwu	Ṅkàtá
+2	Ojiarụ	User	first-letter	1	0	0		compile_only	standard_build_input	Ọ'bànifé	Ọbanife
+3	Ńkàtá ojiarụ	User talk	first-letter	1	0	0		compile_only	discussion_namespace	Okwu ọ'bànifé	Okwu ọbanife	Ṅkàtá ojiarụ
+4	Wiktionary	Project	case-sensitive	1	0	0		compile_only	standard_build_input	WT
+5	Ńkàtá Wiktionary	Project talk	case-sensitive	1	0	0		compile_only	discussion_namespace	Okwu Wiktionary	Wiktionary talk	Ṅkàtá Wiktionary
+6	Faịlụ	File	case-sensitive	0	0	0		compile_only	standard_build_input	Image	Usòrò	Ákwúkwó orünotu
+7	Ńkàtá faịlụ	File talk	case-sensitive	1	0	0		compile_only	discussion_namespace	Image talk	Okwu usòrò	Okwu ákwúkwó orünotu	Ṅkàtá faịlụ
+8	MidiaWiki	MediaWiki	first-letter	1	0	0		compile_only	standard_build_input	NkáWiki
+9	Ńkàtá MidiaWiki	MediaWiki talk	first-letter	1	0	0		compile_only	discussion_namespace	Okwu MidiaWiki	Okwu NkáWiki	Ṅkàtá MidiaWiki
+10	Templeeti	Template	case-sensitive	1	0	0		compile_only	standard_build_input	Àtụ
+11	Ńkàtá templeeti	Template talk	case-sensitive	1	0	0		compile_only	discussion_namespace	Okwu àtụ	Ṅkàtá templeeti
+12	Enyemaka	Help	case-sensitive	1	0	0		compile_only	standard_build_input	Nkwadọ	Nkwádọ
+13	Ńkàtá enyemaka	Help talk	case-sensitive	1	0	0		compile_only	discussion_namespace	Okwu nkwadọ	Okwu nkwádọ	Ṅkàtá enyemaka
+14	Otú	Category	case-sensitive	0	0	0		compile_only	standard_build_input	Ébéonọr	Òtù
+15	Ńkàtá otú	Category talk	case-sensitive	1	0	0		compile_only	discussion_namespace	Okwu ébéonọr	Okwu òtù	Ṅkàtá otú
+710	TimedText	TimedText	case-sensitive	0	0	0		compile_only	ancillary_site_input
+711	TimedText talk	TimedText talk	case-sensitive	0	0	0		compile_only	discussion_namespace
+828	Module	Module	case-sensitive	1	0	0		compile_only	standard_build_input
+829	Module talk	Module talk	case-sensitive	1	0	0		compile_only	discussion_namespace
+1728	Event	Event	case-sensitive	1	0	0		compile_only	ancillary_site_input
+1729	Event talk	Event talk	case-sensitive	1	0	0		compile_only	discussion_namespace

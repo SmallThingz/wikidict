@@ -49,6 +49,10 @@ DV_STATISTICS_CORE = 'f74cd9c2a46b176e91f3d374c5860a1cc7942974'
 DV_STATISTICS_SCRIBUNTO = '950d27e5449c1197a4728ec7984441a2ec9cd0d8'
 DV_STATISTICS = ('20261001', '9df2df5e4410dde87bab3767fcd64194a90e782ef505abfb1f64a7cc4a5309a8')
 DV_STATISTICS_NAMESPACE = '205dc3bcccdc8cb2a040af07ecc995bd809161555c70efe72c00caf855b62d3a'
+# Igbo Figure defaults from one retained observation of the f74 deployment.
+IG_FIGURE_CORE = 'f74cd9c2a46b176e91f3d374c5860a1cc7942974'
+IG_FIGURE_DEFAULTS = ('20261001', '93ec51f8737772be446b9cc8a9c1a55f540ae0b30e9fd325db311ecc5e3586c5')
+IG_FIGURE_NAMESPACE = '9c0238cd44e1e760345cb2052e090c45f958c43e76d8abb0833eb10f15a1e219'
 # This source changed appendNamespaces(), not the queried general, statistics
 # or defaultoptions methods. Keep its actual source bundle and Scribunto ID;
 # it is not a byte-identical CORE_PROFILES entry or a Figure-handler grant.
@@ -260,12 +264,20 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
             or general.get('server') != '//ab.wiktionary.org'
             or general.get('generator') != 'MediaWiki 1.48.0-wmf.7'):
         raise ValueError('Unreviewed Abkhazian site statistics observation')
-    if core == DV_STATISTICS_CORE and (
-            wiki != 'dvwiktionary' or language != 'dv' or profile != PROFILE
+    if core == DV_STATISTICS_CORE and wiki == 'dvwiktionary' and (
+            language != 'dv' or profile != PROFILE
             or (date, raw_sha) != DV_STATISTICS or set(result) != {'general', 'statistics'}
             or general.get('server') != '//dv.wiktionary.org' or general.get('rtl') is not True
             or general.get('case') != 'case-sensitive' or general.get('generator') != 'MediaWiki 1.48.0-wmf.6'):
         raise ValueError('Unreviewed Divehi site statistics observation')
+    if core == IG_FIGURE_CORE and wiki == 'igwiktionary' and (
+            language != 'ig' or profile != FIGURE_PROFILE or (date, raw_sha) != IG_FIGURE_DEFAULTS
+            or set(result) != {'general', 'statistics', 'defaultoptions'}
+            or general.get('server') != '//ig.wiktionary.org' or general.get('rtl') is not False
+            or general.get('case') != 'case-sensitive' or general.get('generator') != 'MediaWiki 1.48.0-wmf.6'
+            or general.get('thumblimits') != {'0': 180, '1': 250, '2': 400}
+            or figure_thumbnail_width(result) != 250):
+        raise ValueError('Unreviewed Igbo Figure defaults observation')
     if core == GD_CHR_STATISTICS_CORE and profile == PROFILE:
         expected_language, digest, _ = GD_CHR_SITE_STATISTICS[wiki]
         if (language != expected_language or date != '20261001' or raw_sha != digest
@@ -352,6 +364,8 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
 
 
 def file_defaults_observation(core, wiki, profile=FIGURE_PROFILE):
+    if core == IG_FIGURE_CORE and wiki == 'igwiktionary' and profile == FIGURE_PROFILE:
+        return IG_FIGURE_DEFAULTS
     if core == RW_FIGURE_CORE and wiki == 'rwwiktionary' and profile == FIGURE_PROFILE:
         return RW_FIGURE_DEFAULTS
     if core == GD_CHR_STATISTICS_CORE and wiki == 'chrwiktionary' and profile == FIGURE_PROFILE:
@@ -413,9 +427,12 @@ def render(data, config, retrieved, raw_sha):
     if (result['general']['git-hash'] == AB_STATISTICS_CORE
             and config['namespace_registry_sha256'] != AB_STATISTICS_NAMESPACE):
         raise ValueError('Unreviewed Abkhazian statistics namespace registry')
-    if (result['general']['git-hash'] == DV_STATISTICS_CORE
+    if (result['general']['git-hash'] == DV_STATISTICS_CORE and config['wiki'] == 'dvwiktionary'
             and config['namespace_registry_sha256'] != DV_STATISTICS_NAMESPACE):
         raise ValueError('Unreviewed Divehi statistics namespace registry')
+    if (result['general']['git-hash'] == IG_FIGURE_CORE and config['wiki'] == 'igwiktionary'
+            and config['namespace_registry_sha256'] != IG_FIGURE_NAMESPACE):
+        raise ValueError('Unreviewed Igbo Figure defaults namespace registry')
     if (result['general']['git-hash'] == GD_CHR_STATISTICS_CORE
             and config['namespace_registry_sha256'] != GD_CHR_SITE_STATISTICS[config['wiki']][2]):
         raise ValueError('Unreviewed site statistics namespace registry')

@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.parse import parse_qsl, urlsplit
 
 import prepare_site_info as s
 import build_wiktionaries as builder
@@ -731,6 +732,74 @@ class IndonesianFigureDefaultsTests(unittest.TestCase):
                 with self.subTest(wiki=wiki, date=date), self.assertRaises(ValueError):
                     s.validate_snapshot(path, wiki, date, file_defaults=True)
 
+
+
+class IgboFigureDefaultsTests(unittest.TestCase):
+    wiki, date, language = 'igwiktionary', '20261001', 'ig'
+    core = 'f74cd9c2a46b176e91f3d374c5860a1cc7942974'
+    testdata = Path(__file__).with_name('testdata')
+    fixture = testdata / 'ig-current-figure-defaults'
+
+    def setUp(self):
+        self.raw = (self.fixture / 'site-info.01.raw.json').read_bytes()
+        self.digest = s.evidence.digest(self.raw)
+        self.data = s.evidence.decode(self.raw)
+
+    def test_retained_igbo_response_round_trips_as_figure_defaults(self):
+        receipt = s.evidence.decode((self.fixture / 'site-info.01.raw.json.http.json').read_bytes())
+        self.assertEqual((receipt['status'], receipt['bytes'], receipt['sha256']),
+                         (200, len(self.raw), self.digest))
+        self.assertEqual(receipt['url'], receipt['final_url'])
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'defaults'
+        args = argparse.Namespace(wiki=self.wiki, date=self.date, output=root,
+            namespace_registry=self.fixture / 'namespace-registry.tsv',
+            primary_sources=self.testdata / 'ab-site-statistics/normal-site-info',
+            primary_sources_prefix='site-info.source-', figure_defaults=True, delay=0, wall_seconds=30)
+
+        def retained_transport(url, _timeout):
+            expected, requested = urlsplit(receipt['url']), urlsplit(url)
+            self.assertEqual((requested.scheme, requested.netloc, requested.path),
+                             (expected.scheme, expected.netloc, expected.path))
+            self.assertEqual(sorted(parse_qsl(requested.query)), sorted(parse_qsl(expected.query)))
+            return receipt['status'], receipt['headers'], self.raw
+
+        manifest = s.capture(args, transport=retained_transport)
+        output = root / s.SNAPSHOT
+        self.assertEqual(manifest['core'], self.core)
+        self.assertEqual(manifest['scribunto'], '950d27e5449c1197a4728ec7984441a2ec9cd0d8')
+        self.assertEqual(manifest, s.validate_snapshot(output, self.wiki, self.date, file_defaults=True))
+        query = s.evidence.decode(output.read_bytes())['query']
+        self.assertEqual(query, self.data['query'])
+        self.assertEqual(s.figure_thumbnail_width(query), 250)
+        with self.assertRaisesRegex(ValueError, 'scoped to the ImageInfo source binding'):
+            s.validate_snapshot(output, self.wiki, self.date)
+
+    def test_f74_defaults_stay_bound_to_edition_profile_and_observation(self):
+        with self.assertRaisesRegex(ValueError, 'edition/language/source mismatch'):
+            s.response(self.data, self.wiki, self.language, s.PROFILE,
+                       raw_sha=self.digest, date=self.date)
+        changed = copy.deepcopy(self.data)
+        changed['query']['defaultoptions']['thumbsize'] = 0
+        with self.assertRaisesRegex(ValueError, 'Unreviewed Igbo Figure defaults observation'):
+            s.response(changed, self.wiki, self.language, s.FIGURE_PROFILE,
+                       raw_sha=s.evidence.digest(s.evidence.encoded(changed)), date=self.date)
+        dv_site = self.testdata / 'dv-site-statistics/site/site-info.01.raw.json'
+        dv_raw = dv_site.read_bytes()
+        dv_data = s.evidence.decode(dv_raw)
+        self.assertEqual(dv_data['query']['general']['git-hash'], self.core)
+        dv = s.response(dv_data, 'dvwiktionary', 'dv', s.PROFILE,
+                        raw_sha=s.evidence.digest(dv_raw), date=self.date)
+        self.assertEqual(dv['statistics']['articles'], 253)
+        with self.assertRaisesRegex(ValueError, 'edition/language/source mismatch'):
+            s.response(dv_data, 'dvwiktionary', 'dv', s.FIGURE_PROFILE,
+                       raw_sha=s.evidence.digest(dv_raw), date=self.date)
+
+    def test_igbo_defaults_refuse_a_different_dated_namespace(self):
+        dv_namespace = self.testdata / 'dv-site-statistics/site/site-info.namespace-registry.tsv'
+        config = dict(wiki=self.wiki, date=self.date, content_language=self.language,
+                      profile=s.FIGURE_PROFILE, namespace_registry_sha256=s.evidence.digest(dv_namespace.read_bytes()))
+        with self.assertRaisesRegex(ValueError, 'Unreviewed Igbo Figure defaults namespace registry'):
+            s.render(self.data, config, '2026-12-02T06:49:35.416606+00:00', self.digest)
 
 
 class VietnameseDefaultsBindingTests(unittest.TestCase):
