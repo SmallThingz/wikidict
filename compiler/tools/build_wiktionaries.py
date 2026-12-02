@@ -2354,6 +2354,10 @@ def capture_figure_files(args, transport=None, sleep=time.sleep, *, target_contr
     """Finish capture and normal tuple replay inside one guarded proof lifetime."""
     import prepare_figure_metadata as helper
     completed = None
+    selection = getattr(args, 'page_selection', None)
+    if selection is not None:
+        selection = Path(selection)
+        selection_digest = helper.digest(helper.small(selection))
 
     def validate(root, *, retained_cache, inventory_cache):
         nonlocal completed
@@ -2363,10 +2367,21 @@ def capture_figure_files(args, transport=None, sleep=time.sleep, *, target_contr
         # published unless every source identity is covered by the normal guard.
         kwargs = {} if guard is None else {'retained_cache': retained_cache,
                                           'inventory_cache': inventory_cache}
+        if selection is not None:
+            raw = helper.small(selection)
+            if helper.digest(raw) != selection_digest:
+                raise ValueError('Selected Figure source changed during capture')
+            page = helper.decode(raw)
+            fields = ('wiki', 'date', 'page_id', 'revision_id', 'title', 'source_sha256')
+            if not isinstance(page, dict) or any(field not in page for field in fields):
+                raise ValueError('Invalid selected Figure page identity')
+            kwargs['selected_page'] = {field: page[field] for field in fields}
         result = helper.verify_tuple(paths, args.wiki, args.date, **kwargs)
         if guard is not None:
             if figure_tuple_guard(helper, root, authenticated=guard) != guard:
                 raise ValueError('Figure capture inputs changed during tuple validation')
+        # The general replay cache has no page identity in its key.
+        if guard is not None and selection is None:
             key = tuple(sorted((role, str(Path(path).absolute())) for role, path in paths.items()))
             completed = (key, guard, _encode_cached_figure_result(result))
 
