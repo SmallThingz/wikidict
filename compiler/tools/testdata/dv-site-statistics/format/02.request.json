@@ -1,0 +1,13 @@
+{
+  "query": {
+    "action": "expandtemplates",
+    "format": "json",
+    "formatversion": "2",
+    "maxlag": "5",
+    "prop": "wikitext",
+    "text": "BEGIN-WIKIDICT-PINNED-STATISTICS-FORMAT-V1\npages={{formatnum:1313}}\npages-RAW={{formatnum:1313|R}}\narticles={{formatnum:253}}\narticles-RAW={{formatnum:253|R}}\nimages={{formatnum:2}}\nimages-RAW={{formatnum:2|R}}\nedits={{formatnum:9430}}\nedits-RAW={{formatnum:9430|R}}\nusers={{formatnum:2903}}\nusers-RAW={{formatnum:2903|R}}\nactiveusers={{formatnum:0}}\nactiveusers-RAW={{formatnum:0|R}}\nadmins={{formatnum:1}}\nadmins-RAW={{formatnum:1|R}}\nEND-WIKIDICT-PINNED-STATISTICS-FORMAT-V1",
+    "title": "API",
+    "uselang": "en"
+  },
+  "url": "https://dv.wiktionary.org/w/api.php?action=expandtemplates&format=json&formatversion=2&prop=wikitext&title=API&uselang=en&maxlag=5&text=BEGIN-WIKIDICT-PINNED-STATISTICS-FORMAT-V1%0Apages%3D%7B%7Bformatnum%3A1313%7D%7D%0Apages-RAW%3D%7B%7Bformatnum%3A1313%7CR%7D%7D%0Aarticles%3D%7B%7Bformatnum%3A253%7D%7D%0Aarticles-RAW%3D%7B%7Bformatnum%3A253%7CR%7D%7D%0Aimages%3D%7B%7Bformatnum%3A2%7D%7D%0Aimages-RAW%3D%7B%7Bformatnum%3A2%7CR%7D%7D%0Aedits%3D%7B%7Bformatnum%3A9430%7D%7D%0Aedits-RAW%3D%7B%7Bformatnum%3A9430%7CR%7D%7D%0Ausers%3D%7B%7Bformatnum%3A2903%7D%7D%0Ausers-RAW%3D%7B%7Bformatnum%3A2903%7CR%7D%7D%0Aactiveusers%3D%7B%7Bformatnum%3A0%7D%7D%0Aactiveusers-RAW%3D%7B%7Bformatnum%3A0%7CR%7D%7D%0Aadmins%3D%7B%7Bformatnum%3A1%7D%7D%0Aadmins-RAW%3D%7B%7Bformatnum%3A1%7CR%7D%7D%0AEND-WIKIDICT-PINNED-STATISTICS-FORMAT-V1"
+}

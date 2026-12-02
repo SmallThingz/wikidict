@@ -1,0 +1,119 @@
+{
+  "artifacts": {
+    "01-01.raw.json": {
+      "bytes": 3411,
+      "sha256": "8a9e1b70c80e91788ec29b5bba0962716acad1b1b5594c23cd21eb04cd3424a1"
+    },
+    "01-01.receipt.json": {
+      "bytes": 323,
+      "sha256": "6dc1ee4608aeb526ab9baa87b099d2522f9a00328c5f0df6309784f464d299fd"
+    },
+    "01.request.json": {
+      "bytes": 286,
+      "sha256": "31e5533ca11b3f612dc577634589ad431e9b91d404aa48a5406e41f488bf57b8"
+    },
+    "02-01.raw.json": {
+      "bytes": 320,
+      "sha256": "23af2423fb0b343dd829d462c80359383a207c79ce0ab810ce8bc048584975c5"
+    },
+    "02-01.receipt.json": {
+      "bytes": 322,
+      "sha256": "8b2806b827e1db651b7246a19bae1767410ace17183b8310fc405cf722100c83"
+    },
+    "02.request.json": {
+      "bytes": 1531,
+      "sha256": "87aa46d28ad444e418cba8be2f383b3df74902f72b8655cbddbe992b9bcb4818"
+    },
+    "03-01.raw.json": {
+      "bytes": 3411,
+      "sha256": "2c0a5aba55514c1b18bf7767976e1d79ffa520610e0f22d7ffcc752912fc9684"
+    },
+    "03-01.receipt.json": {
+      "bytes": 323,
+      "sha256": "b7ff209e2a71ab8def8b795b37e2528e2df566db3be76d04760220cd7abe3451"
+    },
+    "03.request.json": {
+      "bytes": 286,
+      "sha256": "31e5533ca11b3f612dc577634589ad431e9b91d404aa48a5406e41f488bf57b8"
+    },
+    "capture-evidence-helper.py": {
+      "bytes": 38439,
+      "sha256": "cc8684fd9d0b8e38d4ccf53730cb0863249b2706132c474a2c5c42c0e738d802"
+    },
+    "capture-producer.py": {
+      "bytes": 13154,
+      "sha256": "805ddd929aee2f994e0c78cd8fb7267b0e0baf1edf9f201985d6521821d1eac8"
+    },
+    "date-numbering-helper.py": {
+      "bytes": 30197,
+      "sha256": "4d1ad71b4bca9e6b74428a87f78b91bcce8060c6d6444ab3eaf4134bff343a5f"
+    },
+    "original-site-info.json": {
+      "bytes": 5806,
+      "sha256": "75dcb24c1f778648290f4e7c4676ad0de30ada53537dff4358189da51582d90c"
+    },
+    "profile-producer.py": {
+      "bytes": 4079,
+      "sha256": "fc1b3ec40040923636607bd24afa3d3effb7e7845ff47d1881fc3a539ae91d0f"
+    },
+    "requested.json": {
+      "bytes": 431,
+      "sha256": "9227d43d8d74040717f1c262394df3278d57c87e4d30e2af0ef4ef4224bdfb20"
+    },
+    "site-statistics-format.json": {
+      "bytes": 634,
+      "sha256": "16f48ced82122d74cb7a97684ee9f9ac328724e1c6270a6d8340de25f3f4c0e6"
+    }
+  },
+  "configuration": {
+    "content_language": "dv",
+    "date": "20261001",
+    "namespace_registry_sha256": "205dc3bcccdc8cb2a040af07ecc995bd809161555c70efe72c00caf855b62d3a",
+    "raw": {
+      "activeusers": "0",
+      "admins": "1",
+      "articles": "253",
+      "edits": "9430",
+      "images": "2",
+      "pages": "1313",
+      "users": "2903"
+    },
+    "site_info_sha256": "75dcb24c1f778648290f4e7c4676ad0de30ada53537dff4358189da51582d90c",
+    "wiki": "dvwiktionary"
+  },
+  "content_language": "dv",
+  "cross_request_configuration_atomicity": false,
+  "date": "20261001",
+  "namespace_registry_sha256": "205dc3bcccdc8cb2a040af07ecc995bd809161555c70efe72c00caf855b62d3a",
+  "original_site_info": {
+    "bytes": 5806,
+    "path": "original-site-info.json",
+    "sha256": "75dcb24c1f778648290f4e7c4676ad0de30ada53537dff4358189da51582d90c"
+  },
+  "output": "site-statistics-format.json",
+  "output_bytes": 634,
+  "output_sha256": "16f48ced82122d74cb7a97684ee9f9ac328724e1c6270a6d8340de25f3f4c0e6",
+  "requests": [
+    {
+      "receipt": "01-01.receipt.json",
+      "request": "01.request.json"
+    },
+    {
+      "receipt": "02-01.receipt.json",
+      "request": "02.request.json"
+    },
+    {
+      "receipt": "03-01.receipt.json",
+      "request": "03.request.json"
+    }
+  ],
+  "retrieved_utc": "2026-12-02T04:19:11.253740+00:00",
+  "schema": "wikidict.site-statistics-format-capture.v1",
+  "server_identity": {
+    "generator": "MediaWiki 1.48.0-wmf.6",
+    "lang": "dv",
+    "wikiid": "dvwiktionary"
+  },
+  "temporal_scope": "current-api-formatting-of-pinned-site-info-counts",
+  "wiki": "dvwiktionary"
+}

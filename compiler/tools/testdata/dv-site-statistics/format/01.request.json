@@ -1,0 +1,11 @@
+{
+  "query": {
+    "action": "query",
+    "format": "json",
+    "formatversion": "2",
+    "maxlag": "5",
+    "meta": "siteinfo",
+    "siprop": "general"
+  },
+  "url": "https://dv.wiktionary.org/w/api.php?action=query&format=json&formatversion=2&meta=siteinfo&siprop=general&maxlag=5"
+}
