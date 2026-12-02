@@ -289,6 +289,9 @@ const State = struct {
     fn switchDictionary(self: *State, heading: []const u8) !void {
         var next_db = try store.Store.open(self.io, self.a, self.db.root, .language, heading);
         errdefer next_db.deinit();
+        try self.adoptDictionary(next_db);
+    }
+    fn adoptDictionary(self: *State, next_db: store.Store) !void {
         const label = try next_db.labelAlloc(self.a);
         errdefer self.a.free(label);
         var next_reading = ReadingState.init(self.a);
@@ -596,6 +599,49 @@ const State = struct {
         return false;
     }
 
+    fn matchesHeading(section: model.Section, fragment: []const u8) bool {
+        return std.mem.eql(u8, fragment, section.anchor) or
+            std.mem.eql(u8, fragment, section.anchor_fallback) or
+            std.mem.eql(u8, fragment, enc.presentation_types.headingContentDestination(section));
+    }
+
+    fn recordHasHeading(self: *State, db: *store.Store, index: usize, fragment: []const u8) !bool {
+        var raw = try db.recordAlloc(self.a, index);
+        defer raw.deinit();
+        var doc = (try self.decodeEntry(&raw)) orelse return false;
+        defer doc.deinit();
+        for (doc.entry.sections) |section| {
+            if (output.foldedSectionVisible(section) and matchesHeading(section, fragment)) return true;
+        }
+        return false;
+    }
+
+    // A source article can be split into multiple language records. Use a sibling
+    // only when its installed language heading and the actual entry anchor both match.
+    fn openLinkedLanguage(self: *State, title: []const u8, fragment: []const u8, local_index: ?usize) !?usize {
+        if (self.reading == null or self.db.heading() == null or self.db.root.len == 0 or
+            fragment.len == 0 or std.mem.eql(u8, fragment, self.db.heading().?)) return null;
+        if (local_index) |local| if (try self.recordHasHeading(self.db, local, fragment)) return null;
+        if (self.library_names.items.len == 0) self.loadLibrary() catch |err| switch (err) {
+            error.FileNotFound => return null,
+            else => return err,
+        };
+        const heading = for (self.library_names.items) |name| {
+            if (std.mem.eql(u8, fragment, name)) break name;
+        } else return null;
+        var sibling = store.Store.open(self.io, self.a, self.db.root, .language, heading) catch |err| switch (err) {
+            error.FileNotFound => return null,
+            else => return err,
+        };
+        var adopted = false;
+        defer if (!adopted) sibling.deinit();
+        const index = (try sibling.find(title)) orelse return null;
+        if (!try self.recordHasHeading(&sibling, index, fragment)) return null;
+        try self.adoptDictionary(sibling);
+        adopted = true;
+        return index;
+    }
+
     fn openBodyLink(self: *State) !void {
         const link = self.body_links.current() orelse return;
         switch (link.action) {
@@ -640,18 +686,41 @@ const State = struct {
         }
         if (link.target.len == 0 and (link.fragment == null or self.count() == 0)) return;
         if (link.target.len > self.query.len) { self.notice = "This link is too long for search."; return; }
-        // No new URL/namespace/# parsing: the exact target uses the maintained store lookup.
-        const index = if (link.target.len == 0) self.recordIndex(self.selected) else
-            (try self.db.find(link.target)) orelse {
-                self.notice = "Linked entry is not installed in this dictionary."; return;
-            };
-        var pending: @TypeOf(self.pending_heading) = if (link.fragment) |fragment|
-            .{ .record = index, .fragment = try self.a.dupe(u8, fragment) } else null;
+        // Switching dictionaries clears the old body-link arena.
+        const original = try self.a.dupe(u8, link.target);
+        defer self.a.free(original);
+        var target: []const u8 = original;
+        var fragment = link.fragment;
+        var local = if (target.len == 0) self.recordIndex(self.selected) else try self.db.find(target);
+        // For a legacy combined target, keep an installed literal title authoritative.
+        // A split is usable only if its destination heading actually exists.
+        const legacy = fragment == null and local == null;
+        if (legacy) {
+            if (std.mem.indexOfScalar(u8, target, '#')) |separator| {
+                fragment = target[separator + 1 ..];
+                target = target[0..separator];
+                if (fragment.?.len != 0) {
+                    local = if (target.len != 0) try self.db.find(target) else if (self.count() != 0) self.recordIndex(self.selected) else null;
+                }
+            }
+        }
+        var pending: @TypeOf(self.pending_heading) = if (fragment) |value|
+            .{ .record = 0, .fragment = try self.a.dupe(u8, value) } else null;
         defer if (pending) |owned| self.a.free(owned.fragment);
-        const same_entry = pending != null and self.count() != 0 and index == self.recordIndex(self.selected);
+        const sibling = if (target.len > 0 and pending != null)
+            try self.openLinkedLanguage(target, pending.?.fragment, local)
+        else null;
+        const index = sibling orelse local orelse {
+            self.notice = "Linked entry is not installed in this dictionary."; return;
+        };
+        if (legacy and sibling == null and !try self.recordHasHeading(self.db, index, pending.?.fragment)) {
+            self.notice = "Linked entry is not installed in this dictionary."; return;
+        }
+        if (pending) |*owned| owned.record = index;
+        const same_entry = sibling == null and pending != null and self.count() != 0 and index == self.recordIndex(self.selected);
         if (!same_entry) {
-            @memcpy(self.query[0..link.target.len], link.target);
-            self.len = link.target.len;
+            @memcpy(self.query[0..target.len], target);
+            self.len = target.len;
             self.cursor = self.len;
             try self.changed();
             if (self.folded_search) {
@@ -1306,9 +1375,7 @@ const State = struct {
                         } else {
                             for (self.section_indices.items, 0..) |source_index, visible_index| {
                                 const section = doc.entry.sections[source_index];
-                                if (std.mem.eql(u8, pending.fragment, section.anchor) or
-                                    std.mem.eql(u8, pending.fragment, section.anchor_fallback) or
-                                    std.mem.eql(u8, pending.fragment, enc.presentation_types.headingContentDestination(section))) {
+                                if (matchesHeading(section, pending.fragment)) {
                                     self.section = visible_index;
                                     self.jump_section = true;
                                     break;
@@ -4119,4 +4186,56 @@ test "GV symbol terminal groups keep adjacent equal targets independently select
     try std.testing.expect(!state.body_links_open);
     try state.prepare(63);
     try std.testing.expect(std.mem.indexOf(u8, state.text, "installed target") != null);
+}
+
+test "TUI Manx English definition link opens the installed Gaelg heading" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const f = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(f, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const manifest = try std.fs.path.join(f, &.{ root, store.catalog.manifest_filename });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = manifest, .data = "heading\nEnglish\nGaelg\nListed\n" });
+    const manx = @embedFile("testdata/manx-heading-link/gv.dpr");
+    for ([_][]const u8{ "English", "Gaelg", "Listed" }, [_][]const u8{ "en", "gv", "xx" },
+        [_][]const u8{ @embedFile("testdata/manx-heading-link/en.dpr"), manx, manx }) |name, code, payload_bytes| {
+        const meta = try enc.blob_format.buildLanguageMetadataAlloc(f, code, name);
+        const bytes = try enc.blob_format.buildAlloc(f, .language, meta, &.{.{ .title = "my", .payload = payload_bytes }});
+        const path = try store.pathAlloc(f, root, .language, name);
+        try std.Io.Dir.cwd().createDirPath(io, std.fs.path.dirname(path).?);
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = bytes });
+    }
+    var db = try store.Store.open(io, a, root, .language, "English");
+    defer db.deinit();
+    var reading = ReadingState.init(a);
+    defer reading.deinit();
+    var state: State = .{ .io = io, .a = a, .db = &db, .label = "English", .reading = &reading,
+        .theme = .terminal, .color = false, .details = true, .screen = .{ .cols = 80, .rows = 30 } };
+    defer state.deinit();
+    try state.insert("my");
+    try state.openSelected();
+    try state.prepare(51);
+    const index = (try db.find("my")).?;
+    try std.testing.expect(try state.openLinkedLanguage("my", "Baarle", index) == null);
+    try std.testing.expect(try state.openLinkedLanguage("my", "Listed", index) == null);
+    try std.testing.expect(try state.openLinkedLanguage("absent", "Gaelg", null) == null);
+    try std.testing.expectEqualStrings("English", db.heading().?);
+    if (state.body_links.items.items.len == 0) {
+        try HeadingFragmentTest.key(&state, ']');
+        try state.prepare(51);
+    }
+    try std.testing.expectEqual(@as(usize, 2), state.body_links.items.items.len);
+    try std.testing.expectEqualStrings("my#Gaelg", state.body_links.items.items[0].target);
+    try std.testing.expect(state.body_links.items.items[0].fragment == null);
+    try std.testing.expectEqualStrings("aym", state.body_links.items.items[1].target);
+    try std.testing.expect(state.body_links.items.items[1].fragment == null);
+    try HeadingFragmentTest.follow(&state, 0, 51);
+    try std.testing.expectEqualStrings("Gaelg", db.heading().?);
+    try std.testing.expectEqualStrings("my", try db.titleAt(state.recordIndex(state.selected)));
+    try std.testing.expectEqual(@as(usize, 0), state.section);
+    try std.testing.expectEqualStrings("", state.notice);
+    try std.testing.expect(std.mem.indexOf(u8, state.text, "aym") == null);
 }
