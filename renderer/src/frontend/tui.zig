@@ -3972,6 +3972,8 @@ test "terminal form activation uses TI physical homepage and keyboard edition co
 }
 
 const GvSymbolActionsTest = struct {
+    const notice = "[grouped link hit regions unavailable; preserving semantic text and targets]\n";
+
     fn spans(a: std.mem.Allocator, symbol: []const u8, letters: []const u8, marker: []const u8, grouped: bool, adjacent: bool) ![]model.Span {
         var result: std.ArrayList(model.Span) = .empty;
         try result.append(a, .{ .text = marker });
@@ -4025,12 +4027,11 @@ test "GV symbol terminal groups keep one action per authenticated solar and eart
         try std.testing.expect(std.mem.indexOf(u8, cli.written(), fixture.text) != null);
         var old_cli: std.Io.Writer.Allocating = .init(a);
         try output.entryTextWithDetails(&old_cli.writer, split, false, true);
-        // The terminal explains grouped hit regions once, before the first
-        // marker. All bytes of the original CLI rendering otherwise survive.
-        const marker_at = std.mem.indexOf(u8, old_cli.written(), fixture.marker) orelse return error.TestUnexpectedResult;
-        const notice = "[grouped link hit regions unavailable; preserving semantic text and targets]\n";
+        const body_line = try std.mem.concat(a, u8, &.{ "\n    ", fixture.marker, fixture.text, "\n" });
+        const line_at = std.mem.indexOf(u8, old_cli.written(), body_line) orelse return error.TestUnexpectedResult;
+        const line_start = line_at + 1;
         const expected_cli = try std.mem.concat(a, u8, &.{
-            old_cli.written()[0..marker_at], notice, old_cli.written()[marker_at..],
+            old_cli.written()[0..line_start], GvSymbolActionsTest.notice, old_cli.written()[line_start..],
         });
         try std.testing.expectEqualStrings(expected_cli, cli.written());
 
@@ -4089,6 +4090,8 @@ test "GV symbol terminal groups keep adjacent equal targets independently select
     try state.insert("☉");
     try state.openSelected();
     try state.prepare(63);
+    const grouped_line = "\n" ++ GvSymbolActionsTest.notice ++ "    M_☉M_☉L_☉\n";
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, state.text, grouped_line));
     try std.testing.expectEqual(@as(usize, 3), state.body_links.items.items.len);
     const panel: term.Event = .{ .key = .text, .bytes = .{ 'l', 0, 0, 0 }, .len = 1 };
     try std.testing.expect(try state.key(panel));
