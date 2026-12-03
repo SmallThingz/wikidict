@@ -446,6 +446,49 @@ pub fn observeEsperantoVerb(a: std.mem.Allocator, title: []const u8, raw: []cons
     });
 }
 
+pub const cornish_adjective_calls = "{{=kw=}}\n{{-adj-}}\n{{pn}}\n";
+
+fn cornishAdjectiveField(value: []const u8) bool {
+    if (manxLinkField(value, "", "") == null) return false;
+    for (value) |byte| if (byte < 0x20 or byte == 0x7f) return false;
+    return true;
+}
+
+fn cornishAdjectiveLink(r: *VerbRegion) bool {
+    if (!std.mem.startsWith(u8, r.raw, "[[")) return false;
+    const end = std.mem.indexOf(u8, r.raw, "]]") orelse return false;
+    if (!cornishAdjectiveField(r.raw[2..end])) return false;
+    const link = r.raw[0 .. end + 2];
+    return r.both(link, link);
+}
+
+// This complete-page proof uses the regional cursor without its permission to
+// skip earlier owners. The caller authenticates the four physical providers.
+pub fn observeCornishAdjective(a: std.mem.Allocator, title: []const u8, raw: []const u8,
+    returned: anytype, prepared: anytype, scope: anytype) ![]const Located
+{
+    if (!observedPage(returned, prepared, scope) or !cornishAdjectiveField(title) or
+        !std.mem.startsWith(u8, raw, cornish_adjective_calls) or scope.page_wiki_openings.len != 1 or
+        scope.page_wiki_all_openings.len != 2) return &.{};
+    const root = scope.page_wiki_openings[0];
+    const banner = "__NOEDITSECTION__[[Ronney:Cornish]]\n";
+    const page = prepared.bytes;
+    if (root != banner.len or root > page.len or scope.page_wiki_all_openings[0] != root or
+        !std.mem.startsWith(u8, page, banner)) return &.{};
+    var all = scope.page_wiki_all_openings;
+    var r = openNounRegion(VerbRole.kw.bit() | VerbRole.pn.bit(), title, raw, returned, prepared, scope,
+        .{ .heading = "kw", .source = raw }, .{ .heading = "Cornish", .source = page[root..] }, root, &all) orelse return &.{};
+    const child = "===Marennym===";
+    if (!r.authenticatedHeading("{{-adj-}}\n", child ++ "\n")) return &.{};
+    const child_at = r.at() - child.len - 1;
+    if (!r.pn() or !r.both("\n# ", "\n# ") or
+        !cornishAdjectiveLink(&r) or !r.both(", ", ", ") or
+        !cornishAdjectiveLink(&r) or !r.both("; ", "; ") or
+        !cornishAdjectiveLink(&r) or r.raw.len != 0 or r.output.len != 0 or all.len != 0) return &.{};
+    return try a.dupe(Located, &.{.{ .language = .kw, .parent = root, .start = child_at,
+        .end = child_at + child.len, .part = .adjective, .required_copy_end = r.at() }});
+}
+
 pub const esperanto_adjective_calls = "{{=eo=}}\n{{-adj-}}\n";
 
 fn manxLinkField(line: []const u8, prefix: []const u8, suffix: []const u8) ?[]const u8 {
@@ -953,8 +996,12 @@ const VerbRegion = struct {
         return true;
     }
     fn heading(self: *VerbRegion, role: VerbRole, call: []const u8, label: []const u8) bool {
-        return role.allows(self.roles) and self.both(call, "__NOEDITSECTION__\n") and
-            self.opening() and consume(&self.output, label);
+        return role.allows(self.roles) and self.authenticatedHeading(call, label);
+    }
+    // The caller supplies either an authenticated role bit or a separate dated
+    // capability. Existing regional callers retain their exact role checks.
+    fn authenticatedHeading(self: *VerbRegion, call: []const u8, label: []const u8) bool {
+        return self.both(call, "__NOEDITSECTION__\n") and self.opening() and consume(&self.output, label);
     }
     fn pn(self: *VerbRegion) bool {
         return VerbRole.pn.allows(self.roles) and self.both("{{pn}}", "'''") and
@@ -1071,6 +1118,15 @@ pub fn regionalNounPrefix(raw: []const u8, page: []const u8) bool {
 }
 
 
+fn regionalBanner(lang: Language) ?[]const u8 {
+    return switch (lang) {
+        .gl => "__NOEDITSECTION__[[Ronney:Galeeshish|*]][[Ronney:Galeeshish]]\n",
+        inline .ca, .af, .pt, .es, .ga, .gd, .de, .kw, .la => |v| comptime "__NOEDITSECTION__[[Ronney:" ++ v.label() ++ "]]\n",
+        inline .br, .cs, .sk, .cy, .en, .fr, .nl, .it => |v| comptime "__NOEDITSECTION__[[Category:" ++ v.label() ++ "]]\n",
+        else => return null,
+    };
+}
+
 // The normal partitioner has already selected both owners. Certify the noun within
 // that exact raw/returned region; no search for matching glosses in peer records.
 fn openNounRegion(mask: u64, title: []const u8, whole_raw: []const u8, returned: anytype, prepared: anytype,
@@ -1082,12 +1138,7 @@ fn openNounRegion(mask: u64, title: []const u8, whole_raw: []const u8, returned:
     if (!role.allows(mask) or !std.mem.eql(u8, dst.heading, lang.label())) return null;
     const page = prepared.bytes;
     if (!within(whole_raw, src.source) or !within(page, dst.source) or root > page.len or dst.source.ptr != page[root..].ptr) return null;
-    const banner = switch (lang) {
-        .gl => "__NOEDITSECTION__[[Ronney:Galeeshish|*]][[Ronney:Galeeshish]]\n",
-        inline .ca, .af, .pt, .es, .ga, .gd, .de, .kw, .la => |v| comptime "__NOEDITSECTION__[[Ronney:" ++ v.label() ++ "]]\n",
-        inline .br, .cs, .sk, .cy, .en, .fr, .nl, .it => |v| comptime "__NOEDITSECTION__[[Category:" ++ v.label() ++ "]]\n",
-        else => return null,
-    };
+    const banner = regionalBanner(lang) orelse return null;
     if (!std.mem.endsWith(u8,page[0..root],banner)) return null;
     const banner_at = root - banner.len;
     if (banner_at != 0 and page[banner_at-1] != '\n') return null;
@@ -1149,23 +1200,77 @@ pub fn regionProperNoun(mask: u64, title: []const u8, whole_raw: []const u8, ret
         .required_copy_end = end, .part = .proper_noun };
 }
 
+// This end has been paired with the next independently resolved declaration
+// by the ordinary partitioner. Its category belongs before the peer's H2.
+pub const LiteralNounEnd = union(enum) {
+    page,
+    peer: struct { lang: Language, raw: []const u8, rendered: []const u8, root: usize },
+
+    fn matches(self: LiteralNounEnd, r: *VerbRegion, whole_raw: []const u8) bool {
+        switch (self) {
+            .page => return r.raw.len == 0 and r.output.len == 0 and r.all.*.len == 0 and
+                r.raw.ptr == whole_raw[whole_raw.len..].ptr and r.at() == r.page.len,
+            .peer => |peer| {
+                if (!std.mem.eql(u8, r.raw, "\n\n") or r.raw[2..].ptr != peer.raw.ptr or
+                    !within(whole_raw, peer.raw) or !within(r.page, peer.rendered) or
+                    peer.root > r.page.len or peer.rendered.ptr != r.page[peer.root..].ptr or
+                    r.all.*.len == 0 or r.all.*[0] != peer.root) return false;
+                const banner = regionalBanner(peer.lang) orelse return false;
+                if (!consume(&r.output, "\n\n") or !consume(&r.output, banner) or
+                    r.output.len != 0 or r.at() != peer.root) return false;
+                var raw = peer.raw;
+                var out = peer.rendered;
+                return consume(&raw, "{{=") and consume(&raw, @tagName(peer.lang)) and consume(&raw, "=}}\n") and
+                    consume(&out, "==") and consume(&out, peer.lang.label()) and consume(&out, "==\n");
+            },
+        }
+    }
+};
+
+fn cleanLiteralField(field: []const u8) bool {
+    for (field) |byte| if (byte < 0x20 or byte == 0x7f) return false;
+    return true;
+}
+
 pub fn regionPluralNoun(mask: u64, title: []const u8, whole_raw: []const u8, returned: anytype, prepared: anytype,
     scope: anytype, src: anytype, dst: anytype, root: usize, next_heading: ?[]const u8) ?Located
+{
+    return regionPluralNounWithLiteral(mask, title, whole_raw, returned, prepared, scope, src, dst, root, next_heading, null);
+}
+
+pub fn regionPluralNounWithLiteral(mask: u64, title: []const u8, whole_raw: []const u8, returned: anytype, prepared: anytype,
+    scope: anytype, src: anytype, dst: anytype, root: usize, next_heading: ?[]const u8, literal_end: ?LiteralNounEnd) ?Located
 {
     var all = scope.page_wiki_all_openings;
     var r = openNounRegion(mask, title, whole_raw, returned, prepared, scope, src, dst, root, &all) orelse return null;
     const lang = std.meta.stringToEnum(Language, src.heading) orelse return null;
     switch (lang) { .de, .kw, .la => return null, else => {} }
-    if (std.mem.startsWith(u8,r.raw,"{{-etym-}}\n")) {
+    const has_etymology = std.mem.startsWith(u8, r.raw, "{{-etym-}}\n");
+    var literal_prelude = !has_etymology;
+    if (has_etymology) {
         if (!r.heading(.etym,"{{-etym-}}\n","===Bun-Ocklaght===\n") or !copiedContextLine(&r,false)) return null;
     }
     if (std.mem.startsWith(u8,r.raw,"{{-phon-}}\n")) {
-        if (!r.heading(.phon,"{{-phon-}}\n","===Coraaghey===\n") or !copiedContextLine(&r,true)) return null;
+        if (!r.heading(.phon, "{{-phon-}}\n", "===Coraaghey===\n")) return null;
+        if (literal_end != null) {
+            const lf = std.mem.indexOfScalar(u8, r.raw, '\n') orelse return null;
+            const line = r.raw[0..lf];
+            literal_prelude = literal_prelude and line.len > "* IPA: //".len and
+                std.mem.endsWith(u8, line, "/") and cleanLiteralField(line);
+        }
+        if (!copiedContextLine(&r, true)) return null;
     }
     const heading="===Ennymockle===";
     if (!r.heading(.noun,"{{-noun-}}\n",heading ++ "\n")) return null;
     const child=r.at()-heading.len-1;
-    if (!r.pn() or !VerbRole.p.allows(mask)) return null;
+    const literal = std.mem.startsWith(u8, r.raw, "'''");
+    if (literal and (literal_end == null or !literal_prelude or (lang != .it and lang != .es and lang != .pt))) return null;
+    if (!VerbRole.p.allows(mask)) return null;
+    if (literal) {
+        if (!cleanLiteralField(title) or !r.both("'''", "'''") or !r.both(title, title) or
+            !r.both("'''", "'''") or
+            (!std.mem.startsWith(u8, r.raw, " {{m}}") and !std.mem.startsWith(u8, r.raw, " {{f}}"))) return null;
+    } else if (!r.pn()) return null;
     if (std.mem.startsWith(u8,r.raw," {{m}}")) {
         if (!VerbRole.m.allows(mask) or !r.both(" {{m}}"," ''fir.''")) return null;
     } else if (std.mem.startsWith(u8,r.raw," {{f}}")) {
@@ -1177,7 +1282,20 @@ pub fn regionPluralNoun(mask: u64, title: []const u8, whole_raw: []const u8, ret
     const eol=std.mem.indexOfScalar(u8,r.raw,'\n') orelse return null;
     const plural=manxLinkField(r.raw[0..eol]," ({{p}}: '''[[","]]''')") orelse return null;
     if (!r.both(" ({{p}}: '''[["," (''ylrey'': '''[[") or !r.both(plural,plural) or
-        !r.both("]]''')","]]''')") or !r.senses(false)) return null;
+        !r.both("]]''')","]]''')")) return null;
+    if (literal) {
+        if (!cleanLiteralField(plural)) return null;
+        if (!std.mem.startsWith(u8, r.raw, "\n# [[")) return null;
+        const line_end = std.mem.indexOfScalarPos(u8, r.raw, 1, '\n') orelse r.raw.len;
+        const line = r.raw[0..line_end];
+        const target = manxLinkField(line, "\n# [[", "]]") orelse return null;
+        if (!cleanLiteralField(target) or !r.both(line, line)) return null;
+        const end = r.at();
+        if (!literal_end.?.matches(&r, whole_raw)) return null;
+        return .{ .parent = root, .language = lang, .start = child, .end = child + heading.len,
+            .required_copy_end = end, .part = .noun };
+    }
+    if (!r.senses(false)) return null;
     if (std.mem.startsWith(u8,r.raw,"\n{{-syn-}}\n")) {
         if (!r.both("\n","\n") or !r.heading(.syn,"{{-syn-}}\n","====Co-Cheayllagh====\n")) return null;
         while (true) {
@@ -2177,6 +2295,137 @@ test "Welsh masculine noun marker binds its own provider and both copied definit
     try std.testing.expect(regionPluralNoun(roles, "aderyn", raw, changed, changed, other_scope, src, other_dst, parent, null) == null);
 }
 
+test "Manx literal noun projection binds the Portuguese and Spanish casa proofs to different copies" {
+    const Input = struct {
+        bytes: []const u8, unknown: bool = false, lost_missing_range: bool = false,
+        ranges: []const u8 = "", literal_curly_ranges: []const u8 = "",
+        generated_links: []const u8 = "", generated_source: ?[]const u8 = null,
+    };
+    const Scope = struct {
+        page_html_source: ?[]const u8, page_wiki_scope_complete: bool,
+        page_wiki_openings: []const usize, page_wiki_all_openings: []const usize,
+    };
+    const Section = struct { heading: []const u8, source: []const u8 };
+    const Copy = struct { page_start: usize, owner_start: usize, len: usize };
+    const raw: []const u8 =
+        \\{{=it=}}
+        \\{{-phon-}}
+        \\* IPA: /'kaza/
+        \\{{-noun-}}
+        \\'''casa''' {{f}} ({{p}}: '''[[case]]''')
+        \\# [[thie]]
+        \\
+        \\{{=la=}}
+        \\{{-noun-}}
+        \\'''casa''' {{f}} ({{p}}: '''[[casae]]''')
+        \\# [[bwaane]]
+        \\
+        \\{{=pt=}}
+        \\{{-phon-}}
+        \\* IPA: /ˈkazə/
+        \\{{-noun-}}
+        \\'''casa''' {{f}} ({{p}}: '''[[casas]]''')
+        \\# [[thie]]
+        \\
+        \\{{=es=}}
+        \\{{-phon-}}
+        \\* IPA: /'kasa/
+        \\{{-noun-}}
+        \\'''casa''' {{f}} ({{p}}: '''[[casas]]''')
+        \\# [[thie]]
+    ;
+    const page: []const u8 =
+        \\__NOEDITSECTION__[[Category:Iddaalish]]
+        \\==Iddaalish==
+        \\__NOEDITSECTION__
+        \\===Coraaghey===
+        \\* IPA: /'kaza/
+        \\__NOEDITSECTION__
+        \\===Ennymockle===
+        \\'''casa''' ''bwo.'' (''ylrey'': '''[[case]]''')
+        \\# [[thie]]
+        \\
+        \\__NOEDITSECTION__[[Ronney:Ladjyn]]
+        \\==Ladjyn==
+        \\__NOEDITSECTION__
+        \\===Ennymockle===
+        \\'''casa''' ''bwo.'' (''ylrey'': '''[[casae]]''')
+        \\# [[bwaane]]
+        \\
+        \\__NOEDITSECTION__[[Ronney:Portiugish]]
+        \\==Portiugish==
+        \\__NOEDITSECTION__
+        \\===Coraaghey===
+        \\* IPA: /ˈkazə/
+        \\__NOEDITSECTION__
+        \\===Ennymockle===
+        \\'''casa''' ''bwo.'' (''ylrey'': '''[[casas]]''')
+        \\# [[thie]]
+        \\
+        \\__NOEDITSECTION__[[Ronney:Spaainish]]
+        \\==Spaainish==
+        \\__NOEDITSECTION__
+        \\===Coraaghey===
+        \\* IPA: /'kasa/
+        \\__NOEDITSECTION__
+        \\===Ennymockle===
+        \\'''casa''' ''bwo.'' (''ylrey'': '''[[casas]]''')
+        \\# [[thie]]
+    ;
+    const roots = [_]usize{ 40, 233, 381, 581 };
+    const openings = [_]usize{ 40, 72, 121, 233, 262, 381, 414, 465, 581, 613, 662 };
+    const raw_starts = [_]usize{ 0, 99, 175, 277 };
+    const scope = Scope{ .page_html_source = page, .page_wiki_scope_complete = true,
+        .page_wiki_openings = &roots, .page_wiki_all_openings = &openings };
+    const input = Input{ .bytes = page };
+    const mask = VerbRole.pt.bit() | VerbRole.es.bit() | VerbRole.noun.bit() | VerbRole.phon.bit() |
+        VerbRole.f.bit() | VerbRole.p.bit();
+    const next: LiteralNounEnd = .{ .peer = .{ .lang = .es, .raw = raw[raw_starts[3]..],
+        .rendered = page[roots[3]..], .root = roots[3] } };
+    const a = std.testing.allocator;
+    const ends = [_]usize{541, page.len };
+    for ([_]Language{ .pt, .es }, 0..) |lang, i| {
+        const pos = i + 2;
+        const raw_end = if (i == 0) raw_starts[3] else raw.len;
+        const rendered_end = if (i == 0) roots[3] else page.len;
+        const src = Section{ .heading = @tagName(lang), .source = raw[raw_starts[pos]..raw_end] };
+        const dst = Section{ .heading = lang.label(), .source = page[roots[pos]..rendered_end] };
+        if (i == 0) {
+            // Lose only the next peer's observed root, with both byte streams and all other headings intact.
+            var no_peer = scope;
+            no_peer.page_wiki_openings = roots[0..3];
+            var surviving: [openings.len - 1]usize = undefined;
+            var count: usize = 0;
+            for (openings) |offset| {
+                if (offset == roots[3]) continue;
+                surviving[count] = offset;
+                count += 1;
+            }
+            try std.testing.expectEqual(surviving.len, count);
+            no_peer.page_wiki_all_openings = &surviving;
+            try std.testing.expect(regionPluralNounWithLiteral(mask, "casa", raw, input, input, no_peer,
+                src, dst, roots[pos], Language.es.label(), next) == null);
+        }
+        const proof = regionPluralNounWithLiteral(mask, "casa", raw, input, input, scope, src, dst, roots[pos],
+            if (i == 0) Language.es.label() else null, if (i == 0) next else .page) orelse return error.MissingLiteralNoun;
+        try std.testing.expectEqual(ends[i], proof.required_copy_end.?);
+        const local = Input{ .bytes = page[roots[pos]..ends[i]] };
+        const full = Copy{ .page_start = roots[pos], .owner_start = 0, .len = local.bytes.len };
+        const ok = try project(a, &.{proof}, @tagName(lang), lang.name(), page, local, &[_]Copy{full});
+        defer a.free(ok);
+        try std.testing.expectEqual(@as(usize, 1), ok.len);
+        const other = 1 - i;
+        const swapped = Copy{ .page_start = roots[other + 2], .owner_start = 0, .len = ends[other] - roots[other + 2] };
+        var short = full;
+        short.len -= 1;
+        for ([_][]const Copy{ &.{swapped}, &.{short}, &.{ full, full } }) |copies| {
+            const denied = try project(a, &.{proof}, @tagName(lang), lang.name(), page, local, copies);
+            defer a.free(denied);
+            try std.testing.expectEqual(@as(usize, 0), denied.len);
+        }
+    }
+}
+
 test "Irish masculine noun marker ends its copied definition before the sibling adjective" {
     const Input = struct {
         bytes: []const u8,
@@ -2218,3 +2467,80 @@ test "Irish masculine noun marker ends its copied definition before the sibling 
     const wrong_dst = .{ .heading = dst.heading, .source = @as([]const u8, changed[root..]) };
     try std.testing.expect(regionPluralNoun(roles, "Manannach", raw, wrong, wrong, wrong_scope, src, wrong_dst, root, null) == null);
 }
+
+test "dated Cornish adjective cursor rejects foreign observations and incomplete owner copies" {
+    const Text = struct {
+        bytes: []const u8, unknown: bool = false, lost_missing_range: bool = false,
+        ranges: []const u8 = "", literal_curly_ranges: []const u8 = "",
+        generated_links: []const u8 = "", generated_source: ?[]const u8 = null,
+    };
+    const Scope = struct {
+        page_html_source: ?[]const u8, page_wiki_scope_complete: bool = true,
+        page_wiki_openings: []const usize, page_wiki_all_openings: []const usize,
+    };
+    const Copy = struct { page_start: usize, owner_start: usize, len: usize };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    const raw = "{{=kw=}}\n{{-adj-}}\n{{pn}}\n# [[alpha, beta]], [[gamma; delta]]; [[epsilon]]";
+    const page = "__NOEDITSECTION__[[Ronney:Cornish]]\n==Cornish==\n__NOEDITSECTION__\n===Marennym===\n'''longer-title'''\n# [[alpha, beta]], [[gamma; delta]]; [[epsilon]]";
+    const root = std.mem.indexOf(u8, page, "==Cornish==").?;
+    const child = std.mem.indexOf(u8, page, "===Marennym===").?;
+    const good = Text{ .bytes = page };
+    const scope = Scope{ .page_html_source = page, .page_wiki_openings = &.{root}, .page_wiki_all_openings = &.{ root, child } };
+    const found = try observeCornishAdjective(a, "longer-title", raw, good, good, scope);
+    try std.testing.expectEqual(@as(usize, 1), found.len);
+    try std.testing.expectEqual(Part.adjective, found[0].part.?);
+    try std.testing.expectEqual(page.len, found[0].required_copy_end.?);
+    for ([_]Text{
+        .{ .bytes = page, .ranges = "x" }, .{ .bytes = page, .literal_curly_ranges = "x" },
+        .{ .bytes = page, .generated_links = "x" }, .{ .bytes = page, .generated_source = page },
+        .{ .bytes = page, .unknown = true }, .{ .bytes = page, .lost_missing_range = true },
+    }) |tainted| {
+        try std.testing.expect((try observeCornishAdjective(a, "longer-title", raw, tainted, good, scope)).len == 0);
+        try std.testing.expect((try observeCornishAdjective(a, "longer-title", raw, good, tainted, scope)).len == 0);
+    }
+    var bad = scope; bad.page_html_source = try a.dupe(u8, page);
+    try std.testing.expect((try observeCornishAdjective(a, "longer-title", raw, good, good, bad)).len == 0);
+    bad = scope; bad.page_wiki_scope_complete = false;
+    try std.testing.expect((try observeCornishAdjective(a, "longer-title", raw, good, good, bad)).len == 0);
+    bad = scope; bad.page_wiki_openings = &.{ root, child };
+    try std.testing.expect((try observeCornishAdjective(a, "longer-title", raw, good, good, bad)).len == 0);
+    bad = scope; bad.page_wiki_all_openings = &.{ root, child, page.len };
+    try std.testing.expect((try observeCornishAdjective(a, "longer-title", raw, good, good, bad)).len == 0);
+    bad = scope; bad.page_wiki_all_openings = &.{root};
+    try std.testing.expect((try observeCornishAdjective(a, "longer-title", raw, good, good, bad)).len == 0);
+    bad = scope; bad.page_wiki_all_openings = &.{ root, child + 1 };
+    try std.testing.expect((try observeCornishAdjective(a, "longer-title", raw, good, good, bad)).len == 0);
+    const altered = try std.mem.replaceOwned(u8, a, page, "[[epsilon]]", "[[other]]");
+    try std.testing.expect((try observeCornishAdjective(a, "longer-title", raw, .{ .bytes = altered, .unknown = false, .lost_missing_range = false, .ranges = "", .literal_curly_ranges = "", .generated_links = "", .generated_source = @as(?[]const u8, null) }, good, scope)).len == 0);
+    const full = Copy{ .page_start = root, .owner_start = 0, .len = page.len - root };
+    const local = Text{ .bytes = page[root..] };
+    const owned = try project(a, found, "kw", "Cornish", page, local, &[_]Copy{full});
+    try std.testing.expectEqual(@as(usize, 1), owned.len);
+    try std.testing.expectEqual(child - root + 3, owned[0].child_title);
+    try std.testing.expect((try project(a, found, "cy", "Welsh", page, local, &[_]Copy{full})).len == 0);
+    try std.testing.expect((try project(a, found, "kw", "Welsh", page, local, &[_]Copy{full})).len == 0);
+    try std.testing.expect((try project(a, found, "kw", "Cornish", page, local, &[_]Copy{ full, full })).len == 0);
+    var shortened = full; shortened.len -= 1;
+    try std.testing.expect((try project(a, found, "kw", "Cornish", page, local, &[_]Copy{shortened})).len == 0);
+    shortened.len = child + "===Marennym===".len - root;
+    try std.testing.expect((try project(a, found, "kw", "Cornish", page, local, &[_]Copy{shortened})).len == 0);
+    const changed = try a.dupe(u8, local.bytes); changed[changed.len - 1] = '!';
+    try std.testing.expect((try project(a, found, "kw", "Cornish", page, Text{ .bytes = changed }, &[_]Copy{full})).len == 0);
+    try std.testing.expect((try project(a, found, "kw", "Cornish", page, Text{ .bytes = local.bytes, .unknown = true }, &[_]Copy{full})).len == 0);
+    for ([_][2][]const u8{
+        .{ "; [[epsilon]]", ", [[epsilon]]" }, .{ "]], [[gamma", "]] [[gamma" },
+        .{ "[[epsilon]]", "[[epsilon|display]]" }, .{ "[[epsilon]]", "[[]]" },
+        .{ "[[epsilon]]", "[[ epsilon]]" }, .{ "[[epsilon]]", "[[x\ty]]" },
+        .{ "[[epsilon]]", "[[x\x01y]]" }, .{ "[[epsilon]]", "[[x\x7fy]]" },
+    }) |edit| {
+        const source = try std.mem.replaceOwned(u8, a, raw, edit[0], edit[1]);
+        const returned = try std.mem.replaceOwned(u8, a, page, edit[0], edit[1]);
+        var seen = scope; seen.page_html_source = returned;
+        const input = Text{ .bytes = returned };
+        try std.testing.expect((try observeCornishAdjective(a, "longer-title", source, input, input, seen)).len == 0);
+    }
+    for ([_][]const u8{ "", " longer-title", "longer-title ", "x\ty", "x\x01y", "x\x7fy" }) |title|
+        try std.testing.expect((try observeCornishAdjective(a, title, raw, good, good, scope)).len == 0);
+}
+

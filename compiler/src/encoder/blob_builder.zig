@@ -121,6 +121,7 @@ pub const LanguageCodes = struct {
     manx_german_verb_namespace: ?[32]u8 = null,
     manx_esperanto_verb_namespace: ?[32]u8 = null,
     manx_welsh_adjective_namespace: ?[32]u8 = null,
+    manx_cornish_adjective_namespace: ?[32]u8 = null,
     manx_esperanto_adjective_namespace: ?[32]u8 = null,
     manx_basque_noun_namespace: ?[32]u8 = null,
     manx_french_heading_namespace: ?[32]u8 = null,
@@ -7062,6 +7063,22 @@ pub const ManxVerbRole = manx_headings.VerbRole;
 pub const ManxZazaForm = manx_headings.ZazaNounForm;
 pub const ManxLinkedNounOwner = manx_headings.LinkedNounOwner;
 
+fn regionalManxOwner(codes: LanguageCodes, authored: language_source.Section, rendered: language_source.Section,
+    repeated: std.EnumSet(ManxVerbRole)) ?ManxVerbRole
+{
+    const code = equalsSectionDeclaration(authored) orelse return null;
+    const role = std.meta.stringToEnum(ManxVerbRole, code) orelse return null;
+    const lang = role.language() orelse return null;
+    const owner = resolveSection(codes, authored) orelse return null;
+    if (repeated.contains(role) or authored.hyphen_marker or codes.isLanguageBoundary(code) or
+        !std.mem.eql(u8, owner.code, code) or !std.mem.eql(u8, owner.heading, lang.name()) or
+        !std.mem.eql(u8, rendered.heading, lang.label())) return null;
+    if (boundaryLanguage(codes, rendered)) |visible| {
+        if (!std.mem.eql(u8, visible.code, code) or !std.mem.eql(u8, visible.heading, owner.heading)) return null;
+    }
+    return role;
+}
+
 fn manxHeadingScopeMatches(a: std.mem.Allocator, codes: LanguageCodes, selected: ?[32]u8, raw: ?[]const u8) !bool {
     return std.mem.startsWith(u8, raw orelse return false, "{{=") and
         try manxHeadingNamespaceMatches(a, codes, selected);
@@ -7368,6 +7385,7 @@ fn processMain(
     const german_declaration = if (raw_source) |raw| manx_headings.germanVerbDeclaration(title, raw) else null;
     const esperanto_verb = if (raw_source) |raw| std.mem.startsWith(u8, raw, manx_headings.esperanto_verb_calls) else false;
     const welsh_adjective = if (raw_source) |raw| std.mem.startsWith(u8, raw, manx_headings.welsh_adjective_calls) else false;
+    const cornish_adjective = if (raw_source) |raw| std.mem.startsWith(u8, raw, manx_headings.cornish_adjective_calls) else false;
     const esperanto_adjective = if (raw_source) |raw| std.mem.startsWith(u8, raw, manx_headings.esperanto_adjective_calls) else false;
     const vietnamese_etymology = if (raw_source) |raw| std.mem.startsWith(u8, raw, manx_headings.vietnamese_etymology_calls) else false;
     const vietnamese_noun = if (raw_source) |raw| std.mem.startsWith(u8, raw, "{{=vi=}}\n{{-noun-}}\n{{pn}}\n") else false;
@@ -7395,6 +7413,7 @@ fn processMain(
         else if (german_declaration != null) codes.manx_german_verb_namespace
         else if (esperanto_verb) codes.manx_esperanto_verb_namespace
         else if (welsh_adjective) codes.manx_welsh_adjective_namespace
+        else if (cornish_adjective) codes.manx_cornish_adjective_namespace
         else if (esperanto_adjective) codes.manx_esperanto_adjective_namespace
         else if (vietnamese_etymology) codes.manx_vietnamese_etymology_namespace
         else if (vietnamese_noun) codes.manx_vietnamese_noun_namespace
@@ -7406,8 +7425,10 @@ fn processMain(
         raw_source != null and std.mem.indexOf(u8, raw_source.?, "\n{{-pron-}}\n{{pn}}\n# ") != null and
         manx_headings.regionalNounPrefix(raw_source.?, source) and
         try manxHeadingNamespaceMatches(page_allocator, codes, codes.manx_verb_namespace);
+    const literal_plural_candidate = codes.manx_regional_nouns and raw_source != null and
+        std.mem.startsWith(u8, raw_source.?, "{{=") and std.mem.indexOf(u8, raw_source.?, "{{-noun-}}\n'''") != null;
     const regional_plural_candidate = codes.manx_regional_nouns and ManxVerbRole.noun.allows(codes.manx_verb_roles) and
-        raw_source != null and std.mem.indexOf(u8,raw_source.?,"{{-noun-}}\n{{pn}}") != null and
+        raw_source != null and (literal_plural_candidate or std.mem.indexOf(u8, raw_source.?, "{{-noun-}}\n{{pn}}") != null) and
         manx_headings.regionalNounPrefix(raw_source.?,source) and
         try manxHeadingNamespaceMatches(page_allocator,codes,codes.manx_verb_namespace);
     const regional_proper_candidate = ManxVerbRole.propn.allows(codes.manx_verb_roles) and raw_source != null and
@@ -7854,6 +7875,27 @@ fn processMain(
             if (SourceHeadword.offset(source, rendered.source) != proof.parent or
                 rendered.source.len != source.len - proof.parent) break :welsh &.{};
             break :welsh try heading_arena.allocator().dupe(manx_headings.Located, &.{proof});
+        } else if (cornish_adjective) cornish_adjective_role: {
+            if (!raw_aligned or raw_count_before_coalescing != 1 or raw_sections.items.len != 1 or
+                page_sections.items.len != 1 or fallbacks.expansion_error or
+                (missing_phase != null and missing_phase.?.occurrences().len != 0)) break :cornish_adjective_role &.{};
+            const identifies_support = codes.source_static_support_fn orelse break :cornish_adjective_role &.{};
+            if (!identifies_support(codes.ctx, "adj")) break :cornish_adjective_role &.{};
+            const authored = raw_sections.items[0];
+            const rendered = page_sections.items[0];
+            const owner = resolveSection(codes, authored) orelse break :cornish_adjective_role &.{};
+            const visible = boundaryLanguage(codes, rendered) orelse break :cornish_adjective_role &.{};
+            if (authored.hyphen_marker or !std.mem.eql(u8, equalsSectionDeclaration(authored) orelse break :cornish_adjective_role &.{}, "kw") or
+                authored.source.ptr != raw_source.?.ptr or authored.source.len != raw_source.?.len or
+                rawTemplateNameIsWeakAlias(codes, authored, owner) or
+                !std.mem.eql(u8, owner.code, "kw") or !std.mem.eql(u8, owner.heading, "Cornish") or
+                !std.mem.eql(u8, visible.code, owner.code) or !std.mem.eql(u8, visible.heading, owner.heading) or
+                !std.mem.eql(u8, rendered.heading, "Cornish")) break :cornish_adjective_role &.{};
+            const found = try manx_headings.observeCornishAdjective(heading_arena.allocator(), title, raw_source.?,
+                raw_missing, source_missing, heading_observation);
+            if (found.len != 1 or SourceHeadword.offset(source, rendered.source) != found[0].parent or
+                rendered.source.len != source.len - found[0].parent) break :cornish_adjective_role &.{};
+            break :cornish_adjective_role found;
         } else if (paired_adjectives) paired: {
             if (!raw_aligned or raw_count_before_coalescing != 2 or raw_sections.items.len != 2 or
                 page_sections.items.len != 2) break :paired &.{};
@@ -7943,24 +7985,27 @@ fn processMain(
         var nouns: std.ArrayList(manx_headings.Located) = .empty;
         const allocator = heading_arena.allocator();
         for (raw_sections.items, page_sections.items, openings, 0..) |authored, rendered, opening, i| {
-            const code = equalsSectionDeclaration(authored) orelse continue;
-            const role = std.meta.stringToEnum(ManxVerbRole, code) orelse continue;
-            const lang = role.language() orelse continue;
-            const owner = resolveSection(codes, authored) orelse continue;
-            if (repeated.contains(role) or authored.hyphen_marker or codes.isLanguageBoundary(code) or
-                !std.mem.eql(u8, owner.code, code) or !std.mem.eql(u8, owner.heading, lang.name()) or
-                !std.mem.eql(u8, rendered.heading, lang.label())) continue;
-            if (boundaryLanguage(codes, rendered)) |visible| {
-                if (!std.mem.eql(u8, visible.code, code) or !std.mem.eql(u8, visible.heading, owner.heading)) continue;
-            }
+            const role = regionalManxOwner(codes, authored, rendered, repeated) orelse continue;
             const next_heading = if (i + 1 < openings.len) page_sections.items[i + 1].heading else null;
             if (regional_pronoun_candidate) {
                 if (manx_headings.regionPronoun(codes.manx_verb_roles, title, raw_source.?, raw_missing, source_missing,
                     heading_observation, authored, rendered, opening, next_heading)) |pronoun| try nouns.append(allocator, pronoun);
             }
             if (regional_plural_candidate) {
-                if (manx_headings.regionPluralNoun(codes.manx_verb_roles, title, raw_source.?, raw_missing, source_missing,
-                    heading_observation, authored, rendered, opening, next_heading)) |noun| try nouns.append(allocator, noun);
+                const literal_end: ?manx_headings.LiteralNounEnd = bound: {
+                    if (!literal_plural_candidate or (role != .it and role != .pt and role != .es) or
+                        std.mem.indexOf(u8, authored.source, "{{-noun-}}\n'''") == null) break :bound null;
+                    if (i + 1 == openings.len) break :bound .page;
+                    const peer_raw = raw_sections.items[i + 1];
+                    const peer = page_sections.items[i + 1];
+                    const next_role = regionalManxOwner(codes, peer_raw, peer, repeated) orelse break :bound null;
+                    if (!next_role.allows(codes.manx_verb_roles)) break :bound null;
+                    break :bound .{ .peer = .{ .lang = next_role.language().?, .raw = peer_raw.source,
+                        .rendered = peer.source, .root = openings[i + 1] } };
+                };
+                if (manx_headings.regionPluralNounWithLiteral(codes.manx_verb_roles, title, raw_source.?, raw_missing,
+                    source_missing, heading_observation, authored, rendered, opening, next_heading, literal_end)) |noun|
+                    try nouns.append(allocator, noun);
             }
             if (regional_proper_candidate) {
                 if (manx_headings.regionProperNoun(codes.manx_verb_roles, title, raw_source.?, raw_missing, source_missing,

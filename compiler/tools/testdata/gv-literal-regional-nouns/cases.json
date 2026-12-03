@@ -1,0 +1,174 @@
+[
+  {
+    "title": "albero",
+    "raw": "{{=it=}}\n{{-phon-}}\n* IPA: /'albero/\n{{-noun-}}\n'''albero''' {{m}} ({{p}}: '''[[alberi]]''')\n# [[billey]]",
+    "returned_sha256": "a0751c426344fa51429dae4b21b2b663bee694422f79658fe98eea7772fbefee",
+    "owners": [
+      {
+        "code": "it",
+        "heading": "Italian",
+        "section": 2,
+        "baseline": "11c7fc5feb919f6615cf31441f4a03879432445c85d1db69f7f74bc757525f5c"
+      }
+    ]
+  },
+  {
+    "title": "casa",
+    "raw": "{{=it=}}\n{{-phon-}}\n* IPA: /'kaza/\n{{-noun-}}\n'''casa''' {{f}} ({{p}}: '''[[case]]''')\n# [[thie]]\n\n{{=la=}}\n{{-noun-}}\n'''casa''' {{f}} ({{p}}: '''[[casae]]''')\n# [[bwaane]]\n\n{{=pt=}}\n{{-phon-}}\n* IPA: /ˈkazə/\n{{-noun-}}\n'''casa''' {{f}} ({{p}}: '''[[casas]]''')\n# [[thie]]\n\n{{=es=}}\n{{-phon-}}\n* IPA: /'kasa/\n{{-noun-}}\n'''casa''' {{f}} ({{p}}: '''[[casas]]''')\n# [[thie]]",
+    "returned_sha256": "597219c22740d7f28568daa403252736663f31ddbadb62bb7e885bfe8d606bdd",
+    "owners": [
+      {
+        "code": "it",
+        "heading": "Italian",
+        "section": 2,
+        "baseline": "a7a882192440b2df6e77dfb6e795116ff6c93b728d1c3e5659be863b40e35dbd"
+      },
+      {
+        "code": "la",
+        "heading": "Latin",
+        "section": null,
+        "baseline": "e9cec36924cfeecb63bcf4f504df0747d0a4551c9d1b0f1a64cf1a2bb93391dc"
+      },
+      {
+        "code": "pt",
+        "heading": "Portuguese",
+        "section": 2,
+        "baseline": "0ad9707c75b60b0552af30b9b855b2e259a6d965be82fea092386120b02357de"
+      },
+      {
+        "code": "es",
+        "heading": "Spanish",
+        "section": 2,
+        "baseline": "4638b6bf342c12c2a043664cfe415af700e8ff46123a2873c3cef5394a9fcf04"
+      }
+    ]
+  },
+  {
+    "title": "fiore",
+    "raw": "{{=it=}}\n{{-noun-}}\n'''fiore''' {{m}} ({{p}}: '''[[fiori]]''')\n# [[blaa]]",
+    "returned_sha256": "0b8deeab376c3fed5850031dd58b1bee190369a2c76c96df658e3666e188e4ba",
+    "owners": [
+      {
+        "code": "it",
+        "heading": "Italian",
+        "section": 1,
+        "baseline": "2a62bf8b2d7ded886e566b3c557cc00108a6d0a656e38c3d5bd551f6a660ec90"
+      }
+    ]
+  },
+  {
+    "title": "fiume",
+    "raw": "{{=it=}}\n{{-noun-}}\n'''fiume''' {{m}} ({{p}}: '''[[fiumi]]''')\n# [[awin]]",
+    "returned_sha256": "ccaf0c42cd2e1580117186edaa34d66fd5c8ced2e2d7a0a7e0daabe5d76a517f",
+    "owners": [
+      {
+        "code": "it",
+        "heading": "Italian",
+        "section": 1,
+        "baseline": "fa9b367998455fcc2e7edad917bfab1b764667087f4e3dffa9ed9a306cc01b7c"
+      }
+    ]
+  },
+  {
+    "title": "isola",
+    "raw": "{{=it=}}\n{{-phon-}}\n* IPA: /'izola/\n{{-noun-}}\n'''isola''' {{f}} ({{p}}: '''[[isole]]''')\n# [[ellan]]",
+    "returned_sha256": "6029ee056ede010846809ec5013d7b606df4a0ed200a9220b0a54c61f0b7ce2a",
+    "owners": [
+      {
+        "code": "it",
+        "heading": "Italian",
+        "section": 2,
+        "baseline": "f18b7163d4b2ec7df1a8edfe32fbbb3af6262d0050bb3b96b3f6ba8a01986ce6"
+      }
+    ]
+  },
+  {
+    "title": "lua",
+    "raw": "{{=pt=}}\n{{-phon-}}\n* IPA: /ˈlu.a/\n{{-noun-}}\n'''luna''' {{f}} ({{p}}: '''[[luas]]''')\n# [[eayst]]",
+    "returned_sha256": "e53f9f015fbc547bba211a91634f98d9f06d13441037bdad4c944edf743f9ec4",
+    "owners": [
+      {
+        "code": "pt",
+        "heading": "Portuguese",
+        "section": null,
+        "baseline": "c8066ca7314bddea13999b5c23eb78dd7263ac1cbf017008e0f5da72dc11ea3a"
+      }
+    ]
+  },
+  {
+    "title": "luna",
+    "raw": "{{=it=}}\n{{-phon-}}\n* IPA: /'luna/\n{{-noun-}}\n'''luna''' {{f}} ({{p}}: '''[[lune]]''')\n# [[eayst]]\n\n{{=la=}}\n{{-noun-}}\n'''lūna''' {{f}} (''gienneydagh'': '''[[lunae|lūnae]]''')\n# [[eayst]]\n\n{{=es=}}\n{{-phon-}}\n* IPA: /'luna/\n{{-noun-}}\n'''luna''' {{f}} ({{p}}: '''[[lunas]]''')\n# [[eayst]]",
+    "returned_sha256": "22048cbe159b6c253473a8baf1f48e5c9e75e9bf57bbe3de149c2d5765c49c1a",
+    "owners": [
+      {
+        "code": "it",
+        "heading": "Italian",
+        "section": 2,
+        "baseline": "425affa16b8959d534a064c26993a4f8522de3776993d942dcc568794cd6d0f4"
+      },
+      {
+        "code": "la",
+        "heading": "Latin",
+        "section": null,
+        "baseline": "d8c350753f9e6c4ff0f3317d1bb0bcc4e3c28e54216aed9d7653b068c5a58353"
+      },
+      {
+        "code": "es",
+        "heading": "Spanish",
+        "section": 2,
+        "baseline": "b28b723d4cf061419bfb60da79d0ddfdf7bd232db461ed903d15bcba69766f42"
+      }
+    ]
+  },
+  {
+    "title": "ponte",
+    "raw": "{{=it=}}\n{{-noun-}}\n'''ponte''' {{m}} ({{p}}: '''[[ponti]]''')\n# [[droghad]]\n\n{{=pt=}}\n{{-noun-}}\n'''ponte''' {{f}} ({{p}}: '''[[pontes]]''')\n# [[droghad]]",
+    "returned_sha256": "f00d650063341dcf84ab5552d14159b646356f8fba3b5cfec3a0a93b7be36c45",
+    "owners": [
+      {
+        "code": "it",
+        "heading": "Italian",
+        "section": 1,
+        "baseline": "f549d9ea69cfc0381a9c8956370e165ec86d8f63df29ef6493718eb7645f62f5"
+      },
+      {
+        "code": "pt",
+        "heading": "Portuguese",
+        "section": 1,
+        "baseline": "4c4c68b55caa561a2ed407cf89ce079cdab6d5c6977b11236e55574cd3a8dbdd"
+      }
+    ]
+  },
+  {
+    "title": "spiaggia",
+    "raw": "{{=it=}}\n{{-noun-}}\n'''spiaggia''' {{f}} ({{p}}: '''[[spiagge]]''')\n# [[traie]]",
+    "returned_sha256": "b732b2f81ddc5b023beed624347d480c6502be4e98f0b90770d2ee321614161f",
+    "owners": [
+      {
+        "code": "it",
+        "heading": "Italian",
+        "section": 1,
+        "baseline": "1a5667c04a25cc2238e6010ce4c15fc589df076911ad683a7ee2326b235ee2db"
+      }
+    ]
+  },
+  {
+    "title": "stella",
+    "raw": "{{=it=}}\n{{-phon-}}\n* IPA: /'stella/\n{{-noun-}}\n'''stella''' {{f}} ({{p}}: '''[[stelle]]''')\n# [[rollage]]\n\n{{=la=}}\n{{-noun-}}\n'''stēlla''' {{f}} (''gienneydagh'': '''[[stellae|stēllae]]''')\n# [[rollage]]",
+    "returned_sha256": "c1964eb92b79712fad9cba90d5812666f364285ee491293706705aec8dda14ac",
+    "owners": [
+      {
+        "code": "it",
+        "heading": "Italian",
+        "section": 2,
+        "baseline": "3d9ceab5beee65cd49d0c02747ee73c56b571503c316355f06ffea1b57468835"
+      },
+      {
+        "code": "la",
+        "heading": "Latin",
+        "section": null,
+        "baseline": "c68c38d64c791f67576aaccac3202125b5af2bfa55cee1da97972609321faa3c"
+      }
+    ]
+  }
+]

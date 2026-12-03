@@ -1,0 +1,104 @@
+[
+  {
+    "title": "bitw",
+    "raw": "{{=cy=}}\n{{-adj-}}\n{{pn}}\n# [[feer]] [[beg|veg]]\n{{-syn-}}\n# [[mân]]\n{{-ant-}}\n# [[anferth]]",
+    "page": 2141,
+    "revision": 5864,
+    "owners": [
+      "cy"
+    ]
+  },
+  {
+    "title": "cath",
+    "raw": "{{-cy-}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[cathod]]''')\n# [[kayt]]\n\n{{=kw=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[cathes]]''')\n# [[kayt]]\n=== Lettraghey elley ===\n# [[kath]]",
+    "page": 2149,
+    "revision": 12963,
+    "owners": [
+      "cy",
+      "kw"
+    ]
+  },
+  {
+    "title": "klein",
+    "raw": "{{=de=}}\n{{-phon-}}\n* IPA: /klaɪn/\n{{-adj-}}\n{{pn}}\n# [[beg]]\n\n{{=nl=}}\n{{-phon-}}\n* (''Yn Çheer Injil'') IPA: /klɛin/\n* (''Yn Velg'') IPA: /klɛːn/\n{{-adj-}}\n{{pn}}\n# [[beg]]",
+    "page": 2472,
+    "revision": 13098,
+    "owners": [
+      "de",
+      "nl"
+    ]
+  },
+  {
+    "title": "granda",
+    "raw": "{{=eo=}}\n{{-adj-}}\n{{pn}} ({{p}}: '''[[grandaj]]''')\n# [[mooar]]\n{{-ant-}}\n* [[malgranda]]",
+    "page": 3210,
+    "revision": 13060,
+    "owners": [
+      "eo"
+    ]
+  },
+  {
+    "title": "malgranda",
+    "raw": "{{=eo=}}\n{{-adj-}}\n{{pn}} ({{p}}: '''[[malgrandaj]]''')\n# [[beg]]\n{{-ant-}}\n* [[granda]]",
+    "page": 3211,
+    "revision": 13122,
+    "owners": [
+      "eo"
+    ]
+  },
+  {
+    "title": "Manannach",
+    "raw": "{{=ga=}}\n{{-noun-}}\n{{pn}} {{fir}} ({{p}}: '''[[Manannaigh]]''')\n# [[Manninagh]]\n{{-adj-}}\n{{pn}}\n# [[Manninagh]]",
+    "page": 2123,
+    "revision": 13459,
+    "owners": [
+      "ga"
+    ]
+  },
+  {
+    "title": "noir",
+    "raw": "{{=fr=}}\n{{-phon-}}\n* IPA: /nwaʁ/\n{{-adj-}}\n{{pn}} {{m}} ({{f}}: '''[[noire]]'''; {{p}}: '''[[noirs]]''' ({{m}}), '''[[noires]]''' ({{f}}))\n# [[doo]]\n{{-noun-}}\n{{pn}} {{m}} ({{f}}: '''[[noire]]'''; {{p}}: '''[[noirs]]''' ({{m}}), '''[[noires]]''' ({{f}}))\n# [[fer gorrym]]/[[ben ghorrym]]",
+    "page": 3111,
+    "revision": 13153,
+    "owners": [
+      "fr"
+    ]
+  },
+  {
+    "title": "bleu",
+    "raw": "{{=fr=}}\n{{-phon-}}\n* IPA: /blø/\n{{-adj-}}\n{{pn}} {{m}} ({{f}}: '''[[bleue]]'''; {{p}}: '''[[bleus]]''' ({{m}}), '''[[bleues]]''' ({{f}}))\n# [[gorrym]]",
+    "page": 3112,
+    "revision": 12933,
+    "owners": [
+      "fr"
+    ]
+  },
+  {
+    "title": "English",
+    "raw": "{{=en=}}\n{{-phon-}}\n* IPA: /ˈiŋ.ɡlɪʃ/\n{{-propn-}}\n{{pn}}\n# [[Baarle]]\n# [[Sostnagh]]\n{{-adj-}}\n{{pn}}\n# [[Baarlagh]]\n# [[Sostnagh]]",
+    "page": 1953,
+    "revision": 12855,
+    "owners": [
+      "en"
+    ]
+  },
+  {
+    "title": "Manx",
+    "raw": "{{=en=}}\n{{-phon-}}\n* IPA: /mæŋks/\n{{-propn-}}\n{{pn}}\n# [[Gaelg]]\n# [[kayt Manninagh]]\n{{-adj-}}\n{{pn}}\n# [[Manninagh]]\n# [[Gaelgagh]]\n\n{{=de=}}\n{{-propn-}}\n{{pn}}\n# [[Gaelg]]",
+    "page": 1942,
+    "revision": 12875,
+    "owners": [
+      "de",
+      "en"
+    ]
+  },
+  {
+    "title": "sugra",
+    "raw": "{{=kw=}}\n{{-noun-}}\n{{pn}} {{m}}\n# [[shugyr]]\n{{-verb-}}\n{{pn}}\n# [[cur]] [[shugyr]] [[er]]",
+    "page": 2551,
+    "revision": 13224,
+    "owners": [
+      "kw"
+    ]
+  }
+]
