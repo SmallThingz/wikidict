@@ -828,6 +828,41 @@ fn isLiteralDefaultSort(line: []const u8) bool {
     return true;
 }
 
+pub const literal_french_pronunciation = "==Frangish==\n\n===Coraaghey===\n";
+
+// These labels are written in the article. The caller supplies the dated French
+// provider vocabulary; no template call or general language alias is inferred.
+pub fn observeLiteralFrenchNoun(a: std.mem.Allocator, title: []const u8, original: []const u8,
+    returned: anytype, prepared: anytype, observed: anytype) ![]const Located
+{
+    const page = prepared.bytes;
+    if (!observedPage(returned, prepared, observed) or !std.mem.eql(u8, original, page) or
+        !std.mem.startsWith(u8, page, literal_french_pronunciation) or
+        std.mem.indexOfAny(u8, page, "{}<>\r") != null) return &.{};
+    var lines = std.mem.splitScalar(u8, page[literal_french_pronunciation.len..], '\n');
+    const ipa = lines.next() orelse return &.{};
+    if (!std.mem.startsWith(u8, ipa, "* IPA: /") or !std.mem.endsWith(u8, ipa, "/") or
+        ipa.len <= "* IPA: //".len or (lines.next() orelse return &.{}).len != 0) return &.{};
+    const noun = lines.next() orelse return &.{};
+    if (!headingAt(noun, 3, Part.noun.label())) return &.{};
+    var headword = lines.next() orelse return &.{};
+    if (title.len == 0 or !consume(&headword, "'''") or !consume(&headword, title) or
+        !consume(&headword, "''' ") or headword.len == 0) return &.{};
+    var senses: usize = 0;
+    while (lines.next()) |line| {
+        if (!std.mem.startsWith(u8, line, "# ") or std.mem.trim(u8, line[2..], " \t").len == 0) return &.{};
+        senses += 1;
+    }
+    const pos = @intFromPtr(noun.ptr) - @intFromPtr(page.ptr);
+    const root = "==Frangish==";
+    if (senses == 0 or !std.mem.eql(usize, observed.page_wiki_openings, &.{0}) or
+        !std.mem.eql(usize, observed.page_wiki_all_openings, &.{ 0, root.len + 2, pos })) return &.{};
+    return try a.dupe(Located, &.{
+        .{ .language = .fr, .parent = 0, .start = 0, .end = root.len, .part = null },
+        .{ .language = .fr, .parent = 0, .start = pos, .end = pos + noun.len, .part = .noun, .copy_through_body = true },
+    });
+}
+
 pub fn observeFrenchPronunciationEntry(a: std.mem.Allocator, title: []const u8, original: []const u8, returned: anytype,
     prepared: anytype, observed: anytype) ![]const Located
 {

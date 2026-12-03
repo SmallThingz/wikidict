@@ -7054,11 +7054,15 @@ const manx_headings = @import("manx_heading_roles.zig");
 pub const ManxLinkedNounOwner = manx_headings.LinkedNounOwner;
 
 fn manxHeadingScopeMatches(a: std.mem.Allocator, codes: LanguageCodes, selected: ?[32]u8, raw: ?[]const u8) !bool {
+    return std.mem.startsWith(u8, raw orelse return false, "{{=") and
+        try manxHeadingNamespaceMatches(a, codes, selected);
+}
+
+fn manxHeadingNamespaceMatches(a: std.mem.Allocator, codes: LanguageCodes, selected: ?[32]u8) !bool {
     const digest = selected orelse return false;
     const ns = codes.namespace_catalog orelse return false;
     const switches = codes.behavior_switches orelse return false;
-    if (!std.mem.eql(u8, &digest, &ns.source_sha256) or !std.mem.eql(u8, &digest, &switches.namespace_sha256) or
-        !std.mem.startsWith(u8, raw orelse return false, "{{=")) return false;
+    if (!std.mem.eql(u8, &digest, &ns.source_sha256) or !std.mem.eql(u8, &digest, &switches.namespace_sha256)) return false;
     return (try switches.matchAt(a, "__NOEDITSECTION__", 0)) == "__NOEDITSECTION__".len;
 }
 
@@ -7378,7 +7382,9 @@ fn processMain(
         else if (vietnamese_noun) codes.manx_vietnamese_noun_namespace
         else if (basque_noun) codes.manx_basque_noun_namespace
         else codes.manx_heading_namespace;
-    const manx_heading_candidate = try manxHeadingScopeMatches(page_allocator, codes, selected_heading_namespace,
+    const literal_french = if (raw_source) |raw| std.mem.startsWith(u8, raw, manx_headings.literal_french_pronunciation) and
+        try manxHeadingNamespaceMatches(page_allocator, codes, codes.manx_french_heading_namespace) else false;
+    const manx_heading_candidate = literal_french or try manxHeadingScopeMatches(page_allocator, codes, selected_heading_namespace,
         if (prefaced_noun) |noun| noun.declaration else if (german_declaration) |declaration| declaration else raw_source);
     const latin_preposition = codes.manx_latin_preposition_namespace != null and raw_source != null and
         std.mem.indexOf(u8, raw_source.?, "\n" ++ manx_headings.latin_preposition_calls) != null and
@@ -7723,6 +7729,15 @@ fn processMain(
                 raw_missing, source_missing, heading_observation);
         }
         else if (paired_nouns) try manx_headings.observePairedNouns(heading_arena.allocator(), title, raw_source.?, raw_missing, source_missing, heading_observation)
+        else if (literal_french) literal: {
+            if (!raw_aligned or raw_count_before_coalescing != 1 or page_sections.items.len != 1 or
+                !std.mem.eql(u8, raw_sections.items[0].heading, manx_headings.Language.fr.label()) or
+                !std.mem.eql(u8, page_sections.items[0].heading, raw_sections.items[0].heading) or
+                !std.mem.eql(u8, page_sections.items[0].source, source) or
+                codes.isLanguageBoundary(raw_sections.items[0].heading)) break :literal &.{};
+            break :literal try manx_headings.observeLiteralFrenchNoun(heading_arena.allocator(), title, raw_source.?,
+                raw_missing, source_missing, heading_observation);
+        }
         else if (french_entry) try manx_headings.observeFrenchPronunciationEntry(heading_arena.allocator(), title, raw_source.?, raw_missing, source_missing, heading_observation)
         else if (single_noun_owner) |lang| scoped_noun: {
             if (raw_count_before_coalescing != 1 or raw_sections.items.len != 1 or page_sections.items.len != 1) break :scoped_noun &.{};
@@ -7913,6 +7928,12 @@ fn processMain(
             if (std.mem.eql(u8, owner.code, @tagName(h.language)) and std.mem.eql(u8, owner.heading, h.language.name())) resolved = owner;
         }
         if (resolved == null) resolved = resolveSection(codes, section);
+        if (resolved == null and literal_french and manx_observed.len != 0) {
+            if (codes.resolve("fr")) |owner| {
+                if (std.mem.eql(u8, owner.code, "fr") and std.mem.eql(u8, owner.heading, manx_headings.Language.fr.name()))
+                    resolved = owner;
+            }
+        }
         if (resolved == null and codes.manx_polish_place_namespace != null and raw_aligned and
             page_sections.items.len == 1 and !raw_conflicts.present and !sections.mixed_levels and
             std.mem.eql(u8, section.heading, "Polynnish") and std.mem.eql(u8, raw_sections.items[index].heading, section.heading))
