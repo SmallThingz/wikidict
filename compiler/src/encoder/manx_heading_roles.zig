@@ -108,12 +108,18 @@ pub fn observeLinkedNoun(comptime lang: Language, a: std.mem.Allocator, title: [
 {
     const calls = comptime "{{=" ++ @tagName(lang) ++ "=}}\n{{-noun-}}\n{{pn}}\n";
     if (!std.mem.startsWith(u8, raw, calls)) return &.{};
-    const gloss = raw[calls.len..];
+    return observeLinkedNounGloss(lang, a, title, raw[calls.len..], returned, prepared, observed);
+}
+
+fn observeLinkedNounGloss(comptime lang: Language, a: std.mem.Allocator, title: []const u8, gloss: []const u8,
+    returned: anytype, prepared: anytype, observed: anytype) ![]const Located
+{
     const single_link = gloss.len > "# [[]]".len and std.mem.startsWith(u8, gloss, "# [[") and
         std.mem.endsWith(u8, gloss, "]]") and std.mem.indexOfAny(u8, gloss[4 .. gloss.len - 2], "[]|#\r\n<>{}") == null;
     if (!single_link and (lang != .vi or !vietnameseLinkedDefinitions(gloss))) return &.{};
 
     const category = comptime switch (lang) {
+        .en => "__NOEDITSECTION__[[Category:Baarle]]\n",
         .eu => "__NOEDITSECTION__[[Category:Bascish]]\n",
         .vi => "__NOEDITSECTION__[[Ronney:Vietnamish]]\n",
         else => @compileError("Missing indexed single-link noun banner"),
@@ -134,7 +140,7 @@ pub fn observeLinkedNoun(comptime lang: Language, a: std.mem.Allocator, title: [
         !std.mem.eql(usize, observed.page_wiki_all_openings, &.{root_at, noun_at})) return &.{};
     return try a.dupe(Located, &.{
         .{ .language = lang, .parent = root_at, .start = root_at, .end = root_at + root_heading.len, .part = null },
-        .{ .language = lang, .parent = root_at, .start = noun_at, .end = noun_at + child.len, .part = .noun },
+        .{ .language = lang, .parent = root_at, .start = noun_at, .end = noun_at + child.len, .part = .noun, .copy_through_body = lang == .en },
     });
 }
 
@@ -652,9 +658,30 @@ pub const tamil_noun_calls = "{{=ta=}}\n{{-noun-}}\n";
 pub fn observeTamilNoun(a: std.mem.Allocator, title: []const u8, raw: []const u8,
     returned: anytype, prepared: anytype, observed: anytype) ![]const Located
 {
-    if (!observedPage(returned, prepared, observed) or !std.mem.startsWith(u8, raw, tamil_noun_calls) or
-        manxLinkField(title, "", "") == null) return &.{};
-    var lines = std.mem.splitScalar(u8, raw[tamil_noun_calls.len..], '\n');
+    if (!std.mem.startsWith(u8, raw, tamil_noun_calls)) return &.{};
+    return observeTamilNounBody(a, title, raw[tamil_noun_calls.len..], returned, prepared, observed);
+}
+
+// The declaration loader has authenticated the first physical call and its target.
+// Keep the rest of the authored article in its original byte domain.
+pub fn observeRedirectNoun(a: std.mem.Allocator, title: []const u8, declaration: []const u8, raw: []const u8,
+    returned: anytype, prepared: anytype, observed: anytype) ![]const Located
+{
+    if (manxLinkField(title, "", "") == null) return &.{};
+    const lf = std.mem.indexOfScalar(u8, raw, '\n') orelse return &.{};
+    var rest = raw[lf..];
+    if (!consume(&rest, "\n{{-noun-}}\n")) return &.{};
+    if (std.mem.eql(u8, declaration, "{{=ta=}}")) return observeTamilNounBody(a, title, rest, returned, prepared, observed);
+    if (!std.mem.eql(u8, declaration, "{{=en=}}") or !consume(&rest, "{{pn}}\n") or
+        manxLinkField(rest, "# [[", "]]") == null) return &.{};
+    return observeLinkedNounGloss(.en, a, title, rest, returned, prepared, observed);
+}
+
+fn observeTamilNounBody(a: std.mem.Allocator, title: []const u8, body: []const u8,
+    returned: anytype, prepared: anytype, observed: anytype) ![]const Located
+{
+    if (!observedPage(returned, prepared, observed) or manxLinkField(title, "", "") == null) return &.{};
+    var lines = std.mem.splitScalar(u8, body, '\n');
     const plural = manxLinkField(lines.next() orelse return &.{}, "{{pn}} ({{p}}: '''[[", "]]''')") orelse return &.{};
     const sense = lines.next() orelse return &.{};
     if (manxLinkField(sense, "# [[", "]]") == null or lines.next() != null) return &.{};

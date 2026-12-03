@@ -1,0 +1,83 @@
+[
+  {
+    "name": "en",
+    "line": "511523\t199\tClowan:en\t\t1961\t13402\t2017-11-08T20:13:09Z\tYiFeiBot\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t187",
+    "ordinal": 118,
+    "page": 1961,
+    "revision": 13402,
+    "body": "Baarle<noinclude>\n[[cs:Šablona:en]]\n[[en:Template:en]]\n[[ik:Template:en]]\n[[nds:Vörlaag:en]]\n[[nn:Mal:en]]\n[[sk:Šablóna:en]]\n[[th:แม่แบบ:en]]\n[[za:模板:en]]\n</noinclude>",
+    "encoded": "Baarle&lt;noinclude&gt;\n[[cs:Šablona:en]]\n[[en:Template:en]]\n[[ik:Template:en]]\n[[nds:Vörlaag:en]]\n[[nn:Mal:en]]\n[[sk:Šablóna:en]]\n[[th:แม่แบบ:en]]\n[[za:模板:en]]\n&lt;/noinclude&gt;"
+  },
+  {
+    "name": "p",
+    "line": "512270\t9\tClowan:p\t\t1962\t5352\t2008-11-01T11:58:52Z\tMacTire02\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t9",
+    "ordinal": 119,
+    "page": 1962,
+    "revision": 5352,
+    "body": "''ylrey''",
+    "encoded": "''ylrey''"
+  },
+  {
+    "name": "=en=",
+    "line": "534878\t143\tClowan:=en=\t\t1999\t5788\t2009-11-20T00:09:43Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t119",
+    "ordinal": 156,
+    "page": 1999,
+    "revision": 5788,
+    "body": "__NOEDITSECTION__<includeonly>[[Category:{{en}}]]</includeonly>\n=={{en}}==<noinclude>[[Ronney:Clowanyn|en]]</noinclude>",
+    "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Category:{{en}}]]&lt;/includeonly&gt;\n=={{en}}==&lt;noinclude&gt;[[Ronney:Clowanyn|en]]&lt;/noinclude&gt;"
+  },
+  {
+    "name": "-noun-",
+    "line": "569074\t96\tClowan:-noun-\t\t2046\t6670\t2010-09-02T19:34:46Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t84",
+    "ordinal": 203,
+    "page": 2046,
+    "revision": 6670,
+    "body": "__NOEDITSECTION__\n===Ennymockle===<noinclude>\n\n[[Ronney:Clowanyn|noun]]\n</noinclude>",
+    "encoded": "__NOEDITSECTION__\n===Ennymockle===&lt;noinclude&gt;\n\n[[Ronney:Clowanyn|noun]]\n&lt;/noinclude&gt;"
+  },
+  {
+    "name": "pn",
+    "line": "638867\t18\tClowan:pn\t\t2148\t4913\t2007-01-14T06:17:59Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t18",
+    "ordinal": 305,
+    "page": 2148,
+    "revision": 4913,
+    "body": "'''{{PAGENAME}}'''",
+    "encoded": "'''{{PAGENAME}}'''"
+  },
+  {
+    "name": "-en-",
+    "line": "1514573\t25\tClowan:-en-\tClowan:=en=\t2388\t5789\t2009-11-20T00:09:43Z\tTigershrike\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t25",
+    "ordinal": 508,
+    "page": 2388,
+    "revision": 5789,
+    "body": "#REDIRECT [[Clowan:=en=]]",
+    "encoded": "#REDIRECT [[Clowan:=en=]]"
+  },
+  {
+    "name": "=ta=",
+    "line": "1751935\t144\tClowan:=ta=\t\t2715\t13388\t2017-07-20T10:44:16Z\tJAnDbot\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t120",
+    "ordinal": 790,
+    "page": 2715,
+    "revision": 13388,
+    "body": "__NOEDITSECTION__<includeonly>[[Ronney:{{ta}}]]</includeonly>\n=={{ta}}==<noinclude>\n[[Ronney:Clowanyn|ta]]\n\n</noinclude>",
+    "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Ronney:{{ta}}]]&lt;/includeonly&gt;\n=={{ta}}==&lt;noinclude&gt;\n[[Ronney:Clowanyn|ta]]\n\n&lt;/noinclude&gt;"
+  },
+  {
+    "name": "ta",
+    "line": "1757648\t68\tClowan:ta\t\t2723\t13396\t2017-07-20T10:49:26Z\tJAnDbot\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t56",
+    "ordinal": 797,
+    "page": 2723,
+    "revision": 13396,
+    "body": "Tamilish<noinclude>\n[[Ronney:Clowanyn|ta]]\n\n</noinclude>",
+    "encoded": "Tamilish&lt;noinclude&gt;\n[[Ronney:Clowanyn|ta]]\n\n&lt;/noinclude&gt;"
+  },
+  {
+    "name": "==ta==",
+    "line": "1758374\t25\tClowan:==ta==\tClowan:=ta=\t2724\t6900\t2010-11-27T11:16:19Z\tTigershrike\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t25",
+    "ordinal": 798,
+    "page": 2724,
+    "revision": 6900,
+    "body": "#REDIRECT [[Clowan:=ta=]]",
+    "encoded": "#REDIRECT [[Clowan:=ta=]]"
+  }
+]
