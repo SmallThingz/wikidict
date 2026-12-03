@@ -1,26 +1,26 @@
 const std = @import("std");
 
 pub const Language = enum {
-    en, cy, ku, eu, fr, id, ms, vi, la, eo, de, es, pt, ta, gd, pl, ca, gl, it, nl, kw, zza, af, br, cs, ga, sk, mul,
+    en, cy, ku, eu, fr, id, ms, vi, la, eo, de, es, pt, ta, gd, pl, ca, gl, it, nl, kw, zza, af, br, cs, ga, sk, mul, gv,
 
     pub fn label(self: Language) []const u8 {
         return switch (self) { .en => "Baarle", .cy => "Bretnish", .ku => "Kurdish", .eu => "Bascish", .fr => "Frangish", .id => "Indoneeshish", .ms => "Malayish", .vi => "Vietnamish", .la => "Ladjyn", .eo => "Esperanto", .de => "Germaanish", .es => "Spaainish", .pt => "Portiugish", .ta => "Tamilish",
-            .gd => "Gaelg Albinagh", .pl => "Polynnish", .ca => "Cataloanish", .gl => "Galeeshish", .it => "Iddaalish", .nl => "Ollanish", .kw => "Cornish", .zza => "Zazaki", .af => "Affrickaanish", .br => "Britaanish", .cs => "Sheckish", .ga => "Yernish", .sk => "Slovackish", .mul => "Eddyrashoonagh" };
+            .gd => "Gaelg Albinagh", .pl => "Polynnish", .ca => "Cataloanish", .gl => "Galeeshish", .it => "Iddaalish", .nl => "Ollanish", .kw => "Cornish", .zza => "Zazaki", .af => "Affrickaanish", .br => "Britaanish", .cs => "Sheckish", .ga => "Yernish", .sk => "Slovackish", .mul => "Eddyrashoonagh", .gv => "Gaelg" };
     }
     pub fn name(self: Language) []const u8 {
         return switch (self) { .en => "English", .cy => "Welsh", .ku => "Kurdish", .eu => "Basque", .fr => "French", .id => "Indonesian", .ms => "Malay", .vi => "Vietnamese", .la => "Latin", .eo => "Esperanto", .de => "German", .es => "Spanish", .pt => "Portuguese", .ta => "Tamil",
-            .gd => "Scottish Gaelic", .pl => "Polish", .ca => "Catalan", .gl => "Galician", .it => "Italian", .nl => "Dutch", .kw => "Cornish", .zza => "Zaza", .af => "Afrikaans", .br => "Breton", .cs => "Czech", .ga => "Irish", .sk => "Slovak", .mul => "Multiple languages" };
+            .gd => "Scottish Gaelic", .pl => "Polish", .ca => "Catalan", .gl => "Galician", .it => "Italian", .nl => "Dutch", .kw => "Cornish", .zza => "Zaza", .af => "Afrikaans", .br => "Breton", .cs => "Czech", .ga => "Irish", .sk => "Slovak", .mul => "Multiple languages", .gv => "Gaelg" };
     }
 };
 
 pub const Part = enum {
-    noun, verb, preposition, adjective, symbol, proper_noun,
+    noun, verb, preposition, adjective, symbol, proper_noun, pronoun,
 
     pub fn label(self: Part) []const u8 {
-        return switch (self) { .noun => "Ennymockle", .verb => "Breear", .preposition => "Roie-Ockle", .adjective => "Marennym", .symbol => "Cowrey", .proper_noun => "Ennym Cair" };
+        return switch (self) { .noun => "Ennymockle", .verb => "Breear", .preposition => "Roie-Ockle", .adjective => "Marennym", .symbol => "Cowrey", .proper_noun => "Ennym Cair", .pronoun => "Far-Ennym" };
     }
     pub fn name(self: Part) []const u8 {
-        return switch (self) { .noun => "Noun", .verb => "Verb", .preposition => "Preposition", .adjective => "Adjective", .symbol => "Symbol", .proper_noun => "Proper noun" };
+        return switch (self) { .noun => "Noun", .verb => "Verb", .preposition => "Preposition", .adjective => "Adjective", .symbol => "Symbol", .proper_noun => "Proper noun", .pronoun => "Pronoun" };
     }
 };
 
@@ -70,7 +70,7 @@ fn declared(line: []const u8) ?Language {
     if (line.len != 8 or !std.mem.startsWith(u8, line, "{{=") or !std.mem.endsWith(u8, line, "=}}")) return null;
     const lang = std.meta.stringToEnum(Language, line[3..5]) orelse return null;
     return switch (lang) {
-        .ta, .gd, .pl, .ca, .gl, .it, .nl, .kw, .zza, .af, .br, .cs, .ga, .sk, .mul => null, // Dedicated observers require the complete article.
+        .ta, .gd, .pl, .ca, .gl, .it, .nl, .kw, .zza, .af, .br, .cs, .ga, .sk, .mul, .gv => null, // Dedicated observers require the complete article.
         else => lang,
     };
 }
@@ -870,17 +870,17 @@ test "Cornish sibling verb requires a complete observed and copied owner" {
 
 /// Each banner bit represents both the indexed declaration and its dated name provider.
 pub const VerbRole = enum {
-    en, cy, nl, ca, fr, pt, es, noun, verb, phon, pn, p, m, en_regular, cy_regular, af, br, cs, ga, gd, gl, it, sk, f, syn, etym, de, kw, la, propn, fir, bwo,
+    en, cy, nl, ca, fr, pt, es, noun, verb, phon, pn, p, m, en_regular, cy_regular, af, br, cs, ga, gd, gl, it, sk, f, syn, etym, de, kw, la, propn, fir, bwo, gv, gv_name, pronoun, pronoun_table,
 
-    pub fn bit(self: VerbRole) u32 {
-        return @as(u32, 1) << @intCast(@intFromEnum(self));
+    pub fn bit(self: VerbRole) u64 {
+        return @as(u64, 1) << @intCast(@intFromEnum(self));
     }
-    pub fn allows(self: VerbRole, mask: u32) bool {
+    pub fn allows(self: VerbRole, mask: u64) bool {
         return mask & self.bit() != 0;
     }
     pub fn language(self: VerbRole) ?Language {
         return switch (self) {
-            .en, .cy, .nl, .ca, .fr, .pt, .es, .af, .br, .cs, .ga, .gd, .gl, .it, .sk, .de, .kw, .la => std.meta.stringToEnum(Language, @tagName(self)),
+            .en, .cy, .nl, .ca, .fr, .pt, .es, .af, .br, .cs, .ga, .gd, .gl, .it, .sk, .de, .kw, .la, .gv => std.meta.stringToEnum(Language, @tagName(self)),
             else => null,
         };
     }
@@ -893,7 +893,7 @@ const VerbRegion = struct {
     output: []const u8,
     page: []const u8,
     all: *[]const usize,
-    roles: u32,
+    roles: u64,
     title: []const u8,
 
     fn both(self: *VerbRegion, raw: []const u8, rendered: []const u8) bool {
@@ -965,7 +965,7 @@ const VerbRegion = struct {
     }
 };
 
-pub fn observeTerminalVerbs(a: std.mem.Allocator, mask: u32, title: []const u8, original: []const u8,
+pub fn observeTerminalVerbs(a: std.mem.Allocator, mask: u64, title: []const u8, original: []const u8,
     returned: anytype, prepared: anytype, scope: anytype, authored: anytype, rendered: anytype) ![]const Located
 {
     if (!observedPage(returned, prepared, scope) or manxLinkField(title, "", "") == null or
@@ -1028,7 +1028,7 @@ pub fn regionalNounPrefix(raw: []const u8, page: []const u8) bool {
 
 // The normal partitioner has already selected both owners. Certify the noun within
 // that exact raw/returned region; no search for matching glosses in peer records.
-fn openNounRegion(mask: u32, title: []const u8, whole_raw: []const u8, returned: anytype, prepared: anytype,
+fn openNounRegion(mask: u64, title: []const u8, whole_raw: []const u8, returned: anytype, prepared: anytype,
     scope: anytype, src: anytype, dst: anytype, root: usize, all: *[]const usize) ?VerbRegion
 {
     if (!observedPage(returned, prepared, scope) or manxLinkField(title, "", "") == null) return null;
@@ -1054,7 +1054,7 @@ fn openNounRegion(mask: u32, title: []const u8, whole_raw: []const u8, returned:
 
 // Match only the unparameterized proper-noun declaration under an authenticated
 // banner. A pronunciation prelude, if present, must itself be copied verbatim.
-pub fn regionProperNoun(mask: u32, title: []const u8, whole_raw: []const u8, returned: anytype, prepared: anytype,
+pub fn regionProperNoun(mask: u64, title: []const u8, whole_raw: []const u8, returned: anytype, prepared: anytype,
     scope: anytype, src: anytype, dst: anytype, root: usize, next_heading: ?[]const u8) ?Located
 {
     var all = scope.page_wiki_all_openings;
@@ -1104,7 +1104,7 @@ pub fn regionProperNoun(mask: u32, title: []const u8, whole_raw: []const u8, ret
         .required_copy_end = end, .part = .proper_noun };
 }
 
-pub fn regionPluralNoun(mask: u32, title: []const u8, whole_raw: []const u8, returned: anytype, prepared: anytype,
+pub fn regionPluralNoun(mask: u64, title: []const u8, whole_raw: []const u8, returned: anytype, prepared: anytype,
     scope: anytype, src: anytype, dst: anytype, root: usize, next_heading: ?[]const u8) ?Located
 {
     var all = scope.page_wiki_all_openings;
@@ -1153,6 +1153,69 @@ pub fn regionPluralNoun(mask: u32, title: []const u8, whole_raw: []const u8, ret
     const end=r.at();
     if (!nounBoundary(&r,next_heading)) return null;
     return .{ .parent=root,.language=lang,.start=child,.end=child+heading.len,.required_copy_end=end,.part=.noun };
+}
+
+// The following H4 belongs to the pronoun only when both sides describe the
+// same two-column translation table. Its links remain outside the definition.
+fn pronounTranslations(r: *VerbRegion) bool {
+    if (!r.both("\n", "\n") or !r.heading(.pronoun_table, "{{-trans-}}\n", "====Çhyndaaghyn====\n") or
+        !r.both("{{(}}\n", "{| border=\"0\" width=\"100%\" class=\"translations\"\n|-\n" ++
+            "| bgcolor=\"#FFFFE0\" valign=\"top\" width=\"48%\" |\n\n")) return false;
+    const languages = [_][2][]const u8{
+        .{ "en", "Baarle" }, .{ "fr", "Frangish" }, .{ "gd", "Gaelg Albinagh" },
+        .{ "ga", "Yernish" }, .{ "pl", "Polynnish" },
+    };
+    for (languages, 0..) |lang, i| {
+        if (i == 2 and !r.both("{{-}}\n", "| width=1% |\n|bgcolor=\"#FFFFE0\" valign=top width=48%|\n\n")) return false;
+        if (!r.both("* {{", "* ") or !r.both(lang[0], lang[1]) or !r.both("}}: ", ": ")) return false;
+        const end = std.mem.indexOfScalar(u8, r.raw, '\n') orelse return false;
+        const line = r.raw[0..end];
+        var terms = std.mem.splitSequence(u8, line, ", ");
+        while (terms.next()) |term| {
+            if (manxLinkField(term, "[[", "]]") == null) return false;
+        }
+        if (!r.both(line, line) or !r.both("\n", "\n")) return false;
+    }
+    return r.both("{{)}}", "|}");
+}
+
+// The caller supplies aligned, unique raw and returned language regions.
+// A literal heading or an expansion borrowed from a peer cannot supply the role.
+pub fn regionPronoun(mask: u64, title: []const u8, whole_raw: []const u8, returned: anytype, prepared: anytype,
+    scope: anytype, src: anytype, dst: anytype, root: usize, next_heading: ?[]const u8) ?Located
+{
+    if (!observedPage(returned, prepared, scope) or manxLinkField(title, "", "") == null) return null;
+    const role = std.meta.stringToEnum(VerbRole, src.heading) orelse return null;
+    const lang: Language = switch (role) { .en => .en, .gv => .gv, else => return null };
+    if (!role.allows(mask) or !std.mem.eql(u8, dst.heading, lang.label())) return null;
+    const page = prepared.bytes;
+    if (!within(whole_raw, src.source) or !within(page, dst.source) or root > page.len or dst.source.ptr != page[root..].ptr) return null;
+    const prefix = if (lang == .en) "__NOEDITSECTION__[[Category:Baarle]]\n" else "__NOEDITSECTION__[[Ronney:Gaelg]]\n";
+    if (!std.mem.endsWith(u8, page[0..root], prefix)) return null;
+    if (root > prefix.len and page[root - prefix.len - 1] != '\n') return null;
+    var all = scope.page_wiki_all_openings;
+    while (all.len != 0 and all[0] < root) all = all[1..];
+    var r = VerbRegion{ .raw = src.source, .output = dst.source, .page = page, .all = &all, .roles = mask, .title = title };
+    if (!r.opening() or !r.both("{{=", "==") or !r.both(@tagName(lang), lang.label()) or !r.both("=}}\n", "==\n")) return null;
+    const label = "===Far-Ennym===";
+    if (!r.heading(.pronoun, "{{-pron-}}\n", label ++ "\n")) return null;
+    const child = r.at() - label.len - 1;
+    if (!r.pn() or !r.both("\n# ", "\n# ")) return null;
+    if (lang == .en) {
+        if (!VerbRole.gv_name.allows(mask) or !r.both("[[", "[[") or !r.both(title, title) or
+            !r.both("#{{gv}}|", "#Gaelg|") or !r.both(title, title) or !r.both("]], ", "]], ")) return null;
+        const end = std.mem.indexOfScalar(u8, r.raw, '\n') orelse r.raw.len;
+        const link = r.raw[0..end];
+        if (manxLinkField(link, "[[", "]]") == null or !r.both(link, link)) return null;
+    } else {
+        if (!r.both("…", "…")) return null;
+        if (std.mem.startsWith(u8, r.raw, "\n{{-trans-}}\n") and !pronounTranslations(&r)) return null;
+    }
+    const end = r.at();
+    if (r.raw.len != 0 and !std.mem.eql(u8, r.raw, "\n\n")) return null;
+    if (!nounBoundary(&r, next_heading)) return null;
+    if (all.len != 0 and all[0] < root + dst.source.len) return null;
+    return .{ .parent = root, .language = lang, .start = child, .end = child + label.len, .required_copy_end = end, .part = .pronoun };
 }
 
 fn within(page: []const u8, slice: []const u8) bool {
@@ -1662,7 +1725,7 @@ pub fn observe(a: std.mem.Allocator, raw: []const u8, returned: anytype, prepare
             heading_count += 1;
             if (decl) |lang| {
                 const prefix = switch (lang) {
-                    .eu, .fr, .id, .ms, .vi, .la, .eo, .de, .es, .pt, .ta, .gd, .pl, .ca, .gl, .it, .nl, .kw, .zza, .af, .br, .cs, .ga, .sk, .mul => return &.{}, // These declarations have separate indexed provider proofs.
+                    .eu, .fr, .id, .ms, .vi, .la, .eo, .de, .es, .pt, .ta, .gd, .pl, .ca, .gl, .it, .nl, .kw, .zza, .af, .br, .cs, .ga, .sk, .mul, .gv => return &.{}, // These declarations have separate indexed provider proofs.
                     .en => "__NOEDITSECTION__[[Category:Baarle]]",
                     .cy => "__NOEDITSECTION__[[Category:Bretnish]]",
                     .ku => "__NOEDITSECTION__[[Ronney:Kurdish]]",

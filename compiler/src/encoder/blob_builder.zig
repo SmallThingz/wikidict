@@ -104,7 +104,7 @@ pub const LanguageCodes = struct {
     manx_cornish_verb_namespace: ?[32]u8 = null,
     manx_breton_noun_namespace: ?[32]u8 = null,
     manx_verb_namespace: ?[32]u8 = null,
-    manx_verb_roles: u32 = 0,
+    manx_verb_roles: u64 = 0,
     manx_regional_nouns: bool = false,
     manx_heading_namespace: ?[32]u8 = null,
     manx_vietnamese_noun_namespace: ?[32]u8 = null,
@@ -7399,6 +7399,10 @@ fn processMain(
         else codes.manx_heading_namespace;
     const literal_french = if (raw_source) |raw| std.mem.startsWith(u8, raw, manx_headings.literal_french_pronunciation) and
         try manxHeadingNamespaceMatches(page_allocator, codes, codes.manx_french_heading_namespace) else false;
+    const regional_pronoun_candidate = ManxVerbRole.pronoun.allows(codes.manx_verb_roles) and
+        raw_source != null and std.mem.indexOf(u8, raw_source.?, "\n{{-pron-}}\n{{pn}}\n# ") != null and
+        manx_headings.regionalNounPrefix(raw_source.?, source) and
+        try manxHeadingNamespaceMatches(page_allocator, codes, codes.manx_verb_namespace);
     const regional_plural_candidate = codes.manx_regional_nouns and ManxVerbRole.noun.allows(codes.manx_verb_roles) and
         raw_source != null and std.mem.indexOf(u8,raw_source.?,"{{-noun-}}\n{{pn}}") != null and
         manx_headings.regionalNounPrefix(raw_source.?,source) and
@@ -7425,7 +7429,7 @@ fn processMain(
         codes.image_options,
         reference_context,
         poem_phase,
-        codes.source_banner_snapshot_owner_fn != null or codes.source_equals_fn != null or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or manx_noun or redirect_declaration != null or regional_plural_candidate or regional_proper_candidate or terminal_verb_candidate or manx_heading_candidate or latin_preposition or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.source_headword_fn != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
+        codes.source_banner_snapshot_owner_fn != null or codes.source_equals_fn != null or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or manx_noun or redirect_declaration != null or regional_plural_candidate or regional_proper_candidate or regional_pronoun_candidate or terminal_verb_candidate or manx_heading_candidate or latin_preposition or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.source_headword_fn != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
     )
     else
         null;
@@ -7730,7 +7734,7 @@ fn processMain(
         codes.image_options,
         reference_context,
         poem_phase,
-        zulu_link_candidate or dated_banner_candidate or equals_prefix_candidate or literal_alias_candidate or finnish_category_page or template_peer_candidate or simple_pos_candidate != null or source_category_candidate or calibrated_peer_candidate or linked_peer_candidate or headword_candidate or sr_mul_candidate or direct_leading_candidate or codes.source_naslov_noun or codes.source_numbered_pos[0] or codes.source_numbered_pos[1] or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or manx_noun or redirect_declaration != null or regional_plural_candidate or regional_proper_candidate or terminal_verb_candidate or manx_heading_candidate or latin_preposition or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
+        zulu_link_candidate or dated_banner_candidate or equals_prefix_candidate or literal_alias_candidate or finnish_category_page or template_peer_candidate or simple_pos_candidate != null or source_category_candidate or calibrated_peer_candidate or linked_peer_candidate or headword_candidate or sr_mul_candidate or direct_leading_candidate or codes.source_naslov_noun or codes.source_numbered_pos[0] or codes.source_numbered_pos[1] or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or manx_noun or redirect_declaration != null or regional_plural_candidate or regional_proper_candidate or regional_pronoun_candidate or terminal_verb_candidate or manx_heading_candidate or latin_preposition or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
     );
 
     // The two parsed regions must independently cover the complete proved
@@ -7897,7 +7901,7 @@ fn processMain(
     const prior_manx = if (manx_observed.len != 0) manx_observed else terminal_verbs;
     const regional_nouns: []const manx_headings.Located = proof: {
         const openings = heading_observation.page_wiki_openings;
-        if ((!regional_plural_candidate and !regional_proper_candidate) or !raw_aligned or raw_conflicts.present or sections.mixed_levels or
+        if ((!regional_plural_candidate and !regional_proper_candidate and !regional_pronoun_candidate) or !raw_aligned or raw_conflicts.present or sections.mixed_levels or
             openings.len != raw_sections.items.len or openings.len != page_sections.items.len or
             raw_count_before_coalescing != openings.len or fallbacks.expansion_error or
             (missing_phase != null and missing_phase.?.occurrences().len != 0)) break :proof &.{};
@@ -7925,6 +7929,10 @@ fn processMain(
                 if (!std.mem.eql(u8, visible.code, code) or !std.mem.eql(u8, visible.heading, owner.heading)) continue;
             }
             const next_heading = if (i + 1 < openings.len) page_sections.items[i + 1].heading else null;
+            if (regional_pronoun_candidate) {
+                if (manx_headings.regionPronoun(codes.manx_verb_roles, title, raw_source.?, raw_missing, source_missing,
+                    heading_observation, authored, rendered, opening, next_heading)) |pronoun| try nouns.append(allocator, pronoun);
+            }
             if (regional_plural_candidate) {
                 if (manx_headings.regionPluralNoun(codes.manx_verb_roles, title, raw_source.?, raw_missing, source_missing,
                     heading_observation, authored, rendered, opening, next_heading)) |noun| try nouns.append(allocator, noun);
