@@ -1,15 +1,15 @@
 const std = @import("std");
 
 pub const Language = enum {
-    en, cy, ku, eu, fr, id, ms, vi, la, eo, de, es, pt, ta, gd, pl, ca, gl, it, nl, kw,
+    en, cy, ku, eu, fr, id, ms, vi, la, eo, de, es, pt, ta, gd, pl, ca, gl, it, nl, kw, zza,
 
     pub fn label(self: Language) []const u8 {
         return switch (self) { .en => "Baarle", .cy => "Bretnish", .ku => "Kurdish", .eu => "Bascish", .fr => "Frangish", .id => "Indoneeshish", .ms => "Malayish", .vi => "Vietnamish", .la => "Ladjyn", .eo => "Esperanto", .de => "Germaanish", .es => "Spaainish", .pt => "Portiugish", .ta => "Tamilish",
-            .gd => "Gaelg Albinagh", .pl => "Polynnish", .ca => "Cataloanish", .gl => "Galeeshish", .it => "Iddaalish", .nl => "Ollanish", .kw => "Cornish" };
+            .gd => "Gaelg Albinagh", .pl => "Polynnish", .ca => "Cataloanish", .gl => "Galeeshish", .it => "Iddaalish", .nl => "Ollanish", .kw => "Cornish", .zza => "Zazaki" };
     }
     pub fn name(self: Language) []const u8 {
         return switch (self) { .en => "English", .cy => "Welsh", .ku => "Kurdish", .eu => "Basque", .fr => "French", .id => "Indonesian", .ms => "Malay", .vi => "Vietnamese", .la => "Latin", .eo => "Esperanto", .de => "German", .es => "Spanish", .pt => "Portuguese", .ta => "Tamil",
-            .gd => "Scottish Gaelic", .pl => "Polish", .ca => "Catalan", .gl => "Galician", .it => "Italian", .nl => "Dutch", .kw => "Cornish" };
+            .gd => "Scottish Gaelic", .pl => "Polish", .ca => "Catalan", .gl => "Galician", .it => "Italian", .nl => "Dutch", .kw => "Cornish", .zza => "Zaza" };
     }
 };
 
@@ -68,7 +68,7 @@ fn declared(line: []const u8) ?Language {
     if (line.len != 8 or !std.mem.startsWith(u8, line, "{{=") or !std.mem.endsWith(u8, line, "=}}")) return null;
     const lang = std.meta.stringToEnum(Language, line[3..5]) orelse return null;
     return switch (lang) {
-        .ta, .gd, .pl, .ca, .gl, .it, .nl, .kw => null, // Dedicated observers require the complete article.
+        .ta, .gd, .pl, .ca, .gl, .it, .nl, .kw, .zza => null, // Dedicated observers require the complete article.
         else => lang,
     };
 }
@@ -697,6 +697,124 @@ pub fn observeWelshCornishNouns(a: std.mem.Allocator, title: []const u8, raw: []
     return a.dupe(Located, &roles);
 }
 
+pub const ZazaNounForm = enum { bare, masculine, masculine_plural, feminine_plural_phonetic };
+
+pub const ZazaNoun = struct {
+    form: ZazaNounForm,
+    plural: ?[]const u8 = null,
+    sense: []const u8,
+
+    pub fn parse(raw: []const u8) ?ZazaNoun {
+        var rest = raw;
+        if (!consume(&rest, "{{=zza=}}\n")) return null;
+        const phonetic = consume(&rest, "{{-phon-}}\n* IPA: /o/\n");
+        if (!consume(&rest, "{{-noun-}}\n")) return null;
+        const lf = std.mem.indexOfScalar(u8, rest, '\n') orelse return null;
+        const head = rest[0..lf];
+        rest = rest[lf + 1 ..];
+        var plural: ?[]const u8 = null;
+        const form: ZazaNounForm = if (phonetic) form: {
+            plural = manxLinkField(head, "{{pn}} {{f}} ({{p}}: '''[[", "]]''')") orelse return null;
+            break :form .feminine_plural_phonetic;
+        } else if (std.mem.eql(u8, head, "{{pn}}")) .bare
+        else if (std.mem.eql(u8, head, "{{pn}} {{m}}")) form: {
+            if (!consume(&rest, "\n")) return null;
+            break :form .masculine;
+        } else form: {
+            plural = manxLinkField(head, "{{pn}} {{m}} ({{p}}: '''[[", "]]''')") orelse return null;
+            break :form .masculine_plural;
+        };
+        _ = manxLinkField(rest, "# [[", "]]") orelse return null;
+        return .{ .form = form, .plural = plural, .sense = rest };
+    }
+
+    pub fn observe(self: ZazaNoun, a: std.mem.Allocator, title: []const u8, returned: anytype,
+        prepared: anytype, observation: anytype) ![]const Located
+    {
+        if (!observedPage(returned, prepared, observation) or manxLinkField(title, "", "") == null) return &.{};
+        const category = "__NOEDITSECTION__[[Category:Zazaki]]\n";
+        const root = "==Zazaki==";
+        const control = "\n__NOEDITSECTION__\n";
+        const noun = "===Ennymockle===";
+        const page = prepared.bytes;
+        var rest = page;
+        if (!consume(&rest, category ++ root ++ control)) return &.{};
+        const first_child = page.len - rest.len;
+        const phonetic = self.form == .feminine_plural_phonetic;
+        if (phonetic and !consume(&rest, "===Coraaghey===\n* IPA: /o/" ++ control)) return &.{};
+        const child = page.len - rest.len;
+        if (!consume(&rest, noun ++ "\n'''") or !consume(&rest, title) or !consume(&rest, "'''")) return &.{};
+        switch (self.form) {
+            .bare => {},
+            .masculine, .masculine_plural => if (!consume(&rest, " ''fir.''")) return &.{},
+            .feminine_plural_phonetic => if (!consume(&rest, " ''bwo.''")) return &.{},
+        }
+        if (self.plural) |plural| {
+            if (!consume(&rest, " (''ylrey'': '''[[") or !consume(&rest, plural) or !consume(&rest, "]]''')")) return &.{};
+        }
+        if (self.form == .masculine and !consume(&rest, "\n")) return &.{};
+        const openings: []const usize = if (phonetic) &.{ category.len, first_child, child } else &.{ category.len, child };
+        if (!consume(&rest, "\n") or !std.mem.eql(u8, rest, self.sense) or
+            !std.mem.eql(usize, observation.page_wiki_openings, &.{category.len}) or
+            !std.mem.eql(usize, observation.page_wiki_all_openings, openings)) return &.{};
+        return a.dupe(Located, &.{.{
+            .language = .zza, .part = .noun, .parent = category.len,
+            .start = child, .end = child + noun.len, .required_copy_end = page.len,
+        }});
+    }
+};
+
+test "Manx Zaza dated declarations refuse detached observations and partial noun copies" {
+    const raw = "{{=zza=}}\n{{-noun-}}\n{{pn}}\n# [[ooyl]]";
+    const page = "__NOEDITSECTION__[[Category:Zazaki]]\n==Zazaki==\n__NOEDITSECTION__\n===Ennymockle===\n'''sa'''\n# [[ooyl]]";
+    const noun = ZazaNoun.parse(raw).?;
+    const Text = struct {
+        bytes: []const u8, unknown: bool = false, lost_missing_range: bool = false,
+        ranges: []const u8 = "", literal_curly_ranges: []const u8 = "",
+        generated_links: []const u8 = "", generated_source: ?[]const u8 = null,
+    };
+    const Scope = struct {
+        page_html_source: ?[]const u8, page_wiki_scope_complete: bool = true,
+        page_wiki_openings: []const usize, page_wiki_all_openings: []const usize,
+    };
+    const a = std.testing.allocator;
+    const parent = std.mem.indexOf(u8, page, "==Zazaki==").?;
+    const child = std.mem.indexOf(u8, page, "===Ennymockle===").?;
+    const good = Text{ .bytes = page };
+    const scope = Scope{ .page_html_source = page, .page_wiki_openings = &.{parent}, .page_wiki_all_openings = &.{ parent, child } };
+    const proof = try noun.observe(a, "sa", good, good, scope);
+    defer a.free(proof);
+    try std.testing.expectEqual(@as(usize, 1), proof.len);
+    for ([_]Text{
+        .{ .bytes = page, .ranges = "x" }, .{ .bytes = page, .literal_curly_ranges = "x" },
+        .{ .bytes = page, .generated_links = "x" }, .{ .bytes = page, .generated_source = page },
+        .{ .bytes = page, .lost_missing_range = true }, .{ .bytes = page, .unknown = true },
+    }) |tainted| {
+        try std.testing.expect((try noun.observe(a, "sa", tainted, good, scope)).len == 0);
+        try std.testing.expect((try noun.observe(a, "sa", good, tainted, scope)).len == 0);
+    }
+    const detached = try a.dupe(u8, page);
+    defer a.free(detached);
+    var foreign = scope;
+    foreign.page_html_source = detached;
+    try std.testing.expect((try noun.observe(a, "sa", good, good, foreign)).len == 0);
+    var partial = scope;
+    partial.page_wiki_all_openings = &.{child};
+    try std.testing.expect((try noun.observe(a, "sa", good, good, partial)).len == 0);
+    partial = scope;
+    partial.page_wiki_scope_complete = false;
+    try std.testing.expect((try noun.observe(a, "sa", good, good, partial)).len == 0);
+    const Copy = struct { page_start: usize, owner_start: usize, len: usize };
+    var copies = [_]Copy{.{ .page_start = parent, .owner_start = 0, .len = page.len - parent }};
+    const local = Text{ .bytes = page[parent..] };
+    const owned = try project(a, proof, "zza", "Zaza", page, local, &copies);
+    defer a.free(owned);
+    try std.testing.expectEqual(@as(usize, 1), owned.len);
+    try std.testing.expect((try project(a, proof, "diq", "Dimli", page, local, &copies)).len == 0);
+    copies[0].len -= 1;
+    try std.testing.expect((try project(a, proof, "zza", "Zaza", page, local, &copies)).len == 0);
+}
+
 pub const tamil_noun_calls = "{{=ta=}}\n{{-noun-}}\n";
 
 pub fn observeTamilNoun(a: std.mem.Allocator, title: []const u8, raw: []const u8,
@@ -1028,7 +1146,7 @@ pub fn observe(a: std.mem.Allocator, raw: []const u8, returned: anytype, prepare
             heading_count += 1;
             if (decl) |lang| {
                 const prefix = switch (lang) {
-                    .eu, .fr, .id, .ms, .vi, .la, .eo, .de, .es, .pt, .ta, .gd, .pl, .ca, .gl, .it, .nl, .kw => return &.{}, // These declarations have separate indexed provider proofs.
+                    .eu, .fr, .id, .ms, .vi, .la, .eo, .de, .es, .pt, .ta, .gd, .pl, .ca, .gl, .it, .nl, .kw, .zza => return &.{}, // These declarations have separate indexed provider proofs.
                     .en => "__NOEDITSECTION__[[Category:Baarle]]",
                     .cy => "__NOEDITSECTION__[[Category:Bretnish]]",
                     .ku => "__NOEDITSECTION__[[Ronney:Kurdish]]",

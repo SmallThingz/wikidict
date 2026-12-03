@@ -98,6 +98,7 @@ pub const LanguageCodes = struct {
     source_nom_label_fn: ?*const fn (?*const anyopaque, []const u8) ?[]const u8 = null,
     // Selected source formatter only; false retains the complete older grammar.
     source_nom_name_format: bool = false,
+    manx_zaza_namespace_fn: ?*const fn (?*const anyopaque, ManxZazaForm) ?[32]u8 = null,
     manx_polish_place_namespace: ?[32]u8 = null,
     manx_breton_noun_namespace: ?[32]u8 = null,
     manx_heading_namespace: ?[32]u8 = null,
@@ -7051,6 +7052,7 @@ fn checkedWriterNumbering(a: std.mem.Allocator, numbered: @import("presentation_
 }
 
 const manx_headings = @import("manx_heading_roles.zig");
+pub const ManxZazaForm = manx_headings.ZazaNounForm;
 pub const ManxLinkedNounOwner = manx_headings.LinkedNounOwner;
 
 fn manxHeadingScopeMatches(a: std.mem.Allocator, codes: LanguageCodes, selected: ?[32]u8, raw: ?[]const u8) !bool {
@@ -7365,7 +7367,10 @@ fn processMain(
     const french_entry = if (raw_source) |raw| std.mem.startsWith(u8, raw, "{{=fr=}}\n{{-phon-}}\n") else false;
     const paired_nouns = if (raw_source) |raw| std.mem.startsWith(u8, raw, "{{=id=}}\n{{-noun-}}\n") else false;
     const paired_adjectives = if (raw_source) |raw| manx_headings.pairedAdjectiveCandidate(raw) else false;
-    const selected_heading_namespace = if (paired_adjectives) codes.manx_paired_adjective_namespace
+    const zaza_noun = if (codes.manx_zaza_namespace_fn != null and raw_source != null)
+        manx_headings.ZazaNoun.parse(raw_source.?) else null;
+    const selected_heading_namespace = if (zaza_noun) |noun| codes.manx_zaza_namespace_fn.?(codes.ctx, noun.form)
+        else if (paired_adjectives) codes.manx_paired_adjective_namespace
         else if (paired_nouns) codes.manx_paired_noun_namespace
         else if (french_entry) codes.manx_french_heading_namespace
         else if (gendered_noun) |noun| codes.manx_gendered_linked_noun_namespaces[@intFromEnum(noun.owner)][@intFromBool(noun.feminine)]
@@ -7739,12 +7744,33 @@ fn processMain(
         }
         break :pair found;
     };
+    // The code-bearing first call and the rendered alias have different registry owners.
+    // Retain the declared owner only for one complete, independently observed noun.
+    const zaza_observed: []const manx_headings.Located = proof: {
+        const noun = zaza_noun orelse break :proof &.{};
+        if (!manx_heading_candidate or !raw_aligned or raw_conflicts.present or sections.mixed_levels or
+            raw_count_before_coalescing != 1 or raw_sections.items.len != 1 or page_sections.items.len != 1 or
+            fallbacks.expansion_error or (missing_phase != null and missing_phase.?.occurrences().len != 0)) break :proof &.{};
+        const authored = raw_sections.items[0];
+        const rendered = page_sections.items[0];
+        const owner = resolveSection(codes, authored) orelse break :proof &.{};
+        const alias = boundaryLanguage(codes, rendered) orelse break :proof &.{};
+        if (authored.hyphen_marker or !std.mem.eql(u8, equalsSectionDeclaration(authored) orelse break :proof &.{}, "zza") or
+            SourceHeadword.offset(raw_source.?, authored.source) != 0 or authored.source.len != raw_source.?.len or
+            !std.mem.eql(u8, owner.code, "zza") or !std.mem.eql(u8, owner.heading, "Zaza") or
+            !std.mem.eql(u8, rendered.heading, "Zazaki") or !std.mem.eql(u8, alias.code, "diq") or
+            !std.mem.eql(u8, alias.heading, "Dimli")) break :proof &.{};
+        const found = try noun.observe(heading_arena.allocator(), title, raw_missing, source_missing, heading_observation);
+        if (found.len != 1 or SourceHeadword.offset(source, rendered.source) != found[0].parent or
+            source.len - found[0].parent != rendered.source.len) break :proof &.{};
+        break :proof found;
+    };
     const redirect_observed: []const manx_headings.Located = if (redirect_declaration != null and
         !raw_conflicts.present and !sections.mixed_levels and page_sections.items.len == 1)
         try manx_headings.observeRedirectNoun(heading_arena.allocator(), title, redirect_declaration.?, raw_source.?,
             raw_missing, source_missing, heading_observation)
     else &.{};
-    const manx_observed: []const manx_headings.Located = if (paired_redirect_nouns.len != 0) paired_redirect_nouns else if (redirect_observed.len != 0) redirect_observed else if (manx_heading_candidate and !raw_conflicts.present and !sections.mixed_levels)
+    const manx_observed: []const manx_headings.Located = if (zaza_observed.len != 0) zaza_observed else if (paired_redirect_nouns.len != 0) paired_redirect_nouns else if (redirect_observed.len != 0) redirect_observed else if (manx_heading_candidate and !raw_conflicts.present and !sections.mixed_levels)
         if (paired_adjectives) paired: {
             if (!raw_aligned or raw_count_before_coalescing != 2 or raw_sections.items.len != 2 or
                 page_sections.items.len != 2) break :paired &.{};
@@ -7941,6 +7967,7 @@ fn processMain(
                 resolved = .{ .code = "", .heading = "Unclassified" };
                 fallbacks.unresolved_language_heading = true;
             } else if (!std.mem.eql(u8, raw_language.code, rendered_language.code) and
+                !(zaza_observed.len == 1 and std.mem.eql(u8, raw_language.code, "zza") and std.mem.eql(u8, rendered_language.code, "diq")) and
                 !corroboratedEqualsDeclaration(codes, raw_sections.items[index], section, raw_language.code, rendered_language.code) and
                 !(complete_source_banners and std.mem.eql(u8, raw_sections.items[index].heading, raw_language.code) and
                     sourceBannerSnapshotConflict(codes, raw_sections.items[index], section, rendered_language.code)) and

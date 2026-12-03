@@ -1,0 +1,44 @@
+[
+  {
+    "title": "awe",
+    "raw": "{{=zza=}}\n{{-phon-}}\n* IPA: /o/\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[awan]]''')\n# [[ushtey]]",
+    "expanded": "__NOEDITSECTION__[[Category:Zazaki]]\n==Zazaki==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /o/\n__NOEDITSECTION__\n===Ennymockle===\n'''awe''' ''bwo.'' (''ylrey'': '''[[awan]]''')\n# [[ushtey]]",
+    "prior_sha256": "e1845bc196f955e148dfa908f7d41c16a0bf1af5406f2669c34029c899d41229"
+  },
+  {
+    "title": "çay",
+    "raw": "{{=zza=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[çayan]]''')\n# [[thie]]",
+    "expanded": "__NOEDITSECTION__[[Category:Zazaki]]\n==Zazaki==\n__NOEDITSECTION__\n===Ennymockle===\n'''çay''' ''fir.'' (''ylrey'': '''[[çayan]]''')\n# [[thie]]",
+    "prior_sha256": "648f64ad01dab911f7fbbae0411068c593a356110f4e68e9b422b3c56a74215d"
+  },
+  {
+    "title": "sa",
+    "raw": "{{=zza=}}\n{{-noun-}}\n{{pn}}\n# [[ooyl]]",
+    "expanded": "__NOEDITSECTION__[[Category:Zazaki]]\n==Zazaki==\n__NOEDITSECTION__\n===Ennymockle===\n'''sa'''\n# [[ooyl]]",
+    "prior_sha256": "79471693b07884302b5833cb92bec1802b1f767f71c87e762ac42cb14663ac25"
+  },
+  {
+    "title": "kutuk",
+    "raw": "{{=zza=}}\n{{-noun-}}\n{{pn}} {{m}}\n\n# [[moddey]]",
+    "expanded": "__NOEDITSECTION__[[Category:Zazaki]]\n==Zazaki==\n__NOEDITSECTION__\n===Ennymockle===\n'''kutuk''' ''fir.''\n\n# [[moddey]]",
+    "prior_sha256": "8ec75ccd212bfd4df1d813d99e96a4b3b155c9202a7318f43f637a167a73f8bf"
+  },
+  {
+    "title": "kutık",
+    "raw": "{{=zza=}}\n{{-noun-}}\n{{pn}} {{m}}\n\n# [[moddey]]",
+    "expanded": "__NOEDITSECTION__[[Category:Zazaki]]\n==Zazaki==\n__NOEDITSECTION__\n===Ennymockle===\n'''kutık''' ''fir.''\n\n# [[moddey]]",
+    "prior_sha256": "d16fcbf88a09c8100119bbee3787f0b5dc3696640208317391aacfc6e8306667"
+  },
+  {
+    "title": "kutıg",
+    "raw": "{{=zza=}}\n{{-noun-}}\n{{pn}} {{m}}\n\n# [[moddey]]",
+    "expanded": "__NOEDITSECTION__[[Category:Zazaki]]\n==Zazaki==\n__NOEDITSECTION__\n===Ennymockle===\n'''kutıg''' ''fir.''\n\n# [[moddey]]",
+    "prior_sha256": "30595897017ee931ed6f329cb90212646dc9af0052be001d176cf544f8e1e710"
+  },
+  {
+    "title": "pısing",
+    "raw": "{{=zza=}}\n{{-noun-}}\n{{pn}} {{m}}\n\n# [[kayy]]",
+    "expanded": "__NOEDITSECTION__[[Category:Zazaki]]\n==Zazaki==\n__NOEDITSECTION__\n===Ennymockle===\n'''pısing''' ''fir.''\n\n# [[kayy]]",
+    "prior_sha256": "2ae6f69540abed87ddfcaa611ebea393eaa5478af19128dcb041326ead9c8963"
+  }
+]
