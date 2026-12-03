@@ -37,7 +37,7 @@ function title(text){panel.append(node('h1',text));}
 function navigate(next){return performAction(()=>{page=next;renderVersion++;panel.replaceChildren();entryView.replaceChildren();status('');$('dock').classList.remove('away');document.querySelectorAll('[data-page]').forEach(b=>{const active=b.dataset.page===next||(next==='reading'&&b.dataset.page==='search')||(next==='dictionaries'&&b.dataset.page==='settings');b.setAttribute('aria-current',active?'page':'false');});window.scrollTo(0,0);speechSynthesis.cancel();
  if(next==='search')return search();else if(next==='history'||next==='saved')return wordList(next);else if(next==='learn')return learn();else if(next==='settings')return settings();else if(next==='dictionaries')return dictionaries();else if(next==='reading')return renderWord();
 });}
-async function open(hit,fragment,{fromLink=false,restore=null}={}){if(!hit)return;const previous=fromLink&&page==='reading'&&currentHit?readingPosition():null;const version=++renderVersion;status('Opening…');const value=await readForView('read',hit,()=>version===renderVersion);if(version!==renderVersion)return;
+async function open(hit,fragment,{fromLink=false,restore=null,originPosition=null}={}){if(!hit)return;const previous=fromLink&&page==='reading'&&currentHit?(originPosition??readingPosition()):null;const version=++renderVersion;status('Opening…');const value=await readForView('read',hit,()=>version===renderVersion);if(version!==renderVersion)return;
  const preview=clue(value),saved=refreshSavedClue(state.saved,hit,preview),savedChanged=saved!==state.saved;state.saved=saved;
  const remember=!restore&&state.settings.historyLimit>0;
  if(remember){const item={...hit,clue:preview,at:Date.now()};state.history=[item,...state.history.filter(x=>key(x)!==key(hit))].slice(0,state.settings.historyLimit);}
@@ -61,7 +61,46 @@ async function open(hit,fragment,{fromLink=false,restore=null}={}){if(!hit)retur
  if(!revealFragment(entryView,fragment===undefined?(value.redirect?.followed?value.redirect.fragment:''):fragment)&&entryView.firstElementChild)
   entryView.focus({preventScroll:true});
 }
-async function openLink(target,targetFragment){const {title:name,fragment:anchor}=linkTargetParts(target,targetFragment);if(isSourceSpecialPageTitle(name)){const url=sourceSpecialPageURL(target,current?.source_edition,targetFragment);if(url)window.open(url,'_blank','noopener,noreferrer');else status('Source edition is unavailable for this link.');return;}if(name){const version=++renderVersion,isCurrent=()=>page==='reading'&&version===renderVersion;const hit=await readForView('exact',{title:targetFragment==null?name.replaceAll('_',' '):name,fragment:anchor,context:current?.navigation_context||currentHit?.context||currentHit?.dictionary},isCurrent);if(!isCurrent())return;if(!hit){status('Word is not installed in this dictionary.');return;}await open(hit,anchor,{fromLink:true});}else if(anchor){++renderVersion;const message='Section could not be opened in this entry.';if(!revealFragment(entryView,anchor))status(message);else if($('status').textContent===message&&!$('status').classList.contains('error'))status('');}}
+async function openLink(target,targetFragment){
+ const {title:name,fragment:anchor}=linkTargetParts(target,targetFragment);
+ if(isSourceSpecialPageTitle(name)){
+  const url=sourceSpecialPageURL(target,current?.source_edition,targetFragment);
+  if(url)window.open(url,'_blank','noopener,noreferrer');else status('Source edition is unavailable for this link.');
+  return;
+ }
+ if(name){
+  const version=++renderVersion,isCurrent=()=>page==='reading'&&version===renderVersion;
+  const result=await readForView('exact',{title:targetFragment==null?name.replaceAll('_',' '):name,
+   fragment:anchor,context:current?.navigation_context||currentHit?.context||currentHit?.dictionary,offerLanguages:true},isCurrent);
+  if(!isCurrent())return;
+  if(!result){status('Word is not installed in this dictionary.');return;}
+  if(result.choices){chooseLinkLanguage(name,result.choices,isCurrent);return;}
+  await open(result,anchor,{fromLink:true});
+ }else if(anchor){++renderVersion;
+  const message='Section could not be opened in this entry.';
+  if(!revealFragment(entryView,anchor))status(message);
+  else if($('status').textContent===message&&!$('status').classList.contains('error'))status('');
+ }
+}
+function chooseLinkLanguage(title,choices,isCurrent){
+ const originPosition=readingPosition();
+ const dialog=node('dialog',undefined,'link-languages');
+ const heading=node('h2',`Choose a language for ${title}`);
+ heading.id='link-language-title';
+ dialog.setAttribute('aria-labelledby',heading.id);
+ const list=node('div',undefined,'word-list');
+ for(const hit of choices){
+  list.append(button(hit.language,hit.language,()=>{
+   dialog.close();
+   if(isCurrent())return open(hit,undefined,{fromLink:true,originPosition});
+  }));
+ }
+ status('');
+ dialog.append(heading,list,button('Cancel','Cancel',()=>dialog.close()));
+ dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+ panel.append(dialog);
+ dialog.showModal();
+}
 function speak(){if(!current)return;const lang=current.language_code;if(!lang||lang==='und'){status('No language is identified for offline pronunciation.');return;}const voices=speechSynthesis.getVoices().filter(v=>v.localService&&v.lang.split('-')[0]===lang.split('-')[0]);const voice=voices.find(v=>v.default)||voices.find(v=>v.lang===navigator.language)||voices[0];if(!voice){status('No offline voice for this language is installed.');return;}speechSynthesis.cancel();const speech=new SpeechSynthesisUtterance(current.title);speech.voice=voice;speech.lang=voice.lang;speechSynthesis.speak(speech);}
 function renderWord(){
  if(!current){navigate('search');return;}

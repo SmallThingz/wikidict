@@ -7,6 +7,7 @@ import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import {checkLinkLanguageChoices} from './link-language-choices.browser-case.mjs';
 import {aliasCases,aliasPayload,dictionaryBlob,presentation} from './alias-fixtures.mjs';
 const root=fileURLToPath(new URL('../build/web/',import.meta.url)),report=fileURLToPath(new URL('../artifacts/web/',import.meta.url));
 await mkdir(report,{recursive:true});
@@ -970,6 +971,7 @@ try{
  await unknownComponentPage.getByRole('status').filter({hasText:'Source edition is unavailable for this link.'}).waitFor();assert.equal(await unknownComponentPage.locator('#entry h1').textContent(),'StartF');assert.equal(unknownComponentPage.context().pages().length,1);await unknownComponentPage.locator('#entry #Links > summary').click();await unknownComponentPage.getByRole('link',{name:'Literal title',exact:true}).click();await unknownComponentPage.locator('#entry h1').filter({hasText:/^Literal#tail$/}).waitFor();assert.equal(await unknownComponentPage.locator('#status').textContent(),'');await unknownComponentPage.close();
 
 
+ await checkLinkLanguageChoices(browser, `http://127.0.0.1:${server.address().port}`);
  const aliases=await browser.newPage();aliases.on('pageerror',e=>errors.push(e.message));
  const prefix='enwiktionary-20261001-',english=dictionaryBlob(1,[['cat',presentation('English target definition')]]),german=dictionaryBlob(1,[['cat',presentation('German target definition')]],{language:'German',code:'de'});
  const aliasRaw=aliasCases(),aliasXZ=execFileSync('xz',['-1','-c'],{input:aliasRaw});

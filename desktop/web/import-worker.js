@@ -1,7 +1,7 @@
 import {sha256} from '@noble/hashes/sha2.js';
 import {openSource} from './xz.js';
 import {buildIndex} from './blob.js';
-import {collections,search,exactWithFragment,random,readEntry,validatePublicationName,publicationGroup} from './library.js';
+import {collections,search,exactWithFragment,readingLink,random,readEntry,validatePublicationName,publicationGroup} from './library.js';
 const dbp=new Promise((resolve,reject)=>{const r=indexedDB.open('wikidict-binary',1);r.onupgradeneeded=()=>{r.result.createObjectStore('dictionaries',{keyPath:'id'});r.result.createObjectStore('state');};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
 async function dbcall(store,mode,fn){const db=await dbp;return new Promise((resolve,reject)=>{const t=db.transaction(store,mode),r=fn(t.objectStore(store));t.oncomplete=()=>resolve(r.result);t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error||Error('Storage transaction failed'));});}
 const loaded=new Map();
@@ -26,7 +26,7 @@ async function action(type,args){switch(type){
  }
  case 'remove':catalog=null;views=null;loaded.delete(args.id);await dbcall('dictionaries','readwrite',s=>s.delete(args.id));return true;
  case 'search':return search(await selections(),args.query);
- case 'exact':return exactWithFragment(await selections(),args,readHit);
+ case 'exact':return (args.offerLanguages ? readingLink : exactWithFragment)(await selections(),args,readHit);
  case 'read':return readHit(args);
  case 'random':return random(await selections());
  case 'state':return await dbcall('state','readonly',s=>s.get('learning')) || {};

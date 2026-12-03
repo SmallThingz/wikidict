@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {collections, exact, exactWithFragment, search} from './library.js';
+import {collections, exact, exactWithFragment, readingLink, search} from './library.js';
 
 // Every member and row below is synthetic. Publication basenames are computed
 // from those language labels to exercise the normal collection validation.
@@ -151,4 +151,23 @@ test('an exact Amharic edition title survives prefix aliases in earlier language
   assert.deepEqual([hits[1].title, hits[1].context], ['Editing computer glossary A', 'Arabic']);
   assert.deepEqual(search(views, 'edit', 1), hits.slice(0, 1));
   assert.equal(search(views, 'Editing computer glossary', 1)[0].raw_key, '1\tEditing computer glossary A');
+});
+
+test('reading links offer distinct same-edition language owners independently of catalog order', async () => {
+  const origin = member('za', [{title:'Bahsih'}], {language:'Vahcuengh'});
+  const pt = member('pt', [{title:'Brasil'}], {language:'Portuguese'});
+  const es = member('es', [{title:'Brasil'}], {language:'Spanish'});
+  const copy = {...es, id:'es-copy'};
+  const foreign = member('other', [{title:'Brasil'}], {edition:'ptwiktionary'});
+  const read = () => assert.fail('Fragmentless lookup must use the installed title index');
+  for (const catalog of [[origin, copy, pt, es, foreign], [foreign, pt, es, copy, origin]]) {
+    const views = collections(catalog);
+    const lookup = (context, title) => readingLink(views, {context, title}, read);
+    const {choices} = await lookup('za', 'Brasil');
+    assert.deepEqual(choices.map(h => h.language), ['Portuguese','Spanish']);
+    assert.ok(choices.every(h => h.dictionary === h.context && h.title === 'Brasil'));
+    assert.equal((await lookup('es', 'Brasil')).dictionary, 'es');
+    assert.equal((await lookup('pt', 'Bahsih')).dictionary, 'za');
+    assert.equal(await lookup('za', 'missing'), null);
+  }
 });
