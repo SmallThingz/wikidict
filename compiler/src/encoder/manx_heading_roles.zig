@@ -1,15 +1,15 @@
 const std = @import("std");
 
 pub const Language = enum {
-    en, cy, ku, eu, fr, id, ms, vi, la, eo, de, es, pt, ta, gd, pl, ca, gl, it, nl,
+    en, cy, ku, eu, fr, id, ms, vi, la, eo, de, es, pt, ta, gd, pl, ca, gl, it, nl, kw,
 
     pub fn label(self: Language) []const u8 {
         return switch (self) { .en => "Baarle", .cy => "Bretnish", .ku => "Kurdish", .eu => "Bascish", .fr => "Frangish", .id => "Indoneeshish", .ms => "Malayish", .vi => "Vietnamish", .la => "Ladjyn", .eo => "Esperanto", .de => "Germaanish", .es => "Spaainish", .pt => "Portiugish", .ta => "Tamilish",
-            .gd => "Gaelg Albinagh", .pl => "Polynnish", .ca => "Cataloanish", .gl => "Galeeshish", .it => "Iddaalish", .nl => "Ollanish" };
+            .gd => "Gaelg Albinagh", .pl => "Polynnish", .ca => "Cataloanish", .gl => "Galeeshish", .it => "Iddaalish", .nl => "Ollanish", .kw => "Cornish" };
     }
     pub fn name(self: Language) []const u8 {
         return switch (self) { .en => "English", .cy => "Welsh", .ku => "Kurdish", .eu => "Basque", .fr => "French", .id => "Indonesian", .ms => "Malay", .vi => "Vietnamese", .la => "Latin", .eo => "Esperanto", .de => "German", .es => "Spanish", .pt => "Portuguese", .ta => "Tamil",
-            .gd => "Scottish Gaelic", .pl => "Polish", .ca => "Catalan", .gl => "Galician", .it => "Italian", .nl => "Dutch" };
+            .gd => "Scottish Gaelic", .pl => "Polish", .ca => "Catalan", .gl => "Galician", .it => "Italian", .nl => "Dutch", .kw => "Cornish" };
     }
 };
 
@@ -68,7 +68,7 @@ fn declared(line: []const u8) ?Language {
     if (line.len != 8 or !std.mem.startsWith(u8, line, "{{=") or !std.mem.endsWith(u8, line, "=}}")) return null;
     const lang = std.meta.stringToEnum(Language, line[3..5]) orelse return null;
     return switch (lang) {
-        .ta, .gd, .pl, .ca, .gl, .it, .nl => null, // Dedicated observers require the complete article.
+        .ta, .gd, .pl, .ca, .gl, .it, .nl, .kw => null, // Dedicated observers require the complete article.
         else => lang,
     };
 }
@@ -653,6 +653,50 @@ fn observeLinkedPluralBody(comptime lang: Language, a: std.mem.Allocator, title:
     });
 }
 
+// The first declaration was authenticated by the one-hop loader. Both noun
+// lines and the Cornish spelling section must survive in their original order.
+pub fn observeWelshCornishNouns(a: std.mem.Allocator, title: []const u8, raw: []const u8,
+    returned: anytype, prepared: anytype, scope: anytype) ![]const Located
+{
+    if (!observedPage(returned, prepared, scope) or manxLinkField(title, "", "") == null) return &.{};
+    var input = std.mem.splitScalar(u8, raw, '\n');
+    const page = prepared.bytes;
+    var output = page;
+    var roles: [2]Located = undefined;
+    var roots: [2]usize = undefined;
+    var opening_offsets: [5]usize = undefined;
+    for ([_]Language{ .cy, .kw }, 0..) |lang, i| {
+        if (i == 1 and ((input.next() orelse return &.{}).len != 0 or !consume(&output, "\n\n"))) return &.{};
+        const declaration = if (i == 0) "{{-cy-}}" else "{{=kw=}}";
+        const category = if (i == 0) "__NOEDITSECTION__[[Category:Bretnish]]\n" else "__NOEDITSECTION__[[Ronney:Cornish]]\n";
+        if (!std.mem.eql(u8, input.next() orelse return &.{}, declaration) or
+            !std.mem.eql(u8, input.next() orelse return &.{}, "{{-noun-}}") or !consume(&output, category)) return &.{};
+        const plural = manxLinkField(input.next() orelse return &.{}, "{{pn}} {{f}} ({{p}}: '''[[", "]]''')") orelse return &.{};
+        const sense = input.next() orelse return &.{};
+        _ = manxLinkField(sense, "# [[", "]]") orelse return &.{};
+        roots[i] = page.len - output.len;
+        if (!consume(&output, "==") or !consume(&output, lang.label()) or !consume(&output, "==\n__NOEDITSECTION__\n")) return &.{};
+        const child = page.len - output.len;
+        const noun = "===Ennymockle===";
+        if (!consume(&output, noun ++ "\n'''") or !consume(&output, title) or
+            !consume(&output, "''' ''bwo.'' (''ylrey'': '''[[") or !consume(&output, plural) or
+            !consume(&output, "]]''')\n") or !consume(&output, sense)) return &.{};
+        opening_offsets[2 * i] = roots[i];
+        opening_offsets[2 * i + 1] = child;
+        roles[i] = .{ .language = lang, .parent = roots[i], .start = child, .end = child + noun.len,
+            .part = .noun, .required_copy_end = page.len - output.len };
+    }
+    const alternate = input.next() orelse return &.{};
+    const spelling = input.next() orelse return &.{};
+    _ = manxLinkField(spelling, "# [[", "]]") orelse return &.{};
+    if (input.next() != null or !std.mem.eql(u8, alternate, "=== Lettraghey elley ===") or !consume(&output, "\n")) return &.{};
+    opening_offsets[4] = page.len - output.len;
+    if (!consume(&output, alternate) or !consume(&output, "\n") or !std.mem.eql(u8, output, spelling) or
+        !std.mem.eql(usize, scope.page_wiki_openings, &roots) or !std.mem.eql(usize, scope.page_wiki_all_openings, &opening_offsets)) return &.{};
+    roles[1].required_copy_end = page.len;
+    return a.dupe(Located, &roles);
+}
+
 pub const tamil_noun_calls = "{{=ta=}}\n{{-noun-}}\n";
 
 pub fn observeTamilNoun(a: std.mem.Allocator, title: []const u8, raw: []const u8,
@@ -984,7 +1028,7 @@ pub fn observe(a: std.mem.Allocator, raw: []const u8, returned: anytype, prepare
             heading_count += 1;
             if (decl) |lang| {
                 const prefix = switch (lang) {
-                    .eu, .fr, .id, .ms, .vi, .la, .eo, .de, .es, .pt, .ta, .gd, .pl, .ca, .gl, .it, .nl => return &.{}, // These declarations have separate indexed provider proofs.
+                    .eu, .fr, .id, .ms, .vi, .la, .eo, .de, .es, .pt, .ta, .gd, .pl, .ca, .gl, .it, .nl, .kw => return &.{}, // These declarations have separate indexed provider proofs.
                     .en => "__NOEDITSECTION__[[Category:Baarle]]",
                     .cy => "__NOEDITSECTION__[[Category:Bretnish]]",
                     .ku => "__NOEDITSECTION__[[Ronney:Kurdish]]",

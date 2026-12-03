@@ -3443,15 +3443,24 @@ fn manxGermanPluralNamespaces(a: std.mem.Allocator, view: *LanguageTemplateRows,
 }
 
 const ManxRedirectDeclaration = struct {
+    peer: ?struct { code: []const u8, target: []const u8, label: []const u8 } = null,
     name: []const u8, target: []const u8, call: []const u8, declaration: []const u8,
     code: []const u8, label: []const u8, page: u64, revision: u64, providers: []const ManxProvider,
 };
 const manx_redirect_english_noun = manx_english_linked_noun_providers[0..1].* ++ manx_english_linked_noun_providers[2..].*;
+const manx_redirect_welsh_cornish = manx_welsh_linked_noun_common ++ [_]ManxProvider{
+    manx_linked_noun_genders[1], // f
+    .{ .name = "=kw=", .page = 2031, .revision = 5803, .sha256 = "df68246788be015aafac025453f5ca9d2505a0d9121b216de577f27e5b411fe6" },
+    .{ .name = "kw", .page = 1995, .revision = 4739, .sha256 = "c3c9fc93634625301110aba2d2b9f3bb3669c6867a1c8a5a76f90430389368ff" },
+};
 const manx_redirect_declarations = [_]ManxRedirectDeclaration{
     .{ .name = "-en-", .target = "=en=", .call = "{{-en-}}", .declaration = "{{=en=}}", .code = "en",
         .label = "Baarle", .page = 2388, .revision = 5789, .providers = &manx_redirect_english_noun },
     .{ .name = "==ta==", .target = "=ta=", .call = "{{==ta==}}", .declaration = "{{=ta=}}", .code = "ta",
         .label = "Tamilish", .page = 2724, .revision = 6900, .providers = &manx_tamil_noun_providers },
+    .{ .name = "-cy-", .target = "=cy=", .call = "{{-cy-}}", .declaration = "{{=cy=}}", .code = "cy",
+        .label = "Bretnish", .page = 2389, .revision = 5792, .providers = &manx_redirect_welsh_cornish,
+        .peer = .{ .code = "kw", .target = "=kw=", .label = "Cornish" } },
 };
 
 fn selectedManxRedirectDeclaration(ctx: ?*const anyopaque, call: []const u8, namespace: [32]u8) ?[]const u8 {
@@ -3464,6 +3473,12 @@ fn selectedManxRedirectDeclaration(ctx: ?*const anyopaque, call: []const u8, nam
         if (registry.isLanguageBoundary(role.code) or !registry.codes.contains(role.code)) return null;
         for ([_][]const u8{role.name, role.target, role.label}) |name| {
             if (registry.isLanguageBoundary(name) or !registry.sourceBannerLiteralCodeNameCompatible(role.code, name)) return null;
+        }
+        if (role.peer) |peer| {
+            if (registry.isLanguageBoundary(peer.code) or !registry.codes.contains(peer.code)) return null;
+            for ([_][]const u8{ peer.target, peer.label }) |name| {
+                if (registry.isLanguageBoundary(name) or !registry.sourceBannerLiteralCodeNameCompatible(peer.code, name)) return null;
+            }
         }
         return role.declaration;
     }
@@ -3618,6 +3633,10 @@ fn loadSourceEquivalentLanguageTemplatesWithRows(io: std.Io, a: std.mem.Allocato
         if (!std.mem.startsWith(u8, dest, "Clowan:") or !std.mem.eql(u8, dest["Clowan:".len..], role.target) or
             (sourceEquivalentTerminal(rows.items, &names, namespaces, alias) orelse continue) != target) continue;
         if (owners.get(target)) |owner| if (!std.mem.eql(u8, owner orelse continue, role.code)) continue;
+        if (role.peer) |peer| {
+            const direct = names.get(peer.target) orelse continue;
+            if (owners.get(direct)) |owner| if (!std.mem.eql(u8, owner orelse continue, peer.code)) continue;
+        }
         if (!try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names, role.providers)) continue;
         const store = (try view.templates(root, namespaces)) orelse continue;
         const body = (try store.lookup(entry.ordinal, row.page_id, row.revision_id)) orelse continue;
@@ -3705,7 +3724,7 @@ fn languageCodes(registry: *const language_registry.Registry, namespaces: ?*cons
         .manx_english_linked_noun_namespace = registry.manx_english_linked_noun_namespace,
         .manx_welsh_linked_noun_namespaces = registry.manx_welsh_linked_noun_namespaces,
         .manx_redirect_declaration_fn = if (registry.manx_redirect_declarations[0] != null or
-            registry.manx_redirect_declarations[1] != null) selectedManxRedirectDeclaration else null,
+            registry.manx_redirect_declarations[1] != null or registry.manx_redirect_declarations[2] != null) selectedManxRedirectDeclaration else null,
         .manx_tamil_noun_namespace = registry.manx_tamil_noun_namespace,
         .manx_iberian_noun_namespaces = registry.manx_iberian_noun_namespaces,
         .manx_german_plural_namespaces = registry.manx_german_plural_namespaces,
@@ -82468,6 +82487,140 @@ const ManxTamilNounTest = struct {
     }
 };
 
+const ManxRedirectPairTest = struct {
+    const P = ManxPreparedPageTest;
+    const F = ManxBitwTest;
+    const corpus = "testdata/gv-welsh-cornish/";
+    const fixture = @import("testdata/gv-welsh-cornish/original.zig");
+    const raw = fixture.raw;
+    const reply = fixture.reply;
+
+    fn disabled(codes: P.B.LanguageCodes) P.B.LanguageCodes {
+        var off = codes;
+        off.manx_redirect_declaration_fn = null;
+        return off;
+    }
+
+    fn refused(a: std.mem.Allocator, codes: P.B.LanguageCodes, authored: []const u8, response: []const u8, metadata: ?[]const u8) !void {
+        const before = try P.compilePage(a, disabled(codes), "cath", authored, response, null, null, metadata);
+        const after = try P.compilePage(a, codes, "cath", authored, response, null, null, metadata);
+        try std.testing.expectEqualDeep(before.records.items, after.records.items);
+        try std.testing.expectEqualDeep(before.fallbacks, after.fallbacks);
+        try std.testing.expectEqualDeep(before.extra_reasons, after.extra_reasons);
+    }
+
+    fn check(a: std.mem.Allocator, codes: P.B.LanguageCodes) !void {
+        const original = try std.fmt.hexToBytes(try a.alloc(u8, fixture.sealed_hex.len / 2), fixture.sealed_hex);
+        const before = try P.compilePage(a, disabled(codes), "cath", raw, reply, null, null, null);
+        try std.testing.expectEqual(@as(usize, 1), before.records.items.len);
+        try std.testing.expectEqualStrings("kw", before.records.items[0].language_code);
+        try std.testing.expectEqualSlices(u8, original, before.records.items[0].payload);
+        try std.testing.expect(before.fallbacks.unresolved_language_heading);
+        const sealed = try P.stored(a, before.records.items[0]);
+        const after = try P.compilePage(a, codes, "cath", raw, reply, null, null, null);
+        var expected_diagnostics = before.fallbacks;
+        expected_diagnostics.unresolved_language_heading = false;
+        try std.testing.expectEqualDeep(expected_diagnostics, after.fallbacks);
+        try std.testing.expectEqualDeep(before.extra_reasons, after.extra_reasons);
+        try std.testing.expectEqual(@as(usize, 2), after.records.items.len);
+        var seen = [_]bool{ false, false };
+        for (after.records.items) |row| {
+            const i: usize = if (std.mem.eql(u8, row.language_code, "cy")) 0 else if
+                (std.mem.eql(u8, row.language_code, "kw")) 1 else return error.TestUnexpectedResult;
+            try std.testing.expect(!seen[i]);
+            seen[i] = true;
+            const owner = if (i == 0) "Welsh" else "Cornish";
+            try std.testing.expectEqualStrings(owner, row.key);
+            try std.testing.expectEqualStrings("cath", row.title);
+            const value = try P.stored(a, row);
+            const expected = if (i == 0) sealed.entry.sections[0..2] else sealed.entry.sections[2..5];
+            try std.testing.expectEqual(expected.len, value.entry.sections.len);
+            for (expected, value.entry.sections) |prior, actual| {
+                var aligned = actual;
+                if (std.mem.eql(u8, prior.anchor, "Ennymockle_2")) {
+                    // A local alias can be added only while the original fragment remains reachable.
+                    try std.testing.expect((std.mem.eql(u8, actual.anchor, prior.anchor) and
+                        (actual.anchor_fallback.len == 0 or std.mem.eql(u8, actual.anchor_fallback, "Ennymockle"))) or
+                        (std.mem.eql(u8, actual.anchor, "Ennymockle") and std.mem.eql(u8, actual.anchor_fallback, prior.anchor)));
+                    aligned.anchor = prior.anchor;
+                    aligned.anchor_fallback = prior.anchor_fallback;
+                }
+                try std.testing.expectEqualDeep(prior, aligned);
+            }
+            const org = value.entry.organization;
+            try std.testing.expectEqual(@as(usize, 1), org.lexemes.len);
+            var wanted = sealed.entry.organization.lexemes[0];
+            wanted.language = owner;
+            wanted.section = 1;
+            try std.testing.expectEqualDeep(wanted, org.lexemes[0]);
+            try std.testing.expectEqualSlices(usize, if (i == 0) &.{0} else &.{ 0, 2 }, org.other_sections);
+        }
+        try std.testing.expect(seen[0] and seen[1]);
+    }
+};
+
+test "Manx Welsh redirect and direct Cornish noun retain their separate complete source bodies" {
+    const T = ManxRedirectPairTest;
+    const F = ManxBitwTest;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const roles = try std.json.parseFromSliceLeaky([]F.Row, a, @embedFile(T.corpus ++ "providers.json"), .{});
+    var ns = try namespace_registry.Registry.init(a, F.ns_source);
+    defer ns.deinit();
+    var sw = try namespace_registry.behavior_switches.Registry.init(a, F.switches, ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256);
+    defer sw.deinit();
+    for (0..roles.len + 1) |omit| {
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+        var included: std.ArrayList(F.Row) = .empty;
+        for (roles, 0..) |r, i| if (i != omit) {
+            try included.append(a, r);
+        };
+        try F.install(a, root, included.items);
+        var reg = try loadLanguageRegistry(std.testing.io, a, root, &ns);
+        defer reg.deinit();
+        var codes = languageCodes(&reg, &ns);
+        codes.behavior_switches = &sw;
+        const selected = selectedManxRedirectDeclaration(&reg, "{{-cy-}}", ns.source_sha256);
+        if (omit != roles.len) {
+            try std.testing.expect(selected == null);
+            try T.refused(a, codes, T.raw, T.reply, null);
+            continue;
+        }
+        try std.testing.expectEqualStrings("{{=cy=}}", selected.?);
+        try T.check(a, codes);
+        for ([_][2][]const u8{
+            .{ "cathod", "cathes" }, .{ "cathes", "cathod" },
+            .{ "# [[kath]]", "# [[kayt]]" }, .{ "Lettraghey elley", "Ennymockle" },
+            .{ "Bretnish", "Cornish" }, .{ "==Cornish==", "=Cornish=" },
+            .{ "''bwo.''", "''fir.''" },
+        }) |edit| try T.refused(a, codes, T.raw, try std.mem.replaceOwned(u8, a, T.reply, edit[0], edit[1]), null);
+        for ([_][2][]const u8{
+            .{ "{{=kw=}}", "{{-kw-}}" }, .{ "{{=kw=}}", "{{=kw=|cy}}" },
+            .{ "{{-cy-}}", "{{-en-}}" }, .{ "# [[kayt]]", "# [[kayt|kath]]" },
+            .{ "{{pn}} {{f}}", "{{pn}} {{m}}" },
+        }) |edit| try T.refused(a, codes, try std.mem.replaceOwned(u8, a, T.raw, edit[0], edit[1]), T.reply, null);
+        try T.refused(a, codes, T.raw, try std.mem.concat(a, u8, &.{ T.reply, "\n" }), null);
+        const Missing = @import("missing_dependency");
+        const metadata = try Missing.encode(a, .{ .bytes = T.reply, .unknown = true }, .{ .bytes = "" }, &.{.{ .id = 1, .title = "Clowan:f" }});
+        try T.refused(a, codes, T.raw, T.reply, metadata);
+        var stale = ns.source_sha256;
+        stale[0] ^= 1;
+        try std.testing.expect(selectedManxRedirectDeclaration(&reg, "{{-cy-}}", stale) == null);
+        var without_switch = codes;
+        without_switch.behavior_switches = null;
+        try T.refused(a, without_switch, T.raw, T.reply, null);
+        try reg.addLocalAlias("=kw=", "cy");
+        try std.testing.expect(selectedManxRedirectDeclaration(&reg, "{{-cy-}}", ns.source_sha256) == null);
+        try T.refused(a, codes, T.raw, T.reply, null);
+        try reg.addLocalAlias("=kw=", "kw");
+        try std.testing.expect(selectedManxRedirectDeclaration(&reg, "{{-cy-}}", ns.source_sha256) == null);
+        try T.refused(a, codes, T.raw, T.reply, null);
+    }
+}
+
 const ManxRedirectNounTest = struct {
     const P = ManxPreparedPageTest;
     const Case = struct { title: []const u8, raw: []const u8, expanded: []const u8, frame: []const u8, code: []const u8, owner: []const u8 };
@@ -82543,7 +82696,7 @@ test "Manx one-hop declaration redirects bind both complete original nouns and c
         try T.unchanged(a, no_switches, c, c.raw, c.expanded, null);
     }
     // A later conflicting or ambiguous alias cannot borrow either declaration.
-    for (cases, manx_redirect_declarations) |c, role| {
+    for (cases, manx_redirect_declarations[0..2]) |c, role| {
         try registry.addLocalAlias(role.label, "fr");
         try T.unchanged(a, codes, c, c.raw, c.expanded, null);
         try registry.addLocalAlias(role.label, role.code);
@@ -82562,7 +82715,7 @@ test "Manx one-hop declaration redirects bind both complete original nouns and c
         defer partial.deinit();
         var limited = languageCodes(&partial, &ns);
         limited.behavior_switches = &switches;
-        for (cases, manx_redirect_declarations) |c, role| {
+        for (cases, manx_redirect_declarations[0..2]) |c, role| {
             var relevant = std.mem.eql(u8, role.name, omit.name);
             for (role.providers) |p| relevant = relevant or std.mem.eql(u8, p.name, omit.name);
             const probe = selectedManxRedirectDeclaration(&partial, role.call, ns.source_sha256);
