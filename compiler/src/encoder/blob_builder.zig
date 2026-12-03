@@ -77,6 +77,8 @@ pub const LanguageCodes = struct {
     content_fn: ?*const fn (?*const anyopaque) ?ResolvedLanguage = null,
     boundary_fn: ?*const fn (?*const anyopaque, []const u8) bool = null,
     source_banner_fn: ?*const fn (?*const anyopaque, []const u8, []const u8, u8) bool = null,
+    // Set only for the verified ordinary Writer job for the dated Vietnamese article.
+    source_tigrinya_vietnamese_owner: ?ResolvedLanguage = null,
     // Normal loader's two-provider proof for this dated TI peer-field grammar only.
     source_tigrinya_peer_am_fn: ?*const fn (?*const anyopaque) ?ResolvedLanguage = null,
     source_code_banner: ?struct {
@@ -8446,10 +8448,22 @@ fn processMain(
                 telugu_support = try teluguSupportCategoryLanguage(codes, source, raw_source, raw_sections.items, page_sections.items);
                 break :telugu telugu_support;
             } orelse simple_support;
+        const ti_vietnamese = owner: {
+            const proved = codes.source_tigrinya_vietnamese_owner orelse break :owner null;
+            const raw = raw_source orelse break :owner null;
+            if (fallbacks.expansion_error or (missing_phase != null and missing_phase.?.occurrences().len != 0))
+                break :owner null;
+            for ([_]MissingText{ raw_missing, source_missing }) |body| {
+                if (body.unknown or body.lost_missing_range or body.ranges.len != 0 or body.literal_curly_ranges.len != 0 or
+                    body.generated_links.len != 0 or body.generated_source != null or !std.mem.eql(u8, body.bytes, raw))
+                    break :owner null;
+            }
+            break :owner proved;
+        };
         var amharic_category_owner: ?ResolvedLanguage = null;
         var paragraph_support: ?ResolvedLanguage = null;
         var ti_bold_field_owner: ?ResolvedLanguage = null;
-        const explicit = if (page_sections.items.len == 0)
+        const explicit = ti_vietnamese orelse if (page_sections.items.len == 0)
             (try slovenianSupportCategoryLanguage(codes, title, source, raw_source, raw_sections.items, page_sections.items)) orelse
                 paragraph: {
                     // Keep the exact successful lookup in its original short-circuit arm.
@@ -8475,7 +8489,7 @@ fn processMain(
                 } orelse unsectionedExpandedLanguage(codes, source) orelse unsectionedAfrikaansExpandedLanguage(codes, source)
         else
             support;
-        if (support != null) fallbacks.unresolved_language_heading = unresolved_before_sections;
+        if (ti_vietnamese != null or support != null) fallbacks.unresolved_language_heading = unresolved_before_sections;
         if (explicit == null) fallbacks.missing_language_heading = true;
         // Unknown candidate headings cannot inherit the edition's language.
         // The captured AY -ay- banner has no heading: its noun/adjective

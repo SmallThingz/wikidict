@@ -442,6 +442,7 @@ pub fn build(b: *std.Build) void {
     blob_build_tests.root_module.linkSystemLibrary("bz2", .{});
     blob_build_tests.root_module.linkSystemLibrary("zstd", .{});
     blob_build_tests.root_module.addImport("namespace_registry", namespace_registry_test_mod);
+    blob_build_tests.root_module.addImport("missing_dependency", missing_dependency_test_mod);
     // Source membership matters only to targets which select tests by partition.
     // All partition compiles share the same cached inventory check.
     const tools_inventory = b.addRunArtifact(b.addTest(.{

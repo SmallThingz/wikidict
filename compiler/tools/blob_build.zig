@@ -4659,6 +4659,25 @@ const ExpansionJob = struct {
     index_line: []const u8 = "",
 };
 
+// The paired source proof is shared from setup. Only this verified job can
+// use it, and only for an unchanged complete literal noun body.
+fn tigrinyaVietnameseLiteralOwner(codes: encoder.blob_builder.LanguageCodes, job: ExpansionJob,
+    expanded: bundle_expander.Expansion) ?encoder.blob_builder.ResolvedLanguage
+{
+    const owner = codes.source_tigrinya_vietnamese_owner orelse return null;
+    if (job.ns.id != 0 or job.ns.kind != .language or job.alias_record != null or job.page_id != 3394 or job.revision_id != 9381 or
+        job.ordinal != 1189 or job.index_offset != 154482 or !std.mem.eql(u8, job.title, "triết lý") or
+        !std.mem.eql(u8, expanded.source, job.source) or expanded.unsupported_parser_function or
+        expanded.display_title != null or expanded.poem_metadata != null or expanded.page_effect_metadata != null) return null;
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(job.index_line, &digest, .{});
+    if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), "c44500d613ee0d0280b473bf89c678710e0be500205c97f203ec1ed14c0c80f5")) return null;
+    std.crypto.hash.sha2.Sha256.hash(job.source, &digest, .{});
+    if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), "a3b9bb9ab9c781e3b724375fc32b420ac456a70c4dc5673eedcfe691a190a820")) return null;
+    if (!source_category_language.tigrinyaVietnameseNoun(job.source, codes.namespace_catalog orelse return null)) return null;
+    return owner;
+}
+
 fn expansionFallbackReasonAlloc(a: std.mem.Allocator, err: anyerror, failure: ?bundle_expander.Failure) !?[]const u8 {
     switch (err) {
         error.ExpansionFailed, error.RequestTooLarge => {},
@@ -4759,6 +4778,7 @@ const ExpansionSlot = struct {
         // This value is local to this exact job. The shared Writer/site context
         // never acquires another page's language or a default from the edition.
         var codes = self.language_codes;
+        codes.source_tigrinya_vietnamese_owner = tigrinyaVietnameseLiteralOwner(codes, self.job, expanded);
         if (self.timed_audio) |observation| {
             codes.timed_audio = observation.bind(.{
                 .ordinal = self.job.ordinal,
@@ -7142,6 +7162,8 @@ fn runBlobBuild(io: std.Io, a: std.mem.Allocator, args: []const []const u8, opti
         .source = &dump, .page_index = page_index.bytes, .title_index = title_index,
     };
     try category_languages.installYiddishCategoryHeading(&registry);
+    if (options.start_page <= 1189 and (options.limit_pages == null or 1189 - options.start_page < options.limit_pages.?))
+        codes.source_tigrinya_vietnamese_owner = try category_languages.proveTigrinyaVietnameseWitness();
     codes.source_category_ctx = &category_languages;
     codes.source_category_fn = source_category_language.Context.callback;
     codes.source_category_agreement_fn = source_category_language.Context.agreementCallback;
@@ -85879,3 +85901,158 @@ test "dated Cornish adjective coexists with Esperanto proof and neighboring owne
     }
 }
 
+
+
+
+const tigrinya_vietnamese_control = struct {
+    const ns = "# wikidict-namespace-registry-v1\n# wiki\ttiwiktionary\n# dump-date\t20261001\n# content-language\tti\n0\t\t\tcase-sensitive\t0\t1\t0\t\tmain\tdictionary_entries\n10\tሞደል\tTemplate\tcase-sensitive\t1\t0\t0\t\tcompile_only\tstandard_build_input\n14\tመደብ\tCategory\tcase-sensitive\t0\t0\t0\t\tcompile_only\tstandard_build_input\n";
+    const registry = "vi\tቬትናምኛ\tTiếng Việt\tvi\tVietnamese\tvie\n# local-alias\tvi\tቬትናማዊ (vi)\n";
+    const noun = "== ቬትናማዊ ==\n=== ስም ===\n# ፍልስፍና\n[[Category:ቬትናማዊ]]";
+    const noun_row = "1900453\t83\ttriết lý\t\t3394\t9381\t2025-01-22T11:47:17Z\tKelly zhrm\twikitext\t0\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t83";
+    const noun_frame = "445052350000000002000000020f000000e189ace189b5e18a93e1889be18b8a0f000000e189ace189b5e18a93e1889b" ++
+        "e18b8a2d0000002e45312e38392e41432e45312e38392e42352e45312e38412e39332e45312e38382e39422e45312e38" ++
+        "422e3841000000000306000000e188b5e1889d06000000e188b5e1889d120000002e45312e38382e42352e45312e3838" ++
+        "2e394401000000020100010000000000000f000000e18d8de1888de188b5e18d8de18a93000000000000000000000000" ++
+        "000000000000000000000000000001000000230100000031000000000000000000000000000000000002000000000000" ++
+        "00010000000000000000000000";
+    const adjective = "==ቬትናማዊ==\n===ገላጺ===\n====vô địch====\n# [[ሻምፕዮን]]\n\n[[Category:ቬትናማዊ]]";
+    const adjective_row = "1893244\t107\tvô địch\t\t3385\t9360\t2025-01-18T02:35:01Z\t14.168.252.129\twikitext\t0\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t107";
+    const adjective_frame = "445052350000000003000000020f000000e189ace189b5e18a93e1889be18b8a0f000000e189ace189b5e18a93e1889b" ++
+        "e18b8a2d0000002e45312e38392e41432e45312e38392e42352e45312e38412e39332e45312e38382e39422e45312e38" ++
+        "422e3841000000000309000000e18c88e1888be18cba09000000e18c88e1888be18cba1b0000002e45312e38432e3838" ++
+        "2e45312e38382e38422e45312e38432e424100000000040b00000076c3b420c491e1bb8b63680b00000076c3b45fc491" ++
+        "e1bb8b636819000000762e43332e42345f2e43342e39312e45312e42422e384263680100000002010001000000010000" ++
+        "0f000000e188bbe1889de18d95e18baee18a950f000000e188bbe1889de18d95e18baee18a9500000000000000000000" ++
+        "000000000000000000000000010000002301000000310000000000000000000000000000000000030000000000000001" ++
+        "000000020000000000000000000000";
+    const coded = "==ቬትናማዊ (vi)==\n\n===ስም===\n'''mưa'''\n\n# [[ዝናብ]]\n\n[[Category:ቬትናማዊ]]";
+    const coded_row = "2126753\t96\tmưa\t\t3429\t9452\t2026-01-04T05:25:32Z\tKelly zhrm\twikitext\t0\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t96";
+    const coded_frame = "4450523500000000020000000214000000e189ace189b5e18a93e1889be18b8a202876692914000000e189ace189b5e1" ++
+        "8a93e1889be18b8a5f28766929360000002e45312e38392e41432e45312e38392e42352e45312e38412e39332e45312e" ++
+        "38382e39422e45312e38422e38415f2e323876692e3239000000000306000000e188b5e1889d06000000e188b5e1889d" ++
+        "120000002e45312e38382e42352e45312e38382e39440200000000000001000000000001040000006dc6b06100000000" ++
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000020100010000000100" ++
+        "0009000000e18b9de18a93e189a509000000e18b9de18a93e189a5000000000000000000000000000000000000000000" ++
+        "000100000023010000003100000000000000000000000000000000000200000000000000010000000000000000000000";
+};
+
+test "ordinary TI literal Vietnamese source authority uses the coded sibling and complete noun" {
+    const C = tigrinya_vietnamese_control;
+    const a = std.testing.allocator;
+    var ns = try namespace_registry.Registry.init(a, C.ns);
+    defer ns.deinit();
+    var registry = language_registry.Registry.empty(a);
+    defer registry.deinit();
+    try registry.addTsv(C.registry);
+    const witness = source_category_language.tigrinyaVietnameseWitness(C.coded, &ns, &registry).?;
+    try std.testing.expectEqualStrings("vi", witness.code);
+    try std.testing.expectEqualStrings("ቬትናምኛ", witness.heading);
+    try std.testing.expect(source_category_language.tigrinyaVietnameseWitness(C.noun, &ns, &registry) == null);
+    try std.testing.expect(source_category_language.tigrinyaVietnameseWitness(C.adjective, &ns, &registry) == null);
+    try std.testing.expect(source_category_language.tigrinyaVietnameseWitness(
+        "==ቬትናማዊ (vi)==\n\n[[Category:Other]]", &ns, &registry) == null);
+    try std.testing.expect(source_category_language.tigrinyaVietnameseNoun(C.noun, &ns));
+    try std.testing.expect(!source_category_language.tigrinyaVietnameseNoun(C.adjective, &ns));
+    try std.testing.expect(!source_category_language.tigrinyaVietnameseNoun(C.coded, &ns));
+    try std.testing.expect(!source_category_language.tigrinyaVietnameseNoun(
+        "==ቬትናማዊ==\n===ስም===\n# [[ዝናብ]]\n[[Category:ቬትናማዊ]]", &ns));
+    try registry.names.put(registry.arena.allocator(), "ቬትናማዊ (vi)", "fr");
+    try std.testing.expect(source_category_language.tigrinyaVietnameseWitness(C.coded, &ns, &registry) == null);
+}
+
+test "ordinary TI literal Vietnamese prepared slot conserves all three sealed bodies" {
+    const C = tigrinya_vietnamese_control;
+    const io = std.testing.io;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespace_registry.Registry.init(a, C.ns);
+    defer ns.deinit();
+    var registry = language_registry.Registry.empty(a);
+    defer registry.deinit();
+    try registry.addTsv(C.registry);
+    var codes = languageCodes(&registry, &ns);
+    codes.source_tigrinya_vietnamese_owner = source_category_language.tigrinyaVietnameseWitness(C.coded, &ns, &registry).?;
+
+    const Row = struct { ordinal: usize, offset: usize, row: []const u8, raw: []const u8, frame: []const u8, code: []const u8 };
+    for ([_]Row{
+        .{ .ordinal = 1189, .offset = 154482, .row = C.noun_row, .raw = C.noun, .frame = C.noun_frame, .code = "vi" },
+        .{ .ordinal = 1180, .offset = 153364, .row = C.adjective_row, .raw = C.adjective, .frame = C.adjective_frame, .code = "" },
+        .{ .ordinal = 1224, .offset = 158548, .row = C.coded_row, .raw = C.coded, .frame = C.coded_frame, .code = "vi" },
+    }) |row| {
+        const indexed = try dump_source.parsePageIndexLine(.raw_xml, row.row);
+        const original = ExpansionJob{
+            .ordinal = row.ordinal, .index_offset = row.offset, .index_line = row.row, .ns = .{ .id = indexed.ns, .kind = .language },
+            .title = indexed.title, .page_id = indexed.page_id, .revision_id = indexed.revision_id, .source = row.raw,
+        };
+        var completion: std.Io.Event = .unset;
+        var slot = PreparedSlotControl.init(io, &completion, original);
+        defer slot.arena.deinit();
+        slot.language_codes = codes;
+        const expanded = bundle_expander.Expansion{ .source = original.source };
+        PreparedSlotControl.compile(&slot, expanded);
+        try std.testing.expect(slot.compile_failure == null);
+        const page = slot.prepared.?;
+        try std.testing.expectEqual(@as(usize, 1), page.records.items.len);
+        const record = page.records.items[0];
+        const heading = if (row.code.len == 0) "Unclassified" else "ቬትናምኛ";
+        try std.testing.expectEqualStrings(row.code, record.language_code);
+        try std.testing.expectEqualStrings(heading, record.key);
+        try std.testing.expectEqual(row.code.len == 0, page.fallbacks.missing_language_heading);
+        try std.testing.expectEqual(row.code.len == 0, page.fallbacks.unresolved_language_heading);
+        const frame = try std.fmt.hexToBytes(try a.alloc(u8, row.frame.len / 2), row.frame);
+        // The three sealed payloads include their headings, links/actions,
+        // paths, blocks, lexical organization and presentation metadata.
+        try std.testing.expectEqualSlices(u8, frame, record.payload);
+        const decoded = try encoder.presentation_codec.decodeAlloc(a, record.payload, record.title, record.kind,
+            .{ .heading = record.key, .code = record.language_code });
+        try std.testing.expectEqualSlices(u8, frame, try encoder.presentation_codec.encodeAlloc(a, decoded));
+
+        if (row.ordinal != 1189) continue;
+        var wrong_revision = original;
+        wrong_revision.revision_id += 1;
+        var changed_row = original;
+        changed_row.index_line = C.adjective_row;
+        var wrong_offset = original;
+        wrong_offset.index_offset += 1;
+        var missing = expanded;
+        missing.missing_dependency_metadata = try @import("missing_dependency").encode(a,
+            .{ .bytes = row.raw, .ranges = &.{.{ .start = 0, .end = 2, .occurrence = 1 }} },
+            .{ .bytes = "" }, &.{.{ .id = 1, .title = "ሞደል:missing" }});
+        for ([_]struct {
+            job: ?ExpansionJob = null,
+            expansion: ?bundle_expander.Expansion = null,
+            without_witness: bool = false,
+        }{
+            .{ .job = wrong_revision }, .{ .job = wrong_offset }, .{ .job = changed_row }, .{ .without_witness = true },
+            .{ .expansion = .{ .source = row.raw, .unsupported_parser_function = true } }, .{ .expansion = missing },
+            .{ .expansion = .{ .source = row.raw, .page_effect_metadata = .{ .binding = @splat(0), .collector = "unbound" } } },
+            .{ .expansion = .{ .source = C.noun ++ "\nNew body" } },
+        }) |bad| {
+            var refused = PreparedSlotControl.init(io, &completion, bad.job orelse original);
+            defer refused.arena.deinit();
+            refused.language_codes = codes;
+            if (bad.without_witness) refused.language_codes.source_tigrinya_vietnamese_owner = null;
+            const expansion = bad.expansion orelse expanded;
+            PreparedSlotControl.compile(&refused, expansion);
+            try std.testing.expect(refused.compile_failure == null);
+            const old = refused.prepared.?;
+            try std.testing.expectEqual(@as(usize, 1), old.records.items.len);
+            try std.testing.expectEqualStrings("Unclassified", old.records.items[0].key);
+            try std.testing.expectEqualStrings("", old.records.items[0].language_code);
+            try std.testing.expectEqual(@as(usize, if (expansion.unsupported_parser_function) 1 else 0), old.extra_reasons.len);
+            if (expansion.unsupported_parser_function)
+                try std.testing.expectEqualStrings("unsupported_parser_function", old.extra_reasons[0]);
+            if (expansion.missing_dependency_metadata != null) {
+                try std.testing.expect(old.fallbacks.missing_template);
+            } else if (std.mem.eql(u8, expansion.source, row.raw)) {
+                try std.testing.expectEqualSlices(u8, frame, old.records.items[0].payload);
+                try std.testing.expect(old.fallbacks.missing_language_heading and old.fallbacks.unresolved_language_heading);
+                var flags = old.fallbacks;
+                flags.missing_language_heading = false;
+                flags.unresolved_language_heading = false;
+                try std.testing.expectEqualDeep(page.fallbacks, flags);
+            }
+        }
+    }
+}
