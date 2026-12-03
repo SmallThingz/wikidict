@@ -8,6 +8,7 @@ import {createHash} from 'node:crypto';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import {checkLinkLanguageChoices} from './link-language-choices.browser-case.mjs';
+import {checkEtymologyFolding} from './etymology-folding.browser-case.mjs';
 import {aliasCases,aliasPayload,dictionaryBlob,presentation} from './alias-fixtures.mjs';
 const root=fileURLToPath(new URL('../build/web/',import.meta.url)),report=fileURLToPath(new URL('../artifacts/web/',import.meta.url));
 await mkdir(report,{recursive:true});
@@ -352,6 +353,7 @@ try{
  const listAccessibility=await rendererPage.locator('details > .compiled-list').first().ariaSnapshot();
  assert.ok(listAccessibility.includes('list:')&&listAccessibility.includes('listitem:'),'Semantic lists and items must reach the accessibility tree');
  // The original casă source has consecutive numbered senses and occasional attached examples in both noun sections.
+ await checkEtymologyFolding(rendererPage);
  const casFile=new URL('../../compiler/src/encoder/testdata/ro-casa-etymology83/reader.json',import.meta.url);
  const casBytes=await readFile(casFile);
  assert.equal(createHash('sha256').update(casBytes).digest('hex'),'d7086f12204989b8d122111342b81d86c398dfedc8cd9ba1ab101cab03ad8a0e');

@@ -1800,11 +1800,14 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
     el.append(summary);return el;
   }
   if (entry.preamble_spans?.length) { const preamble=fold('About this entry',entry.kind==='alias'||!settings.collapseOtherSections);preamble.append(spans(entry.preamble_spans,followLink,false,explanations));root.append(preamble); }
-  for (const section of entry.sections) {
+  const etymologySections = new Set((entry.organization?.lexemes ?? []).map(lexeme => lexeme.etymology));
+  for (const [index, section] of entry.sections.entries()) {
     if(section===emptyOwner)continue;
     const containsDefinition=block=>previewBlocks([block]).some(value=>value.kind==='definition');
     const meaning=section.blocks.some(containsDefinition);
-    const expanded=meaning || (section.title.startsWith('Pronunciation')?!settings.collapsePronunciation:section.title.startsWith('Etymology')?!settings.collapseEtymology:!settings.collapseOtherSections);
+    const foldSetting = etymologySections.has(index) || section.title.startsWith('Etymology') ? 'collapseEtymology'
+      : section.title.startsWith('Pronunciation') ? 'collapsePronunciation' : 'collapseOtherSections';
+    const expanded = meaning || !settings[foldSetting];
     const companion=sectionHeadingCompanion(section);
     const el=fold(section.title===entry.language?'Overview':section.title||'Notes',expanded,companion?.spans,companion?.depth,section.level,!!section.heading_style?.font,companion?.inline_destinations,section.heading_content_destination);
     if(section.heading_style){
