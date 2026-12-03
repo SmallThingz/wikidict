@@ -81826,6 +81826,76 @@ test "source Manx indexed French pronunciation and part headings conserve entrie
     }
 }
 
+test "source Manx literal French noun heading retains the complete authored record" {
+    const F = ManxBitwTest;
+    const P = ManxPreparedPageTest;
+    const raw = @embedFile("testdata/gv-french-headings/chat.wikitext");
+    const prior = @embedFile("testdata/gv-french-headings/chat-before.dpr");
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespace_registry.Registry.init(a, F.ns_source);
+    defer ns.deinit();
+    var switches = try namespace_registry.behavior_switches.Registry.init(a, F.switches, ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256);
+    defer switches.deinit();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const providers = try std.json.parseFromSliceLeaky([]F.Row, a, @embedFile("testdata/gv-french-headings/providers.json"), .{});
+    try F.install(a, root, providers);
+    var registry = try loadLanguageRegistry(std.testing.io, a, root, &ns);
+    defer registry.deinit();
+    var codes = languageCodes(&registry, &ns);
+    codes.behavior_switches = &switches;
+    try std.testing.expect(codes.resolve("Frangish") == null);
+    try std.testing.expectEqual(ns.source_sha256, codes.manx_french_heading_namespace.?);
+
+    var withheld = codes;
+    withheld.manx_french_heading_namespace = null;
+    const before = try P.compilePage(a, withheld, "chat", raw, raw, null, null, null);
+    try std.testing.expectEqual(@as(usize, 1), before.records.items.len);
+    try std.testing.expectEqualStrings("", before.records.items[0].language_code);
+    try std.testing.expectEqualSlices(u8, prior, before.records.items[0].payload);
+    const enabled = try P.compilePage(a, codes, "chat", raw, raw, null, null, null);
+    try std.testing.expectEqual(@as(usize, 1), enabled.records.items.len);
+    const record = enabled.records.items[0];
+    try std.testing.expectEqualStrings("fr", record.language_code);
+    try std.testing.expectEqualStrings("French", record.key);
+    const old = try P.stored(a, before.records.items[0]);
+    const current = try P.stored(a, record);
+    try P.expectSectionsEqual(a, old.entry.sections, current.entry.sections);
+    try std.testing.expectEqual(@as(usize, 1), current.entry.organization.lexemes.len);
+    const lexeme = current.entry.organization.lexemes[0];
+    try std.testing.expectEqualStrings("Noun", lexeme.kind);
+    try std.testing.expectEqualStrings("French", lexeme.language);
+    try std.testing.expectEqual(@as(usize, 2), lexeme.section);
+    try std.testing.expectEqualSlices(usize, &.{0}, lexeme.introduction);
+    try std.testing.expectEqual(@as(usize, 1), lexeme.definitions.len);
+    try std.testing.expectEqual(@as(usize, 1), lexeme.definitions[0].block);
+    try std.testing.expectEqualSlices(usize, &.{0, 1}, current.entry.organization.other_sections);
+
+    const other_body = try std.mem.replaceOwned(u8, a, raw, "[[kayt]]", "[[other]]");
+    const extra_root = try std.mem.concat(a, u8, &.{raw, "\n==Frangish==\n# [[other]]"});
+    const wrong_pos = try std.mem.replaceOwned(u8, a, raw, "===Ennymockle===", "===Breear===");
+    const Missing = @import("missing_dependency");
+    const unknown = try Missing.encode(a, .{ .bytes = raw, .unknown = true }, .{ .bytes = "" },
+        &.{.{ .id = 1, .title = "Clowan:absent" }});
+    const Negative = struct { title: []const u8 = "chat", original: []const u8 = raw, returned: []const u8 = raw, phase: ?[]const u8 = null };
+    for ([_]Negative{
+        .{ .returned = other_body }, .{ .original = extra_root, .returned = extra_root },
+        .{ .original = wrong_pos, .returned = wrong_pos }, .{ .title = "chatte" }, .{ .phase = unknown },
+    }) |case| {
+        const got = try P.compilePage(a, codes, case.title, case.original, case.returned, null, null, case.phase);
+        const ordinary = try P.compilePage(a, withheld, case.title, case.original, case.returned, null, null, case.phase);
+        try std.testing.expectEqual(ordinary.records.items.len, got.records.items.len);
+        for (ordinary.records.items, got.records.items) |left, right| {
+            try std.testing.expectEqualStrings(left.language_code, right.language_code);
+            try std.testing.expectEqualSlices(u8, left.payload, right.payload);
+        }
+    }
+}
+
+
 test "source Manx six indexed Indonesian and Malay providers conserve both noun records in five genuine articles" {
     const F = ManxBitwTest;
     const P = ManxPreparedPageTest;
