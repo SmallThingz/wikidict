@@ -120,6 +120,7 @@ pub const Registry = struct {
     source_tigrinya_peer_am_literal: bool = false,
     // Identity of the actual initial TSV, cleared by any subsequent TSV import.
     source_snapshot_sha256: ?[32]u8 = null,
+    manx_zaza_namespaces: [4]?[32]u8 = @splat(null),
     manx_polish_place_namespace: ?[32]u8 = null,
     manx_breton_noun_namespace: ?[32]u8 = null,
     manx_heading_namespace: ?[32]u8 = null,

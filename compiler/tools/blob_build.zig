@@ -3463,6 +3463,24 @@ const manx_redirect_declarations = [_]ManxRedirectDeclaration{
         .peer = .{ .code = "kw", .target = "=kw=", .label = "Cornish" } },
 };
 
+const manx_zaza_common = [_]ManxProvider{
+    .{ .name = "=zza=", .page = 3697, .revision = 14007, .sha256 = "961a3f3130259a045ab927fdea4502042200dcfa4810b46a6a0b25729d14a97e" },
+    .{ .name = "zza", .page = 3698, .revision = 14008, .sha256 = "7b0b0becb4e8259428141c064975ad76a2de9a63f111c25b8cf98e6fde31c6a2" },
+} ++ manx_linked_noun_common[0..2].*; // Noun heading and PAGENAME headword.
+
+const manx_zaza_phon = [_]ManxProvider{
+    .{ .name = "-phon-", .page = 2049, .revision = 6669, .sha256 = "cff4b3a418d3fd2c1283f47b54c5741a70972a830642ea1a9a4138cf224e76b8" },
+};
+
+fn selectedManxZazaNamespace(ctx: ?*const anyopaque, form: encoder.blob_builder.ManxZazaForm) ?[32]u8 {
+    const registry: *const language_registry.Registry = @ptrCast(@alignCast(ctx orelse return null));
+    const selected = registry.manx_zaza_namespaces[@intFromEnum(form)] orelse return null;
+    for ([_][2][]const u8{ .{ "zza", "=zza=" }, .{ "zza", "zza" }, .{ "diq", "Zazaki" } }) |role| {
+        if (registry.isLanguageBoundary(role[1]) or !registry.sourceBannerLiteralCodeNameCompatible(role[0], role[1])) return null;
+    }
+    return selected;
+}
+
 fn selectedManxRedirectDeclaration(ctx: ?*const anyopaque, call: []const u8, namespace: [32]u8) ?[]const u8 {
     const registry: *const language_registry.Registry = @ptrCast(@alignCast(ctx orelse return null));
     for (manx_redirect_declarations, registry.manx_redirect_declarations) |role, proof| {
@@ -3645,6 +3663,24 @@ fn loadSourceEquivalentLanguageTemplatesWithRows(io: std.Io, a: std.mem.Allocato
             !std.mem.endsWith(u8, body, "]]") or !std.mem.eql(u8, body[prefix.len..][0..dest.len], dest)) continue;
         registry.manx_redirect_declarations[slot] = namespaces.source_sha256;
     }
+    registry.manx_zaza_namespaces = @splat(null);
+    zaza: {
+        if (!try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names, &manx_zaza_common)) break :zaza;
+        for ([_][]const u8{ "=zza=", "zza" }) |name| {
+            if (owners.get(names.get(name).?)) |owner| if (!std.mem.eql(u8, owner orelse break :zaza, "zza")) break :zaza;
+        }
+        const Form = encoder.blob_builder.ManxZazaForm;
+        const digest = namespaces.source_sha256;
+        registry.manx_zaza_namespaces[@intFromEnum(Form.bare)] = digest;
+        const plural = try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names, manx_linked_noun_common[2..]);
+        if (try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names, manx_linked_noun_genders[0..1])) {
+            registry.manx_zaza_namespaces[@intFromEnum(Form.masculine)] = digest;
+            if (plural) registry.manx_zaza_namespaces[@intFromEnum(Form.masculine_plural)] = digest;
+        }
+        if (plural and try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names, manx_linked_noun_genders[1..]) and
+            try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names, &manx_zaza_phon))
+            registry.manx_zaza_namespaces[@intFromEnum(Form.feminine_plural_phonetic)] = digest;
+    }
     registry.manx_french_heading_namespace = if (try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names, &manx_french_heading_providers))
         namespaces.source_sha256 else null;
     registry.manx_paired_adjective_namespace = if (try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names, &manx_paired_adjective_providers))
@@ -3716,6 +3752,8 @@ fn languageCodes(registry: *const language_registry.Registry, namespaces: ?*cons
         .namespace_catalog = namespaces,
         .ctx = registry,
         .source_nom_name_format = registry.source_nom_role and registry.source_nom_name_format,
+        .manx_zaza_namespace_fn = if (registry.manx_zaza_namespaces[@intFromEnum(encoder.blob_builder.ManxZazaForm.bare)] != null)
+            selectedManxZazaNamespace else null,
         .manx_heading_namespace = registry.manx_heading_namespace,
         .manx_vietnamese_noun_namespace = registry.manx_vietnamese_noun_namespace,
         .manx_vietnamese_etymology_namespace = registry.manx_vietnamese_etymology_namespace,
@@ -82486,6 +82524,212 @@ const ManxTamilNounTest = struct {
         }
     }
 };
+
+const ManxZazaTest = struct {
+    const P = ManxPreparedPageTest;
+    const F = ManxBitwTest;
+    const B = encoder.blob_builder;
+    const Case = struct { title: []const u8, raw: []const u8, expanded: []const u8, prior_sha256: []const u8 };
+
+    fn cases(a: std.mem.Allocator) ![]Case {
+        return std.json.parseFromSliceLeaky([]Case, a, @embedFile("testdata/gv-zaza/articles.json"), .{});
+    }
+
+    fn rows(a: std.mem.Allocator) ![]F.Row {
+        return std.json.parseFromSliceLeaky([]F.Row, a, @embedFile("testdata/gv-zaza/providers.json"), .{});
+    }
+
+    // The publication binds the language in the WIKBLB08 member header.
+    // The DPR payload can be identical under a different PreparedPage key.
+    fn historical(a: std.mem.Allocator, c: Case) !encoder.blob_format.RecordView {
+        const blob = try encoder.blob_format.inspect(@embedFile("testdata/gv-zaza/sealed-dimli.wikblb"));
+        try std.testing.expectEqual(.language, blob.kind);
+        const owner = try blob.languageMetadata();
+        try std.testing.expectEqualStrings("Dimli", owner.heading);
+        try std.testing.expectEqualStrings("diq", owner.code);
+        var index = try blob.buildTrustedIndexAlloc(a);
+        defer index.deinit(a);
+        try std.testing.expectEqual(@as(usize, 7), index.recordCount());
+        const record = (try index.find(c.title)) orelse return error.MissingSealedZazaRecord;
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(record.payload, &digest, .{});
+        try std.testing.expectEqualStrings(c.prior_sha256, &std.fmt.bytesToHex(digest, .lower));
+        return record;
+    }
+
+    fn corrected(a: std.mem.Allocator, c: Case, record: B.PreparedPage.Record) !void {
+        try std.testing.expectEqual(.language, record.kind);
+        try std.testing.expectEqualStrings(c.title, record.title);
+        try std.testing.expectEqualStrings("Zaza", record.key);
+        try std.testing.expectEqualStrings("zza", record.language_code);
+        const member = try encoder.blob_format.inspect(@embedFile("testdata/gv-zaza/sealed-dimli.wikblb"));
+        const old = try historical(a, c);
+        var expected = try P.C.decodeAlloc(a, old.payload, old.title, member.kind, try member.languageMetadata());
+        try std.testing.expectEqualStrings("Dimli", expected.entry.language.?);
+        try std.testing.expectEqualStrings("diq", expected.entry.language_code);
+        try std.testing.expectEqual(@as(usize, 0), expected.entry.organization.lexemes.len);
+        const phonetic = std.mem.eql(u8, c.title, "awe");
+        try std.testing.expectEqual(@as(usize, if (phonetic) 3 else 2), expected.entry.sections.len);
+        const noun = expected.entry.sections.len - 1;
+        try std.testing.expectEqualStrings("Zazaki", expected.entry.sections[0].title);
+        if (phonetic) try std.testing.expectEqualStrings("Coraaghey", expected.entry.sections[1].title);
+        try std.testing.expectEqualStrings("Ennymockle", expected.entry.sections[noun].title);
+        expected.entry.language = "Zaza";
+        expected.entry.language_code = "zza";
+        expected.entry.organization = .{
+            .lexemes = &.{.{ .language = "Zaza", .kind = "Noun", .section = noun,
+                .introduction = &.{0}, .definitions = &.{.{ .block = 1 }} }},
+            .other_sections = if (phonetic) &.{ 0, 1 } else &.{0},
+        };
+        const actual = try P.stored(a, record);
+        try std.testing.expectEqualDeep(expected, actual);
+        try std.testing.expectEqualSlices(u8, try P.C.encodeAlloc(a, expected), record.payload);
+    }
+
+    fn without(codes: B.LanguageCodes) B.LanguageCodes {
+        var off = codes;
+        off.manx_zaza_namespace_fn = null;
+        return off;
+    }
+
+    fn refused(a: std.mem.Allocator, codes: B.LanguageCodes, title: []const u8, raw: []const u8, reply: []const u8,
+        metadata: ?[]const u8) !void
+    {
+        const off = try P.compilePage(a, without(codes), title, raw, reply, null, null, metadata);
+        const on = try P.compilePage(a, codes, title, raw, reply, null, null, metadata);
+        try std.testing.expectEqualDeep(off.records.items, on.records.items);
+        try std.testing.expectEqualDeep(off.fallbacks, on.fallbacks);
+        try std.testing.expectEqualDeep(off.extra_reasons, on.extra_reasons);
+    }
+};
+
+test "Manx Zaza dated declarations preserve seven complete bodies and organize the authored noun sense" {
+    const T = ManxZazaTest;
+    const P = T.P;
+    const F = T.F;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try F.install(a, root, try T.rows(a));
+    var ns = try namespace_registry.Registry.init(a, F.ns_source);
+    defer ns.deinit();
+    var sw = try namespace_registry.behavior_switches.Registry.init(a, F.switches, ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256);
+    defer sw.deinit();
+    var reg = try loadLanguageRegistry(std.testing.io, a, root, &ns);
+    defer reg.deinit();
+    var codes = languageCodes(&reg, &ns);
+    codes.behavior_switches = &sw;
+    try std.testing.expectEqualStrings("diq", reg.resolve("Zazaki").?.code);
+    try std.testing.expectEqualStrings("Dimli", reg.resolve("Zazaki").?.heading);
+    try std.testing.expect(reg.sourceEqualsLabel("zza") == null);
+    const articles = try T.cases(a);
+    try std.testing.expectEqual(@as(usize, 7), articles.len);
+    for (articles) |c| {
+        var scratch = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer scratch.deinit();
+        const pa = scratch.allocator();
+        const before = try P.compilePage(pa, T.without(codes), c.title, c.raw, c.expanded, null, null, null);
+        const after = try P.compilePage(pa, codes, c.title, c.raw, c.expanded, null, null, null);
+        try std.testing.expectEqual(@as(usize, 1), before.records.items.len);
+        try std.testing.expectEqual(@as(usize, 1), after.records.items.len);
+        const old = before.records.items[0];
+        const new = after.records.items[0];
+        const prior = try T.historical(pa, c);
+        try std.testing.expectEqual(.language, old.kind);
+        try std.testing.expectEqualStrings(c.title, old.title);
+        try std.testing.expectEqualStrings("", old.language_code);
+        try std.testing.expectEqualStrings("Unclassified", old.key);
+        try std.testing.expectEqualSlices(u8, prior.payload, old.payload);
+        try T.corrected(pa, c, new);
+        var expected = before.fallbacks;
+        try std.testing.expect(expected.unresolved_language_heading);
+        expected.unresolved_language_heading = false;
+        try std.testing.expectEqualDeep(expected, after.fallbacks);
+        try std.testing.expectEqualDeep(before.extra_reasons, after.extra_reasons);
+
+        try T.refused(pa, codes, c.title, c.expanded, c.expanded, null);
+        try T.refused(pa, codes, c.title, c.raw, try std.mem.concat(pa, u8, &.{c.expanded, "\n"}), null);
+        try T.refused(pa, codes, c.title, try std.mem.concat(pa, u8, &.{c.raw, "\n"}), c.expanded, null);
+        try T.refused(pa, codes, c.title, c.raw, try std.mem.replaceOwned(u8, pa, c.expanded, "# [[", "# [[x"), null);
+        try T.refused(pa, codes, c.title, try std.mem.replaceOwned(u8, pa, c.raw, "{{=zza=}}", "{{=diq=}}"), c.expanded, null);
+        try T.refused(pa, codes, c.title, c.raw, try std.mem.replaceOwned(u8, pa, c.expanded, "==Zazaki==", "==Kirmanjki=="), null);
+        const Missing = @import("missing_dependency");
+        const tracked = try Missing.encode(pa, .{ .bytes = c.expanded, .ranges = &.{.{ .start = 0, .end = 1, .occurrence = 1 }} },
+            .{ .bytes = "" }, &.{.{ .id = 1, .title = "Clowan:zza" }});
+        try T.refused(pa, codes, c.title, c.raw, c.expanded, tracked);
+    }
+    const awe = articles[0];
+    try std.testing.expectEqualStrings("awe", awe.title);
+    for ([_][2][]const u8{ .{ "IPA: /o/", "IPA: /u/" }, .{ "[[awan]]", "[[awen]]" }, .{ "''bwo.''", "''fir.''" } }) |edit|
+        try T.refused(a, codes, awe.title, awe.raw, try std.mem.replaceOwned(u8, a, awe.expanded, edit[0], edit[1]), null);
+    var stale = codes;
+    stale.behavior_switches = null;
+    try T.refused(a, stale, awe.title, awe.raw, awe.expanded, null);
+    try reg.addLocalAlias("=zza=", "diq");
+    try T.refused(a, codes, awe.title, awe.raw, awe.expanded, null);
+}
+
+test "Manx Zaza dated declarations require the actual indexed providers used by each original" {
+    const T = ManxZazaTest;
+    const F = T.F;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespace_registry.Registry.init(a, F.ns_source);
+    defer ns.deinit();
+    var sw = try namespace_registry.behavior_switches.Registry.init(a, F.switches, ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256);
+    defer sw.deinit();
+    const articles = try T.cases(a);
+    const roles = try T.rows(a);
+    try std.testing.expectEqual(@as(usize, 8), roles.len);
+    for (roles, 0..) |role, i| {
+        for ([_]bool{false, true}) |changed| {
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+            var selected: std.ArrayList(F.Row) = .empty;
+            for (roles, 0..) |r, n| {
+                if (n != i) try selected.append(a, r) else if (changed) {
+                    var altered = r;
+                    const bytes = try a.dupe(u8, r.encoded);
+                    bytes[0] = 'X';
+                    altered.encoded = bytes;
+                    try selected.append(a, altered);
+                }
+            }
+            try F.install(a, root, selected.items);
+            var reg = try loadLanguageRegistry(std.testing.io, a, root, &ns);
+            defer reg.deinit();
+            var codes = languageCodes(&reg, &ns);
+            codes.behavior_switches = &sw;
+            const call = try std.mem.concat(a, u8, &.{ "{{", role.name, "}}" });
+            for (articles) |c| {
+                var scratch = std.heap.ArenaAllocator.init(std.testing.allocator);
+                defer scratch.deinit();
+                const page = try T.P.compilePage(scratch.allocator(), codes, c.title, c.raw, c.expanded, null, null, null);
+                try std.testing.expectEqual(@as(usize, 1), page.records.items.len);
+                const used = std.mem.indexOf(u8, c.raw, call) != null or std.mem.eql(u8, role.name, "zza");
+                const row = page.records.items[0];
+                if (used) {
+                    const control = try T.P.compilePage(scratch.allocator(), T.without(codes), c.title,
+                        c.raw, c.expanded, null, null, null);
+                    try std.testing.expectEqualDeep(control.records.items, page.records.items);
+                    try std.testing.expectEqualDeep(control.fallbacks, page.fallbacks);
+                    try std.testing.expectEqualDeep(control.extra_reasons, page.extra_reasons);
+                    const sealed = try T.historical(scratch.allocator(), c);
+                    try std.testing.expectEqualSlices(u8, sealed.payload, row.payload);
+                    try std.testing.expect(page.fallbacks.unresolved_language_heading);
+                } else {
+                    try T.corrected(scratch.allocator(), c, row);
+                    try std.testing.expect(!page.fallbacks.unresolved_language_heading);
+                }
+            }
+        }
+    }
+}
 
 const ManxRedirectPairTest = struct {
     const P = ManxPreparedPageTest;
