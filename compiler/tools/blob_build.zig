@@ -3557,6 +3557,42 @@ const manx_terminal_verb_roles = [_]struct { role: ManxVerbRole, providers: []co
         .{ .name = "pn", .page = 2148, .revision = 4913, .sha256 = "0c0f79764f886cd5c204a1d30e16ff3ef61ccfc5f156a20eedd99136702b4183" },
     } },
     .{ .role = .pt, .providers = &manx_iberian_noun_owners[1] },
+    .{ .role = .af, .providers = &.{
+        .{ .name = "=af=", .page = 2976, .revision = 8332, .sha256 = "c0cd11ceefbe29e0309d3de944d1fa3cc3d92434cac15ee7ccf14f11bd9e956a" },
+        .{ .name = "af", .page = 2275, .revision = 13414, .sha256 = "ad3fb62a3c076531b14a9064019957495ba1b66ad65e99e72377bca82817386e" },
+    } },
+    .{ .role = .br, .providers = &.{
+        .{ .name = "=br=", .page = 2015, .revision = 5794, .sha256 = "4ffb5cd56f40feec58d0fbf90e80ca582e8d2d8c92c50eaf79fbab66eb58ed07" },
+        .{ .name = "br", .page = 1981, .revision = 13406, .sha256 = "cf8bba26ab9846229f12e316f8d20f6ea3e6ca774c540f2628dcd53279ad7e09" },
+    } },
+    .{ .role = .cs, .providers = &.{
+        .{ .name = "=cs=", .page = 2016, .revision = 5974, .sha256 = "83d009e6d1c822d44acfe633010317114e7a172703ed1f4a04f56476f816a74d" },
+        .{ .name = "cs", .page = 1982, .revision = 13407, .sha256 = "27811efbf0da014a06eabdb0d00c0513b265c95d55c2e00db8ea91217bf137f0" },
+    } },
+    .{ .role = .ga, .providers = &.{
+        .{ .name = "=ga=", .page = 2029, .revision = 13387, .sha256 = "8512bac9fd8daa8cd81c362d4e1a4b207aa9575babcbb695c765e542f68ce327" },
+        .{ .name = "ga", .page = 1965, .revision = 4709, .sha256 = "c66084916c448e05cec13b43700f37a9263eb8e84f31d632445ee4bd83f3795c" },
+    } },
+    .{ .role = .gd, .providers = &.{
+        .{ .name = "=gd=", .page = 2030, .revision = 5799, .sha256 = "99b6c728f4dc1d0503449c6c2ef1c0792d548f153da17ecae3adcdd4e586dfdc" },
+        .{ .name = "gd", .page = 1994, .revision = 4738, .sha256 = "395f7ecf97147231e21491c59498c566ee9a7b96cc8a3e32c2869203dc30518d" },
+    } },
+    .{ .role = .gl, .providers = &.{
+        .{ .name = "=gl=", .page = 2310, .revision = 5807, .sha256 = "c5ba2b8ef4a2eaed909b13bf2934db3f8cd0c624f415a523cd4460408acc2e9e" },
+    } },
+    .{ .role = .it, .providers = &.{
+        .{ .name = "=it=", .page = 2004, .revision = 5908, .sha256 = "9367287816e4d5a408cf4fbf88ea2b50ff69a5957cdc9cfeacd4a8ecb01b9caa" },
+        .{ .name = "it", .page = 1969, .revision = 4713, .sha256 = "31bee84f41ad3f6063c83abc631ec7621df850680f0c84b644dbb3377ca05b51" },
+    } },
+    .{ .role = .sk, .providers = &.{
+        .{ .name = "=sk=", .page = 2084, .revision = 6002, .sha256 = "5d47c66106dbcf724eb738c7d487dd84f9be9a1ab82b648053aa59fc8fc0512a" },
+        .{ .name = "sk", .page = 2083, .revision = 4840, .sha256 = "535e785ee15662a1d29a19da88a62ef65d7d6e06e95b69896d83b3796e3c1fa3" },
+    } },
+    .{ .role = .f, .providers = manx_german_plural_genders[1..2] },
+    .{ .role = .syn, .providers = &.{
+        .{ .name = "-syn-", .page = 2067, .revision = 6663, .sha256 = "f811dc01b580afc872a8edfd683e5d2979167c8234abee008e9fb335fe28c220" },
+    } },
+    .{ .role = .etym, .providers = &manx_vietnamese_etymology_provider },
 };
 
 fn hasManxProviders(a: std.mem.Allocator, view: *LanguageTemplateRows, root: []const u8,
@@ -3819,6 +3855,7 @@ fn languageCodes(registry: *const language_registry.Registry, namespaces: ?*cons
         .manx_zaza_namespace_fn = if (registry.manx_zaza_namespaces[@intFromEnum(encoder.blob_builder.ManxZazaForm.bare)] != null)
             selectedManxZazaNamespace else null,
         .manx_verb_namespace = registry.manx_verb_namespace,
+        .manx_regional_nouns = true,
         .manx_verb_roles = roles: {
             var mask = registry.manx_verb_roles;
             for (manx_terminal_verb_roles) |item| {
@@ -82677,6 +82714,7 @@ test "dated Manx terminal verb sections conserve ten complete Worker returns and
     defer switches.deinit();
     var reg = try loadLanguageRegistry(std.testing.io,a,root,&ns); defer reg.deinit();
     var codes = languageCodes(&reg,&ns);
+    codes.manx_regional_nouns = false; // Preserve the historical verb-only comparison.
     codes.behavior_switches = &switches;
     for (try T.cases(a)) |c| {
         var work = std.heap.ArenaAllocator.init(std.testing.allocator); defer work.deinit();
@@ -82729,6 +82767,7 @@ test "dated Manx terminal verb loader verifies each used banner and transclusion
         try T.F.install(s,root,subset.items);
         var reg = try loadLanguageRegistry(std.testing.io,s,root,&ns); defer reg.deinit();
         var codes = languageCodes(&reg,&ns);
+    codes.manx_regional_nouns = false; // Preserve the historical verb-only comparison.
         codes.behavior_switches=&switches;
         var required_checked = false;
         var unrelated_checked = false;
@@ -82750,6 +82789,185 @@ test "dated Manx terminal verb loader verifies each used banner and transclusion
         try std.testing.expect(required_checked);
     }
 }
+
+const ManxRegionalPluralTest = struct {
+    const P = ManxPreparedPageTest;
+    const F = ManxBitwTest;
+    const Expect = struct { code: []const u8, key: []const u8, baseline: []const u8, target: bool, expected: []const u8 };
+    const Case = struct { title: []const u8, raw: []const u8, output: []const u8, missing: ?[]const u8, records: []const Expect };
+    fn cases(a: std.mem.Allocator) ![]Case {
+        return std.json.parseFromSliceLeaky([]Case,a,@embedFile("testdata/gv-regional-plurals/cases.json"),.{});
+    }
+    fn providers(a: std.mem.Allocator) ![]F.Row {
+        return std.json.parseFromSliceLeaky([]F.Row,a,@embedFile("testdata/gv-regional-plurals/providers.json"),.{});
+    }
+    fn fixture(items: []Case,title: []const u8) !Case {
+        for (items) |c| if (std.mem.eql(u8,c.title,title)) return c;
+        return error.MissingNounFixture;
+    }
+    fn prior(codes: P.B.LanguageCodes) P.B.LanguageCodes {
+        var result=codes;
+        result.manx_regional_nouns=false;
+        return result;
+    }
+    fn record(page: P.B.PreparedPage,key: []const u8) !P.B.PreparedPage.Record {
+        var found: ?P.B.PreparedPage.Record=null;
+        for (page.records.items) |r| if (std.mem.eql(u8,r.key,key)) {
+            if (found!=null) return error.DuplicateNounOwner;
+            found=r;
+        };
+        return found orelse error.MissingNounOwner;
+    }
+    fn wire(want: []const u8, payload: []const u8) !void {
+        var h: [32]u8=undefined;
+        std.crypto.hash.sha2.Sha256.hash(payload,&h,.{});
+        try std.testing.expectEqualStrings(want,&std.fmt.bytesToHex(h,.lower));
+    }
+    fn compile(a: std.mem.Allocator,codes: P.B.LanguageCodes,c: Case) !P.B.PreparedPage {
+        return P.compilePage(a,codes,c.title,c.raw,c.output,null,null,c.missing);
+    }
+    fn refuse(a: std.mem.Allocator,codes: P.B.LanguageCodes,c: Case) !void {
+        const old=try compile(a,prior(codes),c);
+        const next=try compile(a,codes,c);
+        try std.testing.expectEqualDeep(old.records.items,next.records.items);
+        try std.testing.expectEqualDeep(old.fallbacks,next.fallbacks);
+        try std.testing.expectEqualDeep(old.extra_reasons,next.extra_reasons);
+    }
+};
+
+test "ordinary Manx plural noun regions preserve 149 sealed bodies and type only 128 clean owners" {
+    const T=ManxRegionalPluralTest;
+    var arena=std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a=arena.allocator();
+    var tmp=std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root=try std.fmt.allocPrint(a,".zig-cache/tmp/{s}",.{tmp.sub_path});
+    try T.F.install(a,root,try T.providers(a));
+    var ns=try namespace_registry.Registry.init(a,T.F.ns_source); defer ns.deinit();
+    var switches=try namespace_registry.behavior_switches.Registry.init(a,T.F.switches,ns.wiki,ns.dump_date,ns.content_language,ns.source_sha256); defer switches.deinit();
+    // Reproduce the original context omission on the authentic French prelude.
+    // Its internal w: link has a different full payload from the sealed external link.
+    {
+        var without_map = try loadLanguageRegistry(std.testing.io, a, root, &ns);
+        defer without_map.deinit();
+        var sparse = languageCodes(&without_map, &ns);
+        sparse.behavior_switches = &switches;
+        const french = try T.fixture(try T.cases(a), "émeraude");
+        const before = try T.compile(a, T.prior(sparse), french);
+        const after = try T.compile(a, sparse, french);
+        const prior = try T.record(before, "French");
+        try T.wire("279d6edf62412c446703338ae2dab695183446b8d340b82c042f64c88820d257", prior.payload);
+        try std.testing.expectEqualSlices(u8, prior.payload, (try T.record(after, "French")).payload);
+    }
+    try ns.attachInterwikiMap(@embedFile("testdata/gv-regional-plurals/interwiki-map.tsv"));
+    var reg=try loadLanguageRegistry(std.testing.io,a,root,&ns); defer reg.deinit();
+    var codes=languageCodes(&reg,&ns); codes.behavior_switches=&switches;
+    var changed: usize=0;
+    var total: usize=0;
+    const fixtures=try T.cases(a);
+    for (fixtures) |c| {
+        var work=std.heap.ArenaAllocator.init(std.testing.allocator); defer work.deinit();
+        const s=work.allocator();
+        const before=try T.compile(s,T.prior(codes),c);
+        const after=try T.compile(s,codes,c);
+        try std.testing.expectEqual(c.records.len,before.records.items.len);
+        try std.testing.expectEqual(c.records.len,after.records.items.len);
+        try std.testing.expectEqualDeep(before.fallbacks,after.fallbacks);
+        try std.testing.expectEqualDeep(before.extra_reasons,after.extra_reasons);
+        for (c.records) |want| {
+            const old=try T.record(before,want.key);
+            const new=try T.record(after,want.key);
+            errdefer std.debug.print("regional noun {s}/{s}\n",.{c.title,want.key});
+            try std.testing.expectEqualStrings(c.title,new.title);
+            try std.testing.expectEqual(.language,new.kind);
+            try std.testing.expectEqualStrings(old.language_code,new.language_code);
+            const code=if (new.language_code.len!=0) new.language_code else if (reg.resolve(new.key)) |owner| owner.code else "";
+            try std.testing.expectEqualStrings(want.code,code);
+            try T.wire(want.baseline,old.payload);
+            try T.wire(want.expected,new.payload);
+            if (want.target) {
+                try std.testing.expect(c.missing==null);
+                changed+=1;
+            } else try std.testing.expectEqualSlices(u8,old.payload,new.payload);
+            total+=1;
+        }
+    }
+    try std.testing.expectEqual(@as(usize,149),total);
+    try std.testing.expectEqual(@as(usize,128),changed);
+    const ocell=try T.fixture(fixtures,"ocell");
+    for ([_][2][]const u8{.{"===Ennymockle===","===Breear==="},.{"[[ocells]]","[[fals]]"},.{"[[ushag]]","[[eean]]"}}) |edit| {
+        var altered=ocell;
+        altered.output=try std.mem.replaceOwned(u8,a,ocell.output,edit[0],edit[1]);
+        try T.refuse(a,codes,altered);
+    }
+    var literal=ocell;
+    literal.raw=try std.mem.replaceOwned(u8,a,ocell.raw,"{{=ca=}}","==Cataloanish==");
+    try T.refuse(a,codes,literal);
+    var child=try T.fixture(fixtures,"blodyn");
+    child.output=try std.mem.replaceOwned(u8,a,child.output,"[[blodeuyn]]","[[wrong]]");
+    try T.refuse(a,codes,child);
+    var stale=codes; stale.behavior_switches=null;
+    try T.refuse(a,stale,ocell);
+}
+
+test "ordinary Manx plural noun loader refuses missing consumed providers and preserves independent owners" {
+    const T=ManxRegionalPluralTest;
+    var arena=std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a=arena.allocator();
+    const fixtures=try T.cases(a);
+    const rows=try T.providers(a);
+    var ns=try namespace_registry.Registry.init(a,T.F.ns_source); defer ns.deinit();
+    var switches=try namespace_registry.behavior_switches.Registry.init(a,T.F.switches,ns.wiki,ns.dump_date,ns.content_language,ns.source_sha256); defer switches.deinit();
+    const Control=struct { omit: []const u8, title: []const u8, role: ManxVerbRole, withheld_key: ?[]const u8, good_key: ?[]const u8=null };
+    for ([_]Control{
+        .{.omit="=ca=",.title="ocell",.role=.ca,.withheld_key="Catalan"},
+        .{.omit="ca",.title="ocell",.role=.ca,.withheld_key="Catalan"},
+        .{.omit="af",.title="beer",.role=.af,.withheld_key="Afrikaans",.good_key="English"},
+        .{.omit="=af=",.title="beer",.role=.af,.withheld_key="Afrikaans",.good_key="English"},
+        .{.omit="=gl=",.title="gato",.role=.gl,.withheld_key="Galician",.good_key="Spanish"},
+        .{.omit="gl",.title="gato",.role=.gl,.withheld_key=null,.good_key="Galician"},
+        .{.omit="p",.title="ocell",.role=.p,.withheld_key="Catalan"},
+        .{.omit="pn",.title="ocell",.role=.pn,.withheld_key="Catalan"},
+        .{.omit="-noun-",.title="ocell",.role=.noun,.withheld_key="Catalan"},
+        .{.omit="f",.title="cenoura",.role=.f,.withheld_key="Portuguese"},
+        .{.omit="m",.title="ocell",.role=.m,.withheld_key="Catalan"},
+        .{.omit="-syn-",.title="blodyn",.role=.syn,.withheld_key="Welsh"},
+        .{.omit="-phon-",.title="cenoura",.role=.phon,.withheld_key="Portuguese"},
+        .{.omit="-etym-",.title="stêr",.role=.etym,.withheld_key="Breton"},
+    }) |control| {
+        var work=std.heap.ArenaAllocator.init(std.testing.allocator); defer work.deinit();
+        const s=work.allocator();
+        var selected: std.ArrayList(T.F.Row)=.empty;
+        for (rows) |r| if (!std.mem.eql(u8,control.omit,r.name)) try selected.append(s,r);
+        try std.testing.expectEqual(rows.len-1,selected.items.len);
+        var tmp=std.testing.tmpDir(.{}); defer tmp.cleanup();
+        const root=try std.fmt.allocPrint(s,".zig-cache/tmp/{s}",.{tmp.sub_path});
+        try T.F.install(s,root,selected.items);
+        var reg=try loadLanguageRegistry(std.testing.io,s,root,&ns); defer reg.deinit();
+        var codes=languageCodes(&reg,&ns); codes.behavior_switches=&switches;
+        try std.testing.expectEqual(control.withheld_key==null,control.role.allows(codes.manx_verb_roles));
+        const c=try T.fixture(fixtures,control.title);
+        const after=try T.compile(s,codes,c);
+        const before=try T.compile(s,T.prior(codes),c);
+        if (control.withheld_key) |key| {
+            // Removing a banner may also change ordinary routing. Compare all
+            // nonpositive members with the actual same-roster fallback.
+            for (after.records.items) |r| {
+                if (control.good_key) |good| if (std.mem.eql(u8,r.key,good)) continue;
+                if (control.good_key!=null and !std.mem.eql(u8,r.key,key) and !std.mem.eql(u8,r.key,"Unclassified")) continue;
+                const old=try T.record(before,r.key);
+                try std.testing.expectEqualSlices(u8,old.payload,r.payload);
+            }
+        }
+        if (control.good_key) |key| {
+            const r=try T.record(after,key);
+            const expected=for (c.records) |want| {
+                if (std.mem.eql(u8,key,want.key)) break want.expected;
+            } else return error.MissingExpectedNoun;
+            try T.wire(expected,r.payload);
+        }
+    }
+}
+
 
 const ManxCornishVerbTest = struct {
     const P = ManxPreparedPageTest;
