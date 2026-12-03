@@ -1,0 +1,354 @@
+[
+  {
+    "title": "bore",
+    "raw": "{{=en=}}\n{{-phon-}}\n* IPA: /bɔɹ/\n{{-noun-}}\n{{pn}} {{-enregpl-}}\n# (''neesht ghunney'') [[towl]]\n# [[blaader]]\n{{-verb-}}\n{{pn}}\n# [[saih]] [[trooid]]\n# [[jannoo]] [[blaaderys]]\n\n{{=cy=}}\n{{-phon-}}\n* IPA: /ˈbɔ.ɾɛ/\n{{-noun-}}\n{{pn}} {{m}} {{-cyregpl-}}\n# [[madjin]]",
+    "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /bɔɹ/\n__NOEDITSECTION__\n===Ennymockle===\n'''bore''' (''ylrey'': '''bores''')\n# (''neesht ghunney'') [[towl]]\n# [[blaader]]\n__NOEDITSECTION__\n===Breear===\n'''bore'''\n# [[saih]] [[trooid]]\n# [[jannoo]] [[blaaderys]]\n\n__NOEDITSECTION__[[Category:Bretnish]]\n==Bretnish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /ˈbɔ.ɾɛ/\n__NOEDITSECTION__\n===Ennymockle===\n'''bore''' ''fir.'' (''ylrey'': '''boreau''')\n# [[madjin]]",
+    "required": [
+      "-cyregpl-",
+      "-enregpl-",
+      "-noun-",
+      "-phon-",
+      "-verb-",
+      "=cy=",
+      "=en=",
+      "cy",
+      "en",
+      "m",
+      "p",
+      "pn"
+    ],
+    "records": [
+      {
+        "code": "cy",
+        "key": "Welsh",
+        "baseline": "90d95dcbec62af4febbda9dbef436d978e166cdd3b91a6adad802ec6b7f34520",
+        "expected": "90d95dcbec62af4febbda9dbef436d978e166cdd3b91a6adad802ec6b7f34520",
+        "section": null,
+        "definitions": []
+      },
+      {
+        "code": "en",
+        "key": "English",
+        "baseline": "c5c1b34157a97e5daa67fc6b1b78a941a93029b38cba1d241efab25a358cdb48",
+        "expected": "3af4af1bd36577ebc8b1b8c5862e395dc3d853ef3e2dc6fea8421fc72486ea05",
+        "section": 3,
+        "definitions": [
+          1,
+          2
+        ]
+      }
+    ]
+  },
+  {
+    "title": "boat",
+    "raw": "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[boats]]''')\n# [[baatey]]\n{{-verb-}}\n'''to boat'''\n# [[jannoo]] [[baateyrys]]",
+    "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''boat''' (''ylrey'': '''[[boats]]''')\n# [[baatey]]\n__NOEDITSECTION__\n===Breear===\n'''to boat'''\n# [[jannoo]] [[baateyrys]]",
+    "required": [
+      "-noun-",
+      "-verb-",
+      "=en=",
+      "en",
+      "p",
+      "pn"
+    ],
+    "records": [
+      {
+        "code": "en",
+        "key": "English",
+        "baseline": "2c95a2ca922741207f2f4bc632c86d183fd0348202be6db01c4dde784d60ab80",
+        "expected": "aa3e60b1ea3d1ff3627e1377e88fd41069c4d20dc530468e52f43cef81847ff2",
+        "section": 2,
+        "definitions": [
+          1
+        ]
+      }
+    ]
+  },
+  {
+    "title": "summer",
+    "raw": "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[summers]]''')\n# [[sourey]]\n{{-verb-}}\n'''to''' {{pn}}\n# [[ceau]] [[yn]] [[sourey]]",
+    "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''summer''' (''ylrey'': '''[[summers]]''')\n# [[sourey]]\n__NOEDITSECTION__\n===Breear===\n'''to''' '''summer'''\n# [[ceau]] [[yn]] [[sourey]]",
+    "required": [
+      "-noun-",
+      "-verb-",
+      "=en=",
+      "en",
+      "p",
+      "pn"
+    ],
+    "records": [
+      {
+        "code": "en",
+        "key": "English",
+        "baseline": "8e47e50131291f5a39cc9dd5a225a2ba2ea44653776ad38088a35d80d2c00f00",
+        "expected": "eca4420bbdd4c9cb5ff2ca78c6125b41037f41b5fcc2a58781c621d95282339d",
+        "section": 2,
+        "definitions": [
+          1
+        ]
+      }
+    ]
+  },
+  {
+    "title": "winter",
+    "raw": "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[winters]]''')\n# [[geurey]]\n{{-verb-}}\n'''to''' {{pn}}\n# [[geuraghey]], [[ceau]] [[yn]] [[geurey]]\n\n{{=nl=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[winters]]''')\n# [[geurey]]",
+    "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''winter''' (''ylrey'': '''[[winters]]''')\n# [[geurey]]\n__NOEDITSECTION__\n===Breear===\n'''to''' '''winter'''\n# [[geuraghey]], [[ceau]] [[yn]] [[geurey]]\n\n__NOEDITSECTION__[[Category:Ollanish]]\n==Ollanish==\n__NOEDITSECTION__\n===Ennymockle===\n'''winter''' (''ylrey'': '''[[winters]]''')\n# [[geurey]]",
+    "required": [
+      "-noun-",
+      "-verb-",
+      "=en=",
+      "=nl=",
+      "en",
+      "nl",
+      "p",
+      "pn"
+    ],
+    "records": [
+      {
+        "code": "nl",
+        "key": "Dutch",
+        "baseline": "ca2e21cb0da00c917b6f75066edefb2b36d71aeb04e20852ef332865238966a0",
+        "expected": "ca2e21cb0da00c917b6f75066edefb2b36d71aeb04e20852ef332865238966a0",
+        "section": null,
+        "definitions": []
+      },
+      {
+        "code": "en",
+        "key": "English",
+        "baseline": "027f9bf58b26e7868b6e7520bd8c9a74599ea25b1a39d5d203c52e723397336f",
+        "expected": "806047df84548e1bfaa37eeb18c0250a7bd3a567373eba80f41fd099ab13a0a1",
+        "section": 2,
+        "definitions": [
+          1
+        ]
+      }
+    ]
+  },
+  {
+    "title": "fruit",
+    "raw": "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[fruits]]''')\n# [[mess]]\n{{-verb-}}\n{{pn}}\n# [[ymmyrkey]] [[mess]]\n\n{{=ca=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[fruits]]''')\n# [[mess]]\n\n{{=fr=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[fruits]]''')\n# [[mess]]",
+    "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''fruit''' (''ylrey'': '''[[fruits]]''')\n# [[mess]]\n__NOEDITSECTION__\n===Breear===\n'''fruit'''\n# [[ymmyrkey]] [[mess]]\n\n__NOEDITSECTION__[[Ronney:Cataloanish]]\n==Cataloanish==\n__NOEDITSECTION__\n===Ennymockle===\n'''fruit''' ''fir.'' (''ylrey'': '''[[fruits]]''')\n# [[mess]]\n\n__NOEDITSECTION__[[Category:Frangish]]\n==Frangish==\n__NOEDITSECTION__\n===Ennymockle===\n'''fruit''' ''fir.'' (''ylrey'': '''[[fruits]]''')\n# [[mess]]",
+    "required": [
+      "-noun-",
+      "-verb-",
+      "=ca=",
+      "=en=",
+      "=fr=",
+      "ca",
+      "en",
+      "fr",
+      "m",
+      "p",
+      "pn"
+    ],
+    "records": [
+      {
+        "code": "fr",
+        "key": "French",
+        "baseline": "8897eeaa9fc6c666c891ee32463e7796b6c280ed63c086d27d52f35682e7deae",
+        "expected": "8897eeaa9fc6c666c891ee32463e7796b6c280ed63c086d27d52f35682e7deae",
+        "section": null,
+        "definitions": []
+      },
+      {
+        "code": "ca",
+        "key": "Catalan",
+        "baseline": "a32894bca1b69c842458ac14bfdcc30d24728fbb2e1b7834f2990ccbe3589637",
+        "expected": "a32894bca1b69c842458ac14bfdcc30d24728fbb2e1b7834f2990ccbe3589637",
+        "section": null,
+        "definitions": []
+      },
+      {
+        "code": "en",
+        "key": "English",
+        "baseline": "dcd7fad16c4c24e9499cf847efb71a07603e1a099f36a5deae87ea3c49b314d0",
+        "expected": "16190d49e610a11f8d543aa79848cd0338c9ebf573b36546b8f67907a182c733",
+        "section": 2,
+        "definitions": [
+          1
+        ]
+      }
+    ]
+  },
+  {
+    "title": "venir",
+    "raw": "{{=ca=}}\n{{-verb-}}\n{{pn}}\n# [[çheet]]\n\n{{=fr=}}\n{{-phon-}}\n* IPA: /və.niʁ/\n{{-verb-}}\n{{pn}}\n# [[çheet]]\n\n{{=es=}}\n{{-verb-}}\n{{pn}}\n# [[çheet]]",
+    "output": "__NOEDITSECTION__[[Ronney:Cataloanish]]\n==Cataloanish==\n__NOEDITSECTION__\n===Breear===\n'''venir'''\n# [[çheet]]\n\n__NOEDITSECTION__[[Category:Frangish]]\n==Frangish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /və.niʁ/\n__NOEDITSECTION__\n===Breear===\n'''venir'''\n# [[çheet]]\n\n__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Breear===\n'''venir'''\n# [[çheet]]",
+    "required": [
+      "-phon-",
+      "-verb-",
+      "=ca=",
+      "=es=",
+      "=fr=",
+      "ca",
+      "es",
+      "fr",
+      "pn"
+    ],
+    "records": [
+      {
+        "code": "es",
+        "key": "Spanish",
+        "baseline": "a07fe6485d915c887adef2f1fb3bf031e608072c53fdc70c52d9f2d6b70bd47f",
+        "expected": "ee6b40a983a66b2babee2969400b32e53059bdb247c23c2b5e3d5678269d25e5",
+        "section": 1,
+        "definitions": [
+          1
+        ]
+      },
+      {
+        "code": "fr",
+        "key": "French",
+        "baseline": "b63c9a345826aea8a77c0aad2f1b08f26ac91fd252087aebbebe95b970ed7554",
+        "expected": "f8072eee204861909d74e538420b9156aaa7a09f0085f45632545261164868b2",
+        "section": 2,
+        "definitions": [
+          1
+        ]
+      },
+      {
+        "code": "ca",
+        "key": "Catalan",
+        "baseline": "9240aec701752bd11a5c3a80186499977d2897453ab47c650e9b9b7e9f3fa61f",
+        "expected": "6d57a240e4682baa32708cddcc5ccf019e51beb64689919179fec974dfd31e1b",
+        "section": 1,
+        "definitions": [
+          1
+        ]
+      }
+    ]
+  },
+  {
+    "title": "dormir",
+    "raw": "{{=ca=}}\n{{-verb-}}\n{{pn}}\n# [[cadley]]\n\n{{=fr=}}\n{{-phon-}}\n* IPA: /dɔʁ.miʁ/\n{{-verb-}}\n{{pn}}\n# [[cadley]]\n\n{{=pt=}}\n{{-verb-}}\n{{pn}}\n# [[cadley]]\n\n{{=es=}}\n{{-verb-}}\n{{pn}}\n# [[cadley]]",
+    "output": "__NOEDITSECTION__[[Ronney:Cataloanish]]\n==Cataloanish==\n__NOEDITSECTION__\n===Breear===\n'''dormir'''\n# [[cadley]]\n\n__NOEDITSECTION__[[Category:Frangish]]\n==Frangish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /dɔʁ.miʁ/\n__NOEDITSECTION__\n===Breear===\n'''dormir'''\n# [[cadley]]\n\n__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Breear===\n'''dormir'''\n# [[cadley]]\n\n__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Breear===\n'''dormir'''\n# [[cadley]]",
+    "required": [
+      "-phon-",
+      "-verb-",
+      "=ca=",
+      "=es=",
+      "=fr=",
+      "=pt=",
+      "ca",
+      "es",
+      "fr",
+      "pn",
+      "pt"
+    ],
+    "records": [
+      {
+        "code": "es",
+        "key": "Spanish",
+        "baseline": "2ab6c0ad6b1adfabbcdbb64ffede43d79034e33ee0aff64d6c911868698098dc",
+        "expected": "8a16752fe4713cca81bc2d2d0b4128d1e069caa384ec6f69c968b6e534131937",
+        "section": 1,
+        "definitions": [
+          1
+        ]
+      },
+      {
+        "code": "fr",
+        "key": "French",
+        "baseline": "3cf605b8a91296efca577510dbe6dc49493ee2e710f057af0f9693cd1e477f69",
+        "expected": "3579a78b27bce9085f739867c4bae86f3a6f5679fdcd5ef434372f82658f2a8c",
+        "section": 2,
+        "definitions": [
+          1
+        ]
+      },
+      {
+        "code": "ca",
+        "key": "Catalan",
+        "baseline": "4ff93a63594053a33fbbb03b404cf72eeaa6ef8bd6bc32ee00482cd35bb1ff68",
+        "expected": "fd839bb3aa9bd56468f5cdc38dc1083e6edea7ac1d78313c9d04a5b15a4c0f34",
+        "section": 1,
+        "definitions": [
+          1
+        ]
+      },
+      {
+        "code": "pt",
+        "key": "Portuguese",
+        "baseline": "7d560a2510bcbdf194aa0a0bde1952fad615af8559368b8c21b094b13f7616de",
+        "expected": "ec98963ca290bc6a438461634e7099676410c40114d0d959c4499aedfb9dbbda",
+        "section": 1,
+        "definitions": [
+          1
+        ]
+      }
+    ]
+  },
+  {
+    "title": "snow",
+    "raw": "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[snows]]''')\n# [[sniaghtey]]\n{{-verb-}}\n{{pn}}\n# [[ceau]] [[sniaghtey]]",
+    "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''snow''' (''ylrey'': '''[[snows]]''')\n# [[sniaghtey]]\n__NOEDITSECTION__\n===Breear===\n'''snow'''\n# [[ceau]] [[sniaghtey]]",
+    "required": [
+      "-noun-",
+      "-verb-",
+      "=en=",
+      "en",
+      "p",
+      "pn"
+    ],
+    "records": [
+      {
+        "code": "en",
+        "key": "English",
+        "baseline": "5fbe188e353e292830d4435f938ffccae6d442eb302954d2136365fa963588bd",
+        "expected": "9960fc87f44320b71e45b7807408c1a2bd51fe32f07fe58edbd55e28a0dce928",
+        "section": 2,
+        "definitions": [
+          1
+        ]
+      }
+    ]
+  },
+  {
+    "title": "rain",
+    "raw": "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[rains]]''')\n# [[fliaghey]]\n{{-verb-}}\n{{pn}}\n# [[ceau]] [[fliaghey]]",
+    "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''rain''' (''ylrey'': '''[[rains]]''')\n# [[fliaghey]]\n__NOEDITSECTION__\n===Breear===\n'''rain'''\n# [[ceau]] [[fliaghey]]",
+    "required": [
+      "-noun-",
+      "-verb-",
+      "=en=",
+      "en",
+      "p",
+      "pn"
+    ],
+    "records": [
+      {
+        "code": "en",
+        "key": "English",
+        "baseline": "640735a7bbf15262e049e03ed440dda6fc35de85f45838b7a9e3697811f3b006",
+        "expected": "ddd6e7c13be4cb46948fb847194ffd4c71545ec76e0051ece73a4ac5bbbee6a0",
+        "section": 2,
+        "definitions": [
+          1
+        ]
+      }
+    ]
+  },
+  {
+    "title": "vir",
+    "raw": "{{=pt=}}\n{{-verb-}}\n{{pn}}\n# [[çheet]]",
+    "output": "__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Breear===\n'''vir'''\n# [[çheet]]",
+    "required": [
+      "-verb-",
+      "=pt=",
+      "pn",
+      "pt"
+    ],
+    "records": [
+      {
+        "code": "pt",
+        "key": "Portuguese",
+        "baseline": "ac757f4f54ce55b6641aabd114652e41defbb92a19e1473439ef8bfdb54cb3a9",
+        "expected": "8d88c2d725a2767e852be49a54fdc834da8cd9d04dbe9e4395f2774a0f50b0aa",
+        "section": 1,
+        "definitions": [
+          1
+        ]
+      }
+    ]
+  }
+]
