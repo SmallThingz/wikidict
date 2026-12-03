@@ -107,6 +107,8 @@ pub const LanguageCodes = struct {
     manx_gendered_linked_noun_namespaces: [7][2]?[32]u8 = @splat(.{ null, null }), // LinkedNounOwner, then m/f
     manx_english_linked_noun_namespace: ?[32]u8 = null,
     manx_welsh_linked_noun_namespaces: [2]?[32]u8 = @splat(null), // m, f
+    // Applies only to the indexed one-hop declaration in the actual first line.
+    manx_redirect_declaration_fn: ?*const fn (?*const anyopaque, []const u8, [32]u8) ?[]const u8 = null,
     manx_tamil_noun_namespace: ?[32]u8 = null,
     manx_iberian_noun_namespaces: [2]?[32]u8 = @splat(null), // es, pt
     manx_german_plural_namespaces: [4]?[32]u8 = @splat(null),
@@ -7333,6 +7335,14 @@ fn processMain(
     // The precheck supplies no admission: only actual renderer scopes do that.
     var heading_arena = std.heap.ArenaAllocator.init(page_allocator);
     defer heading_arena.deinit();
+    const redirect_declaration: ?[]const u8 = redirect: {
+        const lookup = codes.manx_redirect_declaration_fn orelse break :redirect null;
+        const ns = codes.namespace_catalog orelse break :redirect null;
+        const raw = raw_source orelse break :redirect null;
+        const lf = std.mem.indexOfScalar(u8, raw, '\n') orelse break :redirect null;
+        const call = lookup(codes.ctx, raw[0..lf], ns.source_sha256) orelse break :redirect null;
+        break :redirect if (try manxHeadingScopeMatches(page_allocator, codes, ns.source_sha256, call)) call else null;
+    };
     const manx_noun = ManxBretonNoun.candidate(codes, raw_source);
     const iberian_noun = if (raw_source) |raw| manx_headings.iberianNounLanguage(raw) else null;
     const tamil_noun = if (raw_source) |raw| std.mem.startsWith(u8, raw, manx_headings.tamil_noun_calls) else false;
@@ -7384,7 +7394,7 @@ fn processMain(
         codes.image_options,
         reference_context,
         poem_phase,
-        codes.source_banner_snapshot_owner_fn != null or codes.source_equals_fn != null or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or manx_noun or manx_heading_candidate or latin_preposition or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.source_headword_fn != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
+        codes.source_banner_snapshot_owner_fn != null or codes.source_equals_fn != null or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or manx_noun or redirect_declaration != null or manx_heading_candidate or latin_preposition or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.source_headword_fn != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
     )
     else
         null;
@@ -7689,10 +7699,15 @@ fn processMain(
         codes.image_options,
         reference_context,
         poem_phase,
-        zulu_link_candidate or dated_banner_candidate or equals_prefix_candidate or literal_alias_candidate or finnish_category_page or template_peer_candidate or simple_pos_candidate != null or source_category_candidate or calibrated_peer_candidate or linked_peer_candidate or headword_candidate or sr_mul_candidate or direct_leading_candidate or codes.source_naslov_noun or codes.source_numbered_pos[0] or codes.source_numbered_pos[1] or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or manx_noun or manx_heading_candidate or latin_preposition or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
+        zulu_link_candidate or dated_banner_candidate or equals_prefix_candidate or literal_alias_candidate or finnish_category_page or template_peer_candidate or simple_pos_candidate != null or source_category_candidate or calibrated_peer_candidate or linked_peer_candidate or headword_candidate or sr_mul_candidate or direct_leading_candidate or codes.source_naslov_noun or codes.source_numbered_pos[0] or codes.source_numbered_pos[1] or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or manx_noun or redirect_declaration != null or manx_heading_candidate or latin_preposition or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
     );
 
-    const manx_observed: []const manx_headings.Located = if (manx_heading_candidate and !raw_conflicts.present and !sections.mixed_levels)
+    const redirect_observed: []const manx_headings.Located = if (redirect_declaration != null and
+        !raw_conflicts.present and !sections.mixed_levels and page_sections.items.len == 1)
+        try manx_headings.observeRedirectNoun(heading_arena.allocator(), title, redirect_declaration.?, raw_source.?,
+            raw_missing, source_missing, heading_observation)
+    else &.{};
+    const manx_observed: []const manx_headings.Located = if (redirect_observed.len != 0) redirect_observed else if (manx_heading_candidate and !raw_conflicts.present and !sections.mixed_levels)
         if (paired_adjectives) paired: {
             if (!raw_aligned or raw_count_before_coalescing != 2 or raw_sections.items.len != 2 or
                 page_sections.items.len != 2) break :paired &.{};
@@ -7889,6 +7904,14 @@ fn processMain(
                 fallbacks.unresolved_language_heading = true;
             }
         };
+        if (resolved == null and redirect_observed.len == 2 and index == 0) redirect: {
+            const h = redirect_observed[0];
+            if (SourceHeadword.offset(source, section.source) != h.start or !std.mem.eql(u8, section.heading, h.language.label())) break :redirect;
+            const call = redirect_declaration.?;
+            const code = language_source.equalsLanguageDeclaration(call) orelse break :redirect;
+            const owner = resolveSection(codes, .{ .heading = code, .source = call }) orelse break :redirect;
+            if (std.mem.eql(u8, owner.code, @tagName(h.language)) and std.mem.eql(u8, owner.heading, h.language.name())) resolved = owner;
+        }
         if (resolved == null) resolved = resolveSection(codes, section);
         if (resolved == null and codes.manx_polish_place_namespace != null and raw_aligned and
             page_sections.items.len == 1 and !raw_conflicts.present and !sections.mixed_levels and

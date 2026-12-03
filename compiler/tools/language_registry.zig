@@ -129,6 +129,7 @@ pub const Registry = struct {
     manx_gendered_linked_noun_namespaces: [7][2]?[32]u8 = @splat(.{ null, null }), // LinkedNounOwner, then m/f
     manx_english_linked_noun_namespace: ?[32]u8 = null,
     manx_welsh_linked_noun_namespaces: [2]?[32]u8 = @splat(null), // m, f
+    manx_redirect_declarations: [2]?[32]u8 = .{ null, null },
     manx_tamil_noun_namespace: ?[32]u8 = null,
     manx_iberian_noun_namespaces: [2]?[32]u8 = @splat(null), // es, pt
     manx_german_plural_namespaces: [4]?[32]u8 = @splat(null),
