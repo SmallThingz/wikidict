@@ -1806,7 +1806,8 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
     const containsDefinition=block=>previewBlocks([block]).some(value=>value.kind==='definition');
     const meaning=section.blocks.some(containsDefinition);
     const foldSetting = etymologySections.has(index) || section.title.startsWith('Etymology') ? 'collapseEtymology'
-      : section.title.startsWith('Pronunciation') ? 'collapsePronunciation' : 'collapseOtherSections';
+      : (section.title.startsWith('Pronunciation') || section.title.toLowerCase() === 'prononciacion')
+        ? 'collapsePronunciation' : 'collapseOtherSections';
     const expanded = meaning || !settings[foldSetting];
     const companion=sectionHeadingCompanion(section);
     const el=fold(section.title===entry.language?'Overview':section.title||'Notes',expanded,companion?.spans,companion?.depth,section.level,!!section.heading_style?.font,companion?.inline_destinations,section.heading_content_destination);

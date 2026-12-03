@@ -342,7 +342,8 @@ fun initiallyFolded(row: ReadingRow, settings: AppSettings): Boolean {
     if (section.headingStyle == null && section.title.isBlank()) return false
     return when {
         row.etymologySection -> settings.collapseEtymology
-        section.title.startsWith("Pronunciation", true) -> settings.collapsePronunciation
+        section.title.startsWith("Pronunciation", true) ||
+            section.title.equals("Prononciacion", ignoreCase = true) -> settings.collapsePronunciation
         section.title.startsWith("Etymology", true) -> settings.collapseEtymology
         row.meaningSection -> false
         else -> settings.collapseOtherSections

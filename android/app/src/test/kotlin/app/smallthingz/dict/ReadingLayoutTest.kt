@@ -329,6 +329,35 @@ class ReadingLayoutTest {
     }
 
 
+    @Test fun occitanPronunciationFoldsIndependentlyInBulgarianEntry() {
+        val bytes = checkNotNull(javaClass.getResourceAsStream("/oc-avgust.dpr")).use { it.readBytes() }
+        val entry = BlobDecoder.decode(bytes, "август", "language", "bulgar", "bg")
+        val rows = entry.readingRows
+        val pronunciation = rows.single { it.heading?.title == "Prononciacion" }
+        val translations = rows.single { it.heading?.title == "Traduccions" }
+        val ipa = rows.single { it.sectionKey == pronunciation.key && it.block?.let { block ->
+            textOf(block.spans) == "['avgust]"
+        } == true }
+
+        for (collapse in listOf(false, true)) {
+            val settings = AppSettings(collapsePronunciation = collapse, collapseOtherSections = !collapse)
+            val folded = rows.filter { initiallyFolded(it, settings) }.map { it.key }.toSet()
+            assertEquals(collapse, pronunciation.key in folded)
+            assertEquals(!collapse, translations.key in folded)
+            val visible = visibleReadingRows(rows, folded)
+            assertTrue(pronunciation in visible)
+            assertEquals(!collapse, ipa in visible)
+            assertTrue(ipa in visibleReadingRows(rows, folded - pronunciation.key))
+
+            // Keep the localized whole-title rule distinct from the existing English prefix.
+            val heading = checkNotNull(pronunciation.heading)
+            fun foldsAs(title: String) = initiallyFolded(pronunciation.copy(heading = heading.copy(title = title)), settings)
+            assertEquals(collapse, foldsAs("PRONONCIACION"))
+            assertEquals(!collapse, foldsAs("Prononciacion examples"))
+            assertEquals(collapse, foldsAs("Pronunciation 2"))
+        }
+    }
+
     @Test fun typedEtymologyUsesItsOwnPreferenceWithoutGuessingOwnersOrHidingChildBodies() {
         val etymology = Block("indent", 1, listOf(Span("text", "Savet diwar an anv-kadarn reol hag al lostger -iek")), listPath = ":")
         val definition = Block("definition", 1, listOf(Span("text", "Adjective body")), listPath = "#")
