@@ -1,0 +1,38 @@
+[
+  {
+    "name": "de",
+    "ordinal": 124,
+    "line": "515121\t10\tClowan:de\t\t1967\t4711\t2007-01-12T21:48:29Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t10",
+    "page": 1967,
+    "revision": 4711,
+    "encoded": "Germaanish",
+    "body": "Germaanish"
+  },
+  {
+    "name": "=de=",
+    "ordinal": 159,
+    "line": "537179\t141\tClowan:=de=\t\t2002\t5809\t2009-11-20T00:17:10Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t117",
+    "page": 2002,
+    "revision": 5809,
+    "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Ronney:{{de}}]]&lt;/includeonly&gt;\n=={{de}}==&lt;noinclude&gt;[[Ronney:Clowanyn|de]]&lt;/noinclude&gt;",
+    "body": "__NOEDITSECTION__<includeonly>[[Ronney:{{de}}]]</includeonly>\n=={{de}}==<noinclude>[[Ronney:Clowanyn|de]]</noinclude>"
+  },
+  {
+    "name": "-verb-",
+    "ordinal": 219,
+    "line": "580115\t92\tClowan:-verb-\t\t2062\t6661\t2010-09-02T19:30:44Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t80",
+    "page": 2062,
+    "revision": 6661,
+    "encoded": "__NOEDITSECTION__\n===Breear===&lt;noinclude&gt;\n\n[[Ronney:Clowanyn|verb]]\n&lt;/noinclude&gt;",
+    "body": "__NOEDITSECTION__\n===Breear===<noinclude>\n\n[[Ronney:Clowanyn|verb]]\n</noinclude>"
+  },
+  {
+    "name": "pn",
+    "ordinal": 305,
+    "line": "638867\t18\tClowan:pn\t\t2148\t4913\t2007-01-14T06:17:59Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t18",
+    "page": 2148,
+    "revision": 4913,
+    "encoded": "'''{{PAGENAME}}'''",
+    "body": "'''{{PAGENAME}}'''"
+  }
+]

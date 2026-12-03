@@ -1,0 +1,38 @@
+[
+  {
+    "name": "eu",
+    "line": "526751\t7\tClowan:eu\t\t1985\t4729\t2007-01-12T22:16:22Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t7",
+    "ordinal": 142,
+    "page": 1985,
+    "revision": 4729,
+    "body": "Bascish",
+    "encoded": "Bascish"
+  },
+  {
+    "name": "=eu=",
+    "line": "549797\t86\tClowan:=eu=\t\t2019\t5904\t2009-11-20T23:49:56Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t74",
+    "ordinal": 176,
+    "page": 2019,
+    "revision": 5904,
+    "body": "__NOEDITSECTION__<includeonly>[[Category:{{eu}}]]</includeonly>\n=={{eu}}==",
+    "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Category:{{eu}}]]&lt;/includeonly&gt;\n=={{eu}}=="
+  },
+  {
+    "name": "-noun-",
+    "line": "569074\t96\tClowan:-noun-\t\t2046\t6670\t2010-09-02T19:34:46Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t84",
+    "ordinal": 203,
+    "page": 2046,
+    "revision": 6670,
+    "body": "__NOEDITSECTION__\n===Ennymockle===<noinclude>\n\n[[Ronney:Clowanyn|noun]]\n</noinclude>",
+    "encoded": "__NOEDITSECTION__\n===Ennymockle===&lt;noinclude&gt;\n\n[[Ronney:Clowanyn|noun]]\n&lt;/noinclude&gt;"
+  },
+  {
+    "name": "pn",
+    "line": "638867\t18\tClowan:pn\t\t2148\t4913\t2007-01-14T06:17:59Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t18",
+    "ordinal": 305,
+    "page": 2148,
+    "revision": 4913,
+    "body": "'''{{PAGENAME}}'''",
+    "encoded": "'''{{PAGENAME}}'''"
+  }
+]

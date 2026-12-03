@@ -2569,6 +2569,19 @@ fn classifiedNounSection(sections: anytype, index: usize, owner: []const u8, lab
     return false;
 }
 
+// Gaelg p1699/r13479 and Mannin p1947/r13803 use Clowan:-propn-
+// p2047/r6666 directly under the Gaelg heading (Clowan:=gv= + Clowan:gv).
+fn manxProperNounSection(sections: anytype, i: usize, owner: ?[]const u8, code: []const u8, wiki_id: []const u8) bool {
+    if (i == 0 or !std.mem.eql(u8, wiki_id, "gvwiktionary") or
+        !std.mem.eql(u8, code, "gv") or !std.mem.eql(u8, owner orelse "", "Gaelg")) return false;
+    const parent = sections[i - 1];
+    const child = sections[i];
+    if (!@hasField(@TypeOf(child), "title_spans")) return false;
+    return parent.level == 2 and child.level == 3 and std.mem.eql(u8, parent.title, "Gaelg") and
+        std.mem.eql(u8, child.title, "Ennym Cair") and teluguGrammarHeading(parent) and
+        teluguGrammarHeading(child) and hasTopLevelNumberedGloss(child.blocks);
+}
+
 fn dictionaryNounSection(section: anytype, owner: ?[]const u8, wiki_id: []const u8) bool {
     // BLK Template:noun p59/r172 emits နာမ်ႏ; Template:en-noun p3565/r8202
     // supplies the same noun class to its headword module.
@@ -3216,7 +3229,17 @@ pub fn buildForEntryWithClassifiedCode(a: A, sections: anytype, unclassified: bo
         const gun_part = if (std.mem.eql(u8, wiki_id, "guwwiktionary")) gunDefinitionPart(section) else null;
         const scoped_breton_parent = @hasField(@TypeOf(section), "manx_breton_noun") and section.manx_breton_noun and
             std.mem.eql(u8, wiki_id, "gvwiktionary") and std.mem.eql(u8, owner_code, "br") and std.mem.eql(u8, owner orelse "", "Breton");
-        const declared_kind = gun_part orelse if (unclassified and section.level == 2) null else
+        const manx_part: ?[]const u8 = part: {
+            if (!@hasField(@TypeOf(section), "manx_part") or unclassified or !std.mem.eql(u8, wiki_id, "gvwiktionary")) break :part null;
+            const role = section.manx_part orelse break :part null;
+            for (std.meta.tags(@import("manx_heading_roles.zig").Language)) |lang| {
+                if (std.mem.eql(u8, @tagName(lang), owner_code) and std.mem.eql(u8, owner orelse "", lang.name()) and
+                    classifiedNounSection(sections, i, lang.label(), role.label())) break :part role.name();
+            }
+            break :part null;
+        };
+        const manx_proper: ?[]const u8 = if (!unclassified and manxProperNounSection(sections, i, owner, owner_code, wiki_id)) "Proper noun" else null;
+        const declared_kind = manx_part orelse gun_part orelse manx_proper orelse if (unclassified and section.level == 2) null else
             partOfSpeech(section.title) orelse spanish_part orelse if (quechua) quechuaDefinitionPart(section) else if
                 (dictionaryNounSection(section, owner, wiki_id) or amharic_noun or (owned_noun_label != null and classifiedNounSection(sections, i, if (scoped_breton_parent) "Britaanish" else owner.?, owned_noun_label.?))) @as(?[]const u8, "Noun") else declared_aromanian;
         const grammar_kind = if (unclassified) null else ownedBulgarianVerbPart(section, owner);
@@ -3338,6 +3361,9 @@ pub fn buildForEntryWithClassifiedCode(a: A, sections: anytype, unclassified: bo
                 try analyzeKyrgyzMeanings(a, name, i, origin, section.blocks)
             else
                 try analyze(a, name, i, origin, section.blocks, declared_kind != null or (nested_kind != null and czech_parent == null));
+            if (@hasField(@TypeOf(section), "manx_preceding_etymology") and section.manx_preceding_etymology and
+                manx_part != null and std.mem.eql(u8, owner_code, "vi") and std.mem.eql(u8, name, "Noun") and i != 0)
+                lexical.etymology = i - 1;
             lexical.language = current_language;
             try lexemes.append(a, lexical);
         } else try other.append(a, i);
@@ -16924,4 +16950,91 @@ test "Manx karr noun parent proof is local to the numbered H3 and preserves ordi
             for (noun.definitions, 0..) |sense, index| try std.testing.expectEqual(index, sense.block);
         }
     }
+}
+
+test "Manx Ennym Cair classifies the original Gaelg and Mannin definition addresses" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const doc = @import("presentation_document.zig");
+    const enc = @import("blob_encoder");
+    const T = enc.presentation_types;
+    const ns_mod = @import("namespace_registry");
+    var ns = try ns_mod.Registry.init(a, @embedFile("testdata/gv-proper-noun/namespace-registry.tsv"));
+    defer ns.deinit();
+    var switches = try ns_mod.behavior_switches.Registry.init(a, @embedFile("testdata/gv-proper-noun/behavior-switches.tsv"), ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256);
+    defer switches.deinit();
+    const Case = struct { title: []const u8, source: []const u8, intro: []const usize, targets: []const []const u8 };
+    for ([_]Case{
+        .{ .title = "Gaelg", .source = @embedFile("testdata/gv-proper-noun/Gaelg.part"), .intro = &.{},
+            .targets = &.{ "çhengey", "Celtiagh", "çhengey ny mayrey", "Mannin" } },
+        .{ .title = "Mannin", .source = @embedFile("testdata/gv-proper-noun/Mannin.part"), .intro = &.{0}, .targets = &.{"Mooir Vannin"} },
+    }) |item| {
+        // XML-derived input runs from the two provider calls through the first sense.
+        // Compare the actual Document output with the ordinary unclassified-owner-input arm.
+        const classified = doc.ClassifiedLanguage{ .heading = "Gaelg", .code = "gv" };
+        const plain = try doc.compileClassifiedWithHeadingAnchorsAlloc(a, item.title, .language, "Gaelg", "gv",
+            .untracked(item.source), null, .{}, &ns, &switches, null, .{}, null, null, &.{}, null, &.{}, null);
+        const bytes = try doc.compileClassifiedWithHeadingAnchorsAlloc(a, item.title, .language, "Gaelg", "gv",
+            .untracked(item.source), null, .{}, &ns, &switches, null, .{}, null, null, &.{}, null, &.{}, classified);
+        const before = try enc.presentation_codec.decodeAlloc(a, plain, item.title, .language, .{ .heading = "Gaelg", .code = "gv" });
+        var after = try enc.presentation_codec.decodeAlloc(a, bytes, item.title, .language, .{ .heading = "Gaelg", .code = "gv" });
+        try std.testing.expectEqual(@as(usize, 0), before.entry.organization.lexemes.len);
+        try std.testing.expectEqualSlices(u8, bytes, try enc.presentation_codec.encodeAlloc(a, after));
+        const sections = after.entry.sections;
+        const pos = sections.len - 1;
+        try std.testing.expectEqualStrings("Gaelg", sections[pos - 1].title);
+        try std.testing.expectEqualStrings("Ennym Cair", sections[pos].title);
+        const expected: T.Layout = .{ .lexemes = &.{.{ .language = "Gaelg", .kind = "Proper noun", .section = pos,
+            .introduction = item.intro, .definitions = &.{.{ .block = item.intro.len }} }}, .other_sections = before.entry.organization.other_sections[0..pos] };
+        try std.testing.expectEqualDeep(expected, after.entry.organization);
+        const gloss = sections[pos].blocks[item.intro.len];
+        try std.testing.expectEqualStrings("#", gloss.list_path);
+        var n: usize = 0;
+        for (gloss.spans) |s| if (s.kind == .link) {
+            try std.testing.expect(n < item.targets.len);
+            try std.testing.expectEqualStrings(item.targets[n], s.target);
+            n += 1;
+        };
+        try std.testing.expectEqual(item.targets.len, n);
+        after.entry.organization = before.entry.organization;
+        try std.testing.expectEqualSlices(u8, plain, try enc.presentation_codec.encodeAlloc(a, after));
+    }
+}
+
+test "Manx Ennym Cair refuses foreign owners altered headings and unnumbered glosses" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const doc = @import("presentation_document.zig");
+    const enc = @import("blob_encoder");
+    var ns = try @import("namespace_registry").Registry.init(a, @embedFile("testdata/gv-proper-noun/namespace-registry.tsv"));
+    defer ns.deinit();
+    const Case = struct { source: []const u8, owner: []const u8 = "Gaelg", code: []const u8 = "gv", wiki: bool = true };
+    const headings = "==Gaelg==\n===Ennym Cair===\n";
+    const gloss = "# Ellan ayns [[Mooir Vannin]].\n";
+    for ([_]Case{
+        .{ .source = headings ++ gloss, .owner = "Irish", .code = "ga" },
+        .{ .source = headings ++ gloss, .code = "ga" },
+        .{ .source = headings ++ gloss, .wiki = false },
+        .{ .source = "==Gaelg==\n==Baarle==\n===Ennym Cair===\n" ++ gloss },
+        .{ .source = "==Gaelg==\n===Notes===\n====Ennym Cair====\n" ++ gloss },
+        .{ .source = "==Gaelg==\n===Ennym cair===\n" ++ gloss },
+        .{ .source = "==Gaelg==\n===[[Other|Ennym Cair]]===\n" ++ gloss },
+        .{ .source = "==Gaelg==\n'''Ennym Cair'''\n" ++ gloss },
+        .{ .source = headings ++ "* [[Mooir Vannin]]\n" },
+    }) |item| {
+        const bytes = try doc.compileClassifiedWithHeadingAnchorsAlloc(a, "Mannin", .language, item.owner, item.code,
+            .untracked(item.source), null, .{}, if (item.wiki) &ns else null, null, null, .{}, null, null, &.{}, null, &.{},
+            .{ .heading = item.owner, .code = item.code });
+        const stored = try enc.presentation_codec.decodeAlloc(a, bytes, "Mannin", .language, .{ .heading = item.owner, .code = item.code });
+        try std.testing.expectEqual(@as(usize, 0), stored.entry.organization.lexemes.len);
+        try std.testing.expectEqualSlices(u8, bytes, try enc.presentation_codec.encodeAlloc(a, stored));
+    }
+}
+
+test "Manx provider headings retain the English Welsh and Kurdish parts of barf" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    try @import("manx_heading_roles_test.zig").verify(@This(), arena.allocator());
 }

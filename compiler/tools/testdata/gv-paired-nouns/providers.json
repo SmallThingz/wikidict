@@ -1,0 +1,56 @@
+[
+  {
+    "name": "-noun-",
+    "line": "569074\t96\tClowan:-noun-\t\t2046\t6670\t2010-09-02T19:34:46Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t84",
+    "ordinal": 203,
+    "page": 2046,
+    "revision": 6670,
+    "body": "__NOEDITSECTION__\n===Ennymockle===<noinclude>\n\n[[Ronney:Clowanyn|noun]]\n</noinclude>",
+    "encoded": "__NOEDITSECTION__\n===Ennymockle===&lt;noinclude&gt;\n\n[[Ronney:Clowanyn|noun]]\n&lt;/noinclude&gt;"
+  },
+  {
+    "name": "ms",
+    "line": "603380\t8\tClowan:ms\t\t2097\t4854\t2007-01-13T05:43:48Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t8",
+    "ordinal": 254,
+    "page": 2097,
+    "revision": 4854,
+    "body": "Malayish",
+    "encoded": "Malayish"
+  },
+  {
+    "name": "=ms=",
+    "line": "604031\t86\tClowan:=ms=\t\t2098\t5990\t2009-11-21T00:04:38Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t74",
+    "ordinal": 255,
+    "page": 2098,
+    "revision": 5990,
+    "body": "__NOEDITSECTION__<includeonly>[[Category:{{ms}}]]</includeonly>\n=={{ms}}==",
+    "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Category:{{ms}}]]&lt;/includeonly&gt;\n=={{ms}}=="
+  },
+  {
+    "name": "id",
+    "line": "612021\t72\tClowan:id\t\t2110\t13394\t2017-07-20T10:49:19Z\tJAnDbot\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t60",
+    "ordinal": 267,
+    "page": 2110,
+    "revision": 13394,
+    "body": "Indoneeshish<noinclude>\n[[Ronney:Clowanyn|id]]\n\n</noinclude>",
+    "encoded": "Indoneeshish&lt;noinclude&gt;\n[[Ronney:Clowanyn|id]]\n\n&lt;/noinclude&gt;"
+  },
+  {
+    "name": "=id=",
+    "line": "612736\t86\tClowan:=id=\t\t2111\t5942\t2009-11-20T23:58:25Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t74",
+    "ordinal": 268,
+    "page": 2111,
+    "revision": 5942,
+    "body": "__NOEDITSECTION__<includeonly>[[Category:{{id}}]]</includeonly>\n=={{id}}==",
+    "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Category:{{id}}]]&lt;/includeonly&gt;\n=={{id}}=="
+  },
+  {
+    "name": "pn",
+    "line": "638867\t18\tClowan:pn\t\t2148\t4913\t2007-01-14T06:17:59Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t18",
+    "ordinal": 305,
+    "page": 2148,
+    "revision": 4913,
+    "body": "'''{{PAGENAME}}'''",
+    "encoded": "'''{{PAGENAME}}'''"
+  }
+]

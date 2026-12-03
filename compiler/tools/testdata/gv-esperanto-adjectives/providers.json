@@ -1,0 +1,110 @@
+[
+  {
+    "name": "p",
+    "line": "512270\t9\tClowan:p\t\t1962\t5352\t2008-11-01T11:58:52Z\tMacTire02\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t9",
+    "ordinal": 119,
+    "page": 1962,
+    "revision": 5352,
+    "body": "''ylrey''",
+    "encoded": "''ylrey''"
+  },
+  {
+    "name": "cy",
+    "line": "514547\t8\tClowan:cy\t\t1966\t4710\t2007-01-12T21:46:56Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t8",
+    "ordinal": 123,
+    "page": 1966,
+    "revision": 4710,
+    "body": "Bretnish",
+    "encoded": "Bretnish"
+  },
+  {
+    "name": "kw",
+    "ordinal": 152,
+    "line": "532472\t7\tClowan:kw\t\t1995\t4739\t2007-01-12T22:32:59Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t7",
+    "page": 1995,
+    "revision": 4739,
+    "body": "Cornish",
+    "encoded": "Cornish"
+  },
+  {
+    "name": "=kw=",
+    "ordinal": 188,
+    "line": "558648\t141\tClowan:=kw=\t\t2031\t5803\t2009-11-20T00:16:20Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t117",
+    "page": 2031,
+    "revision": 5803,
+    "body": "__NOEDITSECTION__<includeonly>[[Ronney:{{kw}}]]</includeonly>\n=={{kw}}==<noinclude>[[Ronney:Clowanyn|kw]]</noinclude>",
+    "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Ronney:{{kw}}]]&lt;/includeonly&gt;\n=={{kw}}==&lt;noinclude&gt;[[Ronney:Clowanyn|kw]]&lt;/noinclude&gt;"
+  },
+  {
+    "name": "-adj-",
+    "line": "570443\t93\tClowan:-adj-\t\t2048\t6676\t2010-09-02T19:36:53Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t81",
+    "ordinal": 205,
+    "page": 2048,
+    "revision": 6676,
+    "body": "__NOEDITSECTION__\n===Marennym===<noinclude>\n\n[[Ronney:Clowanyn|adj]]\n</noinclude>",
+    "encoded": "__NOEDITSECTION__\n===Marennym===&lt;noinclude&gt;\n\n[[Ronney:Clowanyn|adj]]\n&lt;/noinclude&gt;"
+  },
+  {
+    "name": "eo",
+    "line": "572507\t9\tClowan:eo\t\t2051\t4805\t2007-01-13T01:10:20Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t9",
+    "ordinal": 208,
+    "page": 2051,
+    "revision": 4805,
+    "body": "Esperanto",
+    "encoded": "Esperanto"
+  },
+  {
+    "name": "=eo=",
+    "line": "573159\t86\tClowan:=eo=\t\t2052\t5978\t2009-11-21T00:03:10Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t74",
+    "ordinal": 209,
+    "page": 2052,
+    "revision": 5978,
+    "body": "__NOEDITSECTION__<includeonly>[[Category:{{eo}}]]</includeonly>\n=={{eo}}==",
+    "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Category:{{eo}}]]&lt;/includeonly&gt;\n=={{eo}}=="
+  },
+  {
+    "name": "-verb-",
+    "ordinal": 219,
+    "line": "580115\t92\tClowan:-verb-\t\t2062\t6661\t2010-09-02T19:30:44Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t80",
+    "page": 2062,
+    "revision": 6661,
+    "body": "__NOEDITSECTION__\n===Breear===<noinclude>\n\n[[Ronney:Clowanyn|verb]]\n</noinclude>",
+    "encoded": "__NOEDITSECTION__\n===Breear===&lt;noinclude&gt;\n\n[[Ronney:Clowanyn|verb]]\n&lt;/noinclude&gt;"
+  },
+  {
+    "name": "-syn-",
+    "line": "583521\t100\tClowan:-syn-\t\t2067\t6663\t2010-09-02T19:31:32Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t88",
+    "ordinal": 224,
+    "page": 2067,
+    "revision": 6663,
+    "body": "__NOEDITSECTION__\n====Co-Cheayllagh====<noinclude>\n\n[[Ronney:Clowanyn|syn]]\n</noinclude>",
+    "encoded": "__NOEDITSECTION__\n====Co-Cheayllagh====&lt;noinclude&gt;\n\n[[Ronney:Clowanyn|syn]]\n&lt;/noinclude&gt;"
+  },
+  {
+    "name": "-ant-",
+    "line": "584208\t98\tClowan:-ant-\t\t2068\t6675\t2010-09-02T19:36:17Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t86",
+    "ordinal": 225,
+    "page": 2068,
+    "revision": 6675,
+    "body": "__NOEDITSECTION__\n====Noi-Cheeayl====<noinclude>\n\n[[Ronney:Clowanyn|ant]]\n</noinclude>",
+    "encoded": "__NOEDITSECTION__\n====Noi-Cheeayl====&lt;noinclude&gt;\n\n[[Ronney:Clowanyn|ant]]\n&lt;/noinclude&gt;"
+  },
+  {
+    "name": "=cy=",
+    "line": "629468\t143\tClowan:=cy=\t\t2136\t5791\t2009-11-20T00:10:36Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t119",
+    "ordinal": 293,
+    "page": 2136,
+    "revision": 5791,
+    "body": "__NOEDITSECTION__<includeonly>[[Category:{{cy}}]]</includeonly>\n=={{cy}}==<noinclude>[[Ronney:Clowanyn|cy]]</noinclude>",
+    "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Category:{{cy}}]]&lt;/includeonly&gt;\n=={{cy}}==&lt;noinclude&gt;[[Ronney:Clowanyn|cy]]&lt;/noinclude&gt;"
+  },
+  {
+    "name": "pn",
+    "line": "638867\t18\tClowan:pn\t\t2148\t4913\t2007-01-14T06:17:59Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t18",
+    "ordinal": 305,
+    "page": 2148,
+    "revision": 4913,
+    "body": "'''{{PAGENAME}}'''",
+    "encoded": "'''{{PAGENAME}}'''"
+  }
+]

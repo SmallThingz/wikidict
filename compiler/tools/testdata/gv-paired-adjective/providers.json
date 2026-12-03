@@ -1,0 +1,112 @@
+[
+  {
+    "name": "cy",
+    "ordinal": 123,
+    "line": "514547\t8\tClowan:cy\t\t1966\t4710\t2007-01-12T21:46:56Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t8",
+    "page": 1966,
+    "revision": 4710,
+    "body": "Bretnish",
+    "encoded": "Bretnish",
+    "sha256": "cfd4aa407c17c86270e09dcd9371554ee907369c1ca257db87f3ef1f3b0a13e7"
+  },
+  {
+    "name": "de",
+    "ordinal": 124,
+    "line": "515121\t10\tClowan:de\t\t1967\t4711\t2007-01-12T21:48:29Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t10",
+    "page": 1967,
+    "revision": 4711,
+    "body": "Germaanish",
+    "encoded": "Germaanish",
+    "sha256": "100c48ca4dd4af2ca8c6110a8a6ad50eea563c0d2292c2472f8f13dfa63ba2ce"
+  },
+  {
+    "name": "nl",
+    "ordinal": 127,
+    "line": "516840\t8\tClowan:nl\t\t1970\t4714\t2007-01-12T21:53:03Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t8",
+    "page": 1970,
+    "revision": 4714,
+    "body": "Ollanish",
+    "encoded": "Ollanish",
+    "sha256": "3699c473f61e34d814b2f97dd4bd0da0fb7c93f09dff114e4a0efb1e88be21b4"
+  },
+  {
+    "name": "=de=",
+    "ordinal": 159,
+    "line": "537179\t141\tClowan:=de=\t\t2002\t5809\t2009-11-20T00:17:10Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t117",
+    "page": 2002,
+    "revision": 5809,
+    "body": "__NOEDITSECTION__<includeonly>[[Ronney:{{de}}]]</includeonly>\n=={{de}}==<noinclude>[[Ronney:Clowanyn|de]]</noinclude>",
+    "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Ronney:{{de}}]]&lt;/includeonly&gt;\n=={{de}}==&lt;noinclude&gt;[[Ronney:Clowanyn|de]]&lt;/noinclude&gt;",
+    "sha256": "92a5b85129918baa3fedf0fccc8e8596e60ba8a2ceaa1c18febe228d1c592586"
+  },
+  {
+    "name": "=nl=",
+    "ordinal": 162,
+    "line": "539477\t86\tClowan:=nl=\t\t2005\t5916\t2009-11-20T23:52:49Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t74",
+    "page": 2005,
+    "revision": 5916,
+    "body": "__NOEDITSECTION__<includeonly>[[Category:{{nl}}]]</includeonly>\n=={{nl}}==",
+    "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Category:{{nl}}]]&lt;/includeonly&gt;\n=={{nl}}==",
+    "sha256": "45cc810ba172a03222db85017d91540a414cfe910e7899a95cf1df75fdb67336"
+  },
+  {
+    "name": "-adj-",
+    "ordinal": 205,
+    "line": "570443\t93\tClowan:-adj-\t\t2048\t6676\t2010-09-02T19:36:53Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t81",
+    "page": 2048,
+    "revision": 6676,
+    "body": "__NOEDITSECTION__\n===Marennym===<noinclude>\n\n[[Ronney:Clowanyn|adj]]\n</noinclude>",
+    "encoded": "__NOEDITSECTION__\n===Marennym===&lt;noinclude&gt;\n\n[[Ronney:Clowanyn|adj]]\n&lt;/noinclude&gt;",
+    "sha256": "295c2673f951d5a679d945a221e67142dc40ee7057315c3f845843b3ce890cc9"
+  },
+  {
+    "name": "-phon-",
+    "ordinal": 206,
+    "line": "571124\t95\tClowan:-phon-\t\t2049\t6669\t2010-09-02T19:34:29Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t83",
+    "page": 2049,
+    "revision": 6669,
+    "body": "__NOEDITSECTION__\n===Coraaghey===<noinclude>\n\n[[Ronney:Clowanyn|phon]]\n</noinclude>",
+    "encoded": "__NOEDITSECTION__\n===Coraaghey===&lt;noinclude&gt;\n\n[[Ronney:Clowanyn|phon]]\n&lt;/noinclude&gt;",
+    "sha256": "cff4b3a418d3fd2c1283f47b54c5741a70972a830642ea1a9a4138cf224e76b8"
+  },
+  {
+    "name": "-syn-",
+    "ordinal": 224,
+    "line": "583521\t100\tClowan:-syn-\t\t2067\t6663\t2010-09-02T19:31:32Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t88",
+    "page": 2067,
+    "revision": 6663,
+    "body": "__NOEDITSECTION__\n====Co-Cheayllagh====<noinclude>\n\n[[Ronney:Clowanyn|syn]]\n</noinclude>",
+    "encoded": "__NOEDITSECTION__\n====Co-Cheayllagh====&lt;noinclude&gt;\n\n[[Ronney:Clowanyn|syn]]\n&lt;/noinclude&gt;",
+    "sha256": "f811dc01b580afc872a8edfd683e5d2979167c8234abee008e9fb335fe28c220"
+  },
+  {
+    "name": "-ant-",
+    "ordinal": 225,
+    "line": "584208\t98\tClowan:-ant-\t\t2068\t6675\t2010-09-02T19:36:17Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t86",
+    "page": 2068,
+    "revision": 6675,
+    "body": "__NOEDITSECTION__\n====Noi-Cheeayl====<noinclude>\n\n[[Ronney:Clowanyn|ant]]\n</noinclude>",
+    "encoded": "__NOEDITSECTION__\n====Noi-Cheeayl====&lt;noinclude&gt;\n\n[[Ronney:Clowanyn|ant]]\n&lt;/noinclude&gt;",
+    "sha256": "16452aef0628fa6c2498db6a3cd7ea34e7530bce428bb82f7dafd4e7d4459b24"
+  },
+  {
+    "name": "=cy=",
+    "ordinal": 293,
+    "line": "629468\t143\tClowan:=cy=\t\t2136\t5791\t2009-11-20T00:10:36Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t119",
+    "page": 2136,
+    "revision": 5791,
+    "body": "__NOEDITSECTION__<includeonly>[[Category:{{cy}}]]</includeonly>\n=={{cy}}==<noinclude>[[Ronney:Clowanyn|cy]]</noinclude>",
+    "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Category:{{cy}}]]&lt;/includeonly&gt;\n=={{cy}}==&lt;noinclude&gt;[[Ronney:Clowanyn|cy]]&lt;/noinclude&gt;",
+    "sha256": "566755e4ed61cad47dbf936674aa6d9170dc6d2a2192363c12d2f410165d9c6b"
+  },
+  {
+    "name": "pn",
+    "ordinal": 305,
+    "line": "638867\t18\tClowan:pn\t\t2148\t4913\t2007-01-14T06:17:59Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t18",
+    "page": 2148,
+    "revision": 4913,
+    "body": "'''{{PAGENAME}}'''",
+    "encoded": "'''{{PAGENAME}}'''",
+    "sha256": "0c0f79764f886cd5c204a1d30e16ff3ef61ccfc5f156a20eedd99136702b4183"
+  }
+]

@@ -98,7 +98,24 @@ pub const LanguageCodes = struct {
     source_nom_label_fn: ?*const fn (?*const anyopaque, []const u8) ?[]const u8 = null,
     // Selected source formatter only; false retains the complete older grammar.
     source_nom_name_format: bool = false,
+    manx_polish_place_namespace: ?[32]u8 = null,
     manx_breton_noun_namespace: ?[32]u8 = null,
+    manx_heading_namespace: ?[32]u8 = null,
+    manx_vietnamese_noun_namespace: ?[32]u8 = null,
+    manx_vietnamese_etymology_namespace: ?[32]u8 = null,
+    manx_latin_preposition_namespace: ?[32]u8 = null,
+    manx_gendered_linked_noun_namespaces: [7][2]?[32]u8 = @splat(.{ null, null }), // LinkedNounOwner, then m/f
+    manx_english_linked_noun_namespace: ?[32]u8 = null,
+    manx_welsh_linked_noun_namespaces: [2]?[32]u8 = @splat(null), // m, f
+    manx_tamil_noun_namespace: ?[32]u8 = null,
+    manx_iberian_noun_namespaces: [2]?[32]u8 = @splat(null), // es, pt
+    manx_german_plural_namespaces: [4]?[32]u8 = @splat(null),
+    manx_german_verb_namespace: ?[32]u8 = null,
+    manx_esperanto_adjective_namespace: ?[32]u8 = null,
+    manx_basque_noun_namespace: ?[32]u8 = null,
+    manx_french_heading_namespace: ?[32]u8 = null,
+    manx_paired_adjective_namespace: ?[32]u8 = null,
+    manx_paired_noun_namespace: ?[32]u8 = null,
     source_naslov_noun: bool = false,
     source_numbered_pos: [2]bool = .{ false, false },
     source_section_fn: ?*const fn (?*const anyopaque, []const u8) ?SourceSectionHeading = null,
@@ -5788,6 +5805,117 @@ const TigrinyaPeerTranslationFields = struct {
     }
 };
 
+test "dated Manx prefaced German noun needs the intact case-sensitive lead in its own record" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const raw = ":''Jeeagh er neesht:'' '''[[fernsehen]]'''\n{{=de=}}\n{{-noun-}}\n{{pn}} {{n}}\n# [[çhellveeish]]";
+    const page: []const u8 = ":''Jeeagh er neesht:'' '''[[fernsehen]]'''\n__NOEDITSECTION__[[Ronney:Germaanish]]\n==Germaanish==\n__NOEDITSECTION__\n===Ennymockle===\n'''Fernsehen''' ''n''\n# [[çhellveeish]]";
+    const tracked = MissingText.untracked(page);
+    var iter = language_source.Iterator.init(page);
+    const section = iter.next() orelse return error.TestUnexpectedResult;
+    try std.testing.expect(iter.next() == null and !iter.mixed_levels);
+    try std.testing.expectEqualStrings("Germaanish", section.heading);
+    const cut = @intFromPtr(section.source.ptr) - @intFromPtr(page.ptr);
+    try std.testing.expectEqual(@as(usize, 82), cut);
+    const fragments = [_]PageSourceFragment{.{ .original_start = cut, .source = section.source }};
+    const local = try missingOwnerSourceAlloc(a, tracked, &fragments, page[0..cut]);
+    const ranges = try ownerHeadingSourceRangesAlloc(a, &fragments, cut);
+    const Range = presentation_document.HeadingSourceRange;
+    try std.testing.expectEqualDeep(@as([]const Range, &.{
+        .{ .page_start = 0, .owner_start = 0, .len = 82 },
+        .{ .page_start = 82, .owner_start = 82, .len = 90 },
+    }), ranges);
+    const scope: presentation_document.HeadingObservation = .{
+        .page_html_source = page, .page_wiki_scope_complete = true,
+        .page_wiki_openings = &.{82}, .page_wiki_all_openings = &.{ 82, 115 },
+    };
+    const noun = manx_headings.prefacedGermanNoun("Fernsehen", raw) orelse return error.TestUnexpectedResult;
+    const found = try manx_headings.observePrefacedGermanNoun(a, "Fernsehen", noun, tracked, tracked, scope);
+    try std.testing.expectEqual(@as(usize, 2), found.len);
+    const owned = try manx_headings.project(a, found, "de", "German", page, local, ranges);
+    try std.testing.expectEqual(@as(usize, 1), owned.len);
+    try std.testing.expectEqual(@as(usize, 84), owned[0].parent_title);
+    try std.testing.expectEqual(@as(usize, 118), owned[0].child_title);
+
+    const cut_local = try missingOwnerSourceAlloc(a, tracked, &fragments, "");
+    const cut_ranges = try ownerHeadingSourceRangesAlloc(a, &fragments, 0);
+    try std.testing.expect((try manx_headings.project(a, found, "de", "German", page, cut_local, cut_ranges)).len == 0);
+    const changed = MissingText.untracked(try std.mem.replaceOwned(u8, a, local.bytes, "[[fernsehen]]", "[[Fernsehen]]"));
+    try std.testing.expect((try manx_headings.project(a, found, "de", "German", page, changed, ranges)).len == 0);
+    for ([_]Range{
+        .{ .page_start = 1, .owner_start = 0, .len = cut },
+        .{ .page_start = 0, .owner_start = 1, .len = cut },
+        .{ .page_start = 0, .owner_start = 0, .len = cut - 1 },
+        .{ .page_start = 0, .owner_start = 0, .len = cut + 1 },
+    }) |first| {
+        const bad = [_]Range{ first, ranges[1] };
+        try std.testing.expect((try manx_headings.project(a, found, "de", "German", page, local, &bad)).len == 0);
+    }
+    try std.testing.expect((try manx_headings.project(a, found, "nl", "Dutch", page, local, ranges)).len == 0);
+    var tainted = tracked;
+    tainted.unknown = true;
+    try std.testing.expect((try manx_headings.observePrefacedGermanNoun(a, "Fernsehen", noun, tainted, tracked, scope)).len == 0);
+    var wrong_scope = scope;
+    wrong_scope.page_wiki_all_openings = &.{115};
+    try std.testing.expect((try manx_headings.observePrefacedGermanNoun(a, "Fernsehen", noun, tracked, tracked, wrong_scope)).len == 0);
+}
+
+test "dated Manx prefaced German verb requires the complete copied preamble and lexical body" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const raw = ":''Jeeagh er neesht'': '''[[Schreiben]]'''\n{{=de=}}\n{{-verb-}}\n{{pn}} (''emshir cheaut'': '''[[schrieb]]''', ''adjeeaght vreearagh'': '''[[geschrieben]]''')\n# [[screeu]]\n# [[lettraghey]]";
+    const page: []const u8 = ":''Jeeagh er neesht'': '''[[Schreiben]]'''\n__NOEDITSECTION__[[Ronney:Germaanish]]\n==Germaanish==\n__NOEDITSECTION__\n===Breear===\n'''schreiben''' (''emshir cheaut'': '''[[schrieb]]''', ''adjeeaght vreearagh'': '''[[geschrieben]]''')\n# [[screeu]]\n# [[lettraghey]]";
+    const tracked = MissingText.untracked(page);
+    var iter = language_source.Iterator.init(page);
+    const section = iter.next() orelse return error.TestUnexpectedResult;
+    try std.testing.expect(iter.next() == null and !iter.mixed_levels);
+    try std.testing.expectEqualStrings("Germaanish", section.heading);
+    const cut = @intFromPtr(section.source.ptr) - @intFromPtr(page.ptr);
+    try std.testing.expectEqual(@as(usize, 82), cut);
+    const fragments = [_]PageSourceFragment{.{ .original_start = cut, .source = section.source }};
+    const local = try missingOwnerSourceAlloc(a, tracked, &fragments, page[0..cut]);
+    const ranges = try ownerHeadingSourceRangesAlloc(a, &fragments, cut);
+    const Range = presentation_document.HeadingSourceRange;
+    try std.testing.expectEqualDeep(@as([]const Range, &.{
+        .{ .page_start = 0, .owner_start = 0, .len = 82 },
+        .{ .page_start = 82, .owner_start = 82, .len = 178 },
+    }), ranges);
+    const scope: presentation_document.HeadingObservation = .{
+        .page_html_source = page, .page_wiki_scope_complete = true,
+        .page_wiki_openings = &.{82}, .page_wiki_all_openings = &.{ 82, 115 },
+    };
+    const found = try manx_headings.observeGermanVerb(a, "schreiben", raw, tracked, tracked, scope);
+    try std.testing.expectEqual(@as(usize, 2), found.len);
+    const owned = try manx_headings.project(a, found, "de", "German", page, local, ranges);
+    try std.testing.expectEqual(@as(usize, 1), owned.len);
+    try std.testing.expectEqual(@as(usize, 84), owned[0].parent_title);
+    try std.testing.expectEqual(@as(usize, 118), owned[0].child_title);
+
+    const cut_local = try missingOwnerSourceAlloc(a, tracked, &fragments, "");
+    const cut_ranges = try ownerHeadingSourceRangesAlloc(a, &fragments, 0);
+    try std.testing.expect((try manx_headings.project(a, found, "de", "German", page, cut_local, cut_ranges)).len == 0);
+    const changed = MissingText.untracked(try std.mem.replaceOwned(u8, a, local.bytes, "[[Schreiben]]", "[[schreiben]]"));
+    try std.testing.expect((try manx_headings.project(a, found, "de", "German", page, changed, ranges)).len == 0);
+    for ([_]Range{
+        .{ .page_start = 1, .owner_start = 0, .len = cut },
+        .{ .page_start = 0, .owner_start = 1, .len = cut },
+        .{ .page_start = 0, .owner_start = 0, .len = cut - 1 },
+        .{ .page_start = 0, .owner_start = 0, .len = cut + 1 },
+    }) |first| {
+        const bad = [_]Range{ first, ranges[1] };
+        try std.testing.expect((try manx_headings.project(a, found, "de", "German", page, local, &bad)).len == 0);
+    }
+    try std.testing.expect((try manx_headings.project(a, found, "nl", "Dutch", page, local, ranges)).len == 0);
+    var tainted = tracked;
+    tainted.unknown = true;
+    try std.testing.expect((try manx_headings.observeGermanVerb(a, "schreiben", raw, tainted, tracked, scope)).len == 0);
+    var wrong_scope = scope;
+    wrong_scope.page_wiki_all_openings = &.{115};
+    try std.testing.expect((try manx_headings.observeGermanVerb(a, "schreiben", raw, tracked, tracked, wrong_scope)).len == 0);
+}
+
 const PageSourceFragment = struct {
     source: []const u8,
     original_start: ?usize = null,
@@ -6919,6 +7047,18 @@ fn checkedWriterNumbering(a: std.mem.Allocator, numbered: @import("presentation_
     return numbered;
 }
 
+const manx_headings = @import("manx_heading_roles.zig");
+pub const ManxLinkedNounOwner = manx_headings.LinkedNounOwner;
+
+fn manxHeadingScopeMatches(a: std.mem.Allocator, codes: LanguageCodes, selected: ?[32]u8, raw: ?[]const u8) !bool {
+    const digest = selected orelse return false;
+    const ns = codes.namespace_catalog orelse return false;
+    const switches = codes.behavior_switches orelse return false;
+    if (!std.mem.eql(u8, &digest, &ns.source_sha256) or !std.mem.eql(u8, &digest, &switches.namespace_sha256) or
+        !std.mem.startsWith(u8, raw orelse return false, "{{=")) return false;
+    return (try switches.matchAt(a, "__NOEDITSECTION__", 0)) == "__NOEDITSECTION__".len;
+}
+
 // The two unparameterized initial calls and their complete visible/control prefix
 // identify one pair of headings. This evidence cannot choose or split an owner.
 const ManxBretonNoun = struct {
@@ -6975,6 +7115,25 @@ const ManxBretonNoun = struct {
         return result;
     }
 };
+
+// The dated =pl= heading expands the exact pl leaf. These nine main pages
+// instead spell the label literally. Bind their complete source form without
+// registering the label or promoting a place-name bullet to a numbered sense.
+fn manxPolishPlaceOwner(codes: LanguageCodes, original: ?[]const u8, returned: MissingText, prepared: MissingText) ?ResolvedLanguage {
+    const digest = codes.manx_polish_place_namespace orelse return null;
+    const ns = codes.namespace_catalog orelse return null;
+    const form = "== Polynnish ==\n* [[balley]] [[y Pholynn]]";
+    if (!std.mem.eql(u8, &digest, &ns.source_sha256) or
+        !std.mem.eql(u8, original orelse return null, form)) return null;
+    for ([_]MissingText{ returned, prepared }) |text| {
+        if (text.unknown or text.lost_missing_range or text.ranges.len != 0 or
+            text.literal_curly_ranges.len != 0 or text.generated_links.len != 0 or
+            !std.mem.eql(u8, text.bytes, form)) return null;
+    }
+    const owner = codes.resolve("pl") orelse return null;
+    if (!std.mem.eql(u8, owner.code, "pl") or !std.mem.eql(u8, owner.heading, "Polish")) return null;
+    return owner;
+}
 
 fn processMain(
     page_allocator: std.mem.Allocator,
@@ -7174,6 +7333,43 @@ fn processMain(
     var heading_arena = std.heap.ArenaAllocator.init(page_allocator);
     defer heading_arena.deinit();
     const manx_noun = ManxBretonNoun.candidate(codes, raw_source);
+    const iberian_noun = if (raw_source) |raw| manx_headings.iberianNounLanguage(raw) else null;
+    const tamil_noun = if (raw_source) |raw| std.mem.startsWith(u8, raw, manx_headings.tamil_noun_calls) else false;
+    const welsh_noun = if (raw_source) |raw| manx_headings.welshLinkedNoun(raw) else null;
+    const english_noun = if (raw_source) |raw| manx_headings.englishLinkedNoun(raw) else null;
+    const gendered_noun = if (raw_source) |raw| manx_headings.genderedLinkedNoun(raw) else null;
+    const single_noun_owner: ?manx_headings.Language = if (gendered_noun) |noun| noun.owner.language() else if (english_noun != null) .en else if (welsh_noun != null) .cy else if (tamil_noun) .ta else iberian_noun;
+    const prefaced_noun = if (raw_source) |raw| manx_headings.prefacedGermanNoun(title, raw) else null;
+    const german_plural_gender = if (raw_source) |raw| manx_headings.germanPluralGender(raw) else null;
+    const german_declaration = if (raw_source) |raw| manx_headings.germanVerbDeclaration(title, raw) else null;
+    const esperanto_adjective = if (raw_source) |raw| std.mem.startsWith(u8, raw, manx_headings.esperanto_adjective_calls) else false;
+    const vietnamese_etymology = if (raw_source) |raw| std.mem.startsWith(u8, raw, manx_headings.vietnamese_etymology_calls) else false;
+    const vietnamese_noun = if (raw_source) |raw| std.mem.startsWith(u8, raw, "{{=vi=}}\n{{-noun-}}\n{{pn}}\n") else false;
+    const basque_noun = if (raw_source) |raw| std.mem.startsWith(u8, raw, "{{=eu=}}\n") else false;
+    const french_entry = if (raw_source) |raw| std.mem.startsWith(u8, raw, "{{=fr=}}\n{{-phon-}}\n") else false;
+    const paired_nouns = if (raw_source) |raw| std.mem.startsWith(u8, raw, "{{=id=}}\n{{-noun-}}\n") else false;
+    const paired_adjectives = if (raw_source) |raw| manx_headings.pairedAdjectiveCandidate(raw) else false;
+    const selected_heading_namespace = if (paired_adjectives) codes.manx_paired_adjective_namespace
+        else if (paired_nouns) codes.manx_paired_noun_namespace
+        else if (french_entry) codes.manx_french_heading_namespace
+        else if (gendered_noun) |noun| codes.manx_gendered_linked_noun_namespaces[@intFromEnum(noun.owner)][@intFromBool(noun.feminine)]
+        else if (english_noun != null) codes.manx_english_linked_noun_namespace
+        else if (welsh_noun) |noun| codes.manx_welsh_linked_noun_namespaces[@intFromBool(noun.feminine)]
+        else if (tamil_noun) codes.manx_tamil_noun_namespace
+        else if (iberian_noun) |lang| codes.manx_iberian_noun_namespaces[@intFromBool(lang == .pt)]
+        else if (prefaced_noun) |noun| codes.manx_german_plural_namespaces[@intFromEnum(noun.gender)]
+        else if (german_plural_gender) |gender| codes.manx_german_plural_namespaces[@intFromEnum(gender)]
+        else if (german_declaration != null) codes.manx_german_verb_namespace
+        else if (esperanto_adjective) codes.manx_esperanto_adjective_namespace
+        else if (vietnamese_etymology) codes.manx_vietnamese_etymology_namespace
+        else if (vietnamese_noun) codes.manx_vietnamese_noun_namespace
+        else if (basque_noun) codes.manx_basque_noun_namespace
+        else codes.manx_heading_namespace;
+    const manx_heading_candidate = try manxHeadingScopeMatches(page_allocator, codes, selected_heading_namespace,
+        if (prefaced_noun) |noun| noun.declaration else if (german_declaration) |declaration| declaration else raw_source);
+    const latin_preposition = codes.manx_latin_preposition_namespace != null and raw_source != null and
+        std.mem.indexOf(u8, raw_source.?, "\n" ++ manx_headings.latin_preposition_calls) != null and
+        try manxHeadingScopeMatches(page_allocator, codes, codes.manx_latin_preposition_namespace, raw_source);
     var early_heading_observation: ?presentation_document.HeadingObservation = if (language_source.mayHaveLanguageHtmlHeading(source, codes.namespace_catalog))
         try presentation_document.observeHeadingAnchorsWithWikiScopeAlloc(
         heading_arena.allocator(),
@@ -7185,7 +7381,7 @@ fn processMain(
         codes.image_options,
         reference_context,
         poem_phase,
-        codes.source_banner_snapshot_owner_fn != null or codes.source_equals_fn != null or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or manx_noun or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.source_headword_fn != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
+        codes.source_banner_snapshot_owner_fn != null or codes.source_equals_fn != null or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or manx_noun or manx_heading_candidate or latin_preposition or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.source_headword_fn != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
     )
     else
         null;
@@ -7490,9 +7686,53 @@ fn processMain(
         codes.image_options,
         reference_context,
         poem_phase,
-        zulu_link_candidate or dated_banner_candidate or equals_prefix_candidate or literal_alias_candidate or finnish_category_page or template_peer_candidate or simple_pos_candidate != null or source_category_candidate or calibrated_peer_candidate or linked_peer_candidate or headword_candidate or sr_mul_candidate or direct_leading_candidate or codes.source_naslov_noun or codes.source_numbered_pos[0] or codes.source_numbered_pos[1] or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or manx_noun or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
+        zulu_link_candidate or dated_banner_candidate or equals_prefix_candidate or literal_alias_candidate or finnish_category_page or template_peer_candidate or simple_pos_candidate != null or source_category_candidate or calibrated_peer_candidate or linked_peer_candidate or headword_candidate or sr_mul_candidate or direct_leading_candidate or codes.source_naslov_noun or codes.source_numbered_pos[0] or codes.source_numbered_pos[1] or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or manx_noun or manx_heading_candidate or latin_preposition or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
     );
 
+    const manx_observed: []const manx_headings.Located = if (manx_heading_candidate and !raw_conflicts.present and !sections.mixed_levels)
+        if (paired_adjectives) paired: {
+            if (!raw_aligned or raw_count_before_coalescing != 2 or raw_sections.items.len != 2 or
+                page_sections.items.len != 2) break :paired &.{};
+            const is_support = codes.source_static_support_fn orelse break :paired &.{};
+            if (!is_support(codes.ctx, "adj")) break :paired &.{};
+            for ([_]manx_headings.Language{ .de, .nl }, raw_sections.items, page_sections.items) |lang, authored, rendered| {
+                const owner = resolveSection(codes, authored) orelse break :paired &.{};
+                if (authored.hyphen_marker or !std.mem.eql(u8, authored.heading, @tagName(lang)) or
+                    !std.mem.eql(u8, owner.code, @tagName(lang)) or !std.mem.eql(u8, owner.heading, lang.name()) or
+                    !std.mem.eql(u8, rendered.heading, lang.label())) break :paired &.{};
+            }
+            break :paired try manx_headings.observePairedAdjectives(heading_arena.allocator(), title, raw_source.?,
+                raw_missing, source_missing, heading_observation);
+        }
+        else if (paired_nouns) try manx_headings.observePairedNouns(heading_arena.allocator(), title, raw_source.?, raw_missing, source_missing, heading_observation)
+        else if (french_entry) try manx_headings.observeFrenchPronunciationEntry(heading_arena.allocator(), title, raw_source.?, raw_missing, source_missing, heading_observation)
+        else if (single_noun_owner) |lang| scoped_noun: {
+            if (raw_count_before_coalescing != 1 or raw_sections.items.len != 1 or page_sections.items.len != 1) break :scoped_noun &.{};
+            const section = raw_sections.items[0];
+            const owner = resolveSection(codes, section) orelse break :scoped_noun &.{};
+            if (section.hyphen_marker or section.source.ptr != raw_source.?.ptr or section.source.len != raw_source.?.len or
+                !std.mem.eql(u8, section.heading, @tagName(lang)) or !std.mem.eql(u8, owner.code, @tagName(lang)) or
+                !std.mem.eql(u8, owner.heading, lang.name()) or rawTemplateNameIsWeakAlias(codes, section, owner) or
+                !std.mem.eql(u8, page_sections.items[0].heading, lang.label())) break :scoped_noun &.{};
+            if (gendered_noun) |noun| break :scoped_noun try manx_headings.observeGenderedLinkedNoun(heading_arena.allocator(), title, noun, raw_missing, source_missing, heading_observation);
+            if (english_noun) |noun| break :scoped_noun try manx_headings.observeEnglishLinkedNoun(heading_arena.allocator(), title, noun, raw_missing, source_missing, heading_observation);
+            if (welsh_noun) |noun| break :scoped_noun try manx_headings.observeWelshLinkedNoun(heading_arena.allocator(), title, noun, raw_missing, source_missing, heading_observation);
+            if (lang == .ta) break :scoped_noun try manx_headings.observeTamilNoun(heading_arena.allocator(), title, raw_source.?, raw_missing, source_missing, heading_observation);
+            break :scoped_noun try manx_headings.observeIberianNoun(heading_arena.allocator(), title, raw_source.?, raw_missing, source_missing, heading_observation);
+        }
+        else if (prefaced_noun) |noun| try manx_headings.observePrefacedGermanNoun(heading_arena.allocator(), title, noun, raw_missing, source_missing, heading_observation)
+        else if (german_plural_gender != null) try manx_headings.observeGermanPluralNoun(heading_arena.allocator(), title, raw_source.?, raw_missing, source_missing, heading_observation)
+        else if (german_declaration != null) try manx_headings.observeGermanVerb(heading_arena.allocator(), title, raw_source.?, raw_missing, source_missing, heading_observation)
+        else if (esperanto_adjective) try manx_headings.observeEsperantoAdjective(heading_arena.allocator(), title, raw_source.?, raw_missing, source_missing, heading_observation)
+        else if (vietnamese_etymology) try manx_headings.observeVietnameseEtymology(heading_arena.allocator(), title, raw_source.?, raw_missing, source_missing, heading_observation)
+        else if (vietnamese_noun) try manx_headings.observeLinkedNoun(.vi, heading_arena.allocator(), title, raw_source.?, raw_missing, source_missing, heading_observation)
+        else if (basque_noun) try manx_headings.observeLinkedNoun(.eu, heading_arena.allocator(), title, raw_source.?, raw_missing, source_missing, heading_observation)
+        else try manx_headings.observe(heading_arena.allocator(), raw_source.?, raw_missing, source_missing, heading_observation)
+    else &.{};
+    const latin_observed: []const manx_headings.Located = if (latin_preposition and !raw_conflicts.present and !sections.mixed_levels)
+        try manx_headings.observeLatinPreposition(heading_arena.allocator(), title, raw_source.?, raw_sections.items,
+            raw_missing, source_missing, heading_observation)
+    else &.{};
     var raw_heading_proof: PageRawHeadingProof = .{ .a = heading_arena.allocator(), .codes = codes, .title = title, .raw = raw_source };
     const finnish_owners: ?[8]ResolvedLanguage = blk: {
         if (!finnish_category_page or !heading_observation.page_wiki_scope_complete) break :blk null;
@@ -7646,6 +7886,10 @@ fn processMain(
             }
         };
         if (resolved == null) resolved = resolveSection(codes, section);
+        if (resolved == null and codes.manx_polish_place_namespace != null and raw_aligned and
+            page_sections.items.len == 1 and !raw_conflicts.present and !sections.mixed_levels and
+            std.mem.eql(u8, section.heading, "Polynnish") and std.mem.eql(u8, raw_sections.items[index].heading, section.heading))
+            resolved = manxPolishPlaceOwner(codes, raw_source, raw_missing, source_missing);
         if (resolved == null and index == 0 and equals_prefix_candidate and heading_observation.page_wiki_scope_complete) {
             if (sourceEqualsPrefix(codes, raw_source.?, source_missing, raw_sections.items[0], section, heading_observation.page_wiki_openings)) |matched| {
                 resolved = matched;
@@ -8235,6 +8479,10 @@ fn processMain(
             bindOwnerTextClassTransition(source, source_raw, numbered.source, numbered.class_scope_transition, fragment);
             bindOwnerSourceElements(source, source_raw, final_source_projection, fragment);
         };
+        const role_proofs = if (std.mem.eql(u8, group.language.code, "la")) latin_observed else manx_observed;
+        const manx_parts = try manx_headings.project(page_allocator, role_proofs, group.language.code, group.language.heading,
+            source, group_missing, heading_projection);
+        defer page_allocator.free(manx_parts);
         const source_numbered_lexemes: []const presentation_document.SourceNumberedLexeme = lexical: {
             if (groups.items.len != 1 or !std.mem.eql(u8, group_missing.bytes, source) or
                 !completeContentRanges(source, group.fragments.items, if (preserve_prefix) page_prefix else "")) break :lexical &.{};
@@ -8274,6 +8522,7 @@ fn processMain(
             // unresolved group cannot turn arbitrary L2 labels into owners.
             // Flat field ownership grants no authored-heading/POS evidence.
             if (ti_translation_pair == null and group.language.code.len != 0) .{ .heading = group.language.heading, .code = group.language.code,
+                .manx_parts = manx_parts,
                 .manx_breton_noun = if (manx_noun) ManxBretonNoun.project(group.language, raw_missing, source_missing,
                     heading_observation, heading_projection, group_missing) else null,
                 .source_lexeme = source_lexeme, .source_numbered_lexemes = source_numbered_lexemes } else null,
@@ -26968,4 +27217,302 @@ test "Manx karr noun projection binds both original root openings and their comp
         try std.testing.expect(F.project(language, src, page, actual, &.{r}, dst) == null);
     }
     try std.testing.expect(F.project(owner, page, page, obs, &.{copy,copy}, local) == null);
+}
+
+test "Manx Iberian noun requires original three openings and an unchanged owner copy through the synonym" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const raw = "{{=es=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[pájaros]]''')\n# [[ushag]], [[eean]]\n{{-syn-}}\n* [[ave]]";
+    const page: MissingText = .untracked("__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Ennymockle===\n'''pájaro''' ''fir.'' (''ylrey'': '''[[pájaros]]''')\n# [[ushag]], [[eean]]\n__NOEDITSECTION__\n====Co-Cheayllagh====\n* [[ave]]");
+    const root = 38;
+    const noun = 70;
+    const related = 182;
+    const obs: presentation_document.HeadingObservation = .{
+        .page_html_source = page.bytes, .page_wiki_scope_complete = true,
+        .page_wiki_openings = &.{root}, .page_wiki_all_openings = &.{ root, noun, related },
+    };
+    const found = try manx_headings.observeIberianNoun(a, "pájaro", raw, page, page, obs);
+    try std.testing.expectEqual(@as(usize, 2), found.len);
+    try std.testing.expect(found[0].part == null and found[0].start == root and found[0].language == .es);
+    try std.testing.expect(found[1].part == .noun and found[1].parent == root and found[1].start == noun);
+    for (0..10) |i| {
+        var observed = obs;
+        var returned = page;
+        var prepared = page;
+        switch (i) {
+            0 => observed.page_wiki_scope_complete = false,
+            1 => observed.page_html_source = try a.dupe(u8, page.bytes),
+            2 => observed.page_wiki_openings = &.{ noun },
+            3 => observed.page_wiki_all_openings = &.{ root, noun },
+            4 => observed.page_wiki_all_openings = &.{ root, noun + 1, related },
+            5 => observed.page_wiki_all_openings = &.{ root, noun, related + 1 },
+            6 => returned.unknown = true,
+            7 => prepared.lost_missing_range = true,
+            8 => prepared.ranges = &.{.{ .start = related, .end = related + 1, .occurrence = 1 }},
+            9 => returned = .untracked(page.bytes[0 .. page.bytes.len - 1]),
+            else => unreachable,
+        }
+        const rejected = try manx_headings.observeIberianNoun(a, "pájaro", raw, returned, prepared, observed);
+        try std.testing.expectEqual(@as(usize, 0), rejected.len);
+    }
+    const local: MissingText = .untracked(page.bytes[root..]);
+    const full: presentation_document.HeadingSourceRange = .{ .page_start = root, .owner_start = 0, .len = local.bytes.len };
+    const owned = try manx_headings.project(a, found, "es", "Spanish", page.bytes, local, &[_]presentation_document.HeadingSourceRange{full});
+    try std.testing.expectEqual(@as(usize, 1), owned.len);
+    try std.testing.expect(owned[0].part == .noun and owned[0].source.ptr == local.bytes.ptr);
+    try std.testing.expectEqual(@as(usize, 2), owned[0].parent_title);
+    try std.testing.expectEqual(@as(usize, noun - root + 3), owned[0].child_title);
+    for (0..5) |i| {
+        var owner_code: []const u8 = "es";
+        var owner_name: []const u8 = "Spanish";
+        var copy = full;
+        var projected = local;
+        switch (i) {
+            0 => owner_code = "pt",
+            1 => owner_name = "Portuguese",
+            2 => copy.len = related - root,
+            3 => projected.unknown = true,
+            4 => {
+                const bytes = try a.dupe(u8, local.bytes);
+                bytes[bytes.len - 1] = '!';
+                projected = .untracked(bytes);
+            },
+            else => unreachable,
+        }
+        const rejected = try manx_headings.project(a, found, owner_code, owner_name, page.bytes, projected,
+            &[_]presentation_document.HeadingSourceRange{copy});
+        try std.testing.expectEqual(@as(usize, 0), rejected.len);
+    }
+    const duplicate = try manx_headings.project(a, found, "es", "Spanish", page.bytes, local,
+        &[_]presentation_document.HeadingSourceRange{ full, full });
+    try std.testing.expectEqual(@as(usize, 0), duplicate.len);
+}
+
+test "Manx Tamil noun requires complete observed openings and a contiguous copy through its definition" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const title = "சகோதரன்";
+    const raw = "{{=ta=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[சகோதரர்கள்]]''')\n# [[braar]]";
+    const page: MissingText = .untracked("__NOEDITSECTION__[[Ronney:Tamilish]]\n==Tamilish==\n__NOEDITSECTION__\n===Ennymockle===\n'''சகோதரன்''' (''ylrey'': '''[[சகோதரர்கள்]]''')\n# [[braar]]");
+    const root = std.mem.indexOf(u8, page.bytes, "==Tamilish==").?;
+    const noun = std.mem.indexOf(u8, page.bytes, "===Ennymockle===").?;
+    const obs: presentation_document.HeadingObservation = .{ .page_html_source = page.bytes,
+        .page_wiki_scope_complete = true, .page_wiki_openings = &.{root}, .page_wiki_all_openings = &.{ root, noun } };
+    const found = try manx_headings.observeTamilNoun(a, title, raw, page, page, obs);
+    try std.testing.expectEqual(@as(usize, 2), found.len);
+    try std.testing.expect(found[0].language == .ta and found[0].start == root and found[0].part == null);
+    try std.testing.expect(found[1].parent == root and found[1].start == noun and found[1].part == .noun);
+    for (0..7) |i| {
+        var seen = obs;
+        var returned = page;
+        var prepared = page;
+        switch (i) {
+            0 => seen.page_wiki_scope_complete = false,
+            1 => seen.page_html_source = try a.dupe(u8, page.bytes),
+            2 => seen.page_wiki_openings = &.{noun},
+            3 => seen.page_wiki_all_openings = &.{ root, noun+1 },
+            4 => returned.unknown = true,
+            5 => prepared.ranges = &.{.{ .start = @intCast(noun), .end = @intCast(noun + 1), .occurrence = 1 }},
+            6 => returned = .untracked(try std.mem.concat(a, u8, &.{page.bytes, "\n"})),
+            else => unreachable,
+        }
+        try std.testing.expectEqual(@as(usize, 0), (try manx_headings.observeTamilNoun(a, title, raw, returned, prepared, seen)).len);
+    }
+    const local: MissingText = .untracked(page.bytes[root..]);
+    const Range = presentation_document.HeadingSourceRange;
+    const full: Range = .{ .page_start = root, .owner_start = 0, .len = local.bytes.len };
+    const projected = try manx_headings.project(a, found, "ta", "Tamil", page.bytes, local, &[_]Range{full});
+    try std.testing.expectEqual(@as(usize, 1), projected.len);
+    try std.testing.expect(projected[0].language == .ta and projected[0].part == .noun and projected[0].source.ptr == local.bytes.ptr);
+    try std.testing.expectEqual(@as(usize, 0), (try manx_headings.project(a, found, "ta", "Tamilish", page.bytes, local, &[_]Range{full})).len);
+    var short = full;
+    short.len -= 1;
+    try std.testing.expectEqual(@as(usize, 0), (try manx_headings.project(a, found, "ta", "Tamil", page.bytes, local, &[_]Range{short})).len);
+    try std.testing.expectEqual(@as(usize, 0), (try manx_headings.project(a, found, "ta", "Tamil", page.bytes, local, &[_]Range{ full, full })).len);
+}
+
+test "Manx Welsh linked plural observers require untouched sense and unique copied owner" {
+    const title = "gafr";
+    const raw = "{{=cy=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[geifr]]''')\n# [[goayr]]";
+    const noun = manx_headings.welshLinkedNoun(raw) orelse return error.TestUnexpectedResult;
+    const a = std.testing.allocator;
+    const page: MissingText = .untracked("__NOEDITSECTION__[[Category:Bretnish]]\n==Bretnish==\n__NOEDITSECTION__\n===Ennymockle===\n'''gafr''' ''bwo.'' (''ylrey'': '''[[geifr]]''')\n# [[goayr]]");
+    const obs: presentation_document.HeadingObservation = .{ .page_html_source = page.bytes, .page_wiki_scope_complete = true,
+        .page_wiki_openings = &.{39}, .page_wiki_all_openings = &.{ 39, 70 } };
+    const found = try manx_headings.observeWelshLinkedNoun(a, title, noun, page, page, obs);
+    defer a.free(found);
+    try std.testing.expectEqual(@as(usize, 2), found.len);
+    try std.testing.expect(found[1].parent == 39 and found[1].start == 70 and found[1].part == .noun);
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const s = arena.allocator();
+    for (0..8) |i| {
+        var seen = obs;
+        var returned = page;
+        var prepared = page;
+        switch (i) {
+            0 => seen.page_wiki_scope_complete = false,
+            1 => seen.page_html_source = try s.dupe(u8, page.bytes),
+            2 => seen.page_wiki_openings = &.{70},
+            3 => seen.page_wiki_all_openings = &.{ 39, 70, 90 },
+            4 => returned.unknown = true,
+            5 => prepared.ranges = &.{.{ .start = @intCast(page.bytes.len - 2), .end = @intCast(page.bytes.len - 1), .occurrence = 1 }},
+            6 => returned.lost_missing_range = true,
+            7 => returned = .untracked(page.bytes[0 .. page.bytes.len - 1]),
+            else => unreachable,
+        }
+        try std.testing.expectEqual(@as(usize, 0), (try manx_headings.observeWelshLinkedNoun(s, title, noun, returned, prepared, seen)).len);
+    }
+    const Range = presentation_document.HeadingSourceRange;
+    const local: MissingText = .untracked(page.bytes[39..]);
+    const full: Range = .{ .page_start = 39, .owner_start = 0, .len = local.bytes.len };
+    const ok = try manx_headings.project(s, found, "cy", "Welsh", page.bytes, local, &[_]Range{full});
+    try std.testing.expectEqual(@as(usize, 1), ok.len);
+    try std.testing.expect(ok[0].part == .noun and ok[0].source.ptr == local.bytes.ptr);
+    var cut = full;
+    cut.len -= 1;
+    try std.testing.expectEqual(@as(usize, 0), (try manx_headings.project(s, found, "cy", "Welsh", page.bytes, local, &[_]Range{cut})).len);
+    try std.testing.expectEqual(@as(usize, 0), (try manx_headings.project(s, found, "cy", "Welsh", page.bytes, local, &[_]Range{ full, full })).len);
+    try std.testing.expectEqual(@as(usize, 0), (try manx_headings.project(s, found, "en", "English", page.bytes, local, &[_]Range{full})).len);
+    for ([_][]const u8{
+        "{{=cy=}}\n{{-noun-}}\n{{pn}} {{m}}\n# [[lectraght]]", // trydan
+        "{{=cy=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[coed]]''')\n# [[billagh]], [[billey]]", // coeden
+        "{{=cy=}}\n{{-noun-}}\n{{pn}} {{fir}} ({{p}}: '''[[adar]]''')\n# [[ushag]], [[eean]]", // aderyn
+        raw ++ "\n{{=en=}}", raw ++ "\n{{-syn-}}", raw ++ "\n# [[other]]",
+    }) |different| try std.testing.expect(manx_headings.welshLinkedNoun(different) == null);
+    const wrong_gender = try s.dupe(u8, page.bytes);
+    const at = std.mem.indexOf(u8, wrong_gender, "bwo.").?;
+    @memcpy(wrong_gender[at..][0..4], "fir.");
+    const tracked: MissingText = .untracked(wrong_gender);
+    var seen = obs;
+    seen.page_html_source = tracked.bytes;
+    try std.testing.expectEqual(@as(usize, 0), (try manx_headings.observeWelshLinkedNoun(s, title, noun, tracked, tracked, seen)).len);
+}
+
+test "Manx English linked plural observer binds two owned headings and the entire body" {
+    const title = "apple";
+    const raw = "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[apples]]''')\n# [[ooyl]]";
+    const noun = manx_headings.englishLinkedNoun(raw) orelse return error.TestUnexpectedResult;
+    const a = std.testing.allocator;
+    const page: MissingText = .untracked("__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''apple''' (''ylrey'': '''[[apples]]''')\n# [[ooyl]]");
+    const obs: presentation_document.HeadingObservation = .{ .page_html_source = page.bytes, .page_wiki_scope_complete = true,
+        .page_wiki_openings = &.{37}, .page_wiki_all_openings = &.{ 37, 66 } };
+    const found = try manx_headings.observeEnglishLinkedNoun(a, title, noun, page, page, obs);
+    defer a.free(found);
+    try std.testing.expectEqual(@as(usize, 2), found.len);
+    try std.testing.expect(found[1].parent == 37 and found[1].start == 66 and found[1].part == .noun);
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const s = arena.allocator();
+    for (0..8) |i| {
+        var seen = obs;
+        var returned = page;
+        var prepared = page;
+        switch (i) {
+            0 => seen.page_wiki_scope_complete = false,
+            1 => seen.page_html_source = try s.dupe(u8, page.bytes),
+            2 => seen.page_wiki_openings = &.{66},
+            3 => seen.page_wiki_all_openings = &.{ 37, 66, 90 },
+            4 => returned.unknown = true,
+            5 => prepared.ranges = &.{.{ .start = @intCast(page.bytes.len - 2), .end = @intCast(page.bytes.len - 1), .occurrence = 1 }},
+            6 => returned.lost_missing_range = true,
+            7 => returned = .untracked(page.bytes[0 .. page.bytes.len - 1]),
+            else => unreachable,
+        }
+        try std.testing.expectEqual(@as(usize, 0), (try manx_headings.observeEnglishLinkedNoun(s, title, noun, returned, prepared, seen)).len);
+    }
+    const Range = presentation_document.HeadingSourceRange;
+    const local: MissingText = .untracked(page.bytes[37..]);
+    const full: Range = .{ .page_start = 37, .owner_start = 0, .len = local.bytes.len };
+    const ok = try manx_headings.project(s, found, "en", "English", page.bytes, local, &[_]Range{full});
+    try std.testing.expectEqual(@as(usize, 1), ok.len);
+    try std.testing.expect(ok[0].part == .noun and ok[0].source.ptr == local.bytes.ptr);
+    var cut = full;
+    cut.len -= 1;
+    try std.testing.expectEqual(@as(usize, 0), (try manx_headings.project(s, found, "en", "English", page.bytes, local, &[_]Range{cut})).len);
+    try std.testing.expectEqual(@as(usize, 0), (try manx_headings.project(s, found, "en", "English", page.bytes, local, &[_]Range{ full, full })).len);
+    try std.testing.expectEqual(@as(usize, 0), (try manx_headings.project(s, found, "pt", "Portuguese", page.bytes, local, &[_]Range{full})).len);
+    for ([_][]const u8{
+        "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''armies''')\n# [[armee]]", // army
+        "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[autumns]]''')\n# (yn) [[fouyr]] ''(imbagh)''", // autumn
+        "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[boats]]''')\n# [[baatey]]\n{{-verb-}}\n'''to boat'''\n# [[jannoo]] [[baateyrys]]", // boat
+        "{{=en=}}\n{{-noun-}}\n{{pn}}\n# [[floag]]\n\n{{=cy=}}\n{{-noun-}}\n{{pn}} {{m}} {{-cyregpl-}}\n# [[ayr]]\n\n{{=br=}}\n{{-noun-}}\n{{pn}} {{m}} (yl-rey: '''tadoù''')\n# [[ayr]]", // tad
+        "{{=en=}}\n{{-phon-}}\n* IPA: /brɛd/\n{{-noun-}}\n{{pn}} ({{p}}: '''[[breads]]''')\n# [[arran]]", // bread
+        "{{=cy=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[geifr]]''')\n# [[goayr]]", // gafr
+    }) |different| try std.testing.expect(manx_headings.englishLinkedNoun(different) == null);
+    // The response and parser may agree with one another while disagreeing with the original.
+    for ([_][2][]const u8{ .{ "apples", "applet" }, .{ "ooyl", "ooyn" }, .{ "'apple'" , "'other'" } }) |change| {
+        const wrong: MissingText = .untracked(try std.mem.replaceOwned(u8, s, page.bytes, change[0], change[1]));
+        var seen = obs;
+        seen.page_html_source = wrong.bytes;
+        try std.testing.expectEqual(@as(usize, 0), (try manx_headings.observeEnglishLinkedNoun(s, title, noun, wrong, wrong, seen)).len);
+    }
+}
+
+test "Manx gendered linked noun observer requires both original Galician categories and complete owner copy" {
+    const title = "xornal";
+    const raw = "{{=gl=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[xornais]]''')\n# [[pabyr-naight]]";
+    const noun = manx_headings.genderedLinkedNoun(raw) orelse return error.TestUnexpectedResult;
+    const a = std.testing.allocator;
+    const page: MissingText = .untracked("__NOEDITSECTION__[[Ronney:Galeeshish|*]][[Ronney:Galeeshish]]\n==Galeeshish==\n__NOEDITSECTION__\n===Ennymockle===\n'''xornal''' ''fir.'' (''ylrey'': '''[[xornais]]''')\n# [[pabyr-naight]]");
+    const obs: presentation_document.HeadingObservation = .{ .page_html_source = page.bytes, .page_wiki_scope_complete = true,
+        .page_wiki_openings = &.{62}, .page_wiki_all_openings = &.{ 62, 95 } };
+    const found = try manx_headings.observeGenderedLinkedNoun(a, title, noun, page, page, obs);
+    defer a.free(found);
+    try std.testing.expectEqual(@as(usize, 2), found.len);
+    try std.testing.expect(found[1].parent == 62 and found[1].start == 95 and found[1].part == .noun);
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const s = arena.allocator();
+    for (0..8) |i| {
+        var seen = obs;
+        var returned = page;
+        var prepared = page;
+        switch (i) {
+            0 => seen.page_wiki_scope_complete = false,
+            1 => seen.page_html_source = try s.dupe(u8, page.bytes),
+            2 => seen.page_wiki_openings = &.{95},
+            3 => seen.page_wiki_all_openings = &.{ 62, 95, 90 },
+            4 => returned.unknown = true,
+            5 => prepared.ranges = &.{.{ .start = @intCast(page.bytes.len - 2), .end = @intCast(page.bytes.len - 1), .occurrence = 1 }},
+            6 => returned.lost_missing_range = true,
+            7 => returned = .untracked(page.bytes[0 .. page.bytes.len - 1]),
+            else => unreachable,
+        }
+        try std.testing.expectEqual(@as(usize, 0), (try manx_headings.observeGenderedLinkedNoun(s, title, noun, returned, prepared, seen)).len);
+    }
+    const Range = presentation_document.HeadingSourceRange;
+    const local: MissingText = .untracked(page.bytes[62..]);
+    const full: Range = .{ .page_start = 62, .owner_start = 0, .len = local.bytes.len };
+    const ok = try manx_headings.project(s, found, "gl", "Galician", page.bytes, local, &[_]Range{full});
+    try std.testing.expectEqual(@as(usize, 1), ok.len);
+    try std.testing.expect(ok[0].part == .noun and ok[0].source.ptr == local.bytes.ptr);
+    var cut = full;
+    cut.len -= 1;
+    try std.testing.expectEqual(@as(usize, 0), (try manx_headings.project(s, found, "gl", "Galician", page.bytes, local, &[_]Range{cut})).len);
+    try std.testing.expectEqual(@as(usize, 0), (try manx_headings.project(s, found, "gl", "Galician", page.bytes, local, &[_]Range{ full, full })).len);
+    try std.testing.expectEqual(@as(usize, 0), (try manx_headings.project(s, found, "pt", "Portuguese", page.bytes, local, &[_]Range{full})).len);
+    // Each wrong reply remains internally consistent with its own observation.
+    for ([_][2][]const u8{
+        .{ "[[Ronney:Galeeshish|*]]", "" }, .{ "[[Ronney:Galeeshish]]", "" },
+        .{ "[[Ronney:Galeeshish|*]]", "[[Ronney:Galeeshish|!]]" },
+        .{ "Galeeshish", "Galicish" }, .{ "Ronney:", "Category:" },
+    }) |change| {
+        const altered: MissingText = .untracked(try std.mem.replaceOwned(u8, s, page.bytes, change[0], change[1]));
+        const parent = std.mem.indexOf(u8, altered.bytes, "\n==").? + 1;
+        const child = std.mem.indexOf(u8, altered.bytes, "\n===").? + 1;
+        const seen: presentation_document.HeadingObservation = .{ .page_html_source = altered.bytes, .page_wiki_scope_complete = true,
+            .page_wiki_openings = &.{parent}, .page_wiki_all_openings = &.{ parent, child } };
+        try std.testing.expectEqual(@as(usize, 0), (try manx_headings.observeGenderedLinkedNoun(s, title, noun, altered, altered, seen)).len);
+    }
+    for ([_][]const u8{
+        "{{=br=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[balafenned]]''')\n# [[foillycan]]",
+        "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[horses]]''')\n# [[cabbyl]]",
+        "{{=cy=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[geifr]]''')\n# [[goayr]]",
+        "{{=es=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[pájaros]]''')\n# [[ushag]], [[eean]]\n{{-syn-}}\n* [[ave]]",
+        "{{=pt=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[pássaros]]''')\n# [[ushag]], [[eean]]\n{{-syn-}}\n* [[ave]]",
+        "{{=de=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[Äpfel]]''')\n# [[ooyl]]",
+    }) |peer| try std.testing.expect(manx_headings.genderedLinkedNoun(peer) == null);
 }

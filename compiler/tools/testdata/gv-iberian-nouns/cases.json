@@ -1,0 +1,40 @@
+[
+  {
+    "title": "pájaro",
+    "code": "es",
+    "owner": "Spanish",
+    "label": "Spaainish",
+    "raw": "{{=es=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[pájaros]]''')\n# [[ushag]], [[eean]]\n{{-syn-}}\n* [[ave]]",
+    "expanded": "__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Ennymockle===\n'''pájaro''' ''fir.'' (''ylrey'': '''[[pájaros]]''')\n# [[ushag]], [[eean]]\n__NOEDITSECTION__\n====Co-Cheayllagh====\n* [[ave]]",
+    "links": [
+      "pájaros",
+      "ushag",
+      "eean",
+      "ave"
+    ],
+    "openings": [
+      38,
+      70,
+      182
+    ]
+  },
+  {
+    "title": "pássaro",
+    "code": "pt",
+    "owner": "Portuguese",
+    "label": "Portiugish",
+    "raw": "{{=pt=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[pássaros]]''')\n# [[ushag]], [[eean]]\n{{-syn-}}\n* [[ave]]",
+    "expanded": "__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Ennymockle===\n'''pássaro''' ''fir.'' (''ylrey'': '''[[pássaros]]''')\n# [[ushag]], [[eean]]\n__NOEDITSECTION__\n====Co-Cheayllagh====\n* [[ave]]",
+    "links": [
+      "pássaros",
+      "ushag",
+      "eean",
+      "ave"
+    ],
+    "openings": [
+      39,
+      72,
+      186
+    ]
+  }
+]

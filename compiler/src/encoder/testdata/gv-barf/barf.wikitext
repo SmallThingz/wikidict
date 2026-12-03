@@ -1,0 +1,25 @@
+{{=en=}}
+{{-phon-}}
+* IPA: /baɹf/
+{{-noun-}}
+{{pn}}
+# (''garroo'') [[skeay]]
+{{-syn-}}
+# [[puke]]
+{{-verb-}}
+{{pn}}
+# (''garroo'') [[skeayrey]]
+{{-syn-}}
+# [[puke]]
+
+{{=cy=}}
+{{-phon-}}
+* IPA: /baɾv/
+{{-noun-}}
+{{pn}} {{f}} {{-cyregpl-}}
+# [[faasaag]]
+
+{{=ku=}}
+{{-noun-}}
+{{pn}}
+# [[sniaghtey]]
