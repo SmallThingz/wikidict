@@ -7065,6 +7065,43 @@ pub const ManxVerbRole = manx_headings.VerbRole;
 pub const ManxZazaForm = manx_headings.ZazaNounForm;
 pub const ManxLinkedNounOwner = manx_headings.LinkedNounOwner;
 
+// Source-authenticated peer banners delimit only the Danish noun's copy.
+// They never enter regionalManxOwner and never receive a noun capability.
+fn danishNounBoundary(codes: LanguageCodes, authored: []const language_source.Section,
+    rendered: []const language_source.Section, openings: []const usize, index: usize) ?manx_headings.DanishNounEnd
+{
+    if (index + 1 >= authored.len or authored.len != rendered.len or openings.len != authored.len) return null;
+    const raw = authored[index + 1];
+    const output = rendered[index + 1];
+    const code = equalsSectionDeclaration(raw) orelse return null;
+    const icelandic = std.mem.eql(u8, code, "is");
+    if (!icelandic and !std.mem.eql(u8, code, "no")) return null;
+    const role: ManxVerbRole = if (icelandic) .is_boundary else .no_boundary;
+    const label = if (icelandic) "Eeslynnish" else "Norlynnish";
+    const name = if (icelandic) "Icelandic" else "Norwegian";
+    const declaration = if (icelandic) "=is=" else "=no=";
+    if (!role.allows(codes.manx_verb_roles) or raw.hyphen_marker or
+        !std.mem.eql(u8, output.heading, label)) return null;
+    var occurrences: usize = 0;
+    for (authored) |section| if (equalsSectionDeclaration(section)) |candidate| {
+        if (std.mem.eql(u8, candidate, code)) occurrences += 1;
+    };
+    if (occurrences != 1) return null;
+    const owner = resolveSection(codes, raw) orelse return null;
+    if (!std.mem.eql(u8, owner.code, code) or !std.mem.eql(u8, owner.heading, name)) return null;
+    for ([_][]const u8{ code, name, label, declaration }) |key| {
+        if (codes.isLanguageBoundary(key)) return null;
+        if (codes.resolve(key)) |other| {
+            if (!std.mem.eql(u8, other.code, code) or !std.mem.eql(u8, other.heading, name)) return null;
+        }
+    }
+    if (boundaryLanguage(codes, output)) |visible| {
+        if (!std.mem.eql(u8, visible.code, code) or !std.mem.eql(u8, visible.heading, name)) return null;
+    }
+    return .{ .code = code, .label = label, .raw = raw.source, .rendered = output.source,
+        .root = openings[index + 1] };
+}
+
 fn regionalManxOwner(codes: LanguageCodes, authored: language_source.Section, rendered: language_source.Section,
     repeated: std.EnumSet(ManxVerbRole)) ?ManxVerbRole
 {
@@ -7077,6 +7114,14 @@ fn regionalManxOwner(codes: LanguageCodes, authored: language_source.Section, re
         !std.mem.eql(u8, rendered.heading, lang.label())) return null;
     if (boundaryLanguage(codes, rendered)) |visible| {
         if (!std.mem.eql(u8, visible.code, code) or !std.mem.eql(u8, visible.heading, owner.heading)) return null;
+    }
+    if (role == .da) {
+        for ([_][]const u8{ "da", "Danish", "Danvargish", "=da=" }) |key| {
+            if (codes.isLanguageBoundary(key)) return null;
+            if (codes.resolve(key)) |current| {
+                if (!std.mem.eql(u8, current.code, "da") or !std.mem.eql(u8, current.heading, "Danish")) return null;
+            }
+        }
     }
     return role;
 }
@@ -7965,7 +8010,8 @@ fn processMain(
             }
         }
         break :terminal try manx_headings.observeTerminalVerbs(heading_arena.allocator(), codes.manx_verb_roles, title,
-            raw_source.?, raw_missing, source_missing, heading_observation, raw_sections.items, page_sections.items);
+            raw_source.?, raw_missing, source_missing, heading_observation, raw_sections.items, page_sections.items,
+            codes.manx_regional_nouns);
     };
     const prior_manx = if (manx_observed.len != 0) manx_observed else terminal_verbs;
     const regional_nouns: []const manx_headings.Located = proof: {
@@ -7994,6 +8040,13 @@ fn processMain(
                     heading_observation, authored, rendered, opening, next_heading)) |pronoun| try nouns.append(allocator, pronoun);
             }
             if (regional_plural_candidate) {
+                if (role == .da) {
+                    if (danishNounBoundary(codes, raw_sections.items, page_sections.items, openings, i)) |peer| {
+                        if (manx_headings.regionDanishSimpleNoun(codes.manx_verb_roles, title, raw_source.?, raw_missing,
+                            source_missing, heading_observation, authored, rendered, opening, peer)) |noun|
+                            try nouns.append(allocator, noun);
+                    }
+                }
                 const literal_end: ?manx_headings.LiteralNounEnd = bound: {
                     if (!literal_plural_candidate or (role != .it and role != .pt and role != .es) or
                         std.mem.indexOf(u8, authored.source, "{{-noun-}}\n'''") == null) break :bound null;
@@ -8001,7 +8054,8 @@ fn processMain(
                     const peer_raw = raw_sections.items[i + 1];
                     const peer = page_sections.items[i + 1];
                     const next_role = regionalManxOwner(codes, peer_raw, peer, repeated) orelse break :bound null;
-                    if (!next_role.allows(codes.manx_verb_roles)) break :bound null;
+                    // Danish is not boundary authority for an older literal-plural owner.
+                    if (next_role == .da or !next_role.allows(codes.manx_verb_roles)) break :bound null;
                     break :bound .{ .peer = .{ .lang = next_role.language().?, .raw = peer_raw.source,
                         .rendered = peer.source, .root = openings[i + 1] } };
                 };

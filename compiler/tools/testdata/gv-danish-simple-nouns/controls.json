@@ -1,0 +1,67 @@
+[
+  {
+    "title": "bröd",
+    "raw": "{{=sv=}}\n{{-noun-}}\n{{pn}} {{n}}\n# [[arran]]",
+    "owners": [
+      {
+        "code": "sv",
+        "heading": "Swedish",
+        "baseline": "65560f0da19f1af3b421c1fff2fb7631e575bbacc9a16033a0956d38e04b9ee9"
+      }
+    ]
+  },
+  {
+    "title": "egg",
+    "raw": "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[eggs]]''')\n# [[ooh]]\n\n{{=is=}}\n{{-noun-}}\n{{pn}} {{n}}\n# [[ooh]]\n\n{{=no=}}\n{{-noun-}}\n{{pn}} {{n}}\n# [[ooh]]",
+    "owners": [
+      {
+        "code": "no",
+        "heading": "Norwegian",
+        "baseline": "e1520639e0a7f236f0354d266052cf410283dcac4d38aedaaa8a765e543250b1"
+      },
+      {
+        "code": "is",
+        "heading": "Icelandic",
+        "baseline": "d46a32e5c96ad889b5f78bedda4a5f650199563427e283366c2cf7ab7288c9b5"
+      },
+      {
+        "code": "en",
+        "heading": "English",
+        "baseline": "d916ed4255af23be648ee7598695cc2ebf47563a3e1e53db95538508ed981ff4"
+      }
+    ]
+  },
+  {
+    "title": "гліна",
+    "raw": "{{=be=}}\n{{-noun-}}\n{{pn}} {{f}}\n# [[cray]]",
+    "owners": [
+      {
+        "code": "be",
+        "heading": "Belarusian",
+        "baseline": "d5e70c4ae337ccc31860ccfa72f3781d23df220bc31def08c17b32523ed380d9"
+      }
+    ]
+  },
+  {
+    "title": "lua",
+    "raw": "{{=pt=}}\n{{-phon-}}\n* IPA: /ˈlu.a/\n{{-noun-}}\n'''luna''' {{f}} ({{p}}: '''[[luas]]''')\n# [[eayst]]",
+    "owners": [
+      {
+        "code": "pt",
+        "heading": "Portuguese",
+        "baseline": "c8066ca7314bddea13999b5c23eb78dd7263ac1cbf017008e0f5da72dc11ea3a"
+      }
+    ]
+  },
+  {
+    "title": "ocell",
+    "raw": "{{=ca=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[ocells]]''')\n# [[ushag]], [[eean]]",
+    "owners": [
+      {
+        "code": "ca",
+        "heading": "Catalan",
+        "baseline": "39e170967746c2ce5623f4d67893128de94d29a24f5325d9c3ab56d258e12e31"
+      }
+    ]
+  }
+]

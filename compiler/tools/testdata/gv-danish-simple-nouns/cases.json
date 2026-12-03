@@ -1,0 +1,76 @@
+[
+  {
+    "title": "fisk",
+    "raw": "{{=da=}}\n{{-noun-}}\n{{pn}} {{c}}\n# [[eeast]]\n\n{{=no=}}\n{{-noun-}}\n{{pn}} {{m}}\n# [[eeast]]\n\n{{=sv=}}\n{{-noun-}}\n{{pn}} {{c}}\n# [[eeast]]",
+    "gender": "c",
+    "boundary": "no",
+    "links": [
+      "eeast"
+    ],
+    "owners": [
+      {
+        "code": "da",
+        "heading": "Danish",
+        "baseline": "1ba5795e17015de431e426f93fc819cab0c613ca6e6aab4eb61d9ca936520453"
+      },
+      {
+        "code": "sv",
+        "heading": "Swedish",
+        "baseline": "8aa44db0b269385a8a31d493e2e48a83f677c9aa2ef759d80d1cc46d34aaf820"
+      },
+      {
+        "code": "no",
+        "heading": "Norwegian",
+        "baseline": "c32c1993bf97aab8fcd58576338a875c406c994aa0e6cfb93382f62a3108b379"
+      }
+    ]
+  },
+  {
+    "title": "fugl",
+    "raw": "{{=da=}}\n{{-noun-}}\n{{pn}} {{c}}\n# [[ushag]], [[eean]]\n\n{{=is=}}\n{{-noun-}}\n{{pn}} {{m}}\n# [[ushag]], [[eean]]\n\n{{=no=}}\n{{-noun-}}\n{{pn}} {{m}}\n# [[ushag]], [[eean]]",
+    "gender": "c",
+    "boundary": "is",
+    "links": [
+      "ushag",
+      "eean"
+    ],
+    "owners": [
+      {
+        "code": "da",
+        "heading": "Danish",
+        "baseline": "11b5ce248451d12f12d4be4797b56fb1a3bd3f14c46e476b181f97494f6bbb2f"
+      },
+      {
+        "code": "no",
+        "heading": "Norwegian",
+        "baseline": "2c8d71845172593a5c5a67f05e8716b3ae901ac0c71dfdc3f43a39adf379eda7"
+      },
+      {
+        "code": "is",
+        "heading": "Icelandic",
+        "baseline": "5c41020f15183955ee1a1812a6e0f4171e6717b6a8dd941317e65c1b1cef7f75"
+      }
+    ]
+  },
+  {
+    "title": "brød",
+    "raw": "{{=da=}}\n{{-noun-}}\n{{pn}} {{n}}\n# [[arran]]\n\n{{=no=}}\n{{-noun-}}\n{{pn}} {{n}}\n# [[arran]]",
+    "gender": "n",
+    "boundary": "no",
+    "links": [
+      "arran"
+    ],
+    "owners": [
+      {
+        "code": "da",
+        "heading": "Danish",
+        "baseline": "b9aeea36ed473148fc3a572cff55a30570f6dcdecc5ee51f8c121036189d2e5c"
+      },
+      {
+        "code": "no",
+        "heading": "Norwegian",
+        "baseline": "6325602349d2fe06cbf43795dfbc4fb9909e2ef481f158c2a5064f7a5316f1b3"
+      }
+    ]
+  }
+]
