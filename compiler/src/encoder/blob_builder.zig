@@ -100,6 +100,7 @@ pub const LanguageCodes = struct {
     source_nom_name_format: bool = false,
     manx_zaza_namespace_fn: ?*const fn (?*const anyopaque, ManxZazaForm) ?[32]u8 = null,
     manx_polish_place_namespace: ?[32]u8 = null,
+    manx_symbol_namespace: ?[32]u8 = null,
     manx_cornish_verb_namespace: ?[32]u8 = null,
     manx_breton_noun_namespace: ?[32]u8 = null,
     manx_verb_namespace: ?[32]u8 = null,
@@ -7376,7 +7377,8 @@ fn processMain(
         manx_headings.ZazaNoun.parse(raw_source.?) else null;
     const cornish_pair = if (codes.manx_cornish_verb_namespace != null and raw_source != null)
         manx_headings.CornishNounVerb.parse(raw_source.?) else null;
-    const selected_heading_namespace = if (cornish_pair != null) codes.manx_cornish_verb_namespace
+    const symbol = raw_source != null and std.mem.startsWith(u8, raw_source.?, manx_headings.symbol_opener);
+    const selected_heading_namespace = if (symbol) codes.manx_symbol_namespace else if (cornish_pair != null) codes.manx_cornish_verb_namespace
         else if (zaza_noun) |noun| codes.manx_zaza_namespace_fn.?(codes.ctx, noun.form)
         else if (paired_adjectives) codes.manx_paired_adjective_namespace
         else if (paired_nouns) codes.manx_paired_noun_namespace
@@ -7786,7 +7788,25 @@ fn processMain(
             raw_missing, source_missing, heading_observation)
     else &.{};
     const manx_observed: []const manx_headings.Located = if (zaza_observed.len != 0) zaza_observed else if (paired_redirect_nouns.len != 0) paired_redirect_nouns else if (redirect_observed.len != 0) redirect_observed else if (manx_heading_candidate and !raw_conflicts.present and !sections.mixed_levels)
-        if (cornish_pair) |pair| cornish: {
+        if (symbol) symbol_role: {
+            if (!raw_aligned or raw_count_before_coalescing != 1 or raw_sections.items.len != 1 or page_sections.items.len != 1 or
+                fallbacks.expansion_error or (missing_phase != null and missing_phase.?.occurrences().len != 0)) break :symbol_role &.{};
+            const authored = raw_sections.items[0];
+            const rendered = page_sections.items[0];
+            const lang = manx_headings.Language.mul;
+            const owner = resolveSection(codes, authored) orelse break :symbol_role &.{};
+            if (authored.hyphen_marker or !std.mem.eql(u8, equalsSectionDeclaration(authored) orelse break :symbol_role &.{}, @tagName(lang)) or
+                authored.source.ptr != raw_source.?.ptr or authored.source.len != raw_source.?.len or
+                !std.mem.eql(u8, owner.code, @tagName(lang)) or !std.mem.eql(u8, owner.heading, lang.name()) or
+                !std.mem.eql(u8, rendered.heading, lang.label())) break :symbol_role &.{};
+            if (boundaryLanguage(codes, rendered)) |visible| {
+                if (!std.mem.eql(u8, visible.code, owner.code) or !std.mem.eql(u8, visible.heading, owner.heading)) break :symbol_role &.{};
+            }
+            const proof = manx_headings.symbolPart(title, raw_source.?, raw_missing, source_missing, heading_observation) orelse break :symbol_role &.{};
+            if (SourceHeadword.offset(source, rendered.source) != proof.parent or
+                rendered.source.len < proof.required_copy_end.? - proof.parent) break :symbol_role &.{};
+            break :symbol_role try heading_arena.allocator().dupe(manx_headings.Located, &.{proof});
+        } else if (cornish_pair) |pair| cornish: {
             if (!raw_aligned or raw_count_before_coalescing != 1 or raw_sections.items.len != 1 or page_sections.items.len != 1 or
                 fallbacks.expansion_error or (missing_phase != null and missing_phase.?.occurrences().len != 0)) break :cornish &.{};
             const authored = raw_sections.items[0];
