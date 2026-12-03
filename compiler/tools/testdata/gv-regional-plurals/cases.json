@@ -1,0 +1,1741 @@
+[
+ {
+  "title": "oen",
+  "raw": "{{=cy=}}\n{{-phon-}}\n* IPA: /ɔin/\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[ŵyn]]''')\n# [[eayn]]",
+  "output": "__NOEDITSECTION__[[Category:Bretnish]]\n==Bretnish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /ɔin/\n__NOEDITSECTION__\n===Ennymockle===\n'''oen''' ''fir.'' (''ylrey'': '''[[ŵyn]]''')\n# [[eayn]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "cy",
+    "baseline": "1edcba991a4af3f2695bf05fb9b65206073d41758f7bb86b8d952edfacf23093",
+    "target": true,
+    "key": "Welsh",
+    "expected": "b275b31bb34aa668abb85a71f3685c5f618ca314ae51bd3a5651a9d8ae87c110"
+   }
+  ]
+ },
+ {
+  "title": "gato",
+  "raw": "{{=gl=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[gatos]]''')\n# [[kayt]]\n\n{{=pt=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[gatos]]''')\n# [[kayt]]\n\n{{=es=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[gatos]]''')\n# [[kayt]]",
+  "output": "__NOEDITSECTION__[[Ronney:Galeeshish|*]][[Ronney:Galeeshish]]\n==Galeeshish==\n__NOEDITSECTION__\n===Ennymockle===\n'''gato''' ''fir.'' (''ylrey'': '''[[gatos]]''')\n# [[kayt]]\n\n__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Ennymockle===\n'''gato''' ''fir.'' (''ylrey'': '''[[gatos]]''')\n# [[kayt]]\n\n__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Ennymockle===\n'''gato''' ''fir.'' (''ylrey'': '''[[gatos]]''')\n# [[kayt]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "es",
+    "baseline": "072a972e3974e133edb47391ed79781eac4bfc1936207477202b5147fbd70024",
+    "target": true,
+    "key": "Spanish",
+    "expected": "c4e1d941ab7f6dbf28a87978dd94c7f24168ca6b2d33d65219fc9dae1bad3b5e"
+   },
+   {
+    "code": "gl",
+    "baseline": "6a8ae47ce95a2b77affeae5cf58f7cdafc79f157f6be6bb750f84bdf294fa2b0",
+    "target": true,
+    "key": "Galician",
+    "expected": "eaa67d8ed936672c9bca76b6c4ac63f1c3d1a66097014a1069da3c62ab758524"
+   },
+   {
+    "code": "pt",
+    "baseline": "0bb528b66791398812e88d71d978abff2a0f0b012a23559aecfaf2f01fc8b33d",
+    "target": true,
+    "key": "Portuguese",
+    "expected": "80c3e75fa06973df3568fc523823d36b897646ca84bf4f04bb07c6bdda6eb414"
+   }
+  ]
+ },
+ {
+  "title": "car",
+  "raw": "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[cars]]''')\n# [[gleashtan]]\n\n{{=cy=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[ceir]]''')\n# [[gleashtan]]",
+  "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''car''' (''ylrey'': '''[[cars]]''')\n# [[gleashtan]]\n\n__NOEDITSECTION__[[Category:Bretnish]]\n==Bretnish==\n__NOEDITSECTION__\n===Ennymockle===\n'''car''' ''fir.'' (''ylrey'': '''[[ceir]]''')\n# [[gleashtan]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "cy",
+    "baseline": "adaaff3a075ed43e87a5b40c547d085bacb2e218d8b69b9d4d69acf1cf76f82d",
+    "target": true,
+    "key": "Welsh",
+    "expected": "19ebcf31977655a1428eabeafa08074a9dc15fbd695dbe2871ea791fffbf6e02"
+   },
+   {
+    "code": "en",
+    "baseline": "179d902203e32fd4c032b56da9e8ad295aa803ceb314761fbe2e4a0b191e59ff",
+    "target": true,
+    "key": "English",
+    "expected": "fc434d94e1e03b8a8ef2aec34a6d4e43be7415d39edd8c5eaa843086270cbed9"
+   }
+  ]
+ },
+ {
+  "title": "historia",
+  "raw": "{{=gl=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[historias]]''')\n# [[shennaghys]]\n\n{{=es=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[historias]]''')\n# [[shennaghys]]\n# [[skeeal]]",
+  "output": "__NOEDITSECTION__[[Ronney:Galeeshish|*]][[Ronney:Galeeshish]]\n==Galeeshish==\n__NOEDITSECTION__\n===Ennymockle===\n'''historia''' ''bwo.'' (''ylrey'': '''[[historias]]''')\n# [[shennaghys]]\n\n__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Ennymockle===\n'''historia''' ''bwo.'' (''ylrey'': '''[[historias]]''')\n# [[shennaghys]]\n# [[skeeal]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "es",
+    "baseline": "ff16309b428de2f80d450cbc8a12f60ec66aa2f7ba3923efdd98a810284c4160",
+    "target": true,
+    "key": "Spanish",
+    "expected": "9ee7e3c3b0ff12b189a462b3be43947da34d5771252be19feaa0a576e929e820"
+   },
+   {
+    "code": "gl",
+    "baseline": "6dbe9974fc795f3ecfd5cddb20efe09e5a4d15af5d561a949ac2944f5199edb0",
+    "target": true,
+    "key": "Galician",
+    "expected": "4129ecd1be4814a1b308c6062c01edf746c09283ed3c41517e5877e5bcf53379"
+   }
+  ]
+ },
+ {
+  "title": "ynys",
+  "raw": "{{=cy=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[ynysoedd]]''')\n# [[ellan]]\n\n{{=kw=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[ynysow]]''')\n# [[ellan]]\n=== Lettraghey elley ===\n* [[enys]]",
+  "output": "__NOEDITSECTION__[[Category:Bretnish]]\n==Bretnish==\n__NOEDITSECTION__\n===Ennymockle===\n'''ynys''' ''bwo.'' (''ylrey'': '''[[ynysoedd]]''')\n# [[ellan]]\n\n__NOEDITSECTION__[[Ronney:Cornish]]\n==Cornish==\n__NOEDITSECTION__\n===Ennymockle===\n'''ynys''' ''bwo.'' (''ylrey'': '''[[ynysow]]''')\n# [[ellan]]\n=== Lettraghey elley ===\n* [[enys]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "cy",
+    "baseline": "208bc2f370598a99d0d16e046583ab9e4de5b6c735fed6be0d9e623ca2aff949",
+    "target": true,
+    "key": "Welsh",
+    "expected": "6e1e858214e8226d10657956de47a463feae1f0ad783943677a9536fa89457c6"
+   },
+   {
+    "code": "kw",
+    "baseline": "fa3dfc21db41421339c045ec1e0bd4c5d9e17138da620bdc3b772174bd242035",
+    "target": false,
+    "key": "Cornish",
+    "expected": "fa3dfc21db41421339c045ec1e0bd4c5d9e17138da620bdc3b772174bd242035"
+   }
+  ]
+ },
+ {
+  "title": "coeden",
+  "raw": "{{=cy=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[coed]]''')\n# [[billagh]], [[billey]]",
+  "output": "__NOEDITSECTION__[[Category:Bretnish]]\n==Bretnish==\n__NOEDITSECTION__\n===Ennymockle===\n'''coeden''' ''bwo.'' (''ylrey'': '''[[coed]]''')\n# [[billagh]], [[billey]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "cy",
+    "baseline": "7e3e86e76b7782dccc846df4daf38f26899a0ba3e1010ff073b8f4219340e583",
+    "target": true,
+    "key": "Welsh",
+    "expected": "d5fa7609f46ec07128fb43fa3839e6a25c5a8378be4c71cd9d31720038542840"
+   }
+  ]
+ },
+ {
+  "title": "stêr",
+  "raw": "{{=br=}}\n{{-etym-}}\n* Shenn Rangish ''[[estier]]''\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[stêrioù]]''')\n# [[awin]]\n\n{{=ku=}}\n{{-noun-}}\n{{pn}} {{f}}\n# [[rollage]]",
+  "output": "__NOEDITSECTION__[[Category:Britaanish]]\n==Britaanish==\n__NOEDITSECTION__\n===Bun-Ocklaght===\n* Shenn Rangish ''[[estier]]''\n__NOEDITSECTION__\n===Ennymockle===\n'''stêr''' ''bwo.'' (''ylrey'': '''[[stêrioù]]''')\n# [[awin]]\n\n__NOEDITSECTION__[[Ronney:Kurdish]]\n==Kurdish==\n__NOEDITSECTION__\n===Ennymockle===\n'''stêr''' ''bwo.''\n# [[rollage]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "ku",
+    "baseline": "b738e647217e117cf4eec386e1403414b0644f10688e63d86a1bb836ae9518d6",
+    "target": false,
+    "key": "Kurdish",
+    "expected": "b738e647217e117cf4eec386e1403414b0644f10688e63d86a1bb836ae9518d6"
+   },
+   {
+    "code": "br",
+    "baseline": "0d04fcf648fb38dfa9909fa28fd32ce96ef90e095cd4fe21fa09ab96c7fd31fa",
+    "target": true,
+    "key": "Breton",
+    "expected": "27dbfffbd4e8107bb8a45f6bc551dad28af7d87eb943bfea2facf442489d2b13"
+   }
+  ]
+ },
+ {
+  "title": "geriadur",
+  "raw": "{{=br=}}\n{{-etym-}}\n[[ger]] (\"fockle\") as yn veer yerree [[-adur]]\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[geriadurioù]]''')\n# [[fockleyr]]",
+  "output": "__NOEDITSECTION__[[Category:Britaanish]]\n==Britaanish==\n__NOEDITSECTION__\n===Bun-Ocklaght===\n[[ger]] (\"fockle\") as yn veer yerree [[-adur]]\n__NOEDITSECTION__\n===Ennymockle===\n'''geriadur''' ''fir.'' (''ylrey'': '''[[geriadurioù]]''')\n# [[fockleyr]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "br",
+    "baseline": "22a25a78cf36037cedbca5363e8eaf0c6e0b3d22219619c9e3331298e94d9bdc",
+    "target": true,
+    "key": "Breton",
+    "expected": "6596f0dd3696965853e3fea1e7691dc6d8ef2a64bb4762778b063479ec3ae542"
+   }
+  ]
+ },
+ {
+  "title": "peixe",
+  "raw": "{{=gl=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[peixes]]''')\n# [[eeast]]\n\n{{=pt=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[peixes]]''')\n# [[eeast]]",
+  "output": "__NOEDITSECTION__[[Ronney:Galeeshish|*]][[Ronney:Galeeshish]]\n==Galeeshish==\n__NOEDITSECTION__\n===Ennymockle===\n'''peixe''' ''fir.'' (''ylrey'': '''[[peixes]]''')\n# [[eeast]]\n\n__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Ennymockle===\n'''peixe''' ''fir.'' (''ylrey'': '''[[peixes]]''')\n# [[eeast]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "gl",
+    "baseline": "f8b34c264036e2d6099eb959734ab93f4b4ee1f5d9de4a14a956d47c3d45aa39",
+    "target": true,
+    "key": "Galician",
+    "expected": "3fb7d44661f47285c8b32db21951517c4f6cd43b7a93b111801a0a979e2bb7db"
+   },
+   {
+    "code": "pt",
+    "baseline": "60abc88ce6154c8d2d5705c9dc4df337995803cac4462e41a7b219690892cc3d",
+    "target": true,
+    "key": "Portuguese",
+    "expected": "e717d65f13a8b08d4cc2c77f7001d4832cc1860c2d48dc4b90cdfd988bfc253f"
+   }
+  ]
+ },
+ {
+  "title": "neve",
+  "raw": "{{=gl=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[neves]]''')\n# [[sniaghtey]]\n\n{{=it=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[nevi]]''')\n# [[sniaghtey]]\n\n{{=pt=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[neves]]''')\n# [[sniaghtey]]",
+  "output": "__NOEDITSECTION__[[Ronney:Galeeshish|*]][[Ronney:Galeeshish]]\n==Galeeshish==\n__NOEDITSECTION__\n===Ennymockle===\n'''neve''' ''bwo.'' (''ylrey'': '''[[neves]]''')\n# [[sniaghtey]]\n\n__NOEDITSECTION__[[Category:Iddaalish]]\n==Iddaalish==\n__NOEDITSECTION__\n===Ennymockle===\n'''neve''' ''bwo.'' (''ylrey'': '''[[nevi]]''')\n# [[sniaghtey]]\n\n__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Ennymockle===\n'''neve''' ''bwo.'' (''ylrey'': '''[[neves]]''')\n# [[sniaghtey]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "gl",
+    "baseline": "c4974455320f0286c756c48ab717fb95de467cd39c9048fb3d190c2207417465",
+    "target": true,
+    "key": "Galician",
+    "expected": "3d902d21c72954cdac8073ab2bfef86fbd1b61b4f5b21dbcca3b8781a528573b"
+   },
+   {
+    "code": "pt",
+    "baseline": "a2b35e305c3481a8c0af19080d157cde920bdcbb0ab44f22c15caeb48b68fde3",
+    "target": true,
+    "key": "Portuguese",
+    "expected": "8f0d1353a211027de7c17adf211796dec0dc224f0ff9ffdb88340cfa127b4942"
+   },
+   {
+    "code": "it",
+    "baseline": "3074d4a709cdb3d1c2b6d65035306db2739b6fcd1457844e03e8d066e084cb50",
+    "target": true,
+    "key": "Italian",
+    "expected": "905e1bad45f78a7a5b65cf435dfca292d449630e211dc4315db418d7117a293b"
+   }
+  ]
+ },
+ {
+  "title": "blodyn",
+  "raw": "{{=cy=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[blodau]]''')\n# [[blaa]]\n{{-syn-}}\n* [[blodeuyn]]",
+  "output": "__NOEDITSECTION__[[Category:Bretnish]]\n==Bretnish==\n__NOEDITSECTION__\n===Ennymockle===\n'''blodyn''' ''fir.'' (''ylrey'': '''[[blodau]]''')\n# [[blaa]]\n__NOEDITSECTION__\n====Co-Cheayllagh====\n* [[blodeuyn]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "cy",
+    "baseline": "a9782de9d48cf8361bec859ca367596a5dee4e4393b385651b42bae447b5e7f5",
+    "target": true,
+    "key": "Welsh",
+    "expected": "2ba54a2bac4702052a9d15bdb9d182830cbd2383a78f48916919bb44269b7dc8"
+   }
+  ]
+ },
+ {
+  "title": "geiriadur",
+  "raw": "{{=cy=}}\n{{-etym-}}\n[[gair|Gair]] (\"fockle\") as yn veer yerree [[-adur]]\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[geiriaduron]]''')\n# [[fockleyr]]",
+  "output": "__NOEDITSECTION__[[Category:Bretnish]]\n==Bretnish==\n__NOEDITSECTION__\n===Bun-Ocklaght===\n[[gair|Gair]] (\"fockle\") as yn veer yerree [[-adur]]\n__NOEDITSECTION__\n===Ennymockle===\n'''geiriadur''' ''fir.'' (''ylrey'': '''[[geiriaduron]]''')\n# [[fockleyr]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "cy",
+    "baseline": "cf307e20e4a4c387d47cd8f8b3a5e145d94c415e9ae1d58ab3854371f5d731db",
+    "target": true,
+    "key": "Welsh",
+    "expected": "eb5828b1895a178c7e6a3a01ade7e319a1fdf12e9812f2c82002d5838233ed2f"
+   }
+  ]
+ },
+ {
+  "title": "teisen",
+  "raw": "{{=cy=}}\n{{-phon-}}\n* IPA: /ˈteisɛn/\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[teisennau]]''')\n# [[berreen]]\n{{-syn-}}\n* [[cacen]]",
+  "output": "__NOEDITSECTION__[[Category:Bretnish]]\n==Bretnish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /ˈteisɛn/\n__NOEDITSECTION__\n===Ennymockle===\n'''teisen''' ''bwo.'' (''ylrey'': '''[[teisennau]]''')\n# [[berreen]]\n__NOEDITSECTION__\n====Co-Cheayllagh====\n* [[cacen]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "cy",
+    "baseline": "d5742f5aac6c67b5cbaef8996affd9f684a5571d7523a93abf24f21755a73c0f",
+    "target": true,
+    "key": "Welsh",
+    "expected": "8fbef9fd2ef15a9fa2486250166ac8a977986f17ace4c4dcf416289b62e2d923"
+   }
+  ]
+ },
+ {
+  "title": "morlo",
+  "raw": "{{=cy=}}\n{{-etym-}}\n* [[môr]] (\"mooir\") as [[llo]] (\"lheiy\")\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[morloi]]''')\n# [[raun]]",
+  "output": "__NOEDITSECTION__[[Category:Bretnish]]\n==Bretnish==\n__NOEDITSECTION__\n===Bun-Ocklaght===\n* [[môr]] (\"mooir\") as [[llo]] (\"lheiy\")\n__NOEDITSECTION__\n===Ennymockle===\n'''morlo''' ''fir.'' (''ylrey'': '''[[morloi]]''')\n# [[raun]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "cy",
+    "baseline": "8bccf3f91e8ac13c4a048adf394e31997e300b9a66cda0ad6fe7fd73c22467bc",
+    "target": true,
+    "key": "Welsh",
+    "expected": "83741e4e8e576e80dbec91640943e54851358f99358de55450c4c8a6af98c475"
+   }
+  ]
+ },
+ {
+  "title": "seren",
+  "raw": "{{=cy=}}\n{{-phon-}}\n* IPA: /ˈsɛrɛn/\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[sêr]]''')\n# [[rollage]]\n# [[rolteen]]",
+  "output": "__NOEDITSECTION__[[Category:Bretnish]]\n==Bretnish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /ˈsɛrɛn/\n__NOEDITSECTION__\n===Ennymockle===\n'''seren''' ''bwo.'' (''ylrey'': '''[[sêr]]''')\n# [[rollage]]\n# [[rolteen]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "cy",
+    "baseline": "634f2d3acdd712f004bea3a25d9154779d54544e85d3c302fe6210fcff564d64",
+    "target": true,
+    "key": "Welsh",
+    "expected": "1ac012f86687fb137699437ed975b6a75c8989894ac9d9f049e15f98133a78bb"
+   }
+  ]
+ },
+ {
+  "title": "mountain",
+  "raw": "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[mountains]]''')\n# [[slieau]], [[muyne]], [[beinn]]",
+  "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''mountain''' (''ylrey'': '''[[mountains]]''')\n# [[slieau]], [[muyne]], [[beinn]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "en",
+    "baseline": "3a0e361c66c86bf1cbd5b35c59150298ea47a9aaabb82f51c320e796cd175d22",
+    "target": true,
+    "key": "English",
+    "expected": "f9d82f9226f52f96ea13b235b34097955773eeca3baf60d2a629b3839b7b561d"
+   }
+  ]
+ },
+ {
+  "title": "boat",
+  "raw": "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[boats]]''')\n# [[baatey]]\n{{-verb-}}\n'''to boat'''\n# [[jannoo]] [[baateyrys]]",
+  "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''boat''' (''ylrey'': '''[[boats]]''')\n# [[baatey]]\n__NOEDITSECTION__\n===Breear===\n'''to boat'''\n# [[jannoo]] [[baateyrys]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "en",
+    "baseline": "aa3e60b1ea3d1ff3627e1377e88fd41069c4d20dc530468e52f43cef81847ff2",
+    "target": true,
+    "key": "English",
+    "expected": "0d06fe77d9f03e7d228619726ea822544eb5ca592a9af29ffa8c20b1259cc152"
+   }
+  ]
+ },
+ {
+  "title": "gwin",
+  "raw": "{{=cy=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[gwinoedd]]''')\n# [[feeyn]]\n\n{{=br=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[gwinoù]]''')\n# [[feeyn]]\n\n{{=kw=}}\n{{-noun-}}\n{{pn}} {{m}}\n# [[feeyn]]",
+  "output": "__NOEDITSECTION__[[Category:Bretnish]]\n==Bretnish==\n__NOEDITSECTION__\n===Ennymockle===\n'''gwin''' ''fir.'' (''ylrey'': '''[[gwinoedd]]''')\n# [[feeyn]]\n\n__NOEDITSECTION__[[Category:Britaanish]]\n==Britaanish==\n__NOEDITSECTION__\n===Ennymockle===\n'''gwin''' ''fir.'' (''ylrey'': '''[[gwinoù]]''')\n# [[feeyn]]\n\n__NOEDITSECTION__[[Ronney:Cornish]]\n==Cornish==\n__NOEDITSECTION__\n===Ennymockle===\n'''gwin''' ''fir.''\n# [[feeyn]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "cy",
+    "baseline": "1c9ddc9a0a1a084bc01f3ab7bc51781399329efa3beedafbdd04b8ab24095b00",
+    "target": true,
+    "key": "Welsh",
+    "expected": "a6b8112326ec82aa076b750e9160c65264c0328c4fd9bf96bd354caecb2f8e8a"
+   },
+   {
+    "code": "br",
+    "baseline": "b412e9d33b39dbda942a153dd2106ac6708d7287aff325006898a7943b0600db",
+    "target": true,
+    "key": "Breton",
+    "expected": "b29f372561cad5683d799c7afaa4fc7a62f1e0c11f3c5771bf1880d60c848b59"
+   },
+   {
+    "code": "kw",
+    "baseline": "10eb336ffa2300cf9b462f2a2d48d92a314a0c007961562e6c87dda8b9c5c72d",
+    "target": false,
+    "key": "Cornish",
+    "expected": "10eb336ffa2300cf9b462f2a2d48d92a314a0c007961562e6c87dda8b9c5c72d"
+   }
+  ]
+ },
+ {
+  "title": "llaeth",
+  "raw": "{{=cy=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[llaethau]]''')\n# [[bainney]]\n{{-syn-}}\n* [[llefrith]]",
+  "output": "__NOEDITSECTION__[[Category:Bretnish]]\n==Bretnish==\n__NOEDITSECTION__\n===Ennymockle===\n'''llaeth''' ''fir.'' (''ylrey'': '''[[llaethau]]''')\n# [[bainney]]\n__NOEDITSECTION__\n====Co-Cheayllagh====\n* [[llefrith]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "cy",
+    "baseline": "046fd518b49dd1a2d6c73ea01be8514cb1c21738e993795682396895a8be7b47",
+    "target": true,
+    "key": "Welsh",
+    "expected": "723b06c20ae9e4f791cb7f99d1079f2da290644f0eabd2b57b7c13358c2b29ea"
+   }
+  ]
+ },
+ {
+  "title": "pomme",
+  "raw": "{{=fr=}}\n{{-etym-}}\n* Ladjyn ''[[pomum]]''\n{{-phon-}}\n* IPA: /pɔm/\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[pommes]]''')\n# [[ooyl]]",
+  "output": "__NOEDITSECTION__[[Category:Frangish]]\n==Frangish==\n__NOEDITSECTION__\n===Bun-Ocklaght===\n* Ladjyn ''[[pomum]]''\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /pɔm/\n__NOEDITSECTION__\n===Ennymockle===\n'''pomme''' ''bwo.'' (''ylrey'': '''[[pommes]]''')\n# [[ooyl]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "fr",
+    "baseline": "efb44cf16cf28b42b0ce3ec04eef9b8309c343f551fe5f799674d080ce2aa3b5",
+    "target": true,
+    "key": "French",
+    "expected": "5175a5fd6dac66ce575811b986ff93f769da083a1a3001c1a3a41a71fc21e509"
+   }
+  ]
+ },
+ {
+  "title": "arbre",
+  "raw": "{{=fr=}}\n{{-etym-}}\n* Ladjyn ''[[arbor]]''\n{{-phon-}}\n* IPA: /aʁbʁ/\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[arbres]]''')\n# [[billey]]",
+  "output": "__NOEDITSECTION__[[Category:Frangish]]\n==Frangish==\n__NOEDITSECTION__\n===Bun-Ocklaght===\n* Ladjyn ''[[arbor]]''\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /aʁbʁ/\n__NOEDITSECTION__\n===Ennymockle===\n'''arbre''' ''fir.'' (''ylrey'': '''[[arbres]]''')\n# [[billey]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "fr",
+    "baseline": "e3ca7425b634e87a66909af2a1ee1310ca34a5216f78d3e642b61fd19f3af71d",
+    "target": true,
+    "key": "French",
+    "expected": "a2dee955ddfe1b7ca371b368c697aff7046b542b319d2135b35b5cac3cf4a473"
+   }
+  ]
+ },
+ {
+  "title": "glaw",
+  "raw": "{{=cy=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[glawogydd]]''')\n# [[fliaghey]]\n\n{{=kw=}}\n{{-noun-}}\n{{pn}} {{m}}\n# [[fliaghey]]",
+  "output": "__NOEDITSECTION__[[Category:Bretnish]]\n==Bretnish==\n__NOEDITSECTION__\n===Ennymockle===\n'''glaw''' ''fir.'' (''ylrey'': '''[[glawogydd]]''')\n# [[fliaghey]]\n\n__NOEDITSECTION__[[Ronney:Cornish]]\n==Cornish==\n__NOEDITSECTION__\n===Ennymockle===\n'''glaw''' ''fir.''\n# [[fliaghey]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "cy",
+    "baseline": "36b3e174eb8a8ad3d6c7d3c72511c56a12e678e1ab6c1529e3f12ad0896f26aa",
+    "target": true,
+    "key": "Welsh",
+    "expected": "7b6192a336188830dc06f5cd6aa982e2784e793a38a3eb5aa3cf171ef61abe13"
+   },
+   {
+    "code": "kw",
+    "baseline": "9500adf9435b02059cc648612c61ef8a2065905e10011ad51481992b2762d143",
+    "target": false,
+    "key": "Cornish",
+    "expected": "9500adf9435b02059cc648612c61ef8a2065905e10011ad51481992b2762d143"
+   }
+  ]
+ },
+ {
+  "title": "ceffyl",
+  "raw": "{{=cy=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[ceffylau]]''')\n# [[cabbyl]]\n{{-syn-}}\n* [[march]]",
+  "output": "__NOEDITSECTION__[[Category:Bretnish]]\n==Bretnish==\n__NOEDITSECTION__\n===Ennymockle===\n'''ceffyl''' ''fir.'' (''ylrey'': '''[[ceffylau]]''')\n# [[cabbyl]]\n__NOEDITSECTION__\n====Co-Cheayllagh====\n* [[march]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "cy",
+    "baseline": "2ef549c2e66cf49c6790b5d1bd05f21188f63d5666dbc31a82b66f5a39fde508",
+    "target": true,
+    "key": "Welsh",
+    "expected": "702677309ee34e3fc4e38fafa622171568a1ef082200e63f50f0b8895e57c398"
+   }
+  ]
+ },
+ {
+  "title": "ffenest",
+  "raw": "{{=cy=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[ffenestri]]''')\n# [[uinnag]]\n=== Lettraghey elley ===\n* [[ffenestr]]",
+  "output": "__NOEDITSECTION__[[Category:Bretnish]]\n==Bretnish==\n__NOEDITSECTION__\n===Ennymockle===\n'''ffenest''' ''bwo.'' (''ylrey'': '''[[ffenestri]]''')\n# [[uinnag]]\n=== Lettraghey elley ===\n* [[ffenestr]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "cy",
+    "baseline": "68524668e19f672051196ede8c61233fe089291b2a95c0443759331a6f3c1143",
+    "target": true,
+    "key": "Welsh",
+    "expected": "533dc40c20bbf56c6c6d745aa8548b5345f3fff4c9727d84170dbd37bdfc1b42"
+   }
+  ]
+ },
+ {
+  "title": "caora",
+  "raw": "{{=gd=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[caoraich]]''')\n# [[keyrrey]], [[oasht]]\n\n{{=ga=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[caoirigh]]''')\n# [[keyrrey]], [[oasht]]",
+  "output": "__NOEDITSECTION__[[Ronney:Gaelg Albinagh]]\n==Gaelg Albinagh==\n__NOEDITSECTION__\n===Ennymockle===\n'''caora''' ''bwo.'' (''ylrey'': '''[[caoraich]]''')\n# [[keyrrey]], [[oasht]]\n\n__NOEDITSECTION__[[Ronney:Yernish]]\n==Yernish==\n__NOEDITSECTION__\n===Ennymockle===\n'''caora''' ''bwo.'' (''ylrey'': '''[[caoirigh]]''')\n# [[keyrrey]], [[oasht]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "gd",
+    "baseline": "e38a5cfd8114c5e422dfef557970f4b9b3e0a49d18c31f41d54cd841b94af227",
+    "target": true,
+    "key": "Scottish Gaelic",
+    "expected": "395454e669c344a371f71ec5a5639ee15065d39387898ab318d11abaf0f9b73c"
+   },
+   {
+    "code": "ga",
+    "baseline": "263e7d56bdc3bdb10b4e989fbbe185919dabb37bb8e5532fb6dc82b4b1a6aa0f",
+    "target": true,
+    "key": "Irish",
+    "expected": "8b3e7e61f383e0c40f6797a18662144a80d66ec332c75065757206ac9bab5fc6"
+   }
+  ]
+ },
+ {
+  "title": "tuathanas",
+  "raw": "{{=gd=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[tuathanasan]]''')\n# [[gowaltys]]\n{{-syn-}}\n* [[baile-fearainn]]",
+  "output": "__NOEDITSECTION__[[Ronney:Gaelg Albinagh]]\n==Gaelg Albinagh==\n__NOEDITSECTION__\n===Ennymockle===\n'''tuathanas''' ''fir.'' (''ylrey'': '''[[tuathanasan]]''')\n# [[gowaltys]]\n__NOEDITSECTION__\n====Co-Cheayllagh====\n* [[baile-fearainn]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "gd",
+    "baseline": "baed927b0c5876a3041f5b565cc7d878dfed1288890b9c8050f779b9c0c9df7b",
+    "target": true,
+    "key": "Scottish Gaelic",
+    "expected": "f327ce5b7cb4d7b52cd27d38eb05679841dafab667c2eed59f22475491c68483"
+   }
+  ]
+ },
+ {
+  "title": "abhainn",
+  "raw": "{{=gd=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[aibhneachan]]''')\n# [[awin]]\n\n{{=ga=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[aibhneacha]]''')\n# [[awin]]",
+  "output": "__NOEDITSECTION__[[Ronney:Gaelg Albinagh]]\n==Gaelg Albinagh==\n__NOEDITSECTION__\n===Ennymockle===\n'''abhainn''' ''bwo.'' (''ylrey'': '''[[aibhneachan]]''')\n# [[awin]]\n\n__NOEDITSECTION__[[Ronney:Yernish]]\n==Yernish==\n__NOEDITSECTION__\n===Ennymockle===\n'''abhainn''' ''bwo.'' (''ylrey'': '''[[aibhneacha]]''')\n# [[awin]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "gd",
+    "baseline": "984ffd324215cecdc6103b02bec57c5b1c53d374d627314dfcdbb56c62a300bd",
+    "target": true,
+    "key": "Scottish Gaelic",
+    "expected": "e0a66a193247a4e02666763a66080d7a9f86523055f48853091e97a273ef3e4c"
+   },
+   {
+    "code": "ga",
+    "baseline": "5905f4a90773ff581ed8316633266e0e46051d829813c1b4514cb7d46945c193",
+    "target": true,
+    "key": "Irish",
+    "expected": "3e701fddc37958aa0c6b9afd1b660c8f0b4d08c170c471cd1805a484a30254e3"
+   }
+  ]
+ },
+ {
+  "title": "hospital",
+  "raw": "{{=en=}}\n{{-phon-}}\n* IPA: /ˈhɔspɪtl/\n{{-noun-}}\n{{pn}} ({{p}}: '''[[hospitals]]''')\n# [[thie-lheihys]]\n\n{{=es=}}\n{{-phon-}}\n* IPA: /ospiˈtal/\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[hospitales]]''')\n# [[thie-lheihys]]",
+  "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /ˈhɔspɪtl/\n__NOEDITSECTION__\n===Ennymockle===\n'''hospital''' (''ylrey'': '''[[hospitals]]''')\n# [[thie-lheihys]]\n\n__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /ospiˈtal/\n__NOEDITSECTION__\n===Ennymockle===\n'''hospital''' ''fir.'' (''ylrey'': '''[[hospitales]]''')\n# [[thie-lheihys]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "es",
+    "baseline": "ff92d19a5d2e53080b14757b1e26299ffdf9a5937fd58280a38eb051a3ac9ab3",
+    "target": true,
+    "key": "Spanish",
+    "expected": "267c8e1dd4e3ef180c3e3c2f29ad0180ba9c24ccb5840114786d0fdc2ab9ad48"
+   },
+   {
+    "code": "en",
+    "baseline": "8322c3464b4e2caf1a82b0f6e82f3262045c3acb17ce1b42fbffcaed6f5fa8f3",
+    "target": true,
+    "key": "English",
+    "expected": "33ce14fc168f455023b261ada8342f32c073490f68cf353aff7d63904ec36f45"
+   }
+  ]
+ },
+ {
+  "title": "summer",
+  "raw": "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[summers]]''')\n# [[sourey]]\n{{-verb-}}\n'''to''' {{pn}}\n# [[ceau]] [[yn]] [[sourey]]",
+  "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''summer''' (''ylrey'': '''[[summers]]''')\n# [[sourey]]\n__NOEDITSECTION__\n===Breear===\n'''to''' '''summer'''\n# [[ceau]] [[yn]] [[sourey]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "en",
+    "baseline": "eca4420bbdd4c9cb5ff2ca78c6125b41037f41b5fcc2a58781c621d95282339d",
+    "target": true,
+    "key": "English",
+    "expected": "0466cb01f720ff99b43ac9730957974c26a47ebe202307fc47834b0e0416e8df"
+   }
+  ]
+ },
+ {
+  "title": "winter",
+  "raw": "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[winters]]''')\n# [[geurey]]\n{{-verb-}}\n'''to''' {{pn}}\n# [[geuraghey]], [[ceau]] [[yn]] [[geurey]]\n\n{{=nl=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[winters]]''')\n# [[geurey]]",
+  "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''winter''' (''ylrey'': '''[[winters]]''')\n# [[geurey]]\n__NOEDITSECTION__\n===Breear===\n'''to''' '''winter'''\n# [[geuraghey]], [[ceau]] [[yn]] [[geurey]]\n\n__NOEDITSECTION__[[Category:Ollanish]]\n==Ollanish==\n__NOEDITSECTION__\n===Ennymockle===\n'''winter''' (''ylrey'': '''[[winters]]''')\n# [[geurey]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "nl",
+    "baseline": "ca2e21cb0da00c917b6f75066edefb2b36d71aeb04e20852ef332865238966a0",
+    "target": true,
+    "key": "Dutch",
+    "expected": "51559d844b2b5653188dcc67ef384bc9773288d6abb72bf2f3b5c219bf8e29c2"
+   },
+   {
+    "code": "en",
+    "baseline": "806047df84548e1bfaa37eeb18c0250a7bd3a567373eba80f41fd099ab13a0a1",
+    "target": true,
+    "key": "English",
+    "expected": "2b15e8920150a2d794d70799c9482a1b16f251573ad5a5b438b38ab422659d3b"
+   }
+  ]
+ },
+ {
+  "title": "cerveza",
+  "raw": "{{=es=}}\n{{-phon-}}\n* IPA: /θerˈβeθa/ ny /serˈβesa/\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[cervezas]]''')\n# [[lhune]]",
+  "output": "__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /θerˈβeθa/ ny /serˈβesa/\n__NOEDITSECTION__\n===Ennymockle===\n'''cerveza''' ''bwo.'' (''ylrey'': '''[[cervezas]]''')\n# [[lhune]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "es",
+    "baseline": "57952311f3f3b1d5eb51f42e1a5956c446cbad2bfcd71f83b2bb50105496fc99",
+    "target": true,
+    "key": "Spanish",
+    "expected": "ef756158827d865e121ce3131768e4ad6380ef25b013a928e55bd13c280c4d66"
+   }
+  ]
+ },
+ {
+  "title": "mantequilla",
+  "raw": "{{=es=}}\n{{-phon-}}\n* IPA: /manteˈkiʎa/\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[mantequillas]]''')\n# [[eeym]]",
+  "output": "__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /manteˈkiʎa/\n__NOEDITSECTION__\n===Ennymockle===\n'''mantequilla''' ''bwo.'' (''ylrey'': '''[[mantequillas]]''')\n# [[eeym]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "es",
+    "baseline": "f25e4729c28a215c3efb8f9dfb7b4109e4a2d45d7114ecdeebb66d311389d09e",
+    "target": true,
+    "key": "Spanish",
+    "expected": "0386f9a7446219e7d04d3cdf1e799b2f5c7f034755edad147b672d330d85555b"
+   }
+  ]
+ },
+ {
+  "title": "silla",
+  "raw": "{{=es=}}\n{{-phon-}}\n* IPA: /'siʎa/\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[sillas]]''')\n# [[caair]]\n# [[jeelt]]\n{{-syn-}}\n* ''(caair)'' [[asiento]]\n* ''(jeelt)'' [[silla de montar]]",
+  "output": "__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /'siʎa/\n__NOEDITSECTION__\n===Ennymockle===\n'''silla''' ''bwo.'' (''ylrey'': '''[[sillas]]''')\n# [[caair]]\n# [[jeelt]]\n__NOEDITSECTION__\n====Co-Cheayllagh====\n* ''(caair)'' [[asiento]]\n* ''(jeelt)'' [[silla de montar]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "es",
+    "baseline": "97381e1b6bf79367e30445e89d929be0d61af2620bad027e7ce0296a92f5c791",
+    "target": true,
+    "key": "Spanish",
+    "expected": "e207b79234e90487d0b1d543ac2c26ae776538eda54f4da3e65c380b1efe33d4"
+   }
+  ]
+ },
+ {
+  "title": "zanahoria",
+  "raw": "{{=es=}}\n{{-phon-}}\n* IPA: /θana'oɾja/ ny /sana'oɾja/\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[zanahorias]]''')\n# [[carradje]]",
+  "output": "__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /θana'oɾja/ ny /sana'oɾja/\n__NOEDITSECTION__\n===Ennymockle===\n'''zanahoria''' ''bwo.'' (''ylrey'': '''[[zanahorias]]''')\n# [[carradje]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "es",
+    "baseline": "027e5dfb06d512435ac91b4b93f1eab2ef704dea7dd24f8132511183cb929d2f",
+    "target": true,
+    "key": "Spanish",
+    "expected": "5b367d3ca378d6e8e8dbc55b1d3bd011921009c1f910f01806525108ea549453"
+   }
+  ]
+ },
+ {
+  "title": "semana",
+  "raw": "{{=gl=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[semanas]]''')\n# [[shiaghtin]]\n\n{{=pt=}}\n{{-phon-}}\n* IPA: /se'mana/\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[semanas]]''')\n# [[shiaghtin]]\n\n{{=es=}}\n{{-phon-}}\n* IPA: /se'mana/\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[semanas]]''')\n# [[shiaghtin]]",
+  "output": "__NOEDITSECTION__[[Ronney:Galeeshish|*]][[Ronney:Galeeshish]]\n==Galeeshish==\n__NOEDITSECTION__\n===Ennymockle===\n'''semana''' ''bwo.'' (''ylrey'': '''[[semanas]]''')\n# [[shiaghtin]]\n\n__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /se'mana/\n__NOEDITSECTION__\n===Ennymockle===\n'''semana''' ''bwo.'' (''ylrey'': '''[[semanas]]''')\n# [[shiaghtin]]\n\n__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /se'mana/\n__NOEDITSECTION__\n===Ennymockle===\n'''semana''' ''bwo.'' (''ylrey'': '''[[semanas]]''')\n# [[shiaghtin]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "es",
+    "baseline": "e339a21b0475900dcd02d6c6c663cefd909bfd4179c11afcd185d6301ad315ca",
+    "target": true,
+    "key": "Spanish",
+    "expected": "a98f729003be9da5ad350a8ac6730be4d93e776ee16be747cc0043ecfa0ca700"
+   },
+   {
+    "code": "gl",
+    "baseline": "31b2cab086f8e62f2d1c0516477332740be016a589775b021f2fc75104cbc622",
+    "target": true,
+    "key": "Galician",
+    "expected": "414525bda081850a635f8beb5d44bb36f08812f53c87b33f3676e43ccb7a375a"
+   },
+   {
+    "code": "pt",
+    "baseline": "82e6cfffb09b1c9866ef12e375f515a863eab3111a534e721d4333021080d907",
+    "target": true,
+    "key": "Portuguese",
+    "expected": "88f9846c909567422089ef4a30887b7c32efd16c4c054862c582b410e678c0fe"
+   }
+  ]
+ },
+ {
+  "title": "llwynog",
+  "raw": "{{=cy=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[llwynogod]]''')\n# [[shynnagh]]\n{{-syn-}}\n* ''(Bretin Yiass)'' [[cadno]]",
+  "output": "__NOEDITSECTION__[[Category:Bretnish]]\n==Bretnish==\n__NOEDITSECTION__\n===Ennymockle===\n'''llwynog''' ''fir.'' (''ylrey'': '''[[llwynogod]]''')\n# [[shynnagh]]\n__NOEDITSECTION__\n====Co-Cheayllagh====\n* ''(Bretin Yiass)'' [[cadno]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "cy",
+    "baseline": "c6eed82e5fcbbc43b04a0478c04a1caa8a243eb477f8c22fca9e64a4a748e2e9",
+    "target": true,
+    "key": "Welsh",
+    "expected": "02b5966a76ac4149d021014b25a7b0ec884a7446af682724f13259ebaad1e908"
+   }
+  ]
+ },
+ {
+  "title": "bread",
+  "raw": "{{=en=}}\n{{-phon-}}\n* IPA: /brɛd/\n{{-noun-}}\n{{pn}} ({{p}}: '''[[breads]]''')\n# [[arran]]",
+  "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /brɛd/\n__NOEDITSECTION__\n===Ennymockle===\n'''bread''' (''ylrey'': '''[[breads]]''')\n# [[arran]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "en",
+    "baseline": "c0bb63f6d6804c98aa72a8f12c1110251a2ab4c4a55d36ec606bf5c21d47b262",
+    "target": true,
+    "key": "English",
+    "expected": "4c2d2c230fb56d92ef2ca58c1cfd7f93c33aac87cae75be5c2b8fa17ace2fc72"
+   }
+  ]
+ },
+ {
+  "title": "computer",
+  "raw": "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[computers]]''')\n# [[co-earrooder]]\n\n{{=it=}}\n{{-noun-}}\n{{pn}} {{m}}\n# [[co-earrooder]]",
+  "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''computer''' (''ylrey'': '''[[computers]]''')\n# [[co-earrooder]]\n\n__NOEDITSECTION__[[Category:Iddaalish]]\n==Iddaalish==\n__NOEDITSECTION__\n===Ennymockle===\n'''computer''' ''fir.''\n# [[co-earrooder]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "en",
+    "baseline": "bba7ba439c659ae8a6389bc1e66048be5d943ca686e9e666eb0c7aaaf04f3975",
+    "target": true,
+    "key": "English",
+    "expected": "a658552be9b885a4b77810a0e2ee8f245b95d630b644e5c347127a272b4f11c3"
+   },
+   {
+    "code": "it",
+    "baseline": "e6f716553c17bda134b7a8f74d5920cce0bd62ecc91d311047c516165ddc57a2",
+    "target": false,
+    "key": "Italian",
+    "expected": "e6f716553c17bda134b7a8f74d5920cce0bd62ecc91d311047c516165ddc57a2"
+   }
+  ]
+ },
+ {
+  "title": "agua",
+  "raw": "{{=es=}}\n{{-phon-}}\n* IPA: /ˈaɣwa/\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[aguas]]''')\n# [[ushtey]]",
+  "output": "__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /ˈaɣwa/\n__NOEDITSECTION__\n===Ennymockle===\n'''agua''' ''bwo.'' (''ylrey'': '''[[aguas]]''')\n# [[ushtey]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "es",
+    "baseline": "2fc060d9e2b53e251e6a1e1b368ed93590c5613349fca925fc63d7df8b5853f6",
+    "target": true,
+    "key": "Spanish",
+    "expected": "9554b116925253a71006a7e53ef2d160d4aa9654a816011080b9dab2a7518e1a"
+   }
+  ]
+ },
+ {
+  "title": "oso",
+  "raw": "{{=gl=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[osos]]''')\n# [[maghouin]]\n\n{{=es=}}\n{{-phon-}}\n* IPA: /ˈoso/\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[osos]]''')\n# [[maghouin]]",
+  "output": "__NOEDITSECTION__[[Ronney:Galeeshish|*]][[Ronney:Galeeshish]]\n==Galeeshish==\n__NOEDITSECTION__\n===Ennymockle===\n'''oso''' ''fir.'' (''ylrey'': '''[[osos]]''')\n# [[maghouin]]\n\n__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /ˈoso/\n__NOEDITSECTION__\n===Ennymockle===\n'''oso''' ''fir.'' (''ylrey'': '''[[osos]]''')\n# [[maghouin]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "es",
+    "baseline": "dee0cb73843839b744bbe10002c7cb9fc67c8a0460da04cc56cfbfef60426719",
+    "target": true,
+    "key": "Spanish",
+    "expected": "47921233776612a8a85906d61374d08c79d04986457be3cde1b840db8ce3171f"
+   },
+   {
+    "code": "gl",
+    "baseline": "872b8cb0f0628f518a1d7b6ecb8d64779232c8d631aff15328d0b7eae72bf7f0",
+    "target": true,
+    "key": "Galician",
+    "expected": "d1ab89a57f0c6398fcbbfd8933ab9fc2e193515c2583b54204b6e35f50ea9782"
+   }
+  ]
+ },
+ {
+  "title": "isla",
+  "raw": "{{=es=}}\n{{-phon-}}\n* IPA: /ˈisla/\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[islas]]''')\n# [[ellan]]",
+  "output": "__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /ˈisla/\n__NOEDITSECTION__\n===Ennymockle===\n'''isla''' ''bwo.'' (''ylrey'': '''[[islas]]''')\n# [[ellan]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "es",
+    "baseline": "d62d635772318a569fcad595b97fce45b48ce1013c7fd0d16064ec0ce2709bd4",
+    "target": true,
+    "key": "Spanish",
+    "expected": "88ba1e27b48180fac29760c4162fe7a06c62b11eff89b5376041ff79baf40eb1"
+   }
+  ]
+ },
+ {
+  "title": "museo",
+  "raw": "{{=gl=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[museos]]''')\n# [[thie tashtee]]\n\n{{=it=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[musei]]''')\n# [[thie tashtee]]\n\n{{=es=}}\n{{-phon-}}\n* IPA: /muˈseo/\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[museos]]''')\n# [[thie tashtee]]",
+  "output": "__NOEDITSECTION__[[Ronney:Galeeshish|*]][[Ronney:Galeeshish]]\n==Galeeshish==\n__NOEDITSECTION__\n===Ennymockle===\n'''museo''' ''fir.'' (''ylrey'': '''[[museos]]''')\n# [[thie tashtee]]\n\n__NOEDITSECTION__[[Category:Iddaalish]]\n==Iddaalish==\n__NOEDITSECTION__\n===Ennymockle===\n'''museo''' ''fir.'' (''ylrey'': '''[[musei]]''')\n# [[thie tashtee]]\n\n__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /muˈseo/\n__NOEDITSECTION__\n===Ennymockle===\n'''museo''' ''fir.'' (''ylrey'': '''[[museos]]''')\n# [[thie tashtee]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "es",
+    "baseline": "864db9d3907fa6007c055f87a20b861265824614df2cc8bede7d6a4db863036a",
+    "target": true,
+    "key": "Spanish",
+    "expected": "9cdf64af6771636dd95a7682ea3ca3d8b569e0a3c5d57f62773255c0c3bb24a6"
+   },
+   {
+    "code": "gl",
+    "baseline": "335cd810897a0b53f9fa1ed9600b9be04c75b69e66fc9ac07e850365bebfc48c",
+    "target": true,
+    "key": "Galician",
+    "expected": "3c0d5586a8ccf32b690fe9d969ca66d5c4122ce8c44e160ed71b0e2a02473761"
+   },
+   {
+    "code": "it",
+    "baseline": "f70cd01c2e1caab76386e29dc7d5ec681f6e9e54899b2a4a3334f59270a1f922",
+    "target": true,
+    "key": "Italian",
+    "expected": "bdef702f6cd30d0f7a54e66cbcff6603c281c4d27e2ead994d24399c6a153d35"
+   }
+  ]
+ },
+ {
+  "title": "huevo",
+  "raw": "{{=es=}}\n{{-phon-}}\n* IPA: /ˈwe.βo/\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[huevos]]''')\n# [[ooh]]",
+  "output": "__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /ˈwe.βo/\n__NOEDITSECTION__\n===Ennymockle===\n'''huevo''' ''fir.'' (''ylrey'': '''[[huevos]]''')\n# [[ooh]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "es",
+    "baseline": "6d2f357843d60f73f86035fa13d817ad8ebc3a44c0b65e216dd5947da588f01d",
+    "target": true,
+    "key": "Spanish",
+    "expected": "dff9e0733029d6401afa68edfdb4209992e839c7558a8329276fdff7c6d32ca8"
+   }
+  ]
+ },
+ {
+  "title": "tomate",
+  "raw": "{{=fr=}}\n{{-phon-}}\n* IPA: /tɔ.mat/\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[tomates]]''')\n# [[ooyl-ghraih]]\n\n{{=pt=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[tomates]]''')\n# [[ooyl-ghraih]]\n\n{{=es=}}\n{{-phon-}}\n* IPA: /toˈmate/\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[tomates]]''')\n# [[ooyl-ghraih]]",
+  "output": "__NOEDITSECTION__[[Category:Frangish]]\n==Frangish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /tɔ.mat/\n__NOEDITSECTION__\n===Ennymockle===\n'''tomate''' ''bwo.'' (''ylrey'': '''[[tomates]]''')\n# [[ooyl-ghraih]]\n\n__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Ennymockle===\n'''tomate''' ''fir.'' (''ylrey'': '''[[tomates]]''')\n# [[ooyl-ghraih]]\n\n__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /toˈmate/\n__NOEDITSECTION__\n===Ennymockle===\n'''tomate''' ''fir.'' (''ylrey'': '''[[tomates]]''')\n# [[ooyl-ghraih]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "es",
+    "baseline": "7aec9006cec63b1f6ad9fd2e40b1e8ed9a275d9d969212bf8776b5a9c370f559",
+    "target": true,
+    "key": "Spanish",
+    "expected": "34732ee167ff1bb2cb0c6121e914a00037f4f5058d2ede29e0da34efc95de7de"
+   },
+   {
+    "code": "fr",
+    "baseline": "2161f108c2048775216f2470227e7cca89451ac71cf37d4170c598028472a17e",
+    "target": true,
+    "key": "French",
+    "expected": "04de620cea85954293b11412f255e6f73357c8e276954e41359bc7cd929e90e4"
+   },
+   {
+    "code": "pt",
+    "baseline": "a3423211418848cc00abd76a18e5e0d3d2498daf773e24762c3f1ad8d6619bc7",
+    "target": true,
+    "key": "Portuguese",
+    "expected": "631d9cc57613f34aedb45a4bd49d4001a426afb6bb0d2396ff5fb5d66e791150"
+   }
+  ]
+ },
+ {
+  "title": "dedo",
+  "raw": "{{=pt=}}\n{{-phon-}}\n* IPA: /ˈde.du/\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[dedos]]''')\n# [[mair]]\n# [[mair choshey]]\n{{-syn-}}\n* ''(mair choshey)'' [[dedo do pé]]\n\n{{=es=}}\n{{-phon-}}\n* IPA: /ˈde.ðo/\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[dedos]]''')\n# [[mair]]\n# [[mair choshey]]\n{{-syn-}}\n* ''(mair choshey)'' [[dedo del pie]]",
+  "output": "__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /ˈde.du/\n__NOEDITSECTION__\n===Ennymockle===\n'''dedo''' ''fir.'' (''ylrey'': '''[[dedos]]''')\n# [[mair]]\n# [[mair choshey]]\n__NOEDITSECTION__\n====Co-Cheayllagh====\n* ''(mair choshey)'' [[dedo do pé]]\n\n__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /ˈde.ðo/\n__NOEDITSECTION__\n===Ennymockle===\n'''dedo''' ''fir.'' (''ylrey'': '''[[dedos]]''')\n# [[mair]]\n# [[mair choshey]]\n__NOEDITSECTION__\n====Co-Cheayllagh====\n* ''(mair choshey)'' [[dedo del pie]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "es",
+    "baseline": "27bbcdb342314b52694270234fe3122eeb3f20865a510bde1c90910965ced581",
+    "target": true,
+    "key": "Spanish",
+    "expected": "07e5fd383058271a94217b3818e34488a131e1bb02e7863ed0301762417acb39"
+   },
+   {
+    "code": "pt",
+    "baseline": "819f6d4d820718bceb90afcb2645e8af07a4e013175bec827f4888a67fd7f41e",
+    "target": true,
+    "key": "Portuguese",
+    "expected": "ff9242291d7c152da3855d5ddf6a7b3c33ed506df712eb7af414d2dfad3473c1"
+   }
+  ]
+ },
+ {
+  "title": "ojo",
+  "raw": "{{=es=}}\n{{-phon-}}\n* IPA: /ˈoxo/\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[ojos]]''')\n# [[sooill]]",
+  "output": "__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /ˈoxo/\n__NOEDITSECTION__\n===Ennymockle===\n'''ojo''' ''fir.'' (''ylrey'': '''[[ojos]]''')\n# [[sooill]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "es",
+    "baseline": "bddbc37b54ebee33656ebb5c4fb4d9aaf81385a6e490591898b9cdd660e5f18c",
+    "target": true,
+    "key": "Spanish",
+    "expected": "28c11e1f70fa9fe89135c9def09bee463583f919e9b5fa12596a68a96702db83"
+   }
+  ]
+ },
+ {
+  "title": "water",
+  "raw": "{{=af=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[waters]]''')\n# [[ushtey]]\n\n{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[waters]]''')\n# [[ushtey]]\n\n{{=nl=}}\n{{-noun-}}\n{{pn}} {{n}} ({{p}}: '''[[waters]]''' ny '''[[wateren]]''')\n# [[ushtey]]",
+  "output": "__NOEDITSECTION__[[Ronney:Affrickaanish]]\n==Affrickaanish==\n__NOEDITSECTION__\n===Ennymockle===\n'''water''' (''ylrey'': '''[[waters]]''')\n# [[ushtey]]\n\n__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''water''' (''ylrey'': '''[[waters]]''')\n# [[ushtey]]\n\n__NOEDITSECTION__[[Category:Ollanish]]\n==Ollanish==\n__NOEDITSECTION__\n===Ennymockle===\n'''water''' ''n'' (''ylrey'': '''[[waters]]''' ny '''[[wateren]]''')\n# [[ushtey]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "nl",
+    "baseline": "2778deaffaafefb1d38d0ff690eeb5bfeeb04efe3dc59ca91c3eee569bd875b6",
+    "target": false,
+    "key": "Dutch",
+    "expected": "2778deaffaafefb1d38d0ff690eeb5bfeeb04efe3dc59ca91c3eee569bd875b6"
+   },
+   {
+    "code": "af",
+    "baseline": "ba984b10a2ec6eb8961d5399348efae61d3c25a4ef39535b6bbca900aa9bf40d",
+    "target": true,
+    "key": "Afrikaans",
+    "expected": "293f67c72a5e773df7f650fd31c8ecfa0088ae6b5b0799064b78518d6fe096f1"
+   },
+   {
+    "code": "en",
+    "baseline": "1fecb9c5a290024b643725818ae83a56d14a4e9cd669c37d21c259513a13f648",
+    "target": true,
+    "key": "English",
+    "expected": "8c99b66bd71ea2d4a8ef494f5b211c1d9bfd28a4401f9d982a19d2a10e583c9a"
+   }
+  ]
+ },
+ {
+  "title": "sebon",
+  "raw": "{{=cy=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[sebonau]]''')\n# [[sheeabin]]\n\n{{=kw=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[sebonow]]''')\n# [[sheeabin]]",
+  "output": "__NOEDITSECTION__[[Category:Bretnish]]\n==Bretnish==\n__NOEDITSECTION__\n===Ennymockle===\n'''sebon''' ''fir.'' (''ylrey'': '''[[sebonau]]''')\n# [[sheeabin]]\n\n__NOEDITSECTION__[[Ronney:Cornish]]\n==Cornish==\n__NOEDITSECTION__\n===Ennymockle===\n'''sebon''' ''fir.'' (''ylrey'': '''[[sebonow]]''')\n# [[sheeabin]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "cy",
+    "baseline": "74464567c5d2effcc826832eebd2bcffc78d3bae56e971acbc4b43fd2a4f9d94",
+    "target": true,
+    "key": "Welsh",
+    "expected": "be19e560904fdff090603f4063df3d749bbc6c2e8352bbbe1ab8a3428563f725"
+   },
+   {
+    "code": "kw",
+    "baseline": "0f7f3740b15c2739b1c7a3e6a75e82424c5ad24f8b4b4d2a803b51160d8b971b",
+    "target": false,
+    "key": "Cornish",
+    "expected": "0f7f3740b15c2739b1c7a3e6a75e82424c5ad24f8b4b4d2a803b51160d8b971b"
+   }
+  ]
+ },
+ {
+  "title": "wall",
+  "raw": "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[walls]]''')\n# [[boalley]], [[voalley]]",
+  "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''wall''' (''ylrey'': '''[[walls]]''')\n# [[boalley]], [[voalley]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "en",
+    "baseline": "ef6f750a91ab3cd3075ceffde250ec24337b02b53d683d3e60e92d8ec8722b6a",
+    "target": true,
+    "key": "English",
+    "expected": "d8eeb1235a98a0a3fb60e81b69e1db1210bd26a2bc5cc81d02b0c73a6d225be1"
+   }
+  ]
+ },
+ {
+  "title": "ocell",
+  "raw": "{{=ca=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[ocells]]''')\n# [[ushag]], [[eean]]",
+  "output": "__NOEDITSECTION__[[Ronney:Cataloanish]]\n==Cataloanish==\n__NOEDITSECTION__\n===Ennymockle===\n'''ocell''' ''fir.'' (''ylrey'': '''[[ocells]]''')\n# [[ushag]], [[eean]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "ca",
+    "baseline": "166bb5aeee623c58a75ee9b0f3db7fa0cc9059f358336bf0f8e8bef49b29a154",
+    "target": true,
+    "key": "Catalan",
+    "expected": "39e170967746c2ce5623f4d67893128de94d29a24f5325d9c3ab56d258e12e31"
+   }
+  ]
+ },
+ {
+  "title": "finestra",
+  "raw": "{{=ca=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[finestres]]''')\n# [[uinnag]]\n\n{{=it=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[finestre]]''')\n# [[uinnag]]",
+  "output": "__NOEDITSECTION__[[Ronney:Cataloanish]]\n==Cataloanish==\n__NOEDITSECTION__\n===Ennymockle===\n'''finestra''' ''bwo.'' (''ylrey'': '''[[finestres]]''')\n# [[uinnag]]\n\n__NOEDITSECTION__[[Category:Iddaalish]]\n==Iddaalish==\n__NOEDITSECTION__\n===Ennymockle===\n'''finestra''' ''bwo.'' (''ylrey'': '''[[finestre]]''')\n# [[uinnag]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "ca",
+    "baseline": "6c461ec4f01e9daae8a2196e20054f01b3ef6a22a76c7f7cb3f15b63d03fbefb",
+    "target": true,
+    "key": "Catalan",
+    "expected": "47b0f84a46792f96f06eecde1182e5ed0174e5cc2d4fc5773a4ef895fcaca0b3"
+   },
+   {
+    "code": "it",
+    "baseline": "23d6524d87bb8b05d00822f19f9fe20263182f89553481a6d6ee372ec1b80d16",
+    "target": true,
+    "key": "Italian",
+    "expected": "79622b429f6058043f0b80df23d126c409be05f9064bb7436bcbfaca0b9ac537"
+   }
+  ]
+ },
+ {
+  "title": "bara",
+  "raw": "{{=cy=}}\n{{-noun-}}\n{{pn}} {{m}}\n# [[arran]]\n\n{{=br=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[baraoù]]''')\n# [[arran]]\n\n{{=kw=}}\n{{-noun-}}\n{{pn}} {{m}}\n# [[arran]]",
+  "output": "__NOEDITSECTION__[[Category:Bretnish]]\n==Bretnish==\n__NOEDITSECTION__\n===Ennymockle===\n'''bara''' ''fir.''\n# [[arran]]\n\n__NOEDITSECTION__[[Category:Britaanish]]\n==Britaanish==\n__NOEDITSECTION__\n===Ennymockle===\n'''bara''' ''fir.'' (''ylrey'': '''[[baraoù]]''')\n# [[arran]]\n\n__NOEDITSECTION__[[Ronney:Cornish]]\n==Cornish==\n__NOEDITSECTION__\n===Ennymockle===\n'''bara''' ''fir.''\n# [[arran]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "cy",
+    "baseline": "81b8cb00cb7ff348c08d6dae2dad5303ebef96da71f403a5dcf191453f53ad56",
+    "target": false,
+    "key": "Welsh",
+    "expected": "81b8cb00cb7ff348c08d6dae2dad5303ebef96da71f403a5dcf191453f53ad56"
+   },
+   {
+    "code": "br",
+    "baseline": "39698aa5366e282dc9aed5960993f23d1108cb1df31c16ce8d78a0735942fbbc",
+    "target": true,
+    "key": "Breton",
+    "expected": "f7a934ab6ad2af6a264e8660eaeece2484b17129b7dc007715ab40d9466388be"
+   },
+   {
+    "code": "kw",
+    "baseline": "c22263c2c9b96eea27ccbc073703fc594e0c84272339f6acb26a754adb67b0e3",
+    "target": false,
+    "key": "Cornish",
+    "expected": "c22263c2c9b96eea27ccbc073703fc594e0c84272339f6acb26a754adb67b0e3"
+   }
+  ]
+ },
+ {
+  "title": "beach",
+  "raw": "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[beaches]]''')\n# [[traie]]\n\n{{=ga=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[beacha]]''')\n# [[shellan]]",
+  "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''beach''' (''ylrey'': '''[[beaches]]''')\n# [[traie]]\n\n__NOEDITSECTION__[[Ronney:Yernish]]\n==Yernish==\n__NOEDITSECTION__\n===Ennymockle===\n'''beach''' ''bwo.'' (''ylrey'': '''[[beacha]]''')\n# [[shellan]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "en",
+    "baseline": "89da8b26115f751b0ce2046e245855cb96f7e5f3c6a1a96048103de8a9135020",
+    "target": true,
+    "key": "English",
+    "expected": "d44600d651e7dc1ffa9cbef2f2264e7721f64143a687378ec5b99c4331d69845"
+   },
+   {
+    "code": "ga",
+    "baseline": "e8e3ca1b86b1aeec688ec0ead1a7649322e131895a4c58cac1d871a581c23369",
+    "target": true,
+    "key": "Irish",
+    "expected": "d085b45c9ca482c8dc2c87f317e4cea3e81b35a4e27f4816df61ee50230b2cd1"
+   }
+  ]
+ },
+ {
+  "title": "dŵr",
+  "raw": "{{=cy=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[dyfroedd]]''')\n# [[ushtey]]\n{{-syn-}}\n* [[dwfr]]",
+  "output": "__NOEDITSECTION__[[Category:Bretnish]]\n==Bretnish==\n__NOEDITSECTION__\n===Ennymockle===\n'''dŵr''' ''fir.'' (''ylrey'': '''[[dyfroedd]]''')\n# [[ushtey]]\n__NOEDITSECTION__\n====Co-Cheayllagh====\n* [[dwfr]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "cy",
+    "baseline": "934ca75674b1b4e707ce434f820ef86de42c5d31e5b8f8e17c750ecfb11b0d9e",
+    "target": true,
+    "key": "Welsh",
+    "expected": "57dc1144de4116831032867ad80f9ee26a69e1bd73891a31fbeb22729abfbf99"
+   }
+  ]
+ },
+ {
+  "title": "cão",
+  "raw": "{{=pt=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[cãos]]''')\n# [[moddey]]\n=== Jeeagh er neesht ===\n* [[cachorro]]",
+  "output": "__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Ennymockle===\n'''cão''' ''fir.'' (''ylrey'': '''[[cãos]]''')\n# [[moddey]]\n=== Jeeagh er neesht ===\n* [[cachorro]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "pt",
+    "baseline": "2d64e5048e3f312aa6d29c267994ab103500e613cc51b3799f6c1638c5745329",
+    "target": true,
+    "key": "Portuguese",
+    "expected": "f315d0035df2f2effd11dd0db5367736fc540404ac84ea4f5355230f8861ea29"
+   }
+  ]
+ },
+ {
+  "title": "vaca",
+  "raw": "{{=ca=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[vaques]]''')\n# [[booa]]\n\n{{=pt=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[vacas]]''')\n# [[booa]]\n\n{{=es=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[vacas]]''')\n# [[booa]]",
+  "output": "__NOEDITSECTION__[[Ronney:Cataloanish]]\n==Cataloanish==\n__NOEDITSECTION__\n===Ennymockle===\n'''vaca''' ''bwo.'' (''ylrey'': '''[[vaques]]''')\n# [[booa]]\n\n__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Ennymockle===\n'''vaca''' ''bwo.'' (''ylrey'': '''[[vacas]]''')\n# [[booa]]\n\n__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Ennymockle===\n'''vaca''' ''bwo.'' (''ylrey'': '''[[vacas]]''')\n# [[booa]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "es",
+    "baseline": "f64788f32105913933124d6651e3689d0cb67c9074d519739a50e786b79c7dfa",
+    "target": true,
+    "key": "Spanish",
+    "expected": "099213691d22e3f93a161b440dc6ee7194b6b450239a98a901875a0877630018"
+   },
+   {
+    "code": "ca",
+    "baseline": "0be8391983d0cfcc7af57c4aad2121682c0833346ec9d22a7f909bb349b55716",
+    "target": true,
+    "key": "Catalan",
+    "expected": "0e7e0a59860d98d080a31d1e8161e735970afcac0cb707153f30bb5a66c89e3a"
+   },
+   {
+    "code": "pt",
+    "baseline": "389fd807735b123cdeaf86fd5497c762c29d63b194eb767eb2f83a84ab186e0b",
+    "target": true,
+    "key": "Portuguese",
+    "expected": "4e5a0f3a763cd352dec96c8212a42c01910be62bbb3f3d9e2178e99cdfc25f46"
+   }
+  ]
+ },
+ {
+  "title": "beer",
+  "raw": "{{=af=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[bere]]''')\n# [[maghouin]]\n\n{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[beers]]''')\n# [[lhune]]\n\n{{=nl=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[beren]]''')\n# [[maghouin]]\n# [[collagh muc]]",
+  "output": "__NOEDITSECTION__[[Ronney:Affrickaanish]]\n==Affrickaanish==\n__NOEDITSECTION__\n===Ennymockle===\n'''beer''' (''ylrey'': '''[[bere]]''')\n# [[maghouin]]\n\n__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''beer''' (''ylrey'': '''[[beers]]''')\n# [[lhune]]\n\n__NOEDITSECTION__[[Category:Ollanish]]\n==Ollanish==\n__NOEDITSECTION__\n===Ennymockle===\n'''beer''' ''fir.'' (''ylrey'': '''[[beren]]''')\n# [[maghouin]]\n# [[collagh muc]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "nl",
+    "baseline": "d83d3b61fe1ad2d9eb50361eaee8dd36818756085fc8b2177db30d0958f8984d",
+    "target": true,
+    "key": "Dutch",
+    "expected": "fa98e94bd96a7eb263661e6c940994e9ed178c3692ec97bfa01c41d626654b10"
+   },
+   {
+    "code": "af",
+    "baseline": "a23ed4550589c3a5427481b636920d3d84fb28a204a500d63172eb377a61165b",
+    "target": true,
+    "key": "Afrikaans",
+    "expected": "c267d0fe0a560ca008b324588179cf3a08d18f3eabe4d7ec906f1a5132b0bca0"
+   },
+   {
+    "code": "en",
+    "baseline": "388e6bf95979f1910c94deffe84271f6c82f2a31cf66ba14ac9c5ed39b324c10",
+    "target": true,
+    "key": "English",
+    "expected": "b97fc6fedb31291a470b8f2d5ba92cacf996699704a20a091d77740dba8b23b2"
+   }
+  ]
+ },
+ {
+  "title": "fruit",
+  "raw": "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[fruits]]''')\n# [[mess]]\n{{-verb-}}\n{{pn}}\n# [[ymmyrkey]] [[mess]]\n\n{{=ca=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[fruits]]''')\n# [[mess]]\n\n{{=fr=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[fruits]]''')\n# [[mess]]",
+  "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''fruit''' (''ylrey'': '''[[fruits]]''')\n# [[mess]]\n__NOEDITSECTION__\n===Breear===\n'''fruit'''\n# [[ymmyrkey]] [[mess]]\n\n__NOEDITSECTION__[[Ronney:Cataloanish]]\n==Cataloanish==\n__NOEDITSECTION__\n===Ennymockle===\n'''fruit''' ''fir.'' (''ylrey'': '''[[fruits]]''')\n# [[mess]]\n\n__NOEDITSECTION__[[Category:Frangish]]\n==Frangish==\n__NOEDITSECTION__\n===Ennymockle===\n'''fruit''' ''fir.'' (''ylrey'': '''[[fruits]]''')\n# [[mess]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "fr",
+    "baseline": "8897eeaa9fc6c666c891ee32463e7796b6c280ed63c086d27d52f35682e7deae",
+    "target": true,
+    "key": "French",
+    "expected": "bc81d4b94720631461197555ac12db1269369220b3261abf16166ebe66817a1c"
+   },
+   {
+    "code": "ca",
+    "baseline": "a32894bca1b69c842458ac14bfdcc30d24728fbb2e1b7834f2990ccbe3589637",
+    "target": true,
+    "key": "Catalan",
+    "expected": "4bc3b3b92393e7e139584018fc323b676ec92d037c953771a6c96896a4a42ab3"
+   },
+   {
+    "code": "en",
+    "baseline": "16190d49e610a11f8d543aa79848cd0338c9ebf573b36546b8f67907a182c733",
+    "target": true,
+    "key": "English",
+    "expected": "30be0730d215a4ac6b71bf00ac9f81aa86e9c0364ee15ef38719d24a2ff048a9"
+   }
+  ]
+ },
+ {
+  "title": "chocolate",
+  "raw": "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[chocolates]]''')\n# [[shocklaid]]\n\n{{=pt=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[chocolates]]''')\n# [[shocklaid]]\n\n{{=es=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[chocolates]]''')\n# [[shocklaid]]",
+  "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''chocolate''' (''ylrey'': '''[[chocolates]]''')\n# [[shocklaid]]\n\n__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Ennymockle===\n'''chocolate''' ''fir.'' (''ylrey'': '''[[chocolates]]''')\n# [[shocklaid]]\n\n__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Ennymockle===\n'''chocolate''' ''fir.'' (''ylrey'': '''[[chocolates]]''')\n# [[shocklaid]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "es",
+    "baseline": "a7b3acea732a6f76e1b9294aa050110612487f3668a8861b3fe9d380ea568d61",
+    "target": true,
+    "key": "Spanish",
+    "expected": "65e447ef4bd1d85cf92ff2666c9bc3b0584d8cc520f5d702ff8f5b3092101d7e"
+   },
+   {
+    "code": "pt",
+    "baseline": "640a33d5e78a925616a64215abb1cc89fcee92ba7641dd3c304ba7e405e14442",
+    "target": true,
+    "key": "Portuguese",
+    "expected": "f25f96af5d4ab07f72a1e9714797aa1d3f5278dae3592633dae10028169e3405"
+   },
+   {
+    "code": "en",
+    "baseline": "9d4d5adfdac63be2317e925686fea4d7db642785254cb36b9a7bcecf7f10259a",
+    "target": true,
+    "key": "English",
+    "expected": "4e3a9d61aeb905a956dbb6ab086c8c47eae27ae2f72e613b47cdfa9979d0a663"
+   }
+  ]
+ },
+ {
+  "title": "ull",
+  "raw": ":''Jeeagh er neesht:'' '''[[úll]]'''\n{{=ca=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[ulls]]''')\n# [[sooill]]",
+  "output": ":''Jeeagh er neesht:'' '''[[úll]]'''\n__NOEDITSECTION__[[Ronney:Cataloanish]]\n==Cataloanish==\n__NOEDITSECTION__\n===Ennymockle===\n'''ull''' ''fir.'' (''ylrey'': '''[[ulls]]''')\n# [[sooill]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "ca",
+    "baseline": "b74e2e84798ae2171ff690c0534baa2e3fe455d243d00556a755753e1913fdea",
+    "target": true,
+    "key": "Catalan",
+    "expected": "d2c883adbc80998bff9d02ea89142c041aa08dedcbc999310fe4ca1770047833"
+   }
+  ]
+ },
+ {
+  "title": "boca",
+  "raw": "{{=ca=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[boques]]''')\n# [[beeal]]\n\n{{=gl=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[bocas]]''')\n# [[beeal]]\n\n{{=pt=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[bocas]]''')\n# [[beeal]]\n\n{{=es=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[bocas]]''')\n# [[beeal]]",
+  "output": "__NOEDITSECTION__[[Ronney:Cataloanish]]\n==Cataloanish==\n__NOEDITSECTION__\n===Ennymockle===\n'''boca''' ''bwo.'' (''ylrey'': '''[[boques]]''')\n# [[beeal]]\n\n__NOEDITSECTION__[[Ronney:Galeeshish|*]][[Ronney:Galeeshish]]\n==Galeeshish==\n__NOEDITSECTION__\n===Ennymockle===\n'''boca''' ''bwo.'' (''ylrey'': '''[[bocas]]''')\n# [[beeal]]\n\n__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Ennymockle===\n'''boca''' ''bwo.'' (''ylrey'': '''[[bocas]]''')\n# [[beeal]]\n\n__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Ennymockle===\n'''boca''' ''bwo.'' (''ylrey'': '''[[bocas]]''')\n# [[beeal]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "es",
+    "baseline": "4bbb6051d3462c9a8984af66e132236c2d25557bf4f709dfbf4a4de31eb554e0",
+    "target": true,
+    "key": "Spanish",
+    "expected": "f3f3b7e5bafec29f1871583074835f72214c0858480ced34d09520c2ebcf6314"
+   },
+   {
+    "code": "ca",
+    "baseline": "f568595a412b51205aedc4b36f562144b683d187279cbc1bed784ef98ecfdb49",
+    "target": true,
+    "key": "Catalan",
+    "expected": "473cecbf28229803264e454839f4f5fe6405267c08bb838f98257727d019fc89"
+   },
+   {
+    "code": "gl",
+    "baseline": "a20af2ebf28b5965043134f386d0e0a09406ada8376d4af443cf72f7b85b4a71",
+    "target": true,
+    "key": "Galician",
+    "expected": "de9cf7096966da3595608eae4c85501ce6310a57208bfa934caef913dd3eaf32"
+   },
+   {
+    "code": "pt",
+    "baseline": "90294aaecf550447f18ee0f9fb8034bb5cd66cad83bb8ad5d7b7259459c5f32b",
+    "target": true,
+    "key": "Portuguese",
+    "expected": "9f07c5f735932f43a2ea5f1a183e67ec26301a1b9b8c4e22e91f2a429c737243"
+   }
+  ]
+ },
+ {
+  "title": "burro",
+  "raw": "{{=it=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[burri]]''')\n# [[eeym]]\n\n{{=pt=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[burros]]'''; {{f}}: '''[[burra]]''', {{p}}: '''[[burras]]''')\n# [[assyl]]\n\n{{=es=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[burros]]'''; {{f}}: '''[[burra]]''', {{p}}: '''[[burras]]''')\n# [[assyl]]",
+  "output": "__NOEDITSECTION__[[Category:Iddaalish]]\n==Iddaalish==\n__NOEDITSECTION__\n===Ennymockle===\n'''burro''' ''fir.'' (''ylrey'': '''[[burri]]''')\n# [[eeym]]\n\n__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Ennymockle===\n'''burro''' ''fir.'' (''ylrey'': '''[[burros]]'''; ''bwo.'': '''[[burra]]''', ''ylrey'': '''[[burras]]''')\n# [[assyl]]\n\n__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Ennymockle===\n'''burro''' ''fir.'' (''ylrey'': '''[[burros]]'''; ''bwo.'': '''[[burra]]''', ''ylrey'': '''[[burras]]''')\n# [[assyl]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "es",
+    "baseline": "a37520b5a6e31bfe54783ca40d9fcc43f394877ba77771160eb0e40f22ae8fd4",
+    "target": false,
+    "key": "Spanish",
+    "expected": "a37520b5a6e31bfe54783ca40d9fcc43f394877ba77771160eb0e40f22ae8fd4"
+   },
+   {
+    "code": "pt",
+    "baseline": "b77eef07799d052812aa7d5e00668ae085de038bb9850f24866b5907a0bd042e",
+    "target": false,
+    "key": "Portuguese",
+    "expected": "b77eef07799d052812aa7d5e00668ae085de038bb9850f24866b5907a0bd042e"
+   },
+   {
+    "code": "it",
+    "baseline": "410c001cd6ea452e60bdf917ed55c39c99b0758c748b05f70c14f049565526f8",
+    "target": true,
+    "key": "Italian",
+    "expected": "8ef15c7eacc780f91b5100097642f127b571b740affbe56872c2d6aa3bd42d00"
+   }
+  ]
+ },
+ {
+  "title": "duck",
+  "raw": "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[ducks]]''')\n# [[thunnag]], [[laagh]]",
+  "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''duck''' (''ylrey'': '''[[ducks]]''')\n# [[thunnag]], [[laagh]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "en",
+    "baseline": "11b9148c77841656d567bb3a33ada0589a30da96d38434585b5af3d47062433a",
+    "target": true,
+    "key": "English",
+    "expected": "5c44c8c9eb1494173d4a9ba659ccf67318246884b48efaf2ff0399b3cdef7877"
+   }
+  ]
+ },
+ {
+  "title": "road",
+  "raw": "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[roads]]''')\n# [[raad]], [[bayr]]",
+  "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''road''' (''ylrey'': '''[[roads]]''')\n# [[raad]], [[bayr]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "en",
+    "baseline": "21c8c9d27f48720170a4bd47a9600b7511c9a0a1d7682a27bd4722bc05051716",
+    "target": true,
+    "key": "English",
+    "expected": "2a5e76cfbb2205ac16b29ef5e0d3feff088bedff3baeec24375a0968b473ebda"
+   }
+  ]
+ },
+ {
+  "title": "egg",
+  "raw": "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[eggs]]''')\n# [[ooh]]\n\n{{=is=}}\n{{-noun-}}\n{{pn}} {{n}}\n# [[ooh]]\n\n{{=no=}}\n{{-noun-}}\n{{pn}} {{n}}\n# [[ooh]]",
+  "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''egg''' (''ylrey'': '''[[eggs]]''')\n# [[ooh]]\n\n__NOEDITSECTION__[[Category:Eeslynnish]]\n==Eeslynnish==\n__NOEDITSECTION__\n===Ennymockle===\n'''egg''' ''n''\n# [[ooh]]\n\n__NOEDITSECTION__[[Category:Norlynnish]]\n==Norlynnish==\n__NOEDITSECTION__\n===Ennymockle===\n'''egg''' ''n''\n# [[ooh]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "is",
+    "baseline": "d46a32e5c96ad889b5f78bedda4a5f650199563427e283366c2cf7ab7288c9b5",
+    "target": false,
+    "key": "Icelandic",
+    "expected": "d46a32e5c96ad889b5f78bedda4a5f650199563427e283366c2cf7ab7288c9b5"
+   },
+   {
+    "code": "no",
+    "baseline": "e1520639e0a7f236f0354d266052cf410283dcac4d38aedaaa8a765e543250b1",
+    "target": false,
+    "key": "Norwegian",
+    "expected": "e1520639e0a7f236f0354d266052cf410283dcac4d38aedaaa8a765e543250b1"
+   },
+   {
+    "code": "en",
+    "baseline": "83b9b9d87f644a96beb77318b201097c816c0a879de5f4e560462fb98525a934",
+    "target": true,
+    "key": "English",
+    "expected": "d916ed4255af23be648ee7598695cc2ebf47563a3e1e53db95538508ed981ff4"
+   }
+  ]
+ },
+ {
+  "title": "table",
+  "raw": "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[tables]]''')\n# [[boayrd]]\n# [[taabyl]]\n\n{{=fr=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[tables]]''')\n# [[boayrd]]\n# [[taabyl]]",
+  "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''table''' (''ylrey'': '''[[tables]]''')\n# [[boayrd]]\n# [[taabyl]]\n\n__NOEDITSECTION__[[Category:Frangish]]\n==Frangish==\n__NOEDITSECTION__\n===Ennymockle===\n'''table''' ''bwo.'' (''ylrey'': '''[[tables]]''')\n# [[boayrd]]\n# [[taabyl]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "fr",
+    "baseline": "a6e6fac1e67101a784f178556ba0f627ba89a7b79f031984e66653b4a90887f6",
+    "target": true,
+    "key": "French",
+    "expected": "468231bee642f38d4bb136c36bbffa4e800a2d3e0374cbd3fe12c4511ed4c523"
+   },
+   {
+    "code": "en",
+    "baseline": "00491d85523df89542cdddc9cf3ce27991955d79b9bf5ea5b44ef81ae4a5c0ab",
+    "target": true,
+    "key": "English",
+    "expected": "e07fe26a2942f483fcd43d3beb6e0687758a351e06af1237b469466e2c0345ef"
+   }
+  ]
+ },
+ {
+  "title": "vino",
+  "raw": ":''Jeeagh er neesht:'' '''[[viño]]'''\n{{=eo=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[vinoj]]''')\n# [[feeyn]]\n\n{{=it=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[vini]]''')\n# [[feeyn]]\n\n{{=es=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[vinos]]''')\n# [[feeyn]]",
+  "output": ":''Jeeagh er neesht:'' '''[[viño]]'''\n__NOEDITSECTION__[[Category:Esperanto]]\n==Esperanto==\n__NOEDITSECTION__\n===Ennymockle===\n'''vino''' (''ylrey'': '''[[vinoj]]''')\n# [[feeyn]]\n\n__NOEDITSECTION__[[Category:Iddaalish]]\n==Iddaalish==\n__NOEDITSECTION__\n===Ennymockle===\n'''vino''' ''fir.'' (''ylrey'': '''[[vini]]''')\n# [[feeyn]]\n\n__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Ennymockle===\n'''vino''' ''fir.'' (''ylrey'': '''[[vinos]]''')\n# [[feeyn]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "",
+    "baseline": "351c30f5ea1db56d450f805c22735f7f495fdaf41289a02ad2fc9c3bd145f411",
+    "target": false,
+    "key": "Unclassified",
+    "expected": "351c30f5ea1db56d450f805c22735f7f495fdaf41289a02ad2fc9c3bd145f411"
+   },
+   {
+    "code": "es",
+    "baseline": "96e16166efd6c4bfe4d443a15c1d4b7ed94335f3206345fdb09132486731b2fa",
+    "target": true,
+    "key": "Spanish",
+    "expected": "596cf9c6c6c873a256d167a22ec8b50deb83c03d6724c316ab4b8b44471c3d21"
+   },
+   {
+    "code": "eo",
+    "baseline": "372635de4cf634d3e8e92518ef4fa688355fbe01e2ade9193c17807349103220",
+    "target": false,
+    "key": "Esperanto",
+    "expected": "372635de4cf634d3e8e92518ef4fa688355fbe01e2ade9193c17807349103220"
+   },
+   {
+    "code": "it",
+    "baseline": "7a198e01121f8bebfa62ceb0f1d0909158de19660d927e4f247c885ef049eadf",
+    "target": true,
+    "key": "Italian",
+    "expected": "1c57488c2827ead305645486757881d3ee3e0463727bf7090039d0eb9764376c"
+   }
+  ]
+ },
+ {
+  "title": "lago",
+  "raw": "{{=eo=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[lagoj]]''')\n# [[logh]]\n\n{{=it=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[laghi]]''')\n# [[logh]]\n\n{{=pt=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[lagos]]''')\n# [[logh]]\n\n{{=es=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[lagos]]''')\n# [[logh]]",
+  "output": "__NOEDITSECTION__[[Category:Esperanto]]\n==Esperanto==\n__NOEDITSECTION__\n===Ennymockle===\n'''lago''' (''ylrey'': '''[[lagoj]]''')\n# [[logh]]\n\n__NOEDITSECTION__[[Category:Iddaalish]]\n==Iddaalish==\n__NOEDITSECTION__\n===Ennymockle===\n'''lago''' ''fir.'' (''ylrey'': '''[[laghi]]''')\n# [[logh]]\n\n__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Ennymockle===\n'''lago''' ''fir.'' (''ylrey'': '''[[lagos]]''')\n# [[logh]]\n\n__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Ennymockle===\n'''lago''' ''fir.'' (''ylrey'': '''[[lagos]]''')\n# [[logh]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "es",
+    "baseline": "46c758ae422b90cace45b5d0ed077ce30affeaa88b7aa7ea7500ecc021179687",
+    "target": true,
+    "key": "Spanish",
+    "expected": "d42018b64b9a847ffd350e95cf5576fcc8e9c5bb27f761a0b98774491d67dee3"
+   },
+   {
+    "code": "eo",
+    "baseline": "2519169b6c5e5d3f352f772b3bb0e5647dfb70d9f32cafaf9557a8b4d814c653",
+    "target": false,
+    "key": "Esperanto",
+    "expected": "2519169b6c5e5d3f352f772b3bb0e5647dfb70d9f32cafaf9557a8b4d814c653"
+   },
+   {
+    "code": "pt",
+    "baseline": "77e662cb2447acc2b41e4cfd0655d2e80af82cee44f1e7fcede6c2c361d71111",
+    "target": true,
+    "key": "Portuguese",
+    "expected": "18f0134fc7febcfb7eb06af78b736f6845097ca432b7557c9689db1a244124de"
+   },
+   {
+    "code": "it",
+    "baseline": "3b1dac24a04a608ab98458525318d295aaebfb125f61a1e37e1745f31ca25370",
+    "target": true,
+    "key": "Italian",
+    "expected": "538ccba65e2f4da80573220b00b2dd38224d92b7709b44de7ad9fcddea1e4ac3"
+   }
+  ]
+ },
+ {
+  "title": "ovo",
+  "raw": "{{=eo=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[ovoj]]''')\n# [[ooh]]\n\n{{=pt=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[ovos]]''')\n# [[ooh]]",
+  "output": "__NOEDITSECTION__[[Category:Esperanto]]\n==Esperanto==\n__NOEDITSECTION__\n===Ennymockle===\n'''ovo''' (''ylrey'': '''[[ovoj]]''')\n# [[ooh]]\n\n__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Ennymockle===\n'''ovo''' ''fir.'' (''ylrey'': '''[[ovos]]''')\n# [[ooh]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "eo",
+    "baseline": "5bee53cd26c9427eb2ab7e11caf2e33eec53d30aa885e63fd30ece983e6004a7",
+    "target": false,
+    "key": "Esperanto",
+    "expected": "5bee53cd26c9427eb2ab7e11caf2e33eec53d30aa885e63fd30ece983e6004a7"
+   },
+   {
+    "code": "pt",
+    "baseline": "2be90050b377483207926980e8fb7923fbbc1139efd71e1aa53dfda11c83eeb1",
+    "target": true,
+    "key": "Portuguese",
+    "expected": "56918983bcaf993b4c2febfbb187d8365bde0965b3706ab58bfbf7a6ba2b8dad"
+   }
+  ]
+ },
+ {
+  "title": "mano",
+  "raw": "{{=eo=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[manoj]]''')\n# [[laue]]\n\n{{=it=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[mani]]''')\n# [[laue]]\n\n{{=es=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[manos]]''')\n# [[laue]]",
+  "output": "__NOEDITSECTION__[[Category:Esperanto]]\n==Esperanto==\n__NOEDITSECTION__\n===Ennymockle===\n'''mano''' (''ylrey'': '''[[manoj]]''')\n# [[laue]]\n\n__NOEDITSECTION__[[Category:Iddaalish]]\n==Iddaalish==\n__NOEDITSECTION__\n===Ennymockle===\n'''mano''' ''bwo.'' (''ylrey'': '''[[mani]]''')\n# [[laue]]\n\n__NOEDITSECTION__[[Ronney:Spaainish]]\n==Spaainish==\n__NOEDITSECTION__\n===Ennymockle===\n'''mano''' ''bwo.'' (''ylrey'': '''[[manos]]''')\n# [[laue]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "es",
+    "baseline": "d53ea19532adc5b1bad91752b0d2712825785cf4f6207c83fd71e18ac72160e7",
+    "target": true,
+    "key": "Spanish",
+    "expected": "50ab87f50e3b55d6294402727608094c0e9d236f5778c2c8675746881923f4b9"
+   },
+   {
+    "code": "eo",
+    "baseline": "17ed01467a06d92518178b8efa6c2e702c14d2e2b8004bd231dfc1524bc73eb6",
+    "target": false,
+    "key": "Esperanto",
+    "expected": "17ed01467a06d92518178b8efa6c2e702c14d2e2b8004bd231dfc1524bc73eb6"
+   },
+   {
+    "code": "it",
+    "baseline": "592492d3928591f6dfd27b66faa62f705f220b9df5faf5df96a1734295c5b81c",
+    "target": true,
+    "key": "Italian",
+    "expected": "57f622a4e32c7df7361e947bab60342c75b7ffd40cac29ba1729e285fbfe971b"
+   }
+  ]
+ },
+ {
+  "title": "bed",
+  "raw": "{{=af=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[beddens]]''')\n# [[lhiabbee]]\n\n{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[beds]]''')\n# [[lhiabbee]]\n\n{{=br=}}\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[bedoù]]''')\n# [[seihll]]\n\n{{=nl=}}\n{{-noun-}}\n{{pn}} {{n}} ({{p}}: '''[[bedden]]''')\n# [[lhiabbee]]",
+  "output": "__NOEDITSECTION__[[Ronney:Affrickaanish]]\n==Affrickaanish==\n__NOEDITSECTION__\n===Ennymockle===\n'''bed''' (''ylrey'': '''[[beddens]]''')\n# [[lhiabbee]]\n\n__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''bed''' (''ylrey'': '''[[beds]]''')\n# [[lhiabbee]]\n\n__NOEDITSECTION__[[Category:Britaanish]]\n==Britaanish==\n__NOEDITSECTION__\n===Ennymockle===\n'''bed''' ''fir.'' (''ylrey'': '''[[bedoù]]''')\n# [[seihll]]\n\n__NOEDITSECTION__[[Category:Ollanish]]\n==Ollanish==\n__NOEDITSECTION__\n===Ennymockle===\n'''bed''' ''n'' (''ylrey'': '''[[bedden]]''')\n# [[lhiabbee]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "nl",
+    "baseline": "3db8e74a017f705901761ff7bd52f9d77f0ef94e908bbcdf060957f70dc8495f",
+    "target": false,
+    "key": "Dutch",
+    "expected": "3db8e74a017f705901761ff7bd52f9d77f0ef94e908bbcdf060957f70dc8495f"
+   },
+   {
+    "code": "af",
+    "baseline": "c6372114cb3855e24a4cf0807558df07c80fec918cd7a0b347bec81b016ed394",
+    "target": true,
+    "key": "Afrikaans",
+    "expected": "69419f22cc8d7c3d59d0b464466b910a5951823344059f827aee63b19580b0d5"
+   },
+   {
+    "code": "en",
+    "baseline": "759838e4536bf7ecd0dce3b4583dd59d0437c6e63d7ca5b8277a446fd6985c53",
+    "target": true,
+    "key": "English",
+    "expected": "be25cad06274d272cc0967f9109aa1aa34af90752558941480359e133367fb74"
+   },
+   {
+    "code": "br",
+    "baseline": "8078f7664dc639aedca0a7a6d512eb8204cd6aa9214ced0c5e06cc41d77ff568",
+    "target": true,
+    "key": "Breton",
+    "expected": "6f1f7c0600ff7ebb555f492268dee34249d204dd7cd91a7b0c05cab4e7b655f8"
+   }
+  ]
+ },
+ {
+  "title": "snow",
+  "raw": "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[snows]]''')\n# [[sniaghtey]]\n{{-verb-}}\n{{pn}}\n# [[ceau]] [[sniaghtey]]",
+  "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''snow''' (''ylrey'': '''[[snows]]''')\n# [[sniaghtey]]\n__NOEDITSECTION__\n===Breear===\n'''snow'''\n# [[ceau]] [[sniaghtey]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "en",
+    "baseline": "9960fc87f44320b71e45b7807408c1a2bd51fe32f07fe58edbd55e28a0dce928",
+    "target": true,
+    "key": "English",
+    "expected": "29b8c972ef921df4a90da7c9dabcac1372d8cabca7990a3970ceab8afcf8ab96"
+   }
+  ]
+ },
+ {
+  "title": "rain",
+  "raw": "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[rains]]''')\n# [[fliaghey]]\n{{-verb-}}\n{{pn}}\n# [[ceau]] [[fliaghey]]",
+  "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''rain''' (''ylrey'': '''[[rains]]''')\n# [[fliaghey]]\n__NOEDITSECTION__\n===Breear===\n'''rain'''\n# [[ceau]] [[fliaghey]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "en",
+    "baseline": "ddd6e7c13be4cb46948fb847194ffd4c71545ec76e0051ece73a4ac5bbbee6a0",
+    "target": true,
+    "key": "English",
+    "expected": "6ca8ee2c1d439522cc22fb3bd8ac6f0304d51aeba246107f56d90a0a469265fd"
+   }
+  ]
+ },
+ {
+  "title": "school",
+  "raw": "{{=en=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[schools]]''')\n# [[scoill]]\n\n{{=nl=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[scholen]]''')\n# [[scoill]]",
+  "output": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Ennymockle===\n'''school''' (''ylrey'': '''[[schools]]''')\n# [[scoill]]\n\n__NOEDITSECTION__[[Category:Ollanish]]\n==Ollanish==\n__NOEDITSECTION__\n===Ennymockle===\n'''school''' ''bwo.'' (''ylrey'': '''[[scholen]]''')\n# [[scoill]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "nl",
+    "baseline": "5f72917490db58d2f368afa4dfba0bde9a4139ffd8fd3599bec9b20305121a59",
+    "target": true,
+    "key": "Dutch",
+    "expected": "ad06629cd7152c8223d7f1f75d5e52bd6be450f5bd69135d3b56354cf4599b71"
+   },
+   {
+    "code": "en",
+    "baseline": "3fad5fb236fd1502122f46cd459d3d8009e3b1334253a358befff73da4fe7f63",
+    "target": true,
+    "key": "English",
+    "expected": "d97a64eb4e89e7376dfb8a65d16d7fb102309e265f9dc59d81aab7edd5e307d8"
+   }
+  ]
+ },
+ {
+  "title": "pes",
+  "raw": "{{=cs=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[psi]]''')\n# [[moddey]]\n\n{{=sk=}}\n{{-noun-}}\n{{pn}} ({{p}}: '''[[psi]]''')\n# [[moddey]]",
+  "output": "__NOEDITSECTION__[[Category:Sheckish]]\n==Sheckish==\n__NOEDITSECTION__\n===Ennymockle===\n'''pes''' (''ylrey'': '''[[psi]]''')\n# [[moddey]]\n\n__NOEDITSECTION__[[Category:Slovackish]]\n==Slovackish==\n__NOEDITSECTION__\n===Ennymockle===\n'''pes''' (''ylrey'': '''[[psi]]''')\n# [[moddey]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "cs",
+    "baseline": "c919338b7c3fbfdcbe33afc3908906b2ea02801b6285f4bf86eb6b8358954ae4",
+    "target": true,
+    "key": "Czech",
+    "expected": "036f86e2c1fc066dfaacec2c6f3969d9560567d7f9a6936ed55bc75201b14a9f"
+   },
+   {
+    "code": "sk",
+    "baseline": "eaec36378f13a22401830e098b9367d819151edd04e7737467df29e5287a5cbc",
+    "target": true,
+    "key": "Slovak",
+    "expected": "a109665df6f1aac699a74c0e112f6cc6d456bf1e609cc4c044cec5c8bb589bc3"
+   }
+  ]
+ },
+ {
+  "title": "cerveja",
+  "raw": "{{=pt=}}\n{{-phon-}}\n* IPA: /seʁˈve.ʒɐ/ (Yn Vrasseel) ny /sɨɾ.ˈvɐj.ʒɐ/ (Yn Phortiugal)\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[cervezas]]''')\n# [[lhune]]",
+  "output": "__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /seʁˈve.ʒɐ/ (Yn Vrasseel) ny /sɨɾ.ˈvɐj.ʒɐ/ (Yn Phortiugal)\n__NOEDITSECTION__\n===Ennymockle===\n'''cerveja''' ''bwo.'' (''ylrey'': '''[[cervezas]]''')\n# [[lhune]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "pt",
+    "baseline": "da1f483d322ab1bbb44ae2963a2713470b9f2819acd6a8c6467a6f70b29082a2",
+    "target": true,
+    "key": "Portuguese",
+    "expected": "7e9167e49e16a3c1ae699939946c8b47b425b7ce12fa947fab94f81f863e8788"
+   }
+  ]
+ },
+ {
+  "title": "história",
+  "raw": "{{=pt=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[histórias]]''')\n# [[shennaghys]]\n# [[skeeal]]",
+  "output": "__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Ennymockle===\n'''história''' ''bwo.'' (''ylrey'': '''[[histórias]]''')\n# [[shennaghys]]\n# [[skeeal]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "pt",
+    "baseline": "c6cb36ffa85e75057b5cd015494157ff6f14ae4137f6c520f376c6dabbd35ecb",
+    "target": true,
+    "key": "Portuguese",
+    "expected": "fcb771a79dc88b8d931148a70df68380ae62e763681e84ef25fdf3f60e841ac3"
+   }
+  ]
+ },
+ {
+  "title": "ilha",
+  "raw": "{{=pt=}}\n{{-phon-}}\n* IPA: /ˈi.ʎɐ/\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[ilhas]]''')\n# [[ellan]]",
+  "output": "__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /ˈi.ʎɐ/\n__NOEDITSECTION__\n===Ennymockle===\n'''ilha''' ''bwo.'' (''ylrey'': '''[[ilhas]]''')\n# [[ellan]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "pt",
+    "baseline": "32c94beff592a12b34698604c8c4606e46e0dabf73e86a464a2b812301260081",
+    "target": true,
+    "key": "Portuguese",
+    "expected": "1771514907956e13d68593b620f9e9e98636b11e3e84350ce789b76cca20c7ed"
+   }
+  ]
+ },
+ {
+  "title": "manteiga",
+  "raw": "{{=pt=}}\n{{-phon-}}\n* IPA: /mɐ̃ˈte(j).ɡɐ/ \n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[manteigas]]''')\n# [[eeym]]",
+  "output": "__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /mɐ̃ˈte(j).ɡɐ/ \n__NOEDITSECTION__\n===Ennymockle===\n'''manteiga''' ''bwo.'' (''ylrey'': '''[[manteigas]]''')\n# [[eeym]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "pt",
+    "baseline": "4d479505e7a28c4f12800673137d9c62c1876a2ae0f5fc81122c8d3e10dcf954",
+    "target": true,
+    "key": "Portuguese",
+    "expected": "c68f6b942cd3ff4cbe2262aeaddf9cdf738458cfda8e29bf216b07f09bca68a6"
+   }
+  ]
+ },
+ {
+  "title": "maçã",
+  "raw": "{{=pt=}}\n{{-phon-}}\n* IPA: /maˈsɐ̃/\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[maçãs]]''')\n# [[ooyl]]",
+  "output": "__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /maˈsɐ̃/\n__NOEDITSECTION__\n===Ennymockle===\n'''maçã''' ''bwo.'' (''ylrey'': '''[[maçãs]]''')\n# [[ooyl]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "pt",
+    "baseline": "86f47a57e308101e8872ba69f785d045254bb0c13636f6d0d9728aa87ce20381",
+    "target": true,
+    "key": "Portuguese",
+    "expected": "b181714d9c440a51c29173012cbcc81c63352ff68abc4a02d20c6cc0cc10efac"
+   }
+  ]
+ },
+ {
+  "title": "museu",
+  "raw": "{{=pt=}}\n{{-phon-}}\n* IPA: /muˈzew/\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[museus]]''')\n# [[thie tashtee]]",
+  "output": "__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /muˈzew/\n__NOEDITSECTION__\n===Ennymockle===\n'''museu''' ''fir.'' (''ylrey'': '''[[museus]]''')\n# [[thie tashtee]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "pt",
+    "baseline": "89afa92573093f65b5cc9de7325e7ee26c6640d8e95724195d14a1a8279af6f7",
+    "target": true,
+    "key": "Portuguese",
+    "expected": "15d1f92ec82de824f45ea5dea8cd9c6ff0ea654d6ed714b14c9c6c60113b321e"
+   }
+  ]
+ },
+ {
+  "title": "olho",
+  "raw": "{{=pt=}}\n{{-phon-}}\n* IPA: /ˈo.ʎu/\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[olhos]]''')\n# [[sooill]]",
+  "output": "__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /ˈo.ʎu/\n__NOEDITSECTION__\n===Ennymockle===\n'''olho''' ''fir.'' (''ylrey'': '''[[olhos]]''')\n# [[sooill]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "pt",
+    "baseline": "91859859a35f143687f82c3cd620a291387502ad66af9e80ef1c325a0435aa15",
+    "target": true,
+    "key": "Portuguese",
+    "expected": "aa76baa308c12ebcf1b04b0db63c80fae76d5ca3cc322272f6e4d01979f2a548"
+   }
+  ]
+ },
+ {
+  "title": "osso",
+  "raw": "{{=pt=}}\n{{-phon-}}\n* IPA: /ˈo.su/\n{{-noun-}}\n{{pn}} {{m}} ({{p}}: '''[[ossos]]''')\n# [[maghouin]]",
+  "output": "__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /ˈo.su/\n__NOEDITSECTION__\n===Ennymockle===\n'''osso''' ''fir.'' (''ylrey'': '''[[ossos]]''')\n# [[maghouin]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "pt",
+    "baseline": "d9d141f5520b71889837a007a9700c3c160a889a0e75ec06c997fe6b295489ed",
+    "target": true,
+    "key": "Portuguese",
+    "expected": "c41d560f61aa8ef6a4027bd0a2445b6f1debfc30d07e2c7df3e1028548d879db"
+   }
+  ]
+ },
+ {
+  "title": "cadeira",
+  "raw": "{{=pt=}}\n{{-phon-}}\n* IPA: /kaˈde(j).ɾɐ/\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[cadeiras]]''')\n# [[caair]]",
+  "output": "__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /kaˈde(j).ɾɐ/\n__NOEDITSECTION__\n===Ennymockle===\n'''cadeira''' ''bwo.'' (''ylrey'': '''[[cadeiras]]''')\n# [[caair]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "pt",
+    "baseline": "c5334afce36ffebacac1d31964c59aa3849c41b501c68a9c9eeb2787ca470d2e",
+    "target": true,
+    "key": "Portuguese",
+    "expected": "6a7720a0e97c95363da67c3402167912a20fb9a6ed7b13bfbea50ee64341a95f"
+   }
+  ]
+ },
+ {
+  "title": "cenoura",
+  "raw": "{{=pt=}}\n{{-phon-}}\n* IPA: /seˈno(w).ɾɐ/\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[cenoura]]''')\n# [[carradje]]",
+  "output": "__NOEDITSECTION__[[Ronney:Portiugish]]\n==Portiugish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /seˈno(w).ɾɐ/\n__NOEDITSECTION__\n===Ennymockle===\n'''cenoura''' ''bwo.'' (''ylrey'': '''[[cenoura]]''')\n# [[carradje]]",
+  "missing": null,
+  "records": [
+   {
+    "code": "pt",
+    "baseline": "0d6a10e10e71f568769b4269124a3587f34c5765f1d4e76fb542e9c9d0f97e6b",
+    "target": true,
+    "key": "Portuguese",
+    "expected": "24ce25366de17c65415d4a8d0f62d7dea92e7e79d8d6c947adc739063e0b42db"
+   }
+  ]
+ },
+ {
+  "title": "émeraude",
+  "raw": "{{wikipedia|lang=fr}}\n{{=fr=}}\n{{-phon-}}\n* IPA: /ɛm.ʁod/\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''[[émeraudes]]''')\n# [[smaragaid]]",
+  "output": "<div class=\"sister-wikipedia\"><div class=\"sister-project\"><div class=\"noprint\" style=\"clear: right; border: solid #aaa 1px; margin: 0 0 1em 1em; font-size: 90%; background: #f9f9f9; width: 250px; padding: 4px; spacing: 0px; text-align: left; float: right;\">\n<div style=\"float: left;\">[[Image:Wikipedia-logo-v2-gv.png|50px|none| ]]</div>\n<div style=\"margin-left: 60px;\">'''[[:Clowan:language]]''' Ta art ec y [[Wikipedia]] er:\n<div style=\"margin-left: 10px;\">'''''[[w:fr:Émeraude|Émeraude]]'''''</div>\n</div>\n</div>\n</div></div>\n__NOEDITSECTION__[[Category:Frangish]]\n==Frangish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /ɛm.ʁod/\n__NOEDITSECTION__\n===Ennymockle===\n'''émeraude''' ''bwo.'' (''ylrey'': '''[[émeraudes]]''')\n# [[smaragaid]]",
+  "missing": "{\"schema\":\"wikidict.missing-dependency-phase.v1\",\"output_sha256\":\"a1ae5a650182a3eb045237bfb431d77a963ecb547428aad90d2b2b8f1b9f77e2\",\"display_title_sha256\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"occurrences\":[{\"id\":1,\"title\":\"Clowan:language\"}],\"output\":{\"ranges\":[{\"start\":372,\"end\":392,\"occurrence\":1}],\"unknown\":true},\"display_title\":{\"ranges\":[],\"unknown\":false}}",
+  "records": [
+   {
+    "code": "fr",
+    "baseline": "3a2cac2727ea42ffc8367cf471dfea250dfd293595fabc55efd98ec2065e73e4",
+    "target": false,
+    "key": "French",
+    "expected": "3a2cac2727ea42ffc8367cf471dfea250dfd293595fabc55efd98ec2065e73e4"
+   }
+  ]
+ },
+ {
+  "title": "outobiografie",
+  "raw": "{{wikipedia|lang=af}}\n{{=af=}}\n{{-phon-}}\n* IPA: /.../\n{{-noun-}}\n{{pn}} ({{p}}: '''[[outobiografieë]]''')\n# [[hene-veashnys]]",
+  "output": "<div class=\"sister-wikipedia\"><div class=\"sister-project\"><div class=\"noprint\" style=\"clear: right; border: solid #aaa 1px; margin: 0 0 1em 1em; font-size: 90%; background: #f9f9f9; width: 250px; padding: 4px; spacing: 0px; text-align: left; float: right;\">\n<div style=\"float: left;\">[[Image:Wikipedia-logo-v2-gv.png|50px|none| ]]</div>\n<div style=\"margin-left: 60px;\">'''[[:Clowan:language]]''' Ta art ec y [[Wikipedia]] er:\n<div style=\"margin-left: 10px;\">'''''[[w:af:Outobiografie|Outobiografie]]'''''</div>\n</div>\n</div>\n</div></div>\n__NOEDITSECTION__[[Ronney:Affrickaanish]]\n==Affrickaanish==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /.../\n__NOEDITSECTION__\n===Ennymockle===\n'''outobiografie''' (''ylrey'': '''[[outobiografieë]]''')\n# [[hene-veashnys]]",
+  "missing": "{\"schema\":\"wikidict.missing-dependency-phase.v1\",\"output_sha256\":\"8084e5825b073fb5294b4d438f1b75c8972eccb0414d299df99c0b5b6dec32b3\",\"display_title_sha256\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"occurrences\":[{\"id\":1,\"title\":\"Clowan:language\"}],\"output\":{\"ranges\":[{\"start\":372,\"end\":392,\"occurrence\":1}],\"unknown\":true},\"display_title\":{\"ranges\":[],\"unknown\":false}}",
+  "records": [
+   {
+    "code": "af",
+    "baseline": "4ec06090c9531906499cfff1efaf870267972bfc35531908d60a019ac78e96a1",
+    "target": false,
+    "key": "Afrikaans",
+    "expected": "4ec06090c9531906499cfff1efaf870267972bfc35531908d60a019ac78e96a1"
+   }
+  ]
+ }
+]
