@@ -697,6 +697,118 @@ pub fn observeWelshCornishNouns(a: std.mem.Allocator, title: []const u8, raw: []
     return a.dupe(Located, &roles);
 }
 
+// A masculine Cornish noun and a sibling verb share one rendered language root.
+// The noun is already classified. Only the verb needs a located POS proof.
+pub const CornishNounVerb = struct {
+    noun_sense: []const u8,
+    verb_sense: []const u8,
+
+    pub fn parse(raw: []const u8) ?CornishNounVerb {
+        var rest = raw;
+        if (!consume(&rest, "{{=kw=}}\n{{-noun-}}\n{{pn}} {{m}}\n")) return null;
+        const lf = std.mem.indexOfScalar(u8, rest, '\n') orelse return null;
+        const noun_sense = rest[0..lf];
+        _ = manxLinkField(noun_sense, "# [[", "]]") orelse return null;
+        rest = rest[lf..];
+        if (!consume(&rest, "\n{{-verb-}}\n{{pn}}\n# ")) return null;
+        var links = std.mem.splitScalar(u8, rest, ' ');
+        for (0..3) |_| _ = manxLinkField(links.next() orelse return null, "[[", "]]") orelse return null;
+        if (links.next() != null) return null;
+        return .{ .noun_sense = noun_sense, .verb_sense = rest };
+    }
+
+    pub fn observe(self: CornishNounVerb, a: std.mem.Allocator, title: []const u8, returned: anytype,
+        prepared: anytype, scope: anytype) ![]const Located
+    {
+        if (!observedPage(returned, prepared, scope) or manxLinkField(title, "", "") == null) return &.{};
+        const category = "__NOEDITSECTION__[[Ronney:Cornish]]\n";
+        const root = "==Cornish==\n__NOEDITSECTION__\n";
+        const noun = "===Ennymockle===";
+        const verb = "===Breear===";
+        const page = prepared.bytes;
+        var rest = page;
+        if (!consume(&rest, category ++ root ++ noun ++ "\n'''") or !consume(&rest, title) or
+            !consume(&rest, "''' ''fir.''\n") or !consume(&rest, self.noun_sense) or
+            !consume(&rest, "\n__NOEDITSECTION__\n")) return &.{};
+        const child = page.len - rest.len;
+        if (!consume(&rest, verb ++ "\n'''") or !consume(&rest, title) or !consume(&rest, "'''\n# ") or
+            !std.mem.eql(u8, rest, self.verb_sense) or
+            !std.mem.eql(usize, scope.page_wiki_openings, &.{category.len}) or
+            !std.mem.eql(usize, scope.page_wiki_all_openings, &.{ category.len, category.len + root.len, child })) return &.{};
+        return a.dupe(Located, &.{.{
+            .language = .kw, .part = .verb, .parent = category.len,
+            .start = child, .end = child + verb.len, .required_copy_end = page.len,
+        }});
+    }
+};
+
+test "Cornish sibling verb requires a complete observed and copied owner" {
+    const raw = "{{=kw=}}\n{{-noun-}}\n{{pn}} {{m}}\n# [[a]]\n{{-verb-}}\n{{pn}}\n# [[b]] [[a]] [[c]]";
+    const page = "__NOEDITSECTION__[[Ronney:Cornish]]\n==Cornish==\n__NOEDITSECTION__\n===Ennymockle===\n'''t''' ''fir.''\n# [[a]]\n__NOEDITSECTION__\n===Breear===\n'''t'''\n# [[b]] [[a]] [[c]]";
+    const Text = struct {
+        bytes: []const u8, unknown: bool = false, lost_missing_range: bool = false,
+        ranges: []const u8 = "", literal_curly_ranges: []const u8 = "",
+        generated_links: []const u8 = "", generated_source: ?[]const u8 = null,
+    };
+    const Scope = struct {
+        page_html_source: ?[]const u8, page_wiki_scope_complete: bool = true,
+        page_wiki_openings: []const usize, page_wiki_all_openings: []const usize,
+    };
+    const pair = CornishNounVerb.parse(raw).?;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = std.mem.indexOf(u8, page, "==Cornish==").?;
+    const noun = std.mem.indexOf(u8, page, "===Ennymockle===").?;
+    const child = std.mem.indexOf(u8, page, "===Breear===").?;
+    const text = Text{ .bytes = page };
+    const scope = Scope{ .page_html_source = page, .page_wiki_openings = &.{root},
+        .page_wiki_all_openings = &.{ root, noun, child } };
+    const titles = try pair.observe(a, "t", text, text, scope);
+    try std.testing.expectEqual(@as(usize, 1), titles.len);
+    try std.testing.expectEqual(Part.verb, titles[0].part.?);
+    try std.testing.expectEqual(root, titles[0].parent);
+    try std.testing.expectEqual(child, titles[0].start);
+    try std.testing.expectEqual(page.len, titles[0].required_copy_end.?);
+    for ([_]Text{
+        .{ .bytes = page, .unknown = true }, .{ .bytes = page, .lost_missing_range = true },
+        .{ .bytes = page, .ranges = "x" }, .{ .bytes = page, .literal_curly_ranges = "x" },
+        .{ .bytes = page, .generated_links = "x" }, .{ .bytes = page, .generated_source = page },
+    }) |tainted| {
+        try std.testing.expect((try pair.observe(a, "t", tainted, text, scope)).len == 0);
+        try std.testing.expect((try pair.observe(a, "t", text, tainted, scope)).len == 0);
+    }
+    var changed = scope;
+    changed.page_html_source = try a.dupe(u8, page);
+    try std.testing.expect((try pair.observe(a, "t", text, text, changed)).len == 0);
+    changed = scope;
+    changed.page_wiki_scope_complete = false;
+    try std.testing.expect((try pair.observe(a, "t", text, text, changed)).len == 0);
+    changed = scope;
+    changed.page_wiki_all_openings = &.{ root, child };
+    try std.testing.expect((try pair.observe(a, "t", text, text, changed)).len == 0);
+    changed = scope;
+    changed.page_wiki_openings = &.{ root, child };
+    try std.testing.expect((try pair.observe(a, "t", text, text, changed)).len == 0);
+
+    const Copy = struct { page_start: usize, owner_start: usize, len: usize };
+    const full = Copy{ .page_start = root, .owner_start = 0, .len = page.len - root };
+    const local = Text{ .bytes = page[root..] };
+    const owned = try project(a, titles, "kw", "Cornish", page, local, &[_]Copy{full});
+    try std.testing.expectEqual(@as(usize, 1), owned.len);
+    try std.testing.expectEqual(Part.verb, owned[0].part);
+    try std.testing.expectEqual(child - root + 3, owned[0].child_title);
+    const wrong: []u8 = try a.dupe(u8, page[root..]);
+    wrong[wrong.len - 1] = '!';
+    for ([_]Text{ .{ .bytes = wrong }, .{ .bytes = local.bytes, .ranges = "x" } }) |bad|
+        try std.testing.expect((try project(a, titles, "kw", "Cornish", page, bad, &[_]Copy{full})).len == 0);
+    try std.testing.expect((try project(a, titles, "cy", "Welsh", page, local, &[_]Copy{full})).len == 0);
+    try std.testing.expect((try project(a, titles, "kw", "Cornish", page, local, &[_]Copy{ full, full })).len == 0);
+    var short = full;
+    short.len -= 1;
+    try std.testing.expect((try project(a, titles, "kw", "Cornish", page, local, &[_]Copy{short})).len == 0);
+}
+
 pub const ZazaNounForm = enum { bare, masculine, masculine_plural, feminine_plural_phonetic };
 
 pub const ZazaNoun = struct {

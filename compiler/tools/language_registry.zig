@@ -122,6 +122,7 @@ pub const Registry = struct {
     source_snapshot_sha256: ?[32]u8 = null,
     manx_zaza_namespaces: [4]?[32]u8 = @splat(null),
     manx_polish_place_namespace: ?[32]u8 = null,
+    manx_cornish_verb_namespace: ?[32]u8 = null,
     manx_breton_noun_namespace: ?[32]u8 = null,
     manx_heading_namespace: ?[32]u8 = null,
     manx_vietnamese_noun_namespace: ?[32]u8 = null,

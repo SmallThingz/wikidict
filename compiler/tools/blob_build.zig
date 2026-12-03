@@ -3448,10 +3448,16 @@ const ManxRedirectDeclaration = struct {
     code: []const u8, label: []const u8, page: u64, revision: u64, providers: []const ManxProvider,
 };
 const manx_redirect_english_noun = manx_english_linked_noun_providers[0..1].* ++ manx_english_linked_noun_providers[2..].*;
-const manx_redirect_welsh_cornish = manx_welsh_linked_noun_common ++ [_]ManxProvider{
-    manx_linked_noun_genders[1], // f
+const manx_cornish_banner = [_]ManxProvider{
     .{ .name = "=kw=", .page = 2031, .revision = 5803, .sha256 = "df68246788be015aafac025453f5ca9d2505a0d9121b216de577f27e5b411fe6" },
     .{ .name = "kw", .page = 1995, .revision = 4739, .sha256 = "c3c9fc93634625301110aba2d2b9f3bb3669c6867a1c8a5a76f90430389368ff" },
+};
+const manx_redirect_welsh_cornish = manx_welsh_linked_noun_common ++ [_]ManxProvider{
+    manx_linked_noun_genders[1], // f
+} ++ manx_cornish_banner;
+const manx_cornish_verb_providers = manx_cornish_banner ++ manx_linked_noun_common[0..2].* ++ [_]ManxProvider{
+    manx_linked_noun_genders[0], // m
+    .{ .name = "-verb-", .page = 2062, .revision = 6661, .sha256 = "fd863590b2609c1990986d7608129383042184f5c65648f4ec2b69f0608d79d7" },
 };
 const manx_redirect_declarations = [_]ManxRedirectDeclaration{
     .{ .name = "-en-", .target = "=en=", .call = "{{-en-}}", .declaration = "{{=en=}}", .code = "en",
@@ -3733,6 +3739,8 @@ fn loadSourceEquivalentLanguageTemplatesWithRows(io: std.Io, a: std.mem.Allocato
         namespaces.source_sha256 else null;
     registry.manx_polish_place_namespace = if (try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names, &manx_polish_place_providers))
         namespaces.source_sha256 else null;
+    registry.manx_cornish_verb_namespace = if (try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names,
+        &manx_cornish_verb_providers)) namespaces.source_sha256 else null;
     registry.manx_breton_noun_namespace = if (try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names, &manx_breton_noun_providers)) namespaces.source_sha256 else null;
     try ItalianInlineLanguageRoles.install(a, view, root, namespaces, registry, rows.items, &names);
     try installManxStaticSupport(a, view, root, namespaces, registry, rows.items, &names);
@@ -3776,6 +3784,10 @@ fn languageCodes(registry: *const language_registry.Registry, namespaces: ?*cons
         .manx_polish_place_namespace = if (registry.manx_polish_place_namespace != null and
             !registry.isLanguageBoundary("Polynnish") and registry.sourceBannerLiteralCodeNameCompatible("pl", "Polynnish"))
             registry.manx_polish_place_namespace else null,
+        .manx_cornish_verb_namespace = if (registry.manx_cornish_verb_namespace != null and
+            !registry.isLanguageBoundary("kw") and !registry.isLanguageBoundary("=kw=") and !registry.isLanguageBoundary("Cornish") and
+            registry.sourceBannerLiteralCodeNameCompatible("kw", "=kw=") and registry.sourceBannerLiteralCodeNameCompatible("kw", "Cornish"))
+            registry.manx_cornish_verb_namespace else null,
         .manx_breton_noun_namespace = if (registry.manx_breton_noun_namespace != null and registry.source_snapshot_sha256 != null and
             !registry.isLanguageBoundary("Britaanish") and registry.sourceBannerLiteralCodeNameCompatible("br", "Britaanish"))
             registry.manx_breton_noun_namespace else null,
@@ -82524,6 +82536,187 @@ const ManxTamilNounTest = struct {
         }
     }
 };
+
+const ManxCornishVerbTest = struct {
+    const P = ManxPreparedPageTest;
+    const F = ManxBitwTest;
+    const fixtures = "testdata/gv-cornish-verb/";
+    const raw = @embedFile(fixtures ++ "sugra.raw");
+    const reply = @embedFile(fixtures ++ "sugra.expanded");
+
+    fn providers(a: std.mem.Allocator) ![]F.Row {
+        return std.json.parseFromSliceLeaky([]F.Row, a, @embedFile(fixtures ++ "providers.json"), .{});
+    }
+
+    fn without(codes: P.B.LanguageCodes) P.B.LanguageCodes {
+        var off = codes;
+        off.manx_cornish_verb_namespace = null;
+        return off;
+    }
+
+    fn refused(a: std.mem.Allocator, codes: P.B.LanguageCodes, title: []const u8,
+        authored: []const u8, returned: []const u8, metadata: ?[]const u8) !void
+    {
+        const off = try P.compilePage(a, without(codes), title, authored, returned, null, null, metadata);
+        const on = try P.compilePage(a, codes, title, authored, returned, null, null, metadata);
+        try std.testing.expectEqualDeep(off.records.items, on.records.items);
+        try std.testing.expectEqualDeep(off.fallbacks, on.fallbacks);
+        try std.testing.expectEqualDeep(off.extra_reasons, on.extra_reasons);
+    }
+};
+
+test "dated Manx sugra adds the sibling Cornish verb to the sealed noun and complete Stored body" {
+    const T = ManxCornishVerbTest;
+    const P = T.P;
+    const F = T.F;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try F.install(a, root, try T.providers(a));
+    var ns = try namespace_registry.Registry.init(a, F.ns_source);
+    defer ns.deinit();
+    var switches = try namespace_registry.behavior_switches.Registry.init(a, F.switches, ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256);
+    defer switches.deinit();
+    var reg = try loadLanguageRegistry(std.testing.io, a, root, &ns);
+    defer reg.deinit();
+    var codes = languageCodes(&reg, &ns);
+    codes.behavior_switches = &switches;
+    try std.testing.expectEqual(ns.source_sha256, codes.manx_cornish_verb_namespace.?);
+
+    const before = try P.compilePage(a, T.without(codes), "sugra", T.raw, T.reply, null, null, null);
+    const after = try P.compilePage(a, codes, "sugra", T.raw, T.reply, null, null, null);
+    try std.testing.expectEqual(@as(usize, 1), before.records.items.len);
+    try std.testing.expectEqual(@as(usize, 1), after.records.items.len);
+    try std.testing.expectEqualDeep(before.fallbacks, after.fallbacks);
+    try std.testing.expectEqualDeep(before.extra_reasons, after.extra_reasons);
+    const old = before.records.items[0];
+    const new = after.records.items[0];
+    try std.testing.expectEqualStrings(old.language_code, new.language_code);
+    for ([_]P.B.PreparedPage.Record{ old, new }) |record| {
+        try std.testing.expectEqual(.language, record.kind);
+        try std.testing.expectEqualStrings("sugra", record.title);
+        try std.testing.expectEqualStrings("Cornish", record.key);
+        const code = if (record.language_code.len != 0) record.language_code else
+            (reg.resolve(record.key) orelse return error.MissingCornishMember).code;
+        try std.testing.expectEqualStrings("kw", code);
+    }
+    const prior_hex = @embedFile(T.fixtures ++ "sealed.hex");
+    const sealed = try std.fmt.hexToBytes(try a.alloc(u8, prior_hex.len / 2), prior_hex);
+    try std.testing.expectEqualSlices(u8, sealed, old.payload);
+    const owner = encoder.blob_format.LanguageMetadata{ .heading = "Cornish", .code = "kw" };
+    var expected = try P.C.decodeAlloc(a, sealed, "sugra", .language, owner);
+    try std.testing.expectEqual(@as(usize, 1), expected.entry.organization.lexemes.len);
+    const noun = expected.entry.organization.lexemes[0];
+    try std.testing.expectEqualStrings("Noun", noun.kind);
+    try std.testing.expectEqual(@as(usize, 1), noun.section);
+    try std.testing.expectEqualSlices(usize, &.{ 0, 2 }, expected.entry.organization.other_sections);
+    const lexemes = [_]P.T.Lexeme{ noun, .{ .language = "Cornish", .kind = "Verb", .section = 2,
+        .introduction = &.{0}, .definitions = &.{.{ .block = 1 }} } };
+    expected.entry.organization = .{ .lexemes = &lexemes, .other_sections = &.{0} };
+    try std.testing.expectEqualSlices(u8, try P.C.encodeAlloc(a, expected), new.payload);
+    const stored = try P.C.decodeAlloc(a, new.payload, "sugra", .language, owner);
+    try std.testing.expectEqualDeep(expected, stored);
+    const targets = [_][]const u8{ "shugyr", "cur", "shugyr", "er" };
+    var seen: usize = 0;
+    for (stored.entry.sections) |section| for (section.blocks) |block| for (block.spans) |span| {
+        if (span.kind != .link) continue;
+        try std.testing.expect(seen < targets.len);
+        try std.testing.expectEqualStrings(targets[seen], span.text);
+        try std.testing.expectEqualStrings(targets[seen], span.target);
+        seen += 1;
+    };
+    try std.testing.expectEqual(targets.len, seen);
+
+    try T.refused(a, codes, "different", T.raw, T.reply, null);
+    try T.refused(a, codes, "sugra", T.reply, T.reply, null);
+    try T.refused(a, codes, "sugra", T.raw ++ "\n", T.reply, null);
+    try T.refused(a, codes, "sugra", T.raw, T.reply ++ "\n", null);
+    for ([_][2][]const u8{
+        .{ "{{=kw=}}", "{{=cy=}}" }, .{ "{{-noun-}}", "{{-verb-}}" }, .{ "{{m}}", "{{f}}" },
+        .{ "{{-verb-}}", "===Breear===" }, .{ "[[er]]", "[[x|er]]" },
+    }) |edit| {
+        const changed = try std.mem.replaceOwned(u8, a, T.raw, edit[0], edit[1]);
+        try std.testing.expect(!std.mem.eql(u8, changed, T.raw));
+        try T.refused(a, codes, "sugra", changed, T.reply, null);
+    }
+    for ([_][2][]const u8{
+        .{ "Ronney:", "Category:" }, .{ "==Cornish==", "==Welsh==" }, .{ "Ennymockle", "Breear" },
+        .{ "Breear", "Ennymockle" }, .{ "fir.", "bwo." }, .{ "[[shugyr]]", "[[sookyr]]" },
+        .{ "[[cur]]", "[[er]]" }, .{ "[[er]]", "[[cur]]" },
+    }) |edit| {
+        const changed = try std.mem.replaceOwned(u8, a, T.reply, edit[0], edit[1]);
+        try std.testing.expect(!std.mem.eql(u8, changed, T.reply));
+        try T.refused(a, codes, "sugra", T.raw, changed, null);
+    }
+    const Missing = @import("missing_dependency");
+    const marked = try Missing.encode(a, .{ .bytes = T.reply, .ranges = &.{.{ .start = 0, .end = 1, .occurrence = 1 }} },
+        .{ .bytes = "" }, &.{.{ .id = 1, .title = "Clowan:-verb-" }});
+    try T.refused(a, codes, "sugra", T.raw, T.reply, marked);
+    var stale = codes;
+    stale.behavior_switches = null;
+    try T.refused(a, stale, "sugra", T.raw, T.reply, null);
+    try reg.addLocalAlias("=kw=", "cy");
+    const conflicting = languageCodes(&reg, &ns);
+    try std.testing.expect(conflicting.manx_cornish_verb_namespace == null);
+}
+
+test "dated Manx sugra requires all six indexed Cornish providers with exact revision and body" {
+    const T = ManxCornishVerbTest;
+    const F = T.F;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespace_registry.Registry.init(a, F.ns_source);
+    defer ns.deinit();
+    var switches = try namespace_registry.behavior_switches.Registry.init(a, F.switches, ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256);
+    defer switches.deinit();
+    const roles = try T.providers(a);
+    try std.testing.expectEqual(@as(usize, 6), roles.len);
+    for (roles, 0..) |_, selected| {
+        for (0..3) |variation| {
+            var scratch = std.heap.ArenaAllocator.init(std.testing.allocator);
+            defer scratch.deinit();
+            const s = scratch.allocator();
+            var rows: std.ArrayList(F.Row) = .empty;
+            for (roles, 0..) |original, i| {
+                var row = original;
+                if (i == selected) switch (variation) {
+                    0 => continue,
+                    1 => {
+                        const bytes = try s.dupe(u8, row.encoded);
+                        bytes[0] = '!';
+                        row.encoded = bytes;
+                    },
+                    2 => {
+                        const original_ids = try std.fmt.allocPrint(s, "\t{d}\t{d}\t", .{ row.page, row.revision });
+                        row.revision += 1;
+                        const stale_ids = try std.fmt.allocPrint(s, "\t{d}\t{d}\t", .{ row.page, row.revision });
+                        row.line = try std.mem.replaceOwned(u8, s, row.line, original_ids, stale_ids);
+                        try std.testing.expect(!std.mem.eql(u8, original.line, row.line));
+                    },
+                    else => unreachable,
+                };
+                try rows.append(s, row);
+            }
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const root = try std.fmt.allocPrint(s, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+            try F.install(s, root, rows.items);
+            var reg = try loadLanguageRegistry(std.testing.io, s, root, &ns);
+            defer reg.deinit();
+            var codes = languageCodes(&reg, &ns);
+            codes.behavior_switches = &switches;
+            try std.testing.expect(codes.manx_cornish_verb_namespace == null);
+            const page = try T.P.compilePage(s, codes, "sugra", T.raw, T.reply, null, null, null);
+            try std.testing.expectEqual(@as(usize, 1), page.records.items.len);
+            const value = try T.P.stored(s, page.records.items[0]);
+            for (value.entry.organization.lexemes) |pos| try std.testing.expect(!std.mem.eql(u8, pos.kind, "Verb"));
+        }
+    }
+}
 
 const ManxZazaTest = struct {
     const P = ManxPreparedPageTest;
