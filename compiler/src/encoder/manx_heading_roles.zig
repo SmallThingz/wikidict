@@ -809,6 +809,154 @@ test "Cornish sibling verb requires a complete observed and copied owner" {
     try std.testing.expect((try project(a, titles, "kw", "Cornish", page, local, &[_]Copy{short})).len == 0);
 }
 
+/// Each banner bit represents both the indexed declaration and its dated name provider.
+pub const VerbRole = enum {
+    en, cy, nl, ca, fr, pt, es, noun, verb, phon, pn, p, m, en_regular, cy_regular,
+
+    pub fn bit(self: VerbRole) u16 {
+        return @as(u16, 1) << @intCast(@intFromEnum(self));
+    }
+    pub fn allows(self: VerbRole, mask: u16) bool {
+        return mask & self.bit() != 0;
+    }
+    pub fn language(self: VerbRole) ?Language {
+        return switch (self) {
+            .en, .cy, .nl, .ca, .fr, .pt, .es => std.meta.stringToEnum(Language, @tagName(self)),
+            else => null,
+        };
+    }
+};
+
+// Compare one exact raw/returned owner at a time. A peer's ending or an
+// identically spelled heading in a different owner cannot complete this proof.
+const VerbRegion = struct {
+    raw: []const u8,
+    output: []const u8,
+    page: []const u8,
+    all: *[]const usize,
+    roles: u16,
+    title: []const u8,
+
+    fn both(self: *VerbRegion, raw: []const u8, rendered: []const u8) bool {
+        return consume(&self.raw, raw) and consume(&self.output, rendered);
+    }
+    fn at(self: VerbRegion) usize {
+        return @intFromPtr(self.output.ptr) - @intFromPtr(self.page.ptr);
+    }
+    fn opening(self: *VerbRegion) bool {
+        if (self.all.*.len == 0 or self.all.*[0] != self.at()) return false;
+        self.all.* = self.all.*[1..];
+        return true;
+    }
+    fn heading(self: *VerbRegion, role: VerbRole, call: []const u8, label: []const u8) bool {
+        return role.allows(self.roles) and self.both(call, "__NOEDITSECTION__\n") and
+            self.opening() and consume(&self.output, label);
+    }
+    fn pn(self: *VerbRegion) bool {
+        return VerbRole.pn.allows(self.roles) and self.both("{{pn}}", "'''") and
+            consume(&self.output, self.title) and consume(&self.output, "'''");
+    }
+    fn nounHead(self: *VerbRegion) bool {
+        if (!self.pn() or !VerbRole.p.allows(self.roles)) return false;
+        if (std.mem.startsWith(u8, self.raw, " {{m}}") and
+            (!VerbRole.m.allows(self.roles) or !self.both(" {{m}}", " ''fir.''"))) return false;
+        if (std.mem.startsWith(u8, self.raw, " {{-cyregpl-}}") or std.mem.startsWith(u8, self.raw, " {{-enregpl-}}"))
+            return self.regularPlural();
+        if (!self.both(" ({{p}}: '''[[", " (''ylrey'': '''[[")) return false;
+        const end = std.mem.indexOf(u8, self.raw, "]]''')\n") orelse return false;
+        const spelling = manxLinkField(self.raw[0..end], "", "") orelse return false;
+        return self.both(spelling, spelling) and self.both("]]''')", "]]''')");
+    }
+    fn regularPlural(self: *VerbRegion) bool {
+        const welsh = std.mem.startsWith(u8, self.raw, " {{-cyregpl-}}");
+        const role: VerbRole = if (welsh) .cy_regular else .en_regular;
+        return role.allows(self.roles) and self.both(if (welsh) " {{-cyregpl-}}" else " {{-enregpl-}}", " (''ylrey'': '''") and
+            consume(&self.output, self.title) and consume(&self.output, if (welsh) "au''')" else "s''')");
+    }
+    fn verbHead(self: *VerbRegion) bool {
+        if (std.mem.startsWith(u8, self.raw, "'''to ")) {
+            return self.both("'''to ", "'''to ") and self.both(self.title, self.title) and self.both("'''", "'''");
+        }
+        if (std.mem.startsWith(u8, self.raw, "'''to''' ") and !self.both("'''to''' ", "'''to''' ")) return false;
+        return self.pn();
+    }
+    fn senses(self: *VerbRegion, allow_qualifier: bool) bool {
+        var count: usize = 0;
+        while (std.mem.startsWith(u8, self.raw, "\n# ")) {
+            const end = std.mem.indexOfScalarPos(u8, self.raw, 1, '\n') orelse self.raw.len;
+            const literal = self.raw[0..end];
+            var rest = literal[3..];
+            if (allow_qualifier and consume(&rest, "(''")) {
+                const close = std.mem.indexOf(u8, rest, "'') ") orelse return false;
+                _ = manxLinkField(rest[0..close], "", "") orelse return false;
+                rest = rest[close + 4 ..];
+            }
+            while (true) {
+                if (!consume(&rest, "[[")) return false;
+                const close = std.mem.indexOf(u8, rest, "]]") orelse return false;
+                _ = manxLinkField(rest[0..close], "", "") orelse return false;
+                rest = rest[close + 2 ..];
+                if (rest.len == 0) break;
+                if (!consume(&rest, ", ") and !consume(&rest, " ")) return false;
+            }
+            if (!self.both(literal, literal)) return false;
+            count += 1;
+        }
+        return count != 0;
+    }
+};
+
+pub fn observeTerminalVerbs(a: std.mem.Allocator, mask: u16, title: []const u8, original: []const u8,
+    returned: anytype, prepared: anytype, scope: anytype, authored: anytype, rendered: anytype) ![]const Located
+{
+    if (!observedPage(returned, prepared, scope) or manxLinkField(title, "", "") == null or
+        authored.len != rendered.len or scope.page_wiki_openings.len != authored.len) return &.{};
+    var originals = std.mem.splitSequence(u8, original, "\n\n");
+    var regions = std.mem.splitSequence(u8, prepared.bytes, "\n\n");
+    var all = scope.page_wiki_all_openings;
+    var seen: std.EnumSet(VerbRole) = .empty;
+    var found: std.ArrayList(Located) = .empty;
+    defer found.deinit(a);
+    for (authored, rendered, scope.page_wiki_openings) |src, dst, root| {
+        const chunk = originals.next() orelse return &.{};
+        const paragraph = regions.next() orelse return &.{};
+        const banner = std.meta.stringToEnum(VerbRole, src.heading) orelse return &.{};
+        const lang = banner.language() orelse return &.{};
+        if (!banner.allows(mask) or seen.contains(banner) or chunk.ptr != src.source.ptr or
+            !std.mem.eql(u8, dst.heading, lang.label())) return &.{};
+        seen.insert(banner);
+        var r = VerbRegion{ .page = prepared.bytes, .raw = chunk, .output = paragraph,
+            .all = &all, .roles = mask, .title = title };
+        const category = switch (lang) { .ca, .es, .pt => "[[Ronney:", else => "[[Category:" };
+        if (!r.both("{{=", "__NOEDITSECTION__") or !consume(&r.output, category) or
+            !r.both(@tagName(lang), lang.label()) or !r.both("=}}\n", "]]\n") or
+            r.at() != root or dst.source.ptr != r.output.ptr or !r.opening() or !consume(&r.output, "==") or
+            !consume(&r.output, lang.label()) or !consume(&r.output, "==\n")) return &.{};
+        if (std.mem.startsWith(u8, r.raw, "{{-phon-}}\n")) {
+            if (!r.heading(.phon, "{{-phon-}}\n", "===Coraaghey===\n")) return &.{};
+            const lf = std.mem.indexOfScalar(u8, r.raw, '\n') orelse return &.{};
+            const ipa = r.raw[0..lf];
+            if (!std.mem.startsWith(u8, ipa, "* IPA: /") or !std.mem.endsWith(u8, ipa, "/") or
+                std.mem.indexOfAny(u8, ipa, "{}[]<>\r") != null or !r.both(ipa, ipa) or !r.both("\n", "\n")) return &.{};
+        }
+        if (std.mem.startsWith(u8, r.raw, "{{-noun-}}\n")) {
+            if (!r.heading(.noun, "{{-noun-}}\n", "===Ennymockle===\n") or !r.nounHead() or !r.senses(true)) return &.{};
+            if (r.raw.len == 0 and r.output.len == 0) continue;
+            if (!r.both("\n", "\n")) return &.{};
+        }
+        if (lang == .cy or lang == .nl or (lang != .en and !std.mem.startsWith(u8, r.raw, "{{-verb-}}\n{{pn}}\n"))) return &.{};
+        const label = "===Breear===";
+        if (!r.heading(.verb, "{{-verb-}}\n", label ++ "\n")) return &.{};
+        const child = r.at() - label.len - 1;
+        if (!r.verbHead() or !r.senses(false) or r.raw.len != 0 or r.output.len != 0) return &.{};
+        if (r.at() - root > dst.source.len) return &.{};
+        try found.append(a, .{ .language = lang, .parent = root, .start = child, .end = child + label.len,
+            .part = .verb, .required_copy_end = r.at() });
+    }
+    if (originals.next() != null or regions.next() != null or all.len != 0) return &.{};
+    return found.toOwnedSlice(a);
+}
+
 pub const ZazaNounForm = enum { bare, masculine, masculine_plural, feminine_plural_phonetic };
 
 pub const ZazaNoun = struct {

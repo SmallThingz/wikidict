@@ -3509,6 +3509,56 @@ fn selectedManxRedirectDeclaration(ctx: ?*const anyopaque, call: []const u8, nam
     return null;
 }
 
+const ManxVerbRole = encoder.blob_builder.ManxVerbRole;
+const manx_terminal_verb_roles = [_]struct { role: ManxVerbRole, providers: []const ManxProvider }{
+    .{ .role = .cy_regular, .providers = &.{
+        .{ .name = "-cyregpl-", .page = 2144, .revision = 6650, .sha256 = "492d585518b4a61462c7fad257fcd8fbfbece685d286e6e70cc7995e0f230dd6" },
+    } },
+    .{ .role = .en_regular, .providers = &.{
+        .{ .name = "-enregpl-", .page = 2050, .revision = 6651, .sha256 = "2a8353778d7f1929aaa837bffe433df6c3116a60392b76c1711be7eda82da66f" },
+    } },
+    .{ .role = .noun, .providers = &.{
+        .{ .name = "-noun-", .page = 2046, .revision = 6670, .sha256 = "6b7ae8be7eb32124ff49a1a5a4b41c53169bca01d62a803407cdc6d85e932323" },
+    } },
+    .{ .role = .phon, .providers = &.{
+        .{ .name = "-phon-", .page = 2049, .revision = 6669, .sha256 = "cff4b3a418d3fd2c1283f47b54c5741a70972a830642ea1a9a4138cf224e76b8" },
+    } },
+    .{ .role = .verb, .providers = &.{
+        .{ .name = "-verb-", .page = 2062, .revision = 6661, .sha256 = "fd863590b2609c1990986d7608129383042184f5c65648f4ec2b69f0608d79d7" },
+    } },
+    .{ .role = .ca, .providers = &.{
+        .{ .name = "=ca=", .page = 2791, .revision = 7293, .sha256 = "8763c78a79f249800f00703e3c9243b1a3886a4dde96894d8ea3c684e81d16f8" },
+        .{ .name = "ca", .page = 2261, .revision = 13411, .sha256 = "3c49befead26dfedcf7b7027fc21129be4ad4308cd9425afaf122f2b4b8f76be" },
+    } },
+    .{ .role = .cy, .providers = &.{
+        .{ .name = "=cy=", .page = 2136, .revision = 5791, .sha256 = "566755e4ed61cad47dbf936674aa6d9170dc6d2a2192363c12d2f410165d9c6b" },
+        .{ .name = "cy", .page = 1966, .revision = 4710, .sha256 = "cfd4aa407c17c86270e09dcd9371554ee907369c1ca257db87f3ef1f3b0a13e7" },
+    } },
+    .{ .role = .en, .providers = &.{
+        .{ .name = "=en=", .page = 1999, .revision = 5788, .sha256 = "4a7dffd05b0963a93ef6a00900f805a2b2c73e43afa23e745df0d83ddd37acd1" },
+        .{ .name = "en", .page = 1961, .revision = 13402, .sha256 = "839ec2471484e5df8cc83b7ba11fe7afe33d96006207eda786e4bb354de55067" },
+    } },
+    .{ .role = .es, .providers = &manx_iberian_noun_owners[0] },
+    .{ .role = .fr, .providers = &.{
+        .{ .name = "=fr=", .page = 2001, .revision = 6014, .sha256 = "a1f79ad129266f58396782e378cd13a5505b9488db0589dd8c4751ef0b670f0d" },
+        .{ .name = "fr", .page = 1964, .revision = 4708, .sha256 = "7a4189de12f1ae724754ba5b05a8b6a3deb968ec8445b7999175fabeb5bc573d" },
+    } },
+    .{ .role = .m, .providers = &.{
+        .{ .name = "m", .page = 1957, .revision = 13395, .sha256 = "4fb472756757324a525d745224eea2a0eb0b4812b4e8909d626e88925933bbf3" },
+    } },
+    .{ .role = .nl, .providers = &.{
+        .{ .name = "=nl=", .page = 2005, .revision = 5916, .sha256 = "45cc810ba172a03222db85017d91540a414cfe910e7899a95cf1df75fdb67336" },
+        .{ .name = "nl", .page = 1970, .revision = 4714, .sha256 = "3699c473f61e34d814b2f97dd4bd0da0fb7c93f09dff114e4a0efb1e88be21b4" },
+    } },
+    .{ .role = .p, .providers = &.{
+        .{ .name = "p", .page = 1962, .revision = 5352, .sha256 = "5d1ddd1a94187d548123a785d42c72ad0ab509fc7462b94b82361df11188bcc0" },
+    } },
+    .{ .role = .pn, .providers = &.{
+        .{ .name = "pn", .page = 2148, .revision = 4913, .sha256 = "0c0f79764f886cd5c204a1d30e16ff3ef61ccfc5f156a20eedd99136702b4183" },
+    } },
+    .{ .role = .pt, .providers = &manx_iberian_noun_owners[1] },
+};
+
 fn hasManxProviders(a: std.mem.Allocator, view: *LanguageTemplateRows, root: []const u8,
     ns: *const namespace_registry.Registry, registry: *const language_registry.Registry,
     rows: []const SourceEquivalentTemplate, names: *const std.StringHashMapUnmanaged(usize), roles: []const ManxProvider) !bool
@@ -3735,6 +3785,12 @@ fn loadSourceEquivalentLanguageTemplatesWithRows(io: std.Io, a: std.mem.Allocato
         namespaces.source_sha256 else null;
     registry.manx_basque_noun_namespace = if (try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names, &manx_basque_noun_providers))
         namespaces.source_sha256 else null;
+    for (manx_terminal_verb_roles) |item| {
+        if (try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names, item.providers)) {
+            registry.manx_verb_roles |= item.role.bit();
+            registry.manx_verb_namespace = namespaces.source_sha256;
+        }
+    }
     registry.manx_heading_namespace = if (try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names, &manx_heading_providers))
         namespaces.source_sha256 else null;
     registry.manx_polish_place_namespace = if (try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names, &manx_polish_place_providers))
@@ -3762,6 +3818,19 @@ fn languageCodes(registry: *const language_registry.Registry, namespaces: ?*cons
         .source_nom_name_format = registry.source_nom_role and registry.source_nom_name_format,
         .manx_zaza_namespace_fn = if (registry.manx_zaza_namespaces[@intFromEnum(encoder.blob_builder.ManxZazaForm.bare)] != null)
             selectedManxZazaNamespace else null,
+        .manx_verb_namespace = registry.manx_verb_namespace,
+        .manx_verb_roles = roles: {
+            var mask = registry.manx_verb_roles;
+            for (manx_terminal_verb_roles) |item| {
+                const lang = item.role.language() orelse continue;
+                const code = @tagName(lang);
+                const declaration = item.providers[0].name;
+                if (registry.isLanguageBoundary(code) or registry.isLanguageBoundary(declaration) or registry.isLanguageBoundary(lang.label()) or
+                    !registry.sourceBannerLiteralCodeNameCompatible(code,declaration) or !registry.sourceBannerLiteralCodeNameCompatible(code,lang.label()))
+                    mask &= ~item.role.bit();
+            }
+            break :roles mask;
+        },
         .manx_heading_namespace = registry.manx_heading_namespace,
         .manx_vietnamese_noun_namespace = registry.manx_vietnamese_noun_namespace,
         .manx_vietnamese_etymology_namespace = registry.manx_vietnamese_etymology_namespace,
@@ -82536,6 +82605,151 @@ const ManxTamilNounTest = struct {
         }
     }
 };
+
+const ManxTerminalVerbTest = struct {
+    const F = ManxBitwTest;
+    const P = ManxPreparedPageTest;
+    const Case = struct {
+        title: []const u8, raw: []const u8, output: []const u8, required: []const []const u8,
+        records: []const struct { code: []const u8, key: []const u8, baseline: []const u8,
+            expected: []const u8, section: ?usize, definitions: []const usize },
+    };
+    fn cases(a: std.mem.Allocator) ![]Case {
+        return std.json.parseFromSliceLeaky([]Case, a, @embedFile("testdata/gv-terminal-verbs/cases.json"), .{});
+    }
+    fn roles(a: std.mem.Allocator) ![]F.Row {
+        return std.json.parseFromSliceLeaky([]F.Row, a, @embedFile("testdata/gv-terminal-verbs/providers.json"), .{});
+    }
+    fn off(codes: P.B.LanguageCodes) P.B.LanguageCodes {
+        var copy = codes;
+        copy.manx_verb_roles = 0;
+        return copy;
+    }
+    fn checkWire(a: std.mem.Allocator, reg: *const language_registry.Registry, page: P.B.PreparedPage, c: Case, enabled: bool) !void {
+        try std.testing.expectEqual(c.records.len, page.records.items.len);
+        for (c.records) |want| {
+            var matches: usize = 0;
+            for (page.records.items) |record| {
+                if (!std.mem.eql(u8, record.key, want.key)) continue;
+                matches += 1;
+                try std.testing.expectEqual(.language, record.kind);
+                try std.testing.expectEqualStrings(c.title, record.title);
+                const owner = if (record.language_code.len != 0) record.language_code else
+                    (reg.resolve(record.key) orelse return error.UnknownVerbMember).code;
+                try std.testing.expectEqualStrings(want.code, owner);
+                var digest: [32]u8 = undefined;
+                std.crypto.hash.sha2.Sha256.hash(record.payload, &digest, .{});
+                try std.testing.expectEqualStrings(if (enabled) want.expected else want.baseline, &std.fmt.bytesToHex(digest, .lower));
+                if (enabled) if (want.section) |id| {
+                    const stored = try P.C.decodeAlloc(a, record.payload, c.title, .language, .{ .heading = record.key, .code = owner });
+                    try std.testing.expectEqualStrings("Breear", stored.entry.sections[id].title);
+                    const verb = stored.entry.organization.lexemes[0];
+                    try std.testing.expectEqualStrings("Verb", verb.kind);
+                    try std.testing.expectEqualStrings(want.key, verb.language);
+                    try std.testing.expectEqual(id, verb.section);
+                    try std.testing.expectEqualSlices(usize, &.{0}, verb.introduction);
+                    try std.testing.expectEqual(want.definitions.len, verb.definitions.len);
+                    for (want.definitions, verb.definitions) |block, d| try std.testing.expectEqual(block, d.block);
+                };
+            }
+            try std.testing.expectEqual(@as(usize,1), matches);
+        }
+    }
+    fn refuse(a: std.mem.Allocator, codes: P.B.LanguageCodes, title: []const u8, raw: []const u8, output: []const u8, missing: ?[]const u8) !void {
+        const before = try P.compilePage(a, off(codes), title, raw, output, null, null, missing);
+        const after = try P.compilePage(a, codes, title, raw, output, null, null, missing);
+        try std.testing.expectEqualDeep(before.records.items, after.records.items);
+        try std.testing.expectEqualDeep(before.fallbacks, after.fallbacks);
+        try std.testing.expectEqualDeep(before.extra_reasons, after.extra_reasons);
+    }
+};
+
+test "dated Manx terminal verb sections conserve ten complete Worker returns and nineteen sealed owners" {
+    const T = ManxTerminalVerbTest;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try T.F.install(a, root, try T.roles(a));
+    var ns = try namespace_registry.Registry.init(a, T.F.ns_source); defer ns.deinit();
+    var switches = try namespace_registry.behavior_switches.Registry.init(a,T.F.switches,ns.wiki,ns.dump_date,ns.content_language,ns.source_sha256);
+    defer switches.deinit();
+    var reg = try loadLanguageRegistry(std.testing.io,a,root,&ns); defer reg.deinit();
+    var codes = languageCodes(&reg,&ns);
+    codes.behavior_switches = &switches;
+    for (try T.cases(a)) |c| {
+        var work = std.heap.ArenaAllocator.init(std.testing.allocator); defer work.deinit();
+        const s = work.allocator();
+        const before = try T.P.compilePage(s,T.off(codes),c.title,c.raw,c.output,null,null,null);
+        const after = try T.P.compilePage(s,codes,c.title,c.raw,c.output,null,null,null);
+        try T.checkWire(s,&reg,before,c,false);
+        try T.checkWire(s,&reg,after,c,true);
+        try std.testing.expectEqualDeep(before.fallbacks,after.fallbacks);
+        try std.testing.expectEqualDeep(before.extra_reasons,after.extra_reasons);
+        const literal = try std.mem.replaceOwned(u8,s,c.raw,"{{-verb-}}","===Breear===");
+        try T.refuse(s,codes,c.title,literal,c.output,null);
+        const mismatch = try std.mem.replaceOwned(u8,s,c.output,"===Breear===","===Ennymockle===");
+        try T.refuse(s,codes,c.title,c.raw,mismatch,null);
+        const Missing = @import("missing_dependency");
+        const pos = std.mem.indexOf(u8,c.output,"Breear") orelse return error.MissingFixtureVerb;
+        const marked = try Missing.encode(s,.{ .bytes=c.output, .ranges=&.{.{ .start=@intCast(pos), .end=@intCast(pos+6), .occurrence=1 }} },
+            .{ .bytes="" }, &.{.{ .id=1,.title="Clowan:-verb-" }});
+        try T.refuse(s,codes,c.title,c.raw,c.output,marked);
+        if (std.mem.eql(u8,c.title,"dormir")) {
+            const wrong = try std.mem.replaceOwned(u8,s,c.output,"==Portiugish==","==Spaainish==");
+            try T.refuse(s,codes,c.title,c.raw,wrong,null);
+            const gloss = try std.mem.replaceOwned(u8,s,c.output,"[[cadley]]","[[çheet]]");
+            try T.refuse(s,codes,c.title,c.raw,gloss,null);
+            try T.refuse(s,codes,c.title,c.raw,try std.mem.concat(s,u8,&.{c.output,"\n"}),null);
+            try T.refuse(s,codes,c.title,c.raw,try std.mem.concat(s,u8,&.{c.output,"\n===Breear===\n# [[cadley]]"}),null);
+            var stale = codes; stale.behavior_switches = null;
+            try T.refuse(s,stale,c.title,c.raw,c.output,null);
+        }
+    }
+    try T.refuse(a,codes,"barf",@embedFile("testdata/gv-barf/barf.wikitext"),@embedFile("testdata/gv-barf/barf.expanded"),null);
+}
+
+test "dated Manx terminal verb loader verifies each used banner and transclusion independently" {
+    const T = ManxTerminalVerbTest;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    const rows = try T.roles(a);
+    const originals = try T.cases(a);
+    var ns = try namespace_registry.Registry.init(a,T.F.ns_source); defer ns.deinit();
+    var switches = try namespace_registry.behavior_switches.Registry.init(a,T.F.switches,ns.wiki,ns.dump_date,ns.content_language,ns.source_sha256);
+    defer switches.deinit();
+    for (rows,0..) |omitted,index| {
+        var work = std.heap.ArenaAllocator.init(std.testing.allocator); defer work.deinit();
+        const s = work.allocator();
+        var subset: std.ArrayList(T.F.Row) = .empty;
+        try subset.appendSlice(s,rows[0..index]); try subset.appendSlice(s,rows[index+1..]);
+        var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+        const root = try std.fmt.allocPrint(s,".zig-cache/tmp/{s}",.{tmp.sub_path});
+        try T.F.install(s,root,subset.items);
+        var reg = try loadLanguageRegistry(std.testing.io,s,root,&ns); defer reg.deinit();
+        var codes = languageCodes(&reg,&ns);
+        codes.behavior_switches=&switches;
+        var required_checked = false;
+        var unrelated_checked = false;
+        for (originals) |c| {
+            const required = for (c.required) |name| {
+                if (std.mem.eql(u8,name,omitted.name)) break true;
+            } else false;
+            if ((required and required_checked) or (!required and unrelated_checked)) continue;
+            if (required) {
+                // Other ordinary loaders may also depend on the withheld row.
+                try T.refuse(s,codes,c.title,c.raw,c.output,null);
+                required_checked = true;
+            } else {
+                const page = try T.P.compilePage(s,codes,c.title,c.raw,c.output,null,null,null);
+                try T.checkWire(s,&reg,page,c,true);
+                unrelated_checked = true;
+            }
+        }
+        try std.testing.expect(required_checked);
+    }
+}
 
 const ManxCornishVerbTest = struct {
     const P = ManxPreparedPageTest;

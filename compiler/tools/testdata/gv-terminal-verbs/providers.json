@@ -1,0 +1,200 @@
+[
+  {
+    "name": "-cyregpl-",
+    "page": 2144,
+    "revision": 6650,
+    "ordinal": 301,
+    "line": "635661\t133\tClowan:-cyregpl-\t\t2144\t6650\t2010-09-02T19:18:15Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t109",
+    "body": "<includeonly>({{p}}: '''{{PAGENAME}}au''')</includeonly><noinclude>\n\n[[Ronney:Clowanyn|cyregpl]]\n</noinclude>",
+    "encoded": "&lt;includeonly&gt;({{p}}: '''{{PAGENAME}}au''')&lt;/includeonly&gt;&lt;noinclude&gt;\n\n[[Ronney:Clowanyn|cyregpl]]\n&lt;/noinclude&gt;"
+  },
+  {
+    "name": "-enregpl-",
+    "page": 2050,
+    "revision": 6651,
+    "ordinal": 207,
+    "line": "571811\t132\tClowan:-enregpl-\t\t2050\t6651\t2010-09-02T19:19:13Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t108",
+    "body": "<includeonly>({{p}}: '''{{PAGENAME}}s''')</includeonly><noinclude>\n\n[[Ronney:Clowanyn|enregpl]]\n</noinclude>",
+    "encoded": "&lt;includeonly&gt;({{p}}: '''{{PAGENAME}}s''')&lt;/includeonly&gt;&lt;noinclude&gt;\n\n[[Ronney:Clowanyn|enregpl]]\n&lt;/noinclude&gt;"
+  },
+  {
+    "name": "-noun-",
+    "page": 2046,
+    "revision": 6670,
+    "ordinal": 203,
+    "line": "569074\t96\tClowan:-noun-\t\t2046\t6670\t2010-09-02T19:34:46Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t84",
+    "body": "__NOEDITSECTION__\n===Ennymockle===<noinclude>\n\n[[Ronney:Clowanyn|noun]]\n</noinclude>",
+    "encoded": "__NOEDITSECTION__\n===Ennymockle===&lt;noinclude&gt;\n\n[[Ronney:Clowanyn|noun]]\n&lt;/noinclude&gt;"
+  },
+  {
+    "name": "-phon-",
+    "page": 2049,
+    "revision": 6669,
+    "ordinal": 206,
+    "line": "571124\t95\tClowan:-phon-\t\t2049\t6669\t2010-09-02T19:34:29Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t83",
+    "body": "__NOEDITSECTION__\n===Coraaghey===<noinclude>\n\n[[Ronney:Clowanyn|phon]]\n</noinclude>",
+    "encoded": "__NOEDITSECTION__\n===Coraaghey===&lt;noinclude&gt;\n\n[[Ronney:Clowanyn|phon]]\n&lt;/noinclude&gt;"
+  },
+  {
+    "name": "-verb-",
+    "page": 2062,
+    "revision": 6661,
+    "ordinal": 219,
+    "line": "580115\t92\tClowan:-verb-\t\t2062\t6661\t2010-09-02T19:30:44Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t80",
+    "body": "__NOEDITSECTION__\n===Breear===<noinclude>\n\n[[Ronney:Clowanyn|verb]]\n</noinclude>",
+    "encoded": "__NOEDITSECTION__\n===Breear===&lt;noinclude&gt;\n\n[[Ronney:Clowanyn|verb]]\n&lt;/noinclude&gt;"
+  },
+  {
+    "name": "=ca=",
+    "page": 2791,
+    "revision": 7293,
+    "ordinal": 843,
+    "line": "1832275\t141\tClowan:=ca=\t\t2791\t7293\t2011-07-16T10:49:15Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t117",
+    "body": "__NOEDITSECTION__<includeonly>[[Ronney:{{ca}}]]</includeonly>\n=={{ca}}==<noinclude>[[Ronney:Clowanyn|ca]]</noinclude>",
+    "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Ronney:{{ca}}]]&lt;/includeonly&gt;\n=={{ca}}==&lt;noinclude&gt;[[Ronney:Clowanyn|ca]]&lt;/noinclude&gt;"
+  },
+  {
+    "name": "=cy=",
+    "page": 2136,
+    "revision": 5791,
+    "ordinal": 293,
+    "line": "629468\t143\tClowan:=cy=\t\t2136\t5791\t2009-11-20T00:10:36Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t119",
+    "body": "__NOEDITSECTION__<includeonly>[[Category:{{cy}}]]</includeonly>\n=={{cy}}==<noinclude>[[Ronney:Clowanyn|cy]]</noinclude>",
+    "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Category:{{cy}}]]&lt;/includeonly&gt;\n=={{cy}}==&lt;noinclude&gt;[[Ronney:Clowanyn|cy]]&lt;/noinclude&gt;"
+  },
+  {
+    "name": "=en=",
+    "page": 1999,
+    "revision": 5788,
+    "ordinal": 156,
+    "line": "534878\t143\tClowan:=en=\t\t1999\t5788\t2009-11-20T00:09:43Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t119",
+    "body": "__NOEDITSECTION__<includeonly>[[Category:{{en}}]]</includeonly>\n=={{en}}==<noinclude>[[Ronney:Clowanyn|en]]</noinclude>",
+    "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Category:{{en}}]]&lt;/includeonly&gt;\n=={{en}}==&lt;noinclude&gt;[[Ronney:Clowanyn|en]]&lt;/noinclude&gt;"
+  },
+  {
+    "name": "=es=",
+    "page": 2003,
+    "revision": 5825,
+    "ordinal": 160,
+    "line": "537964\t141\tClowan:=es=\t\t2003\t5825\t2009-11-20T00:22:56Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t117",
+    "body": "__NOEDITSECTION__<includeonly>[[Ronney:{{es}}]]</includeonly>\n=={{es}}==<noinclude>[[Ronney:Clowanyn|es]]</noinclude>",
+    "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Ronney:{{es}}]]&lt;/includeonly&gt;\n=={{es}}==&lt;noinclude&gt;[[Ronney:Clowanyn|es]]&lt;/noinclude&gt;"
+  },
+  {
+    "name": "=fr=",
+    "page": 2001,
+    "revision": 6014,
+    "ordinal": 158,
+    "line": "536449\t86\tClowan:=fr=\t\t2001\t6014\t2009-11-21T00:11:35Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t74",
+    "body": "__NOEDITSECTION__<includeonly>[[Category:{{fr}}]]</includeonly>\n=={{fr}}==",
+    "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Category:{{fr}}]]&lt;/includeonly&gt;\n=={{fr}}=="
+  },
+  {
+    "name": "=nl=",
+    "page": 2005,
+    "revision": 5916,
+    "ordinal": 162,
+    "line": "539477\t86\tClowan:=nl=\t\t2005\t5916\t2009-11-20T23:52:49Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t74",
+    "body": "__NOEDITSECTION__<includeonly>[[Category:{{nl}}]]</includeonly>\n=={{nl}}==",
+    "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Category:{{nl}}]]&lt;/includeonly&gt;\n=={{nl}}=="
+  },
+  {
+    "name": "=pt=",
+    "page": 2008,
+    "revision": 5819,
+    "ordinal": 165,
+    "line": "541665\t141\tClowan:=pt=\t\t2008\t5819\t2009-11-20T00:20:15Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t117",
+    "body": "__NOEDITSECTION__<includeonly>[[Ronney:{{pt}}]]</includeonly>\n=={{pt}}==<noinclude>[[Ronney:Clowanyn|pt]]</noinclude>",
+    "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Ronney:{{pt}}]]&lt;/includeonly&gt;\n=={{pt}}==&lt;noinclude&gt;[[Ronney:Clowanyn|pt]]&lt;/noinclude&gt;"
+  },
+  {
+    "name": "ca",
+    "page": 2261,
+    "revision": 13411,
+    "ordinal": 399,
+    "line": "1408931\t164\tClowan:ca\t\t2261\t13411\t2017-11-08T20:14:40Z\tYiFeiBot\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t152",
+    "body": "{{#if:{{{1|}}}|Català|Cataloanish}}<noinclude>\n[[cs:Šablona:ca]]\n[[en:Template:ca]]\n[[nds:Vörlaag:ca]]\n[[nn:Mal:ca]]\n[[sk:Šablóna:ca]]\n</noinclude>",
+    "encoded": "{{#if:{{{1|}}}|Català|Cataloanish}}&lt;noinclude&gt;\n[[cs:Šablona:ca]]\n[[en:Template:ca]]\n[[nds:Vörlaag:ca]]\n[[nn:Mal:ca]]\n[[sk:Šablóna:ca]]\n&lt;/noinclude&gt;"
+  },
+  {
+    "name": "cy",
+    "page": 1966,
+    "revision": 4710,
+    "ordinal": 123,
+    "line": "514547\t8\tClowan:cy\t\t1966\t4710\t2007-01-12T21:46:56Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t8",
+    "body": "Bretnish",
+    "encoded": "Bretnish"
+  },
+  {
+    "name": "en",
+    "page": 1961,
+    "revision": 13402,
+    "ordinal": 118,
+    "line": "511523\t199\tClowan:en\t\t1961\t13402\t2017-11-08T20:13:09Z\tYiFeiBot\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t187",
+    "body": "Baarle<noinclude>\n[[cs:Šablona:en]]\n[[en:Template:en]]\n[[ik:Template:en]]\n[[nds:Vörlaag:en]]\n[[nn:Mal:en]]\n[[sk:Šablóna:en]]\n[[th:แม่แบบ:en]]\n[[za:模板:en]]\n</noinclude>",
+    "encoded": "Baarle&lt;noinclude&gt;\n[[cs:Šablona:en]]\n[[en:Template:en]]\n[[ik:Template:en]]\n[[nds:Vörlaag:en]]\n[[nn:Mal:en]]\n[[sk:Šablóna:en]]\n[[th:แม่แบบ:en]]\n[[za:模板:en]]\n&lt;/noinclude&gt;"
+  },
+  {
+    "name": "es",
+    "page": 1968,
+    "revision": 4712,
+    "ordinal": 125,
+    "line": "515695\t9\tClowan:es\t\t1968\t4712\t2007-01-12T21:49:59Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t9",
+    "body": "Spaainish",
+    "encoded": "Spaainish"
+  },
+  {
+    "name": "fr",
+    "page": 1964,
+    "revision": 4708,
+    "ordinal": 121,
+    "line": "513407\t8\tClowan:fr\t\t1964\t4708\t2007-01-12T21:42:53Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t8",
+    "body": "Frangish",
+    "encoded": "Frangish"
+  },
+  {
+    "name": "m",
+    "page": 1957,
+    "revision": 13395,
+    "ordinal": 114,
+    "line": "508937\t66\tClowan:m\t\t1957\t13395\t2017-07-20T10:49:22Z\tJAnDbot\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t54",
+    "body": "''fir.''<noinclude>[[Ronney:Clowanyn|m]]\n\n</noinclude>",
+    "encoded": "''fir.''&lt;noinclude&gt;[[Ronney:Clowanyn|m]]\n\n&lt;/noinclude&gt;"
+  },
+  {
+    "name": "nl",
+    "page": 1970,
+    "revision": 4714,
+    "ordinal": 127,
+    "line": "516840\t8\tClowan:nl\t\t1970\t4714\t2007-01-12T21:53:03Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t8",
+    "body": "Ollanish",
+    "encoded": "Ollanish"
+  },
+  {
+    "name": "p",
+    "page": 1962,
+    "revision": 5352,
+    "ordinal": 119,
+    "line": "512270\t9\tClowan:p\t\t1962\t5352\t2008-11-01T11:58:52Z\tMacTire02\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t9",
+    "body": "''ylrey''",
+    "encoded": "''ylrey''"
+  },
+  {
+    "name": "pn",
+    "page": 2148,
+    "revision": 4913,
+    "ordinal": 305,
+    "line": "638867\t18\tClowan:pn\t\t2148\t4913\t2007-01-14T06:17:59Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t18",
+    "body": "'''{{PAGENAME}}'''",
+    "encoded": "'''{{PAGENAME}}'''"
+  },
+  {
+    "name": "pt",
+    "page": 1974,
+    "revision": 4718,
+    "ordinal": 131,
+    "line": "519132\t10\tClowan:pt\t\t1974\t4718\t2007-01-12T21:59:17Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t10",
+    "body": "Portiugish",
+    "encoded": "Portiugish"
+  }
+]
