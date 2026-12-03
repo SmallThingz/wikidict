@@ -14,13 +14,13 @@ pub const Language = enum {
 };
 
 pub const Part = enum {
-    noun, verb, preposition, adjective, symbol,
+    noun, verb, preposition, adjective, symbol, proper_noun,
 
     pub fn label(self: Part) []const u8 {
-        return switch (self) { .noun => "Ennymockle", .verb => "Breear", .preposition => "Roie-Ockle", .adjective => "Marennym", .symbol => "Cowrey" };
+        return switch (self) { .noun => "Ennymockle", .verb => "Breear", .preposition => "Roie-Ockle", .adjective => "Marennym", .symbol => "Cowrey", .proper_noun => "Ennym Cair" };
     }
     pub fn name(self: Part) []const u8 {
-        return switch (self) { .noun => "Noun", .verb => "Verb", .preposition => "Preposition", .adjective => "Adjective", .symbol => "Symbol" };
+        return switch (self) { .noun => "Noun", .verb => "Verb", .preposition => "Preposition", .adjective => "Adjective", .symbol => "Symbol", .proper_noun => "Proper noun" };
     }
 };
 
@@ -870,7 +870,7 @@ test "Cornish sibling verb requires a complete observed and copied owner" {
 
 /// Each banner bit represents both the indexed declaration and its dated name provider.
 pub const VerbRole = enum {
-    en, cy, nl, ca, fr, pt, es, noun, verb, phon, pn, p, m, en_regular, cy_regular, af, br, cs, ga, gd, gl, it, sk, f, syn, etym,
+    en, cy, nl, ca, fr, pt, es, noun, verb, phon, pn, p, m, en_regular, cy_regular, af, br, cs, ga, gd, gl, it, sk, f, syn, etym, de, kw, la, propn, fir, bwo,
 
     pub fn bit(self: VerbRole) u32 {
         return @as(u32, 1) << @intCast(@intFromEnum(self));
@@ -880,7 +880,7 @@ pub const VerbRole = enum {
     }
     pub fn language(self: VerbRole) ?Language {
         return switch (self) {
-            .en, .cy, .nl, .ca, .fr, .pt, .es, .af, .br, .cs, .ga, .gd, .gl, .it, .sk => std.meta.stringToEnum(Language, @tagName(self)),
+            .en, .cy, .nl, .ca, .fr, .pt, .es, .af, .br, .cs, .ga, .gd, .gl, .it, .sk, .de, .kw, .la => std.meta.stringToEnum(Language, @tagName(self)),
             else => null,
         };
     }
@@ -1028,8 +1028,8 @@ pub fn regionalNounPrefix(raw: []const u8, page: []const u8) bool {
 
 // The normal partitioner has already selected both owners. Certify the noun within
 // that exact raw/returned region; no search for matching glosses in peer records.
-pub fn regionPluralNoun(mask: u32, title: []const u8, whole_raw: []const u8, returned: anytype, prepared: anytype,
-    scope: anytype, src: anytype, dst: anytype, root: usize, next_heading: ?[]const u8) ?Located
+fn openNounRegion(mask: u32, title: []const u8, whole_raw: []const u8, returned: anytype, prepared: anytype,
+    scope: anytype, src: anytype, dst: anytype, root: usize, all: *[]const usize) ?VerbRegion
 {
     if (!observedPage(returned, prepared, scope) or manxLinkField(title, "", "") == null) return null;
     const role = std.meta.stringToEnum(VerbRole, src.heading) orelse return null;
@@ -1039,17 +1039,78 @@ pub fn regionPluralNoun(mask: u32, title: []const u8, whole_raw: []const u8, ret
     if (!within(whole_raw, src.source) or !within(page, dst.source) or root > page.len or dst.source.ptr != page[root..].ptr) return null;
     const banner = switch (lang) {
         .gl => "__NOEDITSECTION__[[Ronney:Galeeshish|*]][[Ronney:Galeeshish]]\n",
-        inline .ca, .af, .pt, .es, .ga, .gd => |v| comptime "__NOEDITSECTION__[[Ronney:" ++ v.label() ++ "]]\n",
+        inline .ca, .af, .pt, .es, .ga, .gd, .de, .kw, .la => |v| comptime "__NOEDITSECTION__[[Ronney:" ++ v.label() ++ "]]\n",
         inline .br, .cs, .sk, .cy, .en, .fr, .nl, .it => |v| comptime "__NOEDITSECTION__[[Category:" ++ v.label() ++ "]]\n",
         else => return null,
     };
     if (!std.mem.endsWith(u8,page[0..root],banner)) return null;
     const banner_at = root - banner.len;
     if (banner_at != 0 and page[banner_at-1] != '\n') return null;
-    var all = scope.page_wiki_all_openings;
-    while (all.len != 0 and all[0] < root) all = all[1..];
-    var r = VerbRegion{ .raw=src.source, .output=dst.source, .page=page, .all=&all, .roles=mask, .title=title };
+    while (all.*.len != 0 and all.*[0] < root) all.* = all.*[1..];
+    var r = VerbRegion{ .raw=src.source, .output=dst.source, .page=page, .all=all, .roles=mask, .title=title };
     if (!r.opening() or !r.both("{{=", "==") or !r.both(@tagName(lang),lang.label()) or !r.both("=}}\n","==\n")) return null;
+    return r;
+}
+
+// Match only the unparameterized proper-noun declaration under an authenticated
+// banner. A pronunciation prelude, if present, must itself be copied verbatim.
+pub fn regionProperNoun(mask: u32, title: []const u8, whole_raw: []const u8, returned: anytype, prepared: anytype,
+    scope: anytype, src: anytype, dst: anytype, root: usize, next_heading: ?[]const u8) ?Located
+{
+    var all = scope.page_wiki_all_openings;
+    var r = openNounRegion(mask, title, whole_raw, returned, prepared, scope, src, dst, root, &all) orelse return null;
+    const lang = std.meta.stringToEnum(Language, src.heading) orelse return null;
+    switch (lang) { .br, .cy, .de, .en, .ga, .gd, .kw, .la => {}, else => return null }
+    if (std.mem.startsWith(u8, r.raw, "{{-phon-}}\n")) {
+        if (!r.heading(.phon, "{{-phon-}}\n", "===Coraaghey===\n")) return null;
+        var count: usize = 0;
+        while (std.mem.startsWith(u8, r.raw, "* ")) {
+            const lf = std.mem.indexOfScalar(u8, r.raw, '\n') orelse return null;
+            const line = r.raw[0..lf];
+            if (!std.mem.endsWith(u8, line, "/") or std.mem.indexOfAny(u8, line, "[]{}<>\r=") != null) return null;
+            if (!std.mem.startsWith(u8, line, "* IPA: /")) {
+                if (!std.mem.startsWith(u8, line, "* ''(") or std.mem.indexOf(u8, line, ")'' IPA: /") == null) return null;
+            }
+            if (!r.both(line, line) or !r.both("\n", "\n")) return null;
+            count += 1;
+        }
+        if (count == 0) return null;
+    }
+    const heading = "===Ennym Cair===";
+    if (!r.heading(.propn, "{{-propn-}}\n", heading ++ "\n")) return null;
+    const child = r.at() - heading.len - 1;
+    if (std.mem.startsWith(u8, r.raw, "{{pn}} ({{p}}:")) {
+        if (!r.nounHead()) return null;
+    } else {
+        if (!r.pn()) return null;
+        if (std.mem.startsWith(u8, r.raw, " {{")) {
+            if (std.mem.startsWith(u8, r.raw, " {{f}}")) {
+                if (!VerbRole.f.allows(mask) or !r.both(" {{f}}", " ''bwo.''")) return null;
+            } else if (std.mem.startsWith(u8, r.raw, " {{fir}}")) {
+                if (!VerbRole.fir.allows(mask) or !r.both(" {{fir}}", " <span title=\"firrynagh\">''fir.''</span>")) return null;
+            } else if (!VerbRole.bwo.allows(mask) or !r.both(" {{bwo}}", " <span title=\"bwoirrinagh\">''bwo.''</span>")) return null;
+        }
+    }
+    if (!r.senses(false)) return null;
+    const end = r.at();
+    // A following sibling terminates this role. Its spelling and observed
+    // opening delimit the proof; its own classification comes from its own path.
+    if (std.mem.startsWith(u8, r.raw, "\n{{-adj-}}\n") or std.mem.startsWith(u8, r.raw, "\n{{-noun-}}\n")) {
+        const adjective = std.mem.startsWith(u8, r.raw, "\n{{-adj-}}\n");
+        if (!consume(&r.output, "\n__NOEDITSECTION__\n") or !r.opening() or
+            !consume(&r.output, if (adjective) "===Marennym===\n" else "===Ennymockle===\n")) return null;
+    } else if ((r.raw.len != 0 and !std.mem.eql(u8, r.raw, "\n\n")) or !nounBoundary(&r, next_heading)) return null;
+    return .{ .language = lang, .parent = root, .start = child, .end = child + heading.len,
+        .required_copy_end = end, .part = .proper_noun };
+}
+
+pub fn regionPluralNoun(mask: u32, title: []const u8, whole_raw: []const u8, returned: anytype, prepared: anytype,
+    scope: anytype, src: anytype, dst: anytype, root: usize, next_heading: ?[]const u8) ?Located
+{
+    var all = scope.page_wiki_all_openings;
+    var r = openNounRegion(mask, title, whole_raw, returned, prepared, scope, src, dst, root, &all) orelse return null;
+    const lang = std.meta.stringToEnum(Language, src.heading) orelse return null;
+    switch (lang) { .de, .kw, .la => return null, else => {} }
     if (std.mem.startsWith(u8,r.raw,"{{-etym-}}\n")) {
         if (!r.heading(.etym,"{{-etym-}}\n","===Bun-Ocklaght===\n") or !copiedContextLine(&r,false)) return null;
     }
@@ -1929,4 +1990,40 @@ test "Manx symbol role binds both H2 and H3 and the entire copied definition run
     try std.testing.expect((try project(a, &roles, "mul", "Multiple languages", page, local, &[_]Copy{short})).len == 0);
     try std.testing.expect((try project(a, &roles, "mul", "Translingual", page, local, &[_]Copy{full})).len == 0);
     try std.testing.expect((try project(a, &roles, "en", "English", page, local, &[_]Copy{full})).len == 0);
+}
+
+test "observed Irish proper noun requires the original provider and complete copied definition" {
+    const Input=struct { bytes: []const u8, unknown: bool=false, lost_missing_range: bool=false,
+        ranges: []const u8="", literal_curly_ranges: []const u8="", generated_links: []const u8="", generated_source: ?[]const u8=null };
+    const Region=struct { heading: []const u8,source: []const u8 };
+    const Range=struct { page_start: usize,owner_start: usize,len: usize };
+    const raw="{{=ga=}}\n{{-propn-}}\n{{pn}} {{fir}}\n# [[Yn Doon]]";
+    const page="__NOEDITSECTION__[[Ronney:Yernish]]\n==Yernish==\n__NOEDITSECTION__\n===Ennym Cair===\n'''An Dún''' <span title=\"firrynagh\">''fir.''</span>\n# [[Yn Doon]]";
+    const parent=std.mem.indexOf(u8,page,"==Yernish==").?;
+    const child=std.mem.indexOf(u8,page,"===Ennym Cair===").?;
+    const all=[_]usize{parent,child};
+    const scope=.{.page_html_source=@as(?[]const u8,page),.page_wiki_scope_complete=true,.page_wiki_all_openings=@as([]const usize,&all)};
+    const src=Region{.heading="ga",.source=raw};
+    const dst=Region{.heading="Yernish",.source=page[parent..]};
+    const input=Input{.bytes=page};
+    const roles=VerbRole.ga.bit() | VerbRole.propn.bit() | VerbRole.pn.bit() | VerbRole.fir.bit();
+    const proof=regionProperNoun(roles,"An Dún",raw,input,input,scope,src,dst,parent,null) orelse return error.MissingIrishProperNoun;
+    try std.testing.expectEqual(page.len,proof.required_copy_end.?);
+    for ([_]VerbRole{.ga,.propn,.pn,.fir}) |required| {
+        try std.testing.expect(regionProperNoun(roles & ~required.bit(), "An Dún", raw, input, input, scope, src, dst, parent, null) == null);
+    }
+    const a=std.testing.allocator;
+    const local=Input{.bytes=dst.source};
+    for ([_]usize{dst.source.len,dst.source.len-1}) |length| {
+        const ranges=[_]Range{.{.page_start=parent,.owner_start=0,.len=length}};
+        const owners=try project(a,&.{proof},"ga","Irish",page,local,&ranges);
+        defer a.free(owners);
+        try std.testing.expectEqual(@as(usize,@intFromBool(length==dst.source.len)),owners.len);
+    }
+    const borrowed=try a.dupe(u8,raw); defer a.free(borrowed);
+    try std.testing.expect(regionProperNoun(roles,"An Dún",borrowed,input,input,scope,src,dst,parent,null)==null);
+    var lost=input; lost.unknown=true;
+    try std.testing.expect(regionProperNoun(roles,"An Dún",raw,lost,input,scope,src,dst,parent,null)==null);
+    var clipped=scope; clipped.page_wiki_all_openings=all[0..1];
+    try std.testing.expect(regionProperNoun(roles,"An Dún",raw,input,input,clipped,src,dst,parent,null)==null);
 }

@@ -3516,6 +3516,16 @@ fn selectedManxRedirectDeclaration(ctx: ?*const anyopaque, call: []const u8, nam
 
 const ManxVerbRole = encoder.blob_builder.ManxVerbRole;
 const manx_terminal_verb_roles = [_]struct { role: ManxVerbRole, providers: []const ManxProvider }{
+    .{ .role = .de, .providers = &.{ manx_german_plural_common[1], manx_german_plural_common[0] } },
+    .{ .role = .kw, .providers = &manx_cornish_banner },
+    .{ .role = .la, .providers = &.{ manx_latin_preposition_providers[1], manx_latin_preposition_providers[0] } },
+    .{ .role = .fir, .providers = &manx_german_fir_providers },
+    .{ .role = .bwo, .providers = &.{
+        .{ .name = "bwo", .page = 2273, .revision = 5381, .sha256 = "b818cebfa51c9ce472452d09175005dbc8b9a151fdb4b5b18e8d7c2b186b2d52" }, manx_german_fir_providers[1], // Clowan:if
+    } },
+    .{ .role = .propn, .providers = &.{
+        .{ .name = "-propn-", .page = 2047, .revision = 6666, .sha256 = "bd818654ae3893a7ee148c6ead9f9aacb3e58f867a7905091fef4301304d7043" },
+    } },
     .{ .role = .cy_regular, .providers = &.{
         .{ .name = "-cyregpl-", .page = 2144, .revision = 6650, .sha256 = "492d585518b4a61462c7fad257fcd8fbfbece685d286e6e70cc7995e0f230dd6" },
     } },
@@ -84723,5 +84733,225 @@ test "ordinary Manx symbol provider loader requires the dated declaration name a
             defer reg.deinit();
             try std.testing.expect(languageCodes(&reg, &ns).manx_symbol_namespace == null);
         }
+    }
+}
+
+const ManxRegionalProperTest = struct {
+    const P = ManxPreparedPageTest;
+    const F = ManxBitwTest;
+    const R = ManxRegionalPluralTest;
+    const path = "testdata/gv-regional-proper-nouns/";
+    fn cases(a: std.mem.Allocator) ![]R.Case {
+        return std.json.parseFromSliceLeaky([]R.Case, a, @embedFile(path ++ "cases.json"), .{});
+    }
+    fn providers(a: std.mem.Allocator) ![]F.Row {
+        return std.json.parseFromSliceLeaky([]F.Row, a, @embedFile(path ++ "providers.json"), .{});
+    }
+    fn screenStylesheetAbsence(a: std.mem.Allocator, root: []const u8, ns: *const namespace_registry.Registry) !source_table_styles.Absence {
+        // F.install writes only the indexed template providers. Absence of a
+        // site stylesheet must be observed against the complete dated index.
+        const io = std.testing.io;
+        const index_bytes = @embedFile(path ++ "dated-page-index.tsv");
+        try R.wire("fe90eb7d04e2d2f2f0caaead9c595ccf5e56eb74915ba43de3dfd2d6a6d4a540", index_bytes);
+        try F.put(a, root, "stylesheet-page-index.tsv", index_bytes);
+        const index_path = try std.fs.path.join(a, &.{ root, "stylesheet-page-index.tsv" });
+        const title_path = try std.fs.path.join(a, &.{ root, "stylesheet-title-index.bin" });
+        try dump_source.buildPageTitleIndex(io, a, index_path, title_path);
+        const title_index_size: usize = 65_600;
+        // readFileAlloc needs one byte of headroom to observe EOF.
+        const title_bytes = try std.Io.Dir.cwd().readFileAlloc(io, title_path, a, .limited(title_index_size + 1));
+        try std.testing.expectEqual(title_index_size, title_bytes.len);
+        try R.wire("c8ad9bb75b31e7b3ce0c96fe6ad01b49427a98e94dae0ddc601df7d3a052aa51", title_bytes);
+        const titles = try dump_source.PageTitleIndex.init(title_bytes);
+        try std.testing.expectEqual(@as(usize, 1560), titles.row_count);
+        // The indexed-absence branch reads zero article bytes. An empty
+        // payload file keeps an unexpected attempt to read CSS observable.
+        try F.put(a, root, "stylesheet-payload", "");
+        const payload_path = try std.fs.path.join(a, &.{ root, "stylesheet-payload" });
+        var source = try dump_source.SourceReader.open(io, a, a, payload_path, titles.kind, null);
+        defer source.deinit();
+        const observation = try source_table_styles.observeWithImportsForTargetWithIdRootFont(
+            a, ns, &source, index_bytes, titles, null, .screen, null,
+        );
+        try std.testing.expect(observation.authority == null and observation.screen_styles == null and observation.article_styles == null);
+        const absence = observation.absence orelse return error.MissingManninStylesheetObservation;
+        try std.testing.expectEqual(encoder.presentation_compile.FigureStylesheetAbsence.indexed_common_css_absent, absence.reason);
+        return absence;
+    }
+
+    fn prior(codes: P.B.LanguageCodes) P.B.LanguageCodes {
+        var before = codes;
+        before.manx_verb_roles &= ~ManxVerbRole.propn.bit();
+        return before;
+    }
+    fn refuse(a: std.mem.Allocator, codes: P.B.LanguageCodes, c: R.Case) !void {
+        const off = try R.compile(a, prior(codes), c);
+        const on = try R.compile(a, codes, c);
+        try std.testing.expectEqualDeep(off.records.items, on.records.items);
+        try std.testing.expectEqualDeep(off.fallbacks, on.fallbacks);
+        try std.testing.expectEqualDeep(off.extra_reasons, on.extra_reasons);
+    }
+};
+
+test "ordinary Manx proper nouns bind 21 foreign owners and preserve both Gaelg proper nouns" {
+    const T = ManxRegionalProperTest;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try T.F.install(a, root, try T.providers(a));
+    try T.F.put(a, root, "namespace-registry.tsv", T.F.ns_source);
+    inline for (.{ "figure-siteinfo.raw.json", "figure-sizing.json", "figure-sizing.raw.json", "figure-sizing.site.json" }) |name|
+        try T.F.put(a, root, name, @embedFile("testdata/gv-current-figure/" ++ name));
+    var ns = try namespace_registry.Registry.init(a, T.F.ns_source); defer ns.deinit();
+    try ns.attachInterwikiMap(@embedFile("testdata/gv-regional-plurals/interwiki-map.tsv"));
+    var switches = try namespace_registry.behavior_switches.Registry.init(a, T.F.switches, ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256);
+    defer switches.deinit();
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(T.F.switches, &digest, .{});
+    var images = try namespace_registry.image_options.Registry.init(a, @embedFile("testdata/gv-translingual-symbols/image-options.tsv"), ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256, digest);
+    defer images.deinit();
+    const site = (try loadFigureSite(std.testing.io, a, root, &ns)).?;
+    var files = (try loadFigureSizing(std.testing.io, a, root, &ns, site)).?;
+    defer files.deinit();
+    var reg = try loadLanguageRegistry(std.testing.io, a, root, &ns); defer reg.deinit();
+    var codes = languageCodes(&reg, &ns);
+    codes.behavior_switches = &switches;
+    codes.image_options = &images;
+    codes.figure_sizing = .{ .ctx = &files, .resolve_fn = figure_sizing.Registry.resolveWriter,
+        .is_missing_file_fn = figure_sizing.Registry.isMissingFile, .resolve_intrinsic_size_fn = figure_sizing.Registry.resolveIntrinsicSize,
+        .resolve_canonical_file_fn = figure_sizing.Registry.resolveWriterCanonicalFile, .resolve_svg_explicit_box_fn = figure_sizing.Registry.resolveSvgExplicitBox,
+        .resolve_height_only_width_fn = figure_sizing.Registry.resolveHeightOnlyWidth, .resolve_width_limit_fn = figure_sizing.Registry.resolveWriterWidthLimit,
+        .resolve_height_occurrence_fn = figure_sizing.Registry.resolveHeightOccurrence, .source_context = try figureSourceContext(site, try T.screenStylesheetAbsence(a, root, &ns)) };
+    const fixtures = try T.cases(a);
+    var changed: usize = 0;
+    var peers: usize = 0;
+    for (fixtures) |c| {
+        var work = std.heap.ArenaAllocator.init(std.testing.allocator); defer work.deinit();
+        const s = work.allocator();
+        const off = try T.R.compile(s, T.prior(codes), c);
+        const on = try T.R.compile(s, codes, c);
+        try std.testing.expectEqual(c.records.len, off.records.items.len);
+        try std.testing.expectEqual(c.records.len, on.records.items.len);
+        try std.testing.expectEqualDeep(off.fallbacks, on.fallbacks);
+        try std.testing.expectEqualDeep(off.extra_reasons, on.extra_reasons);
+        for (c.records) |want| {
+            errdefer std.debug.print("proper noun {s}/{s}\n", .{ c.title, want.code });
+            const old = try T.R.record(off, want.key);
+            const new = try T.R.record(on, want.key);
+            try std.testing.expectEqualStrings(c.title, new.title);
+            try std.testing.expectEqual(.language, new.kind);
+            try std.testing.expectEqualStrings(old.language_code, new.language_code);
+            const code = if (new.language_code.len != 0) new.language_code else (reg.resolve(new.key) orelse return error.MissingProperOwner).code;
+            try std.testing.expectEqualStrings(want.code, code);
+            if (want.target) {
+                try T.R.wire(want.baseline, old.payload);
+                try T.R.wire(want.expected, new.payload);
+                changed += 1;
+            } else {
+                // The existing Gaelg route also handles a page with a leading
+                // Figure. Compare the full baseline in the same render context.
+                try std.testing.expectEqualStrings("gv", code);
+                try std.testing.expectEqualSlices(u8, old.payload, new.payload);
+                const entry = try T.P.C.decodeAlloc(s, new.payload, c.title, .language, .{ .heading = new.key, .code = code });
+                var proper: usize = 0;
+                for (entry.entry.organization.lexemes) |lexeme| {
+                    if (!std.mem.eql(u8, lexeme.kind, "Proper noun")) continue;
+                    try std.testing.expectEqualStrings("Ennym Cair", entry.entry.sections[lexeme.section].title);
+                    try std.testing.expectEqual(@as(usize, 1), lexeme.definitions.len);
+                    proper += 1;
+                }
+                try std.testing.expectEqual(@as(usize, 1), proper);
+                peers += 1;
+            }
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 21), changed);
+    try std.testing.expectEqual(@as(usize, 2), peers);
+
+    const original = try T.R.fixture(fixtures, "Ireland");
+    for ([_][2][]const u8{ .{ "===Ennym Cair===", "====Ennym Cair====" },
+        .{ "'''Ireland'''", "'''Ireland!'''" }, .{ "[[Nerin]]", "[[Nerin!]]" },
+        .{ "[[Nerin]]", "[[Nerin]]\n# [[Nerin]]" } }) |edit| {
+        var altered = original;
+        altered.output = try std.mem.replaceOwned(u8, a, original.output, edit[0], edit[1]);
+        try T.refuse(a, codes, altered);
+    }
+    var literal = original;
+    literal.raw = original.output;
+    try T.refuse(a, codes, literal);
+    var stale = codes;
+    stale.behavior_switches = null;
+    try T.refuse(a, stale, original);
+    const Missing = @import("missing_dependency");
+    var tainted = original;
+    tainted.missing = try Missing.encode(a, .{ .bytes = original.output, .ranges = &.{.{ .start = 0, .end = 1, .occurrence = 1 }} },
+        .{ .bytes = "" }, &.{.{ .id = 1, .title = "Clowan:-propn-" }});
+    try T.refuse(a, codes, tainted);
+}
+
+test "ordinary Manx proper noun loader requires each consumed provider independently by region" {
+    const T = ManxRegionalProperTest;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
+    const a = arena.allocator();
+    const rows = try T.providers(a);
+    const fixtures = try T.cases(a);
+    var ns = try namespace_registry.Registry.init(a, T.F.ns_source); defer ns.deinit();
+    try ns.attachInterwikiMap(@embedFile("testdata/gv-regional-plurals/interwiki-map.tsv"));
+    var switches = try namespace_registry.behavior_switches.Registry.init(a, T.F.switches, ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256);
+    defer switches.deinit();
+    const Control = struct { title: []const u8, omit: []const u8, surviving: ?[]const u8 = null, corrupt_body: bool = false };
+    for ([_]Control{
+        .{ .omit = "-propn-", .title = "Manx" }, .{ .omit = "-propn-", .title = "Ireland", .corrupt_body = true },
+        .{ .omit = "=de=", .title = "Manx", .surviving = "English" }, .{ .omit = "en", .title = "Manx", .surviving = "German" },
+        .{ .omit = "-phon-", .title = "Manx", .surviving = "German" }, .{ .omit = "pn", .title = "Isle of Man" },
+        .{ .omit = "f", .title = "Cymraeg" }, .{ .omit = "fir", .title = "An Dún" }, .{ .omit = "if", .title = "An Dún" },
+        .{ .omit = "bwo", .title = "Kernow" }, .{ .omit = "if", .title = "Kernow" }, .{ .omit = "p", .title = "Wiktionary" },
+        .{ .omit = "=la=", .title = "Monapia" }, .{ .omit = "f", .title = "Ireland", .surviving = "English" },
+    }) |control| {
+        var work = std.heap.ArenaAllocator.init(std.testing.allocator); defer work.deinit();
+        const s = work.allocator();
+        var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+        const root = try std.fmt.allocPrint(s, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+        var selected: std.ArrayList(T.F.Row) = .empty;
+        var hits: usize = 0;
+        for (rows) |row| {
+            if (std.mem.eql(u8, row.name, control.omit)) {
+                hits += 1;
+                if (control.corrupt_body) {
+                    var stale = row;
+                    stale.encoded = try std.mem.concat(s, u8, &.{ row.encoded, "!" });
+                    try selected.append(s, stale);
+                }
+            } else try selected.append(s, row);
+        }
+        try std.testing.expectEqual(@as(usize, 1), hits);
+        try T.F.install(s, root, selected.items);
+        var reg = try loadLanguageRegistry(std.testing.io, s, root, &ns); defer reg.deinit();
+        var codes = languageCodes(&reg, &ns);
+        codes.behavior_switches = &switches;
+        const c = try T.R.fixture(fixtures, control.title);
+        const off = try T.R.compile(s, T.prior(codes), c);
+        const on = try T.R.compile(s, codes, c);
+        try std.testing.expectEqual(off.records.items.len, on.records.items.len);
+        try std.testing.expectEqualDeep(off.fallbacks, on.fallbacks);
+        try std.testing.expectEqualDeep(off.extra_reasons, on.extra_reasons);
+        var survived: usize = 0;
+        for (on.records.items) |record| {
+            if (control.surviving) |key| {
+                if (std.mem.eql(u8, key, record.key)) {
+                    for (c.records) |want| {
+                        if (std.mem.eql(u8, want.key, key)) {
+                            try T.R.wire(want.expected, record.payload);
+                            survived += 1;
+                        }
+                    }
+                    continue;
+                }
+            }
+            try std.testing.expectEqualSlices(u8, (try T.R.record(off, record.key)).payload, record.payload);
+        }
+        try std.testing.expectEqual(@as(usize, @intFromBool(control.surviving != null)), survived);
     }
 }
