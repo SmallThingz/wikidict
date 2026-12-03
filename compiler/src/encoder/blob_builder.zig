@@ -111,6 +111,7 @@ pub const LanguageCodes = struct {
     manx_iberian_noun_namespaces: [2]?[32]u8 = @splat(null), // es, pt
     manx_german_plural_namespaces: [4]?[32]u8 = @splat(null),
     manx_german_verb_namespace: ?[32]u8 = null,
+    manx_esperanto_verb_namespace: ?[32]u8 = null,
     manx_esperanto_adjective_namespace: ?[32]u8 = null,
     manx_basque_noun_namespace: ?[32]u8 = null,
     manx_french_heading_namespace: ?[32]u8 = null,
@@ -7342,6 +7343,7 @@ fn processMain(
     const prefaced_noun = if (raw_source) |raw| manx_headings.prefacedGermanNoun(title, raw) else null;
     const german_plural_gender = if (raw_source) |raw| manx_headings.germanPluralGender(raw) else null;
     const german_declaration = if (raw_source) |raw| manx_headings.germanVerbDeclaration(title, raw) else null;
+    const esperanto_verb = if (raw_source) |raw| std.mem.startsWith(u8, raw, manx_headings.esperanto_verb_calls) else false;
     const esperanto_adjective = if (raw_source) |raw| std.mem.startsWith(u8, raw, manx_headings.esperanto_adjective_calls) else false;
     const vietnamese_etymology = if (raw_source) |raw| std.mem.startsWith(u8, raw, manx_headings.vietnamese_etymology_calls) else false;
     const vietnamese_noun = if (raw_source) |raw| std.mem.startsWith(u8, raw, "{{=vi=}}\n{{-noun-}}\n{{pn}}\n") else false;
@@ -7360,6 +7362,7 @@ fn processMain(
         else if (prefaced_noun) |noun| codes.manx_german_plural_namespaces[@intFromEnum(noun.gender)]
         else if (german_plural_gender) |gender| codes.manx_german_plural_namespaces[@intFromEnum(gender)]
         else if (german_declaration != null) codes.manx_german_verb_namespace
+        else if (esperanto_verb) codes.manx_esperanto_verb_namespace
         else if (esperanto_adjective) codes.manx_esperanto_adjective_namespace
         else if (vietnamese_etymology) codes.manx_vietnamese_etymology_namespace
         else if (vietnamese_noun) codes.manx_vietnamese_noun_namespace
@@ -7723,6 +7726,7 @@ fn processMain(
         else if (prefaced_noun) |noun| try manx_headings.observePrefacedGermanNoun(heading_arena.allocator(), title, noun, raw_missing, source_missing, heading_observation)
         else if (german_plural_gender != null) try manx_headings.observeGermanPluralNoun(heading_arena.allocator(), title, raw_source.?, raw_missing, source_missing, heading_observation)
         else if (german_declaration != null) try manx_headings.observeGermanVerb(heading_arena.allocator(), title, raw_source.?, raw_missing, source_missing, heading_observation)
+        else if (esperanto_verb) try manx_headings.observeEsperantoVerb(heading_arena.allocator(), title, raw_source.?, raw_missing, source_missing, heading_observation)
         else if (esperanto_adjective) try manx_headings.observeEsperantoAdjective(heading_arena.allocator(), title, raw_source.?, raw_missing, source_missing, heading_observation)
         else if (vietnamese_etymology) try manx_headings.observeVietnameseEtymology(heading_arena.allocator(), title, raw_source.?, raw_missing, source_missing, heading_observation)
         else if (vietnamese_noun) try manx_headings.observeLinkedNoun(.vi, heading_arena.allocator(), title, raw_source.?, raw_missing, source_missing, heading_observation)
