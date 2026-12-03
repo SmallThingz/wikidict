@@ -140,6 +140,7 @@ pub const Registry = struct {
     manx_german_plural_namespaces: [4]?[32]u8 = @splat(null),
     manx_german_verb_namespace: ?[32]u8 = null,
     manx_esperanto_verb_namespace: ?[32]u8 = null,
+    manx_welsh_adjective_namespace: ?[32]u8 = null,
     manx_esperanto_adjective_namespace: ?[32]u8 = null,
     manx_basque_noun_namespace: ?[32]u8 = null,
     manx_french_heading_namespace: ?[32]u8 = null,
