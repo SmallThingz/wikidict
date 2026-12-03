@@ -3373,6 +3373,12 @@ const manx_german_verb_providers = [_]ManxProvider{
     .{ .name = "-verb-", .page = 2062, .revision = 6661, .sha256 = "fd863590b2609c1990986d7608129383042184f5c65648f4ec2b69f0608d79d7" },
     .{ .name = "pn", .page = 2148, .revision = 4913, .sha256 = "0c0f79764f886cd5c204a1d30e16ff3ef61ccfc5f156a20eedd99136702b4183" },
 };
+const manx_esperanto_verb_providers = [_]ManxProvider{
+    .{ .name = "eo", .page = 2051, .revision = 4805, .sha256 = "95b5272c7aab24ef8f51cb154b1b3df58922ca920e90c1e823297abb35e8c431" },
+    .{ .name = "=eo=", .page = 2052, .revision = 5978, .sha256 = "73f525c762afd9ee944ecb65252ec5e06670371be5baa65e8ef102e1f0a5c8fa" },
+    .{ .name = "-verb-", .page = 2062, .revision = 6661, .sha256 = "fd863590b2609c1990986d7608129383042184f5c65648f4ec2b69f0608d79d7" },
+    .{ .name = "pn", .page = 2148, .revision = 4913, .sha256 = "0c0f79764f886cd5c204a1d30e16ff3ef61ccfc5f156a20eedd99136702b4183" },
+};
 const manx_esperanto_adjective_providers = [_]ManxProvider{
     .{ .name = "p", .page = 1962, .revision = 5352, .sha256 = "5d1ddd1a94187d548123a785d42c72ad0ab509fc7462b94b82361df11188bcc0" },
     .{ .name = "-adj-", .page = 2048, .revision = 6676, .sha256 = "295c2673f951d5a679d945a221e67142dc40ee7057315c3f845843b3ce890cc9" },
@@ -3607,6 +3613,8 @@ fn loadSourceEquivalentLanguageTemplatesWithRows(io: std.Io, a: std.mem.Allocato
     registry.manx_german_plural_namespaces = try manxGermanPluralNamespaces(a, view, root, namespaces, registry, rows.items, &names);
     registry.manx_german_verb_namespace = if (try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names, &manx_german_verb_providers))
         namespaces.source_sha256 else null;
+    registry.manx_esperanto_verb_namespace = if (try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names, &manx_esperanto_verb_providers))
+        namespaces.source_sha256 else null;
     registry.manx_esperanto_adjective_namespace = if (try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names, &manx_esperanto_adjective_providers))
         namespaces.source_sha256 else null;
     registry.manx_latin_preposition_namespace = if (try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names, &manx_latin_preposition_providers))
@@ -3652,6 +3660,7 @@ fn languageCodes(registry: *const language_registry.Registry, namespaces: ?*cons
         .manx_iberian_noun_namespaces = registry.manx_iberian_noun_namespaces,
         .manx_german_plural_namespaces = registry.manx_german_plural_namespaces,
         .manx_german_verb_namespace = registry.manx_german_verb_namespace,
+        .manx_esperanto_verb_namespace = registry.manx_esperanto_verb_namespace,
         .manx_esperanto_adjective_namespace = registry.manx_esperanto_adjective_namespace,
         .manx_basque_noun_namespace = registry.manx_basque_noun_namespace,
         .manx_paired_adjective_namespace = registry.manx_paired_adjective_namespace,
@@ -81067,6 +81076,101 @@ test "dated Manx Vietnamese compound noun owns its preceding etymology and its s
     }
 }
 
+test "dated Manx Esperanto verbs preserve three inflections and own one linked definition" {
+    const F = ManxBitwTest;
+    const P = ManxPreparedPageTest;
+    const Case = struct { title: []const u8, raw: []const u8, expanded: []const u8, original_hex: []const u8, expected_hex: []const u8 };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cases = try std.json.parseFromSliceLeaky([]Case, a, @embedFile("testdata/gv-esperanto-verbs/cases.json"), .{});
+    const providers = try std.json.parseFromSliceLeaky([]F.Row, a, @embedFile("testdata/gv-esperanto-adjectives/providers.json"), .{});
+    try std.testing.expectEqual(@as(usize, 2), cases.len);
+    var invoked: std.ArrayList(F.Row) = .empty;
+    for (providers) |row| {
+        for (manx_esperanto_verb_providers) |role| {
+            if (std.mem.eql(u8, row.name, role.name)) try invoked.append(a, row);
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 4), invoked.items.len);
+    var ns = try namespace_registry.Registry.init(a, F.ns_source);
+    defer ns.deinit();
+    var switches = try namespace_registry.behavior_switches.Registry.init(a, F.switches, ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256);
+    defer switches.deinit();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try F.install(a, root, providers);
+    var registry = try loadLanguageRegistry(std.testing.io, a, root, &ns);
+    defer registry.deinit();
+    var codes = languageCodes(&registry, &ns);
+    codes.behavior_switches = &switches;
+    try std.testing.expectEqual(ns.source_sha256, codes.manx_esperanto_verb_namespace.?);
+    var off = codes;
+    off.manx_esperanto_verb_namespace = null;
+    for (cases, 0..) |c, index| {
+        var source: F.Source = .{ .ns = &ns, .selected = invoked.items };
+        const rt = @import("zig_runtime");
+        var runtime = try rt.Context.init(a, 24);
+        defer runtime.deinit();
+        runtime.namespace_catalog = &ns;
+        try rt.bindGlobalTable(&runtime, null, 0);
+        try @import("zig_stdlib").install(&runtime);
+        var expander: @import("fj_wikitext").Expander = .{ .runtime = &runtime, .env_slot = 0, .string_slot = 18, .mw_slot = 23,
+            .provider = .{ .ctx = &source, .get = F.Source.get, .exists = F.Source.exists } };
+        const reply = try expander.expandFragment(c.title, c.raw, 1791731560);
+        try std.testing.expectEqualStrings(c.expanded, reply);
+        for (source.seen[0..invoked.items.len]) |seen| try std.testing.expect(seen);
+        try std.testing.expect(!expander.unsupported_parser_function and expander.poem_metadata == null and expander.display_title == null);
+        const missing = expander.missing_dependency_metadata;
+        const old = try P.compilePage(a, off, c.title, c.raw, reply, null, null, missing);
+        const current = try P.compilePage(a, codes, c.title, c.raw, reply, null, null, missing);
+        try std.testing.expectEqualDeep(old.stats, current.stats);
+        try std.testing.expectEqualDeep(old.extra_reasons, current.extra_reasons);
+        try std.testing.expectEqualDeep(old.fallbacks, current.fallbacks);
+        for ([_]P.B.PreparedPage{ old, current }, [_][]const u8{ c.original_hex, c.expected_hex }) |page, hex| {
+            try std.testing.expectEqual(@as(usize, 1), page.records.items.len);
+            const record = page.records.items[0];
+            try std.testing.expectEqual(.language, record.kind);
+            try std.testing.expectEqualStrings("eo", record.language_code);
+            try std.testing.expectEqualStrings("Esperanto", record.key);
+            try std.testing.expectEqualStrings(c.title, record.title);
+            const bytes = try a.alloc(u8, hex.len / 2);
+            _ = try std.fmt.hexToBytes(bytes, hex);
+            try std.testing.expectEqualSlices(u8, bytes, record.payload);
+        }
+        try std.testing.expectEqualDeep(old.records.items[0].stats_before, current.records.items[0].stats_before);
+        const Variant = struct { original: []const u8, returned: []const u8 };
+        const altered = try std.mem.replaceOwned(u8, a, c.raw, ". ''emshir ry heet''", ", ''emshir ry heet''");
+        const altered_reply = try std.mem.replaceOwned(u8, a, reply, ". ''emshir ry heet''", ", ''emshir ry heet''");
+        try std.testing.expect(!std.mem.eql(u8, c.raw, altered) and !std.mem.eql(u8, reply, altered_reply));
+        for ([_]Variant{
+            .{ .original = altered, .returned = altered_reply },
+            .{ .original = c.raw, .returned = cases[1 - index].expanded },
+            .{ .original = c.raw, .returned = try std.mem.replaceOwned(u8, a, reply, "# [[", "# [[other-") },
+            .{ .original = try std.mem.replaceOwned(u8, a, c.raw, "{{-verb-}}", "===Breear==="), .returned = reply },
+        }) |v| {
+            const withheld = try P.compilePage(a, off, c.title, v.original, v.returned, null, null, null);
+            const refused = try P.compilePage(a, codes, c.title, v.original, v.returned, null, null, null);
+            try std.testing.expectEqualDeep(withheld.records.items, refused.records.items);
+            try std.testing.expectEqualDeep(withheld.stats, refused.stats);
+        }
+    }
+    for (invoked.items) |omitted| {
+        var remaining: std.ArrayList(F.Row) = .empty;
+        for (providers) |r| if (!std.mem.eql(u8, r.name, omitted.name)) {
+            try remaining.append(a, r);
+        };
+        var other = std.testing.tmpDir(.{});
+        defer other.cleanup();
+        const path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{other.sub_path});
+        try F.install(a, path, remaining.items);
+        var without = try loadLanguageRegistry(std.testing.io, a, path, &ns);
+        defer without.deinit();
+        try std.testing.expect(without.manx_esperanto_verb_namespace == null);
+    }
+}
+
 test "dated Manx Esperanto adjectives organize one sense and its antonym only with complete provider proof" {
     const F = ManxBitwTest;
     const P = ManxPreparedPageTest;
@@ -81092,6 +81196,8 @@ test "dated Manx Esperanto adjectives organize one sense and its antonym only wi
     try std.testing.expect(registry.sourceStaticSupport("adj") != null and registry.sourceStaticSupport("ant") != null);
     var codes = languageCodes(&registry, &ns);
     codes.behavior_switches = &switches;
+    // Retain iri as the frozen negative for the adjective-only proof. The verb test enables both.
+    codes.manx_esperanto_verb_namespace = null;
     try std.testing.expectEqual(ns.source_sha256, codes.manx_esperanto_adjective_namespace.?);
     var withheld = codes;
     withheld.manx_esperanto_adjective_namespace = null;

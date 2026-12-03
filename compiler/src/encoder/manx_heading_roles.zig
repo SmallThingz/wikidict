@@ -402,6 +402,42 @@ pub fn observeGermanVerb(a: std.mem.Allocator, title: []const u8, raw: []const u
     });
 }
 
+pub const esperanto_verb_calls = "{{=eo=}}\n{{-verb-}}\n{{pn}}";
+
+pub fn observeEsperantoVerb(a: std.mem.Allocator, title: []const u8, raw: []const u8,
+    returned: anytype, prepared: anytype, observed: anytype) ![]const Located
+{
+    if (!observedPage(returned, prepared, observed) or manxLinkField(title, "", "") == null) return &.{};
+    var tail = raw;
+    if (!consume(&tail, esperanto_verb_calls)) return &.{};
+    const authored = tail;
+    // The three labels and even the period before the future tense are literal article text.
+    for ([_][]const u8{ " (''emshir laaragh'': '''", ", ''emshir cheaut'': '''", ". ''emshir ry heet'': '''" }) |label| {
+        if (!consume(&tail, label)) return &.{};
+        const end = std.mem.indexOf(u8, tail, "]]'''") orelse return &.{};
+        _ = manxLinkField(tail[0 .. end + 2], "[[", "]]") orelse return &.{};
+        tail = tail[end + 5 ..];
+    }
+    if (!consume(&tail, ")\n")) return &.{};
+    _ = manxLinkField(tail, "# [[", "]]") orelse return &.{};
+
+    const banner = "__NOEDITSECTION__[[Category:Esperanto]]\n";
+    const parent = "==Esperanto==";
+    const between = "\n__NOEDITSECTION__\n";
+    const child = "===Breear===";
+    const parent_at = banner.len;
+    const child_at = parent_at + parent.len + between.len;
+    var page = prepared.bytes;
+    if (!consume(&page, banner ++ parent ++ between ++ child ++ "\n'''") or
+        !consume(&page, title) or !consume(&page, "'''") or !std.mem.eql(u8, page, authored) or
+        !std.mem.eql(usize, observed.page_wiki_openings, &.{parent_at}) or
+        !std.mem.eql(usize, observed.page_wiki_all_openings, &.{ parent_at, child_at })) return &.{};
+    return try a.dupe(Located, &.{
+        .{ .language = .eo, .parent = parent_at, .start = parent_at, .end = parent_at + parent.len, .part = null },
+        .{ .language = .eo, .parent = parent_at, .start = child_at, .end = child_at + child.len, .part = .verb, .copy_through_body = true },
+    });
+}
+
 pub const esperanto_adjective_calls = "{{=eo=}}\n{{-adj-}}\n";
 
 fn manxLinkField(line: []const u8, prefix: []const u8, suffix: []const u8) ?[]const u8 {
