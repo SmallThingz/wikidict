@@ -3448,6 +3448,11 @@ const ManxRedirectDeclaration = struct {
     code: []const u8, label: []const u8, page: u64, revision: u64, providers: []const ManxProvider,
 };
 const manx_redirect_english_noun = manx_english_linked_noun_providers[0..1].* ++ manx_english_linked_noun_providers[2..].*;
+const manx_symbol_providers = [_]ManxProvider{
+    .{ .name = "=mul=", .page = 3655, .revision = 13859, .sha256 = "95eaaff0086b1ef6186df72e81ac5091116a8a0980a36b9b4187ebd5f273a168" },
+    .{ .name = "mul", .page = 3656, .revision = 13860, .sha256 = "0e2443a0f1dfc312cde3f98bf6e7a65d98dd534c2ec72a66d9e2b42fd2872fa4" },
+    .{ .name = "-symbol-", .page = 3657, .revision = 13861, .sha256 = "4cc378419eeeb5564b663047d710986527affb7ff0c925d219e642d4dbdead6f" },
+};
 const manx_cornish_banner = [_]ManxProvider{
     .{ .name = "=kw=", .page = 2031, .revision = 5803, .sha256 = "df68246788be015aafac025453f5ca9d2505a0d9121b216de577f27e5b411fe6" },
     .{ .name = "kw", .page = 1995, .revision = 4739, .sha256 = "c3c9fc93634625301110aba2d2b9f3bb3669c6867a1c8a5a76f90430389368ff" },
@@ -3831,6 +3836,8 @@ fn loadSourceEquivalentLanguageTemplatesWithRows(io: std.Io, a: std.mem.Allocato
         namespaces.source_sha256 else null;
     registry.manx_polish_place_namespace = if (try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names, &manx_polish_place_providers))
         namespaces.source_sha256 else null;
+    registry.manx_symbol_namespace = if (try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names,
+        &manx_symbol_providers)) namespaces.source_sha256 else null;
     registry.manx_cornish_verb_namespace = if (try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names,
         &manx_cornish_verb_providers)) namespaces.source_sha256 else null;
     registry.manx_breton_noun_namespace = if (try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names, &manx_breton_noun_providers)) namespaces.source_sha256 else null;
@@ -3890,6 +3897,10 @@ fn languageCodes(registry: *const language_registry.Registry, namespaces: ?*cons
         .manx_polish_place_namespace = if (registry.manx_polish_place_namespace != null and
             !registry.isLanguageBoundary("Polynnish") and registry.sourceBannerLiteralCodeNameCompatible("pl", "Polynnish"))
             registry.manx_polish_place_namespace else null,
+        .manx_symbol_namespace = if (registry.manx_symbol_namespace != null and
+            !registry.isLanguageBoundary("mul") and !registry.isLanguageBoundary("=mul=") and !registry.isLanguageBoundary("Eddyrashoonagh") and
+            registry.sourceBannerLiteralCodeNameCompatible("mul", "=mul=") and registry.sourceBannerLiteralCodeNameCompatible("mul", "Eddyrashoonagh"))
+            registry.manx_symbol_namespace else null,
         .manx_cornish_verb_namespace = if (registry.manx_cornish_verb_namespace != null and
             !registry.isLanguageBoundary("kw") and !registry.isLanguageBoundary("=kw=") and !registry.isLanguageBoundary("Cornish") and
             registry.sourceBannerLiteralCodeNameCompatible("kw", "=kw=") and registry.sourceBannerLiteralCodeNameCompatible("kw", "Cornish"))
@@ -84525,3 +84536,192 @@ test "dated Manx paired adjectives conserve both original fragment destinations 
     }
 }
 
+
+const ManxSymbolTest = struct {
+    const P = ManxPreparedPageTest;
+    const F = ManxBitwTest;
+    const fixture = "testdata/gv-translingual-symbols/";
+    const Sense = struct { text: []const u8, links: []const [2][]const u8 };
+    const Case = struct {
+        title: []const u8, raw: []const u8, prefix: []const u8, tail: []const u8, output_sha: []const u8,
+        senses: []const Sense, related: []const usize, other: []const usize,
+        fn response(c: Case, a: std.mem.Allocator) ![]const u8 {
+            const bytes = try std.mem.concat(a, u8, &.{ c.prefix, @embedFile(fixture ++ "table.wikitext"), c.tail });
+            try ManxRegionalPluralTest.wire(c.output_sha, bytes);
+            return bytes;
+        }
+    };
+    fn cases(a: std.mem.Allocator) ![]Case {
+        return std.json.parseFromSliceLeaky([]Case, a, @embedFile(fixture ++ "cases.json"), .{});
+    }
+    fn rows(a: std.mem.Allocator) ![]F.Row {
+        const selected = try std.json.parseFromSliceLeaky([]F.Row, a, @embedFile(fixture ++ "providers.json"), .{});
+        // Retain the stock handling of -syn- and -ant- in the following sections.
+        return std.mem.concat(a, F.Row, &.{ try F.rows(a), selected });
+    }
+    fn prior(codes: P.B.LanguageCodes) P.B.LanguageCodes {
+        var result = codes;
+        result.manx_symbol_namespace = null;
+        return result;
+    }
+    fn refuse(a: std.mem.Allocator, codes: P.B.LanguageCodes, title: []const u8, raw: []const u8, output: []const u8, missing: ?[]const u8) !void {
+        const off = try P.compilePage(a, prior(codes), title, raw, output, null, null, missing);
+        const on = try P.compilePage(a, codes, title, raw, output, null, null, missing);
+        try std.testing.expectEqualDeep(off.records.items, on.records.items);
+        try std.testing.expectEqualDeep(off.fallbacks, on.fallbacks);
+        try std.testing.expectEqualDeep(off.extra_reasons, on.extra_reasons);
+    }
+};
+
+test "ordinary Manx symbol declarations index 48 direct definitions and conserve the complete 32 article bodies" {
+    const T = ManxSymbolTest;
+    const P = T.P;
+    const F = T.F;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try F.install(a, root, try T.rows(a));
+    try F.put(a, root, "namespace-registry.tsv", F.ns_source);
+    inline for (.{ "figure-siteinfo.raw.json", "figure-sizing.json", "figure-sizing.raw.json", "figure-sizing.site.json" }) |name|
+        try F.put(a, root, name, @embedFile("testdata/gv-current-figure/" ++ name));
+    var ns = try namespace_registry.Registry.init(a, F.ns_source);
+    defer ns.deinit();
+    try ns.attachInterwikiMap(@embedFile("testdata/gv-regional-plurals/interwiki-map.tsv"));
+    var switches = try namespace_registry.behavior_switches.Registry.init(a, F.switches, ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256);
+    defer switches.deinit();
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(F.switches, &digest, .{});
+    var images = try namespace_registry.image_options.Registry.init(a, @embedFile(T.fixture ++ "image-options.tsv"), ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256, digest);
+    defer images.deinit();
+    const site = (try loadFigureSite(std.testing.io, a, root, &ns)).?;
+    var files = (try loadFigureSizing(std.testing.io, a, root, &ns, site)).?;
+    defer files.deinit();
+    var reg = try loadLanguageRegistry(std.testing.io, a, root, &ns);
+    defer reg.deinit();
+    var codes = languageCodes(&reg, &ns);
+    codes.behavior_switches = &switches;
+    codes.image_options = &images;
+    codes.figure_sizing = .{ .ctx = &files, .resolve_fn = figure_sizing.Registry.resolveWriter,
+        .is_missing_file_fn = figure_sizing.Registry.isMissingFile, .resolve_intrinsic_size_fn = figure_sizing.Registry.resolveIntrinsicSize,
+        .resolve_canonical_file_fn = figure_sizing.Registry.resolveWriterCanonicalFile, .resolve_svg_explicit_box_fn = figure_sizing.Registry.resolveSvgExplicitBox,
+        .resolve_height_only_width_fn = figure_sizing.Registry.resolveHeightOnlyWidth, .resolve_width_limit_fn = figure_sizing.Registry.resolveWriterWidthLimit,
+        .resolve_height_occurrence_fn = figure_sizing.Registry.resolveHeightOccurrence, .source_context = try figureSourceContext(site, null) };
+    try std.testing.expectEqual(ns.source_sha256, codes.manx_symbol_namespace.?);
+    const cases = try T.cases(a);
+    try std.testing.expectEqual(@as(usize, 32), cases.len);
+    var definitions: usize = 0;
+    var links: usize = 0;
+    const owner = encoder.blob_format.LanguageMetadata{ .heading = "Multiple languages", .code = "mul" };
+    for (cases) |c| {
+        var work = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer work.deinit();
+        const s = work.allocator();
+        const output = try c.response(s);
+        const off = try P.compilePage(s, T.prior(codes), c.title, c.raw, output, null, null, null);
+        const on = try P.compilePage(s, codes, c.title, c.raw, output, null, null, null);
+        errdefer std.debug.print("symbol {s}\n", .{c.title});
+        try std.testing.expectEqual(@as(usize, 1), off.records.items.len);
+        try std.testing.expectEqual(@as(usize, 1), on.records.items.len);
+        try std.testing.expectEqualDeep(off.fallbacks, on.fallbacks);
+        try std.testing.expectEqualDeep(off.extra_reasons, on.extra_reasons);
+        for ([_]P.B.PreparedPage.Record{ off.records.items[0], on.records.items[0] }) |record| {
+            try std.testing.expectEqualStrings(c.title, record.title);
+            try std.testing.expectEqual(.language, record.kind);
+            try std.testing.expectEqualStrings(owner.heading, record.key);
+            const code = if (record.language_code.len != 0) record.language_code else (reg.resolve(record.key) orelse return error.MissingSymbolOwner).code;
+            try std.testing.expectEqualStrings(owner.code, code);
+        }
+        var expected = try P.C.decodeAlloc(s, off.records.items[0].payload, c.title, .language, owner);
+        try std.testing.expectEqual(@as(usize, 0), expected.entry.organization.lexemes.len);
+        const sections = expected.entry.sections;
+        try std.testing.expectEqualStrings("Eddyrashoonagh", sections[0].title);
+        try std.testing.expectEqualStrings("Cowrey", sections[1].title);
+        try std.testing.expectEqual(c.senses.len, sections[1].blocks.len);
+        const senses = try s.alloc(P.T.Sense, c.senses.len);
+        for (sections[1].blocks, c.senses, senses, 0..) |block, authored, *sense, i| {
+            sense.* = .{ .block = i };
+            try std.testing.expectEqual(.definition, block.kind);
+            var visible: std.ArrayList(u8) = .empty;
+            var found: usize = 0;
+            for (block.spans) |span| {
+                try visible.appendSlice(s, span.text);
+                if (span.kind != .link) continue;
+                try std.testing.expect(found < authored.links.len);
+                try std.testing.expectEqualStrings(authored.links[found][0], span.text);
+                try std.testing.expectEqualStrings(authored.links[found][1], span.target);
+                found += 1;
+            }
+            try std.testing.expectEqualStrings(authored.text, visible.items);
+            try std.testing.expectEqual(authored.links.len, found);
+            links += found;
+        }
+        definitions += senses.len;
+        const lexemes = [_]P.T.Lexeme{.{ .language = owner.heading, .kind = "Symbol", .section = 1,
+            .definitions = senses, .related_sections = c.related }};
+        expected.entry.organization = .{ .lexemes = &lexemes, .other_sections = c.other };
+        try std.testing.expectEqualSlices(u8, try P.C.encodeAlloc(s, expected), on.records.items[0].payload);
+    }
+    try std.testing.expectEqual(@as(usize, 48), definitions);
+    try std.testing.expectEqual(@as(usize, 59), links);
+    const c = cases[0];
+    const output = try c.response(a);
+    try T.refuse(a, codes, c.title, output, output, null);
+    try T.refuse(a, codes, "wrong title", c.raw, output, null);
+    try T.refuse(a, codes, c.title, c.raw, try std.mem.replaceOwned(u8, a, output, "[[grian|ghrian]]", "[[airh|ghrian]]"), null);
+    try T.refuse(a, codes, c.title, c.raw, try std.mem.replaceOwned(u8, a, output, "===Cowrey===", "===Cowrey===\n# [[airh]]"), null);
+    try T.refuse(a, codes, c.title, c.raw, try std.mem.replaceOwned(u8, a, output, "[[airh]]\n<h4", "[[airh]]\n# [[airh]]\n<h4"), null);
+    const Missing = @import("missing_dependency");
+    const marked = try Missing.encode(a, .{ .bytes = output, .ranges = &.{.{ .start = 0, .end = 1, .occurrence = 1 }} },
+        .{ .bytes = "" }, &.{.{ .id = 1, .title = "Clowan:-symbol-" }});
+    try T.refuse(a, codes, c.title, c.raw, output, marked);
+    var stale = codes;
+    stale.behavior_switches = null;
+    try T.refuse(a, stale, c.title, c.raw, output, null);
+    try reg.addLocalAlias("=mul=", "cy");
+    try std.testing.expect(languageCodes(&reg, &ns).manx_symbol_namespace == null);
+}
+
+test "ordinary Manx symbol provider loader requires the dated declaration name and section" {
+    const T = ManxSymbolTest;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const rows = try T.rows(a);
+    for (manx_symbol_providers) |provider| {
+        for (0..3) |mode| {
+            var work = std.heap.ArenaAllocator.init(std.testing.allocator);
+            defer work.deinit();
+            const s = work.allocator();
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const root = try std.fmt.allocPrint(s, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+            var kept: std.ArrayList(T.F.Row) = .empty;
+            for (rows) |original| {
+                var row = original;
+                if (std.mem.eql(u8, row.name, provider.name)) {
+                    if (mode == 0) continue;
+                    if (mode == 1) {
+                        const old = try std.fmt.allocPrint(s, "\t{d}\t{d}\t", .{row.page, row.revision});
+                        row.revision += 1;
+                        const new = try std.fmt.allocPrint(s, "\t{d}\t{d}\t", .{row.page, row.revision});
+                        row.line = try std.mem.replaceOwned(u8, s, row.line, old, new);
+                    } else {
+                        const changed = try s.dupe(u8, row.encoded);
+                        changed[0] = '!';
+                        row.encoded = changed;
+                    }
+                }
+                try kept.append(s, row);
+            }
+            try T.F.install(s, root, kept.items);
+            var ns = try namespace_registry.Registry.init(s, T.F.ns_source);
+            defer ns.deinit();
+            var reg = try loadLanguageRegistry(std.testing.io, s, root, &ns);
+            defer reg.deinit();
+            try std.testing.expect(languageCodes(&reg, &ns).manx_symbol_namespace == null);
+        }
+    }
+}

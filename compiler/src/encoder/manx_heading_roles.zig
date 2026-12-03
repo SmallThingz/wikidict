@@ -1,26 +1,26 @@
 const std = @import("std");
 
 pub const Language = enum {
-    en, cy, ku, eu, fr, id, ms, vi, la, eo, de, es, pt, ta, gd, pl, ca, gl, it, nl, kw, zza, af, br, cs, ga, sk,
+    en, cy, ku, eu, fr, id, ms, vi, la, eo, de, es, pt, ta, gd, pl, ca, gl, it, nl, kw, zza, af, br, cs, ga, sk, mul,
 
     pub fn label(self: Language) []const u8 {
         return switch (self) { .en => "Baarle", .cy => "Bretnish", .ku => "Kurdish", .eu => "Bascish", .fr => "Frangish", .id => "Indoneeshish", .ms => "Malayish", .vi => "Vietnamish", .la => "Ladjyn", .eo => "Esperanto", .de => "Germaanish", .es => "Spaainish", .pt => "Portiugish", .ta => "Tamilish",
-            .gd => "Gaelg Albinagh", .pl => "Polynnish", .ca => "Cataloanish", .gl => "Galeeshish", .it => "Iddaalish", .nl => "Ollanish", .kw => "Cornish", .zza => "Zazaki", .af => "Affrickaanish", .br => "Britaanish", .cs => "Sheckish", .ga => "Yernish", .sk => "Slovackish" };
+            .gd => "Gaelg Albinagh", .pl => "Polynnish", .ca => "Cataloanish", .gl => "Galeeshish", .it => "Iddaalish", .nl => "Ollanish", .kw => "Cornish", .zza => "Zazaki", .af => "Affrickaanish", .br => "Britaanish", .cs => "Sheckish", .ga => "Yernish", .sk => "Slovackish", .mul => "Eddyrashoonagh" };
     }
     pub fn name(self: Language) []const u8 {
         return switch (self) { .en => "English", .cy => "Welsh", .ku => "Kurdish", .eu => "Basque", .fr => "French", .id => "Indonesian", .ms => "Malay", .vi => "Vietnamese", .la => "Latin", .eo => "Esperanto", .de => "German", .es => "Spanish", .pt => "Portuguese", .ta => "Tamil",
-            .gd => "Scottish Gaelic", .pl => "Polish", .ca => "Catalan", .gl => "Galician", .it => "Italian", .nl => "Dutch", .kw => "Cornish", .zza => "Zaza", .af => "Afrikaans", .br => "Breton", .cs => "Czech", .ga => "Irish", .sk => "Slovak" };
+            .gd => "Scottish Gaelic", .pl => "Polish", .ca => "Catalan", .gl => "Galician", .it => "Italian", .nl => "Dutch", .kw => "Cornish", .zza => "Zaza", .af => "Afrikaans", .br => "Breton", .cs => "Czech", .ga => "Irish", .sk => "Slovak", .mul => "Multiple languages" };
     }
 };
 
 pub const Part = enum {
-    noun, verb, preposition, adjective,
+    noun, verb, preposition, adjective, symbol,
 
     pub fn label(self: Part) []const u8 {
-        return switch (self) { .noun => "Ennymockle", .verb => "Breear", .preposition => "Roie-Ockle", .adjective => "Marennym" };
+        return switch (self) { .noun => "Ennymockle", .verb => "Breear", .preposition => "Roie-Ockle", .adjective => "Marennym", .symbol => "Cowrey" };
     }
     pub fn name(self: Part) []const u8 {
-        return switch (self) { .noun => "Noun", .verb => "Verb", .preposition => "Preposition", .adjective => "Adjective" };
+        return switch (self) { .noun => "Noun", .verb => "Verb", .preposition => "Preposition", .adjective => "Adjective", .symbol => "Symbol" };
     }
 };
 
@@ -33,6 +33,7 @@ pub const Located = struct {
     etymology_start: ?usize = null,
     requires_whole_owner: bool = false,
     copy_through_body: bool = false,
+    direct_definitions: ?usize = null,
     required_copy_end: ?usize = null, // End of an independently proved sense within a multi-owner page.
 };
 
@@ -43,6 +44,7 @@ pub const Owned = struct {
     parent_title: usize,
     child_title: usize,
     etymology_title: ?usize = null,
+    direct_definitions: ?usize = null,
 };
 
 fn ordinary(source: anytype) bool {
@@ -68,7 +70,7 @@ fn declared(line: []const u8) ?Language {
     if (line.len != 8 or !std.mem.startsWith(u8, line, "{{=") or !std.mem.endsWith(u8, line, "=}}")) return null;
     const lang = std.meta.stringToEnum(Language, line[3..5]) orelse return null;
     return switch (lang) {
-        .ta, .gd, .pl, .ca, .gl, .it, .nl, .kw, .zza, .af, .br, .cs, .ga, .sk => null, // Dedicated observers require the complete article.
+        .ta, .gd, .pl, .ca, .gl, .it, .nl, .kw, .zza, .af, .br, .cs, .ga, .sk, .mul => null, // Dedicated observers require the complete article.
         else => lang,
     };
 }
@@ -695,6 +697,63 @@ pub fn observeWelshCornishNouns(a: std.mem.Allocator, title: []const u8, raw: []
         !std.mem.eql(usize, scope.page_wiki_openings, &roots) or !std.mem.eql(usize, scope.page_wiki_all_openings, &opening_offsets)) return &.{};
     roles[1].required_copy_end = page.len;
     return a.dupe(Located, &roles);
+}
+
+// Accept literal prose and ordinary links, including a single authored display label.
+fn literalLinkedSymbolGloss(gloss: []const u8) bool {
+    var rest = gloss;
+    var linked = false;
+    while (std.mem.indexOfAny(u8, rest, "[]{}<>\r")) |at| {
+        rest = rest[at..];
+        if (!consume(&rest, "[[")) return false;
+        const close = std.mem.indexOf(u8, rest, "]]") orelse return false;
+        var fields = std.mem.splitScalar(u8, rest[0..close], '|');
+        _ = manxLinkField(fields.next().?, "", "") orelse return false;
+        if (fields.next()) |label| {
+            _ = manxLinkField(label, "", "") orelse return false;
+            if (fields.next() != null) return false;
+        }
+        linked = true;
+        rest = rest[close + 2 ..];
+    }
+    return linked;
+}
+
+pub const symbol_opener = "{{=mul=}}\n[[File:";
+
+// The lead Figure belongs to the language section. Only the following H3
+// receives a role, after its complete direct definition run has been copied.
+pub fn symbolPart(title: []const u8, raw: []const u8, returned: anytype, prepared: anytype, scope: anytype) ?Located {
+    if (!observedPage(returned, prepared, scope) or manxLinkField(title, "", "") == null) return null;
+    const page = prepared.bytes;
+    const category = "__NOEDITSECTION__[[Ronney:Eddyrashoonagh]]\n";
+    const root = "==Eddyrashoonagh==\n";
+    const heading = "===Cowrey===";
+    var lines = std.mem.splitScalar(u8, raw, '\n');
+    if (!std.mem.eql(u8, lines.next() orelse return null, "{{=mul=}}")) return null;
+    const file = manxLinkField(lines.next() orelse return null, "[[File:", "|80px|right|frameless|{{PAGENAME}}]]") orelse return null;
+    if (!std.mem.eql(u8, lines.next() orelse return null, "{{-symbol-}}")) return null;
+    var out = page;
+    if (!consume(&out, category ++ root ++ "[[File:") or !consume(&out, file) or
+        !consume(&out, "|80px|right|frameless|") or !consume(&out, title) or !consume(&out, "]]\n__NOEDITSECTION__\n")) return null;
+    const child = page.len - out.len;
+    const all = scope.page_wiki_all_openings;
+    if (!std.mem.eql(usize, scope.page_wiki_openings, &.{category.len}) or all.len < 2 or
+        all[0] != category.len or all[1] != child or !consume(&out, heading ++ "\n")) return null;
+    var count: usize = 0;
+    while (std.mem.startsWith(u8, lines.rest(), "#")) {
+        const line = lines.next().?;
+        if (line.len < 2 or (line[1] != ' ' and line[1] != '(') or
+            !literalLinkedSymbolGloss(line[1..]) or
+            !consume(&out, line) or !consume(&out, "\n")) return null;
+        count += 1;
+    }
+    if (count == 0) return null;
+    // Titles and bodies after the run are ordinary sibling/child sections.
+    // At application, require exactly these numbered blocks in the actual H3.
+    const end = page.len - out.len;
+    return .{ .language = .mul, .parent = category.len, .start = child, .end = child + heading.len,
+        .required_copy_end = end, .part = .symbol, .direct_definitions = count };
 }
 
 // A masculine Cornish noun and a sibling verb share one rendered language root.
@@ -1533,7 +1592,7 @@ pub fn observe(a: std.mem.Allocator, raw: []const u8, returned: anytype, prepare
             heading_count += 1;
             if (decl) |lang| {
                 const prefix = switch (lang) {
-                    .eu, .fr, .id, .ms, .vi, .la, .eo, .de, .es, .pt, .ta, .gd, .pl, .ca, .gl, .it, .nl, .kw, .zza, .af, .br, .cs, .ga, .sk => return &.{}, // These declarations have separate indexed provider proofs.
+                    .eu, .fr, .id, .ms, .vi, .la, .eo, .de, .es, .pt, .ta, .gd, .pl, .ca, .gl, .it, .nl, .kw, .zza, .af, .br, .cs, .ga, .sk, .mul => return &.{}, // These declarations have separate indexed provider proofs.
                     .en => "__NOEDITSECTION__[[Category:Baarle]]",
                     .cy => "__NOEDITSECTION__[[Category:Bretnish]]",
                     .ku => "__NOEDITSECTION__[[Ronney:Kurdish]]",
@@ -1609,6 +1668,7 @@ pub fn project(a: std.mem.Allocator, headings_found: []const Located, owner_code
             copy = .{
                 .language = h.language,
                 .part = part,
+                .direct_definitions = h.direct_definitions,
                 .source = local.bytes,
                 .parent_title = start + 2,
                 .child_title = start + (h.start - h.parent) + 3,
@@ -1650,6 +1710,13 @@ pub fn apply(sections: anytype, source: []const u8, owner_code: []const u8, owne
                 if (origin.level != 3 or !origin.is_heading or origin.title_depth != 0 or origin.title_list_path.len != 0 or
                     origin.heading_source_offset != origin_at or !std.mem.eql(u8, origin.title, "Bun-Ocklaght")) continue;
                 section.manx_preceding_etymology = true;
+            }
+            if (proof.direct_definitions) |count| {
+                if (!@hasField(@TypeOf(section.*), "blocks") or section.blocks.len != count) continue;
+                for (section.blocks) |block| {
+                    if (block.kind != .definition or !std.mem.eql(u8, block.list_path, "#")) break;
+                } else section.manx_part = proof.part;
+                continue;
             }
             section.manx_part = proof.part;
         }
@@ -1811,3 +1878,55 @@ test "observed Manx plural noun carries the copied child and refuses partial or 
     try std.testing.expect(regionPluralNoun(roles,"blodyn",raw,input,input,clipped,src,dst,parent,null)==null);
 }
 
+
+test "Manx symbol role binds both H2 and H3 and the entire copied definition run" {
+    const raw = "{{=mul=}}\n[[File:Sun symbol (fixed width).svg|80px|right|frameless|{{PAGENAME}}]]\n{{-symbol-}}\n#(rollageydys, planartys) y [[grian|ghrian]]\n#(far-chemmig) ny vunstoo [[airh]]\n";
+    const page = "__NOEDITSECTION__[[Ronney:Eddyrashoonagh]]\n==Eddyrashoonagh==\n[[File:Sun symbol (fixed width).svg|80px|right|frameless|☉]]\n__NOEDITSECTION__\n===Cowrey===\n#(rollageydys, planartys) y [[grian|ghrian]]\n#(far-chemmig) ny vunstoo [[airh]]\n";
+    const Text = struct {
+        bytes: []const u8, unknown: bool = false, lost_missing_range: bool = false,
+        ranges: []const u8 = "", literal_curly_ranges: []const u8 = "",
+        generated_links: []const u8 = "", generated_source: ?[]const u8 = null,
+    };
+    const Scope = struct {
+        page_html_source: ?[]const u8, page_wiki_scope_complete: bool = true,
+        page_wiki_openings: []const usize, page_wiki_all_openings: []const usize,
+    };
+    const a = std.testing.allocator;
+    const parent = std.mem.indexOf(u8, page, "==Eddyrashoonagh==").?;
+    const child = std.mem.indexOf(u8, page, "===Cowrey===").?;
+    const observed = Scope{ .page_html_source = page, .page_wiki_openings = &.{parent}, .page_wiki_all_openings = &.{ parent, child } };
+    const good = Text{ .bytes = page };
+    const role = symbolPart("☉", raw, good, good, observed) orelse return error.MissingSymbolProof;
+    try std.testing.expectEqual(@as(?usize, 2), role.direct_definitions);
+    try std.testing.expectEqual(@as(?usize, page.len), role.required_copy_end);
+    for ([_]Text{ .{ .bytes = page, .unknown = true }, .{ .bytes = page, .lost_missing_range = true },
+        .{ .bytes = page, .ranges = "x" }, .{ .bytes = page, .literal_curly_ranges = "x" },
+        .{ .bytes = page, .generated_links = "x" }, .{ .bytes = page, .generated_source = page } }) |bad| {
+        try std.testing.expect(symbolPart("☉", raw, bad, good, observed) == null);
+        try std.testing.expect(symbolPart("☉", raw, good, bad, observed) == null);
+    }
+    var scope = observed;
+    scope.page_wiki_scope_complete = false;
+    try std.testing.expect(symbolPart("☉", raw, good, good, scope) == null);
+    scope = observed;
+    const detached = try a.dupe(u8, page);
+    defer a.free(detached);
+    scope.page_html_source = detached;
+    try std.testing.expect(symbolPart("☉", raw, good, good, scope) == null);
+    scope = observed;
+    scope.page_wiki_all_openings = &.{ parent, child + 1 };
+    try std.testing.expect(symbolPart("☉", raw, good, good, scope) == null);
+    const Copy = struct { page_start: usize, owner_start: usize = 0, len: usize };
+    const full = Copy{ .page_start = parent, .len = page.len - parent };
+    const local = Text{ .bytes = page[parent..] };
+    const roles = [_]Located{role};
+    const owned = try project(a, &roles, "mul", "Multiple languages", page, local, &[_]Copy{full});
+    defer a.free(owned);
+    try std.testing.expectEqual(@as(usize, 1), owned.len);
+    try std.testing.expectEqual(role.direct_definitions, owned[0].direct_definitions);
+    var short = full;
+    short.len -= 1;
+    try std.testing.expect((try project(a, &roles, "mul", "Multiple languages", page, local, &[_]Copy{short})).len == 0);
+    try std.testing.expect((try project(a, &roles, "mul", "Translingual", page, local, &[_]Copy{full})).len == 0);
+    try std.testing.expect((try project(a, &roles, "en", "English", page, local, &[_]Copy{full})).len == 0);
+}
