@@ -7403,6 +7403,9 @@ fn processMain(
         raw_source != null and std.mem.indexOf(u8,raw_source.?,"{{-noun-}}\n{{pn}}") != null and
         manx_headings.regionalNounPrefix(raw_source.?,source) and
         try manxHeadingNamespaceMatches(page_allocator,codes,codes.manx_verb_namespace);
+    const regional_proper_candidate = ManxVerbRole.propn.allows(codes.manx_verb_roles) and raw_source != null and
+        std.mem.indexOf(u8, raw_source.?, "\n{{-propn-}}\n") != null and
+        try manxHeadingScopeMatches(page_allocator, codes, codes.manx_verb_namespace, raw_source);
     const terminal_verb_candidate = ManxVerbRole.verb.allows(codes.manx_verb_roles) and raw_source != null and
         std.mem.indexOf(u8, raw_source.?, "\n{{-verb-}}\n") != null and
         try manxHeadingScopeMatches(page_allocator, codes, codes.manx_verb_namespace, raw_source);
@@ -7422,7 +7425,7 @@ fn processMain(
         codes.image_options,
         reference_context,
         poem_phase,
-        codes.source_banner_snapshot_owner_fn != null or codes.source_equals_fn != null or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or manx_noun or redirect_declaration != null or regional_plural_candidate or terminal_verb_candidate or manx_heading_candidate or latin_preposition or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.source_headword_fn != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
+        codes.source_banner_snapshot_owner_fn != null or codes.source_equals_fn != null or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or manx_noun or redirect_declaration != null or regional_plural_candidate or regional_proper_candidate or terminal_verb_candidate or manx_heading_candidate or latin_preposition or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.source_headword_fn != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
     )
     else
         null;
@@ -7727,7 +7730,7 @@ fn processMain(
         codes.image_options,
         reference_context,
         poem_phase,
-        zulu_link_candidate or dated_banner_candidate or equals_prefix_candidate or literal_alias_candidate or finnish_category_page or template_peer_candidate or simple_pos_candidate != null or source_category_candidate or calibrated_peer_candidate or linked_peer_candidate or headword_candidate or sr_mul_candidate or direct_leading_candidate or codes.source_naslov_noun or codes.source_numbered_pos[0] or codes.source_numbered_pos[1] or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or manx_noun or redirect_declaration != null or regional_plural_candidate or terminal_verb_candidate or manx_heading_candidate or latin_preposition or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
+        zulu_link_candidate or dated_banner_candidate or equals_prefix_candidate or literal_alias_candidate or finnish_category_page or template_peer_candidate or simple_pos_candidate != null or source_category_candidate or calibrated_peer_candidate or linked_peer_candidate or headword_candidate or sr_mul_candidate or direct_leading_candidate or codes.source_naslov_noun or codes.source_numbered_pos[0] or codes.source_numbered_pos[1] or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or manx_noun or redirect_declaration != null or regional_plural_candidate or regional_proper_candidate or terminal_verb_candidate or manx_heading_candidate or latin_preposition or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
     );
 
     // The two parsed regions must independently cover the complete proved
@@ -7892,12 +7895,12 @@ fn processMain(
             raw_source.?, raw_missing, source_missing, heading_observation, raw_sections.items, page_sections.items);
     };
     const prior_manx = if (manx_observed.len != 0) manx_observed else terminal_verbs;
-    const combined_manx: []const manx_headings.Located = proof: {
+    const regional_nouns: []const manx_headings.Located = proof: {
         const openings = heading_observation.page_wiki_openings;
-        if (!regional_plural_candidate or !raw_aligned or raw_conflicts.present or sections.mixed_levels or
+        if ((!regional_plural_candidate and !regional_proper_candidate) or !raw_aligned or raw_conflicts.present or sections.mixed_levels or
             openings.len != raw_sections.items.len or openings.len != page_sections.items.len or
             raw_count_before_coalescing != openings.len or fallbacks.expansion_error or
-            (missing_phase != null and missing_phase.?.occurrences().len != 0)) break :proof prior_manx;
+            (missing_phase != null and missing_phase.?.occurrences().len != 0)) break :proof &.{};
         // Count repeated declarations before qualifying a single region. Distinct
         // owners may legitimately use identical headwords, plurals and senses.
         var seen: std.EnumSet(ManxVerbRole) = .empty;
@@ -7921,18 +7924,27 @@ fn processMain(
             if (boundaryLanguage(codes, rendered)) |visible| {
                 if (!std.mem.eql(u8, visible.code, code) or !std.mem.eql(u8, visible.heading, owner.heading)) continue;
             }
-            if (manx_headings.regionPluralNoun(codes.manx_verb_roles, title, raw_source.?, raw_missing,
-                source_missing, heading_observation, authored, rendered, opening,
-                if (i+1 < openings.len) page_sections.items[i+1].heading else null)) |noun|
-                try nouns.append(allocator, noun);
+            const next_heading = if (i + 1 < openings.len) page_sections.items[i + 1].heading else null;
+            if (regional_plural_candidate) {
+                if (manx_headings.regionPluralNoun(codes.manx_verb_roles, title, raw_source.?, raw_missing, source_missing,
+                    heading_observation, authored, rendered, opening, next_heading)) |noun| try nouns.append(allocator, noun);
+            }
+            if (regional_proper_candidate) {
+                if (manx_headings.regionProperNoun(codes.manx_verb_roles, title, raw_source.?, raw_missing, source_missing,
+                    heading_observation, authored, rendered, opening, next_heading)) |noun| try nouns.append(allocator, noun);
+            }
         }
-        break :proof try manx_headings.addRegionalNouns(allocator, prior_manx, nouns.items);
+        break :proof try nouns.toOwnedSlice(allocator);
     };
 
     const latin_observed: []const manx_headings.Located = if (latin_preposition and !raw_conflicts.present and !sections.mixed_levels)
         try manx_headings.observeLatinPreposition(heading_arena.allocator(), title, raw_source.?, raw_sections.items,
             raw_missing, source_missing, heading_observation)
     else &.{};
+    const combined_manx = try manx_headings.addRegionalNouns(heading_arena.allocator(), prior_manx, regional_nouns);
+    const latin_roles = if (regional_proper_candidate)
+        try manx_headings.addRegionalNouns(heading_arena.allocator(), latin_observed, regional_nouns)
+    else latin_observed;
     var raw_heading_proof: PageRawHeadingProof = .{ .a = heading_arena.allocator(), .codes = codes, .title = title, .raw = raw_source };
     const finnish_owners: ?[8]ResolvedLanguage = blk: {
         if (!finnish_category_page or !heading_observation.page_wiki_scope_complete) break :blk null;
@@ -8696,7 +8708,7 @@ fn processMain(
             bindOwnerTextClassTransition(source, source_raw, numbered.source, numbered.class_scope_transition, fragment);
             bindOwnerSourceElements(source, source_raw, final_source_projection, fragment);
         };
-        const role_proofs = if (std.mem.eql(u8, group.language.code, "la")) latin_observed else combined_manx;
+        const role_proofs = if (std.mem.eql(u8, group.language.code, "la")) latin_roles else combined_manx;
         const manx_parts = try manx_headings.project(page_allocator, role_proofs, group.language.code, group.language.heading,
             source, group_missing, heading_projection);
         defer page_allocator.free(manx_parts);
