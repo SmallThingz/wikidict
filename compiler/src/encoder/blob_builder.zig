@@ -100,6 +100,7 @@ pub const LanguageCodes = struct {
     source_nom_name_format: bool = false,
     manx_zaza_namespace_fn: ?*const fn (?*const anyopaque, ManxZazaForm) ?[32]u8 = null,
     manx_polish_place_namespace: ?[32]u8 = null,
+    manx_cornish_verb_namespace: ?[32]u8 = null,
     manx_breton_noun_namespace: ?[32]u8 = null,
     manx_heading_namespace: ?[32]u8 = null,
     manx_vietnamese_noun_namespace: ?[32]u8 = null,
@@ -7369,7 +7370,10 @@ fn processMain(
     const paired_adjectives = if (raw_source) |raw| manx_headings.pairedAdjectiveCandidate(raw) else false;
     const zaza_noun = if (codes.manx_zaza_namespace_fn != null and raw_source != null)
         manx_headings.ZazaNoun.parse(raw_source.?) else null;
-    const selected_heading_namespace = if (zaza_noun) |noun| codes.manx_zaza_namespace_fn.?(codes.ctx, noun.form)
+    const cornish_pair = if (codes.manx_cornish_verb_namespace != null and raw_source != null)
+        manx_headings.CornishNounVerb.parse(raw_source.?) else null;
+    const selected_heading_namespace = if (cornish_pair != null) codes.manx_cornish_verb_namespace
+        else if (zaza_noun) |noun| codes.manx_zaza_namespace_fn.?(codes.ctx, noun.form)
         else if (paired_adjectives) codes.manx_paired_adjective_namespace
         else if (paired_nouns) codes.manx_paired_noun_namespace
         else if (french_entry) codes.manx_french_heading_namespace
@@ -7771,7 +7775,23 @@ fn processMain(
             raw_missing, source_missing, heading_observation)
     else &.{};
     const manx_observed: []const manx_headings.Located = if (zaza_observed.len != 0) zaza_observed else if (paired_redirect_nouns.len != 0) paired_redirect_nouns else if (redirect_observed.len != 0) redirect_observed else if (manx_heading_candidate and !raw_conflicts.present and !sections.mixed_levels)
-        if (paired_adjectives) paired: {
+        if (cornish_pair) |pair| cornish: {
+            if (!raw_aligned or raw_count_before_coalescing != 1 or raw_sections.items.len != 1 or page_sections.items.len != 1 or
+                fallbacks.expansion_error or (missing_phase != null and missing_phase.?.occurrences().len != 0)) break :cornish &.{};
+            const authored = raw_sections.items[0];
+            const rendered = page_sections.items[0];
+            const owner = resolveSection(codes, authored) orelse break :cornish &.{};
+            const visible = boundaryLanguage(codes, rendered) orelse break :cornish &.{};
+            if (authored.hyphen_marker or !std.mem.eql(u8, equalsSectionDeclaration(authored) orelse break :cornish &.{}, "kw") or
+                SourceHeadword.offset(raw_source.?, authored.source) != 0 or authored.source.len != raw_source.?.len or
+                !std.mem.eql(u8, rendered.heading, "Cornish") or !std.mem.eql(u8, visible.code, "kw") or
+                !std.mem.eql(u8, visible.heading, "Cornish") or !std.mem.eql(u8, owner.code, visible.code) or
+                !std.mem.eql(u8, owner.heading, visible.heading)) break :cornish &.{};
+            const found = try pair.observe(heading_arena.allocator(), title, raw_missing, source_missing, heading_observation);
+            if (found.len != 1 or SourceHeadword.offset(source, rendered.source) != found[0].parent or
+                rendered.source.len != source.len - found[0].parent) break :cornish &.{};
+            break :cornish found;
+        } else if (paired_adjectives) paired: {
             if (!raw_aligned or raw_count_before_coalescing != 2 or raw_sections.items.len != 2 or
                 page_sections.items.len != 2) break :paired &.{};
             const is_support = codes.source_static_support_fn orelse break :paired &.{};

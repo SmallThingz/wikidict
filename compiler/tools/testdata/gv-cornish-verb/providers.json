@@ -1,0 +1,56 @@
+[
+  {
+    "name": "=kw=",
+    "line": "558648\t141\tClowan:=kw=\t\t2031\t5803\t2009-11-20T00:16:20Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t117",
+    "ordinal": 188,
+    "page": 2031,
+    "revision": 5803,
+    "body": "__NOEDITSECTION__<includeonly>[[Ronney:{{kw}}]]</includeonly>\n=={{kw}}==<noinclude>[[Ronney:Clowanyn|kw]]</noinclude>",
+    "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Ronney:{{kw}}]]&lt;/includeonly&gt;\n=={{kw}}==&lt;noinclude&gt;[[Ronney:Clowanyn|kw]]&lt;/noinclude&gt;"
+  },
+  {
+    "name": "kw",
+    "line": "532472\t7\tClowan:kw\t\t1995\t4739\t2007-01-12T22:32:59Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t7",
+    "ordinal": 152,
+    "page": 1995,
+    "revision": 4739,
+    "body": "Cornish",
+    "encoded": "Cornish"
+  },
+  {
+    "name": "-noun-",
+    "line": "569074\t96\tClowan:-noun-\t\t2046\t6670\t2010-09-02T19:34:46Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t84",
+    "ordinal": 203,
+    "page": 2046,
+    "revision": 6670,
+    "body": "__NOEDITSECTION__\n===Ennymockle===<noinclude>\n\n[[Ronney:Clowanyn|noun]]\n</noinclude>",
+    "encoded": "__NOEDITSECTION__\n===Ennymockle===&lt;noinclude&gt;\n\n[[Ronney:Clowanyn|noun]]\n&lt;/noinclude&gt;"
+  },
+  {
+    "name": "-verb-",
+    "line": "580115\t92\tClowan:-verb-\t\t2062\t6661\t2010-09-02T19:30:44Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t80",
+    "ordinal": 219,
+    "page": 2062,
+    "revision": 6661,
+    "body": "__NOEDITSECTION__\n===Breear===<noinclude>\n\n[[Ronney:Clowanyn|verb]]\n</noinclude>",
+    "encoded": "__NOEDITSECTION__\n===Breear===&lt;noinclude&gt;\n\n[[Ronney:Clowanyn|verb]]\n&lt;/noinclude&gt;"
+  },
+  {
+    "name": "pn",
+    "line": "638867\t18\tClowan:pn\t\t2148\t4913\t2007-01-14T06:17:59Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t18",
+    "ordinal": 305,
+    "page": 2148,
+    "revision": 4913,
+    "body": "'''{{PAGENAME}}'''",
+    "encoded": "'''{{PAGENAME}}'''"
+  },
+  {
+    "name": "m",
+    "line": "508937\t66\tClowan:m\t\t1957\t13395\t2017-07-20T10:49:22Z\tJAnDbot\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t54",
+    "ordinal": 114,
+    "page": 1957,
+    "revision": 13395,
+    "body": "''fir.''<noinclude>[[Ronney:Clowanyn|m]]\n\n</noinclude>",
+    "encoded": "''fir.''&lt;noinclude&gt;[[Ronney:Clowanyn|m]]\n\n&lt;/noinclude&gt;"
+  }
+]
