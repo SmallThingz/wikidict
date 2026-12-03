@@ -1,0 +1,1131 @@
+const std = @import("std");
+
+pub const Language = enum {
+    en, cy, ku, eu, fr, id, ms, vi, la, eo, de, es, pt, ta, gd, pl, ca, gl, it, nl,
+
+    pub fn label(self: Language) []const u8 {
+        return switch (self) { .en => "Baarle", .cy => "Bretnish", .ku => "Kurdish", .eu => "Bascish", .fr => "Frangish", .id => "Indoneeshish", .ms => "Malayish", .vi => "Vietnamish", .la => "Ladjyn", .eo => "Esperanto", .de => "Germaanish", .es => "Spaainish", .pt => "Portiugish", .ta => "Tamilish",
+            .gd => "Gaelg Albinagh", .pl => "Polynnish", .ca => "Cataloanish", .gl => "Galeeshish", .it => "Iddaalish", .nl => "Ollanish" };
+    }
+    pub fn name(self: Language) []const u8 {
+        return switch (self) { .en => "English", .cy => "Welsh", .ku => "Kurdish", .eu => "Basque", .fr => "French", .id => "Indonesian", .ms => "Malay", .vi => "Vietnamese", .la => "Latin", .eo => "Esperanto", .de => "German", .es => "Spanish", .pt => "Portuguese", .ta => "Tamil",
+            .gd => "Scottish Gaelic", .pl => "Polish", .ca => "Catalan", .gl => "Galician", .it => "Italian", .nl => "Dutch" };
+    }
+};
+
+pub const Part = enum {
+    noun, verb, preposition, adjective,
+
+    pub fn label(self: Part) []const u8 {
+        return switch (self) { .noun => "Ennymockle", .verb => "Breear", .preposition => "Roie-Ockle", .adjective => "Marennym" };
+    }
+    pub fn name(self: Part) []const u8 {
+        return switch (self) { .noun => "Noun", .verb => "Verb", .preposition => "Preposition", .adjective => "Adjective" };
+    }
+};
+
+pub const Located = struct {
+    language: Language,
+    parent: usize, // H2 opening in the expanded page
+    start: usize, // heading opening in the expanded page
+    end: usize, // exclusive end of the heading line
+    part: ?Part,
+    etymology_start: ?usize = null,
+    requires_whole_owner: bool = false,
+    copy_through_body: bool = false,
+    required_copy_end: ?usize = null, // End of an independently proved sense within a multi-owner page.
+};
+
+pub const Owned = struct {
+    language: Language,
+    part: Part,
+    source: []const u8,
+    parent_title: usize,
+    child_title: usize,
+    etymology_title: ?usize = null,
+};
+
+fn ordinary(source: anytype) bool {
+    return !source.unknown and !source.lost_missing_range and source.ranges.len == 0 and
+        source.literal_curly_ranges.len == 0 and source.generated_links.len == 0 and source.generated_source == null;
+}
+
+const Heading = struct { call: []const u8, title: []const u8, level: u3, part: ?Part = null };
+const headings = [_]Heading{
+    .{ .call = "{{-noun-}}", .title = "Ennymockle", .level = 3, .part = .noun },
+    .{ .call = "{{-verb-}}", .title = "Breear", .level = 3, .part = .verb },
+    .{ .call = "{{-phon-}}", .title = "Coraaghey", .level = 3 },
+    .{ .call = "{{-syn-}}", .title = "Co-Cheayllagh", .level = 4 },
+};
+
+fn headingAt(line: []const u8, level: u3, title: []const u8) bool {
+    const marks = "===="[0..level];
+    return line.len == marks.len * 2 + title.len and std.mem.startsWith(u8, line, marks) and
+        std.mem.endsWith(u8, line, marks) and std.mem.eql(u8, line[level..][0..title.len], title);
+}
+
+fn declared(line: []const u8) ?Language {
+    if (line.len != 8 or !std.mem.startsWith(u8, line, "{{=") or !std.mem.endsWith(u8, line, "=}}")) return null;
+    const lang = std.meta.stringToEnum(Language, line[3..5]) orelse return null;
+    return switch (lang) {
+        .ta, .gd, .pl, .ca, .gl, .it, .nl => null, // Dedicated observers require the complete article.
+        else => lang,
+    };
+}
+
+fn observedPage(returned: anytype, prepared: anytype, observed: anytype) bool {
+    const text = prepared.bytes;
+    const observed_text = observed.page_html_source orelse return false;
+    return ordinary(returned) and ordinary(prepared) and std.mem.eql(u8, returned.bytes, text) and
+        observed.page_wiki_scope_complete and observed_text.ptr == text.ptr and observed_text.len == text.len;
+}
+
+// This edition uses comma-separated unpiped alternatives within a numbered
+// sense. A trailing italic parenthesis qualifies the last alternative.
+fn vietnameseLinkedDefinitions(gloss: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, gloss, '\n');
+    while (lines.next()) |line| {
+        if (!std.mem.startsWith(u8, line, "# ")) return false;
+        var alternatives = line[2..];
+        if (std.mem.indexOf(u8, alternatives, " ''(")) |at| {
+            if (!std.mem.endsWith(u8, alternatives, ")''") or alternatives.len <= at + 7) return false;
+            const qualifier = alternatives[at + 4 .. alternatives.len - 3];
+            if (std.mem.trim(u8, qualifier, " ").len != qualifier.len or
+                std.mem.indexOfAny(u8, qualifier, "[]{}<>|:#'()\r\n\t") != null) return false;
+            alternatives = alternatives[0..at];
+        }
+        var links = std.mem.splitSequence(u8, alternatives, ", ");
+        while (links.next()) |link| {
+            if (manxLinkField(link, "[[", "]]") == null) return false;
+        }
+    }
+    return true;
+}
+
+// Both language routes require their own indexed providers and the complete copied gloss.
+pub fn observeLinkedNoun(comptime lang: Language, a: std.mem.Allocator, title: []const u8, raw: []const u8, returned: anytype,
+    prepared: anytype, observed: anytype) ![]const Located
+{
+    const calls = comptime "{{=" ++ @tagName(lang) ++ "=}}\n{{-noun-}}\n{{pn}}\n";
+    if (!std.mem.startsWith(u8, raw, calls)) return &.{};
+    const gloss = raw[calls.len..];
+    const single_link = gloss.len > "# [[]]".len and std.mem.startsWith(u8, gloss, "# [[") and
+        std.mem.endsWith(u8, gloss, "]]") and std.mem.indexOfAny(u8, gloss[4 .. gloss.len - 2], "[]|#\r\n<>{}") == null;
+    if (!single_link and (lang != .vi or !vietnameseLinkedDefinitions(gloss))) return &.{};
+
+    const category = comptime switch (lang) {
+        .eu => "__NOEDITSECTION__[[Category:Bascish]]\n",
+        .vi => "__NOEDITSECTION__[[Ronney:Vietnamish]]\n",
+        else => @compileError("Missing indexed single-link noun banner"),
+    };
+    const root_heading = comptime "==" ++ lang.label() ++ "==";
+    const parent = root_heading ++ "\n__NOEDITSECTION__\n";
+    const child = "===Ennymockle===";
+    const opening = category ++ parent ++ child ++ "\n'''";
+    const text = prepared.bytes;
+    if (!observedPage(returned, prepared, observed) or !std.mem.startsWith(u8, text, opening)) return &.{};
+    const rest = text[opening.len..];
+    if (!std.mem.startsWith(u8, rest, title)) return &.{};
+    const tail = rest[title.len..];
+    if (!std.mem.startsWith(u8, tail, "'''\n") or !std.mem.eql(u8, tail[4..], gloss)) return &.{};
+    const root_at = category.len;
+    const noun_at = root_at + parent.len;
+    if (!std.mem.eql(usize, observed.page_wiki_openings, &.{root_at}) or
+        !std.mem.eql(usize, observed.page_wiki_all_openings, &.{root_at, noun_at})) return &.{};
+    return try a.dupe(Located, &.{
+        .{ .language = lang, .parent = root_at, .start = root_at, .end = root_at + root_heading.len, .part = null },
+        .{ .language = lang, .parent = root_at, .start = noun_at, .end = noun_at + child.len, .part = .noun },
+    });
+}
+
+fn consume(text: *[]const u8, prefix: []const u8) bool {
+    if (!std.mem.startsWith(u8, text.*, prefix)) return false;
+    text.* = text.*[prefix.len..];
+    return true;
+}
+
+// Recognize only a complete ordinary reply for the indexed Esperanto adjective,
+// its marked plural, single linked sense and child antonym list.
+pub const GermanNounGender = enum {
+    m,
+    f,
+    n,
+
+    fir,
+
+    fn renderedMarker(self: GermanNounGender) []const u8 {
+        return switch (self) {
+            .m => "''fir.''",
+            .f => "''bwo.''",
+            .n => "''n''",
+            .fir => "<span title=\"firrynagh\">''fir.''</span>",
+        };
+    }
+};
+
+const german_plural_noun_calls = "{{=de=}}\n{{-noun-}}\n{{pn}} ";
+
+pub fn germanPluralGender(raw: []const u8) ?GermanNounGender {
+    var rest = raw;
+    if (!consume(&rest, german_plural_noun_calls)) return null;
+    inline for (.{ GermanNounGender.m, GermanNounGender.f, GermanNounGender.n, GermanNounGender.fir }) |gender| {
+        if (std.mem.startsWith(u8, rest, "{{" ++ @tagName(gender) ++ "}} ")) return gender;
+    }
+    return null;
+}
+
+// A plural can repeat the article title without a link. The dated forms also
+// have a two-choice spelling with a literal italic "ny" between bold forms.
+fn germanPluralSpelling(title: []const u8, gender: GermanNounGender, genitive: ?[]const u8, forms: []const u8) ?[]const u8 {
+    const prefix = "{{p}}: '''";
+    const suffix = "''')";
+    if (!std.mem.startsWith(u8, forms, prefix) or !std.mem.endsWith(u8, forms, suffix) or
+        forms.len <= prefix.len + suffix.len) return null;
+    const value = forms[prefix.len .. forms.len - suffix.len];
+    if (manxLinkField(value, "[[", "]]") != null) return value;
+    const gen = genitive orelse return null;
+    var alternatives = std.mem.splitSequence(u8, value, "''' ''ny'' '''");
+    const first = alternatives.first();
+    const second = alternatives.next();
+    if (alternatives.next() != null) return null;
+    if (gender == .f) {
+        const first_target = manxLinkField(first, "[[", "]]") orelse return null;
+        const second_target = manxLinkField(second orelse return null, "[[", "]]") orelse return null;
+        if (std.mem.eql(u8, first_target, second_target)) return null;
+    } else {
+        // In the unlinked-title case the original has one linked genitive.
+        _ = manxLinkField(gen, "[[", "]]") orelse return null;
+        if (manxLinkField(first, "", "") == null or !std.mem.eql(u8, first, title)) return null;
+        if (second) |alternative| {
+            const target = manxLinkField(alternative, "[[", "]]") orelse return null;
+            if (gender != .n or std.mem.eql(u8, target, title)) return null;
+        }
+    }
+    return value;
+}
+
+pub fn observeGermanPluralNoun(a: std.mem.Allocator, title: []const u8, raw: []const u8,
+    returned: anytype, prepared: anytype, observed: anytype) ![]const Located
+{
+    if (!observedPage(returned, prepared, observed)) return &.{};
+    const gender = germanPluralGender(raw) orelse return &.{};
+    const tail = raw[german_plural_noun_calls.len + 4 + @tagName(gender).len ..];
+    const line_end = std.mem.indexOfScalar(u8, tail, '\n') orelse return &.{};
+    var forms = tail[0..line_end];
+    if (!consume(&forms, " (")) return &.{};
+    const genitive_prefix = "''gienneydagh'': '''";
+    const genitive_end = "''', ";
+    const genitive: ?[]const u8 = if (consume(&forms, genitive_prefix)) field: {
+        const comma = std.mem.indexOf(u8, forms, genitive_end) orelse return &.{};
+        const value = forms[0..comma];
+        if (gender == .f) {
+            if (manxLinkField(title, "", "") == null or !std.mem.eql(u8, title, value)) return &.{};
+        } else {
+            var variants = std.mem.splitSequence(u8, value, "''' ''ny'' '''");
+            const first = manxLinkField(variants.first(), "[[", "]]") orelse return &.{};
+            if (variants.next()) |next| {
+                const second = manxLinkField(next, "[[", "]]") orelse return &.{};
+                if (std.mem.eql(u8, first, second) or variants.next() != null) return &.{};
+            }
+        }
+        forms = forms[comma + genitive_end.len ..];
+        break :field value;
+    } else null;
+    const plural = germanPluralSpelling(title, gender, genitive, forms) orelse return &.{};
+    const sense = tail[line_end + 1 ..];
+    var gloss = sense;
+    if (!consume(&gloss, "# ")) return &.{};
+    if (genitive != null and gender == .f and manxLinkField(gloss, "[[", "]]") == null) return &.{};
+    var alternatives = std.mem.splitSequence(u8, gloss, ", ");
+    var gloss_count: usize = 0;
+    while (alternatives.next()) |link| {
+        gloss_count += 1;
+        if (genitive != null and gender != .f and gloss_count > 2) return &.{};
+        if (manxLinkField(link, "[[", "]]") == null) return &.{};
+    }
+
+    const page = prepared.bytes;
+    var out = page;
+    const root = "==Germaanish==";
+    const part = "===Ennymockle===";
+    if (!consume(&out, "__NOEDITSECTION__[[Ronney:Germaanish]]\n")) return &.{};
+    const root_at = page.len - out.len;
+    if (!consume(&out, root ++ "\n__NOEDITSECTION__\n")) return &.{};
+    const noun_at = page.len - out.len;
+    if (!consume(&out, part ++ "\n'''") or !consume(&out, title) or !consume(&out, "''' ") or
+        !consume(&out, gender.renderedMarker()) or !consume(&out, " (")) return &.{};
+    if (genitive) |value| {
+        if (!consume(&out, genitive_prefix) or !consume(&out, value) or !consume(&out, genitive_end)) return &.{};
+    }
+    if (!consume(&out, "''ylrey'': '''") or
+        !consume(&out, plural) or !consume(&out, "''')\n") or !std.mem.eql(u8, out, sense) or
+        !std.mem.eql(usize, observed.page_wiki_openings, &.{root_at}) or
+        !std.mem.eql(usize, observed.page_wiki_all_openings, &.{ root_at, noun_at })) return &.{};
+    return try a.dupe(Located, &.{
+        .{ .language = .de, .parent = root_at, .start = root_at, .end = root_at + root.len, .part = null },
+        .{ .language = .de, .parent = root_at, .start = noun_at, .end = noun_at + part.len, .part = .noun },
+    });
+}
+
+// Only the lexical declaration supplies a language and a part. The leading
+// see-also is copied verbatim and must survive in the same complete owner.
+const GermanNounPreface = struct {
+    prefix: []const u8,
+    declaration: []const u8,
+    gender: GermanNounGender,
+    before_plural: []const u8,
+    after_plural: ?[]const u8 = null,
+    sense: []const u8,
+};
+
+pub fn prefacedGermanNoun(title: []const u8, raw: []const u8) ?GermanNounPreface {
+    if (title.len == 0 or !std.ascii.isUpper(title[0]) or !std.mem.startsWith(u8, raw, ":''Jeeagh ")) return null;
+    const newline = std.mem.indexOfScalar(u8, raw, '\n') orelse return null;
+    const lead = raw[0..newline];
+    const target = manxLinkField(lead, ":''Jeeagh er neesht:'' '''[[", "]]'''") orelse
+        manxLinkField(lead, ":''Jeeagh neesht er:'' '''[[", "]]'''") orelse return null;
+    if (target.len != title.len or target[0] != std.ascii.toLower(title[0]) or
+        !std.mem.eql(u8, target[1..], title[1..])) return null;
+
+    const declaration = raw[newline + 1 ..];
+    var rest = declaration;
+    if (!consume(&rest, german_plural_noun_calls)) return null;
+    const gender: GermanNounGender = if (consume(&rest, "{{n}}")) .n else if (consume(&rest, "{{m}}")) .m else return null;
+    const end = std.mem.indexOfScalar(u8, rest, '\n') orelse return null;
+    const forms = rest[0..end];
+    const sense = rest[end + 1 ..];
+    _ = manxLinkField(sense, "# [[", "]]") orelse return null;
+    var noun: GermanNounPreface = .{
+        .prefix = raw[0 .. newline + 1], .declaration = declaration, .gender = gender,
+        .before_plural = forms, .sense = sense,
+    };
+    const genitive = " (''gienneydagh'': '''[[";
+    if (gender == .m) {
+        _ = manxLinkField(forms, genitive, "]]''')") orelse return null;
+    } else if (forms.len != 0) {
+        var alternatives = std.mem.splitSequence(u8, forms, "''' ''ny'' '''");
+        const first = manxLinkField(alternatives.first(), genitive, "]]") orelse return null;
+        const variant = alternatives.next() orelse return null;
+        if (alternatives.next() != null) return null;
+        var parts = std.mem.splitSequence(u8, variant, "{{p}}");
+        const second = manxLinkField(parts.first(), "[[", "]]''', ") orelse return null;
+        const after = parts.next() orelse return null;
+        if (parts.next() != null or std.mem.eql(u8, first, second)) return null;
+        _ = manxLinkField(after, ": '''[[", "]]''')") orelse return null;
+        noun.before_plural = forms[0 .. forms.len - after.len - "{{p}}".len];
+        noun.after_plural = after;
+    }
+    return noun;
+}
+
+pub fn observePrefacedGermanNoun(a: std.mem.Allocator, title: []const u8, noun: GermanNounPreface,
+    returned: anytype, prepared: anytype, observed: anytype) ![]const Located
+{
+    if (!observedPage(returned, prepared, observed)) return &.{};
+    const page = prepared.bytes;
+    var out = page;
+    if (!consume(&out, noun.prefix) or !consume(&out, "__NOEDITSECTION__[[Ronney:Germaanish]]\n")) return &.{};
+    const root = "==Germaanish==";
+    const part = "===Ennymockle===";
+    const root_at = page.len - out.len;
+    if (!consume(&out, root ++ "\n__NOEDITSECTION__\n")) return &.{};
+    const part_at = page.len - out.len;
+    if (!consume(&out, part ++ "\n'''") or !consume(&out, title) or !consume(&out, "''' ") or
+        !consume(&out, noun.gender.renderedMarker()) or !consume(&out, noun.before_plural)) return &.{};
+    if (noun.after_plural) |after| {
+        if (!consume(&out, "''ylrey''") or !consume(&out, after)) return &.{};
+    }
+    if (!consume(&out, "\n") or !std.mem.eql(u8, out, noun.sense) or
+        !std.mem.eql(usize, observed.page_wiki_openings, &.{root_at}) or
+        !std.mem.eql(usize, observed.page_wiki_all_openings, &.{ root_at, part_at })) return &.{};
+    return try a.dupe(Located, &.{
+        .{ .language = .de, .parent = root_at, .start = root_at, .end = root_at + root.len, .part = null },
+        .{ .language = .de, .parent = root_at, .start = part_at, .end = part_at + part.len, .part = .noun, .requires_whole_owner = true },
+    });
+}
+
+pub const german_verb_calls = "{{=de=}}\n{{-verb-}}\n{{pn}}";
+
+// Accept a single authored see-also line only for the case-distinct title link.
+// Return the original slice so the observer can compare the entire preamble.
+pub fn germanVerbDeclaration(title: []const u8, raw: []const u8) ?[]const u8 {
+    if (std.mem.startsWith(u8, raw, german_verb_calls)) return raw;
+    const lead = ":''Jeeagh er neesht'': '''[[";
+    if (title.len == 0 or !std.ascii.isLower(title[0]) or !std.mem.startsWith(u8, raw, lead)) return null;
+    const newline = std.mem.indexOfScalar(u8, raw, '\n') orelse return null;
+    const target = manxLinkField(raw[0..newline], lead, "]]'''") orelse return null;
+    if (target.len != title.len or target[0] != std.ascii.toUpper(title[0]) or
+        !std.mem.eql(u8, target[1..], title[1..])) return null;
+    const declaration = raw[newline + 1 ..];
+    return if (std.mem.startsWith(u8, declaration, german_verb_calls)) declaration else null;
+}
+
+pub fn observeGermanVerb(a: std.mem.Allocator, title: []const u8, raw: []const u8,
+    returned: anytype, prepared: anytype, observed: anytype) ![]const Located
+{
+    if (!observedPage(returned, prepared, observed)) return &.{};
+    const declaration = germanVerbDeclaration(title, raw) orelse return &.{};
+    const prefix = raw[0 .. raw.len - declaration.len];
+    const tail = declaration[german_verb_calls.len..];
+    var lines = std.mem.splitScalar(u8, tail, '\n');
+    const headword_tail = lines.next() orelse return &.{};
+    if (prefix.len != 0 and headword_tail.len == 0) return &.{};
+    if (headword_tail.len != 0) {
+        var forms = std.mem.splitSequence(u8, headword_tail, ", ");
+        if (manxLinkField(forms.next() orelse return &.{}, " (''emshir cheaut'': '''[[", "]]'''") == null or
+            manxLinkField(forms.next() orelse return &.{}, "''adjeeaght vreearagh'': '''[[", "]]''')") == null or
+            forms.next() != null) return &.{};
+    }
+    const first = manxLinkField(lines.next() orelse return &.{}, "# [[", "]]") orelse return &.{};
+    if (prefix.len != 0) {
+        const second = manxLinkField(lines.next() orelse return &.{}, "# [[", "]]") orelse return &.{};
+        if (std.mem.eql(u8, first, second)) return &.{};
+    }
+    if (lines.next() != null) return &.{};
+
+    const page = prepared.bytes;
+    var out = page;
+    const root = "==Germaanish==";
+    const part = "===Breear===";
+    if (!consume(&out, prefix) or !consume(&out, "__NOEDITSECTION__[[Ronney:Germaanish]]\n")) return &.{};
+    const root_at = page.len - out.len;
+    if (!consume(&out, root ++ "\n__NOEDITSECTION__\n")) return &.{};
+    const part_at = page.len - out.len;
+    if (!consume(&out, part ++ "\n'''") or !consume(&out, title) or !consume(&out, "'''") or
+        !std.mem.eql(u8, out, tail) or
+        !std.mem.eql(usize, observed.page_wiki_openings, &.{root_at}) or
+        !std.mem.eql(usize, observed.page_wiki_all_openings, &.{root_at, part_at})) return &.{};
+    return try a.dupe(Located, &.{
+        .{ .language = .de, .parent = root_at, .start = root_at, .end = root_at + root.len, .part = null },
+        .{ .language = .de, .parent = root_at, .start = part_at, .end = part_at + part.len, .part = .verb,
+            .requires_whole_owner = prefix.len != 0 },
+    });
+}
+
+pub const esperanto_adjective_calls = "{{=eo=}}\n{{-adj-}}\n";
+
+fn manxLinkField(line: []const u8, prefix: []const u8, suffix: []const u8) ?[]const u8 {
+    if (!std.mem.startsWith(u8, line, prefix) or !std.mem.endsWith(u8, line, suffix) or
+        line.len <= prefix.len + suffix.len) return null;
+    const field = line[prefix.len .. line.len - suffix.len];
+    if (std.mem.indexOfAny(u8, field, "[]{}<>|:#'\r\n") != null or
+        field[0] == ' ' or field[field.len - 1] == ' ') return null;
+    return field;
+}
+
+pub const vietnamese_etymology_calls = "{{=vi=}}\n{{-etym-}}\n";
+
+// One italic, unpiped word link followed by its quoted Manx gloss.
+fn vietnameseEtymon(clause: []const u8) ?[]const u8 {
+    const separator = "]]'' (\"";
+    const at = std.mem.indexOf(u8, clause, separator) orelse return null;
+    if (!std.mem.endsWith(u8, clause, "\")") or clause.len <= at + separator.len + 2) return null;
+    const gloss = clause[at + separator.len .. clause.len - 2];
+    if (std.mem.indexOfAny(u8, gloss, "[]{}<>|#'\"\r\n()") != null) return null;
+    return manxLinkField(clause[0 .. at + 2], "''[[", "]]");
+}
+
+pub fn observeVietnameseEtymology(a: std.mem.Allocator, title: []const u8, raw: []const u8,
+    returned: anytype, prepared: anytype, observed: anytype) ![]const Located
+{
+    if (!observedPage(returned, prepared, observed) or !std.mem.startsWith(u8, raw, vietnamese_etymology_calls)) return &.{};
+    var lines = std.mem.splitScalar(u8, raw[vietnamese_etymology_calls.len..], '\n');
+    const note = lines.next() orelse return &.{};
+    if (!std.mem.startsWith(u8, note, "* ")) return &.{};
+    var terms = std.mem.splitSequence(u8, note[2..], " as ");
+    var words = std.mem.splitScalar(u8, title, ' ');
+    for (0..2) |_| {
+        const term = vietnameseEtymon(terms.next() orelse return &.{}) orelse return &.{};
+        if (!std.mem.eql(u8, term, words.next() orelse return &.{})) return &.{};
+    }
+    if (terms.next() != null or words.next() != null or
+        !std.mem.eql(u8, lines.next() orelse return &.{}, "{{-noun-}}") or
+        !std.mem.eql(u8, lines.next() orelse return &.{}, "{{pn}}")) return &.{};
+    const sense = lines.next() orelse return &.{};
+    if (manxLinkField(sense, "# [[", "]]") == null or lines.next() != null) return &.{};
+
+    const page = prepared.bytes;
+    var out = page;
+    const language = "==Vietnamish==";
+    const origin = "===Bun-Ocklaght===";
+    const noun = "===Ennymockle===";
+    const control = "\n__NOEDITSECTION__\n";
+    if (!consume(&out, "__NOEDITSECTION__[[Ronney:Vietnamish]]\n")) return &.{};
+    const root_at = page.len - out.len;
+    if (!consume(&out, language ++ control)) return &.{};
+    const origin_at = page.len - out.len;
+    if (!consume(&out, origin ++ "\n") or !consume(&out, note) or !consume(&out, control)) return &.{};
+    const noun_at = page.len - out.len;
+    if (!consume(&out, noun ++ "\n'''") or !consume(&out, title) or !consume(&out, "'''\n") or
+        !std.mem.eql(u8, out, sense) or !std.mem.eql(usize, observed.page_wiki_openings, &.{root_at}) or
+        !std.mem.eql(usize, observed.page_wiki_all_openings, &.{ root_at, origin_at, noun_at })) return &.{};
+    return try a.dupe(Located, &.{
+        .{ .language = .vi, .parent = root_at, .start = root_at, .end = root_at + language.len, .part = null },
+        .{ .language = .vi, .parent = root_at, .start = noun_at, .end = noun_at + noun.len, .part = .noun, .etymology_start = origin_at },
+    });
+}
+
+pub fn observeEsperantoAdjective(a: std.mem.Allocator, title: []const u8, original: []const u8,
+    returned: anytype, prepared: anytype, observed: anytype) ![]const Located
+{
+    if (!observedPage(returned, prepared, observed) or !std.mem.startsWith(u8, original, esperanto_adjective_calls)) return &.{};
+    var lines = std.mem.splitScalar(u8, original[esperanto_adjective_calls.len..], '\n');
+    const plural = manxLinkField(lines.next() orelse return &.{}, "{{pn}} ({{p}}: '''[[", "]]''')") orelse return &.{};
+    const sense = lines.next() orelse return &.{};
+    if (manxLinkField(sense, "# [[", "]]") == null or !std.mem.eql(u8, lines.next() orelse return &.{}, "{{-ant-}}")) return &.{};
+    const antonym = lines.next() orelse return &.{};
+    if (manxLinkField(antonym, "* [[", "]]") == null or lines.next() != null) return &.{};
+
+    const page = prepared.bytes;
+    var out = page;
+    const root = "==Esperanto==";
+    const pos = "===Marennym===";
+    const control = "\n__NOEDITSECTION__\n";
+    if (!consume(&out, "__NOEDITSECTION__[[Category:Esperanto]]\n")) return &.{};
+    const root_at = page.len - out.len;
+    if (!consume(&out, root ++ control)) return &.{};
+    const pos_at = page.len - out.len;
+    if (!consume(&out, pos ++ "\n'''") or !consume(&out, title) or !consume(&out, "''' (''ylrey'': '''[[") or
+        !consume(&out, plural) or !consume(&out, "]]''')\n") or !consume(&out, sense) or !consume(&out, control)) return &.{};
+    const antonym_at = page.len - out.len;
+    if (!consume(&out, "====Noi-Cheeayl====\n") or !std.mem.eql(u8, out, antonym) or
+        !std.mem.eql(usize, observed.page_wiki_openings, &.{root_at}) or
+        !std.mem.eql(usize, observed.page_wiki_all_openings, &.{root_at, pos_at, antonym_at})) return &.{};
+    return try a.dupe(Located, &.{
+        .{ .language = .eo, .parent = root_at, .start = root_at, .end = root_at + root.len, .part = null },
+        .{ .language = .eo, .parent = root_at, .start = pos_at, .end = pos_at + pos.len, .part = .adjective },
+    });
+}
+
+pub const LinkedPluralBody = struct {
+    plural: []const u8,
+    sense: []const u8,
+};
+
+fn linkedPluralBody(rest: []const u8) ?LinkedPluralBody {
+    const lf = std.mem.indexOfScalar(u8, rest, '\n') orelse return null;
+    const plural = manxLinkField(rest[0..lf], " ({{p}}: '''[[", "]]''')") orelse return null;
+    const sense = rest[lf + 1 ..];
+    _ = manxLinkField(sense, "# [[", "]]") orelse return null;
+    return .{ .plural = plural, .sense = sense };
+}
+
+pub fn englishLinkedNoun(raw: []const u8) ?LinkedPluralBody {
+    var rest = raw;
+    if (!consume(&rest, "{{=en=}}\n{{-noun-}}\n{{pn}}")) return null;
+    return linkedPluralBody(rest);
+}
+
+pub const LinkedNounOwner = enum {
+    gd, es, pl, ca, gl, pt, it,
+
+    pub fn language(self: LinkedNounOwner) Language {
+        return switch (self) { inline else => |owner| @field(Language, @tagName(owner)) };
+    }
+};
+
+pub const GenderedLinkedNoun = struct {
+    owner: LinkedNounOwner,
+    feminine: bool,
+    body: LinkedPluralBody,
+};
+
+fn genderedPluralTail(rest_after_headword: []const u8) ?struct { feminine: bool, body: LinkedPluralBody } {
+    var rest = rest_after_headword;
+    const feminine = if (consume(&rest, "{{m}}")) false else if (consume(&rest, "{{f}}")) true else return null;
+    const body = linkedPluralBody(rest) orelse return null;
+    return .{ .feminine = feminine, .body = body };
+}
+
+pub fn genderedLinkedNoun(raw: []const u8) ?GenderedLinkedNoun {
+    if (raw.len < 8 or !std.mem.startsWith(u8, raw, "{{=")) return null;
+    const owner = std.meta.stringToEnum(LinkedNounOwner, raw[3..5]) orelse return null;
+    var rest = raw[5..];
+    if (!consume(&rest, "=}}\n{{-noun-}}\n{{pn}} ")) return null;
+    const tail = genderedPluralTail(rest) orelse return null;
+    return .{ .owner = owner, .feminine = tail.feminine, .body = tail.body };
+}
+
+pub fn observeGenderedLinkedNoun(a: std.mem.Allocator, title: []const u8, noun: GenderedLinkedNoun,
+    returned: anytype, prepared: anytype, observed: anytype) ![]const Located
+{
+    return switch (noun.owner) {
+        inline else => |owner| observeLinkedPluralBody(owner.language(), a, title, noun.body,
+            if (noun.feminine) " ''bwo.''" else " ''fir.''", returned, prepared, observed),
+    };
+}
+
+pub const WelshLinkedNoun = struct {
+    feminine: bool,
+    plural: []const u8,
+    sense: []const u8,
+};
+
+pub fn welshLinkedNoun(raw: []const u8) ?WelshLinkedNoun {
+    var rest = raw;
+    if (!consume(&rest, "{{=cy=}}\n{{-noun-}}\n{{pn}} ")) return null;
+    const tail = genderedPluralTail(rest) orelse return null;
+    return .{ .feminine = tail.feminine, .plural = tail.body.plural, .sense = tail.body.sense };
+}
+
+pub fn observeWelshLinkedNoun(a: std.mem.Allocator, title: []const u8, noun: WelshLinkedNoun,
+    returned: anytype, prepared: anytype, observed: anytype) ![]const Located
+{
+    return observeLinkedPluralBody(.cy, a, title, .{ .plural = noun.plural, .sense = noun.sense },
+        if (noun.feminine) " ''bwo.''" else " ''fir.''", returned, prepared, observed);
+}
+
+pub fn observeEnglishLinkedNoun(a: std.mem.Allocator, title: []const u8, noun: LinkedPluralBody,
+    returned: anytype, prepared: anytype, observed: anytype) ![]const Located
+{
+    return observeLinkedPluralBody(.en, a, title, noun, "", returned, prepared, observed);
+}
+
+fn observeLinkedPluralBody(comptime lang: Language, a: std.mem.Allocator, title: []const u8, body: LinkedPluralBody,
+    gender: []const u8, returned: anytype, prepared: anytype, observed: anytype) ![]const Located
+{
+    if (!observedPage(returned, prepared, observed) or manxLinkField(title, "", "") == null) return &.{};
+    const page = prepared.bytes;
+    var rest = page;
+    const label = comptime lang.label();
+    const category = comptime switch (lang) {
+        .en, .cy, .pl, .it => "__NOEDITSECTION__[[Category:" ++ label ++ "]]\n",
+        .gd, .es, .pt, .ca => "__NOEDITSECTION__[[Ronney:" ++ label ++ "]]\n",
+        .gl => "__NOEDITSECTION__[[Ronney:Galeeshish|*]][[Ronney:Galeeshish]]\n",
+        else => @compileError("missing linked noun provider"),
+    };
+    if (!consume(&rest, category)) return &.{};
+    const root = "==" ++ label ++ "==";
+    const parent = page.len - rest.len;
+    if (!consume(&rest, root ++ "\n__NOEDITSECTION__\n")) return &.{};
+    const part = "===Ennymockle===";
+    const child = page.len - rest.len;
+    if (!consume(&rest, part ++ "\n'''") or !consume(&rest, title) or !consume(&rest, "'''") or
+        !consume(&rest, gender) or !consume(&rest, " (''ylrey'': '''[[") or !consume(&rest, body.plural) or
+        !consume(&rest, "]]''')\n") or !std.mem.eql(u8, rest, body.sense) or
+        !std.mem.eql(usize, observed.page_wiki_openings, &.{parent}) or
+        !std.mem.eql(usize, observed.page_wiki_all_openings, &.{ parent, child })) return &.{};
+    return try a.dupe(Located, &.{
+        .{ .language = lang, .parent = parent, .start = parent, .end = parent + root.len, .part = null },
+        .{ .language = lang, .parent = parent, .start = child, .end = child + part.len, .part = .noun, .copy_through_body = true },
+    });
+}
+
+pub const tamil_noun_calls = "{{=ta=}}\n{{-noun-}}\n";
+
+pub fn observeTamilNoun(a: std.mem.Allocator, title: []const u8, raw: []const u8,
+    returned: anytype, prepared: anytype, observed: anytype) ![]const Located
+{
+    if (!observedPage(returned, prepared, observed) or !std.mem.startsWith(u8, raw, tamil_noun_calls) or
+        manxLinkField(title, "", "") == null) return &.{};
+    var lines = std.mem.splitScalar(u8, raw[tamil_noun_calls.len..], '\n');
+    const plural = manxLinkField(lines.next() orelse return &.{}, "{{pn}} ({{p}}: '''[[", "]]''')") orelse return &.{};
+    const sense = lines.next() orelse return &.{};
+    if (manxLinkField(sense, "# [[", "]]") == null or lines.next() != null) return &.{};
+
+    const page = prepared.bytes;
+    var rest = page;
+    if (!consume(&rest, "__NOEDITSECTION__[[Ronney:Tamilish]]\n")) return &.{};
+    const parent = page.len - rest.len;
+    const root = "==Tamilish==";
+    if (!consume(&rest, root ++ "\n__NOEDITSECTION__\n")) return &.{};
+    const child = page.len - rest.len;
+    const noun = "===Ennymockle===";
+    if (!consume(&rest, noun ++ "\n'''") or !consume(&rest, title) or
+        !consume(&rest, "''' (''ylrey'': '''[[") or !consume(&rest, plural) or
+        !consume(&rest, "]]''')\n") or !std.mem.eql(u8, rest, sense) or
+        !std.mem.eql(usize, observed.page_wiki_openings, &.{parent}) or
+        !std.mem.eql(usize, observed.page_wiki_all_openings, &.{ parent, child })) return &.{};
+    return try a.dupe(Located, &.{
+        .{ .language = .ta, .parent = parent, .start = parent, .end = parent + root.len, .part = null },
+        .{ .language = .ta, .parent = parent, .start = child, .end = child + noun.len, .part = .noun },
+    });
+}
+
+pub fn iberianNounLanguage(raw: []const u8) ?Language {
+    if (std.mem.startsWith(u8, raw, "{{=es=}}\n{{-noun-}}\n")) return .es;
+    if (std.mem.startsWith(u8, raw, "{{=pt=}}\n{{-noun-}}\n")) return .pt;
+    return null;
+}
+
+// A masculine noun with one linked plural, one two-link gloss and one linked synonym.
+// All three headings and the complete inflection and link text must survive expansion.
+pub fn observeIberianNoun(a: std.mem.Allocator, title: []const u8, raw: []const u8,
+    returned: anytype, prepared: anytype, observed: anytype) ![]const Located
+{
+    const lang = iberianNounLanguage(raw) orelse return &.{};
+    if (!observedPage(returned, prepared, observed) or manxLinkField(title, "", "") == null) return &.{};
+    var lines = std.mem.splitScalar(u8, raw, '\n');
+    _ = lines.next(); // declaration and noun call matched by iberianNounLanguage
+    _ = lines.next();
+    const plural = manxLinkField(lines.next() orelse return &.{},
+        "{{pn}} {{m}} ({{p}}: '''[[", "]]''')") orelse return &.{};
+    const sense = lines.next() orelse return &.{};
+    if (!std.mem.startsWith(u8, sense, "# ")) return &.{};
+    var alternatives = std.mem.splitSequence(u8, sense[2..], ", ");
+    if (manxLinkField(alternatives.first(), "[[", "]]") == null or
+        manxLinkField(alternatives.next() orelse return &.{}, "[[", "]]") == null or
+        alternatives.next() != null or !std.mem.eql(u8, lines.next() orelse return &.{}, "{{-syn-}}")) return &.{};
+    const synonym = lines.next() orelse return &.{};
+    if (manxLinkField(synonym, "* [[", "]]") == null or lines.next() != null) return &.{};
+
+    const page = prepared.bytes;
+    var out = page;
+    if (!consume(&out, "__NOEDITSECTION__[[Ronney:") or !consume(&out, lang.label()) or !consume(&out, "]]\n")) return &.{};
+    const root = page.len - out.len;
+    if (!consume(&out, "==") or !consume(&out, lang.label()) or !consume(&out, "==\n__NOEDITSECTION__\n")) return &.{};
+    const noun = page.len - out.len;
+    const heading = "===Ennymockle===";
+    if (!consume(&out, heading ++ "\n'''") or !consume(&out, title) or
+        !consume(&out, "''' ''fir.'' (''ylrey'': '''[[") or !consume(&out, plural) or
+        !consume(&out, "]]''')\n") or !consume(&out, sense) or !consume(&out, "\n__NOEDITSECTION__\n")) return &.{};
+    const related = page.len - out.len;
+    if (!consume(&out, "====Co-Cheayllagh====\n") or !std.mem.eql(u8, out, synonym) or
+        !std.mem.eql(usize, observed.page_wiki_openings, &.{root}) or
+        !std.mem.eql(usize, observed.page_wiki_all_openings, &.{ root, noun, related })) return &.{};
+    return try a.dupe(Located, &.{
+        .{ .language = lang, .parent = root, .start = root, .end = root + 4 + lang.label().len, .part = null },
+        .{ .language = lang, .parent = root, .start = noun, .end = noun + heading.len, .part = .noun },
+    });
+}
+
+pub const latin_preposition_calls = "{{=la=}}\n{{-prep-}}\n{{pn}}\n";
+
+// The ordinary splitter must have found the authored banner as a separate, final
+// language region. The renderer must have found the corresponding root and POS
+// in the complete reply. Only the Latin owner receives the resulting offsets.
+pub fn observeLatinPreposition(a: std.mem.Allocator, title: []const u8, original: []const u8,
+    authored_sections: anytype, returned: anytype, prepared: anytype, observed: anytype) ![]const Located
+{
+    if (!observedPage(returned, prepared, observed) or authored_sections.len < 2) return &.{};
+    const last = authored_sections[authored_sections.len - 1];
+    if (!std.mem.eql(u8, last.heading, "la") or !std.mem.startsWith(u8, last.source, latin_preposition_calls) or
+        last.source.len >= original.len or last.source.ptr != original[original.len - last.source.len ..].ptr or
+        std.mem.count(u8, original, "{{=la=}}") != 1 or std.mem.count(u8, original, "{{-prep-}}") != 1 or
+        !@import("language_source.zig").outsideNestedOrOpaque(original, original.len - last.source.len)) return &.{};
+
+    const category = "__NOEDITSECTION__[[Ronney:Ladjyn]]\n";
+    const root = "==Ladjyn==";
+    const control = "\n__NOEDITSECTION__\n";
+    const child = "===Roie-Ockle===";
+    const opening = category ++ root ++ control ++ child ++ "\n";
+    const page = prepared.bytes;
+    const at = std.mem.indexOf(u8, page, opening) orelse return &.{};
+    if (at == 0 or page[at - 1] != '\n' or std.mem.indexOf(u8, page[at + opening.len ..], opening) != null) return &.{};
+    const parent = at + category.len;
+    const pos = parent + root.len + control.len;
+    const roots = observed.page_wiki_openings;
+    const all = observed.page_wiki_all_openings;
+    if (roots.len != authored_sections.len or roots[roots.len - 1] != parent or all.len < 2 or
+        !std.mem.eql(usize, all[all.len - 2 ..], &.{ parent, pos })) return &.{};
+
+    var body = page[at + opening.len ..];
+    if (!consume(&body, "'''") or !consume(&body, title) or !consume(&body, "'''\n")) return &.{};
+    const glosses = last.source[latin_preposition_calls.len..];
+    if (!std.mem.eql(u8, glosses, body)) return &.{};
+    var definitions = std.mem.splitScalar(u8, glosses, '\n');
+    while (definitions.next()) |line| {
+        if (line.len <= 2 or !std.mem.startsWith(u8, line, "# ") or
+            std.mem.indexOfAny(u8, line, "{}<>\r") != null) return &.{};
+    }
+    return try a.dupe(Located, &.{
+        .{ .language = .la, .parent = parent, .start = parent, .end = parent + root.len, .part = null },
+        .{ .language = .la, .parent = parent, .start = pos, .end = pos + child.len, .part = .preposition },
+    });
+}
+
+// pn, m, f and p are the only headword-line calls in this indexed provider set.
+// Prove every intervening literal byte as well as the expanded page title.
+fn matchesFrenchHeadword(title: []const u8, authored: []const u8, rendered: []const u8) bool {
+    var raw = authored;
+    var out = rendered;
+    if (!consume(&raw, "{{pn}}") or !consume(&out, "'''") or
+        !consume(&out, title) or !consume(&out, "'''")) return false;
+    while (raw.len != 0) {
+        const n = std.mem.indexOfAny(u8, raw, "{}<>") orelse raw.len;
+        if (!consume(&out, raw[0..n])) return false;
+        raw = raw[n..];
+        if (raw.len == 0) break;
+        const value = if (consume(&raw, "{{m}}")) "''fir.''" else if (consume(&raw, "{{f}}")) "''bwo.''"
+            else if (consume(&raw, "{{p}}")) "''ylrey''" else return false;
+        if (!consume(&out, value)) return false;
+    }
+    return out.len == 0;
+}
+
+// DEFAULTSORT emits no article text. Require a literal final key and both empty
+// output lines before treating the preceding authenticated definitions as complete.
+fn isLiteralDefaultSort(line: []const u8) bool {
+    const prefix = "{{DEFAULTSORT:";
+    if (!std.mem.startsWith(u8, line, prefix) or !std.mem.endsWith(u8, line, "}}") or
+        line.len <= prefix.len + 2) return false;
+    for (line[prefix.len .. line.len - 2]) |byte| {
+        if (!std.ascii.isLower(byte)) return false;
+    }
+    return true;
+}
+
+pub fn observeFrenchPronunciationEntry(a: std.mem.Allocator, title: []const u8, original: []const u8, returned: anytype,
+    prepared: anytype, observed: anytype) ![]const Located
+{
+    if (!observedPage(returned, prepared, observed)) return &.{};
+    const text = prepared.bytes;
+    var raw = std.mem.splitScalar(u8, original, '\n');
+    var expanded = std.mem.splitScalar(u8, text, '\n');
+    if (!std.mem.eql(u8, raw.next() orelse return &.{}, "{{=fr=}}") or
+        !std.mem.eql(u8, raw.next() orelse return &.{}, "{{-phon-}}") or
+        !std.mem.eql(u8, expanded.next() orelse return &.{}, "__NOEDITSECTION__[[Category:Frangish]]")) return &.{};
+    const parent = expanded.next() orelse return &.{};
+    if (!headingAt(parent, 2, Language.fr.label()) or
+        !std.mem.eql(u8, expanded.next() orelse return &.{}, "__NOEDITSECTION__")) return &.{};
+    const pronunciation = expanded.next() orelse return &.{};
+    if (!headingAt(pronunciation, 3, "Coraaghey")) return &.{};
+    const ipa = raw.next() orelse return &.{};
+    if (!std.mem.startsWith(u8, ipa, "* IPA: ") or std.mem.indexOfAny(u8, ipa, "{}<>") != null or
+        !std.mem.eql(u8, ipa, expanded.next() orelse return &.{})) return &.{};
+    const call = raw.next() orelse return &.{};
+    const part: Part = if (std.mem.eql(u8, call, "{{-noun-}}")) .noun
+        else if (std.mem.eql(u8, call, "{{-verb-}}")) .verb else return &.{};
+    if (!std.mem.eql(u8, expanded.next() orelse return &.{}, "__NOEDITSECTION__")) return &.{};
+    const lexical = expanded.next() orelse return &.{};
+    if (!headingAt(lexical, 3, part.label()) or
+        !matchesFrenchHeadword(title, raw.next() orelse return &.{}, expanded.next() orelse return &.{})) return &.{};
+    var senses: usize = 0;
+    while (raw.next()) |line| {
+        if (line.len == 0) {
+            if (part != .noun or senses == 0 or !isLiteralDefaultSort(raw.next() orelse return &.{}) or
+                raw.next() != null or (expanded.next() orelse return &.{}).len != 0 or
+                (expanded.next() orelse return &.{}).len != 0) return &.{};
+            break;
+        }
+        if (line.len <= 2 or !std.mem.startsWith(u8, line, "# ") or std.mem.indexOfAny(u8, line, "{}<>") != null or
+            !std.mem.eql(u8, line, expanded.next() orelse return &.{})) return &.{};
+        senses += 1;
+    }
+    const base = @intFromPtr(text.ptr);
+    const root_at = @intFromPtr(parent.ptr) - base;
+    const phon_at = @intFromPtr(pronunciation.ptr) - base;
+    const child_at = @intFromPtr(lexical.ptr) - base;
+    if (senses == 0 or expanded.next() != null or !std.mem.eql(usize, observed.page_wiki_openings, &.{root_at}) or
+        !std.mem.eql(usize, observed.page_wiki_all_openings, &.{root_at, phon_at, child_at})) return &.{};
+    return try a.dupe(Located, &.{
+        .{ .language = .fr, .parent = root_at, .start = root_at, .end = root_at + parent.len, .part = null },
+        .{ .language = .fr, .parent = root_at, .start = child_at, .end = child_at + lexical.len, .part = part },
+    });
+}
+
+// Bind both independent owners before returning any role. Identical translations in
+// adjacent sections are common. Only the heading's original page position identifies it.
+pub fn observePairedNouns(a: std.mem.Allocator, title: []const u8, original: []const u8, returned: anytype,
+    prepared: anytype, observed: anytype) ![]const Located
+{
+    if (!observedPage(returned, prepared, observed)) return &.{};
+    const page = prepared.bytes;
+    var raw = std.mem.splitScalar(u8, original, '\n');
+    var expanded = std.mem.splitScalar(u8, page, '\n');
+    var locations: [4]Located = undefined;
+    var roots: [2]usize = undefined;
+    var openings: [4]usize = undefined;
+    for ([_]Language{ .id, .ms }, 0..) |lang, i| {
+        if (i != 0 and ((raw.next() orelse return &.{}).len != 0 or
+            (expanded.next() orelse return &.{}).len != 0)) return &.{};
+        if (declared(raw.next() orelse return &.{}) != lang or
+            !std.mem.eql(u8, raw.next() orelse return &.{}, "{{-noun-}}") or
+            !std.mem.eql(u8, raw.next() orelse return &.{}, "{{pn}}")) return &.{};
+        const prefix = if (lang == .id) "__NOEDITSECTION__[[Category:Indoneeshish]]" else "__NOEDITSECTION__[[Category:Malayish]]";
+        if (!std.mem.eql(u8, expanded.next() orelse return &.{}, prefix)) return &.{};
+        const parent = expanded.next() orelse return &.{};
+        if (!headingAt(parent, 2, lang.label()) or
+            !std.mem.eql(u8, expanded.next() orelse return &.{}, "__NOEDITSECTION__")) return &.{};
+        const child = expanded.next() orelse return &.{};
+        var word = expanded.next() orelse return &.{};
+        if (!headingAt(child, 3, Part.noun.label()) or !consume(&word, "'''") or
+            !consume(&word, title) or !std.mem.eql(u8, word, "'''")) return &.{};
+        const definition = raw.next() orelse return &.{};
+        if (definition.len <= 2 or !std.mem.startsWith(u8, definition, "# ") or
+            std.mem.indexOfAny(u8, definition, "{}<>") != null or
+            !std.mem.eql(u8, definition, expanded.next() orelse return &.{})) return &.{};
+        const root = @intFromPtr(parent.ptr) - @intFromPtr(page.ptr);
+        const noun = @intFromPtr(child.ptr) - @intFromPtr(page.ptr);
+        roots[i] = root;
+        openings[2*i] = root;
+        openings[2*i+1] = noun;
+        locations[2*i] = .{ .language=lang, .parent=root, .start=root, .end=root+parent.len, .part=null };
+        locations[2*i+1] = .{ .language=lang, .parent=root, .start=noun, .end=noun+child.len, .part=.noun };
+    }
+    if (raw.next() != null or expanded.next() != null or
+        !std.mem.eql(usize, observed.page_wiki_openings, &roots) or
+        !std.mem.eql(usize, observed.page_wiki_all_openings, &openings)) return &.{};
+    return try a.dupe(Located, &locations);
+}
+
+// Compare the original calls with the ordinary Worker's lines and the renderer's
+// root opening offsets. Unrecognized templates, extra headings, and transformed
+// literal lines leave the normal classification path in charge.
+pub fn observe(a: std.mem.Allocator, raw: []const u8, returned: anytype, prepared: anytype, observed: anytype) ![]const Located {
+    const text = prepared.bytes;
+    if (!observedPage(returned, prepared, observed)) return &.{};
+    var original = std.mem.splitScalar(u8, raw, '\n');
+    var expanded = std.mem.splitScalar(u8, text, '\n');
+    var seen: std.EnumSet(Language) = .empty;
+    var children: std.ArrayList(Located) = .empty;
+    defer children.deinit(a);
+    var language: ?Language = null;
+    var parent: usize = 0;
+    var heading_count: usize = 0;
+    while (original.next()) |line| {
+        const first = expanded.next() orelse return &.{};
+        const decl = declared(line);
+        const role: ?Heading = for (headings) |h| {
+            if (std.mem.eql(u8, line, h.call)) break h;
+        } else null;
+        if (decl != null or role != null) {
+            const output = expanded.next() orelse return &.{};
+            const at = @intFromPtr(output.ptr) - @intFromPtr(text.ptr);
+            if (heading_count == observed.page_wiki_all_openings.len or observed.page_wiki_all_openings[heading_count] != at) return &.{};
+            heading_count += 1;
+            if (decl) |lang| {
+                const prefix = switch (lang) {
+                    .eu, .fr, .id, .ms, .vi, .la, .eo, .de, .es, .pt, .ta, .gd, .pl, .ca, .gl, .it, .nl => return &.{}, // These declarations have separate indexed provider proofs.
+                    .en => "__NOEDITSECTION__[[Category:Baarle]]",
+                    .cy => "__NOEDITSECTION__[[Category:Bretnish]]",
+                    .ku => "__NOEDITSECTION__[[Ronney:Kurdish]]",
+                };
+                if (seen.contains(lang) or !std.mem.eql(u8, first, prefix) or !headingAt(output, 2, lang.label())) return &.{};
+                if (seen.count() >= observed.page_wiki_openings.len or observed.page_wiki_openings[seen.count()] != at) return &.{};
+                seen.insert(lang);
+                language = lang;
+                parent = at;
+                try children.append(a, .{ .language = lang, .parent = at, .start = at, .end = at + output.len, .part = null });
+            } else {
+                const lang = language orelse return &.{};
+                if (!std.mem.eql(u8, first, "__NOEDITSECTION__") or !headingAt(output, role.?.level, role.?.title)) return &.{};
+                if (role.?.part) |part| try children.append(a, .{ .language = lang, .parent = parent, .start = at, .end = at + output.len, .part = part });
+            }
+        } else {
+            if (language == null) return &.{};
+            // These indexed headword providers emit a single nonheading line.
+            // Their rendered content passes through the normal Writer unchanged.
+            if (std.mem.eql(u8, line, "{{pn}}") or std.mem.eql(u8, line, "{{pn}} {{f}} {{-cyregpl-}}")) {
+                if (!std.mem.startsWith(u8, first, "'''") or std.mem.indexOfAny(u8, first, "{}<>") != null) return &.{};
+            } else if (!std.mem.eql(u8, line, first) or std.mem.indexOfAny(u8, line, "{}<>") != null or
+                !(line.len == 0 or std.mem.startsWith(u8, line, "# ") or std.mem.startsWith(u8, line, "* IPA: "))) return &.{};
+        }
+    }
+    if (expanded.next() != null or heading_count != observed.page_wiki_all_openings.len or seen.count() != observed.page_wiki_openings.len) return &.{};
+    return try children.toOwnedSlice(a);
+}
+
+// Prefaced German entries acquire lexical ownership only in the record that
+// retained their introductory link. The ordinary caller copies the prefix and H2 separately.
+fn entireOwnerCopy(page: []const u8, local: []const u8, ranges: anytype) bool {
+    if (!std.mem.eql(u8, page, local)) return false;
+    var at: usize = 0;
+    for (ranges) |range| {
+        if (range.page_start != at or range.owner_start != at or range.len == 0 or
+            range.len > page.len - at) return false;
+        at += range.len;
+    }
+    return at == page.len;
+}
+
+// Both heading offsets must come from one unchanged copy of the already
+// selected owner. An identically spelled later H2 cannot supply this parent.
+pub fn project(a: std.mem.Allocator, headings_found: []const Located, owner_code: []const u8, owner_name: []const u8,
+    page: []const u8, local: anytype, ranges: anytype) ![]const Owned
+{
+    if (!ordinary(local)) return &.{};
+    var result: std.ArrayList(Owned) = .empty;
+    defer result.deinit(a);
+    for (headings_found) |h| {
+        const part = h.part orelse continue;
+        if (h.requires_whole_owner and !entireOwnerCopy(page, local.bytes, ranges)) continue;
+        if (!std.mem.eql(u8, @tagName(h.language), owner_code) or !std.mem.eql(u8, h.language.name(), owner_name)) continue;
+        // The compound noun proof includes the etymology body and numbered sense.
+        // Carry it only if that complete interval survives in one owner fragment.
+        const copy_end = if (h.required_copy_end) |until| bound: {
+            if (h.parent >= h.start or h.start >= h.end or h.end > until or until > page.len) return &.{};
+            break :bound until;
+        } else if (h.etymology_start) |origin| blk: {
+            if (h.parent >= origin or origin >= h.start or h.start > h.end or h.end > page.len or
+                !std.mem.startsWith(u8, page[origin..h.start], "===Bun-Ocklaght===\n")) return &.{};
+            break :blk page.len;
+        } else if (h.copy_through_body or (h.language == .de and (part == .verb or part == .noun)) or
+            ((h.language == .es or h.language == .pt or h.language == .ta) and part == .noun)) page.len else h.end;
+        var copy: ?Owned = null;
+        for (ranges) |r| {
+            if (r.page_start > h.parent or copy_end < r.page_start or copy_end - r.page_start > r.len) continue;
+            const start = std.math.add(usize, r.owner_start, h.parent - r.page_start) catch return &.{};
+            const len = copy_end - h.parent;
+            if (copy != null or start > local.bytes.len or len > local.bytes.len - start or
+                !std.mem.eql(u8, page[h.parent..copy_end], local.bytes[start..][0..len])) return &.{};
+            copy = .{
+                .language = h.language,
+                .part = part,
+                .source = local.bytes,
+                .parent_title = start + 2,
+                .child_title = start + (h.start - h.parent) + 3,
+                .etymology_title = if (h.etymology_start) |at| start + (at - h.parent) + 3 else null,
+            };
+        }
+        if (copy) |item| try result.append(a, item);
+    }
+    return try result.toOwnedSlice(a);
+}
+
+pub fn apply(sections: anytype, source: []const u8, owner_code: []const u8, owner_name: []const u8, proofs: []const Owned) void {
+    var next: usize = 0;
+    var parent_offset: ?usize = null;
+    var parent_title: []const u8 = "";
+    for (sections, 0..) |*section, index| {
+        if (section.level <= 2) {
+            parent_offset = if (section.level == 2 and section.is_heading and section.title_depth == 0 and
+                section.title_list_path.len == 0) section.heading_source_offset else null;
+            parent_title = section.title;
+            continue;
+        }
+        if (section.level != 3 or !section.is_heading or section.title_depth != 0 or section.title_list_path.len != 0) continue;
+        const at = section.heading_source_offset orelse continue;
+        // Both streams follow source order within this one transferred region.
+        while (next < proofs.len and proofs[next].child_title < at) next += 1;
+        if (next == proofs.len) break;
+        const proof = proofs[next];
+        if (proof.child_title != at) continue;
+        next += 1;
+        if (proof.source.ptr == source.ptr and proof.source.len == source.len and
+            std.mem.eql(u8, owner_code, @tagName(proof.language)) and std.mem.eql(u8, owner_name, proof.language.name()) and
+            parent_offset == proof.parent_title and std.mem.eql(u8, parent_title, proof.language.label()) and
+            std.mem.eql(u8, section.title, proof.part.label())) {
+            if (proof.etymology_title) |origin_at| {
+                if (!@hasField(@TypeOf(section.*), "manx_preceding_etymology")) continue;
+                if (index == 0 or proof.language != .vi or proof.part != .noun) continue;
+                const origin = sections[index - 1];
+                if (origin.level != 3 or !origin.is_heading or origin.title_depth != 0 or origin.title_list_path.len != 0 or
+                    origin.heading_source_offset != origin_at or !std.mem.eql(u8, origin.title, "Bun-Ocklaght")) continue;
+                section.manx_preceding_etymology = true;
+            }
+            section.manx_part = proof.part;
+        }
+    }
+}
+
+test "dated German plural alternatives distinguish authored links and the unlinked article title" {
+    const Case = struct { title: []const u8, raw: []const u8, page: []const u8, id: u32, revision: u32 };
+    const Input = struct {
+        bytes: []const u8, unknown: bool = false, lost_missing_range: bool = false,
+        ranges: []const u8 = "", literal_curly_ranges: []const u8 = "", generated_links: []const u8 = "",
+        generated_source: ?[]const u8 = null,
+    };
+    const Scope = struct {
+        page_html_source: ?[]const u8, page_wiki_scope_complete: bool = true,
+        page_wiki_openings: []const usize, page_wiki_all_openings: []const usize,
+    };
+    const alloc = std.testing.allocator;
+    const cases = try std.json.parseFromSlice([]Case, alloc, @embedFile("testdata/gv-german-plural-forms.json"), .{});
+    defer cases.deinit();
+    try std.testing.expectEqual(@as(usize, 4), cases.value.len);
+    for (cases.value) |c| {
+        const parent = std.mem.indexOf(u8, c.page, "==Germaanish==") orelse return error.TestUnexpectedResult;
+        const part = std.mem.indexOf(u8, c.page, "===Ennymockle===") orelse return error.TestUnexpectedResult;
+        const scope = Scope{ .page_html_source = c.page, .page_wiki_openings = &.{parent}, .page_wiki_all_openings = &.{parent,part} };
+        const input = Input{.bytes = c.page};
+        const roles = try observeGermanPluralNoun(alloc, c.title, c.raw, input, input, scope);
+        defer alloc.free(roles);
+        try std.testing.expect(roles.len == 2 and roles[0].language == .de and roles[0].part == null);
+        try std.testing.expect(roles[1].language == .de and roles[1].part == .noun and roles[1].parent == parent);
+        try std.testing.expectEqualStrings("===Ennymockle===", c.page[roles[1].start..roles[1].end]);
+        var tainted = input; tainted.unknown = true;
+        try std.testing.expect((try observeGermanPluralNoun(alloc, c.title, c.raw, tainted, input, scope)).len == 0);
+        var incomplete = scope; incomplete.page_wiki_scope_complete = false;
+        try std.testing.expect((try observeGermanPluralNoun(alloc, c.title, c.raw, input, input, incomplete)).len == 0);
+        // Keep both the explicit link and the observed heading offsets valid, but change
+        // one byte in the expanded plural. A shape-only comparison would accept it.
+        const edited=try alloc.dupe(u8,c.page);
+        defer alloc.free(edited);
+        const at=std.mem.indexOf(u8,edited,"''ylrey'': '''") orelse return error.TestUnexpectedResult;
+        var start=at+"''ylrey'': '''".len;
+        if (std.mem.startsWith(u8,edited[start..],"[[")) start+=2;
+        edited[start]='X';
+        var wrong_scope=scope; wrong_scope.page_html_source=edited;
+        const wrong=Input{.bytes=edited};
+        try std.testing.expect((try observeGermanPluralNoun(alloc,c.title,c.raw,wrong,wrong,wrong_scope)).len==0);
+    }
+}
+test "German plural heading proof refuses ambiguous alternatives and fabricated title text" {
+    const candidates = [_]struct {gender: GermanNounGender, genitive: ?[]const u8, forms: []const u8}{
+        .{.gender=.n,.genitive=null,.forms="{{p}}: '''Haus''')"},
+        .{.gender=.f,.genitive="Haus",.forms="{{p}}: '''Haus''')"},
+        .{.gender=.m,.genitive="[[Hauses]]",.forms="{{p}}: '''fremd''')"},
+        .{.gender=.m,.genitive="[[Hauses]]",.forms="{{p}}: '''Haus''' ''ny'' '''[[Häuser]]''')"},
+        .{.gender=.n,.genitive="[[Hauses]]",.forms="{{p}}: '''Haus''' ''ny'' '''[[Haus]]''')"},
+        .{.gender=.n,.genitive="[[Hauses]]",.forms="{{p}}: '''Haus''' ''ny'' '''[[Häuser|shown]]''')"},
+        .{.gender=.n,.genitive="[[Hauses]]",.forms="{{p}}: '''[[Häuser]]''' ''ny'' '''[[Hause]]''')"},
+        .{.gender=.f,.genitive="Haus",.forms="{{p}}: '''[[A]]''' ''ny'' '''[[A]]''')"},
+        .{.gender=.f,.genitive="Haus",.forms="{{p}}: '''[[A]]''' ''ny'' '''[[B]]''' ''ny'' '''[[C]]''')"},
+        .{.gender=.n,.genitive="[[Hauses]]''' ''ny'' '''[[Hauss]]",.forms="{{p}}: '''Haus''')"},
+    };
+    for (candidates) |c| try std.testing.expect(germanPluralSpelling("Haus",c.gender,c.genitive,c.forms)==null);
+}
+
+pub fn pairedAdjectiveCandidate(raw: []const u8) bool {
+    return std.mem.startsWith(u8, raw, "{{=de=}}\n{{-phon-}}\n") and
+        std.mem.indexOf(u8, raw, "\n\n{{=nl=}}\n{{-phon-}}\n") != null;
+}
+
+fn matchesPronunciation(raw: []const u8, output: []const u8, prefix: []const u8) bool {
+    const ipa = manxLinkField(raw, prefix, "/") orelse return false;
+    return std.mem.indexOfAny(u8, ipa, "/=*_\t") == null and std.mem.eql(u8, raw, output);
+}
+
+// Both sections must match before either receives a part. The regional
+// pronunciation lines are article text and remain in their own section.
+pub fn observePairedAdjectives(a: std.mem.Allocator, title: []const u8, raw: []const u8,
+    returned: anytype, prepared: anytype, observed: anytype) ![]const Located
+{
+    if (!observedPage(returned, prepared, observed) or title.len == 0 or
+        std.mem.indexOfAny(u8, title, "[]{}<>|:#'\r\n") != null) return &.{};
+    var input = std.mem.splitScalar(u8, raw, '\n');
+    var output = std.mem.splitScalar(u8, prepared.bytes, '\n');
+    const base = @intFromPtr(prepared.bytes.ptr);
+    var roots: [2]usize = undefined;
+    var openings: [6]usize = undefined;
+    var roles: [2]Located = undefined;
+    for ([_]Language{ .de, .nl }, 0..) |lang, i| {
+        if (i != 0 and ((input.next() orelse return &.{}).len != 0 or
+            (output.next() orelse return &.{}).len != 0)) return &.{};
+        const banner = if (i == 0) "{{=de=}}" else "{{=nl=}}";
+        const prefix = if (i == 0) "__NOEDITSECTION__[[Ronney:Germaanish]]" else "__NOEDITSECTION__[[Category:Ollanish]]";
+        if (!std.mem.eql(u8, input.next() orelse return &.{}, banner) or
+            !std.mem.eql(u8, output.next() orelse return &.{}, prefix)) return &.{};
+        const root = output.next() orelse return &.{};
+        if (!headingAt(root, 2, lang.label()) or !std.mem.eql(u8, input.next() orelse return &.{}, "{{-phon-}}") or
+            !std.mem.eql(u8, output.next() orelse return &.{}, "__NOEDITSECTION__")) return &.{};
+        const pronunciation = output.next() orelse return &.{};
+        if (!headingAt(pronunciation, 3, "Coraaghey")) return &.{};
+        const prefixes: []const []const u8 = if (i == 0) &.{"* IPA: /"} else
+            &.{ "* (''Yn Çheer Injil'') IPA: /", "* (''Yn Velg'') IPA: /" };
+        for (prefixes) |ipa_prefix| {
+            if (!matchesPronunciation(input.next() orelse return &.{}, output.next() orelse return &.{}, ipa_prefix)) return &.{};
+        }
+        if (!std.mem.eql(u8, input.next() orelse return &.{}, "{{-adj-}}") or
+            !std.mem.eql(u8, output.next() orelse return &.{}, "__NOEDITSECTION__")) return &.{};
+        const adjective = output.next() orelse return &.{};
+        if (!headingAt(adjective, 3, Part.adjective.label()) or !std.mem.eql(u8, input.next() orelse return &.{}, "{{pn}}")) return &.{};
+        var word = output.next() orelse return &.{};
+        if (!consume(&word, "'''") or !consume(&word, title) or !std.mem.eql(u8, word, "'''")) return &.{};
+        const authored = input.next() orelse return &.{};
+        const sense = output.next() orelse return &.{};
+        const target = manxLinkField(authored, "# [[", "]]") orelse return &.{};
+        if (std.mem.eql(u8, target, title) or !std.mem.eql(u8, authored, sense)) return &.{};
+        roots[i] = @intFromPtr(root.ptr) - base;
+        const child = @intFromPtr(adjective.ptr) - base;
+        openings[i*3..][0..3].* = .{ roots[i], @intFromPtr(pronunciation.ptr) - base, child };
+        roles[i] = .{ .language = lang, .parent = roots[i], .start = child, .end = child + adjective.len,
+            .part = .adjective, .required_copy_end = @intFromPtr(sense.ptr) - base + sense.len };
+    }
+    if (input.next() != null or output.next() != null or
+        !std.mem.eql(usize, observed.page_wiki_openings, &roots) or
+        !std.mem.eql(usize, observed.page_wiki_all_openings, &openings)) return &.{};
+    return try a.dupe(Located, &roles);
+}
+

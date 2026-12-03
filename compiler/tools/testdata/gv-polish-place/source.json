@@ -1,0 +1,37 @@
+{
+  "raw": "== Polynnish ==\n* [[balley]] [[y Pholynn]]",
+  "titles": [
+    "Sandomierz",
+    "Kielce",
+    "Rzeszów",
+    "Ostrowiec Świętokrzyski",
+    "Skarżysko-Kamienna",
+    "Jędrzejów",
+    "Włoszczowa",
+    "Końskie",
+    "Tarnobrzeg"
+  ],
+  "sealed_hex": "4450523500000000010000000209000000506f6c796e6e69736809000000506f6c796e6e6973680000000001000000050100030000000100000600000062616c6c65790600000062616c6c657900000000000000000000000000000000000000000000000001000000200000000000000000000000000000000000000000000000000001000009000000792050686f6c796e6e09000000792050686f6c796e6e00000000000000000000000000000000000000000000010000002a00000000000000000000000000000000000000000001000000000000000000000000000000",
+  "providers": [
+    {
+      "name": "=pl=",
+      "ordinal": 164,
+      "page": 2007,
+      "revision": 5996,
+      "line": "540935\t86\tClowan:=pl=\t\t2007\t5996\t2009-11-21T00:05:11Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t74",
+      "body": "__NOEDITSECTION__<includeonly>[[Category:{{pl}}]]</includeonly>\n=={{pl}}==",
+      "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Category:{{pl}}]]&lt;/includeonly&gt;\n=={{pl}}=="
+    },
+    {
+      "name": "pl",
+      "ordinal": 130,
+      "page": 1973,
+      "revision": 4717,
+      "line": "518557\t9\tClowan:pl\t\t1973\t4717\t2007-01-12T21:57:51Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t9",
+      "body": "Polynnish",
+      "encoded": "Polynnish"
+    }
+  ],
+  "ad_raw": "{{=en=}}\n{{-phon-}}\n* IPA: /æd/\n{{-noun-}}\n{{pn}} {{-enregpl-}}\n# [[soilsheen]]\n\n{{=gv=}}\n{{-pron-}}\n{{pn}}\n# …\n{{-trans-}}\n{{(}}\n* {{en}}: [[them]], [[they]]\n* {{fr}}: [[les]]\n{{-}}\n* {{gd}}: [[iad]]\n* {{ga}}: [[iad]]\n* {{pl}}: [[oni]], [[one]]\n{{)}}\n\n{{=gd=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''adan''')\n# [[edd]]\n\n{{=la=}}\n{{-prep-}}\n{{pn}}\n# [[dy]]",
+  "ad_returned": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /æd/\n__NOEDITSECTION__\n===Ennymockle===\n'''ad''' (''ylrey'': '''ads''')\n# [[soilsheen]]\n\n__NOEDITSECTION__[[Ronney:Gaelg]]\n==Gaelg==\n__NOEDITSECTION__\n===Far-Ennym===\n'''ad'''\n# …\n__NOEDITSECTION__\n====Çhyndaaghyn====\n{| border=\"0\" width=\"100%\" class=\"translations\"\n|-\n| bgcolor=\"#FFFFE0\" valign=\"top\" width=\"48%\" |\n\n* Baarle: [[them]], [[they]]\n* Frangish: [[les]]\n| width=1% |\n|bgcolor=\"#FFFFE0\" valign=top width=48%|\n\n* Gaelg Albinagh: [[iad]]\n* Yernish: [[iad]]\n* Polynnish: [[oni]], [[one]]\n|}\n\n__NOEDITSECTION__[[Ronney:Gaelg Albinagh]]\n==Gaelg Albinagh==\n__NOEDITSECTION__\n===Ennymockle===\n'''ad''' ''bwo.'' (''ylrey'': '''adan''')\n# [[edd]]\n\n__NOEDITSECTION__[[Ronney:Ladjyn]]\n==Ladjyn==\n__NOEDITSECTION__\n===Roie-Ockle===\n'''ad'''\n# [[dy]]"
+}

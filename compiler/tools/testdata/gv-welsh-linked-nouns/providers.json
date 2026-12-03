@@ -1,0 +1,65 @@
+[
+  {
+    "name": "m",
+    "page": 1957,
+    "revision": 13395,
+    "ordinal": 114,
+    "line": "508937\t66\tClowan:m\t\t1957\t13395\t2017-07-20T10:49:22Z\tJAnDbot\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t54",
+    "encoded": "''fir.''&lt;noinclude&gt;[[Ronney:Clowanyn|m]]\n\n&lt;/noinclude&gt;",
+    "body": "''fir.''<noinclude>[[Ronney:Clowanyn|m]]\n\n</noinclude>"
+  },
+  {
+    "name": "f",
+    "page": 1958,
+    "revision": 13393,
+    "ordinal": 115,
+    "line": "509631\t66\tClowan:f\t\t1958\t13393\t2017-07-20T10:49:16Z\tJAnDbot\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t54",
+    "encoded": "''bwo.''&lt;noinclude&gt;[[Ronney:Clowanyn|f]]\n\n&lt;/noinclude&gt;",
+    "body": "''bwo.''<noinclude>[[Ronney:Clowanyn|f]]\n\n</noinclude>"
+  },
+  {
+    "name": "p",
+    "page": 1962,
+    "revision": 5352,
+    "ordinal": 119,
+    "line": "512270\t9\tClowan:p\t\t1962\t5352\t2008-11-01T11:58:52Z\tMacTire02\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t9",
+    "encoded": "''ylrey''",
+    "body": "''ylrey''"
+  },
+  {
+    "name": "cy",
+    "page": 1966,
+    "revision": 4710,
+    "ordinal": 123,
+    "line": "514547\t8\tClowan:cy\t\t1966\t4710\t2007-01-12T21:46:56Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t8",
+    "encoded": "Bretnish",
+    "body": "Bretnish"
+  },
+  {
+    "name": "-noun-",
+    "page": 2046,
+    "revision": 6670,
+    "ordinal": 203,
+    "line": "569074\t96\tClowan:-noun-\t\t2046\t6670\t2010-09-02T19:34:46Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t84",
+    "encoded": "__NOEDITSECTION__\n===Ennymockle===&lt;noinclude&gt;\n\n[[Ronney:Clowanyn|noun]]\n&lt;/noinclude&gt;",
+    "body": "__NOEDITSECTION__\n===Ennymockle===<noinclude>\n\n[[Ronney:Clowanyn|noun]]\n</noinclude>"
+  },
+  {
+    "name": "=cy=",
+    "page": 2136,
+    "revision": 5791,
+    "ordinal": 293,
+    "line": "629468\t143\tClowan:=cy=\t\t2136\t5791\t2009-11-20T00:10:36Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t119",
+    "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Category:{{cy}}]]&lt;/includeonly&gt;\n=={{cy}}==&lt;noinclude&gt;[[Ronney:Clowanyn|cy]]&lt;/noinclude&gt;",
+    "body": "__NOEDITSECTION__<includeonly>[[Category:{{cy}}]]</includeonly>\n=={{cy}}==<noinclude>[[Ronney:Clowanyn|cy]]</noinclude>"
+  },
+  {
+    "name": "pn",
+    "page": 2148,
+    "revision": 4913,
+    "ordinal": 305,
+    "line": "638867\t18\tClowan:pn\t\t2148\t4913\t2007-01-14T06:17:59Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t18",
+    "encoded": "'''{{PAGENAME}}'''",
+    "body": "'''{{PAGENAME}}'''"
+  }
+]

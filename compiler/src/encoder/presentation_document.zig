@@ -878,7 +878,11 @@ pub const HeadingObservation = struct {
     page_html_source: ?[]const u8 = null,
 };
 
+const manx_headings = @import("manx_heading_roles.zig");
+
 const WorkSection = struct {
+    manx_part: ?manx_headings.Part = null,
+    manx_preceding_etymology: bool = false,
     manx_breton_noun: bool = false,
     heading_content_destination: []const u8 = "",
     heading_style: ?types.SectionHeadingStyle = null,
@@ -2352,7 +2356,7 @@ pub const SourceLexeme = struct {
     source: []const u8, heading_offset: usize, kind: []const u8, definition_text: []const u8,
 };
 pub const ManxBretonNounHeadings = struct { source: []const u8, parent_title_offset: usize, noun_title_offset: usize };
-pub const ClassifiedLanguage = struct { heading: []const u8, code: []const u8, manx_breton_noun: ?ManxBretonNounHeadings = null, source_lexeme: ?SourceLexeme = null, source_numbered_lexemes: []const SourceNumberedLexeme = &.{} };
+pub const ClassifiedLanguage = struct { heading: []const u8, code: []const u8, manx_parts: []const manx_headings.Owned = &.{}, manx_breton_noun: ?ManxBretonNounHeadings = null, source_lexeme: ?SourceLexeme = null, source_numbered_lexemes: []const SourceNumberedLexeme = &.{} };
 pub fn compileReportedWithReferencesAndPhasesFragmentsAndHeadingAnchorsAlloc(
     a: A,
     title: []const u8,
@@ -2645,6 +2649,9 @@ pub fn compileClassifiedWithHeadingAnchorsAndSourceMediaRootAlloc(
             }
         }
     };
+    if (classified_owner) |owner| if (owner.manx_parts.len != 0 and namespace_catalog != null and
+        std.mem.eql(u8, namespace_catalog.?.wiki, "gvwiktionary"))
+        manx_headings.apply(@constCast(work.sections), source.bytes, owner.code, owner.heading, owner.manx_parts);
     const layout = try semantic.buildForEntryWithClassifiedCode(a, work.sections, synthetic_unclassified,
         if (classified_owner) |owner| owner.heading else null,
         if (classified_owner) |owner| owner.code else "", source_lexeme,
