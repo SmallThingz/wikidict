@@ -120,6 +120,7 @@ pub const LanguageCodes = struct {
     manx_german_plural_namespaces: [4]?[32]u8 = @splat(null),
     manx_german_verb_namespace: ?[32]u8 = null,
     manx_esperanto_verb_namespace: ?[32]u8 = null,
+    manx_welsh_adjective_namespace: ?[32]u8 = null,
     manx_esperanto_adjective_namespace: ?[32]u8 = null,
     manx_basque_noun_namespace: ?[32]u8 = null,
     manx_french_heading_namespace: ?[32]u8 = null,
@@ -7366,6 +7367,7 @@ fn processMain(
     const german_plural_gender = if (raw_source) |raw| manx_headings.germanPluralGender(raw) else null;
     const german_declaration = if (raw_source) |raw| manx_headings.germanVerbDeclaration(title, raw) else null;
     const esperanto_verb = if (raw_source) |raw| std.mem.startsWith(u8, raw, manx_headings.esperanto_verb_calls) else false;
+    const welsh_adjective = if (raw_source) |raw| std.mem.startsWith(u8, raw, manx_headings.welsh_adjective_calls) else false;
     const esperanto_adjective = if (raw_source) |raw| std.mem.startsWith(u8, raw, manx_headings.esperanto_adjective_calls) else false;
     const vietnamese_etymology = if (raw_source) |raw| std.mem.startsWith(u8, raw, manx_headings.vietnamese_etymology_calls) else false;
     const vietnamese_noun = if (raw_source) |raw| std.mem.startsWith(u8, raw, "{{=vi=}}\n{{-noun-}}\n{{pn}}\n") else false;
@@ -7392,6 +7394,7 @@ fn processMain(
         else if (german_plural_gender) |gender| codes.manx_german_plural_namespaces[@intFromEnum(gender)]
         else if (german_declaration != null) codes.manx_german_verb_namespace
         else if (esperanto_verb) codes.manx_esperanto_verb_namespace
+        else if (welsh_adjective) codes.manx_welsh_adjective_namespace
         else if (esperanto_adjective) codes.manx_esperanto_adjective_namespace
         else if (vietnamese_etymology) codes.manx_vietnamese_etymology_namespace
         else if (vietnamese_noun) codes.manx_vietnamese_noun_namespace
@@ -7829,6 +7832,28 @@ fn processMain(
             if (found.len != 1 or SourceHeadword.offset(source, rendered.source) != found[0].parent or
                 rendered.source.len != source.len - found[0].parent) break :cornish &.{};
             break :cornish found;
+        } else if (welsh_adjective) welsh: {
+            if (!raw_aligned or raw_count_before_coalescing != 1 or raw_sections.items.len != 1 or
+                page_sections.items.len != 1 or fallbacks.expansion_error or
+                (missing_phase != null and missing_phase.?.occurrences().len != 0)) break :welsh &.{};
+            const identifies_support = codes.source_static_support_fn orelse break :welsh &.{};
+            for ([_][]const u8{ "adj", "syn", "ant" }) |token|
+                if (!identifies_support(codes.ctx, token)) break :welsh &.{};
+            const authored = raw_sections.items[0];
+            const rendered = page_sections.items[0];
+            const owner = resolveSection(codes, authored) orelse break :welsh &.{};
+            if (authored.hyphen_marker or !std.mem.eql(u8, equalsSectionDeclaration(authored) orelse break :welsh &.{}, "cy") or
+                authored.source.ptr != raw_source.?.ptr or authored.source.len != raw_source.?.len or
+                !std.mem.eql(u8, owner.code, "cy") or !std.mem.eql(u8, owner.heading, "Welsh") or
+                !std.mem.eql(u8, rendered.heading, "Bretnish")) break :welsh &.{};
+            if (boundaryLanguage(codes, rendered)) |visible| {
+                if (!std.mem.eql(u8, visible.code, owner.code) or !std.mem.eql(u8, visible.heading, owner.heading)) break :welsh &.{};
+            }
+            const proof = manx_headings.welshAdjectivePart(title, raw_source.?, raw_missing, source_missing,
+                heading_observation) orelse break :welsh &.{};
+            if (SourceHeadword.offset(source, rendered.source) != proof.parent or
+                rendered.source.len != source.len - proof.parent) break :welsh &.{};
+            break :welsh try heading_arena.allocator().dupe(manx_headings.Located, &.{proof});
         } else if (paired_adjectives) paired: {
             if (!raw_aligned or raw_count_before_coalescing != 2 or raw_sections.items.len != 2 or
                 page_sections.items.len != 2) break :paired &.{};

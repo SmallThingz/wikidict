@@ -509,6 +509,51 @@ pub fn observeVietnameseEtymology(a: std.mem.Allocator, title: []const u8, raw: 
     });
 }
 
+pub const welsh_adjective_calls = "{{=cy=}}\n{{-adj-}}\n{{pn}}\n";
+
+// A primary two-link gloss followed by one synonym and one antonym. All three
+// lines are numbered in the source, but only the first belongs to the H3.
+pub fn welshAdjectivePart(title: []const u8, raw: []const u8, returned: anytype,
+    prepared: anytype, observed: anytype) ?Located
+{
+    if (!observedPage(returned, prepared, observed) or manxLinkField(title, "", "") == null or
+        !std.mem.startsWith(u8, raw, welsh_adjective_calls)) return null;
+    var lines = std.mem.splitScalar(u8, raw[welsh_adjective_calls.len..], '\n');
+    const gloss = lines.next() orelse return null;
+    const split = std.mem.indexOf(u8, gloss, "]] [[") orelse return null;
+    _ = manxLinkField(gloss[0..split+2], "# [[", "]]") orelse return null;
+    const piped = gloss[split+3..];
+    const bar = std.mem.indexOfScalar(u8, piped, '|') orelse return null;
+    _ = manxLinkField(piped[0..bar], "[[", "") orelse return null;
+    _ = manxLinkField(piped[bar+1..], "", "]]") orelse return null;
+
+    const page = prepared.bytes;
+    var out = page;
+    const control = "\n__NOEDITSECTION__\n";
+    if (!consume(&out, "__NOEDITSECTION__[[Category:Bretnish]]\n")) return null;
+    const root = page.len - out.len;
+    if (!consume(&out, "==Bretnish==" ++ control)) return null;
+    const child = page.len - out.len;
+    const heading = "===Marennym===";
+    if (!consume(&out, heading ++ "\n'''") or !consume(&out, title) or
+        !consume(&out, "'''\n") or !consume(&out, gloss)) return null;
+    var openings = [_]usize{ root, child, 0, 0 };
+    for ([_][2][]const u8{ .{ "{{-syn-}}", "====Co-Cheayllagh====\n" },
+            .{ "{{-ant-}}", "====Noi-Cheeayl====\n" } }, 2..) |pair, i| {
+        if (!std.mem.eql(u8, lines.next() orelse return null, pair[0])) return null;
+        const line = lines.next() orelse return null;
+        _ = manxLinkField(line, "# [[", "]]") orelse return null;
+        if (!consume(&out, control)) return null;
+        openings[i] = page.len - out.len;
+        if (!consume(&out, pair[1]) or !consume(&out, line)) return null;
+    }
+    if (lines.next() != null or out.len != 0 or
+        !std.mem.eql(usize, observed.page_wiki_openings, openings[0..1]) or
+        !std.mem.eql(usize, observed.page_wiki_all_openings, &openings)) return null;
+    return .{ .language = .cy, .parent = root, .start = child, .end = child + heading.len,
+        .part = .adjective, .required_copy_end = page.len };
+}
+
 pub fn observeEsperantoAdjective(a: std.mem.Allocator, title: []const u8, original: []const u8,
     returned: anytype, prepared: anytype, observed: anytype) ![]const Located
 {
