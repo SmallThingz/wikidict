@@ -7708,12 +7708,43 @@ fn processMain(
         zulu_link_candidate or dated_banner_candidate or equals_prefix_candidate or literal_alias_candidate or finnish_category_page or template_peer_candidate or simple_pos_candidate != null or source_category_candidate or calibrated_peer_candidate or linked_peer_candidate or headword_candidate or sr_mul_candidate or direct_leading_candidate or codes.source_naslov_noun or codes.source_numbered_pos[0] or codes.source_numbered_pos[1] or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or manx_noun or redirect_declaration != null or manx_heading_candidate or latin_preposition or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
     );
 
+    // The two parsed regions must independently cover the complete proved
+    // bodies. Leave generic boundary discovery and grouping in charge.
+    const paired_redirect_nouns: []const manx_headings.Located = pair: {
+        const call = redirect_declaration orelse break :pair &.{};
+        if (!std.mem.eql(u8, call, "{{=cy=}}") or raw_conflicts.present or sections.mixed_levels or
+            page_sections.items.len != 2 or raw_sections.items.len == 0 or raw_sections.items.len > 2 or
+            raw_count_before_coalescing != raw_sections.items.len) break :pair &.{};
+        const original = raw_source.?;
+        const cornish_at = std.mem.indexOf(u8, original, "\n\n{{=kw=}}\n") orelse break :pair &.{};
+        const last = raw_sections.items[raw_sections.items.len - 1];
+        if (SourceHeadword.offset(original, last.source) != cornish_at + 2 or
+            !std.mem.eql(u8, equalsSectionDeclaration(last) orelse break :pair &.{}, "kw")) break :pair &.{};
+        if (raw_sections.items.len == 2) {
+            const first = raw_sections.items[0];
+            if (SourceHeadword.offset(original, first.source) != 0 or !first.hyphen_marker or
+                !std.mem.eql(u8, first.heading, "cy")) break :pair &.{};
+        }
+        const found = try manx_headings.observeWelshCornishNouns(heading_arena.allocator(), title, original,
+            raw_missing, source_missing, heading_observation);
+        if (found.len != 2) break :pair &.{};
+        for (found, page_sections.items) |role, rendered| {
+            const owner = codes.resolve(@tagName(role.language)) orelse break :pair &.{};
+            if (!std.mem.eql(u8, owner.code, @tagName(role.language)) or !std.mem.eql(u8, owner.heading, role.language.name()) or
+                !std.mem.eql(u8, rendered.heading, role.language.label()) or SourceHeadword.offset(source, rendered.source) != role.parent or
+                role.required_copy_end.? - role.parent > rendered.source.len) break :pair &.{};
+            if (resolveSection(codes, rendered)) |existing| {
+                if (!std.mem.eql(u8, existing.code, owner.code) or !std.mem.eql(u8, existing.heading, owner.heading)) break :pair &.{};
+            }
+        }
+        break :pair found;
+    };
     const redirect_observed: []const manx_headings.Located = if (redirect_declaration != null and
         !raw_conflicts.present and !sections.mixed_levels and page_sections.items.len == 1)
         try manx_headings.observeRedirectNoun(heading_arena.allocator(), title, redirect_declaration.?, raw_source.?,
             raw_missing, source_missing, heading_observation)
     else &.{};
-    const manx_observed: []const manx_headings.Located = if (redirect_observed.len != 0) redirect_observed else if (manx_heading_candidate and !raw_conflicts.present and !sections.mixed_levels)
+    const manx_observed: []const manx_headings.Located = if (paired_redirect_nouns.len != 0) paired_redirect_nouns else if (redirect_observed.len != 0) redirect_observed else if (manx_heading_candidate and !raw_conflicts.present and !sections.mixed_levels)
         if (paired_adjectives) paired: {
             if (!raw_aligned or raw_count_before_coalescing != 2 or raw_sections.items.len != 2 or
                 page_sections.items.len != 2) break :paired &.{};
@@ -7919,6 +7950,8 @@ fn processMain(
                 fallbacks.unresolved_language_heading = true;
             }
         };
+        if (resolved == null and paired_redirect_nouns.len == 2 and index == 0)
+            resolved = codes.resolve(@tagName(paired_redirect_nouns[0].language));
         if (resolved == null and redirect_observed.len == 2 and index == 0) redirect: {
             const h = redirect_observed[0];
             if (SourceHeadword.offset(source, section.source) != h.start or !std.mem.eql(u8, section.heading, h.language.label())) break :redirect;
