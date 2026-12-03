@@ -49,6 +49,12 @@ DV_STATISTICS_CORE = 'f74cd9c2a46b176e91f3d374c5860a1cc7942974'
 DV_STATISTICS_SCRIBUNTO = '950d27e5449c1197a4728ec7984441a2ec9cd0d8'
 DV_STATISTICS = ('20261001', '9df2df5e4410dde87bab3767fcd64194a90e782ef505abfb1f64a7cc4a5309a8')
 DV_STATISTICS_NAMESPACE = '205dc3bcccdc8cb2a040af07ecc995bd809161555c70efe72c00caf855b62d3a'
+# The Manx home page requests formatted NUMBEROFARTICLES. This is the
+# general/statistics response bound to its own dated namespace and API source.
+GV_STATISTICS_CORE = '0ca27e58618afe45066256427f91569185fcb1b4'
+GV_STATISTICS_SCRIBUNTO = '0d67cf3d21d01c6a1defd4e38848daec1a13fe08'
+GV_STATISTICS = ('20261001', '5e617ab0ddf0a6a13e089fab51062e7b7844aebca57a138411074b6b8a3b6e3d')
+GV_STATISTICS_NAMESPACE = '0108c61ae876d73ab9ae01a63e448f83441eb9ed595b536c038726dae00bd464'
 # Manx Figure defaults from the retained 6f6f13e HTTP 200.
 GV_FIGURE_CORE = '6f6f13ea53ad573e23fd4b1bad51773039f18b5a'
 GV_FIGURE_SCRIBUNTO = '950d27e5449c1197a4728ec7984441a2ec9cd0d8'
@@ -213,7 +219,8 @@ def validate_producer_provenance(manifest):
 
 def source_pins(core):
     if core in (WMF6_SITEINFO_CORE, SELECTED_JPEG_CORE, SD_FIGURE_CORE, ID_FIGURE_CORE, FJ_FIGURE_CORE,
-                GD_CHR_STATISTICS_CORE, RW_FIGURE_CORE, AB_STATISTICS_CORE, DV_STATISTICS_CORE, GV_FIGURE_CORE):
+                GD_CHR_STATISTICS_CORE, RW_FIGURE_CORE, AB_STATISTICS_CORE, DV_STATISTICS_CORE, GV_FIGURE_CORE,
+                GV_STATISTICS_CORE):
         return {**SOURCE_PINS, 'ApiQuerySiteinfo.php': WMF6_SITEINFO_API_SHA256}
     return SOURCE_PINS
 
@@ -271,6 +278,12 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
             language != 'tt' or profile != PROFILE or (date, raw_sha) != TT_STATISTICS
             or set(result) != {'general', 'statistics'} or general.get('server') != '//tt.wiktionary.org'):
         raise ValueError('Unreviewed Tatar site statistics observation')
+    if core == GV_STATISTICS_CORE and (
+            wiki != 'gvwiktionary' or language != 'gv' or profile != PROFILE
+            or (date, raw_sha) != GV_STATISTICS or set(result) != {'general', 'statistics'}
+            or general.get('server') != '//gv.wiktionary.org' or general.get('rtl') is not False
+            or general.get('case') != 'case-sensitive' or general.get('generator') != 'MediaWiki 1.48.0-wmf.7'):
+        raise ValueError('Unreviewed Manx site statistics observation')
     if core == AB_STATISTICS_CORE and (
             wiki != 'abwiktionary' or language != 'ab' or profile != PROFILE
             or (date, raw_sha) != AB_STATISTICS or set(result) != {'general', 'statistics'}
@@ -428,6 +441,7 @@ def reviewed_source(core, profile, wiki):
             or (core == FJ_FIGURE_CORE and wiki == 'fjwiktionary' and profile == PROFILE)
             or (core == TT_STATISTICS_CORE and wiki == 'ttwiktionary' and profile == PROFILE)
             or (core == RW_FIGURE_CORE and wiki == 'rwwiktionary' and profile == PROFILE)
+            or (core == GV_STATISTICS_CORE and wiki == 'gvwiktionary' and profile == PROFILE)
             or (core == AB_STATISTICS_CORE and wiki == 'abwiktionary' and profile == PROFILE)
             or (core == DV_STATISTICS_CORE and wiki == 'dvwiktionary' and profile == PROFILE)
             or (core == SEPTEMBER_EN_CORE and wiki == 'enwiktionary' and profile in SEPTEMBER_EN_OBSERVATIONS)
@@ -435,6 +449,8 @@ def reviewed_source(core, profile, wiki):
 
 
 def scribunto_reference(core):
+    if core == GV_STATISTICS_CORE:
+        return GV_STATISTICS_SCRIBUNTO
     if core == GV_FIGURE_CORE:
         return GV_FIGURE_SCRIBUNTO
     if core == AB_STATISTICS_CORE:
@@ -451,6 +467,9 @@ def scribunto_reference(core):
 
 def render(data, config, retrieved, raw_sha):
     result = response(data, config['wiki'], config['content_language'], config['profile'], raw_sha=raw_sha, date=config['date'])
+    if (result['general']['git-hash'] == GV_STATISTICS_CORE
+            and config['namespace_registry_sha256'] != GV_STATISTICS_NAMESPACE):
+        raise ValueError('Unreviewed Manx statistics namespace registry')
     if (result['general']['git-hash'] == TT_STATISTICS_CORE and config['wiki'] == 'ttwiktionary'
             and config['namespace_registry_sha256'] != TT_STATISTICS_NAMESPACE):
         raise ValueError('Unreviewed Tatar statistics namespace registry')
@@ -767,7 +786,7 @@ def validate_snapshot(path, wiki=None, date=None, *, file_defaults=False):
     defaults_only = (file_defaults_observation(manifest['core'], manifest['wiki'], manifest['profile']) is not None
                      or (manifest['core'] == SEPTEMBER_EN_CORE and manifest['profile'] == FIGURE_PROFILE))
     if (file_defaults and manifest['profile'] == PROFILE
-            and (manifest['core'] in (GD_CHR_STATISTICS_CORE, DV_STATISTICS_CORE)
+            and (manifest['core'] in (GD_CHR_STATISTICS_CORE, DV_STATISTICS_CORE, GV_STATISTICS_CORE)
                  or (manifest['core'] == TT_STATISTICS_CORE and manifest['wiki'] == 'ttwiktionary'))):
         raise ValueError('Site statistics do not contain file defaults')
     if file_defaults and manifest['core'] == FJ_FIGURE_CORE and manifest['profile'] != FIGURE_PROFILE:
