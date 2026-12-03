@@ -3526,6 +3526,27 @@ const manx_terminal_verb_roles = [_]struct { role: ManxVerbRole, providers: []co
     .{ .role = .propn, .providers = &.{
         .{ .name = "-propn-", .page = 2047, .revision = 6666, .sha256 = "bd818654ae3893a7ee148c6ead9f9aacb3e58f867a7905091fef4301304d7043" },
     } },
+    .{ .role = .gv, .providers = &.{
+        .{ .name = "=gv=", .page = 2000, .revision = 5805, .sha256 = "767ecd39428adb16332e8665f57b99386901227334ad8f5133f7e875aaea7196" },
+        .{ .name = "gv", .page = 1963, .revision = 4707, .sha256 = "d005137aa23276b8822230dde8caf1631f1aa8df3399ab09bc7ee758de8d79da" },
+    } },
+    .{ .role = .gv_name, .providers = &.{
+        .{ .name = "gv", .page = 1963, .revision = 4707, .sha256 = "d005137aa23276b8822230dde8caf1631f1aa8df3399ab09bc7ee758de8d79da" },
+    } },
+    .{ .role = .pronoun, .providers = &.{
+        .{ .name = "-pron-", .page = 2058, .revision = 6667, .sha256 = "cbeb3fecf560175fe80db3b105633609c736ca89ad1ec69105fd51af1e00fd93" },
+    } },
+    .{ .role = .pronoun_table, .providers = &.{
+        .{ .name = "-trans-", .page = 2053, .revision = 6662, .sha256 = "a378415b213712b80a275e4236e8ac50d55b146236318868b8259405cfd65b17" },
+        .{ .name = "(", .page = 2055, .revision = 6653, .sha256 = "21e8e2cdae4dc4db85a5243dc6c34315132a66fcd5cff6069af06d1928005d0d" },
+        .{ .name = "-", .page = 2056, .revision = 6654, .sha256 = "ddc3fe4dbb23d7aec833c79fb38c66e6c4702fd2add9b2b16d9434f30c7f6866" },
+        .{ .name = ")", .page = 2057, .revision = 5854, .sha256 = "0bac22ad934b2b709965843fe1498ac07dde90893ef43fa0e7fbf23113c59a18" },
+        .{ .name = "en", .page = 1961, .revision = 13402, .sha256 = "839ec2471484e5df8cc83b7ba11fe7afe33d96006207eda786e4bb354de55067" },
+        .{ .name = "fr", .page = 1964, .revision = 4708, .sha256 = "7a4189de12f1ae724754ba5b05a8b6a3deb968ec8445b7999175fabeb5bc573d" },
+        .{ .name = "gd", .page = 1994, .revision = 4738, .sha256 = "395f7ecf97147231e21491c59498c566ee9a7b96cc8a3e32c2869203dc30518d" },
+        .{ .name = "ga", .page = 1965, .revision = 4709, .sha256 = "c66084916c448e05cec13b43700f37a9263eb8e84f31d632445ee4bd83f3795c" },
+        .{ .name = "pl", .page = 1973, .revision = 4717, .sha256 = "18056dae41ddd7db62b41311666191224973ad840d407c20fb57de724eba95a9" },
+    } },
     .{ .role = .cy_regular, .providers = &.{
         .{ .name = "-cyregpl-", .page = 2144, .revision = 6650, .sha256 = "492d585518b4a61462c7fad257fcd8fbfbece685d286e6e70cc7995e0f230dd6" },
     } },
@@ -81529,6 +81550,168 @@ test "dated Manx Esperanto adjectives organize one sense and its antonym only wi
         var wrong = try loadLanguageRegistry(std.testing.io, a, other_root, &ns);
         defer wrong.deinit();
         try std.testing.expect(wrong.manx_esperanto_adjective_namespace == null);
+    }
+}
+
+const ManxPronounTest = struct {
+    const P = ManxPreparedPageTest;
+    const F = ManxBitwTest;
+    const Record = struct { code: []const u8, owner: []const u8, selected: bool, baseline_sha256: []const u8, expected_sha256: []const u8 };
+    const Case = struct { title: []const u8, raw: []const u8, expanded: []const u8, records: []const Record };
+    fn prior(codes: P.B.LanguageCodes) P.B.LanguageCodes {
+        var result = codes;
+        result.manx_verb_roles &= ~ManxVerbRole.pronoun.bit();
+        return result;
+    }
+    fn run(a: std.mem.Allocator, codes: P.B.LanguageCodes, c: Case, missing: ?[]const u8) !P.B.PreparedPage {
+        return P.compilePage(a, codes, c.title, c.raw, c.expanded, null, null, missing);
+    }
+    fn expectSamePageDiagnostics(old: P.B.PreparedPage, current: P.B.PreparedPage) !void {
+        try std.testing.expectEqualDeep(old.stats, current.stats);
+        try std.testing.expectEqualDeep(old.fallbacks, current.fallbacks);
+        try std.testing.expectEqualDeep(old.extra_reasons, current.extra_reasons);
+    }
+    fn refuse(a: std.mem.Allocator, codes: P.B.LanguageCodes, c: Case, missing: ?[]const u8) !void {
+        const old = try run(a, prior(codes), c, missing);
+        const current = try run(a, codes, c, missing);
+        try expectSamePageDiagnostics(old, current);
+        try std.testing.expectEqualDeep(old.records.items, current.records.items);
+    }
+};
+
+test "ordinary Manx pronoun regions preserve both my owners, ad translations and the three peer records" {
+    const T = ManxPronounTest;
+    const F = T.F;
+    const reg_test = ManxRegionalPluralTest;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cases = try std.json.parseFromSliceLeaky([]T.Case, a, @embedFile("testdata/gv-pronoun/cases.json"), .{});
+    const roles = try std.json.parseFromSliceLeaky([]F.Row, a, @embedFile("testdata/gv-latin-preposition/providers.json"), .{});
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try F.install(a, root, roles);
+    var ns = try namespace_registry.Registry.init(a, F.ns_source);
+    defer ns.deinit();
+    try ns.attachInterwikiMap(@embedFile("testdata/gv-regional-plurals/interwiki-map.tsv"));
+    var switches = try namespace_registry.behavior_switches.Registry.init(a, F.switches, ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256);
+    defer switches.deinit();
+    var reg = try loadLanguageRegistry(std.testing.io, a, root, &ns);
+    defer reg.deinit();
+    var codes = languageCodes(&reg, &ns);
+    codes.behavior_switches = &switches;
+    for ([_]ManxVerbRole{ .en, .gv, .pn, .gv_name, .pronoun, .pronoun_table }) |role|
+        try std.testing.expect(role.allows(codes.manx_verb_roles));
+    try std.testing.expectEqual(@as(usize, 2), cases.len);
+    try std.testing.expectEqualStrings("my", cases[0].title);
+    try std.testing.expectEqualStrings("ad", cases[1].title);
+    // Exercise the actual expander for the my fixture using its six original templates.
+    {
+        const rt = @import("zig_runtime");
+        var runtime = try rt.Context.init(a, 24);
+        defer runtime.deinit();
+        runtime.namespace_catalog = &ns;
+        try rt.bindGlobalTable(&runtime, null, 0);
+        try @import("zig_stdlib").install(&runtime);
+        var template_rows: std.ArrayList(F.Row) = .empty;
+        for (roles) |row| {
+            for ([_][]const u8{ "=en=", "en", "=gv=", "gv", "-pron-", "pn" }) |name| {
+                if (std.mem.eql(u8, name, row.name)) try template_rows.append(a, row);
+            }
+        }
+        try std.testing.expectEqual(@as(usize, 6), template_rows.items.len);
+        var templates: F.Source = .{ .ns = &ns, .selected = template_rows.items };
+        var expander: @import("fj_wikitext").Expander = .{ .runtime = &runtime, .env_slot = 0, .string_slot = 18, .mw_slot = 23,
+            .provider = .{ .ctx = &templates, .get = F.Source.get, .exists = F.Source.exists } };
+        const my = cases[0];
+        const output = try expander.expandFragment(my.title, my.raw, 1791731560);
+        try std.testing.expectEqualStrings(my.expanded, output);
+        for (templates.seen) |seen| try std.testing.expect(seen);
+        try std.testing.expect(!expander.unsupported_parser_function and expander.missing_dependency_metadata == null);
+    }
+    var selected: usize = 0;
+    var total: usize = 0;
+    for (cases) |c| {
+        const old = try T.run(a, T.prior(codes), c, null);
+        const current = try T.run(a, codes, c, null);
+        try T.expectSamePageDiagnostics(old, current);
+        try std.testing.expectEqual(c.records.len, old.records.items.len);
+        try std.testing.expectEqual(c.records.len, current.records.items.len);
+        for (c.records) |want| {
+            const before = try reg_test.record(old, want.owner);
+            const after = try reg_test.record(current, want.owner);
+            errdefer std.debug.print("Manx pronoun {s}/{s}\n", .{ c.title, want.code });
+            try std.testing.expectEqualStrings(c.title, after.title);
+            try std.testing.expectEqual(.language, after.kind);
+            const code = if (after.language_code.len != 0) after.language_code else (reg.resolve(after.key) orelse return error.MissingPronounOwner).code;
+            try std.testing.expectEqualStrings(want.code, code);
+            try std.testing.expectEqualDeep(before.stats_before, after.stats_before);
+            try reg_test.wire(want.baseline_sha256, before.payload);
+            try reg_test.wire(want.expected_sha256, after.payload);
+            if (want.selected) selected += 1 else try std.testing.expectEqualSlices(u8, before.payload, after.payload);
+            total += 1;
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 3), selected);
+    try std.testing.expectEqual(@as(usize, 6), total);
+
+    const ad = cases[1];
+    for ([_][2][]const u8{
+        .{ "==Gaelg==", "==Baarle==" }, .{ "===Far-Ennym===", "===Ennymockle===" },
+        .{ "'''ad'''\n# …", "'''ad'''\n# [[them]]" }, .{ "[[oni]], [[one]]", "[[one]], [[oni]]" },
+    }) |edit| {
+        var changed = ad;
+        changed.expanded = try std.mem.replaceOwned(u8, a, ad.expanded, edit[0], edit[1]);
+        try T.refuse(a, codes, changed, null);
+    }
+    var literal = ad;
+    literal.raw = try std.mem.replaceOwned(u8, a, ad.raw, "{{-pron-}}", "===Far-Ennym===");
+    try T.refuse(a, codes, literal, null);
+    const Missing = @import("missing_dependency");
+    const at = std.mem.indexOf(u8, ad.expanded, "Far-Ennym") orelse return error.MissingPronounHeading;
+    const marked = try Missing.encode(a, .{ .bytes = ad.expanded, .ranges = &.{.{ .start = @intCast(at), .end = @intCast(at + 9), .occurrence = 1 }} },
+        .{ .bytes = "" }, &.{.{ .id = 1, .title = "Clowan:-pron-" }});
+    try T.refuse(a, codes, ad, marked);
+    var without_table = codes;
+    without_table.manx_verb_roles &= ~ManxVerbRole.pronoun_table.bit();
+    try T.refuse(a, without_table, ad, null);
+    // One bad English fragment must not suppress the independently proved Gaelg owner.
+    var my = cases[0];
+    my.expanded = try std.mem.replaceOwned(u8, a, my.expanded, "my#Gaelg|my", "my#Baarle|my");
+    const old = try T.run(a, T.prior(codes), my, null);
+    const current = try T.run(a, codes, my, null);
+    try T.expectSamePageDiagnostics(old, current);
+    try std.testing.expectEqualSlices(u8, (try reg_test.record(old, "English")).payload, (try reg_test.record(current, "English")).payload);
+    for (my.records) |want| if (std.mem.eql(u8, want.code, "gv"))
+        try reg_test.wire(want.expected_sha256, (try reg_test.record(current, "Gaelg")).payload);
+}
+
+test "ordinary Manx pronoun loader rejects missing marker or changed translation source" {
+    const F = ManxBitwTest;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const roles = try std.json.parseFromSliceLeaky([]F.Row, a, @embedFile("testdata/gv-latin-preposition/providers.json"), .{});
+    var ns = try namespace_registry.Registry.init(a, F.ns_source);
+    defer ns.deinit();
+    for ([_]bool{ false, true }) |change_table| {
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+        var kept: std.ArrayList(F.Row) = .empty;
+        for (roles) |original| {
+            var row = original;
+            if (!change_table and std.mem.eql(u8, row.name, "-pron-")) continue;
+            if (change_table and std.mem.eql(u8, row.name, "pl")) row.encoded = "Polynniss";
+            try kept.append(a, row);
+        }
+        try F.install(a, root, kept.items);
+        var reg = try loadLanguageRegistry(std.testing.io, a, root, &ns);
+        defer reg.deinit();
+        const mask = languageCodes(&reg, &ns).manx_verb_roles;
+        try std.testing.expectEqual(change_table, ManxVerbRole.pronoun.allows(mask));
+        try std.testing.expectEqual(!change_table, ManxVerbRole.pronoun_table.allows(mask));
     }
 }
 

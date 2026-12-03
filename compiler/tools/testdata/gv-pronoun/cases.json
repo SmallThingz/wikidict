@@ -1,0 +1,58 @@
+[
+ {
+  "title": "my",
+  "raw": "{{=en=}}\n{{-pron-}}\n{{pn}}\n# [[my#{{gv}}|my]], [[aym]]\n\n{{=gv=}}\n{{-pron-}}\n{{pn}}\n# …",
+  "expanded": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Far-Ennym===\n'''my'''\n# [[my#Gaelg|my]], [[aym]]\n\n__NOEDITSECTION__[[Ronney:Gaelg]]\n==Gaelg==\n__NOEDITSECTION__\n===Far-Ennym===\n'''my'''\n# …",
+  "records": [
+   {
+    "code": "en",
+    "owner": "English",
+    "selected": true,
+    "baseline_sha256": "7e5a4e9f1a2f533d1c8976f57571007606c84e6602d1f526da8a149c54b7d560",
+    "expected_sha256": "96b8aa78cae683ee4997cef78c03cc567b997bd85c506ee4c4344492955df614"
+   },
+   {
+    "code": "gv",
+    "owner": "Gaelg",
+    "selected": true,
+    "baseline_sha256": "9d95daf1860948f3da6e2252983a81e8ad0a8052d3284359f7668e6dc49457d4",
+    "expected_sha256": "f4d3007837a93dbacfa4cab0f50649429b66c66ea2017114f5cc3f34f8f1d141"
+   }
+  ]
+ },
+ {
+  "title": "ad",
+  "raw": "{{=en=}}\n{{-phon-}}\n* IPA: /æd/\n{{-noun-}}\n{{pn}} {{-enregpl-}}\n# [[soilsheen]]\n\n{{=gv=}}\n{{-pron-}}\n{{pn}}\n# …\n{{-trans-}}\n{{(}}\n* {{en}}: [[them]], [[they]]\n* {{fr}}: [[les]]\n{{-}}\n* {{gd}}: [[iad]]\n* {{ga}}: [[iad]]\n* {{pl}}: [[oni]], [[one]]\n{{)}}\n\n{{=gd=}}\n{{-noun-}}\n{{pn}} {{f}} ({{p}}: '''adan''')\n# [[edd]]\n\n{{=la=}}\n{{-prep-}}\n{{pn}}\n# [[dy]]",
+  "expanded": "__NOEDITSECTION__[[Category:Baarle]]\n==Baarle==\n__NOEDITSECTION__\n===Coraaghey===\n* IPA: /æd/\n__NOEDITSECTION__\n===Ennymockle===\n'''ad''' (''ylrey'': '''ads''')\n# [[soilsheen]]\n\n__NOEDITSECTION__[[Ronney:Gaelg]]\n==Gaelg==\n__NOEDITSECTION__\n===Far-Ennym===\n'''ad'''\n# …\n__NOEDITSECTION__\n====Çhyndaaghyn====\n{| border=\"0\" width=\"100%\" class=\"translations\"\n|-\n| bgcolor=\"#FFFFE0\" valign=\"top\" width=\"48%\" |\n\n* Baarle: [[them]], [[they]]\n* Frangish: [[les]]\n| width=1% |\n|bgcolor=\"#FFFFE0\" valign=top width=48%|\n\n* Gaelg Albinagh: [[iad]]\n* Yernish: [[iad]]\n* Polynnish: [[oni]], [[one]]\n|}\n\n__NOEDITSECTION__[[Ronney:Gaelg Albinagh]]\n==Gaelg Albinagh==\n__NOEDITSECTION__\n===Ennymockle===\n'''ad''' ''bwo.'' (''ylrey'': '''adan''')\n# [[edd]]\n\n__NOEDITSECTION__[[Ronney:Ladjyn]]\n==Ladjyn==\n__NOEDITSECTION__\n===Roie-Ockle===\n'''ad'''\n# [[dy]]",
+  "records": [
+   {
+    "code": "gd",
+    "owner": "Scottish Gaelic",
+    "selected": false,
+    "baseline_sha256": "53f5d5646fff7aa8995a5bbc625746aba9d621a8107b53b6cf6a7c965fc9cf16",
+    "expected_sha256": "53f5d5646fff7aa8995a5bbc625746aba9d621a8107b53b6cf6a7c965fc9cf16"
+   },
+   {
+    "code": "la",
+    "owner": "Latin",
+    "selected": false,
+    "baseline_sha256": "b4c4e134315308d8553a5a1c05ea55e411d6793be80c301e3080f61ab40d8481",
+    "expected_sha256": "b4c4e134315308d8553a5a1c05ea55e411d6793be80c301e3080f61ab40d8481"
+   },
+   {
+    "code": "en",
+    "owner": "English",
+    "selected": false,
+    "baseline_sha256": "5d036e08b5562036539f6985020873b886faf4af3bea708a3b5ac8aa95fc3a50",
+    "expected_sha256": "5d036e08b5562036539f6985020873b886faf4af3bea708a3b5ac8aa95fc3a50"
+   },
+   {
+    "code": "gv",
+    "owner": "Gaelg",
+    "selected": true,
+    "baseline_sha256": "cb7c82a82a34575aed735a8c2acf22419313c59785cee2e90ad25e55b0352975",
+    "expected_sha256": "6341985b5b421a4e5bcddeb605f8ca7f926008941bfecafb0516ef508d80c8a6"
+   }
+  ]
+ }
+]
