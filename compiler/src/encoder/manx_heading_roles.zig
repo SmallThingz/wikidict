@@ -1125,6 +1125,9 @@ pub fn regionPluralNoun(mask: u32, title: []const u8, whole_raw: []const u8, ret
         if (!VerbRole.m.allows(mask) or !r.both(" {{m}}"," ''fir.''")) return null;
     } else if (std.mem.startsWith(u8,r.raw," {{f}}")) {
         if (!VerbRole.f.allows(mask) or !r.both(" {{f}}"," ''bwo.''")) return null;
+    } else if (std.mem.startsWith(u8, r.raw, " {{fir}}")) {
+        if (!VerbRole.fir.allows(mask) or
+            !r.both(" {{fir}}", " <span title=\"firrynagh\">''fir.''</span>")) return null;
     }
     const eol=std.mem.indexOfScalar(u8,r.raw,'\n') orelse return null;
     const plural=manxLinkField(r.raw[0..eol]," ({{p}}: '''[[","]]''')") orelse return null;
@@ -1181,6 +1184,12 @@ fn nounBoundary(r: *VerbRegion,next_heading: ?[]const u8) bool {
     if (!r.both("\n","\n")) return false;
     if (std.mem.startsWith(u8,r.raw,"{{-verb-}}\n"))
         return r.heading(.verb,"{{-verb-}}\n","===Breear===\n");
+    // The following observed adjective opens a sibling of this noun. The
+    // noun's required copy ends before the sibling, even for identical senses.
+    if (std.mem.startsWith(u8, r.raw, "{{-adj-}}\n")) {
+        return r.both("{{-adj-}}\n", "__NOEDITSECTION__\n") and
+            r.opening() and consume(&r.output, "===Marennym===\n");
+    }
     const lf=std.mem.indexOfScalar(u8,r.raw,'\n') orelse return false;
     const line=r.raw[0..lf];
     if (!std.mem.startsWith(u8,line,"=== ") or !std.mem.endsWith(u8,line," ===") or line.len<=8 or
@@ -2026,4 +2035,78 @@ test "observed Irish proper noun requires the original provider and complete cop
     try std.testing.expect(regionProperNoun(roles,"An Dún",raw,lost,input,scope,src,dst,parent,null)==null);
     var clipped=scope; clipped.page_wiki_all_openings=all[0..1];
     try std.testing.expect(regionProperNoun(roles,"An Dún",raw,input,input,clipped,src,dst,parent,null)==null);
+}
+
+
+test "Welsh masculine noun marker binds its own provider and both copied definition links" {
+    const Input = struct {
+        bytes: []const u8, unknown: bool = false, lost_missing_range: bool = false,
+        ranges: []const u8 = "", literal_curly_ranges: []const u8 = "", generated_links: []const u8 = "", generated_source: ?[]const u8 = null,
+    };
+    const raw = "{{=cy=}}\n{{-noun-}}\n{{pn}} {{fir}} ({{p}}: '''[[adar]]''')\n# [[ushag]], [[eean]]";
+    const page = "__NOEDITSECTION__[[Category:Bretnish]]\n==Bretnish==\n__NOEDITSECTION__\n===Ennymockle===\n'''aderyn''' <span title=\"firrynagh\">''fir.''</span> (''ylrey'': '''[[adar]]''')\n# [[ushag]], [[eean]]";
+    const parent = std.mem.indexOf(u8, page, "==Bretnish==").?;
+    const noun = std.mem.indexOf(u8, page, "===Ennymockle===").?;
+    const scope = .{ .page_html_source = @as(?[]const u8, page), .page_wiki_scope_complete = true,
+        .page_wiki_all_openings = @as([]const usize, &.{parent, noun}) };
+    const src = .{ .heading = @as([]const u8, "cy"), .source = @as([]const u8, raw) };
+    const dst = .{ .heading = @as([]const u8, "Bretnish"), .source = @as([]const u8, page[parent..]) };
+    const input = Input{ .bytes = page };
+    const roles = VerbRole.cy.bit() | VerbRole.noun.bit() | VerbRole.pn.bit() | VerbRole.p.bit() | VerbRole.fir.bit();
+    const proof = regionPluralNoun(roles, "aderyn", raw, input, input, scope, src, dst, parent, null) orelse return error.MissingWelshNoun;
+    try std.testing.expectEqual(page.len, proof.required_copy_end.?);
+    try std.testing.expectEqual(noun, proof.start);
+    const without = roles & ~VerbRole.fir.bit();
+    try std.testing.expect(regionPluralNoun(without | VerbRole.m.bit(), "aderyn", raw, input, input, scope, src, dst, parent, null) == null);
+    const altered = try std.testing.allocator.dupe(u8, page);
+    defer std.testing.allocator.free(altered);
+    const last_link = std.mem.indexOf(u8, altered, "[[eean]]").?;
+    altered[last_link+2]='a';
+    const changed = Input{ .bytes = altered };
+    const other_scope = .{ .page_html_source = @as(?[]const u8, altered), .page_wiki_scope_complete = true,
+        .page_wiki_all_openings = scope.page_wiki_all_openings };
+    const other_dst = .{ .heading = dst.heading, .source = @as([]const u8, altered[parent..]) };
+    try std.testing.expect(regionPluralNoun(roles, "aderyn", raw, changed, changed, other_scope, src, other_dst, parent, null) == null);
+}
+
+test "Irish masculine noun marker ends its copied definition before the sibling adjective" {
+    const Input = struct {
+        bytes: []const u8,
+        unknown: bool = false,
+        lost_missing_range: bool = false,
+        ranges: []const u8 = "",
+        literal_curly_ranges: []const u8 = "",
+        generated_links: []const u8 = "",
+        generated_source: ?[]const u8 = null,
+    };
+    const raw = "{{=ga=}}\n{{-noun-}}\n{{pn}} {{fir}} ({{p}}: '''[[Manannaigh]]''')\n# [[Manninagh]]\n{{-adj-}}\n{{pn}}\n# [[Manninagh]]";
+    const page = "__NOEDITSECTION__[[Ronney:Yernish]]\n==Yernish==\n__NOEDITSECTION__\n===Ennymockle===\n'''Manannach''' <span title=\"firrynagh\">''fir.''</span> (''ylrey'': '''[[Manannaigh]]''')\n# [[Manninagh]]\n__NOEDITSECTION__\n===Marennym===\n'''Manannach'''\n# [[Manninagh]]";
+    const root = std.mem.indexOf(u8, page, "==Yernish==").?;
+    const noun = std.mem.indexOf(u8, page, "===Ennymockle===").?;
+    const adj = std.mem.indexOf(u8, page, "===Marennym===").?;
+    const expected_end = std.mem.indexOf(u8, page, "# [[Manninagh]]").? + "# [[Manninagh]]".len;
+    const positions = [_]usize{ root, noun, adj };
+    const scope = .{ .page_html_source = @as(?[]const u8, page), .page_wiki_scope_complete = true,
+        .page_wiki_all_openings = @as([]const usize, &positions) };
+    const src = .{ .heading = @as([]const u8, "ga"), .source = @as([]const u8, raw) };
+    const dst = .{ .heading = @as([]const u8, "Yernish"), .source = @as([]const u8, page[root..]) };
+    const input = Input{ .bytes = page };
+    const roles = VerbRole.ga.bit() | VerbRole.noun.bit() | VerbRole.pn.bit() | VerbRole.fir.bit() | VerbRole.p.bit();
+    const found = regionPluralNoun(roles, "Manannach", raw, input, input, scope, src, dst, root, null)
+        orelse return error.ExpectedIrishNoun;
+    try std.testing.expectEqual(noun, found.start);
+    try std.testing.expectEqual(expected_end, found.required_copy_end.?);
+    try std.testing.expectEqual(.noun, found.part.?);
+    var unobserved = scope;
+    unobserved.page_wiki_all_openings = positions[0..2];
+    try std.testing.expect(regionPluralNoun(roles, "Manannach", raw, input, input, unobserved, src, dst, root, null) == null);
+    const changed = try std.testing.allocator.dupe(u8, page);
+    defer std.testing.allocator.free(changed);
+    // Leave both definition strings intact, changing only the observed heading.
+    changed[adj + 3] = 'X';
+    const wrong = Input{ .bytes = changed };
+    const wrong_scope = .{ .page_html_source = @as(?[]const u8, changed),
+        .page_wiki_scope_complete = true, .page_wiki_all_openings = @as([]const usize, &positions) };
+    const wrong_dst = .{ .heading = dst.heading, .source = @as([]const u8, changed[root..]) };
+    try std.testing.expect(regionPluralNoun(roles, "Manannach", raw, wrong, wrong, wrong_scope, src, wrong_dst, root, null) == null);
 }
