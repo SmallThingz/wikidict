@@ -402,6 +402,51 @@ pub fn tigrinyaRootLabelCategoryAgrees(source: []const u8, category: []const u8,
         std.mem.eql(u8, expected.code, owner.code) and std.mem.eql(u8, expected.heading, owner.heading);
 }
 
+const tigrinya_vietnamese_label = "ቬትናማዊ";
+const tigrinya_vietnamese_qualified = tigrinya_vietnamese_label ++ " (vi)";
+
+fn sourceHeadingIs(line: []const u8, level: u8, label: []const u8) bool {
+    const h = syntax.controlHeading(line, null) orelse return false;
+    return h.level == level and std.mem.eql(u8, std.mem.trim(u8, h.title, " \t"), label);
+}
+
+fn tigrinyaVietnameseCategory(line: []const u8, ns: *const namespaces.Registry) bool {
+    const target = singleCategoryParent(line, ns) orelse return false;
+    return std.mem.eql(u8, ns.ofTitle(target).text, tigrinya_vietnamese_label);
+}
+
+/// The coded witness ties the authored spelling and category to the normal
+/// registry. Category membership alone cannot install an owner or an alias.
+pub fn tigrinyaVietnameseWitness(raw: []const u8, ns: *const namespaces.Registry, registry: *const languages.Registry) ?Resolved {
+    const first = std.mem.indexOfScalar(u8, raw, '\n') orelse return null;
+    const last = std.mem.lastIndexOfScalar(u8, raw, '\n') orelse return null;
+    if (!sourceHeadingIs(raw[0..first], 2, tigrinya_vietnamese_qualified) or
+        !tigrinyaVietnameseCategory(raw[last + 1 ..], ns)) return null;
+    if (registry.resolve(tigrinya_vietnamese_label) != null or registry.isLanguageBoundary(tigrinya_vietnamese_label) or
+        registry.isLanguageBoundary(tigrinya_vietnamese_qualified) or
+        !registry.sourceBannerLiteralCodeNameCompatible("vi", tigrinya_vietnamese_label) or
+        !registry.sourceBannerLiteralCodeNameCompatible("vi", tigrinya_vietnamese_qualified)) return null;
+    const alias = (registry.local_aliases.get(tigrinya_vietnamese_qualified) orelse return null) orelse return null;
+    const named = registry.resolve(tigrinya_vietnamese_qualified) orelse return null;
+    const owner = registry.resolve("vi") orelse return null;
+    if (!std.mem.eql(u8, alias, "vi") or !std.mem.eql(u8, named.code, "vi") or
+        !std.mem.eql(u8, owner.code, "vi") or !std.mem.eql(u8, owner.heading, "ቬትናምኛ") or
+        !std.mem.eql(u8, named.heading, owner.heading)) return null;
+    return .{ .code = owner.code, .heading = owner.heading };
+}
+
+/// A complete flat noun body with one literal definition. Deeper authored
+/// sections and linked definitions need their own presentation proof.
+pub fn tigrinyaVietnameseNoun(raw: []const u8, ns: *const namespaces.Registry) bool {
+    var lines = std.mem.splitScalar(u8, raw, '\n');
+    if (!sourceHeadingIs(lines.next() orelse return false, 2, tigrinya_vietnamese_label) or
+        !sourceHeadingIs(lines.next() orelse return false, 3, "ስም")) return false;
+    const definition = lines.next() orelse return false;
+    if (!std.mem.startsWith(u8, definition, "# ") or
+        std.mem.indexOfAny(u8, definition[2..], "#':") != null or !plain(definition[2..])) return false;
+    return tigrinyaVietnameseCategory(lines.next() orelse return false, ns) and lines.next() == null;
+}
+
 pub const Context = struct {
     allocator: std.mem.Allocator,
     registry: *const languages.Registry,
@@ -447,6 +492,33 @@ pub const Context = struct {
         }
         const label = yiddishCategoryHeading(categories, providers, self.namespace_catalog, registry) orelse return;
         try registry.addSourceTemplateLabel(label, "tr");
+    }
+
+    /// Called before dispatch using the same opened source and title index.
+    pub fn proveTigrinyaVietnameseWitness(self: *Context) !?Resolved {
+        const ns = self.namespace_catalog;
+        if (!std.mem.eql(u8, &std.fmt.bytesToHex(ns.source_sha256, .lower), "6c11b2e1915001bdec98888f5cc135033994c5aad74090ed76abe61de1025d29")) return null;
+        const snapshot = self.registry.source_snapshot_sha256 orelse return null;
+        if (!std.mem.eql(u8, &std.fmt.bytesToHex(snapshot, .lower), "7a6c9b8f7158ace1340c4f92f4b7f51bd3bcf6f145dc28712fb9f9e9dad81295") or
+            self.title_index.page_index_size != self.page_index.len or
+            self.title_index.kind != dump_source.pageIndexKind(self.page_index) or
+            self.title_index.row_count != self.title_index.unique_count) return null;
+
+        const title = "mưa";
+        const ref = (try self.title_index.lookup(self.page_index, title)) orelse return null;
+        const offset = dump_source.pageRowRefOffset(ref);
+        if (offset != 158548 or dump_source.pageRowRefOrdinal(ref) != 1224) return null;
+        const end = std.mem.indexOfScalarPos(u8, self.page_index, offset, '\n') orelse return null;
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(self.page_index[offset..end], &digest, .{});
+        if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), "aff93967d6c7dd20528564eb7bc5827e47c598401ae1427a47a42d7db6c842e1")) return null;
+
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
+        const page = (try self.readPage(scratch.allocator(), title, 0, 128)) orelse return null;
+        std.crypto.hash.sha2.Sha256.hash(page.source, &digest, .{});
+        if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), "b1c37d97e646bce6c178cb8752fbfda423a8fe08becd24770232f69f433ded41")) return null;
+        return tigrinyaVietnameseWitness(page.source, ns, self.registry);
     }
 
     fn readPage(self: *Context, a: std.mem.Allocator, title: []const u8, namespace: u32, limit: usize) !?Page {
