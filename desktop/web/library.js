@@ -179,6 +179,23 @@ export async function exactWithFragment(views, args, read) {
   for (const hit of matches) if (await ownsSection(hit)) return hit;
   return first;
 }
+// Preserve local and fragment navigation. Without either signal a title can
+// belong to several ordinary language members of this dated edition.
+export async function readingLink(views, args, read) {
+  if (args.fragment || !args.context) return exactWithFragment(views, args, read);
+  const matches = [...exactMatches(views, args)];
+  const first = matches[0] ?? null;
+  if (matches.length < 2 || first.context === args.context) return first;
+  const origin = views.find(view => view.context.id === args.context);
+  if (origin?.context.metadata.kind !== 'language' ||
+      !matches.every(hit => hit.kind === 'language' && hit.context === hit.dictionary)) return first;
+  const owners = new Map();
+  for (const hit of matches) {
+    if (!owners.has(hit.language)) owners.set(hit.language, hit);
+  }
+  if (owners.size === 1) return first;
+  return {choices: [...owners.values()].sort((a, b) => compareRecordKeys(a.language, b.language))};
+}
 export function random(views) {
   const total=views.reduce((n,v)=>n+v.entries.length,0);if(!total)return null;
   let pick=Math.floor(Math.random()*total);

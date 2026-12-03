@@ -160,3 +160,7 @@ a.compiled-figure-link:focus-visible{outline:var(--figure-focus);outline-offset:
 a.compiled-figure-focus-underline:focus-visible{text-decoration:underline}
 a.compiled-figure-link :where(span,bdi){color:inherit!important}
 a.compiled-vector-new-link{--figure-normal:light-dark(#bf3c2c,#fd7865);--figure-hover:light-dark(#9f3526,#fea898);--figure-active:light-dark(#612419,#ffc8bd);--figure-visited:light-dark(#9f5555,#c99391);--figure-visited_hover:light-dark(#854848,#dcb5b3);--figure-visited_active:light-dark(#512e2e,#e8cecd);--figure-normal-line:none;--figure-visited-line:none;--figure-hover-line:underline;--figure-visited_hover-line:underline;--figure-active-line:underline;--figure-visited_active-line:underline;--figure-focus:2px solid #3366cc;--figure-radius:2px}
+
+.link-languages{max-width:min(28rem,90vw);max-height:80vh;overflow:auto;background:var(--bg);color:var(--fg);border:1px solid var(--muted);border-radius:12px;padding:1rem}
+.link-languages h2{margin:0 0 .5rem;font-size:1.1rem;overflow-wrap:anywhere}
+.link-languages .word-list button{text-align:start;overflow-wrap:anywhere}
