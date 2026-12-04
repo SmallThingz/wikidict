@@ -79,6 +79,7 @@ pub const LanguageCodes = struct {
     source_banner_fn: ?*const fn (?*const anyopaque, []const u8, []const u8, u8) bool = null,
     // Set only for the verified ordinary Writer job for the dated Vietnamese article.
     source_tigrinya_vietnamese_owner: ?ResolvedLanguage = null,
+    source_tigrinya_vietnamese_nested_owner: ?ResolvedLanguage = null,
     // Normal loader's two-provider proof for this dated TI peer-field grammar only.
     source_tigrinya_peer_am_fn: ?*const fn (?*const anyopaque) ?ResolvedLanguage = null,
     source_code_banner: ?struct {

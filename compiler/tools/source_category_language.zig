@@ -447,6 +447,17 @@ pub fn tigrinyaVietnameseNoun(raw: []const u8, ns: *const namespaces.Registry) b
     return tigrinyaVietnameseCategory(lines.next() orelse return false, ns) and lines.next() == null;
 }
 
+/// The complete dated adjective subtree. Its only link is the authored gloss.
+pub fn tigrinyaVietnameseNested(raw: []const u8, title: []const u8, ns: *const namespaces.Registry) bool {
+    var lines = std.mem.splitScalar(u8, raw, '\n');
+    if (!sourceHeadingIs(lines.next() orelse return false, 2, tigrinya_vietnamese_label) or
+        !sourceHeadingIs(lines.next() orelse return false, 3, "ገላጺ") or
+        !sourceHeadingIs(lines.next() orelse return false, 4, title)) return false;
+    if (!std.mem.eql(u8, lines.next() orelse return false, "# [[ሻምፕዮን]]") or
+        (lines.next() orelse return false).len != 0) return false;
+    return tigrinyaVietnameseCategory(lines.next() orelse return false, ns) and lines.next() == null;
+}
+
 pub const Context = struct {
     allocator: std.mem.Allocator,
     registry: *const languages.Registry,

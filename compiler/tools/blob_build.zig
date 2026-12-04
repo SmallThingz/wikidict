@@ -4678,22 +4678,40 @@ const ExpansionJob = struct {
     index_line: []const u8 = "",
 };
 
-// The paired source proof is shared from setup. Only this verified job can
-// use it, and only for an unchanged complete literal noun body.
+// The witness is shared from setup. Authorize only the independently pinned job.
 fn tigrinyaVietnameseLiteralOwner(codes: encoder.blob_builder.LanguageCodes, job: ExpansionJob,
     expanded: bundle_expander.Expansion) ?encoder.blob_builder.ResolvedLanguage
 {
-    const owner = codes.source_tigrinya_vietnamese_owner orelse return null;
-    if (job.ns.id != 0 or job.ns.kind != .language or job.alias_record != null or job.page_id != 3394 or job.revision_id != 9381 or
-        job.ordinal != 1189 or job.index_offset != 154482 or !std.mem.eql(u8, job.title, "triết lý") or
+    const owner = (switch (job.ordinal) {
+        1189 => codes.source_tigrinya_vietnamese_owner,
+        1180 => codes.source_tigrinya_vietnamese_nested_owner,
+        else => return null,
+    }) orelse return null;
+    if (job.ns.id != 0 or job.ns.kind != .language or job.alias_record != null or
         !std.mem.eql(u8, expanded.source, job.source) or expanded.unsupported_parser_function or
         expanded.display_title != null or expanded.poem_metadata != null or expanded.page_effect_metadata != null) return null;
-    var digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(job.index_line, &digest, .{});
-    if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), "c44500d613ee0d0280b473bf89c678710e0be500205c97f203ec1ed14c0c80f5")) return null;
-    std.crypto.hash.sha2.Sha256.hash(job.source, &digest, .{});
-    if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), "a3b9bb9ab9c781e3b724375fc32b420ac456a70c4dc5673eedcfe691a190a820")) return null;
-    if (!source_category_language.tigrinyaVietnameseNoun(job.source, codes.namespace_catalog orelse return null)) return null;
+    const ns = codes.namespace_catalog orelse return null;
+    var row_hash: [32]u8 = undefined;
+    var body_hash: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(job.index_line, &row_hash, .{});
+    std.crypto.hash.sha2.Sha256.hash(job.source, &body_hash, .{});
+    if (job.ordinal == 1189) {
+        if (job.page_id != 3394 or job.revision_id != 9381 or job.index_offset != 154482 or
+            !std.mem.eql(u8, job.title, "triết lý") or
+            !std.mem.eql(u8, &std.fmt.bytesToHex(row_hash, .lower), "c44500d613ee0d0280b473bf89c678710e0be500205c97f203ec1ed14c0c80f5") or
+            !std.mem.eql(u8, &std.fmt.bytesToHex(body_hash, .lower), "a3b9bb9ab9c781e3b724375fc32b420ac456a70c4dc5673eedcfe691a190a820") or
+            !source_category_language.tigrinyaVietnameseNoun(job.source, ns)) return null;
+    } else {
+        if (!std.mem.eql(u8, ns.wiki, "tiwiktionary") or !std.mem.eql(u8, ns.dump_date, "20261001") or
+            !std.mem.eql(u8, owner.code, "vi") or !std.mem.eql(u8, owner.heading, "ቬትናምኛ")) return null;
+        // The indexed literal returned no Worker dependency sidecar, including for DISPLAYTITLE.
+        if (expanded.missing_dependency_metadata != null) return null;
+        if (job.page_id != 3385 or job.revision_id != 9360 or job.index_offset != 153364 or
+            !std.mem.eql(u8, job.title, "vô địch") or
+            !std.mem.eql(u8, &std.fmt.bytesToHex(row_hash, .lower), "4c994a992c908d1d49f83810dc9c340ee8bb9924aebcb354fd09c179be1e666a") or
+            !std.mem.eql(u8, &std.fmt.bytesToHex(body_hash, .lower), "5ac3e66f7e08ddf0c0787e423e4962e029bfb0a8182851e5a59b278197e4335e") or
+            !source_category_language.tigrinyaVietnameseNested(job.source, job.title, ns)) return null;
+    }
     return owner;
 }
 
@@ -4798,6 +4816,7 @@ const ExpansionSlot = struct {
         // never acquires another page's language or a default from the edition.
         var codes = self.language_codes;
         codes.source_tigrinya_vietnamese_owner = tigrinyaVietnameseLiteralOwner(codes, self.job, expanded);
+        codes.source_tigrinya_vietnamese_nested_owner = null;
         if (self.timed_audio) |observation| {
             codes.timed_audio = observation.bind(.{
                 .ordinal = self.job.ordinal,
@@ -7181,8 +7200,13 @@ fn runBlobBuild(io: std.Io, a: std.mem.Allocator, args: []const []const u8, opti
         .source = &dump, .page_index = page_index.bytes, .title_index = title_index,
     };
     try category_languages.installYiddishCategoryHeading(&registry);
-    if (options.start_page <= 1189 and (options.limit_pages == null or 1189 - options.start_page < options.limit_pages.?))
-        codes.source_tigrinya_vietnamese_owner = try category_languages.proveTigrinyaVietnameseWitness();
+    const includes_ti_noun = options.start_page <= 1189 and (options.limit_pages == null or 1189 - options.start_page < options.limit_pages.?);
+    const includes_ti_nested = options.start_page <= 1180 and (options.limit_pages == null or 1180 - options.start_page < options.limit_pages.?);
+    if (includes_ti_noun or includes_ti_nested) {
+        const witness = try category_languages.proveTigrinyaVietnameseWitness();
+        if (includes_ti_noun) codes.source_tigrinya_vietnamese_owner = witness;
+        if (includes_ti_nested) codes.source_tigrinya_vietnamese_nested_owner = witness;
+    }
     codes.source_category_ctx = &category_languages;
     codes.source_category_fn = source_category_language.Context.callback;
     codes.source_category_agreement_fn = source_category_language.Context.agreementCallback;
