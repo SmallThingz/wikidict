@@ -11627,6 +11627,9 @@ def _initial_sealed_write(p,value):
 
 class InitialSealedGenerationTests(unittest.TestCase):
     def fixture(self,root):
+        import prepare_page_redirects as redirects
+        import prepare_wikibase_page_links as links
+
         workspace=root/'retained-generation';expander=workspace/'expander/.bundle-expander';expander.mkdir(parents=True)
         tools=workspace/'native-blob-tools/bin';tools.mkdir(parents=True)
         artifacts={}
@@ -11645,14 +11648,48 @@ class InitialSealedGenerationTests(unittest.TestCase):
         aux={'language-registry':'a'*64,'namespace-registry':'b'*64};interwiki='c'*64
         expected=dict(version=b.SHARD_STATE_VERSION,edition='viwiktionary',date='20261001',source='d'*64,production_source='e'*64,registry_sha256=aux['language-registry'],auxiliary_snapshot_sha256=aux,interwiki_map_sha256=interwiki)
         identity=dict(source=expected['source'],native_tool_roles=copy.deepcopy(records),zig_sha256='f'*64,auxiliary_snapshot_sha256=aux,interwiki_map_sha256=interwiki)
+        wiki, date = expected['edition'], expected['date']
+        downloads = root / 'provider-dumps'
+        input_dir = downloads / wiki / date
+        input_dir.mkdir(parents=True)
+        redirect_name = f'{wiki}-{date}-redirect.sql.gz'
+        redirect_bytes = gzip.compress(
+            b"CREATE TABLE `redirect` (\n"
+            b"  `rd_from` int NOT NULL,\n"
+            b"  `rd_namespace` int NOT NULL,\n"
+            b"  `rd_title` varbinary(255) NOT NULL,\n"
+            b"  `rd_interwiki` varbinary(32),\n"
+            b"  `rd_fragment` varbinary(255)\n"
+            b") ENGINE=InnoDB;\n"
+            b"INSERT INTO `redirect` VALUES (1,0,'fixture','','');\n",
+            mtime=0,
+        )
+        (input_dir / redirect_name).write_bytes(redirect_bytes)
+        redirect_sql = dict(wiki=wiki, date=date, name=redirect_name, size=len(redirect_bytes),
+                            sha1=hashlib.sha1(redirect_bytes).hexdigest(),
+                            url=f'https://dumps.wikimedia.org/{wiki}/{date}/{redirect_name}')
+        redirect_path = redirects.prepare_from_dumps([redirect_sql], downloads, root)
+        link_path = root / 'wikibase-page-links.tsv'
+        link_bytes = links.wire({1: 'Q42'})
+        link_path.write_bytes(link_bytes)
+        provider_refs = {'page_links': _initial_sealed_reference(link_path),
+                         'page_redirects': _initial_sealed_reference(redirect_path)}
         graph={name:dependencies[key]['path'] for name,key in [('extractor','modules'),('llvm','llvm'),('runtime','worker_object'),('leaf','value_leaf_bc'),('main_c','worker_main_c'),('zig','zig')]};graph['project_root']='.';graph['clang']='clang'
         seal=dict(provenance='ordinary-linked-expander',origin_graph=graph,identity=dict(producer={'fixture':'qualified native producer'},providers={b.auxiliary_snapshot_filename(n):[10,v] for n,v in aux.items()},assets=[[Path(d['path']).name,d['bytes'],d['sha256']] for d in outputs.values()],verified_input=[_initial_sealed_reference(dump)['sha256'],'1'*64]))
-        seal['identity']['providers'].update({'interwiki-map.tsv':[10,interwiki],'wikibase-page-links.tsv':[10,'2'*64],'page-redirects.tsv':[10,'3'*64]})
+        seal['identity']['providers']['interwiki-map.tsv'] = [10, interwiki]
+        for ref in provider_refs.values():
+            source = Path(ref['path'])
+            installed = expander / source.name
+            installed.write_bytes(source.read_bytes())
+            seal['identity']['providers'][source.name] = [ref['bytes'], ref['sha256']]
+            seal['identity']['assets'].append([source.name, ref['bytes'], ref['sha256']])
         seal_ref=_initial_sealed_write(expander/'.completed-expander.json',seal)
-        plan=dict(workspace=str(workspace),repository=str(root),dump=_initial_sealed_reference(dump),roles=role_ref,zig_sha256=identity['zig_sha256'],registry=dict(path=str(root/'namespace-registry.tsv'),sha256=aux['namespace-registry']),interwiki=dict(sha256=interwiki),page_links=dict(sha256='2'*64),page_redirects=dict(sha256='3'*64))
+        plan=dict(workspace=str(workspace),repository=str(root),dump=_initial_sealed_reference(dump),roles=role_ref,zig_sha256=identity['zig_sha256'],registry=dict(path=str(root/'namespace-registry.tsv'),sha256=aux['namespace-registry']),interwiki=dict(sha256=interwiki),**provider_refs)
         plan['expander_args']=[str(dump),str(expander.parent),'--expander-only',
             '--namespace-registry-snapshot',plan['registry']['path'],
-            '--language-registry-snapshot',str(root/'language-registry.tsv')]
+            '--language-registry-snapshot',str(root/'language-registry.tsv'),
+            '--wikibase-page-links-snapshot',str(link_path),
+            '--page-redirects-snapshot',str(redirect_path)]
         plan_ref=_initial_sealed_write(root/'preparation-data.json',plan)
         result=dict(passed=True,source_after=True,inputs_after=True,pages_executed=0,whole_dictionary=False,native_generation_state_created=False,input_authority=plan_ref,role_map=role_ref,expander=str(expander),completed_expander_seal=seal_ref,installed_tools={n:{k:v for k,v in d.items()if k!='mode'} for n,d in artifacts.items() if n in b.BLOB_TOOL_NAMES},**outputs)
         result_ref=_initial_sealed_write(root/'preparation-result.json',result)
@@ -11782,7 +11819,13 @@ class InitialSealedGenerationTests(unittest.TestCase):
                 elif kind=='symlink':
                     (f.root/'alias').symlink_to(f.root/'worker_object');f.graph['runtime']='alias'
                 elif kind=='artifact':f.graph['leaf']='modules'
-                else:(f.root/'worker_object').write_bytes(b'changed selected dependency')
+                else:
+                    target = f.root / 'worker_object'
+                    mode = stat.S_IMODE(target.stat().st_mode)
+                    replacement = target.with_name('worker_object.replacement')
+                    replacement.write_bytes(b'changed selected dependency')
+                    replacement.chmod(mode)
+                    os.replace(replacement, target)
                 self.reseal_graph(f)
                 with self.contexts(f)[0],self.contexts(f)[1],self.contexts(f)[2]:
                     with self.assertRaises(ValueError):self.adopt(f)
@@ -11805,9 +11848,16 @@ class InitialSealedGenerationTests(unittest.TestCase):
         wiki, date = f.expected['edition'], f.expected['date']
         f.expected['files'] = [
             [f'{wiki}-{date}-pages-articles.xml.bz2', 28, 'a' * 40],
-            [f'{wiki}-{date}-redirect.sql.gz', 13, 'b' * 40],
+            [f.redirect_sql[key] for key in ('name', 'size', 'sha1')],
         ]
         f.identity['files'] = [[wiki, date, *row] for row in f.expected['files']]
+        position = f.plan['expander_args'].index('--wikibase-page-links-snapshot')
+        del f.plan['expander_args'][position:position + 2]
+        f.link_path.unlink()
+        (f.expander / f.link_path.name).unlink()
+        f.seal['identity']['assets'] = [
+            row for row in f.seal['identity']['assets'] if row[0] != f.link_path.name
+        ]
         f.plan['page_links'] = None
         f.seal['identity']['providers']['wikibase-page-links.tsv'] = None
         return f
@@ -11816,6 +11866,9 @@ class InitialSealedGenerationTests(unittest.TestCase):
         candidates = sorted(f.workspace.rglob('*'))
         candidates.extend(f.root / name for name in ('preparation-data.json', 'preparation-result.json',
                                                        'closure.json', 'selection.json'))
+        candidates.extend((f.link_path, f.redirect_path,
+                           f.redirect_path.with_name('page-redirects.provenance.json'),
+                           f.input_dir / f.redirect_name))
         files = {}
         for path in candidates:
             if path.is_symlink():
@@ -11880,7 +11933,9 @@ class InitialSealedGenerationTests(unittest.TestCase):
                 if case == 'plan-key':
                     del f.plan['page_links']
                 elif case == 'plan-present':
-                    f.plan['page_links'] = {'sha256': '2' * 64}
+                    f.link_path.write_bytes(f.link_bytes)
+                    f.plan['page_links'] = _initial_sealed_reference(f.link_path)
+                    f.plan['expander_args'].extend((flag, str(f.link_path)))
                 elif case == 'argv':
                     f.plan['expander_args'].extend((flag, str(installed)))
                 elif case == 'argv-joined':
@@ -12221,55 +12276,96 @@ class BuildEnvelopeTests(unittest.TestCase):
 
 
 class InitialSealedColocatedInputTests(unittest.TestCase):
-    def derived_inputs(self, f, *, relocated=False):
+    def derived_inputs(self, f, *, relocated=False, page_links=True):
+        import category_tree_snapshot
         import prepare_page_redirects as redirects
         import prepare_wikibase_page_links as links
+
         source_root = f.root / 'original-source'
         sources = source_root / ('compiler/tools' if relocated else 'tools')
         sources.mkdir(parents=True)
-        f.roles.records['dict-bundle-build']['source_root']=str(source_root)
-        f.plan['inputs']=[]
-        hashes={}
-        for name in ('prepare_wikibase_page_links.py','prepare_page_redirects.py','category_tree_snapshot.py'):
-            path=sources/name;path.write_bytes(('original source fixture '+name).encode())
-            row=_initial_sealed_reference(path);f.plan['inputs'].append(row);hashes[name]=row['sha256']
-        downloads=f.root/'downloads';wiki='testwiktionary';date='20261001'
-        folder=downloads/wiki/date;folder.mkdir(parents=True)
-        items=list(f.parts)
-        for suffix in ('page_props','redirect'):
-            name=wiki+'-'+date+'-'+suffix+'.sql.gz';raw=gzip.compress(b'original SQL source fixture')
-            (folder/name).write_bytes(raw)
-            items.append(dict(wiki=wiki,date=date,name=name,size=len(raw),sha1=hashlib.sha1(raw).hexdigest(),url='https://example.invalid/'+name))
-        manifest=_initial_sealed_write(f.root/'manifest.json',dict(files=items))
-        f.plan['selection']=_initial_sealed_write(f.root/'selection.json',dict(manifest=manifest,downloads=str(downloads)))
-        folder=f.workspace/'derived-page-links';folder.mkdir()
-        path=folder/'wikibase-page-links.tsv';raw=links.wire({1:'Q42'});path.write_bytes(raw)
-        f.plan['page_links']=_initial_sealed_reference(path)
-        f.seal['identity']['providers'][path.name]=[len(raw),b.sha256_file(path)]
-        identity=dict(schema=links.SCHEMA,source={key:items[1][key] for key in links.SOURCE_FIELDS},
-            generator_sha256=hashes['prepare_wikibase_page_links.py'],parser_sha256=hashes['category_tree_snapshot.py'],
-            namespace_registry_sha256=f.seal['identity']['providers']['namespace-registry.tsv'][1],supplement_artifacts=None)
-        links_proof=folder/'complete.json'
-        _initial_sealed_write(links_proof,dict(input_identity=identity,source_rows=1,sql_positive_rows=1,
-            repository_rows=0,repository_rows_shadowed_by_sql=[],explicit_negative_rows=0,row_count=1,
-            output_bytes=len(raw),output_sha256=b.sha256_file(path)))
-        folder=f.workspace/'derived-page-redirects';folder.mkdir()
-        identity=dict(schema=redirects.SCHEMA,source={key:items[2][key] for key in redirects.FIELDS},
-            sql_sha256=b.sha256_file(downloads/wiki/date/items[2]['name']),
-            generator_sha256=hashes['prepare_page_redirects.py'],parser_sha256=hashes['category_tree_snapshot.py'])
-        path=folder/'page-redirects.tsv';path.write_bytes(redirects.header(identity)+redirects.wire_row((1,0,b'fixture',b'',b''))+b'# end\t1\n')
-        f.plan['page_redirects']=_initial_sealed_reference(path)
-        f.seal['identity']['providers'][path.name]=[path.stat().st_size,b.sha256_file(path)]
-        redirects_proof=folder/'page-redirects.provenance.json'
-        _initial_sealed_write(redirects_proof,dict(identity=identity,output=redirects.validate_wire(path,identity)))
-        # This preparation includes redirects, so its extraction cache must
-        # carry the same Provider identity from the beginning of the check.
-        expected=dict(f.expected,page_redirects_sha256=f.plan['page_redirects']['sha256'])
-        generation=f.cache_root/hashlib.sha256(json.dumps(expected,sort_keys=True).encode()).hexdigest()
-        f.generation.rename(generation);f.generation=generation
-        marker=generation/'.complete.json';record=json.loads(marker.read_text());record['identity']=expected
-        marker.write_text(json.dumps(record,sort_keys=True)+'\n');f.expected=expected
-        return dict(build_identity={'derived_page_redirects':identity}),links_proof,redirects_proof
+        f.roles.records['dict-bundle-build']['source_root'] = str(source_root)
+        f.plan['inputs'] = []
+        for module in (links, redirects, category_tree_snapshot):
+            source = Path(module.__file__)
+            target = sources / source.name
+            target.write_bytes(source.read_bytes())
+            f.plan['inputs'].append(_initial_sealed_reference(target))
+
+        downloads = f.root / 'downloads'
+        wiki, date = f.parts[0]['wiki'], f.parts[0]['date']
+        folder = downloads / wiki / date
+        folder.mkdir(parents=True)
+        items = list(f.parts)
+        tables = {
+            'redirect': (
+                b"CREATE TABLE `redirect` (\n"
+                b"  `rd_from` int NOT NULL,\n"
+                b"  `rd_namespace` int NOT NULL,\n"
+                b"  `rd_title` varbinary(255) NOT NULL,\n"
+                b"  `rd_interwiki` varbinary(32),\n"
+                b"  `rd_fragment` varbinary(255)\n"
+                b") ENGINE=InnoDB;\n"
+                b"INSERT INTO `redirect` VALUES (1,0,'fixture','','');\n"
+            ),
+        }
+        if page_links:
+            tables['page_props'] = (
+                b"CREATE TABLE `page_props` (\n"
+                b"  `pp_page` int NOT NULL,\n"
+                b"  `pp_propname` varbinary(60) NOT NULL,\n"
+                b"  `pp_value` blob NOT NULL,\n"
+                b"  `pp_sortkey` float\n"
+                b") ENGINE=InnoDB;\n"
+                b"INSERT INTO `page_props` VALUES (1,'wikibase_item','Q42',NULL);\n"
+            )
+        for table, sql in tables.items():
+            name = f'{wiki}-{date}-{table}.sql.gz'
+            raw = gzip.compress(sql, mtime=0)
+            (folder / name).write_bytes(raw)
+            items.append(dict(wiki=wiki, date=date, name=name, size=len(raw), sha1=hashlib.sha1(raw).hexdigest(),
+                              url=f'https://dumps.wikimedia.org/{wiki}/{date}/{name}'))
+        manifest = _initial_sealed_write(f.root / 'manifest.json', dict(files=items))
+        f.plan['selection'] = _initial_sealed_write(
+            f.root / 'selection.json', dict(manifest=manifest, downloads=str(downloads)),
+        )
+        links_path = links.prepare_from_dumps(items, downloads, f.provider, f.workspace)
+        f.plan['page_links'] = None
+        links_proof = None
+        if page_links:
+            self.assertEqual(links.read_wire(links_path.read_bytes()), {1: 'Q42'})
+            f.plan['page_links'] = _initial_sealed_reference(links_path)
+            f.seal['identity']['providers'][links_path.name] = [links_path.stat().st_size, b.sha256_file(links_path)]
+            f.plan['expander_args'] += ['--wikibase-page-links-snapshot', str(links_path)]
+            links_proof = links_path.with_name('complete.json')
+        else:
+            self.assertIsNone(links_path)
+
+        path = redirects.prepare_from_dumps(items, downloads, f.workspace)
+        f.plan['page_redirects'] = _initial_sealed_reference(path)
+        f.seal['identity']['providers'][path.name] = [path.stat().st_size, b.sha256_file(path)]
+        f.plan['expander_args'] += ['--page-redirects-snapshot', str(path)]
+        redirects_proof = path.with_name('page-redirects.provenance.json')
+        identity = json.loads(redirects_proof.read_text())['identity']
+        self.assertIn(redirects.wire_row((1, 0, b'fixture', b'', b'')), path.read_bytes())
+        # The co-located extraction cache binds the same redirect Provider.
+        expected = dict(f.expected, page_redirects_sha256=f.plan['page_redirects']['sha256'])
+        generation = f.cache_root / hashlib.sha256(json.dumps(expected, sort_keys=True).encode()).hexdigest()
+        f.generation.rename(generation)
+        f.generation = generation
+        marker = generation / '.complete.json'
+        record = json.loads(marker.read_text())
+        record['identity'] = expected
+        marker.write_text(json.dumps(record, sort_keys=True) + '\n')
+        f.expected = expected
+        return dict(build_identity={'derived_page_redirects': identity}), links_proof, redirects_proof
+
+    def select_external_dump(self, f):
+        # This fixture exercises inventory placement, not archive admission.
+        external = f.root / 'original.xml.bz2'
+        external.write_bytes(bz2.compress(b'<mediawiki />\n'))
+        f.plan['dump'] = _initial_sealed_reference(external)
+        return external
 
     def fixture(self, root):
         import extraction_cache as cache
@@ -12290,7 +12386,10 @@ class InitialSealedColocatedInputTests(unittest.TestCase):
             dump_size=dump.stat().st_size, dump_sha256=verified[0],
             index_size=index.stat().st_size, index_sha256=verified[1]))
         provider = workspace/'namespace-registry.tsv'
-        provider.write_bytes(b'original namespace')
+        provider.write_bytes(
+            b'# wikidict-namespace-registry-v1\n# wiki\ttestwiktionary\n# dump-date\t20261001\n'
+            b'# content-language\ten\n0\t\t\tfirst-letter\t0\t1\t0\t\tmain\tdictionary_entries\n'
+        )
         providers = {'namespace-registry.tsv':[provider.stat().st_size,b.sha256_file(provider)]}
         source = root/'extraction'
         source.mkdir(); (source/'modules').mkdir()
@@ -12414,6 +12513,85 @@ class InitialSealedColocatedInputTests(unittest.TestCase):
                 elif kind=='extra':(links_proof.parent/'unexpected.part').write_bytes(b'not an input')
                 else:links_proof.unlink();links_proof.symlink_to(redirects_proof)
                 with self.assertRaises(ValueError):self.check(f,**options)
+
+
+    def test_external_dump_includes_derived_provider_files_and_directories(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = self.fixture(Path(tmp))
+            options, links_proof, redirects_proof = self.derived_inputs(f)
+            dump = self.select_external_dump(f)
+            paths = (links_proof.parent, links_proof, Path(f.plan['page_links']['path']),
+                     redirects_proof.parent, redirects_proof, Path(f.plan['page_redirects']['path']))
+            result = self.check(f, **options)
+            self.assertEqual(sorted(str(path) for path in paths if str(path) not in result), [],
+                             'External dump dropped derived Provider inputs')
+            self.assertNotIn(str(dump), result)
+            self.assertNotIn(str(f.stage), result)
+
+    def test_external_redirects_with_no_page_links_need_no_selection_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = self.fixture(Path(tmp))
+            options, links_proof, redirects_proof = self.derived_inputs(f, page_links=False)
+            self.select_external_dump(f)
+            del f.plan['selection']
+            self.assertIsNone(f.plan['page_links'])
+            self.assertIsNone(links_proof)
+            self.assertFalse((f.workspace / 'derived-page-links').exists())
+            result = self.check(f, **options)
+            for path in (redirects_proof.parent, redirects_proof, Path(f.plan['page_redirects']['path'])):
+                self.assertIn(str(path), result)
+
+    def test_external_derived_inputs_refuse_changed_authority_and_unexpected_members(self):
+        scenarios = (
+            ('generator', 'Initial derived input generator changed'),
+            ('sql', 'Initial page-link SQL input changed'),
+            ('selection', 'Prepared metadata changed during authentication'),
+            ('manifest', 'Prepared metadata changed during authentication'),
+            ('redirect-payload', 'Initial sealed input bytes changed'),
+            ('redirect-receipt', 'Initial redirect receipt differs'),
+            ('extra', 'Initial sealed inputs have partial or unexpected output'),
+            ('symlink', 'Unsafe initial sealed input path'),
+        )
+        for scenario, reason in scenarios:
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as tmp:
+                f = self.fixture(Path(tmp))
+                options, links_proof, redirects_proof = self.derived_inputs(f)
+                self.select_external_dump(f)
+                selection = Path(f.plan['selection']['path'])
+                if scenario == 'generator':
+                    ref = next(row for row in f.plan['inputs']
+                               if Path(row['path']).name == 'prepare_wikibase_page_links.py')
+                    source = Path(ref['path'])
+                    source.write_bytes(source.read_bytes() + b'\n')
+                elif scenario == 'sql':
+                    record = json.loads(links_proof.read_text())['input_identity']['source']
+                    downloads = Path(json.loads(selection.read_text())['downloads'])
+                    sql = downloads / record['wiki'] / record['date'] / record['name']
+                    changed = gzip.decompress(sql.read_bytes()).replace(b'Q42', b'Q43')
+                    sql.write_bytes(gzip.compress(changed, mtime=0))
+                elif scenario == 'selection':
+                    selection.write_bytes(selection.read_bytes() + b'\n')
+                elif scenario == 'manifest':
+                    selection_bytes = selection.read_bytes()
+                    self.assertEqual(_initial_sealed_reference(selection), f.plan['selection'])
+                    manifest = Path(json.loads(selection_bytes)['manifest']['path'])
+                    manifest.write_bytes(manifest.read_bytes() + b'\n')
+                    self.assertEqual(selection.read_bytes(), selection_bytes)
+                    self.assertEqual(_initial_sealed_reference(selection), f.plan['selection'])
+                elif scenario == 'redirect-payload':
+                    target = Path(f.plan['page_redirects']['path'])
+                    target.write_bytes(target.read_bytes() + b'\n')
+                elif scenario == 'redirect-receipt':
+                    record = json.loads(redirects_proof.read_text())
+                    record['output']['output_sha256'] = '0' * 64
+                    redirects_proof.write_text(json.dumps(record))
+                elif scenario == 'extra':
+                    (links_proof.parent / 'unexpected.part').write_bytes(b'not an input')
+                else:
+                    links_proof.unlink()
+                    links_proof.symlink_to(redirects_proof)
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.check(f, **options)
 
 
 class OwnedRootInitialSealedTests(unittest.TestCase):
@@ -17044,7 +17222,9 @@ class InitialSealedRegistryArgumentRoleTests(unittest.TestCase):
         f.plan['registry']=_initial_sealed_reference(paths[role])
         f.plan['expander_args']=[str(f.dump),str(f.expander.parent),'--expander-only',
             '--language-registry-snapshot',str(paths['language-registry']),
-            '--namespace-registry-snapshot',str(paths['namespace-registry'])]
+            '--namespace-registry-snapshot',str(paths['namespace-registry']),
+            '--wikibase-page-links-snapshot',f.plan['page_links']['path'],
+            '--page-redirects-snapshot',f.plan['page_redirects']['path']]
         f.result['input_authority']=_initial_sealed_write(root/'preparation-data.json',f.plan)
         factory.reseal_graph(f)
         return factory,f,paths
