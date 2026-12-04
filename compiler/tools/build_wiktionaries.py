@@ -8809,20 +8809,27 @@ class RetainedNativeToolRoles:
         if role=='dict-bundle-build':tool.native_working_directory=Path(self.records[role]['source_root'])
         return tool
 
-    def install_role(self, role, workspace):
+    def install_role(self, role, workspace, *, for_initial_adoption=False):
         if role=='dict-bundle-build' and (self.initial_sealed_generation is not None or getattr(self,'closed_whole_execution',None) is not None):
             raise ValueError('Selected initial sealed generation cannot prepare bundle driver')
         # Use the existing private native-tools install location. Never chmod
         # or overwrite an origin in the shared Zig artifact cache.
         self.require_unchanged()
         artifact=self.records[role]['artifact']
+        origin_mode = artifact['mode']
+        mode = origin_mode & ~0o222
+        if for_initial_adoption:
+            if origin_mode & ~0o777 or (origin_mode & 0o500) != 0o500:
+                raise ValueError('Unsafe origin mode for initial sealed tool installation')
+            mode = 0o555
         prefix=(workspace/'native-blob-tools').absolute()
         require_native_tool_directory(prefix)
         (prefix/'bin').mkdir(parents=True,exist_ok=True)
         target=prefix/'bin'/role
         if target.exists() or target.is_symlink():
-            require_private_native_tool(target)
-            if sha256_file(target)!=artifact['sha256'] or target.stat().st_size!=artifact['bytes']:
+            info = require_private_native_tool(target)
+            if (sha256_file(target) != artifact['sha256'] or target.stat().st_size != artifact['bytes']
+                    or (for_initial_adoption and stat.S_IMODE(info.st_mode) != mode)):
                 raise ValueError('Existing private native role differs')
         else:
             with tempfile.NamedTemporaryFile(dir=target.parent, prefix=target.name+'.', suffix='.part') as output:
@@ -8842,11 +8849,16 @@ class RetainedNativeToolRoles:
                 self.require_unchanged()
                 if sha256_file(temporary)!=artifact['sha256'] or temporary.stat().st_size!=artifact['bytes']:
                     raise ValueError('Private native role copy differs')
-                temporary.chmod(artifact['mode'] & ~0o222)
+                temporary.chmod(mode)
                 # Link the verified copy without overwriting an existing installation.
                 os.link(temporary,target)
         require_private_native_tool(target)
-        self.tools[role]=self.bind_tool(role,target)
+        tool = self.bind_tool(role, target)
+        if for_initial_adoption and (tool.sha256 != artifact['sha256'] or tool.stamp[2] != artifact['bytes']
+                                     or stat.S_IMODE(tool.stamp[-1]) != mode):
+            raise ValueError('Initial sealed private native role bytes or mode differ')
+        tool.retained_install_mode = mode
+        self.tools[role] = tool
         self.require_unchanged()
 
     # Set only when the caller supplies an authenticated on-disk role selection.
@@ -9235,10 +9247,10 @@ class RetainedNativeToolRoles:
             expected=workspace/'native-blob-tools'/'bin'/role
             if tool.path!=expected or tool.path==Path(artifact['path']):
                 raise ValueError('Workspace cleanup overlaps an unowned native tool')
-            require_private_native_tool(tool.path)
-            if (tool.path.stat().st_size!=artifact['bytes']
-                    or stat.S_IMODE(tool.path.stat().st_mode)!=(artifact['mode'] & ~0o222)
-                    or sha256_file(tool.path)!=artifact['sha256']):
+            info = require_private_native_tool(tool.path)
+            mode = getattr(tool, 'retained_install_mode', artifact['mode'] & ~0o222)
+            if (info.st_size != artifact['bytes'] or stat.S_IMODE(info.st_mode) != mode
+                    or sha256_file(tool.path) != artifact['sha256']):
                 raise ValueError('Owned native tool changed before workspace release')
             tool.require_unchanged()
             released.append(role)
@@ -9261,13 +9273,27 @@ class RetainedNativeToolRoles:
             if len(args) < 3 or args[2] != '--expander-only' or args.count('--expander-only') != 1:
                 raise ValueError('Retained bundle role is restricted to expander-only execution')
 
-    def prepare(self, expander_args, edition, date, *, workspace=None, figure_inputs=None):
+    def prepare(self, expander_args, edition, date, *, workspace=None, figure_inputs=None,
+                for_initial_adoption=False):
         if expander_args is not None and (self.initial_sealed_generation is not None or getattr(self,'closed_whole_execution',None) is not None):
             raise ValueError('Selected initial sealed generation cannot recompile or relink')
+        if for_initial_adoption:
+            if (workspace is None or expander_args is None
+                    or expander_args[3:].count('--seal-prepared-source') != 1):
+                raise ValueError('Initial sealed tool installation requires fresh sealed preparation')
+            self.require_command('dict-bundle-build', expander_args)
         self.require_unchanged()
         needed=(*BLOB_TOOL_NAMES, *(['dict-bundle-build'] if expander_args is not None else []))
         for role in needed:
-            if self.tools[role] is None:
+            if for_initial_adoption:
+                artifact = self.records[role]['artifact']
+                if artifact['mode'] != 0o555:
+                    self.install_role(role, workspace, for_initial_adoption=True)
+                else:
+                    tool = self.tools[role]
+                    if tool is None or tool.path != Path(artifact['path']):
+                        raise ValueError('Initial sealed read-only origin differs')
+            elif self.tools[role] is None:
                 if workspace is None:raise ValueError('Writable retained origin requires private installation')
                 self.install_role(role,workspace)
         check_figure_compatibility(self.tools['dict-blob-build'],figure_inputs,edition,date)
