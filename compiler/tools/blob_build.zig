@@ -86762,3 +86762,126 @@ test "dated Danish simple nouns PreparedPage preserves real competing owners and
     const terminal = try T.P.stored(a, da);
     try std.testing.expectEqual(@as(usize, 0), terminal.entry.organization.lexemes.len);
 }
+test "dated TI nested Vietnamese requires its own indexed article and conserves its sealed frame" {
+    const C = tigrinya_vietnamese_control;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try namespace_registry.Registry.init(a, C.ns);
+    defer ns.deinit();
+    var registry = language_registry.Registry.empty(a);
+    defer registry.deinit();
+    try registry.addTsv(C.registry);
+    const witness = source_category_language.tigrinyaVietnameseWitness(C.coded, &ns, &registry).?;
+    const indexed = try dump_source.parsePageIndexLine(.raw_xml, C.adjective_row);
+    const job = ExpansionJob{
+        .ordinal = 1180, .index_offset = 153364, .index_line = C.adjective_row,
+        .ns = .{ .id = indexed.ns, .kind = .language }, .title = indexed.title,
+        .page_id = indexed.page_id, .revision_id = indexed.revision_id, .source = C.adjective,
+    };
+    try std.testing.expect(source_category_language.tigrinyaVietnameseNested(C.adjective, job.title, &ns));
+    try std.testing.expect(!source_category_language.tigrinyaVietnameseNested(C.adjective, "mưa", &ns));
+    try std.testing.expect(!source_category_language.tigrinyaVietnameseNested(C.noun, job.title, &ns));
+    try std.testing.expect(!source_category_language.tigrinyaVietnameseNested(C.coded, job.title, &ns));
+    for ([_][]const u8{
+        "==ቬትናማዊ==\n====vô địch====\n===ገላጺ===\n# [[ሻምፕዮን]]\n\n[[Category:ቬትናማዊ]]",
+        "==ቬትናማዊ==\n===ገላጺ===\n====vô địch====\n# [[other|ሻምፕዮን]]\n\n[[Category:ቬትናማዊ]]",
+        "==ቬትናማዊ==\n===ገላጺ===\n====vô địch====\n# [[ሻምፕዮን]]",
+        C.adjective ++ "\n==Other==",
+    }) |bad| try std.testing.expect(!source_category_language.tigrinyaVietnameseNested(bad, job.title, &ns));
+
+    const frame = try std.fmt.hexToBytes(try a.alloc(u8, C.adjective_frame.len / 2), C.adjective_frame);
+    var wrong_row = job;
+    wrong_row.index_line = C.noun_row;
+    var wrong_revision = job;
+    wrong_revision.revision_id += 1;
+    var wrong_offset = job;
+    wrong_offset.index_offset += 1;
+    var wrong_wiki = ns;
+    wrong_wiki.wiki = "otherwiktionary";
+    var wrong_date = ns;
+    wrong_date.dump_date = "20250901";
+    // A valid phase can have no occurrences and mark only the absent display title unknown.
+    const unknown_title = try @import("missing_dependency").encode(a,
+        .{ .bytes = C.adjective }, .{ .bytes = "", .unknown = true }, &.{});
+    var wrong_page = job;
+    wrong_page.page_id += 1;
+    var wrong_ordinal = job;
+    wrong_ordinal.ordinal += 1;
+    var wrong_title = job;
+    wrong_title.title = "mưa";
+    var wrong_raw = job;
+    wrong_raw.source = C.adjective ++ "\n";
+    var proof_codes = languageCodes(&registry, &ns);
+    proof_codes.source_tigrinya_vietnamese_nested_owner = witness;
+    const clean: bundle_expander.Expansion = .{ .source = C.adjective };
+    try std.testing.expect(tigrinyaVietnameseLiteralOwner(proof_codes, wrong_title, clean) == null);
+    try std.testing.expect(tigrinyaVietnameseLiteralOwner(proof_codes, job, .{ .source = C.adjective ++ "\n" }) == null);
+    const Case = struct {
+        entry: ExpansionJob,
+        owner: ?encoder.blob_builder.ResolvedLanguage,
+        site: ?*const namespace_registry.Registry = null,
+        metadata: ?[]const u8 = null,
+        accept: bool = false,
+    };
+    for ([_]Case{
+        .{ .entry = job, .owner = witness, .accept = true }, .{ .entry = job, .owner = null },
+        .{ .entry = job, .owner = .{ .code = "wrong", .heading = witness.heading } },
+        .{ .entry = job, .owner = .{ .code = witness.code, .heading = "Wrong" } },
+        .{ .entry = wrong_revision, .owner = witness }, .{ .entry = wrong_row, .owner = witness }, .{ .entry = wrong_offset, .owner = witness },
+        .{ .entry = wrong_page, .owner = witness }, .{ .entry = wrong_ordinal, .owner = witness },
+        .{ .entry = wrong_raw, .owner = witness },
+        .{ .entry = job, .owner = witness, .metadata = unknown_title },
+        .{ .entry = job, .owner = witness, .site = &wrong_wiki },
+        .{ .entry = job, .owner = witness, .site = &wrong_date },
+    }) |case| {
+        var completion: std.Io.Event = .unset;
+        var slot = PreparedSlotControl.init(std.testing.io, &completion, case.entry);
+        defer slot.arena.deinit();
+        slot.language_codes = languageCodes(&registry, case.site orelse &ns);
+        slot.language_codes.source_tigrinya_vietnamese_nested_owner = case.owner;
+        PreparedSlotControl.compile(&slot, .{ .source = job.source, .missing_dependency_metadata = case.metadata });
+        try std.testing.expect(slot.compile_failure == null);
+        const page = slot.prepared.?;
+        try std.testing.expectEqual(@as(usize, 1), page.records.items.len);
+        const record = page.records.items[0];
+        try std.testing.expectEqualStrings(if (case.accept) "vi" else "", record.language_code);
+        try std.testing.expectEqualStrings(if (case.accept) "ቬትናምኛ" else "Unclassified", record.key);
+        try std.testing.expectEqual(!case.accept, page.fallbacks.missing_language_heading);
+        try std.testing.expectEqual(!case.accept, page.fallbacks.unresolved_language_heading);
+        try std.testing.expectEqualSlices(u8, frame, record.payload);
+    }
+
+    // The same damaged expansion goes through the normal prepared slot twice.
+    // In particular, the linked gloss must not inherit the clean witness.
+    const gloss = "ሻምፕዮን";
+    const offset = std.mem.indexOf(u8, C.adjective, gloss).?;
+    const metadata = try @import("missing_dependency").encode(a,
+        .{ .bytes = C.adjective, .ranges = &.{.{ .start = @intCast(offset), .end = @intCast(offset + gloss.len), .occurrence = 1 }} },
+        .{ .bytes = "" }, &.{.{ .id = 1, .title = "ሞደል:missing" }});
+    const damaged = bundle_expander.Expansion{ .source = C.adjective, .missing_dependency_metadata = metadata };
+    var first_done: std.Io.Event = .unset;
+    var second_done: std.Io.Event = .unset;
+    var withheld = PreparedSlotControl.init(std.testing.io, &first_done, job);
+    defer withheld.arena.deinit();
+    var offered = PreparedSlotControl.init(std.testing.io, &second_done, job);
+    defer offered.arena.deinit();
+    withheld.language_codes = languageCodes(&registry, &ns);
+    offered.language_codes = withheld.language_codes;
+    offered.language_codes.source_tigrinya_vietnamese_nested_owner = witness;
+    PreparedSlotControl.compile(&withheld, damaged);
+    PreparedSlotControl.compile(&offered, damaged);
+    try std.testing.expect(withheld.compile_failure == null and offered.compile_failure == null);
+    const without = withheld.prepared.?;
+    const with = offered.prepared.?;
+    inline for (.{ without, with }) |page| {
+        try std.testing.expectEqual(@as(usize, 1), page.records.items.len);
+        try std.testing.expectEqualStrings("", page.records.items[0].language_code);
+        try std.testing.expectEqualStrings("Unclassified", page.records.items[0].key);
+        try std.testing.expect(page.fallbacks.missing_template and page.fallbacks.missing_language_heading and page.fallbacks.unresolved_language_heading);
+    }
+    try std.testing.expectEqualSlices(u8, without.records.items[0].payload, with.records.items[0].payload);
+    try std.testing.expectEqualDeep(without.fallbacks, with.fallbacks);
+    try std.testing.expectEqualDeep(without.extra_reasons, with.extra_reasons);
+
+}
