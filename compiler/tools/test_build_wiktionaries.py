@@ -9643,6 +9643,7 @@ class RetainedNativeRoleTests(unittest.TestCase):
         for name in names:
             path=source/name;path.parent.mkdir(parents=True,exist_ok=True)
             path.write_bytes(('source '+name).encode())
+            path.chmod(0o644)
             entries[name]=dict(bytes=path.stat().st_size,sha256=b.sha256_file(path),mode=0o644)
         inventory=root/'source.json';inventory.write_text(json.dumps(entries,sort_keys=True))
         ref=dict(path=str(inventory),bytes=inventory.stat().st_size,sha256=b.sha256_file(inventory))
@@ -12766,6 +12767,87 @@ class RetainedNativeRoleCloneTests(unittest.TestCase):
             self.assertEqual(set(directory.iterdir()), {directory / role, unrelated})
             self.assertEqual((directory / role).read_bytes(), origin.read_bytes())
             self.assertEqual(unrelated.read_bytes(), b'retain')
+
+    def test_ordinary_private_and_readonly_verifier_modes_stay_distinct(self):
+        role = 'dict-blob-verify'
+        for mode in (0o700, 0o500):
+            with self.subTest(mode=oct(mode)), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                records, compiler = RetainedNativeRoleTests().fixture(root)
+                artifact = records[role]['artifact']
+                origin = Path(artifact['path'])
+                origin.chmod(mode)
+                artifact['mode'] = mode
+                roles = b.RetainedNativeToolRoles(records, zig_sha256=b.sha256_file(compiler))
+                workspace = root/'workspace'
+                tools = roles.prepare(None, 'testwiktionary', '20261001', workspace=workspace)
+                installed = tools[role].path
+                self.assertEqual(stat.S_IMODE(installed.stat().st_mode), 0o500)
+                self.assertEqual(installed, workspace/'native-blob-tools/bin'/role if mode == 0o700 else origin)
+                if mode == 0o700:
+                    args = ['dump', 'out', '--expander-only', '--seal-prepared-source']
+                    with patch.object(b.PreparedBlobTool, 'run', side_effect=AssertionError('invalid install ran a tool')):
+                        with self.assertRaisesRegex(ValueError, 'Existing private native role differs'):
+                            roles.prepare(args, 'testwiktionary', '20261001', workspace=workspace,
+                                          for_initial_adoption=True)
+                    self.assertEqual(stat.S_IMODE(installed.stat().st_mode), 0o500)
+                    self.assertEqual(roles.tools[role].path, installed)
+                self.assertEqual(roles.bind_input(origin), artifact)
+
+    def test_initial_adoption_private_mode_keeps_workspace_release_guards(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            records, compiler = RetainedNativeRoleTests().fixture(root)
+            role = 'dict-blob-verify'
+            artifact = records[role]['artifact']
+            origin = Path(artifact['path'])
+            origin.chmod(0o700)
+            artifact['mode'] = 0o700
+            roles = b.RetainedNativeToolRoles(records, zig_sha256=b.sha256_file(compiler))
+            workspace = root/'workspace'
+            args = ['dump', 'out', '--expander-only', '--seal-prepared-source']
+            with patch.object(b.PreparedBlobTool, 'run', autospec=True):
+                tools = roles.prepare(args, 'testwiktionary', '20261001', workspace=workspace,
+                                      for_initial_adoption=True)
+            self.assertEqual(stat.S_IMODE(tools[role].path.stat().st_mode), 0o555)
+            roles.release_workspace_inputs(workspace)
+            self.assertIsNone(roles.tools[role])
+            self.assertEqual(roles.bind_input(origin), artifact)
+
+    def test_initial_adoption_refuses_nonexecutable_and_unsafe_roles(self):
+        role = 'dict-blob-verify'
+        for kind, reason in (('nonexecutable', 'artifact bytes or mode differ'),
+                             ('origin-symlink', 'Unsafe retained native dependency path'),
+                             ('special-mode', 'Unsafe origin mode'),
+                             ('target-symlink', 'must be a private regular executable')):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                records, compiler = RetainedNativeRoleTests().fixture(root)
+                artifact = records[role]['artifact']
+                origin = Path(artifact['path'])
+                artifact['mode'] = {'nonexecutable': 0o600, 'special-mode': 0o4700}.get(kind, 0o700)
+                origin.chmod(artifact['mode'])
+                if kind == 'origin-symlink':
+                    original = origin.with_suffix('.original')
+                    origin.rename(original)
+                    origin.symlink_to(original)
+                workspace = root/'workspace'
+                target = workspace/'native-blob-tools/bin'/role
+                if kind == 'target-symlink':
+                    target.parent.mkdir(parents=True)
+                    target.symlink_to(origin)
+                args = ['dump', 'out', '--expander-only', '--seal-prepared-source']
+                with patch.object(b.PreparedBlobTool, 'run', side_effect=AssertionError('invalid install ran a tool')):
+                    with self.assertRaisesRegex(ValueError, reason):
+                        roles = b.RetainedNativeToolRoles(records, zig_sha256=b.sha256_file(compiler))
+                        roles.prepare(args, 'testwiktionary', '20261001', workspace=workspace,
+                                      for_initial_adoption=True)
+                if kind == 'target-symlink':
+                    self.assertEqual(target.readlink(), origin)
+                else:
+                    self.assertFalse(os.path.lexists(target))
+                self.assertEqual(stat.S_IMODE(origin.stat().st_mode), artifact['mode'])
+                self.assertEqual(b.sha256_file(origin), artifact['sha256'])
 
     def test_origin_mutation_during_clone_fails_existing_guard_before_publication(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -16567,7 +16649,7 @@ class RetainedRuntimeSourceTests(unittest.TestCase):
 
 
 class InitialSealedToolLayoutTests(unittest.TestCase):
-    def fixture(self, root, copied):
+    def fixture(self, root, copied, *, producer_mode=0o755, for_initial_adoption=False):
         from types import MethodType
         case = InitialSealedGenerationTests()
         f = case.fixture(root)
@@ -16577,8 +16659,9 @@ class InitialSealedToolLayoutTests(unittest.TestCase):
             old = f.workspace/'native-blob-tools/bin'/name
             path = origins/name
             old.rename(path)
-            path.chmod(0o755 if name in copied else 0o555)
+            path.chmod(producer_mode if name in copied else 0o555)
             f.records[name]['artifact'] = dict(_initial_sealed_reference(path), mode=stat.S_IMODE(path.stat().st_mode))
+        f.original_tool_stats = {path.name: path.stat() for path in origins.iterdir()}
         (f.workspace/'native-blob-tools/bin').rmdir()
         (f.workspace/'native-blob-tools').rmdir()
         f.roles.inputs = {}
@@ -16591,12 +16674,25 @@ class InitialSealedToolLayoutTests(unittest.TestCase):
         for name, record in f.records.items():
             path = Path(record['artifact']['path'])
             self.assertEqual(f.roles.bind_input(path), record['artifact'])
-            f.roles.tools[name] = None if name in copied else f.roles.bind_tool(name, path)
-        # Exercise the ordinary direct/copy selection without executing any tool.
-        with patch.object(b.PreparedBlobTool, 'run', side_effect=AssertionError('fixture must not execute native code')):
-            tools = f.roles.prepare(None, f.expected['edition'], f.expected['date'], workspace=f.workspace)
-            if f.roles.tools['dict-bundle-build'] is None:
-                f.roles.install_role('dict-bundle-build', f.workspace)
+            writable = record['artifact']['mode'] & 0o222
+            f.roles.tools[name] = None if writable else f.roles.bind_tool(name, path)
+        edition, date = f.expected['edition'], f.expected['date']
+        if for_initial_adoption:
+            args = [*f.plan['expander_args'], '--seal-prepared-source',
+                    '--extraction-cache-root', str(f.root/'extraction-cache'),
+                    '--verified-dump-sha256', f.plan['dump']['sha256'],
+                    '--verified-index-sha256', f.seal['identity']['verified_input'][1]]
+            f.plan['expander_args'] = args
+            with patch.object(b.PreparedBlobTool, 'run', autospec=True) as driver_run:
+                tools = f.roles.prepare(args, edition, date, workspace=f.workspace, for_initial_adoption=True)
+            driver_run.assert_called_once_with(
+                f.roles.tools['dict-bundle-build'], args, edition, date, 'retained_expander_prepare')
+        else:
+            # Exercise the ordinary direct/copy selection without running a tool.
+            with patch.object(b.PreparedBlobTool, 'run', side_effect=AssertionError('fixture must not execute native code')):
+                tools = f.roles.prepare(None, edition, date, workspace=f.workspace)
+                if f.roles.tools['dict-bundle-build'] is None:
+                    f.roles.install_role('dict-bundle-build', f.workspace)
         f.result['installed_tools'] = {name:_initial_sealed_reference(tool.path) for name, tool in tools.items()}
         f.identity['native_tool_roles'] = copy.deepcopy(f.records)
         f.case = case
@@ -16641,6 +16737,41 @@ class InitialSealedToolLayoutTests(unittest.TestCase):
                     seal_sha256=f.seal_ref['sha256'], dump=str(f.dump), build_inputs=f.identity,
                     retained_expander_root=str(f.expander))))
                 self.assertEqual(before, (worker.read_bytes(), worker.stat().st_ino, (f.expander/'.completed-expander.json').read_bytes()))
+
+    def test_fresh_initial_adoption_preparation_installs_exact_modes_and_adopts(self):
+        for mode in (0o700, 0o755, 0o500):
+            with self.subTest(mode=oct(mode)), tempfile.TemporaryDirectory() as tmp:
+                copied = ('dict-blob-verify', 'dict-bundle-build')
+                f = self.fixture(Path(tmp), copied, producer_mode=mode, for_initial_adoption=True)
+                for role in b.RETAINED_NATIVE_ROLE_NAMES:
+                    artifact = f.records[role]['artifact']
+                    origin = Path(artifact['path'])
+                    origin_stat = origin.stat()
+                    self.assertEqual(stat.S_IMODE(origin_stat.st_mode), mode if role in copied else 0o555)
+                    self.assertEqual(f.roles.bind_input(origin), artifact)
+                    original = f.original_tool_stats[role]
+                    self.assertEqual((origin_stat.st_dev, origin_stat.st_ino, origin_stat.st_nlink,
+                                      origin_stat.st_mtime_ns, origin_stat.st_ctime_ns),
+                                     (original.st_dev, original.st_ino, original.st_nlink,
+                                      original.st_mtime_ns, original.st_ctime_ns))
+                    tool = f.roles.tools[role]
+                    self.assertEqual(stat.S_IMODE(tool.path.stat().st_mode), 0o555)
+                    self.assertEqual(tool.path.read_bytes(), origin.read_bytes())
+                    if role in copied:
+                        self.assertEqual(tool.path, f.workspace/'native-blob-tools/bin'/role)
+                        self.assertNotEqual(tool.path.stat().st_ino, origin_stat.st_ino)
+                        self.assertEqual(tool.path.stat().st_nlink, 1)
+                    else:
+                        self.assertEqual(tool.path, origin)
+                    if role in b.BLOB_TOOL_NAMES:
+                        self.assertEqual(f.result['installed_tools'][role], _initial_sealed_reference(tool.path))
+                self.assertEqual(b.prepared_metadata(f.result['role_map']), f.records)
+                self.assertEqual(b.prepared_metadata(f.selection)['preparation_result'], f.result_ref)
+                self.assertEqual(f.closed['installed_tools'], f.result['installed_tools'])
+                with f.case.contexts(f)[0], f.case.contexts(f)[1], f.case.contexts(f)[2], \
+                     patch.object(b.PreparedBlobTool, 'run', side_effect=AssertionError('adoption executed native code')):
+                    self.assertEqual(f.case.adopt(f), 123)
+                self.assertTrue((f.destination/'state.json').is_file())
 
     def test_initial_sealed_tool_descriptor_refuses_foreign_equal_bytes_and_unclosed_roles(self):
         for mode in ('foreign-equal-bytes', 'writable-origin', 'wrong-size', 'wrong-hash', 'missing-role', 'closure-disagrees'):
