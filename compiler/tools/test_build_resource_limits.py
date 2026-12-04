@@ -951,6 +951,104 @@ class ExplicitAdmissionTest(unittest.TestCase):
     def observer(self, *samples):
         return limits.HostMemoryObservation(self.policy(), Mock(side_effect=samples))
 
+    @staticmethod
+    @contextlib.contextmanager
+    def host_proc(available_kib, pressure):
+        meminfo = 'MemTotal: 16777216 kB\nSwapTotal: 8388608 kB\nSwapFree: 8388608 kB\n'
+        if available_kib is not None:
+            meminfo += f'MemAvailable: {available_kib} kB\n'
+
+        def read_text(path):
+            match str(path):
+                case '/proc/meminfo':
+                    return meminfo
+                case '/proc/swaps':
+                    return 'Filename Type Size Used Priority\n'
+                case '/proc/pressure/memory':
+                    if isinstance(pressure, OSError):
+                        raise pressure
+                    return pressure
+                case _:
+                    raise AssertionError(f'Unexpected host read: {path}')
+
+        with patch.object(Path, 'read_text', read_text):
+            yield
+
+    def test_missing_psi_uses_exact_raw_ram_threshold(self):
+        policy = self.policy()
+        available = policy['admission_mem_available_bytes']
+        report = {}
+        with self.host_proc(available // 1024, FileNotFoundError('pressure unavailable')):
+            limits.HostMemoryObservation(policy)(report)
+            policy['admission_mem_available_bytes'] += 1
+            refused = {}
+            with self.assertRaisesRegex(limits.ContainmentUnavailable, 'host_ram_admission_reserve'):
+                limits.HostMemoryObservation(policy)(refused)
+        state = report['host_pressure_guard']
+        sample = json.loads(json.dumps(state['last_sample']))
+        self.assertEqual(sample['mem_available_bytes'], available)
+        self.assertEqual(sample['mem_total_bytes'], 16 * 1024**3)
+        self.assertEqual(sample['swap_total_bytes'], 8 * 1024**3)
+        self.assertEqual(sample['swap_free_bytes'], 8 * 1024**3)
+        self.assertEqual(sample['backed_swap_free_bytes'], 0)
+        self.assertIsInstance(sample['observed_unix'], float)
+        self.assertIsNone(sample['psi_some_avg10'])
+        self.assertIsNone(sample['psi_full_avg10'])
+        self.assertFalse(state['stopped'])
+        self.assertEqual(refused['host_pressure_guard']['stop_reason'], 'host_ram_admission_reserve')
+
+    def test_unreadable_psi_remains_advisory_at_admission(self):
+        report = {}
+        with self.host_proc(6 * 1024**2, PermissionError('pressure hidden')):
+            limits.HostMemoryObservation(self.policy())(report)
+        state = report['host_pressure_guard']
+        self.assertFalse(state['stopped'])
+        self.assertNotIn('observation_error', state)
+        self.assertIsNone(state['last_sample']['psi_some_avg10'])
+        self.assertIsNone(state['last_sample']['psi_full_avg10'])
+
+    def test_psi_maximum_survives_unknown_runtime_samples(self):
+        obs = limits.HostMemoryObservation(self.policy())
+        report = {'child_pid': 123}
+        with self.host_proc(3, FileNotFoundError('pressure unavailable')):
+            obs(report)
+        state = report['host_pressure_guard']
+        self.assertNotIn('maximum_full_psi_avg10', state)
+        with self.host_proc(2, 'some avg10=8.00\nfull avg10=7.50\n'):
+            obs(report)
+        self.assertEqual(state['last_sample']['psi_some_avg10'], 8.0)
+        self.assertEqual(state['maximum_full_psi_avg10'], 7.5)
+        with self.host_proc(1, PermissionError('pressure hidden')):
+            obs(report)
+        self.assertIsNone(state['last_sample']['psi_full_avg10'])
+        self.assertEqual(state['maximum_full_psi_avg10'], 7.5)
+        self.assertEqual(state['minimum_mem_available_bytes'], 1024)
+        self.assertFalse(state['stopped'])
+
+    def test_zero_psi_is_a_numeric_observation(self):
+        report = {}
+        with self.host_proc(6 * 1024**2, 'some avg10=0.00\nfull avg10=0.00\n'):
+            limits.HostMemoryObservation(self.policy())(report)
+        state = report['host_pressure_guard']
+        self.assertEqual(state['last_sample']['psi_some_avg10'], 0.0)
+        self.assertEqual(state['last_sample']['psi_full_avg10'], 0.0)
+        self.assertEqual(state['maximum_full_psi_avg10'], 0.0)
+
+    def test_missing_memavailable_still_fails_closed_with_missing_psi(self):
+        report = {}
+        with self.host_proc(None, FileNotFoundError('pressure unavailable')):
+            with self.assertRaisesRegex(limits.ContainmentUnavailable, 'MemAvailable'):
+                limits.HostMemoryObservation(self.policy())(report)
+        state = report['host_pressure_guard']
+        self.assertTrue(state['stopped'])
+        self.assertEqual(state['stop_reason'], 'host_pressure_observation_failed')
+
+    def test_partial_unknown_and_invalid_psi_are_rejected(self):
+        for avg10 in (None, -0.01, 100.01, float('nan'), float('inf')):
+            with self.subTest(full_avg10=avg10):
+                with self.assertRaisesRegex(ValueError, 'Invalid memory pressure sample'):
+                    limits.HostMemoryObservation.validate_sample(dict(self.sample(), psi_full_avg10=avg10))
+
     def test_swap_and_psi_do_not_supply_ram_or_veto_sufficient_ram(self):
         obs = self.observer(self.sample(), self.sample(1))
         self.assertIsNone(obs.admission_reason(obs.sample()))
