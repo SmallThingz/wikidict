@@ -6723,6 +6723,52 @@ def initial_sealed_input_inventory(workspace, plan, seal, native_roles, *, build
     return found
 
 
+def require_initial_page_links_absent(expected, build_identity, auxiliary_snapshots, arguments, providers, root):
+    """Join explicit plan absence to ordinary source selection and the sealed input."""
+    role = 'wikibase-page-links'
+    flag = '--' + role + '-snapshot'
+    if any(arg == flag or arg.startswith(flag + '=') for arg in arguments):
+        raise ValueError('Initial page-link absence conflicts with original arguments')
+    if auxiliary_snapshots is not None and (
+            not isinstance(auxiliary_snapshots, dict) or role in auxiliary_snapshots):
+        raise ValueError('Initial page-link absence conflicts with ordinary auxiliary selection')
+    for identity in (expected, build_identity):
+        for field in ('auxiliary_snapshot_sha256', 'auxiliary_capture_sha256',
+                      'auxiliary_capture_artifact_sha256'):
+            selection = identity.get(field, {})
+            if not isinstance(selection, dict) or role in selection:
+                raise ValueError('Initial page-link absence conflicts with ordinary auxiliary selection')
+
+    wiki, date = expected.get('edition'), expected.get('date')
+    if (not isinstance(wiki, str) or not re.fullmatch(r'[a-z0-9_]+wiktionary', wiki)
+            or not isinstance(date, str) or not re.fullmatch(r'[0-9]{8}', date)):
+        raise ValueError('Invalid ordinary page-link dump selection')
+
+    def roster(rows, prefix):
+        if not isinstance(rows, list) or not rows:
+            raise ValueError('Missing ordinary page-link dump selection')
+        files = {}
+        for row in rows:
+            if not isinstance(row, list) or len(row) != len(prefix) + 3 or row[:len(prefix)] != prefix:
+                raise ValueError('Invalid ordinary page-link dump selection')
+            name, size, digest = row[-3:]
+            if (not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9_.-]+', name)
+                    or name in ('.', '..') or name in files or type(size) is not int or size <= 0
+                    or not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{40}', digest)):
+                raise ValueError('Invalid ordinary page-link dump selection')
+            files[name] = (size, digest)
+        return files
+
+    files = roster(expected.get('files'), [])
+    if files != roster(build_identity.get('files'), [wiki, date]):
+        raise ValueError('Ordinary page-link dump selections differ')
+    if f'{wiki}-{date}-page_props.sql.gz' in files:
+        raise ValueError('Initial page-link absence conflicts with selected page_props')
+    filename = auxiliary_snapshot_filename(role)
+    if filename not in providers or providers[filename] is not None or os.path.lexists(root / filename):
+        raise ValueError('Initial page-link absence conflicts with sealed Provider')
+
+
 def adopt_initial_sealed_workspace(workspace, expected, now_unix, build_identity, dump, reference, native_roles, auxiliary_snapshots=None):
     """Create genuine ordinary initial state for an explicitly selected sealed worker."""
     import extraction_cache as cache
@@ -6819,8 +6865,13 @@ def adopt_initial_sealed_workspace(workspace, expected, now_unix, build_identity
             or plan['interwiki']['sha256'] != expected.get('interwiki_map_sha256')):
         raise ValueError('Initial sealed registry or interwiki source differs')
     snapshots.update({'interwiki-map.tsv': expected.get('interwiki_map_sha256'),
-                      'wikibase-page-links.tsv': plan['page_links']['sha256'],
                       'page-redirects.tsv': plan['page_redirects']['sha256']})
+    if 'page_links' not in plan:
+        raise ValueError('Initial sealed plan lacks explicit page-link selection')
+    if plan['page_links'] is None:
+        require_initial_page_links_absent(expected, build_identity, auxiliary_snapshots, arguments, providers, root)
+    else:
+        snapshots['wikibase-page-links.tsv'] = plan['page_links']['sha256']
     snapshots.update(initial_page_language_providers(plan,expected,build_identity,auxiliary_snapshots,providers,native_roles))
     for name in sorted(providers.keys() | snapshots.keys()):
         sealed = providers.get(name)
