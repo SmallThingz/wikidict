@@ -11800,6 +11800,138 @@ class InitialSealedGenerationTests(unittest.TestCase):
                     with self.assertRaises(ValueError):self.adopt(f)
                 self.assertFalse((f.destination/'state.json').exists())
 
+    def page_links_absent_fixture(self, root):
+        f = self.fixture(root)
+        wiki, date = f.expected['edition'], f.expected['date']
+        f.expected['files'] = [
+            [f'{wiki}-{date}-pages-articles.xml.bz2', 28, 'a' * 40],
+            [f'{wiki}-{date}-redirect.sql.gz', 13, 'b' * 40],
+        ]
+        f.identity['files'] = [[wiki, date, *row] for row in f.expected['files']]
+        f.plan['page_links'] = None
+        f.seal['identity']['providers']['wikibase-page-links.tsv'] = None
+        return f
+
+    def page_links_adoption_inputs(self, f):
+        candidates = sorted(f.workspace.rglob('*'))
+        candidates.extend(f.root / name for name in ('preparation-data.json', 'preparation-result.json',
+                                                       'closure.json', 'selection.json'))
+        files = {}
+        for path in candidates:
+            if path.is_symlink():
+                payload = os.readlink(path)
+            elif path.is_file():
+                payload = path.read_bytes()
+            else:
+                continue
+            info = path.lstat()
+            files[path] = (info.st_dev, info.st_ino, info.st_mode, info.st_mtime_ns, payload)
+        return files
+
+    def test_initial_page_links_explicit_absence_adopts_and_resumes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = self.page_links_absent_fixture(Path(tmp))
+            f.result['input_authority'] = _initial_sealed_write(f.root / 'preparation-data.json', f.plan)
+            self.reseal_graph(f)
+            before = self.page_links_adoption_inputs(f)
+            with self.contexts(f)[0], self.contexts(f)[1], self.contexts(f)[2]:
+                self.assertEqual(self.adopt(f), 123)
+                state = f.destination / 'state.json'
+                state_raw, state_inode = state.read_bytes(), state.stat().st_ino
+                self.assertEqual(json.loads(state_raw), dict(f.expected, now_unix=123, native_generation=dict(
+                    seal_sha256=f.seal_ref['sha256'], dump=str(f.dump), build_inputs=f.identity,
+                    retained_expander_root=str(f.expander))))
+                self.assertEqual(self.adopt(f), 123)
+                self.assertEqual((state.read_bytes(), state.stat().st_ino), (state_raw, state_inode))
+            self.assertEqual(self.page_links_adoption_inputs(f), before)
+            self.assertFalse(os.path.lexists(f.expander / 'wikibase-page-links.tsv'))
+
+    def test_initial_page_links_absence_refuses_crossed_witnesses_before_state(self):
+        role, flag = 'wikibase-page-links', '--wikibase-page-links-snapshot'
+        provider = role + '.tsv'
+        messages = {
+            'plan-key': 'plan lacks explicit page-link selection',
+            'plan-present': 'Selected input is absent from the seal',
+            'argv': 'absence conflicts with original arguments',
+            'argv-joined': 'absence conflicts with original arguments',
+            'expected-files': 'Missing ordinary page-link dump selection',
+            'build-files': 'Missing ordinary page-link dump selection',
+            'files-disagree': 'Ordinary page-link dump selections differ',
+            'files-crossed-date': 'Invalid ordinary page-link dump selection',
+            'files-malformed': 'Invalid ordinary page-link dump selection',
+            'selected-page-props': 'absence conflicts with selected page_props',
+            'aux-path': 'absence conflicts with ordinary auxiliary selection',
+            'aux-null-hash': 'absence conflicts with ordinary auxiliary selection',
+            'expected-capture-hash': 'absence conflicts with ordinary auxiliary selection',
+            'build-null-capture-hash': 'absence conflicts with ordinary auxiliary selection',
+            'expected-null-capture-artifact-hash': 'absence conflicts with ordinary auxiliary selection',
+            'build-capture-artifact-hash': 'absence conflicts with ordinary auxiliary selection',
+            'seal-key': 'absence conflicts with sealed Provider',
+            'seal-present': 'absence conflicts with sealed Provider',
+            'installed-file': 'absence conflicts with sealed Provider',
+            'installed-dangling-link': 'absence conflicts with sealed Provider',
+        }
+        for case, message in messages.items():
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                f = self.page_links_absent_fixture(Path(tmp))
+                snapshots = {}
+                providers = f.seal['identity']['providers']
+                installed = f.expander / provider
+                if case == 'plan-key':
+                    del f.plan['page_links']
+                elif case == 'plan-present':
+                    f.plan['page_links'] = {'sha256': '2' * 64}
+                elif case == 'argv':
+                    f.plan['expander_args'].extend((flag, str(installed)))
+                elif case == 'argv-joined':
+                    f.plan['expander_args'].append(f'{flag}={installed}')
+                elif case == 'expected-files':
+                    del f.expected['files']
+                elif case == 'build-files':
+                    del f.identity['files']
+                elif case == 'files-disagree':
+                    f.identity['files'][0][-1] = '0' * 40
+                elif case == 'files-crossed-date':
+                    f.identity['files'][0][1] = '20261002'
+                elif case == 'files-malformed':
+                    f.expected['files'][0][1] = True
+                    f.identity['files'][0][3] = True
+                elif case == 'selected-page-props':
+                    wiki, date = f.expected['edition'], f.expected['date']
+                    row = [f'{wiki}-{date}-page_props.sql.gz', 8, 'c' * 40]
+                    f.expected['files'].append(row)
+                    f.identity['files'].append([wiki, date, *row])
+                elif case == 'aux-path':
+                    supplement = f.root / provider
+                    supplement.write_bytes(b'selected supplement fixture')
+                    snapshots[role] = supplement
+                elif case == 'aux-null-hash':
+                    f.aux[role] = None
+                elif case == 'expected-capture-hash':
+                    f.expected['auxiliary_capture_sha256'] = {role: '4' * 64}
+                elif case == 'build-null-capture-hash':
+                    f.identity['auxiliary_capture_sha256'] = {role: None}
+                elif case == 'expected-null-capture-artifact-hash':
+                    f.expected['auxiliary_capture_artifact_sha256'] = {role: None}
+                elif case == 'build-capture-artifact-hash':
+                    f.identity['auxiliary_capture_artifact_sha256'] = {role: '5' * 64}
+                elif case == 'seal-key':
+                    del providers[provider]
+                elif case == 'seal-present':
+                    providers[provider] = [10, '2' * 64]
+                elif case == 'installed-file':
+                    installed.write_bytes(b'crossed provider fixture')
+                else:
+                    installed.symlink_to(f.root / 'missing-provider')
+                f.result['input_authority'] = _initial_sealed_write(f.root / 'preparation-data.json', f.plan)
+                self.reseal_graph(f)
+                before = self.page_links_adoption_inputs(f)
+                with self.contexts(f)[0], self.contexts(f)[1], self.contexts(f)[2]:
+                    with self.assertRaisesRegex(ValueError, message):
+                        self.adopt(f, auxiliary_snapshots=snapshots)
+                self.assertFalse(os.path.lexists(f.destination))
+                self.assertEqual(self.page_links_adoption_inputs(f), before)
+
     def test_genuine_initial_state_preserves_worker_and_resumes_exact_identity(self):
         with tempfile.TemporaryDirectory() as tmp:
             f=self.fixture(Path(tmp));inode=Path(f.outputs['worker']['path']).stat().st_ino
