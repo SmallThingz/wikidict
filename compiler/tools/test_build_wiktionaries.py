@@ -18166,6 +18166,204 @@ class FittingPreparedFigureVerdictWireTests(unittest.TestCase):
 
 
 
+class InitialSealedOriginalArchiveTests(unittest.TestCase):
+    def fixture(self, root, *, fresh=False):
+        import index_original_dump as archive
+
+        case = InitialSealedGenerationTests()
+        f = case.page_links_absent_fixture(root)
+        items_root = root / 'downloads'
+        item, legacy = BorrowedStagedInputTests().fixture(items_root)
+        staged = json.loads((legacy / '.complete.json').read_bytes())
+        logical_index = root / 'logical-page-index.tsv'
+        logical_index.write_bytes(b'# dict-page-index-v3\tmultistream-zstd\n0\t0\t0\tword\n')
+        index_ref = _initial_sealed_reference(logical_index)
+        bridge_dir = root / 'original-bridge'
+        bridge_dir.mkdir()
+        f.dump = bridge_dir / 'blocks.json'
+        marker_root = bridge_dir / 'input'
+        bridge_options = dict(count_pages=True) if fresh else dict(stage=staged, page_index=index_ref)
+        archive.write_directory([item], items_root, f.dump, **bridge_options)
+        build_options = {} if fresh else dict(stage=staged, page_index=index_ref)
+        selection = archive.prepare_build_input(marker_root, f.dump, b.sha256_file(f.dump),
+                                                [item], items_root, **build_options)
+        f.marker_path = marker_root / '.complete.json'
+        f.archive = dict(marker=_initial_sealed_reference(f.marker_path), selection=selection)
+        f.expected.update(edition=item['wiki'], date=item['date'],
+                          files=[[item['name'], item['size'], item['sha1']]], original_archive_input=f.archive)
+        f.identity.update(files=[[item['wiki'], item['date'], *f.expected['files'][0]]],
+                          original_archive_input=f.archive)
+        f.destination = root / 'output' / item['wiki'] / (item['date'] + '.shards')
+        f.source = Path(selection['source_directory'])
+        f.cache = root / 'external-extraction-cache'
+        f.cache.mkdir()
+        f.plan['dump'] = dict(selection['block_directory'])
+        f.plan['inputs'] = [dict(f.archive['marker'])]
+        f.plan['expander_args'][0] = str(f.dump)
+        f.plan['expander_args'].extend(b.original_archive_args(selection))
+        cache_selection = dict(staged, version=b.ORIGINAL_BZIP2_INPUT_VERSION)
+        f.plan['expander_args'].extend(b.extraction_cache_args(f.cache, cache_selection))
+        f.seal['identity']['verified_input'] = [staged['dump_sha256'], staged['index_sha256']]
+        self.bind_source_receipt(f, f.source)
+        return case, f
+
+    def bind_source_receipt(self, f, source):
+        import extraction_cache as cache
+
+        # Native context/producer are mocked. The physical SourceReceipt and
+        # transport are checked by the real stock reader against fixture files.
+        transport = _initial_sealed_write(f.expander / 'source-transport.json',
+            dict(format='wikidict-source-transport-v1', transport='bzip2-blocks',
+                 block_directory=str(f.dump), source_directory=str(source)))
+        ns = f.expander / 'namespace-registry.tsv'
+        if not ns.exists():
+            write_namespace_fixture(f.expander)
+        index_paths = [f.expander / name for name in ('page-index.tsv', 'page-title-index.bin', 'dump-streams.tsv')]
+        for path in index_paths:
+            if not path.exists():
+                path.write_bytes(path.name.encode())
+        receipt = _initial_sealed_write(f.expander / 'extraction-source.json', dict(
+            version=3, source=cache._receipt_identity(f.dump),
+            indexes=[cache._receipt_identity(path, index=True) for path in index_paths],
+            namespace_sha256=list(bytes.fromhex(b.sha256_file(ns))), redirects_sha256=None,
+            transport=dict(kind='bzip2-blocks', descriptor_sha256=list(bytes.fromhex(transport['sha256'])),
+                           block_directory_sha256=list(bytes.fromhex(b.sha256_file(f.dump))))))
+        f.result['source_receipt'] = f.closed['source_receipt'] = receipt
+        identity = f.seal['identity']
+        identity['assets'] = [r for r in identity['assets'] if r[0] not in
+                              ('extraction-source.json', 'source-transport.json')]
+        identity['assets'].extend([[Path(ref['path']).name, ref['bytes'], ref['sha256']]
+                                   for ref in (receipt, transport)])
+        identity['source'] = cache.completed_source_binding(f.expander, f.dump)
+
+    def close_fixture(self, case, f):
+        f.result['input_authority'] = _initial_sealed_write(f.root / 'preparation-data.json', f.plan)
+        case.reseal_graph(f)
+
+    def inputs(self, case, f):
+        files = case.page_links_adoption_inputs(f)
+        for path in (f.dump, f.marker_path, *sorted(f.source.iterdir())):
+            st = path.stat()
+            files[path] = (st.st_dev, st.st_ino, st.st_mode, st.st_mtime_ns, path.read_bytes())
+        return files
+
+    def test_initial_external_bridge_adopts_and_resumes_with_exact_ordinary_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case, f = self.fixture(Path(tmp))
+            self.close_fixture(case, f)
+            self.assertNotEqual(f.plan['dump']['sha256'], f.seal['identity']['verified_input'][0])
+            before = self.inputs(case, f)
+            with case.contexts(f)[0], case.contexts(f)[1], case.contexts(f)[2]:
+                self.assertEqual(case.adopt(f), 123)
+                state = f.destination / 'state.json'
+                original = state.read_bytes(), state.stat().st_ino
+                self.assertEqual(json.loads(original[0]), dict(f.expected, now_unix=123, native_generation=dict(
+                    seal_sha256=f.seal_ref['sha256'], dump=str(f.dump), build_inputs=f.identity,
+                    retained_expander_root=str(f.expander))))
+                self.assertEqual(case.adopt(f), 123)
+                self.assertEqual((state.read_bytes(), state.stat().st_ino), original)
+            self.assertEqual(self.inputs(case, f), before)
+
+    def test_initial_external_bridge_refuses_inconsistent_authority_before_state(self):
+        for mode, message in (
+            ('ordinary-missing', 'differs from ordinary selection'),
+            ('closed-marker-missing', 'marker differs from closed preparation'),
+            ('closed-marker-duplicate', 'marker differs from closed preparation'),
+            ('closed-marker-conflict', 'marker differs from closed preparation'),
+            ('counted-only', 'requires a bridge marker'),
+            ('ordinary-roster', 'Invalid ordinary page-link dump selection'),
+            ('physical-reference', 'physical block descriptor differs'),
+            ('physical-reference-size', 'physical block descriptor differs'),
+            ('physical-reference-path', 'differs from ordinary inputs or tools'),
+            ('physical-bytes', 'block directory bytes differ'),
+            ('logical-dump', 'logical input or arguments differ'),
+            ('logical-index', 'logical input or arguments differ'),
+            ('bridge-index', 'block directory logical bridge differs'),
+            ('marker-count-type', 'marker differs from selected inputs'),
+            ('marker-count-text', 'marker differs from selected inputs'),
+            ('argv-count', 'logical input or arguments differ'),
+            ('argv-count-missing', 'argument differs: --verified-source-pages'),
+            ('argv-index-duplicate', 'argument differs: --verified-index-sha256'),
+            ('argv-dump-joined', 'argument differs: --verified-dump-sha256'),
+            ('cache-inside-preparation', 'overlaps owned preparation'),
+            ('cache-symlink', 'Unsafe original archive input path'),
+            ('argv-source', 'logical input or arguments differ'),
+            ('source-receipt', 'SourceReceipt differs'),
+            ('transport-source', 'transport directory differs'),
+        ):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                case, f = self.fixture(Path(tmp), fresh=mode == 'counted-only')
+                args = f.plan['expander_args']
+                selection = f.archive['selection']
+                if mode == 'ordinary-missing':
+                    del f.identity['original_archive_input']
+                elif mode == 'closed-marker-missing':
+                    f.plan['inputs'].clear()
+                elif mode == 'closed-marker-duplicate':
+                    f.plan['inputs'].append(dict(f.archive['marker']))
+                elif mode == 'closed-marker-conflict':
+                    f.plan['inputs'].append(dict(f.archive['marker'], sha256='0' * 64))
+                elif mode == 'ordinary-roster':
+                    f.identity['files'][0][1] = '20260902'
+                elif mode == 'physical-reference':
+                    f.plan['dump']['sha256'] = '0' * 64
+                elif mode == 'physical-reference-size':
+                    f.plan['dump']['bytes'] += 1
+                elif mode == 'physical-reference-path':
+                    f.plan['dump']['path'] = str(f.root / 'other-blocks.json')
+                elif mode == 'physical-bytes':
+                    raw = f.dump.read_bytes()
+                    self.assertTrue(raw.endswith(b'\n'))
+                    f.dump.write_bytes(raw[:-1] + b' ')
+                elif mode == 'logical-dump':
+                    f.seal['identity']['verified_input'][0] = '0' * 64
+                elif mode == 'logical-index':
+                    f.seal['identity']['verified_input'][1] = '0' * 64
+                elif mode in ('bridge-index', 'marker-count-type', 'marker-count-text'):
+                    if mode == 'bridge-index':
+                        selection['index_sha256'] = '0' * 64
+                    elif mode == 'marker-count-type':
+                        selection['source_pages'] = True
+                    else:
+                        selection['source_pages'] = str(selection['source_pages'])
+                    f.archive['marker'] = _initial_sealed_write(f.marker_path, selection)
+                    f.plan['inputs'] = [dict(f.archive['marker'])]
+                elif mode == 'argv-count':
+                    args[args.index('--verified-source-pages') + 1] = str(selection['source_pages'] + 1)
+                elif mode == 'argv-count-missing':
+                    i = args.index('--verified-source-pages')
+                    del args[i:i+2]
+                elif mode == 'argv-index-duplicate':
+                    args.extend(('--verified-index-sha256', selection['index_sha256']))
+                elif mode == 'argv-dump-joined':
+                    args.append('--verified-dump-sha256=' + selection['dump_sha256'])
+                elif mode == 'cache-inside-preparation':
+                    inner = f.workspace / 'cache'
+                    inner.mkdir()
+                    args[args.index('--extraction-cache-root') + 1] = str(inner)
+                elif mode == 'cache-symlink':
+                    alias = f.root / 'cache-alias'
+                    alias.symlink_to(f.cache, target_is_directory=True)
+                    args[args.index('--extraction-cache-root') + 1] = str(alias)
+                elif mode == 'argv-source':
+                    args[args.index('--bzip2-source-directory') + 1] = str(f.root)
+                elif mode == 'source-receipt':
+                    f.seal['identity']['source']['receipt']['version'] = 2
+                elif mode == 'transport-source':
+                    other = f.root / 'foreign-source'
+                    other.mkdir()
+                    for part in f.source.iterdir():
+                        (other / part.name).write_bytes(part.read_bytes())
+                    self.bind_source_receipt(f, other)
+                self.close_fixture(case, f)
+                before = self.inputs(case, f)
+                with case.contexts(f)[0], case.contexts(f)[1], case.contexts(f)[2]:
+                    with self.assertRaisesRegex(ValueError, message):
+                        case.adopt(f)
+                self.assertFalse(os.path.lexists(f.destination))
+                self.assertEqual(self.inputs(case, f), before)
+
+
 class OriginalArchiveStagedInputTests(PreparedToolsFixture):
     class RouteReached(RuntimeError):pass
 
