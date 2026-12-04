@@ -1,0 +1,42 @@
+{
+  "article-index-row.tsv": {
+    "bytes": 121,
+    "origin": "exact original LF-terminated index row; no counterfactual row",
+    "sha256": "9b03ea005c313c1b6fdc95e0683d8cb928228f696e7d361bfd708dc623ab10bf"
+  },
+  "current-am.dpr": {
+    "bytes": 507,
+    "origin_frame": {
+      "bytes": 507,
+      "code": "am",
+      "key": "እንሰሳ",
+      "kind": "language",
+      "language": "ኣምሓርኛ",
+      "member": "languages/a2ea977e7dde17179df7d685a6691e6b3ef1cd947570b5c437784d16356b3ef4.wikblb.xz",
+      "offset": 10116,
+      "ordinal": 16,
+      "sha256": "64b07913a34641de576bf883d72389d4ec3af7697fe92959beba2b4f4ea6b247"
+    },
+    "sha256": "64b07913a34641de576bf883d72389d4ec3af7697fe92959beba2b4f4ea6b247"
+  },
+  "current-unclassified.dpr": {
+    "bytes": 265,
+    "origin_frame": {
+      "bytes": 265,
+      "code": "",
+      "key": "እንሰሳ",
+      "kind": "language",
+      "language": "Unclassified",
+      "member": "languages/1372a3810da5224a8d1007de41ff5f9bc16030f824f09ed65e954e00a1ade1a6.wikblb.xz",
+      "offset": 50122,
+      "ordinal": 17,
+      "sha256": "12f46394820221817d607a0d6c9bc41fe031e37eb95c75223c18230b19294ae9"
+    },
+    "sha256": "12f46394820221817d607a0d6c9bc41fe031e37eb95c75223c18230b19294ae9"
+  },
+  "provider-index-row.tsv": {
+    "bytes": 131,
+    "origin": "exact original LF-terminated index row; no counterfactual row",
+    "sha256": "f24e8418360e8e13a2eb2f7a44d006a9a9c2057394d7adcbe0f2d0163cfa2040"
+  }
+}

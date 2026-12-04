@@ -1,0 +1,255 @@
+[
+  {
+    "bytes": 265,
+    "code": "",
+    "entry": {
+      "display_title": [],
+      "kind": "language",
+      "language": "Unclassified",
+      "language_code": "",
+      "media": [],
+      "organization": {
+        "lexemes": [],
+        "other_sections": [
+          0
+        ]
+      },
+      "preamble_spans": [],
+      "presentation_version": "DPR5",
+      "references": [],
+      "sections": [
+        {
+          "anchor": "ተርጓሚ",
+          "anchor_fallback": ".E1.89.B0.E1.88.AD.E1.8C.93.E1.88.9A",
+          "blocks": [
+            {
+              "anchor": "",
+              "anchor_fallback": "",
+              "depth": 0,
+              "kind": "paragraph",
+              "level": 0,
+              "number": "",
+              "path": "",
+              "spans": [
+                {
+                  "background": null,
+                  "bold": true,
+                  "classes": "",
+                  "code": false,
+                  "direction": "",
+                  "explanation": "",
+                  "foreground": null,
+                  "italic": true,
+                  "kind": "text",
+                  "language": "",
+                  "role": "normal",
+                  "small": false,
+                  "strike": false,
+                  "subscript": false,
+                  "superscript": false,
+                  "target": "",
+                  "text": "እንሰሳ",
+                  "trail": "",
+                  "underline": false
+                }
+              ]
+            },
+            {
+              "anchor": "",
+              "anchor_fallback": "",
+              "depth": 1,
+              "kind": "definition",
+              "level": 0,
+              "number": "1",
+              "path": "#",
+              "spans": [
+                {
+                  "background": null,
+                  "bold": false,
+                  "classes": "",
+                  "code": false,
+                  "direction": "",
+                  "explanation": "",
+                  "foreground": null,
+                  "italic": false,
+                  "kind": "link",
+                  "language": "",
+                  "role": "normal",
+                  "small": false,
+                  "strike": false,
+                  "subscript": false,
+                  "superscript": false,
+                  "target": "እንስሳ",
+                  "text": "እንስሳ",
+                  "trail": "",
+                  "underline": false
+                }
+              ]
+            }
+          ],
+          "level": 2,
+          "title": "ተርጓሚ"
+        }
+      ],
+      "title": "እንሰሳ"
+    },
+    "key": "እንሰሳ",
+    "kind": "language",
+    "language": "Unclassified",
+    "member": "languages/1372a3810da5224a8d1007de41ff5f9bc16030f824f09ed65e954e00a1ade1a6.wikblb.xz",
+    "offset": 50122,
+    "ordinal": 17,
+    "sha256": "12f46394820221817d607a0d6c9bc41fe031e37eb95c75223c18230b19294ae9"
+  },
+  {
+    "bytes": 507,
+    "code": "am",
+    "entry": {
+      "display_title": [],
+      "kind": "language",
+      "language": "ኣምሓርኛ",
+      "language_code": "am",
+      "media": [],
+      "organization": {
+        "lexemes": [],
+        "other_sections": [
+          0
+        ]
+      },
+      "preamble_spans": [],
+      "presentation_version": "DPRa",
+      "references": [],
+      "sections": [
+        {
+          "anchor": "ኣምሓረኛ_(am)",
+          "anchor_fallback": ".E1.8A.A3.E1.88.9D.E1.88.93.E1.88.A8.E1.8A.9B_.28am.29",
+          "blocks": [
+            {
+              "anchor": "ኣምሓረኛ_(am)",
+              "anchor_fallback": ".E1.8A.A3.E1.88.9D.E1.88.93.E1.88.A8.E1.8A.9B_.28am.29",
+              "depth": 0,
+              "kind": "heading",
+              "level": 2,
+              "number": "",
+              "path": "",
+              "spans": [
+                {
+                  "background": null,
+                  "bold": false,
+                  "classes": "toccolours",
+                  "code": false,
+                  "direction": "",
+                  "explanation": "",
+                  "font_scale": 1.7280001640319824,
+                  "foreground": null,
+                  "italic": false,
+                  "kind": "text",
+                  "language": "",
+                  "role": "normal",
+                  "small": false,
+                  "strike": false,
+                  "subscript": false,
+                  "superscript": false,
+                  "target": "",
+                  "text": " ኣምሓረኛ ",
+                  "tooltip": null,
+                  "trail": "",
+                  "underline": false
+                },
+                {
+                  "background": null,
+                  "bold": true,
+                  "classes": "toccolours",
+                  "code": false,
+                  "direction": "",
+                  "explanation": "",
+                  "font_scale": 1.7280001640319824,
+                  "foreground": null,
+                  "italic": false,
+                  "kind": "text",
+                  "language": "",
+                  "role": "normal",
+                  "small": false,
+                  "strike": false,
+                  "subscript": false,
+                  "superscript": false,
+                  "target": "",
+                  "text": " (am) ",
+                  "tooltip": null,
+                  "trail": "",
+                  "underline": false
+                },
+                {
+                  "background": null,
+                  "bold": false,
+                  "classes": "",
+                  "code": false,
+                  "direction": "",
+                  "explanation": "",
+                  "foreground": null,
+                  "italic": false,
+                  "kind": "line_break",
+                  "language": "",
+                  "role": "normal",
+                  "small": false,
+                  "strike": false,
+                  "subscript": false,
+                  "superscript": false,
+                  "target": "",
+                  "text": "\n",
+                  "tooltip": null,
+                  "trail": "",
+                  "underline": false
+                }
+              ]
+            },
+            {
+              "anchor": "",
+              "anchor_fallback": "",
+              "depth": 0,
+              "kind": "paragraph",
+              "level": 0,
+              "number": "",
+              "path": "",
+              "spans": [
+                {
+                  "background": null,
+                  "bold": false,
+                  "classes": "",
+                  "code": false,
+                  "direction": "",
+                  "explanation": "",
+                  "foreground": null,
+                  "italic": false,
+                  "kind": "line_break",
+                  "language": "",
+                  "role": "normal",
+                  "small": false,
+                  "strike": false,
+                  "subscript": false,
+                  "superscript": false,
+                  "target": "",
+                  "text": "\n",
+                  "tooltip": null,
+                  "trail": "",
+                  "underline": false
+                }
+              ]
+            }
+          ],
+          "heading_content_destination": "toc",
+          "level": 2,
+          "title": "ኣምሓረኛ  (am)"
+        }
+      ],
+      "title": "እንሰሳ"
+    },
+    "key": "እንሰሳ",
+    "kind": "language",
+    "language": "ኣምሓርኛ",
+    "member": "languages/a2ea977e7dde17179df7d685a6691e6b3ef1cd947570b5c437784d16356b3ef4.wikblb.xz",
+    "offset": 10116,
+    "ordinal": 16,
+    "sha256": "64b07913a34641de576bf883d72389d4ec3af7697fe92959beba2b4f4ea6b247"
+  }
+]

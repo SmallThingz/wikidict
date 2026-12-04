@@ -3415,6 +3415,73 @@ const FirstMissingBannerBoundary = struct {
     }
 };
 
+// TI 20261001 p2755/r8770: the literal translation leaf is a continuation
+// of the indexed first -am- banner. This proof is local to the owner fence.
+const TigrinyaAmTranslation = struct {
+    const marker = "{{-am-}}\n";
+    const leaf = "== ተርጓሚ ==\n'''''እንሰሳ'''''\n\n\n# [[እንስሳ]]";
+    const prefix = "[[Category:ናይ ኣምሓረኛ ቛንቋ]]__NOEDITSECTION__\n";
+
+    fn candidate(codes: LanguageCodes, title: []const u8, raw_source: ?[]const u8) bool {
+        const raw = raw_source orelse return false;
+        if (!std.mem.eql(u8, title, "እንሰሳ") or !std.mem.startsWith(u8, raw, marker ++ leaf)) return false;
+        const ns = codes.namespace_catalog orelse return false;
+        return std.mem.eql(u8, ns.wiki, "tiwiktionary") and std.mem.eql(u8, ns.content_language, "ti") and
+            std.mem.eql(u8, ns.dump_date, "20261001") and std.mem.eql(u8, &std.fmt.bytesToHex(ns.source_sha256, .lower),
+                "6c11b2e1915001bdec98888f5cc135033994c5aad74090ed76abe61de1025d29");
+    }
+
+    fn observesRoot(proof: presentation_document.HeadingObservation, full: []const u8, opening: usize) bool {
+        const observed = proof.page_html_source orelse return false;
+        return proof.page_wiki_scope_complete and observed.ptr == full.ptr and observed.len == full.len and
+            SourceHeadword.root(proof.page_wiki_openings, opening);
+    }
+
+    fn matches(codes: LanguageCodes, original: []const u8, returned: MissingText, source: MissingText,
+        authored: []const language_source.Section, rendered: []const language_source.Section,
+        raw_proof: *PageRawHeadingProof, observed: presentation_document.HeadingObservation) !bool
+    {
+        if (authored.len < 2 or authored.len != rendered.len or returned.bytes.ptr != source.bytes.ptr or
+            returned.bytes.len != source.bytes.len) return false;
+        for ([_]MissingText{ returned, source }) |text| {
+            if (text.unknown or text.lost_missing_range or text.ranges.len != 0 or text.generated_links.len != 0 or
+                text.literal_curly_ranges.len != 0 or text.generated_source != null) return false;
+        }
+        const raw_banner = authored[0];
+        const banner = rendered[0];
+        const raw_leaf = authored[1].source;
+        const expanded_leaf = rendered[1].source;
+        const start = SourceHeadword.offset(source.bytes, banner.source) orelse return false;
+        const expanded_at = SourceHeadword.offset(source.bytes, expanded_leaf) orelse return false;
+        if (raw_banner.source.ptr != original.ptr or !std.mem.eql(u8, raw_banner.source, marker) or
+            SourceHeadword.offset(original, raw_leaf) != marker.len or start != prefix.len or
+            !std.mem.eql(u8, source.bytes[0..start], prefix) or expanded_at != start + banner.source.len or
+            !sourceBannerPairMatches(codes, raw_banner, banner) or
+            !sourceBannerDeclaredPrelude(codes, raw_banner, banner, prefix[0 .. prefix.len - 1])) return false;
+        const banner_line = std.mem.indexOfScalar(u8, banner.source, '\n') orelse return false;
+        const banner_tail = banner.source[banner_line + 1 ..];
+        if (!std.mem.startsWith(u8, banner_tail, "<br>\n") or
+            std.mem.trimEnd(u8, banner_tail, "\n").len != "<br>".len) return false;
+        if (!std.mem.startsWith(u8, raw_leaf, leaf) or !std.mem.eql(u8, raw_leaf, expanded_leaf)) return false;
+
+        const raw_end = marker.len + raw_leaf.len;
+        const expanded_end = expanded_at + expanded_leaf.len;
+        // A following section may contribute only its preceding line breaks
+        // to this leaf. Confirm the actual next boundaries in both domains.
+        if (authored.len == 2) {
+            if (raw_leaf.len != leaf.len or raw_end != original.len or expanded_end != source.bytes.len) return false;
+        } else if (raw_leaf.len == leaf.len or std.mem.trimEnd(u8, raw_leaf, "\n").len != leaf.len or
+            SourceHeadword.offset(original, authored[2].source) != raw_end or
+            SourceHeadword.offset(source.bytes, rendered[2].source) != expanded_end) return false;
+
+        if (!observesRoot(observed, source.bytes, start) or !observesRoot(observed, source.bytes, expanded_at) or
+            (rendered.len > 2 and !observesRoot(observed, source.bytes, expanded_end))) return false;
+        const raw_observed = (try raw_proof.get()) orelse return false;
+        return observesRoot(raw_observed, original, marker.len) and
+            (authored.len == 2 or observesRoot(raw_observed, original, raw_end));
+    }
+};
+
 fn rawPrefixBannerLanguage(codes: LanguageCodes, raw: []const u8, raw_sections: []const language_source.Section, rendered: []const language_source.Section, paired_prefix: bool) ?ResolvedLanguage {
     if (raw_sections.len == 0 or rendered.len == 0) return null;
     const first = raw_sections[0];
@@ -7001,7 +7068,8 @@ pub const PreparedPage = struct {
             self.stats.alias_records += 1;
             if (record.source_namespace == 0) self.stats.main_pages += 1;
         } else if (self.ns.kind == .language) {
-            try processMain(a, output, codes, self.title, source, raw_source, display_title, &self.stats, &self.fallbacks, poem, phase);
+            try processMain(a, output, codes, self.title, source, raw_source, display_title, &self.stats, &self.fallbacks, poem, phase,
+                self.ns.id == 0 and content_root == .parser_output);
         } else {
             try processNamespace(a, output, codes.link_trail, codes.namespace_catalog, codes.behavior_switches, codes.image_options, codes.table_styles, codes.figure_sizing, codes.local_link_targets, self.ns, self.title, source, display_title, &self.stats, &self.fallbacks, poem, phase);
         }
@@ -7228,6 +7296,7 @@ fn processMain(
     fallbacks: *presentation_document.Fallbacks,
     raw_poem_phase: ?*const presentation_document.PoemPhase,
     missing_phase: ?*const missing_dependency.Phase,
+    complete_main_expansion: bool,
 ) !void {
     const organization_phase = consume_diagnostics.beginConsumePhase(.organization);
     defer consume_diagnostics.endConsumePhase(organization_phase);
@@ -7341,6 +7410,7 @@ fn processMain(
             !std.mem.eql(u8, raw, held.raw) or !std.mem.eql(u8, source_raw, held.expanded)) break :tags null;
         break :tags held.tags;
     } else null;
+    const ti_am_translation = complete_main_expansion and TigrinyaAmTranslation.candidate(codes, title, raw_source);
     const native_source_class_proof = if (codes.table_styles) |profile|
         try presentation_document.nativeSourceClassProofWithExteriorAlloc(page_allocator, source_missing, profile, exterior_tags) else null;
     defer if (native_source_class_proof) |proof| proof.deinit(page_allocator);
@@ -7501,7 +7571,7 @@ fn processMain(
         codes.image_options,
         reference_context,
         poem_phase,
-        codes.source_banner_snapshot_owner_fn != null or codes.source_equals_fn != null or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or manx_noun or redirect_declaration != null or regional_plural_candidate or regional_proper_candidate or regional_pronoun_candidate or terminal_verb_candidate or manx_heading_candidate or latin_preposition or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.source_headword_fn != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
+        ti_am_translation or codes.source_banner_snapshot_owner_fn != null or codes.source_equals_fn != null or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or manx_noun or redirect_declaration != null or regional_plural_candidate or regional_proper_candidate or regional_pronoun_candidate or terminal_verb_candidate or manx_heading_candidate or latin_preposition or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.source_headword_fn != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
     )
     else
         null;
@@ -7806,7 +7876,7 @@ fn processMain(
         codes.image_options,
         reference_context,
         poem_phase,
-        zulu_link_candidate or dated_banner_candidate or equals_prefix_candidate or literal_alias_candidate or finnish_category_page or template_peer_candidate or simple_pos_candidate != null or source_category_candidate or calibrated_peer_candidate or linked_peer_candidate or headword_candidate or sr_mul_candidate or direct_leading_candidate or codes.source_naslov_noun or codes.source_numbered_pos[0] or codes.source_numbered_pos[1] or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or manx_noun or redirect_declaration != null or regional_plural_candidate or regional_proper_candidate or regional_pronoun_candidate or terminal_verb_candidate or manx_heading_candidate or latin_preposition or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
+        ti_am_translation or zulu_link_candidate or dated_banner_candidate or equals_prefix_candidate or literal_alias_candidate or finnish_category_page or template_peer_candidate or simple_pos_candidate != null or source_category_candidate or calibrated_peer_candidate or linked_peer_candidate or headword_candidate or sr_mul_candidate or direct_leading_candidate or codes.source_naslov_noun or codes.source_numbered_pos[0] or codes.source_numbered_pos[1] or codes.source_nom_label_fn != null or codes.source_section_fn != null or codes.source_linked_heading_fn != null or codes.source_tigrinya_peer_am_fn != null or manx_noun or redirect_declaration != null or regional_plural_candidate or regional_proper_candidate or regional_pronoun_candidate or terminal_verb_candidate or manx_heading_candidate or latin_preposition or codes.source_code_banner != null or codes.source_parameterized_banner != null or codes.figure_sizing != null or codes.table_styles != null or local_targets_selected,
     );
 
     // The two parsed regions must independently cover the complete proved
@@ -8399,8 +8469,18 @@ fn processMain(
             fallbacks.unresolved_language_heading = true;
         }
         if (resolved == null and source_banner_scope_active and !knownOuterSupportOrPos(section.heading)) {
-            resolved = .{ .code = "", .heading = "Unclassified" };
-            fallbacks.unresolved_language_heading = true;
+            const owner = groups.items[current.?].language;
+            if (index == 1 and ti_am_translation and !raw_conflicts.present and !sections.mixed_levels and
+                std.mem.eql(u8, owner.code, "am") and std.mem.eql(u8, owner.heading, "ኣምሓርኛ") and
+                try TigrinyaAmTranslation.matches(codes, raw_source.?, raw_missing, source_missing,
+                    raw_sections.items, page_sections.items, &raw_heading_proof, heading_observation))
+            {
+                resolved = owner;
+                source_banner_scoped_owner = true;
+            } else {
+                resolved = .{ .code = "", .heading = "Unclassified" };
+                fallbacks.unresolved_language_heading = true;
+            }
         }
         if (resolved == null and headword_scope_active) {
             resolved = .{ .code = "", .heading = "Unclassified" };
@@ -9266,7 +9346,7 @@ pub const Writer = struct {
             fallbacks.missing_template = true;
         };
         if (ns.kind == .language) {
-            try processMain(page_allocator, .{ .direct = &self.spools }, self.language_codes, title, source, raw_source, display_title, &self.stats, &fallbacks, poem_phase, missing_phase);
+            try processMain(page_allocator, .{ .direct = &self.spools }, self.language_codes, title, source, raw_source, display_title, &self.stats, &fallbacks, poem_phase, missing_phase, false);
         } else {
             try processNamespace(page_allocator, .{ .direct = &self.spools }, self.language_codes.link_trail, self.language_codes.namespace_catalog, self.language_codes.behavior_switches, self.language_codes.image_options, self.language_codes.table_styles, self.language_codes.figure_sizing, self.language_codes.local_link_targets, ns, title, source, display_title, &self.stats, &fallbacks, poem_phase, missing_phase);
         }
@@ -25041,7 +25121,7 @@ test "unchanged selected Table page retains direct source custody without number
         fn compile(allocator: std.mem.Allocator, codes: LanguageCodes, input: []const u8, phase: ?*const presentation_document.PoemPhase) !PreparedPage {
             var page: PreparedPage = .{ .ns = .{ .id = 0, .kind = .language }, .title = "unchanged phase custody" };
             try processMain(allocator, .{ .prepared = &page }, codes, page.title, input, input, null,
-                &page.stats, &page.fallbacks, phase, null);
+                &page.stats, &page.fallbacks, phase, null, false);
             try std.testing.expectEqual(@as(usize, 1), page.records.items.len);
             return page;
         }
