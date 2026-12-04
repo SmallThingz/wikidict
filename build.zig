@@ -209,6 +209,7 @@ pub fn build(b: *std.Build) void {
     const prepare_captured_writer = b.step("prepare-captured-writer", "Prepare the existing blob tool for authenticated retained-page diagnostics");
     const prepare_blob_tools = b.step("prepare-blob-tools", "Prepare native blob build, merge and verification tools");
     const prepare_blob_verify = b.step("prepare-blob-verify", "Prepare only the existing native blob verification tool");
+    const prepare_blob_merge = b.step("prepare-blob-merge", "Prepare only the existing native blob merge tool");
     for ([_]*std.Build.Step.Compile{ blob_build_exe, blob_merge_exe, blob_verify_exe }) |artifact| {
         // InstallArtifact snapshots PDB production before the late Writer clone.
         const install = b.addInstallArtifact(artifact, .{
@@ -234,6 +235,7 @@ pub fn build(b: *std.Build) void {
             if (writer_cache_provenance) prepare_blob_tools.dependOn(&report.step);
         }
         if (artifact == blob_verify_exe) prepare_blob_verify.dependOn(&install.step);
+        if (artifact == blob_merge_exe) prepare_blob_merge.dependOn(&install.step);
     }
 
     const llvm_obj = b.addObject(.{
