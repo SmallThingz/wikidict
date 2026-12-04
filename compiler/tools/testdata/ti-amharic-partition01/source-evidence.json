@@ -1,0 +1,107 @@
+{
+  "archive": {
+    "bytes": 3086671,
+    "manifest": {
+      "bytes": 363799,
+      "path": "/workspace/wikidict/recovery-local/ti965-acceptance01/manifest.json",
+      "sha256": "21e1d0fdb1bfd46f23775e9e7c011c65c9cb8d880fd07eae3185097ff8cd1435"
+    },
+    "path": "/workspace/wikidict/recovery-local/ti965-acceptance01/evidence.tar.gz",
+    "sha256": "7b04c31654e774b2f122285c6b28b4c4ae47373b3d7e90657306b3bbc52b0b4b"
+  },
+  "files": {
+    "am-provider.wikitext": {
+      "bytes": 368,
+      "origin": {
+        "decoded_wikitext": {
+          "bytes": 368,
+          "sha256": "c82e685c1b7f0411ce434c17d8d6c18337a61e7568147e24a06f1b9672acaedd",
+          "text": "<includeonly>[[Category:ናይ ኣምሓረኛ ቛንቋ]]</includeonly>__NOEDITSECTION__\n==<div id=\"toc\" class=\"toccolours\" ><big><big><big> ኣምሓረኛ <small><small><small>'''</small></small></small> (am) </big></big></big></div>==\n<br><noinclude>\n<!--[[Category:Language templates]] Please translate \"language templates\" and remove this warning-->\n</noinclude>"
+        },
+        "decompressed_xml_page_offset": 1015747,
+        "index": {
+          "byte_offset": 86008,
+          "bytes": 131,
+          "line": "1016245\t518\tሞደል:-am-\t\t2545\t5861\t2009-07-01T13:07:01Z\t81.38.38.140\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t368",
+          "line_1based": 674,
+          "row_ordinal_0based": 673,
+          "sha256": "f24e8418360e8e13a2eb2f7a44d006a9a9c2057394d7adcbe0f2d0163cfa2040"
+        },
+        "namespace": 10,
+        "namespace_disposition": "indexed compile-only source witness",
+        "original_title": "ሞደል:-am-",
+        "page_id": 2545,
+        "revision_id": 5861,
+        "revision_timestamp": "2009-07-01T13:07:01Z",
+        "xml_escaped_wikitext": {
+          "bytes": 518,
+          "decompressed_xml_byte_offset": 1016245,
+          "sha256": "4b093e7480a7fb64a8d4c94accd59b91fad1b6d6a2a9272aa9235e03a68a0570"
+        }
+      },
+      "sha256": "c82e685c1b7f0411ce434c17d8d6c18337a61e7568147e24a06f1b9672acaedd"
+    },
+    "current-two-frames.json": {
+      "bytes": 7755,
+      "origin": {
+        "capture": "retained normal WebDATA decode; no new product run",
+        "triage_sha256": "aa70d789ac8199d68c21cf81ee065958fcc4d98caa2afa257bdf0f4c70da265d"
+      },
+      "sha256": "343c394aea4a6f249f78fc354e5c97cca942214cf87ae9d0bbd7a6ebb41439f2"
+    },
+    "language-registry.tsv": {
+      "bytes": 169327,
+      "origin": {
+        "archive_member": "source/auxiliary/language-registry.tsv",
+        "sha256": "7a6c9b8f7158ace1340c4f92f4b7f51bd3bcf6f145dc28712fb9f9e9dad81295"
+      },
+      "sha256": "7a6c9b8f7158ace1340c4f92f4b7f51bd3bcf6f145dc28712fb9f9e9dad81295"
+    },
+    "namespace-registry.tsv": {
+      "bytes": 2404,
+      "origin": {
+        "archive_member": "source/namespace-registry.tsv",
+        "sha256": "6c11b2e1915001bdec98888f5cc135033994c5aad74090ed76abe61de1025d29"
+      },
+      "sha256": "6c11b2e1915001bdec98888f5cc135033994c5aad74090ed76abe61de1025d29"
+    },
+    "raw.wikitext": {
+      "bytes": 71,
+      "origin": {
+        "decoded_wikitext": {
+          "bytes": 71,
+          "sha256": "d011fe3997ca7686801752dd94fa2fc482aaa347a55f7befe043762eef72292c",
+          "text": "{{-am-}}\n== ተርጓሚ ==\n'''''እንሰሳ'''''\n\n\n# [[እንስሳ]]"
+        },
+        "decompressed_xml_page_offset": 1220544,
+        "index": {
+          "byte_offset": 104405,
+          "bytes": 121,
+          "line": "1221101\t71\tእንሰሳ\t\t2755\t8770\t2017-04-24T19:18:16Z\tJAnDbot\twikitext\t0\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t71",
+          "line_1based": 823,
+          "row_ordinal_0based": 822,
+          "sha256": "9b03ea005c313c1b6fdc95e0683d8cb928228f696e7d361bfd708dc623ab10bf"
+        },
+        "namespace": 0,
+        "namespace_disposition": "dispatched language page",
+        "original_title": "እንሰሳ",
+        "page_id": 2755,
+        "revision_id": 8770,
+        "revision_timestamp": "2017-04-24T19:18:16Z",
+        "xml_escaped_wikitext": {
+          "bytes": 71,
+          "decompressed_xml_byte_offset": 1221101,
+          "sha256": "d011fe3997ca7686801752dd94fa2fc482aaa347a55f7befe043762eef72292c"
+        }
+      },
+      "sha256": "d011fe3997ca7686801752dd94fa2fc482aaa347a55f7befe043762eef72292c"
+    }
+  },
+  "namespace": 0,
+  "native_branch_trace": "UNTRACED; current source trace/candidate only",
+  "original_partition": "one am banner frame plus one Unclassified full translation body",
+  "page": 2755,
+  "revision": 8770,
+  "schema": "wikidict.ti-amharic-partition-fixture.v1",
+  "title": "እንሰሳ"
+}

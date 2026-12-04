@@ -86885,3 +86885,428 @@ test "dated TI nested Vietnamese requires its own indexed article and conserves 
     try std.testing.expectEqualDeep(without.extra_reasons, with.extra_reasons);
 
 }
+
+const TiAmharicPartitionTest = struct {
+    const base = "testdata/ti-amharic-partition01/";
+    const raw = @embedFile(base ++ "raw.wikitext");
+    const provider = @embedFile(base ++ "am-provider.wikitext");
+    const article_index = @embedFile(base ++ "article-index-row.tsv");
+    const provider_index = @embedFile(base ++ "provider-index-row.tsv");
+    const am_frame = @embedFile(base ++ "current-am.dpr");
+    const unclassified_frame = @embedFile(base ++ "current-unclassified.dpr");
+    const B = encoder.blob_builder;
+    const C = encoder.presentation_codec;
+    const T = encoder.presentation_types;
+    const M = @import("missing_dependency");
+
+    fn hash(bytes: []const u8, expected: []const u8) !void {
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
+        try std.testing.expectEqualStrings(expected, &std.fmt.bytesToHex(digest, .lower));
+    }
+
+    fn install(a: std.mem.Allocator, dir: std.Io.Dir, root: []const u8, mode: enum { exact, absent, wrong }) !void {
+        const io = std.testing.io;
+        try dir.writeFile(io, .{ .sub_path = "manifest.jsonl", .data = "" });
+        try dir.writeFile(io, .{ .sub_path = "namespace-registry.tsv", .data = @embedFile(base ++ "namespace-registry.tsv") });
+        try dir.writeFile(io, .{ .sub_path = "language-registry.tsv", .data = @embedFile(base ++ "language-registry.tsv") });
+        try dir.writeFile(io, .{ .sub_path = "page-index.tsv", .data = if (mode == .absent) article_index else provider_index ++ article_index });
+        if (mode == .absent) return;
+
+        // Recreate the exact XML text window for the ordinary source loader.
+        // Both rows retain their original fields and use fixture-local ordinals.
+        const angles = try std.mem.replaceOwned(u8, a, provider, "<", "&lt;");
+        const tags = try std.mem.replaceOwned(u8, a, angles, ">", "&gt;");
+        const xml_text = try std.mem.replaceOwned(u8, a, tags, "\"", "&quot;");
+        try hash(xml_text, "4b093e7480a7fb64a8d4c94accd59b91fad1b6d6a2a9272aa9235e03a68a0570");
+        const bytes = if (mode == .wrong)
+            try std.mem.replaceOwned(u8, a, xml_text, "warning", "message")
+        else xml_text;
+        var writer = try dump_source.TemplateSourceWriter.init(io, a, root);
+        defer writer.deinit();
+        try writer.append(0, 2545, 5861, bytes);
+        try writer.finish(try std.fs.path.join(a, &.{ root, "page-index.tsv" }));
+    }
+
+    const Provider = struct {
+        ns: *const namespace_registry.Registry,
+        bytes: []const u8,
+        calls: usize = 0,
+
+        fn get(ctx: ?*anyopaque, _: std.mem.Allocator, title: []const u8) anyerror!?[]const u8 {
+            const self: *@This() = @ptrCast(@alignCast(ctx orelse return error.MissingTiAmharicProvider));
+            const name = self.ns.ofTitle(title);
+            if (name.id != 10 or !std.mem.eql(u8, name.text, "-am-")) return null;
+            self.calls += 1;
+            return self.bytes;
+        }
+
+        fn exists(ctx: ?*anyopaque, title: []const u8) anyerror!bool {
+            return (try get(ctx, std.heap.page_allocator, title)) != null;
+        }
+    };
+
+    const Checkpoint = enum {
+        primary, peer_en, peer_unclassified, unknown_root_en, unknown_root_unclassified,
+        literal_english, unknown_root_literal_english,
+        refusal, catalog_absent, catalog_wrong,
+    };
+
+    fn diagnosticDigest(bytes: []const u8) [64]u8 {
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
+        return std.fmt.bytesToHex(digest, .lower);
+    }
+
+    fn traceRecord(a: std.mem.Allocator, checkpoint: Checkpoint, index: usize, item: B.PreparedPage.Record) void {
+        const stage = @tagName(checkpoint);
+        std.debug.print("TI Am diag record stage={s} index={d} code='{s}' key='{s}' title='{s}' kind={s} bytes={d} sha256={s}\n", .{
+            stage, index, item.language_code, item.key, item.title, @tagName(item.kind), item.payload.len,
+            &diagnosticDigest(item.payload),
+        });
+        var hex: [256]u8 = undefined;
+        var offset: usize = 0;
+        while (offset < item.payload.len) {
+            const chunk = item.payload[offset..][0..@min(item.payload.len - offset, hex.len / 2)];
+            for (chunk, 0..) |byte, i| hex[i * 2 ..][0..2].* = std.fmt.bytesToHex([1]u8{byte}, .lower);
+            std.debug.print("TI Am diag wire stage={s} index={d} offset={d} hex={s}\n", .{ stage, index, offset, hex[0 .. chunk.len * 2] });
+            offset += chunk.len;
+        }
+
+        var arena = std.heap.ArenaAllocator.init(a);
+        defer arena.deinit();
+        const decoded = C.decodeAlloc(arena.allocator(), item.payload, item.title, item.kind,
+            .{ .heading = item.key, .code = item.language_code }) catch |err| {
+            std.debug.print("TI Am diag decode stage={s} index={d} error={s}\n", .{ stage, index, @errorName(err) });
+            return;
+        };
+        const entry = decoded.entry;
+        const layout = entry.organization;
+        std.debug.print("TI Am diag decoded stage={s} index={d} version='{s}' features={?d} sections={d} lexemes={d} other_sections={d}\n", .{
+            stage, index, entry.presentation_version orelse "", entry.presentation_features,
+            entry.sections.len, layout.lexemes.len, layout.other_sections.len,
+        });
+        for (entry.sections, 0..) |section, at| {
+            std.debug.print("TI Am diag section at={d} level={d} title='{s}' anchor='{s}' blocks={d}\n", .{
+                at, section.level, section.title, section.anchor, section.blocks.len,
+            });
+        }
+        for (layout.lexemes, 0..) |lexeme, at| std.debug.print("TI Am diag lexeme at={d} kind='{s}' section={d} etymology={?d} definitions={d}\n", .{
+            at, lexeme.kind, lexeme.section, lexeme.etymology, lexeme.definitions.len,
+        });
+        for (layout.other_sections, 0..) |section, at| std.debug.print("TI Am diag other_section at={d} section={d}\n", .{ at, section });
+    }
+
+    fn compilePage(checkpoint: Checkpoint, a: std.mem.Allocator, codes: B.LanguageCodes, title: []const u8, ns: u32,
+        original: []const u8, expanded: []const u8, metadata: ?[]const u8, root: encoder.presentation_compile.ContentRoot,
+    ) !B.PreparedPage {
+        const stage = @tagName(checkpoint);
+        std.debug.print("TI Am diag compilePage stage={s} title='{s}' ns={d} root={s} raw_bytes={d} raw_sha256={s} expanded_bytes={d} expanded_sha256={s} missing_metadata={} metadata_bytes={d}\n", .{
+            stage, title, ns, @tagName(root), original.len, &diagnosticDigest(original), expanded.len,
+            &diagnosticDigest(expanded), metadata != null, if (metadata) |bytes| bytes.len else 0,
+        });
+        std.debug.print("TI Am diag raw begin\n{s}\nTI Am diag raw end\nTI Am diag expanded begin\n{s}\nTI Am diag expanded end\n", .{ original, expanded });
+        if (metadata) |bytes| std.debug.print("TI Am diag missing_metadata sha256={s} bytes={s}\n", .{ &diagnosticDigest(bytes), bytes });
+        var page: B.PreparedPage = .{ .ns = .{ .id = ns, .kind = .language }, .title = title };
+        try page.compileWithPhasesAndRoot(a, codes, expanded, original, null, null, metadata, null, root);
+        std.debug.print("TI Am diag prepared records stage={s} count={d} unresolved_heading={} missing_heading={} missing_template={}\n", .{
+            stage, page.records.items.len, page.fallbacks.unresolved_language_heading,
+            page.fallbacks.missing_language_heading, page.fallbacks.missing_template,
+        });
+        for (page.records.items, 0..) |item, index| traceRecord(a, checkpoint, index, item);
+        return page;
+    }
+
+    fn record(checkpoint: Checkpoint, page: B.PreparedPage, code: []const u8) !B.PreparedPage.Record {
+        std.debug.print("TI Am diag lookup stage={s} requested_code='{s}' count={d}\n", .{ @tagName(checkpoint), code, page.records.items.len });
+        var result: ?B.PreparedPage.Record = null;
+        for (page.records.items) |item| {
+            if (!std.mem.eql(u8, item.language_code, code)) continue;
+            try std.testing.expect(result == null);
+            result = item;
+        }
+        std.debug.print("TI Am diag lookup stage={s} requested_code='{s}' found={}\n", .{ @tagName(checkpoint), code, result != null });
+        return result orelse error.MissingTiAmharicPartitionRecord;
+    }
+
+    fn expectedJoin(a: std.mem.Allocator, title: []const u8) ![]const u8 {
+        try hash(am_frame, "64b07913a34641de576bf883d72389d4ec3af7697fe92959beba2b4f4ea6b247");
+        try hash(unclassified_frame, "12f46394820221817d607a0d6c9bc41fe031e37eb95c75223c18230b19294ae9");
+        var am = try C.decodeAlloc(a, am_frame, title, .language, .{ .heading = "ኣምሓርኛ", .code = "am" });
+        const unclassified = try C.decodeAlloc(a, unclassified_frame, title, .language, .{ .heading = "Unclassified", .code = "" });
+        try std.testing.expectEqualSlices(u8, am_frame, try C.encodeAlloc(a, am));
+        try std.testing.expectEqualSlices(u8, unclassified_frame, try C.encodeAlloc(a, unclassified));
+
+        try std.testing.expectEqual(@as(usize, 1), am.entry.sections.len);
+        try std.testing.expectEqual(@as(usize, 1), unclassified.entry.sections.len);
+        try std.testing.expectEqualStrings("ተርጓሚ", unclassified.entry.sections[0].title);
+        try std.testing.expectEqualSlices(usize, &.{0}, am.entry.organization.other_sections);
+        try std.testing.expectEqualSlices(usize, &.{0}, unclassified.entry.organization.other_sections);
+        // Check the entire moved record's envelope has no additional data to merge.
+        const only_leaf: T.Stored = .{ .entry = .{
+            .title = title, .kind = .language, .language = "Unclassified",
+            .sections = unclassified.entry.sections, .organization = .{ .other_sections = &.{0} },
+        } };
+        try std.testing.expectEqualSlices(u8, unclassified_frame, try C.encodeAlloc(a, only_leaf));
+        // Preserve every field of both sections and the Amharic envelope.
+        // Only the moved section's index in the retained layout changes.
+        am.entry.sections = &.{ am.entry.sections[0], unclassified.entry.sections[0] };
+        am.entry.organization.other_sections = &.{ 0, 1 };
+        return C.encodeAlloc(a, am);
+    }
+
+    fn expectRefused(checkpoint: Checkpoint, a: std.mem.Allocator, page: B.PreparedPage) !void {
+        try std.testing.expect(page.fallbacks.unresolved_language_heading or page.fallbacks.missing_language_heading);
+        _ = try record(checkpoint, page, "");
+        for (page.records.items) |item| {
+            if (!std.mem.eql(u8, item.language_code, "am")) continue;
+            const decoded = try ManxPreparedPageTest.stored(a, item);
+            try std.testing.expectEqual(@as(usize, 1), decoded.entry.sections.len);
+            try std.testing.expectEqualStrings("ኣምሓረኛ  (am)", decoded.entry.sections[0].title);
+        }
+    }
+};
+
+test "normal TI Amharic p2755 keeps the complete translation section under its indexed owner" {
+    const F = TiAmharicPartitionTest;
+    const io = std.testing.io;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try F.install(a, tmp.dir, root, .exact);
+
+    var ns = try namespace_registry.Registry.load(io, a, root);
+    defer ns.deinit();
+    var registry = try loadLanguageRegistry(io, a, root, &ns);
+    defer registry.deinit();
+    const codes = languageCodes(&registry, &ns);
+    const preferred_en = "እንግሊዝኛ";
+    const resolved_en = registry.resolve(preferred_en) orelse return error.MissingTiAmharicPartitionRecord;
+    try std.testing.expectEqualStrings("en", resolved_en.code);
+    try std.testing.expect(registry.resolve("ተርጓሚ") == null);
+    try std.testing.expect(!registry.isLanguageBoundary("ተርጓሚ"));
+    const proof = (registry.source_banners.get("am") orelse return error.MissingTiAmharicProvider) orelse
+        return error.MissingTiAmharicProvider;
+    const prefix = proof.emitted_prefix orelse return error.MissingTiAmharicPrefix;
+    const before_heading = try std.mem.concat(a, u8, &.{ prefix.category, prefix.suffix });
+    try std.testing.expect(registry.matchesSourceLanguageBannerPrefix("am", proof.heading, 2, before_heading));
+
+    var indexed = (try dump_source.TemplateSource.open(io, a, root, F.provider_index ++ F.article_index)) orelse
+        return error.MissingTiAmharicProvider;
+    defer indexed.deinit();
+    const escaped = (try indexed.lookup(0, 2545, 5861)) orelse return error.MissingTiAmharicProvider;
+    const decoded = try xml_decode.decodeSinglePassAlloc(a, escaped);
+    try std.testing.expectEqualStrings(F.provider, decoded);
+    try F.hash(decoded, "c82e685c1b7f0411ce434c17d8d6c18337a61e7568147e24a06f1b9672acaedd");
+    try F.hash(F.raw, "d011fe3997ca7686801752dd94fa2fc482aaa347a55f7befe043762eef72292c");
+    const article = try dump_source.parsePageIndexLine(.raw_xml, std.mem.trimEnd(u8, F.article_index, "\n"));
+    try std.testing.expectEqual(@as(u64, 2755), article.page_id);
+    try std.testing.expectEqual(@as(u64, 8770), article.revision_id);
+    try std.testing.expectEqual(@as(u32, 0), article.ns);
+
+    // The maintained runtime expands the complete genuine raw page. This
+    // fixture-local component route supplies provider data from the indexed
+    // sidecar. The two DPR payloads are the sealed TI0501 publication frames.
+    const rt = @import("zig_runtime");
+    var runtime = try rt.Context.init(a, 24);
+    defer runtime.deinit();
+    runtime.namespace_catalog = &ns;
+    try rt.bindGlobalTable(&runtime, null, 0);
+    try @import("zig_stdlib").install(&runtime);
+    var provider: F.Provider = .{ .ns = &ns, .bytes = decoded };
+    var expander: @import("fj_wikitext").Expander = .{
+        .runtime = &runtime, .env_slot = 0, .string_slot = 18, .mw_slot = 23,
+        .provider = .{ .ctx = &provider, .get = F.Provider.get, .exists = F.Provider.exists },
+    };
+    const expanded = try expander.expandStoredFragment(article.title, F.raw, 1493061496, .{
+        .namespace = 0,
+        .metadata = .{
+            .page_id = article.page_id, .revision_id = article.revision_id, .revision_timestamp = article.revision_timestamp,
+            .revision_user = article.revision_user, .content_model = article.content_model,
+        },
+    });
+    try std.testing.expect(provider.calls != 0);
+    try std.testing.expect(!expander.unsupported_parser_function);
+    try std.testing.expect(expander.display_title == null and expander.poem_metadata == null);
+    const metadata = expander.missing_dependency_metadata;
+    const expected = try F.expectedJoin(a, article.title);
+    const page = try F.compilePage(.primary, a, codes, article.title, article.ns, F.raw, expanded, metadata, .parser_output);
+    try std.testing.expectEqual(@as(usize, 1), page.records.items.len);
+    const am = try F.record(.primary, page, "am");
+    try std.testing.expectEqualStrings(article.title, am.title);
+    try std.testing.expectEqualStrings("ኣምሓርኛ", am.key);
+    try std.testing.expect(am.kind == .language);
+    try std.testing.expect(!page.fallbacks.unresolved_language_heading and !page.fallbacks.missing_language_heading);
+    try std.testing.expect(!page.fallbacks.missing_template);
+    try std.testing.expectEqualSlices(u8, expected, am.payload);
+    _ = try ManxPreparedPageTest.stored(a, am);
+
+    {
+        std.debug.print("TI Am diag catalog publish stage=primary\n", .{});
+        const output = try std.fs.path.join(a, &.{ root, "blobs" });
+        var writer = try F.B.Writer.init(io, a, output);
+        defer writer.deinit();
+        writer.language_codes = codes;
+        writer.stats.pages_seen = 1;
+        try writer.commitPreparedPrefix(a, &page);
+        try writer.finishPrepared(a, &page);
+        const stats = try writer.finish(codes);
+        try std.testing.expectEqual(@as(usize, 1), stats.main_pages);
+        try std.testing.expectEqual(@as(usize, 1), stats.language_records);
+        try std.testing.expectEqual(@as(usize, 1), stats.language_blobs);
+
+        const manifest_path = try std.fs.path.join(a, &.{ output, encoder.blob_catalog.manifest_filename });
+        const manifest = try std.Io.Dir.cwd().readFileAlloc(io, manifest_path, a, .limited(4096));
+        var routes = try encoder.blob_catalog.Iterator.init(manifest);
+        try std.testing.expectEqualStrings("ኣምሓርኛ", (try routes.next()).?.heading);
+        try std.testing.expect((try routes.next()) == null);
+        const unclassified_path = try F.B.languageBlobPathAlloc(a, output, "Unclassified");
+        try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().access(io, unclassified_path, .{}));
+
+        const blob_path = try F.B.languageBlobPathAlloc(a, output, "ኣምሓርኛ");
+        var file = try @import("blob_file_reader.zig").Window.init(io, blob_path);
+        defer file.deinit();
+        const bytes = try a.alloc(u8, file.size);
+        try file.readInto(0, bytes);
+        try file.checkIdentity();
+        const blob = try encoder.blob_format.inspect(bytes);
+        try std.testing.expect(blob.kind == .language);
+        const owner = try blob.languageMetadata();
+        try std.testing.expectEqualStrings("am", owner.code);
+        try std.testing.expectEqualStrings("ኣምሓርኛ", owner.heading);
+        var records = blob.iterator();
+        const emitted = (try records.next()).?;
+        try std.testing.expectEqualStrings(article.title, emitted.title);
+        try std.testing.expectEqualSlices(u8, expected, emitted.payload);
+        const stored = try F.C.decodeAlloc(a, emitted.payload, emitted.title, .language, owner);
+        try std.testing.expectEqualSlices(u8, emitted.payload, try F.C.encodeAlloc(a, stored));
+        try std.testing.expect((try records.next()) == null);
+
+        const fallback_path = try std.fs.path.join(a, &.{ output, "fallback-pages.jsonl" });
+        const fallback_report = try std.Io.Dir.cwd().readFileAlloc(io, fallback_path, a, .limited(4096));
+        try std.testing.expectEqual(@as(usize, 0), stats.fallback_pages);
+        try std.testing.expectEqualStrings("", fallback_report);
+    }
+
+    for ([_]struct {
+        suffix: []const u8,
+        owner: []const u8,
+        expected_heading: []const u8 = "",
+        peer_stage: F.Checkpoint,
+        unknown_stage: F.Checkpoint,
+    }{
+        .{ .suffix = "\n\n== English ==\n# [[foreign control]]", .owner = "", .expected_heading = "English", .peer_stage = .literal_english, .unknown_stage = .unknown_root_literal_english },
+        .{ .suffix = "\n\n== " ++ preferred_en ++ " ==\n# [[foreign control]]", .owner = "en", .peer_stage = .peer_en, .unknown_stage = .unknown_root_en },
+        .{ .suffix = "\n\n== Boundary probe ==\n# [[unknown control]]", .owner = "", .expected_heading = "Boundary probe", .peer_stage = .peer_unclassified, .unknown_stage = .unknown_root_unclassified },
+    }) |control| {
+        const raw_peer = try std.mem.concat(a, u8, &.{ F.raw, control.suffix });
+        const output_peer = try std.mem.concat(a, u8, &.{ expanded, control.suffix });
+        const peer_stage = control.peer_stage;
+        const unknown_stage = control.unknown_stage;
+        const with_peer = try F.compilePage(peer_stage, a, codes, article.title, 0, raw_peer, output_peer, null, .parser_output);
+        try std.testing.expectEqual(@as(usize, 2), with_peer.records.items.len);
+        try std.testing.expectEqualSlices(u8, expected, (try F.record(peer_stage, with_peer, "am")).payload);
+        const peer = try F.record(peer_stage, with_peer, control.owner);
+        // Compare the public unknown-root route with the same complete inputs.
+        const unknown_root = try F.compilePage(unknown_stage, a, codes, article.title, 0, raw_peer, output_peer, null, .unknown);
+        if (control.owner.len != 0) {
+            try std.testing.expectEqualSlices(u8, (try F.record(unknown_stage, unknown_root, control.owner)).payload, peer.payload);
+        } else {
+            const unclassified = try F.record(unknown_stage, unknown_root, "");
+            try std.testing.expectEqualStrings("Unclassified", unclassified.key);
+            var projected = try ManxPreparedPageTest.stored(a, unclassified);
+            try std.testing.expectEqual(@as(usize, 2), projected.entry.sections.len);
+            try std.testing.expectEqualStrings("ተርጓሚ", projected.entry.sections[0].title);
+            try std.testing.expectEqualStrings(control.expected_heading, projected.entry.sections[1].title);
+            try std.testing.expectEqual(@as(usize, 0), projected.entry.organization.lexemes.len);
+            try std.testing.expectEqualSlices(usize, &.{ 0, 1 }, projected.entry.organization.other_sections);
+            // Keep the full decoded envelope and the complete last section.
+            projected.entry.sections = projected.entry.sections[1..];
+            projected.entry.organization.other_sections = &.{0};
+
+            try std.testing.expectEqualStrings(unclassified.key, peer.key);
+            try std.testing.expectEqualStrings(unclassified.title, peer.title);
+            try std.testing.expectEqual(unclassified.kind, peer.kind);
+            try std.testing.expectEqualSlices(u8, try F.C.encodeAlloc(a, projected), peer.payload);
+            const peer_body = try ManxPreparedPageTest.stored(a, peer);
+            try std.testing.expectEqual(@as(usize, 1), peer_body.entry.sections.len);
+            try std.testing.expectEqualStrings(control.expected_heading, peer_body.entry.sections[0].title);
+            try std.testing.expect(with_peer.fallbacks.unresolved_language_heading);
+            if (peer_stage == .literal_english) {
+                try std.testing.expectEqualStrings(article.title, peer.title);
+                try std.testing.expect(peer.kind == .language);
+                try std.testing.expectEqual(@as(usize, 156), peer.payload.len);
+                try F.hash(peer.payload, "764dd95c9b0dd8aab63706b9067b9068a8744d4fd7a307924776eb5faee925af");
+            }
+        }
+    }
+
+    const second = std.mem.indexOf(u8, expanded, "== ተርጓሚ ==") orelse return error.MissingTiAmharicLeaf;
+    const numbered = std.mem.indexOf(u8, expanded, "# [[እንስሳ]]") orelse return error.MissingTiAmharicLeaf;
+    const detached = try a.dupe(u8, expanded[second..]);
+    const copy = try a.dupe(u8, expanded);
+    const changed_header = try std.mem.replaceOwned(u8, a, expanded, "== ተርጓሚ ==", "== Boundary probe ==");
+    const changed_body = try std.mem.concat(a, u8, &.{ expanded, "." });
+    const changed_raw = try std.mem.concat(a, u8, &.{ F.raw, "." });
+    const changed_prefix = try std.mem.replaceOwned(u8, a, expanded, "ናይ ኣምሓረኛ ቛንቋ", "Other category");
+    const unknown = try F.M.encode(a, .{ .bytes = expanded, .unknown = true }, .{ .bytes = "" }, &.{});
+    var wrong_catalog = ns;
+    wrong_catalog.source_sha256[0] ^= 1;
+    var wrong_codes = codes;
+    wrong_codes.namespace_catalog = &wrong_catalog;
+    for ([_]struct {
+        original: []const u8 = F.raw,
+        output: []const u8,
+        title: []const u8 = "እንሰሳ",
+        ns: u32 = 0,
+        root: encoder.presentation_compile.ContentRoot = .parser_output,
+        metadata: ?[]const u8 = null,
+        language_codes: ?F.B.LanguageCodes = null,
+    }{
+        .{ .output = expanded, .title = "እንሰሳ control" },
+        .{ .output = expanded, .ns = 1 },
+        .{ .output = expanded, .language_codes = wrong_codes },
+        .{ .output = copy, .root = .unknown },
+        .{ .output = detached, .root = .unknown },
+        .{ .output = expanded[0..numbered] },
+        .{ .output = changed_header },
+        .{ .output = changed_body },
+        .{ .output = expanded, .original = changed_raw },
+        .{ .output = changed_prefix },
+        .{ .output = expanded, .metadata = unknown },
+        .{ .output = expanded, .original = F.raw["{{-am-}}\n".len..] },
+        .{ .output = expanded, .original = "{{-en-}}\n" ++ F.raw["{{-am-}}\n".len..] },
+    }, 0..) |bad, index| {
+        errdefer std.debug.print("TI Amharic refusal control {d}\n", .{index});
+        std.debug.print("TI Am diag refusal index={d}\n", .{index});
+        if (index == 10) {
+            if (F.compilePage(.refusal, a, bad.language_codes orelse codes, bad.title, bad.ns,
+                bad.original, bad.output, bad.metadata, bad.root)) |_| {
+                return error.ExpectedTiAmharicUnknownPhaseUncompiledPresentation;
+            } else |err| {
+                try std.testing.expectEqual(@as(anyerror, error.UncompiledPresentation), @as(anyerror, err));
+            }
+            continue;
+        }
+        try F.expectRefused(.refusal, a, try F.compilePage(.refusal, a, bad.language_codes orelse codes, bad.title, bad.ns,
+            bad.original, bad.output, bad.metadata, bad.root));
+    }
+
+    // Supply the same expanded bytes while the ordinary loader sees no
+    // provider or sees wrong bytes for the indexed provider revision.
+    for ([_]enum { absent, wrong }{ .absent, .wrong }) |mode| {
+        var alternate = std.testing.tmpDir(.{});
+        defer alternate.cleanup();
+        const alternate_root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{alternate.sub_path});
+        try F.install(a, alternate.dir, alternate_root, if (mode == .absent) .absent else .wrong);
+        var alternate_registry = try loadLanguageRegistry(io, a, alternate_root, &ns);
+        defer alternate_registry.deinit();
+        try std.testing.expect(!alternate_registry.matchesSourceLanguageBannerPrefix("am", proof.heading, 2, before_heading));
+        const stage: F.Checkpoint = if (mode == .absent) .catalog_absent else .catalog_wrong;
+        try F.expectRefused(stage, a, try F.compilePage(stage, a, languageCodes(&alternate_registry, &ns), article.title,
+            0, F.raw, expanded, metadata, .parser_output));
+    }
+}
