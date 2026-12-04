@@ -666,17 +666,24 @@ def sample_host_memory():
             if len(fields) != 2 or fields[1] != 'kB':
                 raise ValueError('Unexpected host memory units')
             memory[key] = int(fields[0]) * 1024
-    pressure = {}
-    for line in Path('/proc/pressure/memory').read_text().splitlines():
-        fields = line.split()
-        pressure[fields[0]] = dict(x.split('=', 1) for x in fields[1:])
+    try:
+        pressure_text = Path('/proc/pressure/memory').read_text()
+    except OSError:
+        # Some kernels and containers do not expose this advisory telemetry.
+        psi_some = psi_full = None
+    else:
+        pressure = {}
+        for line in pressure_text.splitlines():
+            fields = line.split()
+            pressure[fields[0]] = dict(x.split('=', 1) for x in fields[1:])
+        psi_some = float(pressure['some']['avg10'])
+        psi_full = float(pressure['full']['avg10'])
     backed_swap = min(memory['SwapFree'], _backed_swap_free_bytes())
     return dict(mem_total_bytes=memory['MemTotal'],
                 mem_available_bytes=memory['MemAvailable'],
                 swap_total_bytes=memory['SwapTotal'], swap_free_bytes=memory['SwapFree'],
                 backed_swap_free_bytes=backed_swap,
-                psi_some_avg10=float(pressure['some']['avg10']),
-                psi_full_avg10=float(pressure['full']['avg10']), observed_unix=time.time())
+                psi_some_avg10=psi_some, psi_full_avg10=psi_full, observed_unix=time.time())
 
 
 class HostMemoryObservation:
@@ -710,9 +717,10 @@ class HostMemoryObservation:
         backed = value.get('backed_swap_free_bytes', 0)
         if type(backed) is not int or not 0 <= backed <= value['swap_free_bytes']:
             raise ValueError('Invalid backed swap headroom')
-        for key in ('psi_some_avg10', 'psi_full_avg10'):
-            if not math.isfinite(value[key]) or not 0 <= value[key] <= 100:
-                raise ValueError('Invalid memory pressure sample: ' + key)
+        psi = (value['psi_some_avg10'], value['psi_full_avg10'])
+        if psi != (None, None) and any(type(avg10) not in (int, float) or not 0 <= avg10 <= 100
+                                      for avg10 in psi):
+            raise ValueError('Invalid memory pressure sample')
 
     def admission_reason(self, sample):
         self.validate_sample(sample)
@@ -731,7 +739,9 @@ class HostMemoryObservation:
             stop = self.admission_reason(current) if admission else None
             state.update(last_sample=current, last_check='admission' if admission else 'runtime')
             state['minimum_mem_available_bytes'] = min(state.get('minimum_mem_available_bytes', current['mem_available_bytes']), current['mem_available_bytes'])
-            state['maximum_full_psi_avg10'] = max(state.get('maximum_full_psi_avg10', current['psi_full_avg10']), current['psi_full_avg10'])
+            full_avg10 = current['psi_full_avg10']
+            if full_avg10 is not None:
+                state['maximum_full_psi_avg10'] = max(state.get('maximum_full_psi_avg10', full_avg10), full_avg10)
         except (OSError, ValueError, KeyError, IndexError, TypeError, OverflowError) as error:
             state.update(observation_error=str(error), last_check='admission' if admission else 'runtime')
             if admission:
