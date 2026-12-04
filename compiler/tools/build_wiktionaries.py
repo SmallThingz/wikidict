@@ -6769,6 +6769,91 @@ def require_initial_page_links_absent(expected, build_identity, auxiliary_snapsh
         raise ValueError('Initial page-link absence conflicts with sealed Provider')
 
 
+def initial_sealed_archive_stamps(workspace, selected_workspace, expected, build_identity, plan, result, identity, root, dump, arguments):
+    """Join the physical original archive to the closed logical extraction coordinates."""
+    import extraction_cache as cache
+
+    archive = build_identity.get('original_archive_input')
+    if (not isinstance(archive, dict) or set(archive) != {'marker', 'selection'}
+            or expected.get('original_archive_input') != archive):
+        raise ValueError('Initial sealed original archive differs from ordinary selection')
+    marker, selection = archive['marker'], archive['selection']
+    if (not isinstance(marker, dict) or not isinstance(marker.get('path'), str)
+            or not isinstance(selection, dict) or selection.get('version') != ORIGINAL_BZIP2_INPUT_VERSION):
+        raise ValueError('Initial sealed original archive requires a bridge marker')
+    marker_path = Path(marker['path'])
+    inputs = plan.get('inputs')
+    if (marker_path.name != '.complete.json' or str(marker_path) != marker['path']
+            or not isinstance(inputs, list)
+            or [ref for ref in inputs if isinstance(ref, dict) and ref.get('path') == marker['path']] != [marker]):
+        raise ValueError('Initial sealed original archive marker differs from closed preparation')
+    marker_stamp = _staged_path_stamp(marker_path)
+    if prepared_metadata(marker) != selection:
+        raise ValueError('Initial sealed original archive marker differs from ordinary selection')
+
+    wiki, date = expected.get('edition'), expected.get('date')
+    rows = build_identity.get('files')
+    if (not isinstance(wiki, str) or not re.fullmatch(r'[a-z0-9_]+wiktionary', wiki)
+            or not isinstance(date, str) or not re.fullmatch(r'[0-9]{8}', date)
+            or not isinstance(rows, list) or not rows
+            or any(not isinstance(row, list) or len(row) != 5 or row[:2] != [wiki, date]
+                   or not isinstance(row[2], str) or not re.fullmatch(r'[A-Za-z0-9_.-]+', row[2])
+                   or row[2] in ('.', '..') or type(row[3]) is not int or row[3] <= 0
+                   or not isinstance(row[4], str) or not re.fullmatch(r'[0-9a-f]{40}', row[4]) for row in rows)
+            or len({row[2] for row in rows}) != len(rows)
+            or sorted(row[2:] for row in rows) != expected.get('files')):
+        raise ValueError('Initial sealed original archive dump roster differs')
+    parts = current_xml_inputs([dict(wiki=w, date=d, name=name, size=size, sha1=sha1)
+                               for w, d, name, size, sha1 in rows])
+    if not parts:
+        raise ValueError('Initial sealed original archive lacks selected XML parts')
+    block, source = original_archive_paths(selection)
+    if Path(dump) != block or plan['dump'] != selection['block_directory']:
+        raise ValueError('Initial sealed physical block descriptor differs')
+
+    def operand(flag):
+        positions = [i for i, value in enumerate(arguments) if value == flag]
+        if (len(positions) != 1 or not 2 <= positions[0] < len(arguments) - 1
+                or not arguments[positions[0] + 1] or arguments[positions[0] + 1].startswith('--')
+                or any(value.startswith(flag + '=') for value in arguments)):
+            raise ValueError('Initial sealed original archive argument differs: ' + flag)
+        return arguments[positions[0] + 1]
+
+    cache_root = Path(operand('--extraction-cache-root'))
+    for path in (marker_path.parent, block, source, cache_root):
+        if (not path.is_absolute() or any(path.is_relative_to(owned) or owned.is_relative_to(path)
+                                        for owned in (workspace, selected_workspace))):
+            raise ValueError('Initial sealed original archive overlaps owned preparation or output')
+    _, stamps = validated_original_archive(parts, marker_path.parent, selection)
+    if stamps[marker_path] != marker_stamp:
+        raise ValueError('Initial sealed original archive marker changed during authentication')
+    stamps[cache_root] = _staged_path_stamp(cache_root, directory=True)
+    logical = [selection['dump_sha256'], selection['index_sha256']]
+    pages = selection['source_pages']  # The stock validator checks the exact integer type.
+    if (identity.get('verified_input') != logical
+            or arguments[:2] != [str(block), str(root.parent)]
+            or operand('--bzip2-source-directory') != str(source)
+            or operand('--verified-dump-sha256') != logical[0]
+            or operand('--verified-index-sha256') != logical[1]
+            or not 0 <= pages < 2**64 or operand('--verified-source-pages') != str(pages)):
+        raise ValueError('Initial sealed original archive logical input or arguments differ')
+
+    source_binding = cache.completed_source_binding(root, dump)
+    receipt = source_binding['receipt']
+    receipt_ref = result['source_receipt']
+    if (source_binding != identity.get('source') or receipt.get('version') != 3
+            or source_binding['receipt_bytes'] != [receipt_ref['bytes'], receipt_ref['sha256']]
+            or receipt['transport']['block_directory_sha256'] != list(bytes.fromhex(plan['dump']['sha256']))):
+        raise ValueError('Initial sealed original archive SourceReceipt differs')
+    transport = root / 'source-transport.json'
+    transport_ref = dict(path=str(transport), bytes=transport.stat().st_size,
+                         sha256=bytes(receipt['transport']['descriptor_sha256']).hex())
+    if prepared_metadata(transport_ref) != dict(format='wikidict-source-transport-v1', transport='bzip2-blocks',
+                                               block_directory=str(block), source_directory=str(source)):
+        raise ValueError('Initial sealed original archive transport directory differs')
+    return stamps
+
+
 def adopt_initial_sealed_workspace(workspace, expected, now_unix, build_identity, dump, reference, native_roles, auxiliary_snapshots=None):
     """Create genuine ordinary initial state for an explicitly selected sealed worker."""
     import extraction_cache as cache
@@ -6882,7 +6967,12 @@ def adopt_initial_sealed_workspace(workspace, expected, now_unix, build_identity
             raise ValueError(f'Selection omits sealed input: {name}')
         elif sealed[1] != snapshots[name]:
             raise ValueError(f'Selected input digest differs from the seal: {name}')
-    if seal['identity']['verified_input'][0] != plan['dump']['sha256']:
+    archive_stamps = {}
+    if ('original_archive_input' in expected or 'original_archive_input' in build_identity
+            or any(arg == '--bzip2-source-directory' or arg.startswith('--bzip2-source-directory=') for arg in arguments)):
+        archive_stamps = initial_sealed_archive_stamps(workspace, selected_workspace, expected, build_identity,
+            plan, result, seal['identity'], root, dump, arguments)
+    elif seal['identity']['verified_input'][0] != plan['dump']['sha256']:
         raise ValueError('Selected dump digest differs from the seal')
     # This existing validator authenticates native mode/toolchain/ABI provenance,
     # source/index/sidecars and physical asset inventory without rehashing payloads.
@@ -6981,6 +7071,8 @@ def adopt_initial_sealed_workspace(workspace, expected, now_unix, build_identity
     prepared_metadata(reference); prepared_metadata(selected['preparation_result']); prepared_metadata(selected['preparation_closure'])
     if inventory() != before or cache.frozen_runtime_context(root, dump, seal_reference['sha256'],**context_options) != expected_context:
         raise ValueError('Initial sealed workspace changed during adoption')
+    if any(_staged_path_stamp(path, directory=stat.S_ISDIR(stamp[2])) != stamp for path, stamp in archive_stamps.items()):
+        raise ValueError('Initial sealed original archive changed during adoption')
     native_roles.initial_sealed_context = (root, Path(dump), seal_reference['sha256'])
     if os.path.lexists(state_path):
         state = read_build_envelope(state_path)
