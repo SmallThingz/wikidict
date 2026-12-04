@@ -6576,13 +6576,18 @@ def initial_sealed_input_inventory(workspace, plan, seal, native_roles, *, build
             if descriptor is None or Path(name).name != name:
                 raise ValueError('Unexpected initial sealed Provider input')
             content(path, descriptor)
+    def original_selection():
+        selection = prepared_metadata({k: plan['selection'][k] for k in ('path', 'bytes', 'sha256')})
+        manifest = prepared_metadata({k: selection['manifest'][k] for k in ('path', 'bytes', 'sha256')})
+        return selection, manifest
+    staged_selection = None
     dump = Path(plan['dump']['path'])
     if dump.is_relative_to(workspace):
         stage = dump.parent
         if stage != workspace / 'input' or dump.name != 'pages.xml.zst':
             raise ValueError('Unexpected initial sealed staged input location')
-        selection = prepared_metadata({k: plan['selection'][k] for k in ('path', 'bytes', 'sha256')})
-        manifest = prepared_metadata({k: selection['manifest'][k] for k in ('path', 'bytes', 'sha256')})
+        staged_selection = original_selection()
+        _, manifest = staged_selection
         parts = [row for row in manifest['files'] if row['name'].endswith('.xml.bz2')]
         staged, stamps = validated_staged_dump(parts, stage)
         if ([staged['dump_sha256'], staged['index_sha256']] != seal['identity']['verified_input']
@@ -6629,84 +6634,85 @@ def initial_sealed_input_inventory(workspace, plan, seal, native_roles, *, build
                     or cache.validated_object(directory, identity) != [size, digest]):
                 raise ValueError('Initial sealed cached object differs from original link')
             allowed.update((receipt, directory / 'object.o'))
-        # The preparation also owns these normal SQL-derived Provider receipts.
-        # Their source identities and output checks mirror the existing cache
-        # hit contracts; neither helper is allowed to regenerate a missing file.
-        def original_source_digest(name):
-            source = producer_source_path(native_roles.records['dict-bundle-build']['source_root'], 'tools/' + name)
-            refs = [row for row in plan.get('inputs', []) if row.get('path') == str(source)]
-            if len(refs) != 1 or any(p.is_symlink() for p in (source, *source.parents)):
-                raise ValueError('Initial derived input lacks its original generator')
-            row = refs[0]
+    # The preparation also owns these normal SQL-derived Provider receipts.
+    # Their source identities and output checks mirror the existing cache
+    # hit contracts; neither helper is allowed to regenerate a missing file.
+    def original_source_digest(name):
+        source = producer_source_path(native_roles.records['dict-bundle-build']['source_root'], 'tools/' + name)
+        refs = [row for row in plan.get('inputs', []) if row.get('path') == str(source)]
+        if len(refs) != 1 or any(p.is_symlink() for p in (source, *source.parents)):
+            raise ValueError('Initial derived input lacks its original generator')
+        row = refs[0]
+        before = source.stat()
+        if (not stat.S_ISREG(before.st_mode) or before.st_uid != os.geteuid()
+                or before.st_size != row['bytes'] or sha256_file(source) != row['sha256']
+                or (before.st_dev, before.st_ino, before.st_mtime_ns, before.st_ctime_ns)
+                    != tuple(getattr(source.stat(), key) for key in ('st_dev','st_ino','st_mtime_ns','st_ctime_ns'))):
+            raise ValueError('Initial derived input generator changed')
+        return row['sha256']
+    def proof_json(path):
+        before = regular(path)
+        if before.st_size > 1024 * 1024:
+            raise ValueError('Oversized initial derived input receipt')
+        raw = path.read_bytes()
+        after = regular(path)
+        if ((before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns,before.st_ctime_ns)
+                != (after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns,after.st_ctime_ns)):
+            raise ValueError('Initial derived input receipt changed')
+        return json.loads(raw)
+    for field, provider, folder, receipt_name in (
+            ('page_links','wikibase-page-links.tsv','derived-page-links','complete.json'),
+            ('page_redirects','page-redirects.tsv','derived-page-redirects','page-redirects.provenance.json')):
+        descriptor = plan.get(field)
+        if not isinstance(descriptor,dict) or not Path(descriptor['path']).is_relative_to(workspace):
+            continue
+        target = workspace / folder / provider
+        if (descriptor['path'] != str(target)
+                or [descriptor['bytes'],descriptor['sha256']] != providers.get(provider)):
+            raise ValueError('Initial derived input differs from original sealed Provider')
+        content(target, providers[provider])
+        receipt = target.with_name(receipt_name)
+        record = proof_json(receipt)
+        if field == 'page_links':
+            selection, manifest = staged_selection if staged_selection is not None else original_selection()
+            import prepare_wikibase_page_links as links
+            wiki,date = manifest['files'][0]['wiki'],manifest['files'][0]['date']
+            rows = [row for row in manifest['files'] if row['name'] == wiki+'-'+date+'-page_props.sql.gz']
+            if len(rows) != 1:
+                raise ValueError('Initial page links lack their original SQL selection')
+            source = Path(selection['downloads']) / wiki / date / rows[0]['name']
             before = source.stat()
-            if (not stat.S_ISREG(before.st_mode) or before.st_uid != os.geteuid()
-                    or before.st_size != row['bytes'] or sha256_file(source) != row['sha256']
-                    or (before.st_dev, before.st_ino, before.st_mtime_ns, before.st_ctime_ns)
-                        != tuple(getattr(source.stat(), key) for key in ('st_dev','st_ino','st_mtime_ns','st_ctime_ns'))):
-                raise ValueError('Initial derived input generator changed')
-            return row['sha256']
-        def proof_json(path):
-            before = regular(path)
-            if before.st_size > 1024 * 1024:
-                raise ValueError('Oversized initial derived input receipt')
-            raw = path.read_bytes()
-            after = regular(path)
-            if ((before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns,before.st_ctime_ns)
-                    != (after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns,after.st_ctime_ns)):
-                raise ValueError('Initial derived input receipt changed')
-            return json.loads(raw)
-        for field, provider, folder, receipt_name in (
-                ('page_links','wikibase-page-links.tsv','derived-page-links','complete.json'),
-                ('page_redirects','page-redirects.tsv','derived-page-redirects','page-redirects.provenance.json')):
-            descriptor = plan.get(field)
-            if not isinstance(descriptor,dict) or not Path(descriptor['path']).is_relative_to(workspace):
-                continue
-            target = workspace / folder / provider
-            if (descriptor['path'] != str(target)
-                    or [descriptor['bytes'],descriptor['sha256']] != providers.get(provider)):
-                raise ValueError('Initial derived input differs from original sealed Provider')
-            content(target, providers[provider])
-            receipt = target.with_name(receipt_name)
-            record = proof_json(receipt)
-            if field == 'page_links':
-                import prepare_wikibase_page_links as links
-                wiki,date = manifest['files'][0]['wiki'],manifest['files'][0]['date']
-                rows = [row for row in manifest['files'] if row['name'] == wiki+'-'+date+'-page_props.sql.gz']
-                if len(rows) != 1:
-                    raise ValueError('Initial page links lack their original SQL selection')
-                source = Path(selection['downloads']) / wiki / date / rows[0]['name']
-                before = source.stat()
-                with source.open('rb') as stream:
-                    source_sha1 = hashlib.file_digest(stream,'sha1').hexdigest()
-                after = source.stat()
-                if (before.st_size != rows[0]['size'] or source_sha1 != rows[0]['sha1']
-                        or (before.st_dev,before.st_ino,before.st_mtime_ns,before.st_ctime_ns)
-                            != (after.st_dev,after.st_ino,after.st_mtime_ns,after.st_ctime_ns)):
-                    raise ValueError('Initial page-link SQL input changed')
-                supplement = (auxiliary_snapshots or {}).get('wikibase-page-links')
-                supplement_manifest = links.validate_snapshot(supplement,wiki,date) if supplement is not None else None
-                expected_identity = dict(schema=links.SCHEMA,
-                    source={key:rows[0][key] for key in links.SOURCE_FIELDS},
-                    generator_sha256=original_source_digest('prepare_wikibase_page_links.py'),
-                    parser_sha256=original_source_digest('category_tree_snapshot.py'),
-                    namespace_registry_sha256=providers['namespace-registry.tsv'][1],
-                    supplement_artifacts=links.capture_artifacts(supplement,supplement_manifest) if supplement is not None else None)
-                raw = target.read_bytes()
-                parsed = links.read_wire(raw)
-                if (record.get('input_identity') != expected_identity
-                        or record.get('output_sha256') != descriptor['sha256']
-                        or record.get('output_bytes') != len(raw) or record.get('row_count') != len(parsed)):
-                    raise ValueError('Initial page-link receipt differs from original inputs')
-            else:
-                import prepare_page_redirects as redirects
-                identity = (build_identity or {}).get('derived_page_redirects')
-                if (not isinstance(identity,dict)
-                        or identity.get('generator_sha256') != original_source_digest('prepare_page_redirects.py')
-                        or identity.get('parser_sha256') != original_source_digest('category_tree_snapshot.py')
-                        or record.get('identity') != identity
-                        or record.get('output') != redirects.validate_wire(target,identity)):
-                    raise ValueError('Initial redirect receipt differs from original inputs')
-            allowed.add(receipt)
+            with source.open('rb') as stream:
+                source_sha1 = hashlib.file_digest(stream,'sha1').hexdigest()
+            after = source.stat()
+            if (before.st_size != rows[0]['size'] or source_sha1 != rows[0]['sha1']
+                    or (before.st_dev,before.st_ino,before.st_mtime_ns,before.st_ctime_ns)
+                        != (after.st_dev,after.st_ino,after.st_mtime_ns,after.st_ctime_ns)):
+                raise ValueError('Initial page-link SQL input changed')
+            supplement = (auxiliary_snapshots or {}).get('wikibase-page-links')
+            supplement_manifest = links.validate_snapshot(supplement,wiki,date) if supplement is not None else None
+            expected_identity = dict(schema=links.SCHEMA,
+                source={key:rows[0][key] for key in links.SOURCE_FIELDS},
+                generator_sha256=original_source_digest('prepare_wikibase_page_links.py'),
+                parser_sha256=original_source_digest('category_tree_snapshot.py'),
+                namespace_registry_sha256=providers['namespace-registry.tsv'][1],
+                supplement_artifacts=links.capture_artifacts(supplement,supplement_manifest) if supplement is not None else None)
+            raw = target.read_bytes()
+            parsed = links.read_wire(raw)
+            if (record.get('input_identity') != expected_identity
+                    or record.get('output_sha256') != descriptor['sha256']
+                    or record.get('output_bytes') != len(raw) or record.get('row_count') != len(parsed)):
+                raise ValueError('Initial page-link receipt differs from original inputs')
+        else:
+            import prepare_page_redirects as redirects
+            identity = (build_identity or {}).get('derived_page_redirects')
+            if (not isinstance(identity,dict)
+                    or identity.get('generator_sha256') != original_source_digest('prepare_page_redirects.py')
+                    or identity.get('parser_sha256') != original_source_digest('category_tree_snapshot.py')
+                    or record.get('identity') != identity
+                    or record.get('output') != redirects.validate_wire(target,identity)):
+                raise ValueError('Initial redirect receipt differs from original inputs')
+        allowed.add(receipt)
     directories = set()
     for path in allowed:
         directories.update(p for p in path.parents if p != workspace and p.is_relative_to(workspace))
