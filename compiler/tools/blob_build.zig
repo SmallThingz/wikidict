@@ -87668,6 +87668,103 @@ test "dated masculine Bulgarian dom indexes only its first owner after the compl
     }
 }
 
+test "dated neuter Bulgarian море indexes only the Bulgarian owner with pair authority" {
+    const T = ManxBulgarianPairTest;
+    const R = ManxRegionalPluralTest;
+    const fixture = "testdata/gv-russian-more/";
+    const c = T.Case{
+        .title = "море", .raw = @embedFile(fixture ++ "more.wikitext"),
+        .bg = @embedFile(fixture ++ "more.bg.dpr5"), .ru = @embedFile(fixture ++ "more.ru.dpr5"),
+        .sha = "ae03b3f7de6064c1efd066add66029efb6a9185489d10d144782e466f77adf0d", .bg_head = " (moré) ", .ru_head = " (móre) ",
+        .bg_link = "mooir", .ru_link = "mooir",
+    };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const prior = try T.rows(a);
+    const n = for (try R.providers(a)) |row| {
+        if (std.mem.eql(u8, row.name, "n")) break row;
+    } else return error.MissingNeuterProvider;
+    const rows = try std.mem.concat(a, T.F.Row, &.{ prior, &[_]T.F.Row{n} });
+    var ns = try namespace_registry.Registry.init(a, T.F.ns_source);
+    defer ns.deinit();
+    try ns.attachInterwikiMap(@embedFile("testdata/gv-regional-plurals/interwiki-map.tsv"));
+    var switches = try namespace_registry.behavior_switches.Registry.init(a, T.F.switches,
+        ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256);
+    defer switches.deinit();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try T.F.install(a, root, rows);
+    var reg = try loadLanguageRegistry(std.testing.io, a, root, &ns);
+    defer reg.deinit();
+    var codes = languageCodes(&reg, &ns);
+    codes.behavior_switches = &switches;
+    const pair = codes.manx_bulgarian_pair_fn orelse return error.MissingPairAuthority;
+    try std.testing.expect(pair(codes.ctx));
+    try std.testing.expectEqual(ns.source_sha256, codes.manx_verb_namespace.?);
+    for ([_]ManxVerbRole{ .noun, .pn, .f, .n }) |role| try std.testing.expect(role.allows(codes.manx_verb_roles));
+    const reply = try T.E.expand(a, &ns, rows, c.title, c.raw);
+    try std.testing.expect(reply.metadata == null);
+    for (rows, reply.seen) |row, seen| try std.testing.expectEqual(!std.mem.eql(u8, row.name, "f"), seen);
+    try R.wire("19fa274714be908b326fb3820e40c20cebfe71571af7abe89383922a5bb93ffd", reply.bytes);
+
+    // The frozen Russian-only case had no Bulgarian pair proof. Preserve its two complete frames.
+    const baseline = try T.page(a, T.off(codes), c, c.raw, reply);
+    try std.testing.expectEqual(@as(usize, 2), baseline.records.items.len);
+    for (baseline.records.items, [_][]const u8{ "bg", "ru" }, [_][]const u8{ c.bg, c.ru }) |record, code, frame| {
+        try std.testing.expectEqual(.language, record.kind);
+        try std.testing.expectEqualStrings(code, record.language_code);
+        try std.testing.expectEqualSlices(u8, frame, record.payload);
+    }
+    try T.compare(a, codes, c, c.raw, reply, true);
+    var neuter_only = codes;
+    neuter_only.manx_verb_roles &= ~(ManxVerbRole.m.bit() | ManxVerbRole.f.bit());
+    try T.compare(a, neuter_only, c, c.raw, reply, true);
+
+    const split = std.mem.indexOf(u8, c.raw, "\n\n{{=ru=}}") orelse return error.MissingRussianFence;
+    const peer = c.raw[split + 2 ..];
+
+    // Keep the full reply and all declarations. Remove only the physical neuter row.
+    var short_tmp = std.testing.tmpDir(.{});
+    defer short_tmp.cleanup();
+    const short_root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{short_tmp.sub_path});
+    try T.F.install(a, short_root, prior);
+    var short_reg = try loadLanguageRegistry(std.testing.io, a, short_root, &ns);
+    defer short_reg.deinit();
+    var short = languageCodes(&short_reg, &ns);
+    short.behavior_switches = &switches;
+    const short_pair = short.manx_bulgarian_pair_fn orelse return error.MissingPairAuthority;
+    try std.testing.expect(short_pair(short.ctx));
+    try std.testing.expectEqual(codes.manx_verb_namespace, short.manx_verb_namespace);
+    try std.testing.expectEqual(codes.manx_verb_roles & ~ManxVerbRole.n.bit(), short.manx_verb_roles);
+    const missing_n = try T.page(a, short, c, c.raw, reply);
+    try T.metadata(baseline, missing_n);
+    try std.testing.expectEqualDeep(baseline.records.items, missing_n.records.items);
+    const missing_reply = try T.E.expand(a, &ns, prior, c.title, c.raw);
+    try T.compare(a, short, c, c.raw, missing_reply, false);
+
+    // Identical link text cannot substitute for the peer's independently matched head and gender.
+    const peer_f = try std.mem.replaceOwned(u8, a, peer, "{{n}}", "{{f}}");
+    const mixed = try std.mem.concat(a, u8, &.{ c.raw[0 .. split + 2], peer_f });
+    const mixed_reply = try T.E.expand(a, &ns, rows, c.title, mixed);
+    try std.testing.expect(mixed_reply.metadata == null);
+    try T.compare(a, codes, c, mixed, mixed_reply, false);
+    const other = try std.mem.replaceOwned(u8, a, c.raw, "(móre)", "(moré)");
+    const other_reply = try T.E.expand(a, &ns, rows, c.title, other);
+    try std.testing.expect(other_reply.metadata == null);
+    try T.compare(a, codes, c, other, reply, false);
+    try T.compare(a, codes, c, c.raw, other_reply, false);
+    const changed_plain = try T.page(a, T.off(codes), c, other, other_reply);
+    const changed = try T.page(a, codes, c, other, other_reply);
+    const genuine = try T.page(a, codes, c, c.raw, reply);
+    try T.metadata(changed_plain, changed);
+    try std.testing.expectEqual(@as(usize, 2), changed.records.items.len);
+    try std.testing.expectEqualDeep(genuine.records.items[0], changed.records.items[0]);
+    try std.testing.expectEqualDeep(changed_plain.records.items[1], changed.records.items[1]);
+    try std.testing.expect(!std.mem.eql(u8, c.ru, changed.records.items[1].payload));
+}
+
 const ManxDanishSimpleNounTest = struct {
     const F = ManxBitwTest;
     const P = ManxPreparedPageTest;

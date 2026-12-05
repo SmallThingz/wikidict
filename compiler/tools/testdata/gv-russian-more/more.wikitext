@@ -1,0 +1,9 @@
+{{=bg=}}
+{{-noun-}}
+{{pn}} (moré) {{n}}
+# [[mooir]]
+
+{{=ru=}}
+{{-noun-}}
+{{pn}} (móre) {{n}}
+# [[mooir]]
