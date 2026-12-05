@@ -123,6 +123,14 @@ class AppGateTest(unittest.TestCase):
         self.edges[self.app.name] = {"libdictffi.so", "libc.so"}
         self.refused("not a public")
 
+    def test_quoted_ndk_levels_still_gate_app_providers(self):
+        inventory = self.bin.parents[4] / "meta/system_libs.json"
+        inventory.write_text('{"libc.so":"21","libfuture.so":"32"}')
+        self.edges[self.app.name].add("libfuture.so")
+        self.refused("not a public")
+        self.edges[self.app.name].remove("libfuture.so")
+        self.stage()
+
 
 if __name__ == "__main__":
     unittest.main()
