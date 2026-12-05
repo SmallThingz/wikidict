@@ -16,3 +16,5 @@ wikidict-native-reader = { workspace = true, optional = true }
 [features]
 # Host qualification with the matching real dictffi; never a decoder mock.
 reader-fixture = ["dep:wikidict-native-reader"]
+# Pre-publication indexing; requires the target's official ABI10 libdictffi.
+import-member-index = []
