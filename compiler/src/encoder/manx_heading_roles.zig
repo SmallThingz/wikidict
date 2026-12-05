@@ -1317,6 +1317,14 @@ pub fn regionPluralNoun(mask: u64, title: []const u8, whole_raw: []const u8, ret
 pub fn regionPluralNounWithLiteral(mask: u64, title: []const u8, whole_raw: []const u8, returned: anytype, prepared: anytype,
     scope: anytype, src: anytype, dst: anytype, root: usize, next_heading: ?[]const u8, literal_end: ?LiteralNounEnd) ?Located
 {
+    return regionPluralNounAndIrishAdjective(mask, title, whole_raw, returned, prepared, scope, src, dst, root, next_heading, literal_end, null);
+}
+
+pub fn regionPluralNounAndIrishAdjective(mask: u64, title: []const u8, whole_raw: []const u8, returned: anytype, prepared: anytype,
+    scope: anytype, src: anytype, dst: anytype, root: usize, next_heading: ?[]const u8, literal_end: ?LiteralNounEnd,
+    adjective: ?*?Located) ?Located
+{
+    if (adjective) |out| out.* = null;
     var all = scope.page_wiki_all_openings;
     var r = openNounRegion(mask, title, whole_raw, returned, prepared, scope, src, dst, root, &all) orelse return null;
     const lang = std.meta.stringToEnum(Language, src.heading) orelse return null;
@@ -1416,8 +1424,31 @@ pub fn regionPluralNounWithLiteral(mask: u64, title: []const u8, whole_raw: []co
         }
     }
     const end=r.at();
+    const raw_end = src.source.len - r.raw.len;
     if (!nounBoundary(&r,next_heading)) return null;
+    if (adjective) |out| {
+        const authored: []const u8 = src.source;
+        if (lang == .ga and next_heading == null and authored.ptr == whole_raw.ptr and
+            authored.len == whole_raw.len and dst.source.len == r.page.len - root)
+            out.* = irishAdjectiveAfterNoun(&r, whole_raw, raw_end, root, scope.page_wiki_all_openings);
+    }
     return .{ .parent=root,.language=lang,.start=child,.end=child+heading.len,.required_copy_end=end,.part=.noun };
+}
+
+// The noun cursor has consumed the observed adjective fence. Its own proof
+// ends at the first sense. Continue that same cursor to prove the sibling.
+fn irishAdjectiveAfterNoun(r: *VerbRegion, raw: []const u8, noun_raw_end: usize, root: usize, openings: []const usize) ?Located {
+    const label = "===Marennym===";
+    if (root != "__NOEDITSECTION__[[Ronney:Yernish]]\n".len or openings.len != 3 or
+        !std.mem.startsWith(u8, raw, "{{=ga=}}\n{{-noun-}}\n{{pn}} {{fir}} ({{p}}: '''[[") or
+        !std.mem.startsWith(u8, raw[noun_raw_end..], "\n{{-adj-}}\n")) return null;
+    const first = std.mem.indexOf(u8, raw[0..noun_raw_end], "\n# ") orelse return null;
+    _ = manxLinkField(raw[first..noun_raw_end], "\n# [[", "]]") orelse return null;
+    const child = openings[2];
+    if (r.at() != child + label.len + 1 or r.all.*.len != 0 or !r.pn() or
+        !r.both("\n# ", "\n# ") or !danishSimpleLink(r) or r.raw.len != 0 or r.output.len != 0 or r.at() != r.page.len) return null;
+    return .{ .parent = root, .language = .ga, .start = child, .end = child + label.len,
+        .requires_whole_owner = true, .required_copy_end = r.at(), .part = .adjective };
 }
 
 // The following H4 belongs to the pronoun only when both sides describe the
@@ -2747,4 +2778,97 @@ test "Manx Breton menez proves two bold plural links through the true page ends"
     const old_form = Fixture.prove(one_raw, one_page, one_raw.len, one_page.len, &Fixture.openings, Fixture.roles)
         orelse return error.MissingBretonSinglePluralNoun;
     try std.testing.expectEqual(Part.noun, old_form.part.?);
+}
+test "Irish scope 17 component projects separate noun and adjective copies through their own senses" {
+    const Text = struct {
+        bytes: []const u8,
+        unknown: bool = false,
+        lost_missing_range: bool = false,
+        ranges: []const u8 = "",
+        literal_curly_ranges: []const u8 = "",
+        generated_links: []const u8 = "",
+        generated_source: ?[]const u8 = null,
+    };
+    const Probe = struct {
+        fn observe(raw: []const u8, text: Text, positions: []const usize, sibling: *?Located) ?Located {
+            // A synthetic unit observation in the supplied page's byte domain.
+            const scope = .{ .page_html_source = @as(?[]const u8, text.bytes), .page_wiki_scope_complete = true,
+                .page_wiki_all_openings = positions };
+            const root = positions[0];
+            const src = .{ .heading = @as([]const u8, "ga"), .source = raw };
+            const dst = .{ .heading = @as([]const u8, "Yernish"), .source = text.bytes[root..] };
+            const roles = VerbRole.ga.bit() | VerbRole.noun.bit() | VerbRole.pn.bit() | VerbRole.fir.bit() | VerbRole.p.bit();
+            return regionPluralNounAndIrishAdjective(roles, "Manannach", raw, text, text, scope, src, dst, root, null, null, sibling);
+        }
+    };
+    const raw_prefix = "{{=ga=}}\n{{-noun-}}\n{{pn}} {{fir}} ({{p}}: '''[[Manannaigh]]''')\n# [[Manninagh]]\n{{-adj-}}\n{{pn}}\n# [[";
+    const page_prefix = "__NOEDITSECTION__[[Ronney:Yernish]]\n==Yernish==\n__NOEDITSECTION__\n===Ennymockle===\n" ++
+        "'''Manannach''' <span title=\"firrynagh\">''fir.''</span> (''ylrey'': '''[[Manannaigh]]''')\n# [[Manninagh]]\n" ++
+        "__NOEDITSECTION__\n===Marennym===\n'''Manannach'''\n# [[";
+    const raw = raw_prefix ++ "Manninagh]]";
+    const page = page_prefix ++ "Manninagh]]";
+    const changed_raw = raw_prefix ++ "Manannach]]";
+    const changed_page = page_prefix ++ "Manannach]]";
+    const root = std.mem.indexOf(u8, page, "==Yernish==").?;
+    const noun_at = std.mem.indexOf(u8, page, "===Ennymockle===").?;
+    const adjective_at = std.mem.indexOf(u8, page, "===Marennym===").?;
+    const positions = [_]usize{ root, noun_at, adjective_at };
+    const noun_end = std.mem.indexOf(u8, page, "# [[Manninagh]]").? + "# [[Manninagh]]".len;
+    const input = Text{ .bytes = page };
+    const changed = Text{ .bytes = changed_page };
+    var sibling: ?Located = null;
+    const noun = Probe.observe(raw, input, &positions, &sibling) orelse return error.MissingNoun;
+    const adjective = sibling orelse return error.MissingAdjective;
+    try std.testing.expectEqual(.noun, noun.part.?);
+    try std.testing.expectEqual(.adjective, adjective.part.?);
+    try std.testing.expectEqual(root, noun.parent);
+    try std.testing.expectEqual(root, adjective.parent);
+    try std.testing.expectEqual(noun_at, noun.start);
+    try std.testing.expectEqual(adjective_at, adjective.start);
+    try std.testing.expectEqual(noun_end, noun.required_copy_end.?);
+    try std.testing.expectEqual(page.len, adjective.required_copy_end.?);
+
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Copy = struct { page_start: usize, owner_start: usize, len: usize };
+    const copies = [_]Copy{
+        .{ .page_start = 0, .owner_start = 0, .len = root },
+        .{ .page_start = root, .owner_start = root, .len = page.len - root },
+    };
+    const proofs = [_]Located{ noun, adjective };
+    const whole = try project(a, &proofs, "ga", "Irish", page, input, &copies);
+    try std.testing.expectEqual(@as(usize, 2), whole.len);
+    try std.testing.expectEqual(noun_at + 3, whole[0].child_title);
+    try std.testing.expectEqual(adjective_at + 3, whole[1].child_title);
+    try std.testing.expect((try project(a, &proofs, "gd", "Scottish Gaelic", page, input, &copies)).len == 0);
+    var short = copies;
+    short[1].len -= 1;
+    const clipped = try project(a, &proofs, "ga", "Irish", page, Text{ .bytes = page[0 .. page.len - 1] }, &short);
+    try std.testing.expectEqual(@as(usize, 1), clipped.len);
+    try std.testing.expectEqual(.noun, clipped[0].part);
+    const tainted = Text{ .bytes = page, .lost_missing_range = true };
+    try std.testing.expect((try project(a, &proofs, "ga", "Irish", page, tainted, &copies)).len == 0);
+    try std.testing.expect(Probe.observe(raw, tainted, &positions, &sibling) == null and sibling == null);
+    try std.testing.expect(Probe.observe(raw, input, positions[0..2], &sibling) == null and sibling == null);
+
+    // Only the terminal target changes. Equal lengths keep every heading and copy offset fixed.
+    try std.testing.expectEqual(page.len, changed_page.len);
+    const mismatched_noun = Probe.observe(raw, changed, &positions, &sibling) orelse return error.LostNoun;
+    try std.testing.expectEqualDeep(noun, mismatched_noun);
+    try std.testing.expect(sibling == null);
+    const changed_noun = Probe.observe(changed_raw, changed, &positions, &sibling) orelse return error.LostNoun;
+    const changed_adjective = sibling orelse return error.MissingChangedAdjective;
+    try std.testing.expectEqualDeep(noun, changed_noun);
+    try std.testing.expectEqual(.adjective, changed_adjective.part.?);
+    try std.testing.expectEqual(adjective_at, changed_adjective.start);
+    try std.testing.expectEqual(changed_page.len, changed_adjective.required_copy_end.?);
+    const changed_proofs = [_]Located{ changed_noun, changed_adjective };
+    const matched = try project(a, &changed_proofs, "ga", "Irish", changed_page, changed, &copies);
+    try std.testing.expectEqual(@as(usize, 2), matched.len);
+    try std.testing.expectEqual(.adjective, matched[1].part);
+    const borrowed = try project(a, &changed_proofs, "ga", "Irish", changed_page, input, &copies);
+    try std.testing.expectEqual(@as(usize, 1), borrowed.len);
+    try std.testing.expectEqual(.noun, borrowed[0].part);
+    try std.testing.expectEqual(noun_at + 3, borrowed[0].child_title);
 }

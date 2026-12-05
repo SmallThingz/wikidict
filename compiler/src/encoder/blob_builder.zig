@@ -108,6 +108,7 @@ pub const LanguageCodes = struct {
     manx_breton_noun_namespace: ?[32]u8 = null,
     manx_verb_namespace: ?[32]u8 = null,
     manx_verb_roles: u64 = 0,
+    manx_irish_adjective_fn: ?*const fn (?*const anyopaque) bool = null,
     manx_regional_nouns: bool = false,
     manx_heading_namespace: ?[32]u8 = null,
     manx_vietnamese_noun_namespace: ?[32]u8 = null,
@@ -8130,9 +8131,15 @@ fn processMain(
                     break :bound .{ .peer = .{ .lang = next_role.language().?, .raw = peer_raw.source,
                         .rendered = peer.source, .root = openings[i + 1] } };
                 };
-                if (manx_headings.regionPluralNounWithLiteral(codes.manx_verb_roles, title, raw_source.?, raw_missing,
-                    source_missing, heading_observation, authored, rendered, opening, next_heading, literal_end)) |noun|
+                var adjective: ?manx_headings.Located = null;
+                const irish = role == .ga and openings.len == 1 and codes.manx_irish_adjective_fn != null and
+                    codes.manx_irish_adjective_fn.?(codes.ctx);
+                if (manx_headings.regionPluralNounAndIrishAdjective(codes.manx_verb_roles, title, raw_source.?, raw_missing,
+                    source_missing, heading_observation, authored, rendered, opening, next_heading, literal_end,
+                    if (irish) &adjective else null)) |noun| {
                     try nouns.append(allocator, noun);
+                    if (adjective) |sibling| try nouns.append(allocator, sibling);
+                }
             }
             if (regional_proper_candidate) {
                 if (manx_headings.regionProperNoun(codes.manx_verb_roles, title, raw_source.?, raw_missing, source_missing,
@@ -21857,6 +21864,69 @@ test "expansion failure ownership preserves successful empty pages supplemental 
     try std.testing.expect(std.mem.indexOf(u8, manifest, "polski") == null);
 }
 
+
+test "Irish noun and terminal adjective require separate observed headings and complete sibling copy" {
+    const NS = @import("namespace_registry");
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try NS.Registry.init(a, @embedFile("testdata/gv-proper-noun/namespace-registry.tsv"));
+    defer ns.deinit();
+    var sw = try NS.behavior_switches.Registry.init(a, @embedFile("testdata/gv-proper-noun/behavior-switches.tsv"),
+        ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256);
+    defer sw.deinit();
+    const raw: []const u8 = "{{=ga=}}\n{{-noun-}}\n{{pn}} {{fir}} ({{p}}: '''[[Manannaigh]]''')\n# [[Manninagh]]\n{{-adj-}}\n{{pn}}\n# [[Manninagh]]";
+    const output: []const u8 = "__NOEDITSECTION__[[Ronney:Yernish]]\n==Yernish==\n__NOEDITSECTION__\n===Ennymockle===\n'''Manannach''' <span title=\"firrynagh\">''fir.''</span> (''ylrey'': '''[[Manannaigh]]''')\n# [[Manninagh]]\n__NOEDITSECTION__\n===Marennym===\n'''Manannach'''\n# [[Manninagh]]";
+    const input = MissingText.untracked(output);
+    const scope = try presentation_document.observeHeadingAnchorsWithWikiScopeAlloc(a, "Manannach", input, .{}, &ns, &sw, null, .{}, null, true);
+    const root = std.mem.indexOf(u8, output, "==Yernish==").?;
+    const n = std.mem.indexOf(u8, output, "===Ennymockle===").?;
+    const adj = std.mem.indexOf(u8, output, "===Marennym===").?;
+    try std.testing.expectEqualSlices(usize, &.{root}, scope.page_wiki_openings);
+    try std.testing.expectEqualSlices(usize, &.{ root, n, adj }, scope.page_wiki_all_openings);
+    const src = language_source.Section{ .heading = "ga", .source = raw };
+    const dst = language_source.Section{ .heading = "Yernish", .source = output[root..] };
+    const mask = ManxVerbRole.ga.bit() | ManxVerbRole.noun.bit() | ManxVerbRole.pn.bit() | ManxVerbRole.fir.bit() | ManxVerbRole.p.bit();
+    var sibling: ?manx_headings.Located = null;
+    const noun = manx_headings.regionPluralNounAndIrishAdjective(mask, "Manannach", raw, input, input,
+        scope, src, dst, root, null, null, &sibling) orelse return error.MissingIrishNoun;
+    const adjective = sibling orelse return error.MissingIrishAdjective;
+    const gloss = "# [[Manninagh]]";
+    const noun_end = std.mem.indexOf(u8, output, gloss).? + gloss.len;
+    try std.testing.expectEqual(n, noun.start);
+    try std.testing.expectEqual(noun_end, noun.required_copy_end.?);
+    try std.testing.expectEqual(adj, adjective.start);
+    try std.testing.expectEqual(output.len, adjective.required_copy_end.?);
+    try std.testing.expectEqual(.noun, noun.part.?);
+    try std.testing.expectEqual(.adjective, adjective.part.?);
+    const both = [_]manx_headings.Located{ noun, adjective };
+    const Copy = presentation_document.HeadingSourceRange;
+    const prefix = Copy{ .page_start = 0, .owner_start = 0, .len = root };
+    const body = Copy{ .page_start = root, .owner_start = root, .len = output.len-root };
+    const local = try manx_headings.project(a, &both, "ga", "Irish", output, input, &[_]Copy{ prefix, body });
+    try std.testing.expectEqual(@as(usize, 2), local.len);
+    try std.testing.expectEqual(n+3, local[0].child_title);
+    try std.testing.expectEqual(adj+3, local[1].child_title);
+    try std.testing.expect((try manx_headings.project(a, &both, "gd", "Scottish Gaelic", output, input, &[_]Copy{ prefix, body })).len == 0);
+    var cut = body;
+    cut.len = noun_end-root;
+    const partial = try manx_headings.project(a, &both, "ga", "Irish", output, MissingText.untracked(output[0..noun_end]), &[_]Copy{ prefix, cut });
+    try std.testing.expectEqual(@as(usize, 1), partial.len);
+    try std.testing.expectEqual(.noun, partial[0].part);
+    const changed = try a.dupe(u8, output);
+    changed[output.len-3] = 'x';
+    const mismatch = try manx_headings.project(a, &both, "ga", "Irish", output, MissingText.untracked(changed), &[_]Copy{ prefix, body });
+    try std.testing.expectEqual(@as(usize, 1), mismatch.len);
+    try std.testing.expectEqual(.noun, mismatch[0].part);
+    var no_adjective_root = scope;
+    no_adjective_root.page_wiki_all_openings = &.{ root, n, n };
+    try std.testing.expect(manx_headings.regionPluralNounAndIrishAdjective(mask, "Manannach", raw, input, input,
+        no_adjective_root, src, dst, root, null, null, &sibling) == null and sibling == null);
+    var tainted = input;
+    tainted.lost_missing_range = true;
+    try std.testing.expect(manx_headings.regionPluralNounAndIrishAdjective(mask, "Manannach", raw, input, tainted,
+        scope, src, dst, root, null, null, &sibling) == null and sibling == null);
+}
 
 const HeadwordOwnerScopeTest = struct {
     const title = "𐔰";
