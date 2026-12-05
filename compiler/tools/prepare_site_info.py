@@ -59,6 +59,14 @@ GV_STATISTICS_NAMESPACE = '0108c61ae876d73ab9ae01a63e448f83441eb9ed595b536c03872
 GV_FIGURE_CORE = '6f6f13ea53ad573e23fd4b1bad51773039f18b5a'
 GV_FIGURE_SCRIBUNTO = '950d27e5449c1197a4728ec7984441a2ec9cd0d8'
 GV_FIGURE_DEFAULTS = ('20261001', 'c57e8a8a2acddb523cced2a4978b53314e632e7f35822cae22e1c4b8e2d11ace')
+# Both deployed core trees contain the same complete ApiQuerySiteinfo.php.
+# The WMF7 core selects the same Scribunto gitlink as GV_STATISTICS_CORE.
+GV_WMF7_FIGURE_CORE = '63cbcf82d7cb2a8a7e14a57c42c5fc952ff75e94'
+GV_FIGURE_EPOCHS = {
+    GV_FIGURE_CORE: ('MediaWiki 1.48.0-wmf.6', GV_FIGURE_DEFAULTS),
+    GV_WMF7_FIGURE_CORE: ('MediaWiki 1.48.0-wmf.7',
+                          ('20261001', '9cc87dd57bf591f3a19c217cd72b6ecf69b65fb09af57d6556f93b1eb456d688')),
+}
 GV_FIGURE_NAMESPACE = '0108c61ae876d73ab9ae01a63e448f83441eb9ed595b536c038726dae00bd464'
 # Igbo Figure defaults from one retained observation of the f74 deployment.
 IG_FIGURE_CORE = 'f74cd9c2a46b176e91f3d374c5860a1cc7942974'
@@ -218,9 +226,10 @@ def validate_producer_provenance(manifest):
 
 
 def source_pins(core):
-    if core in (WMF6_SITEINFO_CORE, SELECTED_JPEG_CORE, SD_FIGURE_CORE, ID_FIGURE_CORE, FJ_FIGURE_CORE,
-                GD_CHR_STATISTICS_CORE, RW_FIGURE_CORE, AB_STATISTICS_CORE, DV_STATISTICS_CORE, GV_FIGURE_CORE,
-                GV_STATISTICS_CORE):
+    if core in (
+            WMF6_SITEINFO_CORE, SELECTED_JPEG_CORE, SD_FIGURE_CORE, ID_FIGURE_CORE, FJ_FIGURE_CORE,
+            GD_CHR_STATISTICS_CORE, RW_FIGURE_CORE, AB_STATISTICS_CORE, DV_STATISTICS_CORE,
+            GV_STATISTICS_CORE, GV_FIGURE_CORE, GV_WMF7_FIGURE_CORE):
         return {**SOURCE_PINS, 'ApiQuerySiteinfo.php': WMF6_SITEINFO_API_SHA256}
     return SOURCE_PINS
 
@@ -296,12 +305,13 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
             or general.get('server') != '//dv.wiktionary.org' or general.get('rtl') is not True
             or general.get('case') != 'case-sensitive' or general.get('generator') != 'MediaWiki 1.48.0-wmf.6'):
         raise ValueError('Unreviewed Divehi site statistics observation')
-    if core == GV_FIGURE_CORE and (
+    gv_defaults = GV_FIGURE_EPOCHS.get(core)
+    if gv_defaults is not None and (
             wiki != 'gvwiktionary' or language != 'gv' or profile != FIGURE_PROFILE
-            or (date, raw_sha) != GV_FIGURE_DEFAULTS
+            or (date, raw_sha) != gv_defaults[1]
             or set(result) != {'general', 'statistics', 'defaultoptions'}
             or general.get('server') != '//gv.wiktionary.org' or general.get('rtl') is not False
-            or general.get('case') != 'case-sensitive' or general.get('generator') != 'MediaWiki 1.48.0-wmf.6'
+            or general.get('case') != 'case-sensitive' or general.get('generator') != gv_defaults[0]
             or general.get('thumblimits') != {'0': 180, '1': 250, '2': 400}
             or figure_thumbnail_width(result) != 250):
         raise ValueError('Unreviewed Manx Figure defaults observation')
@@ -399,8 +409,8 @@ def response(data, wiki, language, profile=PROFILE, *, raw_sha=None, date=None):
 
 
 def file_defaults_observation(core, wiki, profile=FIGURE_PROFILE):
-    if core == GV_FIGURE_CORE and wiki == 'gvwiktionary' and profile == FIGURE_PROFILE:
-        return GV_FIGURE_DEFAULTS
+    if wiki == 'gvwiktionary' and profile == FIGURE_PROFILE and isinstance(core, str) and core in GV_FIGURE_EPOCHS:
+        return GV_FIGURE_EPOCHS[core][1]
     if core == IG_FIGURE_CORE and wiki == 'igwiktionary' and profile == FIGURE_PROFILE:
         return IG_FIGURE_DEFAULTS
     if core == RW_FIGURE_CORE and wiki == 'rwwiktionary' and profile == FIGURE_PROFILE:
@@ -449,7 +459,7 @@ def reviewed_source(core, profile, wiki):
 
 
 def scribunto_reference(core):
-    if core == GV_STATISTICS_CORE:
+    if core in (GV_STATISTICS_CORE, GV_WMF7_FIGURE_CORE):
         return GV_STATISTICS_SCRIBUNTO
     if core == GV_FIGURE_CORE:
         return GV_FIGURE_SCRIBUNTO
@@ -479,7 +489,7 @@ def render(data, config, retrieved, raw_sha):
     if (result['general']['git-hash'] == DV_STATISTICS_CORE and config['wiki'] == 'dvwiktionary'
             and config['namespace_registry_sha256'] != DV_STATISTICS_NAMESPACE):
         raise ValueError('Unreviewed Divehi statistics namespace registry')
-    if (result['general']['git-hash'] == GV_FIGURE_CORE
+    if (result['general']['git-hash'] in GV_FIGURE_EPOCHS
             and config['namespace_registry_sha256'] != GV_FIGURE_NAMESPACE):
         raise ValueError('Unreviewed Manx Figure namespace registry')
     if (result['general']['git-hash'] == IG_FIGURE_CORE and config['wiki'] == 'igwiktionary'

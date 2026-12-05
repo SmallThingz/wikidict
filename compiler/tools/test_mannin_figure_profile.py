@@ -57,6 +57,46 @@ class ManxFigureDefaultsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Manx Figure defaults'):
             site.render(changed, self.config, OBSERVED, digest(json.dumps(changed).encode()))
 
+    def test_wmf7_defaults_keep_the_original_time_and_complete_observation(self):
+        raw = gzip.decompress((FIXTURE / 'defaults-wmf7.json.gz').read_bytes())
+        self.assertEqual(digest(raw), '9cc87dd57bf591f3a19c217cd72b6ecf69b65fb09af57d6556f93b1eb456d688')
+        observed = '2026-12-05T18:19:02.880655+00:00'
+        prepared = site.render(json.loads(raw), self.config, observed, digest(raw))
+        self.assertEqual(digest(prepared), '2d70ef86c3e95a1f8fbcb560061582a09d6972de40aa35a77001a9d2c5afadfc')
+        result = json.loads(prepared)
+        self.assertEqual(result['retrieved_utc'], observed)
+        self.assertEqual(result['temporal_scope'], 'current-api-observation')
+        self.assertEqual(result['query'], json.loads(raw)['query'])
+        self.assertEqual(site.figure_thumbnail_width(result['query']), 250)
+        core = result['query']['general']['git-hash']
+        self.assertEqual(site.file_defaults_observation(core, WIKI), (DATE, digest(raw)))
+        self.assertFalse(site.reviewed_source(core, site.PROFILE, WIKI))
+        self.assertEqual(site.scribunto_reference(core), '0d67cf3d21d01c6a1defd4e38848daec1a13fe08')
+        self.assertEqual(site.source_pins(core), site.source_pins(CORE))
+
+    def test_wmf7_defaults_refuse_crossed_source_and_role(self):
+        raw = gzip.decompress((FIXTURE / 'defaults-wmf7.json.gz').read_bytes())
+        data = json.loads(raw)
+        for key, value in (
+            ('wiki', 'rwwiktionary'), ('content_language', 'ga'),
+            ('date', '20260901'), ('profile', site.PROFILE),
+            ('namespace_registry_sha256', site.FJ_FIGURE_NAMESPACE),
+        ):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                site.render(data, {**self.config, key: value}, OBSERVED, digest(raw))
+        for body, other_raw in ((data, self.raw), (json.loads(self.raw), raw)):
+            with self.subTest(sha=digest(other_raw)), self.assertRaises(ValueError):
+                site.render(body, self.config, OBSERVED, digest(other_raw))
+        invalid = copy.deepcopy(data)
+        invalid['query']['general']['git-hash'] = []
+        with self.assertRaises(ValueError):
+            site.render(invalid, self.config, OBSERVED, digest(raw))
+        # Exercise the parsed option type independently of the outer raw digest.
+        invalid = copy.deepcopy(data)
+        invalid['query']['defaultoptions']['thumbsize'] = True
+        with self.assertRaises(ValueError):
+            site.render(invalid, self.config, OBSERVED, digest(raw))
+
 
 class ManxFigureRosterTests(unittest.TestCase):
     @classmethod
