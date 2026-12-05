@@ -36,10 +36,13 @@ let saveTimer;function flushSave(){clearTimeout(saveTimer);saveTimer=null;return
 function save(){clearTimeout(saveTimer);saveTimer=setTimeout(()=>flushSave().catch(e=>status(e.message,true)),80);}
 function theme(){document.documentElement.dataset.theme=state.settings.darkMode==='system'?(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'):state.settings.darkMode;}
 function title(text){panel.append(node('h1',text));}
-let searchMount;
+let searchMount,wordListMount;
 function navigate(next){return performAction(()=>{
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__){searchVersion++;searchMount?.dispose();searchMount=undefined;}
- if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)__WIKIDICT_NATIVE_ARTICLE__.dispose();
+ if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__){
+  wordListMount?.dispose();wordListMount=undefined;
+  __WIKIDICT_NATIVE_ARTICLE__.dispose();
+ }
  page=next;renderVersion++;panel.replaceChildren();entryView.replaceChildren();status('');$('dock').classList.remove('away');if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)nativeDock.select(page);else document.querySelectorAll('[data-page]').forEach(b=>{const active=b.dataset.page===next||(next==='reading'&&b.dataset.page==='search')||(next==='dictionaries'&&b.dataset.page==='settings');b.setAttribute('aria-current',active?'page':'false');});window.scrollTo(0,0);speechSynthesis.cancel();
  if(next==='search')return search();else if(next==='history'||next==='saved')return wordList(next);else if(next==='learn')return learn();else if(next==='settings')return settings();else if(next==='dictionaries')return dictionaries();else if(next==='reading'){
   if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)return renderWord(arguments[1]);
@@ -189,7 +192,30 @@ function legacySearch(){title('Find a word');const input=node('input');input.id=
 }
 function sourceLabel(item){const edition=item.source_edition||libraries.find(d=>d.id===(item.context||item.dictionary))?.source_edition;return edition?' · '+edition.slice(0,-10).replaceAll('_','-')+'.wiktionary.org':'';}
 function wordButton(hit){const b=button(hit.title,'Open '+hit.title,()=>open(hit),'word');b.append(node('small',(hit.language||hit.kind)+sourceLabel(hit)));if(hit.clue)b.append(node('p',hit.clue));return b;}
-function wordList(which){title(which==='history'?'History':'Saved');const list=node('div',undefined,'word-list');for(const hit of state[which]){const row=node('div',undefined,'word-row');row.append(wordButton(hit),button('×','Remove '+hit.title,()=>{state[which]=state[which].filter(x=>key(x)!==key(hit));save();navigate(which);}));list.append(row);}panel.append(list);if(!state[which].length)panel.append(node('p',which==='history'?'Words you open will appear here.':'Bookmark a word to keep it here.'));}
+async function nativeWordList(which,heading){
+ const owns=()=>page===which&&heading.parentElement===panel;
+ let wasm;
+ try{wasm=await __WIKIDICT_WORD_LIST_API__.loadBindings(location.origin);}catch(error){if(owns())throw error;return;}
+ if(!owns())return;
+ const hits=state[which];
+ wordListMount=__WIKIDICT_WORD_LIST_API__.bindWordList(wasm,panel,heading,which,hits,hits.map(sourceLabel),
+  (hit,index,remove)=>performAction(()=>{
+   if(!owns())return;
+   const live=state[which],identity=key(hit);
+   // A failed open may already have refreshed the clue or timestamp in memory.
+   // A replacement record for the same identity remains actionable on this mount.
+   if(live!==hits&&!live.some(item=>key(item)===identity))return;
+   if(!remove)return open(hit);
+   state[which]=live.filter(item=>key(item)!==identity);
+   save();
+   return navigate(which).then(mount=>mount?.focusAfterRemoval(index));
+  }));
+ return wordListMount;
+}
+function wordList(which){title(which==='history'?'History':'Saved');
+ if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)return nativeWordList(which,panel.lastElementChild);
+ else{const list=node('div',undefined,'word-list');for(const hit of state[which]){const row=node('div',undefined,'word-row');row.append(wordButton(hit),button('×','Remove '+hit.title,()=>{state[which]=state[which].filter(x=>key(x)!==key(hit));save();navigate(which);}));list.append(row);}panel.append(list);if(!state[which].length)panel.append(node('p',which==='history'?'Words you open will appear here.':'Bookmark a word to keep it here.'));}
+}
 function toggle(label,field){const row=node('label',undefined,'preference'),input=node('input');input.type='checkbox';input.checked=state.settings[field];input.setAttribute('role','switch');input.onchange=()=>{state.settings[field]=input.checked;save();};row.append(node('span',label),input);panel.append(row);}
 function slider(label,field,max,log,min=0){const row=node('label',undefined,'slider'),head=node('span'),value=node('output'),input=node('input');input.type='range';input.min=log?0:min;input.max=log?1:max;input.step=log?'any':1;input.value=log?Math.log1p(state.settings[field])/Math.log1p(max):state.settings[field];input.setAttribute('aria-label',label);
  const number=()=>log?Math.round(Math.expm1(Number(input.value)*Math.log1p(max))):Number(input.value);

@@ -63,3 +63,33 @@ test('history disabled does not write or wait before reading',{timeout:1000},asy
  assert.deepEqual(calls,[['status','Opening…'],['navigate','reading']]);
  assert.equal(context.state.history.length,0);assert.equal(context.current,entry);
 });
+
+
+test('after a saved-clue write error the mounted row still removes only its exact hit',{timeout:1000},async()=>{
+ const mounted={...hit,context:'selected',clue:'old'},twin={...hit,context:'other',clue:'twin'};
+ const {context,save,entered,calls}=fixture({saved:[mounted,twin]});
+ const panel={},heading={parentElement:panel};
+ let action,removals=0;
+ Object.assign(context,{panel,page:'saved',location:{origin:'https://reader.example'},
+  sourceLabel:()=>'',save:()=>removals++,navigate:async()=>{heading.parentElement=null;},
+  performAction:async run=>{try{return await run();}catch(error){context.status(error.message,true);}},
+  __WIKIDICT_WORD_LIST_API__:{loadBindings:async()=>({}),bindWordList(_wasm,_panel,_heading,_which,hits,_sources,activate){
+   assert.equal(hits[0],mounted);action=activate;return {};
+  }}});
+ const begin=source.indexOf('async function nativeWordList('),end=source.indexOf('function wordList(',begin);
+ assert.ok(begin>=0&&end>begin);
+ // Exercise the app's action boundary with the actual open and state-update code.
+ vm.runInContext('let wordListMount;'+source.slice(begin,end),context);
+ await context.nativeWordList('saved',heading);
+ const opening=action(mounted,0,false);
+ await entered.promise;
+ save.reject(new Error('controlled write failure'));await opening;
+ assert.notEqual(context.state.saved[0],mounted);
+ assert.deepEqual(calls.at(-1),['status','controlled write failure',true]);
+ await action(mounted,0,true);
+ assert.equal(context.state.saved.length,1);
+ assert.equal(context.state.saved[0],twin);
+ await action(twin,1,true); // stale event through the disposed route
+ assert.equal(context.state.saved[0],twin);
+ assert.equal(removals,1);
+});

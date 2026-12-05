@@ -14,6 +14,8 @@ mod shell;
 mod web;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod search_results;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod word_lists;
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub use shell::{MainNavigation, mount_main_navigation};
