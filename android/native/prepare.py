@@ -1,5 +1,6 @@
 """Prepare the inputs to one opt-in Android variant. Never build the reader or fetch dependencies."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -33,7 +34,33 @@ def ndk_tools(ndk):
 class UiSources:
     core: Path
     components: Path
-    icon_action: bool
+    core_features: frozenset[str]
+    component_features: frozenset[str]
+
+    @property
+    def icon_action(self):
+        return "icon-action" in self.core_features
+
+    def __post_init__(self):
+        # Only the ordinary Activity bridge is packaged here. A richer target
+        # must not silently get the plain JAR (or omit a components sidecar).
+        for crate, features, supported in (
+            ("native-ui", self.core_features, {"paragraph-declaration", "icon-action"}),
+            ("smallthingz-native-ui", self.component_features, {"mail-reader-actions"}),
+        ):
+            if features - supported:
+                raise ValueError(f"unsupported {crate} target features: {sorted(features - supported)}")
+
+
+def profile_dir(path):
+    return path.parent.parent if path.parent.name == "deps" else path.parent
+
+
+def target_features(msg):
+    features = msg["features"]
+    if not isinstance(features, list) or not all(isinstance(f, str) and f for f in features):
+        raise ValueError("invalid Cargo target features")
+    return frozenset(features)
 
 
 def frozen_sources():
@@ -66,33 +93,45 @@ def frozen_sources():
 
 def build_inputs(messages, triple, ids):
     """Use target artifacts, *not* workspace metadata/features or a second UI checkout."""
-    ui, components, library, used = set(), set(), set(), set()
+    artifacts, libraries = [], set()
     for msg in messages:
         if msg["reason"] != "compiler-artifact":
             continue
-        files = [Path(f) for f in msg["filenames"] if triple in Path(f).parts]
         name = msg["target"]["name"].replace("-", "_")
-        if not files and not (name == "jni_macros" and "proc-macro" in msg["target"]["kind"]):
-            continue
         if name in ids:
-            if msg["package_id"] not in ids[name]:
-                raise ValueError(f"unexpected compiled {name}: {msg['package_id']}")
-            used.add(name)
-        manifest = Path(msg["manifest_path"]).resolve()
-        if name == "native_ui":
-            ui.add((manifest.parent, "icon-action" in msg["features"]))
-        elif name == "smallthingz_native_ui":
-            components.add(manifest.parent)
-        elif name == "wikidict" and manifest == APP and "cdylib" in msg["target"]["crate_types"]:
-            if "android-activity-wake" not in msg["features"]:
-                raise ValueError("refusing to package the stock-host diagnostic app")
-            library.update(f for f in files if f.name == "libwikidict.so")
+            artifacts.append((name, msg))
+        elif (name == "wikidict" and Path(msg["manifest_path"]).resolve() == APP
+              and "cdylib" in msg["target"]["crate_types"]):
+            for path in map(Path, msg["filenames"]):
+                profile = profile_dir(path)
+                if (path.name == "libwikidict.so" and profile.name in ("debug", "release")
+                        and profile.parent.name == triple):
+                    if "android-activity-wake" not in target_features(msg):
+                        raise ValueError("refusing to package without android-activity-wake")
+                    libraries.add(path)
+    if len(libraries) != 1:
+        raise ValueError(f"{triple}: expected one WikiDict cdylib")
+    library = libraries.pop()
+    profile = profile_dir(library)
+    used, ui = set(), {}
+    for name, msg in artifacts:
+        if name == "jni_macros":
+            if "proc-macro" not in msg["target"]["kind"] or not msg["filenames"]:
+                continue
+        elif not any(profile_dir(p) == profile for p in map(Path, msg["filenames"])):
+            continue  # Not the target output directory of this exact app artifact.
+        if msg["package_id"] not in ids[name]:
+            raise ValueError(f"unexpected compiled {name}: {msg['package_id']}")
+        used.add(name)
+        if name in ("native_ui", "smallthingz_native_ui"):
+            item = (Path(msg["manifest_path"]).resolve().parent, target_features(msg))
+            if ui.setdefault(name, item) != item:
+                raise ValueError(f"{triple}: inconsistent {name} sources or target features")
     if used != ids.keys():
         raise ValueError(f"{triple}: missing pinned compiler artifacts: {sorted(ids.keys() - used)}")
-    if len(ui) != 1 or len(components) != 1 or len(library) != 1:
-        raise ValueError(f"{triple}: expected one actual native-ui, native-ui-components and WikiDict cdylib")
-    core, icon = ui.pop()
-    return library.pop(), UiSources(core, components.pop(), icon)
+    core, features = ui["native_ui"]
+    component, component_features = ui["smallthingz_native_ui"]
+    return library, UiSources(core, component, features, component_features)
 
 
 def build_app(ndk_bin, abi, ffi, optimized, ids):
@@ -118,21 +157,65 @@ def build_app(ndk_bin, abi, ffi, optimized, ids):
     return build_inputs(map(json.loads, result.stdout.splitlines()), triple, ids)
 
 
-def stage_bridge(sources, work):
-    emitter = sources.core / "android/build-jar.sh"
-    cmd = ["bash", str(emitter), str(work / "bridge")]
+# Contract of the common wake emitter. Icon-action is a Rust target feature;
+# its retained --icon-action switch emits precisely the same classes and rules.
+# Fingerprint member contents, not the ZIP container, dates or JDK manifest.
+_CLASS_DIR = "io/smallthingz/nativeui/"
+_COMMON_CLASSES = frozenset(_CLASS_DIR + name + ".class" for name in (
+    "ActionFrameLayout", "ActionTextView", "ControlledRadioView", "GuardedButtonListener",
+    "PointerRootLayout", "RadioAccessibilityDelegate", "RadioActivationRequest",
+    "RustActionListener", "RustActivityWake", "RustBackAnimation", "RustBackCommit",
+    "RustCheckbox", "RustFocusFallback", "RustSeekBarListener", "RustTextWatcher",
+    "RustWindowMetrics",
+))
+# SHA256 of sorted "<sha256 of bytes>  <class member>\n" lines. This also
+# rejects stale or substituted bytecode under the right JNI declaring name.
+_COMMON_WIRE = "949aa41522a9ea839bcf80dc49695f83fe4ff1fe5132cf6d9652f9d015eccd90"
+_COMMON_RULES = "f15d560f397fe5481168f3824c075ef897488c84ed00c10fffd5f25121cf73ee"
+
+
+def bridge_command(sources, output):
+    cmd = ["bash", str(sources.core / "android/build-jar.sh"), str(output)]
     if sources.icon_action:
         cmd.append("--icon-action")
-    subprocess.run(cmd, cwd=ROOT, env={**os.environ, "TMPDIR": str(work)}, check=True)
-    with zipfile.ZipFile(work / "bridge/native-ui-android-bridge.jar") as jar:
-        classes = set(jar.namelist())
-    for cls in ("RustActionListener", "RustActivityWake", "RustWindowMetrics", "RustCheckbox"):
-        if f"io/smallthingz/nativeui/{cls}.class" not in classes:
-            raise ValueError(f"missing required native-ui listener: {cls}")
-    if ("io/smallthingz/nativeui/RustFocusFallback.class" in classes) != sources.icon_action:
-        raise ValueError("icon-action bridge and target crate disagree")
-    if "io.smallthingz.nativeui.RustActivityWake" not in (work / "bridge/consumer-rules.pro").read_text():
-        raise ValueError("missing native-ui keep rules")
+    return cmd
+
+
+def _verify_classes(jar):
+    entries = jar.infolist()
+    members = {entry.filename for entry in entries}
+    if len(entries) != len(members) or any(entry.orig_filename != entry.filename for entry in entries):
+        raise ValueError("duplicate or aliased native-ui bridge member")
+    metadata = {"META-INF/MANIFEST.MF", "META-INF/", "io/", "io/smallthingz/", _CLASS_DIR}
+    payload = members - metadata
+    if payload != _COMMON_CLASSES:
+        raise ValueError(f"native-ui bridge differs: missing {sorted(_COMMON_CLASSES - payload)}, "
+                         f"unexpected {sorted(payload - _COMMON_CLASSES)}")
+    wire = hashlib.sha256()
+    for name in sorted(payload):
+        with jar.open(name) as member:
+            digest = hashlib.file_digest(member, "sha256").hexdigest()
+        wire.update(f"{digest}  {name}\n".encode("ascii"))
+    if wire.hexdigest() != _COMMON_WIRE:
+        raise ValueError("unrecognized native-ui class wire")
+
+
+def verify_bridge(output, source_rules):
+    with zipfile.ZipFile(output / "native-ui-android-bridge.jar") as jar:
+        _verify_classes(jar)
+    # Check the complete keep declarations (including unconditional focus and
+    # wake), not a class-name substring that could occur in a comment. Check
+    # the target's source too; old emitters appended a feature-only keep.
+    rules = (output / "consumer-rules.pro").read_bytes()
+    if hashlib.sha256(rules).hexdigest() != _COMMON_RULES or rules != source_rules.read_bytes():
+        raise ValueError("unrecognized or mismatched native-ui keep rules")
+
+
+def stage_bridge(sources, work):
+    output = work / "bridge"
+    subprocess.run(bridge_command(sources, output), cwd=ROOT,
+                   env={**os.environ, "TMPDIR": str(work)}, check=True)
+    verify_bridge(output, sources.core / "android/consumer-rules.pro")
     licenses = work / "assets/licenses"
     core = licenses / "native-ui"
     core.mkdir(parents=True)
