@@ -6,6 +6,7 @@ import {join, resolve} from 'node:path';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
+import {build as parseModule} from 'esbuild';
 
 const exec = promisify(execFile);
 const web = fileURLToPath(new URL('../../', import.meta.url));
@@ -24,7 +25,7 @@ test('production package selects exactly one article route and refuses a reachab
     if (name.endsWith('.js') || ['build.mjs', 'index.html', 'style.css', 'reader.ttf', 'Newsreader-OFL.txt', 'package.json'].includes(name))
       await copyFile(join(web, name), join(src, name));
   }
-  for (const name of ['article-route.mjs', 'entry.mjs', 'dock.mjs', 'bindings.mjs', 'dock.css', 'results-adapter.mjs', 'word-lists.mjs', 'settings.mjs', 'cards.mjs'])
+  for (const name of ['article-route.mjs', 'entry.mjs', 'dock.mjs', 'bindings.mjs', 'dock.css', 'results-adapter.mjs', 'word-lists.mjs', 'settings.mjs', 'cards.mjs', 'dictionaries.mjs'])
     await copyFile(join(web, 'native-ui', name), join(src, 'native-ui', name));
   for (const name of ['volumeUp.svg', 'NOTICE.txt'])
     await copyFile(resolve(web, '../..', phonos, name), join(root, phonos, name));
@@ -51,12 +52,16 @@ test('production package selects exactly one article route and refuses a reachab
   const loader = './native-article/' + pair[0], legacy = 'Unsupported inline destination layout';
   assert.ok(legacyApp.includes(legacy) && !legacyApp.includes(loader));
   assert.ok(nativeApp.includes(loader) && !nativeApp.includes(legacy));
-  assert.doesNotMatch(legacyApp, /mountSearchQuery|mountSearchResults|mountWordList|mountSettings|mountCards|mountChallenges/);
+  assert.doesNotMatch(legacyApp, /mountSearchQuery|mountSearchResults|mountWordList|mountSettings|mountCards|mountChallenges|mountDictionaries/);
   assert.match(nativeApp, /mountSearchResults/);
   assert.match(nativeApp, /mountWordList/);
   assert.match(nativeApp, /mountSettings/);
   assert.match(nativeApp, /mountCards/);
   assert.match(nativeApp, /mountChallenges/);
+  assert.match(nativeApp, /\bmountDictionaries\b/);
+  for (const app of [legacyApp, nativeApp])
+    assert.doesNotMatch(app, /\b__WIKIDICT_DICTIONARIES_API__\b/);
+  assert.doesNotMatch(nativeApp, /Download the individual \.wikblb/);
   assert.doesNotMatch(nativeApp, /Your answer|Scramble is unavailable in this browser/);
   assert.doesNotMatch(nativeApp, /Recall the meaning, then tap to reveal\./);
   assert.doesNotMatch(nativeApp, /Questions per round|Remember words|Start folded/);
@@ -73,6 +78,15 @@ test('production package selects exactly one article route and refuses a reachab
   assert.deepEqual((await readdir(join(native, 'native-article'))).sort(), pair);
   for (const name of pair)
     assert.deepEqual(await readFile(join(native, 'native-article', name)), await readFile(join(glue, name)));
+  if (supplied) {
+    // Parse only the exact staged ESM when using genuine glue. The init-only
+    // fixture above checks packaging, not the bindgen provider ABI.
+    const staged = join(native, 'native-article');
+    const {metafile} = await parseModule({absWorkingDir: staged, entryPoints: [pair[0]],
+      bundle: false, write: false, format: 'esm', metafile: true});
+    const exports = Object.values(metafile.outputs).flatMap(output => output.exports);
+    assert.ok(exports.includes('mountDictionaries'), 'Genuine glue exports mountDictionaries');
+  }
 
   // A real live consumer, added to the actual entry in the disposable tree,
   // must trip the unchanged product gate, not merely fail to resolve a module.
