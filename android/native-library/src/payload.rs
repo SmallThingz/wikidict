@@ -112,6 +112,21 @@ fn no_space() -> io::Error {
     io::Error::new(io::ErrorKind::StorageFull, "not enough staging space above reserve")
 }
 
+// Bionic rounds the complete mmap length up to a runtime page boundary
+// before checking PTRDIFF_MAX. Round the ABI ceiling down instead, without
+// adding to a possibly maximal length. The group budget is in exact bytes.
+fn mmap_logical_limit(budget: u64, ptrdiff_max: u64, page_size: u64) -> io::Result<u64> {
+    if !page_size.is_power_of_two() || page_size > ptrdiff_max {
+        return Err(io::Error::other("invalid runtime mmap page size"));
+    }
+    Ok(budget.min(ptrdiff_max & !(page_size - 1)))
+}
+
+fn logical_end(written: u64, bytes: u64, limit: u64) -> io::Result<u64> {
+    written.checked_add(bytes).filter(|&end| end <= limit)
+        .ok_or_else(|| invalid("dictionary exceeds logical size limit"))
+}
+
 fn stage_with(
     file: File, scratch: &Path, expected: Option<&Dictionary>, limits: Limits,
 ) -> io::Result<Header> {
@@ -135,9 +150,12 @@ fn stage_with(
     let mut prefix = [0; 6];
     storage.read_exact(&mut prefix)?;
     let compressed = &prefix == XZ;
-    if limits.logical < 9 || (!compressed && size > limits.logical.min(isize::MAX as u64)) {
-        return Err(invalid("dictionary exceeds logical size limit"));
-    }
+    let limits = Limits {
+        logical: mmap_logical_limit(limits.logical, isize::MAX as u64, rustix::param::page_size() as u64)?,
+        ..limits
+    };
+    // Raw size is known now. XZ storage length is not its mmap length.
+    logical_end(0, if compressed { 9 } else { size }, limits.logical)?;
     let input = prefix.as_slice().chain(&mut storage);
     // The guard is armed only after exclusive creation; never unlink a collision.
     let mut out = Scratch {
@@ -226,14 +244,11 @@ fn copy_logical(
     // The reader mmaps this raw file. Check the output bound before each write;
     // periodically resample this mount's unprivileged free blocks as it fills.
     const WINDOW: u64 = 8 << 20;
-    let max = limits.logical.min(isize::MAX as u64);
     let mut credit = initial_space.min(WINDOW);
     let mut written = 0u64;
     let mut append = |chunk: &[u8]| -> io::Result<()> {
         let n = chunk.len() as u64;
-        if n > max - written {
-            return Err(invalid("dictionary exceeds logical size limit"));
-        }
+        let end = logical_end(written, n, limits.logical)?;
         if n > initial_space - written {
             return Err(no_space());
         }
@@ -244,7 +259,7 @@ fn copy_logical(
             }
         }
         output.write_all(chunk)?;
-        written += n;
+        written = end;
         credit -= n;
         Ok(())
     };
@@ -280,6 +295,37 @@ mod tests {
     const ALIASES: &[u8] = include_bytes!(
         "../../../renderer/src/frontend/testdata/manx-plain-links/aliases.wikblb"
     );
+
+    #[test]
+    fn mmap_bounds_raw_and_decoded_bytes_at_the_last_mappable_page() {
+        let ilp32 = i32::MAX as u64;
+        for (page, cap) in [(4096, 2_147_479_552), (16384, 2_147_467_264)] {
+            let limit = mmap_logical_limit(32 << 30, ilp32, page).unwrap();
+            assert_eq!(limit, cap);
+            // Raw preflight. The next byte needs an unmappable page.
+            assert_eq!(logical_end(0, cap, limit).unwrap(), cap);
+            assert_eq!(logical_end(0, cap + 1, limit).unwrap_err().kind(), io::ErrorKind::InvalidData);
+            // Decoded output accounting includes the header, not just the body.
+            let header = logical_end(0, 16, limit).unwrap();
+            assert_eq!(logical_end(header, cap - header, limit).unwrap(), cap);
+            assert!(logical_end(header, cap - header + 1, limit).is_err());
+            assert!(logical_end(cap, 1, limit).is_err());
+        }
+    }
+
+    #[test]
+    fn mmap_limit_preserves_exact_byte_budgets_and_rejects_invalid_counts() {
+        let limit = mmap_logical_limit(4097, i32::MAX as u64, 16384).unwrap();
+        assert_eq!(limit, 4097);
+        assert_eq!(logical_end(0, 4097, limit).unwrap(), 4097);
+        assert!(logical_end(0, 4098, limit).is_err());
+        assert!(logical_end(0, 16, mmap_logical_limit(15, i32::MAX as u64, 4096).unwrap()).is_err());
+        assert_eq!(mmap_logical_limit(32 << 30, i64::MAX as u64, 16384).unwrap(), 32 << 30);
+        assert!(logical_end(u64::MAX, 1, u64::MAX).is_err());
+        for invalid_page in [0, 4095, u64::MAX] {
+            assert!(mmap_logical_limit(4097, i64::MAX as u64, invalid_page).is_err());
+        }
+    }
 
     fn stage(file: File, scratch: &Path, expected: Option<&Dictionary>) -> io::Result<Header> {
         stage_bounded(file, scratch, expected, LIMITS.logical, 0)
@@ -432,11 +478,37 @@ mod tests {
     fn remaining_group_budget_counts_exact_logical_bytes_for_raw_and_xz() {
         let dir = test_dir();
         let out = dir.path().join("out");
-        for (stored, logical) in [(VIETNAMESE, VIETNAMESE.len() as u64), (WELSH, 32058)] {
-            assert!(stage_bounded(grant(dir.path(), stored), &out, None, logical - 1, 0).is_err());
+        for (stored, logical, short_stored) in [
+            (VIETNAMESE, VIETNAMESE.len() as u64, io::ErrorKind::InvalidData),
+            (WELSH, 32058, io::ErrorKind::AlreadyExists),
+        ] {
+            let stage = |budget| stage_bounded(grant(dir.path(), stored), &out, None, budget, 0);
+            // A collision makes the order observable. Raw size is known before
+            // create_new; XZ storage length is not the decoded length.
+            let sentinel: &[u8] = b"existing scratch";
+            fs::write(&out, sentinel).unwrap();
+            let held = File::open(&out).unwrap();
+            let original = held.metadata().unwrap();
+            for (budget, kind) in [
+                (stored.len() as u64 - 1, short_stored),
+                (logical, io::ErrorKind::AlreadyExists),
+            ] {
+                assert_eq!(stage(budget).unwrap_err().kind(), kind);
+                let after = fs::symlink_metadata(&out).unwrap();
+                assert_eq!((after.dev(), after.ino()), (original.dev(), original.ino()));
+                assert_eq!(fs::read(&out).unwrap(), sentinel);
+            }
+            fs::remove_file(&out).unwrap();
+            assert_eq!(stage(logical - 1).unwrap_err().kind(), io::ErrorKind::InvalidData);
             assert!(!out.exists());
-            stage_bounded(grant(dir.path(), stored), &out, None, logical, 0).unwrap();
-            assert_eq!(fs::metadata(&out).unwrap().len(), logical);
+            stage(logical).unwrap();
+            let staged = fs::read(&out).unwrap();
+            assert_eq!(staged.len() as u64, logical);
+            if stored == VIETNAMESE {
+                assert_eq!(staged, VIETNAMESE);
+            } else {
+                assert_eq!(format!("{:x}", Sha256::digest(&staged)), RAW);
+            }
             fs::remove_file(&out).unwrap();
         }
     }
