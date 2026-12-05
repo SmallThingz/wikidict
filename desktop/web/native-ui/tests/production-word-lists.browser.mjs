@@ -218,16 +218,30 @@ async function exercise(page, cdp, origin, scenario) {
       const terminal = page.locator('#entry[data-native-article]:not([data-native-article="pending"])');
       await terminal.waitFor();
       const state = await terminal.getAttribute('data-native-article');
-      const feedback = await article.getByRole('status').innerText();
-      // The rich Cherokee article is a language control, not an expansion of
-      // native article capabilities. Only its explicit unsupported state is
-      // permitted besides successful native rendering.
-      if (hit === english && state === 'unsupported') {
+      const feedback = await article.getByRole('status').textContent();
+      const pager = article.getByRole('navigation', {...exact('Article pages'), includeHidden: true});
+      // The reference supplemental entries fit in one page. Keep the live
+      // region and actual disabled buttons mounted, but expose no pager.
+      if (hit !== english) {
+        assert.equal(state, 'native', feedback);
+        assert.equal(feedback, '');
+        assert.equal(await pager.count(), 1);
+        assert.ok(await pager.isHidden());
+        const buttons = pager.locator('button');
+        assert.deepEqual(await buttons.allTextContents(), ['Previous page', 'Next page']);
+        for (const button of await buttons.all()) assert.ok(await button.isDisabled());
+        assert.equal(await article.getByRole('navigation', exact('Article pages')).count(), 0);
+      } else if (state === 'unsupported') {
         assert.match(feedback, /^Native article unsupported: .+/);
       } else {
         assert.equal(state, 'native', feedback);
-        assert.match(feedback, /^Rows \d+–\d+ of \d+\.$/);
-        await article.getByRole('navigation', exact('Article pages')).waitFor();
+        const rows = /^Rows (\d+)–(\d+) of (\d+)\.$/.exec(feedback);
+        assert.ok(rows, feedback);
+        const [first, last, total] = rows.slice(1).map(Number);
+        assert.ok(first === 1 && first <= last && last < total, 'Expected a partial first page: ' + feedback);
+        assert.ok(await pager.isVisible());
+        assert.ok(await pager.getByRole('button', exact('Previous page')).isDisabled());
+        assert.ok(await pager.getByRole('button', exact('Next page')).isEnabled());
       }
     } else assert.equal(await article.getAttribute('data-native-article'), null);
     const credit = article.getByRole('link', exact('Wiktionary contributors'));
