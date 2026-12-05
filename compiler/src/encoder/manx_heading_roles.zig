@@ -1320,7 +1320,9 @@ pub fn regionPluralNounWithLiteral(mask: u64, title: []const u8, whole_raw: []co
     var all = scope.page_wiki_all_openings;
     var r = openNounRegion(mask, title, whole_raw, returned, prepared, scope, src, dst, root, &all) orelse return null;
     const lang = std.meta.stringToEnum(Language, src.heading) orelse return null;
-    switch (lang) { .de, .kw, .la, .da => return null, else => {} }
+    switch (lang) { .de, .kw, .da => return null, else => {} }
+    // The Latin plural form opens directly with a literal noun head.
+    if (lang == .la and !std.mem.startsWith(u8, r.raw, "{{-noun-}}\n'''")) return null;
     const has_etymology = std.mem.startsWith(u8, r.raw, "{{-etym-}}\n");
     var literal_prelude = !has_etymology;
     if (has_etymology) {
@@ -1340,7 +1342,7 @@ pub fn regionPluralNounWithLiteral(mask: u64, title: []const u8, whole_raw: []co
     if (!r.heading(.noun,"{{-noun-}}\n",heading ++ "\n")) return null;
     const child=r.at()-heading.len-1;
     const literal = std.mem.startsWith(u8, r.raw, "'''");
-    if (literal and (literal_end == null or !literal_prelude or (lang != .it and lang != .es and lang != .pt))) return null;
+    if (literal and (literal_end == null or !literal_prelude or (lang != .it and lang != .es and lang != .pt and lang != .la))) return null;
     if (!VerbRole.p.allows(mask)) return null;
     if (literal) {
         if (!cleanLiteralField(title) or !r.both("'''", "'''") or !r.both(title, title) or
@@ -2371,7 +2373,7 @@ test "Welsh masculine noun marker binds its own provider and both copied definit
     try std.testing.expect(regionPluralNoun(roles, "aderyn", raw, changed, changed, other_scope, src, other_dst, parent, null) == null);
 }
 
-test "Manx literal noun projection binds the Portuguese and Spanish casa proofs to different copies" {
+test "Manx literal casa noun projections keep all four owner copies distinct" {
     const Input = struct {
         bytes: []const u8, unknown: bool = false, lost_missing_range: bool = false,
         ranges: []const u8 = "", literal_curly_ranges: []const u8 = "",
@@ -2454,44 +2456,51 @@ test "Manx literal noun projection binds the Portuguese and Spanish casa proofs 
     const scope = Scope{ .page_html_source = page, .page_wiki_scope_complete = true,
         .page_wiki_openings = &roots, .page_wiki_all_openings = &openings };
     const input = Input{ .bytes = page };
-    const mask = VerbRole.pt.bit() | VerbRole.es.bit() | VerbRole.noun.bit() | VerbRole.phon.bit() |
-        VerbRole.f.bit() | VerbRole.p.bit();
-    const next: LiteralNounEnd = .{ .peer = .{ .lang = .es, .raw = raw[raw_starts[3]..],
-        .rendered = page[roots[3]..], .root = roots[3] } };
+    const mask = VerbRole.it.bit() | VerbRole.la.bit() | VerbRole.pt.bit() | VerbRole.es.bit() |
+        VerbRole.noun.bit() | VerbRole.phon.bit() | VerbRole.f.bit() | VerbRole.p.bit();
     const a = std.testing.allocator;
-    const ends = [_]usize{541, page.len };
-    for ([_]Language{ .pt, .es }, 0..) |lang, i| {
-        const pos = i + 2;
-        const raw_end = if (i == 0) raw_starts[3] else raw.len;
-        const rendered_end = if (i == 0) roots[3] else page.len;
-        const src = Section{ .heading = @tagName(lang), .source = raw[raw_starts[pos]..raw_end] };
-        const dst = Section{ .heading = lang.label(), .source = page[roots[pos]..rendered_end] };
-        if (i == 0) {
-            // Lose only the next peer's observed root, with both byte streams and all other headings intact.
+    const langs = [_]Language{ .it, .la, .pt, .es };
+    const noun_starts = [_]usize{ 121, 262, 465, 662 };
+    const ends = [_]usize{ 196, 340, 541, page.len };
+    for (langs, 0..) |lang, i| {
+        const next_index = i + 1;
+        const has_peer = next_index < langs.len;
+        const raw_end = if (has_peer) raw_starts[next_index] else raw.len;
+        const rendered_end = if (has_peer) roots[next_index] else page.len;
+        const src = Section{ .heading = @tagName(lang), .source = raw[raw_starts[i]..raw_end] };
+        const dst = Section{ .heading = lang.label(), .source = page[roots[i]..rendered_end] };
+        const next: LiteralNounEnd = if (has_peer) .{ .peer = .{
+            .lang = langs[next_index], .raw = raw[raw_end..], .rendered = page[rendered_end..], .root = rendered_end,
+        } } else .page;
+        const next_heading = if (has_peer) langs[next_index].label() else null;
+        if (has_peer) {
+            // Keep both byte streams and every other heading offset intact.
             var no_peer = scope;
-            no_peer.page_wiki_openings = roots[0..3];
             var surviving: [openings.len - 1]usize = undefined;
             var count: usize = 0;
             for (openings) |offset| {
-                if (offset == roots[3]) continue;
+                if (offset == roots[next_index]) continue;
                 surviving[count] = offset;
                 count += 1;
             }
             try std.testing.expectEqual(surviving.len, count);
             no_peer.page_wiki_all_openings = &surviving;
             try std.testing.expect(regionPluralNounWithLiteral(mask, "casa", raw, input, input, no_peer,
-                src, dst, roots[pos], Language.es.label(), next) == null);
+                src, dst, roots[i], next_heading, next) == null);
         }
-        const proof = regionPluralNounWithLiteral(mask, "casa", raw, input, input, scope, src, dst, roots[pos],
-            if (i == 0) Language.es.label() else null, if (i == 0) next else .page) orelse return error.MissingLiteralNoun;
+        const proof = regionPluralNounWithLiteral(mask, "casa", raw, input, input, scope, src, dst, roots[i],
+            next_heading, next) orelse return error.MissingLiteralNoun;
+        try std.testing.expectEqual(Part.noun, proof.part.?);
+        try std.testing.expectEqual(lang, proof.language);
+        try std.testing.expectEqual(noun_starts[i], proof.start);
         try std.testing.expectEqual(ends[i], proof.required_copy_end.?);
-        const local = Input{ .bytes = page[roots[pos]..ends[i]] };
-        const full = Copy{ .page_start = roots[pos], .owner_start = 0, .len = local.bytes.len };
+        const local = Input{ .bytes = page[roots[i]..ends[i]] };
+        const full = Copy{ .page_start = roots[i], .owner_start = 0, .len = local.bytes.len };
         const ok = try project(a, &.{proof}, @tagName(lang), lang.name(), page, local, &[_]Copy{full});
         defer a.free(ok);
         try std.testing.expectEqual(@as(usize, 1), ok.len);
-        const other = 1 - i;
-        const swapped = Copy{ .page_start = roots[other + 2], .owner_start = 0, .len = ends[other] - roots[other + 2] };
+        const other = if (has_peer) next_index else i - 1;
+        const swapped = Copy{ .page_start = roots[other], .owner_start = 0, .len = ends[other] - roots[other] };
         var short = full;
         short.len -= 1;
         for ([_][]const Copy{ &.{swapped}, &.{short}, &.{ full, full } }) |copies| {
