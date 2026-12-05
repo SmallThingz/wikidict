@@ -771,6 +771,7 @@ const fj_current_core = namespaces.Registry.fj_current_figure_core;
 const chr_current_core = namespaces.Registry.chr_current_figure_core;
 const rw_current_core = namespaces.Registry.rw_current_figure_core;
 const gv_current_core = namespaces.Registry.gv_current_figure_core;
+const gv_wmf7_core = namespaces.Registry.gv_wmf7_figure_core;
 fn gomCurrent(core: []const u8, wiki: []const u8) bool {
     return equal(core, gom_current_core) and equal(wiki, "gomwiktionary");
 }
@@ -785,8 +786,10 @@ const SqlFileEdition = enum {
     cherokee,
     rwandan,
     manx,
+    manx_wmf7,
 
     fn select(core: []const u8, wiki: []const u8) ?SqlFileEdition {
+        if (equal(core, gv_wmf7_core)) return if (equal(wiki, "gvwiktionary")) .manx_wmf7 else null;
         if (equal(core, gv_current_core)) return if (equal(wiki, "gvwiktionary")) .manx else null;
         if (equal(core, rw_current_core)) return if (equal(wiki, "rwwiktionary")) .rwandan else null;
         if (equal(core, chr_current_core)) return if (equal(wiki, "chrwiktionary")) .cherokee else null;
@@ -799,15 +802,15 @@ const SqlFileEdition = enum {
     }
 
     fn coreRevision(self: SqlFileEdition) []const u8 {
-        return switch (self) { .manx => gv_current_core, .rwandan => rw_current_core, .cherokee => chr_current_core, .fijian => fj_current_core, else => id_current_core };
+        return switch (self) { .manx => gv_current_core, .manx_wmf7 => gv_wmf7_core, .rwandan => rw_current_core, .cherokee => chr_current_core, .fijian => fj_current_core, else => id_current_core };
     }
 
     fn language(self: SqlFileEdition) []const u8 {
-        return switch (self) { .indonesian => "id", .tigrinya => "ti", .aromanian => "rup", .fijian => "fj", .cherokee => "chr", .rwandan => "rw", .manx => "gv" };
+        return switch (self) { .indonesian => "id", .tigrinya => "ti", .aromanian => "rup", .fijian => "fj", .cherokee => "chr", .rwandan => "rw", .manx, .manx_wmf7 => "gv" };
     }
 
     fn titleCount(self: SqlFileEdition) u32 {
-        return switch (self) { .indonesian => 86_767, .tigrinya => 148, .aromanian => 205, .fijian => 223, .cherokee => 189, .rwandan => 153, .manx => 215 };
+        return switch (self) { .indonesian => 86_767, .tigrinya => 148, .aromanian => 205, .fijian => 223, .cherokee => 189, .rwandan => 153, .manx, .manx_wmf7 => 215 };
     }
 
     fn matchesHeader(self: SqlFileEdition, header: StreamHeader) bool {
@@ -823,7 +826,7 @@ const SqlFileEdition = enum {
             .fijian => comptime titleDigest("3ded7c23efe667df17863a87fd5398f6173032e42dfdb65a0943d8f4f0d22f3c"),
             .cherokee => comptime titleDigest("2bc2dd8a3a1166159cb7890f7fae5fd4179d334352b60f9e06e1e77ffb8f0315"),
             .rwandan => comptime titleDigest("03ee465b75863f2c59e45cb250d3e8ce3d04f1f0ae9e98ef33befa3540c1ccd4"),
-            .manx => comptime titleDigest("ed83376a67e2be9750ddf7fc0e5abcd12cde21c3687011de0555aea649a1606b"),
+            .manx, .manx_wmf7 => comptime titleDigest("ed83376a67e2be9750ddf7fc0e5abcd12cde21c3687011de0555aea649a1606b"),
         };
     }
 
@@ -841,7 +844,7 @@ const SqlFileEdition = enum {
             .fijian => ns.isCurrentFjFigureDefaults(digest),
             .cherokee => ns.isCurrentChrFigureDefaults(digest),
             .rwandan => ns.isCurrentRwFigureDefaults(digest),
-            .manx => ns.isCurrentGvFigureDefaults(digest),
+            .manx, .manx_wmf7 => equal(ns.gvFigureDefaultsCore(digest) orelse return false, self.coreRevision()),
         };
     }
 };
@@ -882,6 +885,7 @@ fn generalWithEpoch(value: Value, wiki: []const u8, language: []const u8, server
     const bare = if (std.mem.startsWith(u8, remote, "https:")) remote[6..] else remote;
     if (!equal(try string(item, "wikiid"), wiki) or !equal(try string(item, "lang"), language) or
         !equal(try string(item, "git-hash"), core) or !equal(bare, server)) return invalid;
+    if (equal(core, gv_wmf7_core) and scope != .dated_sql) return invalid;
     if (scope == .mon_current and (!equal(core, wmf5_rollout_core) or !equal(wiki, "mnwwiktionary") or
         !equal(try string(item, "generator"), "MediaWiki 1.48.0-wmf.5"))) return invalid;
     if (scope == .sql_current and (!equal(core, wmf5_rollout_core) or
@@ -889,8 +893,11 @@ fn generalWithEpoch(value: Value, wiki: []const u8, language: []const u8, server
         !equal(try string(item, "generator"), "MediaWiki 1.48.0-wmf.5"))) return invalid;
     if (scope == .it_current and (!equal(core, it_current_core) or !equal(wiki, "itwiktionary") or
         !equal(language, "it") or !equal(try string(item, "generator"), "MediaWiki 1.48.0-wmf.6"))) return invalid;
-    if (scope == .dated_sql and (!equal(language, (SqlFileEdition.select(core, wiki) orelse return invalid).language()) or
-        !equal(try string(item, "generator"), "MediaWiki 1.48.0-wmf.6"))) return invalid;
+    if (scope == .dated_sql) {
+        const edition = SqlFileEdition.select(core, wiki) orelse return invalid;
+        const generator = if (edition == .manx_wmf7) "MediaWiki 1.48.0-wmf.7" else "MediaWiki 1.48.0-wmf.6";
+        if (!equal(language, edition.language()) or !equal(try string(item, "generator"), generator)) return invalid;
+    }
     if (scope == .gom_current and (!gomCurrent(core, wiki) or
         !equal(language, "gom") or !equal(try string(item, "generator"), "MediaWiki 1.48.0-wmf.6"))) return invalid;
     if (scope == .selected_jpeg and (!(if (equal(wiki, "elwiktionary")) equal(core, el_selected_jpeg_core) else
@@ -964,6 +971,15 @@ const it_current_profile_strings = [_][2][]const u8{
 };
 fn profileString(core: []const u8, wiki: []const u8, key: []const u8, historical: []const u8) []const u8 {
     const dated_sql = SqlFileEdition.select(core, wiki) != null;
+    if (SqlFileEdition.select(core, wiki) == .manx_wmf7) {
+        if (equal(key, "file_sha256")) return "fd577578d66a1a11373631d9be513d6c6d6c21a4b1d71604b29136796193516c";
+        if (equal(key, "main_config_schema_sha256")) return "f863d211b55d54812df8c59e459b8b8f6064d7aaed5823fb0dd96c2303624ab0";
+        if (equal(key, "service_wiring_sha256")) return "f99ff3c9359cd9bac0982bbdad94f4424cdc6dc8efbb3612e198399bf758341b";
+        if (equal(key, "wmf_common_sha256")) return "d2d10c1fcfa4d2119de6c8204fc22ca08f44bd4ef32f51b599ce113669fb6a32";
+        if (equal(key, "wmf_initialise_sha256")) return "7e712b17fc468fdd6522cb12af4291341601f303d2bc5d3874c5ff1ec52e1b7d";
+        // The other handler and configuration leaves match the reviewed Manx WMF6 profile.
+        return profileString(gv_current_core, wiki, key, historical);
+    }
     if (SqlFileEdition.select(core, wiki) == .manx and equal(key, "wmf_initialise_sha256"))
         return "9ba55e2a460262a584c37c5399372d9de3a7b0e12e1731313bcd9846ff8f0800";
     // GV and RW share the other verified config and handler bytes.
@@ -1043,6 +1059,12 @@ fn mediaRevision(core: []const u8, name: []const u8, prior: []const u8) []const 
 }
 // Keep complete reviewed sets, not independently interchangeable revisions.
 fn mediaVariant(core: []const u8) ?[media_extensions.len][]const u8 {
+    if (equal(core, gv_wmf7_core)) return .{
+        "0dd1254beafb560f2cd76923c1997fb7d4aacda8",
+        "e30fc6b6da03fa742c3c684b99b361113ebd26bf",
+        "b4aaf959b1ab5dfd12f3ba885bb5e5e04e809629",
+        "9d3ea849f1ebb3aafe7d4f75228d41ef018ea488",
+    };
     if (equal(core, gv_current_core) or equal(core, rw_current_core) or equal(core, fj_current_core) or equal(core, chr_current_core)) return .{
         "0dd1254beafb560f2cd76923c1997fb7d4aacda8", "f0249d3edd22bc57468000a39959d2dfc959dc4e",
         "0ee572467a13edd54af80ab38fed86d71cab6ebf", "9d3ea849f1ebb3aafe7d4f75228d41ef018ea488",
@@ -1074,7 +1096,7 @@ fn mediaSetAccepted(core: []const u8, actual: [media_extensions.len][]const u8) 
         return true;
     }
     // This newly observed epoch proves one complete set, not the older WMF set.
-    if (equal(core, gv_current_core) or equal(core, rw_current_core) or equal(core, chr_current_core) or equal(core, fj_current_core) or equal(core, el_selected_jpeg_core) or equal(core, selected_jpeg_core) or equal(core, gom_current_core) or equal(core, d191_core) or equal(core, wmf5_imageinfo_core) or equal(core, wmf5_rollout_core)) {
+    if (equal(core, gv_wmf7_core) or equal(core, gv_current_core) or equal(core, rw_current_core) or equal(core, chr_current_core) or equal(core, fj_current_core) or equal(core, el_selected_jpeg_core) or equal(core, selected_jpeg_core) or equal(core, gom_current_core) or equal(core, d191_core) or equal(core, wmf5_imageinfo_core) or equal(core, wmf5_rollout_core)) {
         for (mediaVariant(core).?, actual) |expected, revision| if (!equal(expected, revision)) return false;
         return true;
     }
@@ -1110,6 +1132,7 @@ fn profile(value: Value, site_bytes: []const u8, core: []const u8, wiki: []const
     const gom = gomCurrent(core, wiki);
     const dated_sql = SqlFileEdition.select(core, wiki) != null;
     if (equal(core, gom_current_core) and !gom and !dated_sql) return invalid;
+    if (equal(core, gv_wmf7_core) and !dated_sql) return invalid;
     if (gom and !equal(try string(value, "observed_gom_dispatch_sha256"), "ce5410427992c40ddd6a05d9cfd72ac0045561d05070eceeb23f51e2c349104c")) return invalid;
     const gif = gifProfile(value);
     const webp = webpProfile(value);
@@ -1476,6 +1499,7 @@ fn validateFileSource(a: A, doc: anytype, records_count: u64, batch_count: u64, 
     if (equal(doc.core_revision, gom_current_core) and !gom_current and sql_edition == null) return invalid;
     if (sql_edition) |edition| {
         const digest = defaults.sha256 orelse return invalid;
+        if (edition == .manx_wmf7 and !digestMatches(site, "17e92f191ee266068b0868b7bd96849404c699ac7722ff3f5aaaa6ced95ff670")) return invalid;
         if (!contract or !epochs or records_count != edition.titleCount() or batch_count == 0 or
             !equal(source_core, edition.coreRevision()) or !edition.defaultsMatch(ns, digest) or
             !gifProfile(doc.source_profile) or webpProfile(doc.source_profile)) return invalid;
@@ -11142,4 +11166,112 @@ test "Manx current Figure refuses borrowed and incomplete SQL Figure authority" 
     try std.testing.expectError(invalid, GvFigureCapture.load(a, &ns, GvFigureCapture.projection, raw[0 .. raw.len - 1], GvFigureCapture.site, binding));
     ns.source_sha256[0] ^= 1;
     try std.testing.expectError(invalid, GvFigureCapture.load(a, &ns, GvFigureCapture.projection, raw, GvFigureCapture.site, binding));
+}
+
+test "Manx WMF7 Figure binds actual defaults and first media registration across epochs" {
+    const a = std.testing.allocator;
+    var ns = try namespaces.Registry.init(a, GvFigureCapture.namespace);
+    defer ns.deinit();
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const temp = arena.allocator();
+    const defaults = @embedFile("testdata/gv-current-figure/defaults-wmf7.envelope.json");
+    const compressed = @embedFile("testdata/gv-current-figure/first-wmf7.tar.gz");
+    try std.testing.expect(digestMatches(compressed, "1744a00b59c2d74c4d613b5c90f4e3edf5ac94878cdf5bb83eb54fe794140c9e"));
+    var input: std.Io.Reader = .fixed(compressed);
+    var inflate: std.compress.flate.Decompress = .init(&input, .gzip, &.{});
+    const tar_bytes = try inflate.reader.allocRemaining(temp, .limited(160 * 1024));
+    try std.testing.expect(inflate.err == null and inflate.state == .end);
+    var tar: std.Io.Reader = .fixed(tar_bytes);
+    var name: [128]u8 = undefined;
+    var link: [128]u8 = undefined;
+    var members = std.tar.Iterator.init(&tar, .{ .file_name_buffer = &name, .link_name_buffer = &link });
+    const site = while (try members.next()) |member| {
+        if (!equal(member.name, "file-metadata.response-000001-01.raw.json")) continue;
+        try std.testing.expect(member.kind == .file and member.size == 107345);
+        break try tar.take(107345);
+    } else return error.MissingFirstResponse;
+    try std.testing.expect(digestMatches(defaults, "2d70ef86c3e95a1f8fbcb560061582a09d6972de40aa35a77001a9d2c5afadfc"));
+    try std.testing.expect(digestMatches(site, "17e92f191ee266068b0868b7bd96849404c699ac7722ff3f5aaaa6ced95ff670"));
+    const bound = (try ns.loadCurrentFigureDefaults(defaults, true)) orelse return error.MissingManxFigureDefaults;
+    try std.testing.expect(!bound.rtl);
+    try std.testing.expectEqual(@as(?u32, 250), bound.default_thumbnail_width);
+    try std.testing.expect(try ns.loadCurrentFigureDefaults(defaults, false) == null);
+
+    const current = SqlFileEdition.select(gv_wmf7_core, ns.wiki).?;
+    const previous = SqlFileEdition.select(gv_current_core, ns.wiki).?;
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(defaults, &digest, .{});
+    const old_binding = try GvFigureCapture.source(&ns);
+    try std.testing.expect(current.defaultsMatch(&ns, digest));
+    try std.testing.expect(!previous.defaultsMatch(&ns, digest));
+    try std.testing.expect(!current.defaultsMatch(&ns, old_binding.sha256.?));
+    try std.testing.expect(previous.defaultsMatch(&ns, old_binding.sha256.?));
+    try std.testing.expectEqualStrings(gv_wmf7_core, ns.currentFigureDefaultsCore(digest, true).?);
+    try std.testing.expect(SqlFileEdition.select(gv_wmf7_core, "rwwiktionary") == null);
+    try std.testing.expect(!acceptedResponseCore(gv_wmf7_core, true));
+
+    const old_site = try std.json.parseFromSliceLeaky(Value, temp, GvFigureCapture.site, .{});
+    const server = "//gv.wiktionary.org";
+    const old_query = try generalWithEpoch(old_site, ns.wiki, "gv", server, gv_current_core, true, .dated_sql);
+    const old_registration = try mediaRegistration(old_query, null);
+    const header_end = std.mem.indexOfScalar(u8, GvFigureCapture.projection, '\n') orelse return error.MissingHeader;
+    const old_header = try std.json.parseFromSliceLeaky(Value, temp, GvFigureCapture.projection[0..header_end], .{});
+    const old_profile = try field(old_header, "source_profile");
+    try profile(old_profile, GvFigureCapture.site, gv_current_core, ns.wiki, null);
+    try std.testing.expect(!mediaSetAccepted(gv_wmf7_core, old_registration));
+    try std.testing.expectError(invalid, profile(old_profile, GvFigureCapture.site, gv_wmf7_core, ns.wiki, null));
+    const response = try std.json.parseFromSliceLeaky(Value, temp, site, .{});
+    const query = try generalWithEpoch(response, ns.wiki, "gv", server, gv_wmf7_core, true, .dated_sql);
+    const revisions = try mediaRegistration(query, null);
+
+    // The reference header supplies the 23 unchanged leaf hashes. The five
+    // replacements are independent measurements of the WMF7 source files.
+    const changed_fields = [_][2][]const u8{
+        .{ "file_sha256", "fd577578d66a1a11373631d9be513d6c6d6c21a4b1d71604b29136796193516c" },
+        .{ "main_config_schema_sha256", "f863d211b55d54812df8c59e459b8b8f6064d7aaed5823fb0dd96c2303624ab0" },
+        .{ "service_wiring_sha256", "f99ff3c9359cd9bac0982bbdad94f4424cdc6dc8efbb3612e198399bf758341b" },
+        .{ "wmf_common_sha256", "d2d10c1fcfa4d2119de6c8204fc22ca08f44bd4ef32f51b599ce113669fb6a32" },
+        .{ "wmf_initialise_sha256", "7e712b17fc468fdd6522cb12af4291341601f303d2bc5d3874c5ff1ec52e1b7d" },
+    };
+    var current_profile = old_profile;
+    var previous_values: [changed_fields.len]Value = undefined;
+    for (changed_fields, 0..) |pair, i| {
+        const slot = current_profile.object.getPtr(pair[0]) orelse return error.MissingProfileField;
+        previous_values[i] = slot.*;
+        slot.* = .{ .string = pair[1] };
+    }
+    const extensions = current_profile.object.getPtr("media_extensions") orelse return error.MissingRegistration;
+    for (media_extensions, revisions) |extension, revision| {
+        const slot = extensions.object.getPtr(extension[0]) orelse return error.MissingRegistration;
+        slot.* = .{ .string = revision };
+    }
+    const site_hash = current_profile.object.getPtr("site_raw_sha256") orelse return error.MissingSiteHash;
+    site_hash.* = .{ .string = "17e92f191ee266068b0868b7bd96849404c699ac7722ff3f5aaaa6ced95ff670" };
+    try profile(current_profile, site, gv_wmf7_core, ns.wiki, null);
+    try std.testing.expectError(invalid, profile(current_profile, GvFigureCapture.site, gv_wmf7_core, ns.wiki, null));
+    try std.testing.expectError(invalid, profile(current_profile, site, gv_current_core, ns.wiki, null));
+    for (changed_fields, previous_values) |pair, previous_value| {
+        const slot = current_profile.object.getPtr(pair[0]).?;
+        slot.* = previous_value;
+        try std.testing.expectError(invalid, profile(current_profile, site, gv_wmf7_core, ns.wiki, null));
+        slot.* = .{ .string = pair[1] };
+    }
+    try std.testing.expect(!mediaSetAccepted(gv_current_core, revisions));
+    try std.testing.expectError(invalid, mediaRegistration(query, old_registration));
+    for ([_]usize{ 1, 2 }) |changed_extension| {
+        var mixed = revisions;
+        mixed[changed_extension] = old_registration[changed_extension];
+        try std.testing.expect(!mediaSetAccepted(gv_wmf7_core, mixed));
+    }
+    try std.testing.expectError(invalid, generalWithEpoch(response, ns.wiki, "gv", server, gv_wmf7_core, true, .ordinary));
+    const mixed_general = response.object.get("query").?.object.get("general").?;
+    var wrong_generator = mixed_general;
+    try wrong_generator.object.put(temp, "generator", .{ .string = "MediaWiki 1.48.0-wmf.6" });
+    var wrong_query = query;
+    try wrong_query.object.put(temp, "general", wrong_generator);
+    var wrong_response = response;
+    try wrong_response.object.put(temp, "query", wrong_query);
+    try std.testing.expectError(invalid, generalWithEpoch(wrong_response, ns.wiki, "gv", server, gv_wmf7_core, true, .dated_sql));
+    std.debug.print("GV_WMF7_DEFAULTS_FIRST_REGISTRATION_MATCHED\n", .{});
 }
