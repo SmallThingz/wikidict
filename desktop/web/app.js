@@ -1,4 +1,4 @@
-import {linkTargetParts,sourceSpecialPageURL,isSourceSpecialPageTitle} from './validate.js';
+import {linkTargetParts,sourceSpecialPageURL,isSourceSpecialPageTitle,safeURL} from './validate.js';
 import {renderEntry,revealFragment,validateInlineDestinationLayout} from './renderer.js';
 import {entryClue as clue,hitKey as key,refreshSavedClue} from './preview.js';
 import {mediaView,trimMedia,clearMedia,loadInlineImage,inlineImageActionURL} from './media.js';
@@ -17,6 +17,8 @@ async function performAction(action){try{return await action();}catch(error){sta
 async function readForView(type,args,isCurrent){try{return await call(type,args);}catch(error){if(isCurrent())throw error;}}
 let readingTrail=[];
 function readingPosition(){
+ if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)
+  return {hit:{...currentHit},nativeRow:__WIKIDICT_NATIVE_ARTICLE__.snapshot(),scroll:[window.scrollX,window.scrollY]};
  const links=[...entryView.querySelectorAll('a')],index=links.indexOf(document.activeElement);
  return {hit:{...currentHit},details:[...entryView.querySelectorAll('details')].map(el=>el.open),
   scroll:[window.scrollX,window.scrollY],link:index<0?null:{index,href:links[index].getAttribute('href')}};
@@ -34,8 +36,13 @@ let saveTimer;function flushSave(){clearTimeout(saveTimer);saveTimer=null;return
 function save(){clearTimeout(saveTimer);saveTimer=setTimeout(()=>flushSave().catch(e=>status(e.message,true)),80);}
 function theme(){document.documentElement.dataset.theme=state.settings.darkMode==='system'?(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'):state.settings.darkMode;}
 function title(text){panel.append(node('h1',text));}
-function navigate(next){return performAction(()=>{page=next;renderVersion++;panel.replaceChildren();entryView.replaceChildren();status('');$('dock').classList.remove('away');document.querySelectorAll('[data-page]').forEach(b=>{const active=b.dataset.page===next||(next==='reading'&&b.dataset.page==='search')||(next==='dictionaries'&&b.dataset.page==='settings');b.setAttribute('aria-current',active?'page':'false');});window.scrollTo(0,0);speechSynthesis.cancel();
- if(next==='search')return search();else if(next==='history'||next==='saved')return wordList(next);else if(next==='learn')return learn();else if(next==='settings')return settings();else if(next==='dictionaries')return dictionaries();else if(next==='reading')return renderWord();
+function navigate(next){return performAction(()=>{
+ if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)__WIKIDICT_NATIVE_ARTICLE__.dispose();
+ page=next;renderVersion++;panel.replaceChildren();entryView.replaceChildren();status('');$('dock').classList.remove('away');document.querySelectorAll('[data-page]').forEach(b=>{const active=b.dataset.page===next||(next==='reading'&&b.dataset.page==='search')||(next==='dictionaries'&&b.dataset.page==='settings');b.setAttribute('aria-current',active?'page':'false');});window.scrollTo(0,0);speechSynthesis.cancel();
+ if(next==='search')return search();else if(next==='history'||next==='saved')return wordList(next);else if(next==='learn')return learn();else if(next==='settings')return settings();else if(next==='dictionaries')return dictionaries();else if(next==='reading'){
+  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)return renderWord(arguments[1]);
+  return renderWord();
+ }
 });}
 async function open(hit,fragment,{fromLink=false,restore=null,originPosition=null}={}){if(!hit)return;const previous=fromLink&&page==='reading'&&currentHit?(originPosition??readingPosition()):null;const version=++renderVersion;status('Opening…');const value=await readForView('read',hit,()=>version===renderVersion);if(version!==renderVersion)return;
  const preview=clue(value),saved=refreshSavedClue(state.saved,hit,preview),savedChanged=saved!==state.saved;state.saved=saved;
@@ -55,6 +62,15 @@ async function open(hit,fragment,{fromLink=false,restore=null,originPosition=nul
  else if(previous)readingTrail.push(previous);
  else readingTrail=[];
  current=value;currentHit=hit;
+ if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__){
+  const opening=navigate('reading',{fragment:fragment===undefined?(value.redirect?.followed?value.redirect.fragment:''):fragment,restore:restore?.nativeRow});
+  const owner=renderVersion;
+  if(historyError)status(historyError,true);
+  entryView.focus({preventScroll:true});
+  await opening;
+  if(restore&&page==='reading'&&currentHit===hit&&renderVersion===owner)window.scrollTo(...restore.scroll);
+  return;
+ }
  navigate('reading');
  if(historyError)status(historyError,true);
  if(restore){const restorationVersion=renderVersion;await new Promise(requestAnimationFrame);if(page!=='reading'||renderVersion!==restorationVersion||currentHit!==hit)return;restoreReadingPosition(restore);return;}
@@ -69,21 +85,28 @@ async function openLink(target,targetFragment){
   return;
  }
  if(name){
+  const nativeOrigin=typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__?readingPosition():null;
   const version=++renderVersion,isCurrent=()=>page==='reading'&&version===renderVersion;
   const result=await readForView('exact',{title:targetFragment==null?name.replaceAll('_',' '):name,
    fragment:anchor,context:current?.navigation_context||currentHit?.context||currentHit?.dictionary,offerLanguages:true},isCurrent);
   if(!isCurrent())return;
   if(!result){status('Word is not installed in this dictionary.');return;}
+  if(nativeOrigin){
+   if(result.choices)chooseLinkLanguage(name,result.choices,isCurrent,nativeOrigin);
+   else await open(result,anchor,{fromLink:true,originPosition:nativeOrigin});
+   return;
+  }
   if(result.choices){chooseLinkLanguage(name,result.choices,isCurrent);return;}
   await open(result,anchor,{fromLink:true});
  }else if(anchor){++renderVersion;
+  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__){status('Section navigation is unsupported in the native article view.');return;}
   const message='Section could not be opened in this entry.';
   if(!revealFragment(entryView,anchor))status(message);
   else if($('status').textContent===message&&!$('status').classList.contains('error'))status('');
  }
 }
 function chooseLinkLanguage(title,choices,isCurrent){
- const originPosition=readingPosition();
+ const originPosition=typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__?arguments[3]:readingPosition();
  const dialog=node('dialog',undefined,'link-languages');
  const heading=node('h2',`Choose a language for ${title}`);
  heading.id='link-language-title';
@@ -118,6 +141,22 @@ function renderWord(){
  bookmark.setAttribute('aria-pressed',String(saved));
  if(readingTrail.length)actions.append(button('←','Back',back));
  actions.append(button('◖','Pronounce word offline',speak),bookmark);
+ if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__){
+  const entry=current,hit=currentHit;
+  const owns=()=>page==='reading'&&current===entry&&currentHit===hit&&entryView.contains(actions);
+  for(const b of actions.children){
+   const click=b.onclick;
+   b.onclick=event=>{if(owns())return click.call(b,event);};
+  }
+  return __WIKIDICT_NATIVE_ARTICLE__.mount({
+   entryView,entry,actions,settings:state.settings,fragment:arguments[0]?.fragment,restore:arguments[0]?.restore,
+   onInternal:(target,fragment)=>owns()&&performAction(()=>openLink(target,fragment)),
+   onExternal:target=>owns()&&performAction(()=>{
+    const url=safeURL(target,entry.source_edition);
+    if(url)window.open(url,'_blank','noopener,noreferrer');else status('Unsupported external link in the native article.');
+   }),
+  });
+ }
  const content=renderEntry(current,(target,targetFragment)=>performAction(()=>openLink(target,targetFragment)),state.settings,(m,canonicalIdentity)=>mediaView(m,state.settings,current.source_edition,canonicalIdentity),(el,image,occurrence)=>loadInlineImage(el,image,state.settings,current.source_edition,occurrence),(target,targetFragment)=>inlineImageActionURL(target,current.source_edition,targetFragment));
  // Keep the actions beside the heading without narrowing the whole flow root.
  const actionParent=content.querySelector('.compiled-table-flow')??content;
