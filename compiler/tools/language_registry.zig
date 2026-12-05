@@ -126,6 +126,7 @@ pub const Registry = struct {
     manx_cornish_verb_namespace: ?[32]u8 = null,
     manx_breton_noun_namespace: ?[32]u8 = null,
     manx_verb_namespace: ?[32]u8 = null,
+    manx_irish_adjective: bool = false,
     manx_verb_roles: u64 = 0,
     manx_heading_namespace: ?[32]u8 = null,
     manx_vietnamese_noun_namespace: ?[32]u8 = null,
