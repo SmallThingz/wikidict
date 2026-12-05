@@ -73,7 +73,7 @@ function click(host, kind, target, fragment, leaf = host.firstChild) {
 
 function harness({native = true, load = async wasm => wasm, mountError, beforeTurn} = {}) {
   const requests = [], replies = [], legacy = [], attempts = [], handles = [], opened = [];
-  let resize, frame;
+  let resize, frame, searchBoundary;
   const window = {addEventListener() {}, scrollTo() {}, scrollX: 0, scrollY: 0, open: (...args) => opened.push(args),
     location: {origin: 'https://reader.example'}, HTMLElement: Element, getComputedStyle: () => ({visibility: 'visible'}),
     requestAnimationFrame(cb) { frame = cb; return 1; }, cancelAnimationFrame() { frame = null; },
@@ -132,7 +132,18 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
       try { globalThis.document = document; return renderEntry(...args); }
       finally { if (previous === undefined) delete globalThis.document; else globalThis.document = previous; }
     },
-    ...(native ? {__WIKIDICT_START_DOCK__(_host,_page,navigate) {
+    ...(native ? {location: window.location, __WIKIDICT_SEARCH_API__: {
+      async loadBindings(origin) { assert.equal(origin, window.location.origin); return wasm; },
+      bindSearch(bindings, host, callbacks) {
+        assert.equal(bindings, wasm);
+        assert.equal(host, panel);
+        const boundary = searchBoundary = {...callbacks, hits: null};
+        return {
+          replace(hits) { assert.equal(searchBoundary, boundary); boundary.hits = hits; },
+          dispose() { assert.equal(searchBoundary, boundary); searchBoundary = undefined; },
+        };
+      },
+    }, __WIKIDICT_START_DOCK__(_host,_page,navigate) {
       // This fixture exercises the article owner; its dock boundary only forwards requests.
       requestSearch=()=>navigate('search');
       return {select() {}};
@@ -140,6 +151,15 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
   });
   async function openHit(title = origin) {
     await requestSearch();
+    if (native) {
+      const boundary = searchBoundary;
+      boundary.hits = null; // Do not select from the initial empty-query response.
+      await boundary.onQuery(title);
+      assert.ok(boundary.hits, 'query published its worker results');
+      const matches = boundary.hits.filter(hit => hit.title === title);
+      assert.equal(matches.length, 1, title);
+      return boundary.onHit(matches[0]);
+    }
     const input = control(panel, 'Find a word');
     input.value = title; await input.oninput();
     await control(panel, 'Open ' + title).onclick();
