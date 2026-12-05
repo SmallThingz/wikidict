@@ -36,7 +36,7 @@ let saveTimer;function flushSave(){clearTimeout(saveTimer);saveTimer=null;return
 function save(){clearTimeout(saveTimer);saveTimer=setTimeout(()=>flushSave().catch(e=>status(e.message,true)),80);}
 function theme(){document.documentElement.dataset.theme=state.settings.darkMode==='system'?(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'):state.settings.darkMode;}
 function title(text){panel.append(node('h1',text));}
-let searchMount,wordListMount,settingsMount,cardsMount,challengeMount;
+let searchMount,wordListMount,settingsMount,cardsMount,challengeMount,dictionariesMount;
 function navigate(next){return performAction(()=>{
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__){searchVersion++;searchMount?.dispose();searchMount=undefined;}
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__){
@@ -44,6 +44,7 @@ function navigate(next){return performAction(()=>{
   settingsMount?.dispose();settingsMount=undefined;
   cardsMount?.dispose();cardsMount=undefined;
   challengeMount?.dispose();challengeMount=undefined;
+  dictionariesMount?.dispose();dictionariesMount=undefined;
   __WIKIDICT_NATIVE_ARTICLE__.dispose();
  }
  page=next;renderVersion++;panel.replaceChildren();entryView.replaceChildren();status('');$('dock').classList.remove('away');if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)nativeDock.select(page);else document.querySelectorAll('[data-page]').forEach(b=>{const active=b.dataset.page===next||(next==='reading'&&b.dataset.page==='search')||(next==='dictionaries'&&b.dataset.page==='settings');b.setAttribute('aria-current',active?'page':'false');});window.scrollTo(0,0);speechSynthesis.cancel();
@@ -267,15 +268,98 @@ function stockSettings(){title('Settings');panel.append(button('Dictionaries →
  panel.append(node('h2','Your trail'));slider('Remember words','historyLimit',100000,true);panel.append(button('Clear history','Clear history',()=>settingsCommand('clearHistory')));
  panel.append(node('h2','A little practice'));slider('Questions per round','quizLength',50,false,3);panel.append(segments(['all','history','saved'],state.settings.randomPool,value=>{setPreference('randomPool',value);navigate('settings');}),button('Reset scores','Reset scores',()=>settingsCommand('resetScores')));
 }
-async function refresh(){libraries=await call('list');}
+let libraryReads=0,lastLibraryRead=0;
+async function refresh(){
+ const read=++libraryReads,listed=await call('list');
+ if(read>lastLibraryRead){libraries=listed;lastLibraryRead=read;}
+}
 async function importFile(file){if(!file)return;status('Indexing dictionary…');await call('import',{file});await refresh();navigate('dictionaries');}
-$('file').onchange=()=>{importFile($('file').files[0]).catch(e=>status(e.message,true));$('file').value='';};
+if(typeof __WIKIDICT_NATIVE_MODE__==='undefined'||!__WIKIDICT_NATIVE_MODE__)
+ $('file').onchange=()=>{importFile($('file').files[0]).catch(e=>status(e.message,true));$('file').value='';};
 function parseList(text){if(text.length>2*1024*1024)throw Error('Catalogue too large');return text.split(/\r?\n/).map(s=>s.trim()).filter(s=>s&&!s.startsWith('#')).map(line=>{const [url,label,bytes,sha256,...extra]=line.split('\t'),u=new URL(url);if(u.protocol!=='https:'||u.username||u.password||extra.length||sha256&&!/^[a-f0-9]{64}$/i.test(sha256)||bytes&&(!Number.isSafeInteger(+bytes)||+bytes<=0))throw Error('Invalid catalogue row');return {url,label:label||u.pathname.split('/').pop(),bytes:bytes?+bytes:null,sha256};});}
 function browserLink(label,url){const a=node('a',label);a.href=url;a.target='_blank';a.rel='noopener noreferrer';return a;}
 function catalogueDownloads(url){const u=new URL(url),match=u.hostname==='github.com'&&/^\/([^/]+)\/([^/]+)\/releases\/(?:latest\/download\/[^/]+|download\/([^/]+)\/[^/]+)$/.exec(u.pathname);return match?u.origin+'/'+match[1]+'/'+match[2]+'/releases/'+(match[3]?'tag/'+match[3]:'latest'):url;}
 let catalogueVersion=0;
-async function dictionaries(){title('Dictionaries');panel.append(button('↥ Import dictionary','Import dictionary',()=>$('file').click()));for(const d of libraries){const row=node('div',undefined,'word-row');row.append(node('p',`${d.language||d.kind} · ${d.count.toLocaleString()} words · ${(d.bytes/1024/1024).toFixed(1)} MB${sourceLabel(d)}`),button('×','Remove '+(d.language||d.kind),async()=>{await call('remove',{id:d.id});await refresh();navigate('dictionaries');}));panel.append(row);}
+function libraryDetails(d){return `${d.language||d.kind} · ${d.count.toLocaleString()} words · ${(d.bytes/1024/1024).toFixed(1)} MB${sourceLabel(d)}`;}
+async function nativeDictionaries(){
+ const version=renderVersion,owns=()=>page==='dictionaries'&&version===renderVersion;
+ const report=error=>{if(owns())status(error.message,true);};
+ const api=__WIKIDICT_DICTIONARIES_API__;
+ let view,activeIds=new Map(),busy=false,published=false,pickerFocus=false;
+ let wasm;
+ try{wasm=await api.loadBindings(location.origin);}catch(error){report(error);return;}
+ if(!owns())return;
+ // Keep one connected platform input. A completion addressed to an older
+ // chooser must never become a choice for the new Dictionaries visit.
+ const oldPicker=$('file'),picker=oldPicker.cloneNode(false);
+ picker.value='';oldPicker.replaceWith(picker);
+ view=api.bindDictionaries(wasm,panel,readAction=>activate(readAction).catch(report));
+ if(!owns()){view.dispose();return;}
+ dictionariesMount={dispose(){picker.onchange=null;picker.oncancel=null;view.dispose();}};
+ picker.oncancel=()=>{pickerFocus=false;};
+ picker.onchange=event=>{
+  if(!owns()||event.currentTarget!==picker)return;
+  const file=picker.files[0];
+  picker.value='';
+  const restore=pickerFocus||view.containsFocus();
+  pickerFocus=false;
+  if(file)mutate('import',{file},-1,restore).catch(report);
+ };
+ catalogueControls();
+ try{
+  // An initial list can seed disabled rows during a mutation. A failed
+  // import must not hide those rows or have its error cleared by this read.
+  await refresh();
+  if(owns()&&!published)publish();
+ }catch(error){if(!busy&&!published)report(error);}
+
+ function publish(){
+  const rows=libraries.map(d=>({id:d.id,title:d.language||d.kind,name:d.name,detail:libraryDetails(d)}));
+  view.replaceInstalled(rows);
+  if(owns()){activeIds=new Map(rows.map((row,index)=>[row.id,index]));published=true;}
+ }
+ async function activate(readAction){
+  if(!owns()||busy)return;
+  const request=readAction();
+  if(!owns()||!request)return;
+  const [action,id]=request;
+  if(action==='import'){
+   pickerFocus=view.containsFocus();
+   // Stay in the original trusted activation; do not await before click.
+   if(owns())picker.click();
+  }else if(action==='remove'&&activeIds.has(id)&&libraries.some(d=>d.id===id)){
+   await mutate('remove',{id},activeIds.get(id),view.containsFocus());
+  }
+ }
+ async function mutate(action,args,position,restore){
+  if(!owns()||busy)return;
+  busy=true;
+  try{
+   view.setBusy(true);
+   if(!owns())return;
+   if(action==='import')status('Indexing dictionary…');
+   await call(action,args);
+   // Refresh global search/source data even if this accepted write outlives
+   // the route; only the current request owner can paint/focus its view.
+   await refresh();
+   if(!owns())return;
+   publish();
+   if(owns())status('');
+  }catch(error){report(error);}
+  if(!owns())return;
+  busy=false;view.setBusy(false);
+  if(owns()&&restore&&(document.activeElement===document.body||view.containsFocus()))view.focus(position);
+ }
+}
+function dictionaries(){
+ if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)return nativeDictionaries();
+ else return stockDictionaries();
+}
+function stockDictionaries(){title('Dictionaries');panel.append(button('↥ Import dictionary','Import dictionary',()=>$('file').click()));for(const d of libraries){const row=node('div',undefined,'word-row');row.append(node('p',libraryDetails(d)),button('×','Remove '+(d.language||d.kind),async()=>{await call('remove',{id:d.id});await refresh();navigate('dictionaries');}));panel.append(row);}
  panel.append(node('p','Download the individual .wikblb or .wikblb.xz dictionary files in your browser, keep their filenames, then import them here.'));
+ catalogueControls();
+}
+function catalogueControls(){
  panel.append(node('h2','Catalogue sources'));for(const source of state.sources){const row=node('div',undefined,'word-row'),info=node('div');info.append(node('small',source),node('br'),browserLink('Open downloads in browser',catalogueDownloads(source)));row.append(info,button('×','Remove source',()=>{state.sources=state.sources.filter(x=>x!==source);save();navigate('dictionaries');}));panel.append(row);}
  const input=node('input');input.type='url';input.placeholder='https://…/dictionaries.list';input.setAttribute('aria-label','Catalogue URL');panel.append(input,button('+ Add list','Add list',()=>{const u=new URL(input.value);if(u.protocol!=='https:'||u.username||u.password)throw Error('Use an HTTPS URL');state.sources=[...new Set([...state.sources,u.href])];save();navigate('dictionaries');}));
  const available=node('div');panel.append(button('↻ Refresh lists','Refresh lists',async()=>{const version=++catalogueVersion;available.replaceChildren();for(const url of state.sources){try{const response=await fetch(url);if(!response.ok)throw Error('Catalogue unavailable ('+response.status+')');const items=parseList(await response.text());if(version!==catalogueVersion||page!=='dictionaries')return;for(const item of items)available.append(button('↓ '+item.label,'Download '+item.label,()=>download(item),'wide-link'));}catch(e){available.append(node('small',e.message));}}}),available);

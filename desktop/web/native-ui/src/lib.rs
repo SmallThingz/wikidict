@@ -21,6 +21,8 @@ mod cards;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod challenges;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod dictionaries;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod settings;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod settings_slider;
