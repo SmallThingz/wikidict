@@ -35,6 +35,24 @@ def require(ok, why):
         raise ValueError(why)
 
 
+def read_system_libs(path: Path) -> dict[str, int]:
+    """Normalize r29's decimal strings and existing integer inventories at ingress."""
+    def pairs(items):
+        result = {}
+        for name, level in items:
+            require(LIB.fullmatch(name), f"{path}: invalid library name {name!r}")
+            require(name not in result, f"{path}: duplicate library {name!r}")
+            if isinstance(level, str) and re.fullmatch(r"[1-9][0-9]*", level):
+                level = int(level)
+            require(type(level) is int and level > 0, f"{path}: invalid API level for {name}")
+            result[name] = level
+        return result
+
+    levels = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=pairs)
+    require(isinstance(levels, dict) and "libc.so" in levels, f"{path}: missing NDK system library inventory")
+    return levels
+
+
 def one(pattern, text, context):
     hits = re.findall(pattern, text, re.MULTILINE)
     require(len(hits) == 1, f"{context}: missing or ambiguous {pattern}")
@@ -272,8 +290,7 @@ def verify_stage(ndk: Path, root: Path) -> int:
     tool = prebuilt / "bin/llvm-readelf"  # preserve multicall executable basename
     require(tool.is_file() and os.access(tool, os.X_OK) and tool.resolve().is_relative_to(prebuilt),
             f"missing NDK llvm-readelf: {tool}")
-    levels = json.loads((ndk / "meta/system_libs.json").read_text())
-    require(isinstance(levels, dict) and "libc.so" in levels, "missing NDK system library inventory")
+    levels = read_system_libs(ndk / "meta/system_libs.json")
     require({p.name for p in stage.iterdir()} == ABIS.keys(), f"{stage}: expected exactly {sorted(ABIS)}")
     public, version = contract()
     for abi, (_, _, triple) in ABIS.items():

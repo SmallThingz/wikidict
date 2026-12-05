@@ -1,5 +1,4 @@
 """App-only gate. verify_stage must have accepted the private FFI tree first."""
-import json
 from pathlib import Path
 import re
 import shutil
@@ -73,7 +72,7 @@ def stage_app(ndk_bin: Path, abi: str, app_so: Path, out: Path) -> None:
             verify.require(verify.FFI in deps, f"{dest}: missing direct DT_NEEDED {verify.FFI}")
             verify.require(_APP not in deps, f"{dest}: app cannot depend on itself")
             _app_exports(report, dest)
-            levels = json.loads((ndk_bin.parents[4] / "meta/system_libs.json").read_text())
+            levels = verify.read_system_libs(ndk_bin.parents[4] / "meta/system_libs.json")
             stubs = ndk_bin.parent / "sysroot/usr/lib" / verify.ABIS[abi][2] / str(API)
             for dep in deps & levels.keys():
                 level = levels[dep]
