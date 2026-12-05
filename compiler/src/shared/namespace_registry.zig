@@ -422,11 +422,20 @@ pub const Registry = struct {
     // Manx's exact current defaults are separate from general site authority.
     pub const gv_current_figure_core = "6f6f13ea53ad573e23fd4b1bad51773039f18b5a";
 
+    pub const gv_wmf7_figure_core = "63cbcf82d7cb2a8a7e14a57c42c5fc952ff75e94";
+
     pub fn isCurrentGvFigureDefaults(self: *const Registry, digest: [32]u8) bool {
-        return std.mem.eql(u8, self.wiki, "gvwiktionary") and
-            std.mem.eql(u8, self.content_language, "gv") and std.mem.eql(u8, self.dump_date, "20261001") and
-            std.mem.eql(u8, &self.source_sha256, &sha256Literal("0108c61ae876d73ab9ae01a63e448f83441eb9ed595b536c038726dae00bd464")) and
-            std.mem.eql(u8, &digest, &sha256Literal("887ae30e111ad5476f338eb2f2545f4c19d5139f3314f10bc00c68b1cbc219b2"));
+        const core = self.gvFigureDefaultsCore(digest) orelse return false;
+        return std.mem.eql(u8, core, gv_current_figure_core);
+    }
+
+    pub fn gvFigureDefaultsCore(self: *const Registry, digest: [32]u8) ?[]const u8 {
+        if (!std.mem.eql(u8, self.wiki, "gvwiktionary") or !std.mem.eql(u8, self.content_language, "gv") or
+            !std.mem.eql(u8, self.dump_date, "20261001") or
+            !std.mem.eql(u8, &self.source_sha256, &sha256Literal("0108c61ae876d73ab9ae01a63e448f83441eb9ed595b536c038726dae00bd464"))) return null;
+        if (std.mem.eql(u8, &digest, &sha256Literal("887ae30e111ad5476f338eb2f2545f4c19d5139f3314f10bc00c68b1cbc219b2"))) return gv_current_figure_core;
+        if (std.mem.eql(u8, &digest, &sha256Literal("2d70ef86c3e95a1f8fbcb560061582a09d6972de40aa35a77001a9d2c5afadfc"))) return gv_wmf7_figure_core;
+        return null;
     }
 
     /// Preserve the exact observed core without granting File handler authority.
@@ -446,8 +455,7 @@ pub const Registry = struct {
         if (self.isCurrentFjFigureDefaults(digest)) return fj_current_figure_core;
         if (self.isCurrentChrFigureDefaults(digest)) return chr_current_figure_core;
         if (self.isCurrentRwFigureDefaults(digest)) return rw_current_figure_core;
-        if (self.isCurrentGvFigureDefaults(digest)) return gv_current_figure_core;
-        return null;
+        return self.gvFigureDefaultsCore(digest);
     }
 
     /// The ordinary Figure input role may consume this selected current
