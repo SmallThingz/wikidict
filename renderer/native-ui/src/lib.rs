@@ -16,6 +16,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 mod media;
 mod project;
+mod section_index;
+mod section_witness;
+pub use section_index::{SectionDestination, SectionResolution};
+use section_index::SectionIndex;
 mod typography;
 mod view;
 pub use view::{TextMode, ViewOptions};
@@ -97,6 +101,7 @@ pub struct Article {
     actions: Vec<Destination>,
     first_id: u32,
     limitations: Vec<Limitation>,
+    section_index: SectionIndex,
 }
 
 impl Article {
@@ -104,8 +109,12 @@ impl Article {
     /// of already validated content; it does not authenticate a dictionary.
     pub fn from_entry(entry: &Value) -> Result<Self, RenderError> {
         let mut a = Self { rows: vec![], styles: vec![Style::default()], actions: vec![],
-            first_id: 0, limitations: vec![] };
+            first_id: 0, limitations: vec![], section_index: SectionIndex::default() };
         a.project(entry)?;
+        if a.limitations.iter().any(|l| matches!(l, Limitation::UnknownField | Limitation::Capability | Limitation::Routing)) {
+            a.section_index.incomplete();
+        }
+        a.section_index.finish();
         // Never let a delayed native activation from an old article resolve
         // to another destination at the same ordinal in a replacement article.
         if !a.actions.is_empty() {

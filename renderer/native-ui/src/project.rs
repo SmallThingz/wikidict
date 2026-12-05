@@ -59,14 +59,14 @@ fn companion(s: &Value, b: &Value) -> bool {
     title.chars().all(|c| Some(c) == chars.next()) && chars.all(|c| edge(&c))
 }
 
-fn entry_field(k: &str) -> bool { matches!(k, "title" | "display_title" | "kind" | "language" | "language_code" | "sections" |
+pub(super) fn entry_field(k: &str) -> bool { matches!(k, "title" | "display_title" | "kind" | "language" | "language_code" | "sections" |
     "preamble_spans" | "references" | "media" | "organization" | "redirect" | "alias" | "presentation_version" |
     "presentation_features" | "body_adjoining" | "body_typography" | "source_edition" | "source_title" | "navigation_context") }
-fn section_field(k: &str) -> bool { matches!(k, "title" | "level" | "anchor" | "anchor_fallback" | "heading_content_destination" | "heading_style" | "blocks") }
-fn block_field(k: &str) -> bool { matches!(k, "kind" | "level" | "depth" | "spans" | "path" | "list_path" | "number" | "feature" | "table" |
+pub(super) fn section_field(k: &str) -> bool { matches!(k, "title" | "level" | "anchor" | "anchor_fallback" | "heading_content_destination" | "heading_style" | "blocks") }
+pub(super) fn block_field(k: &str) -> bool { matches!(k, "kind" | "level" | "depth" | "spans" | "path" | "list_path" | "number" | "feature" | "table" |
     "anchor" | "anchor_fallback" | "style" | "text_align" | "figure" | "flow" | "container" | "description_body" | "rule_style" |
     "column_break_inside" | "inline_destinations") }
-fn span_field(k: &str) -> bool { matches!(k, "kind" | "text" | "target" | "target_fragment" | "trail" | "language" | "classes" | "direction" |
+pub(super) fn span_field(k: &str) -> bool { matches!(k, "kind" | "text" | "target" | "target_fragment" | "trail" | "language" | "classes" | "direction" |
     "explanation" | "tooltip" | "foreground" | "background" | "font_scale" | "font_scale_basis" | "font_features" | "font_family" |
     "link_paint" | "inline_style" | "image" | "ruby" | "inline_padding_group" | "inline_action_group" | "inline_box_group" |
     "audio_control" | "inputbox_create" | "clipped_absolute" | "bold" | "italic" | "code" | "small" | "superscript" | "subscript" |
@@ -123,6 +123,8 @@ impl Article {
             return self.omission(Limitation::Capability);
         }
         if version == Some("DPRb") { self.note(Limitation::Capability); }
+        let mut witness = section_witness::Witness::new();
+        witness.entry(&mut self.section_index, entry);
         let media = array(entry, "media", false)?;
         charge(&mut budget, media.len())?;
         let catalog = AudioCatalog::new(media);
@@ -141,7 +143,7 @@ impl Article {
         if present(entry,"body_adjoining") { self.note(Limitation::BlockLayout); }
         if present(entry,"body_typography") { self.note(Limitation::Typography); }
         self.spans(array(entry,"preamble_spans",false)?,0,"",&mut budget,&catalog)?;
-        for section in sections {
+        for (ordinal, section) in sections.iter().enumerate() {
             let title = required(section,"title")?;
             let level = byte(section,"level")?;
             let blocks = array(section,"blocks",true)?;
@@ -151,12 +153,51 @@ impl Article {
             for k in ["anchor","anchor_fallback","heading_content_destination"] {
                 if !string(section,k)?.is_empty() { self.note(Limitation::Destination); }
             }
-            if !title.is_empty() && !blocks.first().is_some_and(|b| companion(section,b)) {
-                self.push(title,RowKind::Text,0,level)?;
-            }
-            let content_destination = !string(section,"heading_content_destination")?.is_empty();
+            let folded = blocks.first().is_some_and(|b| companion(section,b));
+            let first_row = self.rows.len();
+            if !title.is_empty() && !folded { self.push(title,RowKind::Text,0,level)?; }
+            let mut end_row = self.rows.len();
+            let content = string(section,"heading_content_destination")?;
+            let primary = string(section,"anchor")?;
+            let fallback = string(section,"anchor_fallback")?;
+            // A projected companion can own several rows, including a link *inside*
+            // the heading. Never turn that child (or the section's body) into its owner.
+            self.section_index.block_id(content, false);
+            // Folding does not prove navigability. Shared spellings on a folded pair
+            // do not establish two distinct owners; block-only spellings still veto a hit.
+            let same_ids = if folded {
+                let a = string(&blocks[0],"anchor")?;
+                let f = string(&blocks[0],"anchor_fallback")?;
+                if a != primary && a != fallback { self.section_index.block_id(a,true); }
+                if f != a && f != primary && f != fallback { self.section_index.block_id(f,true); }
+                a == primary && f == fallback
+            } else { false };
+            // Only the supported linked companion can supply a positive heading range.
+            let linked_heading = folded && blocks[0]["spans"].as_array().is_some_and(|rs| rs.iter().any(|r|
+                matches!(r["kind"].as_str(),Some("link" | "external_link"))
+                && r["text"].as_str().is_some_and(|s| !s.trim().is_empty())
+                && (r["target"].as_str().is_some_and(|s| !s.is_empty())
+                    || (r["kind"] == "link" && r["target_fragment"].as_str().is_some_and(|s| !s.is_empty())))));
+            let ordinary_companion = same_ids && linked_heading && content.is_empty()
+                && !blocks[0]["inline_destinations"].as_array().is_some_and(|ds| !ds.is_empty());
             for (i,b) in blocks.iter().enumerate() {
-                self.block(b,&mut budget,&catalog,i == 0 && content_destination)?;
+                let companion = i == 0 && folded;
+                witness.block(&mut self.section_index, b, companion);
+                self.block(b,&mut budget,&catalog,i == 0 && !content.is_empty())?;
+                if companion { end_row = self.rows.len(); }
+            }
+            // Only plain compiled section destinations have a logical target here.
+            // The row range is source evidence, never a mounted heading/focus receipt.
+            if !primary.is_empty() || !fallback.is_empty() {
+                let heading = (first_row < end_row && level > 0 && level <= 6
+                    && (!folded || ordinary_companion)
+                    && self.rows[first_row..end_row].iter().flat_map(|r| r.text.bytes()).eq(title.bytes())
+                    && content.is_empty() && !present(section,"heading_style")
+                    && self.rows[first_row..end_row].iter().all(|r| r.level == level
+                        && matches!(r.kind,RowKind::Text | RowKind::Link(_))))
+                    .then_some(first_row..end_row);
+                self.section_index.add_section(primary,ordinal,heading.clone(),level);
+                if fallback != primary { self.section_index.add_section(fallback,ordinal,heading,level); }
             }
         }
         if !array(entry,"references",false)?.is_empty() { self.omission(Limitation::References)?; }
