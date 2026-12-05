@@ -1,7 +1,14 @@
+#if defined(__linux__) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "dict.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __linux__
+#include <signal.h>
+#include <unistd.h>
+#endif
 
 static int contains(const dict_buffer *buffer, const char *needle) {
     if (buffer->data == NULL) return 0;
@@ -54,7 +61,94 @@ static int validate_records(void) {
     return ok;
 }
 
+#ifdef __linux__
+static const int owned_signals[] = {SIGIO, SIGPIPE};
+static volatile sig_atomic_t observed;
+static void handler_a(int signo) { observed = signo; }
+static void handler_b(int signo) { observed = -signo; }
+
+static int install_policy(unsigned phase, struct sigaction expected[2]) {
+    for (unsigned i = 0; i < 2; ++i) {
+        const unsigned b = i ^ phase;
+        struct sigaction a = {0};
+        a.sa_handler = b ? handler_b : handler_a;
+        a.sa_flags = b ? SA_RESTART : 0;
+        if (sigemptyset(&a.sa_mask) || sigaddset(&a.sa_mask, b ? SIGUSR2 : SIGUSR1) ||
+            sigaction(owned_signals[i], &a, NULL) || sigaction(owned_signals[i], NULL, &expected[i]))
+            return require(0, "install host signal policy");
+    }
+    return 1;
+}
+
+static int policy_unchanged(const struct sigaction expected[2], const char *stage) {
+    const int last = SIGRTMAX;
+    for (unsigned i = 0; i < 2; ++i) {
+        struct sigaction got;
+        if (sigaction(owned_signals[i], NULL, &got) || got.sa_flags != expected[i].sa_flags ||
+            got.sa_handler != expected[i].sa_handler)
+            return require(0, stage);
+        // Compare signal membership, not libc/kernel padding bytes.
+        for (int sig = 1; sig <= last; ++sig)
+            if (sigismember(&got.sa_mask, sig) != sigismember(&expected[i].sa_mask, sig))
+                return require(0, stage);
+    }
+    return 1;
+}
+
+// Standalone Linux test process, with an empty working directory. No signal delivery.
+static int check_signal_policy(void) {
+    struct sigaction saved[2], expected[2];
+    dict_handle *first = NULL, *second = NULL, *rejected = NULL;
+    dict_buffer buffer = {0};
+    char root[] = "./ffi-signal-XXXXXX";
+    if (!require(dict_abi_version() == DICT_ABI_VERSION && DICT_ABI_VERSION == 10u, "ABI 10") ||
+        !require(sigaction(SIGIO, NULL, &saved[0]) == 0 && sigaction(SIGPIPE, NULL, &saved[1]) == 0,
+                 "save host dispositions") || !require(mkdtemp(root) != NULL, "empty reader root"))
+        return 1;
+
+    int ok = 0;
+    if (!install_policy(0, expected) ||
+        !require(dict_open(root, strlen(root), &first) == DICT_OK && first, "open first") ||
+        !policy_unchanged(expected, "first open changed host policy")) goto done;
+    rejected = first;
+    if (!require(dict_open(NULL, 1, &rejected) == DICT_INVALID_ARGUMENT && !rejected, "invalid open") ||
+        !policy_unchanged(expected, "failed open changed host policy") ||
+        !require(dict_open(root, strlen(root), &second) == DICT_OK && second && second != first, "open second") ||
+        !policy_unchanged(expected, "second open changed host policy")) goto done;
+
+    // The host changes both dispositions with two handles live. Close out of opening order.
+    if (!install_policy(1, expected) ||
+        !require(dict_languages_json(second, &buffer) == DICT_IO_ERROR, "missing manifest on live handle") ||
+        !policy_unchanged(expected, "failed read changed host policy")) goto done;
+    dict_close(first);
+    first = NULL;
+    if (!policy_unchanged(expected, "first close restored stale policy")) goto done;
+    dict_close(second);
+    second = NULL;
+    if (!policy_unchanged(expected, "last close restored stale policy")) goto done;
+    dict_close(NULL);
+    ok = policy_unchanged(expected, "null close changed host policy");
+done:
+    dict_buffer_free(NULL, &buffer);
+    if (second && second != first) dict_close(second);
+    if (first) dict_close(first);
+    ok &= require(sigaction(SIGPIPE, &saved[1], NULL) == 0, "restore SIGPIPE");
+    ok &= require(sigaction(SIGIO, &saved[0], NULL) == 0, "restore SIGIO");
+    ok &= require(rmdir(root) == 0, "remove empty reader root");
+    if (ok) puts("FFI_SIGNAL_POLICY_PASS");
+    return ok ? 0 : 1;
+}
+#endif
+
 int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "--check-signal-policy") == 0) {
+#ifdef __linux__
+        return check_signal_policy();
+#else
+        fputs("signal-policy control requires Linux\n", stderr);
+        return 77;
+#endif
+    }
     if (argc < 2 || argc > 4 || (argc == 4 && strcmp(argv[3], "--neutral") != 0 && strcmp(argv[3], "--image-border") != 0)) {
         fprintf(stderr, "usage: ffi-integration ROOT [WORD [--neutral|--image-border]]\n");
         return 2;
