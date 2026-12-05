@@ -24,7 +24,7 @@ test('production package selects exactly one article route and refuses a reachab
     if (name.endsWith('.js') || ['build.mjs', 'index.html', 'style.css', 'reader.ttf', 'Newsreader-OFL.txt', 'package.json'].includes(name))
       await copyFile(join(web, name), join(src, name));
   }
-  for (const name of ['article-route.mjs', 'entry.mjs', 'dock.mjs', 'bindings.mjs', 'dock.css'])
+  for (const name of ['article-route.mjs', 'entry.mjs', 'dock.mjs', 'bindings.mjs', 'dock.css', 'results-adapter.mjs'])
     await copyFile(join(web, 'native-ui', name), join(src, 'native-ui', name));
   for (const name of ['volumeUp.svg', 'NOTICE.txt'])
     await copyFile(resolve(web, '../..', phonos, name), join(root, phonos, name));
@@ -40,7 +40,10 @@ test('production package selects exactly one article route and refuses a reachab
     await writeFile(join(glue, pair[1]), Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]));
   }
   const build = (...args) => exec(process.execPath, ['build.mjs', ...args], {cwd: src});
-  await build();
+  const modules = join(src, 'native-ui');
+  await rename(modules, modules + '-absent');
+  await build(); // Stock packaging must not resolve or load native modules.
+  await rename(modules + '-absent', modules);
   await build('--native-article', glue);
   const stock = join(out, 'web'), native = join(out, 'web-native');
   const legacyApp = await readFile(join(stock, 'app.js'), 'utf8');
@@ -48,6 +51,9 @@ test('production package selects exactly one article route and refuses a reachab
   const loader = './native-article/' + pair[0], legacy = 'Unsupported inline destination layout';
   assert.ok(legacyApp.includes(legacy) && !legacyApp.includes(loader));
   assert.ok(nativeApp.includes(loader) && !nativeApp.includes(legacy));
+  assert.doesNotMatch(legacyApp, /mountSearchQuery|mountSearchResults/);
+  assert.match(nativeApp, /mountSearchResults/);
+  assert.doesNotMatch(nativeApp, /Search your dictionaries/); // legacy query widget
   const stockHtml=await readFile(join(stock,'index.html'),'utf8');
   assert.equal(stockHtml,await readFile(join(web,'index.html'),'utf8'));
   assert.equal((stockHtml.match(/<button data-page=/g)||[]).length,5);
