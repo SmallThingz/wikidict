@@ -1,15 +1,15 @@
 const std = @import("std");
 
 pub const Language = enum {
-    en, cy, ku, eu, fr, id, ms, vi, la, eo, de, es, pt, ta, gd, pl, ca, gl, it, nl, kw, zza, af, br, cs, ga, sk, mul, gv, da,
+    en, cy, ku, eu, fr, id, ms, vi, la, eo, de, es, pt, ta, gd, pl, ca, gl, it, nl, kw, zza, af, br, cs, ga, sk, mul, gv, da, bg,
 
     pub fn label(self: Language) []const u8 {
         return switch (self) { .en => "Baarle", .cy => "Bretnish", .ku => "Kurdish", .eu => "Bascish", .fr => "Frangish", .id => "Indoneeshish", .ms => "Malayish", .vi => "Vietnamish", .la => "Ladjyn", .eo => "Esperanto", .de => "Germaanish", .es => "Spaainish", .pt => "Portiugish", .ta => "Tamilish",
-            .gd => "Gaelg Albinagh", .pl => "Polynnish", .ca => "Cataloanish", .gl => "Galeeshish", .it => "Iddaalish", .nl => "Ollanish", .kw => "Cornish", .zza => "Zazaki", .af => "Affrickaanish", .br => "Britaanish", .cs => "Sheckish", .ga => "Yernish", .sk => "Slovackish", .mul => "Eddyrashoonagh", .gv => "Gaelg", .da => "Danvargish" };
+            .gd => "Gaelg Albinagh", .pl => "Polynnish", .ca => "Cataloanish", .gl => "Galeeshish", .it => "Iddaalish", .nl => "Ollanish", .kw => "Cornish", .zza => "Zazaki", .af => "Affrickaanish", .br => "Britaanish", .cs => "Sheckish", .ga => "Yernish", .sk => "Slovackish", .mul => "Eddyrashoonagh", .gv => "Gaelg", .da => "Danvargish", .bg => "Bulgeyrish" };
     }
     pub fn name(self: Language) []const u8 {
         return switch (self) { .en => "English", .cy => "Welsh", .ku => "Kurdish", .eu => "Basque", .fr => "French", .id => "Indonesian", .ms => "Malay", .vi => "Vietnamese", .la => "Latin", .eo => "Esperanto", .de => "German", .es => "Spanish", .pt => "Portuguese", .ta => "Tamil",
-            .gd => "Scottish Gaelic", .pl => "Polish", .ca => "Catalan", .gl => "Galician", .it => "Italian", .nl => "Dutch", .kw => "Cornish", .zza => "Zaza", .af => "Afrikaans", .br => "Breton", .cs => "Czech", .ga => "Irish", .sk => "Slovak", .mul => "Multiple languages", .gv => "Gaelg", .da => "Danish" };
+            .gd => "Scottish Gaelic", .pl => "Polish", .ca => "Catalan", .gl => "Galician", .it => "Italian", .nl => "Dutch", .kw => "Cornish", .zza => "Zaza", .af => "Afrikaans", .br => "Breton", .cs => "Czech", .ga => "Irish", .sk => "Slovak", .mul => "Multiple languages", .gv => "Gaelg", .da => "Danish", .bg => "Bulgarian" };
     }
 };
 
@@ -70,7 +70,7 @@ fn declared(line: []const u8) ?Language {
     if (line.len != 8 or !std.mem.startsWith(u8, line, "{{=") or !std.mem.endsWith(u8, line, "=}}")) return null;
     const lang = std.meta.stringToEnum(Language, line[3..5]) orelse return null;
     return switch (lang) {
-        .ta, .gd, .pl, .ca, .gl, .it, .nl, .kw, .zza, .af, .br, .cs, .ga, .sk, .mul, .gv, .da => null, // Dedicated observers require the complete article.
+        .ta, .gd, .pl, .ca, .gl, .it, .nl, .kw, .zza, .af, .br, .cs, .ga, .sk, .mul, .gv, .da, .bg => null, // Dedicated observers require the complete article.
         else => lang,
     };
 }
@@ -1306,6 +1306,50 @@ fn danishSimpleLink(r: *VerbRegion) bool {
     return cleanLiteralField(target) and r.both(r.raw[0..length], r.raw[0..length]);
 }
 
+// Only the initial Bulgarian noun is a result. Match both independent heads
+// and definitions before certifying the first owner's copy.
+pub fn bulgarianRussianNoun(mask: u64, title: []const u8, raw: []const u8, returned: anytype,
+    prepared: anytype, scope: anytype, authored: anytype, rendered: anytype) ?Located
+{
+    if (!VerbRole.f.allows(mask) or
+        !observedPage(returned, prepared, scope) or manxLinkField(title, "", "") == null or !cleanLiteralField(title) or
+        authored.len != 2 or rendered.len != 2 or scope.page_wiki_openings.len != 2) return null;
+    const page = prepared.bytes;
+    var all = scope.page_wiki_all_openings;
+    var r = VerbRegion{ .page = page, .raw = raw, .output = page, .all = &all, .roles = mask, .title = title };
+    var proof: ?Located = null;
+    const heading = "===Ennymockle===";
+    inline for (.{ .{ "bg", "Bulgeyrish" }, .{ "ru", "Rooshish" } }, 0..) |owner, i| {
+        const src = authored[i];
+        const dst = rendered[i];
+        if (src.hyphen_marker or !std.mem.eql(u8, src.heading, owner[0]) or !std.mem.eql(u8, dst.heading, owner[1]) or
+            !within(raw, src.source) or !within(page, dst.source) or src.source.ptr != r.raw.ptr or
+            !consume(&r.output, "__NOEDITSECTION__[[Category:" ++ owner[1] ++ "]]\n")) return null;
+        const root = r.at();
+        if (dst.source.ptr != r.output.ptr or scope.page_wiki_openings[i] != root or !r.opening() or
+            !r.both("{{=" ++ owner[0] ++ "=}}\n", "==" ++ owner[1] ++ "==\n") or
+            !r.heading(.noun, "{{-noun-}}\n", heading ++ "\n")) return null;
+        const child = r.at() - heading.len - 1;
+        if (!r.pn() or !r.both(" (", " (")) return null;
+        const end = std.mem.indexOfScalar(u8, r.raw, ')') orelse return null;
+        const text = manxLinkField(r.raw[0..end], "", "") orelse return null;
+        if (!cleanLiteralField(text) or std.mem.indexOfAny(u8, text, "(&") != null or
+            !r.both(text, text) or !r.both(") {{f}}\n# ", ") ''bwo.''\n# ") or !danishSimpleLink(&r)) return null;
+        if (i == 0) {
+            proof = .{ .language = .bg, .parent = root, .start = child, .end = child + heading.len,
+                .part = .noun, .required_copy_end = r.at() };
+            if (!r.both("\n\n", "\n\n")) return null;
+        }
+        // Each authored slice ends at its own fence. The partitioner puts the
+        // next banner's invisible category at the end of the first output slice.
+        if (src.source.len != @intFromPtr(r.raw.ptr) - @intFromPtr(src.source.ptr)) return null;
+        const trailing = if (i == 0) "__NOEDITSECTION__[[Category:Rooshish]]\n".len else 0;
+        if (dst.source.len != r.at() - root + trailing) return null;
+    }
+    return if (r.raw.len == 0 and r.output.len == 0 and all.len == 0) proof else null;
+}
+
+
 pub fn regionDanishSimpleNoun(mask: u64, title: []const u8, whole_raw: []const u8,
     returned: anytype, prepared: anytype, scope: anytype, src: anytype, dst: anytype,
     root: usize, peer: DanishNounEnd) ?Located
@@ -1351,7 +1395,7 @@ pub fn regionPluralNounAndIrishAdjective(mask: u64, title: []const u8, whole_raw
     var all = scope.page_wiki_all_openings;
     var r = openNounRegion(mask, title, whole_raw, returned, prepared, scope, src, dst, root, &all) orelse return null;
     const lang = std.meta.stringToEnum(Language, src.heading) orelse return null;
-    switch (lang) { .de, .kw, .da => return null, else => {} }
+    switch (lang) { .de, .kw, .da, .bg => return null, else => {} }
     // The Latin plural form opens directly with a literal noun head.
     if (lang == .la and !std.mem.startsWith(u8, r.raw, "{{-noun-}}\n'''")) return null;
     const has_etymology = std.mem.startsWith(u8, r.raw, "{{-etym-}}\n");
@@ -2044,7 +2088,7 @@ pub fn observe(a: std.mem.Allocator, raw: []const u8, returned: anytype, prepare
             heading_count += 1;
             if (decl) |lang| {
                 const prefix = switch (lang) {
-                    .eu, .fr, .id, .ms, .vi, .la, .eo, .de, .es, .pt, .ta, .gd, .pl, .ca, .gl, .it, .nl, .kw, .zza, .af, .br, .cs, .ga, .sk, .mul, .gv, .da => return &.{}, // These declarations have separate indexed provider proofs.
+                    .eu, .fr, .id, .ms, .vi, .la, .eo, .de, .es, .pt, .ta, .gd, .pl, .ca, .gl, .it, .nl, .kw, .zza, .af, .br, .cs, .ga, .sk, .mul, .gv, .da, .bg => return &.{}, // These declarations have separate indexed provider proofs.
                     .en => "__NOEDITSECTION__[[Category:Baarle]]",
                     .cy => "__NOEDITSECTION__[[Category:Bretnish]]",
                     .ku => "__NOEDITSECTION__[[Ronney:Kurdish]]",
@@ -3101,5 +3145,95 @@ test "Manx Polish neuter observer and project require synthetic headings and com
         const short_page = Text{ .bytes = page[0 .. page.len - 1] };
         bad = scope; bad.page_html_source = short_page.bytes;
         try std.testing.expectEqual(@as(usize, 0), (try observePolishNeuterLinkedNoun(a, fixture.title, body, short_page, short_page, bad)).len);
+    }
+}
+
+test "Bulgarian pair component binds the first noun copy to independently matched Russian heads and senses" {
+    const Section = @import("language_source.zig").Section;
+    const Text = struct {
+        bytes: []const u8,
+        unknown: bool = false,
+        lost_missing_range: bool = false,
+        ranges: []const u8 = "",
+        literal_curly_ranges: []const u8 = "",
+        generated_links: []const u8 = "",
+        generated_source: ?[]const u8 = null,
+    };
+    const Pair = struct {
+        src: [2]Section,
+        dst: [2]Section,
+        roots: [2]usize,
+        openings: [4]usize,
+
+        fn init(raw: []const u8, page: []const u8) @This() {
+            const split = std.mem.indexOf(u8, raw, "{{=ru=}}").?;
+            const bg = std.mem.indexOf(u8, page, "==Bulgeyrish==").?;
+            const ru = std.mem.indexOf(u8, page, "==Rooshish==").?;
+            const noun = "===Ennymockle===";
+            return .{
+                .src = .{ .{ .heading = "bg", .source = raw[0..split] }, .{ .heading = "ru", .source = raw[split..] } },
+                .dst = .{ .{ .heading = "Bulgeyrish", .source = page[bg..ru] }, .{ .heading = "Rooshish", .source = page[ru..] } },
+                .roots = .{ bg, ru },
+                .openings = .{ bg, std.mem.indexOfPos(u8, page, bg, noun).?, ru, std.mem.indexOfPos(u8, page, ru, noun).? },
+            };
+        }
+        fn observe(self: *const @This(), roles: u64, title: []const u8, raw: []const u8, returned: Text, prepared: Text) ?Located {
+            // Synthetic scope in the supplied page's byte domain.
+            const scope = .{ .page_html_source = @as(?[]const u8, prepared.bytes), .page_wiki_scope_complete = true,
+                .page_wiki_openings = @as([]const usize, self.roots[0..]), .page_wiki_all_openings = @as([]const usize, self.openings[0..]) };
+            return bulgarianRussianNoun(roles, title, raw, returned, prepared, scope, &self.src, &self.dst);
+        }
+    };
+    const roles = VerbRole.noun.bit() | VerbRole.pn.bit() | VerbRole.f.bit();
+    try std.testing.expect(declared("{{=bg=}}") == null and regionalBanner(.bg) == null);
+    try std.testing.expect(std.meta.stringToEnum(VerbRole, "bg") == null and std.meta.stringToEnum(VerbRole, "ru") == null);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    inline for (.{ .{ "гора", "gorá", "keyll", "gorá", "slieau" }, .{ "птица", "ptíca", "ushag", "ptítsa", "ushag" } }) |c| {
+        const head = "\n{{-noun-}}\n{{pn}} (";
+        const sense = ") {{f}}\n# [[";
+        const bg_raw = "{{=bg=}}" ++ head ++ c[1] ++ sense ++ c[2] ++ "]]\n\n";
+        const raw_to_ru_head = bg_raw ++ "{{=ru=}}" ++ head;
+        const raw = raw_to_ru_head ++ c[3] ++ sense ++ c[4] ++ "]]";
+        const line = "\n__NOEDITSECTION__\n===Ennymockle===\n'''" ++ c[0] ++ "''' (";
+        const def = ") ''bwo.''\n# [[";
+        const bg_page = "__NOEDITSECTION__[[Category:Bulgeyrish]]\n==Bulgeyrish==" ++ line ++ c[1] ++ def ++ c[2] ++ "]]";
+        const page_to_ru_head = bg_page ++ "\n\n__NOEDITSECTION__[[Category:Rooshish]]\n==Rooshish==" ++ line;
+        const page = page_to_ru_head ++ c[3] ++ def ++ c[4] ++ "]]";
+        const input = Text{ .bytes = page };
+        const pair = Pair.init(raw, page);
+        const proof = pair.observe(roles, c[0], raw, input, input) orelse return error.MissingBulgarianNoun;
+        try std.testing.expectEqual(.bg, proof.language);
+        try std.testing.expectEqual(.noun, proof.part.?);
+        try std.testing.expectEqual(pair.roots[0], proof.parent);
+        try std.testing.expectEqual(pair.openings[1], proof.start);
+        try std.testing.expectEqual(bg_page.len, proof.required_copy_end.?);
+        for ([_]VerbRole{ .noun, .pn, .f }) |role|
+            try std.testing.expect(pair.observe(roles & ~role.bit(), c[0], raw, input, input) == null);
+        const tainted = Text{ .bytes = page, .lost_missing_range = true };
+        try std.testing.expect(pair.observe(roles, c[0], raw, tainted, input) == null);
+        try std.testing.expect(pair.observe(roles, c[0], raw, input, tainted) == null);
+        const Copy = struct { page_start: usize, owner_start: usize, len: usize };
+        const bg = pair.roots[0];
+        const local = Text{ .bytes = page[bg..bg_page.len] };
+        const full = Copy{ .page_start = bg, .owner_start = 0, .len = local.bytes.len };
+        const found = try project(a, &.{proof}, "bg", "Bulgarian", page, local, &[_]Copy{full});
+        try std.testing.expectEqual(@as(usize, 1), found.len);
+        try std.testing.expectEqual(proof.start - bg + 3, found[0].child_title);
+        try std.testing.expect((try project(a, &.{proof}, "ru", "Russian", page, local, &[_]Copy{full})).len == 0);
+        var cut = full;
+        cut.len -= 1;
+        try std.testing.expect((try project(a, &.{proof}, "bg", "Bulgarian", page, local, &[_]Copy{cut})).len == 0);
+
+        // Change only the Russian gloss for гора and only the Russian transliteration for птица.
+        const changed_raw = raw_to_ru_head ++ c[1] ++ sense ++ c[2] ++ "]]";
+        const changed_page = page_to_ru_head ++ c[1] ++ def ++ c[2] ++ "]]";
+        const changed = Text{ .bytes = changed_page };
+        try std.testing.expect(!std.mem.eql(u8, raw, changed_raw));
+        try std.testing.expect(Pair.init(changed_raw, page).observe(roles, c[0], changed_raw, input, input) == null);
+        try std.testing.expect(Pair.init(raw, changed_page).observe(roles, c[0], raw, changed, changed) == null);
+        const matched = Pair.init(changed_raw, changed_page).observe(roles, c[0], changed_raw, changed, changed) orelse return error.LostBulgarianNoun;
+        try std.testing.expectEqualDeep(proof, matched);
     }
 }

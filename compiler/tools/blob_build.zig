@@ -3532,6 +3532,27 @@ fn currentIrishAdjective(ctx: ?*const anyopaque) bool {
     return true;
 }
 
+// Consult the current registry even when a LanguageCodes value predates a conflict.
+fn currentManxBulgarianPair(ctx: ?*const anyopaque) bool {
+    const registry: *const language_registry.Registry = @ptrCast(@alignCast(ctx orelse return false));
+    if (!registry.manx_bulgarian_pair) return false;
+    for ([_][4][]const u8{ .{ "bg", "Bulgarian", "Bulgeyrish", "=bg=" },
+        .{ "ru", "Russian", "Rooshish", "=ru=" } }) |owner| {
+        const current = registry.resolve(owner[0]) orelse return false;
+        if (!std.mem.eql(u8, current.code, owner[0]) or !std.mem.eql(u8, current.heading, owner[1])) return false;
+        const code = owner[0];
+        if (!registry.codes.contains(code) or registry.isLanguageBoundary(code)) return false;
+        if (registry.local_aliases.get(code)) |alias|
+            if (!std.mem.eql(u8, alias orelse return false, code)) return false;
+        if (registry.reviewed_aliases.get(code)) |alias|
+            if (!std.mem.eql(u8, alias, code)) return false;
+        for (owner[1..]) |key| {
+            if (registry.isLanguageBoundary(key) or !registry.sourceBannerLiteralCodeNameCompatible(owner[0], key)) return false;
+        }
+    }
+    return true;
+}
+
 fn selectedManxZazaNamespace(ctx: ?*const anyopaque, form: encoder.blob_builder.ManxZazaForm) ?[32]u8 {
     const registry: *const language_registry.Registry = @ptrCast(@alignCast(ctx orelse return null));
     const selected = registry.manx_zaza_namespaces[@intFromEnum(form)] orelse return null;
@@ -3566,6 +3587,12 @@ fn selectedManxRedirectDeclaration(ctx: ?*const anyopaque, call: []const u8, nam
 const ManxVerbRole = encoder.blob_builder.ManxVerbRole;
 const manx_pagename_headword = [_]ManxProvider{
     .{ .name = "pn", .page = 2148, .revision = 4913, .sha256 = "0c0f79764f886cd5c204a1d30e16ff3ef61ccfc5f156a20eedd99136702b4183" },
+};
+const manx_bulgarian_pair_providers = [_]ManxProvider{
+    .{ .name = "=bg=", .page = 2013, .revision = 5932, .sha256 = "75495e8e6b719c71acaa9e387b829c6c7ef1252dc450e9f6f9e8ddabd571731c" },
+    .{ .name = "bg", .page = 1979, .revision = 13404, .sha256 = "bb1d712d4bee5d16711724be6de9780fc4807d9c8dac2e6ff0ebec139c471b28" },
+    .{ .name = "=ru=", .page = 2009, .revision = 5998, .sha256 = "13e946df3888cb01c605b04f7ff399dcaa0e3e34a1864f273037639091ab5b69" },
+    .{ .name = "ru", .page = 1975, .revision = 4719, .sha256 = "26e20ff85114827e4980164bd80c2d0f0bee34344bd877f6b896b001a8061206" },
 };
 const manx_terminal_verb_roles = [_]struct { role: ManxVerbRole, providers: []const ManxProvider }{
     // Source-specific Danish noun and boundary-only peer providers.
@@ -3936,6 +3963,7 @@ fn loadSourceEquivalentLanguageTemplatesWithRows(io: std.Io, a: std.mem.Allocato
         ManxVerbRole.fir.bit() | ManxVerbRole.p.bit();
     registry.manx_irish_adjective = (registry.manx_verb_roles & irish_noun_roles) == irish_noun_roles and
         try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names, &manx_adjective_heading);
+    registry.manx_bulgarian_pair = try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names, &manx_bulgarian_pair_providers);
     registry.manx_heading_namespace = if (try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names, &manx_heading_providers))
         namespaces.source_sha256 else null;
     registry.manx_polish_place_namespace = if (try hasManxProviders(a, view, root, namespaces, registry, rows.items, &names, &manx_polish_place_providers))
@@ -3966,6 +3994,7 @@ fn languageCodes(registry: *const language_registry.Registry, namespaces: ?*cons
         .source_nom_name_format = registry.source_nom_role and registry.source_nom_name_format,
         .manx_zaza_namespace_fn = if (registry.manx_zaza_namespaces[@intFromEnum(encoder.blob_builder.ManxZazaForm.bare)] != null)
             selectedManxZazaNamespace else null,
+        .manx_bulgarian_pair_fn = if (registry.manx_bulgarian_pair) currentManxBulgarianPair else null,
         .manx_verb_namespace = registry.manx_verb_namespace,
         .manx_irish_adjective_fn = if (registry.manx_irish_adjective) currentIrishAdjective else null,
         .manx_regional_nouns = true,
@@ -87307,6 +87336,234 @@ test "ordinary TI literal Vietnamese prepared slot conserves all three sealed bo
             }
         }
     }
+}
+
+const ManxBulgarianPairTest = struct {
+    const F = ManxBitwTest;
+    const P = ManxPreparedPageTest;
+    const E = ManxCornishAdjectiveTest;
+    const path = "testdata/gv-bulgarian-gora-ptitsa/";
+    const Case = struct { title: []const u8, raw: []const u8, bg: []const u8, ru: []const u8, sha: []const u8,
+        bg_head: []const u8, ru_head: []const u8, bg_link: []const u8, ru_link: []const u8 };
+    const cases = [_]Case{
+        .{ .title = "гора", .raw = @embedFile(path ++ "gora.wikitext"), .bg = @embedFile(path ++ "gora.bg.dpr5"), .ru = @embedFile(path ++ "gora.ru.dpr5"),
+            .sha = "382db9c473c5c181831b2aafcbf9e24cbc641004c1055fde40672aac1382ccb4", .bg_head = " (gorá) ", .ru_head = " (gorá) ", .bg_link = "keyll", .ru_link = "slieau" },
+        .{ .title = "птица", .raw = @embedFile(path ++ "ptitsa.wikitext"), .bg = @embedFile(path ++ "ptitsa.bg.dpr5"), .ru = @embedFile(path ++ "ptitsa.ru.dpr5"),
+            .sha = "a62971ba7dd6fd5a170f9b1874b4d867df213417fba336b1ac44b9278ae7788d", .bg_head = " (ptíca) ", .ru_head = " (ptítsa) ", .bg_link = "ushag", .ru_link = "ushag" },
+    };
+    fn rows(a: std.mem.Allocator) ![]F.Row {
+        return std.json.parseFromSliceLeaky([]F.Row, a, @embedFile(path ++ "providers.json"), .{});
+    }
+    fn page(a: std.mem.Allocator, codes: P.B.LanguageCodes, c: Case, raw: []const u8, reply: E.Reply) !P.B.PreparedPage {
+        return P.compilePage(a, codes, c.title, raw, reply.bytes, null, null, reply.metadata);
+    }
+    fn off(codes: P.B.LanguageCodes) P.B.LanguageCodes {
+        var prior = codes;
+        prior.manx_bulgarian_pair_fn = null;
+        return prior;
+    }
+    fn metadata(old: P.B.PreparedPage, new: P.B.PreparedPage) !void {
+        try E.diagnostics(old, new);
+        try std.testing.expectEqualDeep(old.ns, new.ns);
+        try std.testing.expectEqualStrings(old.title, new.title);
+        try std.testing.expectEqual(old.alias, new.alias);
+        try std.testing.expectEqual(old.records.items.len, new.records.items.len);
+    }
+    fn refusedProvider(a: std.mem.Allocator, genuine: P.B.LanguageCodes, damaged: P.B.LanguageCodes, c: Case, reply: E.Reply, shared: bool) !void {
+        const reference = try page(a, off(genuine), c, c.raw, reply);
+        const actual = try page(a, damaged, c, c.raw, reply);
+        try std.testing.expectEqual(@as(usize, 2), reference.records.items.len);
+        try std.testing.expect(actual.records.items.len != 0);
+        var bg = false;
+        var ru = false;
+        for (actual.records.items) |record| {
+            if (record.kind != .language) continue;
+            const stored = try P.stored(a, record);
+            for (stored.entry.organization.lexemes) |lexeme|
+                try std.testing.expect(!(std.mem.eql(u8, lexeme.language, "Bulgarian") and std.mem.eql(u8, lexeme.kind, "Noun")));
+            const is_bg = std.mem.eql(u8, record.language_code, "bg");
+            const is_ru = std.mem.eql(u8, record.language_code, "ru");
+            if (!is_bg and !is_ru) continue;
+            if (is_bg) { try std.testing.expect(!bg); bg = true; } else { try std.testing.expect(!ru); ru = true; }
+            try std.testing.expectEqualSlices(u8, if (is_bg) c.bg else c.ru, record.payload);
+            const prior = try ManxRegionalPluralTest.record(reference, if (is_bg) "Bulgarian" else "Russian");
+            try std.testing.expectEqualDeep(prior, record);
+        }
+        if (shared) try std.testing.expect(bg and ru);
+        if (bg and ru and actual.records.items.len == 2) try metadata(reference, actual);
+    }
+    fn compare(a: std.mem.Allocator, codes: P.B.LanguageCodes, c: Case, raw: []const u8, reply: E.Reply, positive: bool) !void {
+        const old = try page(a, off(codes), c, raw, reply);
+        const new = try page(a, codes, c, raw, reply);
+        try metadata(old, new);
+        if (!positive) {
+            try std.testing.expect(old.records.items.len != 0);
+            return std.testing.expectEqualDeep(old.records.items, new.records.items);
+        }
+        try std.testing.expectEqual(@as(usize, 2), old.records.items.len);
+        for (old.records.items, new.records.items) |before, after| {
+            const bg = std.mem.eql(u8, after.language_code, "bg");
+            const want = if (bg) c.bg else c.ru;
+            try std.testing.expectEqualSlices(u8, want, before.payload);
+            var copy = after;
+            copy.payload = before.payload;
+            try std.testing.expectEqualDeep(before, copy);
+            try std.testing.expectEqual(.language, after.kind);
+            try std.testing.expectEqualStrings(c.title, after.title);
+            try std.testing.expectEqualStrings(if (bg) "Bulgarian" else "Russian", after.key);
+            try std.testing.expectEqualStrings(if (bg) "bg" else "ru", after.language_code);
+            var expected = try P.stored(a, before);
+            const org = expected.entry.organization;
+            try std.testing.expectEqual(@as(usize, 0), org.lexemes.len);
+            try std.testing.expectEqualSlices(usize, &.{ 0, 1 }, org.other_sections);
+            const blocks = expected.entry.sections[1].blocks;
+            try std.testing.expectEqualStrings(if (bg) c.bg_head else c.ru_head, blocks[0].spans[1].text);
+            const link = blocks[1].spans[0];
+            try std.testing.expectEqual(.link, link.kind);
+            try std.testing.expectEqualStrings(if (bg) c.bg_link else c.ru_link, link.target);
+            try std.testing.expectEqualStrings(link.target, link.text);
+            if (bg) {
+                expected.entry.organization = .{ .lexemes = &.{.{ .language = "Bulgarian", .kind = "Noun", .section = 1,
+                    .introduction = &.{0}, .definitions = &.{.{ .block = 1 }}, .related_sections = &.{} }}, .other_sections = &.{0} };
+                try ManxRegionalPluralTest.wire(c.sha, after.payload);
+            }
+            try std.testing.expectEqualSlices(u8, try P.C.encodeAlloc(a, expected), after.payload);
+        }
+        _ = try ManxRegionalPluralTest.record(new, "Bulgarian");
+        _ = try ManxRegionalPluralTest.record(new, "Russian");
+    }
+};
+
+test "dated Bulgarian pair prepares one Noun and conserves four complete owner bodies" {
+    const T = ManxBulgarianPairTest;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const rows = try T.rows(a);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try T.F.install(a, root, rows);
+    var ns = try namespace_registry.Registry.init(a, T.F.ns_source);
+    defer ns.deinit();
+    try ns.attachInterwikiMap(@embedFile("testdata/gv-regional-plurals/interwiki-map.tsv"));
+    var switches = try namespace_registry.behavior_switches.Registry.init(a, T.F.switches, ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256);
+    defer switches.deinit();
+    var reg = try loadLanguageRegistry(std.testing.io, a, root, &ns);
+    defer reg.deinit();
+    var codes = languageCodes(&reg, &ns);
+    codes.behavior_switches = &switches;
+    const current = codes.manx_bulgarian_pair_fn orelse return error.MissingPairAuthority;
+    try std.testing.expect(current(codes.ctx));
+    for (T.cases, 0..) |c, i| {
+        const reply = try T.E.expand(a, &ns, rows, c.title, c.raw);
+        try std.testing.expect(reply.metadata == null);
+        for (reply.seen) |seen| try std.testing.expect(seen);
+        try T.compare(a, codes, c, c.raw, reply, true);
+        // Borrow the other owner's gloss (гора) or transliteration (птица).
+        const wrong = try std.mem.replaceOwned(u8, a, c.raw, if (i == 0) c.ru_link else c.ru_head, if (i == 0) c.bg_link else c.bg_head);
+        try std.testing.expect(!std.mem.eql(u8, wrong, c.raw));
+        try T.compare(a, codes, c, wrong, reply, false);
+        var borrowed = reply;
+        borrowed.bytes = try std.mem.replaceOwned(u8, a, reply.bytes, if (i == 0) c.bg_link else c.bg_head, if (i == 0) c.ru_link else c.ru_head);
+        try T.compare(a, codes, c, c.raw, borrowed, false);
+        const split = std.mem.indexOf(u8, c.raw, "\n\n").?;
+        const swapped = try std.mem.concat(a, u8, &.{ c.raw[split+2..], "\n\n", c.raw[0..split] });
+        for ([_][]const u8{ swapped, c.raw[0..split], c.raw[split+2..] }) |raw|
+            try T.compare(a, codes, c, raw, try T.E.expand(a, &ns, rows, c.title, raw), false);
+        var stale = codes;
+        stale.manx_verb_namespace.?[0] ^= 1;
+        try T.compare(a, stale, c, c.raw, reply, false);
+        var absent = codes;
+        absent.behavior_switches = null;
+        try T.compare(a, absent, c, c.raw, reply, false);
+        const at = std.mem.lastIndexOf(u8, reply.bytes, c.ru_head).?;
+        var tainted = reply;
+        tainted.metadata = try @import("missing_dependency").encode(a, .{ .bytes = reply.bytes, .ranges = &.{.{
+            .start = @intCast(at), .end = @intCast(at + c.ru_head.len), .occurrence = 1 }} }, .{ .bytes = "" }, &.{.{ .id = 1, .title = "Clowan:pn" }});
+        try T.compare(a, codes, c, c.raw, tainted, false);
+        for ([_][]const u8{ "BG", "RU" }) |upper| {
+            try std.testing.expect(!reg.local_aliases.contains(upper));
+            try reg.addLocalAlias(upper, "cy");
+            defer _ = reg.local_aliases.remove(upper);
+            try std.testing.expect(current(codes.ctx));
+            try T.compare(a, codes, c, c.raw, reply, true);
+        }
+        for ([_][]const u8{ "bg", "ru" }) |bare| {
+            const saved = reg.local_aliases.get(bare);
+            try reg.local_aliases.put(reg.arena.allocator(), bare, "cy");
+            defer { if (saved) |v| { reg.local_aliases.put(reg.arena.allocator(), bare, v) catch unreachable; } else { _ = reg.local_aliases.remove(bare); } }
+            try std.testing.expect(!current(codes.ctx));
+            try T.compare(a, codes, c, c.raw, reply, false);
+        }
+        for ([_][]const u8{ "BULGEYRISH", "ROOSHISH" }) |label| {
+            try std.testing.expect(!reg.local_aliases.contains(label));
+            try reg.addLocalAlias(label, "cy");
+            defer _ = reg.local_aliases.remove(label);
+            try std.testing.expect(!current(codes.ctx));
+            try T.compare(a, codes, c, c.raw, reply, false);
+        }
+        for ([_][]const u8{ "bg", "Bulgeyrish", "=bg=", "Bulgarian", "ru", "Rooshish", "=ru=", "Russian" }) |key| {
+            try std.testing.expect(!reg.language_boundaries.contains(key));
+            try reg.language_boundaries.put(reg.arena.allocator(), key, {});
+            defer _ = reg.language_boundaries.remove(key);
+            try std.testing.expect(!current(codes.ctx));
+            try T.compare(a, codes, c, c.raw, reply, false);
+        }
+    }
+}
+
+test "dated Bulgarian pair requires each physical provider with authentic page revision and body" {
+    const T = ManxBulgarianPairTest;
+    for (0..7) |index| for (0..3) |mode| {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const original = try T.rows(a);
+        const changed = try a.dupe(T.F.Row, original);
+        const row = &changed[index];
+        switch (mode) {
+            0 => try T.E.identity(a, row, 4),
+            1 => try T.E.identity(a, row, 5),
+            else => {
+                const body = try a.dupe(u8, row.body);
+                const encoded = try a.dupe(u8, row.encoded);
+                body[0] = '!';
+                encoded[0] = '!';
+                row.body = body;
+                row.encoded = encoded;
+            },
+        }
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+        try T.F.install(a, root, changed);
+        var ns = try namespace_registry.Registry.init(a, T.F.ns_source);
+        defer ns.deinit();
+        try ns.attachInterwikiMap(@embedFile("testdata/gv-regional-plurals/interwiki-map.tsv"));
+        var switches = try namespace_registry.behavior_switches.Registry.init(a, T.F.switches, ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256);
+        defer switches.deinit();
+        var reg = try loadLanguageRegistry(std.testing.io, a, root, &ns);
+        defer reg.deinit();
+        var codes = languageCodes(&reg, &ns);
+        codes.behavior_switches = &switches;
+        try std.testing.expectEqual(index >= 4, codes.manx_bulgarian_pair_fn != null);
+        const roles = [_]ManxVerbRole{ .noun, .pn, .f };
+        for (roles, 4..) |role, i| try std.testing.expectEqual(i != index, role.allows(codes.manx_verb_roles));
+        var good_tmp = std.testing.tmpDir(.{});
+        defer good_tmp.cleanup();
+        const good_root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{good_tmp.sub_path});
+        try T.F.install(a, good_root, original);
+        var good_reg = try loadLanguageRegistry(std.testing.io, a, good_root, &ns);
+        defer good_reg.deinit();
+        var genuine = languageCodes(&good_reg, &ns);
+        genuine.behavior_switches = &switches;
+        try std.testing.expect(genuine.manx_bulgarian_pair_fn.?(genuine.ctx));
+        for (T.cases) |c| {
+            const reply = try T.E.expand(a, &ns, original, c.title, c.raw);
+            try T.refusedProvider(a, genuine, codes, c, reply, index >= 4);
+        }
+    };
 }
 
 const ManxDanishSimpleNounTest = struct {

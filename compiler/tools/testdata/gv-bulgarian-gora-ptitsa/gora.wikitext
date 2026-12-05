@@ -1,0 +1,9 @@
+{{=bg=}}
+{{-noun-}}
+{{pn}} (gorá) {{f}}
+# [[keyll]]
+
+{{=ru=}}
+{{-noun-}}
+{{pn}} (gorá) {{f}}
+# [[slieau]]

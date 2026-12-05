@@ -109,6 +109,7 @@ pub const LanguageCodes = struct {
     manx_breton_noun_namespace: ?[32]u8 = null,
     manx_verb_namespace: ?[32]u8 = null,
     manx_verb_roles: u64 = 0,
+    manx_bulgarian_pair_fn: ?*const fn (?*const anyopaque) bool = null,
     manx_irish_adjective_fn: ?*const fn (?*const anyopaque) bool = null,
     manx_regional_nouns: bool = false,
     manx_heading_namespace: ?[32]u8 = null,
@@ -7173,6 +7174,18 @@ fn danishNounBoundary(codes: LanguageCodes, authored: []const language_source.Se
         .root = openings[index + 1] };
 }
 
+fn bulgarianPairOwners(codes: LanguageCodes, raw: []const language_source.Section, output: []const language_source.Section) bool {
+    const current = codes.manx_bulgarian_pair_fn orelse return false;
+    if (!current(codes.ctx) or raw.len != 2 or output.len != 2) return false;
+    for (raw, output, [_][2][]const u8{ .{ "bg", "Bulgarian" }, .{ "ru", "Russian" } }) |src, dst, expected| {
+        const owner = resolveSection(codes, src) orelse return false;
+        if (!std.mem.eql(u8, owner.code, expected[0]) or !std.mem.eql(u8, owner.heading, expected[1])) return false;
+        if (boundaryLanguage(codes, dst)) |other|
+            if (!std.mem.eql(u8, other.code, owner.code) or !std.mem.eql(u8, other.heading, owner.heading)) return false;
+    }
+    return true;
+}
+
 fn regionalManxOwner(codes: LanguageCodes, authored: language_source.Section, rendered: language_source.Section,
     repeated: std.EnumSet(ManxVerbRole)) ?ManxVerbRole
 {
@@ -8130,6 +8143,14 @@ fn processMain(
         }
         var nouns: std.ArrayList(manx_headings.Located) = .empty;
         const allocator = heading_arena.allocator();
+        if (regional_plural_candidate and openings.len == 2 and
+            std.mem.startsWith(u8, raw_source.?, "{{=bg=}}\n") and
+            bulgarianPairOwners(codes, raw_sections.items, page_sections.items))
+        {
+            if (manx_headings.bulgarianRussianNoun(codes.manx_verb_roles, title, raw_source.?, raw_missing,
+                source_missing, heading_observation, raw_sections.items, page_sections.items)) |noun|
+                try nouns.append(allocator, noun);
+        }
         for (raw_sections.items, page_sections.items, openings, 0..) |authored, rendered, opening, i| {
             const role = regionalManxOwner(codes, authored, rendered, repeated) orelse continue;
             const next_heading = if (i + 1 < openings.len) page_sections.items[i + 1].heading else null;
@@ -21953,6 +21974,71 @@ test "Irish noun and terminal adjective require separate observed headings and c
     tainted.lost_missing_range = true;
     try std.testing.expect(manx_headings.regionPluralNounAndIrishAdjective(mask, "Manannach", raw, input, tainted,
         scope, src, dst, root, null, null, &sibling) == null and sibling == null);
+}
+
+test "Bulgarian pair observes both real noun roots and projects only the complete Bulgarian sense" {
+    const NS = @import("namespace_registry");
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var ns = try NS.Registry.init(a, @embedFile("testdata/gv-proper-noun/namespace-registry.tsv"));
+    defer ns.deinit();
+    var switches = try NS.behavior_switches.Registry.init(a, @embedFile("testdata/gv-proper-noun/behavior-switches.tsv"),
+        ns.wiki, ns.dump_date, ns.content_language, ns.source_sha256);
+    defer switches.deinit();
+    const mask = ManxVerbRole.noun.bit() | ManxVerbRole.pn.bit() | ManxVerbRole.f.bit();
+    try std.testing.expect(std.meta.stringToEnum(ManxVerbRole, "bg") == null and std.meta.stringToEnum(ManxVerbRole, "ru") == null);
+    inline for (.{ .{ "гора", "gorá", "keyll", "gorá", "slieau" },
+        .{ "птица", "ptíca", "ushag", "ptítsa", "ushag" } }) |c| {
+        const head = "\n{{-noun-}}\n{{pn}} (";
+        const sense = ") {{f}}\n# [[";
+        const raw = "{{=bg=}}" ++ head ++ c[1] ++ sense ++ c[2] ++ "]]\n\n{{=ru=}}" ++ head ++ c[3] ++ sense ++ c[4] ++ "]]";
+        const h3 = "\n__NOEDITSECTION__\n===Ennymockle===\n'''" ++ c[0] ++ "''' (";
+        const def = ") ''bwo.''\n# [[";
+        const output = "__NOEDITSECTION__[[Category:Bulgeyrish]]\n==Bulgeyrish==" ++ h3 ++ c[1] ++ def ++ c[2] ++
+            "]]\n\n__NOEDITSECTION__[[Category:Rooshish]]\n==Rooshish==" ++ h3 ++ c[3] ++ def ++ c[4] ++ "]]";
+        const input = MissingText.untracked(output);
+        const scope = try presentation_document.observeHeadingAnchorsWithWikiScopeAlloc(a, c[0], input, .{}, &ns, &switches, null, .{}, null, true);
+        const bg = std.mem.indexOf(u8, output, "==Bulgeyrish==").?;
+        const ru = std.mem.indexOf(u8, output, "==Rooshish==").?;
+        const split = std.mem.indexOf(u8, raw, "{{=ru=}}").?;
+        const src = [_]language_source.Section{ .{ .heading = "bg", .source = raw[0..split] }, .{ .heading = "ru", .source = raw[split..] } };
+        const dst = [_]language_source.Section{ .{ .heading = "Bulgeyrish", .source = output[bg..ru] }, .{ .heading = "Rooshish", .source = output[ru..] } };
+        try std.testing.expectEqualSlices(usize, &.{ bg, ru }, scope.page_wiki_openings);
+        try std.testing.expectEqual(@as(usize, 4), scope.page_wiki_all_openings.len);
+        const proof = manx_headings.bulgarianRussianNoun(mask, c[0], raw, input, input, scope, &src, &dst) orelse return error.MissingBulgarianNoun;
+        try std.testing.expectEqual(.bg, proof.language);
+        try std.testing.expectEqual(bg, proof.parent);
+        try std.testing.expectEqual(scope.page_wiki_all_openings[1], proof.start);
+        const stop = std.mem.indexOf(u8, output, "\n\n").?;
+        try std.testing.expectEqual(stop, proof.required_copy_end.?);
+        const Copy = struct { page_start: usize, owner_start: usize, len: usize };
+        const full = Copy{ .page_start = bg, .owner_start = 0, .len = stop - bg };
+        const local = MissingText.untracked(output[bg..stop]);
+        try std.testing.expectEqual(@as(usize, 1), (try manx_headings.project(a, &.{proof}, "bg", "Bulgarian", output, local, &[_]Copy{full})).len);
+        try std.testing.expect((try manx_headings.project(a, &.{proof}, "ru", "Russian", output, local, &[_]Copy{full})).len == 0);
+        var short = full;
+        short.len -= 1;
+        try std.testing.expect((try manx_headings.project(a, &.{proof}, "bg", "Bulgarian", output, local, &[_]Copy{short})).len == 0);
+        try std.testing.expect((try manx_headings.project(a, &.{proof}, "bg", "Bulgarian", output, local, &[_]Copy{ full, full })).len == 0);
+        const damaged = try a.dupe(u8, local.bytes);
+        damaged[damaged.len - 1] = '!';
+        try std.testing.expect((try manx_headings.project(a, &.{proof}, "bg", "Bulgarian", output,
+            MissingText.untracked(damaged), &[_]Copy{full})).len == 0);
+        var peer = src;
+        peer[1].source = try a.dupe(u8, src[1].source);
+        try std.testing.expect(manx_headings.bulgarianRussianNoun(mask, c[0], raw, input, input, scope, &peer, &dst) == null);
+        var incomplete = scope;
+        incomplete.page_wiki_all_openings = scope.page_wiki_all_openings[0..3];
+        try std.testing.expect(manx_headings.bulgarianRussianNoun(mask, c[0], raw, input, input, incomplete, &src, &dst) == null);
+        var detached = scope;
+        detached.page_html_source = try a.dupe(u8, output);
+        try std.testing.expect(manx_headings.bulgarianRussianNoun(mask, c[0], raw, input, input, detached, &src, &dst) == null);
+        var tainted = input;
+        tainted.lost_missing_range = true;
+        try std.testing.expect(manx_headings.bulgarianRussianNoun(mask, c[0], raw, tainted, input, scope, &src, &dst) == null);
+        try std.testing.expect(manx_headings.bulgarianRussianNoun(mask, c[0], raw, input, tainted, scope, &src, &dst) == null);
+    }
 }
 
 const HeadwordOwnerScopeTest = struct {
