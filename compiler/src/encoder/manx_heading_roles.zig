@@ -1311,13 +1311,14 @@ fn danishSimpleLink(r: *VerbRegion) bool {
 pub fn bulgarianRussianNoun(mask: u64, title: []const u8, raw: []const u8, returned: anytype,
     prepared: anytype, scope: anytype, authored: anytype, rendered: anytype) ?Located
 {
-    if (!VerbRole.f.allows(mask) or
+    if ((mask & (VerbRole.f.bit() | VerbRole.m.bit())) == 0 or
         !observedPage(returned, prepared, scope) or manxLinkField(title, "", "") == null or !cleanLiteralField(title) or
         authored.len != 2 or rendered.len != 2 or scope.page_wiki_openings.len != 2) return null;
     const page = prepared.bytes;
     var all = scope.page_wiki_all_openings;
     var r = VerbRegion{ .page = page, .raw = raw, .output = page, .all = &all, .roles = mask, .title = title };
     var proof: ?Located = null;
+    var masculine = false;
     const heading = "===Ennymockle===";
     inline for (.{ .{ "bg", "Bulgeyrish" }, .{ "ru", "Rooshish" } }, 0..) |owner, i| {
         const src = authored[i];
@@ -1334,7 +1335,14 @@ pub fn bulgarianRussianNoun(mask: u64, title: []const u8, raw: []const u8, retur
         const end = std.mem.indexOfScalar(u8, r.raw, ')') orelse return null;
         const text = manxLinkField(r.raw[0..end], "", "") orelse return null;
         if (!cleanLiteralField(text) or std.mem.indexOfAny(u8, text, "(&") != null or
-            !r.both(text, text) or !r.both(") {{f}}\n# ", ") ''bwo.''\n# ") or !danishSimpleLink(&r)) return null;
+            !r.both(text, text)) return null;
+        if (i == 0) {
+            masculine = std.mem.startsWith(u8, r.raw, ") {{m}}");
+            const gender: VerbRole = if (masculine) .m else .f;
+            if (!gender.allows(mask)) return null;
+        }
+        if (!r.both(if (masculine) ") {{m}}\n# " else ") {{f}}\n# ",
+            if (masculine) ") ''fir.''\n# " else ") ''bwo.''\n# ") or !danishSimpleLink(&r)) return null;
         if (i == 0) {
             proof = .{ .language = .bg, .parent = root, .start = child, .end = child + heading.len,
                 .part = .noun, .required_copy_end = r.at() };
