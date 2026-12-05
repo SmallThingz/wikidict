@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 mod media;
 mod project;
+pub mod disclosure;
 mod heading_view;
 pub use heading_view::HeadingBinding;
 mod section_index;
@@ -106,13 +107,27 @@ pub struct Article {
     section_index: SectionIndex,
 }
 
+type SectionRows<'a> = dyn FnMut(usize, std::ops::Range<usize>, std::ops::Range<usize>) + 'a;
+
+fn reserve_actions(count: u32) -> Result<u32, RenderError> {
+    debug_assert!(count > 0);
+    let offset = ALLOCATED_ACTIONS.fetch_update(Ordering::Relaxed, Ordering::Relaxed,
+        |n| n.checked_add(count).filter(|&end| end <= ACTION_START))
+        .map_err(|_| RenderError::ActionIdsExhausted)?;
+    Ok(ACTION_START + offset)
+}
+
 impl Article {
     /// Takes one ORIGINAL entry (not a response envelope). This is a projection
     /// of already validated content; it does not authenticate a dictionary.
     pub fn from_entry(entry: &Value) -> Result<Self, RenderError> {
+        Self::build(entry, None)
+    }
+
+    fn build(entry: &Value, sections: Option<&mut SectionRows<'_>>) -> Result<Self, RenderError> {
         let mut a = Self { rows: vec![], styles: vec![Style::default()], actions: vec![],
             first_id: 0, limitations: vec![], section_index: SectionIndex::default() };
-        a.project(entry)?;
+        a.project(entry, sections)?;
         if a.limitations.iter().any(|l| matches!(l, Limitation::UnknownField | Limitation::Capability | Limitation::Routing)) {
             a.section_index.incomplete();
         }
@@ -121,10 +136,7 @@ impl Article {
         // to another destination at the same ordinal in a replacement article.
         if !a.actions.is_empty() {
             let count = u32::try_from(a.actions.len()).map_err(|_| RenderError::ItemLimit)?;
-            let offset = ALLOCATED_ACTIONS.fetch_update(Ordering::Relaxed, Ordering::Relaxed,
-                |n| n.checked_add(count).filter(|&end| end <= ACTION_START))
-                .map_err(|_| RenderError::ActionIdsExhausted)?;
-            a.first_id = ACTION_START + offset;
+            a.first_id = reserve_actions(count)?;
             for row in &mut a.rows {
                 if let RowKind::Link(id) = &mut row.kind { *id += a.first_id; }
             }
