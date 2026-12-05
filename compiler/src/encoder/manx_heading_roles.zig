@@ -1349,7 +1349,8 @@ pub fn regionPluralNounWithLiteral(mask: u64, title: []const u8, whole_raw: []co
             !r.both("'''", "'''") or
             (!std.mem.startsWith(u8, r.raw, " {{m}}") and !std.mem.startsWith(u8, r.raw, " {{f}}"))) return null;
     } else if (!r.pn()) return null;
-    if (std.mem.startsWith(u8,r.raw," {{m}}")) {
+    const masculine = std.mem.startsWith(u8, r.raw, " {{m}}");
+    if (masculine) {
         if (!VerbRole.m.allows(mask) or !r.both(" {{m}}"," ''fir.''")) return null;
     } else if (std.mem.startsWith(u8,r.raw," {{f}}")) {
         if (!VerbRole.f.allows(mask) or !r.both(" {{f}}"," ''bwo.''")) return null;
@@ -1358,7 +1359,30 @@ pub fn regionPluralNounWithLiteral(mask: u64, title: []const u8, whole_raw: []co
             !r.both(" {{fir}}", " <span title=\"firrynagh\">''fir.''</span>")) return null;
     }
     const eol=std.mem.indexOfScalar(u8,r.raw,'\n') orelse return null;
-    const plural=manxLinkField(r.raw[0..eol]," ({{p}}: '''[[","]]''')") orelse return null;
+    const head = r.raw[0..eol];
+    const plural = manxLinkField(head, " ({{p}}: '''[[", "]]''')") orelse {
+        const calls = "{{=br=}}\n{{-phon-}}\n";
+        if (lang != .br or literal or !masculine or next_heading != null or
+            src.source.ptr != whole_raw.ptr or root != regionalBanner(.br).?.len or
+            !std.mem.startsWith(u8, src.source, calls)) return null;
+        const ipa = src.source[calls.len..];
+        const ipa_end = std.mem.indexOfScalar(u8, ipa, '\n') orelse return null;
+        if (ipa_end <= "* IPA: //".len or !std.mem.endsWith(u8, ipa[0..ipa_end], "/") or
+            !cleanLiteralField(ipa[0..ipa_end])) return null;
+        const separator = "]]''', '''[[";
+        const split = std.mem.indexOf(u8, head, separator) orelse return null;
+        const first = manxLinkField(head[0..split], " ({{p}}: '''[[", "") orelse return null;
+        const second = manxLinkField(head[split + separator.len ..], "", "]]''')") orelse return null;
+        if (!cleanLiteralField(first) or !cleanLiteralField(second) or
+            !r.both(" ({{p}}: '''[[", " (''ylrey'': '''[[") or !r.both(first, first) or
+            !r.both(separator, separator) or !r.both(second, second) or !r.both("]]''')", "]]''')")) return null;
+        const sense = r.raw;
+        const target = manxLinkField(sense, "\n# [[", "]]") orelse return null;
+        const page_end: LiteralNounEnd = .page;
+        if (!cleanLiteralField(target) or !r.both(sense, sense) or !page_end.matches(&r, whole_raw)) return null;
+        return .{ .language = .br, .parent = root, .start = child, .end = child + heading.len,
+            .required_copy_end = r.at(), .part = .noun };
+    };
     if (!r.both(" ({{p}}: '''[["," (''ylrey'': '''[[") or !r.both(plural,plural) or
         !r.both("]]''')","]]''')")) return null;
     if (literal) {
@@ -2629,3 +2653,98 @@ test "dated Cornish adjective cursor rejects foreign observations and incomplete
         try std.testing.expect((try observeCornishAdjective(a, title, raw, good, good, scope)).len == 0);
 }
 
+
+test "Manx Breton menez proves two bold plural links through the true page ends" {
+    const Fixture = struct {
+        const raw =
+            \\{{=br=}}
+            \\{{-phon-}}
+            \\* IPA: /ˈme.ne(s)/
+            \\{{-noun-}}
+            \\{{pn}} {{m}} ({{p}}: '''[[menezioù]]''', '''[[menezeier]]''')
+            \\# [[slieau]]
+        ;
+        // Reconstructed from the seven authenticated dated providers.
+        const page =
+            \\__NOEDITSECTION__[[Category:Britaanish]]
+            \\==Britaanish==
+            \\__NOEDITSECTION__
+            \\===Coraaghey===
+            \\* IPA: /ˈme.ne(s)/
+            \\__NOEDITSECTION__
+            \\===Ennymockle===
+            \\'''menez''' ''fir.'' (''ylrey'': '''[[menezioù]]''', '''[[menezeier]]''')
+            \\# [[slieau]]
+        ;
+        const openings = [_]usize{ 41, 74, 128 };
+        const roles = VerbRole.br.bit() | VerbRole.phon.bit() | VerbRole.noun.bit() |
+            VerbRole.pn.bit() | VerbRole.m.bit() | VerbRole.p.bit();
+        const Input = struct {
+            bytes: []const u8,
+            unknown: bool = false,
+            lost_missing_range: bool = false,
+            ranges: []const u8 = "",
+            literal_curly_ranges: []const u8 = "",
+            generated_links: []const u8 = "",
+            generated_source: ?[]const u8 = null,
+        };
+        const Copy = struct { page_start: usize, owner_start: usize, len: usize };
+
+        fn prove(source: []const u8, returned: []const u8, source_end: usize, returned_end: usize,
+            observed: []const usize, mask: u64) ?Located
+        {
+            const root = openings[0];
+            const input = Input{ .bytes = returned };
+            // Supply synthetic observations and independently sized owner slices.
+            const scope = .{ .page_html_source = @as(?[]const u8, returned),
+                .page_wiki_scope_complete = true, .page_wiki_all_openings = observed };
+            const authored = .{ .source = source[0..source_end], .heading = @as([]const u8, "br") };
+            const expanded = .{ .source = returned[root..returned_end], .heading = @as([]const u8, "Britaanish") };
+            return regionPluralNounWithLiteral(mask, "menez", source, input, input, scope,
+                authored, expanded, root, null, null);
+        }
+    };
+    const raw = Fixture.raw;
+    const page = Fixture.page;
+    const proof = Fixture.prove(raw, page, raw.len, page.len, &Fixture.openings, Fixture.roles)
+        orelse return error.MissingBretonMenezNoun;
+    try std.testing.expectEqual(Language.br, proof.language);
+    try std.testing.expectEqual(Part.noun, proof.part.?);
+    try std.testing.expectEqual(@as(usize, 41), proof.parent);
+    try std.testing.expectEqual(@as(usize, 128), proof.start);
+    try std.testing.expectEqual(@as(usize, 232), proof.required_copy_end.?);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const local = Fixture.Input{ .bytes = page[41..] };
+    var copy: Fixture.Copy = .{ .page_start = 41, .owner_start = 0, .len = local.bytes.len };
+    const projected = try project(a, &.{proof}, "br", "Breton", page, local, &[_]Fixture.Copy{copy});
+    try std.testing.expectEqual(@as(usize, 1), projected.len);
+    try std.testing.expectEqual(Part.noun, projected[0].part);
+    try std.testing.expectEqual(@as(usize, 90), projected[0].child_title);
+    copy.len -= 1;
+    const clipped = try project(a, &.{proof}, "br", "Breton", page, local, &[_]Fixture.Copy{copy});
+    try std.testing.expectEqual(@as(usize, 0), clipped.len);
+
+    // Each clipped region still ends at the same sense, but one full input continues.
+    const tail = "\n=== Sibling ===\nbody";
+    try std.testing.expect(Fixture.prove(raw ++ tail, page, raw.len, page.len, &Fixture.openings, Fixture.roles) == null);
+    try std.testing.expect(Fixture.prove(raw, page ++ tail, raw.len, page.len, &Fixture.openings, Fixture.roles) == null);
+    try std.testing.expect(Fixture.prove(raw, page, raw.len, page.len, Fixture.openings[0..2], Fixture.roles) == null);
+    try std.testing.expect(Fixture.prove(raw, page, raw.len, page.len, &.{ 41, 74, 128, 232 }, Fixture.roles) == null);
+    try std.testing.expect(Fixture.prove(raw, page, raw.len, page.len, &Fixture.openings, Fixture.roles & ~VerbRole.p.bit()) == null);
+
+    const adjective_control = "\n__NOEDITSECTION__\n";
+    const source_with_adjective = raw ++ "\n{{-adj-}}\n'''menez'''\n# [[slieau]]";
+    const page_with_adjective = page ++ adjective_control ++ "===Marennym===\n'''menez'''\n# [[slieau]]";
+    const adjective_openings = Fixture.openings ++ [_]usize{page.len + adjective_control.len};
+    try std.testing.expect(Fixture.prove(source_with_adjective, page_with_adjective,
+        source_with_adjective.len, page_with_adjective.len, &adjective_openings, Fixture.roles) == null);
+
+    const second = ", '''[[menezeier]]'''";
+    const one_raw = try std.mem.replaceOwned(u8, a, raw, second, "");
+    const one_page = try std.mem.replaceOwned(u8, a, page, second, "");
+    const old_form = Fixture.prove(one_raw, one_page, one_raw.len, one_page.len, &Fixture.openings, Fixture.roles)
+        orelse return error.MissingBretonSinglePluralNoun;
+    try std.testing.expectEqual(Part.noun, old_form.part.?);
+}

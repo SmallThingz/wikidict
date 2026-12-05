@@ -83782,6 +83782,145 @@ test "ordinary Manx plural noun regions preserve 149 sealed bodies and type only
     try T.refuse(a,stale,ocell);
 }
 
+test "normal Manx Breton menez indexes two bold plural links and preserves the frozen frame" {
+    const T = ManxRegionalPluralTest;
+    const E = ManxCornishAdjectiveTest;
+    const raw: []const u8 =
+        \\{{=br=}}
+        \\{{-phon-}}
+        \\* IPA: /ˈme.ne(s)/
+        \\{{-noun-}}
+        \\{{pn}} {{m}} ({{p}}: '''[[menezioù]]''', '''[[menezeier]]''')
+        \\# [[slieau]]
+    ;
+    const frozen = @embedFile("testdata/gv-breton-menez/menez-before.dpr5");
+    const required = [_]struct { name: []const u8, role: T.P.B.ManxVerbRole }{
+        .{ .name = "=br=", .role = .br }, .{ .name = "br", .role = .br },
+        .{ .name = "-phon-", .role = .phon }, .{ .name = "-noun-", .role = .noun },
+        .{ .name = "pn", .role = .pn }, .{ .name = "m", .role = .m }, .{ .name = "p", .role = .p },
+    };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const rows = try T.providers(a);
+    var selected: [required.len]T.F.Row = undefined;
+    for (required, &selected) |need, *slot| {
+        slot.* = for (rows) |row| {
+            if (std.mem.eql(u8, row.name, need.name)) break row;
+        } else return error.MissingBretonMenezProvider;
+    }
+    var ns = try namespace_registry.Registry.init(a, T.F.ns_source);
+    defer ns.deinit();
+    var switches = try namespace_registry.behavior_switches.Registry.init(a, T.F.switches, ns.wiki, ns.dump_date,
+        ns.content_language, ns.source_sha256);
+    defer switches.deinit();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try T.F.install(a, root, &selected);
+    var reg = try loadLanguageRegistry(std.testing.io, a, root, &ns);
+    defer reg.deinit();
+    var codes = languageCodes(&reg, &ns);
+    codes.behavior_switches = &switches;
+    for (required) |need| try std.testing.expect(need.role.allows(codes.manx_verb_roles));
+
+    const reply = try E.expand(a, &ns, &selected, "menez", raw);
+    for (reply.seen) |seen| try std.testing.expect(seen);
+    try T.wire("55596c1ab8d11d20510782d59046a9810e0e0ea2420821addf8b502e3195743c", reply.bytes);
+    if (reply.metadata) |bytes| {
+        var phase = try @import("missing_dependency").decode(a, bytes, reply.bytes, "");
+        defer phase.deinit();
+        try std.testing.expectEqual(@as(usize, 0), phase.occurrences().len);
+    }
+    const original = try T.P.compilePage(a, T.prior(codes), "menez", raw, reply.bytes, null, null, reply.metadata);
+    const fixed = try T.P.compilePage(a, codes, "menez", raw, reply.bytes, null, null, reply.metadata);
+    try E.diagnostics(original, fixed);
+    try std.testing.expectEqual(@as(usize, 1), original.records.items.len);
+    try std.testing.expectEqual(@as(usize, 1), fixed.records.items.len);
+    const old = try T.record(original, "Breton");
+    const record = try T.record(fixed, "Breton");
+    try std.testing.expectEqualDeep(old.stats_before, record.stats_before);
+    try std.testing.expectEqualStrings("menez", record.title);
+    try std.testing.expectEqualStrings("br", old.language_code);
+    try std.testing.expectEqualStrings(old.language_code, record.language_code);
+    try std.testing.expectEqual(.language, record.kind);
+    try std.testing.expectEqual(@as(usize, 702), frozen.len);
+    try std.testing.expectEqualSlices(u8, frozen, old.payload);
+    var expected = try T.P.stored(a, old);
+    try std.testing.expectEqual(@as(usize, 0), expected.entry.organization.lexemes.len);
+    try std.testing.expectEqualSlices(usize, &.{ 0, 1, 2 }, expected.entry.organization.other_sections);
+    try std.testing.expectEqual(@as(usize, 3), expected.entry.sections.len);
+    const section = expected.entry.sections[2];
+    try std.testing.expectEqualStrings("Ennymockle", section.title);
+    try std.testing.expectEqual(@as(usize, 2), section.blocks.len);
+    try std.testing.expectEqual(.paragraph, section.blocks[0].kind);
+    try std.testing.expectEqual(.definition, section.blocks[1].kind);
+    expected.entry.organization = .{
+        .lexemes = &.{.{ .language = "Breton", .kind = "Noun", .section = 2,
+            .introduction = &.{0}, .definitions = &.{.{ .block = 1 }} }},
+        .other_sections = &.{ 0, 1 },
+    };
+    try std.testing.expectEqualSlices(u8, try T.P.C.encodeAlloc(a, expected), record.payload);
+    try std.testing.expectEqual(@as(usize, 765), record.payload.len);
+    try T.wire("dd42a0a98b37b0a33cf5c4707bfb1dd0b6cb77d7652180faa6c989e1fe028dec", record.payload);
+
+    // Hold the actual return fixed and remove each indexed provider separately.
+    for (required, 0..) |need, omitted| {
+        var reduced: [required.len - 1]T.F.Row = undefined;
+        @memcpy(reduced[0..omitted], selected[0..omitted]);
+        @memcpy(reduced[omitted..], selected[omitted + 1 ..]);
+        var reduced_tmp = std.testing.tmpDir(.{});
+        defer reduced_tmp.cleanup();
+        const reduced_root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{reduced_tmp.sub_path});
+        try T.F.install(a, reduced_root, &reduced);
+        var reduced_reg = try loadLanguageRegistry(std.testing.io, a, reduced_root, &ns);
+        defer reduced_reg.deinit();
+        var reduced_codes = languageCodes(&reduced_reg, &ns);
+        reduced_codes.behavior_switches = &switches;
+        try std.testing.expect(!need.role.allows(reduced_codes.manx_verb_roles));
+        const original_reduced = try T.P.compilePage(a, T.prior(reduced_codes), "menez", raw, reply.bytes, null, null, reply.metadata);
+        const actual_reduced = try T.P.compilePage(a, reduced_codes, "menez", raw, reply.bytes, null, null, reply.metadata);
+        try E.diagnostics(original_reduced, actual_reduced);
+        try std.testing.expect(actual_reduced.records.items.len != 0);
+        try std.testing.expectEqualDeep(original_reduced.records.items, actual_reduced.records.items);
+    }
+
+    const Edit = struct {
+        from: []const u8,
+        to: []const u8,
+        side: enum { both, authored, returned } = .both,
+    };
+    for ([_]Edit{
+        .{ .from = "[[menezioù]]", .to = "[[menezioù|reglar]]" },
+        .{ .from = "[[menezeier]]", .to = "[[menezeier|reglar]]" },
+        .{ .from = "'''[[menezeier]]'''", .to = "'''[[menezeier]]''', '''[[third]]'''" },
+        .{ .from = "'''[[menezeier]]'''", .to = "" },
+        .{ .from = "[[menezeier]]", .to = "[[other]]", .side = .authored },
+        .{ .from = "[[menezioù]]", .to = "[[other]]", .side = .returned },
+        .{ .from = "[[slieau]]", .to = "[[other]]", .side = .returned },
+        .{ .from = "# [[slieau]]", .to = "# [[slieau]]\n=== Sibling ===\nbody" },
+    }) |edit| {
+        const authored = if (edit.side == .returned) raw else try std.mem.replaceOwned(u8, a, raw, edit.from, edit.to);
+        const returned = if (edit.side == .authored) reply.bytes else try std.mem.replaceOwned(u8, a, reply.bytes, edit.from, edit.to);
+        try std.testing.expect(!std.mem.eql(u8, raw, authored) or !std.mem.eql(u8, reply.bytes, returned));
+        const disabled = try T.P.compilePage(a, T.prior(codes), "menez", authored, returned, null, null, null);
+        const enabled = try T.P.compilePage(a, codes, "menez", authored, returned, null, null, null);
+        try E.diagnostics(disabled, enabled);
+        _ = try T.record(enabled, "Breton");
+        try std.testing.expectEqualDeep(disabled.records.items, enabled.records.items);
+    }
+
+    const source_with_adjective = try std.mem.concat(a, u8, &.{ raw, "\n{{-adj-}}\n'''menez'''\n# [[slieau]]" });
+    const return_with_adjective = try std.mem.concat(a, u8, &.{
+        reply.bytes, "\n__NOEDITSECTION__\n===Marennym===\n'''menez'''\n# [[slieau]]",
+    });
+    const disabled = try T.P.compilePage(a, T.prior(codes), "menez", source_with_adjective, return_with_adjective, null, null, null);
+    const enabled = try T.P.compilePage(a, codes, "menez", source_with_adjective, return_with_adjective, null, null, null);
+    try E.diagnostics(disabled, enabled);
+    _ = try T.record(enabled, "Breton");
+    try std.testing.expectEqualDeep(disabled.records.items, enabled.records.items);
+}
+
 test "ordinary Manx plural noun loader refuses missing consumed providers and preserves independent owners" {
     const T=ManxRegionalPluralTest;
     var arena=std.heap.ArenaAllocator.init(std.testing.allocator); defer arena.deinit();
