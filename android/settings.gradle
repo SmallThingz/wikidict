@@ -1,2 +1,14 @@
 rootProject.name = 'DictAndroid'
-include ':app'
+
+// Select one application at a time: opting into the Rust host must not change :app.
+if (providers.gradleProperty('nativeAndroid').orNull == 'true') {
+    if (!gradle.startParameter.offline) {
+        throw new GradleException('Use --offline with a provisioned Gradle distribution for native Android packaging')
+    }
+    if (providers.gradleProperty('android.builtInKotlin').orNull != 'false') {
+        throw new GradleException('Native-only packaging requires -Pandroid.builtInKotlin=false')
+    }
+    include ':native'
+} else {
+    include ':app'
+}
