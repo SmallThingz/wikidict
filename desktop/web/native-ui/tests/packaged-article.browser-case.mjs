@@ -62,8 +62,14 @@ export async function checkPackagedArticle(page, indexURL, {somaliMember, onScen
   };
   const source = async () => {
     await mounted('ilmo', 'native');
-    assert.equal(await status.innerText(), 'Rows 1–3 of 3.');
-    assert.ok(await pager.isVisible() && await host.locator(':scope > :only-child').isVisible());
+    // This fixture fits completely at the reference viewport. The live status
+    // stays mounted for errors, but there is no second page to announce.
+    assert.equal(await status.textContent(), '');
+    assert.equal(await pager.count(), 1);
+    assert.ok(await pager.isHidden());
+    for (const name of ['Previous page', 'Next page'])
+      assert.ok(await pager.getByRole('button', {name, exact:true, includeHidden:true}).isDisabled());
+    assert.ok(await host.locator(':scope > :only-child').isVisible());
     await host.getByText('Unclassified', {exact:true}).waitFor();
     await link.waitFor();
   };
@@ -86,6 +92,25 @@ export async function checkPackagedArticle(page, indexURL, {somaliMember, onScen
     await onScene?.('unsupported-before');
 
     await open('ilmo');
+    await source();
+    // Reflow the real three-row article to two 48px rows, then back. Only a
+    // focused control inside the disappearing pager should hand off to #entry.
+    const viewport = await page.evaluate(() => ({width:innerWidth, height:innerHeight}));
+    await page.setViewportSize({...viewport, height:176});
+    await entry.getByText('Rows 1–2 of 3.', {exact:true}).waitFor();
+    const next = pager.getByRole('button', named('Next page'));
+    const previous = pager.getByRole('button', named('Previous page'));
+    assert.ok(await pager.isVisible() && await previous.isDisabled() && await next.isEnabled());
+    await next.press('Enter');
+    await entry.getByText('Rows 3–3 of 3.', {exact:true}).waitFor();
+    assert.ok(await previous.isEnabled() && await next.isDisabled());
+    await previous.press('Enter');
+    await entry.getByText('Rows 1–2 of 3.', {exact:true}).waitFor();
+    await next.focus();
+    assert.ok(await next.evaluate(el => document.activeElement === el));
+    await page.setViewportSize(viewport);
+    await pager.waitFor({state:'hidden'});
+    assert.ok(await entry.evaluate(el => document.activeElement === el));
     await source();
     await link.scrollIntoViewIfNeeded();
     await onScene?.('linked-source');

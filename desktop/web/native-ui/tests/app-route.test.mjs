@@ -71,7 +71,7 @@ function click(host, kind, target, fragment, leaf = host.firstChild) {
   return event.defaultPrevented;
 }
 
-function harness({native = true, load = async wasm => wasm, mountError, beforeTurn} = {}) {
+function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4} = {}) {
   const requests = [], replies = [], legacy = [], attempts = [], handles = [], opened = [];
   let resize, frame, searchBoundary;
   const window = {addEventListener() {}, scrollTo() {}, scrollX: 0, scrollY: 0, open: (...args) => opened.push(args),
@@ -113,11 +113,12 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     // One action token per committed ABI page, not a layout implementation.
     const publish = () => host.replaceChildren(el('button'));
     publish();
+    let span = capacity(w, h);
     const handle = {host, firstRow: row, rowCount: 10, freed: 0,
-      lastPage: null, get endRow() { return Math.min(this.rowCount, this.firstRow + 4); },
+      lastPage: null, get endRow() { return Math.min(this.rowCount, this.firstRow + span); },
       showPage(w, h, first) {
         beforeTurn?.(first); // As in Rust: a failed page does not replace the published DOM.
-        this.lastPage = [w, h, first]; this.firstRow = first; publish();
+        this.lastPage = [w, h, first]; this.firstRow = first; span = capacity(w, h); publish();
       },
       actionForClick(event) { return event.leaf === host.firstChild ? event.link : null; },
       free() { this.freed++; host.replaceChildren(); }};
@@ -164,7 +165,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     input.value = title; await input.oninput();
     await control(panel, 'Open ' + title).onclick();
   }
-  return {openHit, requestSearch:()=>requestSearch(), entry, status: shell.status, requests, replies, attempts, handles, legacy, opened,
+  return {document, openHit, requestSearch:()=>requestSearch(), entry, status: shell.status, requests, replies, attempts, handles, legacy, opened,
     notifyResize() { resize(); }, paint() { const cb = frame; frame = null; cb?.(); },
     reported: state => new Promise(resolve => reports.addEventListener(state, resolve, {once: true}))};
 }
@@ -299,4 +300,93 @@ bounded('a late bindings load cannot mount over a newer search result', async ()
   await h.requestSearch();
   assert.equal(h.handles[0].freed, 1);
   assert.deepEqual(h.legacy, []);
+});
+
+function latch() {
+  let resolve;
+  const promise = new Promise(yes => { resolve = yes; });
+  return {promise,resolve};
+}
+
+function pagingControls(h) {
+  const previous = control(h.entry,'Previous page'), next = control(h.entry,'Next page');
+  const pager = next.parentNode, feedback = h.entry.descendants().find(n=>n.getAttribute('role')==='status');
+  assert.equal(previous.parentNode,pager); assert.equal(pager.getAttribute('aria-label'),'Article pages');
+  assert.equal(feedback.getAttribute('aria-atomic'),'true');
+  return {pager,previous,next,feedback};
+}
+function resize(h,host,height) { host.clientHeight=height; h.notifyResize(); h.paint(); }
+
+bounded('complete-range pager: only verified complete success suppresses controls and row notice', async () => {
+  const loading=latch(), ready=latch(); let refuse=true;
+  const h=harness({capacity:(_,height)=>height>=240?10:6, load:async wasm=>{
+    loading.resolve(); await ready.promise; return wasm;
+  }, beforeTurn:row=>{if(row===6&&refuse){refuse=false;throw Error('turn refused');}}});
+  const opening=h.openHit();
+  await loading.promise;
+  const {pager,previous,next,feedback}=pagingControls(h);
+  assert.equal(pager.hidden,true); assert.equal(feedback.textContent,'Opening native article…');
+  ready.resolve(); await opening;
+  const host=h.handles[0].host;
+  const view=(hidden,back,forward,message)=>{
+    assert.equal(pager.hidden,hidden); assert.equal(previous.disabled,back); assert.equal(next.disabled,forward);
+    assert.equal(feedback.textContent,message); assert.notEqual(feedback.hidden,true);
+    assert.equal(feedback.style.margin, message ? '' : '0');
+  };
+  view(true,true,true,'');
+  resize(h,host,150); view(false,true,false,'Rows 1–6 of 10.');
+  const old=host.firstChild; next.onclick();
+  assert.equal(h.entry.dataset.nativeArticle,'page-error'); assert.equal(host.firstChild,old);
+  view(false,true,false,'Native page unavailable: turn refused. Still showing rows 1–6 of 10.');
+  next.onclick(); view(false,false,true,'Rows 7–10 of 10.');
+  assert.notEqual(host.firstChild,old);
+  resize(h,host,240); view(false,false,true,'Rows 7–10 of 10.'); // capacity fits; current range does not
+  previous.onclick(); view(false,false,true,'Rows 3–10 of 10.');
+  let moves=0;
+  h.document.activeElement=previous;
+  h.entry.focus=opts=>{assert.deepEqual(opts,{preventScroll:true});moves++;h.document.activeElement=h.entry;};
+  previous.onclick(); view(true,true,true,''); assert.equal(moves,1); assert.equal(h.document.activeElement,h.entry);
+  resize(h,host,150); h.document.activeElement=control(h.entry,'Bookmark');
+  resize(h,host,240); view(true,true,true,''); assert.equal(moves,1);
+});
+
+bounded('complete-range pager: reentrant handoff cannot hide a newer partial page error', async () => {
+  const h=harness({capacity:(_,height)=>height>=300?10:4,
+    beforeTurn:row=>{if(row===4)throw Error('newer turn refused');}});
+  await h.openHit();
+  const {host}=h.handles[0], {pager,next,feedback}=pagingControls(h);
+  h.document.activeElement=next;
+  h.entry.focus=()=>{
+    h.document.activeElement=h.entry;
+    resize(h,host,240); next.onclick();
+  };
+  resize(h,host,300);
+  assert.equal(h.entry.dataset.nativeArticle,'page-error');
+  assert.equal(pager.hidden,false); assert.equal(next.disabled,false);
+  assert.match(feedback.textContent,/newer turn refused/);
+});
+
+bounded('complete-range pager: a same-window ABA reflow gets no second publication from stale focus', async () => {
+  const h=harness({capacity:(_,height)=>height>=300?10:4});
+  await h.openHit();
+  const {host}=h.handles[0], {pager,next,feedback}=pagingControls(h);
+  let writes=0;
+  h.entry.dataset=new Proxy(h.entry.dataset,{set(obj,k,v){
+    if(k==='nativeArticle')writes++;return Reflect.set(obj,k,v);
+  }});
+  h.document.activeElement=next;
+  h.entry.focus=()=>{
+    h.document.activeElement=h.entry;
+    resize(h,host,240); resize(h,host,300); // same owner, bounds, range and pixels as the outer publication
+  };
+  resize(h,host,300);
+  assert.equal(writes,2); assert.equal(pager.hidden,true); assert.equal(feedback.textContent,'');
+});
+
+bounded('complete-range pager: failed reflow re-exposes the live error', async () => {
+  const bad=harness({capacity:(_,height)=>height===240?10:0});await bad.openHit();
+  const f=pagingControls(bad).feedback; assert.equal(f.textContent,'');
+  resize(bad,bad.handles[0].host,239);
+  assert.equal(bad.entry.dataset.nativeArticle,'error'); assert.match(f.textContent,/Invalid native article row window/);
+  assert.notEqual(f.hidden,true); assert.equal(f.style.margin,'');
 });

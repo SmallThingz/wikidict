@@ -46,11 +46,15 @@ export function createArticleRoute(load = loadBindings) {
     credit.append(source, ' · CC BY-SA 4.0');
     root.append(head, host, pager, feedback, credit);
 
-    let article, observer, frame, fontDirty = false;
+    let article, observer, frame, fontDirty = false, publication = 0;
     let width, height, first, end, count, step;
     const attached = () => current === route && root.parentNode === entryView && host.parentNode === root && host.isConnected;
     const live = () => article && attached();
     function report(state, message) {
+      ++publication;
+      // Keep the live region mounted for later page/refusal errors, without
+      // leaving an empty paragraph's margins under a complete page.
+      feedback.style.margin = message ? '' : '0';
       entryView.dataset.nativeArticle = state;
       feedback.textContent = message;
     }
@@ -95,10 +99,18 @@ export function createArticleRoute(load = loadBindings) {
       if (w !== width || h !== height) step = undefined;
       if (limit < total || start === 0) step = limit - start;
       width = w; height = h; first = start; end = limit; count = total;
+      const complete = first === 0 && end === count;
+      if (complete && !pager.hidden && pager.contains(doc.activeElement)) {
+        const owner = article, revision = publication;
+        entryView.focus({preventScroll:true});
+        // Synchronous focus handlers can replace this route or publish another
+        // range/error on the same controller, even with the same row bounds.
+        if (!live() || article !== owner || publication !== revision) return;
+      }
       previous.disabled = first === 0;
       next.disabled = end === count;
-      pager.hidden = false;
-      report('native', `Rows ${first + 1}–${end} of ${count}.`);
+      pager.hidden = complete;
+      report('native', complete ? '' : `Rows ${first + 1}–${end} of ${count}.`);
     }
     function show(w, h, row, turn = false) {
       try { article.showPage(w, h, row); }
