@@ -191,3 +191,8 @@ a.compiled-vector-new-link{--figure-normal:light-dark(#bf3c2c,#fd7865);--figure-
 [data-native-dictionaries] .dictionary-remove{flex:none}
 [data-native-dictionaries] button:disabled{cursor:default;opacity:.65}
 [data-native-dictionaries] button:disabled:hover{background:none}
+
+[data-native-catalogue] :where(.catalogue-source,.catalogue-result){overflow-wrap:anywhere}
+[data-native-catalogue] :where(.catalogue-source,.catalogue-result)>div{min-inline-size:0}
+[data-native-catalogue] .catalogue-status:empty{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+[data-native-catalogue] .catalogue-status.error{color:var(--error)}

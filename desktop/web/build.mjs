@@ -54,7 +54,7 @@ try{
     if(inputs.length!==1||inputs[0].imports.length!==0)
       throw Error('Expected a single wasm-bindgen JS module with no dependencies');
     const app=await build({...options,entryPoints:['app.js'],metafile:true,define:{__WIKIDICT_NATIVE_MODE__:'true'},
-      inject:[join(web,'native-ui','article-route.mjs'),join(web,'native-ui','dock.mjs'),join(web,'native-ui','results-adapter.mjs'),join(web,'native-ui','word-lists.mjs'),join(web,'native-ui','settings.mjs'),join(web,'native-ui','cards.mjs'),join(web,'native-ui','dictionaries.mjs')],
+      inject:[join(web,'native-ui','article-route.mjs'),join(web,'native-ui','dock.mjs'),join(web,'native-ui','results-adapter.mjs'),join(web,'native-ui','word-lists.mjs'),join(web,'native-ui','settings.mjs'),join(web,'native-ui','cards.mjs'),join(web,'native-ui','dictionaries.mjs'),join(web,'native-ui','catalogue.mjs')],
       plugins:[{name:'native-article-only',setup(b){
         b.onResolve({filter:/^\.\/renderer\.js$/},a=>a.importer===join(web,'app.js')?
           {path:join(web,'renderer.js'),sideEffects:false}:undefined);
