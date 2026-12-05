@@ -28,3 +28,12 @@ lookup path for the exact lowercase compiled link from an Unclassified selection
 into the English sibling, preserving publication isolation and absence when the
 target is not installed. Actual UI activation is a separate browser check. This
 test does not qualify all Cherokee content or other clients.
+
+The dictionary text in these members and the decoded JSON test fixtures in
+`renderer/native-ui/tests/fixtures/{chr-alias,chr-direct}/` is from Cherokee
+Wiktionary contributors: [Abandon (page 2288, revision 4843)](https://chr.wiktionary.org/w/index.php?title=Abandon&oldid=4843)
+and [abandon (page 2034, revision 778786)](https://chr.wiktionary.org/w/index.php?title=abandon&oldid=778786).
+The text is redistributed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+WikiDict compiled the source into the records above; its reader decoded them
+to JSON. Dictionary and context IDs in the accompanying hits are opaque test
+selection IDs, not source-page identifiers.

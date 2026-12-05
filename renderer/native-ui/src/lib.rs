@@ -14,6 +14,8 @@ use serde_json::Value;
 use std::fmt;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+pub mod alias;
+pub mod direct_lexical;
 mod media;
 mod project;
 pub mod disclosure;
