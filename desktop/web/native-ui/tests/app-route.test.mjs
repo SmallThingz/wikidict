@@ -1,0 +1,277 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import test from 'node:test';
+import vm from 'node:vm';
+import {buildIndex, RawSource} from '../../blob.js';
+import {collections, search, readingLink, readEntry} from '../../library.js';
+import {entryClue as clue, hitKey as key, refreshSavedClue} from '../../preview.js';
+import {linkTargetParts, sourceSpecialPageURL, isSourceSpecialPageTitle, safeURL} from '../../validate.js';
+import {renderEntry, revealFragment, validateInlineDestinationLayout} from '../../renderer.js';
+import {createArticleRoute} from '../article-route.mjs';
+
+const bounded = (name, fn) => test(name, {timeout: 1500}, fn);
+const origin = 'Annexe:école', target = 'Appendix:école', url = 'https://example.org/word';
+const bytes = await readFile(new URL('../../../tests/fixtures/supplemental.wikblb', import.meta.url));
+const source = new RawSource(new Blob([bytes]));
+const dict = {id: 'supplemental', name: 'supplemental.wikblb', ...await buildIndex(source)};
+const views = collections([dict]);
+const read = hit => readEntry([dict], hit, (_, row) => source.read(row.offset, row.length));
+
+// As in reading-back.test.mjs, evaluate app.js with controlled browser I/O.
+// Keep the route functions, worker message plumbing and dock handlers together;
+// omit only module imports and the automatic persisted-state startup.
+const app = (await readFile(new URL('../../app.js', import.meta.url), 'utf8')).replace(/^import .*;$/gm, '');
+const boot = app.lastIndexOf("try{const stored=await call('state')");
+assert.ok(boot > 0, 'locate app startup');
+const script = new vm.Script(app.slice(0, boot), {filename: 'app.js'});
+
+// Tree ownership, events and fixed CSS-pixel dimensions only; no layout emulator.
+class Element extends EventTarget {
+  constructor(tag, doc) { super(); this.tagName = tag.toUpperCase(); this.ownerDocument = doc; }
+  children = []; attrs = new Map(); value = ''; style = {}; dataset = {}; text = '';
+  clientWidth = 320; clientHeight = 240; classList = {remove() {}, toggle() {}};
+  setAttribute(k, v) { this.attrs.set(k, v); }
+  getAttribute(k) { return this.attrs.get(k); }
+  removeAttribute(k) { this.attrs.delete(k); }
+  get textContent() { return this.text + this.children.map(n => n.textContent).join(''); }
+  set textContent(v) { this.replaceChildren(); this.text = v; }
+  get firstChild() { return this.children[0] ?? null; }
+  get firstElementChild() { return this.children.find(n => n.tagName !== '#TEXT') ?? null; }
+  get isConnected() { return this === this.ownerDocument.body || !!this.parentNode?.isConnected; }
+  remove() {
+    if (this.parentNode) this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1);
+    this.parentNode = null;
+  }
+  append(...nodes) {
+    for (const value of nodes) {
+      const n = typeof value === 'string' ? this.ownerDocument.createTextNode(value) : value;
+      if (n.tagName === '#FRAGMENT') this.append(...n.children);
+      else { n.remove(); this.children.push(n); n.parentNode = this; }
+    }
+  }
+  prepend(n) { n.remove(); this.children.unshift(n); n.parentNode = this; }
+  replaceChildren(...nodes) { for (const n of [...this.children]) n.remove(); this.text = ''; this.append(...nodes); }
+  contains(n) { return this === n || this.children.some(child => child.contains(n)); }
+  descendants() { return this.children.flatMap(child => [child, ...child.descendants()]); }
+  querySelectorAll(s) {
+    return this.descendants().filter(n => s.startsWith('.') ? n.className?.split(' ').includes(s.slice(1)) : n.tagName === s.toUpperCase());
+  }
+  querySelector(s) { return this.querySelectorAll(s)[0] ?? null; }
+  focus() {}
+}
+function control(root, label) {
+  const matches = root.descendants().filter(n => (n.getAttribute('aria-label') ?? n.textContent) === label &&
+    (n.tagName === 'INPUT' || n.tagName === 'BUTTON'));
+  assert.equal(matches.length, 1, label);
+  return matches[0];
+}
+function click(host, kind, target, fragment, leaf = host.firstChild) {
+  const event = Object.assign(new Event('click', {cancelable: true}), {leaf, link: {kind, target, fragment}});
+  host.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+function harness({native = true, load = async wasm => wasm, mountError, beforeTurn} = {}) {
+  const requests = [], replies = [], legacy = [], attempts = [], handles = [], opened = [];
+  let resize, frame;
+  const window = {addEventListener() {}, scrollTo() {}, scrollX: 0, scrollY: 0, open: (...args) => opened.push(args),
+    location: {origin: 'https://reader.example'}, HTMLElement: Element, getComputedStyle: () => ({visibility: 'visible'}),
+    requestAnimationFrame(cb) { frame = cb; return 1; }, cancelAnimationFrame() { frame = null; },
+    ResizeObserver: class { constructor(cb) { resize = cb; } observe() {} disconnect() {} }};
+  const document = {defaultView: window, createElement: tag => new Element(tag, document),
+    getElementById: id => shell[id], querySelectorAll: () => [tab],
+    createDocumentFragment: () => document.createElement('#fragment'),
+    createTextNode: text => Object.assign(document.createElement('#text'), {textContent: text})};
+  const el = document.createElement, panel = el('main'), entry = el('article'), tab = el('button');
+  tab.dataset.page = 'search';
+  const shell = {panel, entry, status: el('p'), dock: el('nav'), file: el('input')};
+  document.body = el('body'); document.body.append(...Object.values(shell)); shell.dock.append(tab);
+  const reports = new EventTarget(); // Wait for a real route transition after a DOM click, not a timer.
+  entry.dataset = new Proxy({}, {set(obj, k, v) {
+    obj[k] = v; if (k === 'nativeArticle') reports.dispatchEvent(new Event(v)); return true;
+  }});
+  class Worker {
+    async postMessage({id, type, args}) {
+      requests.push({type, args});
+      try {
+        let value;
+        switch (type) {
+          case 'search': value = search(views, args.query); break;
+          case 'exact': value = await readingLink(views, args, read); break;
+          case 'read': value = await read(args); replies.push(value); break;
+          case 'saveState': value = true; break;
+          default: throw Error('Unexpected worker request: ' + type);
+        }
+        this.onmessage({data: {id, value}});
+      } catch (e) { this.onmessage({data: {id, error: e.message}}); }
+    }
+  }
+  const wasm = {mountArticle(host, json, w, h, row) {
+    attempts.push({entry: JSON.parse(json), row, w, h});
+    if (mountError) throw mountError;
+    // One action token per committed ABI page, not a layout implementation.
+    const publish = () => host.replaceChildren(el('button'));
+    publish();
+    const handle = {host, firstRow: row, rowCount: 10, freed: 0,
+      lastPage: null, get endRow() { return Math.min(this.rowCount, this.firstRow + 4); },
+      showPage(w, h, first) {
+        beforeTurn?.(first); // As in Rust: a failed page does not replace the published DOM.
+        this.lastPage = [w, h, first]; this.firstRow = first; publish();
+      },
+      actionForClick(event) { return event.leaf === host.firstChild ? event.link : null; },
+      free() { this.freed++; host.replaceChildren(); }};
+    handles.push(handle); return handle;
+  }};
+  script.runInNewContext({document, window, Worker, clearTimeout, clue, key, refreshSavedClue,
+    linkTargetParts, sourceSpecialPageURL, isSourceSpecialPageTitle, safeURL, revealFragment,
+    validateInlineDestinationLayout, speechSynthesis: {cancel() {}},
+    renderEntry(...args) {
+      legacy.push(args[0]);
+      const previous = globalThis.document;
+      try { globalThis.document = document; return renderEntry(...args); }
+      finally { if (previous === undefined) delete globalThis.document; else globalThis.document = previous; }
+    },
+    ...(native ? {__WIKIDICT_NATIVE_MODE__: true, __WIKIDICT_NATIVE_ARTICLE__: createArticleRoute(() => load(wasm))} : {}),
+  });
+  async function openHit(title = origin) {
+    await tab.onclick();
+    const input = control(panel, 'Find a word');
+    input.value = title; await input.oninput();
+    await control(panel, 'Open ' + title).onclick();
+  }
+  return {openHit, tab, entry, status: shell.status, requests, replies, attempts, handles, legacy, opened,
+    notifyResize() { resize(); }, paint() { const cb = frame; frame = null; cb?.(); },
+    reported: state => new Promise(resolve => reports.addEventListener(state, resolve, {once: true}))};
+}
+
+bounded('without either define a search hit renders the decoded word with the stock renderer', async () => {
+  const h = harness({native: false});
+  await h.openHit();
+  assert.deepEqual(h.requests.filter(r => r.type === 'read').map(r => r.args.title), [origin]);
+  assert.equal(h.legacy.length, 1);
+  assert.equal(h.legacy[0], h.replies[0]);
+  assert.equal(h.status.textContent, '');
+  assert.equal(h.entry.querySelector('h1').textContent, origin);
+  control(h.entry, 'Bookmark');
+});
+
+bounded('native clicks use normal link lookup once; Back restores the row and detaches the old host', async () => {
+  const h = harness();
+  await h.openHit();
+  assert.equal(h.entry.dataset.nativeArticle, 'native');
+  assert.deepEqual(h.attempts[0].entry, h.replies[0]);
+  const [{host}] = h.handles;
+  const bookmark = control(h.entry, 'Bookmark');
+  await bookmark.onclick();
+  assert.equal(bookmark.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual([h.attempts[0].w, h.attempts[0].h], [320, 240]);
+  host.clientWidth = 296; host.clientHeight = 192;
+  h.notifyResize(); h.paint();
+  assert.deepEqual(h.handles[0].lastPage, [296,192,0]);
+  control(h.entry, 'Next page').onclick();
+  assert.equal(h.handles[0].firstRow, 4);
+  assert.ok(click(host, 'external', 'javascript:void(0)'));
+  assert.ok(click(host, 'external', url));
+  assert.deepEqual(h.opened, [[url, '_blank', 'noopener,noreferrer']]);
+
+  // A named fragment is deliberately unsupported by native paging. It must
+  // still read the linked word and keep Back, not silently open row zero.
+  const arrived = h.reported('unsupported');
+  assert.ok(click(host, 'internal', target, 'Supplemental'));
+  await arrived;
+  assert.equal(h.entry.querySelector('h1').textContent, target);
+  assert.match(h.entry.textContent, /section navigation/i);
+  assert.equal(h.handles[0].freed, 1);
+  const saves = h.requests.filter(r => r.type === 'saveState').length;
+  await bookmark.onclick();
+  assert.equal(h.requests.filter(r => r.type === 'saveState').length, saves);
+  assert.equal(click(host, 'external', url), false);
+  assert.equal(click(host, 'internal', target), false);
+  await control(h.entry, 'Back').onclick();
+  assert.equal(h.entry.dataset.nativeArticle, 'native');
+  assert.deepEqual(h.attempts.map(m => [m.entry.title, m.row]), [[origin, 0], [origin, 4]]);
+  await h.tab.onclick();
+  assert.deepEqual(h.handles.map(handle => handle.freed), [1, 1]);
+  assert.deepEqual(h.requests.filter(r => r.type === 'exact').map(({args}) => [args.title, args.fragment, args.context]),
+    [[target, 'Supplemental', dict.id]]);
+  assert.deepEqual(h.requests.filter(r => r.type === 'read').map(r => r.args.title), [origin, target, origin]);
+  assert.equal(h.opened.length, 1);
+  assert.deepEqual(h.legacy, []);
+});
+
+bounded('Previous on a restored short tail makes one atomic turn; failure preserves the actionable page', async () => {
+  const turns = [];
+  let fail = false;
+  const h = harness({beforeTurn(row) {
+    turns.push(row);
+    // Deliberately let the predecessor's row-zero probe succeed.
+    if (fail && row !== 0) { fail = false; throw Error('page does not fit'); }
+  }});
+  await h.openHit();
+  const next = control(h.entry, 'Next page');
+  next.onclick(); next.onclick(); // [8,10) in a four-row viewport.
+  const arrived = h.reported('unsupported');
+  assert.ok(click(h.handles[0].host, 'internal', target, 'Supplemental'));
+  await arrived;
+  await control(h.entry, 'Back').onclick(); // Fresh handle, no known full stride.
+  const restored = h.handles.at(-1), host = restored.host, oldAction = host.firstChild;
+  assert.deepEqual([restored.firstRow, restored.endRow], [8, 10]);
+  const previous = control(h.entry, 'Previous page');
+  turns.length = 0; fail = true;
+  previous.onclick();
+  assert.equal(h.entry.dataset.nativeArticle, 'page-error');
+  assert.match(h.entry.textContent, /Still showing rows 9–10 of 10/);
+  assert.deepEqual(turns, [6]); // No intermediate publication, even a successful one.
+  assert.deepEqual([restored.firstRow, restored.endRow], [8, 10]);
+  assert.equal(host.firstChild, oldAction);
+  assert.equal(previous.disabled, false);
+  assert.equal(control(h.entry, 'Next page').disabled, true);
+  assert.ok(click(host, 'external', url, undefined, oldAction));
+
+  previous.onclick(); // Retry the same destination; only success revokes the old action.
+  assert.deepEqual(turns, [6, 6]);
+  assert.equal(h.entry.dataset.nativeArticle, 'native');
+  assert.deepEqual([restored.firstRow, restored.endRow], [6, 10]);
+  assert.notEqual(host.firstChild, oldAction);
+  assert.equal(click(host, 'external', url, undefined, oldAction), false);
+  assert.ok(click(host, 'external', url));
+  assert.deepEqual(h.opened, [[url, '_blank', 'noopener,noreferrer'], [url, '_blank', 'noopener,noreferrer']]);
+  await h.tab.onclick();
+});
+
+for (const [state, options, reason, attempts] of [
+  ['unsupported', {mountError: Object.assign(Error('unknown block'), {name: 'UnsupportedEntry'})}, /unknown block/, 1],
+  ['error', {load: async () => { throw Error('initialization failed'); }}, /initialization failed/, 0],
+]) bounded('native ' + state + ' reports the failure without legacy fallback', async () => {
+  const h = harness(options);
+  await h.openHit();
+  assert.equal(h.entry.dataset.nativeArticle, state);
+  assert.match(h.entry.textContent, reason);
+  assert.equal(h.attempts.length, attempts);
+  assert.deepEqual(h.legacy, []);
+});
+
+bounded('a late bindings load cannot mount over a newer search result', async () => {
+  let start, finish;
+  const started = new Promise(resolve => { start = resolve; });
+  const release = new Promise(resolve => { finish = resolve; });
+  let first = true;
+  const h = harness({load: async wasm => {
+    if (first) { first = false; start(); await release; }
+    return wasm;
+  }});
+  const old = h.openHit();
+  try {
+    await started;
+    assert.equal(h.entry.dataset.nativeArticle, 'pending');
+    await h.openHit(target);
+    assert.equal(h.entry.dataset.nativeArticle, 'native');
+  } finally { finish(); await old; }
+  assert.deepEqual(h.attempts.map(m => m.entry.title), [target]);
+  assert.equal(h.entry.querySelector('h1').textContent, target);
+  assert.equal(h.entry.dataset.nativeArticle, 'native');
+  assert.deepEqual(h.handles.map(handle => handle.freed), [0]);
+  await h.tab.onclick();
+  assert.equal(h.handles[0].freed, 1);
+  assert.deepEqual(h.legacy, []);
+});

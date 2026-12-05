@@ -1,0 +1,205 @@
+import {mountDecodedEntry} from './entry.mjs';
+
+let bindings;
+
+// This module is injected into the app bundle. Don't resolve against the document
+// base, the worker, or a source-tree path; both deployed assets are beside app.js.
+function loadBindings(origin) {
+  const glue = new URL('./native-article/wikidict_web_native_ui.js', import.meta.url);
+  if (glue.origin === 'null' || glue.origin !== origin) throw Error('Expected same-origin native article bindings.');
+  return bindings ??= (async () => {
+    const wasm = await import(glue.href);
+    await wasm.default({module_or_path: new URL('wikidict_web_native_ui_bg.wasm', glue)});
+    return wasm;
+  })().catch(error => { bindings = undefined; throw error; });
+}
+
+// A fresh owner per application (or test); only the local bindings load is shared.
+export function createArticleRoute(load = loadBindings) {
+  let current;
+  function dispose() {
+    const route = current;
+    current = undefined; // Revoke even already-queued callbacks before freeing the handle.
+    route?.dispose();
+  }
+
+  async function mount({entryView, entry, actions, onInternal, onExternal, fragment, restore}) {
+    dispose();
+    const doc = entryView.ownerDocument, win = doc.defaultView;
+    const node = tag => doc.createElement(tag);
+    const root = node('div'), head = node('header'), title = node('h1');
+    // Widgets have no heading-role API. Name this route without drawing a second
+    // title or reconstructing semantic headings from native row positions.
+    title.textContent = entry.title;
+    title.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0;padding:0';
+    head.style.display = 'flow-root'; // contain the app's floated word-actions
+    const language = node('p');
+    language.className = 'entry-language';
+    language.textContent = entry.language || entry.kind;
+    head.append(actions, language, title);
+    const host = node('div'), pager = node('nav'), feedback = node('p');
+    host.style.cssText = 'position:relative;width:100%;height:65vh;height:65dvh;min-height:48px';
+    pager.setAttribute('aria-label', 'Article pages');
+    const previous = node('button'), next = node('button');
+    previous.type = next.type = 'button';
+    previous.textContent = 'Previous page';
+    next.textContent = 'Next page';
+    pager.append(previous, next);
+    pager.hidden = true;
+    feedback.setAttribute('role', 'status');
+    feedback.setAttribute('aria-atomic', 'true');
+    const credit = node('footer'), source = node('a');
+    const edition = /^[a-z0-9_-]+wiktionary$/.test(entry.source_edition || '') ?
+      entry.source_edition.slice(0, -10).replaceAll('_', '-') : '';
+    source.href = edition ? 'https://' + edition + '.wiktionary.org/' +
+      (entry.source_title ? 'wiki/' + encodeURIComponent(entry.source_title) : '') : 'https://www.wiktionary.org/';
+    source.target = '_blank';
+    source.rel = 'noopener noreferrer';
+    source.textContent = 'Wiktionary contributors';
+    credit.append(source, ' · CC BY-SA 4.0');
+    root.append(head, host, pager, feedback, credit);
+
+    let article, observer, frame, fontDirty = false;
+    let width, height, first, end, count, step;
+    const attached = () => current === route && root.parentNode === entryView && host.parentNode === root && host.isConnected;
+    const live = () => article && attached();
+    function report(state, message) {
+      entryView.dataset.nativeArticle = state;
+      feedback.textContent = message;
+    }
+    function release() {
+      const owned = article;
+      article = undefined;
+      try {
+        observer?.disconnect();
+        observer = undefined;
+        if (frame !== undefined) win.cancelAnimationFrame(frame);
+        frame = undefined;
+        doc.fonts?.removeEventListener('loadingdone', fontsChanged);
+        doc.fonts?.removeEventListener('loadingerror', fontsChanged);
+        previous.onclick = next.onclick = null;
+      } finally { owned?.dispose(); }
+    }
+    function stop(state, message) {
+      if (current !== route || root.parentNode !== entryView) return;
+      release();
+      host.hidden = pager.hidden = true;
+      title.style.cssText = ''; // No visible native title on this route.
+      report(state, message);
+    }
+    function failed(error) {
+      const unsupported = error instanceof Error && error.name === 'UnsupportedEntry';
+      stop(unsupported ? 'unsupported' : 'error',
+        (unsupported ? 'Native article unsupported: ' : 'Native article error: ') + (error?.message || String(error)));
+    }
+    function measure() {
+      const w = host.clientWidth, h = host.clientHeight;
+      if (!host.isConnected || !(w > 0 && h > 0) || win.getComputedStyle(host).visibility !== 'visible' ||
+          host.checkVisibility?.({checkOpacity: true, checkVisibilityCSS: true}) === false)
+        throw Error('The native article needs a visible, nonempty page area.');
+      return [w, h];
+    }
+    function publish(w, h, requested) {
+      const start = article.firstRow, limit = article.endRow, total = article.rowCount;
+      if (start !== requested || !Number.isInteger(limit) || !Number.isInteger(total) ||
+          limit <= start || limit > total || total > 0xffffffff)
+        throw Error('Invalid native article row window.');
+      // A short last page does not establish the page capacity at this size.
+      if (w !== width || h !== height) step = undefined;
+      if (limit < total || start === 0) step = limit - start;
+      width = w; height = h; first = start; end = limit; count = total;
+      previous.disabled = first === 0;
+      next.disabled = end === count;
+      pager.hidden = false;
+      report('native', `Rows ${first + 1}–${end} of ${count}.`);
+    }
+    function show(w, h, row, turn = false) {
+      try { article.showPage(w, h, row); }
+      catch (error) {
+        // The bridge commits a new page only on success. Keep the old one on
+        // a failed turn, but never present it as a successful resized layout.
+        if (!turn || w !== width || h !== height) throw error;
+        report('page-error', `Native page unavailable: ${error.message}. Still showing rows ${first + 1}–${end} of ${count}.`);
+        return false;
+      }
+      publish(w, h, row);
+      return true;
+    }
+    function move(forward) {
+      if (!live() || (forward ? end === count : first === 0)) return;
+      try {
+        const [w, h] = measure();
+        // Use the boundary the user actually saw, even if a resize is pending.
+        // A restored tail establishes only its visible span, not the full
+        // stride. Overlap rather than publishing an intermediate probe. If
+        // the size changed, even a one-row viewport cannot skip a row.
+        const backstep = w === width && h === height ? (step ?? (end - first)) : 1;
+        const row = forward ? end : Math.max(0, first - backstep);
+        show(w, h, row, true);
+      } catch (error) { failed(error); }
+    }
+
+    function schedule() {
+      if (!live() || frame !== undefined) return;
+      frame = win.requestAnimationFrame(() => {
+        frame = undefined;
+        if (!live()) return;
+        try {
+          const [w, h] = measure();
+          if (fontDirty || width !== w || height !== h) show(w, h, first);
+          fontDirty = false;
+        } catch (error) { failed(error); }
+      });
+    }
+    function fontsChanged() {
+      if (live()) { fontDirty = true; schedule(); }
+    }
+    function onLink(link) {
+      if (!live()) return;
+      // The bridge owns hit testing. The app owns exact lookup, same-entry
+      // fragment feedback and safeURL(source_edition) before any external open.
+      if (link.kind === 'internal') onInternal(link.target, link.fragment);
+      else if (link.kind === 'external') onExternal(link.target);
+    }
+    const route = current = {
+      snapshot: () => live() ? first : undefined,
+      dispose() {
+        delete entryView.dataset.nativeArticle;
+        try { release(); } finally { root.remove(); }
+      },
+    };
+    entryView.append(root);
+    report('pending', 'Opening native article…');
+    try {
+      if (fragment) {
+        stop('unsupported', 'Section navigation is unsupported in the native article view.');
+        return;
+      }
+      if (!win?.ResizeObserver) {
+        stop('unsupported', 'Native article sizing requires ResizeObserver.');
+        return;
+      }
+      const wasm = await load(win.location.origin);
+      if (!attached()) return;
+      const [w, h] = measure(), row = restore === undefined ? 0 : restore;
+      const mounted = mountDecodedEntry(wasm, host, entry, {width: w, height: h, firstRow: row, onLink});
+      if (!attached()) { if (mounted.status === 'mounted') mounted.dispose(); return; }
+      if (mounted.status === 'unsupported') {
+        stop('unsupported', 'Native article unsupported: ' + mounted.reason);
+        return;
+      }
+      article = mounted;
+      previous.onclick = () => move(false);
+      next.onclick = () => move(true);
+      observer = new win.ResizeObserver(schedule);
+      observer.observe(host);
+      doc.fonts?.addEventListener('loadingdone', fontsChanged);
+      doc.fonts?.addEventListener('loadingerror', fontsChanged);
+      publish(w, h, row);
+    } catch (error) { failed(error); }
+  }
+
+  return {mount, dispose, snapshot: () => current?.snapshot()};
+}
+
+export const __WIKIDICT_NATIVE_ARTICLE__ = /* @__PURE__ */ createArticleRoute();
