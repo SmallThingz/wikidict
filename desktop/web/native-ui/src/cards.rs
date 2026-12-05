@@ -135,6 +135,40 @@ impl Action {
     }
 }
 
+/// Shared retained mode row. Keep all three ordinary tab stops and labels
+/// unchanged when moving between the native Learn surfaces.
+pub(super) struct ModeChooser {
+    root: HtmlElement,
+    actions: [Action; 3],
+}
+
+impl ModeChooser {
+    pub(super) fn mount(host: &HtmlElement, selected: &str) -> Result<Self, JsValue> {
+        let root = html(host, "div")?;
+        root.set_class_name("segments");
+        root.set_attribute("role", "group")?;
+        root.set_attribute("aria-label", "Practice mode")?;
+        let actions = [
+            Action::mount(&root, Intent::Quiz)?,
+            Action::mount(&root, Intent::Cards)?,
+            Action::mount(&root, Intent::Scramble)?,
+        ];
+        for action in &actions {
+            action.element().set_attribute("aria-pressed",
+                if action.intent.key() == selected { "true" } else { "false" })?;
+        }
+        host.append_child(&root)?;
+        Ok(Self { root, actions })
+    }
+
+    pub(super) fn click(&self, host: &HtmlElement, event: &Event, path: &Array) -> Option<&'static str> {
+        if !child_of(&self.root, host) {
+            return None;
+        }
+        self.actions.iter().find_map(|action| action.click(&self.root, event, path))
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
     Idle,
@@ -300,8 +334,7 @@ impl Practice {
 pub struct MountedCards {
     host: HtmlElement,
     root: HtmlElement,
-    modes: HtmlElement,
-    mode_actions: [Action; 3],
+    modes: ModeChooser,
     practice: Practice,
 }
 
@@ -322,23 +355,11 @@ pub fn mount_cards(host: &HtmlElement) -> Result<MountedCards, JsValue> {
     heading.set_text_content(Some("Learn"));
     root.append_child(&heading)?;
 
-    let modes = html(host, "div")?;
-    modes.set_class_name("segments");
-    modes.set_attribute("role", "group")?;
-    modes.set_attribute("aria-label", "Practice mode")?;
-    let mode_actions = [
-        Action::mount(&modes, Intent::Quiz)?,
-        Action::mount(&modes, Intent::Cards)?,
-        Action::mount(&modes, Intent::Scramble)?,
-    ];
-    for (action, pressed) in mode_actions.iter().zip(["false", "true", "false"]) {
-        action.element().set_attribute("aria-pressed", pressed)?;
-    }
-    root.append_child(&modes)?;
+    let modes = ModeChooser::mount(&root, "cards")?;
     let practice = Practice::new(host)?;
     root.append_child(&practice.root)?;
     host.append_child(&root)?;
-    Ok(MountedCards { host: host.clone(), root, modes, mode_actions, practice })
+    Ok(MountedCards { host: host.clone(), root, modes, practice })
 }
 
 impl MountedCards {
@@ -415,9 +436,7 @@ impl MountedCards {
         if !path.includes(self.root.as_ref(), 0) {
             return None;
         }
-        if child_of(&self.modes, &self.root)
-            && let Some(key) = self.mode_actions.iter().find_map(|action| action.click(&self.modes, event, &path))
-        {
+        if let Some(key) = self.modes.click(&self.root, event, &path) {
             return Some(key.into());
         }
         if !path.includes(self.practice.root.as_ref(), 0) {
