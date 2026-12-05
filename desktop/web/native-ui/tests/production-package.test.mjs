@@ -25,7 +25,7 @@ test('production package selects exactly one article route and refuses a reachab
     if (name.endsWith('.js') || ['build.mjs', 'index.html', 'style.css', 'reader.ttf', 'Newsreader-OFL.txt', 'package.json'].includes(name))
       await copyFile(join(web, name), join(src, name));
   }
-  for (const name of ['article-route.mjs', 'entry.mjs', 'dock.mjs', 'bindings.mjs', 'dock.css', 'results-adapter.mjs', 'word-lists.mjs', 'settings.mjs', 'cards.mjs', 'dictionaries.mjs'])
+  for (const name of ['article-route.mjs', 'entry.mjs', 'dock.mjs', 'bindings.mjs', 'dock.css', 'results-adapter.mjs', 'word-lists.mjs', 'settings.mjs', 'cards.mjs', 'dictionaries.mjs', 'catalogue.mjs'])
     await copyFile(join(web, 'native-ui', name), join(src, 'native-ui', name));
   for (const name of ['volumeUp.svg', 'NOTICE.txt'])
     await copyFile(resolve(web, '../..', phonos, name), join(root, phonos, name));
@@ -52,15 +52,16 @@ test('production package selects exactly one article route and refuses a reachab
   const loader = './native-article/' + pair[0], legacy = 'Unsupported inline destination layout';
   assert.ok(legacyApp.includes(legacy) && !legacyApp.includes(loader));
   assert.ok(nativeApp.includes(loader) && !nativeApp.includes(legacy));
-  assert.doesNotMatch(legacyApp, /mountSearchQuery|mountSearchResults|mountWordList|mountSettings|mountCards|mountChallenges|mountDictionaries/);
+  assert.doesNotMatch(legacyApp, /mountSearchQuery|mountSearchResults|mountWordList|mountSettings|mountCards|mountChallenges|mountDictionaries|mountCatalogue/);
   assert.match(nativeApp, /mountSearchResults/);
   assert.match(nativeApp, /mountWordList/);
   assert.match(nativeApp, /mountSettings/);
   assert.match(nativeApp, /mountCards/);
   assert.match(nativeApp, /mountChallenges/);
   assert.match(nativeApp, /\bmountDictionaries\b/);
+  assert.match(nativeApp, /\bmountCatalogue\b/);
   for (const app of [legacyApp, nativeApp])
-    assert.doesNotMatch(app, /\b__WIKIDICT_DICTIONARIES_API__\b/);
+    assert.doesNotMatch(app, /\b__WIKIDICT_(?:DICTIONARIES|CATALOGUE)_API__\b/);
   assert.doesNotMatch(nativeApp, /Download the individual \.wikblb/);
   assert.doesNotMatch(nativeApp, /Your answer|Scramble is unavailable in this browser/);
   assert.doesNotMatch(nativeApp, /Recall the meaning, then tap to reveal\./);
@@ -85,7 +86,8 @@ test('production package selects exactly one article route and refuses a reachab
     const {metafile} = await parseModule({absWorkingDir: staged, entryPoints: [pair[0]],
       bundle: false, write: false, format: 'esm', metafile: true});
     const exports = Object.values(metafile.outputs).flatMap(output => output.exports);
-    assert.ok(exports.includes('mountDictionaries'), 'Genuine glue exports mountDictionaries');
+    for (const name of ['mountDictionaries','mountCatalogue'])
+      assert.ok(exports.includes(name), 'Genuine glue exports '+name);
   }
 
   // A real live consumer, added to the actual entry in the disposable tree,
