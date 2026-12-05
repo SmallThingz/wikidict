@@ -16,8 +16,10 @@ mod saved_ui;
 #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
 mod panels;
 mod scene;
+mod strict;
 mod worker;
 pub use scene::view;
+pub use strict::{strict_refusal, strict_view};
 
 /// Private event destination. Hosts post this on the UI thread after a worker
 /// reply; it must never be assigned to a control.

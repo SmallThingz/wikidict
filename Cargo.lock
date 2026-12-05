@@ -735,6 +735,8 @@ dependencies = [
  "gtk4",
  "jni",
  "js-sys",
+ "libc",
+ "native-ui-qt-sys",
  "ndk-sys",
  "objc2",
  "objc2-app-kit",
@@ -747,6 +749,15 @@ dependencies = [
  "thiserror",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "native-ui-qt-sys"
+version = "0.5.1"
+source = "git+https://github.com/SmallThingz/native-ui.git?rev=a8285b8d5f7818c944157254ccd683475ec759e9#a8285b8d5f7818c944157254ccd683475ec759e9"
+dependencies = [
+ "cc",
+ "pkg-config",
 ]
 
 [[package]]
@@ -1417,6 +1428,15 @@ dependencies = [
  "native-ui",
  "serde_json",
  "smallthingz-native-ui",
+]
+
+[[package]]
+name = "wikidict-qt"
+version = "0.1.0"
+dependencies = [
+ "native-ui",
+ "native-ui-qt-sys",
+ "wikidict-native-app",
 ]
 
 [[package]]

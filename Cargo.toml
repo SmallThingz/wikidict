@@ -7,6 +7,7 @@ members = [
     "android/native-library",
     "android/native-app",
     "desktop/native-ui",
+    "desktop/native-ui-qt",
     "desktop/web/native-ui",
 ]
 
