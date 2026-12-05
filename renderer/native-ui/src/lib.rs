@@ -16,6 +16,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 mod media;
 mod project;
+mod heading_view;
+pub use heading_view::HeadingBinding;
 mod section_index;
 mod section_witness;
 pub use section_index::{SectionDestination, SectionResolution};

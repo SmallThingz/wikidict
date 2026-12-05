@@ -79,9 +79,16 @@ impl Article {
     /// The frame borrows only for the callback. Its children are in logical
     /// article order and their bounds are relative to the frame, not the window.
     pub fn with_view<R>(&self, bounds: IRect, options: ViewOptions<'_>, f: impl FnOnce(Node<'_>) -> R) -> R {
+        self.with_row_nodes(bounds, options, |children| f(Node {
+            bounds, background: None, content: Content::Frame { children: &children },
+        }))
+    }
+
+    pub(super) fn with_row_nodes<R>(&self, bounds: IRect, options: ViewOptions<'_>,
+        f: impl FnOnce(Vec<Node<'_>>) -> R) -> R {
         let rows = &self.rows[self.visible_rows(bounds, options)];
         if rows.is_empty() {
-            return f(Node { bounds, background: None, content: Content::Frame { children: &[] } });
+            return f(Vec::new());
         }
         let width = bounds.right.saturating_sub(bounds.left);
         let slot = options.slot_height();
@@ -132,7 +139,7 @@ impl Article {
             };
             Node { bounds: IRect::from_xywh(xy[0], xy[1], width, slot), background: None, content }
         }).collect();
-        f(Node { bounds, background: None, content: Content::Frame { children: &children } })
+        f(children)
     }
 }
 
