@@ -36,11 +36,12 @@ let saveTimer;function flushSave(){clearTimeout(saveTimer);saveTimer=null;return
 function save(){clearTimeout(saveTimer);saveTimer=setTimeout(()=>flushSave().catch(e=>status(e.message,true)),80);}
 function theme(){document.documentElement.dataset.theme=state.settings.darkMode==='system'?(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'):state.settings.darkMode;}
 function title(text){panel.append(node('h1',text));}
-let searchMount,wordListMount;
+let searchMount,wordListMount,settingsMount;
 function navigate(next){return performAction(()=>{
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__){searchVersion++;searchMount?.dispose();searchMount=undefined;}
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__){
   wordListMount?.dispose();wordListMount=undefined;
+  settingsMount?.dispose();settingsMount=undefined;
   __WIKIDICT_NATIVE_ARTICLE__.dispose();
  }
  page=next;renderVersion++;panel.replaceChildren();entryView.replaceChildren();status('');$('dock').classList.remove('away');if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)nativeDock.select(page);else document.querySelectorAll('[data-page]').forEach(b=>{const active=b.dataset.page===next||(next==='reading'&&b.dataset.page==='search')||(next==='dictionaries'&&b.dataset.page==='settings');b.setAttribute('aria-current',active?'page':'false');});window.scrollTo(0,0);speechSynthesis.cancel();
@@ -216,16 +217,53 @@ function wordList(which){title(which==='history'?'History':'Saved');
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)return nativeWordList(which,panel.lastElementChild);
  else{const list=node('div',undefined,'word-list');for(const hit of state[which]){const row=node('div',undefined,'word-row');row.append(wordButton(hit),button('×','Remove '+hit.title,()=>{state[which]=state[which].filter(x=>key(x)!==key(hit));save();navigate(which);}));list.append(row);}panel.append(list);if(!state[which].length)panel.append(node('p',which==='history'?'Words you open will appear here.':'Bookmark a word to keep it here.'));}
 }
-function toggle(label,field){const row=node('label',undefined,'preference'),input=node('input');input.type='checkbox';input.checked=state.settings[field];input.setAttribute('role','switch');input.onchange=()=>{state.settings[field]=input.checked;save();};row.append(node('span',label),input);panel.append(row);}
+function toggle(label,field){const row=node('label',undefined,'preference'),input=node('input');input.type='checkbox';input.checked=state.settings[field];input.setAttribute('role','switch');input.onchange=()=>setPreference(field,input.checked);row.append(node('span',label),input);panel.append(row);}
 function slider(label,field,max,log,min=0){const row=node('label',undefined,'slider'),head=node('span'),value=node('output'),input=node('input');input.type='range';input.min=log?0:min;input.max=log?1:max;input.step=log?'any':1;input.value=log?Math.log1p(state.settings[field])/Math.log1p(max):state.settings[field];input.setAttribute('aria-label',label);
  const number=()=>log?Math.round(Math.expm1(Number(input.value)*Math.log1p(max))):Number(input.value);
- const show=()=>{const n=number();value.textContent=n===0?'Off':field==='mediaCacheMb'?(n>=1024?(n/1024).toFixed(1)+' GB':n+' MB'):n.toLocaleString();};input.oninput=show;input.onchange=()=>{state.settings[field]=number();if(field==='historyLimit'&&number()>0)state.history=state.history.slice(0,number());if(field==='mediaCacheMb')trimMedia(number()).catch(e=>status(e.message,true));save();};show();head.append(node('span',label),value);row.append(head,input);panel.append(row);}
+ const show=()=>{const n=number();value.textContent=n===0?'Off':field==='mediaCacheMb'?(n>=1024?(n/1024).toFixed(1)+' GB':n+' MB'):n.toLocaleString();};input.oninput=show;input.onchange=()=>setPreference(field,number());show();head.append(node('span',label),value);row.append(head,input);panel.append(row);}
 function segments(values,selected,action){const row=node('div',undefined,'segments');for(const value of values){const b=button(value,value,()=>action(value));b.setAttribute('aria-pressed',value===selected);row.append(b);}return row;}
-function settings(){title('Settings');panel.append(button('Dictionaries →','Dictionaries',()=>navigate('dictionaries'),'wide-link'));panel.append(node('h2','Atmosphere'),segments(['system','light','dark'],state.settings.darkMode,value=>{state.settings.darkMode=value;theme();save();navigate('settings');}));
+function setPreference(field,value){
+ state.settings[field]=value;
+ if(field==='darkMode')theme();
+ if(field==='historyLimit'&&value>0)state.history=state.history.slice(0,value);
+ if(field==='mediaCacheMb')trimMedia(value).catch(e=>status(e.message,true));
+ save();
+}
+function settingsCommand(action){
+ switch(action){
+  case 'dictionaries':return navigate('dictionaries');
+  case 'clearMedia':return clearMedia();
+  case 'clearHistory':state.history=[];save();status('History cleared.');break;
+  case 'resetScores':state.scores={};save();status('Scores reset.');break;
+ }
+}
+async function nativeSettings(){
+ const version=renderVersion,owns=()=>page==='settings'&&version===renderVersion;
+ let wasm;
+ try{wasm=await __WIKIDICT_SETTINGS_API__.loadBindings(location.origin);}catch(error){if(owns())throw error;return;}
+ if(!owns())return;
+ const view=__WIKIDICT_SETTINGS_API__.bindSettings(wasm,panel,state.settings,readRequest=>performAction(()=>{
+  if(!owns())return;
+  let request;
+  try{request=readRequest();}catch(error){if(owns())throw error;return;}
+  if(!owns()||!request)return; // native focus may have synchronously turned the route
+  const [field,value]=request;
+  if(request.length===1)return settingsCommand(field);
+  setPreference(field,value);
+  if(field==='darkMode'||field==='randomPool')status('');
+  view.bind(field,value);
+ }));
+ settingsMount=view;
+}
+function settings(){
+ if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)return nativeSettings();
+ else return stockSettings();
+}
+function stockSettings(){title('Settings');panel.append(button('Dictionaries →','Dictionaries',()=>settingsCommand('dictionaries'),'wide-link'));panel.append(node('h2','Atmosphere'),segments(['system','light','dark'],state.settings.darkMode,value=>{setPreference('darkMode',value);navigate('settings');}));
  panel.append(node('h2','Start folded'));for(const [label,field] of [['Pronunciation','collapsePronunciation'],['Etymology','collapseEtymology'],['Other sections','collapseOtherSections']])toggle(label,field);
- panel.append(node('h2','Images & sound'));toggle('Load images online','allowImages');toggle('Play online audio','allowAudio');toggle('Play online video','allowVideo');slider('Media cache','mediaCacheMb',4096,true);panel.append(button('Clear cached media','Clear cached media',clearMedia));
- panel.append(node('h2','Your trail'));slider('Remember words','historyLimit',100000,true);panel.append(button('Clear history','Clear history',()=>{state.history=[];save();status('History cleared.');}));
- panel.append(node('h2','A little practice'));slider('Questions per round','quizLength',50,false,3);panel.append(segments(['all','history','saved'],state.settings.randomPool,value=>{state.settings.randomPool=value;save();navigate('settings');}),button('Reset scores','Reset scores',()=>{state.scores={};save();status('Scores reset.');}));
+ panel.append(node('h2','Images & sound'));toggle('Load images online','allowImages');toggle('Play online audio','allowAudio');toggle('Play online video','allowVideo');slider('Media cache','mediaCacheMb',4096,true);panel.append(button('Clear cached media','Clear cached media',()=>settingsCommand('clearMedia')));
+ panel.append(node('h2','Your trail'));slider('Remember words','historyLimit',100000,true);panel.append(button('Clear history','Clear history',()=>settingsCommand('clearHistory')));
+ panel.append(node('h2','A little practice'));slider('Questions per round','quizLength',50,false,3);panel.append(segments(['all','history','saved'],state.settings.randomPool,value=>{setPreference('randomPool',value);navigate('settings');}),button('Reset scores','Reset scores',()=>settingsCommand('resetScores')));
 }
 async function refresh(){libraries=await call('list');}
 async function importFile(file){if(!file)return;status('Indexing dictionary…');await call('import',{file});await refresh();navigate('dictionaries');}

@@ -16,6 +16,12 @@ mod web;
 mod search_results;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod word_lists;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod settings;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod settings_slider;
+#[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
+mod settings_scale;
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub use shell::{MainNavigation, mount_main_navigation};
