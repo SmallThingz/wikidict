@@ -1,0 +1,559 @@
+use std::{
+    io,
+    path::Path,
+    sync::{Arc, Condvar, Mutex},
+    thread,
+};
+
+use crate::Source;
+use wikidict_native_reader::{Kind, Reader, SearchPage};
+use wikidict_native_ui::Article;
+#[cfg(all(target_os = "android", feature = "android-activity-wake"))]
+use {
+    crate::saved_ui::{self, Edit},
+    std::path::PathBuf,
+    wikidict_native_library::{Inventory, PreparedEdition},
+    wikidict_native_state::{EntryLocator, Learning, SavedWord, StateStore},
+};
+
+pub(crate) enum Job {
+    #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
+    ReadLearning,
+    #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
+    EditLearning(Edit),
+    #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
+    OpenSaved(SavedWord),
+    #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
+    Installed,
+    #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
+    Prepare(String),
+    Catalog,
+    Search { language: String, query: String, offset: usize, limit: usize },
+    Lookup { language: String, title: String },
+    Random { language: String },
+}
+
+pub(crate) enum Answer {
+    #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
+    Learning(Learning),
+    #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
+    Installed(Inventory),
+    #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
+    Prepared { root: PathBuf, language: String },
+    Catalog(Vec<String>),
+    Page(SearchPage),
+    // Original lookup key for a return visit, resolved title for display.
+    Entry(Option<(String, String, Article)>),
+}
+
+pub(crate) type Reply = Result<Answer, String>;
+
+enum Command {
+    Request(u64, Job),
+    Discard,
+}
+
+impl Command {
+    fn is_edit(&self) -> bool {
+        #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
+        { matches!(self, Self::Request(_, Job::EditLearning(_))) }
+        #[cfg(not(all(target_os = "android", feature = "android-activity-wake")))]
+        { false }
+    }
+}
+
+#[derive(Default)]
+struct Slots {
+    queued: Option<Command>,
+    reply: Option<(u64, Reply)>,
+    reply_taken: bool,
+    // From edit admission until its matching success/error receipt is consumed.
+    edit_pending: bool,
+    closed: bool,
+}
+
+#[derive(Default)]
+struct Mailbox {
+    slots: Mutex<Slots>,
+    ready: Condvar,
+}
+
+impl Mailbox {
+    // Only the worker takes jobs. A queued successor therefore invalidates the
+    // current computation even if the caller reused its numeric correlation ID.
+    fn next(&self) -> Option<(Command, bool)> {
+        let slots = self.slots.lock().unwrap();
+        let mut slots = self.ready.wait_while(slots, |s| !s.closed && s.queued.is_none()).unwrap();
+        let closed = slots.closed;
+        let taken = std::mem::take(&mut slots.reply_taken);
+        let queued = slots.queued.take();
+        let stale = slots.reply.take();
+        drop(slots);
+        drop(stale); // Potentially large article, destroyed off-lock on this thread.
+        // Close revokes delivery, not an admitted write. Taking the slot above
+        // drains that edit exactly once; the following next() sees closed + empty.
+        queued.filter(|command| !closed || command.is_edit()).map(|command| (command, taken))
+    }
+
+    fn publish(&self, id: u64, reply: Reply) -> bool {
+        let mut slots = self.slots.lock().unwrap();
+        if slots.closed || slots.queued.is_some() {
+            return false;
+        }
+        debug_assert!(slots.reply.is_none());
+        slots.reply = Some((id, reply));
+        true
+    }
+
+    fn publish_then_wake(&self, id: u64, reply: Reply, wake: impl FnOnce() -> bool) {
+        if self.publish(id, reply) {
+            // Unconfirmed delivery is not a failed job. Leave the receipt for
+            // the next eligible UI event; never retry a wake or replay an edit.
+            let _ = wake();
+        }
+    }
+}
+
+pub(crate) struct Worker {
+    mailbox: Arc<Mailbox>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl Worker {
+    pub(crate) fn start(source: Source, wake: impl Fn() -> bool + Send + 'static) -> io::Result<Self> {
+        #[cfg(target_os = "android")]
+        if matches!(&source, Source::Edition(_)) {
+            return Err(io::Error::new(io::ErrorKind::Unsupported,
+                "Android requires a verified installed dictionary, not a desktop edition root"));
+        }
+        let shared = Arc::<Mailbox>::default();
+        let mailbox = Arc::clone(&shared);
+        let thread = thread::Builder::new().name("wikidict-reader".into()).spawn(move || {
+            #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
+            let mut state_store = None;
+            let mut session = None;
+            #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
+            let mut offered: Option<Session> = None;
+            while let Some((command, _previous_taken)) = mailbox.next() {
+                // A Prepare that finished just before the user issued a new
+                // request must not silently redirect that request to another
+                // dictionary with the same heading. Commit only after take().
+                #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
+                if let Some(next) = offered.take() {
+                    if _previous_taken { session = Some(next); }
+                }
+                // A discard has now retired the unread reply and any unaccepted
+                // edition. Go back to sleep without doing I/O or notifying the UI.
+                let Command::Request(id, job) = command else { continue };
+                #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
+                let mut replacement = None;
+                let reply = (|| match &source {
+                    Source::Edition(path) => open_or_retry(&mut session, || Session::open(path))?.run(job),
+                    #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
+                    Source::Android { files_dir, cache_dir } => {
+                        match job {
+                            Job::ReadLearning => {
+                                let store = open_or_retry(&mut state_store, || StateStore::open_android(files_dir)
+                                    .map_err(|e| format!("Open Android learning state: {e}")))?;
+                                Ok(Answer::Learning(store.state().learning.clone()))
+                            }
+                            Job::EditLearning(edit) => {
+                                let store = state_store.as_mut().ok_or("Read learning state before editing")?;
+                                if let Err(e) = store.update(|s| edit.apply(s)) {
+                                    // A failed directory sync can follow a successful rename.
+                                    // Only an explicit ReadLearning reopens; never replay a toggle.
+                                    drop(state_store.take());
+                                    return Err(format!("Learning update failed: {e}. Reload before editing again."));
+                                }
+                                Ok(Answer::Learning(store.state().learning.clone()))
+                            }
+                            Job::OpenSaved(word) => {
+                                let locator = saved_ui::require_exact(&word).map_err(|e| e.to_string())?;
+                                let inventory = wikidict_native_library::discover(files_dir)
+                                    .map_err(|e| format!("Read installed dictionaries for saved entry: {e}"))?;
+                                require_saved_owners(&inventory, locator)?;
+                                Err("Stored owner is registered, but the record identity is not verified. Choose the exact entry from the dictionary.".into())
+                            }
+                            Job::Installed => {
+                                // Back to inventory releases this worker's private stage.
+                                drop(session.take());
+                                wikidict_native_library::discover(files_dir)
+                                    .map(Answer::Installed).map_err(|e| format!("Read installed dictionaries: {e}"))
+                            }
+                            Job::Prepare(id) => {
+                                let guard = wikidict_native_library::prepare_installed(files_dir, cache_dir, &id)
+                                    .map_err(|e| format!("Prepare installed dictionary {id:?}: {e}"))?;
+                                let root = guard.root().to_owned();
+                                let language = guard.selection_heading().to_owned();
+                                replacement = Some(Session::prepared(guard, &language)?);
+                                Ok(Answer::Prepared { root, language })
+                            }
+                            Job::Catalog => Err("Android uses the installed dictionary inventory.".into()),
+                            job => session.as_mut().ok_or("No prepared dictionary selected")?.run(job),
+                        }
+                    }
+                })();
+                // The signal carries no data. An already-admitted wake may race
+                // teardown or replacement; take() never delivers a revoked reply.
+                mailbox.publish_then_wake(id, reply, || {
+                    #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
+                    { offered = replacement; }
+                    wake()
+                });
+            }
+        })?;
+        Ok(Self { mailbox: shared, thread: Some(thread) })
+    }
+
+    pub(crate) fn retire(mut self) -> Option<thread::JoinHandle<()>> {
+        self.thread.take()
+    }
+
+    // On refusal the caller must keep its pending request and receipt ID.
+    pub(crate) fn request(&self, id: u64, job: Job) -> bool {
+        self.enqueue(Command::Request(id, job))
+    }
+
+    pub(crate) fn cancel(&self) {
+        self.enqueue(Command::Discard);
+    }
+
+    fn enqueue(&self, command: Command) -> bool {
+        let mut slots = self.mailbox.slots.lock().unwrap();
+        if slots.closed || slots.edit_pending { return false; }
+        slots.edit_pending = command.is_edit();
+        let old = slots.queued.replace(command);
+        drop(slots);
+        self.mailbox.ready.notify_one();
+        drop(old);
+        true
+    }
+
+    // The reducer calls this only for its pending request. A mismatch neither
+    // authorizes an edition switch nor destroys the stale article on the UI.
+    pub(crate) fn take(&self, expected: u64) -> Option<(u64, Reply)> {
+        let mut slots = self.mailbox.slots.lock().unwrap();
+        if slots.closed || slots.queued.is_some() || slots.reply.as_ref()?.0 != expected {
+            return None;
+        }
+        slots.reply_taken = true;
+        slots.edit_pending = false;
+        slots.reply.take()
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.mailbox.slots.lock().unwrap().closed = true;
+        self.mailbox.ready.notify_one(); // No join: the worker retires its own reader and reply.
+    }
+}
+
+#[cfg(all(target_os = "android", feature = "android-activity-wake"))]
+fn require_saved_owners(inventory: &Inventory, locator: EntryLocator<'_>) -> Result<(), String> {
+    let mut owner_found = false;
+    let mut missing_context = locator.context_dictionary;
+    for row in &inventory.dictionaries {
+        if row.edition != locator.edition { continue; }
+        owner_found |= row.id == locator.dictionary;
+        if missing_context == Some(row.id.as_str()) { missing_context = None; }
+        if owner_found && missing_context.is_none() { return Ok(()); }
+    }
+    match (owner_found, missing_context) {
+        (true, Some(id)) => Err(format!("Stored context dictionary {id:?} is not registered in edition {:?}.", locator.edition)),
+        _ => Err(format!("Stored dictionary owner {:?} is not registered in edition {:?}.", locator.dictionary, locator.edition)),
+    }
+}
+
+struct Session {
+    // Fields drop in declaration order: close all reader resources before
+    // PreparedEdition can remove its private derived root.
+    reader: Reader,
+    kind: Kind,
+    selected: Option<String>,
+    #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
+    guard: Option<PreparedEdition>,
+}
+
+fn open_or_retry<T>(slot: &mut Option<T>, open: impl FnOnce() -> Result<T, String>) -> Result<&mut T, String> {
+    Ok(match slot { Some(value) => value, None => slot.insert(open()?) })
+}
+
+impl Session {
+    fn open(path: &Path) -> Result<Self, String> {
+        let reader = Reader::open(path).map_err(|e| format!("Open edition {}: {e}", path.display()))?;
+        Ok(Self { reader, kind: Kind::Language, selected: None,
+            #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
+            guard: None,
+        })
+    }
+
+    #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
+    fn prepared(guard: PreparedEdition, heading: &str) -> Result<Self, String> {
+        let kind = [Kind::Language, Kind::Thesaurus, Kind::Citations, Kind::Reconstruction,
+            Kind::Rhymes, Kind::SignGloss, Kind::Supplemental].into_iter()
+            .find(|k| k.as_str() == guard.selection_kind())
+            .ok_or_else(|| format!("Unsupported installed dictionary kind {:?}", guard.selection_kind()))?;
+        let mut session = Self::open(guard.root())?;
+        session.kind = kind;
+        session.select(heading.to_owned())?;
+        session.guard = Some(guard);
+        Ok(session)
+    }
+
+    fn select(&mut self, language: String) -> Result<(), String> {
+        if self.selected.as_deref() != Some(language.as_str()) {
+            #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
+            if self.guard.is_some() {
+                return Err(format!("Heading {language:?} does not match the prepared dictionary"));
+            }
+            self.reader.select(&language, self.kind)
+                .map_err(|e| format!("Select {} {language:?}: {e}", self.kind.as_str()))?;
+            self.selected = Some(language);
+        }
+        Ok(())
+    }
+
+    fn run(&mut self, job: Job) -> Reply {
+        match job {
+            #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
+            Job::Installed | Job::Prepare(_) | Job::ReadLearning | Job::EditLearning(_) | Job::OpenSaved(_) =>
+                Err("This operation requires Android storage.".into()),
+            Job::Catalog => self.reader.languages().map(Answer::Catalog)
+                .map_err(|e| format!("Read edition catalogue: {e}")),
+            Job::Search { language, query, offset, limit } => {
+                self.select(language)?;
+                self.reader.search(&query, limit, offset).map(Answer::Page)
+                    .map_err(|e| format!("Read search page at offset {offset}: {e}"))
+            }
+            Job::Lookup { language, title } => {
+                self.select(language)?;
+                let hit = self.reader.lookup(&title)
+                    .map_err(|e| format!("Read entry {title:?}: {e}"))?;
+                article(hit)
+            }
+            Job::Random { language } => {
+                self.select(language)?;
+                let hit = self.reader.random().map_err(|e| format!("Read random entry: {e}"))?;
+                article(hit)
+            }
+        }
+    }
+}
+
+fn article(hit: Option<wikidict_native_reader::Presentation>) -> Reply {
+    // A genuine miss is Entry(None), not a decoding error or a synthetic entry.
+    let Some(p) = hit else { return Ok(Answer::Entry(None)) };
+    let article = Article::from_entry(p.entry())
+        .map_err(|e| format!("Decode article {:?}: {e}", p.title()))?;
+    Ok(Answer::Entry(Some((p.query().to_owned(), p.title().to_owned(), article))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unconfirmed_first_wake_leaves_one_receipt_for_the_next_ui_event() {
+        let worker = Worker { mailbox: Arc::default(), thread: None };
+        let mailbox = &worker.mailbox;
+        let calls = std::cell::Cell::new(0);
+        let wake = || {
+            let attempt = calls.get() + 1;
+            calls.set(attempt);
+            // The receipt must already be published, with no lock held by the notifier.
+            assert_eq!(mailbox.slots.try_lock().unwrap().reply.as_ref().unwrap().0, attempt);
+            attempt != 1
+        };
+        for id in [1, 2] {
+            assert!(worker.request(id, Job::Catalog));
+            assert!(matches!(mailbox.next(), Some((Command::Request(n, Job::Catalog), _)) if n == id));
+            mailbox.publish_then_wake(id, Ok(Answer::Catalog(vec![])), &wake);
+            assert_eq!(calls.get(), id); // Exactly one attempt, including on false.
+            assert!(worker.take(id + 1).is_none());
+            assert!(matches!(worker.take(id), Some((n, Ok(Answer::Catalog(_)))) if n == id));
+            assert!(worker.take(id).is_none());
+        }
+    }
+
+    #[test]
+    fn close_before_recovery_drain_retires_unread_receipt_without_another_wake() {
+        let worker = Worker { mailbox: Arc::default(), thread: None };
+        let mailbox = Arc::clone(&worker.mailbox);
+        assert!(worker.request(7, Job::Catalog));
+        assert!(mailbox.next().is_some());
+        mailbox.publish_then_wake(7, Err("unread".into()), || false);
+        assert!(mailbox.slots.lock().unwrap().reply.is_some());
+        drop(worker);
+        assert!(mailbox.next().is_none());
+        assert!(mailbox.slots.lock().unwrap().reply.is_none());
+        mailbox.publish_then_wake(8, Err("late".into()), || panic!("wake after close"));
+    }
+
+    #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
+    #[test]
+    fn unconfirmed_post_commit_wake_keeps_committed_learning_until_taken_once() {
+        use std::{cell::Cell, fs, sync::mpsc};
+        struct Scratch(PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                if let Err(e) = fs::remove_dir_all(&self.0) {
+                    eprintln!("Could not remove test directory {}: {e}", self.0.display());
+                }
+            }
+        }
+        let base = PathBuf::from(std::env::var_os("TMPDIR").expect("set TMPDIR to the admitted private test directory"));
+        assert!(base.is_absolute(), "TMPDIR must be an absolute harness path");
+        let path = base.join(format!("wikidict-wake-edit-{}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        let scratch = Scratch(path);
+        let files_dir = scratch.0.join("files");
+        let cache_dir = scratch.0.join("cache");
+        fs::create_dir(&files_dir).unwrap();
+        fs::create_dir(&cache_dir).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let calls = Cell::new(0);
+        let worker = Worker::start(Source::Android { files_dir: files_dir.clone(), cache_dir }, move || {
+            let n = calls.get() + 1;
+            calls.set(n);
+            tx.send(n).unwrap();
+            n != 2 // The edit committed, but its wake was not confirmed.
+        }).unwrap();
+        assert!(worker.request(1, Job::ReadLearning));
+        assert_eq!(rx.recv().unwrap(), 1);
+        let Some((1, Ok(Answer::Learning(before)))) = worker.take(1) else { panic!("missing state") };
+        let previous = (before.settings.history_enabled, before.settings.history_limit);
+        let edit = Edit::Trail { previous, enabled: !previous.0, limit: previous.1 };
+        assert!(worker.request(2, Job::EditLearning(edit)));
+        assert_eq!(rx.recv().unwrap(), 2);
+        assert!(!worker.request(3, Job::ReadLearning)); // A failed signal cannot release the edit barrier.
+        let Some((2, Ok(Answer::Learning(after)))) = worker.take(2) else { panic!("missing commit") };
+        assert_eq!(after.settings.history_enabled, !previous.0);
+        assert!(worker.take(2).is_none());
+        worker.retire().unwrap().join().unwrap();
+        assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)));
+        let reopened = StateStore::open_android(&files_dir).unwrap();
+        assert_eq!(&reopened.state().learning, &after);
+    }
+
+    #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
+    #[test]
+    fn close_before_edit_dequeue_drains_one_admitted_edit_without_notifying() {
+        let worker = Worker { mailbox: Arc::default(), thread: None };
+        let mailbox = Arc::clone(&worker.mailbox);
+        let mut state = wikidict_native_state::State::default();
+        let previous = (state.learning.settings.history_enabled, state.learning.settings.history_limit);
+        let edit = Edit::Trail { previous, enabled: !previous.0, limit: previous.1 };
+        assert!(worker.request(4, Job::EditLearning(edit)));
+        drop(worker);
+        let Some((Command::Request(4, Job::EditLearning(edit)), _)) = mailbox.next() else {
+            panic!("close lost admitted edit")
+        };
+        edit.apply(&mut state).unwrap();
+        assert_eq!(state.learning.settings.history_enabled, !previous.0);
+        mailbox.publish_then_wake(4, Ok(Answer::Learning(state.learning)), || panic!("wake after close"));
+        assert!(mailbox.next().is_none()); // The terminal drain cannot replay the edit.
+    }
+
+    #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
+    #[test]
+    fn saved_owners_require_exact_registration_in_the_stored_edition() {
+        let row = |id: &str, edition: &str| wikidict_native_library::Dictionary {
+            id: id.into(), edition: edition.into(), kind: "language".into(),
+            language: "English".into(), code: "en".into(), count: 1, bytes: 128,
+        };
+        let mut inventory = Inventory {
+            dictionaries: vec![row("owner", "A"), row("context", "B")], empty_editions: vec![],
+        };
+        let locator = EntryLocator {
+            dictionary: "owner", edition: "A", context_dictionary: Some("context"), record_key: "key",
+        };
+        assert!(require_saved_owners(&inventory, locator).unwrap_err().contains("context dictionary"));
+        assert!(require_saved_owners(&inventory, EntryLocator { edition: "", ..locator })
+            .unwrap_err().contains("dictionary owner"));
+        assert!(require_saved_owners(&inventory, EntryLocator { context_dictionary: None, ..locator }).is_ok());
+        assert!(require_saved_owners(&inventory, EntryLocator { context_dictionary: Some(""), ..locator })
+            .unwrap_err().contains("context dictionary"));
+        inventory.dictionaries.push(row("context", "A"));
+        assert!(require_saved_owners(&inventory, locator).is_ok());
+    }
+
+    #[test]
+    fn latest_submission_wins_even_if_ids_repeat() {
+        let worker = Worker { mailbox: Arc::default(), thread: None };
+        let mailbox = &worker.mailbox;
+        worker.request(9, Job::Catalog);
+        assert!(matches!(mailbox.next(), Some((Command::Request(9, Job::Catalog), false))));
+        worker.request(10, Job::Catalog);
+        worker.request(9, Job::Random { language: "new".into() });
+        assert!(!mailbox.publish(9, Ok(Answer::Entry(None))));
+        assert!(matches!(mailbox.next(), Some((Command::Request(9, Job::Random { language }), false)) if language == "new"));
+        assert!(mailbox.publish(9, Err("unread reply".into())));
+        assert!(worker.take(8).is_none()); // A stale wake cannot acknowledge a Prepare.
+        worker.request(11, Job::Catalog);
+        assert!(worker.take(9).is_none());
+        assert!(matches!(mailbox.next(), Some((Command::Request(11, Job::Catalog), false))));
+        assert!(mailbox.publish(11, Err("current reply".into())));
+        assert!(worker.take(9).is_none());
+        assert!(matches!(worker.take(11), Some((11, Err(e))) if e == "current reply"));
+        assert!(worker.take(11).is_none());
+        worker.request(12, Job::Catalog);
+        assert!(matches!(mailbox.next(), Some((Command::Request(12, Job::Catalog), true))));
+    }
+
+    #[test]
+    fn cancel_discards_inflight_or_already_published_without_a_successor() {
+        let worker = Worker { mailbox: Arc::default(), thread: None };
+        let mailbox = &worker.mailbox;
+        worker.request(1, Job::Catalog);
+        assert!(mailbox.next().is_some());
+        worker.request(2, Job::Catalog);
+        worker.cancel();
+        assert!(!mailbox.publish(1, Err("late".into())));
+        assert!(matches!(mailbox.next(), Some((Command::Discard, false))));
+
+        worker.request(3, Job::Catalog);
+        assert!(mailbox.next().is_some());
+        assert!(mailbox.publish(3, Ok(Answer::Entry(None))));
+        worker.cancel();
+        assert!(worker.take(3).is_none());
+        assert!(matches!(mailbox.next(), Some((Command::Discard, false))));
+        let slots = mailbox.slots.lock().unwrap();
+        assert!(slots.reply.is_none() && slots.queued.is_none());
+    }
+
+    #[test]
+    fn close_revokes_inflight_and_queued_work() {
+        let worker = Worker { mailbox: Arc::default(), thread: None };
+        let mailbox = Arc::clone(&worker.mailbox);
+        worker.request(1, Job::Catalog);
+        assert!(mailbox.next().is_some());
+        worker.request(2, Job::Catalog);
+        drop(worker);
+        assert!(!mailbox.publish(1, Err("late".into())));
+        assert!(mailbox.next().is_none());
+    }
+
+    #[test]
+    fn pending_edit_error_survives_cancel_and_read_until_matching_take() {
+        let worker = Worker { mailbox: Arc::default(), thread: None };
+        let mailbox = &worker.mailbox;
+        // Start at the point where the worker has taken an admitted edit.
+        mailbox.slots.lock().unwrap().edit_pending = true;
+        worker.cancel();
+        assert!(!worker.request(2, Job::Catalog));
+        assert!(mailbox.publish(1, Err("commit uncertain".into())));
+        assert!(worker.take(2).is_none());
+        assert!(!worker.request(3, Job::Catalog));
+        assert!(matches!(worker.take(1), Some((1, Err(e))) if e == "commit uncertain"));
+        assert!(worker.request(4, Job::Catalog));
+    }
+
+    #[test]
+    fn factory_error_is_not_cached() {
+        let mut slot = None;
+        assert_eq!(open_or_retry(&mut slot, || Err("locked".into())).unwrap_err(), "locked");
+        assert_eq!(*open_or_retry(&mut slot, || Ok(7)).unwrap(), 7);
+        assert_eq!(*open_or_retry(&mut slot, || panic!("already open")).unwrap(), 7);
+    }
+}

@@ -1,0 +1,16 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <set name="sources">
+        <string>https://example.invalid/catalogue?a=1&amp;b=2</string>
+    </set>
+    <string name="lastTitle">слово</string>
+    <string name="lastLanguage">English</string>
+    <string name="lastDictionary">aliases-enwiktionary-20261001</string>
+    <string name="lastRecordKey">1&#9;word-1024</string>
+    <string name="lastContextDictionary">english-enwiktionary-20261001</string>
+    <string name="lastEdition">enwiktionary-20261001</string>
+    <long name="downloadId" value="4294967301" />
+    <long name="downloadBytes" value="-1" />
+    <string name="downloadUrl">https://example.invalid/dictionary</string>
+    <string name="downloadLabel">A &amp; B</string>
+</map>

@@ -1,0 +1,4 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <string name="state">{"history":[],"bookmarks":[{"key":"language\u0000English\u0000слово","title":"слово","language":"English","kind":"language","clue":"&lt;old&gt; &amp; literal \\u0000","savedAt":9007199254740993,"lastViewed":20,"views":7},{"key":"language\u0000English\u0000слово","title":"слово","language":"English","kind":"language","clue":"Second origin","savedAt":11,"lastViewed":21,"views":2,"dictionary":"raw","recordKey":"слово"}],"study":{"language\u0000English\u0000слово":{"right":2,"wrong":1,"last":42}},"settings":{"darkMode":"system","historyEnabled":false,"historyLimit":3,"quizLength":10,"randomPool":"bookmarks"}}</string>
+</map>

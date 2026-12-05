@@ -1,0 +1,19 @@
+[package]
+name = "wikidict-web-native-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+native-ui.workspace = true
+serde_json.workspace = true
+wikidict-native-ui.workspace = true
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+wasm-bindgen = "=0.2.106"
+js-sys = "=0.3.83"
+web-sys = { version = "=0.3.83", features = ["Element", "Event", "HtmlElement", "Node"] }
