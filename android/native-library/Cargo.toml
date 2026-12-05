@@ -18,3 +18,5 @@ wikidict-native-reader = { workspace = true, optional = true }
 reader-fixture = ["dep:wikidict-native-reader"]
 # Pre-publication indexing; requires the target's official ABI10 libdictffi.
 import-member-index = []
+# Use the public system libicu on Android API 31+. No host Unicode fallback.
+android-icu-fold = ["import-member-index"]

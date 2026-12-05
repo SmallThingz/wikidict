@@ -1,6 +1,7 @@
 //! Read and index a single, explicitly selected raw language member on its I/O worker.
 //! The result owns the *same* bytes that furnished the hash, extents and validated records.
 //! This module does not open a database, create a file, follow aliases or publish anything.
+mod fold;
 mod validator;
 #[cfg(test)]
 mod tests;
@@ -20,8 +21,22 @@ fn unsupported(reason: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, reason)
 }
 
-// Positions are within the immutable, <=1 MiB storage allocation (raw == logical).
-struct Extent { title: u32, end_title: u32, payload: u32, end_payload: u32 }
+// Adjacent end markers delimit the raw record and its optional changed search
+// key. The first marker ends the header; no per-word String/UTF-16 allocation.
+#[derive(Default)]
+struct End { raw: u32, folded: u32, title_len: u16, prefix_len: u16 }
+
+fn oom(e: std::collections::TryReserveError) -> io::Error {
+    io::Error::new(io::ErrorKind::OutOfMemory, e)
+}
+
+// Limit even the last growth step. Caps bound requested storage, not allocator
+// bookkeeping, transient realloc peaks or the native validator's own memory.
+fn grow(len: usize, capacity: usize, extra: usize, cap: usize) -> io::Result<Option<usize>> {
+    let need = len.checked_add(extra).filter(|&n| n <= cap)
+        .ok_or_else(|| unsupported("member exceeds index storage profile"))?;
+    Ok((need > capacity).then(|| need.max(capacity.saturating_mul(2)).max(8).min(cap) - len))
+}
 
 /// A proposed dictionary and word index, NOT a registered edition or evidence of a free slot.
 /// Before any commit the installer must check the supported legacy decoder profile,
@@ -31,7 +46,8 @@ struct Extent { title: u32, end_title: u32, payload: u32, end_payload: u32 }
 pub struct IndexedMember {
     bytes: Vec<u8>,
     row: Dictionary,
-    index: Vec<Extent>,
+    ends: Vec<End>,
+    folded: String,
 }
 
 /// Proposed legacy words tuple, in LibraryDatabase column order. For a language
@@ -50,14 +66,17 @@ impl IndexedMember {
     pub fn storage_bytes(&self) -> &[u8] { &self.bytes }
     pub fn proposed_dictionary(&self) -> &Dictionary { &self.row }
     pub fn words(&self) -> impl ExactSizeIterator<Item = WordRow<'_>> {
-        self.index.iter().map(|e| {
-            let title = std::str::from_utf8(&self.bytes[e.title as usize..e.end_title as usize])
-                .expect("immutable indexed ASCII title");
-            let normalized = if title.bytes().any(|b| b.is_ascii_uppercase()) {
-                Cow::Owned(title.to_ascii_lowercase())
-            } else { Cow::Borrowed(title) };
-            WordRow { dictionary: &self.row.id, title, normalized, payload: e.payload.into(),
-                length: e.end_payload - e.payload, record_key: title, source_kind: "language" }
+        self.ends.windows(2).map(|w| {
+            let (start, end) = (&w[0], &w[1]);
+            let i = start.raw as usize;
+            let title = std::str::from_utf8(&self.bytes[i..i + end.title_len as usize])
+                .expect("immutable indexed UTF-8 title");
+            let normalized = if start.folded == end.folded { title } else {
+                &self.folded[start.folded as usize..end.folded as usize]
+            };
+            let payload = start.raw + u32::from(end.prefix_len);
+            WordRow { dictionary: &self.row.id, title, normalized: Cow::Borrowed(normalized),
+                payload: payload.into(), length: end.raw - payload, record_key: title, source_kind: "language" }
         })
     }
 }
@@ -123,8 +142,10 @@ fn record_length(data: &[u8], pos: &mut usize) -> io::Result<usize> {
 /// Index only after the worker has explicit consent for this grant and exact provider
 /// display name. Recognizes a validated legacy release filename, otherwise a plain local
 /// .wikblb name is unscoped. Refuses malformed release-like names. The scope is a local acquisition label, not an origin signature.
-/// Supports raw WIKBLB08 language members with DPR2/3/H complete records and printable ASCII
-/// titles of at most 4096 bytes only. Caps are 1 MiB and 4096 rows per member, not whole-edition limits.
+/// Supports raw WIKBLB08 language members with complete DPR2/3/H records. Keys are at
+/// most 4096 original UTF-8 bytes; non-ASCII needs the Android API 31+ system ICU
+/// opt-in. C0/C1 controls and DEL are not admitted. No Unicode normalization.
+/// Per member: 1 MiB raw, 4096 records, 1 MiB of changed UTF-8 search keys.
 /// All-or-error; never use an indexed result to report install success.
 pub fn index_selected(input: File, display_name: &str) -> io::Result<IndexedMember> {
     if display_name.is_empty() || display_name.len() > 255 || display_name.contains(['/', '\\', '\0']) {
@@ -156,10 +177,14 @@ pub fn index_selected(input: File, display_name: &str) -> io::Result<IndexedMemb
         None => return Err(unsupported("unrecognized acquisition name; scope not inferred")),
     };
     let mut validator = validator::Validator::open()?;
-    let mut index = Vec::new();
+    let mut ends = Vec::new();
+    ends.try_reserve_exact(1).map_err(oom)?;
+    ends.push(End { raw: pos as u32, ..End::default() });
+    let mut folded = String::new();
+    let mut folder = fold::Folder::default();
     let mut previous: Option<&str> = None;
     while pos < bytes.len() {
-        if index.len() == MAX_WORDS { return Err(unsupported("member exceeds 4096 word profile")); }
+        if ends.len() - 1 == MAX_WORDS { return Err(unsupported("member exceeds 4096 word profile")); }
         let start = pos;
         let title = nul(&bytes, &mut pos)?;
         if title.len() > MAX_LOOKUP_TITLE {
@@ -168,10 +193,8 @@ pub fn index_selected(input: File, display_name: &str) -> io::Result<IndexedMemb
         if title.is_empty() || previous.is_some_and(|s| title <= s) {
             return Err(invalid("empty, duplicate or unsorted record title"));
         }
-        // Android uses UCharacter.foldCase(value,true). Neither Rust lowercase nor
-        // the renderer's search lowercase is equivalent for general Unicode.
-        if !title.is_ascii() { return Err(unsupported("non-ASCII titles need Android-compatible full case folding")); }
-        if title.bytes().any(|b| b.is_ascii_control()) { return Err(unsupported("non-printing ASCII title")); }
+        let ascii = title.is_ascii();
+        fold::check_title(title, ascii)?;
         let length = record_length(&bytes, &mut pos)?;
         let end = pos + length;
         let payload = &bytes[pos..end];
@@ -179,16 +202,20 @@ pub fn index_selected(input: File, display_name: &str) -> io::Result<IndexedMemb
             return Err(unsupported("unsupported presentation generation"));
         }
         validator.record(header, title, payload)?;
-        index.try_reserve(1).map_err(|e| io::Error::new(io::ErrorKind::OutOfMemory, e))?;
-        index.push(Extent { title: start as u32, end_title: (start + title.len()) as u32,
-            payload: pos as u32, end_payload: end as u32 });
+        folder.append(&mut folded, title, ascii)?;
+        if let Some(extra) = grow(ends.len(), ends.capacity(), 1, MAX_WORDS + 1)? {
+            ends.try_reserve_exact(extra).map_err(oom)?;
+        }
+        // At most 1 MiB offsets, 4096 bytes of title + NUL + 3 length bytes.
+        ends.push(End { raw: end as u32, folded: folded.len() as u32,
+            title_len: title.len() as u16, prefix_len: (pos - start) as u16 });
         previous = Some(title);
         pos = end;
     }
-    if index.is_empty() { return Err(invalid("language dictionary has no entries")); }
+    if ends.len() == 1 { return Err(invalid("language dictionary has no entries")); }
     let hash = format!("{:x}", Sha256::digest(&bytes));
     let id = if edition.is_empty() { hash } else { format!("{hash}-{edition}") };
     let row = Dictionary { id, language: heading.into(), code: code.into(), kind: "language".into(),
-        count: index.len() as u64, bytes: bytes.len() as u64, edition: edition.into() };
-    Ok(IndexedMember { bytes, row, index })
+        count: (ends.len() - 1) as u64, bytes: bytes.len() as u64, edition: edition.into() };
+    Ok(IndexedMember { bytes, row, ends, folded })
 }
