@@ -6,6 +6,9 @@
 //! Hold the result until after the reader closes (Zig places indexes beside blobs).
 #![cfg(any(target_os = "android", target_os = "linux"))]
 
+#[cfg(feature = "import-member-index")]
+pub mod import_member;
+
 mod inventory;
 mod layout;
 mod payload;
