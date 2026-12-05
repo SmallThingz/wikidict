@@ -4005,6 +4005,25 @@ fn languageCodes(registry: *const language_registry.Registry, namespaces: ?*cons
         .manx_polish_place_namespace = if (registry.manx_polish_place_namespace != null and
             !registry.isLanguageBoundary("Polynnish") and registry.sourceBannerLiteralCodeNameCompatible("pl", "Polynnish"))
             registry.manx_polish_place_namespace else null,
+        .manx_polish_noun_owner_fn = if (registry.manx_polish_place_namespace != null) struct {
+            fn compatible(raw: ?*const anyopaque) bool {
+                const current: *const language_registry.Registry = @ptrCast(@alignCast(raw orelse return false));
+                if (current.isLanguageBoundary("pl") or current.isLanguageBoundary("=pl=") or
+                    current.isLanguageBoundary("Polynnish")) return false;
+                // A registered code is an exact key, even when a different folded label exists.
+                const owner_code = current.code("pl") orelse return false;
+                if (!current.codes.contains("pl") or !std.mem.eql(u8, owner_code, "pl")) return false;
+                if (current.local_aliases.get("pl")) |candidate| {
+                    const local_owner = candidate orelse return false;
+                    if (!std.mem.eql(u8, local_owner, "pl")) return false;
+                }
+                if (current.reviewed_aliases.get("pl")) |reviewed| {
+                    if (!std.mem.eql(u8, reviewed, "pl")) return false;
+                }
+                return current.sourceBannerLiteralCodeNameCompatible("pl", "=pl=") and
+                    current.sourceBannerLiteralCodeNameCompatible("pl", "Polynnish");
+            }
+        }.compatible else null,
         .manx_symbol_namespace = if (registry.manx_symbol_namespace != null and
             !registry.isLanguageBoundary("mul") and !registry.isLanguageBoundary("=mul=") and !registry.isLanguageBoundary("Eddyrashoonagh") and
             registry.sourceBannerLiteralCodeNameCompatible("mul", "=mul=") and registry.sourceBannerLiteralCodeNameCompatible("mul", "Eddyrashoonagh"))
@@ -83470,6 +83489,519 @@ test "dated Manx English regular plural extension preserves six mixed noun verb 
         selected += 1;
     }
     try std.testing.expectEqual(@as(usize, 6), selected);
+}
+
+const ManxPolishMiastoControls = struct {
+    const E = ManxCornishAdjectiveTest;
+    const P = ManxRegionalPluralTest.P;
+    const F = ManxRegionalPluralTest.F;
+    const base = "testdata/gv-polish-miasto/";
+    const title = "miasto";
+    const raw = @embedFile(base ++ "miasto.wikitext");
+    const sealed = @embedFile(base ++ "miasto.pl.dpr5");
+    const expanded = "__NOEDITSECTION__[[Category:Polynnish]]\n==Polynnish==\n" ++
+        "__NOEDITSECTION__\n===Ennymockle===\n'''miasto''' ''n'' (''ylrey'': '''[[miasta]]''')\n" ++
+        "# [[balley]], [[ard-valley]]";
+
+    fn load(a: std.mem.Allocator, ns: *const namespace_registry.Registry, rows: []const F.Row) !language_registry.Registry {
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+        try F.install(a, root, rows);
+        return loadLanguageRegistry(std.testing.io, a, root, ns);
+    }
+
+    fn compile(a: std.mem.Allocator, codes: P.B.LanguageCodes, source: []const u8, reply: E.Reply) !P.B.PreparedPage {
+        return P.compilePage(a, codes, title, source, reply.bytes, null, null, reply.metadata);
+    }
+
+    fn withhold(codes: P.B.LanguageCodes, role: ManxVerbRole) P.B.LanguageCodes {
+        var result = codes;
+        result.manx_verb_roles &= ~role.bit();
+        return result;
+    }
+
+    fn requireBaseline(page: P.B.PreparedPage) !void {
+        try std.testing.expectEqual(@as(usize, 1), page.records.items.len);
+        const record = page.records.items[0];
+        try std.testing.expectEqualStrings(title, record.title);
+        try std.testing.expectEqualStrings("pl", record.language_code);
+        try std.testing.expectEqualStrings("Polish", record.key);
+        try std.testing.expectEqual(.language, record.kind);
+        try std.testing.expectEqualSlices(u8, sealed, record.payload);
+    }
+
+    fn unchanged(a: std.mem.Allocator, codes: P.B.LanguageCodes, source: []const u8, reply: E.Reply) !void {
+        try roleOff(a, codes, title, source, reply, null);
+    }
+
+    const roles = [_]ManxVerbRole{ .n, .noun, .pn, .p };
+
+    fn issuedAuthority(ns: *const namespace_registry.Registry, codes: P.B.LanguageCodes) !void {
+        try std.testing.expectEqual(ns.source_sha256, codes.manx_polish_place_namespace.?);
+        try std.testing.expectEqual(ns.source_sha256, codes.manx_verb_namespace.?);
+        for (roles) |role| try std.testing.expect(role.allows(codes.manx_verb_roles));
+    }
+
+    fn reservedOwner(registry: *const language_registry.Registry) !void {
+        try std.testing.expect(registry.codes.contains("pl"));
+        const owner = registry.resolve("pl") orelse return error.MissingReservedPolishCode;
+        try std.testing.expectEqualStrings("pl", owner.code);
+        try std.testing.expectEqualStrings("Polish", owner.heading);
+        for ([_][]const u8{ "pl", "=pl=", "Polynnish" }) |name|
+            try std.testing.expect(!registry.isLanguageBoundary(name));
+    }
+
+    fn roleOff(a: std.mem.Allocator, codes: P.B.LanguageCodes, page_title: []const u8,
+        source: []const u8, reply: E.Reply, frozen: ?[]const u8) !void
+    {
+        const reference = try P.compilePage(a, withhold(codes, .n), page_title, source, reply.bytes, null, null, reply.metadata);
+        const candidate = try P.compilePage(a, codes, page_title, source, reply.bytes, null, null, reply.metadata);
+        try pageMetadata(reference, candidate);
+        try std.testing.expectEqualDeep(reference.records.items, candidate.records.items);
+        if (frozen) |sealed_wire| {
+            for ([_]P.B.PreparedPage{ reference, candidate }) |page| {
+                try std.testing.expectEqual(@as(usize, 1), page.records.items.len);
+                const record = page.records.items[0];
+                try std.testing.expectEqual(.language, record.kind);
+                try std.testing.expectEqualStrings(page_title, record.title);
+                try std.testing.expectEqualStrings("pl", record.language_code);
+                try std.testing.expectEqualStrings("Polish", record.key);
+                try std.testing.expectEqualSlices(u8, sealed_wire, record.payload);
+                const stored = try P.stored(a, record);
+                try std.testing.expectEqual(@as(usize, 0), stored.entry.organization.lexemes.len);
+                try std.testing.expectEqualSlices(usize, &.{ 0, 1 }, stored.entry.organization.other_sections);
+                try std.testing.expectEqual(@as(usize, 2), stored.entry.sections.len);
+                try std.testing.expectEqualStrings("Polynnish", stored.entry.sections[0].title);
+                try std.testing.expectEqualStrings("Ennymockle", stored.entry.sections[1].title);
+            }
+        }
+    }
+
+    fn callbackRefusals(a: std.mem.Allocator, registry: *language_registry.Registry,
+        ns: *const namespace_registry.Registry, codes: P.B.LanguageCodes, page_title: []const u8,
+        source: []const u8, reply: E.Reply, frozen: []const u8) !void
+    {
+        // codes was issued before these registry mutations. Preserve every namespace and role.
+        try issuedAuthority(ns, codes);
+        try reservedOwner(registry);
+        const compatible = codes.manx_polish_noun_owner_fn orelse return error.MissingPolishOwnerCallback;
+        try std.testing.expect(compatible(codes.ctx));
+        const snapshot = registry.source_snapshot_sha256;
+        var no_callback = codes;
+        no_callback.manx_polish_noun_owner_fn = null;
+        try issuedAuthority(ns, no_callback);
+        try roleOff(a, no_callback, page_title, source, reply, frozen);
+        for ([_]?[]const u8{ "cy", null }) |value| {
+            try std.testing.expect(compatible(codes.ctx));
+            const saved = registry.local_aliases.get("pl");
+            try registry.local_aliases.put(registry.arena.allocator(), "pl", value);
+            defer {
+                if (saved) |prior| registry.local_aliases.put(registry.arena.allocator(), "pl", prior) catch unreachable
+                else _ = registry.local_aliases.remove("pl");
+            }
+            try std.testing.expect(registry.local_aliases.contains("pl"));
+            try std.testing.expectEqualDeep(value, registry.local_aliases.get("pl").?);
+            try std.testing.expectEqualDeep(snapshot, registry.source_snapshot_sha256);
+            try issuedAuthority(ns, codes);
+            try reservedOwner(registry);
+            try std.testing.expect(!compatible(codes.ctx));
+            try roleOff(a, codes, page_title, source, reply, frozen);
+        }
+        try std.testing.expect(compatible(codes.ctx));
+        {
+            const saved = registry.reviewed_aliases.get("pl");
+            try registry.reviewed_aliases.put(registry.arena.allocator(), "pl", "cy");
+            defer {
+                if (saved) |prior| registry.reviewed_aliases.put(registry.arena.allocator(), "pl", prior) catch unreachable
+                else _ = registry.reviewed_aliases.remove("pl");
+            }
+            try std.testing.expectEqualStrings("cy", registry.reviewed_aliases.get("pl").?);
+            try std.testing.expectEqualDeep(snapshot, registry.source_snapshot_sha256);
+            try issuedAuthority(ns, codes);
+            try reservedOwner(registry);
+            try std.testing.expect(!compatible(codes.ctx));
+            try roleOff(a, codes, page_title, source, reply, frozen);
+        }
+        try std.testing.expect(compatible(codes.ctx));
+    }
+
+    fn linkedActions(spans: []const P.T.Span, targets: []const []const u8) !void {
+        var index: usize = 0;
+        for (spans) |span| {
+            if (span.kind != .link) continue;
+            try std.testing.expect(index < targets.len);
+            try std.testing.expectEqualStrings(targets[index], span.text);
+            try std.testing.expectEqualStrings(targets[index], span.target);
+            index += 1;
+        }
+        try std.testing.expectEqual(targets.len, index);
+    }
+
+    fn pageMetadata(left: P.B.PreparedPage, right: P.B.PreparedPage) !void {
+        P.requireFields(P.B.PreparedPage, &.{ "records", "stats", "fallbacks", "ns", "title", "extra_reasons", "alias" });
+        try std.testing.expectEqualDeep(left.stats, right.stats);
+        try std.testing.expectEqualDeep(left.fallbacks, right.fallbacks);
+        try std.testing.expectEqualDeep(left.ns, right.ns);
+        try std.testing.expectEqualStrings(left.title, right.title);
+        try std.testing.expectEqualDeep(left.extra_reasons, right.extra_reasons);
+        try std.testing.expectEqual(left.alias, right.alias);
+        try std.testing.expectEqual(left.records.items.len, right.records.items.len);
+    }
+
+    fn recordMetadata(left: P.B.PreparedPage.Record, right: P.B.PreparedPage.Record) !void {
+        P.requireFields(P.B.PreparedPage.Record, &.{ "kind", "key", "title", "payload", "stats_before", "language_code" });
+        try std.testing.expectEqual(left.kind, right.kind);
+        try std.testing.expectEqualStrings(left.key, right.key);
+        try std.testing.expectEqualStrings(left.title, right.title);
+        try std.testing.expectEqualStrings(left.language_code, right.language_code);
+        try std.testing.expectEqualDeep(left.stats_before, right.stats_before);
+    }
+
+    fn organization(a: std.mem.Allocator, old: P.B.PreparedPage.Record, new: P.B.PreparedPage.Record,
+        plural: []const u8, glosses: []const []const u8) !void
+    {
+        try recordMetadata(old, new);
+        var expected = try P.stored(a, old);
+        try std.testing.expectEqual(@as(usize, 0), expected.entry.organization.lexemes.len);
+        try std.testing.expectEqualSlices(usize, &.{ 0, 1 }, expected.entry.organization.other_sections);
+        try std.testing.expectEqual(@as(usize, 2), expected.entry.sections.len);
+        const owner = expected.entry.sections[0];
+        try std.testing.expectEqual(@as(u8, 2), owner.level);
+        try std.testing.expectEqualStrings("Polynnish", owner.title);
+        const noun = expected.entry.sections[1];
+        try std.testing.expectEqual(@as(u8, 3), noun.level);
+        try std.testing.expectEqualStrings("Ennymockle", noun.title);
+        try std.testing.expectEqual(@as(usize, 2), noun.blocks.len);
+        try std.testing.expectEqual(.paragraph, noun.blocks[0].kind);
+        try linkedActions(noun.blocks[0].spans, &.{plural});
+        try std.testing.expectEqual(.definition, noun.blocks[1].kind);
+        try std.testing.expectEqual(glosses.len * 2 - 1, noun.blocks[1].spans.len);
+        try linkedActions(noun.blocks[1].spans, glosses);
+        expected.entry.organization = .{
+            .lexemes = &.{.{
+                .language = "Polish", .kind = "Noun", .section = 1,
+                .introduction = &.{0}, .definitions = &.{.{ .block = 1 }},
+            }},
+            .other_sections = &.{0},
+        };
+        try std.testing.expectEqualSlices(u8, try P.C.encodeAlloc(a, expected), new.payload);
+    }
+};
+
+test "normal Manx Polish miasto preserves the sealed neuter noun and both gloss links" {
+    const T = ManxPolishMiastoControls;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const rows = try std.json.parseFromSliceLeaky([]T.F.Row, a, @embedFile(T.base ++ "providers.json"), .{});
+    try std.testing.expectEqual(@as(usize, 6), rows.len);
+    const provider_names = [_][]const u8{ "=pl=", "pl", "n", "-noun-", "pn", "p" };
+    for (provider_names, rows) |expected, row| try std.testing.expectEqualStrings(expected, row.name);
+
+    var ns = try namespace_registry.Registry.init(a, T.F.ns_source);
+    defer ns.deinit();
+    try ns.attachInterwikiMap(@embedFile("testdata/gv-regional-plurals/interwiki-map.tsv"));
+    var switches = try namespace_registry.behavior_switches.Registry.init(a, T.F.switches, ns.wiki,
+        ns.dump_date, ns.content_language, ns.source_sha256);
+    defer switches.deinit();
+    var registry = try T.load(a, &ns, rows);
+    defer registry.deinit();
+    var codes = languageCodes(&registry, &ns);
+    codes.behavior_switches = &switches;
+    try std.testing.expectEqual(ns.source_sha256, codes.manx_polish_place_namespace.?);
+    try std.testing.expectEqual(ns.source_sha256, codes.manx_verb_namespace.?);
+    for ([_]ManxVerbRole{ .n, .noun, .pn, .p }) |role| {
+        try std.testing.expect(role.allows(codes.manx_verb_roles));
+    }
+    const compatible = codes.manx_polish_noun_owner_fn orelse return error.MissingPolishOwnerCallback;
+    try std.testing.expect(compatible(codes.ctx));
+
+    const reply = try T.E.expand(a, &ns, rows, T.title, T.raw);
+    try std.testing.expectEqualStrings(T.expanded, reply.bytes);
+    for (reply.seen) |seen| try std.testing.expect(seen);
+    if (reply.metadata) |content| {
+        var phase = try @import("missing_dependency").decode(a, content, reply.bytes, "");
+        defer phase.deinit();
+        try std.testing.expectEqual(@as(usize, 0), phase.occurrences().len);
+    }
+    const before = try T.compile(a, T.withhold(codes, .n), T.raw, reply);
+    const after = try T.compile(a, codes, T.raw, reply);
+    try T.requireBaseline(before);
+    try T.pageMetadata(before, after);
+    try T.organization(a, before.records.items[0], after.records.items[0], "miasta", &.{ "balley", "ard-valley" });
+    try T.callbackRefusals(a, &registry, &ns, codes, T.title, T.raw, reply, T.sealed);
+    for ([_]ManxVerbRole{ .noun, .pn, .p }) |role| {
+        try T.requireBaseline(try T.compile(a, T.withhold(codes, role), T.raw, reply));
+    }
+    var no_polish_namespace = codes;
+    no_polish_namespace.manx_polish_place_namespace = null;
+    try T.requireBaseline(try T.compile(a, no_polish_namespace, T.raw, reply));
+    var stale_namespace = codes;
+    stale_namespace.manx_polish_place_namespace.?[0] ^= 1;
+    try T.requireBaseline(try T.compile(a, stale_namespace, T.raw, reply));
+
+    var stale_roles = codes;
+    stale_roles.manx_verb_namespace.?[0] ^= 1;
+    try T.requireBaseline(try T.compile(a, stale_roles, T.raw, reply));
+    try T.requireBaseline(try T.compile(a, ManxRegionalPluralTest.prior(codes), T.raw, reply));
+
+    // Physical omissions and stale identities exercise all six installed provider rows.
+    for (0..rows.len) |target| {
+        for ([_]bool{ false, true }) |stale_provider| {
+            const selected = try a.dupe(T.F.Row, rows);
+            var available: []const T.F.Row = selected[0 .. selected.len - 1];
+            if (stale_provider) {
+                try T.E.identity(a, &selected[target], 5);
+                available = selected;
+            } else {
+                std.mem.copyForwards(T.F.Row, selected[target .. selected.len - 1], rows[target + 1 ..]);
+            }
+            var partial = try T.load(a, &ns, available);
+            defer partial.deinit();
+            var unproved = languageCodes(&partial, &ns);
+            unproved.behavior_switches = &switches;
+            try std.testing.expectEqual(ns.source_sha256, unproved.manx_verb_namespace.?);
+            if (target >= 2) {
+                try std.testing.expectEqual(ns.source_sha256, unproved.manx_polish_place_namespace.?);
+                for (T.roles, 0..) |role, index| {
+                    try std.testing.expectEqual(index != target - 2, role.allows(unproved.manx_verb_roles));
+                }
+                const current = unproved.manx_polish_noun_owner_fn orelse return error.MissingPolishOwnerCallback;
+                try std.testing.expect(current(unproved.ctx));
+            } else {
+                try std.testing.expect(unproved.manx_polish_place_namespace == null);
+                try std.testing.expect(unproved.manx_polish_noun_owner_fn == null);
+                for (T.roles) |role| try std.testing.expect(role.allows(unproved.manx_verb_roles));
+            }
+            // A stale identity keeps every provider body and ordinary returned byte intact.
+            const same = if (stale_provider) try T.E.expand(a, &ns, available, T.title, T.raw) else reply;
+            if (stale_provider) try std.testing.expectEqualStrings(reply.bytes, same.bytes);
+            try T.roleOff(a, unproved, T.title, T.raw, same, if (target >= 2) T.sealed else null);
+        }
+    }
+
+    // Literal italic n produces the same text but does not carry the consumed template.
+    const literal = try std.mem.replaceOwned(u8, a, T.raw, "{{n}}", "''n''");
+    const literal_reply = try T.E.expand(a, &ns, rows, T.title, literal);
+    try std.testing.expectEqualStrings(reply.bytes, literal_reply.bytes);
+    try T.unchanged(a, codes, literal, literal_reply);
+    const piped = try std.mem.replaceOwned(u8, a, T.raw, "[[miasta]]", "[[miasta|miasta]]");
+    try T.unchanged(a, codes, piped, try T.E.expand(a, &ns, rows, T.title, piped));
+    const trailing = try std.mem.concat(a, u8, &.{ T.raw, "\n# [[extra]]" });
+    try T.unchanged(a, codes, trailing, try T.E.expand(a, &ns, rows, T.title, trailing));
+
+    const borrowed = try std.mem.replaceOwned(u8, a, T.raw, "[[ard-valley]]", "[[other]]");
+    const borrowed_reply = try T.E.expand(a, &ns, rows, T.title, borrowed);
+    try std.testing.expect(!std.mem.eql(u8, reply.bytes, borrowed_reply.bytes));
+    try T.unchanged(a, codes, T.raw, borrowed_reply);
+
+    const Missing = @import("missing_dependency");
+    var tainted = reply;
+    const final_link = "[[ard-valley]]";
+    const link_start = std.mem.indexOf(u8, reply.bytes, final_link) orelse return error.MissingPolishGlossLink;
+    tainted.metadata = try Missing.encode(a, .{
+        .bytes = reply.bytes,
+        .ranges = &.{.{
+            .start = @intCast(link_start), .end = @intCast(link_start + final_link.len), .occurrence = 1,
+        }},
+    }, .{ .bytes = "" }, &.{.{ .id = 1, .title = "Clowan:absent" }});
+    try T.unchanged(a, codes, T.raw, tainted);
+
+    // The issued code and its Polish owner survive a distinct folded alias.
+    {
+        try std.testing.expect(!registry.local_aliases.contains("PL"));
+        try registry.addLocalAlias("PL", "cy");
+        defer _ = registry.local_aliases.remove("PL");
+        try std.testing.expect(!registry.sourceBannerLiteralCodeNameCompatible("pl", "pl"));
+        try std.testing.expect(compatible(codes.ctx));
+        const retained = try T.compile(a, codes, T.raw, reply);
+        try T.pageMetadata(after, retained);
+        try std.testing.expectEqualDeep(after.records.items, retained.records.items);
+    }
+
+    // These boundaries arrive after languageCodes issued the dated authority.
+    const Boundary = struct { spelling: []const u8, directive: ?[]const u8 };
+    for ([_]Boundary{
+        .{ .spelling = "pl", .directive = "# local-language-boundary\tpl\n" },
+        .{ .spelling = "Polynnish", .directive = "# local-language-boundary\tPolynnish\n" },
+        .{ .spelling = "=pl=", .directive = null },
+    }) |boundary| {
+        try std.testing.expect(!registry.isLanguageBoundary(boundary.spelling));
+        if (boundary.directive) |directive| {
+            const snapshot = registry.source_snapshot_sha256;
+            try registry.addTsv(directive);
+            // Isolate the new boundary from addTsv's snapshot invalidation.
+            registry.source_snapshot_sha256 = snapshot;
+        } else {
+            // TSV rejects equals signs. Exercise this defensive branch in memory.
+            try registry.language_boundaries.put(registry.arena.allocator(), boundary.spelling, {});
+        }
+        defer _ = registry.language_boundaries.remove(boundary.spelling);
+        try std.testing.expect(registry.isLanguageBoundary(boundary.spelling));
+        for ([_][]const u8{ "pl", "=pl=", "Polynnish" }) |spelling| {
+            try std.testing.expect(registry.sourceBannerLiteralCodeNameCompatible("pl", spelling));
+        }
+        const reserved = registry.resolve("pl") orelse return error.MissingReservedPolishCode;
+        try std.testing.expectEqualStrings("pl", reserved.code);
+        try std.testing.expectEqualStrings("Polish", reserved.heading);
+        try std.testing.expectEqual(ns.source_sha256, codes.manx_polish_place_namespace.?);
+        for ([_]ManxVerbRole{ .n, .noun, .pn, .p }) |role| {
+            try std.testing.expect(role.allows(codes.manx_verb_roles));
+        }
+        try std.testing.expect(!compatible(codes.ctx));
+        const role_off = try T.compile(a, T.withhold(codes, .n), T.raw, reply);
+        const refused = try T.compile(a, codes, T.raw, reply);
+        try T.requireBaseline(role_off);
+        try T.pageMetadata(role_off, refused);
+        try std.testing.expectEqualDeep(role_off.records.items, refused.records.items);
+    }
+
+    // The stored capability is still live in codes when the current registry vetoes the label.
+    try registry.addLocalAlias("POLYNNISH", "cy");
+    try std.testing.expect(!compatible(codes.ctx));
+    try std.testing.expectEqual(ns.source_sha256, codes.manx_polish_place_namespace.?);
+    try std.testing.expect(ManxVerbRole.n.allows(codes.manx_verb_roles));
+    try T.unchanged(a, codes, T.raw, reply);
+}
+
+const ManxPolishDrzewoControls = struct {
+    const M = ManxPolishMiastoControls;
+    const E = M.E;
+    const F = M.F;
+    const P = M.P;
+    const title = "drzewo";
+    const raw = @embedFile("testdata/gv-polish-drzewo/drzewo.wikitext");
+    const sealed = @embedFile("testdata/gv-polish-drzewo/drzewo.pl.dpr5");
+    const banner = "__NOEDITSECTION__[[Category:Polynnish]]\n";
+    const local = "==Polynnish==\n__NOEDITSECTION__\n===Ennymockle===\n'''drzewo''' ''n'' (''ylrey'': '''[[drzewa]]''')\n# [[billey]]";
+    const roles = [_]ManxVerbRole{ .noun, .pn, .n, .p };
+
+    fn compile(a: std.mem.Allocator, codes: P.B.LanguageCodes, source: []const u8, reply: E.Reply) !P.B.PreparedPage {
+        return P.compilePage(a, codes, title, source, reply.bytes, null, null, reply.metadata);
+    }
+
+    fn baseline(page: P.B.PreparedPage) !P.B.PreparedPage.Record {
+        try std.testing.expectEqual(@as(usize, 1), page.records.items.len);
+        const record = page.records.items[0];
+        try std.testing.expectEqual(.language, record.kind);
+        try std.testing.expectEqualStrings(title, record.title);
+        try std.testing.expectEqualStrings("pl", record.language_code);
+        try std.testing.expectEqualStrings("Polish", record.key);
+        try std.testing.expectEqualSlices(u8, sealed, record.payload);
+        return record;
+    }
+
+    fn unchanged(a: std.mem.Allocator, codes: P.B.LanguageCodes, source: []const u8, reply: E.Reply) !void {
+        try M.roleOff(a, codes, title, source, reply, null);
+    }
+};
+
+test "normal Manx Polish drzewo PreparedPage adds only the noun index for its sealed billey gloss" {
+    const T = ManxPolishDrzewoControls;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const rows = try std.json.parseFromSliceLeaky([]T.F.Row, a, @embedFile(T.M.base ++ "providers.json"), .{});
+    const providers = [_][]const u8{ "=pl=", "pl", "n", "-noun-", "pn", "p" };
+    try std.testing.expectEqual(providers.len, rows.len);
+    for (providers, rows) |name, row| try std.testing.expectEqualStrings(name, row.name);
+
+    var ns = try namespace_registry.Registry.init(a, T.F.ns_source);
+    defer ns.deinit();
+    try ns.attachInterwikiMap(@embedFile("testdata/gv-regional-plurals/interwiki-map.tsv"));
+    var switches = try namespace_registry.behavior_switches.Registry.init(a, T.F.switches, ns.wiki, ns.dump_date,
+        ns.content_language, ns.source_sha256);
+    defer switches.deinit();
+    var registry = try T.M.load(a, &ns, rows);
+    defer registry.deinit();
+    var codes = languageCodes(&registry, &ns);
+    codes.behavior_switches = &switches;
+    try std.testing.expectEqual(ns.source_sha256, codes.manx_polish_place_namespace.?);
+    try std.testing.expectEqual(ns.source_sha256, codes.manx_verb_namespace.?);
+    for (T.roles) |role| try std.testing.expect(role.allows(codes.manx_verb_roles));
+
+    const reply = try T.E.expand(a, &ns, rows, T.title, T.raw);
+    try std.testing.expectEqualStrings(T.banner ++ T.local, reply.bytes);
+    for (reply.seen) |seen| try std.testing.expect(seen);
+    if (reply.metadata) |data| {
+        var missing = try @import("missing_dependency").decode(a, data, reply.bytes, "");
+        defer missing.deinit();
+        try std.testing.expectEqual(@as(usize, 0), missing.occurrences().len);
+    }
+    const before = try T.compile(a, T.M.withhold(codes, .n), T.raw, reply);
+    const after = try T.compile(a, codes, T.raw, reply);
+    const old = try T.baseline(before);
+    try T.M.pageMetadata(before, after);
+    const new = after.records.items[0];
+    try T.M.organization(a, old, new, "drzewa", &.{"billey"});
+    try T.M.callbackRefusals(a, &registry, &ns, codes, T.title, T.raw, reply, T.sealed);
+
+    for (T.roles) |role| _ = try T.baseline(try T.compile(a, T.M.withhold(codes, role), T.raw, reply));
+    var stale = codes;
+    stale.manx_polish_place_namespace.?[0] ^= 1;
+    _ = try T.baseline(try T.compile(a, stale, T.raw, reply));
+    // Physical omissions and stale identities exercise all six installed provider rows.
+    for (0..rows.len) |target| {
+        for ([_]bool{ false, true }) |stale_provider| {
+            const selected = try a.dupe(T.F.Row, rows);
+            var available: []const T.F.Row = selected[0 .. selected.len - 1];
+            if (stale_provider) {
+                try T.E.identity(a, &selected[target], 5);
+                available = selected;
+            } else {
+                std.mem.copyForwards(T.F.Row, selected[target .. selected.len - 1], rows[target + 1 ..]);
+            }
+            var partial = try T.M.load(a, &ns, available);
+            defer partial.deinit();
+            var unproved = languageCodes(&partial, &ns);
+            unproved.behavior_switches = &switches;
+            try std.testing.expectEqual(ns.source_sha256, unproved.manx_verb_namespace.?);
+            if (target >= 2) {
+                try std.testing.expectEqual(ns.source_sha256, unproved.manx_polish_place_namespace.?);
+                for (T.M.roles, 0..) |role, index| {
+                    try std.testing.expectEqual(index != target - 2, role.allows(unproved.manx_verb_roles));
+                }
+                const current = unproved.manx_polish_noun_owner_fn orelse return error.MissingPolishOwnerCallback;
+                try std.testing.expect(current(unproved.ctx));
+            } else {
+                try std.testing.expect(unproved.manx_polish_place_namespace == null);
+                try std.testing.expect(unproved.manx_polish_noun_owner_fn == null);
+                for (T.M.roles) |role| try std.testing.expect(role.allows(unproved.manx_verb_roles));
+            }
+            // A stale identity keeps every provider body and ordinary returned byte intact.
+            const same = if (stale_provider) try T.E.expand(a, &ns, available, T.title, T.raw) else reply;
+            if (stale_provider) try std.testing.expectEqualStrings(reply.bytes, same.bytes);
+            try T.M.roleOff(a, unproved, T.title, T.raw, same, if (target >= 2) T.sealed else null);
+        }
+    }
+
+    for ([_][2][]const u8{
+        .{ "{{n}}", "''n''" },
+        .{ "[[drzewa]]", "[[drzewa|drzewa]]" },
+        .{ "[[billey]]", "[[billey|billey]]" },
+        .{ "[[billey]]", "[[billey]]\n# [[other]]" },
+    }) |edit| {
+        const changed = try std.mem.replaceOwned(u8, a, T.raw, edit[0], edit[1]);
+        try T.unchanged(a, codes, changed, try T.E.expand(a, &ns, rows, T.title, changed));
+    }
+    const borrowed = try std.mem.replaceOwned(u8, a, T.raw, "[[billey]]", "[[balley]]");
+    try T.unchanged(a, codes, T.raw, try T.E.expand(a, &ns, rows, T.title, borrowed));
+
+    var tainted = reply;
+    const gloss = "[[billey]]";
+    const start = std.mem.indexOf(u8, reply.bytes, gloss) orelse return error.MissingPolishDrzewoGloss;
+    tainted.metadata = try @import("missing_dependency").encode(a, .{
+        .bytes = reply.bytes,
+        .ranges = &.{.{ .start = @intCast(start), .end = @intCast(start + gloss.len), .occurrence = 1 }},
+    }, .{ .bytes = "" }, &.{.{ .id = 1, .title = "Clowan:absent" }});
+    try T.unchanged(a, codes, T.raw, tainted);
+
+    const compatible = codes.manx_polish_noun_owner_fn orelse return error.MissingPolishOwnerCallback;
+    try std.testing.expect(compatible(codes.ctx));
+    try registry.addLocalAlias("POLYNNISH", "cy");
+    try std.testing.expect(!compatible(codes.ctx));
+    try T.unchanged(a, codes, T.raw, reply);
 }
 
 const ManxRegionalPluralTest = struct {
