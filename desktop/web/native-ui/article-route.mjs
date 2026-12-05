@@ -1,18 +1,5 @@
 import {mountDecodedEntry} from './entry.mjs';
-
-let bindings;
-
-// This module is injected into the app bundle. Don't resolve against the document
-// base, the worker, or a source-tree path; both deployed assets are beside app.js.
-function loadBindings(origin) {
-  const glue = new URL('./native-article/wikidict_web_native_ui.js', import.meta.url);
-  if (glue.origin === 'null' || glue.origin !== origin) throw Error('Expected same-origin native article bindings.');
-  return bindings ??= (async () => {
-    const wasm = await import(glue.href);
-    await wasm.default({module_or_path: new URL('wikidict_web_native_ui_bg.wasm', glue)});
-    return wasm;
-  })().catch(error => { bindings = undefined; throw error; });
-}
+import {loadBindings} from './bindings.mjs';
 
 // A fresh owner per application (or test); only the local bindings load is shared.
 export function createArticleRoute(load = loadBindings) {

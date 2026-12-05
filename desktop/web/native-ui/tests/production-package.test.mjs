@@ -24,7 +24,7 @@ test('production package selects exactly one article route and refuses a reachab
     if (name.endsWith('.js') || ['build.mjs', 'index.html', 'style.css', 'reader.ttf', 'Newsreader-OFL.txt', 'package.json'].includes(name))
       await copyFile(join(web, name), join(src, name));
   }
-  for (const name of ['article-route.mjs', 'entry.mjs'])
+  for (const name of ['article-route.mjs', 'entry.mjs', 'dock.mjs', 'bindings.mjs', 'dock.css'])
     await copyFile(join(web, 'native-ui', name), join(src, 'native-ui', name));
   for (const name of ['volumeUp.svg', 'NOTICE.txt'])
     await copyFile(resolve(web, '../..', phonos, name), join(root, phonos, name));
@@ -48,6 +48,12 @@ test('production package selects exactly one article route and refuses a reachab
   const loader = './native-article/' + pair[0], legacy = 'Unsupported inline destination layout';
   assert.ok(legacyApp.includes(legacy) && !legacyApp.includes(loader));
   assert.ok(nativeApp.includes(loader) && !nativeApp.includes(legacy));
+  const stockHtml=await readFile(join(stock,'index.html'),'utf8');
+  assert.equal(stockHtml,await readFile(join(web,'index.html'),'utf8'));
+  assert.equal((stockHtml.match(/<button data-page=/g)||[]).length,5);
+  const nativeHtml=await readFile(join(native,'index.html'),'utf8');
+  assert.doesNotMatch(nativeHtml,/data-page=/);
+  assert.match(nativeHtml,/<nav id="dock"[^>]*data-native-dock="pending"><\/nav>/);
   assert.ok(!(await readdir(stock)).includes('native-article'));
   assert.deepEqual(await readFile(join(stock, 'import-worker.js')), await readFile(join(native, 'import-worker.js')));
   assert.deepEqual((await readdir(join(native, 'native-article'))).sort(), pair);
