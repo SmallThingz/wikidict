@@ -107,7 +107,8 @@ impl Article {
         }
         self.push(text, RowKind::Text, style, level)
     }
-    pub(super) fn project(&mut self, entry: &Value) -> Result<()> {
+    pub(super) fn project(&mut self, entry: &Value,
+        mut section_rows: Option<&mut SectionRows<'_>>) -> Result<()> {
         let title = required(entry,"title")?;
         if title.is_empty() { return Err(RenderError::Invalid("title")); }
         let sections = array(entry,"sections",true)?;
@@ -185,6 +186,9 @@ impl Article {
                 witness.block(&mut self.section_index, b, companion);
                 self.block(b,&mut budget,&catalog,i == 0 && !content.is_empty())?;
                 if companion { end_row = self.rows.len(); }
+            }
+            if let Some(observe) = &mut section_rows {
+                observe(ordinal, first_row..end_row, end_row..self.rows.len());
             }
             // Only plain compiled section destinations have a logical target here.
             // The row range is source evidence, never a mounted heading/focus receipt.
