@@ -85,7 +85,8 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
   const el = document.createElement, panel = el('main'), entry = el('article'), tab = el('button');
   tab.dataset.page = 'search';
   const shell = {panel, entry, status: el('p'), dock: el('nav'), file: el('input')};
-  document.body = el('body'); document.body.append(...Object.values(shell)); shell.dock.append(tab);
+  document.body = el('body'); document.body.append(...Object.values(shell)); if(!native)shell.dock.append(tab);
+  let requestSearch=()=>tab.onclick();
   const reports = new EventTarget(); // Wait for a real route transition after a DOM click, not a timer.
   entry.dataset = new Proxy({}, {set(obj, k, v) {
     obj[k] = v; if (k === 'nativeArticle') reports.dispatchEvent(new Event(v)); return true;
@@ -131,15 +132,19 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
       try { globalThis.document = document; return renderEntry(...args); }
       finally { if (previous === undefined) delete globalThis.document; else globalThis.document = previous; }
     },
-    ...(native ? {__WIKIDICT_NATIVE_MODE__: true, __WIKIDICT_NATIVE_ARTICLE__: createArticleRoute(() => load(wasm))} : {}),
+    ...(native ? {__WIKIDICT_START_DOCK__(_host,_page,navigate) {
+      // This fixture exercises the article owner; its dock boundary only forwards requests.
+      requestSearch=()=>navigate('search');
+      return {select() {}};
+    }, __WIKIDICT_NATIVE_MODE__: true, __WIKIDICT_NATIVE_ARTICLE__: createArticleRoute(() => load(wasm))} : {}),
   });
   async function openHit(title = origin) {
-    await tab.onclick();
+    await requestSearch();
     const input = control(panel, 'Find a word');
     input.value = title; await input.oninput();
     await control(panel, 'Open ' + title).onclick();
   }
-  return {openHit, tab, entry, status: shell.status, requests, replies, attempts, handles, legacy, opened,
+  return {openHit, requestSearch:()=>requestSearch(), entry, status: shell.status, requests, replies, attempts, handles, legacy, opened,
     notifyResize() { resize(); }, paint() { const cb = frame; frame = null; cb?.(); },
     reported: state => new Promise(resolve => reports.addEventListener(state, resolve, {once: true}))};
 }
@@ -190,7 +195,7 @@ bounded('native clicks use normal link lookup once; Back restores the row and de
   await control(h.entry, 'Back').onclick();
   assert.equal(h.entry.dataset.nativeArticle, 'native');
   assert.deepEqual(h.attempts.map(m => [m.entry.title, m.row]), [[origin, 0], [origin, 4]]);
-  await h.tab.onclick();
+  await h.requestSearch();
   assert.deepEqual(h.handles.map(handle => handle.freed), [1, 1]);
   assert.deepEqual(h.requests.filter(r => r.type === 'exact').map(({args}) => [args.title, args.fragment, args.context]),
     [[target, 'Supplemental', dict.id]]);
@@ -236,7 +241,7 @@ bounded('Previous on a restored short tail makes one atomic turn; failure preser
   assert.equal(click(host, 'external', url, undefined, oldAction), false);
   assert.ok(click(host, 'external', url));
   assert.deepEqual(h.opened, [[url, '_blank', 'noopener,noreferrer'], [url, '_blank', 'noopener,noreferrer']]);
-  await h.tab.onclick();
+  await h.requestSearch();
 });
 
 for (const [state, options, reason, attempts] of [
@@ -271,7 +276,7 @@ bounded('a late bindings load cannot mount over a newer search result', async ()
   assert.equal(h.entry.querySelector('h1').textContent, target);
   assert.equal(h.entry.dataset.nativeArticle, 'native');
   assert.deepEqual(h.handles.map(handle => handle.freed), [0]);
-  await h.tab.onclick();
+  await h.requestSearch();
   assert.equal(h.handles[0].freed, 1);
   assert.deepEqual(h.legacy, []);
 });

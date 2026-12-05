@@ -1,4 +1,4 @@
-import {mkdir,copyFile,lstat,mkdtemp,rename,rm} from 'node:fs/promises';
+import {mkdir,copyFile,readFile,writeFile,appendFile,lstat,mkdtemp,rename,rm} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
@@ -33,6 +33,12 @@ try{
   const disabled={__WIKIDICT_NATIVE_MODE__:'false',__WIKIDICT_NATIVE_ARTICLE__:'undefined'};
   if(!native)await build({...options,entryPoints:['app.js','import-worker.js'],define:disabled});
   else{
+    // Remove the stock controls before publication, not after WASM boots.
+    const index=join(stage,'index.html'), html=await readFile(index,'utf8');
+    const dock=/<nav id="dock" aria-label="Main navigation">[^]*?<\/nav>/g;
+    if([...html.matchAll(dock)].length!==1)throw Error('Expected one stock main navigation landmark');
+    await writeFile(index,html.replace(dock,'<nav id="dock" aria-label="Main navigation" aria-busy="true" data-native-dock="pending"></nav><p id="dock-status" role="status">Loading navigation…</p>'));
+    await appendFile(join(stage,'style.css'),await readFile(join(web,'native-ui/dock.css')));
     const assets=join(stage,'native-article');
     await mkdir(assets);
     for(const file of bindings)await copyFile(join(directory,file),join(assets,file));
@@ -48,7 +54,7 @@ try{
     if(inputs.length!==1||inputs[0].imports.length!==0)
       throw Error('Expected a single wasm-bindgen JS module with no dependencies');
     const app=await build({...options,entryPoints:['app.js'],metafile:true,define:{__WIKIDICT_NATIVE_MODE__:'true'},
-      inject:[join(web,'native-ui','article-route.mjs')],
+      inject:[join(web,'native-ui','article-route.mjs'),join(web,'native-ui','dock.mjs')],
       plugins:[{name:'native-article-only',setup(b){
         b.onResolve({filter:/^\.\/renderer\.js$/},a=>a.importer===join(web,'app.js')?
           {path:join(web,'renderer.js'),sideEffects:false}:undefined);

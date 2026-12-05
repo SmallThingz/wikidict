@@ -27,7 +27,8 @@ async function workspace(t) {
   await symlink(esbuild, join(modules, 'esbuild'), 'junction');
   await symlink(join(web, 'native-ui'), join(src, 'native-ui'), 'junction');
   await copyFile(join(web, 'build.mjs'), join(src, 'build.mjs'));
-  for (const file of ['index.html', 'style.css', 'reader.ttf', 'Newsreader-OFL.txt']) await writeFile(join(src, file), '');
+  await copyFile(join(web, 'index.html'), join(src, 'index.html'));
+  for (const file of ['style.css', 'reader.ttf', 'Newsreader-OFL.txt']) await writeFile(join(src, file), '');
   for (const file of ['NOTICE.txt', 'volumeUp.svg']) await writeFile(join(phonos, file), '');
   await writeFile(join(src, 'app.js'), 'export const route=__WIKIDICT_NATIVE_ARTICLE__, other=()=>import(globalThis.extraModuleURL);');
   await writeFile(join(src, 'import-worker.js'), 'export {};');

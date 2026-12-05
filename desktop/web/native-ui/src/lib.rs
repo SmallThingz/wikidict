@@ -1,6 +1,7 @@
 //! Opt-in projection of one decoded Web entry. Callers validate the package in
 //! the Web reader first. This bridge neither decodes wire data nor implements
 //! article rendering or navigation. An accepted projection is not pixel parity.
+//! The wasm dock is separate; the Web application remains the route owner.
 
 use native_ui::IRect;
 use serde_json::Value;
@@ -8,7 +9,12 @@ use std::{fmt, ops::Range};
 use wikidict_native_ui::{Article, Limitation, RenderError, ViewOptions};
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod shell;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod web;
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub use shell::{MainNavigation, mount_main_navigation};
 
 #[derive(Debug)]
 pub enum BridgeError {
