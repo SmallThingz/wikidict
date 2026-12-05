@@ -51,11 +51,13 @@ test('production package selects exactly one article route and refuses a reachab
   const loader = './native-article/' + pair[0], legacy = 'Unsupported inline destination layout';
   assert.ok(legacyApp.includes(legacy) && !legacyApp.includes(loader));
   assert.ok(nativeApp.includes(loader) && !nativeApp.includes(legacy));
-  assert.doesNotMatch(legacyApp, /mountSearchQuery|mountSearchResults|mountWordList|mountSettings|mountCards/);
+  assert.doesNotMatch(legacyApp, /mountSearchQuery|mountSearchResults|mountWordList|mountSettings|mountCards|mountChallenges/);
   assert.match(nativeApp, /mountSearchResults/);
   assert.match(nativeApp, /mountWordList/);
   assert.match(nativeApp, /mountSettings/);
   assert.match(nativeApp, /mountCards/);
+  assert.match(nativeApp, /mountChallenges/);
+  assert.doesNotMatch(nativeApp, /Your answer|Scramble is unavailable in this browser/);
   assert.doesNotMatch(nativeApp, /Recall the meaning, then tap to reveal\./);
   assert.doesNotMatch(nativeApp, /Questions per round|Remember words|Start folded/);
   assert.doesNotMatch(nativeApp, /Bookmark a word to keep it here\.|Words you open will appear here\./);

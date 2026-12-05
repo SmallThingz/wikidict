@@ -36,13 +36,14 @@ let saveTimer;function flushSave(){clearTimeout(saveTimer);saveTimer=null;return
 function save(){clearTimeout(saveTimer);saveTimer=setTimeout(()=>flushSave().catch(e=>status(e.message,true)),80);}
 function theme(){document.documentElement.dataset.theme=state.settings.darkMode==='system'?(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'):state.settings.darkMode;}
 function title(text){panel.append(node('h1',text));}
-let searchMount,wordListMount,settingsMount,cardsMount;
+let searchMount,wordListMount,settingsMount,cardsMount,challengeMount;
 function navigate(next){return performAction(()=>{
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__){searchVersion++;searchMount?.dispose();searchMount=undefined;}
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__){
   wordListMount?.dispose();wordListMount=undefined;
   settingsMount?.dispose();settingsMount=undefined;
   cardsMount?.dispose();cardsMount=undefined;
+  challengeMount?.dispose();challengeMount=undefined;
   __WIKIDICT_NATIVE_ARTICLE__.dispose();
  }
  page=next;renderVersion++;panel.replaceChildren();entryView.replaceChildren();status('');$('dock').classList.remove('away');if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)nativeDock.select(page);else document.querySelectorAll('[data-page]').forEach(b=>{const active=b.dataset.page===next||(next==='reading'&&b.dataset.page==='search')||(next==='dictionaries'&&b.dataset.page==='settings');b.setAttribute('aria-current',active?'page':'false');});window.scrollTo(0,0);speechSynthesis.cancel();
@@ -389,9 +390,112 @@ async function nativeCards(initialVersion){
   }
  }
 }
+function scrambledTitle(title){
+ return Array.from(new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(title),part=>part.segment).reverse().join('');
+}
+function matchesScramble(answer,title){
+ return answer.trim().normalize('NFC').toLocaleLowerCase()===title.normalize('NFC').toLocaleLowerCase();
+}
+function nativeQuizOptions(pool,hit){
+ const visibleText=text=>text.normalize('NFC').replace(/\s+/gu,' ').trim();
+ const option=hit=>{
+  const detail=(hit.language||hit.kind||'')+sourceLabel(hit);
+  return {hit,detail,titleKey:visibleText(hit.title),detailKey:visibleText(detail)};
+ };
+ const correct=option(hit),options=[correct],identity=key(hit);
+ let hasCorrectTwin=false;
+ for(const other of pool.filter(other=>key(other)!==identity).sort(()=>Math.random()-.5)){
+  const choice=option(other);
+  // Same-title options need genuine, distinct visible origins. Do not keep
+  // ambiguities that only differ by an internal dictionary or raw key.
+  if(options.some(existing=>existing.titleKey===choice.titleKey
+    &&(!existing.detailKey||!choice.detailKey||existing.detailKey===choice.detailKey)))continue;
+  options.push(choice);
+  if(choice.titleKey===correct.titleKey)hasCorrectTwin=true;
+  if(options.length===4)break;
+ }
+ return {options:options.sort(()=>Math.random()-.5),questionDetail:hasCorrectTwin?correct.detail:undefined};
+}
+async function nativeChallenges(version,mode){
+ const owns=()=>page==='learn'&&version===renderVersion&&game===mode,quiz=mode==='Quiz';
+ let view,pool,last=null,current=null,busy=false,complete=false,round=0,right=0;
+ let wasm;
+ try{wasm=await __WIKIDICT_CHALLENGES_API__.loadBindings(location.origin);}catch(error){if(owns())throw error;return;}
+ if(!owns())return;
+ view=__WIKIDICT_CHALLENGES_API__.bindChallenges(wasm,panel,mode.toLowerCase(),readRequest=>
+  activate(readRequest).catch(error=>{if(owns())status(error.message,true);}));
+ if(!owns()){view.dispose();return;}
+ challengeMount=view;
+ pool=await practicePool(owns);
+ if(!owns())return;
+ if(!pool.length){view.showEmpty();return;}
+ await next(false);
+
+ async function activate(readRequest){
+  if(!owns())return;
+  const request=readRequest();
+  if(!owns()||!request)return;
+  const [action,value]=request;
+  const newMode=practiceModes.find(mode=>mode.toLowerCase()===action);
+  if(newMode)return choosePracticeMode(newMode);
+  if(busy)return;
+  if(action==='round'&&quiz&&complete)return next(true,true);
+  const question=current;
+  if(!question)return;
+  if(action==='next'&&question.answered)return next(true);
+  if(question.answered)return;
+  let correct;
+  if(quiz&&action==='answer'&&question.options.includes(value))correct=key(value)===key(question.hit);
+  else if(!quiz&&action==='check'&&typeof value==='string')correct=matchesScramble(value,question.title);
+  else return;
+  question.answered=true; // Once gate before persistence, DOM writes or focus.
+  rememberPracticeAnswer(question.hit,correct);
+  round++;if(correct)right++;
+  // A title by itself would repeat the wrong twin's visible title.
+  const context=quiz&&question.detail?' ('+question.detail+')':'';
+  view.setFeedback(correct?'Correct.':'Answer: '+question.hit.title+context);
+  if(owns()&&current===question)view.focus('next');
+ }
+
+ async function next(moveFocus,restart=false){
+  if(!owns()||busy)return;
+  busy=true;
+  const nextRound=restart?0:round,nextRight=restart?0:right;
+  try{
+   view.setBusy(true);
+   if(!owns())return;
+   const hit=choosePracticeHit(pool,last),word=await readForView('read',hit,owns);
+   if(!owns())return;
+   let question=null;
+   const summary=quiz&&nextRound>=state.settings.quizLength;
+   if(summary)view.showSummary(`${nextRight} / ${nextRound}`);
+   else if(quiz){
+    const {options,questionDetail}=nativeQuizOptions(pool,hit);
+    const hits=Object.freeze(options.map(option=>option.hit));
+    question={hit,options:hits,detail:questionDetail,answered:false};
+    view.showQuiz(`${nextRight} correct · ${nextRound} of ${state.settings.quizLength}`,clue(word),hits,options.map(option=>option.detail),questionDetail);
+   }else if(typeof Intl.Segmenter!=='function')view.showUnavailable();
+   else{
+    question={hit,title:word.title,answered:false};
+    view.showScramble(scrambledTitle(word.title),clue(word));
+   }
+   if(!owns())return;
+   last=key(hit);round=nextRound;right=nextRight;current=question;complete=summary;busy=false;
+   status('');
+   if(moveFocus)view.focus(summary?'advance':'primary');
+  }catch(error){
+   if(!owns())return;
+   busy=false;view.setBusy(false);
+   if(!owns())return;
+   status(error.message,true);
+   if(moveFocus)view.focus('advance');
+  }
+ }
+}
 function learn(){
  const version=renderVersion;
- if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__&&game==='Cards')return nativeCards(version);
+ if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)
+  return game==='Cards'?nativeCards(version):nativeChallenges(version,game);
  else return stockLearn(version);
 }
 async function stockLearn(version){
@@ -412,7 +516,7 @@ async function stockLearn(version){
    updateCard();actions.append(again,gotIt,retry,button('Read','Read',()=>open(hit)));area.append(card,actions);
   }
   else if(game==='Quiz'){area.append(node('p',`${right} correct · ${round} of ${state.settings.quizLength}`),node('h2',clue(word)));const options=[hit,...pool.filter(x=>key(x)!==key(hit)).sort(()=>Math.random()-.5).slice(0,3)].sort(()=>Math.random()-.5);let answered=false;for(const option of options)area.append(button(option.title,option.title,()=>{if(answered)return;answered=true;const ok=key(option)===key(hit);answer(ok);area.append(node('p',ok?'Correct.':'Answer: '+hit.title),button('Next','Next',next));}));}
-   else{if(typeof Intl.Segmenter!=='function'){area.append(node('p','Scramble is unavailable in this browser. Choose Quiz or Cards.'));return;}const letters=Array.from(new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(word.title),part=>part.segment);area.append(node('h2',letters.reverse().join('')),node('p',clue(word)));const input=node('input');input.setAttribute('aria-label','Your answer');let answered=false;area.append(input,button('Check','Check',()=>{if(answered)return;answered=true;const ok=input.value.trim().normalize('NFC').toLocaleLowerCase()===word.title.normalize('NFC').toLocaleLowerCase();answer(ok);area.append(node('p',ok?'Correct.':'Answer: '+word.title),button('Next','Next',next));}));}
+   else{if(typeof Intl.Segmenter!=='function'){area.append(node('p','Scramble is unavailable in this browser. Choose Quiz or Cards.'));return;}area.append(node('h2',scrambledTitle(word.title)),node('p',clue(word)));const input=node('input');input.setAttribute('aria-label','Your answer');let answered=false;area.append(input,button('Check','Check',()=>{if(answered)return;answered=true;const ok=matchesScramble(input.value,word.title);answer(ok);area.append(node('p',ok?'Correct.':'Answer: '+word.title),button('Next','Next',next));}));}
  };await next();}
 let nativeDock;
 if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)nativeDock=__WIKIDICT_START_DOCK__($('dock'),()=>page,navigate);

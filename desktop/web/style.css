@@ -176,3 +176,10 @@ a.compiled-vector-new-link{--figure-normal:light-dark(#bf3c2c,#fd7865);--figure-
 [data-native-cards] .cards-word{display:block;font:1.8rem Reader,Georgia,serif;margin:26px 0 14px;overflow-wrap:anywhere}
 [data-native-cards] .cards-clue{display:block;line-height:1.5;margin:1em 0;overflow-wrap:anywhere}
 [data-native-cards] .cards-live{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+[data-native-challenges] .challenge-option-detail{margin-top:3px;overflow-wrap:anywhere}
+[data-native-challenges] .challenge-answer{min-width:0}
+[data-native-challenges] button:disabled{cursor:default;opacity:.65}
+[data-native-challenges] button:disabled:hover{background:none}
+/* Leave the polite region mounted before its first announcement, without an empty paragraph gap. */
+[data-native-challenges] .challenge-feedback:empty{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
