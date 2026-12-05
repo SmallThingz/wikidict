@@ -69,13 +69,13 @@ async function open(hit,fragment,{fromLink=false,restore=null,originPosition=nul
   entryView.focus({preventScroll:true});
   await opening;
   if(restore&&page==='reading'&&currentHit===hit&&renderVersion===owner)window.scrollTo(...restore.scroll);
-  return;
+ }else{
+  navigate('reading');
+  if(historyError)status(historyError,true);
+  if(restore){const restorationVersion=renderVersion;await new Promise(requestAnimationFrame);if(page!=='reading'||renderVersion!==restorationVersion||currentHit!==hit)return;restoreReadingPosition(restore);return;}
+  if(!revealFragment(entryView,fragment===undefined?(value.redirect?.followed?value.redirect.fragment:''):fragment)&&entryView.firstElementChild)
+   entryView.focus({preventScroll:true});
  }
- navigate('reading');
- if(historyError)status(historyError,true);
- if(restore){const restorationVersion=renderVersion;await new Promise(requestAnimationFrame);if(page!=='reading'||renderVersion!==restorationVersion||currentHit!==hit)return;restoreReadingPosition(restore);return;}
- if(!revealFragment(entryView,fragment===undefined?(value.redirect?.followed?value.redirect.fragment:''):fragment)&&entryView.firstElementChild)
-  entryView.focus({preventScroll:true});
 }
 async function openLink(target,targetFragment){
  const {title:name,fragment:anchor}=linkTargetParts(target,targetFragment);
@@ -99,10 +99,12 @@ async function openLink(target,targetFragment){
   if(result.choices){chooseLinkLanguage(name,result.choices,isCurrent);return;}
   await open(result,anchor,{fromLink:true});
  }else if(anchor){++renderVersion;
-  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__){status('Section navigation is unsupported in the native article view.');return;}
-  const message='Section could not be opened in this entry.';
-  if(!revealFragment(entryView,anchor))status(message);
-  else if($('status').textContent===message&&!$('status').classList.contains('error'))status('');
+  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)status('Section navigation is unsupported in the native article view.');
+  else{
+   const message='Section could not be opened in this entry.';
+   if(!revealFragment(entryView,anchor))status(message);
+   else if($('status').textContent===message&&!$('status').classList.contains('error'))status('');
+  }
  }
 }
 function chooseLinkLanguage(title,choices,isCurrent){
@@ -156,13 +158,14 @@ function renderWord(){
     if(url)window.open(url,'_blank','noopener,noreferrer');else status('Unsupported external link in the native article.');
    }),
   });
+ }else{
+  const content=renderEntry(current,(target,targetFragment)=>performAction(()=>openLink(target,targetFragment)),state.settings,(m,canonicalIdentity)=>mediaView(m,state.settings,current.source_edition,canonicalIdentity),(el,image,occurrence)=>loadInlineImage(el,image,state.settings,current.source_edition,occurrence),(target,targetFragment)=>inlineImageActionURL(target,current.source_edition,targetFragment));
+  // Keep the actions beside the heading without narrowing the whole flow root.
+  const actionParent=content.querySelector('.compiled-table-flow')??content;
+  actionParent.prepend(actions);
+  entryView.append(content);
+  validateInlineDestinationLayout(entryView);
  }
- const content=renderEntry(current,(target,targetFragment)=>performAction(()=>openLink(target,targetFragment)),state.settings,(m,canonicalIdentity)=>mediaView(m,state.settings,current.source_edition,canonicalIdentity),(el,image,occurrence)=>loadInlineImage(el,image,state.settings,current.source_edition,occurrence),(target,targetFragment)=>inlineImageActionURL(target,current.source_edition,targetFragment));
- // Keep the actions beside the heading without narrowing the whole flow root.
- const actionParent=content.querySelector('.compiled-table-flow')??content;
- actionParent.prepend(actions);
- entryView.append(content);
- validateInlineDestinationLayout(entryView);
 }
 function search(){title('Find a word');const input=node('input');input.id='query';input.type='search';input.placeholder='Search your dictionaries';input.setAttribute('aria-label','Find a word');const matches=node('div',undefined,'word-list');matches.id='matches';panel.append(input,matches);input.focus();
  const update=async()=>{const version=++searchVersion;const hits=await readForView('search',{query:input.value.trim()},()=>page==='search'&&version===searchVersion);if(page!=='search'||version!==searchVersion)return;matches.replaceChildren(...hits.map(h=>wordButton(h)));status(hits.length?'':libraries.length?'No matches.':'Add a dictionary in Settings.');};input.oninput=()=>{renderVersion++;return performAction(update);};return update();
