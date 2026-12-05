@@ -1,7 +1,7 @@
 //! Lookup of authored destinations in one projected entry. Nothing here activates a link,
 //! changes a page, or identifies an installed widget.
 use super::{Article, Link};
-use std::{fmt, ops::Range, ptr};
+use std::{fmt, ops::Range, ptr, sync::OnceLock};
 
 /// The matched stored ID and the logical heading rows, not the extent of the section's body.
 /// Equality compares source owners: aliases of one section in the *same article* compare equal.
@@ -91,10 +91,38 @@ impl Entry {
 pub(super) struct SectionIndex {
     entries: Vec<Entry>,
     note_numbers: Vec<u64>,
+    // Built only for consumers of heading bindings; the stock view never needs it.
+    heading_order: OnceLock<HeadingOrder>,
     incomplete: bool,
 }
 
+#[derive(Debug)]
+struct HeadingOrder { ids: Vec<u32>, all: bool }
+
+impl Entry {
+    fn heading(&self) -> Option<Heading> {
+        match self.ordinary {
+            Ordinary::Section(h) if !self.exact_collision && h.first < h.end => Some(h),
+            _ => None,
+        }
+    }
+}
+
 impl SectionIndex {
+    fn order(&self) -> &HeadingOrder {
+        self.heading_order.get_or_init(|| {
+            if self.incomplete { return HeadingOrder { ids: Vec::new(), all: false }; }
+            let mut ids: Vec<_> = self.entries.iter().enumerate()
+                .filter_map(|(i,e)| e.heading().map(|_| i as u32)).collect();
+            let all = !ids.is_empty() && ids.len() == self.entries.len() && self.note_numbers.is_empty();
+            let heading = |i: u32| self.entries[i as usize].heading().unwrap();
+            // Pick a deterministic stored spelling for aliases of the same logical section.
+            ids.sort_unstable_by_key(|&i| (heading(i).first, i));
+            ids.dedup_by_key(|i| heading(*i).section);
+            HeadingOrder { ids, all }
+        })
+    }
+
     pub(super) fn add_section(&mut self, id: &str, section: usize, heading: Option<Range<usize>>, level: u8) {
         if id.is_empty() { return; }
         let rows = heading.filter(|r| r.start < r.end).unwrap_or(0..0);
@@ -148,6 +176,24 @@ impl SectionIndex {
 }
 
 impl Article {
+    /// Every indexed destination is an unambiguous ordinary section with a source
+    /// heading range. False for no destinations or an incomplete census. This does not
+    /// waive other limitations, attest to an installed page, or authorize focus.
+    pub fn has_only_section_destinations(&self) -> bool { self.section_index.order().all }
+
+    pub(super) fn headings_on(&self, rows: Range<usize>) -> impl Iterator<Item=SectionDestination<'_>> {
+        let idx = &self.section_index;
+        let ids = &idx.order().ids;
+        let entry = |i: u32| &idx.entries[i as usize];
+        let start = ids.partition_point(|&i| (entry(i).heading().unwrap().first as usize) < rows.start);
+        ids[start..].iter().map(move |&i| {
+            let e = entry(i);
+            let h = e.heading().unwrap();
+            SectionDestination { owner: self, section: h.section as usize, level: h.level,
+                first_row: h.first as usize, end_row: h.end as usize, id: &e.id }
+        }).take_while(move |d| d.end_row <= rows.end)
+    }
+
     /// Resolve an already isolated fragment. No decoding, trimming, prefix stripping,
     /// title matching, or normalization of stored IDs.
     pub fn section_destination(&self, fragment: &str) -> SectionResolution<'_> {
