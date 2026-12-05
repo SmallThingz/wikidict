@@ -1,0 +1,4 @@
+{{=pl=}}
+{{-noun-}}
+{{pn}} {{n}} ({{p}}: '''[[miasta]]''')
+# [[balley]], [[ard-valley]]

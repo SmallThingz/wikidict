@@ -707,6 +707,29 @@ pub fn observeWelshLinkedNoun(a: std.mem.Allocator, title: []const u8, noun: Wel
         if (noun.feminine) " ''bwo.''" else " ''fir.''", returned, prepared, observed);
 }
 
+// This neuter form has one definition with one link or two comma-separated alternatives.
+pub fn polishNeuterLinkedNoun(raw: []const u8) ?LinkedPluralBody {
+    var rest = raw;
+    if (!consume(&rest, "{{=pl=}}\n{{-noun-}}\n{{pn}} {{n}}")) return null;
+    const lf = std.mem.indexOfScalar(u8, rest, '\n') orelse return null;
+    const plural = manxLinkField(rest[0..lf], " ({{p}}: '''[[", "]]''')") orelse return null;
+    const sense = rest[lf + 1 ..];
+    const comma = std.mem.indexOf(u8, sense, ", ") orelse sense.len;
+    const first = manxLinkField(sense[0..comma], "# [[", "]]") orelse return null;
+    if (!cleanLiteralField(plural) or !cleanLiteralField(first)) return null;
+    if (comma != sense.len) {
+        const second = manxLinkField(sense[comma + 2 ..], "[[", "]]") orelse return null;
+        if (!cleanLiteralField(second)) return null;
+    }
+    return .{ .plural = plural, .sense = sense };
+}
+
+pub fn observePolishNeuterLinkedNoun(a: std.mem.Allocator, title: []const u8, noun: LinkedPluralBody,
+    returned: anytype, prepared: anytype, observed: anytype) ![]const Located
+{
+    return observeLinkedPluralBody(.pl, a, title, noun, " ''n''", returned, prepared, observed);
+}
+
 pub fn observeEnglishLinkedNoun(a: std.mem.Allocator, title: []const u8, noun: LinkedPluralBody,
     returned: anytype, prepared: anytype, observed: anytype) ![]const Located
 {
@@ -2871,4 +2894,212 @@ test "Irish scope 17 component projects separate noun and adjective copies throu
     try std.testing.expectEqual(@as(usize, 1), borrowed.len);
     try std.testing.expectEqual(.noun, borrowed[0].part);
     try std.testing.expectEqual(noun_at + 3, borrowed[0].child_title);
+}
+test "Manx Polish drzewo parser accepts one or two neuter gloss links" {
+    const start = "{{=pl=}}\n{{-noun-}}\n{{pn}} ";
+    const neuter = "{{n}}";
+    const plural = " ({{p}}: '''[[drzewa]]''')\n";
+    const gloss = "# [[billey]]";
+    const positive = [_]struct { article: []const u8, plural: []const u8, sense: []const u8 }{
+        .{ .article = start ++ neuter ++ plural ++ gloss, .plural = "drzewa", .sense = gloss },
+        .{
+            .article = start ++ neuter ++ " ({{p}}: '''[[miasta]]''')\n# [[balley]], [[ard-valley]]",
+            .plural = "miasta",
+            .sense = "# [[balley]], [[ard-valley]]",
+        },
+    };
+    for (positive) |example| {
+        const noun = polishNeuterLinkedNoun(example.article) orelse return error.MissingPolishNeuterNoun;
+        try std.testing.expectEqualStrings(example.plural, noun.plural);
+        try std.testing.expectEqualStrings(example.sense, noun.sense);
+    }
+
+    const head = start ++ neuter ++ plural;
+    inline for (.{
+        "# [[north, south]]", // A comma-space inside one target stays outside the recipe.
+        "# [[billey|tree]]",
+        "# [[billey#section]]",
+        "# [[billey]], ",
+        "# [[billey]], [[balley]], [[other]]",
+        "# [[billey]]\n# [[other]]",
+        "# [[billey]]\n",
+        "# [[billey\t]]",
+        "# [[]]",
+    }) |sense| {
+        try std.testing.expect(polishNeuterLinkedNoun(head ++ sense) == null);
+    }
+    for ([_][]const u8{
+        start ++ plural ++ gloss,
+        start ++ "{{m}}" ++ plural ++ gloss,
+        start ++ "{{f}}" ++ plural ++ gloss,
+        start ++ "{{n|}}" ++ plural ++ gloss,
+        start ++ "''n''" ++ plural ++ gloss,
+        start ++ neuter ++ " ({{p}}: '''[[drzewa|drzewa]]''')\n" ++ gloss,
+        start ++ neuter ++ " (''ylrey'': '''[[drzewa]]''')\n" ++ gloss,
+    }) |article| {
+        try std.testing.expect(polishNeuterLinkedNoun(article) == null);
+    }
+}
+// Source-only distinct observer/project control. No provider/caller/Worker qualification.
+test "Manx Polish neuter observer and project require synthetic headings and complete owner copies" {
+    const providers = [_]struct { name: []const u8, body: []const u8, sha256: []const u8 }{
+        .{ .name = "=pl=", .body = "__NOEDITSECTION__<includeonly>[[Category:{{pl}}]]</includeonly>\n=={{pl}}==", .sha256 = "6408c097e7e46db903a52bcb8cded732f29404478bb23c90068db59e7ad42744" },
+        .{ .name = "pl", .body = "Polynnish", .sha256 = "18056dae41ddd7db62b41311666191224973ad840d407c20fb57de724eba95a9" },
+        .{ .name = "n", .body = "''n''", .sha256 = "50c03d7d3db3e180b47993bab30e3adf2ed063e24e8fb4c6130642b17405f03c" },
+        .{ .name = "-noun-", .body = "__NOEDITSECTION__\n===Ennymockle===<noinclude>\n\n[[Ronney:Clowanyn|noun]]\n</noinclude>", .sha256 = "6b7ae8be7eb32124ff49a1a5a4b41c53169bca01d62a803407cdc6d85e932323" },
+        .{ .name = "pn", .body = "'''{{PAGENAME}}'''", .sha256 = "0c0f79764f886cd5c204a1d30e16ff3ef61ccfc5f156a20eedd99136702b4183" },
+        .{ .name = "p", .body = "''ylrey''", .sha256 = "5d1ddd1a94187d548123a785d42c72ad0ab509fc7462b94b82361df11188bcc0" },
+    };
+    const fixtures = [_]struct { title: []const u8, raw: []const u8, page: []const u8 }{
+        .{ .title = "drzewo", .raw = "{{=pl=}}\n{{-noun-}}\n{{pn}} {{n}} ({{p}}: '''[[drzewa]]''')\n# [[billey]]", .page = "__NOEDITSECTION__[[Category:Polynnish]]\n==Polynnish==\n__NOEDITSECTION__\n===Ennymockle===\n'''drzewo''' ''n'' (''ylrey'': '''[[drzewa]]''')\n# [[billey]]" },
+        .{ .title = "miasto", .raw = "{{=pl=}}\n{{-noun-}}\n{{pn}} {{n}} ({{p}}: '''[[miasta]]''')\n# [[balley]], [[ard-valley]]", .page = "__NOEDITSECTION__[[Category:Polynnish]]\n==Polynnish==\n__NOEDITSECTION__\n===Ennymockle===\n'''miasto''' ''n'' (''ylrey'': '''[[miasta]]''')\n# [[balley]], [[ard-valley]]" },
+    };
+
+    const Text = struct {
+        bytes: []const u8,
+        unknown: bool = false,
+        lost_missing_range: bool = false,
+        ranges: []const u8 = "",
+        literal_curly_ranges: []const u8 = "",
+        generated_links: []const u8 = "",
+        generated_source: ?[]const u8 = null,
+    };
+    const Scope = struct {
+        page_html_source: ?[]const u8,
+        page_wiki_scope_complete: bool = true,
+        page_wiki_openings: []const usize,
+        page_wiki_all_openings: []const usize,
+    };
+    const Copy = struct { page_start: usize, owner_start: usize, len: usize };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // These dated strings are fixture provenance, not provider minting or loader coverage.
+    for (providers) |provider| {
+        var hash: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(provider.body, &hash, .{});
+        try std.testing.expectEqualStrings(provider.sha256, &std.fmt.bytesToHex(hash, .lower));
+    }
+    for (fixtures) |fixture| {
+        const page = fixture.page;
+        const input = Text{ .bytes = page };
+        const body = polishNeuterLinkedNoun(fixture.raw) orelse return error.InvalidAuthenticPolishFixture;
+        const root = std.mem.indexOf(u8, page, "==Polynnish==").?;
+        const child = std.mem.indexOf(u8, page, "===Ennymockle===").?;
+        const roots = [_]usize{root};
+        const all = [_]usize{ root, child };
+        // SYNTHETIC heading observations, bound to this exact returned/prepared page.
+        const scope = Scope{ .page_html_source = page, .page_wiki_openings = &roots, .page_wiki_all_openings = &all };
+        const found = try observePolishNeuterLinkedNoun(a, fixture.title, body, input, input, scope);
+        try std.testing.expectEqual(@as(usize, 2), found.len);
+        try std.testing.expectEqual(Language.pl, found[0].language);
+        try std.testing.expectEqual(root, found[0].parent);
+        try std.testing.expectEqual(root, found[0].start);
+        try std.testing.expectEqual(root + "==Polynnish==".len, found[0].end);
+        try std.testing.expect(found[0].part == null);
+        try std.testing.expectEqual(Language.pl, found[1].language);
+        try std.testing.expectEqual(root, found[1].parent);
+        try std.testing.expectEqual(child, found[1].start);
+        try std.testing.expectEqual(child + "===Ennymockle===".len, found[1].end);
+        try std.testing.expectEqual(Part.noun, found[1].part.?);
+        try std.testing.expect(found[1].copy_through_body);
+
+        const local = Text{ .bytes = page[root..] };
+        const complete = Copy{ .page_start = root, .owner_start = 0, .len = local.bytes.len };
+        const owned = try project(a, found, "pl", "Polish", page, local, &[_]Copy{complete});
+        try std.testing.expectEqual(@as(usize, 1), owned.len);
+        try std.testing.expectEqual(Language.pl, owned[0].language);
+        try std.testing.expectEqual(Part.noun, owned[0].part);
+        try std.testing.expectEqual(@as(usize, 2), owned[0].parent_title);
+        try std.testing.expectEqual(child - root + 3, owned[0].child_title);
+        try std.testing.expect(owned[0].source.ptr == local.bytes.ptr and owned[0].source.len == local.bytes.len);
+        try std.testing.expectEqualSlices(u8, local.bytes, owned[0].source);
+        // A split before H2 is harmless. The complete owner still occupies one range.
+        const prefix = Copy{ .page_start = 0, .owner_start = 0, .len = root };
+        const owner = Copy{ .page_start = root, .owner_start = root, .len = page.len - root };
+        const prefix_split = try project(a, found, "pl", "Polish", page, input, &[_]Copy{ prefix, owner });
+        try std.testing.expectEqual(@as(usize, 1), prefix_split.len);
+        try std.testing.expectEqual(child + 3, prefix_split[0].child_title);
+        try std.testing.expectEqual(@as(usize, 0), (try project(a, found, "gd", "Scottish Gaelic", page, local, &[_]Copy{complete})).len);
+        try std.testing.expectEqual(@as(usize, 0), (try project(a, found, "pl", "Polynnish", page, local, &[_]Copy{complete})).len);
+
+        var clipped = complete;
+        clipped.len -= 1;
+        const clipped_local = Text{ .bytes = local.bytes[0 .. local.bytes.len - 1] };
+        try std.testing.expectEqual(@as(usize, 0), (try project(a, found, "pl", "Polish", page, clipped_local, &[_]Copy{clipped})).len);
+        const inner_split = [_]Copy{
+            .{ .page_start = root, .owner_start = 0, .len = child - root },
+            .{ .page_start = child, .owner_start = child - root, .len = page.len - child },
+        };
+        try std.testing.expectEqual(@as(usize, 0), (try project(a, found, "pl", "Polish", page, local, &inner_split)).len);
+        const no_parent = Copy{ .page_start = root + 1, .owner_start = 1, .len = local.bytes.len - 1 };
+        const outside_local = Copy{ .page_start = root, .owner_start = std.math.maxInt(usize), .len = local.bytes.len };
+        try std.testing.expectEqual(@as(usize, 0), (try project(a, found, "pl", "Polish", page, local, &[_]Copy{no_parent})).len);
+        try std.testing.expectEqual(@as(usize, 0), (try project(a, found, "pl", "Polish", page, local, &[_]Copy{outside_local})).len);
+        try std.testing.expectEqual(@as(usize, 0), (try project(a, found, "pl", "Polish", page, local, &[_]Copy{ complete, complete })).len);
+
+        // Isolate each authored field. A missing plural check or missing gloss check must fail independently.
+        const plural = if (std.mem.eql(u8, fixture.title, "drzewo")) "miasta" else "drzewa";
+        const gloss = if (std.mem.eql(u8, fixture.title, "drzewo")) "balley" else "billey";
+        const first = if (std.mem.eql(u8, fixture.title, "drzewo")) "billey" else "balley";
+        for ([_]bool{ true, false }) |plural_only| {
+            const old_field = if (plural_only) body.plural else first;
+            const new_field = if (plural_only) plural else gloss;
+            const changed_raw = try std.mem.replaceOwned(u8, a, fixture.raw, old_field, new_field);
+            const changed_page = try std.mem.replaceOwned(u8, a, page, old_field, new_field);
+            const changed_body = polishNeuterLinkedNoun(changed_raw) orelse return error.InvalidChangedPolishFixture;
+            const changed = Text{ .bytes = changed_page };
+            const changed_root = std.mem.indexOf(u8, changed_page, "==Polynnish==").?;
+            const changed_child = std.mem.indexOf(u8, changed_page, "===Ennymockle===").?;
+            const changed_roots = [_]usize{changed_root};
+            const changed_all = [_]usize{ changed_root, changed_child };
+            const changed_scope = Scope{ .page_html_source = changed_page, .page_wiki_openings = &changed_roots,
+                .page_wiki_all_openings = &changed_all };
+            // Each body/output mismatch preserves a mutually consistent returned/prepared/scope triple.
+            try std.testing.expectEqual(@as(usize, 0), (try observePolishNeuterLinkedNoun(a, fixture.title, changed_body, input, input, scope)).len);
+            try std.testing.expectEqual(@as(usize, 0), (try observePolishNeuterLinkedNoun(a, fixture.title, body, changed, changed, changed_scope)).len);
+            const changed_found = try observePolishNeuterLinkedNoun(a, fixture.title, changed_body, changed, changed, changed_scope);
+            try std.testing.expectEqual(@as(usize, 2), changed_found.len);
+            const changed_local = Text{ .bytes = changed_page[changed_root..] };
+            const changed_copy = Copy{ .page_start = changed_root, .owner_start = 0, .len = changed_local.bytes.len };
+            const changed_owned = try project(a, changed_found, "pl", "Polish", changed_page, changed_local, &[_]Copy{changed_copy});
+            try std.testing.expectEqual(@as(usize, 1), changed_owned.len);
+            try std.testing.expectEqual(changed_child - changed_root + 3, changed_owned[0].child_title);
+            try std.testing.expectEqualSlices(u8, changed_local.bytes, changed_owned[0].source);
+            try std.testing.expectEqual(@as(usize, 0), (try project(a, found, "pl", "Polish", page, changed_local, &[_]Copy{complete})).len);
+            try std.testing.expectEqual(@as(usize, 0), (try observePolishNeuterLinkedNoun(a, fixture.title, body, changed, input, scope)).len);
+        }
+
+        for ([_]Text{
+            .{ .bytes = page, .unknown = true }, .{ .bytes = page, .lost_missing_range = true },
+            .{ .bytes = page, .ranges = "synthetic" }, .{ .bytes = page, .literal_curly_ranges = "synthetic" },
+            .{ .bytes = page, .generated_links = "synthetic" }, .{ .bytes = page, .generated_source = page },
+        }) |tainted| {
+            // All flags/ranges are explicitly SYNTHETIC ordinary() refusal observations.
+            try std.testing.expectEqual(@as(usize, 0), (try observePolishNeuterLinkedNoun(a, fixture.title, body, tainted, input, scope)).len);
+            try std.testing.expectEqual(@as(usize, 0), (try observePolishNeuterLinkedNoun(a, fixture.title, body, input, tainted, scope)).len);
+            var bad_local = tainted;
+            bad_local.bytes = local.bytes;
+            try std.testing.expectEqual(@as(usize, 0), (try project(a, found, "pl", "Polish", page, bad_local, &[_]Copy{complete})).len);
+        }
+        var bad = scope;
+        bad.page_html_source = try a.dupe(u8, page);
+        try std.testing.expectEqual(@as(usize, 0), (try observePolishNeuterLinkedNoun(a, fixture.title, body, input, input, bad)).len);
+        bad = scope; bad.page_html_source = page[0 .. page.len - 1];
+        try std.testing.expectEqual(@as(usize, 0), (try observePolishNeuterLinkedNoun(a, fixture.title, body, input, input, bad)).len);
+        bad = scope; bad.page_wiki_scope_complete = false;
+        try std.testing.expectEqual(@as(usize, 0), (try observePolishNeuterLinkedNoun(a, fixture.title, body, input, input, bad)).len);
+        bad = scope; bad.page_wiki_openings = &all;
+        try std.testing.expectEqual(@as(usize, 0), (try observePolishNeuterLinkedNoun(a, fixture.title, body, input, input, bad)).len);
+        bad = scope; bad.page_wiki_all_openings = &roots;
+        try std.testing.expectEqual(@as(usize, 0), (try observePolishNeuterLinkedNoun(a, fixture.title, body, input, input, bad)).len);
+        bad = scope; bad.page_wiki_all_openings = &.{ root, child + 1 };
+        try std.testing.expectEqual(@as(usize, 0), (try observePolishNeuterLinkedNoun(a, fixture.title, body, input, input, bad)).len);
+        bad = scope; bad.page_wiki_all_openings = &.{ root, child, page.len };
+        try std.testing.expectEqual(@as(usize, 0), (try observePolishNeuterLinkedNoun(a, fixture.title, body, input, input, bad)).len);
+        const short_page = Text{ .bytes = page[0 .. page.len - 1] };
+        bad = scope; bad.page_html_source = short_page.bytes;
+        try std.testing.expectEqual(@as(usize, 0), (try observePolishNeuterLinkedNoun(a, fixture.title, body, short_page, short_page, bad)).len);
+    }
 }

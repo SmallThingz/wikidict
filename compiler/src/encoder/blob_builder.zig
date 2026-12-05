@@ -103,6 +103,7 @@ pub const LanguageCodes = struct {
     source_nom_name_format: bool = false,
     manx_zaza_namespace_fn: ?*const fn (?*const anyopaque, ManxZazaForm) ?[32]u8 = null,
     manx_polish_place_namespace: ?[32]u8 = null,
+    manx_polish_noun_owner_fn: ?*const fn (?*const anyopaque) bool = null,
     manx_symbol_namespace: ?[32]u8 = null,
     manx_cornish_verb_namespace: ?[32]u8 = null,
     manx_breton_noun_namespace: ?[32]u8 = null,
@@ -7498,7 +7499,12 @@ fn processMain(
     const welsh_noun = if (raw_source) |raw| manx_headings.welshLinkedNoun(raw) else null;
     const english_noun = if (raw_source) |raw| manx_headings.englishLinkedNoun(raw) else null;
     const gendered_noun = if (raw_source) |raw| manx_headings.genderedLinkedNoun(raw) else null;
-    const single_noun_owner: ?manx_headings.Language = if (gendered_noun) |noun| noun.owner.language() else if (english_noun != null) .en else if (welsh_noun != null) .cy else if (tamil_noun) .ta else iberian_noun;
+    const polish_neuter_roles = ManxVerbRole.noun.bit() | ManxVerbRole.pn.bit() |
+        ManxVerbRole.n.bit() | ManxVerbRole.p.bit();
+    const polish_neuter_noun = if (codes.manx_regional_nouns and raw_source != null and
+        (codes.manx_verb_roles & polish_neuter_roles) == polish_neuter_roles)
+        manx_headings.polishNeuterLinkedNoun(raw_source.?) else null;
+    const single_noun_owner: ?manx_headings.Language = if (polish_neuter_noun != null) .pl else if (gendered_noun) |noun| noun.owner.language() else if (english_noun != null) .en else if (welsh_noun != null) .cy else if (tamil_noun) .ta else iberian_noun;
     const prefaced_noun = if (raw_source) |raw| manx_headings.prefacedGermanNoun(title, raw) else null;
     const german_plural_gender = if (raw_source) |raw| manx_headings.germanPluralGender(raw) else null;
     const german_declaration = if (raw_source) |raw| manx_headings.germanVerbDeclaration(title, raw) else null;
@@ -7522,6 +7528,7 @@ fn processMain(
         else if (paired_adjectives) codes.manx_paired_adjective_namespace
         else if (paired_nouns) codes.manx_paired_noun_namespace
         else if (french_entry) codes.manx_french_heading_namespace
+        else if (polish_neuter_noun != null) codes.manx_polish_place_namespace
         else if (gendered_noun) |noun| codes.manx_gendered_linked_noun_namespaces[@intFromEnum(noun.owner)][@intFromBool(noun.feminine)]
         else if (english_noun != null) codes.manx_english_linked_noun_namespace
         else if (welsh_noun) |noun| codes.manx_welsh_linked_noun_namespaces[@intFromBool(noun.feminine)]
@@ -8048,6 +8055,25 @@ fn processMain(
                 !std.mem.eql(u8, section.heading, @tagName(lang)) or !std.mem.eql(u8, owner.code, @tagName(lang)) or
                 !std.mem.eql(u8, owner.heading, lang.name()) or rawTemplateNameIsWeakAlias(codes, section, owner) or
                 !std.mem.eql(u8, page_sections.items[0].heading, lang.label())) break :scoped_noun &.{};
+            // The dated Polish banner and the shared noun roles are separate proofs.
+            if (polish_neuter_noun) |noun| {
+                const compatible = codes.manx_polish_noun_owner_fn orelse break :scoped_noun &.{};
+                if (!raw_aligned or fallbacks.expansion_error or
+                    (missing_phase != null and missing_phase.?.occurrences().len != 0) or
+                    !try manxHeadingNamespaceMatches(page_allocator, codes, codes.manx_verb_namespace) or
+                    !std.mem.eql(u8, equalsSectionDeclaration(section) orelse break :scoped_noun &.{}, "pl") or
+                    !compatible(codes.ctx)) break :scoped_noun &.{};
+                const rendered = page_sections.items[0];
+                if (boundaryLanguage(codes, rendered)) |visible| {
+                    if (!std.mem.eql(u8, visible.code, owner.code) or !std.mem.eql(u8, visible.heading, owner.heading))
+                        break :scoped_noun &.{};
+                }
+                const found = try manx_headings.observePolishNeuterLinkedNoun(heading_arena.allocator(), title, noun,
+                    raw_missing, source_missing, heading_observation);
+                if (found.len != 2 or SourceHeadword.offset(source, rendered.source) != found[0].parent or
+                    rendered.source.len != source.len - found[0].parent) break :scoped_noun &.{};
+                break :scoped_noun found;
+            }
             if (gendered_noun) |noun| break :scoped_noun try manx_headings.observeGenderedLinkedNoun(heading_arena.allocator(), title, noun, raw_missing, source_missing, heading_observation);
             if (english_noun) |noun| break :scoped_noun try manx_headings.observeEnglishLinkedNoun(heading_arena.allocator(), title, noun, raw_missing, source_missing, heading_observation);
             if (welsh_noun) |noun| break :scoped_noun try manx_headings.observeWelshLinkedNoun(heading_arena.allocator(), title, noun, raw_missing, source_missing, heading_observation);

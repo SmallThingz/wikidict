@@ -1,0 +1,56 @@
+[
+  {
+    "name": "=pl=",
+    "line": "540935\t86\tClowan:=pl=\t\t2007\t5996\t2009-11-21T00:05:11Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t74",
+    "ordinal": 164,
+    "page": 2007,
+    "revision": 5996,
+    "body": "__NOEDITSECTION__<includeonly>[[Category:{{pl}}]]</includeonly>\n=={{pl}}==",
+    "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Category:{{pl}}]]&lt;/includeonly&gt;\n=={{pl}}=="
+  },
+  {
+    "name": "pl",
+    "line": "518557\t9\tClowan:pl\t\t1973\t4717\t2007-01-12T21:57:51Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t9",
+    "ordinal": 130,
+    "page": 1973,
+    "revision": 4717,
+    "body": "Polynnish",
+    "encoded": "Polynnish"
+  },
+  {
+    "name": "n",
+    "line": "510256\t5\tClowan:n\t\t1959\t4703\t2007-01-12T21:30:37Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t5",
+    "ordinal": 116,
+    "page": 1959,
+    "revision": 4703,
+    "body": "''n''",
+    "encoded": "''n''"
+  },
+  {
+    "name": "-noun-",
+    "line": "569074\t96\tClowan:-noun-\t\t2046\t6670\t2010-09-02T19:34:46Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t84",
+    "ordinal": 203,
+    "page": 2046,
+    "revision": 6670,
+    "body": "__NOEDITSECTION__\n===Ennymockle===<noinclude>\n\n[[Ronney:Clowanyn|noun]]\n</noinclude>",
+    "encoded": "__NOEDITSECTION__\n===Ennymockle===&lt;noinclude&gt;\n\n[[Ronney:Clowanyn|noun]]\n&lt;/noinclude&gt;"
+  },
+  {
+    "name": "pn",
+    "line": "638867\t18\tClowan:pn\t\t2148\t4913\t2007-01-14T06:17:59Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t18",
+    "ordinal": 305,
+    "page": 2148,
+    "revision": 4913,
+    "body": "'''{{PAGENAME}}'''",
+    "encoded": "'''{{PAGENAME}}'''"
+  },
+  {
+    "name": "p",
+    "line": "512270\t9\tClowan:p\t\t1962\t5352\t2008-11-01T11:58:52Z\tMacTire02\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t9",
+    "ordinal": 119,
+    "page": 1962,
+    "revision": 5352,
+    "body": "''ylrey''",
+    "encoded": "''ylrey''"
+  }
+]
