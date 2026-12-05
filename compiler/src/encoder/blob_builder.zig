@@ -8146,7 +8146,7 @@ fn processMain(
                     }
                 }
                 const literal_end: ?manx_headings.LiteralNounEnd = bound: {
-                    if (!literal_plural_candidate or (role != .it and role != .pt and role != .es) or
+                    if (!literal_plural_candidate or (role != .it and role != .pt and role != .es and role != .la) or
                         std.mem.indexOf(u8, authored.source, "{{-noun-}}\n'''") == null) break :bound null;
                     if (i + 1 == openings.len) break :bound .page;
                     const peer_raw = raw_sections.items[i + 1];
@@ -8180,9 +8180,10 @@ fn processMain(
             raw_missing, source_missing, heading_observation)
     else &.{};
     const combined_manx = try manx_headings.addRegionalNouns(heading_arena.allocator(), prior_manx, regional_nouns);
-    const latin_roles = if (regional_proper_candidate)
-        try manx_headings.addRegionalNouns(heading_arena.allocator(), latin_observed, regional_nouns)
-    else latin_observed;
+    const latin_roles = for (regional_nouns) |regional| {
+        if (regional.language == .la)
+            break try manx_headings.addRegionalNouns(heading_arena.allocator(), latin_observed, regional_nouns);
+    } else latin_observed;
     var raw_heading_proof: PageRawHeadingProof = .{ .a = heading_arena.allocator(), .codes = codes, .title = title, .raw = raw_source };
     const finnish_owners: ?[8]ResolvedLanguage = blk: {
         if (!finnish_category_page or !heading_observation.page_wiki_scope_complete) break :blk null;
