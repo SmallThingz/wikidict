@@ -1,0 +1,54 @@
+{
+  "title": "Legacy format abbreviation control",
+  "kind": "language",
+  "language": "English",
+  "language_code": "en",
+  "presentation_version": "DPR2",
+  "display_title": [],
+  "sections": [
+    {"level": 2, "title": "English", "anchor": "", "anchor_fallback": "", "blocks": []},
+    {
+      "level": 3,
+      "title": "Noun",
+      "anchor": "",
+      "anchor_fallback": "",
+      "blocks": [
+        {
+          "kind": "definition",
+          "depth": 1,
+          "level": 0,
+          "spans": [
+            {"kind": "text", "role": "normal", "text": "Plain ", "target": "", "trail": "", "language": "", "classes": "", "direction": "", "explanation": "", "foreground": null, "background": null, "bold": false, "italic": false, "code": false, "small": false, "superscript": false, "subscript": false, "strike": false, "underline": false},
+            {"kind": "link", "role": "normal", "text": "control", "target": "cat", "trail": "", "language": "", "classes": "", "direction": "", "explanation": "", "foreground": null, "background": null, "bold": false, "italic": false, "code": false, "small": false, "superscript": false, "subscript": false, "strike": false, "underline": false},
+            {"kind": "text", "role": "normal", "text": ".", "target": "", "trail": "", "language": "", "classes": "", "direction": "", "explanation": "", "foreground": null, "background": null, "bold": false, "italic": false, "code": false, "small": false, "superscript": false, "subscript": false, "strike": false, "underline": false}
+          ],
+          "path": "#",
+          "number": "1",
+          "anchor": "",
+          "anchor_fallback": ""
+        }
+      ]
+    }
+  ],
+  "preamble_spans": [],
+  "organization": {
+    "lexemes": [
+      {
+        "language": "English",
+        "kind": "Noun",
+        "section": 1,
+        "etymology": null,
+        "definitions": [{"block": 0, "parent": null, "examples": [], "quotations": [], "notes": [], "form": null}],
+        "introduction": [],
+        "other_blocks": [],
+        "related_sections": []
+      }
+    ],
+    "other_sections": [0]
+  },
+  "references": [],
+  "media": [],
+  "source_edition": null,
+  "source_title": "Legacy format abbreviation control",
+  "navigation_context": "00000000-0000-4000-8000-000000000000"
+}

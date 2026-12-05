@@ -1,0 +1,37 @@
+{
+  "title": "Annexe:école",
+  "kind": "supplemental",
+  "language": null,
+  "language_code": "",
+  "presentation_version": "DPR2",
+  "display_title": [],
+  "sections": [
+    {
+      "level": 2,
+      "title": "Supplemental",
+      "anchor": "",
+      "anchor_fallback": "",
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "depth": 0,
+          "level": 0,
+          "spans": [
+            {"kind": "text", "role": "normal", "text": "Annexe:école", "target": "", "trail": "", "language": "", "classes": "", "direction": "", "explanation": "", "foreground": null, "background": null, "bold": false, "italic": false, "code": false, "small": false, "superscript": false, "subscript": false, "strike": false, "underline": false}
+          ],
+          "path": "",
+          "number": "",
+          "anchor": "",
+          "anchor_fallback": ""
+        }
+      ]
+    }
+  ],
+  "preamble_spans": [],
+  "organization": {"lexemes": [], "other_sections": []},
+  "references": [],
+  "media": [],
+  "source_edition": null,
+  "source_title": "Annexe:école",
+  "navigation_context": "00000000-0000-4000-8000-000000000001"
+}
