@@ -1,0 +1,32 @@
+[workspace]
+resolver = "3"
+members = [
+    "renderer/native-ui",
+    "renderer/native-reader",
+    "android/native-state",
+    "android/native-library",
+    "android/native-app",
+    "desktop/native-ui",
+    "desktop/web/native-ui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+
+[workspace.dependencies]
+native-ui = { git = "https://github.com/SmallThingz/native-ui.git", rev = "a8285b8d5f7818c944157254ccd683475ec759e9", default-features = false }
+smallthingz-native-ui = { git = "https://github.com/SmallThingz/native-ui-components.git", rev = "79845aa500d2e0a210350aa23eb3fdef0a3d62d3", default-features = false }
+wikidict-native-ui = { path = "renderer/native-ui" }
+wikidict-native-reader = { path = "renderer/native-reader" }
+wikidict-native-state = { path = "android/native-state" }
+wikidict-native-library = { path = "android/native-library" }
+wikidict-native-app = { path = "android/native-app" }
+serde_json = "=1.0.148"
+serde = "=1.0.228"
+
+[patch.crates-io]
+# Keep native-ui's Android JNI macro fix; Cargo ignores patches in dependencies.
+jni-macros = { git = "https://github.com/SmallThingz/native-ui.git", rev = "a8285b8d5f7818c944157254ccd683475ec759e9" }

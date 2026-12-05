@@ -1,0 +1,29 @@
+[package]
+name = "wikidict-native-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "wikidict"
+crate-type = ["rlib", "cdylib"]
+
+[features]
+# Requires a coordinated native-ui pin with Activity storage and worker wake support.
+android-activity-wake = ["dep:wikidict-native-library", "dep:wikidict-native-state"]
+
+[dependencies]
+native-ui.workspace = true
+smallthingz-native-ui.workspace = true
+wikidict-native-reader.workspace = true
+wikidict-native-ui.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+wikidict-native-state = { workspace = true, optional = true }
+wikidict-native-library = { workspace = true, optional = true }
+
+# Exercise portable saved panels against the real state types on the host;
+# no Android host, JNI, or SQLite staging adapter is involved in these tests.
+[target.'cfg(not(target_os = "android"))'.dev-dependencies]
+wikidict-native-state.workspace = true

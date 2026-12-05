@@ -1,0 +1,11 @@
+[package]
+name = "wikidict-native-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+native-ui = { workspace = true, features = ["paragraph-declaration"] }
+smallthingz-native-ui = { workspace = true, features = ["mail-reader-actions"] }
+serde_json.workspace = true
