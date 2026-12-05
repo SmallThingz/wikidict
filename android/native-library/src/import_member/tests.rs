@@ -91,13 +91,39 @@ fn strict_order_varint_and_eof_are_independent_of_semantic_validation() {
 }
 
 #[test]
-fn refuse_real_unicode_title_alias_compressed_and_uncovered_generation_without_fallback() {
+fn real_arabic_dpr2_member_requires_a_compatible_fold_provider() {
+    // Published two-record excerpt. Neither Arabic title changes under fold;
+    // this checks exact admission/identity, not an expanding mapping.
     let dir = sandbox();
     let ar = include_bytes!("../../../app/src/androidTest/assets/arabic-visual.wikblb");
-    let e = failure(index_selected(grant(&dir, ar),
-        "d274159863057eb5c633116c3b54e4f8659167f0b73fabbee256e881fa1ac8c8.wikblb"));
-    assert_eq!(e.kind(), io::ErrorKind::Unsupported);
-    assert!(e.to_string().contains("non-ASCII titles"), "{e}");
+    let result = index_selected(grant(&dir, ar),
+        "arwiktionary-20261001-d274159863057eb5c633116c3b54e4f8659167f0b73fabbee256e881fa1ac8c8.wikblb");
+    #[cfg(all(target_os = "android", feature = "android-icu-fold"))]
+    {
+        let item = result.unwrap();
+        assert_eq!(item.storage_bytes(), ar);
+        assert_eq!(item.proposed_dictionary().id,
+            "e88272c938178f2a74a9c5ab0f96608bb6cb56d3524f27ae98d25c16545a016e-arwiktionary-20261001");
+        let mut rows = item.words();
+        for (key, pos, size) in [("-هُم", 37, 2978), ("آ", 3020, 1422)] {
+            let w = rows.next().unwrap();
+            assert_eq!((w.title, w.record_key, w.normalized.as_ref(), w.payload, w.length),
+                (key, key, key, pos, size));
+            assert_eq!(w.title.as_ptr(), w.normalized.as_ptr());
+        }
+        assert!(rows.next().is_none());
+    }
+    #[cfg(not(all(target_os = "android", feature = "android-icu-fold")))]
+    {
+        let e = failure(result);
+        assert_eq!(e.kind(), io::ErrorKind::Unsupported);
+        assert!(e.to_string().contains("non-ASCII titles"), "{e}");
+    }
+}
+
+#[test]
+fn refuse_alias_compressed_and_uncovered_generation_without_fallback() {
+    let dir = sandbox();
     let alias = include_bytes!("../../../app/src/androidTest/assets/compiled-aliases.wikblb");
     let xz = include_bytes!("../../../app/src/androidTest/assets/af-aliases.wikblb.xz");
     let dpry = include_bytes!("../../../app/src/test/resources/el-p855/52f8216fe10899751d449506a7789ca765511b2758e293ca699106844a6b786e.wikblb");
@@ -191,3 +217,41 @@ fn unsupported_real_generation_after_one_valid_record_returns_no_partial_index()
 
 #[cfg(all(target_os = "linux", feature = "reader-fixture"))]
 mod host;
+
+#[test]
+fn borrowed_search_keys_are_stable_across_word_iterators() {
+    let dir = sandbox();
+    let item = index_selected(grant(&dir, EN), BASE).unwrap();
+    let a = item.words().next().unwrap();
+    let b = item.words().next().unwrap();
+    assert_ne!(a.title, a.normalized.as_ref()); // changed ASCII, cached once
+    assert!(matches!(a.normalized, std::borrow::Cow::Borrowed(_)));
+    assert_eq!(a.normalized.as_ptr(), b.normalized.as_ptr());
+    assert_eq!(a.title.as_ptr(), a.record_key.as_ptr());
+}
+
+#[test]
+fn nonprinting_and_invalid_title_are_not_folded() {
+    let dir = sandbox();
+    // Re-key the authentic first DPR3 record only, without changing its body.
+    let suffix = &EN[20 + b"Acupuncture abbreviation sample".len()..769];
+    for (key, kind) in [(&b"bad\x7f"[..], io::ErrorKind::Unsupported),
+        ("Σ\u{85}x".as_bytes(), io::ErrorKind::Unsupported), (&b"bad\xff"[..], io::ErrorKind::InvalidData)] {
+        let data = [&EN[..20], key, suffix].concat();
+        assert_eq!(failure(index_selected(grant(&dir, &data), BASE)).kind(), kind);
+    }
+}
+
+#[test]
+fn changed_key_budget_is_checked_before_ascii_append() {
+    let mut pool = "x".repeat(super::MAX_BYTES - 1);
+    let mut f = super::fold::Folder::default();
+    f.append(&mut pool, "A", true).unwrap();
+    assert_eq!(pool.len(), super::MAX_BYTES);
+    assert_eq!(f.append(&mut pool, "B", true).unwrap_err().kind(), io::ErrorKind::Unsupported);
+    f.append(&mut pool, "c", true).unwrap(); // unchanged raw needs no room
+    assert_eq!(pool.len(), super::MAX_BYTES);
+}
+
+#[cfg(all(target_os = "android", feature = "android-icu-fold"))]
+mod unicode;
