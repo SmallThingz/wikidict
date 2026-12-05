@@ -36,12 +36,13 @@ let saveTimer;function flushSave(){clearTimeout(saveTimer);saveTimer=null;return
 function save(){clearTimeout(saveTimer);saveTimer=setTimeout(()=>flushSave().catch(e=>status(e.message,true)),80);}
 function theme(){document.documentElement.dataset.theme=state.settings.darkMode==='system'?(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'):state.settings.darkMode;}
 function title(text){panel.append(node('h1',text));}
-let searchMount,wordListMount,settingsMount;
+let searchMount,wordListMount,settingsMount,cardsMount;
 function navigate(next){return performAction(()=>{
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__){searchVersion++;searchMount?.dispose();searchMount=undefined;}
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__){
   wordListMount?.dispose();wordListMount=undefined;
   settingsMount?.dispose();settingsMount=undefined;
+  cardsMount?.dispose();cardsMount=undefined;
   __WIKIDICT_NATIVE_ARTICLE__.dispose();
  }
  page=next;renderVersion++;panel.replaceChildren();entryView.replaceChildren();status('');$('dock').classList.remove('away');if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)nativeDock.select(page);else document.querySelectorAll('[data-page]').forEach(b=>{const active=b.dataset.page===next||(next==='reading'&&b.dataset.page==='search')||(next==='dictionaries'&&b.dataset.page==='settings');b.setAttribute('aria-current',active?'page':'false');});window.scrollTo(0,0);speechSynthesis.cancel();
@@ -280,11 +281,129 @@ async function dictionaries(){title('Dictionaries');panel.append(button('↥ Imp
 }
 async function download(item){status('Downloading '+item.label+'…');let response;try{response=await fetch(item.url);}catch{status('Download unavailable here. Use the browser download, then import the file.');panel.append(browserLink('Download '+item.label+' in browser',item.url));return;}if(!response.ok)throw Error('Download failed ('+response.status+')');const declared=Number(response.headers.get('content-length'));if(item.bytes&&declared&&declared!==item.bytes)throw Error('Size mismatch');const bytes=await response.blob();if(item.bytes&&bytes.size!==item.bytes)throw Error('Size mismatch');const name=decodeURIComponent(new URL(item.url).pathname.split('/').pop());const file=new File([bytes],name||item.label,{type:bytes.type});status('Verifying and indexing…');await call('import',{file,sha256:item.sha256});await refresh();navigate('dictionaries');}
 let game='Cards';
-async function learn(){const version=renderVersion;title('Learn');panel.append(segments(['Quiz','Cards','Scramble'],game,value=>{game=value;navigate('learn');}));const area=node('div',undefined,'practice');panel.append(area);let pool=state.settings.randomPool==='history'?state.history:state.settings.randomPool==='saved'?state.saved:[...state.history,...state.saved];if(state.settings.randomPool==='all'){for(let i=0;i<16;i++){const h=await readForView('random',{},()=>page==='learn'&&version===renderVersion);if(page!=='learn'||version!==renderVersion)return;if(h)pool.push(h);}}pool=[...new Map(pool.map(x=>[key(x),x])).values()];if(version!==renderVersion)return;if(!pool.length){area.append(node('p','Add a dictionary or open some words first.'));return;}
+const practiceModes=['Quiz','Cards','Scramble'];
+function choosePracticeMode(mode){game=mode;return navigate('learn');}
+async function practicePool(owns){
+ let pool=state.settings.randomPool==='history'?state.history:state.settings.randomPool==='saved'?state.saved:[...state.history,...state.saved];
+ if(state.settings.randomPool==='all'){
+  for(let i=0;i<16;i++){
+   const hit=await readForView('random',{},owns);
+   if(!owns())return;
+   if(hit)pool.push(hit);
+  }
+ }
+ return [...new Map(pool.map(hit=>[key(hit),hit])).values()];
+}
+function choosePracticeHit(pool,last){
+ const others=pool.filter(hit=>key(hit)!==last),choices=others.length?others:pool;
+ return choices[Math.floor(Math.random()*choices.length)];
+}
+function rememberPracticeAnswer(hit,ok){
+ const identity=key(hit),score=state.scores[identity]||{right:0,wrong:0};
+ score[ok?'right':'wrong']++;
+ state.scores[identity]=score;
+ save();
+}
+async function nativeCards(initialVersion){
+ let ownerVersion=initialVersion,requestEpoch=0,pool,view,current,last=null,phase='idle',reading=false;
+ const owns=()=>page==='learn'&&game==='Cards'&&renderVersion===ownerVersion;
+ let wasm;
+ try{wasm=await __WIKIDICT_CARDS_API__.loadBindings(location.origin);}catch(error){if(owns())throw error;return;}
+ if(!owns())return;
+ view=__WIKIDICT_CARDS_API__.bindCards(wasm,panel,readRequest=>
+  activate(readRequest).catch(error=>{if(owns())status(error.message,true);}));
+ if(!owns()){view.dispose();return;}
+ cardsMount=view;
+ pool=await practicePool(owns);
+ if(!owns())return;
+ if(!pool.length){view.showEmpty();return;}
+ await next(false);
+
+ async function activate(readRequest){
+  if(!owns())return;
+  const request=readRequest();
+  if(!owns()||!request)return;
+  const mode=practiceModes.find(mode=>mode.toLowerCase()===request);
+  if(mode)return choosePracticeMode(mode);
+  if(reading)return;
+  if(request==='flip'&&current&&phase!=='busy'){
+   current.shown=!current.shown;
+   view.setCardState(current.shown,phase);
+  }else if(request==='read'&&current?.shown){
+   await readCurrent();
+  }else if(request==='retry'&&phase==='retry'&&(!current||current.shown)){
+   await next(true);
+  }else if((request==='again'||request==='got-it')&&phase==='idle'&&current?.shown){
+   // This is the only scoring edge. Neither the read completion nor retry
+   // can score, even if this route receives a late worker reply.
+   rememberPracticeAnswer(current.hit,request==='got-it');
+   await next(true);
+  }
+ }
+
+ async function next(moveFocus){
+  if(!owns())return;
+  const epoch=++requestEpoch,live=()=>owns()&&requestEpoch===epoch;
+  phase='busy';
+  try{
+   view.setCardState(current?.shown??false,phase);
+   if(!live())return;
+   if(moveFocus)status('Loading next card…');
+   const hit=choosePracticeHit(pool,last),word=await readForView('read',hit,live);
+   if(!live())return;
+   view.replaceCard(word.title,clue(word));
+   if(!live())return;
+   last=key(hit);current={hit,shown:false};phase='idle';
+   status('');
+   if(moveFocus)view.focus('flip');
+  }catch(error){
+   if(!live())return;
+   phase='retry';
+   if(current)view.setCardState(current.shown,phase);else view.showInitialRetry();
+   if(!live())return;
+   status(error.message,true);
+   view.focus('retry');
+  }
+ }
+
+ async function readCurrent(){
+  // Read remains available during a scored advance and always addresses the
+  // displayed hit. Retire that advance before sending the article read.
+  const card=current,resume=phase==='busy'?'retry':phase;
+  ++requestEpoch;reading=true;
+  try{
+   view.setCardState(card.shown,'busy');
+   if(!owns())return;
+   const openingVersion=ownerVersion+1,opening=open(card.hit);
+   // open increments renderVersion before yielding. Adopt only that exact
+   // increment so a failed open can leave this same Cards mount useful.
+   if(renderVersion===openingVersion)ownerVersion=openingVersion;
+   await opening;
+  }catch(error){
+   if(!owns())return;
+   phase=resume;reading=false;
+   view.setCardState(card.shown,phase);
+   if(!owns())return;
+   status(error.message,true);
+   view.focus(phase==='retry'?'retry':'read');
+  }
+ }
+}
+function learn(){
+ const version=renderVersion;
+ if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__&&game==='Cards')return nativeCards(version);
+ else return stockLearn(version);
+}
+async function stockLearn(version){
+ const owns=()=>page==='learn'&&version===renderVersion;
+ title('Learn');panel.append(segments(practiceModes,game,choosePracticeMode));
+ const area=node('div',undefined,'practice');panel.append(area);
+ const pool=await practicePool(owns);if(!owns())return;
+ if(!pool.length){area.append(node('p','Add a dictionary or open some words first.'));return;}
  let round=0,right=0,last=null;
- const next=async()=>{const choices=pool.filter(h=>key(h)!==last),hit=(choices.length?choices:pool)[Math.floor(Math.random()*(choices.length||pool.length))];const word=await readForView('read',hit,()=>page==='learn'&&version===renderVersion);if(page!=='learn'||version!==renderVersion)return;last=key(hit);area.replaceChildren();if(game==='Quiz'&&round>=state.settings.quizLength){area.append(node('h2',`${right} / ${round}`),button('Another round','Another round',()=>{round=0;right=0;return next();}));return;}
-  const answer=ok=>{const s=state.scores[key(hit)]||{right:0,wrong:0};s[ok?'right':'wrong']++;state.scores[key(hit)]=s;save();round++;if(ok)right++;};
-  if(game==='Cards'){
+ const next=async()=>{const hit=choosePracticeHit(pool,last);const word=await readForView('read',hit,owns);if(!owns())return;last=key(hit);area.replaceChildren();if(game==='Quiz'&&round>=state.settings.quizLength){area.append(node('h2',`${right} / ${round}`),button('Another round','Another round',()=>{round=0;right=0;return next();}));return;}
+  const answer=ok=>{rememberPracticeAnswer(hit,ok);round++;if(ok)right++;};
+  if((typeof __WIKIDICT_NATIVE_MODE__==='undefined'||!__WIKIDICT_NATIVE_MODE__)&&game==='Cards'){
    let shown=false;const card=button('',word.title,()=>{shown=!shown;updateCard();},'flashcard'),actions=node('div',undefined,'segments');
    const updateCard=()=>{const action=shown?'Hide meaning':'Reveal meaning';card.replaceChildren(node('h2',word.title),node('p',shown?clue(word):'Recall the meaning, then tap to reveal.'));card.setAttribute('aria-label',`${word.title}. ${shown?clue(word)+'. ':''}${action}`);card.setAttribute('aria-expanded',String(shown));actions.hidden=!shown;};
    let answered=false,advancing=false;
