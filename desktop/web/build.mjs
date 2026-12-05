@@ -15,13 +15,6 @@ const target=join(out,native?'web-native':'web'),name='wikidict_web_native_ui';
 const bindings=[name+'.js',name+'_bg.wasm'];
 if(native){
   for(const file of bindings)if(!(await lstat(join(directory,file))).isFile())throw Error('Expected local bindgen output: '+file);
-  // Only stand-alone --target web glue is deployed. Fail here on a missing
-  // snippets/ dependency (or any other import), not when a reader opens a word.
-  await build({entryPoints:[resolve(directory,bindings[0])],bundle:true,write:false,format:'esm',platform:'browser',
-    plugins:[{name:'standalone-bindgen-glue',setup(b){
-      b.onResolve({filter:/.*/},a=>a.kind==='entry-point'?undefined:
-        {errors:[{text:'Expected stand-alone wasm-bindgen glue; unexpected dependency: '+a.path}]});
-    }}]});
   try{await lstat(target);throw Error('Refusing to replace existing '+target);}
   catch(e){if(e.code!=='ENOENT')throw e;}
 }
@@ -43,6 +36,17 @@ try{
     const assets=join(stage,'native-article');
     await mkdir(assets);
     for(const file of bindings)await copyFile(join(directory,file),join(assets,file));
+    // Validate the exact deployed glue, not a transformed bundle or an earlier input copy.
+    // A computed import need not reach onResolve: esbuild either preserves it or expands a glob.
+    const {metafile}=await build({absWorkingDir:assets,entryPoints:[bindings[0]],bundle:true,write:false,
+      format:'esm',platform:'browser',metafile:true,logOverride:{'unsupported-dynamic-import':'error','empty-glob':'error'},
+      plugins:[{name:'standalone-bindgen-glue',setup(b){
+        b.onResolve({filter:/.*/},a=>a.kind==='entry-point'?undefined:
+          {errors:[{text:'Expected stand-alone wasm-bindgen glue; unexpected dependency: '+a.path}]});
+      }}]});
+    const inputs=Object.values(metafile.inputs);
+    if(inputs.length!==1||inputs[0].imports.length!==0)
+      throw Error('Expected a single wasm-bindgen JS module with no dependencies');
     const app=await build({...options,entryPoints:['app.js'],metafile:true,define:{__WIKIDICT_NATIVE_MODE__:'true'},
       inject:[join(web,'native-ui','article-route.mjs')],
       plugins:[{name:'native-article-only',setup(b){
