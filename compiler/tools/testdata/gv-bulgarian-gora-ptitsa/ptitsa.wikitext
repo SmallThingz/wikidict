@@ -1,0 +1,9 @@
+{{=bg=}}
+{{-noun-}}
+{{pn}} (ptíca) {{f}}
+# [[ushag]]
+
+{{=ru=}}
+{{-noun-}}
+{{pn}} (ptítsa) {{f}}
+# [[ushag]]

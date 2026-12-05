@@ -1,0 +1,65 @@
+[
+  {
+    "name": "=bg=",
+    "line": "545365\t86\tClowan:=bg=\t\t2013\t5932\t2009-11-20T23:55:56Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t74",
+    "ordinal": 170,
+    "page": 2013,
+    "revision": 5932,
+    "body": "__NOEDITSECTION__<includeonly>[[Category:{{bg}}]]</includeonly>\n=={{bg}}==",
+    "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Category:{{bg}}]]&lt;/includeonly&gt;\n=={{bg}}=="
+  },
+  {
+    "name": "bg",
+    "line": "522392\t138\tClowan:bg\t\t1979\t13404\t2017-11-08T20:13:29Z\tYiFeiBot\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t126",
+    "ordinal": 136,
+    "page": 1979,
+    "revision": 13404,
+    "body": "Bulgeyrish<noinclude>\n[[cs:Šablona:bg]]\n[[en:Template:bg]]\n[[nds:Vörlaag:bg]]\n[[nn:Mal:bg]]\n[[sk:Šablóna:bg]]\n</noinclude>",
+    "encoded": "Bulgeyrish&lt;noinclude&gt;\n[[cs:Šablona:bg]]\n[[en:Template:bg]]\n[[nds:Vörlaag:bg]]\n[[nn:Mal:bg]]\n[[sk:Šablóna:bg]]\n&lt;/noinclude&gt;"
+  },
+  {
+    "name": "=ru=",
+    "line": "542449\t86\tClowan:=ru=\t\t2009\t5998\t2009-11-21T00:05:28Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t74",
+    "ordinal": 166,
+    "page": 2009,
+    "revision": 5998,
+    "body": "__NOEDITSECTION__<includeonly>[[Category:{{ru}}]]</includeonly>\n=={{ru}}==",
+    "encoded": "__NOEDITSECTION__&lt;includeonly&gt;[[Category:{{ru}}]]&lt;/includeonly&gt;\n=={{ru}}=="
+  },
+  {
+    "name": "ru",
+    "line": "519705\t8\tClowan:ru\t\t1975\t4719\t2007-01-12T22:00:55Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t8",
+    "ordinal": 132,
+    "page": 1975,
+    "revision": 4719,
+    "body": "Rooshish",
+    "encoded": "Rooshish"
+  },
+  {
+    "name": "-noun-",
+    "line": "569074\t96\tClowan:-noun-\t\t2046\t6670\t2010-09-02T19:34:46Z\tTigershrike\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t84",
+    "ordinal": 203,
+    "page": 2046,
+    "revision": 6670,
+    "body": "__NOEDITSECTION__\n===Ennymockle===<noinclude>\n\n[[Ronney:Clowanyn|noun]]\n</noinclude>",
+    "encoded": "__NOEDITSECTION__\n===Ennymockle===&lt;noinclude&gt;\n\n[[Ronney:Clowanyn|noun]]\n&lt;/noinclude&gt;"
+  },
+  {
+    "name": "pn",
+    "line": "638867\t18\tClowan:pn\t\t2148\t4913\t2007-01-14T06:17:59Z\tCamhooilley\twikitext\t10\t1\t0\tmw-export-0.11-single-main-wikitext-v1\t18",
+    "ordinal": 305,
+    "page": 2148,
+    "revision": 4913,
+    "body": "'''{{PAGENAME}}'''",
+    "encoded": "'''{{PAGENAME}}'''"
+  },
+  {
+    "name": "f",
+    "line": "509631\t66\tClowan:f\t\t1958\t13393\t2017-07-20T10:49:16Z\tJAnDbot\twikitext\t10\t1\t1\tmw-export-0.11-single-main-wikitext-v1\t54",
+    "ordinal": 115,
+    "page": 1958,
+    "revision": 13393,
+    "body": "''bwo.''<noinclude>[[Ronney:Clowanyn|f]]\n\n</noinclude>",
+    "encoded": "''bwo.''&lt;noinclude&gt;[[Ronney:Clowanyn|f]]\n\n&lt;/noinclude&gt;"
+  }
+]
