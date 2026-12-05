@@ -26,7 +26,8 @@ const Selected = struct {
     kind: store.Kind,
 };
 const Handle = struct {
-    threaded: std.Io.Threaded,
+    // Reader calls are synchronous. Each handle owns its I/O state, not the host's signal dispositions.
+    threaded: std.Io.Threaded = .init_single_threaded,
     root: []u8,
     selected: ?Selected = null,
     last_error: [512]u8 = @as([512]u8, @splat(0)),
@@ -93,9 +94,7 @@ fn openHandle(root: []const u8) !*Handle {
     const copy = try allocator.dupe(u8, root);
     errdefer allocator.free(copy);
     const handle = try allocator.create(Handle);
-    errdefer allocator.destroy(handle);
-    handle.* = .{ .threaded = std.Io.Threaded.init(allocator, .{}), .root = copy };
-    errdefer handle.threaded.deinit();
+    handle.* = .{ .root = copy };
     return handle;
 }
 
@@ -115,7 +114,6 @@ export fn dict_close(handle: ?*Handle) callconv(.c) void {
         allocator.free(value.language);
     }
     allocator.free(h.root);
-    h.threaded.deinit();
     allocator.destroy(h);
 }
 // Validate one complete compiled record without selecting a dictionary or following aliases.
