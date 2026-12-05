@@ -84075,11 +84075,11 @@ const ManxLiteralPluralTest = struct {
     fn check(a: std.mem.Allocator, codes: P.B.LanguageCodes, title: []const u8, raw: []const u8,
         reply: []const u8, owners: []const Owner, frozen: bool) !void
     {
-        return checkPage(a, codes, title, raw, reply, null, null, owners, frozen);
+        _ = try checkPage(a, codes, title, raw, reply, null, null, owners, frozen);
     }
 
     fn checkPage(a: std.mem.Allocator, codes: P.B.LanguageCodes, title: []const u8, raw: []const u8,
-        reply: []const u8, display: ?[]const u8, metadata: ?[]const u8, owners: []const Owner, frozen: bool) !void
+        reply: []const u8, display: ?[]const u8, metadata: ?[]const u8, owners: []const Owner, frozen: bool) !P.B.PreparedPage
     {
         var off = codes;
         off.manx_regional_nouns = false;
@@ -84090,21 +84090,31 @@ const ManxLiteralPluralTest = struct {
         try std.testing.expectEqualDeep(before.extra_reasons, after.extra_reasons);
         try std.testing.expectEqual(owners.len, before.records.items.len);
         try std.testing.expectEqual(owners.len, after.records.items.len);
+        for (before.records.items, after.records.items) |old, new| {
+            try std.testing.expectEqual(old.kind, new.kind);
+            try std.testing.expectEqualStrings(old.key, new.key);
+            try std.testing.expectEqualStrings(old.title, new.title);
+            try std.testing.expectEqualStrings(old.language_code, new.language_code);
+            try std.testing.expectEqualDeep(old.stats_before, new.stats_before);
+        }
         for (owners) |owner| {
             const old = try ManxRegionalPluralTest.record(before, owner.heading);
             const new = try ManxRegionalPluralTest.record(after, owner.heading);
-            try std.testing.expectEqualDeep(old.stats_before, new.stats_before);
             try std.testing.expectEqualStrings(title, new.title);
             try std.testing.expectEqual(.language, new.kind);
             try std.testing.expectEqualStrings(owner.code, new.language_code);
-            if (frozen) try ManxRegionalPluralTest.wire(owner.baseline, old.payload);
+            if (frozen) {
+                try ManxRegionalPluralTest.wire(owner.baseline, old.payload);
+                if (std.mem.eql(u8, title, "casa") and std.mem.eql(u8, owner.code, "la"))
+                    try std.testing.expectEqual(@as(usize, 489), old.payload.len);
+            }
             const index = owner.section orelse {
                 try std.testing.expectEqualSlices(u8, old.payload, new.payload);
                 continue;
             };
             var expected = try P.stored(a, old);
             const observed = try P.stored(a, new);
-            try std.testing.expectEqualDeep(expected.entry.sections, observed.entry.sections);
+            try P.expectSectionsEqual(a, expected.entry.sections, observed.entry.sections);
             try std.testing.expectEqual(@as(usize, 0), expected.entry.organization.lexemes.len);
             try std.testing.expect(index == 1 or index == 2);
             expected.entry.organization = .{
@@ -84114,10 +84124,11 @@ const ManxLiteralPluralTest = struct {
             };
             try std.testing.expectEqualSlices(u8, try P.C.encodeAlloc(a, expected), new.payload);
         }
+        return after;
     }
 };
 
-test "dated Manx literal plurals certify 13 independently copied noun scopes on nine original pages" {
+test "dated Manx literal plurals certify 14 independently copied noun scopes on nine original pages" {
     const T = ManxLiteralPluralTest;
     const F = T.F;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -84142,10 +84153,20 @@ test "dated Manx literal plurals certify 13 independently copied noun scopes on 
     var source: T.Source = .{ .ns = &ns, .rows = roles };
     var selected: usize = 0;
     var peers: usize = 0;
-    for (cases) |c| {
+    for (cases) |historical| {
         var work = std.heap.ArenaAllocator.init(a);
         defer work.deinit();
         const alloc = work.allocator();
+        var c = historical;
+        const casa = std.mem.eql(u8, c.title, "casa");
+        if (casa) {
+            const owners = try alloc.dupe(T.Owner, c.owners);
+            try std.testing.expectEqual(@as(usize, 4), owners.len);
+            try std.testing.expectEqualStrings("la", owners[1].code);
+            try std.testing.expect(owners[1].section == null);
+            owners[1].section = 1;
+            c.owners = owners;
+        }
         const rt = @import("zig_runtime");
         var runtime = try rt.Context.init(alloc, 24);
         defer runtime.deinit();
@@ -84162,7 +84183,26 @@ test "dated Manx literal plurals certify 13 independently copied noun scopes on 
             try std.testing.expectEqual(@as(usize, 0), phase.occurrences().len);
         }
         try ManxRegionalPluralTest.wire(c.returned_sha256, reply);
-        try T.checkPage(alloc, codes, c.title, c.raw, reply, expander.display_title, expander.missing_dependency_metadata, c.owners, true);
+        const page = try T.checkPage(alloc, codes, c.title, c.raw, reply, expander.display_title,
+            expander.missing_dependency_metadata, c.owners, true);
+        if (casa) {
+            // Frame hashes come from the retained current dictionary, with
+            // the Latin organization independently replaced in the oracle.
+            for ([_]struct { owner: []const u8, len: usize, sha: []const u8 }{
+                .{ .owner = "Italian", .len = 660,
+                    .sha = "25ecfdb17b85d9ae25674e0d5c072c2798d33c25641d36b6117baa5fd0f7b0e1" },
+                .{ .owner = "Latin", .len = 551,
+                    .sha = "f8fcfd6a5b5498e21f8cf1911b9aaf337f9463e7e8de2bd7a6dd82dabb391a13" },
+                .{ .owner = "Portuguese", .len = 673,
+                    .sha = "090975dad436908f7dab7851b2fe25c5889d850b77a350dad5b18e3f64894bcb" },
+                .{ .owner = "Spanish", .len = 666,
+                    .sha = "20b13780f4572e9df54388c693e037e690c3bbfce5622278bc51cd4a248ed59c" },
+            }) |frame| {
+                const record = try ManxRegionalPluralTest.record(page, frame.owner);
+                try std.testing.expectEqual(frame.len, record.payload.len);
+                try ManxRegionalPluralTest.wire(frame.sha, record.payload);
+            }
+        }
         for (c.owners) |o| {
             if (o.section != null) selected += 1 else peers += 1;
         }
@@ -84172,10 +84212,10 @@ test "dated Manx literal plurals certify 13 independently copied noun scopes on 
             .{ .name = "=es=", .role = .es }, .{ .name = "es", .role = .es },
             .{ .name = "=pt=", .role = .pt }, .{ .name = "pt", .role = .pt },
         }) |omit| {
-            const latin = omit.role == .la and (std.mem.eql(u8, c.title, "casa") or
+            const latin = omit.role == .la and (casa or
                 std.mem.eql(u8, c.title, "luna") or std.mem.eql(u8, c.title, "stella"));
-            const spanish = omit.role == .es and std.mem.eql(u8, c.title, "casa");
-            const portuguese = omit.role == .pt and std.mem.eql(u8, c.title, "ponte");
+            const spanish = omit.role == .es and casa;
+            const portuguese = omit.role == .pt and (casa or std.mem.eql(u8, c.title, "ponte"));
             if (!latin and !spanish and !portuguese) continue;
             var reduced: std.ArrayList(F.Row) = .empty;
             for (roles) |row| {
@@ -84191,9 +84231,11 @@ test "dated Manx literal plurals certify 13 independently copied noun scopes on 
             reduced_codes.behavior_switches = &switches;
             try std.testing.expect(!omit.role.allows(reduced_codes.manx_verb_roles));
             const expected = try alloc.dupe(T.Owner, c.owners);
+            // A provider also authenticates the preceding owner's boundary.
+            const preceding = if (spanish) "pt" else if (portuguese and casa) "la" else "it";
             for (expected) |*o| {
-                if (std.mem.eql(u8, o.code, @tagName(omit.role)) or
-                    std.mem.eql(u8, o.code, if (spanish) "pt" else "it")) o.section = null;
+                if (std.mem.eql(u8, o.code, @tagName(omit.role)) or std.mem.eql(u8, o.code, preceding))
+                    o.section = null;
             }
             try T.check(alloc, reduced_codes, c.title, c.raw, reply, expected, false);
         }
@@ -84214,26 +84256,34 @@ test "dated Manx literal plurals certify 13 independently copied noun scopes on 
             }
             try T.check(alloc, codes, c.title, c.raw, wrong, expected, false);
         }
-        if (std.mem.eql(u8, c.title, "casa") or std.mem.eql(u8, c.title, "luna") or std.mem.eql(u8, c.title, "stella")) {
-            // Latin supplies the bracket after the Italian sense, never a noun role of its own.
+        if (casa or std.mem.eql(u8, c.title, "luna") or std.mem.eql(u8, c.title, "stella")) {
+            // Latin closes the Italian copy on all three pages. Only casa
+            // also has a direct Latin literal plural with its own boundary.
             var denied = codes;
             denied.manx_verb_roles &= ~encoder.blob_builder.ManxVerbRole.la.bit();
             const expected = try alloc.dupe(T.Owner, c.owners);
             for (expected) |*o| {
-                if (std.mem.eql(u8, o.code, "it")) o.section = null;
+                if (std.mem.eql(u8, o.code, "it") or std.mem.eql(u8, o.code, "la")) o.section = null;
             }
             try T.check(alloc, denied, c.title, c.raw, reply, expected, true);
         }
-        if (std.mem.eql(u8, c.title, "casa")) {
+        if (casa) {
             const expected = try alloc.dupe(T.Owner, c.owners);
-            for (expected) |*o| {
-                if (std.mem.eql(u8, o.code, "it")) o.section = null;
-            }
+            expected[0].section = null;
+            expected[1].section = null;
             const wrong_category = try std.mem.replaceOwned(u8, alloc, reply, "[[Ronney:Ladjyn]]", "[[Category:Ladjyn]]");
             try T.check(alloc, codes, c.title, c.raw, wrong_category, expected, false);
-            // A syntactic H2 can survive normal grouping; only the exact peer call proves the Italian end.
+            // A syntactic H2 can survive normal grouping. Both proofs need the authentic Latin declaration.
             const lookalike = try std.mem.replaceOwned(u8, alloc, c.raw, "{{=la=}}", "=={{=la=}}==");
             try T.check(alloc, codes, c.title, lookalike, reply, expected, false);
+            expected[0].section = c.owners[0].section;
+            for ([_][2][]const u8{
+                .{ "[[casae]]", "[[case]]" },
+                .{ "# [[bwaane]]", "# [[thie]]" },
+            }) |edit| {
+                const altered = try std.mem.replaceOwned(u8, alloc, reply, edit[0], edit[1]);
+                try T.check(alloc, codes, c.title, c.raw, altered, expected, false);
+            }
         }
         if (std.mem.eql(u8, c.title, "fiore")) {
             const denied = try alloc.dupe(T.Owner, c.owners);
@@ -84247,7 +84297,7 @@ test "dated Manx literal plurals certify 13 independently copied noun scopes on 
             try T.check(alloc, codes, c.title, try std.mem.concat(alloc, u8, &.{ c.raw, "\n# [[extra]]" }),
                 try std.mem.concat(alloc, u8, &.{ reply, "\n# [[extra]]" }), denied, false);
             const disguise = "another spelling";
-            try T.checkPage(alloc, codes, c.title, try std.mem.replaceOwned(u8, alloc, c.raw, c.title, disguise),
+            _ = try T.checkPage(alloc, codes, c.title, try std.mem.replaceOwned(u8, alloc, c.raw, c.title, disguise),
                 try std.mem.replaceOwned(u8, alloc, reply, c.title, disguise), disguise, null, denied, false);
             const rename = "synthetic literal";
             var authored = try std.mem.replaceOwned(u8, alloc, c.raw, c.title, rename);
@@ -84259,8 +84309,8 @@ test "dated Manx literal plurals certify 13 independently copied noun scopes on 
             try T.check(alloc, codes, rename, authored, rendered, c.owners, false);
         }
     }
-    try std.testing.expectEqual(@as(usize, 13), selected);
-    try std.testing.expectEqual(@as(usize, 4), peers);
+    try std.testing.expectEqual(@as(usize, 14), selected);
+    try std.testing.expectEqual(@as(usize, 3), peers);
 }
 
 test "ordinary Manx plural noun regions preserve 149 sealed bodies and type only 128 clean owners" {
@@ -88229,5 +88279,104 @@ test "normal TI Amharic p2755 keeps the complete translation section under its i
         const stage: F.Checkpoint = if (mode == .absent) .catalog_absent else .catalog_wrong;
         try F.expectRefused(stage, a, try F.compilePage(stage, a, languageCodes(&alternate_registry, &ns), article.title,
             0, F.raw, expanded, metadata, .parser_output));
+    }
+}
+
+
+test "normal Manx Latin casa caller preserves four full owners and requires its Portuguese fence" {
+    const T = ManxLiteralPluralTest;
+    const F = T.F;
+    const V = encoder.blob_builder.ManxVerbRole;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const rows = try std.json.parseFromSliceLeaky([]F.Row, a, @embedFile(T.fixture ++ "providers.json"), .{});
+    const cases = try std.json.parseFromSliceLeaky([]T.Case, a, @embedFile(T.fixture ++ "cases.json"), .{});
+    var selected: ?T.Case = null;
+    for (cases) |item| if (std.mem.eql(u8, item.title, "casa")) {
+        try std.testing.expect(selected == null);
+        selected = item;
+    };
+    const c = selected orelse return error.MissingLatinCasaFixture;
+    const owners = try a.dupe(T.Owner, c.owners);
+    try std.testing.expectEqual(@as(usize, 4), owners.len);
+    for ([_][]const u8{ "it", "la", "pt", "es" }, owners) |code, owner|
+        try std.testing.expectEqualStrings(code, owner.code);
+    try std.testing.expect(owners[1].section == null);
+    owners[1].section = 1;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try F.install(a, root, rows);
+    var ns = try namespace_registry.Registry.init(a, F.ns_source);
+    defer ns.deinit();
+    var switches = try namespace_registry.behavior_switches.Registry.init(a, F.switches, ns.wiki,
+        ns.dump_date, ns.content_language, ns.source_sha256);
+    defer switches.deinit();
+    var registry = try loadLanguageRegistry(std.testing.io, a, root, &ns);
+    defer registry.deinit();
+    var codes = languageCodes(&registry, &ns);
+    codes.behavior_switches = &switches;
+    try std.testing.expectEqual(ns.source_sha256, codes.manx_verb_namespace.?);
+    for ([_]V{ .it, .la, .pt, .es, .noun, .phon, .f, .p }) |role|
+        try std.testing.expect(role.allows(codes.manx_verb_roles));
+    try std.testing.expect(!V.pn.allows(codes.manx_verb_roles));
+    var source: T.Source = .{ .ns = &ns, .rows = rows };
+    var runtime = try @import("zig_runtime").Context.init(a, 24);
+    defer runtime.deinit();
+    runtime.namespace_catalog = &ns;
+    try @import("zig_runtime").bindGlobalTable(&runtime, null, 0);
+    try @import("zig_stdlib").install(&runtime);
+    var expander: @import("fj_wikitext").Expander = .{ .runtime = &runtime, .env_slot = 0,
+        .string_slot = 18, .mw_slot = 23,
+        .provider = .{ .ctx = &source, .get = T.Source.get, .exists = T.Source.exists } };
+    const reply = try expander.expandFragment(c.title, c.raw, 1791731560);
+    try std.testing.expect(!expander.unsupported_parser_function and expander.display_title == null and expander.poem_metadata == null);
+    if (expander.missing_dependency_metadata) |bytes| {
+        var phase = try @import("missing_dependency").decode(a, bytes, reply, "");
+        defer phase.deinit();
+        try std.testing.expectEqual(@as(usize, 0), phase.occurrences().len);
+    }
+    try ManxRegionalPluralTest.wire(c.returned_sha256, reply);
+    const page = try T.checkPage(a, codes, c.title, c.raw, reply, null,
+        expander.missing_dependency_metadata, owners, true);
+    var off = codes;
+    off.manx_regional_nouns = false;
+    const baseline = try T.P.compilePage(a, off, c.title, c.raw, reply, null, null, expander.missing_dependency_metadata);
+    try ManxPolishMiastoControls.pageMetadata(baseline, page);
+    for ([_]struct { key: []const u8, len: usize, sha: []const u8 }{
+        .{ .key = "Italian", .len = 660, .sha = "25ecfdb17b85d9ae25674e0d5c072c2798d33c25641d36b6117baa5fd0f7b0e1" },
+        .{ .key = "Latin", .len = 551, .sha = "f8fcfd6a5b5498e21f8cf1911b9aaf337f9463e7e8de2bd7a6dd82dabb391a13" },
+        .{ .key = "Portuguese", .len = 673, .sha = "090975dad436908f7dab7851b2fe25c5889d850b77a350dad5b18e3f64894bcb" },
+        .{ .key = "Spanish", .len = 666, .sha = "20b13780f4572e9df54388c693e037e690c3bbfce5622278bc51cd4a248ed59c" },
+    }, page.records.items) |want, record| {
+        try std.testing.expectEqualStrings(want.key, record.key);
+        try std.testing.expectEqual(want.len, record.payload.len);
+        try ManxRegionalPluralTest.wire(want.sha, record.payload);
+    }
+    const denied = try a.dupe(T.Owner, owners);
+    for (denied) |*owner| if (std.mem.eql(u8, owner.code, "la") or std.mem.eql(u8, owner.code, "pt")) {
+        owner.section = null;
+    };
+    var no_pt = codes;
+    no_pt.manx_verb_roles &= ~V.pt.bit();
+    try T.check(a, no_pt, c.title, c.raw, reply, denied, false);
+    for ([_][]const u8{ "=pt=", "pt" }) |omit| {
+        var reduced: std.ArrayList(F.Row) = .empty;
+        for (rows) |row| if (!std.mem.eql(u8, row.name, omit)) {
+            try reduced.append(a, row);
+        };
+        try std.testing.expectEqual(rows.len - 1, reduced.items.len);
+        var partial_tmp = std.testing.tmpDir(.{});
+        defer partial_tmp.cleanup();
+        const partial_root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{partial_tmp.sub_path});
+        try F.install(a, partial_root, reduced.items);
+        var partial = try loadLanguageRegistry(std.testing.io, a, partial_root, &ns);
+        defer partial.deinit();
+        var partial_codes = languageCodes(&partial, &ns);
+        partial_codes.behavior_switches = &switches;
+        try std.testing.expect(!V.pt.allows(partial_codes.manx_verb_roles));
+        try std.testing.expect(V.la.allows(partial_codes.manx_verb_roles));
+        try T.check(a, partial_codes, c.title, c.raw, reply, denied, false);
     }
 }
