@@ -24,7 +24,7 @@ test('production package selects exactly one article route and refuses a reachab
     if (name.endsWith('.js') || ['build.mjs', 'index.html', 'style.css', 'reader.ttf', 'Newsreader-OFL.txt', 'package.json'].includes(name))
       await copyFile(join(web, name), join(src, name));
   }
-  for (const name of ['article-route.mjs', 'entry.mjs', 'dock.mjs', 'bindings.mjs', 'dock.css', 'results-adapter.mjs', 'word-lists.mjs'])
+  for (const name of ['article-route.mjs', 'entry.mjs', 'dock.mjs', 'bindings.mjs', 'dock.css', 'results-adapter.mjs', 'word-lists.mjs', 'settings.mjs'])
     await copyFile(join(web, 'native-ui', name), join(src, 'native-ui', name));
   for (const name of ['volumeUp.svg', 'NOTICE.txt'])
     await copyFile(resolve(web, '../..', phonos, name), join(root, phonos, name));
@@ -51,9 +51,11 @@ test('production package selects exactly one article route and refuses a reachab
   const loader = './native-article/' + pair[0], legacy = 'Unsupported inline destination layout';
   assert.ok(legacyApp.includes(legacy) && !legacyApp.includes(loader));
   assert.ok(nativeApp.includes(loader) && !nativeApp.includes(legacy));
-  assert.doesNotMatch(legacyApp, /mountSearchQuery|mountSearchResults|mountWordList/);
+  assert.doesNotMatch(legacyApp, /mountSearchQuery|mountSearchResults|mountWordList|mountSettings/);
   assert.match(nativeApp, /mountSearchResults/);
   assert.match(nativeApp, /mountWordList/);
+  assert.match(nativeApp, /mountSettings/);
+  assert.doesNotMatch(nativeApp, /Questions per round|Remember words|Start folded/);
   assert.doesNotMatch(nativeApp, /Bookmark a word to keep it here\.|Words you open will appear here\./);
   assert.doesNotMatch(nativeApp, /Search your dictionaries/); // legacy query widget
   const stockHtml=await readFile(join(stock,'index.html'),'utf8');

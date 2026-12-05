@@ -164,3 +164,11 @@ a.compiled-vector-new-link{--figure-normal:light-dark(#bf3c2c,#fd7865);--figure-
 .link-languages{max-width:min(28rem,90vw);max-height:80vh;overflow:auto;background:var(--bg);color:var(--fg);border:1px solid var(--muted);border-radius:12px;padding:1rem}
 .link-languages h2{margin:0 0 .5rem;font-size:1.1rem;overflow-wrap:anywhere}
 .link-languages .word-list button{text-align:start;overflow-wrap:anywhere}
+
+[data-native-settings] .settings-switch{inline-size:100%;min-block-size:48px}
+[data-native-settings] .settings-switch[aria-checked=true]{color:var(--accent)}
+[data-native-settings] .settings-choices,
+[data-native-settings] .settings-choices>[data-native-ui-radio-surface]{position:static!important;width:auto!important;height:auto!important;overflow:visible!important}
+[data-native-settings] .settings-choices>[data-native-ui-radio-surface]{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;background:var(--surface);border-radius:16px;padding:4px}
+[data-native-settings] .settings-choices [role=radio]{position:static!important;width:auto!important;height:auto!important;min-width:0;overflow-wrap:anywhere;overflow:visible!important}
+[data-native-settings] .settings-choices [role=radio][aria-checked=true]{background:var(--selected);color:var(--accent)}
