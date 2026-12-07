@@ -3,7 +3,8 @@ import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
 import {createHash} from 'node:crypto';
-import {mediaView} from '../../media.js';
+import {mediaView,trimMedia} from '../../media.js';
+import {__WIKIDICT_SETTINGS_API__ as settingsAPI} from '../settings.mjs';
 import {buildIndex, RawSource} from '../../blob.js';
 import {collections, search, readingLink, readEntry} from '../../library.js';
 import {entryClue as clue, hitKey as key, refreshSavedClue} from '../../preview.js';
@@ -92,7 +93,7 @@ function click(host, kind, target, fragment, leaf = host.firstChild) {
   return event.defaultPrevented;
 }
 
-function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead, clearCachedMedia, holdSave, dictionaryInputs=dictionaries, holdExact, beforeRemove, holdList, storedState, holdState, systemDark=false, searchBinder, wordLists} = {}) {
+function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead, clearCachedMedia, holdSave, dictionaryInputs=dictionaries, holdExact, beforeRemove, holdList, storedState, holdState, systemDark=false, searchBinder, wordLists, settings, trimCachedMedia} = {}) {
   const requests = [], replies = [], legacy = [], attempts = [], handles = [], opened = [], linkActions = [], importActions = [];
   let resize, frame, searchBoundary;
   let members = dictionaryInputs.slice(), timerId = 0;
@@ -173,6 +174,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     matchMedia:query=>{assert.equal(query,scheme.media);mediaQueries.push(query);return scheme;},
     mediaView(media,settings,...rest){assert.equal(settings[media.kind==='image'?'allowImages':'allowAudio'],false,'Only original disabled-media fixture path admitted');return mediaView(media,settings,...rest);},
     clearMedia:()=>{assert.ok(clearCachedMedia,'Unexpected cache mutation');return clearCachedMedia();},
+    trimMedia:mb=>{assert.ok(trimCachedMedia,'Unexpected cache trim');return trimCachedMedia(mb);},
     setTimeout(fn) {const id=++timerId;timers.set(id,fn);return id;},clearTimeout(id) {timers.delete(id);},
     clue, key, refreshSavedClue,
     linkTargetParts, sourceSpecialPageURL, isSourceSpecialPageTitle, safeURL, revealFragment,
@@ -210,6 +212,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     }, __WIKIDICT_NATIVE_MODE__: true, __WIKIDICT_NATIVE_ARTICLE__: createArticleRoute(() => load(wasm))} : {}),
   };
   if(wordLists)runtime.__WIKIDICT_WORD_LIST_API__=wordLists;
+  if(settings)runtime.__WIKIDICT_SETTINGS_API__=settings;
   const context=vm.createContext(runtime);script.runInContext(context);
   const importFile=runtime.importFile;
   runtime.importFile=(...args)=>{const result=importFile(...args);importActions.push(result);return result;}; // Observe the real helper completion; do not emulate its admission, refresh or route work.
@@ -1821,4 +1824,38 @@ bounded('native bookmark rollback: secondary binding failure preserves the origi
     assert.equal(lists.mounted.length,1);assert.equal(lists.mounted[0].freed,1);
     await h.requestSearch();assert.equal(h.searchPort!==undefined,true);
   }finally{release.resolve();await pending;}
+});
+
+
+for(const native of [false,true])for(const failure of [false,true])bounded('settings cache trim: '+(native?'native adapter':'legacy slider')+' preserves accepted '+(failure?'storage error':'overlapping success')+' after Search',async()=>{
+ const started=latch(),release=latch(),jobs=[],sizes=[],entries=new Set(['original-key']),error=Error('accepted cache trim failed');let snapshots=0,settingInput;
+ const original=Object.getOwnPropertyDescriptor(globalThis,'caches');
+ const cache={
+  async keys(){const keys=[...entries];if(++snapshots===1){started.resolve();await release.promise;}return keys;},
+  async match(key){if(failure&&snapshots===2&&!entries.size)throw error;return entries.has(key)?{async blob(){return {size:1};}}:undefined;},
+  async delete(key){return entries.delete(key);},
+ };
+ globalThis.caches={async open(name){assert.equal(name,'wikidict-media-v1');return cache;}};
+ const settings={async loadBindings(){return {mountSettings(host,state){
+  const input=settingInput=host.ownerDocument.createElement('input');input.value=state.mediaCacheMb;host.append(input);
+  return {requestForEvent(event){return event.type==='change'&&event.leaf===input?['mediaCacheMb',Number(input.value)]:null;},
+   bind(field,value){assert.equal(field,'mediaCacheMb');input.value=value;},free(){input.remove();}};
+ }};},bindSettings:settingsAPI.bindSettings};
+ const h=harness({native,settings,trimCachedMedia(mb){sizes.push(mb);const job=trimMedia(mb);jobs.push(job);return job;}});
+ try{
+  await h.requestRoute('settings');const input=native?settingInput:control(h.panel,'Media cache');
+  const choose=mb=>{input.value=native?mb:Math.log1p(mb)/Math.log1p(4096);if(native)h.panel.dispatchEvent(Object.assign(new Event('change'),{leaf:input}));else input.onchange();};
+  choose(1);await started.promise;choose(0);await jobs[1];assert.deepEqual(sizes,[1,0]);assert.equal(entries.size,0);
+  await h.requestSearch();const owner=native?h.searchPort:control(h.panel,'Find a word'),raw=" \uFEFFcache-query ";
+  if(native)await owner.onQuery(raw);else{owner.value=raw;await owner.oninput();}
+  assert.equal(h.status.textContent,'No matches.');const queries=h.requests.filter(r=>r.type==='search').length,timers=h.deferredTimers;
+  release.resolve();const outcomes=await Promise.allSettled(jobs);await Promise.resolve();
+  assert.equal(outcomes[0].status,failure?'rejected':'fulfilled');if(failure)assert.equal(outcomes[0].reason,error);
+  assert.equal(h.status.textContent,failure?error.message:'No matches.');
+  assert.equal(native?h.searchPort:control(h.panel,'Find a word'),owner);if(!native)assert.equal(owner.value,raw);
+  choose(2);assert.equal(jobs.length,2,'retired setting cannot submit another trim');
+  assert.equal(h.deferredTimers,timers);assert.equal(h.requests.filter(r=>r.type==='search').length,queries);
+  assert.equal(h.requests.filter(r=>r.type==='search').at(-1).args.query,"\uFEFFcache-query");
+  await h.requestRoute('settings');assert.equal(Number(native?settingInput.value:control(h.panel,'Media cache').value),0);
+ }finally{release.resolve();await Promise.allSettled(jobs);if(original)Object.defineProperty(globalThis,'caches',original);else delete globalThis.caches;}
 });
