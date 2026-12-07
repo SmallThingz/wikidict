@@ -885,23 +885,24 @@ function learn(){
 }
 async function stockLearn(version){
  const owns=()=>page==='learn'&&version===renderVersion;
- title('Learn');panel.append(segments(practiceModes,game,choosePracticeMode));
+ title('Learn');panel.append(segments(practiceModes,game,mode=>{if(owns())return choosePracticeMode(mode);}));
  const area=node('div',undefined,'practice');panel.append(area);
+ const choice=(text,label,action,cls)=>{const b=button(text,label,()=>{if(owns()&&area.contains(b))return action();},cls);return b;};
  const pool=await practicePool(owns);if(!owns())return;
  if(!pool.length){area.append(node('p','Add a dictionary or open some words first.'));return;}
  let round=0,right=0,last=null;
- const next=async()=>{const hit=choosePracticeHit(pool,last);const word=await readForView('read',hit,owns);if(!owns())return;last=key(hit);area.replaceChildren();if(game==='Quiz'&&round>=state.settings.quizLength){area.append(node('h2',`${right} / ${round}`),button('Another round','Another round',()=>{round=0;right=0;return next();}));return;}
+ const next=async()=>{const hit=choosePracticeHit(pool,last);const word=await readForView('read',hit,owns);if(!owns())return;last=key(hit);area.replaceChildren();if(game==='Quiz'&&round>=state.settings.quizLength){area.append(node('h2',`${right} / ${round}`),choice('Another round','Another round',()=>{round=0;right=0;return next();}));return;}
   const answer=ok=>{rememberPracticeAnswer(hit,ok);round++;if(ok)right++;};
   if((typeof __WIKIDICT_NATIVE_MODE__==='undefined'||!__WIKIDICT_NATIVE_MODE__)&&game==='Cards'){
-   let shown=false;const card=button('',word.title,()=>{shown=!shown;updateCard();},'flashcard'),actions=node('div',undefined,'segments');
+   let shown=false;const card=choice('',word.title,()=>{shown=!shown;updateCard();},'flashcard'),actions=node('div',undefined,'segments');
    const updateCard=()=>{const action=shown?'Hide meaning':'Reveal meaning';card.replaceChildren(node('h2',word.title),node('p',shown?clue(word):'Recall the meaning, then tap to reveal.'));card.setAttribute('aria-label',`${word.title}. ${shown?clue(word)+'. ':''}${action}`);card.setAttribute('aria-expanded',String(shown));actions.hidden=!shown;};
    let answered=false,advancing=false;
    const advance=async ok=>{if(advancing)return;if(!answered){answered=true;answer(ok);}advancing=true;card.disabled=again.disabled=gotIt.disabled=retry.disabled=true;status('Loading next card…');try{await next();if(page==='learn'&&version===renderVersion){status('');area.querySelector('.flashcard')?.focus();}}catch(error){card.disabled=false;retry.hidden=false;retry.disabled=false;retry.focus();throw error;}finally{advancing=false;}};
-   const again=button('Again','Again',()=>advance(false)),gotIt=button('Got it','Got it',()=>advance(true)),retry=button('Retry','Retry next card',()=>advance());retry.hidden=true;
-   updateCard();actions.append(again,gotIt,retry,button('Read','Read',()=>open(hit)));area.append(card,actions);
+   const again=choice('Again','Again',()=>advance(false)),gotIt=choice('Got it','Got it',()=>advance(true)),retry=choice('Retry','Retry next card',()=>advance());retry.hidden=true;
+   updateCard();actions.append(again,gotIt,retry,choice('Read','Read',()=>open(hit)));area.append(card,actions);
   }
-  else if(game==='Quiz'){area.append(node('p',`${right} correct · ${round} of ${state.settings.quizLength}`),node('h2',clue(word)));const options=[hit,...pool.filter(x=>key(x)!==key(hit)).sort(()=>Math.random()-.5).slice(0,3)].sort(()=>Math.random()-.5);let answered=false;for(const option of options)area.append(button(option.title,option.title,()=>{if(answered)return;answered=true;const ok=key(option)===key(hit);answer(ok);area.append(node('p',ok?'Correct.':'Answer: '+hit.title),button('Next','Next',next));}));}
-   else{if(typeof Intl.Segmenter!=='function'){area.append(node('p','Scramble is unavailable in this browser. Choose Quiz or Cards.'));return;}area.append(node('h2',scrambledTitle(word.title)),node('p',clue(word)));const input=node('input');input.setAttribute('aria-label','Your answer');let answered=false;area.append(input,button('Check','Check',()=>{if(answered)return;answered=true;const ok=matchesScramble(input.value,word.title);answer(ok);area.append(node('p',ok?'Correct.':'Answer: '+word.title),button('Next','Next',next));}));}
+  else if(game==='Quiz'){area.append(node('p',`${right} correct · ${round} of ${state.settings.quizLength}`),node('h2',clue(word)));const options=[hit,...pool.filter(x=>key(x)!==key(hit)).sort(()=>Math.random()-.5).slice(0,3)].sort(()=>Math.random()-.5);let answered=false;for(const option of options)area.append(choice(option.title,option.title,()=>{if(answered)return;answered=true;const ok=key(option)===key(hit);answer(ok);area.append(node('p',ok?'Correct.':'Answer: '+hit.title),choice('Next','Next',next));}));}
+   else{if(typeof Intl.Segmenter!=='function'){area.append(node('p','Scramble is unavailable in this browser. Choose Quiz or Cards.'));return;}area.append(node('h2',scrambledTitle(word.title)),node('p',clue(word)));const input=node('input');input.setAttribute('aria-label','Your answer');let answered=false;area.append(input,choice('Check','Check',()=>{if(answered)return;answered=true;const ok=matchesScramble(input.value,word.title);answer(ok);area.append(node('p',ok?'Correct.':'Answer: '+word.title),choice('Next','Next',next));}));}
  };await next();}
 let nativeDock;
 if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)nativeDock=__WIKIDICT_START_DOCK__($('dock'),()=>page,navigate);
