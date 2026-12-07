@@ -228,7 +228,7 @@ export function audioControlView(span,label,settings,edition,inlinePhonos=false)
   root.append(control);
   if(activation)root.append(activation);
   root.append(status);
-  let object=null,loading=false,observer=null,removed=false,request=null;
+  let object=null,loading=false,observer=null,removed=false,request=null,playPaused=false;
   function syncActivation(){
     if(!activation)return;
     const focused=root.isConnected?document.activeElement:null;
@@ -277,7 +277,7 @@ export function audioControlView(span,label,settings,edition,inlinePhonos=false)
       });
       observer.observe(document.body,{childList:true,subtree:true});
     }
-    loading=true;
+    loading=true;playPaused=false;
     try{
       if(!object){
         state('loading','Loading audio.');
@@ -290,11 +290,13 @@ export function audioControlView(span,label,settings,edition,inlinePhonos=false)
         syncActivation();
       }
       await audio.play();
-    }catch{failed();}
-    finally{loading=false;syncActivation();}
+    }catch(error){
+      // Pausing rejects a pending play promise without invalidating its resource.
+      if(error?.name!=='AbortError'||!playPaused)failed();
+    }finally{loading=false;syncActivation();}
   }
   audio.addEventListener('playing',()=>{if(object)state('playing');});
-  audio.addEventListener('pause',()=>{if(object)state('paused');});
+  audio.addEventListener('pause',()=>{if(object){if(loading)playPaused=true;state('paused');}});
   audio.addEventListener('ended',()=>{if(object)state('ready');});
   audio.addEventListener('error',()=>{if(object)failed();});
   if(compact){
