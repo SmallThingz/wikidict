@@ -681,6 +681,67 @@ class PresentationDiagnosticTests(unittest.TestCase):
                 with self.assertRaises(audit.ScanError):
                     audit.scan(f.root, query)
 
+    def test_search_response_envelope_is_bound_on_both_transports(self):
+        wrong = dict(schema='other', operation='lookup', query='a', match_mode='unicode-lowercase-prefix')
+        for browse in (False, True):
+            for field, value in wrong.items():
+                for missing in (False, True):
+                    with self.subTest(browse=browse, field=field, missing=missing), Fixture() as f:
+                        f.language('Model owner', [f.entry('a', 'plain', language='Model owner')])
+                        observed = []
+                        def query(*parts):
+                            reply = f.query(*parts)
+                            if parts[0] == 'search':
+                                if missing: reply.pop(field)
+                                else: reply[field] = value
+                            return reply
+                        def page(selection, offset):
+                            return query('search', *selection, '--case-sensitive', '--limit', '1000',
+                                         '--offset', str(offset), '--', '')
+                        with self.assertRaisesRegex(audit.ScanError, 'search response/query mismatch|invalid browse session response'):
+                            audit.scan(f.root, query, browse_page=page if browse else None,
+                                       observe_record=observed.append)
+                        self.assertEqual(observed, [])
+
+    def test_export_response_envelope_is_bound_before_observing_record(self):
+        wrong = dict(schema='other', operation='search', query='other', match_mode='unicode-lowercase')
+        for batch in (False, True):
+            for field, value in wrong.items():
+                for missing in (False, True):
+                    with self.subTest(batch=batch, field=field, missing=missing), Fixture() as f:
+                        f.language('Model owner', [f.entry('a', 'plain', language='Model owner')])
+                        observed = []
+                        def query(*parts):
+                            reply = f.query(*parts)
+                            if parts[0] == 'export':
+                                if missing: reply.pop(field)
+                                else: reply[field] = value
+                            return reply
+                        def exports(selection, matches):
+                            return (query('export', *selection, '--case-sensitive', '--', match['title'])
+                                    for match in matches)
+                        with self.assertRaisesRegex(audit.ScanError, 'export response/query mismatch'):
+                            audit.scan(f.root, query, export_page=exports if batch else None,
+                                       observe_record=observed.append)
+                        self.assertEqual(observed, [])
+
+    def test_export_query_preserves_literal_alias_source(self):
+        # Protocol-only rows: not decoded records or an edition fidelity oracle.
+        source = ' \ufeffcontrol e\u0301 '
+        with Fixture() as f:
+            target = f.entry('destination', 'plain', language='Model owner')
+            alias = dict(target, redirect=dict(source_title=source, target_title='destination', followed=True))
+            f.language('Model owner', [target], aliases={source: alias})
+            queries = []
+            def query(*parts):
+                if parts[0] == 'export': queries.append(parts[-1])
+                return f.query(*parts)
+            result = audit.scan(f.root, query)
+            self.assertEqual(queries, [source, 'destination'])
+            self.assertEqual((result['search_matches'], result['records'], result['duplicate_destinations']), (2, 1, 1))
+            self.assertTrue(result['scan_complete'])
+            self.assertFalse(result['semantic_acceptance'])
+
     def test_missing_or_ambiguous_export_is_error(self):
         for count in (0, 2):
             with self.subTest(count=count), Fixture() as f:
@@ -865,6 +926,45 @@ class PresentationDiagnosticTests(unittest.TestCase):
 
 
 class ResumeAuditTests(unittest.TestCase):
+    def test_invalid_reply_does_not_advance_the_committed_page(self):
+        # Response-model recovery only: no dump, compiled member or Reader.
+        with Fixture() as f, tempfile.TemporaryDirectory() as output:
+            path = Path(output) / 'checkpoint.sqlite'
+            f.page_size = 1
+            f.language('Model owner', [f.entry(t, 'plain', language='Model owner') for t in ('a', 'b')])
+            observed = []
+            def scan(query):
+                with ExitStack() as resources:
+                    checkpoint = audit.AuditCheckpoint(resources, path, {'unit': 'reply-envelope'})
+                    kinds = iter(('issues', 'annotations'))
+                    return audit.scan(f.root, query, checkpoint=checkpoint, checkpoint_guard=lambda: None,
+                                      row_factory=lambda: checkpoint.rows(next(kinds), paged=True),
+                                      observe_record=lambda entry: observed.append(entry['title']))
+            def invalid(*parts):
+                reply = f.query(*parts)
+                if parts[0] == 'export' and parts[-1] == 'b': reply['query'] = 'a'
+                return reply
+            with self.assertRaisesRegex(audit.ScanError, 'export response/query mismatch'):
+                scan(invalid)
+            self.assertEqual(observed, ['a'])
+            with ExitStack() as resources:
+                checkpoint = audit.AuditCheckpoint(resources, path, {'unit': 'reply-envelope'})
+                self.assertEqual(checkpoint.get('cursor'), [0, 1, 2, 'a'])
+                self.assertEqual(checkpoint.get('counts')['records'], 1)
+                self.assertIsNone(checkpoint.mapping('destinations').get(('language', 'Model owner', 'b')))
+            calls = []
+            def resumed(*parts):
+                calls.append(parts)
+                return f.query(*parts)
+            result = scan(resumed)
+            self.assertEqual([call[0] for call in calls], ['search', 'export'])
+            self.assertEqual(calls[0][calls[0].index('--offset') + 1], '1')
+            self.assertEqual(calls[1][-1], 'b')
+            self.assertEqual(observed, ['a', 'b'])
+            self.assertEqual((result['records'], result['search_matches']), (2, 2))
+            self.assertTrue(result['scan_complete'])
+            self.assertFalse(result['semantic_acceptance'])
+
     def test_checkpoint_rejects_a_partial_compressed_report_group(self):
         with tempfile.TemporaryDirectory() as out, ExitStack() as resources:
             checkpoint = audit.AuditCheckpoint(resources, Path(out) / 'audit.sqlite', {})
@@ -1109,7 +1209,9 @@ class Fixture:
         owner = parts[parts.index('--language') + 1] if '--language' in parts else None
         if owner == 'neutral-alias-view': owner = None
         table = self.tables[(kind, owner)]
-        result = dict(operation=operation, query='' if operation in ('search', 'stats') else parts[-1],
+        result = dict(schema='dict.results.v1', operation='lookup' if operation == 'export' else operation,
+                      query='' if operation in ('search', 'stats') else parts[-1],
+                      match_mode='exact-utf8' if operation == 'export' else 'exact-utf8-prefix',
                       kind=kind.replace('-', '_'), language=owner, record_count=len(table))
         if operation == 'search':
             offset = int(parts[parts.index('--offset') + 1])
