@@ -275,10 +275,32 @@ async function exercise(page, cdp, origin, run) {
     assert.equal(await status.textContent(), '');
     return records;
   }
-  async function deleteFile(record, names, control = remove(record.name)) {
+  async function deleteFile(record, names, control = remove(record.name), checkAdmission = false) {
     const start = (await trace()).length;
+    if(checkAdmission)await arm('remove',record.id);
     await control.press('Enter');
     const request = await operation('remove', start, record.id);
+    if(checkAdmission){
+      assert.equal(native,false,'This additional control owns the legacy manager');
+      const pending=await held();assert.equal(pending.id,request);assert.equal(pending.reply.value,true);
+      await durable(names); // The write is real and committed; only its reply is withheld.
+      const controls=await scope.getByRole('button',exact(stockRemove)).elementHandles(),chooser=await add.elementHandle(),opened=[];
+      const observe=choice=>opened.push(choice);page.on('filechooser',observe);
+      try{
+        assert.ok(controls.length>1&&chooser);
+        for(const button of [...controls,chooser]){
+          assert.equal(await button.getAttribute('aria-disabled'),'true');
+          await button.press('Space'); // Even an explicit keyboard callback must refuse while busy.
+        }
+        assert.equal((await mutations()).filter(post=>post.id>=request).length,1,'Busy manager submitted another mutation');
+        assert.equal(opened.length,0,'Busy manager reopened the file chooser');
+        assert.equal((await trace()).filter(post=>post.id>request&&post.type==='list').length,0,'Held reply was consumed early');
+      }finally{
+        page.off('filechooser',observe);for(const choice of opened)await choice.setFiles([]);
+        for(const button of controls)await button.dispose();if(chooser)await chooser.dispose();
+        await page.evaluate(id=>{const tap=window.dictionaryTap;if(tap.held?.id===id&&tap.held.reply)tap.release();},request);
+      }
+    }
     const records = await display(names);
     assert.equal((await replies()).find(item => item.id === request)?.value, true);
     return records;
@@ -367,7 +389,7 @@ async function exercise(page, cdp, origin, run) {
     await livePicker.setFiles([]);
     assert.deepEqual(byId(await read()), byId(both));
     assert.equal(await picker.count(), 1);
-    const [retained] = await deleteFile(both.find(item => item.name === en), [fr]);
+    const [retained] = await deleteFile(both.find(item => item.name === en), [fr], remove(en), true);
     assert.equal(retained.id, both.find(item => item.name === fr).id);
     await deleteLastWhileSearching(retained);
   } else {
