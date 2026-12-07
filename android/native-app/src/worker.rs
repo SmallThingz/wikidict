@@ -557,3 +557,138 @@ mod tests {
         assert_eq!(*open_or_retry(&mut slot, || panic!("already open")).unwrap(), 7);
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_search_body {
+    use super::{Answer, Command, Job, Mailbox, Reply, SearchPage, Worker};
+    use crate::{FIRST_ITEM, Request, Route, WORK_READY, WikiDict, update, view};
+    use native_ui::{app::{App, AppChanges, AppEvent, AppHost, Frame, WindowMetrics}, dsl::{Content, Node}};
+
+    const EMPTY: &str = "This collection is empty.";
+    const MISS: &str = "No matching entries.";
+
+    // This app borrows the model for one frame; drawing cannot take a pending reply.
+    fn body_is(s: &WikiDict, expected: &str) {
+        struct Body<'a> { expected: &'a str, seen: bool }
+        impl AppHost for Body<'_> {
+            type Error = ();
+            fn present(&mut self, root: &Node<'_>) -> Result<(), ()> {
+                let Content::Frame { children } = &root.content else { panic!("expected window") };
+                let Content::Text { text } = &children[1].content else { panic!("expected body text") };
+                assert_eq!(*text, self.expected);
+                assert!(!self.seen);
+                self.seen = true;
+                Ok(())
+            }
+        }
+        let mut host = Body { expected, seen: false };
+        let mut app = App::new(s, |_: &mut &WikiDict, _: AppEvent| AppChanges::ALL,
+            |s: &&WikiDict, frame: Frame<'_, Body<'_>>| view(*s, frame));
+        app.open(s.metrics, &mut host).unwrap();
+        assert!(host.seen);
+    }
+
+    fn mailbox(s: &WikiDict) -> &Mailbox { &s.worker.as_ref().unwrap().mailbox }
+
+    fn next(s: &WikiDict) -> Command {
+        let m = mailbox(s);
+        assert!(m.slots.lock().unwrap().queued.is_some(), "expected a queued command");
+        let command = m.next().unwrap().0;
+        if let Command::Request(id, _) = &command { assert_eq!(*id, s.serial); }
+        command
+    }
+
+    fn take_search(s: &WikiDict, prefix: &str, at: usize) {
+        assert!(matches!(next(s), Command::Request(_, Job::Search { language, query, offset, limit })
+            if language == "Pol" && query == prefix && offset == at && limit == s.slots().max(1)));
+    }
+
+    fn post(s: &WikiDict, reply: Reply) { assert!(mailbox(s).publish(s.serial, reply)); }
+    fn ready(s: &mut WikiDict) { assert!(!update(s, AppEvent::Action(WORK_READY)).is_empty()); }
+    fn page(offset: usize, total_matches: usize) -> Reply {
+        assert!(offset >= total_matches);
+        Ok(Answer::Page(SearchPage { titles: Vec::new(), total_matches, offset, has_more: false }))
+    }
+
+    // Start with the same threadless mailbox as the worker tests, not a real edition.
+    fn blank_page() -> WikiDict {
+        let mut s = WikiDict {
+            worker: Some(Worker { mailbox: Default::default(), thread: None }), retired_reader: None,
+            edition_dir: Some("unused".into()), installed_at: None, contexts: None,
+            metrics: WindowMetrics::new(0, 0), route: Route::Catalog, languages: vec![], catalog_at: 0,
+            language: None, query: String::new(), page: None, previous_query: None, visit: None,
+            history: vec![], pending: false, error: None, request: None, serial: 0, item_base: FIRST_ITEM,
+        };
+        update(&mut s, AppEvent::Opened(WindowMetrics::new(420, 800)));
+        assert!(matches!(next(&s), Command::Request(_, Job::Catalog)));
+        post(&s, Ok(Answer::Catalog(vec!["Pol".into()])));
+        ready(&mut s);
+        take_search(&s, "", 0);
+        post(&s, page(0, 0));
+        ready(&mut s);
+        s
+    }
+
+    #[test]
+    fn blank_collection_survives_cancel_while_literal_misses_stay_misses() {
+        let mut s = blank_page();
+        body_is(&s, EMPTY);
+        let original = s.serial;
+        update(&mut s, AppEvent::Resized(WindowMetrics::new(420, 179)));
+        body_is(&s, "More space is needed to display the list.");
+        update(&mut s, AppEvent::Resized(WindowMetrics::new(420, 180)));
+        body_is(&s, EMPTY);
+        assert_eq!(s.serial, original);
+
+        assert!(!s.set_query("cancel".into()).is_empty());
+        take_search(&s, "cancel", 0);
+        let serial = s.serial;
+        assert!(!s.back().is_empty()); // No reply was published for the interrupted edit.
+        assert!(s.route == Route::Search && s.query().is_empty());
+        assert_eq!(s.serial, serial);
+        assert!(matches!(next(&s), Command::Discard));
+        let p = s.page.as_ref().unwrap();
+        assert_eq!((p.offset, p.total_matches, p.titles.len(), p.has_more), (0, 0, 0, false));
+        body_is(&s, EMPTY);
+
+        for literal in [" ", "\u{feff}"] {
+            assert!(!s.set_query(literal.into()).is_empty());
+            take_search(&s, literal, 0);
+            post(&s, page(0, 0));
+            body_is(&s, "Loading…");
+            ready(&mut s);
+            assert_eq!(s.query(), literal);
+            body_is(&s, MISS);
+        }
+        assert!(!s.set_query(String::new()).is_empty());
+        take_search(&s, "", 0);
+        body_is(&s, "Loading…");
+        post(&s, Err("search failed".into()));
+        ready(&mut s);
+        body_is(&s, "Error: search failed");
+        assert!(!s.back().is_empty());
+        assert_eq!(s.query(), "\u{feff}");
+        body_is(&s, MISS);
+    }
+
+    #[test]
+    fn empty_tail_absent_page_and_empty_catalog_have_distinct_body_messages() {
+        let mut s = blank_page();
+        for total in [0, 2] {
+            // An explicit offset, not a Next button on an empty page.
+            assert!(!s.begin(Request::Search(19)).is_empty());
+            take_search(&s, "", 19);
+            post(&s, page(19, total));
+            ready(&mut s);
+            body_is(&s, MISS);
+        }
+        s.page = None; // Isolate the no-page declaration; not a worker result.
+        body_is(&s, "No search results available.");
+        assert!(!s.back().is_empty() && s.route == Route::Catalog);
+        assert!(!s.begin(Request::Catalog).is_empty());
+        assert!(matches!(next(&s), Command::Request(_, Job::Catalog)));
+        post(&s, Ok(Answer::Catalog(vec![])));
+        ready(&mut s);
+        body_is(&s, "No dictionary languages available.");
+    }
+}
