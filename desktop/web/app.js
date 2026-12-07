@@ -270,10 +270,10 @@ function wordList(which){title(which==='history'?'History':'Saved');
   panel.append(list);if(!state[which].length)panel.append(node('p',which==='history'?'Words you open will appear here.':'Bookmark a word to keep it here.'));
  }
 }
-function toggle(label,field){const row=node('label',undefined,'preference'),input=node('input');input.type='checkbox';input.checked=state.settings[field];input.setAttribute('role','switch');input.onchange=()=>setPreference(field,input.checked);row.append(node('span',label),input);panel.append(row);}
-function slider(label,field,max,log,min=0){const row=node('label',undefined,'slider'),head=node('span'),value=node('output'),input=node('input');input.type='range';input.min=log?0:min;input.max=log?1:max;input.step=log?'any':1;input.value=log?Math.log1p(state.settings[field])/Math.log1p(max):state.settings[field];input.setAttribute('aria-label',label);
+function toggle(label,field,owns){const row=node('label',undefined,'preference'),input=node('input');input.type='checkbox';input.checked=state.settings[field];input.setAttribute('role','switch');input.onchange=()=>{if(owns())setPreference(field,input.checked);};row.append(node('span',label),input);panel.append(row);}
+function slider(label,field,max,log,owns,min=0){const row=node('label',undefined,'slider'),head=node('span'),value=node('output'),input=node('input');input.type='range';input.min=log?0:min;input.max=log?1:max;input.step=log?'any':1;input.value=log?Math.log1p(state.settings[field])/Math.log1p(max):state.settings[field];input.setAttribute('aria-label',label);
  const number=()=>log?Math.round(Math.expm1(Number(input.value)*Math.log1p(max))):Number(input.value);
- const show=()=>{const n=number();value.textContent=n===0?'Off':field==='mediaCacheMb'?(n>=1024?(n/1024).toFixed(1)+' GB':n+' MB'):n.toLocaleString();};input.oninput=show;input.onchange=()=>setPreference(field,number());show();head.append(node('span',label),value);row.append(head,input);panel.append(row);}
+ const show=()=>{const n=number();value.textContent=n===0?'Off':field==='mediaCacheMb'?(n>=1024?(n/1024).toFixed(1)+' GB':n+' MB'):n.toLocaleString();};input.oninput=()=>{if(owns())show();};input.onchange=()=>{if(owns())setPreference(field,number());};show();head.append(node('span',label),value);row.append(head,input);panel.append(row);}
 function segments(values,selected,action){const row=node('div',undefined,'segments');for(const value of values){const b=button(value,value,()=>action(value));b.setAttribute('aria-pressed',value===selected);row.append(b);}return row;}
 function setPreference(field,value){
  state.settings[field]=value;
@@ -312,11 +312,15 @@ function settings(){
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)return nativeSettings();
  else return stockSettings();
 }
-function stockSettings(){title('Settings');panel.append(button('Dictionaries →','Dictionaries',()=>settingsCommand('dictionaries'),'wide-link'));panel.append(node('h2','Atmosphere'),segments(['system','light','dark'],state.settings.darkMode,value=>{setPreference('darkMode',value);navigate('settings');}));
- panel.append(node('h2','Start folded'));for(const [label,field] of [['Pronunciation','collapsePronunciation'],['Etymology','collapseEtymology'],['Other sections','collapseOtherSections']])toggle(label,field);
- panel.append(node('h2','Images & sound'));toggle('Load images online','allowImages');toggle('Play online audio','allowAudio');toggle('Play online video','allowVideo');slider('Media cache','mediaCacheMb',4096,true);panel.append(button('Clear cached media','Clear cached media',()=>settingsCommand('clearMedia')));
- panel.append(node('h2','Your trail'));slider('Remember words','historyLimit',100000,true);panel.append(button('Clear history','Clear history',()=>settingsCommand('clearHistory')));
- panel.append(node('h2','A little practice'));slider('Questions per round','quizLength',50,false,3);panel.append(segments(['all','history','saved'],state.settings.randomPool,value=>{setPreference('randomPool',value);navigate('settings');}),button('Reset scores','Reset scores',()=>settingsCommand('resetScores')));
+function stockSettings(){
+ const version=renderVersion,owns=()=>page==='settings'&&version===renderVersion;
+ const command=action=>{if(owns())return settingsCommand(action);};
+ const choose=(field,value)=>{if(!owns())return;setPreference(field,value);return navigate('settings');};
+ title('Settings');panel.append(button('Dictionaries →','Dictionaries',()=>command('dictionaries'),'wide-link'));panel.append(node('h2','Atmosphere'),segments(['system','light','dark'],state.settings.darkMode,value=>choose('darkMode',value)));
+ panel.append(node('h2','Start folded'));for(const [label,field] of [['Pronunciation','collapsePronunciation'],['Etymology','collapseEtymology'],['Other sections','collapseOtherSections']])toggle(label,field,owns);
+ panel.append(node('h2','Images & sound'));toggle('Load images online','allowImages',owns);toggle('Play online audio','allowAudio',owns);toggle('Play online video','allowVideo',owns);slider('Media cache','mediaCacheMb',4096,true,owns);panel.append(button('Clear cached media','Clear cached media',()=>command('clearMedia')));
+ panel.append(node('h2','Your trail'));slider('Remember words','historyLimit',100000,true,owns);panel.append(button('Clear history','Clear history',()=>command('clearHistory')));
+ panel.append(node('h2','A little practice'));slider('Questions per round','quizLength',50,false,owns,3);panel.append(segments(['all','history','saved'],state.settings.randomPool,value=>choose('randomPool',value)),button('Reset scores','Reset scores',()=>command('resetScores')));
 }
 let libraryReads=0,lastLibraryRead=0;
 async function refresh(){
