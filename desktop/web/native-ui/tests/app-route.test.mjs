@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
 import {createHash} from 'node:crypto';
-import {mediaView,trimMedia} from '../../media.js';
+import {mediaView,trimMedia,loadInlineImage,inlineImageActionURL} from '../../media.js';
 import {__WIKIDICT_SETTINGS_API__ as settingsAPI} from '../settings.mjs';
 import {buildIndex, RawSource} from '../../blob.js';
 import {collections, search, readingLink, readEntry} from '../../library.js';
@@ -59,6 +59,10 @@ class Element extends EventTarget {
     const parent=this.parentNode;assert.ok(parent);next.remove();
     parent.children.splice(parent.children.indexOf(this),1,next);next.parentNode=parent;this.parentNode=null;
   }
+  insertAdjacentElement(position, next) {
+    assert.equal(position,'afterend');const parent=this.parentNode;if(!parent)return null;
+    next.remove();parent.children.splice(parent.children.indexOf(this)+1,0,next);next.parentNode=parent;return next;
+  }
   get textContent() { return this.text + this.children.map(n => n.textContent).join(''); }
   set textContent(v) { this.replaceChildren(); this.text = v; }
   get firstChild() { return this.children[0] ?? null; }
@@ -99,8 +103,9 @@ function click(host, kind, target, fragment, leaf = host.firstChild) {
   return event.defaultPrevented;
 }
 
-function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead, clearCachedMedia, holdSave, dictionaryInputs=dictionaries, holdExact, beforeRemove, holdList, storedState, holdState, systemDark=false, searchBinder, wordLists, settings, trimCachedMedia} = {}) {
+function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead, clearCachedMedia, holdSave, dictionaryInputs=dictionaries, holdExact, beforeRemove, holdList, storedState, holdState, systemDark=false, searchBinder, wordLists, settings, trimCachedMedia, figureDOM=false} = {}) {
   const requests = [], replies = [], legacy = [], attempts = [], handles = [], opened = [], linkActions = [], importActions = [];
+  const inlineImages=[];
   let resize, frame, searchBoundary;
   let members = dictionaryInputs.slice(), timerId = 0;
   const readMember=hit=>readEntry(members,hit,(member,row)=>(member.source??source).read(row.offset,row.length));
@@ -112,7 +117,11 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     location: {origin: 'https://reader.example'}, HTMLElement: Element, getComputedStyle: () => ({visibility: 'visible'}),
     requestAnimationFrame(cb) { frame = cb; return 1; }, cancelAnimationFrame() { frame = null; },
     ResizeObserver: class { constructor(cb) { resize = cb; } observe() {} disconnect() {} }};
-  const document = {defaultView: window, createElement: tag => new Element(tag, document),
+  const document = {defaultView: window, createElement(tag) {
+    const el=new Element(tag,document);
+    if(figureDOM)el.getBoundingClientRect=()=>({left:0,top:0,width:el.clientWidth,height:el.clientHeight,right:el.clientWidth,bottom:el.clientHeight});
+    return el;
+  },
     getElementById: id => document.body.descendants().find(n=>n.id===id) ?? null, querySelectorAll: () => [tab, settingsTab, historyTab, savedTab, learnTab],
     createDocumentFragment: () => document.createElement('#fragment'),
     createTextNode: text => Object.assign(document.createElement('#text'), {textContent: text})};
@@ -179,6 +188,10 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
   const runtime={document, window, Worker, URL, File, Blob, fetch:fetchSource,
     matchMedia:query=>{assert.equal(query,scheme.media);mediaQueries.push(query);return scheme;},
     mediaView(media,settings,...rest){assert.equal(settings[media.kind==='image'?'allowImages':'allowAudio'],false,'Only original disabled-media fixture path admitted');return mediaView(media,settings,...rest);},
+    loadInlineImage(el,image,settings,edition,occurrence){
+      assert.equal(settings.allowImages,false,'Only disabled original inline images admitted');
+      inlineImages.push({el,image,edition,occurrence});return loadInlineImage(el,image,settings,edition,occurrence);
+    },inlineImageActionURL,
     clearMedia:()=>{assert.ok(clearCachedMedia,'Unexpected cache mutation');return clearCachedMedia();},
     trimMedia:mb=>{assert.ok(trimCachedMedia,'Unexpected cache trim');return trimCachedMedia(mb);},
     setTimeout(fn) {const id=++timerId;timers.set(id,fn);return id;},clearTimeout(id) {timers.delete(id);},
@@ -253,7 +266,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     async openDictionaries() {
       assert.equal(native,false);if(storedState===undefined)await runtime.refresh();await settingsTab.onclick();
       await control(panel,'Dictionaries').onclick();
-    }, entry, status: shell.status, requests, replies, attempts, handles, legacy, opened, linkActions, importActions,
+    }, entry, status: shell.status, requests, replies, attempts, handles, legacy, opened, linkActions, importActions, inlineImages,
     notifyResize() { resize(); }, paint() { const cb = frame; frame = null; cb?.(); },
     reported: state => new Promise(resolve => reports.addEventListener(state, resolve, {once: true}))};
 }
@@ -2016,4 +2029,81 @@ for(const native of [false,true])bounded('pending search ABA: '+(native?'native 
   if(native){assert.equal(probe.queries.length,1);assert.equal(probe.focuses,1);deliver('click',fresh);await probe.actions.at(-1);}else await fresh.onclick();
   assert.deepEqual(h.requests.filter(r=>r.type==='read').map(r=>r.args.title),[spec.title]);assert.equal(h.entry.querySelector('h1').textContent,spec.title);
  }finally{aRelease.resolve();bRelease.resolve();await Promise.all([pendingB,pendingA]);}
+});
+
+
+const originalGermanFigures=[
+ {page:3289,title:'kakophonisch',locale:'de',size:25824,offset:36,length:25788,
+  sha:'ca4bdbbdbac2c17d96610f0a34b7d75206b38a75306364f34898a8c687b734e0',
+  payload:'ea6b64fcd714b2141c3fd30e497b5bc576b5f39bec8b6bec6dff4a9ce7d008f5'},
+ {page:519864,title:'vit som ett lakan',locale:'sv',size:8982,offset:43,length:8939,
+  sha:'217f02b706024d06687f47cad03824ddfc474ea2a7f65688a4aac6a11fc013ec',
+  payload:'e29be02d4e4f3de59b158a79e6a45024e29e7787c9fe1640c18e14bae67e3a6e'},
+];
+for(const spec of originalGermanFigures)bounded('original German figure route: '+spec.title+' retains the selected record, signed margin and disabled image',async t=>{
+ const digest=value=>createHash('sha256').update(value).digest('hex');
+ const bytes=await readFile(new URL('../../testdata/de-tiff/p'+spec.page+'.wikblb',import.meta.url));
+ assert.deepEqual([bytes.length,digest(bytes)],[spec.size,spec.sha]);
+ const source=new RawSource(new Blob([bytes])),index=await buildIndex(source);
+ assert.equal(index.metadata.language_code,spec.locale);assert.equal(index.rows.length,1);
+ assert.deepEqual(index.rows.map(({title,offset,length})=>({title,offset,length})),[{title:spec.title,offset:spec.offset,length:spec.length}]);
+ assert.equal(digest(bytes.subarray(spec.offset,spec.offset+spec.length)),spec.payload);
+ // Normal acquisition name, explicit local owner: not an installed UUID/export.
+ const member={id:'app-original-de-'+spec.page,name:'dewiktionary-20261001-'+digest(index.metadata.language)+'.wikblb',source,...index};
+ let received;
+ const imageCensus=[],figureCensus=[];
+ const census=value=>{if(!value||typeof value!=='object')return;if(value.image?.file)imageCensus.push(value.image);if(value.image_span)figureCensus.push(value);for(const child of Object.values(value))census(child);};
+ const h=harness({native:false,figureDOM:true,dictionaryInputs:[member],holdRead(_args,value){received=JSON.stringify(value);census(value);}});
+ const globals=new Map(['document','getComputedStyle','fetch','caches'].map(name=>[name,Object.getOwnPropertyDescriptor(globalThis,name)]));
+ let acquisitions=0;
+ try{
+  Object.assign(globalThis,{document:h.document,
+   // Fixed model dimensions only. No assertion treats these as layout/pixel evidence.
+   getComputedStyle:()=>({marginLeft:'0px',marginRight:'0px',getPropertyValue:()=>''}),
+   fetch(){acquisitions++;throw Error('Disabled original image must not fetch');},
+   caches:{open(){acquisitions++;throw Error('Disabled original image must not open cache');}},
+  });
+  await h.requestSearch();const input=control(h.panel,'Find a word'),raw=' '+spec.title+' ';
+  input.value=raw;await input.oninput();assert.equal(input.value,raw);assert.equal(control(h.panel,'Find a word'),input);
+  const selected=control(h.panel,'Open '+spec.title);await selected.onclick();await Promise.resolve();
+  const expected={dictionary:member.id,context:member.id,raw_key:spec.title,title:spec.title,language:member.metadata.language,kind:'language',source_edition:'dewiktionary'};
+  assert.deepEqual(h.requests.filter(r=>r.type==='search').map(r=>r.args.query),['',spec.title]);
+  assert.deepEqual(h.requests.filter(r=>r.type==='read').map(r=>r.args),[expected]);
+  assert.equal(h.replies.length,1);assert.equal(h.legacy.length,1);assert.equal(h.legacy[0],h.replies[0]);
+  const entry=h.replies[0];assert.equal(JSON.stringify(entry),received);
+  assert.deepEqual([entry.title,entry.source_title,entry.language_code,entry.navigation_context,entry.presentation_version],
+   [spec.title,spec.title,spec.locale,member.id,'DPRM']);
+  assert.equal(h.status.textContent,'');assert.equal(h.entry.querySelector('h1').textContent,spec.title);
+  assert.deepEqual(entry.sections[2].blocks[2].container.style.margins.bottom,{unit:'em',value:-.5});
+  const signed=h.entry.querySelectorAll('.compiled-container').filter(node=>node.firstElementChild?.tagName==='STYLE'&&node.firstElementChild.textContent.includes('margin-bottom:calc(var(--wikidict-normal-body-size) * -0.5)'));
+  assert.equal(signed.length,1);assert.ok(signed[0].textContent.length>signed[0].firstElementChild.textContent.length,'original container retains body text');
+  assert.ok(h.inlineImages.length>0,'actual app installed original inline-image loader');
+  assert.deepEqual(h.inlineImages.map(({image})=>image),imageCensus,'every original image occurrence reaches the actual loader in declaration order');
+  for(const {el,image,edition} of h.inlineImages){
+   assert.equal(edition,'dewiktionary');assert.equal(el.isConnected,true);assert.equal(el.src,undefined);
+   assert.equal(el.hidden,true);assert.equal(el.dataset.mediaState,'disabled');
+   const siblings=el.parentNode.children,status=siblings[siblings.indexOf(el)+1];
+   assert.equal(status.className,'compiled-image-status');assert.equal(status.getAttribute('role'),'img');
+   assert.equal(status.getAttribute('aria-label'),(image.alt?image.alt+': ':'')+'Images are disabled.');
+   assert.equal(status.dataset.mediaState,'disabled');
+  }
+  const figures=h.entry.querySelectorAll('.compiled-figure');assert.ok(figures.length>0);assert.equal(figures.length,figureCensus.length);
+  for(const figure of figures){
+   const image=figure.querySelector('img'),binding=h.inlineImages.find(value=>value.el===image);assert.ok(binding);
+   assert.equal(binding.image.width_px,250);assert.equal(image.style.width,'250px');assert.equal(binding.occurrence.sizing,'requested_fit');
+   assert.match(binding.image.file,/\.tiff?$/i);
+   const action=figure.querySelectorAll('a').find(a=>a.contains(image));assert.ok(action,'authored image action remains around disabled image');
+   assert.equal(action.href,'https://de.wiktionary.org/wiki/'+encodeURIComponent('File:'+binding.image.file));
+   assert.equal(action.target,'_blank');assert.equal(action.rel,'noopener noreferrer');
+  }
+  assert.equal(acquisitions,0);assert.equal(input.isConnected,false);assert.equal(selected.isConnected,false);
+  const history=h.requests.find(r=>r.type==='saveState').args.history;assert.equal(history.length,1);
+  for(const [name,value]of Object.entries(expected))assert.equal(history[0][name],value);
+  await h.requestSearch();const current=control(h.panel,'Find a word');current.value=' \uFEFFretained ';await current.oninput();
+  assert.equal(h.status.textContent,'No matches.');assert.equal(current.value,' \uFEFFretained ');
+  assert.equal(h.inlineImages.every(({el})=>!el.isConnected),true);assert.equal(acquisitions,0);
+  t.diagnostic(JSON.stringify({member_sha256:spec.sha,payload_sha256:spec.payload,hit:expected,images:imageCensus.map(image=>image.file),figures:figureCensus.length,scope:'Original raw read and app/renderer/media declaration only; modeled DOM/Worker/geometry, not browser paint, physical focus, AT delivery or whole DE edition.'}));
+ }finally{
+  await Promise.resolve();for(const [name,descriptor] of globals)if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];
+ }
 });
