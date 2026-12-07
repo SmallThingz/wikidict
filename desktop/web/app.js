@@ -222,21 +222,32 @@ function searchFeedback(reply){
 }
 async function nativeSearch(){
  const start=searchVersion, current=v=>page==='search'&&searchVersion===v;
- let published=-1;
+ let published=-1,mount,initial;
  let wasm;
  try{wasm=await __WIKIDICT_SEARCH_API__.loadBindings(location.origin);}catch(error){if(current(start))throw error;return;}
  if(!current(start))return;
  const update=async(value,edited=false)=>{
   const v=++searchVersion;
-  if(edited){searchMount.replace([],[]);if(!current(v))return;status('Searching…');}
+  if(edited){mount.replace([],[]);if(!current(v))return;status('Searching…');}
   const reply=await readForView('search',{query:trimSearchQuery(value),includeCollectionState:true},()=>current(v));
   if(!current(v))return;
   const feedback=searchFeedback(reply),hits=reply.hits;
-  searchMount.replace(hits,hits.map(sourceLabel));
+  mount.replace(hits,hits.map(sourceLabel));
   if(!current(v))return;published=v;status(feedback);
  };
- searchMount=__WIKIDICT_SEARCH_API__.bindSearch(wasm,panel,{onQuery:value=>{renderVersion++;return performAction(()=>update(value,true));},onHit:hit=>performAction(()=>current(published)&&open(hit))});
- return update('');
+ try{
+  mount=__WIKIDICT_SEARCH_API__.bindSearch(wasm,panel,{onQuery:value=>{
+   // Focus may deliver input before the binding returns; admit only after claim.
+   if(!mount){if(current(start))initial=value;return;}
+   if(searchMount!==mount||page!=='search')return;
+   renderVersion++;return performAction(()=>update(value,true));
+  },onHit:hit=>performAction(()=>searchMount===mount&&current(published)&&open(hit))});
+ }catch(error){if(current(start))throw error;return;}
+ if(!current(start)){mount.dispose();return;}
+ searchMount=mount;
+ const draft=initial;initial=undefined;
+ if(draft!==undefined)renderVersion++;
+ return update(draft??'',draft!==undefined);
 }
 function search(){if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)return nativeSearch();else return legacySearch();}
 function legacySearch(){title('Find a word');const input=node('input');input.id='query';input.type='search';input.placeholder='Search your dictionaries';input.setAttribute('aria-label','Find a word');const matches=node('div',undefined,'word-list');matches.id='matches';panel.append(input,matches);input.focus();

@@ -1931,11 +1931,11 @@ for(const spec of originalAudioCases)bounded('original audio route: Odia '+spec.
 
 
 function searchBindingProbe(){
- const probe={actions:[],queries:[],rows:[],handles:[],focuses:0,onFocus:null,failEmpty:null};
+ const probe={actions:[],queries:[],rows:[],handles:[],focuses:0,queryFrees:0,onFocus:null,failEmpty:null};
  probe.bind=(host,callbacks)=>{
   const wasm={mountSearchQuery(actual){
    assert.equal(actual,host);const input=host.ownerDocument.createElement('input');host.append(input);probe.queries.push(input);
-   return {valueForInput:event=>event.leaf===input&&input.parentNode===host?input.value:undefined,focus(){probe.focuses++;probe.onFocus?.();},free(){input.remove();}};
+   return {valueForInput:event=>event.leaf===input&&input.parentNode===host?input.value:undefined,focus(){probe.focuses++;probe.onFocus?.();},free(){probe.queryFrees++;input.remove();}};
   },mountSearchResults(actual,hits,labels){
    assert.equal(actual,host);assert.equal(labels.length,hits.length);
    if(!hits.length&&probe.failEmpty){const error=probe.failEmpty;probe.failEmpty=null;throw error;}
@@ -2179,4 +2179,94 @@ for(const focusTarget of ['link','entry'])for(const destination of ['stay','sear
   }
   assert.equal(h.status.textContent,'');
  }finally{armed=false;h.paint();await pending;await replacement;}
+});
+
+
+for(const destination of ['stay','search','saved'])for(const failure of [false,true])bounded('Search initial focus owner: '+destination+' '+(failure?'failure':'success'),async()=>{
+ const spec=originalAudioCases[0],member=await originalAudioMember(spec),probe=searchBindingProbe(),lists=savedListPort(),writes=[];
+ const h=harness({dictionaryInputs:[member],searchBinder:probe.bind,wordLists:lists.api});
+ const text=Object.getOwnPropertyDescriptor(Element.prototype,'textContent');
+ Object.defineProperty(h.status,'textContent',{get(){return text.get.call(this);},set(value){writes.push(value);text.set.call(this,value);}});
+ let replacement,first=true;
+ probe.onFocus=()=>{
+  if(!first)return;first=false;
+  if(destination!=='stay')replacement=h.requestRoute(destination);
+  if(failure)throw Error('controlled initial focus failure');
+ };
+ await h.requestSearch();await replacement;
+ const searches=()=>h.requests.filter(r=>r.type==='search');
+ if(destination==='stay'&&failure){
+  assert.equal(h.status.textContent,'controlled initial focus failure');assert.equal(searches().length,0);
+  assert.equal(probe.queryFrees,1);assert.equal(probe.queries[0].isConnected,false);
+  await h.requestSearch(); // Explicit retry, never replay a failed initialization.
+ }else if(destination==='saved'){
+  assert.equal(h.panel.querySelector('h1').textContent,'Saved');
+  assert.equal(searches().length,0,'The retired uncommitted Search must not send its bootstrap query');
+  assert.equal(probe.queryFrees,1);assert.equal(probe.queries[0].isConnected,false);
+  assert.equal(writes.includes('controlled initial focus failure'),false,'An abandoned setup error cannot announce over Saved');
+  await h.requestSearch();assert.equal(lists.mounted[0].freed,1);
+ }else if(destination==='search'){
+  assert.equal(probe.queries.length,2,'The new Search still mounts its editor');
+  assert.equal(probe.queryFrees,1,'The abandoned initial binding is freed exactly once');
+  assert.equal(writes.includes('controlled initial focus failure'),false,'An abandoned setup error cannot announce over new Search');
+ }
+ assert.deepEqual(searches().map(r=>r.args.query),['']);assert.equal(h.status.textContent,'');
+ const input=probe.queries.at(-1),queryCount=probe.queries.length,raw=' '+spec.title+' ';
+ assert.equal(input.isConnected,true);assert.equal(h.panel.contains(input),true);
+ if(queryCount>1){
+  const before=probe.actions.length;h.panel.dispatchEvent(Object.assign(new Event('input'),{leaf:probe.queries[0]}));
+  assert.equal(probe.actions.length,before,'Detached initial editor has no action on the current binding');
+ }
+ const deliver=(type,leaf)=>h.panel.dispatchEvent(Object.assign(new Event(type),{leaf}));
+ input.value=raw;deliver('input',input);await probe.actions.at(-1);
+ assert.equal(input.value,raw);assert.equal(input.isConnected,true);assert.equal(probe.queries.length,queryCount);
+ assert.deepEqual(searches().map(r=>r.args.query),['',spec.title]);assert.equal(probe.rows.at(-1).length,1);
+ deliver('click',probe.rows.at(-1)[0]);await probe.actions.at(-1);
+ assert.deepEqual(h.requests.filter(r=>r.type==='read').map(r=>r.args.title),[spec.title]);
+ assert.equal(h.entry.querySelector('h1').textContent,spec.title);assert.equal(h.status.textContent,'');
+ assert.equal(probe.queryFrees,queryCount);assert.equal(probe.queries.every(input=>!input.isConnected),true);
+});
+
+
+for(const kind of ['literal','ABA','blank'])bounded('Search initial edit: '+kind+' is admitted only after its binding is claimed',async()=>{
+ const spec=originalAudioCases[0],member=await originalAudioMember(spec),probe=searchBindingProbe(),lists=savedListPort();
+ const inputs=kind==='literal'?[' '+spec.title+' ']:kind==='ABA'?[' \uFEFFfirst ',' \uFEFFsecond ',' \uFEFFfirst ']:[' \uFEFFfirst ',' '];
+ const actualInputs=inputs;
+ const h=harness({dictionaryInputs:[member],searchBinder:probe.bind,wordLists:lists.api});
+ probe.onFocus=()=>{
+  assert.equal(probe.queries.length,1);const input=probe.queries[0];
+  for(const raw of actualInputs){
+   input.value=raw;h.panel.dispatchEvent(Object.assign(new Event('input'),{leaf:input}));
+   assert.equal(h.requests.length,0,'No initial edit is a Worker request before the mount has returned');
+   assert.equal(probe.rows.length,0,'No result is published through an unclaimed binding');
+  }
+ };
+ await h.requestSearch();const input=probe.queries[0],expected=kind==='literal'?spec.title:kind==='blank'?'':'\uFEFFfirst';
+ assert.equal(input.value,actualInputs.at(-1));assert.equal(input.isConnected,true);assert.equal(probe.queries.length,1);assert.equal(probe.focuses,1);
+ assert.deepEqual(h.requests.filter(r=>r.type==='search').map(r=>r.args.query),[expected]);
+ assert.equal(probe.actions.length,actualInputs.length);assert.equal(probe.rows.length,2);assert.equal(probe.rows[0].length,0);
+ assert.equal(probe.rows[1].length,kind==='ABA'?0:1);assert.equal(h.status.textContent,kind==='ABA'?'No matches.':'');
+ if(kind==='literal'){
+  h.panel.dispatchEvent(Object.assign(new Event('click'),{leaf:probe.rows[1][0]}));await probe.actions.at(-1);
+  assert.deepEqual(h.requests.filter(r=>r.type==='read').map(r=>r.args.title),[spec.title]);assert.equal(h.entry.querySelector('h1').textContent,spec.title);
+ }else await h.requestRoute('saved');
+ assert.equal(probe.queryFrees,1);assert.equal(input.isConnected,false);
+});
+
+bounded('Search initial edit: a captured draft cannot survive an initial focus route replacement',async()=>{
+ const spec=originalAudioCases[0],member=await originalAudioMember(spec),probe=searchBindingProbe();let first=true,replacement;
+ const h=harness({dictionaryInputs:[member],searchBinder:probe.bind});
+ probe.onFocus=()=>{
+  if(!first)return;first=false;const input=probe.queries[0];input.value=' \uFEFFretired draft ';
+  h.panel.dispatchEvent(Object.assign(new Event('input'),{leaf:input}));
+  assert.equal(h.requests.length,0);replacement=h.requestSearch();
+ };
+ await h.requestSearch();await replacement;
+ assert.equal(probe.queries.length,2);assert.equal(probe.queryFrees,1);assert.equal(probe.queries[0].isConnected,false);
+ const input=probe.queries[1];assert.equal(input.value,'');assert.equal(input.isConnected,true);
+ assert.deepEqual(h.requests.filter(r=>r.type==='search').map(r=>r.args.query),['']);assert.equal(h.status.textContent,'');
+ input.value=' '+spec.title+' ';h.panel.dispatchEvent(Object.assign(new Event('input'),{leaf:input}));await probe.actions.at(-1);
+ h.panel.dispatchEvent(Object.assign(new Event('click'),{leaf:probe.rows.at(-1)[0]}));await probe.actions.at(-1);
+ assert.deepEqual(h.requests.filter(r=>r.type==='search').map(r=>r.args.query),['',spec.title]);
+ assert.deepEqual(h.requests.filter(r=>r.type==='read').map(r=>r.args.title),[spec.title]);assert.equal(probe.queryFrees,2);
 });
