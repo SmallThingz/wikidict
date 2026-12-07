@@ -2477,3 +2477,47 @@ for(const native of [false,true])bounded('original Greek p855 route: '+(native?'
   await Promise.resolve();for(const [name,descriptor]of globals)if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];
  }
 });
+
+
+const originalGreekGerman={code:'de',language:'Γερμανικά',stem:'52f8216fe10899751d449506a7789ca765511b2758e293ca699106844a6b786e',bytes:2616,sha:'9fb88cc9a50ab5e9ef3de92e861222a8e8cecf24d0108ae5df05e816811e4bb2',offset:44,length:2572};
+for(const native of [false,true])bounded('original Greek p855 German route: '+(native?'native adapter':'legacy')+' preserves the authored dashed-link owner',async t=>{
+ const member=await originalGreekMember(originalGreekGerman),probe=searchBindingProbe();let snapshot;
+ const h=harness({native,dictionaryInputs:[member],searchBinder:probe.bind,holdRead(_hit,entry){snapshot=JSON.stringify(entry);}});
+ const globals=new Map(['document','fetch','caches'].map(name=>[name,Object.getOwnPropertyDescriptor(globalThis,name)]));let acquisitions=0;
+ try{
+  Object.assign(globalThis,{document:h.document,fetch(){acquisitions++;throw Error('Disabled original media must not fetch');},caches:{open(){acquisitions++;throw Error('Disabled original media must not open cache');}}});
+  await h.requestSearch();const input=native?probe.queries.at(-1):control(h.panel,'Find a word'),raw=' WIKTIONARY ';
+  input.value=raw;
+  if(native){h.panel.dispatchEvent(Object.assign(new Event('input'),{leaf:input}));await probe.actions.at(-1);}else await input.oninput();
+  assert.equal(input.value,raw);assert.equal(h.status.textContent,'');
+  const expected=[member.id,member.id,'Wiktionary','Wiktionary','Γερμανικά','language','elwiktionary'];
+  let selected;
+  if(native){assert.deepEqual(h.searchPort.hits.map(listIdentity),[expected]);assert.equal(probe.rows.at(-1).length,1);selected=probe.rows.at(-1)[0];h.panel.dispatchEvent(Object.assign(new Event('click'),{leaf:selected}));await probe.actions.at(-1);}
+  else{selected=control(h.panel,'Open Wiktionary');assert.equal(selected.querySelector('small').textContent,'Γερμανικά · el.wiktionary.org');await selected.onclick();}
+  const entry=h.replies[0];assert.equal(h.replies.length,1);assert.deepEqual(h.requests.filter(r=>r.type==='read').map(r=>listIdentity(r.args)),[expected]);
+  assert.deepEqual([entry.title,entry.source_title,entry.language_code,entry.language,entry.navigation_context,entry.source_edition],['Wiktionary','Wiktionary','de','Γερμανικά',member.id,'elwiktionary']);
+  assert.equal(JSON.stringify(entry),snapshot);assert.equal(h.entry.querySelector('h1').textContent,'Wiktionary');assert.equal(h.status.textContent,'');assert.equal(input.isConnected,false);assert.equal(selected.isConnected,false);
+  const owners=entry.sections.flatMap(section=>section.blocks).flatMap(block=>block.spans??[]).filter(span=>span.inline_box_group?.border.bottom.kind==='dashed');
+  assert.equal(owners.length,1);const owner=owners[0],box=owner.inline_box_group;
+  assert.deepEqual([owner.kind,owner.target],['link','αγγλικά']);assert.deepEqual(box.border.bottom,{kind:'dashed',width:{unit:'px',value:1},color:{kind:'rgb',value:'#dadde3'}});
+  assert.equal(box.spans.length,1);assert.deepEqual([box.spans[0].text,box.spans[0].target],['αγγλική','']);
+  let old;
+  if(native){assert.deepEqual(h.attempts[0].entry,entry);assert.equal(probe.queryFrees,1);}
+  else{
+   const links=h.entry.querySelectorAll('a').filter(a=>a.href==='#'+encodeURIComponent('αγγλικά')&&a.textContent==='αγγλική');assert.equal(links.length,1);old=links[0];
+   const boxes=old.querySelectorAll('.compiled-inline-box');assert.equal(boxes.length,1);assert.equal(boxes[0].style.getPropertyValue('border-bottom'),'1px dashed #dadde3');assert.equal(boxes[0].textContent,'αγγλική');assert.equal(old.querySelectorAll('a').length,0);
+   const event=new Event('click',{cancelable:true}),actions=h.linkActions.length;old.dispatchEvent(event);assert.equal(event.defaultPrevented,true);assert.equal(h.linkActions.length,actions+1);await h.linkActions.at(-1);
+   const exact=h.requests.filter(r=>r.type==='exact');assert.equal(exact.length,1);assert.deepEqual([exact[0].args.title,exact[0].args.context],['αγγλικά',member.id]);
+   assert.equal(h.status.textContent,'Word is not installed in this dictionary.');assert.equal(h.entry.querySelector('h1').textContent,'Wiktionary');assert.equal(h.requests.filter(r=>r.type==='read').length,1);
+  }
+  assert.deepEqual(Array.from(h.requests.findLast(r=>r.type==='saveState').args.history,listIdentity),[expected]);
+  await h.requestSearch();const current=native?probe.queries.at(-1):control(h.panel,'Find a word'),draft=' \uFEFFretained ';
+  current.value=draft;if(native){h.panel.dispatchEvent(Object.assign(new Event('input'),{leaf:current}));await probe.actions.at(-1);}else await current.oninput();
+  const requests=h.requests.length;
+  if(old){old.dispatchEvent(new Event('click',{cancelable:true}));await h.linkActions.at(-1);assert.equal(h.requests.length,requests,'Detached original owner cannot enqueue another exact lookup');}
+  assert.equal(current.value,draft);assert.equal(h.status.textContent,'No matches.');assert.equal(h.entry.children.length,0);assert.equal(JSON.stringify(entry),snapshot);assert.equal(acquisitions,0);assert.equal(h.opened.length,0);
+  assert.deepEqual(h.requests.filter(r=>r.type==='search').map(r=>r.args.query),['','WIKTIONARY','','\uFEFFretained']);
+  assert.equal(member.ranges.length,1);assert.deepEqual([member.ranges[0].offset,member.ranges[0].length],[44,2572]);
+  t.diagnostic(JSON.stringify({member_sha256:originalGreekGerman.sha,hit:expected,range:member.ranges[0],owner:{target:owner.target,text:box.spans[0].text,border:box.border.bottom},scope:'Original raw record/app/legacy declaration and event, or native JS forwarding ports. No physical dashed paint, native/WASM, AT, real Worker/IDB or whole edition.'}));
+ }finally{await Promise.resolve();for(const [name,descriptor]of globals)if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];}
+});
