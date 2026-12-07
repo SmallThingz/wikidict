@@ -25,6 +25,7 @@ const app = (await readFile(new URL('../../app.js', import.meta.url), 'utf8')).r
 const boot = app.lastIndexOf("try{const stored=await call('state')");
 assert.ok(boot > 0, 'locate app startup');
 const script = new vm.Script(app.slice(0, boot), {filename: 'app.js'});
+const startup = new vm.Script('(async()=>{'+app.slice(boot)+'})()', {filename: 'app-startup.js'});
 
 // Tree ownership, events and fixed CSS-pixel dimensions only; no layout emulator.
 class Element extends EventTarget {
@@ -86,7 +87,7 @@ function click(host, kind, target, fragment, leaf = host.firstChild) {
   return event.defaultPrevented;
 }
 
-function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead, clearCachedMedia, holdSave, dictionaryInputs=dictionaries, holdExact, beforeRemove, holdList} = {}) {
+function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead, clearCachedMedia, holdSave, dictionaryInputs=dictionaries, holdExact, beforeRemove, holdList, storedState} = {}) {
   const requests = [], replies = [], legacy = [], attempts = [], handles = [], opened = [], linkActions = [], importActions = [];
   let resize, frame, searchBoundary;
   let members = dictionaryInputs.slice(), timerId = 0;
@@ -119,6 +120,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
       try {
         let value;
         switch (type) {
+          case 'state': assert.notEqual(storedState,undefined,'Unexpected startup read');value=storedState;break;
           case 'search': {
             const hits = search(collections(members), args.query);
             value = args.includeCollectionState === true ? {hits, hasDictionaries: members.length > 0} : hits;
@@ -194,9 +196,10 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
       return {select() {}};
     }, __WIKIDICT_NATIVE_MODE__: true, __WIKIDICT_NATIVE_ARTICLE__: createArticleRoute(() => load(wasm))} : {}),
   };
-  script.runInNewContext(runtime);
+  const context=vm.createContext(runtime);script.runInContext(context);
   const importFile=runtime.importFile;
   runtime.importFile=(...args)=>{const result=importFile(...args);importActions.push(result);return result;}; // Observe the real helper completion; do not emulate its admission, refresh or route work.
+  const ready=storedState===undefined?Promise.resolve():startup.runInContext(context);
   async function openHit(title = origin, edition) {
     await requestSearch();
     if (native) {
@@ -216,14 +219,14 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
       assert.equal(rows.length,1);await rows[0].onclick();
     }else await control(panel, 'Open ' + title).onclick();
   }
-  return {document, openHit, requestSearch:()=>requestSearch(), requestSettings:()=>settingsTab.onclick(), requestLearn:()=>learnTab.onclick(), panel,
+  return {ready, document, openHit, requestSearch:()=>requestSearch(), requestSettings:()=>settingsTab.onclick(), requestLearn:()=>learnTab.onclick(), panel,
     requestWordList(which) {
       assert.equal(native,false); assert.ok(['history','saved'].includes(which));
       return (which==='history'?historyTab:savedTab).onclick();
     },
     get deferredTimers() {return timers.size;},
     async openDictionaries() {
-      assert.equal(native,false);await runtime.refresh();await settingsTab.onclick();
+      assert.equal(native,false);if(storedState===undefined)await runtime.refresh();await settingsTab.onclick();
       await control(panel,'Dictionaries').onclick();
     }, entry, status: shell.status, requests, replies, attempts, handles, legacy, opened, linkActions, importActions,
     notifyResize() { resize(); }, paint() { const cb = frame; frame = null; cb?.(); },
@@ -1422,4 +1425,70 @@ bounded('legacy catalogue admission: later source rows inherit the active result
     assert.equal(second.getAttribute('aria-disabled'),'true');await second.onclick();assert.equal(downloads,1);
     releaseImport.resolve();await done;assert.equal(h.requests.filter(r=>r.type==='import').length,1);
   }finally{releaseList.resolve();releaseImport.resolve();await refreshed;await done;}
+});
+
+
+const savedSourceRow=(h,label)=>{
+  const rows=h.panel.querySelectorAll('.word-row').filter(row=>row.querySelector('small')?.textContent===label);
+  assert.equal(rows.length,1,'one removable saved source row: '+label);return rows[0];
+};
+const removeSavedSource=(h,label)=>control(savedSourceRow(h,label),'Remove source');
+const savedCatalogue='https://catalogue.example/list';
+function recoveredCatalogue(sources,fetchSource){return harness({native:false,storedState:{sources:Object.freeze(sources.slice())},fetchSource});}
+
+bounded('saved catalogue recovery: invalid text stays removable and does not abort the manager',async()=>{
+  const bad='not a catalogue URL',h=recoveredCatalogue([bad,savedCatalogue]);await h.ready;await h.openDictionaries();
+  const input=control(h.panel,'Catalogue URL');assert.equal(input.isConnected,true);assert.equal(h.status.textContent,'');
+  assert.equal(savedSourceRow(h,bad).querySelectorAll('a').length,0);
+  assert.equal(savedSourceRow(h,savedCatalogue).querySelectorAll('a').length,1);
+  assert.equal(h.requests.filter(r=>r.type==='state').length,1);assert.equal(h.requests.filter(r=>r.type==='saveState').length,0,'render rewrote stored sources');
+  await removeSavedSource(h,bad).onclick();assert.equal(h.status.textContent,'');
+  control(h.panel,'Catalogue URL');assert.equal(h.panel.querySelectorAll('small').some(n=>n.textContent===bad),false);
+  await h.openHit();assert.deepEqual([...h.requests.findLast(r=>r.type==='saveState').args.sources],[savedCatalogue]);
+});
+
+bounded('saved catalogue recovery: unsupported or credentialed sources have no link and are not fetched',async()=>{
+  const bad=['http://catalogue.example/list','https://name:secret@catalogue.example/list','<broken catalogue>'],fetched=[];
+  const h=recoveredCatalogue([...bad,savedCatalogue],async url=>{fetched.push(url);return {ok:true,text:async()=>catalogueRow};});
+  await h.ready;await h.openDictionaries();
+  for(const label of bad){assert.equal(savedSourceRow(h,label).querySelectorAll('a').length,0);removeSavedSource(h,label);}
+  await control(h.panel,'Refresh lists').onclick();assert.deepEqual(fetched,[savedCatalogue]);
+  assert.equal(h.panel.querySelectorAll('small').filter(n=>n.textContent==='Invalid saved catalogue source').length,bad.length);
+  control(h.panel,'Download Controlled offer');control(h.panel,'Catalogue URL');
+  assert.equal(h.requests.some(r=>r.type==='import'||r.type==='remove'||r.type==='saveState'),false);
+});
+
+bounded('saved catalogue recovery: duplicate raw labels render once without rewriting stored data',async()=>{
+  const raw='HTTPS://CATALOGUE.EXAMPLE:443/folder/../list',h=recoveredCatalogue([raw,raw]);
+  await h.ready;await h.openDictionaries();const row=savedSourceRow(h,raw),link=row.querySelector('a');
+  assert.ok(link);assert.equal(link.href,savedCatalogue);
+  const input=control(h.panel,'Catalogue URL');input.value=savedCatalogue;await control(h.panel,'Add list').onclick();
+  assert.equal(control(h.panel,'Catalogue URL'),input);assert.equal(input.value,savedCatalogue);
+  assert.equal(h.status.textContent,'Catalogue source is already added.');
+  assert.equal(h.requests.some(r=>r.type==='saveState'),false);
+  await h.openHit();assert.deepEqual([...h.requests.findLast(r=>r.type==='saveState').args.sources],[raw,raw]);
+  await h.openDictionaries();await removeSavedSource(h,raw).onclick();await h.openHit();
+  assert.deepEqual([...h.requests.findLast(r=>r.type==='saveState').args.sources],[]);
+});
+
+bounded('saved catalogue recovery: canonical source is fetched while its raw caption stays unchanged',async()=>{
+  const raw=' HTTPS://CATALOGUE.EXAMPLE:443/folder/../list ',fetched=[];
+  const h=recoveredCatalogue([raw],async url=>{fetched.push(new URL(url).href);return {ok:true,text:async()=>catalogueRow};});
+  await h.ready;await h.openDictionaries();assert.equal(new URL(savedSourceRow(h,raw).querySelector('a').href).href,savedCatalogue);
+  await control(h.panel,'Refresh lists').onclick();assert.deepEqual(fetched,[savedCatalogue]);
+  assert.equal(savedSourceRow(h,raw).querySelector('small').textContent,raw);control(h.panel,'Download Controlled offer');
+  await h.openHit();assert.deepEqual([...h.requests.findLast(r=>r.type==='saveState').args.sources],[raw]);
+});
+
+
+bounded('saved catalogue write admission: duplicate queues no save while a distinct addition still works',async()=>{
+  const raw='HTTPS://CATALOGUE.EXAMPLE:443/list',next=savedCatalogue+'-next',h=recoveredCatalogue([raw]);
+  await h.ready;await h.openDictionaries();const input=control(h.panel,'Catalogue URL');assert.equal(h.deferredTimers,0);
+  input.value=savedCatalogue;await control(h.panel,'Add list').onclick();
+  assert.equal(h.status.textContent,'Catalogue source is already added.');assert.equal(control(h.panel,'Catalogue URL'),input);
+  assert.equal(h.deferredTimers,0,'duplicate queued a delayed save');assert.equal(h.requests.some(r=>r.type==='saveState'),false);
+  input.value=next;await control(h.panel,'Add list').onclick();assert.equal(h.deferredTimers,1);
+  assert.notEqual(control(h.panel,'Catalogue URL'),input);savedSourceRow(h,raw);savedSourceRow(h,next);assert.equal(h.status.textContent,'');
+  await h.openHit();assert.equal(h.deferredTimers,0);
+  assert.deepEqual([...h.requests.findLast(r=>r.type==='saveState').args.sources],[raw,next]);
 });
