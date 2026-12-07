@@ -6,6 +6,7 @@ import {createServer} from 'node:http';
 import {join, resolve} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {chromium} from 'playwright';
+import {admitPackages} from './package-inputs.mjs';
 
 // Actual built packages, one browser, clean context per package. Only exact
 // whitelisted synthetic HTTPS requests are fulfilled; none goes to the network.
@@ -20,8 +21,10 @@ const assets = new Map(Object.entries({
   'style.css': 'text/css', 'reader.ttf': 'font/ttf', 'assets/phonos/volumeUp.svg': 'image/svg+xml',
   [glue]: 'text/javascript', [wasm]: 'application/wasm',
 }));
-assert.deepEqual(await readFile(join(packages.stock, 'import-worker.js')), await readFile(join(packages.native, 'import-worker.js')));
-assert.deepEqual((await readFile(join(packages.native, wasm))).subarray(0, 8), Buffer.from([0,97,115,109,1,0,0,0]));
+const admitted = await admitPackages(packages, assets.keys());
+console.log(JSON.stringify({packageInputs: admitted.identity}));
+assert.deepEqual(await admitted.read('stock', 'import-worker.js'), await admitted.read('native', 'import-worker.js'));
+assert.deepEqual((await admitted.read('native', wasm)).subarray(0, 8), Buffer.from([0,97,115,109,1,0,0,0]));
 for (const path of [glue, wasm]) assert.ok(!existsSync(join(packages.stock, path)), 'Stock carries ' + path);
 const fixture = await readFile(process.env.WIKIDICT_CATALOGUE_FIXTURE ??
   new URL('../../../tests/fixtures/supplemental.wikblb', import.meta.url));
@@ -55,7 +58,7 @@ const server = createServer(async (req, res) => {
     if (req.url === '/favicon.ico') { res.writeHead(204).end(); return; }
     const [, mode, path] = /^\/nested\/(stock|native)\/([^?]+)$/.exec(req.url) ?? [];
     assert.ok(req.method === 'GET' && run.mode === mode && assets.has(path), req.url);
-    const bytes = await readFile(join(packages[mode], path));
+    const bytes = await admitted.read(mode, path);
     run.local.push(path);
     res.writeHead(200, {'Content-Type': assets.get(path), 'Cache-Control': 'no-store'}).end(bytes);
   } catch (error) { run.errors.push(String(error)); res.writeHead(404).end(); }

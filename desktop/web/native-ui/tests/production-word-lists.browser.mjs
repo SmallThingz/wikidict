@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
-import {join, resolve} from 'node:path';
+import {resolve} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {chromium} from 'playwright';
+import {admitPackages} from './package-inputs.mjs';
 
 // Run against two already-built packages. Serve their actual app, worker,
 // and bindings unchanged under a subpath, not from source or a test harness.
@@ -25,14 +26,16 @@ const types = new Map([
   [glue, 'text/javascript'],
   [wasm, 'application/wasm'],
 ]);
+const admitted = await admitPackages(Object.fromEntries(packages), [...types.keys()].map(path => path.slice(1)));
+console.log(JSON.stringify({packageInputs: admitted.identity}));
 assert.deepEqual(
-  (await readFile(join(packages.get('native'), wasm.slice(1)))).subarray(0, 8),
+  (await admitted.read('native', wasm.slice(1))).subarray(0, 8),
   Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]),
   'Expected real packaged WASM',
 );
 assert.deepEqual(
-  await readFile(join(packages.get('native'), 'import-worker.js')),
-  await readFile(join(packages.get('stock'), 'import-worker.js')),
+  await admitted.read('native', 'import-worker.js'),
+  await admitted.read('stock', 'import-worker.js'),
   'Only the app surface should differ; both packages use the same worker',
 );
 
@@ -70,7 +73,7 @@ const server = createServer(async (req, res) => {
       return;
     }
     scenario.requests.push(path);
-    const bytes = await readFile(join(packages.get(mode), path.slice(1)));
+    const bytes = await admitted.read(mode, path.slice(1));
     res.writeHead(200, {'Content-Type': types.get(path), 'Cache-Control': 'no-store'}).end(bytes);
   } catch (error) {
     scenario?.unexpected.push(String(error));

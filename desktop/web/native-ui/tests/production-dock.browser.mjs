@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
-import {readFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
-import {join, resolve} from 'node:path';
+import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
+import {admitPackages} from './package-inputs.mjs';
 
 // Run directly against an already built web-native directory; never build or
 // substitute the app, worker, bindgen glue, WASM, or dictionary implementation.
@@ -24,9 +24,10 @@ const types = new Map([
   [glue, 'text/javascript'],
   [wasm, 'application/wasm'],
 ]);
-const pair = new Map(await Promise.all([glue, wasm].map(async path =>
-  [path, await readFile(join(root, path.slice(1)))])));
-assert.deepEqual([...pair.get(wasm).subarray(0, 8)], [0, 97, 115, 109, 1, 0, 0, 0],
+const admitted = await admitPackages({native: root}, [...types.keys()].map(path => path.slice(1)));
+console.log(JSON.stringify({packageInputs: admitted.identity}));
+const pair = new Set([glue, wasm]);
+assert.deepEqual([...(await admitted.read('native', wasm.slice(1))).subarray(0, 8)], [0, 97, 115, 109, 1, 0, 0, 0],
   'Expected packaged WASM, not a placeholder response');
 
 const names = ['Saved', 'History', 'Search', 'Learn', 'Settings'];
@@ -61,7 +62,7 @@ const server = createServer(async (req, res) => {
     if (path === wasm) {
       await gateWasm.promise;
     }
-    const bytes = pair.get(path) ?? await readFile(join(root, path.slice(1)));
+    const bytes = await admitted.read('native', path.slice(1));
     res.writeHead(200, {'Content-Type': type, 'Cache-Control': 'no-store'}).end(bytes);
   } catch (error) {
     run.unexpected.push(String(error));

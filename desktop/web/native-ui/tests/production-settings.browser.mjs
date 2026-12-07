@@ -5,6 +5,7 @@ import {createServer} from 'node:http';
 import {join, resolve} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {chromium} from 'playwright';
+import {admitPackages} from './package-inputs.mjs';
 
 // Exercise already-built packages, without substituting app, bindings, or worker.
 const packages = Object.fromEntries(['stock', 'native'].map(mode => {
@@ -20,9 +21,11 @@ const assets = new Map(Object.entries({
   'style.css': 'text/css', 'reader.ttf': 'font/ttf', 'assets/phonos/volumeUp.svg': 'image/svg+xml',
   [glue]: 'text/javascript', [wasm]: 'application/wasm',
 }));
-assert.deepEqual(await readFile(join(packages.stock, 'import-worker.js')),
-  await readFile(join(packages.native, 'import-worker.js')), 'Both packages must use the same real worker');
-assert.deepEqual((await readFile(join(packages.native, wasm))).subarray(0, 8),
+const admitted = await admitPackages(packages, assets.keys());
+console.log(JSON.stringify({packageInputs: admitted.identity}));
+assert.deepEqual(await admitted.read('stock', 'import-worker.js'),
+  await admitted.read('native', 'import-worker.js'), 'Both packages must use the same real worker');
+assert.deepEqual((await admitted.read('native', wasm)).subarray(0, 8),
   Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]), 'Native package must contain real WebAssembly');
 for (const asset of [glue, wasm]) assert.ok(!existsSync(join(packages.stock, asset)), 'Stock carries ' + asset);
 
@@ -34,7 +37,7 @@ const server = createServer(async (req, res) => {
     const [, mode, asset] = /^\/nested\/(stock|native)\/([^?]+)$/.exec(req.url) ?? [];
     assert.ok(req.method === 'GET' && current.mode === mode && assets.has(asset), req.url);
     current.requests.push(asset);
-    const bytes = await readFile(join(packages[mode], asset));
+    const bytes = await admitted.read(mode, asset);
     res.writeHead(200, {'Content-Type': assets.get(asset), 'Cache-Control': 'no-store'}).end(bytes);
   } catch (error) {
     current?.errors.push(String(error));
