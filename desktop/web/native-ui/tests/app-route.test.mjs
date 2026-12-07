@@ -31,7 +31,7 @@ class Element extends EventTarget {
   constructor(tag, doc) { super(); this.tagName = tag.toUpperCase(); this.ownerDocument = doc; }
   children = []; attrs = new Map(); value = ''; style = {}; dataset = {}; text = '';
   clientWidth = 320; clientHeight = 240; classList = {remove() {}, toggle() {}};
-  setAttribute(k, v) { this.attrs.set(k, v); }
+  setAttribute(k, v) { this.attrs.set(k, String(v)); }
   getAttribute(k) { return this.attrs.get(k); }
   removeAttribute(k) { this.attrs.delete(k); }
   cloneNode(deep) {
@@ -82,7 +82,7 @@ function click(host, kind, target, fragment, leaf = host.firstChild) {
   return event.defaultPrevented;
 }
 
-function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead} = {}) {
+function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead, clearCachedMedia} = {}) {
   const requests = [], replies = [], legacy = [], attempts = [], handles = [], opened = [];
   let resize, frame, searchBoundary;
   let members = dictionaries.slice(), timerId = 0;
@@ -99,7 +99,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
   tab.dataset.page = 'search'; settingsTab.dataset.page = 'settings'; historyTab.dataset.page = 'history'; savedTab.dataset.page = 'saved';
   const shell = {panel, entry, status: el('p'), dock: el('nav'), file: el('input')};
   for(const [id,node] of Object.entries(shell))node.id=id;
-  document.body = el('body'); document.body.append(...Object.values(shell)); if(!native)shell.dock.append(tab, settingsTab, historyTab, savedTab);
+  document.documentElement = el('html'); document.body = el('body'); document.body.append(...Object.values(shell)); if(!native)shell.dock.append(tab, settingsTab, historyTab, savedTab);
   let requestSearch=()=>tab.onclick();
   const reports = new EventTarget(); // Wait for a real route transition after a DOM click, not a timer.
   entry.dataset = new Proxy({}, {set(obj, k, v) {
@@ -151,6 +151,8 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     handles.push(handle); return handle;
   }};
   const runtime={document, window, Worker, URL, File, Blob, fetch:fetchSource,
+    matchMedia:()=>({matches:false}),
+    clearMedia:()=>{assert.ok(clearCachedMedia,'Unexpected cache mutation');return clearCachedMedia();},
     setTimeout(fn) {const id=++timerId;timers.set(id,fn);return id;},clearTimeout(id) {timers.delete(id);},
     clue, key, refreshSavedClue,
     linkTargetParts, sourceSpecialPageURL, isSourceSpecialPageTitle, safeURL, revealFragment,
@@ -194,7 +196,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     input.value = title; await input.oninput();
     await control(panel, 'Open ' + title).onclick();
   }
-  return {document, openHit, requestSearch:()=>requestSearch(), panel,
+  return {document, openHit, requestSearch:()=>requestSearch(), requestSettings:()=>settingsTab.onclick(), panel,
     requestWordList(which) {
       assert.equal(native,false); assert.ok(['history','saved'].includes(which));
       return (which==='history'?historyTab:savedTab).onclick();
@@ -659,5 +661,107 @@ for (const which of ['history', 'saved']) {
     assert.equal(h.deferredTimers, timers + 1, 'current removal still schedules its ordinary save');
     assert.equal(h.panel.querySelectorAll('.word-row').length, 0);
     assert.match(h.panel.textContent, which === 'history' ? /Words you open will appear here/ : /Bookmark a word to keep it here/);
+  });
+}
+
+
+function preference(h, label) {
+  const rows = h.panel.querySelectorAll('label').filter(row => row.textContent === label);
+  assert.equal(rows.length, 1, label);
+  const inputs = rows[0].querySelectorAll('input'); assert.equal(inputs.length, 1);
+  return inputs[0]; // source label ownership, not a computed accessibility name
+}
+
+bounded('legacy settings owner: a retired toggle cannot change the replacement preference', async () => {
+  const h = harness({native:false}); await h.requestSettings();
+  const old = preference(h, 'Pronunciation'); assert.equal(old.checked, true);
+  await h.requestSettings(); const current = preference(h, 'Pronunciation');
+  assert.notEqual(old, current); assert.equal(old.isConnected, false);
+  const timers = h.deferredTimers; old.checked = false; old.onchange();
+  assert.equal(h.deferredTimers, timers, 'retired toggle must not schedule persistence');
+  assert.equal(preference(h, 'Pronunciation'), current); assert.equal(current.checked, true);
+  await h.requestSettings(); const fresh = preference(h, 'Pronunciation');
+  assert.equal(fresh.checked, true); fresh.checked = false; fresh.onchange();
+  assert.equal(h.deferredTimers, timers + 1);
+  await h.requestSettings(); assert.equal(preference(h, 'Pronunciation').checked, false);
+});
+
+for (const [label, inputValue, initialValue, display] of [
+  ['Questions per round', '17', 10, '17'],
+  ['Remember words', '0', Math.log1p(100) / Math.log1p(100000), 'Off'],
+]) {
+  bounded('legacy settings owner: retired ' + label + ' callbacks cannot edit state or output', async () => {
+    const h = harness({native:false}); await h.requestSettings();
+    const old = control(h.panel, label), output = old.parentNode.querySelector('output');
+    const oldLabel = output.textContent; await h.requestSearch();
+    const query = control(h.panel, 'Find a word'), raw = " \uFEFFsettings-query ";
+    query.value = raw; await query.oninput();
+    const timers = h.deferredTimers; old.value = inputValue; old.oninput(); old.onchange();
+    assert.equal(h.deferredTimers, timers, 'retired range must not schedule persistence');
+    assert.equal(output.textContent, oldLabel);
+    assert.equal(control(h.panel, 'Find a word'), query); assert.equal(query.value, raw);
+    assert.equal(h.status.textContent, 'No matches.');
+    await h.requestSettings(); const current = control(h.panel, label);
+    assert.equal(Number(current.value), initialValue); current.value = inputValue;
+    current.oninput(); assert.equal(current.parentNode.querySelector('output').textContent, display);
+    current.onchange(); assert.equal(h.deferredTimers, timers + 1);
+    await h.requestSettings(); assert.equal(Number(control(h.panel, label).value), Number(inputValue));
+  });
+}
+
+for (const [oldChoice, initialChoice, freshChoice] of [['dark', 'system', 'light'], ['saved', 'all', 'history']]) {
+  bounded('legacy settings owner: retired ' + oldChoice + ' segment cannot change or reenter Settings', async () => {
+    const h = harness({native:false}); await h.requestSettings();
+    const old = control(h.panel, oldChoice); await h.requestSearch();
+    const query = control(h.panel, 'Find a word'), raw = " \uFEFFsettings-query ";
+    query.value = raw; await query.oninput(); const timers = h.deferredTimers;
+    await old.onclick();
+    assert.equal(h.deferredTimers, timers, 'retired segment must not schedule persistence');
+    assert.equal(control(h.panel, 'Find a word'), query); assert.equal(query.value, raw);
+    assert.equal(h.status.textContent, 'No matches.');
+    assert.equal(h.document.documentElement.dataset.theme, undefined);
+    await h.requestSettings(); assert.equal(control(h.panel, initialChoice).getAttribute('aria-pressed'), 'true');
+    await control(h.panel, freshChoice).onclick();
+    assert.equal(control(h.panel, freshChoice).getAttribute('aria-pressed'), 'true');
+    assert.equal(h.deferredTimers, timers + 1);
+    if (freshChoice === 'light') assert.equal(h.document.documentElement.dataset.theme, 'light');
+  });
+}
+
+bounded('legacy settings owner: retired Clear history leaves the actual reading history intact', async () => {
+  const h = harness({native:false}); await h.openHit(); await h.requestSettings();
+  const old = control(h.panel, 'Clear history'); await h.requestSearch();
+  const query = control(h.panel, 'Find a word'), raw = " \uFEFFsettings-query ";
+  query.value = raw; await query.oninput(); const timers = h.deferredTimers;
+  await old.onclick();
+  assert.equal(h.deferredTimers, timers, 'retired clear must not schedule persistence');
+  assert.equal(control(h.panel, 'Find a word'), query); assert.equal(query.value, raw);
+  assert.equal(h.status.textContent, 'No matches.');
+  await h.requestWordList('history'); control(h.panel, 'Open ' + origin);
+  await h.requestSettings(); await control(h.panel, 'Clear history').onclick();
+  assert.equal(h.status.textContent, 'History cleared.'); assert.equal(h.deferredTimers, timers + 1);
+  await h.requestWordList('history'); assert.equal(h.panel.querySelectorAll('.word-row').length, 0);
+});
+
+for (const failure of [false, true]) {
+  bounded('legacy settings owner: cache command checks admission but preserves accepted ' + (failure ? 'failure' : 'success'), async () => {
+    const entered = latch(), release = latch(); let calls = 0;
+    const h = harness({native:false, clearCachedMedia:async () => {
+      calls++; entered.resolve(); await release.promise;
+      if (failure) throw Error('accepted cache clear failed');
+    }});
+    await h.requestSettings(); const old = control(h.panel, 'Clear cached media');
+    await h.requestSearch(); const declined = old.onclick();
+    if (calls) release.resolve(); // Let the bad preimage settle; never leak a held port.
+    await declined; assert.equal(calls, 0, 'retired cache command must not be submitted');
+    await h.requestSettings(); const accepted = control(h.panel, 'Clear cached media').onclick();
+    await entered.promise;
+    try {
+      await h.requestSearch(); const query = control(h.panel, 'Find a word'), raw = " \uFEFFcache-query ";
+      query.value = raw; await query.oninput();
+      release.resolve(); await accepted;
+      assert.equal(calls, 1); assert.equal(control(h.panel, 'Find a word'), query); assert.equal(query.value, raw);
+      assert.equal(h.status.textContent, failure ? 'accepted cache clear failed' : 'No matches.');
+    } finally {release.resolve(); await accepted;}
   });
 }
