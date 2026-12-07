@@ -164,7 +164,18 @@ function renderWord(){
   state.saved=updated;
   bookmark.setAttribute('aria-disabled','true');
   try{await flushSave();bookmark.textContent=exists?'◇':'◆';bookmark.setAttribute('aria-pressed',String(!exists));}
-  catch(error){if(state.saved===updated)state.saved=previous;throw error;}
+  catch(error){
+   if(state.saved===updated){
+    state.saved=previous;
+    if(page==='saved'){
+     // Reconcile this list without navigating: an admitted read still owns its reply.
+     const mounted=wordListMount;wordListMount=undefined;
+     try{mounted?.dispose();panel.replaceChildren();await wordList('saved');}
+     catch(refreshError){throw new AggregateError([error,refreshError],error.message);}
+    }
+   }
+   throw error;
+  }
   finally{bookmark.removeAttribute('aria-disabled');}
  });
  bookmark.setAttribute('aria-pressed',String(saved));

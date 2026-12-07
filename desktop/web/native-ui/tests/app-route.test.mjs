@@ -11,6 +11,7 @@ import {linkTargetParts, sourceSpecialPageURL, isSourceSpecialPageTitle, safeURL
 import {renderEntry, revealFragment, validateInlineDestinationLayout} from '../../renderer.js';
 import {createArticleRoute} from '../article-route.mjs';
 import {bindSearch} from '../results-adapter.mjs';
+import {__WIKIDICT_WORD_LIST_API__ as wordListAPI} from '../word-lists.mjs';
 
 const bounded = (name, fn) => test(name, {timeout: 1500}, fn);
 const origin = 'Annexe:école', target = 'Appendix:école', url = 'https://example.org/word';
@@ -55,6 +56,8 @@ class Element extends EventTarget {
   set textContent(v) { this.replaceChildren(); this.text = v; }
   get firstChild() { return this.children[0] ?? null; }
   get firstElementChild() { return this.children.find(n => n.tagName !== '#TEXT') ?? null; }
+  get lastElementChild() { return this.children.findLast(n => n.tagName !== '#TEXT') ?? null; }
+  get parentElement() { return this.parentNode ?? null; }
   get isConnected() { return this === this.ownerDocument.body || !!this.parentNode?.isConnected; }
   remove() {
     if (this.parentNode) this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1);
@@ -89,7 +92,7 @@ function click(host, kind, target, fragment, leaf = host.firstChild) {
   return event.defaultPrevented;
 }
 
-function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead, clearCachedMedia, holdSave, dictionaryInputs=dictionaries, holdExact, beforeRemove, holdList, storedState, holdState, systemDark=false, searchBinder} = {}) {
+function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead, clearCachedMedia, holdSave, dictionaryInputs=dictionaries, holdExact, beforeRemove, holdList, storedState, holdState, systemDark=false, searchBinder, wordLists} = {}) {
   const requests = [], replies = [], legacy = [], attempts = [], handles = [], opened = [], linkActions = [], importActions = [];
   let resize, frame, searchBoundary;
   let members = dictionaryInputs.slice(), timerId = 0;
@@ -206,6 +209,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
       return {select() {}};
     }, __WIKIDICT_NATIVE_MODE__: true, __WIKIDICT_NATIVE_ARTICLE__: createArticleRoute(() => load(wasm))} : {}),
   };
+  if(wordLists)runtime.__WIKIDICT_WORD_LIST_API__=wordLists;
   const context=vm.createContext(runtime);script.runInContext(context);
   const importFile=runtime.importFile;
   runtime.importFile=(...args)=>{const result=importFile(...args);importActions.push(result);return result;}; // Observe the real helper completion; do not emulate its admission, refresh or route work.
@@ -1679,4 +1683,142 @@ bounded('original source anchor route: typed result opens the original America r
   assert.equal(actions.length,2,'Retired native leaves cannot pass the replacement adapter');
   assert.equal(h.requests.length,requests);assert.equal(h.searchPort,next);
   assert.notEqual(queries.at(-1),input);assert.equal(input.isConnected,false);assert.equal(row.isConnected,false);
+});
+
+
+for(const remove of [false,true])for(const failure of [false,true]){
+  bounded('bookmark rollback: Saved reconciles '+(remove?'removal':'addition')+' '+(failure?'failure':'success')+' without another write',async()=>{
+    const entered=latch(),release=latch();let hold=false,writes=0;
+    const h=harness({native:false,holdSave:async()=>{
+      if(!hold)return;writes++;entered.resolve();await release.promise;
+      if(failure)throw Error('bookmark storage rejected');
+    }});
+    await h.openHit();if(remove)await control(h.entry,'Bookmark').onclick();
+    hold=true;const pending=control(h.entry,'Bookmark').onclick();await entered.promise;
+    try{
+      await h.requestWordList('saved');
+      const rows=()=>h.panel.querySelectorAll('.word-row'),before=rows(),requests=h.requests.length;
+      assert.equal(before.length,remove?0:1,'Saved is mounted during the accepted write');
+      release.resolve();await pending;
+      assert.equal(h.panel.querySelector('h1').textContent,'Saved');
+      assert.equal(h.requests.length,requests,'Settlement must not read or replay the write');
+      assert.equal(writes,1);
+      assert.equal(rows().length,(failure?remove:!remove)?1:0,'Saved must match the settled in-memory membership');
+      if(rows().length)control(h.panel,'Open '+origin);
+      else assert.match(h.panel.textContent,/Bookmark a word to keep it here\./);
+      assert.equal(h.status.textContent,failure?'bookmark storage rejected':'');
+      if(!failure)assert.deepEqual(rows(),before,'A successful write does not remount Saved');
+      if(failure&&!remove){
+        const old=before[0].querySelector('.word');await old.onclick();
+        assert.equal(h.requests.length,requests,'The withdrawn optimistic row is no longer actionable');
+      }
+      hold=false;
+      if(rows().length){await control(h.panel,'Open '+origin).onclick();assert.equal(h.entry.querySelector('h1').textContent,origin);}
+    }finally{release.resolve();await pending;}
+  });
+}
+
+bounded('bookmark rollback: a later explicit removal is not undone by the rejected earlier addition',async()=>{
+  const entered=latch(),release=latch();let hold=false;
+  const h=harness({native:false,holdSave:async()=>{if(hold){entered.resolve();await release.promise;throw Error('earlier addition failed');}}});
+  await h.openHit();hold=true;const pending=control(h.entry,'Bookmark').onclick();await entered.promise;
+  try{
+    await h.requestWordList('saved');await control(h.panel,'Remove '+origin).onclick();
+    const heading=h.panel.querySelector('h1'),requests=h.requests.length;
+    assert.equal(h.panel.querySelectorAll('.word-row').length,0);
+    release.resolve();await pending;
+    assert.equal(h.panel.querySelector('h1'),heading,'A later user-owned state is not rolled back or remounted');
+    assert.equal(h.panel.querySelectorAll('.word-row').length,0);
+    assert.equal(h.requests.length,requests);assert.equal(h.status.textContent,'earlier addition failed');
+  }finally{release.resolve();await pending;}
+});
+
+
+bounded('bookmark rollback: reconciling Saved does not cancel an already admitted record read',async()=>{
+  const saveEntered=latch(),saveRelease=latch(),readEntered=latch(),readRelease=latch();let hold=false;
+  const h=harness({native:false,holdSave:async()=>{
+    if(hold){saveEntered.resolve();await saveRelease.promise;throw Error('bookmark storage rejected');}
+  },holdRead:async()=>{if(hold){readEntered.resolve();await readRelease.promise;}}});
+  await h.openHit();hold=true;const pending=control(h.entry,'Bookmark').onclick();await saveEntered.promise;
+  let opening;
+  try{
+    await h.requestWordList('saved');opening=control(h.panel,'Open '+origin).onclick();await readEntered.promise;
+    const reads=h.requests.filter(r=>r.type==='read').length;
+    saveRelease.resolve();await pending;
+    assert.equal(h.panel.querySelectorAll('.word-row').length,0);
+    hold=false;readRelease.resolve();await opening;
+    assert.equal(h.entry.querySelector('h1').textContent,origin,'The admitted read remains current after list reconciliation');
+    assert.equal(h.requests.filter(r=>r.type==='read').length,reads);
+    assert.equal(control(h.entry,'Bookmark').getAttribute('aria-pressed'),'false');
+  }finally{saveRelease.resolve();readRelease.resolve();await pending;await opening;}
+});
+
+
+function savedListPort(load=async()=>{}){
+  const mounted=[],actions=[];
+  const wasm={mountWordList(host,which,hits,sources){
+    assert.equal(which,'saved');assert.equal(sources.length,hits.length);
+    const rows=hits.map(hit=>{
+      const row=host.ownerDocument.createElement('button');row.textContent=hit.title;host.append(row);return row;
+    });
+    const value={host,hits,rows,freed:0,actionForClick(event){
+      const index=rows.indexOf(event.leaf);return index>=0&&rows[index].parentNode===host?[hits[index],index,false]:null;
+    },free(){value.freed++;for(const row of rows)row.remove();},removalFocusTarget:()=>null};
+    mounted.push(value);return value;
+  }};
+  return {mounted,actions,api:{async loadBindings(){await load();return wasm;},bindWordList(...args){
+    const callback=args.pop();return wordListAPI.bindWordList(...args,(...action)=>actions.push(callback(...action)));
+  }}};
+}
+
+for(const remove of [false,true])bounded('native bookmark rollback: rejected '+(remove?'removal':'addition')+' reconciles the actual list adapter',async()=>{
+  const entered=latch(),release=latch();let hold=false;
+  const lists=savedListPort(),h=harness({wordLists:lists.api,holdSave:async()=>{
+    if(hold){entered.resolve();await release.promise;throw Error('native bookmark storage rejected');}
+  }});
+  await h.openHit();if(remove)await control(h.entry,'Bookmark').onclick();
+  hold=true;const pending=control(h.entry,'Bookmark').onclick();await entered.promise;
+  try{
+    await h.requestRoute('saved');const old=lists.mounted[0],requests=h.requests.length;
+    assert.equal(old.hits.length,remove?0:1);
+    release.resolve();await pending;
+    assert.equal(old.freed,1);assert.equal(lists.mounted.length,2);
+    assert.equal(lists.mounted[1].hits.length,remove?1:0);
+    if(remove)assert.equal(lists.mounted[1].hits[0].title,origin);
+    assert.equal(h.requests.length,requests);assert.equal(h.status.textContent,'native bookmark storage rejected');
+    if(old.rows.length)h.panel.dispatchEvent(Object.assign(new Event('click'),{leaf:old.rows[0]}));
+    assert.equal(lists.actions.length,0,'Retired list leaves do not enter the app callback');
+    assert.equal(h.requests.length,requests);
+    await h.requestSearch();assert.equal(lists.mounted[1].freed,1);
+  }finally{release.resolve();await pending;}
+});
+
+bounded('native bookmark rollback: a delayed replacement binding cannot reclaim Search',async()=>{
+  const saveEntered=latch(),saveRelease=latch(),bindEntered=latch(),bindRelease=latch();let hold=false,loads=0;
+  const lists=savedListPort(async()=>{if(++loads===2){bindEntered.resolve();await bindRelease.promise;}});
+  const h=harness({wordLists:lists.api,holdSave:async()=>{if(hold){saveEntered.resolve();await saveRelease.promise;throw Error('late bookmark rejection');}}});
+  await h.openHit();hold=true;const pending=control(h.entry,'Bookmark').onclick();await saveEntered.promise;
+  try{
+    await h.requestRoute('saved');saveRelease.resolve();await bindEntered.promise;
+    await h.requestSearch();const editor=h.searchPort,raw=' \uFEFFnative-recovery ';
+    await editor.onQuery(raw);const hits=editor.hits,requests=h.requests.length;
+    bindRelease.resolve();await pending;
+    assert.equal(h.searchPort,editor);assert.equal(editor.hits,hits);assert.equal(h.requests.length,requests);
+    assert.equal(lists.mounted.length,1);assert.equal(lists.mounted[0].freed,1);
+    assert.equal(h.status.textContent,'late bookmark rejection','Accepted save failures remain observable after navigation');
+  }finally{saveRelease.resolve();bindRelease.resolve();await pending;}
+});
+
+bounded('native bookmark rollback: secondary binding failure preserves the original save error',async()=>{
+  const entered=latch(),release=latch();let hold=false,loads=0;
+  const lists=savedListPort(async()=>{if(++loads===2)throw Error('replacement bindings unavailable');});
+  const h=harness({wordLists:lists.api,holdSave:async()=>{if(hold){entered.resolve();await release.promise;throw Error('original bookmark rejection');}}});
+  await h.openHit();hold=true;const pending=control(h.entry,'Bookmark').onclick();await entered.promise;
+  try{
+    await h.requestRoute('saved');const requests=h.requests.length;
+    release.resolve();await pending;
+    assert.equal(h.status.textContent,'original bookmark rejection');assert.equal(h.requests.length,requests);
+    assert.equal(lists.mounted.length,1);assert.equal(lists.mounted[0].freed,1);
+    await h.requestSearch();assert.equal(h.searchPort!==undefined,true);
+  }finally{release.resolve();await pending;}
 });
