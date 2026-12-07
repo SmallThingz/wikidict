@@ -391,9 +391,9 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
             else:
                 result['commands'] += 1
                 page = browse_page(selection, offset)
-                require(isinstance(page, dict) and page.get('operation') == 'search' and
-                        page.get('query') == '' and page.get('match_mode') == 'exact-utf8-prefix',
-                        'invalid browse session response')
+            require(isinstance(page, dict) and page.get('schema') == 'dict.results.v1' and
+                    page.get('operation') == 'search' and page.get('query') == '' and
+                    page.get('match_mode') == 'exact-utf8-prefix', 'search response/query mismatch')
             require(page.get('kind') == view['kind'].replace('-', '_') and
                     page.get('language') == view['language'], 'search selection owner mismatch')
             total = page['total_matches']
@@ -427,6 +427,9 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                     require(isinstance(exported, dict), 'incomplete batch export')
                 if inspect_layout is not None:
                     summary['qt_audit_export_ns'] = summary.get('qt_audit_export_ns', 0) + time.monotonic_ns() - export_start
+                require(exported.get('schema') == 'dict.results.v1' and exported.get('operation') == 'lookup' and
+                        exported.get('query') == title and exported.get('match_mode') == 'exact-utf8',
+                        'export response/query mismatch')
                 require(exported.get('kind') == view['kind'].replace('-', '_') and
                         exported.get('language') == view['language'], 'export selection owner mismatch')
                 entries = exported['entries']
