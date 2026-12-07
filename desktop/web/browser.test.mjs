@@ -21,6 +21,72 @@ const server=createServer(async(req,res)=>{try{const name=decodeURIComponent(new
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM||'/opt/brave-bin/brave',headless:true,args:['--no-sandbox']});
 const errors=[];
+async function checkRetiredArticleLinks(page){
+ const observer=await page.evaluateHandle(()=>{
+  const original=Worker.prototype.postMessage,calls=[],replies=[],listeners=new Map(),statuses=[];
+  const status=document.getElementById('status'),changes=new MutationObserver(records=>{for(const record of records)statuses.push(status.textContent);});
+  changes.observe(status,{childList:true});
+  function post(message,...rest){
+   if(message.type==='exact'){
+    if(!listeners.has(this)){
+     const receive=({data})=>{if(calls.some(call=>call.id===data.id))replies.push({id:data.id,miss:data.value===null,error:data.error});};
+     this.addEventListener('message',receive);listeners.set(this,receive);
+    }
+    calls.push({id:message.id,title:message.args.title,context:message.args.context});
+   }
+   return Reflect.apply(original,this,[message,...rest]);
+  }
+  Worker.prototype.postMessage=post;
+  return {calls,replies,statuses,restore(){
+   if(Worker.prototype.postMessage!==post)throw Error('Article link observer lost ownership');
+   Worker.prototype.postMessage=original;changes.disconnect();for(const [worker,receive] of listeners)worker.removeEventListener('message',receive);
+  }};
+ });
+ const link=()=>page.locator('#entry a').filter({hasText:/^école$/});
+ let old,actions;
+ const count=()=>observer.evaluate(o=>o.calls.length);
+ try{
+  old=await link().elementHandle();actions=await page.locator('#entry .word-actions').elementHandle();assert.ok(old&&actions);
+  await page.getByRole('button',{name:'Search',exact:true}).click();
+  const input=page.getByRole('searchbox'),raw=' \uFEFFretired-link-miss ';
+  await input.fill(raw);await page.getByRole('status').filter({hasText:/^No matches\.$/}).waitFor();
+  const editor=await input.elementHandle();assert.ok(editor);
+  try{
+   await page.locator('#panel').evaluate((host,old)=>host.append(old),old);
+   const before=await count();await old.press('Enter');
+   assert.equal(await count(),before,'Retired link submitted an exact lookup from Search');
+   assert.ok(await editor.evaluate(el=>el===document.querySelector('#query')));
+   assert.equal(await input.inputValue(),raw);assert.equal(await page.locator('#status').textContent(),'No matches.');
+  }finally{await old.evaluate(el=>el.remove());await editor.dispose();}
+  await input.fill('cat');await page.getByRole('button',{name:'Open cat',exact:true}).click();
+  await page.locator('#entry h1').filter({hasText:/^cat$/}).waitFor();
+  const current=await link().elementHandle();assert.ok(current);
+  try{
+   // Make both old nodes connected without granting them the new decoded owner.
+   await page.locator('#entry').evaluate((host,[actions,old])=>host.append(actions,old),[actions,old]);
+   const before=await count();await old.press('Enter');
+   assert.equal(await count(),before,'Equal title and reattached toolbar revived a retired link');
+   await old.evaluate(el=>el.remove());await actions.evaluate(el=>el.remove());
+   for(let attempt=0;attempt<2;attempt++){
+    const prior=await count(),writes=await observer.evaluate(o=>o.statuses.length);await current.press('Enter');
+    await page.waitForFunction(({o,prior,writes})=>o.calls.length>prior&&o.replies.length===o.calls.length&&o.statuses.length>writes,{o:observer,prior,writes});
+    assert.equal(await count(),prior+1,'Current link must remain live after a miss');
+    assert.deepEqual(await observer.evaluate(o=>{
+     const call=o.calls.at(-1),reply=o.replies.at(-1);return {title:call.title,context:typeof call.context==='string'&&call.context.length>0,matched:call.id===reply.id,miss:reply.miss,error:reply.error??null};
+    }),{title:'école',context:true,matched:true,miss:true,error:null});
+    assert.deepEqual(await observer.evaluate((o,start)=>o.statuses.slice(start),writes),['Word is not installed in this dictionary.']);
+    await page.getByRole('status').filter({hasText:/^Word is not installed in this dictionary\.$/}).waitFor();
+    assert.equal(await page.locator('#entry h1').textContent(),'cat');
+   }
+  }finally{await current.dispose();}
+ }finally{
+  try{if(old)await old.evaluate(el=>el.remove());if(actions)await actions.evaluate(el=>el.remove());}
+  finally{try{await observer.evaluate(o=>o.restore());}finally{await observer.dispose();if(old)await old.dispose();if(actions)await actions.dispose();}}
+ }
+ // Restore the ordinary fresh article for the existing screenshots/Bookmark cases.
+ await page.getByRole('button',{name:'Search',exact:true}).click();await page.getByRole('searchbox').fill('cat');
+ await page.getByRole('button',{name:'Open cat',exact:true}).click();await page.locator('#entry h1').filter({hasText:/^cat$/}).waitFor();
+}
 try{
  if(!nativeOnly){
   const bundle=await buildRendererTestBundle({entryPoints:[fileURLToPath(new URL('./renderer.js',import.meta.url))],bundle:true,format:'iife',globalName:'WikidictRendererQA',write:false});
@@ -858,6 +924,8 @@ try{
  await page.locator('#entry h1').filter({hasText:'cat'}).waitFor();assert.equal(await page.locator('details').filter({has:page.locator('summary').filter({hasText:/^Etymology$/})}).getAttribute('open'),null);
  assert.ok((await page.locator('#entry').innerText()).includes('A small animal'));
  assert.equal(await page.getByRole('link',{name:'Wiktionary contributors',exact:true}).getAttribute('href'),'https://www.wiktionary.org/');
+ assert.equal(createHash('sha256').update(raw).digest('hex'),'db3c875bf3f4415ccd2df7bf174bddbd8df188071f4e4c38df2aa28ddbb49fd4','Retired-link control requires the original English fixture');
+ await checkRetiredArticleLinks(page);
  for(const [width,height] of [[360,800],[768,1024],[1440,900]]){
   await page.setViewportSize({width,height});await page.evaluate(()=>scrollTo(0,0));
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'horizontal overflow');
