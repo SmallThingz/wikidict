@@ -111,6 +111,9 @@ pub struct Article {
 
 type SectionRows<'a> = dyn FnMut(usize, std::ops::Range<usize>, std::ops::Range<usize>) + 'a;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reading { Ordinary, DefinitionMarks, Android }
+
 fn reserve_actions(count: u32) -> Result<u32, RenderError> {
     debug_assert!(count > 0);
     let offset = ALLOCATED_ACTIONS.fetch_update(Ordering::Relaxed, Ordering::Relaxed,
@@ -126,10 +129,26 @@ impl Article {
         Self::build(entry, None)
     }
 
+    /// Use Android Reader's label spelling for simple numbered definitions in
+    /// this flat Article. This does not reproduce its separate marker gutter.
+    pub fn from_entry_with_android_definition_marks(entry: &Value) -> Result<Self, RenderError> {
+        Self::build_reading(entry, None, Reading::DefinitionMarks)
+    }
+
+    /// Android flat reading projection: definition marks and omission of plain,
+    /// unowned LF or space + LF paragraph slots. Not intrinsic paragraph layout.
+    pub fn from_android_entry(entry: &Value) -> Result<Self, RenderError> {
+        Self::build_reading(entry, None, Reading::Android)
+    }
+
     fn build(entry: &Value, sections: Option<&mut SectionRows<'_>>) -> Result<Self, RenderError> {
+        Self::build_reading(entry, sections, Reading::Ordinary)
+    }
+
+    fn build_reading(entry: &Value, sections: Option<&mut SectionRows<'_>>, reading: Reading) -> Result<Self, RenderError> {
         let mut a = Self { rows: vec![], styles: vec![Style::default()], actions: vec![],
             first_id: 0, limitations: vec![], section_index: SectionIndex::default() };
-        a.project(entry, sections)?;
+        a.project(entry, sections, reading)?;
         if a.limitations.iter().any(|l| matches!(l, Limitation::UnknownField | Limitation::Capability | Limitation::Routing)) {
             a.section_index.incomplete();
         }

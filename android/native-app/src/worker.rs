@@ -366,10 +366,18 @@ impl Session {
     }
 }
 
+// This worker is shared with desktop. Choose the projection by target, not by Cargo features.
+fn project_article(p: &wikidict_native_reader::Presentation) -> Result<Article, wikidict_native_ui::RenderError> {
+    #[cfg(target_os = "android")]
+    { Article::from_android_entry(p.entry()) }
+    #[cfg(not(target_os = "android"))]
+    { Article::from_entry(p.entry()) }
+}
+
 fn article(hit: Option<wikidict_native_reader::Presentation>) -> Reply {
     // A genuine miss is Entry(None), not a decoding error or a synthetic entry.
     let Some(p) = hit else { return Ok(Answer::Entry(None)) };
-    let article = Article::from_entry(p.entry())
+    let article = project_article(&p)
         .map_err(|e| format!("Decode article {:?}: {e}", p.title()))?;
     Ok(Answer::Entry(Some((p.query().to_owned(), p.title().to_owned(), article))))
 }

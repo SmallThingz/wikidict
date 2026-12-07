@@ -3,6 +3,8 @@
 use super::*;
 use crate::media::AudioCatalog;
 
+mod width_container;
+
 type Result<T> = std::result::Result<T, RenderError>;
 
 fn required<'a>(v: &'a Value, k: &'static str) -> Result<&'a str> {
@@ -88,9 +90,59 @@ fn ordinary_web_target(target: &str) -> bool {
         && port.is_none_or(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u16>().is_ok())
 }
 
+// The caller already processed the block. Certify the original source, not
+// merely its flattened bytes: an inert-looking row may still own paint or an ID.
+fn plain_break_paragraph(b: &Value) -> bool {
+    if b["kind"] != "paragraph" { return false; }
+    let span = |s: &Value, kind: &str, text: &str| {
+        s["kind"] == kind && s["text"] == text && s.as_object().is_some_and(|m| m.iter().all(|(k,v)| match k.as_str() {
+            "kind" | "text" => true,
+            "role" => v.as_str() == Some("normal"),
+            "target" | "trail" | "language" | "classes" | "direction" | "explanation" => v.as_str() == Some(""),
+            "foreground" | "background" => v.is_null(),
+            "bold" | "italic" | "code" | "small" | "superscript" | "subscript" | "strike" | "underline" => v.as_bool() == Some(false),
+            _ => false,
+        }))
+    };
+    let plain = match b["spans"].as_array().map(Vec::as_slice) {
+        Some([br]) => span(br, "line_break", "\n"),
+        Some([sp, br]) => span(sp, "text", " ") && span(br, "line_break", "\n"),
+        _ => false,
+    };
+    plain && ordinary_paragraph_fields(b)
+}
+
+// Only the block's own fields. Body runs remain the responsibility of spans().
+fn ordinary_paragraph_fields(b: &Value) -> bool {
+    b.as_object().is_some_and(|m| m.iter().all(|(k,v)| match k.as_str() {
+        "kind" | "spans" => true,
+        "level" | "depth" => v.as_u64() == Some(0),
+        "path" | "list_path" | "number" | "anchor" | "anchor_fallback" => v.as_str() == Some(""),
+        _ => false,
+    }))
+}
+
+// Removed rows do not refund the ordinary projector's push budget. Keep
+// this ceiling only during construction, not in each published Article.
+struct Projection<'a> { out: &'a mut Article, row_limit: usize }
+
 impl Article {
+    pub(super) fn project(&mut self, entry: &Value, sections: Option<&mut SectionRows<'_>>, reading: Reading) -> Result<()> {
+        Projection { out: self, row_limit: ITEM_LIMIT }.entry(entry, sections, reading, ITEM_LIMIT)
+    }
+}
+
+impl std::ops::Deref for Projection<'_> {
+    type Target = Article;
+    fn deref(&self) -> &Article { self.out }
+}
+impl std::ops::DerefMut for Projection<'_> {
+    fn deref_mut(&mut self) -> &mut Article { self.out }
+}
+
+impl Projection<'_> {
     fn push(&mut self, text: &str, kind: RowKind, style: usize, level: u8) -> Result<()> {
-        if self.rows.len() >= ITEM_LIMIT { return Err(RenderError::ItemLimit); }
+        if self.rows.len() >= self.row_limit { return Err(RenderError::ItemLimit); }
         self.rows.push(Row { text: text.to_owned(), kind, style, level });
         Ok(())
     }
@@ -107,12 +159,11 @@ impl Article {
         }
         self.push(text, RowKind::Text, style, level)
     }
-    pub(super) fn project(&mut self, entry: &Value,
-        mut section_rows: Option<&mut SectionRows<'_>>) -> Result<()> {
+    fn entry(&mut self, entry: &Value,
+        mut section_rows: Option<&mut SectionRows<'_>>, reading: Reading, mut budget: usize) -> Result<()> {
         let title = required(entry,"title")?;
         if title.is_empty() { return Err(RenderError::Invalid("title")); }
         let sections = array(entry,"sections",true)?;
-        let mut budget = ITEM_LIMIT;
         charge(&mut budget, sections.len())?;
         let version = opt_str(entry, "presentation_version")?;
         if version.is_some_and(|v| !matches!(v.as_bytes(),
@@ -125,7 +176,7 @@ impl Article {
         }
         if version == Some("DPRb") { self.note(Limitation::Capability); }
         let mut witness = section_witness::Witness::new();
-        witness.entry(&mut self.section_index, entry);
+        let entry_witness = witness.entry(&mut self.section_index, entry);
         let media = array(entry, "media", false)?;
         charge(&mut budget, media.len())?;
         let catalog = AudioCatalog::new(media);
@@ -144,23 +195,43 @@ impl Article {
         if present(entry,"body_adjoining") { self.note(Limitation::BlockLayout); }
         if present(entry,"body_typography") { self.note(Limitation::Typography); }
         self.spans(array(entry,"preamble_spans",false)?,0,"",&mut budget,&catalog)?;
+        // Body-adjoining, unknown entry/organization and routing already
+        // report losses above. Don't compact reference/media layouts.
+        let compact = reading == Reading::Android && self.limitations.is_empty() && media.is_empty()
+            && entry.get("references").is_none_or(|v| v.as_array().is_some_and(Vec::is_empty));
+        let overview_language = if compact { entry["language"].as_str() } else { None };
+        // Separate from compact: a legacy organization is not an owner of inline
+        // clicks. Keep its original loss/index witness, including on refusal.
+        let width_owners = reading == Reading::Android && entry_witness && media.is_empty()
+            && entry.get("references").is_none_or(|v| v.as_array().is_some_and(Vec::is_empty))
+            && !present(entry,"body_adjoining") && !present(entry,"body_typography")
+            && !self.limitations.iter().any(|l| matches!(l,Limitation::UnknownField | Limitation::Capability | Limitation::Routing));
+        let mut width_work = ITEM_LIMIT; // also bounds scans of ultimately rejected owners
         for (ordinal, section) in sections.iter().enumerate() {
             let title = required(section,"title")?;
             let level = byte(section,"level")?;
             let blocks = array(section,"blocks",true)?;
             charge(&mut budget,blocks.len())?;
-            if unknown(section,section_field)? { self.omission(Limitation::UnknownField)?; }
-            if present(section,"heading_style") { self.note(Limitation::BlockLayout); }
-            for k in ["anchor","anchor_fallback","heading_content_destination"] {
-                if !string(section,k)?.is_empty() { self.note(Limitation::Destination); }
-            }
-            let folded = blocks.first().is_some_and(|b| companion(section,b));
-            let first_row = self.rows.len();
-            if !title.is_empty() && !folded { self.push(title,RowKind::Text,0,level)?; }
-            let mut end_row = self.rows.len();
-            let content = string(section,"heading_content_destination")?;
+            let unknown_section = unknown(section,section_field)?;
+            if unknown_section { self.omission(Limitation::UnknownField)?; }
+            let styled_heading = present(section,"heading_style");
+            if styled_heading { self.note(Limitation::BlockLayout); }
             let primary = string(section,"anchor")?;
             let fallback = string(section,"anchor_fallback")?;
+            let content = string(section,"heading_content_destination")?;
+            if !primary.is_empty() || !fallback.is_empty() || !content.is_empty() { self.note(Limitation::Destination); }
+            let folded = blocks.first().is_some_and(|b| companion(section,b));
+            let first_row = self.rows.len();
+            if !title.is_empty() && !folded {
+                // A sufficient visibility witness in the ORIGINAL section, even
+                // if the first paragraph later compacts away. Not a contents ID.
+                let overview = overview_language == Some(title) && !unknown_section && !styled_heading
+                    && primary.is_empty() && fallback.is_empty() && content.is_empty()
+                    && title.chars().next().is_some_and(char::is_alphanumeric)
+                    && blocks.first().is_some_and(|b| b["kind"] == "paragraph" && ordinary_paragraph_fields(b));
+                self.push(if overview { "Overview" } else { title },RowKind::Text,0,level)?;
+            }
+            let mut end_row = self.rows.len();
             // A projected companion can own several rows, including a link *inside*
             // the heading. Never turn that child (or the section's body) into its owner.
             self.section_index.block_id(content, false);
@@ -181,10 +252,34 @@ impl Article {
                     || (r["kind"] == "link" && r["target_fragment"].as_str().is_some_and(|s| !s.is_empty())))));
             let ordinary_companion = same_ids && linked_heading && content.is_empty()
                 && !blocks[0]["inline_destinations"].as_array().is_some_and(|ds| !ds.is_empty());
+            // A later styled heading can own the first untitled level-zero prefix.
+            // Retain that prefix without walking other sections to decide.
+            let compact_body = compact && !unknown_section && !styled_heading && content.is_empty()
+                && !(ordinal == 0 && level == 0 && title.is_empty());
             for (i,b) in blocks.iter().enumerate() {
                 let companion = i == 0 && folded;
                 witness.block(&mut self.section_index, b, companion);
-                self.block(b,&mut budget,&catalog,i == 0 && !content.is_empty())?;
+                let start = self.rows.len();
+                if width_owners && !unknown_section && !styled_heading && content.is_empty()
+                    && b["kind"] == "container" && let Some(children) = width_container::children(b,&mut width_work)
+                {
+                    // Source-order fallback, not the stock width/indent layout. The
+                    // original witness above still saw the container, NOT its leaves.
+                    self.note(Limitation::Container);
+                    self.note(Limitation::BlockLayout);
+                    charge(&mut budget,children.len())?;
+                    for child in children { self.block(child,&mut budget,&catalog,false,true)?; }
+                } else {
+                    self.block(b,&mut budget,&catalog,i == 0 && !content.is_empty(),reading != Reading::Ordinary)?;
+                }
+                if compact_body && !companion
+                    && let [row] = &self.rows[start..]
+                    && row.kind == RowKind::Text && row.style == 0 && row.level == 0
+                    && matches!(row.text.as_str(), "\n" | " \n") && plain_break_paragraph(b)
+                {
+                    self.rows.truncate(start);
+                    self.row_limit -= 1;
+                }
                 if companion { end_row = self.rows.len(); }
             }
             if let Some(observe) = &mut section_rows {
@@ -208,7 +303,7 @@ impl Article {
         if !media.is_empty() { self.omission(Limitation::Media)?; }
         Ok(())
     }
-    fn block(&mut self, b: &Value, budget: &mut usize, catalog: &AudioCatalog<'_>, content_heading: bool) -> Result<()> {
+    fn block(&mut self, b: &Value, budget: &mut usize, catalog: &AudioCatalog<'_>, content_heading: bool, android_marks: bool) -> Result<()> {
         let kind = required(b,"kind")?;
         let p = opt_str(b,"path")?;
         let q = opt_str(b,"list_path")?;
@@ -225,9 +320,13 @@ impl Article {
             || byte(b,"depth")? != 0 || !p.or(q).unwrap_or("").is_empty() { self.note(Limitation::BlockLayout); }
         let level = if kind == "heading" { byte(b,"level")? } else { 0 };
         let number = string(b,"number")?;
+        // Keep the compiled label, including leading zeroes. No ordinal inference.
+        let sense_mark = android_marks && kind == "definition" && number.split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
         let prefix;
         let marker = match kind {
             "blank" => return self.push("",RowKind::Blank,0,0),
+            "definition" if sense_mark => { prefix = format!("{number:0>2} "); &prefix }
             "definition" | "list_item" if !number.is_empty() => { prefix = format!("{number}. "); &prefix }
             "definition" | "list_item" => "• ",
             "example" | "quotation" => "│ ",
@@ -249,7 +348,14 @@ impl Article {
             }
             spans = body;
         }
-        self.spans(spans,level,marker,budget,catalog)
+        let start = self.rows.len();
+        self.spans(spans,level,marker,budget,catalog)?;
+        // The stock label has no trailing space. Keep one presentation separator
+        // only if spans actually coalesced body text into this same marker row.
+        if sense_mark && self.rows[start].text.len() == marker.len() {
+            self.rows[start].text.truncate(marker.len() - 1);
+        }
+        Ok(())
     }
     fn spans(&mut self, ss: &[Value], level: u8, marker: &str, budget: &mut usize, catalog: &AudioCatalog<'_>) -> Result<()> {
         charge(budget,ss.len())?;
@@ -355,5 +461,42 @@ mod tests {
         assert!(a.visible_action(ActionId(jump), bounds, opts).is_none());
         assert!(a.visible_action(ActionId(id), bounds, ViewOptions { first_row: 3, ..opts }).is_none());
         assert!(paragraph(ss).action(ActionId(id)).is_none());
+    }
+
+    #[test]
+    fn dropping_a_reading_row_does_not_refund_its_push_budget() {
+        let entry = json!({"title":"title","sections":[{"level":2,"title":"header","blocks":[
+            {"kind":"paragraph","spans":[{"kind":"line_break","text":"\n"}]},
+            {"kind":"paragraph","spans":[{"kind":"text","text":"body"}]}]}]});
+        let build = |mode, limit| {
+            let mut out = Article { rows:vec![], styles:vec![Style::default()], actions:vec![],
+                first_id:0, limitations:vec![], section_index:SectionIndex::default() };
+            Projection { out:&mut out, row_limit:limit }.entry(&entry, None, mode, ITEM_LIMIT)?;
+            Ok(out.row_count())
+        };
+        for (mode, retained) in [(Reading::DefinitionMarks,4), (Reading::Android,3)] {
+            assert_eq!(build(mode, 3), Err(RenderError::ItemLimit));
+            assert_eq!(build(mode, 4), Ok(retained));
+        }
+    }
+
+    #[test]
+    fn certified_container_children_use_the_ordinary_item_and_row_limits() {
+        let child=json!({"kind":"paragraph","spans":[{"kind":"text","text":"See "},
+            {"kind":"link","text":"test","target":"Test"}]});
+        let entry=json!({"title":"A","sections":[{"title":"B","level":2,"blocks":[{"kind":"container","spans":[],
+            "container":{"style":{"width":{"length":{"unit":"em","value":24}},
+                "max_width":{"length":{"unit":"percent","value":100}}},"blocks":[child]}}]}]});
+        let build=|mode,budget,row_limit| {
+            let mut out=Article {rows:vec![],styles:vec![Style::default()],actions:vec![],
+                first_id:0,limitations:vec![],section_index:SectionIndex::default()};
+            Projection{out:&mut out,row_limit}.entry(&entry,None,mode,budget)?;
+            Ok((out.rows.len(),out.actions.len()))
+        };
+        // Section + original block + child + both spans = 5 source units.
+        assert_eq!(build(Reading::DefinitionMarks,2,3),Ok((3,0)));
+        assert_eq!(build(Reading::Android,4,4),Err(RenderError::ItemLimit));
+        assert_eq!(build(Reading::Android,5,3),Err(RenderError::ItemLimit));
+        assert_eq!(build(Reading::Android,5,4),Ok((4,1)));
     }
 }

@@ -19,21 +19,59 @@ fn id<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
     match v.get(k) { None => Some(""), Some(x) => x.as_str() }
 }
 
+fn ordinal(n: &Value, bound: usize) -> Option<usize> {
+    usize::try_from(n.as_u64()?).ok().filter(|&i| i < bound)
+}
+
 impl Witness {
     pub(super) fn new() -> Self { Self { left: ITEM_LIMIT, stopped: false } }
 
     fn items<'a>(&mut self, v: &'a Value, k: &str) -> Option<&'a [Value]> {
         let Some(list) = optional(v, k) else { return Some(&[]); };
+        self.list(list)
+    }
+
+    fn list<'a>(&mut self, list: &'a Value) -> Option<&'a [Value]> {
         let xs = list.as_array()?;
         self.left = self.left.checked_sub(xs.len())?;
         Some(xs)
     }
 
-    pub(super) fn entry(&mut self, index: &mut SectionIndex, v: &Value) {
+    fn indices(&mut self, list: &Value, bound: usize) -> Seen {
+        self.list(list)?.iter().all(|n| ordinal(n, bound).is_some()).then_some(())
+    }
+
+    // The legacy Lexeme/Sense JSON contains addresses into arrays we already scan.
+    // Validate the addresses, not a second copy/order of their content. The writer
+    // always emits these 8/6 fields, including nulls. A form or any *_path(s)
+    // extension is outside this witness. This does not render lexical organization.
+    fn index_lexeme(&mut self, lex: &Value, sections: &[Value]) -> Seen {
+        if lex.as_object()?.len() != 8 { return None; }
+        lex.get("language")?.as_str()?;
+        lex.get("kind")?.as_str()?;
+        let section = ordinal(lex.get("section")?, sections.len())?;
+        let count = sections[section].get("blocks")?.as_array()?.len();
+        let etymology = lex.get("etymology")?;
+        if !etymology.is_null() { ordinal(etymology, sections.len())?; }
+        self.indices(lex.get("introduction")?, count)?;
+        self.indices(lex.get("other_blocks")?, count)?;
+        self.indices(lex.get("related_sections")?, sections.len())?;
+        for (i, sense) in self.list(lex.get("definitions")?)?.iter().enumerate() {
+            if sense.as_object()?.len() != 6 || !sense.get("form")?.is_null() { return None; }
+            ordinal(sense.get("block")?, count)?;
+            let parent = sense.get("parent")?;
+            if !parent.is_null() { ordinal(parent, i)?; }
+            for key in ["examples", "quotations", "notes"] { self.indices(sense.get(key)?, count)?; }
+        }
+        Some(())
+    }
+
+    pub(super) fn entry(&mut self, index: &mut SectionIndex, v: &Value) -> bool {
         if !self.stopped && self.entry_owners(index, v).is_none() {
             self.stopped = true;
             index.incomplete();
         }
+        !self.stopped // envelope only; later block ownership still has its own veto
     }
 
     fn entry_owners(&mut self, index: &mut SectionIndex, v: &Value) -> Seen {
@@ -42,8 +80,18 @@ impl Witness {
         if v["presentation_version"] == "DPRb" || optional(v, "presentation_features").is_some() { return None; }
         if let Some(org) = optional(v, "organization") {
             record(org, |k| matches!(k, "lexemes" | "other_sections"), &["lexemes", "other_sections"])?;
-            if !self.items(org, "lexemes")?.is_empty() ||
-                !self.items(org, "other_sections")?.iter().all(|n| n.as_u64().is_some()) { return None; }
+            let lexemes = self.items(org, "lexemes")?;
+            if lexemes.is_empty() {
+                if !self.items(org, "other_sections")?.iter().all(|n| n.as_u64().is_some()) { return None; }
+            } else {
+                // ABI output may omit the legacy version. Never extend a routing
+                // envelope, a negotiated format, or an unrecognized composite.
+                if optional(v, "presentation_version").is_some_and(|x| x.as_str() != Some("DPR5"))
+                    || optional(v, "alias").is_some() || optional(v, "redirect").is_some() { return None; }
+                let sections = v.get("sections")?.as_array()?;
+                self.indices(org.get("other_sections")?, sections.len())?;
+                for lex in lexemes { self.index_lexeme(lex, sections)?; }
+            }
         }
         for section in self.items(v, "sections")? {
             record(section, section_field, &["blocks"])?;
@@ -143,5 +191,27 @@ impl Witness {
             }
         }
         Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn legacy_indices_spend_the_same_budget_as_the_section_scan() {
+        let entry = json!({"sections":[{"blocks":[{},{}]}],"organization":{"other_sections":[0],"lexemes":[{
+            "language":"English","kind":"Noun","section":0,"etymology":null,"introduction":[0],
+            "other_blocks":[],"related_sections":[],"definitions":[
+                {"block":1,"parent":null,"examples":[0],"quotations":[],"notes":[],"form":null}
+            ]
+        }]}});
+        // One lexeme, other-section index, intro index, sense, example index,
+        // and section. At five the later section scan must not see a fresh budget.
+        for (left, ok) in [(5,false),(6,true)] {
+            let mut w = Witness { left, stopped:false };
+            assert_eq!(w.entry_owners(&mut SectionIndex::default(), &entry).is_some(), ok);
+        }
     }
 }

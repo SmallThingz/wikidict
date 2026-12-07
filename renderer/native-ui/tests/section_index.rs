@@ -263,3 +263,104 @@ fn folded_nonlink_companion_does_not_create_a_second_owner() {
         assert_eq!(duplicated.section_destination(key), SectionResolution::Ambiguous);
     }
 }
+
+// Organization fields and bounds of the two DPR5 semantic-anchor-navigation QA
+// records. This is an authored Article input, not a lookup or a copy of either
+// entry: only the measured index values, section order and noun block counts
+// are reproduced. No inferred heading, widget, or lexeme becomes a destination.
+fn legacy_index_input(source: bool) -> Value {
+    let lexeme = |section: usize, count: usize| {
+        let senses: Vec<_> = (1..=count).map(|block| json!({
+            "block":block, "parent":null, "examples":[], "quotations":[], "notes":[], "form":null
+        })).collect();
+        json!({"language":"English","kind":"Noun","section":section,"etymology":null,
+            "definitions":senses,"introduction":[0],"other_blocks":[],"related_sections":[]})
+    };
+    let mut sections = Vec::new();
+    let mut section = |title: &str, anchor: &str, fallback: &str, count: usize| {
+        let blocks: Vec<_> = (0..count).map(|i| json!({
+            "kind":if i==0 {"paragraph"} else {"definition"},
+            "spans":[{"kind":"text","text":"body"}]
+        })).collect();
+        sections.push(json!({"level":3,"title":title,"anchor":anchor,"anchor_fallback":fallback,"blocks":blocks}));
+    };
+    let n = if source {44} else {37};
+    section("English","English","",0);
+    section("Noun","Noun","",n+1);
+    section("Noun","Noun_2","",3);
+    let others = if source {
+        section("ä","ä",".C3.A4",2); section(".C3.A4",".C3.A4_2","",2); section("ä","ä_2",".C3.A4_3",2);
+        vec![0,3,4,5]
+    } else {
+        section("Etymology 2","Etymology_2","",1); section("Usage notes","Usage_notes","",1);
+        vec![0,3,4]
+    };
+    json!({"title":if source {"Anchor source"} else {"Anchor destination"}, "sections":sections,
+        "organization":{"lexemes":[lexeme(1,n),lexeme(2,2)],"other_sections":others}})
+}
+
+#[test]
+fn legacy_sense_indices_leave_destinations_with_their_authored_sections() {
+    let mut source = legacy_index_input(true);
+    source["presentation_version"] = json!("DPR5");
+    let a = Article::from_entry(&source).unwrap();
+    let b = Article::from_entry(&legacy_index_input(false)).unwrap();
+    let x = found(a.section_destination("Noun 2"));
+    let y = found(b.section_destination("Noun_2"));
+    assert_ne!(x, y);
+    assert!(x.belongs_to(&a) && y.belongs_to(&b));
+    assert_eq!((x.section(),y.section()), (2,2));
+    assert_ne!(x.first_row(), y.first_row());
+    assert_eq!(view(&b, y.first_row()..y.end_row()), [("Noun".to_owned(), None)]);
+    assert_eq!(found(b.section_destination("Usage notes")).section(), 4);
+    assert_eq!(a.section_destination("Usage notes"), SectionResolution::Missing);
+    for article in [&a,&b] { assert!(article.limitations().contains(&Limitation::Organization)); }
+
+    source["sections"][1]["anchor"] = json!("Noun_2");
+    assert_eq!(Article::from_entry(&source).unwrap().section_destination("Noun_2"), SectionResolution::Ambiguous);
+}
+
+#[test]
+fn legacy_index_metadata_is_not_a_blanket_exemption_from_owner_census() {
+    let base = legacy_index_input(false);
+    for (ptr, bad) in [
+        ("/organization/lexemes/0/section", json!(5)),
+        ("/organization/lexemes/0/etymology", json!(-1)),
+        ("/organization/lexemes/1/definitions/1/block", json!(3)),
+        ("/organization/lexemes/1/definitions/1/parent", json!(1)),
+        ("/organization/lexemes/1/definitions/1/form", json!({"relation":"plural","target":"Noun_2","language":"en"})),
+        ("/organization/lexemes/1/definitions/0/notes", json!([{"id":"Noun_2"}])),
+        ("/organization/lexemes/1/definitions/0/examples", json!([3])),
+        ("/organization/lexemes/1/definitions/0/quotations", json!(null)),
+        ("/organization/lexemes/1/introduction", json!([1.5])),
+        ("/organization/lexemes/1/other_blocks", json!([3])),
+        ("/organization/lexemes/1/related_sections", json!([5])),
+        ("/organization/other_sections", json!([5])),
+    ] {
+        let mut e = base.clone();
+        *e.pointer_mut(ptr).unwrap() = bad;
+        assert_eq!(Article::from_entry(&e).unwrap().section_destination("Noun_2"),
+            SectionResolution::Unsupported, "{ptr}");
+    }
+    for (owner,key) in [
+        ("/organization/lexemes/0","other_block_paths"),
+        ("/organization/lexemes/0/definitions/0","block_path"),
+        ("/organization/lexemes/0/definitions/0","future_owner"),
+    ] {
+        let mut e = base.clone();
+        e.pointer_mut(owner).unwrap()[key] = json!([]);
+        assert_eq!(Article::from_entry(&e).unwrap().section_destination("Noun_2"), SectionResolution::Unsupported);
+    }
+    let mut e = base.clone(); // same key count, but a required field is gone
+    let lex = e["organization"]["lexemes"][0].as_object_mut().unwrap();
+    let old = lex.remove("related_sections").unwrap();
+    lex.insert("upstream_extension".into(), old);
+    assert_eq!(Article::from_entry(&e).unwrap().section_destination("Noun_2"), SectionResolution::Unsupported);
+
+    for (key, value) in [("alias",json!({"title":"elsewhere"})), ("redirect",json!({"followed":true})),
+                         ("presentation_version",json!("DPRA"))] {
+        let mut e = base.clone();
+        e[key] = value;
+        assert_eq!(Article::from_entry(&e).unwrap().section_destination("Noun_2"), SectionResolution::Unsupported);
+    }
+}
