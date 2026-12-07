@@ -229,6 +229,10 @@ pub fn view<H: AppHost>(s: &WikiDict, frame: Frame<'_, H>) -> Result<(), H::Erro
             Route::Installed => "No installed dictionaries.",
             Route::Catalog => "No dictionary languages available.",
             Route::Search if s.page.is_none() => "No search results available.",
+            #[cfg(target_os = "linux")]
+            Route::Search if s.request.is_none() && s.query.is_empty() && s.page.as_ref().is_some_and(|p|
+                p.offset == 0 && p.total_matches == 0 && p.titles.is_empty() && !p.has_more) =>
+                "This collection is empty.",
             Route::Search => "No matching entries.",
             Route::Entry => unreachable!(),
         };
