@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {mediaView,loadInlineImage,audioControlView,trimMedia} from './media.js';
 
 // Callback/ownership controls only: no browser, network, media decoding or cache.
@@ -21,7 +22,7 @@ function harness({cache}={}) {
   insertAdjacentElement(where,node){assert.equal(where,'afterend');assert.ok(this.parent);node.remove();node.parent=this.parent;this.parent.children.splice(this.parent.children.indexOf(this)+1,0,node);}
   async emit(name){for(const fn of [...(this.events.get(name)??[])])await fn();}
   pause(){this.pauses++;this.dispatchEvent(new Event('pause'));}
-  play(){this.plays=(this.plays??0)+1;this.dispatchEvent(new Event('playing'));return Promise.resolve();}
+  play(){this.plays=(this.plays??0)+1;const pending=this.pendingPlays?.shift();if(pending){pending.started.resolve();return pending.reply.promise;}this.dispatchEvent(new Event('playing'));return Promise.resolve();}
   load(){this.loads=(this.loads??0)+1;}
  }
  const body=new Element('body');
@@ -72,11 +73,13 @@ function harness({cache}={}) {
   if(attach)body.append(el);
   return {el,geometry,started:gate.started.promise,reply:gate.reply,status:()=>body.children.filter(n=>n.className==='compiled-image-status')};
  }
- function audio(file){
+ function audio(file,presentation='phonos_button',span,edition='enwiktionary'){
   const gate=gates.get(file)??transport(file),label=new Element('span');
-  const root=audioControlView({text:'',target:'File:'+file,tooltip:'Play model audio',audio_control:{presentation:'phonos_button'}},label,{allowAudio:true,mediaCacheMb:0},'enwiktionary');body.append(root);
+  const root=audioControlView(span??{text:'',target:'File:'+file,tooltip:'Play model audio',audio_control:{presentation}},label,{allowAudio:true,mediaCacheMb:0},edition);body.append(root);
   const element=elements.findLast(el=>el.tagName==='audio');
-  return {root,element,reply:gate.reply,started:gate.started.promise,get begun(){return gate.begun;},get aborts(){return gate.aborts;},load:()=>root.children[0].emit('click')};
+  return {root,element,reply:gate.reply,started:gate.started.promise,get begun(){return gate.begun;},get aborts(){return gate.aborts;},
+   holdPlay(){const play={started:Promise.withResolvers(),reply:Promise.withResolvers()};(element.pendingPlays??=[]).push(play);return play;},
+   load:()=>root.children[presentation==='phonos_button'?0:1].emit('click')};
  }
  return {media,inline,audio,transport,fetches,created,revoked,observers,remount:root=>body.append(root),
   holdMetadata(file){const gate={started:Promise.withResolvers(),reply:Promise.withResolvers(),aborts:0,begun:false};metadataGates.set(file,gate);return gate;},
@@ -423,4 +426,126 @@ for(const kind of ['image','audio'])for(const failure of [false,true])test('cach
   assert.equal(h.fetches.length,2,'cache recovery must not refetch metadata or bytes');
   m.root.remove();h.notify();assert.deepEqual(h.revoked,h.created);assert.equal(h.observers.filter(o=>o.active).length,0);
  }finally{release.resolve();m.reply.resolve();await loading;await h.close();}
+});
+
+
+// HTML internal pause steps fire pause before rejecting pending play promises.
+// Actual production listeners; modeled playback events/promises, no media decoder.
+for(const presentation of ['phonos_button','transport'])test('audio play settlement: '+presentation+' keeps a paused resource for explicit resume',{timeout:1500},async()=>{
+ const h=harness(),current=h.audio('pause-resume.ogg',presentation),play=current.holdPlay();let loading;
+ try{
+  loading=current.load();await current.started;current.reply.resolve();await play.started.promise;
+  const [url]=h.created;assert.ok(url);assert.equal(current.element.src,url);
+  current.element.pause();assert.equal(current.root.dataset.mediaState,'paused');
+  play.reply.reject(new DOMException('Playback interrupted by pause','AbortError'));await loading;
+  assert.equal(current.root.dataset.mediaState,'paused','intentional pause must not become unavailable');
+  assert.equal(current.root.children.at(-1).textContent,'');assert.equal(current.element.src,url);assert.deepEqual(h.revoked,[]);
+  if(presentation==='transport'){
+   assert.equal(current.root.children[1].hidden,true);assert.equal(current.element.getAttribute('aria-hidden'),undefined);
+   await current.element.play(); // Native transport resumes the same loaded element.
+  }else{assert.equal(current.root.children[0].getAttribute('aria-pressed'),'false');await current.load();}
+  assert.equal(current.root.dataset.mediaState,'playing');assert.equal(current.element.plays,2);assert.equal(h.fetches.length,2);assert.deepEqual(h.created,[url]);
+  current.root.remove();h.notify();assert.deepEqual(h.revoked,[url]);
+ }finally{play.reply.resolve();current.reply.resolve();await loading;await h.close();}
+});
+
+for(const presentation of ['phonos_button','transport'])for(const [name,paused] of [['AbortError',false],['NotAllowedError',true],['NotSupportedError',true]])test('audio play settlement: '+presentation+' preserves '+name+' after pause='+paused,{timeout:1500},async()=>{
+ const h=harness(),current=h.audio('play-error.ogg',presentation),play=current.holdPlay();let loading;
+ try{
+  loading=current.load();await current.started;current.reply.resolve();await play.started.promise;
+  if(paused)current.element.pause();play.reply.reject(new DOMException('Controlled playback failure',name));await loading;
+  assert.equal(current.root.dataset.mediaState,'error');assert.equal(current.root.children.at(-1).textContent,'Audio unavailable. Activate to retry.');
+  assert.equal(current.element.src,undefined);assert.deepEqual(h.revoked,h.created);assert.equal(h.created.length,1);
+  if(presentation==='transport'){assert.equal(current.root.children[1].hidden,false);assert.equal(current.root.children[1].textContent,'Retry audio');}
+  else assert.equal(current.root.children[0].getAttribute('aria-busy'),'false');
+ }finally{play.reply.resolve();current.reply.resolve();await loading;await h.close();}
+});
+
+
+for(const presentation of ['phonos_button','transport'])test('audio play settlement: '+presentation+' does not carry pause into the next attempt',{timeout:1500},async()=>{
+ const h=harness(),file='fresh-play.ogg',current=h.audio(file,presentation),first=current.holdPlay();let loading,next,second;
+ try{
+  loading=current.load();await current.started;current.reply.resolve();await first.started.promise;
+  current.element.pause();first.reply.reject(new DOMException('Paused first attempt','AbortError'));await loading;
+  assert.equal(current.root.dataset.mediaState,'paused');
+  if(presentation==='transport'){
+   current.element.dispatchEvent(new Event('error'));assert.equal(current.root.dataset.mediaState,'error');
+   assert.equal(current.root.children[1].hidden,false);next=h.transport(file);
+  }
+  second=current.holdPlay();loading=current.load();
+  if(next){await next.started.promise;next.reply.resolve();}await second.started.promise;
+  second.reply.reject(new DOMException('Unexplained fresh abort','AbortError'));await loading;
+  assert.equal(current.root.dataset.mediaState,'error','a prior pause does not authorize a later abort');
+  assert.equal(current.element.src,undefined);assert.deepEqual(h.revoked,h.created);
+  assert.equal(h.created.length,presentation==='transport'?2:1);assert.equal(h.fetches.length,presentation==='transport'?4:2);
+ }finally{first.reply.resolve();second?.reply.resolve();current.reply.resolve();next?.reply.resolve();await loading;await h.close();}
+});
+
+for(const presentation of ['phonos_button','transport'])test('audio play settlement: '+presentation+' retirement owns cleanup before late rejection',{timeout:1500},async()=>{
+ const h=harness(),current=h.audio('retired-play.ogg',presentation),play=current.holdPlay();let loading;
+ try{
+  loading=current.load();await current.started;current.reply.resolve();await play.started.promise;
+  current.element.pause();const status=current.root.children.at(-1).textContent;
+  current.root.remove();h.notify();assert.equal(current.element.src,undefined);assert.deepEqual(h.revoked,h.created);
+  play.reply.reject(new DOMException('Retired interrupted play','AbortError'));await loading;
+  assert.equal(current.root.children.at(-1).textContent,status);assert.equal(current.root.dataset.mediaState,'paused');
+  await current.load();assert.equal(current.element.plays,1);assert.equal(h.created.length,1);assert.deepEqual(h.revoked,h.created);
+  assert.equal(h.observers.filter(o=>o.active).length,0);
+ }finally{play.reply.resolve();current.reply.resolve();await loading;await h.close();}
+});
+
+for(const presentation of ['phonos_button','transport'])test('audio play settlement: '+presentation+' pause without a resource cannot hide acquisition abort',{timeout:1500},async()=>{
+ const h=harness(),file='acquisition-abort.ogg',metadata=h.holdMetadata(file),current=h.audio(file,presentation);let loading;
+ try{
+  loading=current.load();await metadata.started.promise;current.element.pause();
+  metadata.reply.reject(new DOMException('Controlled acquisition abort','AbortError'));await loading;
+  assert.equal(current.root.dataset.mediaState,'error');assert.equal(current.root.children.at(-1).textContent,'Audio unavailable. Activate to retry.');
+  assert.equal(current.element.plays,undefined);assert.deepEqual(h.created,[]);assert.deepEqual(h.revoked,[]);assert.equal(h.fetches.length,1);
+ }finally{metadata.reply.resolve();current.reply.resolve();await loading;await h.close();}
+});
+
+
+// Original Writer24 Odia operands already retained for audio-transport.browser.test.
+// These cases use their real reader/declaration, but NOT original recordings or a browser.
+for(const spec of [
+ {ordinal:686,title:'ଅଂଶ',file:'Or-ଅଂଶ.oga',block:0,bytes:6233,offset:35,length:6198,
+  member:'5b3bb900f1fffc38003077b30a707ea1121657df5f39593270a1c6166b5d0e9e',payload:'ed510863431ab7d40bdf1fba6b1b65265fc1bda5515a5e5554cad903d5d06d76'},
+ {ordinal:3667,title:"'କ' 'ବ' 'ଚ' କରି ପଢ଼ିବା",file:'Pronunciation of Odia word "\'କ\' \'ବ\' \'ଚ\' କରି ପଢ଼ିବା".ogg',block:2,bytes:2021,offset:72,length:1949,
+  member:'fa5327f158ffb72ba90b48b8233f693600c6351ed571726d6d425fc68b450057',payload:'a15177bebc74f6a63517d0945c5f2c7c575ba05c5fa22dd729b7fa493ea54b72'},
+])test('audio original reader: Odia '+spec.ordinal+' retains indexed identity and paused transport',{timeout:1500},async t=>{
+ const hash=data=>createHash('sha256').update(data).digest('hex');
+ const raw=readFileSync(new URL('./testdata/or-audio/'+spec.ordinal+'.wikblb',import.meta.url));
+ assert.equal(raw.length,spec.bytes);assert.equal(hash(raw),spec.member);
+ const {RawSource,buildIndex}=await import('./blob.js');
+ const {collections,search,exact,readEntry,validatePublicationName}=await import('./library.js');
+ const source=new RawSource(new Blob([raw])),index=await buildIndex(source);
+ const name='orwiktionary-20261001-1372a3810da5224a8d1007de41ff5f9bc16030f824f09ed65e954e00a1ade1a6.wikblb';
+ validatePublicationName(name,index.metadata);assert.deepEqual(index.metadata,{kind:'language',language_code:'',language:'Unclassified'});
+ assert.equal(index.rows.length,1);const [row]=index.rows;assert.deepEqual([row.title,row.offset,row.length],[spec.title,spec.offset,spec.length]);
+ const member={id:'original-odia-'+spec.ordinal,name,...index},views=collections([member]);
+ const expected={dictionary:member.id,context:member.id,raw_key:spec.title,title:spec.title,language:'Unclassified',kind:'language',source_edition:'orwiktionary'};
+ assert.deepEqual(search(views,spec.title,1),[expected]);const hit=exact(views,{context:member.id,title:spec.title});assert.deepEqual(hit,expected);
+ const loads=[];const entry=await readEntry([member],hit,async(owner,record)=>{
+  assert.equal(owner,member);assert.equal(record,row);const data=await source.read(record.offset,record.length);assert.equal(hash(data),spec.payload);loads.push([record.offset,record.length,hash(data)]);return data;
+ });
+ assert.equal(loads.length,1);assert.equal(entry.source_title,spec.title);assert.equal(entry.title,spec.title);assert.equal(entry.source_edition,'orwiktionary');
+ assert.equal(entry.navigation_context,member.id);assert.equal(entry.redirect,undefined);
+ const cells=entry.sections[0].blocks[spec.block].table.rows[0].cells,span=cells[1].spans[0];
+ assert.equal(cells[1].spans.length,1);assert.deepEqual([span.target,span.text],['File:'+spec.file,spec.file]);
+ assert.deepEqual([span.audio_control.presentation??'transport',span.audio_control.width,span.audio_control.height??null],['transport',{unit:'px',value:175},null]);
+ assert.deepEqual(cells[0].spans.map(s=>s.text),['ଧ୍ୱନି']);
+ assert.deepEqual(cells[2].spans.map(s=>[s.text,s.target]),[['(',''],['file','Image:'+spec.file],[')','']]);
+ assert.deepEqual(entry.media.filter(m=>m.file===spec.file),[{file:spec.file,kind:'audio',caption:spec.file}]);
+ const before=JSON.stringify(entry),h=harness(),current=h.audio(spec.file,'transport',span,entry.source_edition),play=current.holdPlay();let loading;
+ try{
+  assert.equal(current.element.style.width,'175px');assert.equal(current.element.getAttribute('aria-label'),spec.file);
+  loading=current.load();await current.started;current.reply.resolve();await play.started.promise;
+  assert.equal(new URL(h.fetches[0]).searchParams.get('titles'),span.target);const [url]=h.created;assert.ok(url);
+  current.element.pause();play.reply.reject(new DOMException('Paused original transport','AbortError'));await loading;
+  assert.equal(current.root.dataset.mediaState,'paused');assert.equal(current.element.src,url);assert.equal(current.root.children[1].hidden,true);assert.deepEqual(h.revoked,[]);
+  await current.element.play();assert.equal(current.root.dataset.mediaState,'playing');assert.equal(h.fetches.length,2);assert.equal(current.element.plays,2);assert.equal(loads.length,1);
+  assert.equal(JSON.stringify(entry),before);current.root.remove();h.notify();assert.deepEqual(h.revoked,[url]);
+  t.diagnostic(JSON.stringify({member_sha256:spec.member,hit,loads,audio_target:span.target,width:current.element.style.width,
+   scope:'Original raw reader + untouched transport declaration + controlled playback pause/resume. Test-local identity; no installed collection, recording, physical rendering/focus/AT or whole-Odia acceptance.'}));
+ }finally{play.reply.resolve();current.reply.resolve();await loading;await h.close();}
 });
