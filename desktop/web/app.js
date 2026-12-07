@@ -309,7 +309,14 @@ async function refresh(){
  const read=++libraryReads,listed=await call('list');
  if(read>lastLibraryRead){libraries=listed;lastLibraryRead=read;}
 }
-async function importFile(file){if(!file)return;status('Indexing dictionary…');await call('import',{file});await refresh();navigate('dictionaries');}
+async function importFile(file){
+ if(!file)return;
+ const version=renderVersion;
+ status('Indexing dictionary…');await call('import',{file});
+ // The accepted write still updates shared data, not a later route's UI.
+ await refresh();
+ if(page==='dictionaries'&&version===renderVersion)navigate('dictionaries');
+}
 if(typeof __WIKIDICT_NATIVE_MODE__==='undefined'||!__WIKIDICT_NATIVE_MODE__)
  $('file').onchange=()=>{importFile($('file').files[0]).catch(e=>status(e.message,true));$('file').value='';};
 function allowedCatalogueURL(url){return url.protocol==='https:'&&!url.username&&!url.password;}
@@ -411,7 +418,14 @@ function dictionaries(){
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)return nativeDictionaries();
  else return stockDictionaries();
 }
-function stockDictionaries(){title('Dictionaries');panel.append(button('↥ Import dictionary','Import dictionary',()=>$('file').click()));for(const d of libraries){const row=node('div',undefined,'word-row');row.append(node('p',libraryDetails(d)),button('×','Remove '+(d.language||d.kind),async()=>{await call('remove',{id:d.id});await refresh();navigate('dictionaries');}));panel.append(row);}
+function stockDictionaries(){
+ const version=renderVersion,owns=()=>page==='dictionaries'&&version===renderVersion;
+ title('Dictionaries');panel.append(button('↥ Import dictionary','Import dictionary',()=>{if(owns())$('file').click();}));
+ for(const d of libraries){const row=node('div',undefined,'word-row');row.append(node('p',libraryDetails(d)),button('×','Remove '+(d.language||d.kind),async()=>{
+  if(!owns())return;
+  await call('remove',{id:d.id});await refresh();
+  if(owns())navigate('dictionaries');
+ }));panel.append(row);}
  panel.append(node('p','Download the individual .wikblb or .wikblb.xz dictionary files in your browser, keep their filenames, then import them here.'));
  catalogueControls();
 }

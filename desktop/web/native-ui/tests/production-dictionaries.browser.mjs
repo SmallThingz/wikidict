@@ -284,6 +284,39 @@ async function exercise(page, cdp, origin, run) {
     return records;
   }
 
+  async function deleteLastWhileSearching(record) {
+    // Actual committed deletion, with its successful reply held until Search
+    // owns focus and feedback. The route's next mount must reflect storage.
+    await arm('remove', record.id);
+    const start = (await trace()).length;
+    await remove(record.name).press('Space');
+    await operation('remove', start, record.id);
+    assert.equal((await held()).reply.value, true);
+    await durable([]);
+    await show('Search');
+    const query = panel.getByRole('searchbox', exact('Find a word'));
+    const search = 'uninstalled-dictionaries-control';
+    await query.fill(search);
+    const queryId = (await poll(trace, items => items.some(item => item.type === 'search' && item.arg === search),
+      'Live Search call')).find(item => item.type === 'search' && item.arg === search).id;
+    await poll(replies, items => items.some(item => item.id === queryId), 'Live Search reply');
+    const searchStatus = await poll(() => status.textContent(),
+      value => value === 'Add a dictionary in Settings.', 'Search reports the committed empty library before release');
+    await query.focus();
+    const originalQuery = await query.elementHandle();
+    const beforeRefresh = (await replies()).filter(item => item.type === 'list').length;
+    await release();
+    await poll(replies, items => items.filter(item => item.type === 'list').length > beforeRefresh, 'Accepted delete still refreshes library');
+    assert.ok(await originalQuery.evaluate(el => el === document.activeElement && el.isConnected));
+    assert.equal(await query.inputValue(), search);
+    assert.equal(await heading('Find a word').count(), 1);
+    assert.equal(await status.textContent(), searchStatus);
+    assert.equal(await root.count(), 0, 'Retired manager reclaimed the route');
+    await originalQuery.dispose();
+    await enterDictionaries();
+    await display([]);
+  }
+
   await page.goto(origin + '/nested/' + run.mode + '/index.html');
   await heading('Dictionaries').waitFor();
   await display([]);
@@ -321,7 +354,7 @@ async function exercise(page, cdp, origin, run) {
   if (!native) {
     const [retained] = await deleteFile(both.find(item => item.name === en), [fr]);
     assert.equal(retained.id, both.find(item => item.name === fr).id);
-    await deleteFile(retained, []);
+    await deleteLastWhileSearching(retained);
   } else {
     await nativeAX(both);
 
@@ -365,34 +398,7 @@ async function exercise(page, cdp, origin, run) {
     assert.deepEqual(await deleteFile(tail, [prev.name]), [prev]);
     await focused(remove(prev.name));
 
-    // Actual committed deletion, with its successful reply held until Search
-    // owns focus and feedback. The route's next mount must reflect storage.
-    await arm('remove', prev.id);
-    const start = (await trace()).length;
-    await remove(prev.name).press('Space');
-    await operation('remove', start, prev.id);
-    assert.equal((await held()).reply.value, true);
-    await durable([]);
-    await show('Search');
-    const query = panel.getByRole('searchbox', exact('Find a word'));
-    const search = 'uninstalled-dictionaries-control';
-    await query.fill(search);
-    const queryId = (await poll(trace, items => items.some(item => item.type === 'search' && item.arg === search),
-      'Live Search call')).find(item => item.type === 'search' && item.arg === search).id;
-    await poll(replies, items => items.some(item => item.id === queryId), 'Live Search reply');
-    const searchStatus = await poll(() => status.textContent(),
-      value => value === 'Add a dictionary in Settings.', 'Search reports the committed empty library before release');
-    await query.focus();
-    const originalQuery = await query.elementHandle();
-    const beforeRefresh = (await replies()).filter(item => item.type === 'list').length;
-    await release();
-    await poll(replies, items => items.filter(item => item.type === 'list').length > beforeRefresh, 'Accepted delete still refreshes library');
-    assert.ok(await originalQuery.evaluate(el => el === document.activeElement && el.isConnected));
-    assert.equal(await status.textContent(), searchStatus);
-    assert.equal(await root.count(), 0, 'Retired manager reclaimed the route');
-    await originalQuery.dispose();
-    await enterDictionaries();
-    await display([]);
+    await deleteLastWhileSearching(prev);
     // Two exact copies plus an independent name that would collide with the
     // first copy in AX without a positional prefix, even with raw double spaces.
     // The isolated context is discarded in finally if this control fails.
