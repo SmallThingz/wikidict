@@ -250,8 +250,9 @@ async function nativeSearch(){
  return update(draft??'',draft!==undefined);
 }
 function search(){if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)return nativeSearch();else return legacySearch();}
-function legacySearch(){title('Find a word');const input=node('input');input.id='query';input.type='search';input.placeholder='Search your dictionaries';input.setAttribute('aria-label','Find a word');const matches=node('div',undefined,'word-list');matches.id='matches';panel.append(input,matches);input.focus();
+function legacySearch(){title('Find a word');const input=node('input');input.id='query';input.type='search';input.placeholder='Search your dictionaries';input.setAttribute('aria-label','Find a word');const matches=node('div',undefined,'word-list');matches.id='matches';panel.append(input,matches);
  const owns=()=>page==='search'&&input.parentNode===panel&&matches.parentNode===panel;
+ try{input.focus();}catch(error){if(owns())throw error;return;}
  const update=async(edited=false)=>{
   if(!owns())return;
   const version=++searchVersion,current=()=>owns()&&version===searchVersion;
