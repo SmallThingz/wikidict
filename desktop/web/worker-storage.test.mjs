@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import test from 'node:test';
+
+const source=fs.readFileSync(new URL('./import-worker.js',import.meta.url),'utf8');
+const start=source.indexOf('const dbp=');
+assert.ok(start>0);
+assert.match(source.slice(0,start),/^(?:import [^\n]+\n)+$/);
+const turn=()=>new Promise(resolve=>setImmediate(resolve));
+function observe(promise){
+  const result={pending:true};
+  result.done=Promise.resolve(promise).then(
+    value=>{result.pending=false;result.value=value;},
+    error=>{result.pending=false;result.error=error;});
+  return result;
+}
+
+// Controlled transaction/event ports, not IndexedDB persistence. Execute the
+// actual dbcall, state actions and serialized dispatcher, omitting only imports.
+function worker(initial){
+  let stored=initial,waiting;
+  const transactions=[],attempts=[],messages=[],open={};
+  const db={transaction(store,mode){
+    assert.equal(store,'state');
+    const request={},tx={error:null,store,mode,request};
+    let write=false,value;
+    tx.objectStore=name=>{
+      assert.equal(name,store);
+      return {
+        get(key){assert.equal(key,'learning');assert.equal(mode,'readonly');attempts.push('get');request.result=stored;return request;},
+        put(next,key){assert.equal(key,'learning');assert.equal(mode,'readwrite');attempts.push('put');write=true;value=next;request.result=key;return request;}
+      };
+    };
+    tx.requestSuccess=()=>request.onsuccess?.({target:request});
+    tx.requestError=error=>{
+      request.error=error;
+      request.onerror?.({target:request});
+      // A request error bubbles before the transaction's abort algorithm.
+      tx.onerror?.({target:request});
+    };
+    tx.abort=error=>{tx.error=error;tx.onabort?.({target:tx});};
+    tx.complete=()=>{if(write)stored=value;tx.oncomplete?.({target:tx});};
+    if(waiting){const resolve=waiting;waiting=undefined;resolve(tx);}else transactions.push(tx);
+    return tx;
+  }};
+  const self={postMessage:value=>messages.push(value)};
+  const context=vm.createContext({indexedDB:{open(name,version){
+    assert.equal(name,'wikidict-binary');assert.equal(version,1);return open;
+  }},self});
+  vm.runInContext(source.slice(start),context,{timeout:1000});
+  open.result=db;open.onsuccess();
+  return {
+    messages,attempts,
+    stored:()=>stored,
+    next(){if(transactions.length)return Promise.resolve(transactions.shift());assert.equal(waiting,undefined);return new Promise(resolve=>{waiting=resolve;});},
+    save(value){context.input=value;return observe(vm.runInContext("dbcall('state','readwrite',s=>s.put(input,'learning'))",context,{timeout:1000}));},
+    send(id,type,args){self.onmessage({data:{id,type,args}});return observe(vm.runInContext('queue',context,{timeout:1000}));}
+  };
+}
+
+test('storage success waits for transaction commit, not request success',{timeout:1000},async()=>{
+  const before={history:['old']},after={history:['new']},w=worker(before),out=w.save(after),tx=await w.next();
+  tx.requestSuccess();await turn();
+  assert.equal(out.pending,true);
+  assert.equal(w.stored(),before);
+  tx.complete();await out.done;
+  assert.equal(out.error,undefined);
+  assert.equal(out.value,'learning');
+  assert.equal(w.stored(),after);
+});
+
+test('bubbled request failure waits for abort and preserves its error',{timeout:1000},async()=>{
+  const before={history:['old']},w=worker(before),out=w.save({history:['failed']}),tx=await w.next();
+  const cause=new Error('controlled quota failure');
+  tx.requestError(cause);
+  assert.equal(tx.error,null);
+  try{
+    await turn();
+    assert.equal(out.pending,true,'request error is not a transaction outcome');
+  }finally{
+    tx.abort(cause);await out.done;
+  }
+  assert.equal(out.error,cause);
+  assert.equal(w.stored(),before);
+});
+
+test('explicit abort without an error rejects instead of committing',{timeout:1000},async()=>{
+  const before={history:['old']},w=worker(before),out=w.save({history:['failed']}),tx=await w.next();
+  tx.abort(null);await out.done;
+  assert.equal(out.error?.message,'Storage transaction failed');
+  assert.equal(w.stored(),before);
+});
+
+test('failed save replies once and leaves later worker requests usable without replay',{timeout:1000},async()=>{
+  const before={history:['old']},after={history:['new']},w=worker(before);
+  const failed=w.send(1,'saveState',{history:['failed']}),read=w.send(2,'state');
+  const tx=await w.next(),cause=new Error('controlled quota failure');
+  tx.requestError(cause);assert.equal(tx.error,null);tx.abort(cause);
+  await failed.done;
+  assert.equal(failed.error,undefined,'the serialized worker queue must remain fulfilled');
+  assert.equal(w.messages.length,1);
+  assert.equal(w.messages[0].id,1);
+  assert.equal(w.messages[0].error,cause.message);
+  assert.equal(w.stored(),before);
+  const firstRead=await w.next();firstRead.complete();await read.done;
+  assert.equal(read.error,undefined);
+  assert.equal(w.messages[1].id,2);assert.equal(w.messages[1].value,before);
+
+  const saved=w.send(3,'saveState',after),lastRead=w.send(4,'state');
+  const nextSave=await w.next();nextSave.requestSuccess();await turn();
+  assert.equal(w.messages.length,2);
+  assert.equal(w.stored(),before);
+  nextSave.complete();await saved.done;
+  assert.equal(saved.error,undefined);
+  const nextRead=await w.next();nextRead.complete();await lastRead.done;
+  assert.equal(lastRead.error,undefined);
+  assert.equal(w.messages[2].id,3);assert.equal(w.messages[2].value,true);
+  assert.equal(w.messages[3].id,4);assert.equal(w.messages[3].value,after);
+  assert.equal(w.messages.length,4);
+  assert.deepEqual(w.attempts,['put','get','put','get']);
+});
