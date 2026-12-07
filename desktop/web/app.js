@@ -221,17 +221,21 @@ async function nativeSearch(){
 }
 function search(){if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)return nativeSearch();else return legacySearch();}
 function legacySearch(){title('Find a word');const input=node('input');input.id='query';input.type='search';input.placeholder='Search your dictionaries';input.setAttribute('aria-label','Find a word');const matches=node('div',undefined,'word-list');matches.id='matches';panel.append(input,matches);input.focus();
+ const owns=()=>page==='search'&&input.parentNode===panel&&matches.parentNode===panel;
  const update=async()=>{
-  const version=++searchVersion;
-  const reply=await readForView('search',{query:trimSearchQuery(input.value),includeCollectionState:true},()=>page==='search'&&version===searchVersion);
-  if(page!=='search'||version!==searchVersion)return;
+  if(!owns())return;
+  const version=++searchVersion,current=()=>owns()&&version===searchVersion;
+  const reply=await readForView('search',{query:trimSearchQuery(input.value),includeCollectionState:true},current);
+  if(!current())return;
   const feedback=searchFeedback(reply);
-  matches.replaceChildren(...reply.hits.map(h=>wordButton(h)));status(feedback);
+  matches.replaceChildren(...reply.hits.map(h=>{
+   const row=wordButton(h,()=>owns()&&row.parentNode===matches);return row;
+  }));status(feedback);
  };
- input.oninput=()=>{renderVersion++;return performAction(update);};return update();
+ input.oninput=()=>{if(!owns())return;renderVersion++;return performAction(update);};return update();
 }
 function sourceLabel(item){const edition=item.source_edition||libraries.find(d=>d.id===(item.context||item.dictionary))?.source_edition;return edition?' · '+edition.slice(0,-10).replaceAll('_','-')+'.wiktionary.org':'';}
-function wordButton(hit){const b=button(hit.title,'Open '+hit.title,()=>open(hit),'word');b.append(node('small',(hit.language||hit.kind)+sourceLabel(hit)));if(hit.clue)b.append(node('p',hit.clue));return b;}
+function wordButton(hit,owns){const b=button(hit.title,'Open '+hit.title,()=>{if(!owns||owns())return open(hit);},'word');b.append(node('small',(hit.language||hit.kind)+sourceLabel(hit)));if(hit.clue)b.append(node('p',hit.clue));return b;}
 async function nativeWordList(which,heading){
  const owns=()=>page===which&&heading.parentElement===panel;
  let wasm;

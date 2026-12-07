@@ -68,7 +68,7 @@ async function scenario(app, command, mode, mutation) {
   const unplanned = () => assert.fail('unexpected retired manager UI operation');
   const context = vm.createContext({
     page:'dictionaries', searchVersion:0, renderVersion:0, searchMount:null, libraries:prior.slice(),
-    panel:{append(){}}, location:{origin:'https://fixture.invalid'}, __WIKIDICT_NATIVE_MODE__:mode==='native',
+    panel:{append(...nodes){for(const node of nodes)node.parentNode=this;}}, location:{origin:'https://fixture.invalid'}, __WIKIDICT_NATIVE_MODE__:mode==='native',
     __WIKIDICT_SEARCH_API__:{loadBindings:async()=>({}), bindSearch(_w,_p,handlers) {
       mounts++; onQuery=handlers.onQuery;
       return {replace(hits,labels) {publications.push({hits:Array.from(hits),labels:Array.from(labels)});}};
