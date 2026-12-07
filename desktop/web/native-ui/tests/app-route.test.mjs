@@ -1065,3 +1065,54 @@ bounded('legacy quiz identity: four original saved occurrences keep literal titl
   await h.openHit(origin,'en');const scores=h.requests.findLast(r=>r.type==='saveState').args.scores;
   assert.deepEqual(JSON.parse(JSON.stringify(scores)),{[key(hit)]:{right:1,wrong:0}});
 });
+
+async function sameOriginQuiz(titles) {
+  // Two test-local acquisition dates for the SAME original bytes. These are
+  // modeled duplicate-visible-origin saved entries, not captured editions.
+  const members=['20250101','20250102'].map((date,index)=>({...dict,id:'quiz-date-'+index,name:'enwiktionary-'+date+'-supplemental.wikblb'}));
+  const h=harness({native:false,dictionaryInputs:members}),saved=[];
+  await h.requestSettings();await control(h.panel,'saved').onclick();
+  for(const title of titles)for(let index=0;index<2;index++){
+    await h.requestSearch();const input=control(h.panel,'Find a word');input.value=title;await input.oninput();
+    const buttons=h.panel.querySelectorAll('.word').filter(b=>b.getAttribute('aria-label')==='Open '+title);
+    assert.equal(buttons.length,2);await buttons[index].onclick(); // Actual published control, never a fabricated hit dispatch.
+    saved.push(h.requests.findLast(r=>r.type==='read').args);
+    await control(h.entry,'Bookmark').onclick();
+  }
+  assert.equal(new Set(saved.map(key)).size,titles.length*2);
+  await h.requestLearn();await control(h.panel,'Quiz').onclick();return {h,saved};
+}
+
+bounded('legacy quiz collision: identical visible origins retain the actual question identity',async()=>{
+  const {h,saved}=await sameOriginQuiz([origin]),expected={};let previous;
+  for(let turn=0;turn<2;turn++){
+    const hit=h.requests.findLast(r=>r.type==='read').args,choices=quizChoices(h);
+    assert.ok(saved.some(candidate=>key(candidate)===key(hit)));
+    if(previous)assert.notEqual(key(hit),previous);
+    assert.equal(choices.length,1,'no indistinguishable alternative from another raw identity');
+    assert.equal(choices[0].getAttribute('aria-label'),origin);
+    assert.equal(choices[0].getAttribute('aria-description'),'supplemental · en.wiktionary.org');
+    assert.equal(h.panel.querySelector('.challenge-question-detail'),null,'no invented distinction between dates');
+    await choices[0].onclick();await choices[0].onclick();
+    assert.equal(h.panel.querySelector('.practice').querySelectorAll('p').filter(p=>p.textContent==='Correct.').length,1);
+    expected[key(hit)]={right:1,wrong:0};previous=key(hit);await control(h.panel,'Next').onclick();
+  }
+  // Use a real current result action to flush the accepted score state.
+  await h.requestSearch();const input=control(h.panel,'Find a word');input.value=origin;await input.oninput();
+  await h.panel.querySelector('.word').onclick();
+  const scores=h.requests.findLast(r=>r.type==='saveState').args.scores;
+  assert.deepEqual(JSON.parse(JSON.stringify(scores)),expected);assert.equal(Object.keys(scores).length,2);
+});
+
+bounded('legacy quiz collision: distinct literal titles survive duplicate-origin exclusion',async()=>{
+  const {h,saved}=await sameOriginQuiz([origin,target]);const hit=h.requests.findLast(r=>r.type==='read').args,choices=quizChoices(h);
+  assert.ok(saved.some(candidate=>key(candidate)===key(hit)));assert.equal(choices.length,2);
+  assert.deepEqual(choices.map(b=>b.getAttribute('aria-label')).sort(),[origin,target].sort());
+  for(const b of choices)assert.equal(b.getAttribute('aria-description'),'supplemental · en.wiktionary.org');
+  assert.equal(h.panel.querySelector('.challenge-question-detail'),null);
+  await choices.find(b=>b.getAttribute('aria-label')!==hit.title).onclick();
+  assert.equal(h.panel.querySelector('.practice').querySelectorAll('p').filter(p=>p.textContent==='Answer: '+hit.title).length,1);
+  await h.requestSearch();const input=control(h.panel,'Find a word');input.value=origin;await input.oninput();await h.panel.querySelector('.word').onclick();
+  const scores=h.requests.findLast(r=>r.type==='saveState').args.scores;
+  assert.deepEqual(JSON.parse(JSON.stringify(scores)),{[key(hit)]:{right:0,wrong:1}});
+});
