@@ -44,7 +44,7 @@ onmessage=({data:{id,type,args}})=>{
  let value,error;
  if(type==='state')value={sources:[],history:hits,settings:{randomPool:'history'}};
  else if(type==='list')value=[{id:'practice-fixture',language:'English',count:2,bytes:2}];
- else if(type==='search')value=[];
+ else if(type==='search')value=args?.includeCollectionState===true?{hits:[],hasDictionaries:true}:[];
  else if(type==='saveState')value=true;
  else error='Unexpected fixture request: '+type;
  postMessage({id,value,error});
@@ -53,11 +53,11 @@ const fixtureWorker=fixture=>fixture.pending?pendingWorker:`
 const title=${JSON.stringify(fixture.title)},meaning=${JSON.stringify(meaning)};
 const hit={dictionary:'practice-fixture',context:'practice-fixture',title,language:'English',kind:'language'};
 const entry={...hit,language_code:'en',sections:[{title:'Meaning',blocks:[{kind:'definition',spans:[{kind:'text',text:meaning}]}]}]};
-onmessage=({data:{id,type}})=>{
+onmessage=({data:{id,type,args}})=>{
   let value,error;
   if(type==='state')value={sources:[],history:[hit],settings:{randomPool:'history'}};
   else if(type==='list')value=[{id:hit.dictionary,language:'English',count:1,bytes:1}];
-  else if(type==='search')value=[];
+  else if(type==='search')value=args?.includeCollectionState===true?{hits:[],hasDictionaries:true}:[];
   else if(type==='read')value=entry;
   else if(type==='saveState')value=true;
   else error='Unexpected fixture request: '+type;

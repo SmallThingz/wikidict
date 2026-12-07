@@ -381,7 +381,7 @@ async function exercise(page, cdp, origin, run) {
       'Live Search call')).find(item => item.type === 'search' && item.arg === search).id;
     await poll(replies, items => items.some(item => item.id === queryId), 'Live Search reply');
     const searchStatus = await poll(() => status.textContent(),
-      value => value === 'No matches.' || value === 'Add a dictionary in Settings.', 'Search owns its feedback');
+      value => value === 'Add a dictionary in Settings.', 'Search reports the committed empty library before release');
     await query.focus();
     const originalQuery = await query.elementHandle();
     const beforeRefresh = (await replies()).filter(item => item.type === 'list').length;

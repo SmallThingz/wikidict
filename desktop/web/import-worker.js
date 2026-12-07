@@ -25,7 +25,10 @@ async function action(type,args){switch(type){
   await dbcall('dictionaries','readwrite',s=>s.put(data));catalog=next;views=nextViews;loaded.set(id,{...data,source:src});return id;
  }
  case 'remove':catalog=null;views=null;loaded.delete(args.id);await dbcall('dictionaries','readwrite',s=>s.delete(args.id));return true;
- case 'search':return search(await selections(),args.query);
+ case 'search':{
+  const hits=search(await selections(),args.query);
+  return args.includeCollectionState===true?{hits,hasDictionaries:catalog.length>0}:hits;
+ }
  case 'exact':return (args.offerLanguages ? readingLink : exactWithFragment)(await selections(),args,readHit);
  case 'read':return readHit(args);
  case 'random':return random(await selections());
