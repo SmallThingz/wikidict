@@ -3,7 +3,15 @@ import {openSource} from './xz.js';
 import {buildIndex} from './blob.js';
 import {collections,search,exactWithFragment,readingLink,random,readEntry,validatePublicationName,publicationGroup} from './library.js';
 const dbp=new Promise((resolve,reject)=>{const r=indexedDB.open('wikidict-binary',1);r.onupgradeneeded=()=>{r.result.createObjectStore('dictionaries',{keyPath:'id'});r.result.createObjectStore('state');};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
-async function dbcall(store,mode,fn){const db=await dbp;return new Promise((resolve,reject)=>{const t=db.transaction(store,mode),r=fn(t.objectStore(store));t.oncomplete=()=>resolve(r.result);t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error||Error('Storage transaction failed'));});}
+async function dbcall(store,mode,fn){
+ const db=await dbp;
+ return new Promise((resolve,reject)=>{
+  const t=db.transaction(store,mode),r=fn(t.objectStore(store));
+  // Request errors bubble before abort sets t.error; wait for the final outcome.
+  t.oncomplete=()=>resolve(r.result);
+  t.onabort=()=>reject(t.error||Error('Storage transaction failed'));
+ });
+}
 const loaded=new Map();
 let catalog,views;
 async function library(){if(!catalog)catalog=await dbcall('dictionaries','readonly',s=>s.getAll());return catalog;}
