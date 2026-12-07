@@ -6,6 +6,7 @@ import {createServer} from 'node:http';
 import {isAbsolute, join, resolve} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {chromium} from 'playwright';
+import {admitPackages} from './package-inputs.mjs';
 
 // Run the existing packages unchanged, under a real same-origin URL, in one browser.
 const packages = Object.fromEntries(['stock', 'native'].map(mode => {
@@ -14,19 +15,21 @@ const packages = Object.fromEntries(['stock', 'native'].map(mode => {
   return [mode, resolve(process.env[env])];
 }));
 const report = process.env.WIKIDICT_CARDS_REPORT;
-if (report) {
-  assert.ok(isAbsolute(report), 'Use a fresh absolute private screenshot report directory');
-  await mkdir(report);
-}
 const glue = 'native-article/wikidict_web_native_ui.js', wasm = 'native-article/wikidict_web_native_ui_bg.wasm';
 const mime = new Map(Object.entries({
   'index.html': 'text/html', 'app.js': 'text/javascript', 'import-worker.js': 'text/javascript',
   'style.css': 'text/css', 'reader.ttf': 'font/ttf', 'assets/phonos/volumeUp.svg': 'image/svg+xml',
   [glue]: 'text/javascript', [wasm]: 'application/wasm',
 }));
+const admitted = await admitPackages(packages, mime.keys());
+console.log(JSON.stringify({packageInputs: admitted.identity}));
+if (report) {
+  assert.ok(isAbsolute(report), 'Use a fresh absolute private screenshot report directory');
+  await mkdir(report);
+}
 for (const name of ['import-worker.js', 'reader.ttf'])
-  assert.deepEqual(await readFile(join(packages.stock, name)), await readFile(join(packages.native, name)), name);
-assert.deepEqual((await readFile(join(packages.native, wasm))).subarray(0, 8), Buffer.from([0,97,115,109,1,0,0,0]));
+  assert.deepEqual(await admitted.read('stock', name), await admitted.read('native', name), name);
+assert.deepEqual((await admitted.read('native', wasm)).subarray(0, 8), Buffer.from([0,97,115,109,1,0,0,0]));
 for (const name of [glue, wasm]) assert.ok(!existsSync(join(packages.stock, name)), 'Stock contains ' + name);
 async function fixture(stem, digest, label, title, clue) {
   const member = stem + '.wikblb.xz';
@@ -51,7 +54,7 @@ const server = createServer(async (req, res) => {
     const [, mode, path] = /^\/nested\/(stock|native)\/([^?]+)$/.exec(req.url) ?? [];
     assert.ok(req.method === 'GET' && run.mode === mode && mime.has(path), req.url);
     run.requests.push(path);
-    const bytes = await readFile(join(packages[mode], path));
+    const bytes = await admitted.read(mode, path);
     res.writeHead(200, {'Content-Type': mime.get(path), 'Cache-Control': 'no-store'}).end(bytes);
   } catch (error) { run.errors.push(String(error)); res.writeHead(404).end(); }
 });
