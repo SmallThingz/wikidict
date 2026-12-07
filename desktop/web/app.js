@@ -183,7 +183,7 @@ function renderWord(){
    }),
   });
  }else{
-  const content=renderEntry(current,(target,targetFragment)=>performAction(()=>openLink(target,targetFragment)),state.settings,(m,canonicalIdentity)=>mediaView(m,state.settings,current.source_edition,canonicalIdentity),(el,image,occurrence)=>loadInlineImage(el,image,state.settings,current.source_edition,occurrence),(target,targetFragment)=>inlineImageActionURL(target,current.source_edition,targetFragment));
+  const content=renderEntry(current,(target,targetFragment)=>owns()&&performAction(()=>openLink(target,targetFragment)),state.settings,(m,canonicalIdentity)=>mediaView(m,state.settings,current.source_edition,canonicalIdentity),(el,image,occurrence)=>loadInlineImage(el,image,state.settings,current.source_edition,occurrence),(target,targetFragment)=>inlineImageActionURL(target,current.source_edition,targetFragment));
   // Keep the actions beside the heading without narrowing the whole flow root.
   const actionParent=content.querySelector('.compiled-table-flow')??content;
   actionParent.prepend(actions);
