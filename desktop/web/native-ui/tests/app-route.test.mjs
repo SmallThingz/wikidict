@@ -10,6 +10,7 @@ import {entryClue as clue, hitKey as key, refreshSavedClue} from '../../preview.
 import {linkTargetParts, sourceSpecialPageURL, isSourceSpecialPageTitle, safeURL} from '../../validate.js';
 import {renderEntry, revealFragment, validateInlineDestinationLayout} from '../../renderer.js';
 import {createArticleRoute} from '../article-route.mjs';
+import {bindSearch} from '../results-adapter.mjs';
 
 const bounded = (name, fn) => test(name, {timeout: 1500}, fn);
 const origin = 'Annexe:école', target = 'Appendix:école', url = 'https://example.org/word';
@@ -88,7 +89,7 @@ function click(host, kind, target, fragment, leaf = host.firstChild) {
   return event.defaultPrevented;
 }
 
-function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead, clearCachedMedia, holdSave, dictionaryInputs=dictionaries, holdExact, beforeRemove, holdList, storedState, holdState, systemDark=false} = {}) {
+function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead, clearCachedMedia, holdSave, dictionaryInputs=dictionaries, holdExact, beforeRemove, holdList, storedState, holdState, systemDark=false, searchBinder} = {}) {
   const requests = [], replies = [], legacy = [], attempts = [], handles = [], opened = [], linkActions = [], importActions = [];
   let resize, frame, searchBoundary;
   let members = dictionaryInputs.slice(), timerId = 0;
@@ -189,6 +190,11 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
         assert.equal(bindings, wasm);
         assert.equal(host, panel);
         const boundary = searchBoundary = {...callbacks, hits: null};
+        if(searchBinder){
+          const binding=searchBinder(host,callbacks);
+          return {replace(hits,labels){assert.equal(searchBoundary,boundary);boundary.hits=hits;binding.replace(hits,labels);},
+            dispose(){assert.equal(searchBoundary,boundary);searchBoundary=undefined;binding.dispose();}};
+        }
         return {
           replace(hits) { assert.equal(searchBoundary, boundary); boundary.hits = hits; },
           dispose() { assert.equal(searchBoundary, boundary); searchBoundary = undefined; },
@@ -1615,4 +1621,62 @@ bounded('system appearance: ordinary preference switches reuse one listener and 
   assert.equal(control(h.panel,'system'),current);assert.equal(current.getAttribute('aria-pressed'),'true');assert.equal(h.deferredTimers,timers);
   assert.equal(h.mediaListeners.length,1);assert.equal(h.mediaQueries.length,1);
   await h.openHit();assert.equal(h.requests.findLast(r=>r.type==='saveState').args.settings.darkMode,'system');
+});
+
+
+bounded('original source anchor route: typed result opens the original America record and retires its owner',async()=>{
+  const root=new URL('../../testdata/sr-america/',import.meta.url),digest=value=>createHash('sha256').update(value).digest('hex');
+  const oracleBytes=await readFile(new URL('oracle.json',root));
+  assert.equal(digest(oracleBytes),'3e9c48824d398b177a3ba037f32a4ce4b10f20ed6e6eeae0d207bd33063c1a8a');
+  const oracle=JSON.parse(oracleBytes),raw=await readFile(new URL(oracle.candidate.file,root));
+  assert.equal(digest(raw),oracle.candidate.file_sha256);
+  const source=new RawSource(new Blob([raw])),index=await buildIndex(source);
+  const member={id:'original-america-test-owner',name:oracle.candidate.filename,source,...index};
+  // Real adapter event listeners, controlled native query/result handles.
+  // Event leaves below model native eligibility, not browser hit testing or focus.
+  const actions=[],queries=[],results=[];
+  const h=harness({dictionaryInputs:[member],searchBinder(host,callbacks){
+    const wasm={mountSearchQuery(actual){
+      assert.equal(actual,host);const input=host.ownerDocument.createElement('input');host.append(input);queries.push(input);
+      return {valueForInput:event=>event.leaf===input&&input.parentNode===host?input.value:undefined,
+        focus(){},free(){input.remove();}};
+    },mountSearchResults(actual,hits,labels){
+      assert.equal(actual,host);assert.equal(labels.length,hits.length);
+      const rows=hits.map(()=>host.ownerDocument.createElement('button'));host.append(...rows);results.push(rows);
+      return {containsFocus:()=>false,hitForClick(event){const i=rows.indexOf(event.leaf);return i<0||rows[i].parentNode!==host?undefined:hits[i];},
+        free(){for(const row of rows)row.remove();}};
+    }};
+    return bindSearch(wasm,host,{onQuery:value=>actions.push(callbacks.onQuery(value)),onHit:hit=>actions.push(callbacks.onHit(hit))});
+  }});
+  const deliver=(type,leaf)=>h.panel.dispatchEvent(Object.assign(new Event(type),{leaf}));
+  await h.requestSearch();const editor=h.searchPort,input=queries.at(-1);
+  input.value='  america  ';deliver('input',input);assert.equal(actions.length,1);await actions[0];
+  assert.equal(input.value,'  america  ');assert.equal(queries.length,1);
+  assert.equal(h.searchPort,editor);
+  assert.deepEqual(h.requests.filter(r=>r.type==='search').map(r=>r.args.query),['','america']);
+  const expected={dictionary:member.id,context:member.id,raw_key:'America',title:'America',
+    language:'Енглески',kind:'language',source_edition:'srwiktionary'};
+  assert.deepEqual(editor.hits,[expected]);assert.equal(h.status.textContent,'');
+  const selected=editor.hits[0],row=results.at(-1)[0];deliver('click',row);assert.equal(actions.length,2);await actions[1];
+  assert.deepEqual(h.requests.filter(r=>r.type==='read').map(r=>r.args),[selected]);
+  assert.equal(h.replies.length,1);assert.equal(h.attempts.length,1);
+  const received=h.replies[0],forwarded=h.attempts[0].entry;
+  assert.deepEqual(forwarded,received);
+  assert.deepEqual([received.source_title,received.title,received.language,received.navigation_context],
+    ['America','America','Енглески',member.id]);
+  for(const [id,owner] of Object.entries(oracle.owners)){
+    const block=owner.path.reduce((value,key)=>value[key],forwarded);
+    assert.deepEqual([block.kind,block.anchor,block.anchor_fallback],[owner.kind,id,'']);
+  }
+  assert.equal(h.entry.querySelector('h1').textContent,'America');
+  assert.equal(h.entry.dataset.nativeArticle,'native'); // Controlled bridge report, not a real native renderer.
+  assert.deepEqual(h.legacy,[]);
+  const saved=h.requests.find(r=>r.type==='saveState').args.history;
+  assert.equal(saved.length,1);for(const [field,value] of Object.entries(expected))assert.equal(saved[0][field],value);
+  await h.requestSearch();const next=h.searchPort,requests=h.requests.length;
+  assert.notEqual(next,editor);assert.equal(h.handles[0].freed,1);
+  deliver('input',input);deliver('click',row);
+  assert.equal(actions.length,2,'Retired native leaves cannot pass the replacement adapter');
+  assert.equal(h.requests.length,requests);assert.equal(h.searchPort,next);
+  assert.notEqual(queries.at(-1),input);assert.equal(input.isConnected,false);assert.equal(row.isConnected,false);
 });
