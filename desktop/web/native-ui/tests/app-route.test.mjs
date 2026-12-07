@@ -34,6 +34,16 @@ class Element extends EventTarget {
   setAttribute(k, v) { this.attrs.set(k, v); }
   getAttribute(k) { return this.attrs.get(k); }
   removeAttribute(k) { this.attrs.delete(k); }
+  cloneNode(deep) {
+    assert.equal(deep,false);
+    const copy=new Element(this.tagName,this.ownerDocument);copy.attrs=new Map(this.attrs);
+    for(const name of ['id','type','accept','hidden'])copy[name]=this[name];
+    return copy;
+  }
+  replaceWith(next) {
+    const parent=this.parentNode;assert.ok(parent);next.remove();
+    parent.children.splice(parent.children.indexOf(this),1,next);next.parentNode=parent;this.parentNode=null;
+  }
   get textContent() { return this.text + this.children.map(n => n.textContent).join(''); }
   set textContent(v) { this.replaceChildren(); this.text = v; }
   get firstChild() { return this.children[0] ?? null; }
@@ -81,12 +91,13 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     requestAnimationFrame(cb) { frame = cb; return 1; }, cancelAnimationFrame() { frame = null; },
     ResizeObserver: class { constructor(cb) { resize = cb; } observe() {} disconnect() {} }};
   const document = {defaultView: window, createElement: tag => new Element(tag, document),
-    getElementById: id => shell[id], querySelectorAll: () => [tab, settingsTab],
+    getElementById: id => document.body.descendants().find(n=>n.id===id) ?? null, querySelectorAll: () => [tab, settingsTab],
     createDocumentFragment: () => document.createElement('#fragment'),
     createTextNode: text => Object.assign(document.createElement('#text'), {textContent: text})};
   const el = document.createElement, panel = el('main'), entry = el('article'), tab = el('button'), settingsTab = el('button');
   tab.dataset.page = 'search'; settingsTab.dataset.page = 'settings';
   const shell = {panel, entry, status: el('p'), dock: el('nav'), file: el('input')};
+  for(const [id,node] of Object.entries(shell))node.id=id;
   document.body = el('body'); document.body.append(...Object.values(shell)); if(!native)shell.dock.append(tab, settingsTab);
   let requestSearch=()=>tab.onclick();
   const reports = new EventTarget(); // Wait for a real route transition after a DOM click, not a timer.
@@ -427,4 +438,23 @@ bounded('legacy accepted removal refreshes shared data without replacing the lat
     assert.equal(query.value,raw);assert.equal(h.status.textContent,'Add a dictionary in Settings.');
     assert.deepEqual(h.requests.filter(request=>request.type==='remove').map(request=>request.args.id),[dict.id]);
   } finally {release.resolve();await deleting;}
+});
+
+
+bounded('legacy file choice retains its original picker and visit across real route changes', async()=>{
+  const h=harness({native:false});await h.openDictionaries();
+  const old=h.document.getElementById('file'),changed=old.onchange;
+  await h.requestSearch();
+  const query=control(h.panel,'Find a word'),raw=" \uFEFFuninstalled-control ";
+  query.value=raw;await query.oninput();
+  old.files=[{name:'retired-choice'}];changed({currentTarget:old});
+  assert.equal(control(h.panel,'Find a word'),query);assert.equal(query.value,raw);
+  assert.equal(h.requests.some(request=>request.type==='import'),false);
+  await h.openDictionaries();
+  const current=h.document.getElementById('file');
+  assert.notEqual(current,old);assert.equal(current.isConnected,true);assert.equal(old.isConnected,false);
+  assert.equal(old.onchange,null);current.files=[{name:'new-choice'}];current.value='fresh selection';
+  changed({currentTarget:old});
+  assert.equal(h.requests.some(request=>request.type==='import'),false);
+  assert.equal(current.value,'fresh selection');assert.equal(current.files[0].name,'new-choice');
 });

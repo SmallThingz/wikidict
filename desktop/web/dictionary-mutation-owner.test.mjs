@@ -11,7 +11,7 @@ function slice(start,end){
 const source=slice('const $=','const defaults=')+
   slice('const node=','// Only obsolete')+
   slice('function title(','let searchMount')+
-  slice('let libraryReads=',"if(typeof __WIKIDICT_NATIVE_MODE__")+
+  slice('let libraryReads=','function allowedCatalogueURL(')+
   slice('function libraryDetails(','async function nativeDictionaries')+
   slice('function stockDictionaries()','// Shared fetch');
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
@@ -32,7 +32,16 @@ function fixture(){
   }
   const panel=new Element('main'),entry=new Element('article'),navigated=[],statuses=[],posts=[],queued=[];
   let instance,waiting,pickerClicks=0;
-  const file={click(){pickerClicks++;}};
+  let file;
+  class Picker {
+    files=[]; connected=true; inputValue='';
+    click(){pickerClicks++;}
+    cloneNode(deep){assert.equal(deep,false);return new Picker();}
+    replaceWith(next){assert.equal(file,this);this.connected=false;file=next;}
+    get value(){return this.inputValue;}
+    set value(value){this.inputValue=value;if(value==='')this.files=[];}
+  }
+  file=new Picker();
   const status={textContent:'',classList:{toggle(name,error){assert.equal(name,'error');statuses.push([status.textContent,error]);}}};
   const document={createElement:tag=>new Element(tag),getElementById:id=>({panel,entry,status,file})[id]};
   class Worker {
@@ -50,6 +59,8 @@ function fixture(){
   const imports=descendants(panel).filter(node=>node.attrs.get('aria-label')==='Import dictionary');
   assert.equal(imports.length,1);
   return {context,posts,navigated,statuses,
+    get picker(){return file;},
+    remount(){panel.children=[];api.stockDictionaries();},
     choose:()=>imports[0].onclick(),get pickerClicks(){return pickerClicks;},
     start(action){return observe(action==='remove'?removals[0].onclick():api.importFile({name:'modeled-only.wikblb'}));},
     next(){if(queued.length)return Promise.resolve(queued.shift());assert.equal(waiting,undefined);return new Promise(resolve=>{waiting=resolve;});},
@@ -117,4 +128,48 @@ test('a retired installed Import callback cannot open the newer visit chooser',a
   const f=fixture();f.go('search');f.go('dictionaries');
   const task=f.choose();assert.equal(f.pickerClicks,0);await task;
   assert.equal(f.posts.length,0);assert.equal(f.feedback,'new owner feedback');
+});
+
+async function selected(f,picker,chosen={name:'modeled-only.wikblb'}){
+  picker.value='selected file';picker.files=[chosen];
+  picker.onchange({currentTarget:picker});
+  const request=await f.next();assert.equal(request.type,'import');assert.deepEqual(request.args,{file:chosen});
+  assert.equal(picker.value,'');assert.deepEqual(picker.files,[]);
+  const list=await accept(f,'import',request);f.reply(list,{value:listed('import')});await turn();
+  return request;
+}
+
+test('current installed file-change handler imports its own file once and clears the picker',{timeout:1000},async()=>{
+  const f=fixture(),picker=f.picker;
+  f.choose();assert.equal(f.picker,picker);assert.equal(f.pickerClicks,1);
+  await selected(f,picker);
+  assert.deepEqual(f.posts.map(p=>p.type),['import','list']);assert.deepEqual(f.navigated,['dictionaries']);
+});
+
+test('empty file choice has no mutation or status effect',async()=>{
+  const f=fixture(),picker=f.picker;picker.files=[];
+  picker.onchange({currentTarget:picker});await turn();
+  assert.equal(f.posts.length,0);assert.equal(f.statuses.length,0);assert.equal(picker.value,'');
+});
+
+test('file-change handler refuses a different input even in the current route',async()=>{
+  const f=fixture(),picker=f.picker;picker.value='unconsumed';picker.files=[{name:'not-an-event-owner'}];
+  picker.onchange({currentTarget:{}});await turn();
+  assert.equal(f.posts.length,0);assert.equal(f.statuses.length,0);assert.equal(picker.value,'unconsumed');
+});
+
+test('a chooser completing after navigation cannot start an import on Search',async()=>{
+  const f=fixture(),picker=f.picker,change=picker.onchange;f.choose();f.go('search');
+  picker.value='retired';picker.files=[{name:'retired-only'}];change({currentTarget:picker});await turn();
+  assert.equal(f.posts.length,0);assert.deepEqual(f.navigated,[]);assert.equal(f.feedback,'new owner feedback');
+});
+
+test('a new Dictionaries visit owns a distinct picker; retained old callback cannot borrow its file',{timeout:1000},async()=>{
+  const f=fixture(),old=f.picker,change=old.onchange;f.go('search');f.go('dictionaries');f.remount();
+  const current=f.picker;assert.notEqual(current,old);assert.equal(old.connected,false);assert.equal(old.onchange,null);
+  old.value='retired';old.files=[{name:'old-choice'}];current.value='fresh';current.files=[{name:'new-choice'}];
+  change({currentTarget:old});await turn();
+  assert.equal(f.posts.length,0);assert.equal(current.value,'fresh');assert.equal(f.feedback,'new owner feedback');
+  await selected(f,current,{name:'new-choice'});
+  assert.deepEqual(f.posts.map(p=>p.type),['import','list']);
 });

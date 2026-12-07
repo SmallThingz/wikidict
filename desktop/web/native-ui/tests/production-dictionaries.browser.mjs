@@ -352,6 +352,21 @@ async function exercise(page, cdp, origin, run) {
   let both = await importFile(fr, [en, fr]);
   assert.notEqual(both[0].id, both[1].id);
   if (!native) {
+    const before = (await mutations()).length, stalePicker = await choose();
+    await show('Search');
+    await enterDictionaries();
+    both = await display([en, fr]);
+    const livePicker = await choose(), liveStatus = await status.textContent();
+    assert.equal(await stalePicker.element().evaluate(el => el.isConnected), false);
+    await stalePicker.element().evaluate(el => { el.id = 'retired-dictionary-picker'; document.body.append(el); });
+    try { await stalePicker.setFiles(file(en)); }
+    finally { await stalePicker.element().evaluate(el => el.remove()); }
+    assert.equal((await mutations()).length, before, 'Retired legacy chooser submitted into the new visit');
+    assert.equal(await status.textContent(), liveStatus);
+    assert.ok(await isCurrentChooser(livePicker));
+    await livePicker.setFiles([]);
+    assert.deepEqual(byId(await read()), byId(both));
+    assert.equal(await picker.count(), 1);
     const [retained] = await deleteFile(both.find(item => item.name === en), [fr]);
     assert.equal(retained.id, both.find(item => item.name === fr).id);
     await deleteLastWhileSearching(retained);
