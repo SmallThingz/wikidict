@@ -317,8 +317,6 @@ async function importFile(file){
  await refresh();
  if(page==='dictionaries'&&version===renderVersion)navigate('dictionaries');
 }
-if(typeof __WIKIDICT_NATIVE_MODE__==='undefined'||!__WIKIDICT_NATIVE_MODE__)
- $('file').onchange=()=>{importFile($('file').files[0]).catch(e=>status(e.message,true));$('file').value='';};
 function allowedCatalogueURL(url){return url.protocol==='https:'&&!url.username&&!url.password;}
 function parseList(text){if(text.length>2*1024*1024)throw Error('Catalogue too large');return text.split(/\r?\n/).map(s=>s.trim()).filter(s=>s&&!s.startsWith('#')).map(line=>{const [url,label,bytes,sha256,...extra]=line.split('\t'),u=new URL(url);if(!allowedCatalogueURL(u)||extra.length||sha256&&!/^[a-f0-9]{64}$/i.test(sha256)||bytes&&(!Number.isSafeInteger(+bytes)||+bytes<=0))throw Error('Invalid catalogue row');return {url:u.href,label:label||u.pathname.split('/').pop(),bytes:bytes?+bytes:null,sha256};});}
 function browserLink(label,url){const a=node('a',label);a.href=url;a.target='_blank';a.rel='noopener noreferrer';return a;}
@@ -420,7 +418,15 @@ function dictionaries(){
 }
 function stockDictionaries(){
  const version=renderVersion,owns=()=>page==='dictionaries'&&version===renderVersion;
- title('Dictionaries');panel.append(button('↥ Import dictionary','Import dictionary',()=>{if(owns())$('file').click();}));
+ // As in the native manager, a chooser belongs to one Dictionaries visit.
+ const oldPicker=$('file'),picker=oldPicker.cloneNode(false);
+ picker.value='';oldPicker.onchange=null;oldPicker.replaceWith(picker);
+ picker.onchange=event=>{
+  if(!owns()||event.currentTarget!==picker)return;
+  const file=picker.files[0];picker.value='';
+  if(file)importFile(file).catch(error=>status(error.message,true));
+ };
+ title('Dictionaries');panel.append(button('↥ Import dictionary','Import dictionary',()=>{if(owns())picker.click();}));
  for(const d of libraries){const row=node('div',undefined,'word-row');row.append(node('p',libraryDetails(d)),button('×','Remove '+(d.language||d.kind),async()=>{
   if(!owns())return;
   await call('remove',{id:d.id});await refresh();
