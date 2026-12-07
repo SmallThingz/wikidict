@@ -300,6 +300,8 @@ impl<'app> Shell<'app> {
         move || { if let Some(fd) = fd.upgrade() { fd.signal(); } }
     }
 
+    pub(crate) fn stopped(&self) -> bool { self.gui.stopped.get() }
+
     pub(crate) fn check_dispatch(&self) -> Result<(), String> {
         if self.gui.wake.edge.load(Ordering::Acquire) == BROKEN {
             return Err(WRITE_FAILURE.to_owned());

@@ -9,6 +9,9 @@ use native_ui::{
 use native_ui_qt_sys as ffi;
 use std::{cell::Cell, ptr::NonNull, rc::Rc};
 
+mod editor_route;
+use editor_route::EditRoute;
+
 const EDITOR_BAND: u32 = 40;
 // A destination local to the typed editor. Never dispatched as an App action.
 const EDIT_QUERY: ActionId = ActionId(0);
@@ -25,7 +28,7 @@ struct Editor<'app> {
     field: QtTextField<'app, Edit>,
     // Unique to this QLineEdit. Only an explicit native revision barrier may
     // rearm the same control after revocation; another control never uses it.
-    route: Rc<Cell<u64>>,
+    route: Rc<EditRoute>,
     shown: bool,
     // This is the reducer's last accepted proposal, NOT the current Qt draft.
     accepted: String,
@@ -145,12 +148,20 @@ impl<'s, 'app> Widgets<'s, 'app> {
         // A committed edit precedes a later real Resize in the FIFO. The
         // scene's current epoch/physical dimensions are not its edit route.
         epoch != 0 && !self.viewport().bounds().is_empty()
-            && self.editor.as_ref().is_some_and(|e| e.route.get() == epoch
+            && self.editor.as_ref().is_some_and(|e| e.route.live() == epoch
                 && e.shown && e.enabled && !e.read_only && self.mounted(e.field.as_ptr().cast()))
     }
 
     pub(crate) fn reset_editor(&mut self) {
-        if let Some(e) = &self.editor { e.route.set(0); }
+        if let Some(e) = &self.editor { e.route.retire(); }
+    }
+
+    pub(crate) fn editor_waiting(&self) -> bool {
+        self.editor.as_ref().is_some_and(|e| e.route.waiting())
+    }
+
+    pub(crate) fn took_editor_recheck(&self) {
+        if let Some(e) = &self.editor { e.route.took_recheck(); }
     }
 
     fn hide_editor(&mut self) {
@@ -170,12 +181,17 @@ impl<'s, 'app> Widgets<'s, 'app> {
     }
 
     pub(crate) fn bind_editor(&mut self, field: Option<TextField<'_>>) -> Result<(), String> {
+        // Qt may already have latched close while earlier FIFO inputs drain.
+        if self.shell.stopped() {
+            self.reset_editor();
+            return Ok(());
+        }
         let Some(field) = field.filter(|_| !self.viewport().bounds().is_empty()) else {
             self.hide_editor();
             return Ok(());
         };
         if let Some(e) = &self.editor
-            && e.route.get() != 0 && e.accepted == field.value && e.name.as_ref() == field.accessible_name
+            && e.route.live() != 0 && e.accepted == field.value && e.name.as_ref() == field.accessible_name
             && e.enabled == field.enabled && e.read_only == field.read_only
             && !field.invalid && field.direction == Default::default()
         {
@@ -184,18 +200,18 @@ impl<'s, 'app> Widgets<'s, 'app> {
             return Ok(());
         }
 
-        self.reset_editor();
+        // Re-read ONLY the current declaration at each real opportunity. Do
+        // not cache a desired value or let an A→B→A compare rearm a retired route.
+        if let Some(e) = &self.editor && !e.route.ready_to_bind(|| {
+            // SAFETY: the retained widget is live on this exclusive GUI thread.
+            unsafe { ffi::line_edit_composing(e.field.as_ptr().cast::<ffi::Widget>().as_ptr()) }
+        }) {
+            return Ok(()); // leave the widget, draft and composition untouched
+        }
         let epoch = self.fresh_epoch()?;
         let declaration = TextFieldDeclaration { action: EDIT_QUERY, field };
         if let Some(e) = &mut self.editor {
             let widget = e.field.as_ptr().cast::<ffi::Widget>();
-            // A composing bind may reject a write or accept it without
-            // rotating the captured revision. Never discard Qt's preedit or
-            // rearm pending proposals against the new owner in either case.
-            // SAFETY: the handle owns this QLineEdit on its GUI thread.
-            if unsafe { ffi::line_edit_composing(widget.as_ptr()) } {
-                return Err("cannot rebind the search editor during native input composition".into());
-            }
             // Outside composition explicit bind advances the native revision
             // even for equal text. Old deferred captures cannot cross rearm.
             e.field.bind(&declaration).map_err(|err| err.to_string())?;
@@ -210,21 +226,14 @@ impl<'s, 'app> Widgets<'s, 'app> {
             if e.name.as_ref() != field.accessible_name { e.name = field.accessible_name.into(); }
             e.enabled = field.enabled;
             e.read_only = field.read_only;
-            e.route.set(epoch);
+            e.route.publish(epoch);
             return Ok(());
         }
 
-        let route = Rc::new(Cell::new(0));
+        let route = Rc::new(EditRoute::default());
         let token = route.clone();
         let post = self.routes.post.clone();
-        let edit: Edit = Box::new(move |change| {
-            // The pinned adapter checked the native capture revision before
-            // calling us. The route belongs only to this editor, not its scene.
-            let epoch = token.get();
-            if epoch != 0 && change.action == EDIT_QUERY {
-                post(Event::Edit(epoch, change.value.to_owned()));
-            }
-        });
+        let edit: Edit = Box::new(move |change| token.change(change, post.as_ref()));
         let control = QtTextField::new(self.app, &declaration, edit).map_err(|err| err.to_string())?;
         let widget = control.as_ptr().cast::<ffi::Widget>();
         let parent = self.shell.window();
@@ -235,7 +244,7 @@ impl<'s, 'app> Widgets<'s, 'app> {
             ffi::widget_geometry(widget.as_ptr(), 0, 0, self.viewport().bounds().width(), EDITOR_BAND as i32);
             ffi::widget_show(widget.as_ptr());
         }
-        route.set(epoch);
+        route.publish(epoch);
         self.editor = Some(Editor {
             field: control, route, shown: true, accepted: field.value.to_owned(),
             name: field.accessible_name.into(), enabled: field.enabled, read_only: field.read_only,
