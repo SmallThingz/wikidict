@@ -92,14 +92,14 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     requestAnimationFrame(cb) { frame = cb; return 1; }, cancelAnimationFrame() { frame = null; },
     ResizeObserver: class { constructor(cb) { resize = cb; } observe() {} disconnect() {} }};
   const document = {defaultView: window, createElement: tag => new Element(tag, document),
-    getElementById: id => document.body.descendants().find(n=>n.id===id) ?? null, querySelectorAll: () => [tab, settingsTab, historyTab, savedTab],
+    getElementById: id => document.body.descendants().find(n=>n.id===id) ?? null, querySelectorAll: () => [tab, settingsTab, historyTab, savedTab, learnTab],
     createDocumentFragment: () => document.createElement('#fragment'),
     createTextNode: text => Object.assign(document.createElement('#text'), {textContent: text})};
-  const el = document.createElement, panel = el('main'), entry = el('article'), tab = el('button'), settingsTab = el('button'), historyTab = el('button'), savedTab = el('button');
-  tab.dataset.page = 'search'; settingsTab.dataset.page = 'settings'; historyTab.dataset.page = 'history'; savedTab.dataset.page = 'saved';
+  const el = document.createElement, panel = el('main'), entry = el('article'), tab = el('button'), settingsTab = el('button'), historyTab = el('button'), savedTab = el('button'), learnTab = el('button');
+  tab.dataset.page = 'search'; settingsTab.dataset.page = 'settings'; historyTab.dataset.page = 'history'; savedTab.dataset.page = 'saved'; learnTab.dataset.page = 'learn';
   const shell = {panel, entry, status: el('p'), dock: el('nav'), file: el('input')};
   for(const [id,node] of Object.entries(shell))node.id=id;
-  document.documentElement = el('html'); document.body = el('body'); document.body.append(...Object.values(shell)); if(!native)shell.dock.append(tab, settingsTab, historyTab, savedTab);
+  document.documentElement = el('html'); document.body = el('body'); document.body.append(...Object.values(shell)); if(!native)shell.dock.append(tab, settingsTab, historyTab, savedTab, learnTab);
   let requestSearch=()=>tab.onclick();
   const reports = new EventTarget(); // Wait for a real route transition after a DOM click, not a timer.
   entry.dataset = new Proxy({}, {set(obj, k, v) {
@@ -196,7 +196,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     input.value = title; await input.oninput();
     await control(panel, 'Open ' + title).onclick();
   }
-  return {document, openHit, requestSearch:()=>requestSearch(), requestSettings:()=>settingsTab.onclick(), panel,
+  return {document, openHit, requestSearch:()=>requestSearch(), requestSettings:()=>settingsTab.onclick(), requestLearn:()=>learnTab.onclick(), panel,
     requestWordList(which) {
       assert.equal(native,false); assert.ok(['history','saved'].includes(which));
       return (which==='history'?historyTab:savedTab).onclick();
@@ -765,3 +765,127 @@ for (const failure of [false, true]) {
     } finally {release.resolve(); await accepted;}
   });
 }
+
+async function practice(h, mode='Cards') {
+  await h.requestSettings(); await control(h.panel, 'history').onclick();
+  await h.openHit(); // Populate history by the original supplemental record/read path.
+  await h.requestLearn();
+  if(mode!=='Cards')await control(h.panel, mode).onclick();
+  assert.equal(h.deferredTimers, 0); // Original article open flushed the preference save.
+}
+function practiceAnswer(h, mode) {
+  if(mode==='Cards')return control(h.panel, 'Got it');
+  if(mode==='Quiz')return control(h.panel, origin);
+  control(h.panel, 'Your answer').value=origin;
+  return control(h.panel, 'Check');
+}
+async function revealCard(h) {
+  const card=h.panel.querySelector('.flashcard'); assert.ok(card);
+  await card.onclick(); assert.equal(card.getAttribute('aria-expanded'),'true');
+  return card;
+}
+
+bounded('legacy learn owner: retired mode cannot reclaim Search', async () => {
+  const h=harness({native:false}); await practice(h);
+  const old=control(h.panel,'Scramble'); await h.requestSearch();
+  const input=control(h.panel,'Find a word'),raw=' \uFEFFlearn-miss ';
+  input.value=raw;await input.oninput();const before=h.requests.length;
+  await old.onclick();
+  assert.equal(h.requests.length,before,'retired mode must not start a read');
+  assert.equal(control(h.panel,'Find a word'),input);assert.equal(input.value,raw);
+  assert.equal(h.status.textContent,'No matches.');
+  await h.requestLearn();await control(h.panel,'Scramble').onclick();
+  control(h.panel,'Your answer');
+});
+
+bounded('legacy learn owner: retired flip cannot change its detached card', async () => {
+  const h=harness({native:false});await practice(h);
+  const old=h.panel.querySelector('.flashcard'),name=old.getAttribute('aria-label');
+  await h.requestLearn();const current=h.panel.querySelector('.flashcard');
+  assert.notEqual(old,current);assert.equal(old.isConnected,false);
+  await old.onclick();assert.equal(old.getAttribute('aria-expanded'),'false');
+  assert.equal(old.getAttribute('aria-label'),name);await revealCard(h);
+  assert.equal(h.panel.querySelector('.flashcard'),current);
+});
+
+bounded('legacy learn owner: retired Read cannot open the same retained hit', async () => {
+  const h=harness({native:false});await practice(h);await revealCard(h);
+  const old=control(h.panel,'Read');await h.requestSearch();
+  const input=control(h.panel,'Find a word'),before=h.requests.length;
+  await old.onclick();assert.equal(h.requests.length,before,'retired Read must not read/save');
+  assert.equal(control(h.panel,'Find a word'),input);
+  await h.requestLearn();await revealCard(h);await control(h.panel,'Read').onclick();
+  assert.equal(h.entry.querySelector('h1').textContent,origin);
+});
+
+for(const mode of ['Cards','Quiz','Scramble']) {
+  bounded('legacy learn owner: retired '+mode+' answer cannot score a replacement visit',async()=>{
+    const h=harness({native:false});await practice(h,mode);
+    if(mode==='Cards')await revealCard(h);
+    const old=practiceAnswer(h,mode);await h.requestLearn();
+    const current=practiceAnswer(h,mode),before=h.requests.length;
+    assert.notEqual(old,current);assert.equal(old.isConnected,false);
+    await old.onclick();assert.equal(h.deferredTimers,0,'retired answer must not score/save');
+    assert.equal(h.requests.length,before);assert.equal(practiceAnswer(h,mode),current);
+    if(mode==='Cards')await revealCard(h);
+    await current.onclick();assert.equal(h.deferredTimers,1);
+    if(mode!=='Cards')assert.match(h.panel.textContent,/Correct\./);
+  });
+  bounded('legacy learn owner: retired '+mode+' advance cannot replace a new round',async()=>{
+    const h=harness({native:false});await practice(h,mode);
+    if(mode==='Cards')await revealCard(h);
+    const answered=practiceAnswer(h,mode);await answered.onclick();
+    const old=mode==='Cards'?answered:control(h.panel,'Next');
+    if(mode!=='Cards')await old.onclick();
+    assert.equal(old.isConnected,false);
+    const current=practiceAnswer(h,mode),before=h.requests.length;
+    await old.onclick();assert.equal(h.requests.length,before,'retired advance must not read');
+    assert.equal(practiceAnswer(h,mode),current);
+    if(mode==='Cards')await revealCard(h);
+    await current.onclick();if(mode!=='Cards')await control(h.panel,'Next').onclick();
+    assert.equal(h.requests.length,before+1,'current advance reads exactly once');
+  });
+}
+
+for(const failure of [false,true]) {
+  bounded('legacy learn owner: accepted Cards advance cannot overwrite later Search on '+(failure?'failure':'success'),async()=>{
+    const entered=latch(),release=latch();let hold=false;
+    const h=harness({native:false,holdRead:async()=>{if(!hold)return;entered.resolve();await release.promise;if(failure)throw Error('retired next-card failure');}});
+    await practice(h);await revealCard(h);hold=true;
+    const answer=control(h.panel,'Got it'),pending=answer.onclick();await entered.promise;
+    try{
+      assert.equal(h.deferredTimers,1);const before=h.requests.length;
+      await answer.onclick();assert.equal(h.requests.length,before,'pending answer cannot duplicate');
+      await h.requestSearch();const input=control(h.panel,'Find a word'),raw=' \uFEFFlearn-miss ';
+      input.value=raw;await input.oninput();release.resolve();await pending;
+      assert.equal(control(h.panel,'Find a word'),input);assert.equal(input.value,raw);
+      assert.equal(h.status.textContent,'No matches.');hold=false;
+      await h.openHit();const scores=h.requests.findLast(r=>r.type==='saveState').args.scores;
+      assert.equal(Object.keys(scores).length,1);
+      assert.equal(Object.values(scores)[0].right,1);assert.equal(Object.values(scores)[0].wrong,0);
+    }finally{release.resolve();await pending;}
+  });
+}
+
+bounded('legacy learn owner: current Cards failure retries once without rescoring',async()=>{
+  const failed=latch(),retryEntered=latch(),release=latch();let reads=0,hold=false;
+  const h=harness({native:false,holdRead:async()=>{
+    if(!hold)return;
+    if(++reads===1){failed.resolve();throw Error('current next-card failure');}
+    retryEntered.resolve();await release.promise;
+  }});
+  await practice(h);const card=await revealCard(h);hold=true;
+  await control(h.panel,'Got it').onclick();await failed.promise;
+  assert.equal(h.panel.querySelector('.flashcard'),card);
+  assert.equal(h.status.textContent,'current next-card failure');
+  const retry=control(h.panel,'Retry next card');assert.equal(retry.hidden,false);
+  const pending=retry.onclick();await retryEntered.promise;
+  try{
+    await retry.onclick();await control(h.panel,'Again').onclick();
+    assert.equal(reads,2,'retry/pending duplicate cannot issue another read');
+    release.resolve();await pending;
+    assert.notEqual(h.panel.querySelector('.flashcard'),card);assert.equal(h.status.textContent,'');
+    hold=false;await h.openHit();const scores=h.requests.findLast(r=>r.type==='saveState').args.scores;
+    assert.equal(Object.keys(scores).length,1);assert.equal(Object.values(scores)[0].right,1);assert.equal(Object.values(scores)[0].wrong,0);
+  }finally{release.resolve();await pending;}
+});
