@@ -2399,3 +2399,81 @@ for(const native of [false,true])for(const which of ['saved','history'])for(cons
   if(native){assert.equal(lists.mounted.every(view=>view.freed===1),true);assert.equal(probe.queryFrees,probe.queries.length-1,'Only the current Search binding remains live');}
  }finally{release.resolve();await pending;}
 });
+
+
+const originalGreekCases=[
+ {code:'nl',language:'Ολλανδικά',stem:'2f060365486489c84ad015bb93fa55f98971f746400ae85a6dbbdd54385b7e28',bytes:3371,sha:'919e1c01698ceadf0e74eb930c22c0d997dfb568ed39dc73c89b42707e390736',offset:44,length:3327},
+ {code:'en',language:'Αγγλικά',stem:'3b81a88bf526758f0074132bdedb756657b23301a626b0dfdf6258a154913ee8',bytes:3041,sha:'def554892d541c98b58f51e6c64de548a0da00ff49b70649d7849311e708f266',offset:40,length:3001},
+];
+async function originalGreekMember(spec){
+ const bytes=await readFile(new URL('../../../../android/app/src/test/resources/el-p855/'+spec.stem+'.wikblb',import.meta.url));
+ assert.equal(bytes.length,spec.bytes);assert.equal(createHash('sha256').update(bytes).digest('hex'),spec.sha);
+ const source=new RawSource(new Blob([bytes])),index=await buildIndex(source),ranges=[];
+ assert.deepEqual([index.metadata.kind,index.metadata.language_code,index.metadata.language],['language',spec.code,spec.language]);
+ assert.equal(index.rows.length,1);assert.deepEqual([index.rows[0].title,index.rows[0].offset,index.rows[0].length],['Wiktionary',spec.offset,spec.length]);
+ return {id:'app-original-greek-p855-'+spec.code,name:'elwiktionary-20261001-'+spec.stem+'.wikblb',...index,ranges,
+  source:{async read(offset,length){
+   const bytes=await source.read(offset,length);ranges.push({offset,length,sha256:createHash('sha256').update(bytes).digest('hex')});return bytes;
+  }}};
+}
+for(const native of [false,true])bounded('original Greek p855 route: '+(native?'native adapter':'legacy')+' ordered language identities open their real records',async t=>{
+ // Explicit Web view order; no inference from Android keys or database order.
+ const members=await Promise.all(originalGreekCases.map(originalGreekMember)),probe=searchBindingProbe(),snapshots=[];
+ const h=harness({native,dictionaryInputs:members,searchBinder:probe.bind,holdRead(_hit,entry){snapshots.push(JSON.stringify(entry));}});
+ const globals=new Map(['document','fetch','caches'].map(name=>[name,Object.getOwnPropertyDescriptor(globalThis,name)]));let acquisitions=0;
+ try{
+  // Disabled inline images publish status in a microtask, after renderEntry returns.
+  Object.assign(globalThis,{document:h.document,fetch(){acquisitions++;throw Error('Disabled Greek media must not fetch');},caches:{open(){acquisitions++;throw Error('Disabled Greek media must not open cache');}}});
+ const expected=originalGreekCases.map(spec=>['app-original-greek-p855-'+spec.code,'app-original-greek-p855-'+spec.code,'Wiktionary','Wiktionary',spec.language,'language','elwiktionary']);
+ const searches=()=>h.requests.filter(r=>r.type==='search'),reads=()=>h.requests.filter(r=>r.type==='read');
+ for(let selected=0;selected<members.length;selected++){
+  await h.requestSearch();const input=native?probe.queries.at(-1):control(h.panel,'Find a word'),raw='  WIKTI  ';
+  const type=async text=>{
+   input.value=text;if(native){h.panel.dispatchEvent(Object.assign(new Event('input'),{leaf:input}));await probe.actions.at(-1);}else await input.oninput();
+   assert.equal(input.value,text);assert.equal(input.isConnected,true);assert.equal(native?probe.queries.at(-1):control(h.panel,'Find a word'),input);
+  };
+  await type('wiktj');assert.equal(h.status.textContent,'No matches.');assert.equal(native?probe.rows.at(-1).length:h.panel.querySelectorAll('.word').length,0);
+  await type(raw);assert.equal(searches().at(-1).args.query,'WIKTI');assert.equal(h.status.textContent,'');
+  let rows;
+  if(native){assert.deepEqual(h.searchPort.hits.map(listIdentity),expected);rows=probe.rows.at(-1);}
+  else{
+   rows=h.panel.querySelectorAll('.word');assert.equal(rows.length,2);
+   for(let i=0;i<rows.length;i++){
+    assert.equal(rows[i].getAttribute('aria-label'),'Open Wiktionary');
+    assert.equal(rows[i].querySelector('small').textContent,originalGreekCases[i].language+' · el.wiktionary.org');
+   }
+  }
+  assert.equal(rows.length,2);const chosen=rows[selected];
+  if(native){h.panel.dispatchEvent(Object.assign(new Event('click'),{leaf:chosen}));await probe.actions.at(-1);}else await chosen.onclick();
+  const spec=originalGreekCases[selected],entry=h.replies.at(-1);
+  assert.equal(reads().length,selected+1);assert.deepEqual(listIdentity(reads().at(-1).args),expected[selected]);
+  assert.deepEqual([entry.title,entry.source_title,entry.language_code,entry.language,entry.source_edition,entry.navigation_context],['Wiktionary','Wiktionary',spec.code,spec.language,'elwiktionary',members[selected].id]);
+  assert.equal(JSON.stringify(entry),snapshots[selected],'App rendering must not mutate the returned record');
+  assert.equal(h.entry.querySelector('h1').textContent,'Wiktionary');assert.equal(h.status.textContent,'');assert.equal(chosen.isConnected,false);assert.equal(input.isConnected,false);
+  if(native)assert.deepEqual(h.attempts.at(-1).entry,entry);else assert.equal(h.legacy.at(-1),entry);
+  if(spec.code==='nl'){
+   const owners=entry.sections.flatMap(section=>section.blocks).flatMap(block=>block.spans??[]).filter(span=>span.inline_box_group?.atomic);
+   assert.equal(owners.length,1);const group=owners[0].inline_box_group,[play,credit]=group.spans;
+   assert.equal(group.atomic.nowrap,true);assert.equal(group.atomic.shadow.blur_px,6);assert.equal(group.spans.length,2);
+   assert.equal(play.audio_control.icon_only,true);assert.equal(play.target,'File:Nl-Wiktionary.ogg');assert.equal(credit.text,'ⓘ');assert.equal(credit.superscript,true);
+   assert.equal(credit.target,'https://el.wiktionary.org/wiki/%CE%91%CF%81%CF%87%CE%B5%CE%AF%CE%BF:Nl-Wiktionary.ogg');
+   if(!native){
+    const controls=h.entry.querySelectorAll('.phonos-inline-action');assert.equal(controls.length,1);const control=controls[0];
+    assert.equal(control.getAttribute('role'),'button');assert.equal(control.getAttribute('aria-label'),'Play audio');assert.equal(control.getAttribute('aria-disabled'),'true');assert.equal(control.parentNode.dataset.mediaState,'disabled');
+    const links=h.entry.querySelectorAll('a').filter(a=>a.href===credit.target);assert.equal(links.length,1);assert.equal(links[0].textContent,'ⓘ');assert.equal(links[0].target,'_blank');assert.equal(links[0].rel,'noopener noreferrer');assert.equal(control.contains(links[0]),false);
+    const before=h.requests.length;control.dispatchEvent(new Event('click'));assert.equal(h.requests.length,before);assert.equal(control.parentNode.dataset.mediaState,'disabled');
+   }
+  }
+  const history=h.requests.findLast(r=>r.type==='saveState').args.history;
+  assert.deepEqual(Array.from(history,listIdentity),expected.slice(0,selected+1).reverse());
+ }
+ assert.deepEqual(searches().map(request=>request.args.query),['','wiktj','WIKTI','','wiktj','WIKTI']);
+ for(let i=0;i<members.length;i++){
+  assert.equal(members[i].ranges.length,1,'One normal record-range read per selected physical member');assert.deepEqual([members[i].ranges[0].offset,members[i].ranges[0].length],[originalGreekCases[i].offset,originalGreekCases[i].length]);
+ }
+ assert.equal(h.opened.length,0);assert.equal(acquisitions,0);if(native)assert.equal(probe.queryFrees,probe.queries.length);
+ t.diagnostic(JSON.stringify({members:members.map((member,i)=>({sha256:originalGreekCases[i].sha,hit:expected[i],range:member.ranges[0]})),scope:'Original two raw records through app/read, modeled native/DOM/Worker ports. Explicit Web view order, not Android rank, installed IDs, physical focus/AT or whole Greek edition.'}));
+ }finally{
+  await Promise.resolve();for(const [name,descriptor]of globals)if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];
+ }
+});
