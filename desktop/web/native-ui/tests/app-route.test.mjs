@@ -2660,3 +2660,69 @@ for(const native of [false,true])bounded('original Chinese tabiji route: '+(nati
   t.diagnostic(JSON.stringify({member_sha256:sha,hit:expected,range:ranges[0],targets,outer_style_present:Object.hasOwn(outer,'style'),scope:'Original raw DPRS app/read with actual legacy ruby declarations/events or native JS forwarding ports. No physical ruby/font/AT, native WASM, installed UUID, actual Worker/IDB or whole Chinese edition.'}));
  }finally{await Promise.resolve();for(const [name,descriptor]of globals)if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];}
 });
+
+
+for(const native of [false,true])bounded('original Chinese Korean route: '+(native?'native adapter':'legacy')+' keeps the box actionless and the child actionable',async t=>{
+ const digest=value=>createHash('sha256').update(value).digest('hex'),bytes=await readFile(new URL('../../../../android/app/src/test/resources/zh-geoyigsimjo-c06.wikblb',import.meta.url));
+ const sha='d52e17c8ce2d72029d3eedd6f77ac0d09f665f4906bcd8a2405ecdb6d85f5291';assert.deepEqual([bytes.length,digest(bytes)],[935,sha]);
+ const source=new RawSource(new Blob([bytes])),index=await buildIndex(source),ranges=[];
+ assert.deepEqual([index.metadata.kind,index.metadata.language_code,index.metadata.language,index.rows.length],['language','ko','朝鮮語',1]);
+ assert.deepEqual(index.rows.map(({title,offset,length})=>[title,offset,length]),[['거익심조',37,898]]);
+ const member={id:'app-original-zh-geoyigsimjo-ko',name:'zhwiktionary-20261001-'+digest('朝鮮語')+'.wikblb',...index,source:{async read(offset,length){
+  const value=await source.read(offset,length);ranges.push({offset,length,sha256:digest(value)});return value;
+ }}};
+ const probe=searchBindingProbe();let snapshot;
+ const h=harness({native,dictionaryInputs:[member],searchBinder:probe.bind,holdRead(_hit,entry){snapshot=JSON.stringify(entry);}});
+ const globals=new Map(['document','fetch','caches'].map(name=>[name,Object.getOwnPropertyDescriptor(globalThis,name)]));let acquisitions=0;
+ try{
+  Object.assign(globalThis,{document:h.document,fetch(){acquisitions++;throw Error('Original media-free entry must not fetch');},caches:{open(){acquisitions++;throw Error('Original media-free entry must not open cache');}}});
+  const expected=[member.id,member.id,'거익심조','거익심조','朝鮮語','language','zhwiktionary'];
+  await h.requestSearch();const input=native?probe.queries.at(-1):control(h.panel,'Find a word'),raw=' 거익심조 ';
+  input.value=raw;if(native){h.panel.dispatchEvent(Object.assign(new Event('input'),{leaf:input}));await probe.actions.at(-1);}else await input.oninput();
+  assert.equal(input.value,raw);assert.equal(h.status.textContent,'');let selected;
+  if(native){assert.deepEqual(h.searchPort.hits.map(listIdentity),[expected]);assert.equal(probe.rows.at(-1).length,1);selected=probe.rows.at(-1)[0];h.panel.dispatchEvent(Object.assign(new Event('click'),{leaf:selected}));await probe.actions.at(-1);}
+  else{selected=control(h.panel,'Open 거익심조');assert.equal(selected.querySelector('small').textContent,'朝鮮語 · zh.wiktionary.org');await selected.onclick();}
+  assert.deepEqual(h.requests.filter(r=>r.type==='read').map(r=>listIdentity(r.args)),[expected]);assert.equal(h.replies.length,1);
+  const entry=h.replies[0];assert.deepEqual([entry.title,entry.source_title,entry.language_code,entry.language,entry.navigation_context,entry.source_edition,entry.presentation_version],['거익심조','거익심조','ko','朝鮮語',member.id,'zhwiktionary','DPRY']);
+  assert.equal(JSON.stringify(entry),snapshot);assert.equal(h.entry.querySelector('h1').textContent,'거익심조');assert.equal(h.status.textContent,'');assert.equal(input.isConnected,false);assert.equal(selected.isConnected,false);
+  // Literal independent graph from GenuineKoreanInlineBoxTest, not native IDs/ranges.
+  assert.deepEqual(entry.sections.map(section=>[section.level,section.title,section.anchor,section.anchor_fallback,section.blocks.length]),[[2,'朝鮮語','朝鮮語','.E6.9C.9D.E9.AE.AE.E8.AA.9E',0],[3,'汉字词','汉字词','.E6.B1.89.E5.AD.97.E8.AF.8D',1]]);
+  const block=entry.sections[1].blocks[0];assert.equal(block.kind,'paragraph');assert.equal(block.spans.length,10);
+  assert.deepEqual(block.spans.map(span=>span.text),['汉字或谚汉混合表记：','거','익','심','조','〈','','〉',' ',' ']);
+  const owner=block.spans[6],box=owner.inline_box_group;assert.deepEqual([owner.kind,owner.target,owner.tooltip,owner.background,owner.font_scale,owner.font_scale_basis],['text','','对应汉字','#f5faff',Math.fround(1.1),'normal_body']);
+  assert.equal(box.spans.length,1);const child=box.spans[0];assert.deepEqual([child.kind,child.text,child.target,child.language,child.tooltip,child.background,child.font_scale,child.font_scale_basis],['link','去益深造','去益深造','ko','对应汉字','#f5faff',Math.fround(1.1),'normal_body']);
+  for(const side of ['top','right','bottom','left']){
+   assert.deepEqual(box.padding[side],{unit:'px',value:0});assert.deepEqual(box.border[side],{kind:'solid',width:{unit:'px',value:1},color:{kind:'rgb',value:'#cedff2'}});
+  }
+  const targets=['거','익','심','조','去益深造'];assert.deepEqual([...block.spans.filter(span=>span.kind==='link').map(span=>span.target),child.target],targets);
+  const visible='汉字或谚汉混合表记：거익심조〈去益深造〉  ';assert.equal(visible.length,22);assert.equal(block.spans.map(span=>span.text+(span.inline_box_group?.spans.map(child=>child.text).join('')??'')+span.trail).join(''),visible);
+  assert.equal(entry.references.length,0);assert.equal(entry.media.length,0);
+  let links=[],outer;
+  if(native){assert.deepEqual(h.attempts[0].entry,entry);assert.equal(probe.queryFrees,1);}
+  else{
+   const paragraphs=h.entry.querySelectorAll('.paragraph');assert.equal(paragraphs.length,1);assert.equal(paragraphs[0].textContent,'汉字或谚汉混合表记：거익심조〈去益深造〉','Ordinary paragraph compacts only the terminal separator spans; source remains unchanged');
+   const boxes=paragraphs[0].querySelectorAll('.compiled-inline-box');assert.equal(boxes.length,1);outer=boxes[0];assert.equal(outer.tagName,'SPAN');assert.equal(outer.title,'对应汉字');assert.equal(outer.href,undefined);assert.equal(outer.getAttribute('role'),undefined);
+   const nested=outer.querySelectorAll('a');assert.equal(nested.length,1);assert.equal(nested[0].textContent,'去益深造');assert.equal(nested[0].title,'对应汉字');assert.equal(nested[0].querySelectorAll('a').length,0);
+   const size=`min(10000px, calc(var(--wikidict-normal-body-size) * ${Math.fround(1.1)}))`;
+   assert.equal(outer.parentNode.style.fontSize,size);assert.equal(nested[0].parentNode.style.fontSize,size);assert.equal(outer.style.backgroundColor,'#f5faff');assert.equal(nested[0].firstElementChild.style.backgroundColor,'#f5faff');
+   for(const side of ['top','right','bottom','left'])assert.equal(outer.style.getPropertyValue('border-'+side),'1px solid #cedff2');
+   const before=h.requests.length,actions=h.linkActions.length,event=new Event('click',{cancelable:true});outer.dispatchEvent(event);
+   assert.equal(event.defaultPrevented,false);assert.equal(h.linkActions.length,actions);assert.equal(h.requests.length,before,'Actionless owner cannot dispatch the equal-range child action');
+   links=paragraphs[0].querySelectorAll('a');assert.deepEqual(links.map(link=>link.textContent),targets);assert.deepEqual(links.map(link=>link.href),targets.map(target=>'#'+encodeURIComponent(target)));
+   for(let i=0;i<links.length;i++){
+    const before=h.requests.filter(r=>r.type==='exact').length,actions=h.linkActions.length,event=new Event('click',{cancelable:true});links[i].dispatchEvent(event);
+    assert.equal(event.defaultPrevented,true);assert.equal(h.linkActions.length,actions+1);await h.linkActions.at(-1);
+    const exact=h.requests.filter(r=>r.type==='exact');assert.equal(exact.length,before+1);assert.deepEqual([exact.at(-1).args.title,exact.at(-1).args.fragment,exact.at(-1).args.context],[targets[i],undefined,member.id]);
+    assert.equal(h.status.textContent,'Word is not installed in this dictionary.');assert.equal(h.requests.filter(r=>r.type==='read').length,1);
+   }
+  }
+  assert.deepEqual(Array.from(h.requests.findLast(r=>r.type==='saveState').args.history,listIdentity),[expected]);
+  await h.requestSearch();const current=native?probe.queries.at(-1):control(h.panel,'Find a word'),draft=' \uFEFF거익심조 ';
+  current.value=draft;if(native){h.panel.dispatchEvent(Object.assign(new Event('input'),{leaf:current}));await probe.actions.at(-1);}else await current.oninput();
+  const requests=h.requests.length,actions=h.linkActions.length;for(const link of links){assert.equal(link.isConnected,false);link.dispatchEvent(new Event('click',{cancelable:true}));}outer?.dispatchEvent(new Event('click',{cancelable:true}));await Promise.all(h.linkActions.slice(actions));
+  assert.equal(h.requests.length,requests);assert.equal(current.value,draft);assert.equal(h.status.textContent,'No matches.');assert.equal(h.entry.children.length,0);assert.equal(JSON.stringify(entry),snapshot);assert.equal(acquisitions,0);assert.equal(h.opened.length,0);
+  assert.deepEqual(h.requests.filter(r=>r.type==='search').map(r=>r.args.query),['','거익심조','','\uFEFF거익심조']);
+  assert.deepEqual(ranges,[{offset:37,length:898,sha256:'4e34d500a29b24594c05807825d1b5414af8126087ce1f3dc8b16f99d60f2266'}]);
+  t.diagnostic(JSON.stringify({member_sha256:sha,hit:expected,range:ranges[0],owner_action:false,targets,source_text:visible,scope:'Original raw/app/legacy declaration and callback or native JS forwarding. Controlled DOM ports, not physical box/font/caret/hit bubbling, nativeWASM, AT, installedUUID, Worker/IDB or whole edition.'}));
+ }finally{await Promise.resolve();for(const [name,descriptor]of globals)if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];}
+});
