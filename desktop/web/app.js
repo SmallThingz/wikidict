@@ -220,33 +220,37 @@ function searchFeedback(reply){
 }
 async function nativeSearch(){
  const start=searchVersion, current=v=>page==='search'&&searchVersion===v;
+ let published=-1;
  let wasm;
  try{wasm=await __WIKIDICT_SEARCH_API__.loadBindings(location.origin);}catch(error){if(current(start))throw error;return;}
  if(!current(start))return;
- const update=async value=>{
-  const v=++searchVersion,reply=await readForView('search',{query:trimSearchQuery(value),includeCollectionState:true},()=>current(v));
+ const update=async(value,edited=false)=>{
+  const v=++searchVersion;
+  if(edited){searchMount.replace([],[]);if(!current(v))return;status('Searching…');}
+  const reply=await readForView('search',{query:trimSearchQuery(value),includeCollectionState:true},()=>current(v));
   if(!current(v))return;
   const feedback=searchFeedback(reply),hits=reply.hits;
   searchMount.replace(hits,hits.map(sourceLabel));
-  status(feedback);
+  if(!current(v))return;published=v;status(feedback);
  };
- searchMount=__WIKIDICT_SEARCH_API__.bindSearch(wasm,panel,{onQuery:value=>{renderVersion++;return performAction(()=>update(value));},onHit:hit=>performAction(()=>open(hit))});
+ searchMount=__WIKIDICT_SEARCH_API__.bindSearch(wasm,panel,{onQuery:value=>{renderVersion++;return performAction(()=>update(value,true));},onHit:hit=>performAction(()=>current(published)&&open(hit))});
  return update('');
 }
 function search(){if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)return nativeSearch();else return legacySearch();}
 function legacySearch(){title('Find a word');const input=node('input');input.id='query';input.type='search';input.placeholder='Search your dictionaries';input.setAttribute('aria-label','Find a word');const matches=node('div',undefined,'word-list');matches.id='matches';panel.append(input,matches);input.focus();
  const owns=()=>page==='search'&&input.parentNode===panel&&matches.parentNode===panel;
- const update=async()=>{
+ const update=async(edited=false)=>{
   if(!owns())return;
   const version=++searchVersion,current=()=>owns()&&version===searchVersion;
+  if(edited){matches.replaceChildren();if(!current())return;status('Searching…');}
   const reply=await readForView('search',{query:trimSearchQuery(input.value),includeCollectionState:true},current);
   if(!current())return;
   const feedback=searchFeedback(reply);
   matches.replaceChildren(...reply.hits.map(h=>{
-   const row=wordButton(h,()=>owns()&&row.parentNode===matches);return row;
-  }));status(feedback);
+   const row=wordButton(h,()=>current()&&row.parentNode===matches);return row;
+  }));if(current())status(feedback);
  };
- input.oninput=()=>{if(!owns())return;renderVersion++;return performAction(update);};return update();
+ input.oninput=()=>{if(!owns())return;renderVersion++;return performAction(()=>update(true));};return update();
 }
 function sourceLabel(item){const edition=item.source_edition||libraries.find(d=>d.id===(item.context||item.dictionary))?.source_edition;return edition?' · '+edition.slice(0,-10).replaceAll('_','-')+'.wiktionary.org':'';}
 function wordButton(hit,owns){const b=button(hit.title,'Open '+hit.title,()=>{if(!owns||owns())return open(hit);},'word');b.append(node('small',(hit.language||hit.kind)+sourceLabel(hit)));if(hit.clue)b.append(node('p',hit.clue));return b;}
