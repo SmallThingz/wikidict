@@ -86,8 +86,8 @@ function click(host, kind, target, fragment, leaf = host.firstChild) {
   return event.defaultPrevented;
 }
 
-function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead, clearCachedMedia, holdSave, dictionaryInputs=dictionaries, holdExact} = {}) {
-  const requests = [], replies = [], legacy = [], attempts = [], handles = [], opened = [], linkActions = [];
+function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead, clearCachedMedia, holdSave, dictionaryInputs=dictionaries, holdExact, beforeRemove, holdList} = {}) {
+  const requests = [], replies = [], legacy = [], attempts = [], handles = [], opened = [], linkActions = [], importActions = [];
   let resize, frame, searchBoundary;
   let members = dictionaryInputs.slice(), timerId = 0;
   const readMember=hit=>readEntry(members,hit,(member,row)=>(member.source??source).read(row.offset,row.length));
@@ -128,10 +128,11 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
           case 'exact': value = await readingLink(collections(members), args, readMember); await holdExact?.(args,value); break;
           case 'read': value = await readMember(args); replies.push(value); await holdRead?.(args, value); break;
           case 'saveState': value = true; await holdSave?.(args); break;
-          case 'list': value = members.map(({id,name,metadata,rows}) => ({id,name,...metadata,count:rows.length,bytes:bytes.length})); break;
+          case 'list': value = members.map(({id,name,metadata,rows}) => ({id,name,...metadata,count:rows.length,bytes:bytes.length})); if(holdList)await holdList(); break;
           case 'import':
             assert.ok(holdImport,'Unexpected modeled import');value=await holdImport(args);break;
           case 'remove':
+            if(beforeRemove)await beforeRemove(args);
             assert.equal(members.some(member=>member.id===args.id),true);
             members = members.filter(member=>member.id!==args.id);
             value = true; await holdRemove?.(); break;
@@ -194,6 +195,8 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     }, __WIKIDICT_NATIVE_MODE__: true, __WIKIDICT_NATIVE_ARTICLE__: createArticleRoute(() => load(wasm))} : {}),
   };
   script.runInNewContext(runtime);
+  const importFile=runtime.importFile;
+  runtime.importFile=(...args)=>{const result=importFile(...args);importActions.push(result);return result;}; // Observe the real helper completion; do not emulate its admission, refresh or route work.
   async function openHit(title = origin, edition) {
     await requestSearch();
     if (native) {
@@ -222,7 +225,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     async openDictionaries() {
       assert.equal(native,false);await runtime.refresh();await settingsTab.onclick();
       await control(panel,'Dictionaries').onclick();
-    }, entry, status: shell.status, requests, replies, attempts, handles, legacy, opened, linkActions,
+    }, entry, status: shell.status, requests, replies, attempts, handles, legacy, opened, linkActions, importActions,
     notifyResize() { resize(); }, paint() { const cb = frame; frame = null; cb?.(); },
     reported: state => new Promise(resolve => reports.addEventListener(state, resolve, {once: true}))};
 }
@@ -1232,4 +1235,115 @@ bounded('legacy body ownership: reattached old nodes cannot regain a same-title 
   }finally{actions.remove();old.remove();}
   await followEcole(h,current);assert.equal(h.status.textContent,missingEnglishLink);
   assert.equal(h.requests.filter(r=>r.type==='exact').length,1);
+});
+
+
+const removals=h=>h.panel.querySelectorAll('button').filter(b=>b.getAttribute('aria-label')==='Remove supplemental');
+const twoMembers=()=>[dict,{...dict,id:'second-local-owner',name:'second-control.wikblb'}]; // Same original bytes; test-local membership IDs, not a second corpus.
+function chooseFile(h,name='controlled.wikblb'){
+  const picker=h.document.getElementById('file');picker.files=[new File(['abc'],name)];picker.value=name;
+  picker.onchange({currentTarget:picker});return picker;
+}
+
+bounded('legacy manager admission: repeated removal and chooser activation do not submit twice',async()=>{
+  const entered=latch(),release=latch();
+  const h=harness({native:false,holdRemove:()=>{entered.resolve();return release.promise;}});
+  await h.openDictionaries();const remove=removals(h)[0],choose=control(h.panel,'Import dictionary'),picker=h.document.getElementById('file');let clicks=0;picker.click=()=>clicks++;
+  const done=remove.onclick();await entered.promise;
+  try{
+    await remove.onclick();await choose.onclick();
+    assert.equal(h.requests.filter(r=>r.type==='remove').length,1,'unresolved removal admitted twice');
+    assert.equal(clicks,0,'busy manager reopened the chooser');
+    assert.equal(remove.getAttribute('aria-disabled'),'true');assert.equal(choose.getAttribute('aria-disabled'),'true');
+    release.resolve();await done;assert.equal(removals(h).length,0);
+    const fresh=h.document.getElementById('file');fresh.click=()=>clicks++;
+    await control(h.panel,'Import dictionary').onclick();assert.equal(clicks,1);
+  }finally{release.resolve();await done;}
+});
+
+bounded('legacy manager admission: sibling rows share the pending gate but fresh rows remain actionable',async()=>{
+  const entered=latch(),release=latch();let count=0;
+  const h=harness({native:false,dictionaryInputs:twoMembers(),holdRemove:()=>{if(++count===1){entered.resolve();return release.promise;}}});
+  await h.openDictionaries();const [first,second]=removals(h),done=first.onclick();await entered.promise;
+  try{
+    await second.onclick();assert.deepEqual(h.requests.filter(r=>r.type==='remove').map(r=>r.args.id),[dict.id]);
+    release.resolve();await done;assert.equal(removals(h).length,1);
+    await removals(h)[0].onclick();assert.deepEqual(h.requests.filter(r=>r.type==='remove').map(r=>r.args.id),[dict.id,'second-local-owner']);
+    assert.equal(removals(h).length,0);
+  }finally{release.resolve();await done;}
+});
+
+bounded('legacy manager admission: definite pre-commit failure unlocks only an explicit retry',async()=>{
+  const entered=latch(),release=latch();let attempts=0;
+  const h=harness({native:false,beforeRemove:async()=>{if(++attempts===1){entered.resolve();await release.promise;throw Error('controlled pre-commit removal failure');}}});
+  await h.openDictionaries();const remove=removals(h)[0],choose=control(h.panel,'Import dictionary'),done=remove.onclick();await entered.promise;
+  try{
+    await remove.onclick();assert.equal(attempts,1,'pending removal was retried');
+    release.resolve();await done;assert.equal(h.status.textContent,'controlled pre-commit removal failure');
+    assert.equal(removals(h)[0],remove);assert.notEqual(remove.getAttribute('aria-disabled'),'true');assert.notEqual(choose.getAttribute('aria-disabled'),'true');
+    assert.equal(attempts,1,'failure retried itself');
+    await remove.onclick();assert.equal(attempts,2);assert.equal(removals(h).length,0);
+    assert.equal(h.status.textContent,'');
+  }finally{release.resolve();await done;}
+});
+
+bounded('legacy manager admission: an acknowledged removal stays gated through its list refresh',async()=>{
+  const entered=latch(),release=latch();let lists=0;
+  const h=harness({native:false,holdList:()=>{if(++lists===2){entered.resolve();return release.promise;}}});
+  await h.openDictionaries();const remove=removals(h)[0],done=remove.onclick();await entered.promise;
+  try{
+    await remove.onclick();assert.equal(h.requests.filter(r=>r.type==='remove').length,1,'acknowledgement released admission before list publication');
+    assert.equal(remove.getAttribute('aria-disabled'),'true');assert.equal(removals(h)[0],remove);
+    release.resolve();await done;assert.equal(removals(h).length,0);assert.equal(lists,2);
+  }finally{release.resolve();await done;}
+});
+
+bounded('legacy manager admission: file choice is single-shot until completion then a fresh visit can import',async()=>{
+  const entered=latch(),release=latch();let imports=0;
+  const h=harness({native:false,holdImport:async args=>{
+    assert.equal(args.file.name,'controlled.wikblb');assert.equal(await args.file.text(),'abc');
+    if(++imports===1){entered.resolve();await release.promise;}return 'modeled-import-owner';
+  }});
+  await h.openDictionaries();const picker=chooseFile(h);await entered.promise;const done=h.importActions[0];let clicks=0;picker.click=()=>clicks++;
+  try{
+    chooseFile(h);await removals(h)[0].onclick();await control(h.panel,'Import dictionary').onclick();
+    assert.equal(h.requests.filter(r=>r.type==='import').length,1,'same visit admitted a second import');assert.equal(h.requests.filter(r=>r.type==='remove').length,0);
+    assert.equal(clicks,0);assert.equal(picker.value,'');assert.equal(h.importActions.length,1);
+    release.resolve();await done;assert.notEqual(h.document.getElementById('file'),picker);
+    chooseFile(h);await h.importActions[1];assert.equal(imports,2);assert.equal(h.requests.filter(r=>r.type==='import').length,2);
+  }finally{release.resolve();await Promise.allSettled(h.importActions);}
+});
+
+bounded('legacy manager admission: retired completion cannot unlock another visit pending removal',async()=>{
+  const enteredA=latch(),releaseA=latch(),enteredB=latch(),releaseB=latch();let calls=0;
+  const h=harness({native:false,dictionaryInputs:twoMembers(),holdRemove:()=>{if(++calls===1){enteredA.resolve();return releaseA.promise;}enteredB.resolve();return releaseB.promise;}});
+  await h.openDictionaries();const old=removals(h)[0],doneA=old.onclick();await enteredA.promise;let doneB;
+  try{
+    await h.requestSearch();await h.openDictionaries();const current=removals(h)[0];doneB=current.onclick();await enteredB.promise;
+    releaseA.resolve();await doneA;assert.equal(removals(h)[0],current);assert.equal(current.getAttribute('aria-disabled'),'true');
+    await old.onclick();await current.onclick();assert.equal(h.requests.filter(r=>r.type==='remove').length,2);
+    releaseB.resolve();await doneB;assert.equal(removals(h).length,0);
+  }finally{releaseA.resolve();releaseB.resolve();await doneA;await doneB;}
+});
+
+
+bounded('legacy manager recovery: rejected file import releases the same picker for an explicit retry',async()=>{
+  const entered=latch(),release=latch();let imports=0;
+  const h=harness({native:false,holdImport:async args=>{
+    assert.equal(args.file.name,'controlled.wikblb');
+    if(++imports===1){entered.resolve();await release.promise;throw Error('controlled pre-commit import failure');}
+    return 'modeled-import-owner';
+  }});
+  await h.openDictionaries();const picker=chooseFile(h),choose=control(h.panel,'Import dictionary');await entered.promise;
+  const done=h.importActions[0];
+  try{
+    chooseFile(h);assert.equal(h.importActions.length,1);assert.equal(picker.value,'');
+    release.resolve();await assert.rejects(done,/^Error: controlled pre-commit import failure$/);
+    assert.equal(h.status.textContent,'controlled pre-commit import failure');
+    assert.equal(h.document.getElementById('file'),picker);assert.equal(control(h.panel,'Import dictionary'),choose);
+    assert.notEqual(choose.getAttribute('aria-disabled'),'true');assert.notEqual(removals(h)[0].getAttribute('aria-disabled'),'true');
+    assert.equal(imports,1,'rejected import retried itself');
+    chooseFile(h);await h.importActions[1];assert.equal(imports,2);assert.equal(h.status.textContent,'');
+    assert.equal(h.requests.filter(r=>r.type==='import').length,2);assert.notEqual(h.document.getElementById('file'),picker);
+  }finally{release.resolve();await Promise.allSettled(h.importActions);}
 });

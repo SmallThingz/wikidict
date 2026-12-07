@@ -436,20 +436,27 @@ function dictionaries(){
 }
 function stockDictionaries(){
  const version=renderVersion,owns=()=>page==='dictionaries'&&version===renderVersion;
+ let busy=false;const commands=[];
+ async function mutate(action){
+  if(!owns()||busy)return;
+  busy=true;for(const command of commands)command.setAttribute('aria-disabled','true');
+  try{return await action();}
+  finally{busy=false;if(owns())for(const command of commands)command.removeAttribute('aria-disabled');}
+ }
  // As in the native manager, a chooser belongs to one Dictionaries visit.
  const oldPicker=$('file'),picker=oldPicker.cloneNode(false);
  picker.value='';oldPicker.onchange=null;oldPicker.replaceWith(picker);
  picker.onchange=event=>{
   if(!owns()||event.currentTarget!==picker)return;
   const file=picker.files[0];picker.value='';
-  if(file)importFile(file).catch(error=>status(error.message,true));
+  if(file)mutate(()=>importFile(file)).catch(error=>status(error.message,true));
  };
- title('Dictionaries');panel.append(button('↥ Import dictionary','Import dictionary',()=>{if(owns())picker.click();}));
- for(const d of libraries){const row=node('div',undefined,'word-row');row.append(node('p',libraryDetails(d)),button('×','Remove '+(d.language||d.kind),async()=>{
-  if(!owns())return;
+ const choose=button('↥ Import dictionary','Import dictionary',()=>{if(owns()&&!busy)picker.click();});commands.push(choose);
+ title('Dictionaries');panel.append(choose);
+ for(const d of libraries){const row=node('div',undefined,'word-row'),remove=button('×','Remove '+(d.language||d.kind),()=>mutate(async()=>{
   await call('remove',{id:d.id});await refresh();
-  if(owns())navigate('dictionaries');
- }));panel.append(row);}
+  if(owns())return navigate('dictionaries');
+ }));commands.push(remove);row.append(node('p',libraryDetails(d)),remove);panel.append(row);}
  panel.append(node('p','Download the individual .wikblb or .wikblb.xz dictionary files in your browser, keep their filenames, then import them here.'));
  catalogueControls();
 }
