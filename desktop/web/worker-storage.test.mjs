@@ -18,7 +18,7 @@ function observe(promise){
 
 // Controlled transaction/event ports, not IndexedDB persistence. Execute the
 // actual dbcall, state actions and serialized dispatcher, omitting only imports.
-function worker(initial){
+function worker(initial,onMessage){
   let stored=initial,waiting;
   const transactions=[],attempts=[],messages=[],open={};
   const db={transaction(store,mode){
@@ -44,7 +44,7 @@ function worker(initial){
     if(waiting){const resolve=waiting;waiting=undefined;resolve(tx);}else transactions.push(tx);
     return tx;
   }};
-  const self={postMessage:value=>messages.push(value)};
+  const self={postMessage:value=>{messages.push(value);onMessage?.(value);}};
   const context=vm.createContext({indexedDB:{open(name,version){
     assert.equal(name,'wikidict-binary');assert.equal(version,1);return open;
   }},self});
@@ -119,4 +119,53 @@ test('failed save replies once and leaves later worker requests usable without r
   assert.equal(w.messages[3].id,4);assert.equal(w.messages[3].value,after);
   assert.equal(w.messages.length,4);
   assert.deepEqual(w.attempts,['put','get','put','get']);
+});
+
+
+test('app and worker keep the connection usable after a confirmed storage abort',{timeout:1000},async()=>{
+  const app=fs.readFileSync(new URL('./app.js',import.meta.url),'utf8');
+  function slice(start,end){
+    const a=app.indexOf(start),b=app.indexOf(end,a+start.length);
+    assert.ok(a>=0&&a===app.lastIndexOf(start)&&b>a);return app.slice(a,b);
+  }
+  const before={saved:['old']},after={saved:['new']},sent=[],runs=[],statuses=[];
+  let port,constructed=0,terminated=0;
+  const engine=worker(before,reply=>port.onmessage({data:structuredClone(reply)}));
+  class Worker {
+    constructor(url,options){assert.equal(url,'./import-worker.js');assert.equal(options.type,'module');port=this;constructed++;}
+    postMessage(message){
+      const copy=structuredClone(message);sent.push(copy);
+      runs.push(engine.send(copy.id,copy.type,copy.args));
+    }
+    terminate(){terminated++;}
+  }
+  const status={textContent:'',classList:{toggle(name,error){assert.equal(name,'error');statuses.push([status.textContent,error]);}}};
+  const context=vm.createContext({Worker,document:{getElementById:id=>id==='status'?status:{}}});
+  vm.runInContext(slice('const $=','const defaults=')+slice('const status=','let readingTrail='),context,{timeout:1000});
+  const api=vm.runInContext('({call,performAction,pending})',context,{timeout:1000});
+
+  const aborted=observe(api.performAction(()=>api.call('saveState',{saved:['not committed']})));
+  const following=observe(api.call('state'));
+  const tx=await engine.next(),cause=new Error('controlled confirmed quota abort');
+  tx.requestError(cause);assert.equal(tx.error,null);assert.equal(api.pending.size,2);
+  tx.abort(cause);await turn();
+  assert.equal(aborted.pending,false);assert.equal(aborted.error,undefined);
+  assert.deepEqual(statuses,[[cause.message,true]]);
+  assert.equal(following.pending,true);assert.equal(engine.stored(),before);
+  const read=await engine.next();read.complete();await following.done;
+  assert.equal(following.error,undefined);assert.deepEqual(following.value,before);assert.equal(api.pending.size,0);
+
+  // A new explicit save is allowed after a confirmed abort, never a replay.
+  const saved=observe(api.call('saveState',after));assert.equal(sent.length,3);
+  const next=await engine.next();next.complete();await saved.done;
+  assert.equal(saved.value,true);assert.equal(saved.error,undefined);
+  const final=observe(api.call('state'));assert.equal(sent.length,4);
+  const last=await engine.next();last.complete();await final.done;
+  assert.deepEqual(final.value,after);assert.equal(final.error,undefined);
+  await Promise.all(runs.map(run=>run.done));
+  assert.ok(runs.every(run=>run.error===undefined));
+  assert.deepEqual(sent.map(message=>message.type),['saveState','state','saveState','state']);
+  assert.deepEqual(engine.attempts,['put','get','put','get']);
+  assert.equal(api.pending.size,0);assert.deepEqual(statuses,[[cause.message,true]]);
+  assert.equal(constructed,1);assert.equal(terminated,0);
 });
