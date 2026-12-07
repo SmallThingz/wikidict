@@ -116,11 +116,13 @@ async function scenario(app, command, mode, mutation) {
   assert.deepEqual(statuses,[[feedback,false]]); assert.equal(mounts,1);
   const initialFocus=focusCalls;
   function input(text,expected) {
-    const at=requests.length;
+    const at=requests.length, shown=publications.length;
     let done;
     if(mode==='legacy'){field.value=text;done=field.oninput();}
     else done=onQuery(text);
     assert.equal(requests.length,at+1);assert.equal(requests[at].args.query,expected);
+    assert.equal(publications.length,shown+1);assert.deepEqual(publications.at(-1).hits,[]);
+    assert.deepEqual(statuses.at(-1),['Searching…',false]);
     return {...requests[at],done};
   }
   const reads=worker.reads;
@@ -130,15 +132,15 @@ async function scenario(app, command, mode, mutation) {
   assert.equal(reply.value.hasDictionaries,!removing);assert.deepEqual(reply.value.hits,[]);
   assert.deepEqual(worker.terms.at(-1),{query:operand,views:0});
   selected.delivery.resolve(); await selected.done;
-  assert.equal(publications.length,2);assert.deepEqual(publications[1].hits,[]);
-  assert.deepEqual(statuses,[[feedback,false],[feedback,false]]);
+  assert.equal(publications.length,3);assert.deepEqual(publications[1].hits,[]);assert.deepEqual(publications[2].hits,[]);
+  assert.deepEqual(statuses,[[feedback,false],['Searching…',false],[feedback,false]]);
   assert.equal(worker.reads,reads);assert.deepEqual(wireTypes,[mutation,'search','search']);
   if(mode==='legacy') assert.equal(field.value,raw);
   releaseManager.resolve();await retired;
   assert.deepEqual(wireTypes,[mutation,'search','search','list']);
   assert.deepEqual(managerEvents,[true]);assert.equal(context.libraries.length,Number(!removing));
-  assert.equal(mounts,1);assert.equal(focusCalls,initialFocus);assert.equal(publications.length,2);
-  assert.deepEqual(statuses,[[feedback,false],[feedback,false]]);
+  assert.equal(mounts,1);assert.equal(focusCalls,initialFocus);assert.equal(publications.length,3);
+  assert.deepEqual(statuses,[[feedback,false],['Searching…',false],[feedback,false]]);
   if(mode==='legacy') assert.equal(field.value,raw);
 
   // Current misses already establish both contradictory caches. Now add one
@@ -160,17 +162,17 @@ async function scenario(app, command, mode, mutation) {
     assert.equal(newest.hits.length,2); assert.equal(newest.hits[0],ordered[0]);assert.equal(newest.hits[1],ordered[1]);
     if(mode==='native')assert.deepEqual(newest.labels,[' · af.wiktionary.org',' · af.wiktionary.org']);
     a.delivery.resolve();await a.done;
-    assert.equal(publications.at(-1),newest);assert.equal(publications.length,before+1);
-    assert.deepEqual(statuses.slice(statusCount),[['',false]]);
+    assert.equal(publications.at(-1),newest);assert.equal(publications.length,before+3);
+    assert.deepEqual(statuses.slice(statusCount),[['Searching…',false],['Searching…',false],['',false]]);
   }
   for(const invalid of [[],{hits:[],hasDictionaries:1},{hits:ordered,hasDictionaries:false}]) {
     const before=publications.length, statusCount=statuses.length;
     const c=input('malformed','malformed');c.delivery.resolve({value:invalid});await c.done;
-    assert.equal(publications.length,before);assert.deepEqual(statuses.slice(statusCount),[['Invalid search response',true]]);
+    assert.equal(publications.length,before+1);assert.deepEqual(publications.at(-1).hits,[]);assert.deepEqual(statuses.slice(statusCount),[['Searching…',false],['Invalid search response',true]]);
   }
   const before=publications.length, statusCount=statuses.length;
   const c=input('failure','failure');c.delivery.resolve();await c.done;
-  assert.equal(publications.length,before);assert.deepEqual(statuses.slice(statusCount),[['controlled search failure',true]]);
+  assert.equal(publications.length,before+1);assert.deepEqual(publications.at(-1).hits,[]);assert.deepEqual(statuses.slice(statusCount),[['Searching…',false],['controlled search failure',true]]);
   for (const [text, expected] of [
     ['\uFEFF', '\uFEFF'], [' \t\n', ''], ['\u00a0\uFEFF\u00a0', '\uFEFF'],
     [' \uFEFF x \uFEFF ', '\uFEFF x \uFEFF'], ['x\uFEFF', 'x\uFEFF'],
@@ -178,9 +180,9 @@ async function scenario(app, command, mode, mutation) {
   ]) {
     const before = publications.length, count = statuses.length;
     const current = input(text, expected); current.delivery.resolve(); await current.done;
-    assert.equal(publications.length, before + 1);
+    assert.equal(publications.length, before + 2);
     assert.deepEqual(publications.at(-1).hits, []);
-    assert.deepEqual(statuses.slice(count), [['No matches.', false]]);
+    assert.deepEqual(statuses.slice(count), [['Searching…',false],['No matches.', false]]);
     if (mode === 'legacy') assert.equal(field.value, text);
   }
   assert.equal(focusCalls,initialFocus);assert.equal(mounts,1);

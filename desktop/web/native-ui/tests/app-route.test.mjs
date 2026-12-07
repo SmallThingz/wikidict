@@ -39,7 +39,13 @@ class Element extends EventTarget {
     getPropertyValue(name){return this[name]??'';},
     removeProperty(name){const previous=this[name]??'';delete this[name];return previous;},
   }; dataset = {}; text = '';
-  clientWidth = 320; clientHeight = 240; classList = {remove() {}, toggle() {}};
+  clientWidth = 320; clientHeight = 240; className = '';
+  classList = {
+    contains: token => this.className.split(/\s+/).includes(token),
+    add: (...tokens) => {this.className=[...new Set([...this.className.split(/\s+/).filter(Boolean),...tokens])].join(' ');},
+    remove: (...tokens) => {this.className=this.className.split(/\s+/).filter(token=>token&&!tokens.includes(token)).join(' ');},
+    toggle: (token,force) => {const add=force??!this.classList.contains(token);this.classList[add?'add':'remove'](token);return add;},
+  };
   setAttribute(k, v) { this.attrs.set(k, String(v)); }
   getAttribute(k) { return this.attrs.get(k); }
   removeAttribute(k) { this.attrs.delete(k); }
@@ -1858,4 +1864,156 @@ for(const native of [false,true])for(const failure of [false,true])bounded('sett
   assert.equal(h.requests.filter(r=>r.type==='search').at(-1).args.query,"\uFEFFcache-query");
   await h.requestRoute('settings');assert.equal(Number(native?settingInput.value:control(h.panel,'Media cache').value),0);
  }finally{release.resolve();await Promise.allSettled(jobs);if(original)Object.defineProperty(globalThis,'caches',original);else delete globalThis.caches;}
+});
+
+
+const originalAudioCases=[
+ {ordinal:686,title:'ଅଂଶ',file:'Or-ଅଂଶ.oga',block:0,bytes:6233,digest:'5b3bb900f1fffc38003077b30a707ea1121657df5f39593270a1c6166b5d0e9e'},
+ {ordinal:3667,title:"'କ' 'ବ' 'ଚ' କରି ପଢ଼ିବା",file:'Pronunciation of Odia word "\'କ\' \'ବ\' \'ଚ\' କରି ପଢ଼ିବା".ogg',block:2,bytes:2021,digest:'fa5327f158ffb72ba90b48b8233f693600c6351ed571726d6d425fc68b450057'},
+];
+async function originalAudioMember(spec){
+ const raw=await readFile(new URL('../../testdata/or-audio/'+spec.ordinal+'.wikblb',import.meta.url));
+ assert.equal(raw.length,spec.bytes);assert.equal(createHash('sha256').update(raw).digest('hex'),spec.digest);
+ const source=new RawSource(new Blob([raw])),index=await buildIndex(source);
+ return {id:'app-original-odia-'+spec.ordinal,name:'orwiktionary-20261001-1372a3810da5224a8d1007de41ff5f9bc16030f824f09ed65e954e00a1ade1a6.wikblb',source,...index};
+}
+for(const spec of originalAudioCases)bounded('original audio route: Odia '+spec.ordinal+' typed selection renders disabled transport and separate Image action',async()=>{
+ const member=await originalAudioMember(spec);let readSnapshot;
+ const h=harness({native:false,dictionaryInputs:[member],holdRead(_args,value){readSnapshot=JSON.stringify(value);}});
+ await h.requestSearch();const query=control(h.panel,'Find a word'),rawQuery=' '+spec.title+' ';
+ query.value=rawQuery;await query.oninput();assert.equal(query.value,rawQuery);assert.equal(control(h.panel,'Find a word'),query);
+ assert.deepEqual(h.requests.filter(r=>r.type==='search').map(r=>r.args.query),['',spec.title]);
+ const selected=control(h.panel,'Open '+spec.title);await selected.onclick();
+ const expected={dictionary:member.id,context:member.id,raw_key:spec.title,title:spec.title,language:'Unclassified',kind:'language',source_edition:'orwiktionary'};
+ assert.deepEqual(h.requests.filter(r=>r.type==='read').map(r=>r.args),[expected]);assert.equal(h.replies.length,1);assert.equal(h.legacy.length,1);assert.equal(h.legacy[0],h.replies[0]);
+ const entry=h.replies[0];assert.equal(entry.title,spec.title);assert.equal(entry.source_title,spec.title);assert.equal(entry.navigation_context,member.id);
+ assert.equal(h.entry.querySelector('h1').textContent,spec.title);assert.equal(h.status.textContent,'');
+ assert.equal(query.isConnected,false);assert.equal(selected.isConnected,false);
+ const controls=h.entry.querySelectorAll('.inline-audio-control');assert.equal(controls.length,1);
+ const transport=controls[0],audio=transport.querySelector('audio'),activate=transport.querySelector('button');
+ assert.equal(audio.style.width,'175px');assert.equal(audio.getAttribute('aria-label'),spec.file);assert.equal(audio.getAttribute('aria-disabled'),'true');
+ assert.equal(audio.getAttribute('aria-hidden'),'true');assert.equal(audio.tabIndex,-1);assert.equal(audio.src,undefined);
+ assert.equal(activate.disabled,true);assert.equal(activate.getAttribute('aria-label'),'Play audio: '+spec.file);
+ assert.equal(transport.dataset.mediaState,'disabled');assert.equal(transport.querySelector('.audio-control-status').textContent,'Enable online audio in Settings.');
+ const cells=entry.sections[0].blocks[spec.block].table.rows[0].cells;
+ assert.equal(cells[1].spans[0].target,'File:'+spec.file);assert.deepEqual(cells[2].spans.map(s=>[s.text,s.target]),[['(',''],['file','Image:'+spec.file],[')','']]);
+ const href='#'+encodeURIComponent('Image:'+spec.file),links=h.entry.querySelectorAll('a').filter(a=>a.href===href);
+ assert.equal(links.length,1);assert.equal(links[0].textContent,'file');assert.equal(transport.contains(links[0]),false);
+ const requestCount=h.requests.length;activate.dispatchEvent(new Event('click'));assert.equal(h.requests.length,requestCount);assert.equal(audio.src,undefined);
+ const imageClick=new Event('click',{cancelable:true});links[0].dispatchEvent(imageClick);assert.equal(imageClick.defaultPrevented,true);await h.linkActions.at(-1);
+ assert.equal(h.requests.filter(r=>r.type==='exact').length,1);assert.deepEqual({...h.requests.findLast(r=>r.type==='exact').args},{title:'Image:'+spec.file,fragment:undefined,context:member.id,offerLanguages:true});
+ assert.equal(h.status.textContent,'Word is not installed in this dictionary.'); // Only the original word member is supplied; no Image record invented.
+ assert.equal(h.replies.length,1);assert.equal(h.entry.querySelector('.inline-audio-control'),transport);assert.deepEqual(h.opened,[]);assert.equal(JSON.stringify(entry),readSnapshot);
+ const saved=h.requests.find(r=>r.type==='saveState').args.history;assert.equal(saved.length,1);for(const [name,value]of Object.entries(expected))assert.equal(saved[0][name],value);
+ await h.requestSearch();const fresh=control(h.panel,'Find a word'),literal=' \uFEFFretained query ';fresh.value=literal;await fresh.oninput();const before=h.requests.length;
+ links[0].dispatchEvent(new Event('click',{cancelable:true}));await h.linkActions.at(-1);assert.equal(h.requests.length,before);assert.equal(control(h.panel,'Find a word'),fresh);assert.equal(fresh.value,literal);
+ assert.equal(transport.isConnected,false);assert.equal(h.status.textContent,'No matches.');
+});
+
+
+function searchBindingProbe(){
+ const probe={actions:[],queries:[],rows:[],handles:[],focuses:0,onFocus:null,failEmpty:null};
+ probe.bind=(host,callbacks)=>{
+  const wasm={mountSearchQuery(actual){
+   assert.equal(actual,host);const input=host.ownerDocument.createElement('input');host.append(input);probe.queries.push(input);
+   return {valueForInput:event=>event.leaf===input&&input.parentNode===host?input.value:undefined,focus(){probe.focuses++;probe.onFocus?.();},free(){input.remove();}};
+  },mountSearchResults(actual,hits,labels){
+   assert.equal(actual,host);assert.equal(labels.length,hits.length);
+   if(!hits.length&&probe.failEmpty){const error=probe.failEmpty;probe.failEmpty=null;throw error;}
+   const buttons=hits.map(()=>host.ownerDocument.createElement('button'));host.append(...buttons);probe.rows.push(buttons);
+   const handle={focused:false,freed:0,containsFocus:()=>handle.focused,
+    hitForClick(event){const i=buttons.indexOf(event.leaf);return i<0||buttons[i].parentNode!==host?undefined:hits[i];},
+    free(){handle.freed++;for(const button of buttons)button.remove();}};probe.handles.push(handle);return handle;
+  }};
+  return bindSearch(wasm,host,{onQuery:value=>probe.actions.push(callbacks.onQuery(value)),onHit:hit=>probe.actions.push(callbacks.onHit(hit))});
+ };
+ return probe;
+}
+
+for(const native of [false,true])for(const failure of [false,true])bounded('pending search rows: '+(native?'native adapter':'legacy')+' retires the old hit before '+(failure?'current failure':'current success'),async()=>{
+ const spec=originalAudioCases[0],member=await originalAudioMember(spec),started=latch(),release=latch(),probe=searchBindingProbe(),{actions,queries,rows}=probe;
+ const literal=" \uFEFFnot-present ",wire=literal.slice(1,-1);
+ const h=harness({native,dictionaryInputs:[member],holdSearch:async(args)=>{
+  if(args.query!==wire)return;started.resolve();await release.promise;if(failure)throw Error('current replacement query failed');
+ },searchBinder:probe.bind});
+ const deliver=(type,leaf)=>h.panel.dispatchEvent(Object.assign(new Event(type),{leaf}));
+ await h.requestSearch();const editor=native?queries.at(-1):control(h.panel,'Find a word');
+ const type=value=>{editor.value=value;if(native){deliver('input',editor);return actions.at(-1);}return editor.oninput();};
+ await type(spec.title);const old=native?rows.at(-1)[0]:control(h.panel,'Open '+spec.title);
+ assert.ok(old);assert.equal(old.isConnected,true);const owner=h.searchPort;
+ const pending=type(literal);await started.promise;
+ try{
+  if(native){const before=actions.length;deliver('click',old);if(actions.length>before)await actions.at(-1);}else await old.onclick();
+  assert.equal(h.requests.filter(r=>r.type==='read').length,0,'a superseded query row cannot start a dictionary read');
+  assert.equal(old.isConnected,false);assert.equal(editor.isConnected,true);assert.equal(editor.value,literal);
+  assert.equal(native?h.searchPort:control(h.panel,'Find a word'),native?owner:editor);
+  assert.equal(h.status.textContent,'Searching…');assert.equal(h.requests.some(r=>r.type==='saveState'),false);
+  release.resolve();await pending;
+  assert.equal(h.status.textContent,failure?'current replacement query failed':'No matches.');assert.equal(editor.value,literal);
+  assert.equal(h.requests.filter(r=>r.type==='read').length,0);assert.equal(h.entry.children.length,0);
+  await type(spec.title);const fresh=native?rows.at(-1)[0]:control(h.panel,'Open '+spec.title);assert.notEqual(fresh,old);
+  if(native){assert.equal(queries.length,1);assert.equal(probe.focuses,1);deliver('click',fresh);await actions.at(-1);}else await fresh.onclick();
+  assert.deepEqual(h.requests.filter(r=>r.type==='read').map(r=>r.args.title),[spec.title]);assert.equal(h.replies[0].title,spec.title);assert.equal(h.entry.querySelector('h1').textContent,spec.title);
+ }finally{release.resolve();await pending;}
+});
+
+
+bounded('pending search rows: a failed native clear leaves the previous row ineligible and permits retry',async()=>{
+ const spec=originalAudioCases[0],member=await originalAudioMember(spec),probe=searchBindingProbe();
+ const h=harness({dictionaryInputs:[member],searchBinder:probe.bind});
+ const deliver=(type,leaf)=>h.panel.dispatchEvent(Object.assign(new Event(type),{leaf}));
+ await h.requestSearch();const editor=probe.queries[0],old=probe.rows.at(-1)[0],oldHandle=probe.handles.at(-1),before=h.requests.length;
+ probe.failEmpty=Error('Controlled empty result mount failure');editor.value='changed';deliver('input',editor);await probe.actions.at(-1);
+ assert.equal(h.status.textContent,'Controlled empty result mount failure');assert.equal(oldHandle.freed,0);assert.equal(old.isConnected,true);
+ deliver('click',old);await probe.actions.at(-1);assert.equal(h.requests.length,before,'retained native DOM is not a current result receipt');
+ assert.equal(h.entry.children.length,0);assert.equal(editor.value,'changed');
+ editor.value=spec.title;deliver('input',editor);await probe.actions.at(-1);const fresh=probe.rows.at(-1)[0];
+ assert.notEqual(fresh,old);assert.equal(oldHandle.freed,1);assert.equal(old.isConnected,false);assert.equal(probe.queries.length,1);assert.equal(probe.focuses,1);
+ deliver('click',fresh);await probe.actions.at(-1);assert.deepEqual(h.requests.filter(r=>r.type==='read').map(r=>r.args.title),[spec.title]);
+});
+
+bounded('pending search rows: native clear focus reentry cannot enqueue or announce from the retired query',async()=>{
+ const member=await originalAudioMember(originalAudioCases[0]),probe=searchBindingProbe();
+ const h=harness({dictionaryInputs:[member],searchBinder:probe.bind});let replacement;
+ await h.requestSearch();const editor=probe.queries[0],old=probe.rows.at(-1)[0],oldHandle=probe.handles.at(-1);
+ oldHandle.focused=true;probe.onFocus=()=>{probe.onFocus=null;replacement=h.requestSearch();};
+ editor.value='retired by focus';h.panel.dispatchEvent(Object.assign(new Event('input'),{leaf:editor}));await probe.actions.at(-1);await replacement;
+ assert.deepEqual(h.requests.filter(r=>r.type==='search').map(r=>r.args.query),['','']);assert.equal(h.status.textContent,'');
+ assert.equal(editor.isConnected,false);assert.equal(old.isConnected,false);assert.equal(oldHandle.freed,1);assert.equal(probe.queries.length,2);assert.equal(h.entry.children.length,0);
+});
+
+bounded('pending search rows: legacy clear reentry cannot dispatch the still-attached old row',async()=>{
+ const spec=originalAudioCases[0],member=await originalAudioMember(spec),h=harness({native:false,dictionaryInputs:[member]});
+ await h.requestSearch();const editor=control(h.panel,'Find a word'),old=control(h.panel,'Open '+spec.title),matches=h.document.getElementById('matches');
+ const replace=matches.replaceChildren.bind(matches);let nested,armed=true;
+ matches.replaceChildren=(...rows)=>{if(armed&&!rows.length){armed=false;assert.equal(old.isConnected,true);nested=old.onclick();}return replace(...rows);};
+ editor.value='missing';await editor.oninput();await nested;
+ assert.equal(armed,false);assert.equal(h.requests.filter(r=>r.type==='read').length,0);assert.equal(h.requests.some(r=>r.type==='saveState'),false);
+ assert.equal(h.status.textContent,'No matches.');assert.equal(editor.value,'missing');assert.equal(old.isConnected,false);
+});
+
+
+for(const native of [false,true])bounded('pending search ABA: '+(native?'native adapter':'legacy')+' equal text cannot revive an older published row',async()=>{
+ const spec=originalAudioCases[0],member=await originalAudioMember(spec),probe=searchBindingProbe(),bStarted=latch(),aStarted=latch(),bRelease=latch(),aRelease=latch();let held=false;
+ const rawA=' '+spec.title+' ',rawB=' \uFEFFmissing ',wireB=rawB.slice(1,-1);
+ const h=harness({native,dictionaryInputs:[member],searchBinder:probe.bind,holdSearch:async args=>{
+  if(!held)return;
+  if(args.query===wireB){bStarted.resolve();await bRelease.promise;throw Error('superseded B failure');}
+  if(args.query===spec.title){aStarted.resolve();await aRelease.promise;}
+ }});
+ const deliver=(type,leaf)=>h.panel.dispatchEvent(Object.assign(new Event(type),{leaf}));
+ await h.requestSearch();const input=native?probe.queries[0]:control(h.panel,'Find a word');
+ const type=value=>{input.value=value;if(native){deliver('input',input);return probe.actions.at(-1);}return input.oninput();};
+ await type(rawA);const old=native?probe.rows.at(-1)[0]:control(h.panel,'Open '+spec.title);
+ held=true;const pendingB=type(rawB);await bStarted.promise;const pendingA=type(rawA);await aStarted.promise;
+ try{
+  assert.equal(input.value,rawA);assert.equal(old.isConnected,false);assert.equal(h.status.textContent,'Searching…');
+  bRelease.resolve();await pendingB;assert.equal(h.status.textContent,'Searching…');
+  if(native){const before=probe.actions.length;deliver('click',old);assert.equal(probe.actions.length,before);assert.equal(probe.rows.at(-1).length,0);}else{await old.onclick();assert.equal(h.panel.querySelectorAll('.word').length,0);}
+  assert.equal(h.requests.some(r=>r.type==='read'||r.type==='saveState'),false);
+  aRelease.resolve();await pendingA;assert.equal(h.status.textContent,'');const fresh=native?probe.rows.at(-1)[0]:control(h.panel,'Open '+spec.title);
+  assert.notEqual(fresh,old);assert.equal(input.value,rawA);assert.deepEqual(h.requests.filter(r=>r.type==='search').map(r=>r.args.query),['',spec.title,wireB,spec.title]);
+  if(native){assert.equal(probe.queries.length,1);assert.equal(probe.focuses,1);deliver('click',fresh);await probe.actions.at(-1);}else await fresh.onclick();
+  assert.deepEqual(h.requests.filter(r=>r.type==='read').map(r=>r.args.title),[spec.title]);assert.equal(h.entry.querySelector('h1').textContent,spec.title);
+ }finally{aRelease.resolve();bRelease.resolve();await Promise.all([pendingB,pendingA]);}
 });
