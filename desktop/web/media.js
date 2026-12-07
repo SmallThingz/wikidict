@@ -125,13 +125,13 @@ export function loadInlineImage(el,image,settings,sourceEdition,occurrence={}){
  };
  el.hidden=true;el.style.display='none';
  if(!settings.allowImages){el.dataset.mediaState='disabled';queueMicrotask(()=>showStatus('disabled','Images are disabled.'));return;}
- queueMicrotask(()=>showStatus('loading','Image is loading.'));
- const resource=acquireInlineResource(image,settings,sourceEdition);let released=false,sourceSize=null,sourceMime=null;
+ let resource=null,released=false,sourceSize=null,sourceMime=null;
  const observer=new MutationObserver(()=>{if(!el.isConnected){status?.remove();release();}});observer.observe(document.body,{childList:true,subtree:true});
- const release=()=>{if(released)return;released=true;resource.release();observer.disconnect();};
- queueMicrotask(()=>{if(!el.isConnected)release();});
- el.addEventListener('error',()=>{showStatus('error','Image could not be loaded.');release();},{once:true});
+ const release=()=>{if(released)return;released=true;resource?.release();resource=null;observer.disconnect();};
+ const current=()=>{if(released)return false;if(el.isConnected)return true;status?.remove();release();return false;};
+ el.addEventListener('error',()=>{if(!current())return;showStatus('error','Image could not be loaded.');release();},{once:true});
  el.addEventListener('load',()=>{
+  if(!current())return;
   if(sourceSize===null){showStatus('intrinsic-unresolved','Image size is unavailable.');return;}
   const {width,height}=sourceSize;
   const axes=occurrence.intrinsic_size;
@@ -159,12 +159,17 @@ export function loadInlineImage(el,image,settings,sourceEdition,occurrence={}){
   el.style.width=fittedWidth*renderScale+'px';el.style.height=fittedHeight*renderScale+'px';status?.remove();status=null;el.hidden=false;el.style.display=readyDisplay;el.dataset.mediaState='loaded';
   el.dispatchEvent(new CustomEvent('wikidict-image-geometry',{detail:{original:{width,height},layout:{width:fittedWidth,height:fittedHeight}}}));
  },{once:true});
- resource.promise.then(result=>{
-  if(released||!el.isConnected||!result){release();return;}const {object,info}=result;
-  sourceMime=typeof info.mime==='string'?info.mime.toLowerCase():null;
-  if(Number.isSafeInteger(info.width)&&info.width>0&&Number.isSafeInteger(info.height)&&info.height>0)sourceSize={width:info.width,height:info.height};
-  el.src=object;
- }).catch(()=>{showStatus('error','Image could not be loaded.');release();});
+ // Rendering attaches the image synchronously; discarded declarations must not acquire.
+ queueMicrotask(async()=>{
+  if(!current())return;showStatus('loading','Image is loading.');
+  try{
+   resource=acquireInlineResource(image,settings,sourceEdition);const result=await resource.promise;
+   if(!current()||!result){release();return;}const {object,info}=result;
+   sourceMime=typeof info.mime==='string'?info.mime.toLowerCase():null;
+   if(Number.isSafeInteger(info.width)&&info.width>0&&Number.isSafeInteger(info.height)&&info.height>0)sourceSize={width:info.width,height:info.height};
+   el.src=object;
+  }catch{if(current())showStatus('error','Image could not be loaded.');release();}
+ });
 }
 
 export function audioControlView(span,label,settings,edition,inlinePhonos=false) {
