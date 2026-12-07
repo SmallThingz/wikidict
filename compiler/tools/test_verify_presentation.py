@@ -657,7 +657,7 @@ class PresentationDiagnosticTests(unittest.TestCase):
 
     def test_duplicate_same_owner_title_is_error(self):
         with Fixture() as f:
-            f.language('English', [f.entry('a', 'plain', language='English')])
+            f.language('English', [f.entry(t, 'plain', language='English') for t in ('a', 'b')])
             def query(*parts):
                 value = f.query(*parts)
                 if parts[0] == 'search':
@@ -721,6 +721,30 @@ class PresentationDiagnosticTests(unittest.TestCase):
                             return (query('export', *selection, '--case-sensitive', '--', match['title'])
                                     for match in matches)
                         with self.assertRaisesRegex(audit.ScanError, 'export response/query mismatch'):
+                            audit.scan(f.root, query, export_page=exports if batch else None,
+                                       observe_record=observed.append)
+                        self.assertEqual(observed, [])
+
+    def test_export_counts_are_bound_before_observing_record(self):
+        # The source view has two keys but each exact lookup matches one.
+        wrong = dict(total_matches=(0, 2, True, 1.0), record_count=(0, 3, 2.0),
+                     offset=(1, False, 0.0), has_more=(True, 0), matches=([{'title': 'a'}], {}))
+        for batch in (False, True):
+            for field, values in wrong.items():
+                for value in (*values, None):
+                    with self.subTest(batch=batch, field=field, value=value), Fixture() as f:
+                        f.language('Model owner', [f.entry(t, 'plain', language='Model owner') for t in ('a', 'b')])
+                        observed = []
+                        def query(*parts):
+                            reply = f.query(*parts)
+                            if parts[0] == 'export':
+                                if value is None: reply.pop(field)
+                                else: reply[field] = value
+                            return reply
+                        def exports(selection, matches):
+                            return (query('export', *selection, '--case-sensitive', '--', match['title'])
+                                    for match in matches)
+                        with self.assertRaisesRegex(audit.ScanError, 'invalid export count metadata'):
                             audit.scan(f.root, query, export_page=exports if batch else None,
                                        observe_record=observed.append)
                         self.assertEqual(observed, [])
@@ -927,6 +951,12 @@ class PresentationDiagnosticTests(unittest.TestCase):
 
 class ResumeAuditTests(unittest.TestCase):
     def test_invalid_reply_does_not_advance_the_committed_page(self):
+        self.reject_reply_then_resume(lambda reply: reply.update(query='a'), 'export response/query mismatch')
+
+    def test_invalid_export_count_does_not_advance_the_committed_page(self):
+        self.reject_reply_then_resume(lambda reply: reply.update(total_matches=0), 'invalid export count metadata')
+
+    def reject_reply_then_resume(self, mutate, error):
         # Response-model recovery only: no dump, compiled member or Reader.
         with Fixture() as f, tempfile.TemporaryDirectory() as output:
             path = Path(output) / 'checkpoint.sqlite'
@@ -942,9 +972,9 @@ class ResumeAuditTests(unittest.TestCase):
                                       observe_record=lambda entry: observed.append(entry['title']))
             def invalid(*parts):
                 reply = f.query(*parts)
-                if parts[0] == 'export' and parts[-1] == 'b': reply['query'] = 'a'
+                if parts[0] == 'export' and parts[-1] == 'b': mutate(reply)
                 return reply
-            with self.assertRaisesRegex(audit.ScanError, 'export response/query mismatch'):
+            with self.assertRaisesRegex(audit.ScanError, error):
                 scan(invalid)
             self.assertEqual(observed, ['a'])
             with ExitStack() as resources:
@@ -1220,7 +1250,7 @@ class Fixture:
             result.update(total_matches=len(table), offset=offset,
                           matches=[dict(title=t) for t in titles], has_more=offset + len(titles) < len(table))
         elif operation == 'export':
-            result['entries'] = [table[parts[-1]]]
+            result.update(total_matches=1, offset=0, has_more=False, matches=[], entries=[table[parts[-1]]])
         elif operation == 'stats':
             result['total_matches'] = len(table)
         else:
@@ -1634,6 +1664,7 @@ assert r.read() == b''
                                     response['audit_reference'] = 'b' * 64 if mode == 'unknown' else token
                                     response['entries'] = []
                                     response['audit_reused'] = dict(kind='supplemental', title=target['title'], redirect=edge)
+                                    if mode == 'missing': response['total_matches'] = 0
                         yield response
                 return run
 
@@ -1642,6 +1673,9 @@ assert r.read() == b''
                 audit.scan(f.root, f.query, exports('unknown'), audit_references=True)
             with self.assertRaisesRegex(audit.ScanError, 'conflicting duplicate destination'):
                 audit.scan(f.root, f.query, exports('conflict'), audit_references=True)
+
+            with self.assertRaisesRegex(audit.ScanError, 'invalid export count metadata'):
+                audit.scan(f.root, f.query, exports('missing'), audit_references=True)
 
 
 class DisposableIndexTests(unittest.TestCase):

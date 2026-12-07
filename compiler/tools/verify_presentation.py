@@ -432,6 +432,13 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                         'export response/query mismatch')
                 require(exported.get('kind') == view['kind'].replace('-', '_') and
                         exported.get('language') == view['language'], 'export selection owner mismatch')
+                # Following or reusing a destination still matches one source
+                # key; record_count belongs to the original selected view.
+                require(natural(exported.get('total_matches')) and exported['total_matches'] == 1 and
+                        natural(exported.get('record_count')) and exported['record_count'] == expected_total and
+                        natural(exported.get('offset')) and exported['offset'] == 0 and
+                        exported.get('has_more') is False and exported.get('matches') == [],
+                        'invalid export count metadata')
                 entries = exported['entries']
                 reference, reused = exported.get('audit_reference'), exported.get('audit_reused')
                 require(audit_references or reference is reused is None, 'unexpected audit reference')
