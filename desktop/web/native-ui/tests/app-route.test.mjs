@@ -72,21 +72,22 @@ function click(host, kind, target, fragment, leaf = host.firstChild) {
   return event.defaultPrevented;
 }
 
-function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4} = {}) {
+function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove} = {}) {
   const requests = [], replies = [], legacy = [], attempts = [], handles = [], opened = [];
   let resize, frame, searchBoundary;
+  let members = dictionaries.slice();
   const window = {addEventListener() {}, scrollTo() {}, scrollX: 0, scrollY: 0, open: (...args) => opened.push(args),
     location: {origin: 'https://reader.example'}, HTMLElement: Element, getComputedStyle: () => ({visibility: 'visible'}),
     requestAnimationFrame(cb) { frame = cb; return 1; }, cancelAnimationFrame() { frame = null; },
     ResizeObserver: class { constructor(cb) { resize = cb; } observe() {} disconnect() {} }};
   const document = {defaultView: window, createElement: tag => new Element(tag, document),
-    getElementById: id => shell[id], querySelectorAll: () => [tab],
+    getElementById: id => shell[id], querySelectorAll: () => [tab, settingsTab],
     createDocumentFragment: () => document.createElement('#fragment'),
     createTextNode: text => Object.assign(document.createElement('#text'), {textContent: text})};
-  const el = document.createElement, panel = el('main'), entry = el('article'), tab = el('button');
-  tab.dataset.page = 'search';
+  const el = document.createElement, panel = el('main'), entry = el('article'), tab = el('button'), settingsTab = el('button');
+  tab.dataset.page = 'search'; settingsTab.dataset.page = 'settings';
   const shell = {panel, entry, status: el('p'), dock: el('nav'), file: el('input')};
-  document.body = el('body'); document.body.append(...Object.values(shell)); if(!native)shell.dock.append(tab);
+  document.body = el('body'); document.body.append(...Object.values(shell)); if(!native)shell.dock.append(tab, settingsTab);
   let requestSearch=()=>tab.onclick();
   const reports = new EventTarget(); // Wait for a real route transition after a DOM click, not a timer.
   entry.dataset = new Proxy({}, {set(obj, k, v) {
@@ -99,13 +100,18 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
         let value;
         switch (type) {
           case 'search': {
-            const hits = search(views, args.query);
-            value = args.includeCollectionState === true ? {hits, hasDictionaries: dictionaries.length > 0} : hits;
+            const hits = search(collections(members), args.query);
+            value = args.includeCollectionState === true ? {hits, hasDictionaries: members.length > 0} : hits;
             break;
           }
           case 'exact': value = await readingLink(views, args, read); break;
           case 'read': value = await read(args); replies.push(value); break;
           case 'saveState': value = true; break;
+          case 'list': value = members.map(({id,name,metadata,rows}) => ({id,name,...metadata,count:rows.length,bytes:bytes.length})); break;
+          case 'remove':
+            assert.equal(members.some(member=>member.id===args.id),true);
+            members = members.filter(member=>member.id!==args.id);
+            value = true; await holdRemove?.(); break;
           default: throw Error('Unexpected worker request: ' + type);
         }
         this.onmessage({data: {id, value}});
@@ -129,7 +135,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
       free() { this.freed++; host.replaceChildren(); }};
     handles.push(handle); return handle;
   }};
-  script.runInNewContext({document, window, Worker, clearTimeout, clue, key, refreshSavedClue,
+  const runtime={document, window, Worker, clearTimeout, clue, key, refreshSavedClue,
     linkTargetParts, sourceSpecialPageURL, isSourceSpecialPageTitle, safeURL, revealFragment,
     validateInlineDestinationLayout, speechSynthesis: {cancel() {}},
     renderEntry(...args) {
@@ -154,7 +160,8 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
       requestSearch=()=>navigate('search');
       return {select() {}};
     }, __WIKIDICT_NATIVE_MODE__: true, __WIKIDICT_NATIVE_ARTICLE__: createArticleRoute(() => load(wasm))} : {}),
-  });
+  };
+  script.runInNewContext(runtime);
   async function openHit(title = origin) {
     await requestSearch();
     if (native) {
@@ -170,7 +177,11 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     input.value = title; await input.oninput();
     await control(panel, 'Open ' + title).onclick();
   }
-  return {document, openHit, requestSearch:()=>requestSearch(), entry, status: shell.status, requests, replies, attempts, handles, legacy, opened,
+  return {document, openHit, requestSearch:()=>requestSearch(), panel,
+    async openDictionaries() {
+      assert.equal(native,false);await runtime.refresh();await settingsTab.onclick();
+      await control(panel,'Dictionaries').onclick();
+    }, entry, status: shell.status, requests, replies, attempts, handles, legacy, opened,
     notifyResize() { resize(); }, paint() { const cb = frame; frame = null; cb?.(); },
     reported: state => new Promise(resolve => reports.addEventListener(state, resolve, {once: true}))};
 }
@@ -394,4 +405,26 @@ bounded('complete-range pager: failed reflow re-exposes the live error', async (
   resize(bad,bad.handles[0].host,239);
   assert.equal(bad.entry.dataset.nativeArticle,'error'); assert.match(f.textContent,/Invalid native article row window/);
   assert.notEqual(f.hidden,true); assert.equal(f.style.margin,'');
+});
+
+
+bounded('legacy accepted removal refreshes shared data without replacing the later Search editor', async () => {
+  const published=latch(),release=latch();
+  const h=harness({native:false,holdRemove:()=>{published.resolve();return release.promise;}});
+  await h.openDictionaries();
+  const deleting=control(h.panel,'Remove supplemental').onclick();
+  await published.promise;
+  try {
+    await h.requestSearch();
+    const query=control(h.panel,'Find a word'),raw=" \uFEFFuninstalled-control ";
+    query.value=raw;await query.oninput();
+    assert.equal(h.requests.findLast(request=>request.type==='search').args.query,raw.slice(1,-1));
+    assert.equal(h.status.textContent,'Add a dictionary in Settings.');
+    const lists=h.requests.filter(request=>request.type==='list').length;
+    release.resolve();await deleting;
+    assert.equal(h.requests.filter(request=>request.type==='list').length,lists+1);
+    assert.equal(control(h.panel,'Find a word'),query);assert.equal(query.isConnected,true);
+    assert.equal(query.value,raw);assert.equal(h.status.textContent,'Add a dictionary in Settings.');
+    assert.deepEqual(h.requests.filter(request=>request.type==='remove').map(request=>request.args.id),[dict.id]);
+  } finally {release.resolve();await deleting;}
 });
