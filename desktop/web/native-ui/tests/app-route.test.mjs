@@ -20,9 +20,10 @@ const dictionaries = [dict];
 
 // As in reading-back.test.mjs, evaluate app.js with controlled browser I/O.
 // Keep the route functions, worker message plumbing and dock handlers together;
-// omit only module imports and the automatic persisted-state startup.
+// omit module imports; ordinary unit cases omit only the bootstrap invocation.
+// Supplied-state cases execute that exact invocation and original implementation.
 const app = (await readFile(new URL('../../app.js', import.meta.url), 'utf8')).replace(/^import .*;$/gm, '');
-const boot = app.lastIndexOf("try{const stored=await call('state')");
+const boot = app.lastIndexOf("\nawait initialize();");
 assert.ok(boot > 0, 'locate app startup');
 const script = new vm.Script(app.slice(0, boot), {filename: 'app.js'});
 const startup = new vm.Script('(async()=>{'+app.slice(boot)+'})()', {filename: 'app-startup.js'});
@@ -87,7 +88,7 @@ function click(host, kind, target, fragment, leaf = host.firstChild) {
   return event.defaultPrevented;
 }
 
-function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead, clearCachedMedia, holdSave, dictionaryInputs=dictionaries, holdExact, beforeRemove, holdList, storedState} = {}) {
+function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead, clearCachedMedia, holdSave, dictionaryInputs=dictionaries, holdExact, beforeRemove, holdList, storedState, holdState} = {}) {
   const requests = [], replies = [], legacy = [], attempts = [], handles = [], opened = [], linkActions = [], importActions = [];
   let resize, frame, searchBoundary;
   let members = dictionaryInputs.slice(), timerId = 0;
@@ -109,7 +110,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
   const shell = {panel, entry, status: el('p'), dock: el('nav'), file: el('input')};
   for(const [id,node] of Object.entries(shell))node.id=id;
   document.documentElement = el('html'); document.body = el('body'); document.body.append(...Object.values(shell)); if(!native)shell.dock.append(tab, settingsTab, historyTab, savedTab, learnTab);
-  let requestSearch=()=>tab.onclick();
+  let requestSearch=()=>tab.onclick(),requestRoute=route=>({search:tab,settings:settingsTab,history:historyTab,saved:savedTab,learn:learnTab})[route].onclick();
   const reports = new EventTarget(); // Wait for a real route transition after a DOM click, not a timer.
   entry.dataset = new Proxy({}, {set(obj, k, v) {
     obj[k] = v; if (k === 'nativeArticle') reports.dispatchEvent(new Event(v)); return true;
@@ -120,7 +121,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
       try {
         let value;
         switch (type) {
-          case 'state': assert.notEqual(storedState,undefined,'Unexpected startup read');value=storedState;break;
+          case 'state': assert.notEqual(storedState,undefined,'Unexpected startup read');value=storedState;if(holdState)await holdState();break;
           case 'search': {
             const hits = search(collections(members), args.query);
             value = args.includeCollectionState === true ? {hits, hasDictionaries: members.length > 0} : hits;
@@ -192,7 +193,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
       },
     }, __WIKIDICT_START_DOCK__(_host,_page,navigate) {
       // This fixture exercises the article owner; its dock boundary only forwards requests.
-      requestSearch=()=>navigate('search');
+      requestSearch=()=>navigate('search');requestRoute=route=>navigate(route);
       return {select() {}};
     }, __WIKIDICT_NATIVE_MODE__: true, __WIKIDICT_NATIVE_ARTICLE__: createArticleRoute(() => load(wasm))} : {}),
   };
@@ -219,7 +220,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
       assert.equal(rows.length,1);await rows[0].onclick();
     }else await control(panel, 'Open ' + title).onclick();
   }
-  return {ready, document, openHit, requestSearch:()=>requestSearch(), requestSettings:()=>settingsTab.onclick(), requestLearn:()=>learnTab.onclick(), panel,
+  return {ready, document, openHit, requestRoute:route=>requestRoute(route), requestSearch:()=>requestSearch(), requestSettings:()=>settingsTab.onclick(), requestLearn:()=>learnTab.onclick(), panel,
     requestWordList(which) {
       assert.equal(native,false); assert.ok(['history','saved'].includes(which));
       return (which==='history'?historyTab:savedTab).onclick();
@@ -1492,3 +1493,65 @@ bounded('saved catalogue write admission: duplicate queues no save while a disti
   await h.openHit();assert.equal(h.deferredTimers,0);
   assert.deepEqual([...h.requests.findLast(r=>r.type==='saveState').args.sources],[raw,next]);
 });
+
+
+function startupState(){
+  const hit=search(collections(dictionaries),origin).find(hit=>hit.title===origin);assert.ok(hit);
+  return {sources:[savedCatalogue],settings:{historyLimit:20,quizLength:17},saved:[hit],history:[],scores:{[key(hit)]:{right:3,wrong:4}}};
+}
+async function refuseUninitializedActions(h,message){
+  const before=h.requests.length;
+  await h.requestRoute('search');
+  // If the bug admits a real Search, follow its ordinary hit. This exposes
+  // an actual app save of defaults, not a fabricated saveState invocation.
+  if(h.panel.querySelector('h1')?.textContent==='Find a word')await h.openHit();
+  for(const route of ['settings','history','saved','learn'])await h.requestRoute(route);
+  assert.equal(h.requests.filter(r=>r.type==='saveState').length,0,'uninitialized app wrote stored data');
+  assert.equal(h.requests.length,before,'blocked dock action issued work');
+  assert.equal(h.panel.children.length,0,'startup published an actionable view');
+  assert.equal(h.status.textContent,message);
+}
+async function assertLoadedState(h,stored){
+  await h.openHit();const saved=h.requests.findLast(r=>r.type==='saveState')?.args;assert.ok(saved);
+  assert.deepEqual([...saved.sources],stored.sources);assert.equal(saved.settings.quizLength,17);
+  assert.equal(saved.saved.length,1);assert.equal(key(saved.saved[0]),key(stored.saved[0]));
+  assert.deepEqual(saved.scores,stored.scores);assert.equal(h.status.textContent,'');
+}
+for(const native of [false,true]){
+  const mode=native?'native port':'legacy';
+  bounded('startup admission: '+mode+' refuses actions until the saved-state receipt is adopted',async()=>{
+    const entered=latch(),release=latch(),stored=startupState();
+    const h=harness({native,storedState:stored,holdState:()=>{entered.resolve();return release.promise;}});await entered.promise;
+    try{
+      await refuseUninitializedActions(h,'Loading saved state…');
+      assert.deepEqual(h.requests.map(r=>r.type),['state']);
+      release.resolve();await h.ready;await assertLoadedState(h,stored);
+      assert.equal(h.requests.filter(r=>r.type==='state').length,1);
+    }finally{release.resolve();await h.ready;}
+  });
+  bounded('startup admission: '+mode+' refuses actions after a rejected saved-state read without replay',async()=>{
+    const stored=startupState(),failure='controlled saved-state read failure';
+    const h=harness({native,storedState:stored,holdState:()=>{throw Error(failure);}});await h.ready;
+    await refuseUninitializedActions(h,'Startup failed. Reload before making changes. '+failure);
+    assert.deepEqual(h.requests.map(r=>r.type),['state']);
+    // Separate newly created app instance models explicit reload, not retry
+    // or mutation replay on the failed connection.
+    const fresh=harness({native,storedState:stored});await fresh.ready;await assertLoadedState(fresh,stored);
+    assert.equal(h.requests.length,1);
+  });
+  bounded('startup admission: '+mode+' waits for the initial dictionary list before publishing views',async()=>{
+    const entered=latch(),release=latch(),stored=startupState();let lists=0;
+    const h=harness({native,storedState:stored,holdList:()=>{if(++lists===1){entered.resolve();return release.promise;}}});await entered.promise;
+    try{
+      await refuseUninitializedActions(h,'Loading dictionaries…');assert.deepEqual(h.requests.map(r=>r.type),['state','list']);
+      release.resolve();await h.ready;await assertLoadedState(h,stored);assert.equal(lists,1);
+    }finally{release.resolve();await h.ready;}
+  });
+  bounded('startup admission: '+mode+' preserves loaded state when the initial list fails',async()=>{
+    const stored=startupState(),failure='controlled initial-list failure';
+    const h=harness({native,storedState:stored,holdList:()=>{throw Error(failure);}});await h.ready;
+    await refuseUninitializedActions(h,'Startup failed. Reload before making changes. '+failure);
+    assert.deepEqual(h.requests.map(r=>r.type),['state','list']);
+    assert.deepEqual(stored.sources,[savedCatalogue]);assert.equal(stored.settings.quizLength,17);
+  });
+}

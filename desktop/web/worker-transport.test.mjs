@@ -9,8 +9,8 @@ function slice(start,end){
   assert.ok(a>=0&&a===app.lastIndexOf(start)&&b>a);
   return app.slice(a,b);
 }
-const source=slice('const $=','const defaults=')+slice('const status=','let readingTrail=');
-const boot=app.lastIndexOf("try{const stored=await call('state')");
+const source=slice('const $=','const node=')+slice('const status=','let readingTrail=')+slice('async function initialize(){','\nawait initialize();');
+const boot=app.lastIndexOf("\nawait initialize();");
 assert.ok(boot>0);
 const startup=app.slice(boot);
 const failure='Reader connection failed. Pending changes may have completed; reload before trying again.';
@@ -40,6 +40,7 @@ function fixture({constructError}={}){
   return {...api,sent,statuses,
     startup:()=>vm.runInContext('(async()=>{'+startup+'})()',context,{timeout:1000}),
     get constructed(){return constructed;},get terminated(){return terminated;},
+    get startupBlocked(){return vm.runInContext('startupBlocked',context,{timeout:1000});},
     reply(data){instance.onmessage({data});},
     fail(kind='error'){instance?.['on'+kind]?.({message:'controlled worker failure'});}
   };
@@ -120,6 +121,7 @@ test('constructor refusal reaches ordinary startup error handling without a seco
   const cause=new Error('controlled Worker construction refusal');let f;
   assert.doesNotThrow(()=>{f=fixture({constructError:cause});},'transport setup must retain the constructor failure');
   const read=observe(f.startup());await read.done;
-  assert.deepEqual(f.statuses,[[cause.message,true]]);assert.equal(f.pending.size,0);
+  assert.deepEqual(f.statuses,[['Loading saved state…',false],['Startup failed. Reload before making changes. '+cause.message,true]]);
+  assert.equal(f.startupBlocked,true);assert.equal(f.pending.size,0);
   assert.equal(f.sent.length,0);assert.equal(f.constructed,1);assert.equal(f.terminated,0);
 });
