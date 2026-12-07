@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
-import {mediaView,loadInlineImage,audioControlView} from './media.js';
+import {mediaView,loadInlineImage,audioControlView,trimMedia} from './media.js';
 
 // Callback/ownership controls only: no browser, network, media decoding or cache.
 // The one-byte bodies are modeled transport operands, not dictionary/media fixtures.
 const canonical=JSON.parse(readFileSync(new URL('./testdata/media-source/sd-imageinfo.json',import.meta.url),'utf8'));
-function harness() {
+function harness({cache}={}) {
  const observers=[],fetches=[],created=[],revoked=[],elements=[],gates=new Map(),metadataGates=new Map();let cacheWait;
  class Element {
   constructor(tag){this.tagName=tag;this.children=[];this.events=new Map();this.textContent='';this.open=false;this.pauses=0;this.style={display:'inline',cssText:''};this.dataset={};this.attributes={};}
@@ -42,7 +42,7 @@ function harness() {
  const originalCreate=URL.createObjectURL,originalRevoke=URL.revokeObjectURL;
  Object.assign(globalThis,{
   document:{body,createElement:tag=>{const el=new Element(tag);elements.push(el);return el;}},MutationObserver:Observer,
-  caches:{async open(){return {async match(){if(cacheWait){cacheWait.started.resolve();await cacheWait.reply.promise;}return undefined;}};}},
+  caches:{async open(){if(cache)return cache;return {async match(){if(cacheWait){cacheWait.started.resolve();await cacheWait.reply.promise;}return undefined;}};}},
   async fetch(url,options={}){
    const signal=options.signal;signal?.throwIfAborted();fetches.push(url);const u=new URL(url);
    if(u.pathname==='/w/api.php'){
@@ -59,9 +59,9 @@ function harness() {
  URL.createObjectURL=blob=>{assert.ok(blob instanceof Blob);const url='blob:model-'+created.length;created.push(url);return url;};
  URL.revokeObjectURL=url=>revoked.push(url);
  function transport(file){const gate={started:Promise.withResolvers(),reply:Promise.withResolvers(),begun:false,aborts:0};gates.set(file,gate);return gate;}
- function media(file,kind='audio',allowed=true,shared=false){
+ function media(file,kind='audio',allowed=true,shared=false,cacheMb=0){
   const {started,reply}=gates.get(file)??transport(file);
-  const root=mediaView({file,kind},{allowAudio:allowed,allowImages:allowed,mediaCacheMb:0},shared?'sdwiktionary':'enwiktionary',shared);body.append(root);
+  const root=mediaView({file,kind},{allowAudio:allowed,allowImages:allowed,mediaCacheMb:cacheMb},shared?'sdwiktionary':'enwiktionary',shared);body.append(root);
   return {root,started:started.promise,reply,async load(){root.open=true;return root.emit('toggle');}};
  }
  function inline({attach=true,allowed=true}={}){
@@ -347,4 +347,80 @@ test('audio recovery: a current failure allows one explicit retry on a fresh req
   assert.equal(current.root.dataset.mediaState,'playing');assert.equal(current.element.plays,1);assert.equal(h.fetches.length,4);assert.equal(h.created.length,1);
   current.root.remove();h.notify();assert.deepEqual(h.revoked,h.created);
  }finally{current.reply.resolve();next?.reply.resolve();await loading;await h.close();}
+});
+
+// Model Cache API snapshots and response sizes only, never user cache/storage.
+function trimCache(rows, {holdSnapshot=false, fail}={}) {
+ const entries=new Map(rows),calls=[],started=Promise.withResolvers(),release=Promise.withResolvers();let snapshots=0;
+ const original=Object.getOwnPropertyDescriptor(globalThis,'caches');
+ function step(op,key){calls.push([op,...(key===undefined?[]:[key])]);if(fail?.op===op)throw fail.error;}
+ const cache={
+  async keys(){step('keys');const keys=[...entries.keys()];if(holdSnapshot&&++snapshots===1){started.resolve();await release.promise;}return keys;},
+  async match(key){step('match',key);if(!entries.has(key))return;const size=entries.get(key);return {async blob(){step('blob',key);return {size};}};},
+  async delete(key){step('delete',key);return entries.delete(key);},
+ };
+ globalThis.caches={async open(name){assert.equal(name,'wikidict-media-v1');step('open');return cache;}};
+ return {entries,calls,started:started.promise,release:()=>release.resolve(),close(){if(original)Object.defineProperty(globalThis,'caches',original);else delete globalThis.caches;}};
+}
+
+for(const secondBudget of [0,2])test('cache trim: overlapping snapshots tolerate removal at budget '+secondBudget,{timeout:1500},async()=>{
+ const h=trimCache([['old',3],['middle',1],['new',2]],{holdSnapshot:true});let first;
+ try{
+  first=trimMedia(2/1048576);const outcome=first.then(()=>null,error=>error);
+  await h.started;await trimMedia(secondBudget/1048576);
+  const deletions=h.calls.filter(([op])=>op==='delete').length;
+  h.release();assert.equal(await outcome,null,'a stale cache-key snapshot is not a storage failure');
+  assert.deepEqual([...h.entries],secondBudget===0?[]:[['new',2]]);
+  assert.equal(h.calls.filter(([op])=>op==='delete').length,deletions,'missing entries must not be deleted or counted twice');
+ }finally{h.release();await first?.catch(()=>{});h.close();}
+});
+
+test('cache trim: an absent middle key does not hide an older over-budget entry',{timeout:1500},async()=>{
+ const h=trimCache([['old',3],['middle',1],['new',2]],{holdSnapshot:true});let trimming;
+ try{
+  trimming=trimMedia(2/1048576);const outcome=trimming.then(()=>null,error=>error);await h.started;
+  h.entries.delete('middle');h.release();assert.equal(await outcome,null);
+  assert.deepEqual([...h.entries],[['new',2]]);
+  assert.deepEqual(h.calls.filter(([op])=>op==='match'||op==='delete'),[['match','new'],['match','middle'],['match','old'],['delete','old']]);
+ }finally{h.release();await trimming?.catch(()=>{});h.close();}
+});
+
+for(const [budget,remaining] of [[0,[]],[2,[['new',2]]],[3,[['middle',1],['new',2]]],[6,[['old',3],['middle',1],['new',2]]]])test('cache trim: keeps the newest prefix within '+budget+' bytes',{timeout:1500},async()=>{
+ const h=trimCache([['old',3],['middle',1],['new',2]]);
+ try{await trimMedia(budget/1048576);assert.deepEqual([...h.entries],remaining);assert.deepEqual(h.calls.filter(([op])=>op==='match').map(([,key])=>key),['new','middle','old']);}
+ finally{h.close();}
+});
+
+test('cache trim: empty snapshots need no match or mutation',{timeout:1500},async()=>{
+ const h=trimCache([]);try{await trimMedia(0);assert.deepEqual(h.calls,[['open'],['keys']]);}finally{h.close();}
+});
+
+for(const op of ['open','keys','match','blob','delete'])test('cache trim: genuine '+op+' rejection remains an error',{timeout:1500},async()=>{
+ const error=Error('controlled cache '+op+' failure'),h=trimCache([['old',3],['new',2]],{fail:{op,error}});
+ try{await assert.rejects(trimMedia(0),e=>e===error);assert.equal(h.calls.at(-1)[0],op);assert.deepEqual([...h.entries],[['old',3],['new',2]]);}
+ finally{h.close();}
+});
+
+
+for(const kind of ['image','audio'])for(const failure of [false,true])test('cache acquisition: '+kind+' preserves '+(failure?'genuine storage failure':'owned response after concurrent eviction'),{timeout:1500},async()=>{
+ const entries=new Map(),started=Promise.withResolvers(),release=Promise.withResolvers();let snapshots=0;
+ const cache={
+  async keys(){const keys=[...entries.keys()];if(++snapshots===1){started.resolve();await release.promise;}return keys;},
+  async match(key){if(failure&&snapshots===2&&!entries.size)throw Error('controlled cache read failed');return entries.get(key)?.clone();},
+  async put(key,response){entries.set(key,response);},async delete(key){return entries.delete(key);},
+ };
+ const h=harness({cache}),m=h.media('cache.'+kind,kind,true,false,1);let loading;
+ try{
+  loading=m.load();await m.started;m.reply.resolve();await started.promise;
+  assert.equal(entries.size,1);await trimMedia(0);assert.equal(entries.size,0);
+  release.resolve();await loading;
+  if(failure){assert.deepEqual(h.created,[]);assert.equal(m.root.children.find(n=>n.tagName==='small').textContent,'controlled cache read failed');}
+  else{
+   assert.equal(h.created.length,1);const rendered=m.root.children.find(n=>n.tagName===(kind==='image'?'img':'audio'));
+   assert.ok(rendered);assert.equal(rendered.src,h.created[0]);assert.equal(rendered.isConnected,true);
+   assert.equal(m.root.children.some(n=>n.tagName==='small'),false);
+  }
+  assert.equal(h.fetches.length,2,'cache recovery must not refetch metadata or bytes');
+  m.root.remove();h.notify();assert.deepEqual(h.revoked,h.created);assert.equal(h.observers.filter(o=>o.active).length,0);
+ }finally{release.resolve();m.reply.resolve();await loading;await h.close();}
 });

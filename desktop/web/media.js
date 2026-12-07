@@ -7,7 +7,7 @@ const mediaWaiters=[];
 const inlineResources=new Map();
 function checkMediaActive(signal){if(signal.aborted)throw new DOMException('Media loading stopped','AbortError');}
 const releaseMedia=()=>{const next=mediaWaiters.shift();if(next)next();else activeMedia--;};
-export async function trimMedia(mb){const cache=await caches.open(CACHE),keys=await cache.keys();let total=0;for(let i=keys.length-1;i>=0;i--){const r=await cache.match(keys[i]);total+=(await r.blob()).size;if(total>mb*1024*1024)await cache.delete(keys[i]);}}
+export async function trimMedia(mb){const cache=await caches.open(CACHE),keys=await cache.keys();let total=0;for(let i=keys.length-1;i>=0;i--){const r=await cache.match(keys[i]);if(r===undefined)continue;total+=(await r.blob()).size;if(total>mb*1024*1024)await cache.delete(keys[i]);}}
 export async function clearMedia(){await caches.delete(CACHE);}
 export function mediaView(media,settings,sourceEdition,canonicalIdentity=false){
  const root=document.createElement('details'),summary=document.createElement('summary');
