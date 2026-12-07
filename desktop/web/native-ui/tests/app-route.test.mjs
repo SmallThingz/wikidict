@@ -103,7 +103,7 @@ function click(host, kind, target, fragment, leaf = host.firstChild) {
   return event.defaultPrevented;
 }
 
-function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead, clearCachedMedia, holdSave, dictionaryInputs=dictionaries, holdExact, beforeRemove, holdList, storedState, holdState, systemDark=false, searchBinder, wordLists, settings, trimCachedMedia, figureDOM=false} = {}) {
+function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead, clearCachedMedia, holdSave, dictionaryInputs=dictionaries, holdExact, beforeRemove, holdList, storedState, holdState, systemDark=false, searchBinder, wordLists, settings, trimCachedMedia, figureDOM=false, focusPort, scrollPort, onFrame} = {}) {
   const requests = [], replies = [], legacy = [], attempts = [], handles = [], opened = [], linkActions = [], importActions = [];
   const inlineImages=[];
   let resize, frame, searchBoundary;
@@ -113,12 +113,17 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
   const scheme=Object.assign(new EventTarget(),{matches:systemDark,media:'(prefers-color-scheme:dark)'});
   const mediaQueries=[],mediaListeners=[],themeWrites=[],addMediaListener=scheme.addEventListener.bind(scheme);
   scheme.addEventListener=(type,listener,options)=>{assert.equal(type,'change');mediaListeners.push(listener);addMediaListener(type,listener,options);};
-  const window = {addEventListener() {}, scrollTo() {}, scrollX: 0, scrollY: 0, open: (...args) => opened.push(args),
+  const window = {addEventListener() {}, scrollTo(...position) {scrollPort?.(...position);}, scrollX: 0, scrollY: 0, open: (...args) => opened.push(args),
     location: {origin: 'https://reader.example'}, HTMLElement: Element, getComputedStyle: () => ({visibility: 'visible'}),
-    requestAnimationFrame(cb) { frame = cb; return 1; }, cancelAnimationFrame() { frame = null; },
+    requestAnimationFrame(cb) { frame = cb; onFrame?.(); return 1; }, cancelAnimationFrame() { frame = null; },
     ResizeObserver: class { constructor(cb) { resize = cb; } observe() {} disconnect() {} }};
   const document = {defaultView: window, createElement(tag) {
     const el=new Element(tag,document);
+    if(focusPort){
+      el.focus=options=>focusPort(el,options);
+      // These Back controls need the raw href attribute that a browser reflects.
+      Object.defineProperty(el,'href',{get:()=>el.getAttribute('href'),set:value=>el.setAttribute('href',value)});
+    }
     if(figureDOM)el.getBoundingClientRect=()=>({left:0,top:0,width:el.clientWidth,height:el.clientHeight,right:el.clientWidth,bottom:el.clientHeight});
     return el;
   },
@@ -186,6 +191,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     handles.push(handle); return handle;
   }};
   const runtime={document, window, Worker, URL, File, Blob, fetch:fetchSource,
+    requestAnimationFrame:callback=>window.requestAnimationFrame(callback),
     matchMedia:query=>{assert.equal(query,scheme.media);mediaQueries.push(query);return scheme;},
     mediaView(media,settings,...rest){assert.equal(settings[media.kind==='image'?'allowImages':'allowAudio'],false,'Only original disabled-media fixture path admitted');return mediaView(media,settings,...rest);},
     loadInlineImage(el,image,settings,edition,occurrence){
@@ -2106,4 +2112,71 @@ for(const spec of originalGermanFigures)bounded('original German figure route: '
  }finally{
   await Promise.resolve();for(const [name,descriptor] of globals)if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];
  }
+});
+
+
+let backFixture;
+async function linkedBackFixtures(){
+ return backFixture??=(async()=>{
+  const ordinary=await linkedEnglish();
+  const raw=await readFile(new URL('../../../tests/fixtures/alias-cases/aliases.wikblb',import.meta.url));
+  assert.equal(raw.length,916);assert.equal(createHash('sha256').update(raw).digest('hex'),'6a612c395d676f87e66a3f7bfe1f71156f081cef4440607e9add1a875a9af6f6');
+  const source=new RawSource(new Blob([raw])),index=await buildIndex(source);assert.equal(index.metadata.kind,'alias');assert.equal(index.rows.length,6);
+  // Original generated fixtures, unchanged bytes, modeled same-edition acquisition names/local IDs.
+  return [{...ordinary,id:'back-english',name:'enwiktionary-20261001-'+ordinary.name},
+   {id:'back-aliases',name:'enwiktionary-20261001-aliases.wikblb',source,...index}];
+ })();
+}
+function backCatLink(h){
+ const links=h.entry.querySelectorAll('a').filter(link=>link.href==='#cat');assert.equal(links.length,1);
+ assert.equal(links[0].textContent,'cat');return links[0];
+}
+function followBackCat(h,link){
+ const before=h.linkActions.length,event=new Event('click',{cancelable:true});link.dispatchEvent(event);
+ assert.equal(event.defaultPrevented,true);assert.equal(h.linkActions.length,before+1);return h.linkActions.at(-1);
+}
+for(const focusTarget of ['link','entry'])for(const destination of ['stay','search','cat','same'])bounded('Back focus owner: '+focusTarget+' restoration '+destination,async()=>{
+ const members=await linkedBackFixtures(),frameReady=latch(),scrolls=[],focuses=[];
+ let armed=false,turns=0,replacement;
+ const h=harness({native:false,dictionaryInputs:members,onFrame:()=>frameReady.resolve(),
+  scrollPort(x,y){scrolls.push([x,y]);const win=h.document.defaultView;win.scrollX=x;win.scrollY=y;},
+  focusPort(el,options){
+   h.document.activeElement=el;focuses.push({el,options});
+   if(!armed)return;armed=false;turns++;
+   assert.equal(el,focusTarget==='link'?backCatLink(h):h.entry);
+   if(destination==='search')replacement=h.requestSearch();
+   if(destination==='cat')replacement=followBackCat(h,backCatLink(h));
+   if(destination==='same')replacement=h.openHit('Loop A');
+  },
+ });
+ await h.openHit('Loop A');assert.equal(h.entry.querySelector('h1').textContent,'Loop B');
+ const first=h.replies[0];assert.deepEqual([first.redirect.source_title,first.redirect.target_title,first.redirect.followed],['Loop A','Loop B',true]);
+ const selected=h.requests.findLast(r=>r.type==='read').args;assert.deepEqual([selected.dictionary,selected.context,selected.raw_key,selected.title],['back-aliases','back-english','1\tLoop A','Loop A']);
+ const link=backCatLink(h);(focusTarget==='link'?link:h.entry).focus();
+ h.document.defaultView.scrollX=4;h.document.defaultView.scrollY=237;
+ await followBackCat(h,link);assert.equal(h.entry.querySelector('h1').textContent,'cat');
+ const writes=h.requests.filter(r=>r.type==='saveState').length;
+ const pending=control(h.entry,'Back').onclick();await frameReady.promise;
+ try{
+  assert.deepEqual(h.requests.filter(r=>r.type==='read').map(r=>r.args.raw_key),['1\tLoop A','cat','1\tLoop A']);
+  assert.equal(h.requests.filter(r=>r.type==='saveState').length,writes,'Back does not insert History');
+  assert.equal(h.entry.querySelector('h1').textContent,'Loop B');
+  assert.equal(h.status.textContent,'');assert.equal(link.isConnected,false);
+  const restored=h.legacy.at(-1);
+  scrolls.length=0;focuses.length=0;armed=true;h.paint();await pending;await replacement;
+  assert.equal(turns,1);assert.equal(focuses[0].options.preventScroll,true);
+  if(destination==='stay'){
+   assert.deepEqual(scrolls,[[4,237]]);assert.equal(h.entry.querySelector('h1').textContent,'Loop B');
+   assert.equal(h.document.activeElement,focusTarget==='link'?backCatLink(h):h.entry);
+  }else{
+   assert.deepEqual(scrolls,destination==='same'?[[0,0],[0,0]]:[[0,0]],'A retired restoration cannot scroll the replacement view');
+   if(destination==='search'){const input=control(h.panel,'Find a word');assert.equal(h.document.activeElement,input);assert.equal(h.entry.children.length,0);}
+   else if(destination==='cat')assert.equal(h.entry.querySelector('h1').textContent,'cat');
+   else{
+    assert.equal(h.entry.querySelector('h1').textContent,'Loop B');assert.notEqual(h.legacy.at(-1),restored);
+    assert.deepEqual(h.requests.filter(r=>r.type==='read').map(r=>r.args.raw_key),['1\tLoop A','cat','1\tLoop A','1\tLoop A']);
+   }
+  }
+  assert.equal(h.status.textContent,'');
+ }finally{armed=false;h.paint();await pending;await replacement;}
 });

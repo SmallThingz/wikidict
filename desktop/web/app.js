@@ -39,12 +39,14 @@ function readingPosition(){
   scroll:[window.scrollX,window.scrollY],link:index<0?null:{index,href:links[index].getAttribute('href')}};
 }
 function restoreReadingPosition(previous){
+ const version=renderVersion;
  const details=[...entryView.querySelectorAll('details')];
  if(details.length===previous.details.length)details.forEach((el,i)=>{el.open=previous.details[i];});
  const link=previous.link&&entryView.querySelectorAll('a')[previous.link.index];
  if(link&&link.getAttribute('href')===previous.link.href)link.focus({preventScroll:true});
  else entryView.focus({preventScroll:true});
- window.scrollTo(previous.scroll[0],previous.scroll[1]);
+ // Restoring focus can synchronously navigate or start another read.
+ if(page==='reading'&&renderVersion===version)window.scrollTo(previous.scroll[0],previous.scroll[1]);
 }
 async function back(){const previous=readingTrail.at(-1);if(previous)await open(previous.hit,undefined,{restore:previous});}
 let saveTimer;function flushSave(){clearTimeout(saveTimer);saveTimer=null;return call('saveState',state);}
