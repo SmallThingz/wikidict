@@ -226,3 +226,49 @@ fn missing_edition_is_an_error_not_an_empty_search() {
     assert!(!w.app.state().borrow().can_edit_query());
     w.host.button("Retry");
 }
+
+// Independent ordinary-edition ownership control. Each publication wait in this
+// case has a deadline; the real worker is gated by the existing wake handshake.
+#[test]
+fn lookup_owns_the_search_route_before_and_after_publication() {
+    let edition = Edition::pisany("edit-owner");
+    let mut w = Window::open(edition.0.clone());
+    let published = |w: &Window, phase: &str| w.wakes.as_ref().unwrap()
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap_or_else(|e| panic!("{phase}: {e}"));
+    let refuse = |w: &Window| {
+        let mut s = w.app.state().borrow_mut();
+        assert!(!s.can_edit_query());
+        assert!(s.set_query("late edit".into()).is_empty());
+        assert_eq!(s.query(), "pis");
+    };
+
+    let catalog = published(&w, "catalogue");
+    w.action(WORK_READY); drop(catalog);
+    let initial = published(&w, "initial page");
+    w.action(WORK_READY);
+    w.edit("pi"); w.edit("pis"); // queued Search can still be replaced
+    drop(initial);
+    let page = published(&w, "latest prefix");
+    w.action(WORK_READY); assert_eq!(w.app.state().borrow().query(), "pis");
+    let selected = w.host.button("pisany");
+    w.action(selected);
+    refuse(&w); // worker still held in the prefix wake: no lookup receipt yet
+    w.action(w.host.button("Back")); // genuinely cancel before work
+    assert!(w.app.state().borrow().can_edit_query());
+    let current = w.host.button("pisany"); assert_ne!(current, selected);
+    w.action(selected); assert_eq!(w.host.button("pisany"), current);
+    w.action(current); refuse(&w);
+    drop(page);
+
+    let lookup = published(&w, "lookup");
+    refuse(&w); // same model operation with its real matching receipt now waiting
+    let back = w.host.button("Back");
+    w.action(back); drop(lookup); // receipt first: this Back must not pop the new article
+    assert!(w.host.text.iter().any(|s| s.contains("Basa Pol")));
+    assert!(!w.app.state().borrow().can_edit_query());
+    w.action(w.host.button("Back"));
+    assert!(w.app.state().borrow().can_edit_query());
+    assert_eq!(w.app.state().borrow().query(), "pis");
+    w.host.button("pisany");
+}
