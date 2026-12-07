@@ -781,7 +781,7 @@ function scrambledTitle(title){
 function matchesScramble(answer,title){
  return answer.trim().normalize('NFC').toLocaleLowerCase()===title.normalize('NFC').toLocaleLowerCase();
 }
-function nativeQuizOptions(pool,hit){
+function quizOptions(pool,hit){
  const visibleText=text=>text.normalize('NFC').replace(/\s+/gu,' ').trim();
  const option=hit=>{
   const detail=(hit.language||hit.kind||'')+sourceLabel(hit);
@@ -855,7 +855,7 @@ async function nativeChallenges(version,mode){
    const summary=quiz&&nextRound>=state.settings.quizLength;
    if(summary)view.showSummary(`${nextRight} / ${nextRound}`);
    else if(quiz){
-    const {options,questionDetail}=nativeQuizOptions(pool,hit);
+    const {options,questionDetail}=quizOptions(pool,hit);
     const hits=Object.freeze(options.map(option=>option.hit));
     question={hit,options:hits,detail:questionDetail,answered:false};
     view.showQuiz(`${nextRight} correct · ${nextRound} of ${state.settings.quizLength}`,clue(word),hits,options.map(option=>option.detail),questionDetail);
@@ -901,7 +901,22 @@ async function stockLearn(version){
    const again=choice('Again','Again',()=>advance(false)),gotIt=choice('Got it','Got it',()=>advance(true)),retry=choice('Retry','Retry next card',()=>advance());retry.hidden=true;
    updateCard();actions.append(again,gotIt,retry,choice('Read','Read',()=>open(hit)));area.append(card,actions);
   }
-  else if(game==='Quiz'){area.append(node('p',`${right} correct · ${round} of ${state.settings.quizLength}`),node('h2',clue(word)));const options=[hit,...pool.filter(x=>key(x)!==key(hit)).sort(()=>Math.random()-.5).slice(0,3)].sort(()=>Math.random()-.5);let answered=false;for(const option of options)area.append(choice(option.title,option.title,()=>{if(answered)return;answered=true;const ok=key(option)===key(hit);answer(ok);area.append(node('p',ok?'Correct.':'Answer: '+hit.title),choice('Next','Next',next));}));}
+  else if(game==='Quiz'){
+   const {options,questionDetail}=quizOptions(pool,hit);
+   area.append(node('p',`${right} correct · ${round} of ${state.settings.quizLength}`),node('h2',clue(word)));
+   if(questionDetail){const context=node('small',questionDetail,'challenge-question-detail');context.setAttribute('dir','auto');area.append(context);}
+   let answered=false;
+   for(const {hit:option,detail} of options){
+    const b=choice(option.title,option.title,()=>{
+     if(answered)return;answered=true;const ok=key(option)===key(hit);answer(ok);
+     const context=questionDetail?' ('+questionDetail+')':'';
+     area.append(node('p',ok?'Correct.':'Answer: '+hit.title+context),choice('Next','Next',next));
+    });
+    b.setAttribute('dir','auto');
+    if(detail){const context=node('small',detail,'challenge-option-detail');context.setAttribute('dir','auto');context.setAttribute('aria-hidden','true');b.setAttribute('aria-description',detail);b.append(context);}
+    area.append(b);
+   }
+  }
    else{if(typeof Intl.Segmenter!=='function'){area.append(node('p','Scramble is unavailable in this browser. Choose Quiz or Cards.'));return;}area.append(node('h2',scrambledTitle(word.title)),node('p',clue(word)));const input=node('input');input.setAttribute('aria-label','Your answer');let answered=false;area.append(input,choice('Check','Check',()=>{if(answered)return;answered=true;const ok=matchesScramble(input.value,word.title);answer(ok);area.append(node('p',ok?'Correct.':'Answer: '+word.title),choice('Next','Next',next));}));}
  }finally{loading=false;}};await next();}
 let nativeDock;

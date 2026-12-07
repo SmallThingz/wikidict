@@ -195,7 +195,7 @@ async function exercise(page, cdp, origin, run) {
     const {nodes} = await cdp.send('Accessibility.getFullAXTree');
     assert.deepEqual(nodes.filter(node => !node.ignored && node.role?.value === 'button' && node.name?.value === title)
       .map(node => node.description?.value).sort(), ['supplemental · en.wiktionary.org', 'supplemental · fr.wiktionary.org']);
-    assert.deepEqual((await options.locator('.challenge-option-detail').allTextContents()).sort(),
+    assert.deepEqual((await (native ? options : practice).locator('.challenge-option-detail').allTextContents()).sort(),
       ['supplemental · en.wiktionary.org', 'supplemental · fr.wiktionary.org']);
   }
   async function staleOptions(old) {
@@ -240,8 +240,8 @@ async function exercise(page, cdp, origin, run) {
     assert.ok(twinHits.some(saved => key(saved) === key(hit)), 'Quiz read a hit outside the real saved pool');
     if (previous) assert.notEqual(key(hit), previous, 'Avoid repeating the last exact hit');
     previous = key(hit);
+    await checkSources(hit);
     if (native) {
-      await checkSources(hit);
       if (retired) {
         assert.ok(await quizRoot.evaluate(el => el === document.querySelector('[data-native-challenges="quiz"]')));
         await staleOptions(retired);
@@ -250,17 +250,18 @@ async function exercise(page, cdp, origin, run) {
       if (turn === 0) assert.ok(!await optionList().first().evaluate(el => el === document.activeElement), 'Initial Quiz forced focus');
     }
     const chosenEdition = turn === 0 ? (hit.source_edition === 'enwiktionary' ? 'fr' : 'en') : hit.source_edition.slice(0, -10);
-    const choice = native ? await namedOption(chosenEdition) : optionList().first();
+    const choice = await namedOption(chosenEdition);
     if (native && turn === 0) retired = await choice.elementHandle();
     const before = await saves();
     await choice.press(turn === 0 ? 'Space' : 'Enter');
     await next.waitFor();
+    const expectedFeedback = turn === 0 ? 'Answer: ' + title + ' (' + detailFor(hit) + ')' : 'Correct.';
     const text = native ? await feedback.textContent() :
-      await practice.getByText(/^(Correct\.|Answer: Annexe:école)$/).textContent();
+      await practice.getByText(expectedFeedback, {exact: true}).textContent();
     const ok = text === 'Correct.';
-    assert.equal(text, ok ? 'Correct.' : 'Answer: ' + title + (native ? ' (' + detailFor(hit) + ')' : ''));
+    assert.equal(text, expectedFeedback);
+    assert.equal(ok, turn !== 0, 'Same-title other edition must be a wrong answer');
     if (native) {
-      assert.equal(ok, turn !== 0, 'Same-title other edition must be a wrong answer');
       assert.ok(await optionList().first().isDisabled() && await optionList().last().isDisabled());
       await focus(next);
     } else await choice.press('Enter'); // A second stock activation of this answered question is ignored.

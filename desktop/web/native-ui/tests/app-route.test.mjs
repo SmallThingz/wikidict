@@ -15,8 +15,6 @@ const bytes = await readFile(new URL('../../../tests/fixtures/supplemental.wikbl
 const source = new RawSource(new Blob([bytes]));
 const dict = {id: 'supplemental', name: 'supplemental.wikblb', ...await buildIndex(source)};
 const dictionaries = [dict];
-const views = collections(dictionaries);
-const read = hit => readEntry(dictionaries, hit, (_, row) => source.read(row.offset, row.length));
 
 // As in reading-back.test.mjs, evaluate app.js with controlled browser I/O.
 // Keep the route functions, worker message plumbing and dock handlers together;
@@ -82,10 +80,11 @@ function click(host, kind, target, fragment, leaf = host.firstChild) {
   return event.defaultPrevented;
 }
 
-function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead, clearCachedMedia, holdSave} = {}) {
+function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead, clearCachedMedia, holdSave, dictionaryInputs=dictionaries} = {}) {
   const requests = [], replies = [], legacy = [], attempts = [], handles = [], opened = [];
   let resize, frame, searchBoundary;
-  let members = dictionaries.slice(), timerId = 0;
+  let members = dictionaryInputs.slice(), timerId = 0;
+  const readMember=hit=>readEntry(members,hit,(_,row)=>source.read(row.offset,row.length));
   const timers = new Map(); // Deferred save timers, not real persistence or elapsed-time evidence.
   const window = {addEventListener() {}, scrollTo() {}, scrollX: 0, scrollY: 0, open: (...args) => opened.push(args),
     location: {origin: 'https://reader.example'}, HTMLElement: Element, getComputedStyle: () => ({visibility: 'visible'}),
@@ -117,8 +116,8 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
             await holdSearch?.(args, value); // Hold delivery, not collection evaluation.
             break;
           }
-          case 'exact': value = await readingLink(views, args, read); break;
-          case 'read': value = await read(args); replies.push(value); await holdRead?.(args, value); break;
+          case 'exact': value = await readingLink(collections(members), args, readMember); break;
+          case 'read': value = await readMember(args); replies.push(value); await holdRead?.(args, value); break;
           case 'saveState': value = true; await holdSave?.(args); break;
           case 'list': value = members.map(({id,name,metadata,rows}) => ({id,name,...metadata,count:rows.length,bytes:bytes.length})); break;
           case 'import':
@@ -181,9 +180,10 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     }, __WIKIDICT_NATIVE_MODE__: true, __WIKIDICT_NATIVE_ARTICLE__: createArticleRoute(() => load(wasm))} : {}),
   };
   script.runInNewContext(runtime);
-  async function openHit(title = origin) {
+  async function openHit(title = origin, edition) {
     await requestSearch();
     if (native) {
+      assert.equal(edition,undefined,'Edition selection is a legacy source-port control');
       const boundary = searchBoundary;
       boundary.hits = null; // Do not select from the initial empty-query response.
       await boundary.onQuery(title);
@@ -194,7 +194,10 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     }
     const input = control(panel, 'Find a word');
     input.value = title; await input.oninput();
-    await control(panel, 'Open ' + title).onclick();
+    if(edition){
+      const rows=panel.querySelectorAll('.word').filter(row=>row.getAttribute('aria-label')==='Open '+title&&row.textContent.includes(edition+'.wiktionary.org'));
+      assert.equal(rows.length,1);await rows[0].onclick();
+    }else await control(panel, 'Open ' + title).onclick();
   }
   return {document, openHit, requestSearch:()=>requestSearch(), requestSettings:()=>settingsTab.onclick(), requestLearn:()=>learnTab.onclick(), panel,
     requestWordList(which) {
@@ -996,3 +999,69 @@ for(const failure of [false,true]) {
     }finally{release.resolve();await accepted;}
   });
 }
+
+// Original production-challenges.browser recipe: identical authenticated
+// supplemental bytes under test-local en/fr names. No real installation/UUID.
+function quizTwins() {
+  return ['en','fr'].map(edition=>({...dict,id:'quiz-'+edition,name:edition+'wiktionary-20250101-supplemental.wikblb'}));
+}
+const quizDetail=hit=>'supplemental · '+hit.source_edition.slice(0,-10)+'.wiktionary.org';
+async function savedQuiz(titles) {
+  const h=harness({native:false,dictionaryInputs:quizTwins()});
+  await h.requestSettings();await control(h.panel,'saved').onclick();
+  const saved=[];
+  for(const title of titles)for(const edition of ['en','fr']) {
+    await h.openHit(title,edition);saved.push(h.requests.findLast(r=>r.type==='read').args);
+    await control(h.entry,'Bookmark').onclick();
+  }
+  assert.equal(new Set(saved.map(key)).size,titles.length*2);
+  await h.requestLearn();await control(h.panel,'Quiz').onclick();
+  return {h,saved};
+}
+function quizChoices(h) {
+  return h.panel.querySelector('.practice').querySelectorAll('button').filter(b=>b.getAttribute('aria-label')!=='Next');
+}
+function inspectQuiz(h,saved) {
+  const hit=h.requests.findLast(r=>r.type==='read').args,choices=quizChoices(h);
+  assert.ok(saved.some(value=>key(value)===key(hit)),'question is an original saved hit');
+  assert.equal(choices.length,saved.length);
+  const actual=choices.map(b=>{
+    const detail=b.querySelector('.challenge-option-detail');assert.ok(detail,'visible option source');
+    assert.equal(detail.getAttribute('aria-hidden'),'true'); // Attribute contract, not computed AX/speech.
+    assert.equal(b.getAttribute('aria-description'),detail.textContent);
+    assert.equal(b.getAttribute('dir'),'auto');
+    return [b.getAttribute('aria-label'),detail.textContent];
+  }).sort();
+  assert.deepEqual(actual,saved.map(hit=>[hit.title,quizDetail(hit)]).sort());
+  const provenance=h.panel.querySelector('.challenge-question-detail');
+  assert.ok(provenance,'same-title question needs its own visible source');
+  assert.equal(provenance.textContent,quizDetail(hit));
+  return {hit,choices};
+}
+
+bounded('legacy quiz identity: original same-title twins are distinguishable and score exact hits once',async()=>{
+  const {h,saved}=await savedQuiz([origin]),expected=new Map();let retired,previous;
+  for(let turn=0;turn<2;turn++) {
+    const {hit,choices}=inspectQuiz(h,saved);
+    if(previous)assert.notEqual(key(hit),previous,'avoid repeating the exact previous hit');
+    if(retired){const before=h.requests.length;await retired.onclick();assert.equal(h.requests.length,before);assert.equal(h.panel.querySelectorAll('.challenge-question-detail').length,1);}
+    const correct=turn===1,chosen=choices.find(b=>(b.getAttribute('aria-description')===quizDetail(hit))===correct);
+    assert.ok(chosen);await chosen.onclick();await chosen.onclick();
+    const message=correct?'Correct.':'Answer: '+hit.title+' ('+quizDetail(hit)+')';
+    const paragraphs=h.panel.querySelector('.practice').querySelectorAll('p').filter(p=>p.textContent===message);
+    assert.equal(paragraphs.length,1,'feedback identifies the correct occurrence and publishes once');
+    expected.set(key(hit),{right:correct?1:0,wrong:correct?0:1});
+    previous=key(hit);retired=chosen;await control(h.panel,'Next').onclick();
+  }
+  await h.openHit(origin,'en');const scores=h.requests.findLast(r=>r.type==='saveState').args.scores;
+  assert.deepEqual(JSON.parse(JSON.stringify(scores)),Object.fromEntries(expected));
+});
+
+bounded('legacy quiz identity: four original saved occurrences keep literal titles and visible sources',async()=>{
+  const {h,saved}=await savedQuiz([origin,target]);const {hit,choices}=inspectQuiz(h,saved);
+  const correct=choices.filter(b=>b.getAttribute('aria-label')===hit.title&&b.getAttribute('aria-description')===quizDetail(hit));
+  assert.equal(correct.length,1);await correct[0].onclick();
+  assert.equal(h.panel.querySelector('.practice').querySelectorAll('p').filter(p=>p.textContent==='Correct.').length,1);
+  await h.openHit(origin,'en');const scores=h.requests.findLast(r=>r.type==='saveState').args.scores;
+  assert.deepEqual(JSON.parse(JSON.stringify(scores)),{[key(hit)]:{right:1,wrong:0}});
+});
