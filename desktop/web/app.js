@@ -167,13 +167,13 @@ function renderWord(){
  bookmark.setAttribute('aria-pressed',String(saved));
  if(readingTrail.length)actions.append(button('←','Back',back));
  actions.append(button('◖','Pronounce word offline',speak),bookmark);
+ const entry=current,hit=currentHit;
+ const owns=()=>page==='reading'&&current===entry&&currentHit===hit&&entryView.contains(actions);
+ for(const b of actions.children){
+  const click=b.onclick;
+  b.onclick=event=>{if(owns())return click.call(b,event);};
+ }
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__){
-  const entry=current,hit=currentHit;
-  const owns=()=>page==='reading'&&current===entry&&currentHit===hit&&entryView.contains(actions);
-  for(const b of actions.children){
-   const click=b.onclick;
-   b.onclick=event=>{if(owns())return click.call(b,event);};
-  }
   return __WIKIDICT_NATIVE_ARTICLE__.mount({
    entryView,entry,actions,settings:state.settings,fragment:arguments[0]?.fragment,restore:arguments[0]?.restore,
    onInternal:(target,fragment)=>owns()&&performAction(()=>openLink(target,fragment)),
