@@ -889,3 +889,55 @@ bounded('legacy learn owner: current Cards failure retries once without rescorin
     assert.equal(Object.keys(scores).length,1);assert.equal(Object.values(scores)[0].right,1);assert.equal(Object.values(scores)[0].wrong,0);
   }finally{release.resolve();await pending;}
 });
+
+for(const mode of ['Quiz','Scramble'])for(const failure of [false,true]) {
+  bounded('legacy learn advance: '+mode+' admits one pending Next and recovers from '+(failure?'failure':'success'),async()=>{
+    const entered=latch(),release=latch();let hold=false,reads=0;
+    const h=harness({native:false,holdRead:async()=>{
+      if(!hold)return;
+      const first=++reads===1;entered.resolve();await release.promise;
+      if(first&&failure)throw Error('current challenge read failed');
+    }});
+    await practice(h,mode);await practiceAnswer(h,mode).onclick();
+    const old=control(h.panel,'Next');hold=true;
+    const submitted=h.requests.filter(r=>r.type==='read').length;
+    const pending=old.onclick();await entered.promise;const duplicate=old.onclick();
+    try{
+      assert.equal(h.requests.filter(r=>r.type==='read').length,submitted+1,'one mounted Next must not submit concurrent reads');
+      release.resolve();await Promise.all([pending,duplicate]);
+      if(failure){
+        assert.equal(control(h.panel,'Next'),old);assert.equal(h.status.textContent,'current challenge read failed');
+        await old.onclick();assert.equal(reads,2,'current failed Next can retry once');
+      }
+      assert.equal(old.isConnected,false);
+      assert.equal(h.status.textContent,'','accepted retry clears the current read error');
+      const before=reads;await practiceAnswer(h,mode).onclick();await control(h.panel,'Next').onclick();
+      assert.equal(reads,before+1,'new question still advances');
+      hold=false;await h.openHit();const scores=h.requests.findLast(r=>r.type==='saveState').args.scores;
+      assert.equal(Object.keys(scores).length,1);assert.equal(Object.values(scores)[0].right,2);assert.equal(Object.values(scores)[0].wrong,0);
+    }finally{release.resolve();await Promise.all([pending,duplicate]);}
+  });
+}
+
+for(const failure of [false,true]) {
+  bounded('legacy learn advance: a new mode stays live while old Next ends in '+(failure?'failure':'success'),async()=>{
+    const entered=latch(),release=latch();let hold=false,reads=0;
+    const h=harness({native:false,holdRead:async()=>{
+      if(!hold||++reads!==1)return;
+      entered.resolve();await release.promise;if(failure)throw Error('retired challenge read failed');
+    }});
+    await practice(h,'Quiz');await practiceAnswer(h,'Quiz').onclick();hold=true;
+    const pending=control(h.panel,'Next').onclick();await entered.promise;
+    try{
+      await control(h.panel,'Scramble').onclick();const input=control(h.panel,'Your answer');
+      assert.equal(reads,2,'busy old visit cannot block the new mode');
+      input.value=' \uFEFFunsubmitted ';release.resolve();await pending;
+      assert.equal(control(h.panel,'Your answer'),input);assert.equal(input.value,' \uFEFFunsubmitted ');
+      assert.equal(h.status.textContent,'');
+      await practiceAnswer(h,'Scramble').onclick();await control(h.panel,'Next').onclick();
+      assert.equal(reads,3);hold=false;await h.openHit();
+      const scores=h.requests.findLast(r=>r.type==='saveState').args.scores;
+      assert.equal(Object.keys(scores).length,1);assert.equal(Object.values(scores)[0].right,2);assert.equal(Object.values(scores)[0].wrong,0);
+    }finally{release.resolve();await pending;}
+  });
+}
