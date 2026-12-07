@@ -82,7 +82,7 @@ function click(host, kind, target, fragment, leaf = host.firstChild) {
   return event.defaultPrevented;
 }
 
-function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport} = {}) {
+function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead} = {}) {
   const requests = [], replies = [], legacy = [], attempts = [], handles = [], opened = [];
   let resize, frame, searchBoundary;
   let members = dictionaries.slice(), timerId = 0;
@@ -114,10 +114,11 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
           case 'search': {
             const hits = search(collections(members), args.query);
             value = args.includeCollectionState === true ? {hits, hasDictionaries: members.length > 0} : hits;
+            await holdSearch?.(args, value); // Hold delivery, not collection evaluation.
             break;
           }
           case 'exact': value = await readingLink(views, args, read); break;
-          case 'read': value = await read(args); replies.push(value); break;
+          case 'read': value = await read(args); replies.push(value); await holdRead?.(args, value); break;
           case 'saveState': value = true; break;
           case 'list': value = members.map(({id,name,metadata,rows}) => ({id,name,...metadata,count:rows.length,bytes:bytes.length})); break;
           case 'import':
@@ -508,3 +509,107 @@ bounded('legacy accepted catalogue import refreshes without replacing a later Se
     assert.equal(query.value,raw);assert.equal(h.status.textContent,status);
   } finally {release.resolve();await done;}
 });
+
+
+bounded('legacy search owner: retired input cannot replace a fresh raw query or issue work', async () => {
+  const h = harness({native:false});
+  await h.requestSearch();
+  const old = control(h.panel, 'Find a word'), input = old.oninput;
+  old.value = origin; await input();
+  await h.requestSearch();
+  const current = control(h.panel, 'Find a word'), raw = " \uFEFF's-Gravenhage ";
+  assert.notEqual(current, old); assert.equal(old.isConnected, false);
+  current.value = raw; await current.oninput();
+  assert.equal(h.requests.findLast(r => r.type === 'search').args.query, raw.slice(1, -1));
+  assert.equal(h.status.textContent, 'No matches.');
+  const before = h.requests.length, shown = h.panel.textContent;
+  old.value = target; await input();
+  assert.equal(h.requests.length, before, 'retired input must not post a search');
+  assert.equal(h.panel.textContent, shown); assert.equal(h.status.textContent, 'No matches.');
+  assert.equal(control(h.panel, 'Find a word'), current); assert.equal(current.value, raw);
+  current.value = origin; await current.oninput();
+  assert.equal(h.requests.length, before + 1);
+  await control(h.panel, 'Open ' + origin).onclick();
+  assert.equal(h.entry.querySelector('h1').textContent, origin);
+});
+
+bounded('legacy search owner: a replaced occurrence cannot open even on the same Search visit', async () => {
+  const h = harness({native:false}); await h.requestSearch();
+  const input = control(h.panel, 'Find a word');
+  input.value = origin; await input.oninput();
+  const old = control(h.panel, 'Open ' + origin);
+  // The new page has the SAME caption and record. Equality is not row ownership.
+  await input.oninput();
+  const current = control(h.panel, 'Open ' + origin);
+  assert.notEqual(old, current); assert.equal(old.isConnected, false);
+  const before = h.requests.length;
+  await old.onclick();
+  assert.equal(h.requests.length, before, 'retired result must not post a read or save');
+  assert.equal(control(h.panel, 'Find a word'), input); assert.equal(input.value, origin);
+  await current.onclick();
+  assert.deepEqual(h.requests.filter(r => r.type === 'read').map(r => r.args.title), [origin]);
+  assert.equal(h.entry.querySelector('h1').textContent, origin);
+});
+
+for (const reject of [false, true]) {
+  bounded('legacy search owner: late prior-visit ' + (reject ? 'failure' : 'success') + ' cannot announce on return', async () => {
+    const evaluated = latch(), release = latch(); let held = false;
+    const h = harness({native:false, holdSearch:async (args, value) => {
+      if (args.query !== origin || held) return;
+      held = true;
+      assert.equal(value.hits.some(hit => hit.title === origin), true);
+      evaluated.resolve(); await release.promise;
+      if (reject) throw Error('retired search failure');
+    }});
+    await h.requestSearch();
+    const old = control(h.panel, 'Find a word'); old.value = origin;
+    const pending = old.oninput(); await evaluated.promise;
+    try {
+      await h.requestSearch();
+      const current = control(h.panel, 'Find a word'), raw = " \uFEFFmissing ";
+      assert.notEqual(current, old); current.value = raw; await current.oninput();
+      const shown = h.panel.textContent, count = h.requests.length;
+      assert.equal(h.status.textContent, 'No matches.');
+      release.resolve(); await pending;
+      assert.equal(h.requests.length, count); assert.equal(h.panel.textContent, shown);
+      assert.equal(h.status.textContent, 'No matches.');
+      assert.equal(control(h.panel, 'Find a word'), current); assert.equal(current.value, raw);
+    } finally { release.resolve(); await pending; }
+  });
+}
+
+
+for (const retired of [true, false]) {
+  bounded('legacy search read owner: ' + (retired ? 'retired input cannot cancel the current read' : 'the live raw editor still cancels an obsolete read'), async () => {
+    const evaluated = latch(), release = latch();
+    const h = harness({native:false, holdRead:async (hit, entry) => {
+      assert.equal(hit.title, origin); assert.equal(entry.title, origin);
+      evaluated.resolve(); await release.promise;
+    }});
+    await h.requestSearch();
+    const old = control(h.panel, 'Find a word');
+    if (retired) await h.requestSearch();
+    const current = control(h.panel, 'Find a word');
+    current.value = origin; await current.oninput();
+    const opening = control(h.panel, 'Open ' + origin).onclick();
+    await evaluated.promise;
+    try {
+      const input = retired ? old : current, raw = " \uFEFFmissing ";
+      const before = h.requests.length;
+      input.value = raw; await input.oninput();
+      assert.equal(h.requests.length, before + (retired ? 0 : 1));
+      release.resolve(); await opening;
+      assert.deepEqual(h.requests.filter(r => r.type === 'read').map(r => r.args.title), [origin]);
+      if (retired) {
+        assert.equal(h.entry.querySelector('h1').textContent, origin);
+        assert.equal(h.legacy.length, 1);
+      } else {
+        assert.equal(control(h.panel, 'Find a word'), current);
+        assert.equal(current.value, raw); assert.equal(h.status.textContent, 'No matches.');
+        assert.equal(h.requests.findLast(r => r.type === 'search').args.query, raw.slice(1, -1));
+        assert.equal(h.legacy.length, 0); assert.equal(h.entry.children.length, 0);
+        assert.equal(h.requests.some(r => r.type === 'saveState'), false);
+      }
+    } finally { release.resolve(); await opening; }
+  });
+}
