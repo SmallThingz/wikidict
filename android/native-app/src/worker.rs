@@ -5,7 +5,7 @@ use std::{
     thread,
 };
 
-use crate::Source;
+use crate::{EditionCatalog, Source};
 use wikidict_native_reader::{Kind, Reader, SearchPage};
 use wikidict_native_ui::Article;
 #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
@@ -40,7 +40,7 @@ pub(crate) enum Answer {
     Installed(Inventory),
     #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
     Prepared { root: PathBuf, language: String },
-    Catalog(Vec<String>),
+    Catalog(EditionCatalog),
     Page(SearchPage),
     // Original lookup key for a return visit, resolved title for display.
     Entry(Option<(String, String, Article)>),
@@ -148,7 +148,10 @@ impl Worker {
                 #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
                 let mut replacement = None;
                 let reply = (|| match &source {
-                    Source::Edition(path) => open_or_retry(&mut session, || Session::open(path))?.run(job),
+                    Source::Edition(path) => {
+                        let active = open_or_retry(&mut session, || Session::open(path))?;
+                        match job { Job::Catalog => active.catalog(path), other => active.run(other) }
+                    }
                     #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
                     Source::Android { files_dir, cache_dir } => {
                         match job {
@@ -301,6 +304,29 @@ impl Session {
         Ok(session)
     }
 
+    fn catalog(&mut self, root: &Path) -> Reply {
+        let names = self.reader.languages().map_err(|e| format!("Read edition catalogue: {e}"))?;
+        if names.is_empty() {
+            // A missing neutral collection and a malformed one can both yield InvalidArgument.
+            // Inspect only the two exact member paths for absence; the Reader decides validity.
+            for name in ["aliases.wikblb", "aliases.wikblb.xz"] {
+                let path = root.join(name);
+                let meta = match std::fs::symlink_metadata(&path) {
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                    other => other.map_err(|e| format!("Inspect {name}: {e}"))?,
+                };
+                let ty = if meta.is_symlink() {
+                    std::fs::metadata(&path).map_err(|e| format!("Resolve {name}: {e}"))?.file_type()
+                } else { meta.file_type() };
+                if !ty.is_file() { return Err(format!("{name} is not a regular edition member")); }
+                self.reader.select("", Kind::Language).map_err(|e| format!("Select redirects: {e}"))?;
+                self.selected = Some(String::new());
+                return Ok(Answer::Catalog(EditionCatalog::Redirects));
+            }
+        }
+        Ok(Answer::Catalog(EditionCatalog::Headings(names)))
+    }
+
     fn select(&mut self, language: String) -> Result<(), String> {
         if self.selected.as_deref() != Some(language.as_str()) {
             #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
@@ -319,8 +345,7 @@ impl Session {
             #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
             Job::Installed | Job::Prepare(_) | Job::ReadLearning | Job::EditLearning(_) | Job::OpenSaved(_) =>
                 Err("This operation requires Android storage.".into()),
-            Job::Catalog => self.reader.languages().map(Answer::Catalog)
-                .map_err(|e| format!("Read edition catalogue: {e}")),
+            Job::Catalog => Err("A direct edition root is required for its catalogue.".into()),
             Job::Search { language, query, offset, limit } => {
                 self.select(language)?;
                 self.reader.search(&query, limit, offset).map(Answer::Page)
@@ -368,7 +393,7 @@ mod tests {
         for id in [1, 2] {
             assert!(worker.request(id, Job::Catalog));
             assert!(matches!(mailbox.next(), Some((Command::Request(n, Job::Catalog), _)) if n == id));
-            mailbox.publish_then_wake(id, Ok(Answer::Catalog(vec![])), &wake);
+            mailbox.publish_then_wake(id, Ok(Answer::Catalog(EditionCatalog::Headings(vec![]))), &wake);
             assert_eq!(calls.get(), id); // Exactly one attempt, including on false.
             assert!(worker.take(id + 1).is_none());
             assert!(matches!(worker.take(id), Some((n, Ok(Answer::Catalog(_)))) if n == id));
@@ -560,7 +585,7 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod linux_search_body {
-    use super::{Answer, Command, Job, Mailbox, Reply, SearchPage, Worker};
+    use super::{Answer, Command, EditionCatalog, Job, Mailbox, Reply, SearchPage, Worker};
     use crate::{FIRST_ITEM, Request, Route, WORK_READY, WikiDict, update, view};
     use native_ui::{app::{App, AppChanges, AppEvent, AppHost, Frame, WindowMetrics}, dsl::{Content, Node}};
 
@@ -615,13 +640,13 @@ mod linux_search_body {
         let mut s = WikiDict {
             worker: Some(Worker { mailbox: Default::default(), thread: None }), retired_reader: None,
             edition_dir: Some("unused".into()), installed_at: None, contexts: None,
-            metrics: WindowMetrics::new(0, 0), route: Route::Catalog, languages: vec![], catalog_at: 0,
+            metrics: WindowMetrics::new(0, 0), route: Route::Catalog, catalog: EditionCatalog::Headings(vec![]), catalog_at: 0,
             language: None, query: String::new(), page: None, previous_query: None, visit: None,
             history: vec![], pending: false, error: None, request: None, serial: 0, item_base: FIRST_ITEM,
         };
         update(&mut s, AppEvent::Opened(WindowMetrics::new(420, 800)));
         assert!(matches!(next(&s), Command::Request(_, Job::Catalog)));
-        post(&s, Ok(Answer::Catalog(vec!["Pol".into()])));
+        post(&s, Ok(Answer::Catalog(EditionCatalog::Headings(vec!["Pol".into()]))));
         ready(&mut s);
         take_search(&s, "", 0);
         post(&s, page(0, 0));
@@ -687,7 +712,7 @@ mod linux_search_body {
         assert!(!s.back().is_empty() && s.route == Route::Catalog);
         assert!(!s.begin(Request::Catalog).is_empty());
         assert!(matches!(next(&s), Command::Request(_, Job::Catalog)));
-        post(&s, Ok(Answer::Catalog(vec![])));
+        post(&s, Ok(Answer::Catalog(EditionCatalog::Headings(vec![]))));
         ready(&mut s);
         body_is(&s, "No dictionary languages available.");
     }
@@ -741,7 +766,7 @@ mod linux_search_body {
 
             assert!(!s.set_query("next".into()).is_empty());
             take_search(&s, "next", 0);
-            post(&s, Ok(Answer::Catalog(vec![]))); // Wrong response, not a valid empty page.
+            post(&s, Ok(Answer::Catalog(EditionCatalog::Headings(vec![])))); // Wrong response, not a valid empty page.
             ready(&mut s);
             assert!(s.request.is_none() && s.error.is_some());
             assert!(!s.can_edit_query() && s.set_query("not recovery".into()).is_empty());
@@ -764,5 +789,72 @@ mod linux_search_body {
         assert!(s.pending && matches!(s.request, Some(Request::Search(0))));
         assert!(s.page.as_ref().is_some_and(|p| p.offset == 0 && p.total_matches == 0));
         assert!(mailbox(&s).slots.lock().unwrap().queued.is_none());
+    }
+}
+
+// Private worker.rs appendix. No executor/Reader or file operation.
+#[cfg(all(test, target_os = "linux"))]
+mod direct_catalog_receipts {
+    use super::*;
+    use crate::{update, Request, Route, WikiDict, FIRST_ITEM, RETRY, WORK_READY};
+    use native_ui::app::{AppEvent, WindowMetrics};
+
+    #[test]
+    fn absent_failed_superseded_and_named_catalogs_do_not_mint_neutral_search() {
+        let m = Arc::<Mailbox>::default();
+        let mut s = WikiDict {
+            worker: Some(Worker { mailbox: m.clone(), thread: None }), retired_reader: None,
+            edition_dir: Some("parked-edition".into()), installed_at: None, contexts: None,
+            metrics: WindowMetrics::new(420,800), route: Route::Catalog,
+            catalog: EditionCatalog::Headings(Vec::new()), catalog_at: 0, language: None,
+            query: String::new(), page: None, previous_query: None, visit: None, history: Default::default(),
+            pending: false, error: None, request: None, serial: 0, item_base: FIRST_ITEM,
+        };
+        let catalog_job = |id| {
+            assert!(matches!(m.slots.lock().unwrap().queued.as_ref(), Some(Command::Request(n, Job::Catalog)) if *n == id));
+            assert!(matches!(m.next(), Some((Command::Request(n, Job::Catalog), _)) if n == id));
+        };
+        let ready = AppEvent::Action(WORK_READY);
+        assert!(!s.begin(Request::Catalog).is_empty());
+        catalog_job(s.serial);
+        assert!(m.publish(s.serial, Ok(Answer::Catalog(EditionCatalog::Redirects))));
+        assert!(!update(&mut s, ready).is_empty());
+        assert_eq!(s.catalog.row(0), Some(("Redirects", "")));
+        let old = s.item_id(0);
+
+        // Unread success for the first rediscovery must not win over a newer request.
+        assert!(!s.begin(Request::Catalog).is_empty());
+        assert_eq!(s.catalog.len(), 0);
+        catalog_job(s.serial);
+        assert!(m.publish(s.serial, Ok(Answer::Catalog(EditionCatalog::Redirects))));
+        assert!(!s.begin(Request::Catalog).is_empty());
+        assert!(update(&mut s, ready).is_empty() && s.pending);
+        catalog_job(s.serial); // drops the superseded publication
+        assert!(m.publish(s.serial, Err("Select redirects: invalid_argument".into())));
+        update(&mut s, ready);
+        assert_eq!(s.error.as_deref(), Some("Select redirects: invalid_argument"));
+        assert!(s.can_retry() && s.catalog.len() == 0 && s.language.is_none());
+        assert!(update(&mut s, AppEvent::Action(old)).is_empty());
+
+        assert!(!update(&mut s, AppEvent::Action(RETRY)).is_empty());
+        catalog_job(s.serial);
+        assert!(m.publish(s.serial, Ok(Answer::Catalog(EditionCatalog::Headings(vec![])))));
+        update(&mut s, ready);
+        assert!(s.error.is_none() && !s.pending && !s.can_retry());
+        assert!(s.visible_count() == 0 && s.language.is_none() && m.slots.lock().unwrap().queued.is_none());
+
+        // A literal heading can have precisely the neutral caption. Same ordinal, different authority.
+        assert!(!s.begin(Request::Catalog).is_empty());
+        catalog_job(s.serial);
+        assert!(m.publish(s.serial, Ok(Answer::Catalog(EditionCatalog::Headings(vec!["Redirects".into(),"Pol".into()])))));
+        update(&mut s, ready);
+        assert_eq!(s.catalog.row(0), Some(("Redirects", "Redirects")));
+        assert_eq!(s.catalog.row(1), Some(("Pol", "Pol")));
+        assert!(update(&mut s, AppEvent::Action(old)).is_empty() && !s.pending);
+        let current = s.item_id(0);
+        assert_ne!(old, current);
+        assert!(!update(&mut s, AppEvent::Action(current)).is_empty());
+        assert!(matches!(m.slots.lock().unwrap().queued.as_ref(), Some(Command::Request(n,
+            Job::Search { language, query, offset: 0, .. })) if *n == s.serial && language == "Redirects" && query.is_empty()));
     }
 }
