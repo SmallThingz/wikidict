@@ -10,7 +10,7 @@ const pin = bytes => ({bytes: bytes.length, sha256: hash(bytes)});
 const assets = ['index.html', 'app.js', 'import-worker.js', 'style.css', 'reader.ttf',
   'assets/phonos/volumeUp.svg', 'native-article/wikidict_web_native_ui.js',
   'native-article/wikidict_web_native_ui_bg.wasm'];
-const sources = ['app.js', 'import-worker.js'].map(name => new URL('../../' + name, import.meta.url).href);
+const sources = ['app.js', 'import-worker.js', 'media.js'].map(name => new URL('../../' + name, import.meta.url).href);
 const bounded = (name, fn) => test(name, {timeout: 1000}, fn);
 
 // Every path and byte below is an in-memory model. No actual package, fixture,
@@ -19,9 +19,9 @@ function fixture() {
   const roots = {stock: '/modeled/stock', native: '/modeled/native'};
   const files = new Map(), reads = [], returned = [], resolved = [];
   const manifest = '/modeled/packages.json', record = {compiled: 'not-current-Rust-evidence', roles: {}};
-  const entrypoints = {};
-  for (const [i, name] of ['app.js', 'import-worker.js'].entries()) {
-    const bytes = Buffer.from('modeled source ' + name);files.set(sources[i], bytes);entrypoints[name] = pin(bytes);
+  const entrypoints = {}, sourceDependencies = {};
+  for (const [i, name] of ['app.js', 'import-worker.js', 'media.js'].entries()) {
+    const bytes = Buffer.from('modeled source ' + name);files.set(sources[i], bytes);(name === 'media.js' ? sourceDependencies : entrypoints)[name] = pin(bytes);
   }
   for (const mode of ['stock', 'native']) {
     const members = {};
@@ -30,7 +30,7 @@ function fixture() {
       const bytes = Buffer.from('modeled output ' + mode + '/' + name);
       files.set(join(roots[mode], name), bytes);members[name] = pin(bytes);
     }
-    record.roles[mode] = {root: roots[mode], entrypoints: structuredClone(entrypoints), members};
+    record.roles[mode] = {root: roots[mode], entrypoints: structuredClone(entrypoints), sourceDependencies: structuredClone(sourceDependencies), members};
   }
   let options;
   function seal() {
@@ -209,4 +209,45 @@ bounded('selected roles bind the original native-only Dock without a substitute 
   assert.ok(source.indexOf('const server = createServer') > at && source.indexOf('browser = await chromium.launch') > at);
   assert.ok(source.includes("await admitted.read('native', path.slice(1))"));
   assert.ok(!source.includes('pair.get(') && !source.includes('readFile(join(root,'));
+});
+
+
+for (const mode of ['stock', 'native']) for (const damage of ['missing', 'size', 'digest']) {
+  bounded('package dependency: refuse ' + damage + ' ' + mode + ' media source before opening assets', async () => {
+    const f = fixture();
+    if (damage === 'missing') delete f.record.roles[mode].sourceDependencies;
+    else if (damage === 'size') f.record.roles[mode].sourceDependencies['media.js'].bytes++;
+    else f.record.roles[mode].sourceDependencies['media.js'].sha256 = '0'.repeat(64);
+    f.seal();
+    await assert.rejects(f.start(), new RegExp((damage === 'missing' ? 'Invalid package pin: ' + mode + ' source ' : 'Stale package source: ' + mode + '/') + 'media\\.js'));
+    assert.deepEqual(f.resolved, []);assert.deepEqual(f.assetReads(), []);
+  });
+}
+for (const mode of ['stock', 'native']) {
+  bounded('package dependency: changed local media cannot hide behind unchanged entrypoints for ' + mode, async () => {
+    const f = fixture(), other = mode === 'stock' ? 'native' : 'stock';
+    delete f.roots[other];delete f.record.roles[other];
+    const before = structuredClone(f.record.roles[mode].entrypoints), path = sources.at(-1);
+    f.files.set(path, Buffer.alloc(f.files.get(path).length, 120));f.seal();
+    await assert.rejects(f.start(), new RegExp('Stale package source: ' + mode + '/media\\.js'));
+    assert.deepEqual(f.record.roles[mode].entrypoints, before);
+    assert.deepEqual(f.resolved, []);assert.deepEqual(f.assetReads(), []);
+  });
+}
+bounded('package dependency: bind current media separately from served entrypoints and return verified bundle bytes', async () => {
+  const f = fixture(), admitted = await f.start();
+  assert.deepEqual(admitted.identity.sourceDependencies, f.record.roles.native.sourceDependencies);
+  assert.deepEqual(admitted.identity.entrypoints, f.record.roles.native.entrypoints);
+  assert.equal(f.reads.filter(path => path === sources.at(-1)).length, 1);
+  assert.equal(assets.includes('media.js'), false, 'media is bundled, not a new served member');
+  for (const mode of ['stock', 'native']) {
+    const bytes = await admitted.read(mode, 'app.js');assert.equal(bytes, f.returned.at(-1));
+    assert.deepEqual(bytes, f.files.get(join(f.roots[mode], 'app.js')));
+  }
+});
+bounded('package dependency: native-only admission does not require or acquire an unrelated stock dependency', async () => {
+  const f = fixture();delete f.roots.stock;delete f.record.roles.stock.sourceDependencies;f.seal();
+  const admitted = await f.start();assert.deepEqual(admitted.identity.roles, ['native']);
+  assert.ok(f.assetReads().every(path => path.startsWith('/modeled/native/')));
+  assert.deepEqual(f.resolved, ['/modeled/native', '/modeled/native']);
 });
