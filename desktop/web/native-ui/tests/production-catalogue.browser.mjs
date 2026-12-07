@@ -294,6 +294,43 @@ async function exercise(page, context, cdp, origin, run) {
     return reply;
   }
 
+  async function checkSavedSourceRecovery(expectedDictionary) {
+    assert.equal(native,false);
+    const invalid=['not a catalogue URL','http://catalogue-a.invalid/lists/index.tsv','https://name:secret@catalogue-a.invalid/lists/index.tsv'];
+    let remaining=[...invalid,rawA,rawA];
+    // Deliberate state-only fault in THIS isolated test context. Preserve all
+    // other stored fields and real dictionary bytes; this is not an importer.
+    await page.evaluate(sources=>new Promise((resolve,reject)=>{
+      const open=indexedDB.open('wikidict-binary',1);
+      open.onupgradeneeded=()=>open.transaction.abort();open.onerror=()=>reject(open.error);
+      open.onsuccess=()=>{
+        const db=open.result,tx=db.transaction('state','readwrite'),store=tx.objectStore('state'),read=store.get('learning');
+        read.onsuccess=()=>{if(!read.result||!Array.isArray(read.result.sources)){tx.abort();return;}store.put({...read.result,sources},'learning');};
+        tx.onabort=()=>{db.close();reject(tx.error||Error('Missing original state'));};
+        tx.oncomplete=()=>{db.close();resolve();};
+      };
+    }),remaining);
+    await page.reload();await heading('Find a word').waitFor();await enterDictionaries();
+    const recovered=panel.locator('.word-row').filter({has:page.getByRole('button',exact('Remove source'))});
+    await poll(()=>recovered.count(),count=>count===4,'All raw saved labels remain removable');
+    assert.deepEqual(await recovered.locator('small').allTextContents(),[...invalid,rawA]);
+    for(let i=0;i<invalid.length;i++)assert.equal(await recovered.nth(i).locator('a').count(),0);
+    assert.equal(await recovered.nth(3).locator('a').getAttribute('href'),A);
+    assert.equal(await url.isVisible(),true);assert.equal(await notice.textContent(),'');
+    assert.deepEqual((await saved()).sources,remaining,'Opening the view rewrote saved data');
+    const before=run.remote.length;await button('Refresh lists').press('Enter');
+    await button('Download '+twin).waitFor();
+    assert.deepEqual(run.remote.slice(before),[A],'Invalid sources or duplicate labels reached fetch');
+    assert.equal(await panel.getByText('Invalid saved catalogue source',{exact:true}).count(),invalid.length);
+    assert.deepEqual((await saved()).sources,remaining);
+    for(const label of [...invalid,rawA]){
+      assert.equal(await recovered.first().locator('small').textContent(),label);
+      await recovered.first().getByRole('button',exact('Remove source')).press('Enter');
+      remaining=remaining.filter(value=>value!==label);await durableSources(remaining);
+    }
+    assert.equal(await recovered.count(),0);assert.deepEqual((await saved()).dictionaries,[expectedDictionary]);
+  }
+
   await page.goto(origin + '/nested/' + run.mode + '/index.html');
   await heading('Dictionaries').waitFor();
   await url.waitFor();
@@ -337,6 +374,10 @@ async function exercise(page, context, cdp, origin, run) {
   await sourceState([A, B]);
   const savesBeforeDuplicate = (await trace()).length;
   await add(rawA);
+  if (!native) {
+    await poll(() => notice.textContent(), value => value === 'Catalogue source is already added.', 'Duplicate source feedback');
+    assert.equal(await url.inputValue(),rawA);
+  }
   if (native) {
     await poll(() => notice.textContent(), value => value === 'Catalogue source is already added.', 'Duplicate source feedback');
     // The URL input reflects the edited raw string, not the stored canonical one.
@@ -344,8 +385,9 @@ async function exercise(page, context, cdp, origin, run) {
   }
   await sourceState([A, B]);
   await pause(125);
-  for (const save of (await trace()).slice(savesBeforeDuplicate).filter(item => item.type === 'saveState'))
-    assert.deepEqual(save.sources, [A, B]);
+  const duplicateSaves=(await trace()).slice(savesBeforeDuplicate).filter(item=>item.type==='saveState');
+  if(!native)assert.equal(duplicateSaves.length,0,'Duplicate source queued a save');
+  for (const save of duplicateSaves)assert.deepEqual(save.sources, [A, B]);
   assert.deepEqual(run.remote, []);
 
   const anchor = link(A);
@@ -502,6 +544,7 @@ async function exercise(page, context, cdp, origin, run) {
   assert.deepEqual((await saved()).dictionaries, [expected]);
   assert.equal(run.local.filter(path => path === 'import-worker.js').length, 1);
   assert.deepEqual(run.local.filter(path => /native-article\/|\.wasm$/.test(path)), native ? [glue, wasm] : []);
+  if(!native)await checkSavedSourceRecovery(expected);
 }
 
 let browser;

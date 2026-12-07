@@ -627,11 +627,15 @@ function nativeCatalogue(wasm,owns,installedChanged){
  }
 }
 function catalogueControls(){
- const owner=renderVersion,owns=()=>page==='dictionaries'&&owner===renderVersion;
+ const owner=renderVersion,owns=()=>page==='dictionaries'&&owner===renderVersion,sources=new Map();
  panel.append(node('h2','Catalogue sources'));
  for(const source of state.sources){
+  if(typeof source!=='string'||sources.has(source))continue;
+  let url=null;try{url=sourceURL(source).href;}catch{/* Invalid saved strings stay removable, without navigation authority. */}
+  sources.set(source,url);
   const row=node('div',undefined,'word-row'),info=node('div');
-  info.append(node('small',source),node('br'),browserLink('Open downloads in browser',catalogueDownloads(source)));
+  info.append(node('small',source));
+  if(url)info.append(node('br'),browserLink('Open downloads in browser',catalogueDownloads(url)));
   row.append(info,button('×','Remove source',()=>{
    if(!owns())return;
    state.sources=state.sources.filter(x=>x!==source);save();navigate('dictionaries');
@@ -640,7 +644,9 @@ function catalogueControls(){
  const input=node('input');input.type='url';input.placeholder='https://…/dictionaries.list';input.setAttribute('aria-label','Catalogue URL');
  panel.append(input,button('+ Add list','Add list',()=>{
   if(!owns())return;
-  const u=sourceURL(input.value);state.sources=[...new Set([...state.sources,u.href])];save();navigate('dictionaries');
+  const u=sourceURL(input.value);
+  for(const url of sources.values())if(url===u.href){status('Catalogue source is already added.',true);return;}
+  state.sources=[...state.sources,u.href];save();navigate('dictionaries');
  }));
  const available=node('div');
  panel.append(button('↻ Refresh lists','Refresh lists',async()=>{
@@ -654,8 +660,9 @@ function catalogueControls(){
    finally{downloading=false;if(current())for(const offer of offers)offer.removeAttribute('aria-disabled');}
   }
   available.replaceChildren();
-  for(const url of state.sources){
+  for(const url of sources.values()){
    try{
+    if(!url)throw Error('Invalid saved catalogue source');
     const items=await readCatalogue(url,{current});
     if(!current())return;
     for(const item of items){
