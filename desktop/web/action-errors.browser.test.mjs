@@ -20,10 +20,14 @@ if(process.env.WIKIDICT_ERROR_BASELINE){
 }
 const faultWorker=mode=>`const hit={dictionary:'fixture',context:'fixture',title:'fixture',language:'English',kind:'language'};
 const entry={title:'fixture',language:'English',language_code:'en',kind:'language',sections:[{title:'Meaning',blocks:[{kind:'definition',spans:[{kind:'link',text:'Broken lookup',target:'other'}]}]}]};
-onmessage=({data})=>{const {id,type}=data;let value,error;
+const installed=${mode==='link'?"[{id:'fixture',language:'English',count:1,bytes:1}]":"[]"};
+onmessage=({data})=>{const {id,type,args}=data;let value,error;
 if(type==='state')value={sources:${mode==='dictionaries'?"['not-a-valid-stored-source']":"[]"}};
-else if(type==='list')value=${mode==='link'?"[{id:'fixture',language:'English',count:1,bytes:1}]":"[]"};
-else if(type==='search'){${mode==='search'?"error='Controlled initial search failure';":mode==='link'?"value=[hit];":"value=[];"}}
+else if(type==='list')value=installed;
+else if(type==='search'){
+ ${mode==='search'?"error='Controlled initial search failure';":mode==='link'?"value=[hit];":"value=[];"}
+ if(!error&&args?.includeCollectionState===true)value={hits:value,hasDictionaries:installed.length>0};
+}
 else if(type==='random'){${mode==='learn'?"error='Controlled Learn failure';":"value=null;"}}
 else if(type==='read')value=entry;
 else if(type==='exact')error='Controlled linked lookup failure';

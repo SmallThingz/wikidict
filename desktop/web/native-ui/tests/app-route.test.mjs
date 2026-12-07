@@ -14,8 +14,9 @@ const origin = 'Annexe:école', target = 'Appendix:école', url = 'https://examp
 const bytes = await readFile(new URL('../../../tests/fixtures/supplemental.wikblb', import.meta.url));
 const source = new RawSource(new Blob([bytes]));
 const dict = {id: 'supplemental', name: 'supplemental.wikblb', ...await buildIndex(source)};
-const views = collections([dict]);
-const read = hit => readEntry([dict], hit, (_, row) => source.read(row.offset, row.length));
+const dictionaries = [dict];
+const views = collections(dictionaries);
+const read = hit => readEntry(dictionaries, hit, (_, row) => source.read(row.offset, row.length));
 
 // As in reading-back.test.mjs, evaluate app.js with controlled browser I/O.
 // Keep the route functions, worker message plumbing and dock handlers together;
@@ -97,7 +98,11 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
       try {
         let value;
         switch (type) {
-          case 'search': value = search(views, args.query); break;
+          case 'search': {
+            const hits = search(views, args.query);
+            value = args.includeCollectionState === true ? {hits, hasDictionaries: dictionaries.length > 0} : hits;
+            break;
+          }
           case 'exact': value = await readingLink(views, args, read); break;
           case 'read': value = await read(args); replies.push(value); break;
           case 'saveState': value = true; break;
