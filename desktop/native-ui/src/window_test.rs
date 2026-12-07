@@ -125,18 +125,23 @@ fn startup(window: &mut Desktop, rx: &mut mpsc::UnboundedReceiver<Input>, first:
         && window.editor.version.get() != 0 && window.app.state().borrow().can_edit_query());
 }
 
+fn apply_settling_input(window: &mut Desktop, input: Input) -> bool {
+    let ready = matches!(input, Input::WorkReady);
+    if ready {
+        // A PRIVATE reply may only be delivered out-of-band, not by a
+        // native button, even if that button carries the current generation.
+        let generation = window.host.generation.get();
+        assert!(window.dispatch(Input::Action(generation, wikidict::WORK_READY)).unwrap());
+        assert_eq!(window.host.generation.get(), generation);
+    }
+    assert!(window.dispatch(input).unwrap(), "unexpected close");
+    ready
+}
+
 async fn settled(window: &mut Desktop, rx: &mut mpsc::UnboundedReceiver<Input>) {
     loop {
         let input = rx.next().await.expect("reader/GTK event channel closed");
-        let ready = matches!(input, Input::WorkReady);
-        if ready {
-            // A PRIVATE reply may only be delivered out-of-band, not by a
-            // native button, even if that button carries the current generation.
-            let generation = window.host.generation.get();
-            assert!(window.dispatch(Input::Action(generation, wikidict::WORK_READY)).unwrap());
-            assert_eq!(window.host.generation.get(), generation);
-        }
-        assert!(window.dispatch(input).unwrap(), "unexpected close");
+        let ready = apply_settling_input(window, input);
         if ready && !label(window, "Loading…") { return; }
     }
 }
@@ -208,12 +213,68 @@ fn search_buttons(widget: &gtk4::Widget, buttons: &mut Vec<String>) {
     }
 }
 
+// Hosted signal on the production install, not a new controller or hardware key.
+fn search_preserve_keys(window: &Desktop) -> gtk4::EventControllerKey {
+    let list = window.window.observe_controllers();
+    let mut named = (0..list.n_items()).filter_map(|i| list.item(i)?.downcast::<gtk4::EventController>().ok())
+        .filter(|c| c.name().as_deref() == Some("wikidict-search-preserve"));
+    let keys = named.next().expect("installed search controller")
+        .downcast::<gtk4::EventControllerKey>().expect("not a key controller");
+    assert!(named.next().is_none(), "ambiguous search controller");
+    assert_eq!(keys.widget().as_ref(), Some(window.window.upcast_ref::<gtk4::Widget>()));
+    assert_eq!(keys.propagation_phase(), gtk4::PropagationPhase::Capture);
+    assert_eq!(keys.propagation_limit(), gtk4::PropagationLimit::SameNative);
+    keys
+}
+
+fn key_turn(window: &Desktop, entry: &gtk4::Entry, keys: &gtk4::EventControllerKey,
+    key: gtk4::gdk::Key, state: gtk4::gdk::ModifierType, stop: bool)
+{
+    // Compare BEFORE dispatching any queued input: equal strings alone do not
+    // prove retention of focus, the buffer, its oriented selection or the tree.
+    assert_eq!(&window.editor.entry, entry);
+    let snapshot = || {
+        let model = window.app.state().borrow();
+        let focus = GtkWindowExt::focus(&window.window);
+        ((focus.as_ref().map(|w| w.allocation()), focus, entry.buffer(), entry.text(),
+          entry.selection_bound(), entry.position(), entry.allocation()),
+         (window.host.generation.get(), window.editor.version.get(), window.host.metrics,
+          window.host.mounted.clone(), model.query().to_owned(), model.can_edit_query()))
+    };
+    let before = snapshot();
+    let handled = keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &state]);
+    assert_eq!(handled, stop, "wrong propagation result for {key:?} {state:?}");
+    assert_eq!(snapshot(), before);
+}
+
+fn only_ready_allocations(rx: &mut mpsc::UnboundedReceiver<Input>, mut apply: impl FnMut(Input)) {
+    let mut count = 0;
+    while let Some(item) = rx.next().now_or_never() {
+        let input = item.expect("GTK channel closed");
+        assert!(matches!(input, Input::Resize(_)), "unexpected queued shortcut input");
+        assert!(count < 64, "allocation bound exceeded");
+        count += 1;
+        apply(input);
+    }
+}
+
+fn focus_current_button(window: &Desktop, name: &str) {
+    let b = button(window, name).expect(name);
+    let id = ActionId(b.action_target_value().unwrap().get::<u32>().unwrap());
+    assert!(window.window.is_active() && b.is_mapped() && b.is_sensitive());
+    assert!(window.host.accepts(window.host.generation.get(), id));
+    assert!(b.grab_focus()); // source setup only; never focus the Entry to create a pass
+    assert_eq!(GtkWindowExt::focus(&window.window).as_ref(), Some(b.upcast_ref::<gtk4::Widget>()));
+}
+
 #[test]
 #[ignore = "requires admitted ABI-10 library, isolated XDG paths and an active GTK display"]
 fn gtk_pol_refinements_preserve_title_and_lookup_owns_pending_edit() {
+    use gtk4::gdk::{Key, ModifierType as M};
     let fixture = Fixture::copy("bew-pisany", "languages/8370565179f520e7911be82a20f5e9817c307a83d330332c53b040f077991f94.wikblb");
     let (mut window, mut rx) = open(fixture.0.clone()).unwrap();
     startup(&mut window, &mut rx, "pisany");
+    let keys = search_preserve_keys(&window);
     let editor = window.editor.entry.clone();
     glib::MainContext::default().block_on(async {
         for (query, next) in [("", "p"), ("p", "pi"), ("pi", "pis"), ("pis", "pisa")] {
@@ -239,6 +300,21 @@ fn gtk_pol_refinements_preserve_title_and_lookup_owns_pending_edit() {
             assert_ne!(target("pisany"), target(&refine));
             if query != "pis" { click(&mut window, &mut rx, &refine); }
         }
+
+        focus_current_button(&window, "pisany");
+        let ctrl = M::CONTROL_MASK;
+        for (key, mods, stop) in [
+            (Key::l, ctrl, true), (Key::l, ctrl | M::LOCK_MASK, true),
+            (Key::L, ctrl | M::LOCK_MASK, true), (Key::L, ctrl, false),
+            (Key::L, ctrl | M::SHIFT_MASK, false), (Key::l, ctrl | M::ALT_MASK, false),
+            (Key::l, ctrl | M::BUTTON1_MASK, false), (Key::l, M::empty(), false),
+            (Key::k, ctrl, false),
+        ] {
+            key_turn(&window, &editor, &keys, key, mods, stop);
+        }
+        // A key that posted an unexpected input must not have it drained by
+        // take_click as if it were unrelated. Only already-ready allocations.
+        only_ready_allocations(&mut rx, |input| assert!(window.dispatch(input).unwrap()));
 
         // Save a genuine Back delivery from the outgoing mounted Search tree.
         // Its delayed delivery below is a stale-input challenge, not GTK FIFO ordering.
@@ -266,12 +342,33 @@ fn gtk_pol_refinements_preserve_title_and_lookup_owns_pending_edit() {
             assert_eq!(window.app.state().borrow().query(), "pis");
             if last { break; }
         }
-        settled(&mut window, &mut rx).await;
+        // Wait for the ONE real Lookup notification without reducing Resize
+        // or readiness. The reply is now published but untaken. Preserve FIFO.
+        let mut owed = Vec::new();
+        loop {
+            let input = rx.next().await.expect("missing lookup publication");
+            let ready = matches!(input, Input::WorkReady);
+            assert!(ready || matches!(input, Input::Resize(_)), "unexpected lookup input");
+            assert!(owed.len() < 64, "lookup FIFO bound exceeded");
+            owed.push(input);
+            if ready { break; }
+        }
+        assert!(label(&window, "Loading…") && !window.app.state().borrow().can_edit_query());
+        focus_current_button(&window, "Back");
+        key_turn(&window, &editor, &keys, Key::l, ctrl, false);
+        assert!(label(&window, "Loading…"));
+        // Nothing posted by refusal can hide behind the genuine notification.
+        // Keep subsequently observed allocations AFTER that notification.
+        only_ready_allocations(&mut rx, |input| owed.push(input));
+        for input in owed { apply_settling_input(&mut window, input); }
         assert!(!window.app.state().borrow().can_edit_query());
         assert!(button(&window, "Search prefix: pisa").is_none());
         assert!(label(&window, "pisany") && label(&window, "Basa Pol"),
                 "expected the selected article including its original section, not a search result");
 
+        focus_current_button(&window, "Back");
+        key_turn(&window, &editor, &keys, Key::l, ctrl, false);
+        only_ready_allocations(&mut rx, |input| assert!(window.dispatch(input).unwrap()));
         let article_epoch = window.host.generation.get();
         let back = button(&window, "Back").expect("article Back");
         assert_eq!(back.action_target_value().unwrap().get::<u32>(), Some(back_id.0));
@@ -307,6 +404,12 @@ fn gtk_pol_refinements_preserve_title_and_lookup_owns_pending_edit() {
             allocations += 1;
             assert!(window.dispatch(input).unwrap());
         }
+
+        // Fresh synchronous decision after Back. There is no focus request
+        // from the former Search publication to deliver or replay.
+        focus_current_button(&window, "pisany");
+        key_turn(&window, &editor, &keys, Key::l, ctrl, true);
+        only_ready_allocations(&mut rx, |input| assert!(window.dispatch(input).unwrap()));
     });
 }
 

@@ -201,6 +201,52 @@ struct Desktop {
     editor: Editor,
     host: WidgetHost,
     window: gtk4::Window,
+    shortcut_mount: Rc<glib::WeakRef<gtk4::Fixed>>,
+}
+
+// Exact Ctrl+L in the last completed, editable Search presentation. The IM
+// cannot attest idle-through-focus-in. Consume the chord without moving focus
+// (including when the editor already owns it), changing selection or queuing work.
+fn install_search_preserve(window: &gtk4::Window, entry: &gtk4::Entry) -> Rc<glib::WeakRef<gtk4::Fixed>> {
+    let published = Rc::new(glib::WeakRef::<gtk4::Fixed>::new());
+    let mount = published.clone();
+    let entry = entry.downgrade();
+    let keys = gtk4::EventControllerKey::new();
+    keys.set_name(Some("wikidict-search-preserve"));
+    keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    keys.set_propagation_limit(gtk4::PropagationLimit::SameNative);
+    keys.connect_key_pressed(move |keys, key, _, state| {
+        use glib::Propagation::{Proceed, Stop};
+        use gtk4::gdk::{Key, ModifierType as M};
+        // Use GDK's resolved symbol, not a hardware keycode. Ignore only
+        // Caps Lock; Shift, Alt, other modifiers and button chords don't match.
+        if state - M::LOCK_MASK != M::CONTROL_MASK
+            || !(key == Key::l || (key == Key::L && state.contains(M::LOCK_MASK)))
+        {
+            return Proceed;
+        }
+        let (Some(window), Some(entry), Some(mount)) =
+            (keys.widget().and_downcast::<gtk4::Window>(), entry.upgrade(), mount.upgrade())
+        else { return Proceed };
+        let Some(focus) = GtkWindowExt::focus(&window) else { return Proceed };
+        let root = Some(window.upcast_ref::<gtk4::Root>());
+        if !window.is_active() || !entry.is_mapped() || !entry.is_sensitive() || !entry.is_editable()
+            || !mount.is_mapped() || mount.root().as_ref() != root || entry.root().as_ref() != root
+            || focus.native().as_ref() != Some(window.upcast_ref::<gtk4::Native>())
+            || !focus.is_mapped() || !focus.is_sensitive()
+        {
+            return Proceed;
+        }
+        let on_editor = &focus == entry.upcast_ref::<gtk4::Widget>()
+            || (focus.is_ancestor(&entry) && entry.delegate().is_some_and(|delegate|
+                focus.dynamic_cast_ref::<gtk4::Editable>() == Some(&delegate)));
+        let on_action = focus.downcast_ref::<gtk4::Button>().is_some_and(|button|
+            button.is_ancestor(&mount) && button.action_target_value()
+                .and_then(|v| v.get::<u32>()).is_some_and(|id| id != wikidict::WORK_READY.0));
+        if on_editor || on_action { Stop } else { Proceed }
+    });
+    window.add_controller(keys);
+    published
 }
 
 // GTK reports wheel positions relative to the native surface, not the
@@ -273,6 +319,7 @@ fn open(edition: PathBuf) -> Result<(Desktop, mpsc::UnboundedReceiver<Input>), g
         }
     });
     window.add_controller(keys);
+    let shortcut_mount = install_search_preserve(&window, &editor.entry);
     let wheel = gtk4::EventControllerScroll::new(
         gtk4::EventControllerScrollFlags::VERTICAL | gtk4::EventControllerScrollFlags::DISCRETE,
     );
@@ -308,11 +355,24 @@ fn open(edition: PathBuf) -> Result<(Desktop, mpsc::UnboundedReceiver<Input>), g
         tx,
     };
     window.present();
-    Ok((Desktop { app, editor, host, window }, rx))
+    Ok((Desktop { app, editor, host, window, shortcut_mount }, rx))
 }
 
 impl Desktop {
     fn dispatch(&mut self, input: Input) -> Result<bool, MountError> {
+        // Never qualify a partially replaced mount, including reentrant GTK
+        // callbacks from present/bind. Do not read or drain the model on a key.
+        self.shortcut_mount.set(None);
+        let live = self.dispatch_input(input)?;
+        if live && self.editor.version.get() != 0
+            && self.host.metrics.width != 0 && self.host.metrics.height != 0
+        {
+            self.shortcut_mount.set(self.host.mounted.as_ref());
+        }
+        Ok(live)
+    }
+
+    fn dispatch_input(&mut self, input: Input) -> Result<bool, MountError> {
         let Self { app, editor, host, .. } = self;
         match input {
             Input::Resize(metrics) => {
@@ -362,6 +422,7 @@ impl Desktop {
 
 impl Drop for Desktop {
     fn drop(&mut self) {
+        self.shortcut_mount.set(None);
         self.editor.version.set(0);
         self.app.close();
         self.window.destroy();
