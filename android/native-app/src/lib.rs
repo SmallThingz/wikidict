@@ -54,6 +54,28 @@ enum Source {
     Android { files_dir: PathBuf, cache_dir: PathBuf },
 }
 
+// A neutral selection has no language heading. Never put its caption in a Reader job.
+pub(crate) enum EditionCatalog {
+    Headings(Vec<String>),
+    Redirects,
+}
+
+impl EditionCatalog {
+    const REDIRECTS: &'static str = "Redirects";
+
+    fn len(&self) -> usize {
+        match self { Self::Headings(names) => names.len(), Self::Redirects => 1 }
+    }
+
+    // (display label, literal Reader language selector)
+    fn row(&self, index: usize) -> Option<(&str, &str)> {
+        match self {
+            Self::Headings(names) => names.get(index).map(|s| (s.as_str(), s.as_str())),
+            Self::Redirects => (index == 0).then_some((Self::REDIRECTS, "")),
+        }
+    }
+}
+
 // History stores the original lookup key, not an alias's display title or a second article.
 struct Location {
     lookup: String,
@@ -102,7 +124,7 @@ pub struct WikiDict {
     contexts: Option<Vec<usize>>,
     metrics: WindowMetrics,
     route: Route,
-    languages: Vec<String>,
+    catalog: EditionCatalog,
     catalog_at: usize,
     language: Option<String>,
     query: String,
@@ -137,7 +159,7 @@ impl WikiDict {
         };
         Self {
             worker, retired_reader: None, error, edition_dir, metrics: WindowMetrics::new(0, 0),
-            route, installed_at: None, contexts: None, languages: Vec::new(), catalog_at: 0, language: None,
+            route, installed_at: None, contexts: None, catalog: EditionCatalog::Headings(Vec::new()), catalog_at: 0, language: None,
             #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
             inventory: Default::default(),
             #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
@@ -195,7 +217,7 @@ impl WikiDict {
                 let e = self.inventory.empty_editions.get(i - self.inventory.dictionaries.len())?;
                 Some(format!("{} · {} source pages · no entries · {}", e.edition, e.source_pages, e.source_uri).into())
             }
-            Route::Catalog => self.languages.get(self.catalog_at.checked_add(slot)?).map(|s| s.as_str().into()),
+            Route::Catalog => self.catalog.row(self.catalog_at.checked_add(slot)?).map(|(label, _)| label.into()),
             _ => None,
         }
     }
@@ -213,7 +235,10 @@ impl WikiDict {
         if let Some(d) = self.installed_at.and_then(|i| self.inventory.dictionaries.get(i)) {
             return if d.language.is_empty() { &d.kind } else { &d.language };
         }
-        self.language.as_deref().unwrap_or("")
+        match (&self.catalog, self.language.as_deref()) {
+            (EditionCatalog::Redirects, Some("")) => EditionCatalog::REDIRECTS,
+            (_, language) => language.unwrap_or(""),
+        }
     }
 
     pub fn query(&self) -> &str { &self.query }
@@ -268,7 +293,7 @@ impl WikiDict {
     fn visible_count(&self) -> usize {
         match self.route {
             Route::Installed => self.installed_len().saturating_sub(self.catalog_at),
-            Route::Catalog => self.languages.len().saturating_sub(self.catalog_at),
+            Route::Catalog => self.catalog.len().saturating_sub(self.catalog_at),
             Route::Search => self.page.as_ref().map_or(0, |p| p.titles.len()),
             Route::Entry => 0,
         }.min(self.slots())
@@ -331,6 +356,10 @@ impl WikiDict {
         let serial = self.serial.wrapping_add(1);
         // An admitted state mutation owns its receipt until acknowledgement.
         if !worker.request(serial, job) { return AppChanges::NONE }
+        if matches!(request, Request::Catalog) {
+            self.catalog = EditionCatalog::Headings(Vec::new());
+            self.catalog_at = 0;
+        }
         self.serial = serial;
         self.pending = true;
         self.request = Some(request);
@@ -340,8 +369,8 @@ impl WikiDict {
     }
 
     fn choose_language(&mut self, index: usize) -> AppChanges {
-        let Some(language) = self.languages.get(index).cloned() else { return AppChanges::NONE };
-        self.language = Some(language);
+        let Some((_, selector)) = self.catalog.row(index) else { return AppChanges::NONE };
+        self.language = Some(selector.to_owned());
         self.page = None;
         self.query.clear();
         self.route = Route::Search;
@@ -390,10 +419,12 @@ impl WikiDict {
                 self.route = Route::Search;
                 return self.begin(Request::Search(0));
             }
-            (Ok(Answer::Catalog(languages)), Request::Catalog) => {
-                self.languages = languages;
+            (Ok(Answer::Catalog(catalog)), Request::Catalog) => {
+                self.catalog = catalog;
                 self.catalog_at = 0;
-                if self.languages.len() == 1 { return self.choose_language(0); }
+                if matches!(&self.catalog, EditionCatalog::Headings(names) if names.len() == 1) {
+                    return self.choose_language(0);
+                }
             }
             (Ok(Answer::Page(page)), Request::Search(_)) => {
                 self.previous_query = None;
@@ -435,7 +466,7 @@ impl WikiDict {
         if self.pending || self.error.is_some() || self.slots() == 0 { return false }
         match self.route {
             Route::Installed => self.catalog_at + self.visible_count() < self.installed_len(),
-            Route::Catalog => self.catalog_at + self.visible_count() < self.languages.len(),
+            Route::Catalog => self.catalog_at + self.visible_count() < self.catalog.len(),
             Route::Search => self.page.as_ref().is_some_and(|p| self.visible_count() < p.titles.len() || p.has_more),
             Route::Entry => self.visit.as_ref().is_some_and(|v| {
                 let range = v.article.visible_rows(scene::body_bounds(self.metrics), Self::options(v.location.first_row));

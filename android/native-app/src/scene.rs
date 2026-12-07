@@ -160,8 +160,7 @@ fn heading(s: &WikiDict) -> Cow<'_, str> {
         Route::Installed => "Installed dictionaries".into(),
         Route::Catalog => "Dictionary languages".into(),
         Route::Search => {
-            let collection = if s.installed_at.is_some() { s.collection_label() }
-                else { s.language.as_deref().unwrap_or("") };
+            let collection = s.collection_label();
             if s.query.is_empty() { format!("{SEARCH_LABEL} · {collection}") }
             else { format!("{SEARCH_LABEL} · {collection} · Prefix: {}", s.query) }.into()
         }

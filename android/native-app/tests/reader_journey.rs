@@ -272,3 +272,64 @@ fn lookup_owns_the_search_route_before_and_after_publication() {
     assert_eq!(w.app.state().borrow().query(), "pis");
     w.host.button("pisany");
 }
+
+// Appendix to the original reader_journey; uses its actual App, worker and declared actions.
+// Mirrors edition.rs::neutral_aliases_preserve_exact_prefix_pages_and_one_hop_provenance.
+#[test]
+#[ignore = "requires the qualified host Reader ABI and an isolated fixture copy"]
+fn direct_neutral_choice_keeps_one_hop_and_returns_to_the_same_catalog() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    let scratch = root.join(".tmp");
+    fs::create_dir_all(&scratch).unwrap();
+    assert_eq!(scratch.canonicalize().unwrap(), scratch);
+    let path = scratch.join(format!("reader-journey-neutral-{}", std::process::id()));
+    fs::create_dir(&path).expect("reserve private edition");
+    let edition = Edition(path);
+    fs::copy(root.join("desktop/tests/fixtures/alias-cases/aliases.wikblb"),
+        edition.0.join("aliases.wikblb")).unwrap();
+    fs::write(edition.0.join("languages.tsv"), b"heading\n").unwrap();
+    let mut w = Window::open(edition.0.clone());
+    let take = |w: &mut Window, phase: &str| {
+        let gate = w.wakes.as_ref().unwrap().recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap_or_else(|e| panic!("{phase}: {e}"));
+        w.action(WORK_READY);
+        gate
+    };
+
+    drop(take(&mut w, "catalog"));
+    assert!(!w.app.state().borrow().can_edit_query());
+    let choice = w.host.button("Redirects");
+    assert!(!w.host.buttons.iter().any(|(name, _, on)| *on && name.is_empty()));
+    w.action(choice);
+    drop(take(&mut w, "initial neutral page"));
+    assert!(w.host.text.iter().any(|t| t == "Search dictionary · Redirects"));
+
+    w.edit("loop");
+    drop(take(&mut w, "literal miss"));
+    assert!(w.host.text.iter().any(|t| t == "No matching entries."));
+    w.edit("Loop");
+    drop(take(&mut w, "literal hits"));
+    let hits: Vec<_> = w.host.buttons.iter().filter(|(s, _, on)| *on && (s == "Loop A" || s == "Loop B"))
+        .map(|(s, ..)| s.as_str()).collect();
+    assert_eq!(hits, ["Loop A", "Loop B"]);
+    w.action(w.host.button("Loop A"));
+    let entry = take(&mut w, "one-hop lookup");
+    assert!(!w.app.state().borrow().can_edit_query());
+    assert_eq!(w.host.text.first().map(String::as_str), Some("Loop B"));
+
+    // The worker is still in the lookup notification. Neither Back requires a new read.
+    w.action(w.host.button("Back"));
+    assert_eq!(w.app.state().borrow().query(), "Loop");
+    w.host.button("Loop A");
+    w.action(w.host.button("Back"));
+    let fresh = w.host.button("Redirects");
+    assert_ne!(fresh, choice);
+    w.action(choice);
+    assert_eq!(w.host.button("Redirects"), fresh);
+    w.action(fresh);
+    drop(entry);
+    drop(take(&mut w, "reopened neutral page"));
+    assert_eq!(w.app.state().borrow().query(), "");
+    assert!(w.host.text.iter().any(|t| t == "Search dictionary · Redirects"));
+    w.host.button("Loop A");
+}
