@@ -1782,19 +1782,28 @@ bounded('bookmark rollback: reconciling Saved does not cancel an already admitte
 });
 
 
-function savedListPort(load=async()=>{}){
-  const mounted=[],actions=[];
+function savedListPort(load=async()=>{}, controls=false){
+  const mounted=[],actions=[],focusTargets=[];
   const wasm={mountWordList(host,which,hits,sources){
-    assert.equal(which,'saved');assert.equal(sources.length,hits.length);
+    assert.ok(which==='saved'||controls&&which==='history');assert.equal(sources.length,hits.length);
+    const removals=[];
     const rows=hits.map(hit=>{
-      const row=host.ownerDocument.createElement('button');row.textContent=hit.title;host.append(row);return row;
+      const row=host.ownerDocument.createElement('button');row.textContent=hit.title;host.append(row);
+      if(controls){const remove=host.ownerDocument.createElement('button');host.append(remove);removals.push(remove);}
+      return row;
     });
-    const value={host,hits,rows,freed:0,actionForClick(event){
-      const index=rows.indexOf(event.leaf);return index>=0&&rows[index].parentNode===host?[hits[index],index,false]:null;
-    },free(){value.freed++;for(const row of rows)row.remove();},removalFocusTarget:()=>null};
+    const value={host,which,hits,rows,removals,freed:0,actionForClick(event){
+      let index=rows.indexOf(event.leaf),remove=false;
+      if(index<0&&controls){index=removals.indexOf(event.leaf);remove=true;}
+      const button=remove?removals[index]:rows[index];
+      return index>=0&&button.parentNode===host?[hits[index],index,remove]:null;
+    },free(){value.freed++;for(const row of [...rows,...removals])row.remove();},removalFocusTarget(index){
+      const target=removals[Math.min(index,removals.length-1)]??null;
+      if(controls)focusTargets.push({which,index,target});return target;
+    }};
     mounted.push(value);return value;
   }};
-  return {mounted,actions,api:{async loadBindings(){await load();return wasm;},bindWordList(...args){
+  return {mounted,actions,focusTargets,api:{async loadBindings(){await load();return wasm;},bindWordList(...args){
     const callback=args.pop();return wordListAPI.bindWordList(...args,(...action)=>actions.push(callback(...action)));
   }}};
 }
@@ -2312,4 +2321,81 @@ for(const destination of ['stay','search','saved'])for(const failure of [false,t
  await control(h.panel,'Open '+spec.title).onclick();
  assert.deepEqual(h.requests.filter(r=>r.type==='read').map(r=>r.args.title),[spec.title]);
  assert.equal(h.entry.querySelector('h1').textContent,spec.title);assert.equal(h.status.textContent,'');assert.equal(inputs.every(input=>!input.isConnected),true);
+});
+
+
+// Source prerequisite for the existing packaged Saved/History acceptance.
+// The original supplemental bytes are shared under modeled en/fr acquisition
+// names (quizTwins); no installed UUID, extra dictionary or native UI is claimed.
+const listIdentity=hit=>[hit.dictionary,hit.context,hit.raw_key,hit.title,hit.language,hit.kind,hit.source_edition];
+const listExpected=(edition,title)=>['quiz-'+edition,'quiz-'+edition,title,title,null,'supplemental',edition+'wiktionary'];
+for(const native of [false,true])for(const which of ['saved','history'])for(const failure of [false,true])bounded('word-list identity retirement: '+(native?'native adapter':'legacy')+' '+which+' late '+(failure?'failure':'success'),async()=>{
+ const lists=savedListPort(undefined,true),probe=searchBindingProbe(),entered=latch(),release=latch();let hold=false;
+ const h=harness({native,dictionaryInputs:quizTwins(),wordLists:lists.api,searchBinder:probe.bind,
+  focusPort(el){h.document.activeElement=el;},holdRead:async()=>{
+   if(!hold)return;hold=false;entered.resolve();await release.promise;if(failure)throw Error('retired same-title read failed');
+  }});
+ const expected=[listExpected('en',target),listExpected('fr',origin),listExpected('en',origin)];
+ const searches=()=>h.requests.filter(r=>r.type==='search'),reads=()=>h.requests.filter(r=>r.type==='read'),saves=()=>h.requests.filter(r=>r.type==='saveState');
+ const deliver=leaf=>h.panel.dispatchEvent(Object.assign(new Event('click'),{leaf}));
+ async function searchOpen(title,edition){
+  if(!native)return h.openHit(title,edition);
+  await h.requestSearch();const input=probe.queries.at(-1);input.value=' '+title+' ';
+  h.panel.dispatchEvent(Object.assign(new Event('input'),{leaf:input}));await probe.actions.at(-1);
+  assert.equal(input.value,' '+title+' ');assert.deepEqual(h.searchPort.hits.map(listIdentity),[listExpected('en',title),listExpected('fr',title)]);
+  const index=edition==='en'?0:1;deliver(probe.rows.at(-1)[index]);await probe.actions.at(-1);
+ }
+ const show=route=>native?h.requestRoute(route):h.requestWordList(route);
+ function inspect(route,identities){
+  assert.equal(h.panel.querySelector('h1').textContent,route==='saved'?'Saved':'History');
+  if(native){const view=lists.mounted.at(-1);assert.equal(view.which,route);assert.deepEqual(Array.from(view.hits,listIdentity),identities);assert.equal(view.rows.length,identities.length);return;}
+  const rows=h.panel.querySelectorAll('.word-row');assert.equal(rows.length,identities.length);
+  for(let i=0;i<rows.length;i++){
+   const [,,,title,,,edition]=identities[i],open=control(rows[i],'Open '+title);
+   assert.ok(open.textContent.includes(edition.slice(0,-10)+'.wiktionary.org'));control(rows[i],'Remove '+title);
+  }
+ }
+ function action(title,edition,remove=false){
+  if(native){const view=lists.mounted.at(-1),i=view.hits.findIndex(hit=>hit.title===title&&hit.source_edition===edition+'wiktionary');assert.ok(i>=0);return (remove?view.removals:view.rows)[i];}
+  const rows=h.panel.querySelectorAll('.word-row').filter(row=>row.textContent.includes(edition+'.wiktionary.org')&&row.querySelector('.word')?.getAttribute('aria-label')==='Open '+title);
+  assert.equal(rows.length,1);return control(rows[0],(remove?'Remove ':'Open ')+title);
+ }
+ function activate(button){
+  if(!native)return button.onclick();
+  const before=lists.actions.length;deliver(button);return lists.actions.length>before?lists.actions.at(-1):Promise.resolve();
+ }
+ for(const [title,edition]of [[origin,'en'],[origin,'fr'],[target,'en']]){
+  await searchOpen(title,edition);assert.deepEqual(listIdentity(reads().at(-1).args),listExpected(edition,title));
+  assert.equal(h.replies.at(-1).source_edition,edition+'wiktionary');assert.equal(h.entry.querySelector('h1').textContent,title);
+  await control(h.entry,'Bookmark').onclick();
+ }
+ assert.deepEqual(Array.from(saves().at(-1).args.saved,listIdentity),expected);assert.deepEqual(Array.from(saves().at(-1).args.history,listIdentity),expected);
+ await show(which);inspect(which,expected);const oldOpen=action(origin,'fr'),oldRemove=action(origin,'fr',true),beforeReads=reads().length,beforeSaves=saves().length;
+ hold=true;const pending=activate(oldOpen);await entered.promise;
+ try{
+  assert.equal(reads().length,beforeReads+1);assert.deepEqual(listIdentity(reads().at(-1).args),listExpected('fr',origin));assert.equal(h.status.textContent,'Opening…');
+  const timers=h.deferredTimers;await activate(oldRemove);const kept=[expected[0],expected[2]];inspect(which,kept);
+  assert.equal(h.deferredTimers,timers+1,'One explicit removal schedules one ordinary save');assert.equal(h.status.textContent,'');
+  if(native){const focus=lists.focusTargets.at(-1);assert.equal(focus.which,which);assert.equal(focus.index,1);assert.equal(focus.target,lists.mounted.at(-1).removals[1]);assert.equal(h.document.activeElement,focus.target);}
+  const currentHeading=h.panel.querySelector('h1'),requests=h.requests.length,queued=h.deferredTimers;
+  await activate(oldOpen);await activate(oldRemove);
+  assert.equal(h.requests.length,requests);assert.equal(h.deferredTimers,queued);assert.equal(h.panel.querySelector('h1'),currentHeading);
+  release.resolve();await pending;
+  assert.equal(h.requests.length,requests,'Retired read settlement cannot dispatch follow-up work');
+  assert.equal(h.status.textContent,'');assert.equal(h.entry.children.length,0);assert.equal(saves().length,beforeSaves,'Retired read cannot add History or flush state');inspect(which,kept);
+  const other=which==='saved'?'history':'saved';await show(other);inspect(other,expected);await show(which);inspect(which,kept);
+  // The equal-caption English occurrence is still live, and flushing its real
+  // read must preserve only the selected list's exact French removal.
+  await activate(action(origin,'en'));assert.deepEqual(listIdentity(reads().at(-1).args),expected[2]);assert.equal(h.replies.at(-1).source_edition,'enwiktionary');
+  assert.equal(h.entry.querySelector('h1').textContent,origin);assert.equal(reads().length,beforeReads+2);assert.equal(saves().length,beforeSaves+1);
+  const stored=saves().at(-1).args;
+  assert.deepEqual(Array.from(stored.saved,listIdentity),which==='saved'?kept:expected);
+  assert.deepEqual(Array.from(stored.history,listIdentity),which==='history'?[expected[2],expected[0]]:[expected[2],expected[0],expected[1]]);
+  assert.equal(h.deferredTimers,0);assert.equal(h.status.textContent,'');
+  await h.requestSearch();const input=native?probe.queries.at(-1):control(h.panel,'Find a word'),raw=' \uFEFFstill-editable ';
+  input.value=raw;
+  if(native){h.panel.dispatchEvent(Object.assign(new Event('input'),{leaf:input}));await probe.actions.at(-1);}else await input.oninput();
+  assert.equal(input.value,raw);assert.equal(searches().at(-1).args.query,'\uFEFFstill-editable');assert.equal(h.status.textContent,'No matches.');
+  if(native){assert.equal(lists.mounted.every(view=>view.freed===1),true);assert.equal(probe.queryFrees,probe.queries.length-1,'Only the current Search binding remains live');}
+ }finally{release.resolve();await pending;}
 });
