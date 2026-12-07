@@ -263,7 +263,7 @@ async function exercise(page, context, cdp, origin, run) {
     await poll(replies, items => items.some(item => item.id === query.id), 'Real Search reply');
     const status = await page.locator('#status').textContent();
     await input.focus();
-    return {input, status};
+    return {input, status, queryText, owner: await input.elementHandle()};
   }
   async function importReply(name, sha256, count, error = undefined) {
     const posts = await poll(imports, posts => posts.length >= count, 'Real import request');
@@ -424,7 +424,7 @@ async function exercise(page, context, cdp, origin, run) {
   assert.equal((await imports()).length, 1);
   assert.deepEqual((await saved()).dictionaries, []);
 
-  if (native) {
+  {
     const gatedAsset = holdRequest(run, good);
     await offer(2).press('Enter');
     await poll(() => gatedAsset.arrived, Boolean, 'Retiring download reached the held asset');
@@ -436,6 +436,9 @@ async function exercise(page, context, cdp, origin, run) {
     assert.equal(await root.count(), 0);
     assert.equal(await page.locator('#status').textContent(), search.status);
     await focus(search.input);
+    assert.equal(await search.input.inputValue(), search.queryText);
+    assert.ok(await search.owner.evaluate(el => el.isConnected && el === document.activeElement));
+    await search.owner.dispose();
     await enterDictionaries();
     await refresh();
     await page.evaluate(name => { window.catalogueTap.arm = name; }, goodName);
@@ -448,7 +451,7 @@ async function exercise(page, context, cdp, origin, run) {
   assert.deepEqual(run.remote.slice(at), [good], 'Correct same-label choice downloaded a different URL');
   const expected = {id: accepted.value, name: goodName, fileName: goodName, bytes: fixture.length, count: 2, digest};
   assert.deepEqual((await poll(saved, data => data.dictionaries.length === 1, 'Accepted import is durable')).dictionaries, [expected]);
-  if (native) {
+  {
     const held = await page.evaluate(() => window.catalogueTap.held?.ready);
     assert.equal(held?.value, accepted.value, 'The real success reply must still be held');
     const search = await waitSearch('retired-catalogue-after-import');
@@ -458,11 +461,16 @@ async function exercise(page, context, cdp, origin, run) {
     assert.equal(await root.count(), 0);
     assert.equal(await page.locator('#status').textContent(), search.status);
     await focus(search.input);
+    assert.equal(await search.input.inputValue(), search.queryText);
+    assert.ok(await search.owner.evaluate(el => el.isConnected && el === document.activeElement));
+    await search.owner.dispose();
     await enterDictionaries();
-    const installedName = panel.locator('.dictionary-file-name').filter({hasText: goodName});
-    await installedName.waitFor();
-    assert.equal(await installedName.textContent(), goodName);
-  } else await panel.getByText(/supplemental · 2 words.*en\.wiktionary\.org/).waitFor();
+    if (native) {
+      const installedName = panel.locator('.dictionary-file-name').filter({hasText: goodName});
+      await installedName.waitFor();
+      assert.equal(await installedName.textContent(), goodName);
+    } else await panel.getByText(/supplemental · 2 words.*en\.wiktionary\.org/).waitFor();
+  }
   await sourceState([A, B]);
 
   await sourceRemove(A).press('Enter');

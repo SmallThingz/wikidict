@@ -602,20 +602,51 @@ function nativeCatalogue(wasm,owns,installedChanged){
  }
 }
 function catalogueControls(){
- panel.append(node('h2','Catalogue sources'));for(const source of state.sources){const row=node('div',undefined,'word-row'),info=node('div');info.append(node('small',source),node('br'),browserLink('Open downloads in browser',catalogueDownloads(source)));row.append(info,button('×','Remove source',()=>{state.sources=state.sources.filter(x=>x!==source);save();navigate('dictionaries');}));panel.append(row);}
- const input=node('input');input.type='url';input.placeholder='https://…/dictionaries.list';input.setAttribute('aria-label','Catalogue URL');panel.append(input,button('+ Add list','Add list',()=>{const u=sourceURL(input.value);state.sources=[...new Set([...state.sources,u.href])];save();navigate('dictionaries');}));
- const available=node('div');panel.append(button('↻ Refresh lists','Refresh lists',async()=>{const version=++catalogueVersion;available.replaceChildren();for(const url of state.sources){try{const items=await readCatalogue(url);if(version!==catalogueVersion||page!=='dictionaries')return;for(const item of items)available.append(button('↓ '+item.label,'Download '+item.label,()=>download(item),'wide-link'));}catch(e){available.append(node('small',e.message));}}}),available);
+ const owner=renderVersion,owns=()=>page==='dictionaries'&&owner===renderVersion;
+ panel.append(node('h2','Catalogue sources'));
+ for(const source of state.sources){
+  const row=node('div',undefined,'word-row'),info=node('div');
+  info.append(node('small',source),node('br'),browserLink('Open downloads in browser',catalogueDownloads(source)));
+  row.append(info,button('×','Remove source',()=>{
+   if(!owns())return;
+   state.sources=state.sources.filter(x=>x!==source);save();navigate('dictionaries');
+  }));panel.append(row);
+ }
+ const input=node('input');input.type='url';input.placeholder='https://…/dictionaries.list';input.setAttribute('aria-label','Catalogue URL');
+ panel.append(input,button('+ Add list','Add list',()=>{
+  if(!owns())return;
+  const u=sourceURL(input.value);state.sources=[...new Set([...state.sources,u.href])];save();navigate('dictionaries');
+ }));
+ const available=node('div');
+ panel.append(button('↻ Refresh lists','Refresh lists',async()=>{
+  if(!owns())return;
+  const version=++catalogueVersion,current=()=>owns()&&version===catalogueVersion;
+  available.replaceChildren();
+  for(const url of state.sources){
+   try{
+    const items=await readCatalogue(url,{current});
+    if(!current())return;
+    for(const item of items)available.append(button('↓ '+item.label,'Download '+item.label,()=>download(item,current),'wide-link'));
+   }catch(error){if(!current())return;available.append(node('small',error.message));}
+  }
+ }),available);
 }
-async function download(item){
+async function download(item,current){
+ if(!current())return;
  status('Downloading '+item.label+'…');
- const file=await fetchCatalogueFile(item,{fallback(){
-  status(catalogueFallback);
-  panel.append(browserLink('Download '+item.label+' in browser',item.url));
- }});
- if(!file)return;
+ let file;
+ try{
+  file=await fetchCatalogueFile(item,{current,fallback(){
+   if(!current())return;
+   status(catalogueFallback);
+   panel.append(browserLink('Download '+item.label+' in browser',item.url));
+  }});
+ }catch(error){if(current())throw error;return;}
+ if(!file||!current())return;
  status('Verifying and indexing…');
+ // Once submitted, keep the accepted write and shared refresh, even if retired.
  await importCatalogueFile(item,file);
- navigate('dictionaries');
+ if(current())navigate('dictionaries');
 }
 let game='Cards';
 const practiceModes=['Quiz','Cards','Scramble'];

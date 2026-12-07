@@ -82,10 +82,11 @@ function click(host, kind, target, fragment, leaf = host.firstChild) {
   return event.defaultPrevented;
 }
 
-function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove} = {}) {
+function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport} = {}) {
   const requests = [], replies = [], legacy = [], attempts = [], handles = [], opened = [];
   let resize, frame, searchBoundary;
-  let members = dictionaries.slice();
+  let members = dictionaries.slice(), timerId = 0;
+  const timers = new Map(); // Deferred save timers, not real persistence or elapsed-time evidence.
   const window = {addEventListener() {}, scrollTo() {}, scrollX: 0, scrollY: 0, open: (...args) => opened.push(args),
     location: {origin: 'https://reader.example'}, HTMLElement: Element, getComputedStyle: () => ({visibility: 'visible'}),
     requestAnimationFrame(cb) { frame = cb; return 1; }, cancelAnimationFrame() { frame = null; },
@@ -119,6 +120,8 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
           case 'read': value = await read(args); replies.push(value); break;
           case 'saveState': value = true; break;
           case 'list': value = members.map(({id,name,metadata,rows}) => ({id,name,...metadata,count:rows.length,bytes:bytes.length})); break;
+          case 'import':
+            assert.ok(holdImport,'Unexpected modeled import');value=await holdImport(args);break;
           case 'remove':
             assert.equal(members.some(member=>member.id===args.id),true);
             members = members.filter(member=>member.id!==args.id);
@@ -146,7 +149,9 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
       free() { this.freed++; host.replaceChildren(); }};
     handles.push(handle); return handle;
   }};
-  const runtime={document, window, Worker, clearTimeout, clue, key, refreshSavedClue,
+  const runtime={document, window, Worker, URL, File, Blob, fetch:fetchSource,
+    setTimeout(fn) {const id=++timerId;timers.set(id,fn);return id;},clearTimeout(id) {timers.delete(id);},
+    clue, key, refreshSavedClue,
     linkTargetParts, sourceSpecialPageURL, isSourceSpecialPageTitle, safeURL, revealFragment,
     validateInlineDestinationLayout, speechSynthesis: {cancel() {}},
     renderEntry(...args) {
@@ -457,4 +462,49 @@ bounded('legacy file choice retains its original picker and visit across real ro
   changed({currentTarget:old});
   assert.equal(h.requests.some(request=>request.type==='import'),false);
   assert.equal(current.value,'fresh selection');assert.equal(current.files[0].name,'new-choice');
+});
+
+
+async function catalogue(h){
+  await h.openDictionaries();control(h.panel,'Catalogue URL').value='https://catalogue.example/list';
+  await control(h.panel,'Add list').onclick();await control(h.panel,'Refresh lists').onclick();
+  return control(h.panel,'Download Controlled offer');
+}
+const catalogueRow='https://catalogue.example/controlled.wikblb\tControlled offer\t3\t'+'ab'.repeat(32);
+const downloaded=()=>({ok:true,headers:{get:()=> '3'},blob:async()=>new Blob(['abc'])});
+
+bounded('legacy retired catalogue download cannot submit from the later raw Search field',async()=>{
+  const arrived=latch(),release=latch();
+  const h=harness({native:false,fetchSource:async url=>{
+    if(url==='https://catalogue.example/list')return {ok:true,text:async()=>catalogueRow};
+    assert.equal(url,'https://catalogue.example/controlled.wikblb');arrived.resolve();await release.promise;return downloaded();
+  }});
+  const action=await catalogue(h),done=action.onclick();await arrived.promise;
+  try {
+    await h.requestSearch();const query=control(h.panel,'Find a word'),raw=" \uFEFFcatalogue-query ";
+    query.value=raw;await query.oninput();const status=h.status.textContent;
+    release.resolve();await done;
+    assert.equal(h.requests.some(r=>r.type==='import'),false);
+    assert.equal(control(h.panel,'Find a word'),query);assert.equal(query.isConnected,true);
+    assert.equal(query.value,raw);assert.equal(h.status.textContent,status);
+  } finally {release.resolve();await done;}
+});
+
+bounded('legacy accepted catalogue import refreshes without replacing a later Search editor',async()=>{
+  const arrived=latch(),release=latch();
+  const h=harness({native:false,fetchSource:async url=>url==='https://catalogue.example/list'
+    ? {ok:true,text:async()=>catalogueRow}:downloaded(),holdImport:async args=>{
+      assert.equal(args.file.name,'controlled.wikblb');assert.equal(args.sha256,'ab'.repeat(32));
+      assert.equal(await args.file.text(),'abc');arrived.resolve();await release.promise;return 'modeled-owner';
+    }});
+  const action=await catalogue(h),done=action.onclick();await arrived.promise;
+  try {
+    await h.requestSearch();const query=control(h.panel,'Find a word'),raw=" \uFEFFcatalogue-query ";
+    query.value=raw;await query.oninput();const status=h.status.textContent;
+    const lists=h.requests.filter(r=>r.type==='list').length;release.resolve();await done;
+    assert.equal(h.requests.filter(r=>r.type==='list').length,lists+1);
+    assert.equal(h.requests.filter(r=>r.type==='import').length,1);
+    assert.equal(control(h.panel,'Find a word'),query);assert.equal(query.isConnected,true);
+    assert.equal(query.value,raw);assert.equal(h.status.textContent,status);
+  } finally {release.resolve();await done;}
 });
