@@ -49,7 +49,9 @@ function restoreReadingPosition(previous){
 async function back(){const previous=readingTrail.at(-1);if(previous)await open(previous.hit,undefined,{restore:previous});}
 let saveTimer;function flushSave(){clearTimeout(saveTimer);saveTimer=null;return call('saveState',state);}
 function save(){clearTimeout(saveTimer);saveTimer=setTimeout(()=>flushSave().catch(e=>status(e.message,true)),80);}
-function theme(){document.documentElement.dataset.theme=state.settings.darkMode==='system'?(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'):state.settings.darkMode;}
+const systemTheme=matchMedia('(prefers-color-scheme:dark)');
+function theme(){document.documentElement.dataset.theme=state.settings.darkMode==='system'?(systemTheme.matches?'dark':'light'):state.settings.darkMode;}
+systemTheme.addEventListener('change',()=>{if(state.settings.darkMode==='system')theme();});
 function title(text){panel.append(node('h1',text));}
 let searchMount,wordListMount,settingsMount,cardsMount,challengeMount,dictionariesMount;
 function navigate(next){return performAction(()=>{
