@@ -2595,3 +2595,68 @@ for(const native of [false,true])bounded('original Greek p866 route: '+(native?'
   t.diagnostic(JSON.stringify({member_sha256:spec.sha,hit:expected('λέξη'),range:ranges[0],columns:owner.style.columns.count,targets:spec.targets,legacy_exact_requests:native?null:h.requests.filter(r=>r.type==='exact').length,scope:'Original raw record through app/reader and JS declaration/event or native JS forwarding. No physical columns, native/WASM paint, accessibility, installed ID, real Worker/IDB or whole edition.'}));
  }finally{await Promise.resolve();for(const [name,descriptor]of globals)if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];}
 });
+
+
+for(const native of [false,true])bounded('original Chinese tabiji route: '+(native?'native adapter':'legacy')+' preserves typed ruby and independent actions',async t=>{
+ const digest=value=>createHash('sha256').update(value).digest('hex'),bytes=await readFile(new URL('../../../../android/app/src/test/resources/zh-tabiji-typed-ruby.wikblb',import.meta.url));
+ const sha='5a674511ec65701532d90c002e9285d76dcbe806c050a488c463b79a24bfcce4';assert.deepEqual([bytes.length,digest(bytes)],[1852,sha]);
+ const source=new RawSource(new Blob([bytes])),index=await buildIndex(source),ranges=[];
+ assert.deepEqual([index.metadata.kind,index.metadata.language_code,index.metadata.language,index.rows.length],['language','ja','日語',1]);
+ assert.deepEqual(index.rows.map(({title,offset,length})=>[title,offset,length]),[['たびぢ',31,1821]]);
+ const member={id:'app-original-zh-tabiji-ja',name:'zhwiktionary-20261001-'+digest('日語')+'.wikblb',...index,source:{async read(offset,length){
+  const value=await source.read(offset,length);ranges.push({offset,length,sha256:digest(value)});return value;
+ }}};
+ const probe=searchBindingProbe();let snapshot;
+ const h=harness({native,dictionaryInputs:[member],searchBinder:probe.bind,holdRead(_hit,entry){snapshot=JSON.stringify(entry);}});
+ const globals=new Map(['document','fetch','caches'].map(name=>[name,Object.getOwnPropertyDescriptor(globalThis,name)]));let acquisitions=0;
+ try{
+  Object.assign(globalThis,{document:h.document,fetch(){acquisitions++;throw Error('Disabled original media must not fetch');},caches:{open(){acquisitions++;throw Error('Disabled original media must not open cache');}}});
+  const expected=[member.id,member.id,'たびぢ','たびぢ','日語','language','zhwiktionary'];
+  await h.requestSearch();const input=native?probe.queries.at(-1):control(h.panel,'Find a word'),raw=' たびぢ ';
+  input.value=raw;if(native){h.panel.dispatchEvent(Object.assign(new Event('input'),{leaf:input}));await probe.actions.at(-1);}else await input.oninput();
+  assert.equal(input.value,raw);assert.equal(h.status.textContent,'');let selected;
+  if(native){assert.deepEqual(h.searchPort.hits.map(listIdentity),[expected]);assert.equal(probe.rows.at(-1).length,1);selected=probe.rows.at(-1)[0];h.panel.dispatchEvent(Object.assign(new Event('click'),{leaf:selected}));await probe.actions.at(-1);}
+  else{selected=control(h.panel,'Open たびぢ');assert.equal(selected.querySelector('small').textContent,'日語 · zh.wiktionary.org');await selected.onclick();}
+  assert.deepEqual(h.requests.filter(r=>r.type==='read').map(r=>listIdentity(r.args)),[expected]);assert.equal(h.replies.length,1);
+  const entry=h.replies[0];assert.deepEqual([entry.title,entry.source_title,entry.language_code,entry.language,entry.navigation_context,entry.source_edition,entry.presentation_version],['たびぢ','たびぢ','ja','日語',member.id,'zhwiktionary','DPRS']);
+  assert.equal(h.entry.querySelector('h1').textContent,'たびぢ');assert.equal(h.status.textContent,'');assert.equal(JSON.stringify(entry),snapshot);assert.equal(input.isConnected,false);assert.equal(selected.isConnected,false);
+  // Independently literal expectations from the original complete Kotlin oracle.
+  assert.equal(entry.sections.length,1);const section=entry.sections[0];assert.deepEqual([section.title,section.anchor,section.anchor_fallback],['日语','日语','.E6.97.A5.E8.AF.AD']);
+  assert.equal(section.blocks.length,1);const outer=section.blocks[0].table;assert.equal(outer.rows.length,3);assert.equal(Object.hasOwn(outer,'style'),false,'JS omits the unresolved outer style; Kotlin models that absence as null');
+  const text=spans=>spans.map(span=>(span.text||'')+(span.trail||'')).join('');
+  assert.equal(text(outer.rows[0].cells[0].spans),'對於 たびぢ 的發音和釋義，請參見下方詞條。');
+  assert.equal(text(outer.rows[2].cells[0].spans),'(本詞條「たびぢ (tabidi)」是上方詞條的歷史假名表記。)');
+  const inner=outer.rows[1].cells[0].blocks[0].table;assert.equal(inner.rows.length,1);assert.equal(inner.rows[0].cells.length,2);assert.deepEqual(inner.style.width,{unit:'percent',value:100});
+  const cell=inner.rows[0].cells[0];assert.deepEqual(cell.style.width,{unit:'percent',value:15});assert.equal(cell.style.vertical_align,'top');assert.equal(cell.spans.length,3);assert.equal(text(cell.spans),'【】');
+  const ruby=cell.spans[1].ruby;assert.equal(ruby.segments.length,1);const segment=ruby.segments[0];assert.equal(segment.bases.length,1);assert.equal(segment.annotations.length,1);
+  const base=segment.bases[0],annotation=segment.annotations[0];assert.deepEqual([annotation.base_start,annotation.base_count,annotation.level,annotation.explicit_fallback],[0,1,0,false]);
+  assert.equal(base.spans.length,1);assert.equal(annotation.spans.length,1);
+  for(const [owner,child,scale,label]of [[base.owner,base.spans[0],1.5,'旅路'],[annotation.owner,annotation.spans[0],.75,'たびじ']]){
+   assert.deepEqual([owner.font.font_scale,owner.font.font_scale_basis,child.font_scale,child.font_scale_basis,child.kind,child.text,child.target],[scale,'normal_body',scale,'normal_body','link',label,'旅路#日語']);
+  }
+  assert.equal(annotation.owner.inline_style.line_height.font_relative.factor,1);assert.equal(annotation.owner.inline_style.line_height.font_relative.font.font_scale,.75);
+  const meanings=inner.rows[0].cells[1].spans;assert.equal(text(meanings),'[名词] (詩歌) 旅途，旅程');assert.deepEqual(meanings.filter(span=>span.kind==='link').map(span=>span.target),['詩歌','旅途','旅程']);
+  const targets=['旅路#日語','旅路#日語','詩歌','旅途','旅程'];let links=[];
+  if(native){assert.deepEqual(h.attempts[0].entry,entry);assert.equal(probe.queryFrees,1);}
+  else{
+   const tables=h.entry.querySelectorAll('table');assert.equal(tables.length,2);assert.equal(tables[0].style.backgroundColor,undefined);assert.equal(tables[1].style.width,'100%');
+   const rubies=h.entry.querySelectorAll('ruby');assert.equal(rubies.length,1);assert.equal(rubies[0].style.rubyPosition,'over');
+   assert.equal(rubies[0].querySelector('.compiled-ruby-base').textContent,'旅路');assert.equal(rubies[0].querySelector('rt').textContent,'たびじ');
+   links=tables[0].querySelectorAll('a');assert.deepEqual(links.map(link=>link.textContent),['旅路','たびじ','詩歌','旅途','旅程']);assert.deepEqual(links.map(link=>link.href),targets.map(target=>'#'+encodeURIComponent(target)));
+   for(let i=0;i<links.length;i++){
+    const before=h.requests.filter(r=>r.type==='exact').length,actions=h.linkActions.length,event=new Event('click',{cancelable:true});links[i].dispatchEvent(event);
+    assert.equal(event.defaultPrevented,true);assert.equal(h.linkActions.length,actions+1);await h.linkActions.at(-1);
+    const exact=h.requests.filter(r=>r.type==='exact');assert.equal(exact.length,before+1);assert.deepEqual([exact.at(-1).args.title,exact.at(-1).args.fragment,exact.at(-1).args.context],[i<2?'旅路':targets[i],i<2?'日語':undefined,member.id]);
+    assert.equal(h.status.textContent,'Word is not installed in this dictionary.');assert.equal(h.requests.filter(r=>r.type==='read').length,1);
+   }
+  }
+  assert.deepEqual(Array.from(h.requests.findLast(r=>r.type==='saveState').args.history,listIdentity),[expected]);
+  await h.requestSearch();const current=native?probe.queries.at(-1):control(h.panel,'Find a word'),draft=' \uFEFFたびぢ ';
+  current.value=draft;if(native){h.panel.dispatchEvent(Object.assign(new Event('input'),{leaf:current}));await probe.actions.at(-1);}else await current.oninput();
+  const requests=h.requests.length,actions=h.linkActions.length;for(const link of links){assert.equal(link.isConnected,false);link.dispatchEvent(new Event('click',{cancelable:true}));}await Promise.all(h.linkActions.slice(actions));
+  assert.equal(h.requests.length,requests);assert.equal(current.value,draft);assert.equal(h.status.textContent,'No matches.');assert.equal(h.entry.children.length,0);assert.equal(JSON.stringify(entry),snapshot);assert.equal(acquisitions,0);assert.equal(h.opened.length,0);
+  assert.deepEqual(h.requests.filter(r=>r.type==='search').map(r=>r.args.query),['','たびぢ','','\uFEFFたびぢ']);
+  assert.deepEqual(ranges,[{offset:31,length:1821,sha256:'0b15d25188f867387938a721aefe93b3ddb7bc4170ede3c3705f0977dedb2959'}]);
+  t.diagnostic(JSON.stringify({member_sha256:sha,hit:expected,range:ranges[0],targets,outer_style_present:Object.hasOwn(outer,'style'),scope:'Original raw DPRS app/read with actual legacy ruby declarations/events or native JS forwarding ports. No physical ruby/font/AT, native WASM, installed UUID, actual Worker/IDB or whole Chinese edition.'}));
+ }finally{await Promise.resolve();for(const [name,descriptor]of globals)if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];}
+});
