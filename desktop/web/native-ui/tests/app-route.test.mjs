@@ -92,14 +92,14 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     requestAnimationFrame(cb) { frame = cb; return 1; }, cancelAnimationFrame() { frame = null; },
     ResizeObserver: class { constructor(cb) { resize = cb; } observe() {} disconnect() {} }};
   const document = {defaultView: window, createElement: tag => new Element(tag, document),
-    getElementById: id => document.body.descendants().find(n=>n.id===id) ?? null, querySelectorAll: () => [tab, settingsTab],
+    getElementById: id => document.body.descendants().find(n=>n.id===id) ?? null, querySelectorAll: () => [tab, settingsTab, historyTab, savedTab],
     createDocumentFragment: () => document.createElement('#fragment'),
     createTextNode: text => Object.assign(document.createElement('#text'), {textContent: text})};
-  const el = document.createElement, panel = el('main'), entry = el('article'), tab = el('button'), settingsTab = el('button');
-  tab.dataset.page = 'search'; settingsTab.dataset.page = 'settings';
+  const el = document.createElement, panel = el('main'), entry = el('article'), tab = el('button'), settingsTab = el('button'), historyTab = el('button'), savedTab = el('button');
+  tab.dataset.page = 'search'; settingsTab.dataset.page = 'settings'; historyTab.dataset.page = 'history'; savedTab.dataset.page = 'saved';
   const shell = {panel, entry, status: el('p'), dock: el('nav'), file: el('input')};
   for(const [id,node] of Object.entries(shell))node.id=id;
-  document.body = el('body'); document.body.append(...Object.values(shell)); if(!native)shell.dock.append(tab, settingsTab);
+  document.body = el('body'); document.body.append(...Object.values(shell)); if(!native)shell.dock.append(tab, settingsTab, historyTab, savedTab);
   let requestSearch=()=>tab.onclick();
   const reports = new EventTarget(); // Wait for a real route transition after a DOM click, not a timer.
   entry.dataset = new Proxy({}, {set(obj, k, v) {
@@ -195,6 +195,11 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     await control(panel, 'Open ' + title).onclick();
   }
   return {document, openHit, requestSearch:()=>requestSearch(), panel,
+    requestWordList(which) {
+      assert.equal(native,false); assert.ok(['history','saved'].includes(which));
+      return (which==='history'?historyTab:savedTab).onclick();
+    },
+    get deferredTimers() {return timers.size;},
     async openDictionaries() {
       assert.equal(native,false);await runtime.refresh();await settingsTab.onclick();
       await control(panel,'Dictionaries').onclick();
@@ -611,5 +616,48 @@ for (const retired of [true, false]) {
         assert.equal(h.requests.some(r => r.type === 'saveState'), false);
       }
     } finally { release.resolve(); await opening; }
+  });
+}
+
+
+for (const which of ['history', 'saved']) {
+  async function populated() {
+    const h = harness({native:false}); await h.openHit();
+    if (which === 'saved') await control(h.entry, 'Bookmark').onclick();
+    await h.requestWordList(which);
+    return h;
+  }
+  bounded('legacy word-list owner: retired ' + which + ' Open cannot displace Search', async () => {
+    const h = await populated(), old = control(h.panel, 'Open ' + origin);
+    await h.requestSearch();
+    const input = control(h.panel, 'Find a word'), raw = " \uFEFFmissing ";
+    input.value = raw; await input.oninput();
+    assert.equal(old.isConnected, false);
+    const before = h.requests.length, timers = h.deferredTimers;
+    await old.onclick();
+    assert.equal(h.requests.length, before, 'retired list row must not read/save');
+    assert.equal(h.deferredTimers, timers);
+    assert.equal(control(h.panel, 'Find a word'), input); assert.equal(input.value, raw);
+    assert.equal(h.status.textContent, 'No matches.');
+    await h.requestWordList(which);
+    await control(h.panel, 'Open ' + origin).onclick();
+    assert.equal(h.entry.querySelector('h1').textContent, origin);
+    assert.equal(h.requests.filter(r => r.type === 'read').length, 2);
+  });
+  bounded('legacy word-list owner: retired ' + which + ' Remove cannot consume a replacement row', async () => {
+    const h = await populated(), old = control(h.panel, 'Remove ' + origin);
+    await h.requestWordList(which); // same route, caption, owner and record key
+    const current = control(h.panel, 'Remove ' + origin);
+    assert.notEqual(old, current); assert.equal(old.isConnected, false);
+    const before = h.requests.length, timers = h.deferredTimers;
+    await old.onclick();
+    assert.equal(h.requests.length, before);
+    assert.equal(h.deferredTimers, timers, 'retired removal must not schedule persistence');
+    assert.equal(control(h.panel, 'Remove ' + origin), current);
+    control(h.panel, 'Open ' + origin);
+    await current.onclick();
+    assert.equal(h.deferredTimers, timers + 1, 'current removal still schedules its ordinary save');
+    assert.equal(h.panel.querySelectorAll('.word-row').length, 0);
+    assert.match(h.panel.textContent, which === 'history' ? /Words you open will appear here/ : /Bookmark a word to keep it here/);
   });
 }

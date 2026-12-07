@@ -258,7 +258,17 @@ async function nativeWordList(which,heading){
 }
 function wordList(which){title(which==='history'?'History':'Saved');
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)return nativeWordList(which,panel.lastElementChild);
- else{const list=node('div',undefined,'word-list');for(const hit of state[which]){const row=node('div',undefined,'word-row');row.append(wordButton(hit),button('×','Remove '+hit.title,()=>{state[which]=state[which].filter(x=>key(x)!==key(hit));save();navigate(which);}));list.append(row);}panel.append(list);if(!state[which].length)panel.append(node('p',which==='history'?'Words you open will appear here.':'Bookmark a word to keep it here.'));}
+ else{
+  const list=node('div',undefined,'word-list');
+  for(const hit of state[which]){
+   const row=node('div',undefined,'word-row'),owns=()=>page===which&&list.parentNode===panel&&row.parentNode===list;
+   row.append(wordButton(hit,owns),button('×','Remove '+hit.title,()=>{
+    if(!owns())return;
+    state[which]=state[which].filter(x=>key(x)!==key(hit));save();navigate(which);
+   }));list.append(row);
+  }
+  panel.append(list);if(!state[which].length)panel.append(node('p',which==='history'?'Words you open will appear here.':'Bookmark a word to keep it here.'));
+ }
 }
 function toggle(label,field){const row=node('label',undefined,'preference'),input=node('input');input.type='checkbox';input.checked=state.settings[field];input.setAttribute('role','switch');input.onchange=()=>setPreference(field,input.checked);row.append(node('span',label),input);panel.append(row);}
 function slider(label,field,max,log,min=0){const row=node('label',undefined,'slider'),head=node('span'),value=node('output'),input=node('input');input.type='range';input.min=log?0:min;input.max=log?1:max;input.step=log?'any':1;input.value=log?Math.log1p(state.settings[field])/Math.log1p(max):state.settings[field];input.setAttribute('aria-label',label);
