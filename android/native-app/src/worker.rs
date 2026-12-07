@@ -691,4 +691,78 @@ mod linux_search_body {
         ready(&mut s);
         body_is(&s, "No dictionary languages available.");
     }
+
+    #[test]
+    fn search_failure_allows_edits_but_lookup_and_random_keep_their_receipts() {
+        for lookup in [false, true] {
+            let mut s = blank_page();
+            assert!(!s.set_query("\u{feff}pi ".into()).is_empty());
+            take_search(&s, "\u{feff}pi ", 0);
+            post(&s, Err("prefix unavailable".into()));
+            ready(&mut s);
+            assert!(s.can_edit_query());
+            assert!(matches!(s.request, Some(Request::Search(0))));
+            assert!(!s.set_query("pis".into()).is_empty());
+            take_search(&s, "pis", 0);
+            post(&s, page(0, 0));
+            ready(&mut s);
+
+            // Explicit model admission, not a fabricated mounted title click.
+            let request = if lookup { Request::Lookup("pisany".into()) } else { Request::Random };
+            assert!(!s.begin(request).is_empty());
+            let serial = s.serial;
+            let base = s.item_base;
+            let refuse = |s: &mut WikiDict| {
+                assert!(!s.can_edit_query());
+                assert!(s.set_query("stray".into()).is_empty());
+                assert_eq!((s.query(), s.serial, s.item_base), ("pis", serial, base));
+                assert!(s.previous_query.is_none());
+                assert!(if lookup { matches!(s.request, Some(Request::Lookup(_))) }
+                    else { matches!(s.request, Some(Request::Random)) });
+            };
+            refuse(&mut s);
+            match next(&s) {
+                Command::Request(_, Job::Lookup { language, title }) if lookup => {
+                    assert_eq!((language.as_str(), title.as_str()), ("Pol", "pisany"));
+                }
+                Command::Request(_, Job::Random { language }) if !lookup => assert_eq!(language, "Pol"),
+                _ => panic!("wrong admitted operation"),
+            }
+            post(&s, Err("entry unavailable".into()));
+            refuse(&mut s); // A published, unread receipt still belongs to the operation.
+            assert_eq!(mailbox(&s).slots.lock().unwrap().reply.as_ref().unwrap().0, serial);
+            ready(&mut s);
+            refuse(&mut s); // Failure is not an implicit return to editing.
+            assert_eq!(s.error.as_deref(), Some("entry unavailable"));
+            assert!(!s.back().is_empty());
+            assert!(s.can_edit_query());
+            assert_eq!(s.query(), "pis");
+            assert!(mailbox(&s).slots.lock().unwrap().queued.is_none());
+
+            assert!(!s.set_query("next".into()).is_empty());
+            take_search(&s, "next", 0);
+            post(&s, Ok(Answer::Catalog(vec![]))); // Wrong response, not a valid empty page.
+            ready(&mut s);
+            assert!(s.request.is_none() && s.error.is_some());
+            assert!(!s.can_edit_query() && s.set_query("not recovery".into()).is_empty());
+            assert!(mailbox(&s).slots.lock().unwrap().queued.is_none());
+        }
+    }
+
+    #[test]
+    fn refused_search_admission_preserves_query_and_previous_page() {
+        let mut s = blank_page();
+        assert!(!s.set_query("admitted".into()).is_empty());
+        take_search(&s, "admitted", 0);
+        let serial = s.serial;
+        let base = s.item_base;
+        mailbox(&s).slots.lock().unwrap().closed = true;
+        assert!(s.can_edit_query()); // Eligibility alone cannot guarantee queue admission.
+        assert!(s.set_query("refused".into()).is_empty());
+        assert_eq!((s.query(), s.serial, s.item_base), ("admitted", serial, base));
+        assert_eq!(s.previous_query.as_deref(), Some(""));
+        assert!(s.pending && matches!(s.request, Some(Request::Search(0))));
+        assert!(s.page.as_ref().is_some_and(|p| p.offset == 0 && p.total_matches == 0));
+        assert!(mailbox(&s).slots.lock().unwrap().queued.is_none());
+    }
 }

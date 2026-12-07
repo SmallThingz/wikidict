@@ -110,8 +110,9 @@ impl AppHost for WidgetHost {
 // outside the results subtree; model notifications must not echo edits to GTK.
 struct Editor {
     entry: gtk4::Entry,
-    changed: glib::SignalHandlerId,
+    // Only the armed version may capture a signal. Zero also covers setter callbacks.
     version: Rc<Cell<u64>>,
+    issued: u64,
     shown: bool,
     accepted: String,
 }
@@ -122,39 +123,62 @@ impl Editor {
         WidgetExt::set_visible(&entry, false);
         let version = Rc::new(Cell::new(0u64));
         let current = version.clone();
-        let changed = entry.connect_changed(move |entry| {
+        entry.connect_changed(move |entry| {
             // Snapshot the committed edit at its position in the input queue.
             // A subsequent keystroke must not reorder it past another action.
-            post(&tx, Input::Edit(current.get(), entry.text().to_string()));
+            let version = current.get();
+            if version != 0 {
+                post(&tx, Input::Edit(version, entry.text().to_string()));
+            }
         });
-        Self { entry, changed, version, shown: false, accepted: String::new() }
+        Self { entry, version, issued: 0, shown: false, accepted: String::new() }
     }
 
-    fn bind(&mut self, field: Option<TextField<'_>>) {
+    fn bind(&mut self, field: Option<TextField<'_>>, drawable: bool) {
         let visible = field.is_some();
-        let changed_route = visible != self.shown;
-        if changed_route {
-            self.version.set(self.version.get() + 1);
-            self.shown = visible;
-            if let Some(field) = field {
-                self.entry.set_placeholder_text(Some(field.accessible_name));
-                self.entry.update_property(&[gtk4::accessible::Property::Label(field.accessible_name)]);
-                self.entry.set_sensitive(field.enabled);
-                self.entry.set_editable(!field.read_only);
-            }
-            WidgetExt::set_visible(&self.entry, visible);
+        let writable = drawable && field.is_some_and(|f| f.enabled && !f.read_only);
+        let armed = self.version.get() != 0;
+        let next = self.issued.checked_add(1).filter(|_| writable);
+        let same_authority = if armed { writable } else { next.is_none() };
+        if visible == self.shown && same_authority && field.is_none_or(|f| self.accepted == f.value) {
+            return; // An ordinary echo must not touch a later native draft or its selection.
         }
-        let Some(field) = field else { return };
-        if changed_route || self.accepted != field.value {
+
+        self.version.set(0); // Retire outstanding edits before touching the widget.
+        let visibility_changed = self.shown != visible;
+        self.shown = visible;
+        let Some(field) = field else {
+            WidgetExt::set_visible(&self.entry, false);
+            return;
+        };
+        if visibility_changed {
+            self.entry.set_placeholder_text(Some(field.accessible_name));
+            self.entry.update_property(&[gtk4::accessible::Property::Label(field.accessible_name)]);
+        }
+        if visibility_changed || armed != next.is_some() {
+            // Zero content does not remove this sibling from the column. GTK
+            // owns focus/preedit when the retained Entry becomes unavailable.
+            self.entry.set_editable(next.is_some());
+            self.entry.set_sensitive(next.is_some());
+        }
+        if self.accepted != field.value {
             self.accepted.clear();
             self.accepted.push_str(field.value);
-            // The owner changed the accepted query. Leave an identical native
-            // draft (and its caret/IME state) alone. Never echo a bind as input.
-            self.version.set(self.version.get() + 1);
-            if self.entry.text().as_str() != field.value {
-                self.entry.block_signal(&self.changed);
-                self.entry.set_text(field.value);
-                self.entry.unblock_signal(&self.changed);
+        }
+        // On regain, compare the widget even when the accepted query never changed.
+        if self.entry.text().as_str() != field.value {
+            self.entry.set_text(field.value);
+        }
+        if visibility_changed {
+            WidgetExt::set_visible(&self.entry, true);
+        }
+        if let Some(epoch) = next {
+            if self.entry.text().as_str() == field.value {
+                self.issued = epoch;
+                self.version.set(epoch);
+            } else {
+                self.entry.set_editable(false);
+                self.entry.set_sensitive(false);
             }
         }
     }
@@ -300,7 +324,7 @@ impl Desktop {
                 app.action(id, host)?;
             }
             Input::Edit(version, text)
-                if editor.version.get() == version && app.state().borrow().can_edit_query() =>
+                if version != 0 && editor.version.get() == version && app.state().borrow().can_edit_query() =>
             {
                 let changes = app.state().borrow_mut().set_query(text);
                 // Acceptance acknowledges this signal, not a later live draft.
@@ -321,17 +345,24 @@ impl Desktop {
             Input::Scroll(generation, command, position) if generation == host.generation.get() => {
                 app.scroll(command, position, host)?;
             }
-            Input::Close => return Ok(false),
+            Input::Close => {
+                editor.version.set(0);
+                return Ok(false);
+            }
             Input::Action(..) | Input::Edit(..) | Input::Scroll(..) => return Ok(true),
         }
         let model = app.state().borrow();
-        editor.bind(model.can_edit_query().then(|| TextField::new(model.query(), wikidict::SEARCH_LABEL)));
+        // The last processed DrawingArea allocation, not the window, the Entry,
+        // or a newer allocation whose Resize is still behind this input.
+        let drawable = host.metrics.width != 0 && host.metrics.height != 0;
+        editor.bind(model.can_edit_query().then(|| TextField::new(model.query(), wikidict::SEARCH_LABEL)), drawable);
         Ok(true)
     }
 }
 
 impl Drop for Desktop {
     fn drop(&mut self) {
+        self.editor.version.set(0);
         self.app.close();
         self.window.destroy();
         // After the window is gone, allow an in-flight index write and the

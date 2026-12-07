@@ -217,8 +217,21 @@ impl WikiDict {
     }
 
     pub fn query(&self) -> &str { &self.query }
+
+    // A selected result can own the worker while the route still says Search.
+    // Inspect the admitted operation, never take a receipt to enable editing.
+    fn search_owns_input(&self) -> bool {
+        match &self.request {
+            Some(Request::Search(_)) => true,
+            Some(_) => false,
+            None => !self.pending && self.error.is_none(),
+        }
+    }
+
+    /// Model eligibility; the host must also reject a retired editor binding.
     pub fn can_edit_query(&self) -> bool {
-        !self.panel_open() && self.route == Route::Search && self.worker.is_some()
+        self.route == Route::Search && self.worker.is_some()
+            && !self.panel_open() && self.search_owns_input()
     }
 
     fn panel_open(&self) -> bool {
@@ -239,10 +252,15 @@ impl WikiDict {
             return AppChanges::NONE;
         }
         let prior = std::mem::replace(&mut self.query, query);
+        let changes = self.begin(Request::Search(0));
+        if changes.is_empty() {
+            self.query = prior;
+            return changes;
+        }
         if self.previous_query.is_none() && self.page.is_some() {
             self.previous_query = Some(prior);
         }
-        self.begin(Request::Search(0))
+        changes
     }
 
     fn slots(&self) -> usize { scene::slots(self.metrics).min(MAX_ROWS) }
