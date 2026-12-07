@@ -3,9 +3,24 @@ import {renderEntry,revealFragment,validateInlineDestinationLayout} from './rend
 import {entryClue as clue,hitKey as key,refreshSavedClue} from './preview.js';
 import {mediaView,trimMedia,clearMedia,loadInlineImage,inlineImageActionURL} from './media.js';
 const $=id=>document.getElementById(id),panel=$('panel'),entryView=$('entry');
-const worker=new Worker('./import-worker.js',{type:'module'}),pending=new Map();let sequence=0;
-worker.onmessage=({data})=>{const p=pending.get(data.id);if(p){pending.delete(data.id);data.error?p.reject(Error(data.error)):p.resolve(data.value);}};
-const call=(type,args={})=>new Promise((resolve,reject)=>{const id=++sequence;pending.set(id,{resolve,reject});worker.postMessage({id,type,args});});
+const pending=new Map();let sequence=0,worker,workerError;
+try{worker=new Worker('./import-worker.js',{type:'module'});}catch(error){workerError=error;}
+if(worker){
+ worker.onmessage=({data})=>{const p=pending.get(data.id);if(p){pending.delete(data.id);data.error?p.reject(Error(data.error)):p.resolve(data.value);}};
+ worker.onerror=worker.onmessageerror=()=>{
+  if(workerError)return;
+  // No request id is available: retire this connection without replaying writes.
+  // The worker may still finish accepted changes; do not terminate it here.
+  workerError=Error('Reader connection failed. Pending changes may have completed; reload before trying again.');
+  for(const p of pending.values())p.reject(workerError);
+  pending.clear();
+ };
+}
+const call=(type,args={})=>new Promise((resolve,reject)=>{
+ if(workerError){reject(workerError);return;}
+ const id=++sequence;pending.set(id,{resolve,reject});
+ try{worker.postMessage({id,type,args});}catch(error){pending.delete(id);reject(error);}
+});
 const defaults={darkMode:'system',historyLimit:100,mediaCacheMb:100,quizLength:10,collapsePronunciation:true,collapseEtymology:true,collapseOtherSections:true,allowImages:false,allowAudio:false,allowVideo:false,randomPool:'all'};
 let state={history:[],saved:[],scores:{},settings:{...defaults},sources:[]},page='search',current=null,currentHit=null,libraries=[],searchVersion=0,renderVersion=0;
 const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
