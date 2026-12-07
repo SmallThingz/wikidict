@@ -2270,3 +2270,46 @@ bounded('Search initial edit: a captured draft cannot survive an initial focus r
  assert.deepEqual(h.requests.filter(r=>r.type==='search').map(r=>r.args.query),['',spec.title]);
  assert.deepEqual(h.requests.filter(r=>r.type==='read').map(r=>r.args.title),[spec.title]);assert.equal(probe.queryFrees,2);
 });
+
+
+for(const destination of ['stay','search','saved'])for(const failure of [false,true])bounded('Legacy Search initial focus owner: '+destination+' '+(failure?'failure':'success'),async()=>{
+ const spec=originalAudioCases[0],member=await originalAudioMember(spec),inputs=[],writes=[];
+ let first=true,replacement;
+ const h=harness({native:false,dictionaryInputs:[member],focusPort(el){
+  h.document.activeElement=el;
+  if(el.id!=='query')return;inputs.push(el);
+  if(!first)return;first=false;
+  if(destination!=='stay')replacement=h.requestRoute(destination);
+  if(failure)throw Error('controlled legacy initial focus failure');
+ }});
+ const text=Object.getOwnPropertyDescriptor(Element.prototype,'textContent');
+ Object.defineProperty(h.status,'textContent',{get(){return text.get.call(this);},set(value){writes.push(value);text.set.call(this,value);}});
+ await h.requestSearch();await replacement;
+ const searches=()=>h.requests.filter(r=>r.type==='search');
+ if(destination==='stay'&&failure){
+  assert.equal(h.status.textContent,'controlled legacy initial focus failure');assert.equal(searches().length,0);
+  await h.requestSearch(); // Only explicit navigation retries a failed initialization.
+ }else if(destination==='saved'){
+  assert.equal(h.panel.querySelector('h1').textContent,'Saved');assert.equal(searches().length,0);
+  assert.equal(inputs[0].isConnected,false);
+  assert.equal(writes.includes('controlled legacy initial focus failure'),false,'Retired Search setup cannot report an error over Saved');
+  await h.requestSearch();
+ }else if(destination==='search'){
+  assert.equal(inputs.length,2);assert.equal(inputs[0].isConnected,false);
+  assert.equal(writes.includes('controlled legacy initial focus failure'),false,'Retired Search setup cannot report an error over the replacement Search');
+ }
+ const input=control(h.panel,'Find a word'),count=inputs.length;
+ assert.equal(input,inputs.at(-1));assert.equal(input.isConnected,true);assert.equal(h.document.activeElement,input);
+ assert.deepEqual(searches().map(r=>r.args.query),['']);assert.equal(h.status.textContent,'');
+ if(count>1){
+  inputs[0].value='retired';await inputs[0].oninput?.();assert.equal(searches().length,1,'Detached editor cannot dispatch a new request');
+ }
+ input.value=' \uFEFFliteral ';await input.oninput();
+ assert.equal(input.value,' \uFEFFliteral ');assert.equal(h.status.textContent,'No matches.');assert.equal(h.panel.querySelectorAll('.word').length,0);
+ input.value=' '+spec.title+' ';await input.oninput();assert.equal(input.value,' '+spec.title+' ');
+ assert.equal(inputs.length,count);assert.equal(input.isConnected,true);assert.equal(h.document.activeElement,input);
+ assert.deepEqual(searches().map(r=>r.args.query),['','\uFEFFliteral',spec.title]);assert.equal(h.panel.querySelectorAll('.word').length,1);
+ await control(h.panel,'Open '+spec.title).onclick();
+ assert.deepEqual(h.requests.filter(r=>r.type==='read').map(r=>r.args.title),[spec.title]);
+ assert.equal(h.entry.querySelector('h1').textContent,spec.title);assert.equal(h.status.textContent,'');assert.equal(inputs.every(input=>!input.isConnected),true);
+});
