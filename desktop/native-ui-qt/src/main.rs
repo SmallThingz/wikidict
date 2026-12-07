@@ -24,6 +24,7 @@ pub(crate) enum Event {
     Scroll(u64, ScrollCommand, IPoint),
     Action(u64, ActionId),
     Edit(u64, String),
+    EditorRecheck,
     WorkReady,
     Close,
 }
@@ -86,56 +87,65 @@ fn run(edition: PathBuf) -> Result<(), String> {
         app.open(size, &mut widgets)?;
         shell.show();
 
-        while let Some(event) = shell.next_event() {
-            match event {
-                Event::Close => break,
-                Event::Resize(whole) => {
-                    let next = widgets.resize(whole);
-                    if next == size {
-                        continue;
+        'events: while let Some(event) = shell.next_event() {
+            let handled = 'dispatch: {
+                match event {
+                    Event::Close => break 'events,
+                    Event::Resize(whole) => {
+                        let next = widgets.resize(whole);
+                        if next == size {
+                            break 'dispatch false;
+                        }
+                        size = next;
+                        app.resize(size, &mut widgets)?;
                     }
-                    size = next;
-                    app.resize(size, &mut widgets)?;
-                }
-                Event::Action(epoch, id)
-                    if id != wikidict::WORK_READY && widgets.accepts_action(epoch, id) =>
-                {
-                    app.action(id, &mut widgets)?;
-                }
-                Event::Edit(epoch, text)
-                    if widgets.accepts_edit(epoch) && app.state().borrow().can_edit_query() =>
-                {
-                    let changes = {
-                        let mut state = app.state().borrow_mut();
-                        let changes = state.set_query(text);
-                        widgets.acknowledge_edit(state.query());
-                        changes
-                    };
-                    app.invalidate(changes);
-                    app.flush(&mut widgets)?;
-                }
-                Event::Scroll(epoch, command, point) => {
-                    let Some(point) = widgets.scroll_point(epoch, point) else {
-                        continue;
-                    };
-                    if wikidict::strict_refusal(&app.state().borrow()) {
-                        continue;
+                    Event::Action(epoch, id)
+                        if id != wikidict::WORK_READY && widgets.accepts_action(epoch, id) =>
+                    {
+                        app.action(id, &mut widgets)?;
                     }
-                    app.scroll(command, Some(point), &mut widgets)?;
+                    Event::Edit(epoch, text)
+                        if widgets.accepts_edit(epoch) && app.state().borrow().can_edit_query() =>
+                    {
+                        let changes = {
+                            let mut state = app.state().borrow_mut();
+                            let changes = state.set_query(text);
+                            widgets.acknowledge_edit(state.query());
+                            changes
+                        };
+                        app.invalidate(changes);
+                        app.flush(&mut widgets)?;
+                    }
+                    Event::Scroll(epoch, command, point) => {
+                        let Some(point) = widgets.scroll_point(epoch, point) else {
+                            break 'dispatch false;
+                        };
+                        if wikidict::strict_refusal(&app.state().borrow()) {
+                            break 'dispatch false;
+                        }
+                        app.scroll(command, Some(point), &mut widgets)?;
+                    }
+                    Event::WorkReady => {
+                        // App::action suppresses input at zero extent. A real mailbox
+                        // receipt must still reach the reducer; App defers its frame.
+                        let changes = wikidict::update(
+                            &mut app.state().borrow_mut(),
+                            AppEvent::Action(wikidict::WORK_READY),
+                        );
+                        app.invalidate(changes);
+                        app.flush(&mut widgets)?;
+                    }
+                    Event::EditorRecheck => {
+                        widgets.took_editor_recheck();
+                        break 'dispatch false;
+                    }
+                    Event::Action(..) | Event::Edit(..) => break 'dispatch false,
                 }
-                Event::WorkReady => {
-                    // App::action suppresses input at zero extent. A real mailbox
-                    // receipt must still reach the reducer; App defers its frame.
-                    let changes = wikidict::update(
-                        &mut app.state().borrow_mut(),
-                        AppEvent::Action(wikidict::WORK_READY),
-                    );
-                    app.invalidate(changes);
-                    app.flush(&mut widgets)?;
-                }
-                Event::Action(..) | Event::Edit(..) => continue,
-            }
-
+                true
+            };
+            // Even an ignored FIFO input may follow a silent composition end.
+            // It authorizes no action; only reconcile an outstanding editor bind.
+            if !handled && !widgets.editor_waiting() { continue; }
             let state = app.state().borrow();
             let edit = size.width != 0 && size.height != 0 && state.can_edit_query();
             widgets.bind_editor(edit.then(|| TextField::new(state.query(), wikidict::SEARCH_LABEL)))?;
