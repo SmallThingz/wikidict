@@ -65,6 +65,7 @@ class Element extends EventTarget {
   }
   get textContent() { return this.text + this.children.map(n => n.textContent).join(''); }
   set textContent(v) { this.replaceChildren(); this.text = v; }
+  get childElementCount() { return this.children.filter(n => n.tagName !== '#TEXT').length; }
   get firstChild() { return this.children[0] ?? null; }
   get firstElementChild() { return this.children.find(n => n.tagName !== '#TEXT') ?? null; }
   get lastElementChild() { return this.children.findLast(n => n.tagName !== '#TEXT') ?? null; }
@@ -2519,5 +2520,78 @@ for(const native of [false,true])bounded('original Greek p855 German route: '+(n
   assert.deepEqual(h.requests.filter(r=>r.type==='search').map(r=>r.args.query),['','WIKTIONARY','','\uFEFFretained']);
   assert.equal(member.ranges.length,1);assert.deepEqual([member.ranges[0].offset,member.ranges[0].length],[44,2572]);
   t.diagnostic(JSON.stringify({member_sha256:originalGreekGerman.sha,hit:expected,range:member.ranges[0],owner:{target:owner.target,text:box.spans[0].text,border:box.border.bottom},scope:'Original raw record/app/legacy declaration and event, or native JS forwarding ports. No physical dashed paint, native/WASM, AT, real Worker/IDB or whole edition.'}));
+ }finally{await Promise.resolve();for(const [name,descriptor]of globals)if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];}
+});
+
+
+// Original Greek p866 source oracle: GreekLexiActivityTest pins the raw member,
+// λέξη payload, three-column owner and all 25 link targets in authored order.
+// This observes JS declarations/dispatch, not physical column layout or AT.
+const originalGreekLexi={stem:'25d77ab928cd7341e3cc64455f93db51c365aeffb6b6558975b28dfac2010667',sha:'0eb5dfd7d1f615bf1ff542402d913eb9a463616e999718fae64a24deda3433d9',payload:'32b090271786774068a293d8607589bfa87a41465aee7be7f84a24364cc897a4',
+ targets:['ακυριολεξία','ακυρολεξία','αλεξία','αλεξικός','απλολεξία','αρκτικόλεξο','αυτολεξεί','διάλεξη','δυσλεξία','δυσλεξικός','ενδολεξικός','καταλέξη','κοινολεξία','κυβόλεξο','κυριολεξία','λέξημα','λεξίδιο','λεξικό','λεξούλα','παλιλλεξία','πυκνολεξία','σταυρόλεξο','συνδιάλεξη','υπερλεξικός','υπολεξικός']};
+for(const native of [false,true])bounded('original Greek p866 route: '+(native?'native adapter':'legacy')+' preserves column source order and link ownership',async t=>{
+ const spec=originalGreekLexi,bytes=await readFile(new URL('../../../../android/app/src/test/resources/el-p866/'+spec.stem+'.wikblb',import.meta.url));
+ const digest=value=>createHash('sha256').update(value).digest('hex');assert.deepEqual([bytes.length,digest(bytes)],[136161,spec.sha]);
+ const source=new RawSource(new Blob([bytes])),index=await buildIndex(source);
+ assert.deepEqual([index.metadata.language_code,index.metadata.language,index.rows.length],['el','Ελληνικά',3]);
+ assert.deepEqual(index.rows.map(({title,offset,length})=>[title,offset,length]),[['γένος',43,48925],['λέξη',48980,50192],['συντομογραφία',99202,36959]]);
+ const ranges=[],member={id:'app-original-greek-p866-el',name:'elwiktionary-20261001-'+spec.stem+'.wikblb',...index,source:{async read(offset,length){
+  const value=await source.read(offset,length);ranges.push({offset,length,sha256:digest(value)});return value;
+ }}};
+ const probe=searchBindingProbe();let snapshot;
+ const h=harness({native,dictionaryInputs:[member],searchBinder:probe.bind,holdRead(_hit,entry){snapshot=JSON.stringify(entry);}});
+ const countProbe=h.document.createElement('div'),child=h.document.createElement('span');
+ assert.equal(countProbe.childElementCount,0);countProbe.append('text');assert.equal(countProbe.childElementCount,0);countProbe.append(child);assert.equal(countProbe.childElementCount,1);child.remove();assert.equal(countProbe.childElementCount,0);
+ const globals=new Map(['document','fetch','caches'].map(name=>[name,Object.getOwnPropertyDescriptor(globalThis,name)]));let acquisitions=0;
+ try{
+  Object.assign(globalThis,{document:h.document,fetch(){acquisitions++;throw Error('Disabled original media must not fetch');},caches:{open(){acquisitions++;throw Error('Disabled original media must not open cache');}}});
+  const expected=title=>[member.id,member.id,title,title,'Ελληνικά','language','elwiktionary'];
+  await h.requestSearch();const input=native?probe.queries.at(-1):control(h.panel,'Find a word');
+  if(native)assert.deepEqual(h.searchPort.hits.map(listIdentity),['γένος','λέξη','συντομογραφία'].map(expected));
+  else assert.deepEqual(h.panel.querySelectorAll('.word').map(row=>row.getAttribute('aria-label')),['Open γένος','Open λέξη','Open συντομογραφία']);
+  async function type(raw){
+   input.value=raw;
+   if(native){h.panel.dispatchEvent(Object.assign(new Event('input'),{leaf:input}));await probe.actions.at(-1);}else await input.oninput();
+   assert.equal(input.value,raw);assert.equal(native?probe.queries.at(-1):control(h.panel,'Find a word'),input);
+  }
+  await type(' \uFEFFλέξη ');assert.equal(h.status.textContent,'No matches.');
+  if(native)assert.deepEqual(h.searchPort.hits,[]);else assert.equal(h.panel.querySelectorAll('.word').length,0);
+  await type(' ΛΈΞΗ ');assert.equal(h.status.textContent,'');
+  let selected;
+  if(native){assert.deepEqual(h.searchPort.hits.map(listIdentity),[expected('λέξη')]);selected=probe.rows.at(-1)[0];assert.equal(probe.rows.at(-1).length,1);h.panel.dispatchEvent(Object.assign(new Event('click'),{leaf:selected}));await probe.actions.at(-1);}
+  else{selected=control(h.panel,'Open λέξη');assert.equal(selected.querySelector('small').textContent,'Ελληνικά · el.wiktionary.org');await selected.onclick();}
+  assert.deepEqual(h.requests.filter(r=>r.type==='read').map(r=>listIdentity(r.args)),[expected('λέξη')]);assert.equal(h.replies.length,1);
+  const entry=h.replies[0];assert.deepEqual([entry.title,entry.source_title,entry.language_code,entry.language,entry.navigation_context,entry.source_edition],['λέξη','λέξη','el','Ελληνικά',member.id,'elwiktionary']);
+  assert.equal(JSON.stringify(entry),snapshot);assert.equal(h.entry.querySelector('h1').textContent,'λέξη');assert.equal(h.status.textContent,'');assert.equal(input.isConnected,false);assert.equal(selected.isConnected,false);
+  const containers=[];function visit(block){if(block.container){containers.push(block.container);block.container.blocks.forEach(visit);}}
+  entry.sections.flatMap(section=>section.blocks).forEach(visit);
+  const owners=containers.filter(value=>value.style.columns);assert.equal(owners.length,1);const owner=owners[0];
+  assert.equal(owner.style.columns.count,3);assert.deepEqual(owner.style.width,{length:{unit:'percent',value:80}});assert.deepEqual(owner.style.background,{rgb:'#fbfbff'});
+  assert.deepEqual(owner.blocks.map(block=>block.spans[0].target),spec.targets);
+  let links=[];
+  if(native){assert.deepEqual(h.attempts[0].entry,entry);assert.equal(probe.queryFrees,1);}
+  else{
+   const columns=h.entry.querySelectorAll('.compiled-container').filter(node=>node.firstElementChild?.tagName==='STYLE'&&node.firstElementChild.textContent.includes('column-count:3'));
+   assert.equal(columns.length,1);const css=columns[0].firstElementChild.textContent;
+   for(const declaration of ['column-count:3','width:80%','background-color:#fbfbff','column-fill:balance'])assert.ok(css.includes(declaration),declaration);
+   links=columns[0].querySelectorAll('a');assert.equal(links.length,25);
+   assert.deepEqual(links.map(link=>link.textContent),spec.targets);assert.deepEqual(links.map(link=>link.href),spec.targets.map(target=>'#'+encodeURIComponent(target)));
+   for(let i=0;i<links.length;i++){
+    const before=h.requests.filter(r=>r.type==='exact').length,actions=h.linkActions.length,event=new Event('click',{cancelable:true});
+    links[i].dispatchEvent(event);assert.equal(event.defaultPrevented,true);assert.equal(h.linkActions.length,actions+1);await h.linkActions.at(-1);
+    const exact=h.requests.filter(r=>r.type==='exact');assert.equal(exact.length,before+1);assert.deepEqual([exact.at(-1).args.title,exact.at(-1).args.context],[spec.targets[i],member.id]);
+    assert.equal(h.status.textContent,'Word is not installed in this dictionary.');assert.equal(h.entry.querySelector('h1').textContent,'λέξη');assert.equal(h.requests.filter(r=>r.type==='read').length,1);
+   }
+  }
+  assert.deepEqual(Array.from(h.requests.findLast(r=>r.type==='saveState').args.history,listIdentity),[expected('λέξη')]);
+  await h.requestSearch();const current=native?probe.queries.at(-1):control(h.panel,'Find a word'),raw=' \uFEFFretained ';
+  current.value=raw;if(native){h.panel.dispatchEvent(Object.assign(new Event('input'),{leaf:current}));await probe.actions.at(-1);}else await current.oninput();
+  const requests=h.requests.length,actions=h.linkActions.length;
+  for(const link of links){assert.equal(link.isConnected,false);link.dispatchEvent(new Event('click',{cancelable:true}));}
+  await Promise.all(h.linkActions.slice(actions));assert.equal(h.requests.length,requests,'Retired source links cannot address the new Search owner');
+  assert.equal(current.value,raw);assert.equal(h.status.textContent,'No matches.');assert.equal(h.entry.children.length,0);assert.equal(JSON.stringify(entry),snapshot);assert.equal(acquisitions,0);assert.equal(h.opened.length,0);
+  assert.deepEqual(h.requests.filter(r=>r.type==='search').map(r=>r.args.query),['','\uFEFFλέξη','ΛΈΞΗ','','\uFEFFretained']);
+  assert.deepEqual(ranges,[{offset:48980,length:50192,sha256:spec.payload}]);
+  t.diagnostic(JSON.stringify({member_sha256:spec.sha,hit:expected('λέξη'),range:ranges[0],columns:owner.style.columns.count,targets:spec.targets,legacy_exact_requests:native?null:h.requests.filter(r=>r.type==='exact').length,scope:'Original raw record through app/reader and JS declaration/event or native JS forwarding. No physical columns, native/WASM paint, accessibility, installed ID, real Worker/IDB or whole edition.'}));
  }finally{await Promise.resolve();for(const [name,descriptor]of globals)if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];}
 });
