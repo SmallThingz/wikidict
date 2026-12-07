@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {spans} from './renderer.js';
 
 // Exercise DOM construction, naming attributes and layout inputs through spans().
@@ -36,7 +38,7 @@ class Element {
   addEventListener(name, listener) { this.listeners[name] = listener; }
 }
 const descendants = root => [root, ...root.children.flatMap(descendants)];
-function render(span, {preserve = false, withinSummary = false, followingText = 'following'} = {}) {
+function renderSpans(values, onLink, {preserve = false, withinSummary = false} = {}) {
   const previous = globalThis.document;
   globalThis.document = {
     createElement: tag => new Element(tag),
@@ -44,13 +46,15 @@ function render(span, {preserve = false, withinSummary = false, followingText = 
     createDocumentFragment: () => new Element('#fragment')
   };
   try {
-    // A following visible run keeps ordinary trailing-space compaction out of
-    // the case while still exercising the normal preserve=false entry point.
-    return spans([span, {kind: 'text', text: followingText, target: ''}],
-      () => {}, preserve, null, withinSummary);
+    return spans(values, onLink, preserve, null, withinSummary);
   } finally {
     globalThis.document = previous;
   }
+}
+function render(span, {followingText = 'following', ...options} = {}) {
+  // A following visible run keeps ordinary trailing-space compaction out of
+  // the case while still exercising the normal preserve=false entry point.
+  return renderSpans([span, {kind: 'text', text: followingText, target: ''}], () => {}, options);
 }
 const target = 'https://gd.wikipedia.org/wiki/Edmund_Crosby_Quiggin';
 const external = (text, extra = {}) => ({kind: 'external_link', target, text, ...extra});
@@ -214,3 +218,68 @@ for (const groupKind of ['inline_action_group', 'inline_box_group']) {
     assert.equal(link.textContent, '\u00a0child label');
   });
 }
+
+
+test('captured Portuguese pronunciation spans retain eight separately named link occurrences', () => {
+  const bytes = readFileSync(new URL(
+    '../tests/fixtures/vi-barracuda-pt-installed-decoder.json', import.meta.url));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),
+    'a58963dda8a22d4930aefed03b4f618630421e56b52a2114f0abd55511634c88');
+  const reply = JSON.parse(bytes);
+  assert.equal(reply.schema, 'dict.results.v1');
+  assert.equal(reply.operation, 'lookup');
+  assert.equal(reply.query, 'barracuda');
+  assert.equal(reply.entries.length, 1);
+  const entry = reply.entries[0];
+  assert.equal(entry.language_code, 'pt');
+  const owner = entry.sections[2].blocks[1].container;
+  const before = JSON.stringify(owner);
+  assert.deepEqual(owner.style, {
+    width: {length: {unit: 'em', value: 60}},
+    max_width: {length: {unit: 'percent', value: 100}},
+  });
+  assert.deepEqual(owner.blocks.map(block => block.kind),
+    ['paragraph', 'list_item', 'list_item', 'list_item']);
+  // Render the four original span lists separately, never flattening their
+  // owners or supplying links from a caption. This is not a container/layout
+  // or computed accessibility-tree test: Element above is a construction port.
+  const calls = [];
+  const groups = owner.blocks.map(block => renderSpans(block.spans, (...args) => calls.push(args)));
+  assert.deepEqual(groups.map(group => group.textContent), [
+    '\u00a0',
+    '(Brasil) IPA(ghi chú): /ba.ʁaˈku.dɐ/ [ba.haˈku.dɐ]',
+    '(Rio de Janeiro) IPA(ghi chú): /ba.ʁaˈku.dɐ/ [ba.χaˈku.dɐ]',
+    '(Miền Nam Brasil) IPA(ghi chú): /ba.ʁaˈku.da/ [ba.haˈku.da]',
+  ]);
+  const links = groups.flatMap(group => descendants(group).filter(node => node.tagName === 'A'));
+  assert.equal(links.length, 8);
+  assert.equal(new Set(links).size, 8);
+  const ipa = ['IPA', 'Wiktionary:IPA'];
+  const note = ['ghi chú', 'Phụ lục:Cách phát âm tiếng Bồ Đào Nha'];
+  const expected = [
+    ['Brasil', 'https://vi.wikipedia.org/wiki/Ti%E1%BA%BFng_B%E1%BB%93_%C4%90%C3%A0o_Nha_Brasil'],
+    ipa, note,
+    ['Rio de Janeiro', 'https://vi.wikipedia.org/wiki/Carioca#Ph%C6%B0%C6%A1ng_ng%E1%BB%AF_x%C3%A3_h%E1%BB%99i'],
+    ipa, note, ipa, note,
+  ];
+  assert.deepEqual(calls, []);
+  let prevented = 0;
+  for (const [i, link] of links.entries()) {
+    const [label, destination] = expected[i];
+    assert.equal(link.textContent, label);
+    assert.equal(link.attributes['aria-label'], undefined, 'visible authored text is not overridden');
+    if (destination.startsWith('https://')) {
+      assert.equal(link.href, destination);
+      assert.equal(link.target, '_blank');
+      assert.equal(link.rel, 'noopener noreferrer');
+      assert.equal(link.listeners.click, undefined, 'external link is not a dictionary action');
+    } else {
+      assert.equal(link.href, '#' + encodeURIComponent(destination));
+      assert.equal(link.target, undefined);
+      link.listeners.click({preventDefault() { prevented++; }});
+    }
+  }
+  assert.equal(prevented, 6);
+  assert.deepEqual(calls, [ipa, note, ipa, note, ipa, note].map(([, destination]) => [destination]));
+  assert.equal(JSON.stringify(owner), before);
+});
