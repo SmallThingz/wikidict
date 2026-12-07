@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
-import {mediaView,loadInlineImage} from './media.js';
+import {mediaView,loadInlineImage,audioControlView} from './media.js';
 
 // Callback/ownership controls only: no browser, network, media decoding or cache.
 // The one-byte bodies are modeled transport operands, not dictionary/media fixtures.
 const canonical=JSON.parse(readFileSync(new URL('./testdata/media-source/sd-imageinfo.json',import.meta.url),'utf8'));
 function harness() {
- const observers=[],fetches=[],created=[],revoked=[],gates=new Map();
+ const observers=[],fetches=[],created=[],revoked=[],elements=[],gates=new Map(),metadataGates=new Map();let cacheWait;
  class Element {
   constructor(tag){this.tagName=tag;this.children=[];this.events=new Map();this.textContent='';this.open=false;this.pauses=0;this.style={display:'inline',cssText:''};this.dataset={};this.attributes={};}
   get isConnected(){return this===body||!!this.parent?.isConnected;}
@@ -16,11 +16,23 @@ function harness() {
   addEventListener(name,fn,options={}){const callbacks=this.events.get(name)??[];const invoke=options.once?(...args)=>{this.events.set(name,this.events.get(name).filter(f=>f!==invoke));return fn(...args);}:fn;callbacks.push(invoke);this.events.set(name,callbacks);}
   dispatchEvent(event){for(const fn of [...(this.events.get(event.type)??[])])fn(event);return !event.defaultPrevented;}
   setAttribute(name,value){this.attributes[name]=String(value);}
+  getAttribute(name){return this.attributes[name];}
+  removeAttribute(name){delete this.attributes[name];if(name==='src')delete this.src;}
   insertAdjacentElement(where,node){assert.equal(where,'afterend');assert.ok(this.parent);node.remove();node.parent=this.parent;this.parent.children.splice(this.parent.children.indexOf(this)+1,0,node);}
   async emit(name){for(const fn of [...(this.events.get(name)??[])])await fn();}
-  pause(){this.pauses++;}
+  pause(){this.pauses++;this.dispatchEvent(new Event('pause'));}
+  play(){this.plays=(this.plays??0)+1;this.dispatchEvent(new Event('playing'));return Promise.resolve();}
+  load(){this.loads=(this.loads??0)+1;}
  }
  const body=new Element('body');
+ async function waitResource(gate,signal){
+  gate.begun=true;gate.started.resolve();let aborted;
+  try{await Promise.race([gate.reply.promise,new Promise((_,reject)=>{
+   aborted=()=>{gate.aborts++;reject(new DOMException('Controlled transport aborted','AbortError'));};
+   signal?.addEventListener('abort',aborted,{once:true});if(signal?.aborted)aborted();
+  })]);}finally{signal?.removeEventListener('abort',aborted);}
+ }
+
  class Observer {
   constructor(callback){this.callback=callback;this.active=false;observers.push(this);}
   observe(target,options){assert.equal(target,body);assert.deepEqual(options,{childList:true,subtree:true});this.active=true;}
@@ -29,23 +41,24 @@ function harness() {
  const saved=new Map(['document','MutationObserver','fetch','caches'].map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)]));
  const originalCreate=URL.createObjectURL,originalRevoke=URL.revokeObjectURL;
  Object.assign(globalThis,{
-  document:{body,createElement:tag=>new Element(tag)},MutationObserver:Observer,
-  caches:{async open(){return {async match(){return undefined;}};}},
-  async fetch(url){
-   fetches.push(url);const u=new URL(url);
+  document:{body,createElement:tag=>{const el=new Element(tag);elements.push(el);return el;}},MutationObserver:Observer,
+  caches:{async open(){return {async match(){if(cacheWait){cacheWait.started.resolve();await cacheWait.reply.promise;}return undefined;}};}},
+  async fetch(url,options={}){
+   const signal=options.signal;signal?.throwIfAborted();fetches.push(url);const u=new URL(url);
    if(u.pathname==='/w/api.php'){
     const file=u.searchParams.get('titles').slice(5);
+    if(metadataGates.has(file))await waitResource(metadataGates.get(file),signal);
     if(u.hostname==='sd.wiktionary.org'){assert.equal(file,'antenna.jpg');return {ok:true,json:async()=>structuredClone(canonical)};}
     return {ok:true,json:async()=>({query:{pages:[{imageinfo:[{url:'https://media.example.test/'+encodeURIComponent(file),descriptionurl:'https://example.test/source'}]}]}})};
    }
    const file=decodeURIComponent(u.pathname.split('/').at(-1)),gate=gates.get(file);
-   assert.ok(gate,'only modeled requested resource may be loaded');gate.started.resolve();await gate.reply.promise;
+   assert.ok(gate,'only modeled requested resource may be loaded');await waitResource(gate,signal);
    return new Response(new Uint8Array([1]),{headers:{'content-type':'application/octet-stream'}});
   },
  });
  URL.createObjectURL=blob=>{assert.ok(blob instanceof Blob);const url='blob:model-'+created.length;created.push(url);return url;};
  URL.revokeObjectURL=url=>revoked.push(url);
- function transport(file){const gate={started:Promise.withResolvers(),reply:Promise.withResolvers()};gates.set(file,gate);return gate;}
+ function transport(file){const gate={started:Promise.withResolvers(),reply:Promise.withResolvers(),begun:false,aborts:0};gates.set(file,gate);return gate;}
  function media(file,kind='audio',allowed=true,shared=false){
   const {started,reply}=gates.get(file)??transport(file);
   const root=mediaView({file,kind},{allowAudio:allowed,allowImages:allowed,mediaCacheMb:0},shared?'sdwiktionary':'enwiktionary',shared);body.append(root);
@@ -59,7 +72,15 @@ function harness() {
   if(attach)body.append(el);
   return {el,geometry,started:gate.started.promise,reply:gate.reply,status:()=>body.children.filter(n=>n.className==='compiled-image-status')};
  }
- return {media,inline,transport,fetches,created,revoked,observers,remount:root=>body.append(root),
+ function audio(file){
+  const gate=gates.get(file)??transport(file),label=new Element('span');
+  const root=audioControlView({text:'',target:'File:'+file,tooltip:'Play model audio',audio_control:{presentation:'phonos_button'}},label,{allowAudio:true,mediaCacheMb:0},'enwiktionary');body.append(root);
+  const element=elements.findLast(el=>el.tagName==='audio');
+  return {root,element,reply:gate.reply,started:gate.started.promise,get begun(){return gate.begun;},get aborts(){return gate.aborts;},load:()=>root.children[0].emit('click')};
+ }
+ return {media,inline,audio,transport,fetches,created,revoked,observers,remount:root=>body.append(root),
+  holdMetadata(file){const gate={started:Promise.withResolvers(),reply:Promise.withResolvers(),aborts:0,begun:false};metadataGates.set(file,gate);return gate;},
+  holdCache(){cacheWait={started:Promise.withResolvers(),reply:Promise.withResolvers()};return cacheWait;},
   notify(){for(const o of observers)if(o.active)o.callback();},
   async close(){
    for(const g of gates.values())g.reply.resolve();
@@ -254,4 +275,76 @@ test('inline lifetime: catalogue and inline owners share acquisition without cro
   assert.equal(catalogue.root.children.find(n=>n.tagName==='img').src,h.created[0]);
   catalogue.root.remove();h.notify();assert.deepEqual(h.revoked,h.created);assert.equal(h.observers.filter(o=>o.active).length,0);
  }finally{image.reply.resolve();await loading;await inlineTick();await h.close();}
+});
+
+
+test('audio recovery: retired active requests release capacity for a current control',{timeout:1500},async()=>{
+ const h=harness(),old=Array.from({length:4},(_,i)=>h.audio('abandoned-'+i+'.ogg')),current=h.audio('current.ogg');let loads=[];
+ try{
+  loads=old.map(m=>m.load());await Promise.all(old.map(m=>m.started));loads.push(current.load());
+  for(const m of old)m.root.remove();h.notify();await inlineTick();await inlineTick();
+  assert.equal(old.every(m=>m.aborts===1),true,'Each retired exclusive request must abort its own transport');
+  assert.equal(current.begun,true,'Current request must acquire before abandoned bodies are released');
+  current.reply.resolve();await Promise.all(loads);assert.equal(current.element.plays,1);
+  assert.equal(h.created.length,1);assert.equal(old.every(m=>!m.element.src),true);
+ }finally{for(const m of [...old,current])m.reply.resolve();await Promise.all(loads);await h.close();}
+});
+
+test('audio recovery: queued retired control settles without waiting for active downloads',{timeout:1500},async()=>{
+ const h=harness(),holders=Array.from({length:4},(_,i)=>h.audio('holder-'+i+'.ogg')),queued=h.audio('withdrawn.ogg');let loads=[],settled=false;
+ try{
+  loads=holders.map(m=>m.load());await Promise.all(holders.map(m=>m.started));loads.push(queued.load().then(()=>{settled=true;}));
+  queued.root.remove();h.notify();await inlineTick();
+  assert.equal(settled,true);assert.equal(queued.begun,false);assert.equal(h.fetches.some(url=>url.includes('withdrawn.ogg')),false);
+ }finally{for(const m of [...holders,queued])m.reply.resolve();await Promise.all(loads);await h.close();}
+});
+
+test('audio recovery: current controls retain play pause and single-acquisition behavior',{timeout:1500},async()=>{
+ const h=harness(),current=h.audio('current-control.ogg');let loading;
+ try{
+  loading=current.load();await current.started;current.reply.resolve();await loading;
+  assert.equal(current.root.dataset.mediaState,'playing');assert.equal(current.root.children[0].getAttribute('aria-pressed'),'true');
+  await current.load();assert.equal(current.root.dataset.mediaState,'paused');
+  await current.load();assert.equal(current.root.dataset.mediaState,'playing');assert.equal(current.element.plays,2);
+  assert.equal(h.fetches.length,2);assert.equal(h.created.length,1);assert.equal(current.aborts,0);
+  current.root.remove();h.notify();h.notify();assert.deepEqual(h.revoked,h.created);assert.equal(current.element.src,undefined);
+ }finally{current.reply.resolve();await loading;await h.close();}
+});
+
+test('audio recovery: shared image transport aborts only after its last owner retires',{timeout:1500},async()=>{
+ const h=harness(),gate=h.transport('antenna.jpg'),first=h.inline(),last=h.inline();
+ try{
+  await first.started;first.el.remove();h.notify();await inlineTick();assert.equal(gate.aborts,0);
+  last.el.remove();h.notify();await inlineTick();assert.equal(gate.aborts,1);
+  assert.deepEqual(h.created,[]);assert.equal(h.fetches.length,2);assert.equal(h.observers.filter(o=>o.active).length,0);
+ }finally{gate.reply.resolve();await inlineTick();await h.close();}
+});
+
+
+test('audio recovery: retirement during metadata cannot start the media body',{timeout:1500},async()=>{
+ const h=harness(),metadata=h.holdMetadata('metadata.ogg'),current=h.audio('metadata.ogg');let loading;
+ try{
+  loading=current.load();await metadata.started.promise;current.root.remove();h.notify();await loading;
+  assert.equal(metadata.aborts,1);assert.equal(current.begun,false);assert.equal(h.fetches.length,1);assert.deepEqual(h.created,[]);
+ }finally{metadata.reply.resolve();current.reply.resolve();await loading;await h.close();}
+});
+
+test('audio recovery: noncancellable cache settlement cannot start a retired download',{timeout:1500},async()=>{
+ const h=harness(),cache=h.holdCache(),current=h.audio('cache-wait.ogg');let loading,settled=false;
+ try{
+  loading=current.load().then(()=>{settled=true;});await cache.started.promise;current.root.remove();h.notify();await inlineTick();
+  assert.equal(settled,false,'Cache operations are not falsely reported as cancellable');
+  cache.reply.resolve();await loading;assert.equal(current.begun,false);assert.equal(h.fetches.length,1);assert.deepEqual(h.created,[]);
+ }finally{cache.reply.resolve();current.reply.resolve();await loading;await h.close();}
+});
+
+test('audio recovery: a current failure allows one explicit retry on a fresh request',{timeout:1500},async()=>{
+ const h=harness(),current=h.audio('retry-control.ogg');let loading,next;
+ try{
+  loading=current.load();await current.started;current.reply.reject(Error('controlled first failure'));await loading;
+  assert.equal(current.root.dataset.mediaState,'error');assert.deepEqual(h.created,[]);
+  next=h.transport('retry-control.ogg');loading=current.load();await next.started.promise;next.reply.resolve();await loading;
+  assert.equal(current.root.dataset.mediaState,'playing');assert.equal(current.element.plays,1);assert.equal(h.fetches.length,4);assert.equal(h.created.length,1);
+  current.root.remove();h.notify();assert.deepEqual(h.revoked,h.created);
+ }finally{current.reply.resolve();next?.reply.resolve();await loading;await h.close();}
 });

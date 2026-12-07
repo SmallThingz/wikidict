@@ -5,7 +5,7 @@ const CACHE='wikidict-media-v1';
 let activeMedia=0;
 const mediaWaiters=[];
 const inlineResources=new Map();
-const acquireMedia=()=>{if(activeMedia<4){activeMedia++;return Promise.resolve();}return new Promise(resolve=>mediaWaiters.push(resolve));};
+function checkMediaActive(signal){if(signal.aborted)throw new DOMException('Media loading stopped','AbortError');}
 const releaseMedia=()=>{const next=mediaWaiters.shift();if(next)next();else activeMedia--;};
 export async function trimMedia(mb){const cache=await caches.open(CACHE),keys=await cache.keys();let total=0;for(let i=keys.length-1;i>=0;i--){const r=await cache.match(keys[i]);total+=(await r.blob()).size;if(total>mb*1024*1024)await cache.delete(keys[i]);}}
 export async function clearMedia(){await caches.delete(CACHE);}
@@ -20,15 +20,16 @@ export function mediaView(media,settings,sourceEdition,canonicalIdentity=false){
  if(!allowed){const note=document.createElement('small');note.textContent='Enable online '+(media.kind==='image'?'images':'audio')+' in Settings.';root.append(note);return root;}
  let loaded=false,removed=false,note;
  root.addEventListener('toggle',async()=>{if(!root.open||loaded||removed||!root.isConnected)return;loaded=true;note??=document.createElement('small');note.textContent='Loading…';root.append(note);
-  let shared=null,object=null,el=null;
+  let shared=null,object=null,el=null,request=null;
   const needed=()=>!removed&&root.isConnected;
-  const release=()=>{if(shared)shared.release();else if(object)URL.revokeObjectURL(object);object=null;if(el?.pause)el.pause();el=null;};
+  const release=()=>{request?.abort();request=null;if(shared)shared.release();else if(object)URL.revokeObjectURL(object);object=null;if(el?.pause)el.pause();el=null;};
   // Watch before acquisition: removal may happen while waiting for a slot or bytes.
   const observer=new MutationObserver(()=>{if(!root.isConnected){removed=true;release();observer.disconnect();}});
   observer.observe(document.body,{childList:true,subtree:true});
   try{
    shared=canonicalIdentity&&media.kind==='image'?acquireInlineResource({file:media.file},settings,sourceEdition):null;
-   const result=shared?await shared.promise:await mediaResource(media,settings,sourceEdition,canonicalIdentity,needed);
+   if(!shared)request=new AbortController();
+   const result=shared?await shared.promise:await mediaResource(media,settings,sourceEdition,canonicalIdentity,request.signal,needed);
    if(!needed()||!result){release();observer.disconnect();return;}
    const {info,title,sourceHost}=result;object=shared?result.object:URL.createObjectURL(result.blob);el=document.createElement(media.kind==='image'?'img':'audio');el.src=object;
    if(media.kind==='image'){el.alt=media.caption||media.file;el.loading='lazy';}else el.controls=true;
@@ -39,12 +40,12 @@ export function mediaView(media,settings,sourceEdition,canonicalIdentity=false){
  });return root;
 }
 
-async function mediaResource(media,settings,sourceEdition,canonicalIdentity=false,stillNeeded=()=>true){
- await acquireMedia();
- try{if(!stillNeeded())throw Error('Media occurrence removed');return await fetchMediaResource(media,settings,sourceEdition,canonicalIdentity);}
+async function mediaResource(media,settings,sourceEdition,canonicalIdentity,signal,stillNeeded=()=>true){
+ await acquireMedia(signal);
+ try{checkMediaActive(signal);if(!stillNeeded())throw Error('Media occurrence removed');return await fetchMediaResource(media,settings,sourceEdition,canonicalIdentity,signal);}
  finally{releaseMedia();}
 }
-async function fetchMediaResource(media,settings,sourceEdition,canonicalIdentity){
+async function fetchMediaResource(media,settings,sourceEdition,canonicalIdentity,signal){
    const title=canonicalIdentity?media.file:media.file.replace(/^(File|Image):/i,'');
    const canonicalImage=canonicalIdentity&&media.kind==='image';
    const edition=canonicalImage?canonicalImageEdition(sourceEdition):/^[a-z0-9_-]+wiktionary$/.test(sourceEdition||'')?sourceEdition.slice(0,-10).replaceAll('_','-'):null;
@@ -54,18 +55,18 @@ async function fetchMediaResource(media,settings,sourceEdition,canonicalIdentity
    if(sourceWikiImage){
     sourceHost=edition+'.wiktionary.org';
     const url=`https://${sourceHost}/w/api.php?action=query&format=json&formatversion=2&origin=*&prop=imageinfo&iiprop=url%7Csize%7Cmime%7Cextmetadata%7Ccanonicaltitle&iiurlwidth=960&titles=${encodeURIComponent('File:'+title)}`;
-    const response=await fetch(url,{redirect:'error'});if(!response.ok)throw Error('Media server unavailable');
+    const response=await fetch(url,{redirect:'error',signal});if(!response.ok)throw Error('Media server unavailable');
     const selected=canonicalImageInfo(await response.json(),title,edition);info=selected.info;canonicalFile=selected.canonical_file;
    }else for(const host of hosts){
     const url=`https://${host}/w/api.php?action=query&format=json&formatversion=2&origin=*&prop=imageinfo&iiprop=url%7Csize%7Cmime%7Cextmetadata&iiurlwidth=960&titles=${encodeURIComponent('File:'+title)}`;
-    const response=await fetch(url);if(!response.ok)throw Error('Media server unavailable');const data=await response.json();info=data.query?.pages?.[0]?.imageinfo?.[0];if(info){sourceHost=host;break;}
+    const response=await fetch(url,{signal});if(!response.ok)throw Error('Media server unavailable');const data=await response.json();checkMediaActive(signal);info=data.query?.pages?.[0]?.imageinfo?.[0];if(info){sourceHost=host;break;}
    }
-   if(!info)throw Error('Media unavailable');const url=media.kind==='audio'?info.url:sourceWikiImage?canonicalImageURL(info,canonicalFile):info.thumburl||info.url;
+   checkMediaActive(signal);if(!info)throw Error('Media unavailable');const url=media.kind==='audio'?info.url:sourceWikiImage?canonicalImageURL(info,canonicalFile):info.thumburl||info.url;
    if(new URL(url).protocol!=='https:')throw Error('Invalid media URL');
    const cacheKey='https://'+sourceHost+'/.wikidict-media-cache?url='+encodeURIComponent(url);
-   const cache=await caches.open(CACHE);let response=await cache.match(cacheKey);
-   if(!response){response=await fetch(url,sourceWikiImage?{redirect:'error'}:undefined);if(!response.ok)throw Error('Media download failed');const declared=Number(response.headers.get('content-length'));if(declared>50*1024*1024)throw Error('Media too large');const reader=response.body.getReader(),parts=[];let size=0;try{while(true){const {value,done}=await reader.read();if(done)break;size+=value.length;if(size>50*1024*1024)throw Error('Media too large');parts.push(value);}}finally{await reader.cancel();}response=new Response(new Blob(parts),{headers:{'Content-Type':response.headers.get('content-type')||'application/octet-stream'}});if(settings.mediaCacheMb&&size<=settings.mediaCacheMb*1024*1024){await cache.put(cacheKey,response.clone());await trimMedia(settings.mediaCacheMb);}}
-   const blob=await response.blob();return {blob,info,title,sourceHost};
+   const cache=await caches.open(CACHE);checkMediaActive(signal);let response=await cache.match(cacheKey);checkMediaActive(signal);
+   if(!response){response=await fetch(url,sourceWikiImage?{redirect:'error',signal}:{signal});if(!response.ok)throw Error('Media download failed');const declared=Number(response.headers.get('content-length'));if(declared>50*1024*1024)throw Error('Media too large');const reader=response.body.getReader(),parts=[];let size=0;try{while(true){checkMediaActive(signal);const {value,done}=await reader.read();if(done)break;size+=value.length;if(size>50*1024*1024)throw Error('Media too large');parts.push(value);}}finally{await reader.cancel();}checkMediaActive(signal);response=new Response(new Blob(parts),{headers:{'Content-Type':response.headers.get('content-type')||'application/octet-stream'}});if(settings.mediaCacheMb&&size<=settings.mediaCacheMb*1024*1024){await cache.put(cacheKey,response.clone());checkMediaActive(signal);await trimMedia(settings.mediaCacheMb);}}
+   const blob=await response.blob();checkMediaActive(signal);return {blob,info,title,sourceHost};
 }
 export function inlineImageActionURL(target,sourceEdition,targetFragment){
  if(typeof target!=='string'||!target.startsWith('File:')||target.length===5)return null;
@@ -76,13 +77,13 @@ export function inlineImageActionURL(target,sourceEdition,targetFragment){
 function acquireInlineResource(image,settings,sourceEdition){
  const key=JSON.stringify([image.file,sourceEdition??null,settings.mediaCacheMb??null]);let resource=inlineResources.get(key);
  if(!resource){
-  resource={refs:0,object:null,promise:null};inlineResources.set(key,resource);
-  resource.promise=mediaResource({file:image.file,kind:'image'},settings,sourceEdition,true,()=>resource.refs>0).then(({blob,info,title,sourceHost})=>{
+  resource={refs:0,object:null,promise:null,controller:new AbortController()};inlineResources.set(key,resource);
+  resource.promise=mediaResource({file:image.file,kind:'image'},settings,sourceEdition,true,resource.controller.signal,()=>resource.refs>0).then(({blob,info,title,sourceHost})=>{
    if(!resource.refs)return null;resource.object=URL.createObjectURL(blob);return {object:resource.object,info,title,sourceHost};
   });
  }
  resource.refs++;let released=false;
- return {promise:resource.promise,release(){if(released)return;released=true;if(--resource.refs===0){if(inlineResources.get(key)===resource)inlineResources.delete(key);if(resource.object)URL.revokeObjectURL(resource.object);}}};
+ return {promise:resource.promise,release(){if(released)return;released=true;if(--resource.refs===0){if(inlineResources.get(key)===resource)inlineResources.delete(key);resource.controller.abort();if(resource.object)URL.revokeObjectURL(resource.object);}}};
 }
 // Figure policies are producer decisions. Use exact integer fitting against
 // source-original metadata, independently of downloaded thumbnail pixels/MIME.
@@ -227,7 +228,7 @@ export function audioControlView(span,label,settings,edition,inlinePhonos=false)
   root.append(control);
   if(activation)root.append(activation);
   root.append(status);
-  let object=null,loading=false,observer=null,removed=false;
+  let object=null,loading=false,observer=null,removed=false,request=null;
   function syncActivation(){
     if(!activation)return;
     const focused=root.isConnected?document.activeElement:null;
@@ -254,6 +255,7 @@ export function audioControlView(span,label,settings,edition,inlinePhonos=false)
     syncActivation();
   }
   function release(){
+    request?.abort();request=null;
     if(!object)return;
     const url=object;
     object=null;
@@ -280,7 +282,8 @@ export function audioControlView(span,label,settings,edition,inlinePhonos=false)
       if(!object){
         state('loading','Loading audio.');
         const stillNeeded=()=>!removed&&root.isConnected;
-        const {blob}=await mediaResource({file:span.target.slice(5),kind:'audio'},settings,edition,true,stillNeeded);
+        request=new AbortController();
+        const {blob}=await mediaResource({file:span.target.slice(5),kind:'audio'},settings,edition,true,request.signal,stillNeeded);
         if(!stillNeeded())return;
         object=URL.createObjectURL(blob);
         audio.src=object;
@@ -537,20 +540,20 @@ export function videoControlView(content,settings,edition,mount=null){
   state(enabled?'ready':'disabled',enabled?'':'Enable online video in Settings.');
   return root;
 }
-function acquireVideo(signal){
-  if(signal.aborted)return Promise.reject(new DOMException('Video loading stopped','AbortError'));
+function acquireMedia(signal){
+  if(signal.aborted)return Promise.reject(new DOMException('Media loading stopped','AbortError'));
   if(activeMedia<4){activeMedia++;return Promise.resolve();}
   return new Promise((resolve,reject)=>{
     const queued=()=>{signal.removeEventListener('abort',cancel);resolve();};
     const cancel=()=>{
       const index=mediaWaiters.indexOf(queued);
-      if(index>=0){mediaWaiters.splice(index,1);reject(new DOMException('Video loading stopped','AbortError'));}
+      if(index>=0){mediaWaiters.splice(index,1);reject(new DOMException('Media loading stopped','AbortError'));}
     };
     mediaWaiters.push(queued);signal.addEventListener('abort',cancel,{once:true});
   });
 }
 async function videoResources(control,video,signal){
-  await acquireVideo(signal);
+  await acquireMedia(signal);
   // One user request has an aggregate 50MiB limit, including its JPEG poster
   // and any failed candidate. Nothing enters the persistent image/audio cache.
   let remaining=50*1024*1024;
