@@ -638,6 +638,7 @@ mod linux_search_body {
     // Start with the same threadless mailbox as the worker tests, not a real edition.
     fn blank_page() -> WikiDict {
         let mut s = WikiDict {
+            typed_feedback: crate::TypedFeedback::Idle,
             worker: Some(Worker { mailbox: Default::default(), thread: None }), retired_reader: None,
             edition_dir: Some("unused".into()), installed_at: None, contexts: None,
             metrics: WindowMetrics::new(0, 0), route: Route::Catalog, catalog: EditionCatalog::Headings(vec![]), catalog_at: 0,
@@ -803,6 +804,7 @@ mod direct_catalog_receipts {
     fn absent_failed_superseded_and_named_catalogs_do_not_mint_neutral_search() {
         let m = Arc::<Mailbox>::default();
         let mut s = WikiDict {
+            typed_feedback: crate::TypedFeedback::Idle,
             worker: Some(Worker { mailbox: m.clone(), thread: None }), retired_reader: None,
             edition_dir: Some("parked-edition".into()), installed_at: None, contexts: None,
             metrics: WindowMetrics::new(420,800), route: Route::Catalog,
@@ -856,5 +858,135 @@ mod direct_catalog_receipts {
         assert!(!update(&mut s, AppEvent::Action(current)).is_empty());
         assert!(matches!(m.slots.lock().unwrap().queued.as_ref(), Some(Command::Request(n,
             Job::Search { language, query, offset: 0, .. })) if *n == s.serial && language == "Redirects" && query.is_empty()));
+    }
+}
+
+// Append to the mapped worker.rs on Linux for source qualification only.
+// Drive actual admissions and serial-qualified takes. No worker thread or Reader.
+#[cfg(all(test, target_os = "linux"))]
+mod typed_search_receipts {
+    use super::*;
+    use crate::{update, Request, Route, TypedFeedback, TypedSearchStamp, WikiDict, FIRST_ITEM, NEXT, RETRY, WORK_READY};
+    use native_ui::app::{AppEvent, WindowMetrics};
+
+    const RAW: &str = " \u{feff}e\u{301} ";
+    fn wide() -> WindowMetrics { WindowMetrics::new(420,800) }
+    fn parked() -> WikiDict {
+        let mut s = WikiDict {
+            typed_feedback: TypedFeedback::Idle,
+            worker: Some(Worker { mailbox: Arc::default(), thread: None }), retired_reader: None,
+            edition_dir: Some("parked".into()), installed_at: None, contexts: None,
+            metrics: wide(), route: Route::Catalog, catalog: EditionCatalog::Headings(vec![]), catalog_at: 0,
+            language: None, query: String::new(), page: None, previous_query: None, visit: None,
+            history: Default::default(), pending: false, error: None, request: None, serial: 0, item_base: FIRST_ITEM,
+        };
+        assert!(!s.begin(Request::Catalog).is_empty());
+        assert!(matches!(job(&s), Job::Catalog));
+        post(&s, Ok(Answer::Catalog(EditionCatalog::Headings(vec!["Pol".into()]))));
+        ready(&mut s);
+        search(&s, "", 0); publish_page(&s, 0, 0); ready(&mut s);
+        assert!(s.can_edit_query() && s.accepted_typed_search().is_none());
+        s
+    }
+    fn slots(s:&WikiDict) -> &Mailbox { &s.worker.as_ref().unwrap().mailbox }
+    fn job(s:&WikiDict) -> Job {
+        let m=slots(s); assert!(m.slots.lock().unwrap().queued.is_some());
+        match m.next().unwrap().0 {
+            Command::Request(id,job) => { assert_eq!(id,s.serial); job }
+            _ => panic!("expected admitted job"),
+        }
+    }
+    fn search(s:&WikiDict, prefix:&str, offset:usize) {
+        assert!(matches!(job(s), Job::Search { language, query, offset:n, limit }
+            if language=="Pol" && query==prefix && n==offset && limit==s.slots().max(1)));
+    }
+    fn post(s:&WikiDict, r:Reply) { assert!(slots(s).publish(s.serial,r)); }
+    fn publish_page(s:&WikiDict, offset:usize, total:usize) {
+        let end = total.min(offset+s.slots().max(1));
+        post(s, Ok(Answer::Page(SearchPage { offset, total_matches:total, has_more:end<total,
+            titles:(offset..end).map(|i|format!("{}x{i}",s.query())).collect() })));
+    }
+    fn ready(s:&mut WikiDict) { assert!(!update(s, AppEvent::Action(WORK_READY)).is_empty()); }
+    fn typed(s:&mut WikiDict,q:&str) -> TypedSearchStamp {
+        let (change,stamp)=s.submit_typed_query(q.into());
+        assert!(!change.is_empty() && s.accepted_typed_search().is_none());
+        search(s,q,0);
+        stamp.expect("changed typed edit admitted")
+    }
+
+    #[test]
+    fn typed_receipt_tracks_the_taken_page_not_the_visible_query_or_ready_signal() {
+        let mut s=parked();
+        let a=typed(&mut s,RAW); publish_page(&s,0,9);
+        assert_eq!(s.query(),RAW);
+        assert!(s.accepted_typed_search().is_none()); // published but not taken
+        let tiny=WindowMetrics::new(420,160);
+        update(&mut s, AppEvent::Resized(tiny)); // real reducer take; NOT a ready action
+        assert_eq!(s.accepted_typed_search(),Some((a,9)));
+        assert_eq!(s.page.as_ref().unwrap().titles.len(),6);
+        assert!(!s.typed_search_body_fits(tiny) && !s.typed_search_body_fits(wide()));
+        let zero=WindowMetrics::new(0,0); update(&mut s,AppEvent::Resized(zero));
+        assert!(!s.typed_search_body_fits(zero));
+        update(&mut s,AppEvent::Resized(wide()));
+        assert!(s.typed_search_body_fits(wide()));
+        assert!(!s.typed_search_body_fits(WindowMetrics::new(421,800)));
+        assert_eq!(s.accepted_typed_search(),Some((a,9))); // SAME stamp, never a paint permission
+        let (change,stamp)=s.submit_typed_query(RAW.into()); assert!(change.is_empty() && stamp.is_none());
+
+        let b=typed(&mut s,"b"); assert_ne!(a,b);
+        assert!(!s.back().is_empty()); // B dequeued, no reply; cancel restores A
+        assert_eq!(s.query(),RAW);
+        assert_eq!(s.page.as_ref().unwrap().total_matches,9);
+        assert!(s.accepted_typed_search().is_none());
+        assert!(matches!(slots(&s).slots.lock().unwrap().queued.as_ref(),Some(Command::Discard)));
+        assert!(matches!(slots(&s).next(),Some((Command::Discard,_))));
+
+        let c=typed(&mut s,"c"); publish_page(&s,0,1); // leave C unread
+        let (change,d)=s.submit_typed_query("d".into()); let d=d.unwrap();
+        assert!(!change.is_empty() && d!=c);
+        assert!(update(&mut s,AppEvent::Action(WORK_READY)).is_empty()); // D queued, stale C not taken
+        search(&s,"d",0); // discards C
+        publish_page(&s,0,0); ready(&mut s); // undifferentiated signal now takes D
+        assert_eq!(s.accepted_typed_search(),Some((d,0)));
+        update(&mut s,AppEvent::Closed); assert!(s.accepted_typed_search().is_none());
+    }
+
+    #[test]
+    fn refinement_paging_and_retry_do_not_inherit_an_edit_receipt() {
+        let mut s=parked();
+        assert!(!s.set_query("p".into()).is_empty());
+        search(&s,"p",0); publish_page(&s,0,9); ready(&mut s);
+        assert!(s.accepted_typed_search().is_none());
+        let a=typed(&mut s,"pi"); publish_page(&s,0,9); ready(&mut s);
+        assert_eq!(s.accepted_typed_search(),Some((a,9)));
+        let prefix=s.prefix_id(0); // "pix0" under "pi": real first next-scalar run
+        assert!(!update(&mut s,AppEvent::Action(prefix)).is_empty());
+        search(&s,"pix",0); publish_page(&s,0,9); ready(&mut s);
+        assert!(s.accepted_typed_search().is_none());
+        let b=typed(&mut s,"page"); publish_page(&s,0,9); ready(&mut s);
+        assert_eq!(s.accepted_typed_search(),Some((b,9)));
+        assert!(!update(&mut s,AppEvent::Action(NEXT)).is_empty());
+        search(&s,"page",6); publish_page(&s,6,9); ready(&mut s);
+        assert!(s.accepted_typed_search().is_none());
+
+        typed(&mut s,"retry"); post(&s,Err("supplied search failure".into())); ready(&mut s);
+        assert!(s.accepted_typed_search().is_none());
+        assert!(!update(&mut s,AppEvent::Action(RETRY)).is_empty());
+        search(&s,"retry",0); publish_page(&s,0,1); ready(&mut s);
+        assert!(s.accepted_typed_search().is_none());
+    }
+
+    #[test]
+    fn wrapping_the_worker_serial_exhausts_only_feedback() {
+        let mut s=parked(); s.serial=u64::MAX-1; // bounded endpoint setup on an idle mailbox
+        let last=typed(&mut s,"last"); publish_page(&s,0,1); ready(&mut s);
+        assert_eq!(s.accepted_typed_search(),Some((last,1)));
+        for (q,n) in [("wrap",0),("last",1)] {
+            let (change,stamp)=s.submit_typed_query(q.into());
+            assert!(!change.is_empty() && stamp.is_none() && s.serial==n);
+            search(&s,q,0); publish_page(&s,0,1); ready(&mut s);
+            assert!(s.accepted_typed_search().is_none());
+            assert_eq!(s.page.as_ref().unwrap().titles[0],format!("{q}x0"));
+        }
     }
 }
