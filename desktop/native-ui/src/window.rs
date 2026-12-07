@@ -14,7 +14,7 @@ use std::{cell::{Cell, RefCell}, path::PathBuf, rc::Rc};
 enum Input {
     Resize(WindowMetrics),
     Action(u64, ActionId),
-    Edit(u64, String),
+    Edit(u64, u64, String), // editor epoch, committed-change ordinal, literal draft
     Scroll(u64, ScrollCommand, Option<IPoint>),
     WorkReady,
     Close,
@@ -106,12 +106,41 @@ impl AppHost for WidgetHost {
     }
 }
 
+// A model stamp alone survives rereads. Only the signal that submitted it may
+// describe this Entry, and only once, on the frame that consumed its reply.
+#[derive(Default)]
+struct ResultDescription {
+    latest: Cell<u64>,
+    ticket: Cell<Option<(u64, u64, wikidict::TypedSearchStamp)>>,
+    installed: Cell<bool>,
+}
+
+impl ResultDescription {
+    fn advance(&self) -> u64 {
+        let n = self.latest.get().saturating_add(1);
+        self.latest.set(n);
+        n
+    }
+
+    fn current(&self, ordinal: u64) -> bool {
+        ordinal != 0 && ordinal != u64::MAX && self.latest.get() == ordinal
+    }
+
+    fn retire(&self, entry: &gtk4::Entry) {
+        self.ticket.set(None);
+        if self.installed.replace(false) {
+            entry.reset_property(gtk4::AccessibleProperty::Description);
+        }
+    }
+}
+
 // GtkEntry owns native selection, caret and IME composition. It stays mounted
 // outside the results subtree; model notifications must not echo edits to GTK.
 struct Editor {
     entry: gtk4::Entry,
     // Only the armed version may capture a signal. Zero also covers setter callbacks.
     version: Rc<Cell<u64>>,
+    result: Rc<ResultDescription>,
     issued: u64,
     shown: bool,
     accepted: String,
@@ -123,15 +152,25 @@ impl Editor {
         WidgetExt::set_visible(&entry, false);
         let version = Rc::new(Cell::new(0u64));
         let current = version.clone();
+        let result = Rc::new(ResultDescription::default());
+        let draft = result.clone();
         entry.connect_changed(move |entry| {
             // Snapshot the committed edit at its position in the input queue.
             // A subsequent keystroke must not reorder it past another action.
             let version = current.get();
             if version != 0 {
-                post(&tx, Input::Edit(version, entry.text().to_string()));
+                let ordinal = draft.advance();
+                let eligible = entry.is_mapped() && entry.is_editable() && entry.is_sensitive();
+                post(&tx, Input::Edit(version, if eligible { ordinal } else { 0 }, entry.text().to_string()));
+                draft.retire(entry); // Queue the edit before any reentrant property notification.
             }
         });
-        Self { entry, version, issued: 0, shown: false, accepted: String::new() }
+        let unmapped = result.clone();
+        entry.connect_unmap(move |entry| {
+            unmapped.advance(); // A queued edit cannot describe a later map, even with an identical draft.
+            unmapped.retire(entry);
+        });
+        Self { entry, version, result, issued: 0, shown: false, accepted: String::new() }
     }
 
     fn bind(&mut self, field: Option<TextField<'_>>, drawable: bool) {
@@ -145,6 +184,7 @@ impl Editor {
         }
 
         self.version.set(0); // Retire outstanding edits before touching the widget.
+        self.result.retire(&self.entry);
         let visibility_changed = self.shown != visible;
         self.shown = visible;
         let Some(field) = field else {
@@ -359,15 +399,59 @@ fn open(edition: PathBuf) -> Result<(Desktop, mpsc::UnboundedReceiver<Input>), g
 }
 
 impl Desktop {
+    fn sync_result_description(&self, presented: bool) {
+        let editor = &self.editor;
+        let result = &editor.result;
+        let Some((epoch, ordinal, stamp)) = result.ticket.get() else { return };
+        let entry = &editor.entry;
+        let root = Some(self.window.upcast_ref::<gtk4::Root>());
+        if editor.version.get() != epoch || !result.current(ordinal)
+            || !entry.is_mapped() || !entry.is_editable() || !entry.is_sensitive()
+            || entry.root().as_ref() != root || !self.host.mounted.as_ref()
+                .is_some_and(|m| m.is_mapped() && m.root().as_ref() == root)
+        {
+            result.retire(entry);
+            return;
+        }
+        let model = self.app.state().borrow();
+        let receipt = model.accepted_typed_search();
+        let fits = receipt.is_some() && model.typed_search_body_fits(self.host.metrics);
+        drop(model);
+        match receipt {
+            None if !result.installed.get() => {} // Still waiting, or retired by the model (stamp never reissued).
+            Some((id, total)) if id == stamp && fits && (presented || result.installed.get()) => {
+                if result.installed.replace(true) { return; }
+                let plural;
+                let text = match total {
+                    0 => "No matching entries.",
+                    1 => "1 matching entry.",
+                    n => { plural = format!("{n} matching entries."); &plural }
+                };
+                entry.update_property(&[gtk4::accessible::Property::Description(text)]);
+            }
+            _ => result.retire(entry), // Never postpone an undeliverable receipt to a later frame.
+        }
+    }
+
     fn dispatch(&mut self, input: Input) -> Result<bool, MountError> {
         // Never qualify a partially replaced mount, including reentrant GTK
         // callbacks from present/bind. Do not read or drain the model on a key.
         self.shortcut_mount.set(None);
-        let live = self.dispatch_input(input)?;
+        let before = self.host.generation.get();
+        let live = match self.dispatch_input(input) {
+            Ok(live) => live,
+            Err(error) => {
+                self.editor.result.retire(&self.editor.entry);
+                return Err(error);
+            }
+        };
         if live && self.editor.version.get() != 0
             && self.host.metrics.width != 0 && self.host.metrics.height != 0
         {
+            self.sync_result_description(self.host.generation.get() != before);
             self.shortcut_mount.set(self.host.mounted.as_ref());
+        } else {
+            self.editor.result.retire(&self.editor.entry);
         }
         Ok(live)
     }
@@ -383,10 +467,18 @@ impl Desktop {
             Input::Action(generation, id) if host.accepts(generation, id) => {
                 app.action(id, host)?;
             }
-            Input::Edit(version, text)
+            Input::Edit(version, ordinal, text)
                 if version != 0 && editor.version.get() == version && app.state().borrow().can_edit_query() =>
             {
-                let changes = app.state().borrow_mut().set_query(text);
+                // Superseded edits retain their normal FIFO model effects; they
+                // just can't supply metadata for the newer native draft.
+                let changes = if editor.result.current(ordinal) {
+                    let (changes, stamp) = app.state().borrow_mut().submit_typed_query(text);
+                    editor.result.ticket.set(stamp.map(|s| (version, ordinal, s)));
+                    changes
+                } else {
+                    app.state().borrow_mut().set_query(text)
+                };
                 // Acceptance acknowledges this signal, not a later live draft.
                 editor.accepted.clear();
                 editor.accepted.push_str(app.state().borrow().query());
@@ -424,6 +516,7 @@ impl Drop for Desktop {
     fn drop(&mut self) {
         self.shortcut_mount.set(None);
         self.editor.version.set(0);
+        self.editor.result.retire(&self.editor.entry);
         self.app.close();
         self.window.destroy();
         // After the window is gone, allow an in-flight index write and the

@@ -146,29 +146,146 @@ async fn settled(window: &mut Desktop, rx: &mut mpsc::UnboundedReceiver<Input>) 
     }
 }
 
+// Query the real Accessible, not the visible GtkLabel or our publication cache.
+// GTK returns an owned mismatch string; absence is not an empty description.
+fn description(entry: &gtk4::Entry, expected: Option<&std::ffi::CStr>) {
+    use glib::translate::{IntoGlib, ToGlibPtr};
+    let property = gtk4::AccessibleProperty::Description;
+    assert_eq!(gtk4::test_accessible_has_property(entry, property), expected.is_some());
+    if let Some(text) = expected {
+        // SAFETY: this is a live GtkAccessible and Description takes a NUL-terminated string.
+        let mismatch = unsafe { gtk4::ffi::gtk_test_accessible_check_property(
+            entry.upcast_ref::<gtk4::Accessible>().to_glib_none().0, property.into_glib(), text.as_ptr()) };
+        if !mismatch.is_null() {
+            let message: glib::GString = unsafe { glib::translate::from_glib_full(mismatch) };
+            panic!("retained Entry Description: {message}");
+        }
+    }
+}
+
 #[test]
 #[ignore = "requires admitted ABI-10 library, isolated XDG paths and an active GTK display"]
 fn gtk_edit_filters_real_edition_and_button_opens_compiled_article() {
+    fn edit_turn(w: &mut Desktop, rx: &mut mpsc::UnboundedReceiver<Input>, literal: &str) {
+        // The real changed signal has posted synchronously. Preserve any earlier FIFO turns.
+        for _ in 0..64 {
+            let input = rx.next().now_or_never().flatten().expect("missing GtkEditable edit");
+            let last = matches!(&input, Input::Edit(v, n, s) if *v == w.editor.version.get() && *n != 0 && s == literal);
+            assert!(matches!(input, Input::Edit(..) | Input::WorkReady | Input::Resize(_)));
+            assert!(w.dispatch(input).unwrap());
+            if last { assert_eq!(w.app.state().borrow().query(), literal); return; }
+        }
+        panic!("missing final committed edit");
+    }
+    async fn incoming(rx: &mut mpsc::UnboundedReceiver<Input>, until: std::time::Instant) -> Input {
+        let now = std::time::Instant::now();
+        assert!(now < until, "GTK/reader FIFO timed out");
+        match futures_util::future::select(rx.next(), Box::pin(glib::timeout_future(until - now))).await {
+            futures_util::future::Either::Left((Some(i), _)) => i,
+            _ => panic!("missing receipt or allocation"),
+        }
+    }
+    async fn receipt(w: &mut Desktop, rx: &mut mpsc::UnboundedReceiver<Input>, count: usize)
+        -> wikidict::TypedSearchStamp {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            if let Some((stamp,n)) = w.app.state().borrow().accepted_typed_search() {
+                assert_eq!(n, count);
+                return stamp;
+            }
+            let input = incoming(rx, until).await;
+            assert!(matches!(input, Input::Resize(_) | Input::WorkReady));
+            assert!(w.dispatch(input).unwrap());
+        }
+    }
     let fixture = Fixture::copy("", "languages/ba118bf7fc9c1aedc1edb28a0aa86e0b43b681f222af6616e13c43be87815b06.wikblb");
     let (mut window, mut rx) = open(fixture.0.clone()).unwrap();
     startup(&mut window, &mut rx, "cat");
+    let editor = window.editor.entry.clone();
+    let buffer = editor.buffer();
+    // Result buttons are remounted normally. Only an already-focused editor
+    // or its delegate is a stable focus operand across result publication.
+    let field_focus = |w: &Desktop| GtkWindowExt::focus(&w.window).filter(|f|
+        f == editor.upcast_ref::<gtk4::Widget>() || f.is_ancestor(&editor));
     glib::MainContext::default().block_on(async {
         assert!(button(&window, "cat").is_some());
-        let editor = window.editor.entry.clone();
         assert!(WidgetExt::is_visible(&editor));
-        editor.set_text("見つからない");
-        settled(&mut window, &mut rx).await;
-        assert_eq!(window.app.state().borrow().query(), "見つからない");
+        let parent = editor.parent().unwrap();
+        let epoch = window.editor.version.get();
+        description(&editor, None);
+        assert!(window.app.state().borrow().accepted_typed_search().is_none());
+        const MISS: &str = "見つからない";
+        editor.set_text(MISS);
+        edit_turn(&mut window, &mut rx, MISS);
+        description(&editor, None);
+
+        // This initial edit started on an empty Entry after both startup wakes. Hold
+        // its genuine notification AND any earlier allocations, without taking its reply.
+        let mut held = Vec::new();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            let input = incoming(&mut rx, until).await;
+            let ready = matches!(input, Input::WorkReady);
+            assert!(held.len() < 64 && (ready || matches!(input, Input::Resize(_))));
+            held.push(input);
+            if ready { break; }
+        }
+        assert!(window.app.state().borrow().accepted_typed_search().is_none());
+        let end = MISS.chars().count() as i32;
+        let mut at = end;
+        editor.insert_text("x", &mut at);
+        editor.delete_text(end, at);
+        assert_eq!(editor.text().as_str(), MISS);
+        let selection = || (editor.position(), editor.selection_bounds());
+        let before = selection();
+        let focus = field_focus(&window);
+        let pending_frame = window.host.generation.get();
+        for input in held {
+            assert!(window.dispatch(input).unwrap());
+            description(&editor, None); // old A must NOT describe the newer equal draft
+        }
+        let (old,n) = window.app.state().borrow().accepted_typed_search().expect("old A not consumed");
+        assert_eq!(n, 0);
+        assert_ne!(window.host.generation.get(), pending_frame);
+        assert!(label(&window, "No matching entries."));
+        assert_eq!(selection(), before);
+        assert_eq!(editor.buffer(), buffer);
+        if focus.is_some() { assert_eq!(field_focus(&window), focus); }
+        edit_turn(&mut window, &mut rx, "見つからないx");
+        assert_eq!(editor.text().as_str(), MISS); // B reduced, not projected into newer A
+        edit_turn(&mut window, &mut rx, MISS);
+        assert!(window.app.state().borrow().accepted_typed_search().is_none());
+        description(&editor, None);
+        let pending_frame = window.host.generation.get();
+        assert_ne!(receipt(&mut window, &mut rx, 0).await, old);
+        assert_ne!(window.host.generation.get(), pending_frame);
+        description(&editor, Some(c"No matching entries."));
+        assert_eq!(selection(), before);
+        assert_eq!(editor.buffer(), buffer);
+        if focus.is_some() { assert_eq!(field_focus(&window), focus); }
+        assert_eq!(window.app.state().borrow().query(), MISS);
         assert!(button(&window, "cat").is_none());
         assert!(label(&window, "No matching entries."));
 
         editor.set_text("page00");
-        settled(&mut window, &mut rx).await;
+        description(&editor, None); // capture retires feedback before reducer dispatch
+        edit_turn(&mut window, &mut rx, "page00");
+        let before = selection();
+        let focus = field_focus(&window);
+        receipt(&mut window, &mut rx, 9).await;
+        description(&editor, Some(c"9 matching entries.")); // page001..009, not a count of buttons
         assert_eq!(window.editor.entry, editor);
+        assert_eq!(editor.parent().as_ref(), Some(&parent));
+        assert_eq!(window.editor.version.get(), epoch);
+        assert_eq!(editor.text().as_str(), "page00");
+        assert_eq!(selection(), before);
+        assert_eq!(editor.buffer(), buffer);
+        if focus.is_some() { assert_eq!(field_focus(&window), focus); }
         assert!(button(&window, "page001").is_some());
         let back = button(&window, "Back").unwrap().action_target_value().unwrap();
         let stale_back = Input::Action(window.host.generation.get(), ActionId(back.get::<u32>().unwrap()));
         click(&mut window, &mut rx, "page002");
+        description(&editor, None); // Lookup, not a one-hit typed search
         settled(&mut window, &mut rx).await;
         // Back exists on both screens. The old button must NOT act on the article.
         assert!(window.dispatch(stale_back).unwrap());
@@ -194,6 +311,44 @@ fn gtk_edit_filters_real_edition_and_button_opens_compiled_article() {
         assert!(WidgetExt::is_visible(&editor));
         assert_eq!(editor.text().as_str(), "page00");
         assert!(button(&window, "page002").is_some());
+        assert_eq!(window.editor.entry, editor);
+        assert!(window.app.state().borrow().accepted_typed_search().is_none());
+        description(&editor, None); // restored page00 really has rows; Back did not receive it anew
+
+    });
+
+    // Only this synthetic allocation case uses a private context on the SAME
+    // thread. Do not iterate GTK's default frame clock while waiting for the
+    // real worker; an actual full-size allocation would legitimately supersede
+    // our no-fit report. The FIFO may ALREADY contain real allocations/wakes.
+    glib::MainContext::new().block_on(async {
+        // Positive ordered host allocation, not a compositor resize.
+        let allocate = |w: &mut Desktop, rx: &mut mpsc::UnboundedReceiver<Input>, metrics| {
+            post(&w.host.tx, Input::Resize(metrics));
+            for _ in 0..64 {
+                let i = rx.next().now_or_never().flatten().expect("missing allocation");
+                let arrived = matches!(i, Input::Resize(m) if m == metrics);
+                assert!(matches!(i, Input::Resize(_) | Input::WorkReady));
+                assert!(w.dispatch(i).unwrap());
+                if arrived { return; }
+            }
+            panic!("allocation FIFO budget exceeded");
+        };
+        let full = window.host.metrics;
+        let tiny = WindowMetrics::new(full.width, 1);
+        allocate(&mut window, &mut rx, tiny);
+        assert!(!window.app.state().borrow().typed_search_body_fits(tiny));
+        let mut at = 6;
+        editor.insert_text("2", &mut at);
+        edit_turn(&mut window, &mut rx, "page002");
+        let stamp = receipt(&mut window, &mut rx, 1).await;
+        assert_eq!(window.host.metrics, tiny);
+        description(&editor, None);
+        allocate(&mut window, &mut rx, full);
+        assert!(window.app.state().borrow().typed_search_body_fits(full));
+        assert_eq!(window.app.state().borrow().accepted_typed_search(), Some((stamp, 1)));
+        assert!(button(&window, "page002").is_some());
+        description(&editor, None); // the unpaintable receipt was spent, not deferred
     });
 }
 
@@ -335,7 +490,7 @@ fn gtk_pol_refinements_preserve_title_and_lookup_owns_pending_edit() {
         assert_ne!(window.editor.version.get(), old);
         loop {
             let input = rx.next().now_or_never().flatten().expect("missing queued editor signal");
-            let Input::Edit(version, text) = &input else { panic!("expected edit before lookup wake") };
+            let Input::Edit(version, _, text) = &input else { panic!("expected edit before lookup wake") };
             assert_eq!(*version, old);
             let last = text == STRAY;
             assert!(window.dispatch(input).unwrap());
@@ -451,7 +606,7 @@ fn gtk_committed_edit_precedes_content_suspension_and_only_fresh_epoch_resumes()
     entry.set_text("page00");
     post(&tx, Input::Resize(zero));
     let edit = now(&mut rx);
-    assert!(matches!(&edit, Input::Edit(v, s) if *v == old && s == "page00"));
+    assert!(matches!(&edit, Input::Edit(v, _, s) if *v == old && s == "page00"));
     assert!(window.dispatch(edit).unwrap());
     assert_eq!(window.app.state().borrow().query(), "page00");
     let resize = now(&mut rx);
@@ -471,9 +626,9 @@ fn gtk_committed_edit_precedes_content_suspension_and_only_fresh_epoch_resumes()
     // Independently challenge dispatch: even a supplied zero ticket cannot
     // submit while the scalar version is zero and Search still owns the model.
     assert!(window.app.state().borrow().can_edit_query());
-    post(&tx, Input::Edit(0, "zero-ticket".into()));
+    post(&tx, Input::Edit(0, 0, "zero-ticket".into()));
     let blocked = now(&mut rx);
-    assert!(matches!(&blocked, Input::Edit(0, s) if s == "zero-ticket"), "native edit posted while suspended");
+    assert!(matches!(&blocked, Input::Edit(0, 0, s) if s == "zero-ticket"), "native edit posted while suspended");
     assert!(window.dispatch(blocked).unwrap());
     assert_eq!(window.app.state().borrow().query(), "page00");
     let changes = window.app.state().borrow_mut().set_query("page001".into());
@@ -502,25 +657,25 @@ fn gtk_committed_edit_precedes_content_suspension_and_only_fresh_epoch_resumes()
     // Labeled stale captured signal, not another live GTK mutation. Post it
     // AHEAD of a real fresh signal. Deliberately distinct text makes both the
     // stale decline and the fresh acceptance observable, without a denied job.
-    post(&tx, Input::Edit(old, "retired-edit".into()));
+    post(&tx, Input::Edit(old, 0, "retired-edit".into()));
     entry.delete_text(6, 7); // page001 -> page00
     let stale = now(&mut rx);
-    assert!(matches!(&stale, Input::Edit(v, s) if *v == old && s == "retired-edit"), "regain posted input");
+    assert!(matches!(&stale, Input::Edit(v, _, s) if *v == old && s == "retired-edit"), "regain posted input");
     assert!(window.dispatch(stale).unwrap());
     assert_eq!(window.app.state().borrow().query(), "page001");
     let edit = now(&mut rx);
-    assert!(matches!(&edit, Input::Edit(v, s) if *v == fresh && s == "page00"));
+    assert!(matches!(&edit, Input::Edit(v, _, s) if *v == fresh && s == "page00"));
     assert!(window.dispatch(edit).unwrap());
     assert_eq!(window.app.state().borrow().query(), "page00");
     work(&mut window, &mut rx);
     assert!(button(&window, "page002").is_some());
 
     post(&tx, Input::Close);
-    post(&tx, Input::Edit(fresh, "after-close".into()));
+    post(&tx, Input::Edit(fresh, 0, "after-close".into()));
     let close = now(&mut rx);
     assert!(matches!(close, Input::Close) && !window.dispatch(close).unwrap());
     assert_eq!(window.editor.version.get(), 0);
     // Production breaks here: inspect FIFO evidence, never dispatch past Close.
-    assert!(matches!(now(&mut rx), Input::Edit(v, s) if v == fresh && s == "after-close"));
+    assert!(matches!(now(&mut rx), Input::Edit(v, _, s) if v == fresh && s == "after-close"));
     assert_eq!(window.app.state().borrow().query(), "page00");
 }

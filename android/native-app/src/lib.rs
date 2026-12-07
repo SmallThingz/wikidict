@@ -107,7 +107,25 @@ enum Request {
     Restore,
 }
 
+/// Comparable only within the WikiDict instance which admitted the field edit.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TypedSearchStamp(u64);
+
+#[cfg(target_os = "linux")]
+#[derive(PartialEq, Eq)]
+enum TypedFeedback { Idle, Waiting, Received, Exhausted }
+
+#[cfg(target_os = "linux")]
+impl TypedFeedback {
+    fn retire(&mut self) {
+        if *self != Self::Exhausted { *self = Self::Idle; }
+    }
+}
+
 pub struct WikiDict {
+    #[cfg(target_os = "linux")]
+    typed_feedback: TypedFeedback,
     worker: Option<Worker>,
     retired_reader: Option<std::thread::JoinHandle<()>>,
     edition_dir: Option<PathBuf>,
@@ -158,6 +176,8 @@ impl WikiDict {
             Err(e) => (None, Some(format!("Could not start dictionary reader: {e}"))),
         };
         Self {
+            #[cfg(target_os = "linux")]
+            typed_feedback: TypedFeedback::Idle,
             worker, retired_reader: None, error, edition_dir, metrics: WindowMetrics::new(0, 0),
             route, installed_at: None, contexts: None, catalog: EditionCatalog::Headings(Vec::new()), catalog_at: 0, language: None,
             #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
@@ -181,6 +201,8 @@ impl WikiDict {
     /// Also revokes an unopened reader if the window closed before first layout.
     /// Never wait on an in-flight decoder during Android Activity teardown.
     pub fn take_retired_reader(&mut self) -> Option<std::thread::JoinHandle<()>> {
+        #[cfg(target_os = "linux")]
+        self.typed_feedback.retire();
         self.pending = false;
         self.request = None;
         self.retired_reader.take().or_else(|| self.worker.take().and_then(Worker::retire))
@@ -288,6 +310,34 @@ impl WikiDict {
         changes
     }
 
+    /// Submit an actual, current editor change. Same text or refused input mints no stamp.
+    /// A host must still track its own widget visit and the originating change notification.
+    #[cfg(target_os = "linux")]
+    pub fn submit_typed_query(&mut self, query: String) -> (AppChanges, Option<TypedSearchStamp>) {
+        let changes = self.set_query(query);
+        let stamp = if !changes.is_empty() && self.typed_feedback == TypedFeedback::Idle
+            && matches!(self.request, Some(Request::Search(0))) {
+            self.typed_feedback = TypedFeedback::Waiting;
+            Some(TypedSearchStamp(self.serial))
+        } else { None };
+        (changes, stamp)
+    }
+
+    /// Model receipt only, not evidence of presentation. Reading never consumes a reply.
+    #[cfg(target_os = "linux")]
+    pub fn accepted_typed_search(&self) -> Option<(TypedSearchStamp, usize)> {
+        if self.typed_feedback != TypedFeedback::Received || self.request.is_some() || !self.can_edit_query() {
+            return None;
+        }
+        Some((TypedSearchStamp(self.serial), self.page.as_ref()?.total_matches))
+    }
+
+    /// For a host qualifying that receipt against its actual ordinary Search frame.
+    #[cfg(target_os = "linux")]
+    pub fn typed_search_body_fits(&self, metrics: WindowMetrics) -> bool {
+        self.route == Route::Search && metrics == self.metrics && self.slots() != 0
+    }
+
     fn slots(&self) -> usize { scene::slots(self.metrics).min(MAX_ROWS) }
 
     fn visible_count(&self) -> usize {
@@ -360,6 +410,12 @@ impl WikiDict {
             self.catalog = EditionCatalog::Headings(Vec::new());
             self.catalog_at = 0;
         }
+        #[cfg(target_os = "linux")]
+        {
+            // The existing request counter wraps. Never recycle a feedback stamp.
+            if serial == 0 { self.typed_feedback = TypedFeedback::Exhausted; }
+            else { self.typed_feedback.retire(); }
+        }
         self.serial = serial;
         self.pending = true;
         self.request = Some(request);
@@ -384,6 +440,12 @@ impl WikiDict {
         };
         self.pending = false;
         let Some(request) = self.request.take() else { return AppChanges::NONE };
+        #[cfg(target_os = "linux")]
+        let typed_first_page = {
+            let waiting = self.typed_feedback == TypedFeedback::Waiting && matches!(request, Request::Search(0));
+            self.typed_feedback.retire(); // including error, miss and unexpected payload
+            waiting
+        };
         match (result, &request) {
             #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
             (Err(error), Request::EditLearning(_) | Request::ReadLearning) => {
@@ -427,6 +489,8 @@ impl WikiDict {
                 }
             }
             (Ok(Answer::Page(page)), Request::Search(_)) => {
+                #[cfg(target_os = "linux")]
+                if typed_first_page && page.offset == 0 { self.typed_feedback = TypedFeedback::Received; }
                 self.previous_query = None;
                 self.page = Some(page);
             }
@@ -529,6 +593,8 @@ impl WikiDict {
 
     fn navigate_back(&mut self) -> AppChanges {
         if !self.can_back() { return AppChanges::NONE }
+        #[cfg(target_os = "linux")]
+        self.typed_feedback.retire();
         #[cfg(all(target_os = "android", feature = "android-activity-wake"))]
         if self.saved.is_some() {
             if self.error.take().is_some() && self.learning.is_some() {
@@ -666,6 +732,8 @@ fn destination<'a>(target: &'a str, fragment: Option<&'a str>) -> (Cow<'a, str>,
 /// Shared reducer for all native window adapters.
 pub fn update(state: &mut WikiDict, event: AppEvent) -> AppChanges {
     if matches!(event, AppEvent::Closed) {
+        #[cfg(target_os = "linux")]
+        state.typed_feedback.retire();
         // The private mailbox belongs to this instance. Do not deliver a
         // retired receipt (particularly a completed write) to a closing view.
         if let Some(worker) = state.worker.take() { state.retired_reader = worker.retire(); }
