@@ -247,15 +247,69 @@ async function exercise(page, cdp, origin, scenario) {
   } else await choice('Atmosphere', 'light').press('Enter');
   await saved({darkMode: 'light'});
   assert.equal(await docTheme(), 'light');
+  const lightSaves = await saves();
+  await page.emulateMedia({colorScheme: 'light'});
+  await page.emulateMedia({colorScheme: 'dark'});
+  await pause(145);
+  assert.equal(await docTheme(), 'light', 'Explicit light must ignore live OS changes');
+  assert.equal(await saves(), lightSaves);
   await choice('Atmosphere', 'system').click();
   await selected('Atmosphere', 'system');
   await saved({darkMode: 'system'});
   assert.equal(await docTheme(), 'dark');
+  const systemSaves = await saves();
   await page.emulateMedia({colorScheme: 'light'});
+  await poll(docTheme, value => value === 'light', 'System follows the changed OS scheme without reselecting it');
+  await pause(145);
+  assert.equal(await saves(), systemSaves, 'OS appearance must not persist an explicit preference');
+  await selected('Atmosphere', 'system');
+
+  {
+    // Preserve the actual query, oriented selection and focus, not a replacement
+    // with equal text. Keyboard setup is deliberate; no repair after the change.
+    await show('Search');
+    const query = page.getByRole('searchbox', exact('Find a word'));
+    const raw = ' \uFEFFappearance-query \u0301 ', normalized = '\uFEFFappearance-query \u0301';
+    await query.fill(raw);
+    const request = (await poll(() => page.evaluate(() => window.settingsPosts),
+      posts => posts.some(post => post.type === 'search' && post.query === normalized), 'Typed appearance query posted'))
+      .findLast(post => post.type === 'search' && post.query === normalized);
+    await poll(() => page.evaluate(() => window.settingsReplies), ids => ids.includes(request.id), 'Exact typed query reply delivered');
+    await page.evaluate(() => document.fonts.ready);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await query.press('Home');await query.press('Shift+ArrowRight');
+    const original = await query.elementHandle(), parent = await original.evaluateHandle(el => el.parentElement);
+    const querySnapshot = () => original.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return {value: el.value, selection: [el.selectionStart, el.selectionEnd, el.selectionDirection],
+        rect: [r.x, r.y, r.width, r.height], active: document.activeElement === el, connected: el.isConnected};
+    });
+    const before = await querySnapshot(), posts = await page.evaluate(() => window.settingsPosts), feedback = await page.locator('#status').textContent();
+    assert.equal(before.value, raw);assert.ok(before.active && before.connected);
+    assert.notEqual(before.selection[0], before.selection[1], 'Keyboard setup must select a real nonempty range');
+    for (const scheme of ['dark', 'light']) {
+      await page.emulateMedia({colorScheme: scheme});
+      await poll(docTheme, value => value === scheme, 'System theme follows OS while the query owns focus');
+      await pause(145); // Bounded no-extra-post check, not indefinite queue quiescence.
+      assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), scheme);
+      assert.deepEqual(await querySnapshot(), before);
+      assert.ok(await original.evaluate((el, parent) => el.parentElement === parent, parent));
+      assert.ok(await query.evaluate((el, original) => el === original, original));
+      assert.deepEqual(await page.evaluate(() => window.settingsPosts), posts);
+      assert.equal(await page.locator('#status').textContent(), feedback);
+    }
+    await original.dispose();await parent.dispose();
+  }
+  await show('Settings');await selected('Atmosphere', 'system');
   await choice('Atmosphere', 'dark').click();
   await selected('Atmosphere', 'dark');
   await saved({darkMode: 'dark'});
   assert.equal(await docTheme(), 'dark', 'Explicit dark must override a light OS scheme');
+  const darkSaves = await saves();
+  await page.emulateMedia({colorScheme: 'dark'});
+  await page.emulateMedia({colorScheme: 'light'});
+  await pause(145);
+  assert.equal(await docTheme(), 'dark');assert.equal(await saves(), darkSaves);
 
   const switches = [
     ['Pronunciation', 'collapsePronunciation', false], ['Etymology', 'collapseEtymology', false],
@@ -506,9 +560,16 @@ try {
       // independently verifies the real worker completed each transaction.
       await context.addInitScript(() => {
         const send = Worker.prototype.postMessage;
-        window.settingsSaves = 0;
+        window.settingsSaves = 0;window.settingsPosts = [];window.settingsReplies = [];
+        const watched = new WeakSet();
         Worker.prototype.postMessage = function (message, ...args) {
+          if (!watched.has(this)) {
+            watched.add(this);
+            this.addEventListener('message', event => window.settingsReplies.push(event.data?.id));
+          }
           if (message?.type === 'saveState') window.settingsSaves++;
+          window.settingsPosts.push({id: message?.id, type: message?.type,
+            query: message?.type === 'search' ? message.args.query : undefined});
           return Reflect.apply(send, this, [message, ...args]);
         };
       });

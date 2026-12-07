@@ -88,12 +88,15 @@ function click(host, kind, target, fragment, leaf = host.firstChild) {
   return event.defaultPrevented;
 }
 
-function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead, clearCachedMedia, holdSave, dictionaryInputs=dictionaries, holdExact, beforeRemove, holdList, storedState, holdState} = {}) {
+function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead, clearCachedMedia, holdSave, dictionaryInputs=dictionaries, holdExact, beforeRemove, holdList, storedState, holdState, systemDark=false} = {}) {
   const requests = [], replies = [], legacy = [], attempts = [], handles = [], opened = [], linkActions = [], importActions = [];
   let resize, frame, searchBoundary;
   let members = dictionaryInputs.slice(), timerId = 0;
   const readMember=hit=>readEntry(members,hit,(member,row)=>(member.source??source).read(row.offset,row.length));
   const timers = new Map(); // Deferred save timers, not real persistence or elapsed-time evidence.
+  const scheme=Object.assign(new EventTarget(),{matches:systemDark,media:'(prefers-color-scheme:dark)'});
+  const mediaQueries=[],mediaListeners=[],themeWrites=[],addMediaListener=scheme.addEventListener.bind(scheme);
+  scheme.addEventListener=(type,listener,options)=>{assert.equal(type,'change');mediaListeners.push(listener);addMediaListener(type,listener,options);};
   const window = {addEventListener() {}, scrollTo() {}, scrollX: 0, scrollY: 0, open: (...args) => opened.push(args),
     location: {origin: 'https://reader.example'}, HTMLElement: Element, getComputedStyle: () => ({visibility: 'visible'}),
     requestAnimationFrame(cb) { frame = cb; return 1; }, cancelAnimationFrame() { frame = null; },
@@ -109,7 +112,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
   tab.dataset.page = 'search'; settingsTab.dataset.page = 'settings'; historyTab.dataset.page = 'history'; savedTab.dataset.page = 'saved'; learnTab.dataset.page = 'learn';
   const shell = {panel, entry, status: el('p'), dock: el('nav'), file: el('input')};
   for(const [id,node] of Object.entries(shell))node.id=id;
-  document.documentElement = el('html'); document.body = el('body'); document.body.append(...Object.values(shell)); if(!native)shell.dock.append(tab, settingsTab, historyTab, savedTab, learnTab);
+  document.documentElement = el('html'); document.documentElement.dataset=new Proxy({}, {set(object,name,value){if(name==='theme')themeWrites.push(value);object[name]=value;return true;}}); document.body = el('body'); document.body.append(...Object.values(shell)); if(!native)shell.dock.append(tab, settingsTab, historyTab, savedTab, learnTab);
   let requestSearch=()=>tab.onclick(),requestRoute=route=>({search:tab,settings:settingsTab,history:historyTab,saved:savedTab,learn:learnTab})[route].onclick();
   const reports = new EventTarget(); // Wait for a real route transition after a DOM click, not a timer.
   entry.dataset = new Proxy({}, {set(obj, k, v) {
@@ -163,7 +166,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     handles.push(handle); return handle;
   }};
   const runtime={document, window, Worker, URL, File, Blob, fetch:fetchSource,
-    matchMedia:()=>({matches:false}),
+    matchMedia:query=>{assert.equal(query,scheme.media);mediaQueries.push(query);return scheme;},
     mediaView(media,settings,...rest){assert.equal(settings[media.kind==='image'?'allowImages':'allowAudio'],false,'Only original disabled-media fixture path admitted');return mediaView(media,settings,...rest);},
     clearMedia:()=>{assert.ok(clearCachedMedia,'Unexpected cache mutation');return clearCachedMedia();},
     setTimeout(fn) {const id=++timerId;timers.set(id,fn);return id;},clearTimeout(id) {timers.delete(id);},
@@ -226,6 +229,8 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
       return (which==='history'?historyTab:savedTab).onclick();
     },
     get deferredTimers() {return timers.size;},
+    get searchPort() {return searchBoundary;}, mediaQueries,mediaListeners,themeWrites,
+    systemAppearance(dark) {if(scheme.matches===dark)return;scheme.matches=dark;scheme.dispatchEvent(Object.assign(new Event('change'),{matches:dark,media:scheme.media}));},
     async openDictionaries() {
       assert.equal(native,false);if(storedState===undefined)await runtime.refresh();await settingsTab.onclick();
       await control(panel,'Dictionaries').onclick();
@@ -1555,3 +1560,59 @@ for(const native of [false,true]){
     assert.deepEqual(stored.sources,[savedCatalogue]);assert.equal(stored.settings.quizLength,17);
   });
 }
+
+
+const appearanceState=darkMode=>({settings:{darkMode},sources:[],saved:[],history:[],scores:{}});
+const appearanceRaw=" \uFEFFappearance-query \u0301 ";
+async function appearanceSearch(h,native){
+  await h.requestSearch();const query=native?h.searchPort:control(h.panel,'Find a word');
+  if(native)await query.onQuery(appearanceRaw);else{query.value=appearanceRaw;await query.oninput();}
+  return {query,children:h.panel.children.slice(),hits:native?query.hits:undefined,
+    calls:h.requests.length,timers:h.deferredTimers,status:h.status.textContent};
+}
+function sameAppearanceSearch(h,native,before){
+  assert.equal(native?h.searchPort:control(h.panel,'Find a word'),before.query);
+  if(native)assert.equal(h.searchPort.hits,before.hits);else assert.equal(before.query.value,appearanceRaw);
+  assert.equal(h.panel.children.length,before.children.length);
+  h.panel.children.forEach((child,i)=>assert.equal(child,before.children[i]));
+  assert.equal(h.requests.length,before.calls);assert.equal(h.deferredTimers,before.timers);
+  assert.equal(h.status.textContent,before.status);
+}
+for(const native of [false,true]){
+  const mode=native?'native source port':'legacy tree';
+  bounded('system appearance: '+mode+' follows live changes without replacing Search or writing preferences',async()=>{
+    const h=harness({native,storedState:appearanceState('system')});await h.ready;
+    assert.equal(h.document.documentElement.dataset.theme,'light');
+    const before=await appearanceSearch(h,native),writes=h.themeWrites.length;
+    for(const dark of [true,false,true]){
+      h.systemAppearance(dark);assert.equal(h.document.documentElement.dataset.theme,dark?'dark':'light');
+      sameAppearanceSearch(h,native,before);
+    }
+    assert.deepEqual(h.themeWrites.slice(writes),['dark','light','dark']);
+    assert.equal(h.mediaListeners.length,1);assert.equal(h.mediaQueries.length,1);
+    await h.openHit();assert.equal(h.requests.findLast(r=>r.type==='saveState').args.settings.darkMode,'system');
+  });
+  for(const choice of ['light','dark'])bounded('system appearance: '+mode+' keeps explicit '+choice+' independent of OS changes',async()=>{
+    const h=harness({native,storedState:appearanceState(choice),systemDark:choice==='light'});await h.ready;
+    assert.equal(h.document.documentElement.dataset.theme,choice);
+    const before=await appearanceSearch(h,native),writes=h.themeWrites.length;
+    for(const dark of [false,true,false]){h.systemAppearance(dark);assert.equal(h.document.documentElement.dataset.theme,choice);sameAppearanceSearch(h,native,before);}
+    assert.equal(h.themeWrites.length,writes,'Explicit choice should not republish the same theme on an OS event');
+    await h.openHit();assert.equal(h.requests.findLast(r=>r.type==='saveState').args.settings.darkMode,choice);
+  });
+}
+bounded('system appearance: ordinary preference switches reuse one listener and resume the current OS choice',async()=>{
+  const h=harness({native:false,storedState:appearanceState('light')});await h.ready;
+  h.systemAppearance(true);assert.equal(h.document.documentElement.dataset.theme,'light');
+  await h.requestSettings();await control(h.panel,'system').onclick();assert.equal(h.document.documentElement.dataset.theme,'dark');
+  const before=await appearanceSearch(h,false);
+  h.systemAppearance(false);assert.equal(h.document.documentElement.dataset.theme,'light');sameAppearanceSearch(h,false,before);
+  await h.requestSettings();await control(h.panel,'dark').onclick();assert.equal(h.document.documentElement.dataset.theme,'dark');
+  const writes=h.themeWrites.length;h.systemAppearance(true);h.systemAppearance(false);assert.equal(h.themeWrites.length,writes);
+  await control(h.panel,'system').onclick();assert.equal(h.document.documentElement.dataset.theme,'light');
+  const current=control(h.panel,'system'),timers=h.deferredTimers;
+  h.systemAppearance(true);assert.equal(h.document.documentElement.dataset.theme,'dark');
+  assert.equal(control(h.panel,'system'),current);assert.equal(current.getAttribute('aria-pressed'),'true');assert.equal(h.deferredTimers,timers);
+  assert.equal(h.mediaListeners.length,1);assert.equal(h.mediaQueries.length,1);
+  await h.openHit();assert.equal(h.requests.findLast(r=>r.type==='saveState').args.settings.darkMode,'system');
+});
