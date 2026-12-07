@@ -82,7 +82,7 @@ function click(host, kind, target, fragment, leaf = host.firstChild) {
   return event.defaultPrevented;
 }
 
-function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead, clearCachedMedia} = {}) {
+function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead, clearCachedMedia, holdSave} = {}) {
   const requests = [], replies = [], legacy = [], attempts = [], handles = [], opened = [];
   let resize, frame, searchBoundary;
   let members = dictionaries.slice(), timerId = 0;
@@ -119,7 +119,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
           }
           case 'exact': value = await readingLink(views, args, read); break;
           case 'read': value = await read(args); replies.push(value); await holdRead?.(args, value); break;
-          case 'saveState': value = true; break;
+          case 'saveState': value = true; await holdSave?.(args); break;
           case 'list': value = members.map(({id,name,metadata,rows}) => ({id,name,...metadata,count:rows.length,bytes:bytes.length})); break;
           case 'import':
             assert.ok(holdImport,'Unexpected modeled import');value=await holdImport(args);break;
@@ -939,5 +939,60 @@ for(const failure of [false,true]) {
       const scores=h.requests.findLast(r=>r.type==='saveState').args.scores;
       assert.equal(Object.keys(scores).length,1);assert.equal(Object.values(scores)[0].right,2);assert.equal(Object.values(scores)[0].wrong,0);
     }finally{release.resolve();await pending;}
+  });
+}
+
+for(const title of [origin,target]) {
+  bounded('legacy article owner: retired Bookmark cannot modify '+(title===origin?'a same-hit replacement':'another record'),async()=>{
+    const h=harness({native:false});await h.openHit();const old=control(h.entry,'Bookmark');
+    await h.openHit(title);const current=control(h.entry,'Bookmark');
+    assert.notEqual(old,current);assert.equal(old.isConnected,false);
+    const before=h.requests.length;await old.onclick();
+    assert.equal(h.requests.length,before,'retired article must not save the current hit');
+    assert.equal(old.getAttribute('aria-pressed'),'false');assert.equal(current.getAttribute('aria-pressed'),'false');
+    assert.equal(h.entry.querySelector('h1').textContent,title);
+    await current.onclick();assert.equal(current.getAttribute('aria-pressed'),'true');
+    const saved=h.requests.findLast(r=>r.type==='saveState').args.saved;
+    assert.equal(saved.length,1);assert.equal(saved[0].title,title);
+    assert.equal(saved[0].dictionary,dict.id);assert.equal(saved[0].context,dict.id);
+    await h.requestWordList('saved');control(h.panel,'Open '+title);
+  });
+}
+
+bounded('legacy article owner: retired offline pronunciation cannot overwrite raw Search feedback',async()=>{
+  const h=harness({native:false});await h.openHit();
+  assert.ok(!h.replies[0].language_code||h.replies[0].language_code==='und');
+  const old=control(h.entry,'Pronounce word offline');await h.requestSearch();
+  const input=control(h.panel,'Find a word'),raw=' \uFEFFarticle-miss ';
+  input.value=raw;await input.oninput();const before=h.requests.length;
+  await old.onclick();assert.equal(h.requests.length,before);
+  assert.equal(control(h.panel,'Find a word'),input);assert.equal(input.value,raw);
+  assert.equal(h.status.textContent,'No matches.');
+  await h.openHit();await control(h.entry,'Pronounce word offline').onclick();
+  assert.equal(h.status.textContent,'No language is identified for offline pronunciation.');
+});
+
+for(const failure of [false,true]) {
+  bounded('legacy article owner: accepted bookmark '+(failure?'failure rolls back':'success commits')+' after navigation',async()=>{
+    const entered=latch(),release=latch(),writes=[];let hold=false;
+    const h=harness({native:false,holdSave:async state=>{
+      if(!hold)return;
+      writes.push(state.saved.map(hit=>[hit.dictionary,hit.context,hit.title]));
+      entered.resolve();await release.promise;if(failure)throw Error('accepted bookmark save failed');
+    }});
+    await h.openHit();const old=control(h.entry,'Bookmark');hold=true;
+    const accepted=old.onclick();await entered.promise;
+    try{
+      assert.equal(old.getAttribute('aria-disabled'),'true');
+      const before=h.requests.length;await old.onclick();assert.equal(h.requests.length,before,'one accepted bookmark write only');
+      await h.requestSearch();const input=control(h.panel,'Find a word'),raw=' \uFEFFbookmark-miss ';
+      input.value=raw;await input.oninput();release.resolve();await accepted;
+      assert.equal(control(h.panel,'Find a word'),input);assert.equal(input.value,raw);
+      assert.equal(h.status.textContent,failure?'accepted bookmark save failed':'No matches.');
+      assert.equal(writes.length,1);assert.equal(JSON.stringify(writes[0]),JSON.stringify([[dict.id,dict.id,origin]]));
+      hold=false;await h.requestWordList('saved');
+      if(failure)assert.equal(h.panel.querySelectorAll('.word-row').length,0);
+      else control(h.panel,'Open '+origin);
+    }finally{release.resolve();await accepted;}
   });
 }
