@@ -22,7 +22,7 @@ const call=(type,args={})=>new Promise((resolve,reject)=>{
  try{worker.postMessage({id,type,args});}catch(error){pending.delete(id);reject(error);}
 });
 const defaults={darkMode:'system',historyLimit:100,mediaCacheMb:100,quizLength:10,collapsePronunciation:true,collapseEtymology:true,collapseOtherSections:true,allowImages:false,allowAudio:false,allowVideo:false,randomPool:'all'};
-let state={history:[],saved:[],scores:{},settings:{...defaults},sources:[]},page='search',current=null,currentHit=null,libraries=[],searchVersion=0,renderVersion=0;
+let state={history:[],saved:[],scores:{},settings:{...defaults},sources:[]},page='search',current=null,currentHit=null,libraries=[],searchVersion=0,renderVersion=0,startupBlocked=false;
 const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
 const button=(text,label,action,cls)=>{const b=node('button',text,cls);b.type='button';b.setAttribute('aria-label',label||text);b.onclick=()=>performAction(action);return b;};
 const status=(text,error=false)=>{$('status').textContent=text;$('status').classList.toggle('error',error);};
@@ -53,6 +53,7 @@ function theme(){document.documentElement.dataset.theme=state.settings.darkMode=
 function title(text){panel.append(node('h1',text));}
 let searchMount,wordListMount,settingsMount,cardsMount,challengeMount,dictionariesMount;
 function navigate(next){return performAction(()=>{
+ if(startupBlocked)return;
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__){searchVersion++;searchMount?.dispose();searchMount=undefined;}
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__){
   wordListMount?.dispose();wordListMount=undefined;
@@ -948,4 +949,12 @@ let nativeDock;
 if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)nativeDock=__WIKIDICT_START_DOCK__($('dock'),()=>page,navigate);
 else for(const b of document.querySelectorAll('[data-page]'))b.onclick=()=>navigate(b.dataset.page);
 let lastY=0,travel=0;window.addEventListener('scroll',()=>{const y=window.scrollY,delta=y-lastY;lastY=y;if(page!=='reading')return;if(delta*travel<0)travel=0;travel+=delta;if(y===0)$('dock').classList.remove('away');else if(Math.abs(travel)>20){$('dock').classList.toggle('away',travel>0);travel=0;}},{passive:true});
-try{const stored=await call('state');state={...state,...stored,settings:{...defaults,...stored.settings}};theme();await refresh();navigate(libraries.length?'search':'dictionaries');}catch(e){status(e.message,true);}
+async function initialize(){
+ startupBlocked=true;status('Loading saved state…');
+ try{
+  const stored=await call('state');state={...state,...stored,settings:{...defaults,...stored.settings}};theme();
+  status('Loading dictionaries…');await refresh();
+  startupBlocked=false;navigate(libraries.length?'search':'dictionaries');
+ }catch(error){status('Startup failed. Reload before making changes. '+error.message,true);}
+}
+await initialize();

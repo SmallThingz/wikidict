@@ -89,7 +89,7 @@ function observeWorker() {
   // Positive and negative paths use the real worker. A single specified
   // response can be withheld at a time; every request and the held real
   // reply survive unchanged. Each hold releases automatically if abandoned.
-  const tap = window.dictionaryTap = {posts: [], replies: [], waiting: null, held: null};
+  const tap = window.dictionaryTap = {posts: [], replies: [], waiting: {type: 'state', arg: null}, held: null};
   const RealWorker = window.Worker;
   let release;
   tap.arm = (type, arg = null) => {
@@ -121,7 +121,7 @@ function observeWorker() {
     }
     postMessage(message, ...args) {
       const {id, type} = message;
-      if (['import', 'remove', 'list', 'search'].includes(type)) {
+      if (['state', 'saveState', 'import', 'remove', 'list', 'search'].includes(type)) {
         const arg = type === 'import' ? message.args.file.name : type === 'remove' ? message.args.id :
           type === 'search' ? message.args.query : null;
         tap.posts.push({id, type, arg});
@@ -164,7 +164,7 @@ async function exercise(page, cdp, origin, run) {
   const replies = () => page.evaluate(() => window.dictionaryTap.replies);
   const mutations = async () => (await trace()).filter(item => item.type === 'import' || item.type === 'remove');
   const byId = rows => new Map(rows.map(row => [row.id, row]));
-  const held = () => poll(() => page.evaluate(() => window.dictionaryTap.held), item => item?.reply, 'Expected completed real worker reply');
+  const held = () => poll(() => page.evaluate(() => window.dictionaryTap?.held), item => item?.reply, 'Expected completed real worker reply');
   const arm = (type, arg = null) => page.evaluate(([type, arg]) => window.dictionaryTap.arm(type, arg), [type, arg]);
   const release = () => page.evaluate(() => window.dictionaryTap.release());
   const focused = control => poll(() => control.evaluate(el => el === document.activeElement), Boolean, 'Expected focus: ' + control);
@@ -339,7 +339,29 @@ async function exercise(page, cdp, origin, run) {
     await display([]);
   }
 
-  await page.goto(origin + '/nested/' + run.mode + '/index.html');
+  // Module startup awaits the real state reply: do not wait for page load
+  // before releasing it. Only delivery is delayed; no reply is fabricated.
+  await page.goto(origin + '/nested/' + run.mode + '/index.html', {waitUntil: 'commit'});
+  async function blockedStartup(type, message) {
+    const pending = await held();
+    assert.equal(pending.type, type);
+    assert.equal(pending.reply.error, undefined);
+    const before = await trace();
+    for (const route of ['Search', 'Settings', 'History', 'Saved', 'Learn']) {
+      await dock.getByRole('button', exact(route)).click();
+      assert.equal(await status.textContent(), message);
+      assert.equal(await panel.evaluate(el => el.childElementCount), 0, 'Startup admitted ' + route);
+      assert.equal(await page.evaluate(() => window.dictionaryTap.held?.id), pending.id,
+        'Startup hold ended before the action was observed');
+    }
+    assert.deepEqual(await trace(), before, 'Uninitialized navigation posted worker work');
+  }
+  await blockedStartup('state', 'Loading saved state…');
+  // Arm the next read in the same turn, before the resolved state promise
+  // can continue initialization. Preserve each accepted reply exactly once.
+  await page.evaluate(() => { window.dictionaryTap.release(); window.dictionaryTap.arm('list'); });
+  await blockedStartup('list', 'Loading dictionaries…');
+  await release();
   await heading('Dictionaries').waitFor();
   await display([]);
   if (native) assert.ok(!await add.evaluate(el => el === document.activeElement), 'Initial mount forced focus');
