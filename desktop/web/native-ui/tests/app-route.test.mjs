@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
+import {createHash} from 'node:crypto';
+import {mediaView} from '../../media.js';
 import {buildIndex, RawSource} from '../../blob.js';
 import {collections, search, readingLink, readEntry} from '../../library.js';
 import {entryClue as clue, hitKey as key, refreshSavedClue} from '../../preview.js';
@@ -27,7 +29,11 @@ const script = new vm.Script(app.slice(0, boot), {filename: 'app.js'});
 // Tree ownership, events and fixed CSS-pixel dimensions only; no layout emulator.
 class Element extends EventTarget {
   constructor(tag, doc) { super(); this.tagName = tag.toUpperCase(); this.ownerDocument = doc; }
-  children = []; attrs = new Map(); value = ''; style = {}; dataset = {}; text = '';
+  children = []; attrs = new Map(); value = ''; style = {
+    setProperty(name,value){this[name]=String(value);},
+    getPropertyValue(name){return this[name]??'';},
+    removeProperty(name){const previous=this[name]??'';delete this[name];return previous;},
+  }; dataset = {}; text = '';
   clientWidth = 320; clientHeight = 240; classList = {remove() {}, toggle() {}};
   setAttribute(k, v) { this.attrs.set(k, String(v)); }
   getAttribute(k) { return this.attrs.get(k); }
@@ -80,11 +86,11 @@ function click(host, kind, target, fragment, leaf = host.firstChild) {
   return event.defaultPrevented;
 }
 
-function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead, clearCachedMedia, holdSave, dictionaryInputs=dictionaries} = {}) {
-  const requests = [], replies = [], legacy = [], attempts = [], handles = [], opened = [];
+function harness({native = true, load = async wasm => wasm, mountError, beforeTurn, capacity = () => 4, holdRemove, fetchSource, holdImport, holdSearch, holdRead, clearCachedMedia, holdSave, dictionaryInputs=dictionaries, holdExact} = {}) {
+  const requests = [], replies = [], legacy = [], attempts = [], handles = [], opened = [], linkActions = [];
   let resize, frame, searchBoundary;
   let members = dictionaryInputs.slice(), timerId = 0;
-  const readMember=hit=>readEntry(members,hit,(_,row)=>source.read(row.offset,row.length));
+  const readMember=hit=>readEntry(members,hit,(member,row)=>(member.source??source).read(row.offset,row.length));
   const timers = new Map(); // Deferred save timers, not real persistence or elapsed-time evidence.
   const window = {addEventListener() {}, scrollTo() {}, scrollX: 0, scrollY: 0, open: (...args) => opened.push(args),
     location: {origin: 'https://reader.example'}, HTMLElement: Element, getComputedStyle: () => ({visibility: 'visible'}),
@@ -94,6 +100,9 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     getElementById: id => document.body.descendants().find(n=>n.id===id) ?? null, querySelectorAll: () => [tab, settingsTab, historyTab, savedTab, learnTab],
     createDocumentFragment: () => document.createElement('#fragment'),
     createTextNode: text => Object.assign(document.createElement('#text'), {textContent: text})};
+  const definitions=new Map(),customElements={get:name=>definitions.get(name),define(name,type){
+    assert.equal(name,'wikidict-preformatted-scroll');assert.equal(definitions.has(name),false);definitions.set(name,type);
+  }}; // Registration only: no connection, frame/layout or scroll-gutter lifecycle is simulated.
   const el = document.createElement, panel = el('main'), entry = el('article'), tab = el('button'), settingsTab = el('button'), historyTab = el('button'), savedTab = el('button'), learnTab = el('button');
   tab.dataset.page = 'search'; settingsTab.dataset.page = 'settings'; historyTab.dataset.page = 'history'; savedTab.dataset.page = 'saved'; learnTab.dataset.page = 'learn';
   const shell = {panel, entry, status: el('p'), dock: el('nav'), file: el('input')};
@@ -116,7 +125,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
             await holdSearch?.(args, value); // Hold delivery, not collection evaluation.
             break;
           }
-          case 'exact': value = await readingLink(collections(members), args, readMember); break;
+          case 'exact': value = await readingLink(collections(members), args, readMember); await holdExact?.(args,value); break;
           case 'read': value = await readMember(args); replies.push(value); await holdRead?.(args, value); break;
           case 'saveState': value = true; await holdSave?.(args); break;
           case 'list': value = members.map(({id,name,metadata,rows}) => ({id,name,...metadata,count:rows.length,bytes:bytes.length})); break;
@@ -151,6 +160,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
   }};
   const runtime={document, window, Worker, URL, File, Blob, fetch:fetchSource,
     matchMedia:()=>({matches:false}),
+    mediaView(media,settings,...rest){assert.equal(settings[media.kind==='image'?'allowImages':'allowAudio'],false,'Only original disabled-media fixture path admitted');return mediaView(media,settings,...rest);},
     clearMedia:()=>{assert.ok(clearCachedMedia,'Unexpected cache mutation');return clearCachedMedia();},
     setTimeout(fn) {const id=++timerId;timers.set(id,fn);return id;},clearTimeout(id) {timers.delete(id);},
     clue, key, refreshSavedClue,
@@ -158,9 +168,13 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     validateInlineDestinationLayout, speechSynthesis: {cancel() {}},
     renderEntry(...args) {
       legacy.push(args[0]);
-      const previous = globalThis.document;
-      try { globalThis.document = document; return renderEntry(...args); }
-      finally { if (previous === undefined) delete globalThis.document; else globalThis.document = previous; }
+      const previous=new Map(['document','HTMLElement','customElements'].map(name=>[name,globalThis[name]]));
+      try {
+        Object.assign(globalThis,{document,HTMLElement:Element,customElements});
+        const [value,onLink,...rest]=args;
+        return renderEntry(value,(...target)=>{const result=onLink(...target);linkActions.push(result);return result;},...rest); // Observe completion; retain the actual renderer listener and app callback.
+      }
+      finally {for(const [name,value] of previous)if(value===undefined)delete globalThis[name];else globalThis[name]=value;}
     },
     ...(native ? {location: window.location, __WIKIDICT_SEARCH_API__: {
       async loadBindings(origin) { assert.equal(origin, window.location.origin); return wasm; },
@@ -208,7 +222,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     async openDictionaries() {
       assert.equal(native,false);await runtime.refresh();await settingsTab.onclick();
       await control(panel,'Dictionaries').onclick();
-    }, entry, status: shell.status, requests, replies, attempts, handles, legacy, opened,
+    }, entry, status: shell.status, requests, replies, attempts, handles, legacy, opened, linkActions,
     notifyResize() { resize(); }, paint() { const cb = frame; frame = null; cb?.(); },
     reported: state => new Promise(resolve => reports.addEventListener(state, resolve, {once: true}))};
 }
@@ -1115,4 +1129,107 @@ bounded('legacy quiz collision: distinct literal titles survive duplicate-origin
   await h.requestSearch();const input=control(h.panel,'Find a word');input.value=origin;await input.oninput();await h.panel.querySelector('.word').onclick();
   const scores=h.requests.findLast(r=>r.type==='saveState').args.scores;
   assert.deepEqual(JSON.parse(JSON.stringify(scores)),{[key(hit)]:{right:0,wrong:1}});
+});
+
+let englishFixture;
+function linkedEnglish() {
+  return englishFixture??=(async()=>{
+    const bytes=await readFile(new URL('../../../tests/fixtures/languages/ba118bf7fc9c1aedc1edb28a0aa86e0b43b681f222af6616e13c43be87815b06.wikblb',import.meta.url));
+    assert.equal(bytes.length,262092);
+    assert.equal(createHash('sha256').update(bytes).digest('hex'),'db3c875bf3f4415ccd2df7bf174bddbd8df188071f4e4c38df2aa28ddbb49fd4');
+    const source=new RawSource(new Blob([bytes])),index=await buildIndex(source);
+    assert.equal(index.rows.length,182);assert.equal(index.metadata.kind,'language');assert.equal(index.metadata.language,'English');
+    assert.equal(index.rows.some(row=>row.title==='école'),false); // Original fixture's intentional missing link, no invented target.
+    return {id:'original-english',name:'ba118bf7fc9c1aedc1edb28a0aa86e0b43b681f222af6616e13c43be87815b06.wikblb',source,...index};
+  })();
+}
+function ecoleLink(h,title) {
+  assert.equal(h.status.textContent,'','original linked article rendered without a setup error');
+  assert.equal(h.entry.querySelector('h1')?.textContent,title);
+  const links=h.entry.querySelectorAll('a').filter(link=>link.href==='#%C3%A9cole');
+  assert.equal(links.length,1);assert.equal(links[0].textContent,'école');
+  assert.match(h.entry.textContent,/Enable online images in Settings\./);
+  assert.match(h.entry.textContent,/Enable online audio in Settings\./);
+  return links[0];
+}
+function followEcole(h,link) {
+  const before=h.linkActions.length;
+  const event=new Event('click',{cancelable:true});link.dispatchEvent(event);
+  assert.equal(event.defaultPrevented,true,'actual renderer link handler received the event');
+  assert.equal(h.linkActions.length,before+1,'actual app callback reached exactly once');return h.linkActions.at(-1);
+}
+const missingEnglishLink='Word is not installed in this dictionary.';
+
+for(const destination of ['search','dog']) {
+  bounded('legacy body link: retired cat link cannot affect '+destination,async()=>{
+    const member=await linkedEnglish(),h=harness({native:false,dictionaryInputs:[member]});
+    await h.openHit('cat');const old=ecoleLink(h,'cat');let input;
+    if(destination==='search'){
+      await h.requestSearch();input=control(h.panel,'Find a word');input.value=' \uFEFFlink-miss ';await input.oninput();
+    }else await h.openHit('dog');
+    assert.equal(old.isConnected,false);const before=h.requests.length;await followEcole(h,old);
+    assert.equal(h.requests.length,before,'retired compiled link must not send an exact lookup');
+    if(input){assert.equal(control(h.panel,'Find a word'),input);assert.equal(input.value,' \uFEFFlink-miss ');assert.equal(h.status.textContent,'No matches.');await h.openHit('dog');}
+    const live=ecoleLink(h,'dog');await followEcole(h,live);assert.equal(h.status.textContent,missingEnglishLink);
+    const lookup=h.requests.findLast(r=>r.type==='exact');assert.equal(lookup.args.title,'école');assert.equal(lookup.args.context,member.id);
+    assert.equal(h.entry.querySelector('h1').textContent,'dog');
+  });
+}
+
+bounded('legacy body link: retired link cannot cancel an admitted new article read',async()=>{
+  const member=await linkedEnglish(),entered=latch(),release=latch();
+  const h=harness({native:false,dictionaryInputs:[member],holdRead:async args=>{if(args.title==='dog'){entered.resolve();await release.promise;}}});
+  await h.openHit('cat');const old=ecoleLink(h,'cat'),opening=h.openHit('dog');await entered.promise;
+  try{
+    const before=h.requests.length;await followEcole(h,old);assert.equal(h.requests.length,before);
+    release.resolve();await opening;ecoleLink(h,'dog');
+  }finally{release.resolve();await opening;}
+});
+
+for(const failure of [false,true]) {
+  bounded('legacy body link: accepted lookup '+(failure?'failure':'miss')+' is silent after Search replacement',async()=>{
+    const member=await linkedEnglish(),entered=latch(),release=latch();
+    const h=harness({native:false,dictionaryInputs:[member],holdExact:async(args,value)=>{
+      assert.equal(args.title,'école');assert.equal(value,null);entered.resolve();await release.promise;
+      if(failure)throw Error('retired link lookup failed');
+    }});
+    await h.openHit('cat');const old=ecoleLink(h,'cat'),lookup=followEcole(h,old);await entered.promise;
+    try{
+      await h.requestSearch();const input=control(h.panel,'Find a word');input.value=' \uFEFFlink-miss ';await input.oninput();
+      release.resolve();await lookup;assert.equal(control(h.panel,'Find a word'),input);assert.equal(input.value,' \uFEFFlink-miss ');
+      assert.equal(h.status.textContent,'No matches.');assert.equal(h.requests.filter(r=>r.type==='exact').length,1);
+    }finally{release.resolve();await lookup;}
+  });
+}
+
+bounded('legacy body link: current link survives a failed lookup and repeated genuine misses',async()=>{
+  const member=await linkedEnglish();let attempts=0;
+  const h=harness({native:false,dictionaryInputs:[member],holdExact:async(args,value)=>{
+    assert.equal(args.title,'école');assert.equal(value,null);if(++attempts===1)throw Error('current link lookup failed');
+  }});
+  await h.openHit('cat');const link=ecoleLink(h,'cat');
+  for(const message of ['current link lookup failed',missingEnglishLink,missingEnglishLink]){
+    // Await this exact app action, not equality with an old status string.
+    const before=h.requests.filter(r=>r.type==='exact').length;
+    await followEcole(h,link);assert.equal(h.status.textContent,message);
+    assert.equal(h.requests.filter(r=>r.type==='exact').length,before+1);
+    assert.equal(h.entry.querySelector('h1').textContent,'cat');assert.equal(link.isConnected,true);
+  }
+  assert.equal(attempts,3);
+});
+
+bounded('legacy body ownership: reattached old nodes cannot regain a same-title article',async()=>{
+  const member=await linkedEnglish(),h=harness({native:false,dictionaryInputs:[member]});
+  await h.openHit('cat');const old=ecoleLink(h,'cat'),actions=h.entry.querySelector('.word-actions'),oldValue=h.legacy.at(-1);
+  await h.openHit('cat');const current=ecoleLink(h,'cat');
+  assert.notEqual(h.legacy.at(-1),oldValue);assert.equal(h.legacy.at(-1).title,oldValue.title);
+  h.entry.append(actions,old); // Deliberately hostile DOM reattachment, not a normal app/physical-input claim.
+  try{
+    assert.equal(actions.isConnected,true);assert.equal(old.isConnected,true);
+    const before=h.requests.length;await followEcole(h,old);
+    assert.equal(h.requests.length,before,'connectedness and equal title cannot restore the old decoded owner');
+    assert.equal(h.status.textContent,'');assert.equal(current.isConnected,true);
+  }finally{actions.remove();old.remove();}
+  await followEcole(h,current);assert.equal(h.status.textContent,missingEnglishLink);
+  assert.equal(h.requests.filter(r=>r.type==='exact').length,1);
 });
