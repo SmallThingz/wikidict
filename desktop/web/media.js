@@ -18,20 +18,24 @@ export function mediaView(media,settings,sourceEdition,canonicalIdentity=false){
  root.append(summary);
  const allowed=media.kind==='image'?settings.allowImages:settings.allowAudio;
  if(!allowed){const note=document.createElement('small');note.textContent='Enable online '+(media.kind==='image'?'images':'audio')+' in Settings.';root.append(note);return root;}
- let loaded=false;
- root.addEventListener('toggle',async()=>{if(!root.open||loaded)return;loaded=true;const note=document.createElement('small');note.textContent='Loading…';root.append(note);
-  let shared=null;
+ let loaded=false,removed=false,note;
+ root.addEventListener('toggle',async()=>{if(!root.open||loaded||removed||!root.isConnected)return;loaded=true;note??=document.createElement('small');note.textContent='Loading…';root.append(note);
+  let shared=null,object=null,el=null;
+  const needed=()=>!removed&&root.isConnected;
+  const release=()=>{if(shared)shared.release();else if(object)URL.revokeObjectURL(object);object=null;if(el?.pause)el.pause();el=null;};
+  // Watch before acquisition: removal may happen while waiting for a slot or bytes.
+  const observer=new MutationObserver(()=>{if(!root.isConnected){removed=true;release();observer.disconnect();}});
+  observer.observe(document.body,{childList:true,subtree:true});
   try{
    shared=canonicalIdentity&&media.kind==='image'?acquireInlineResource({file:media.file},settings,sourceEdition):null;
-   const result=shared?await shared.promise:await mediaResource(media,settings,sourceEdition,canonicalIdentity);
-   if(shared&&(!root.isConnected||!result)){shared.release();return;}
-   const {info,title,sourceHost}=result,object=shared?result.object:URL.createObjectURL(result.blob),el=document.createElement(media.kind==='image'?'img':'audio');el.src=object;
+   const result=shared?await shared.promise:await mediaResource(media,settings,sourceEdition,canonicalIdentity,needed);
+   if(!needed()||!result){release();observer.disconnect();return;}
+   const {info,title,sourceHost}=result;object=shared?result.object:URL.createObjectURL(result.blob);el=document.createElement(media.kind==='image'?'img':'audio');el.src=object;
    if(media.kind==='image'){el.alt=media.caption||media.file;el.loading='lazy';}else el.controls=true;
    if(shared)el.addEventListener('error',()=>shared.release(),{once:true});
-   root.addEventListener('toggle',()=>{if(!root.open&&el.pause)el.pause();});
+   root.addEventListener('toggle',()=>{if(!root.open&&el?.pause)el.pause();});
    root.append(el);const credit=document.createElement('a');credit.textContent='Source & licence';credit.href=safeURL(info.descriptionurl)||'https://'+sourceHost+'/wiki/File:'+encodeURIComponent(title);credit.target='_blank';credit.rel='noopener';root.append(credit);note.remove();
-   const observer=new MutationObserver(()=>{if(!root.isConnected){if(shared)shared.release();else URL.revokeObjectURL(object);if(el.pause)el.pause();observer.disconnect();}});observer.observe(document.body,{childList:true,subtree:true});
-  }catch(error){shared?.release();note.textContent=error.message;loaded=false;}
+  }catch(error){release();observer.disconnect();if(needed()){note.textContent=error.message;loaded=false;}}
  });return root;
 }
 
