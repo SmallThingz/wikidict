@@ -1347,3 +1347,79 @@ bounded('legacy manager recovery: rejected file import releases the same picker 
     assert.equal(h.requests.filter(r=>r.type==='import').length,2);assert.notEqual(h.document.getElementById('file'),picker);
   }finally{release.resolve();await Promise.allSettled(h.importActions);}
 });
+
+
+bounded('legacy catalogue admission: repeated download is refused before the first fetch completes',async()=>{
+  const entered=latch(),release=latch();let downloads=0;
+  const h=harness({native:false,fetchSource:async url=>{
+    if(url==='https://catalogue.example/list')return {ok:true,text:async()=>catalogueRow};
+    if(++downloads===1){entered.resolve();await release.promise;}return downloaded();
+  },holdImport:async()=> 'model-catalogue-owner'});
+  const download=await catalogue(h),done=download.onclick();await entered.promise;
+  try{
+    await download.onclick();assert.equal(downloads,1,'same offer started another fetch');
+    assert.equal(h.requests.filter(r=>r.type==='import').length,0);assert.equal(download.getAttribute('aria-disabled'),'true');
+    release.resolve();await done;assert.equal(h.requests.filter(r=>r.type==='import').length,1);
+  }finally{release.resolve();await done;}
+});
+
+const secondOffer=catalogueRow.replaceAll('controlled.wikblb','second.wikblb').replace('Controlled offer','Second offer');
+bounded('legacy catalogue admission: sibling offers cannot submit while one import is unresolved',async()=>{
+  const entered=latch(),release=latch();let downloads=0,imports=0;
+  const h=harness({native:false,fetchSource:async url=>{
+    if(url==='https://catalogue.example/list')return {ok:true,text:async()=>catalogueRow+'\n'+secondOffer};
+    downloads++;return downloaded();
+  },holdImport:async()=>{if(++imports===1){entered.resolve();await release.promise;throw Error('controlled catalogue import rejection');}return 'model-catalogue-owner';}});
+  const first=await catalogue(h),second=control(h.panel,'Download Second offer'),done=first.onclick();await entered.promise;
+  try{
+    await second.onclick();assert.equal(imports,1);assert.equal(downloads,1);assert.equal(second.getAttribute('aria-disabled'),'true');
+    release.resolve();await done;assert.equal(h.status.textContent,'controlled catalogue import rejection');
+    assert.equal(control(h.panel,'Download Second offer'),second);assert.notEqual(first.getAttribute('aria-disabled'),'true');assert.notEqual(second.getAttribute('aria-disabled'),'true');
+    assert.equal(imports,1,'rejection retried itself');await second.onclick();assert.equal(imports,2);assert.equal(downloads,2);
+  }finally{release.resolve();await done;}
+});
+
+bounded('legacy catalogue admission: current download failure permits only an explicit retry',async()=>{
+  let downloads=0;
+  const h=harness({native:false,fetchSource:async url=>{
+    if(url==='https://catalogue.example/list')return {ok:true,text:async()=>catalogueRow};
+    return ++downloads===1?{ok:false,status:503}:downloaded();
+  },holdImport:async()=> 'model-catalogue-owner'});
+  const button=await catalogue(h);await button.onclick();
+  assert.equal(downloads,1);assert.equal(h.requests.filter(r=>r.type==='import').length,0);assert.equal(h.status.textContent,'Download failed (503)');
+  assert.equal(control(h.panel,'Download Controlled offer'),button);assert.notEqual(button.getAttribute('aria-disabled'),'true');
+  await button.onclick();assert.equal(downloads,2);assert.equal(h.requests.filter(r=>r.type==='import').length,1);assert.equal(h.status.textContent,'');
+});
+
+bounded('legacy catalogue admission: an old fetch completion cannot unlock the new refreshed result set',async()=>{
+  const enteredA=latch(),releaseA=latch(),enteredB=latch(),releaseB=latch();let downloads=0;
+  const h=harness({native:false,fetchSource:async url=>{
+    if(url==='https://catalogue.example/list')return {ok:true,text:async()=>catalogueRow};
+    if(++downloads===1){enteredA.resolve();await releaseA.promise;}else{enteredB.resolve();await releaseB.promise;}return downloaded();
+  },holdImport:async()=> 'model-catalogue-owner'});
+  const old=await catalogue(h),doneA=old.onclick();await enteredA.promise;let doneB;
+  try{
+    await control(h.panel,'Refresh lists').onclick();const current=control(h.panel,'Download Controlled offer');assert.notEqual(current,old);
+    doneB=current.onclick();await enteredB.promise;releaseA.resolve();await doneA;
+    assert.equal(current.getAttribute('aria-disabled'),'true');assert.equal(h.requests.filter(r=>r.type==='import').length,0);
+    await old.onclick();await current.onclick();assert.equal(downloads,2);
+    releaseB.resolve();await doneB;assert.equal(h.requests.filter(r=>r.type==='import').length,1);
+  }finally{releaseA.resolve();releaseB.resolve();await doneA;await doneB;}
+});
+
+bounded('legacy catalogue admission: later source rows inherit the active result-set gate',async()=>{
+  const listEntered=latch(),releaseList=latch(),importEntered=latch(),releaseImport=latch();let downloads=0;
+  const h=harness({native:false,fetchSource:async url=>{
+    if(url==='https://catalogue.example/list')return {ok:true,text:async()=>catalogueRow};
+    if(url==='https://catalogue.example/later'){listEntered.resolve();await releaseList.promise;return {ok:true,text:async()=>secondOffer};}
+    downloads++;return downloaded();
+  },holdImport:async()=>{importEntered.resolve();await releaseImport.promise;return 'model-catalogue-owner';}});
+  await catalogue(h);control(h.panel,'Catalogue URL').value='https://catalogue.example/later';await control(h.panel,'Add list').onclick();
+  const refreshed=control(h.panel,'Refresh lists').onclick();await listEntered.promise;
+  const first=control(h.panel,'Download Controlled offer'),done=first.onclick();await importEntered.promise;
+  try{
+    releaseList.resolve();await refreshed;const second=control(h.panel,'Download Second offer');
+    assert.equal(second.getAttribute('aria-disabled'),'true');await second.onclick();assert.equal(downloads,1);
+    releaseImport.resolve();await done;assert.equal(h.requests.filter(r=>r.type==='import').length,1);
+  }finally{releaseList.resolve();releaseImport.resolve();await refreshed;await done;}
+});

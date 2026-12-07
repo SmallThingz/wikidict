@@ -645,13 +645,24 @@ function catalogueControls(){
  const available=node('div');
  panel.append(button('↻ Refresh lists','Refresh lists',async()=>{
   if(!owns())return;
-  const version=++catalogueVersion,current=()=>owns()&&version===catalogueVersion;
+  const version=++catalogueVersion,current=()=>owns()&&version===catalogueVersion,offers=[];
+  let downloading=false;
+  async function activate(item){
+   if(!current()||downloading)return;
+   downloading=true;for(const offer of offers)offer.setAttribute('aria-disabled','true');
+   try{return await download(item,current);}
+   finally{downloading=false;if(current())for(const offer of offers)offer.removeAttribute('aria-disabled');}
+  }
   available.replaceChildren();
   for(const url of state.sources){
    try{
     const items=await readCatalogue(url,{current});
     if(!current())return;
-    for(const item of items)available.append(button('↓ '+item.label,'Download '+item.label,()=>download(item,current),'wide-link'));
+    for(const item of items){
+     const offer=button('↓ '+item.label,'Download '+item.label,()=>activate(item),'wide-link');
+     if(downloading)offer.setAttribute('aria-disabled','true');
+     offers.push(offer);available.append(offer);
+    }
    }catch(error){if(!current())return;available.append(node('small',error.message));}
   }
  }),available);

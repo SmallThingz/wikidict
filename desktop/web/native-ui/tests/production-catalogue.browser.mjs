@@ -254,6 +254,24 @@ async function exercise(page, context, cdp, origin, run) {
     else assert.equal(await button('Download ' + twin).count(), 2);
     assert.deepEqual(run.remote.slice(start), [A, B], 'Each source fetched once, in stored order');
   }
+  async function rejectRepeatedOffers() {
+    assert.equal(native,false);
+    const before=(await imports()).length,remote=run.remote.length;
+    const spy=await page.evaluateHandle(()=>{
+      const original=window.fetch,requests=[];
+      function fetch(...args){requests.push(String(args[0]));return Reflect.apply(original,this,args);}
+      window.fetch=fetch;
+      return {requests,restore(){if(window.fetch!==fetch)throw Error('Catalogue observer lost ownership');window.fetch=original;}};
+    });
+    try{
+      for(const index of [2,0,1]){
+        assert.equal(await offer(index).getAttribute('aria-disabled'),'true');
+        await offer(index).press('Enter');
+      }
+      assert.deepEqual(await spy.evaluate(o=>o.requests),[],'Busy offers started another fetch');
+      assert.equal((await imports()).length,before);assert.equal(run.remote.length,remote);
+    }finally{try{await spy.evaluate(o=>o.restore());}finally{await spy.dispose();}}
+  }
   async function waitSearch(queryText) {
     await show('Search');
     const input = panel.getByRole('searchbox', exact('Find a word'));
@@ -428,6 +446,7 @@ async function exercise(page, context, cdp, origin, run) {
     const gatedAsset = holdRequest(run, good);
     await offer(2).press('Enter');
     await poll(() => gatedAsset.arrived, Boolean, 'Retiring download reached the held asset');
+    if(!native)await rejectRepeatedOffers();
     const search = await waitSearch('retired-catalogue-before-import');
     gatedAsset.release.resolve();
     await poll(() => gatedAsset.finished, Boolean, 'Retired asset response released');
@@ -454,6 +473,7 @@ async function exercise(page, context, cdp, origin, run) {
   {
     const held = await page.evaluate(() => window.catalogueTap.held?.ready);
     assert.equal(held?.value, accepted.value, 'The real success reply must still be held');
+    if(!native)await rejectRepeatedOffers();
     const search = await waitSearch('retired-catalogue-after-import');
     const prior = (await replies()).filter(item => item.type === 'list').length;
     await page.evaluate(() => window.catalogueTap.finish());
