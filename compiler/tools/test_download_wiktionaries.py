@@ -532,6 +532,39 @@ class SavedDiscoveryTests(unittest.TestCase):
             d.main()
         return json.loads((root / 'manifest.json').read_bytes())
 
+    def test_resume_plan_needs_one_declared_registry_for_each_selected_dump_generation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            ig=self.plan(root)
+            gv=self.plan(root,wiki='gvwiktionary')
+            items=ig['files']+gv['files']
+            hashes=ig['source_inventory_sha256']|gv['source_inventory_sha256']
+            self.assertEqual(d.selected_registry_rows({'files':items},items),[])  # legacy, no registry claim
+            first,second=ig['language_registries'][0],gv['language_registries'][0]
+            # The stale generation carries *all the right registry bytes*. A
+            # per-file checksum cannot establish that it serves the selected XML.
+            old=dict(first,date='20260901')
+            stale=root/old['wiki']/old['date']/old['name'];stale.parent.mkdir()
+            stale.write_bytes((root/first['wiki']/first['date']/first['name']).read_bytes())
+            for rows,subset,expected in [
+                    ([first,second],[],2), ([second],[],None), ([first,first,second],[],None),
+                    ([old,second],[],None), ([first,old,second],[],None),
+                    ([old,second],['gvwiktionary'],1), ([],[],None)]:
+                with self.subTest(rows=[(r['wiki'],r['date']) for r in rows],subset=subset):
+                    manifest=dict(requested_editions=sorted(hashes),files=items,source_inventory_sha256=hashes,language_registries=rows)
+                    (root/'manifest.json').write_text(json.dumps(manifest))
+                    args=['download_wiktionaries.py','--output',str(root),'--resume','--plan']
+                    if subset:args+=['--wikis',*subset]
+                    with patch.object(sys,'argv',args), patch.object(d,'fetch',side_effect=AssertionError('network')), \
+                         patch.object(d,'download_all',side_effect=AssertionError('transfer')), patch('builtins.print'), \
+                         patch.object(d,'_validate_registry_file_path',wraps=d._validate_registry_file_path) as read:
+                        if expected is None:
+                            with self.assertRaisesRegex(ValueError,'registry inventory'): d.main()
+                            read.assert_not_called()
+                        else:
+                            d.main()
+                            self.assertEqual(read.call_count,expected)
+
     def test_resume_plan_rejects_lost_or_changed_members_before_acquisition(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
