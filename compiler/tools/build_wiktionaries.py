@@ -732,7 +732,7 @@ from compress_blobs import SHARD_BATCH_BYTES, SHARD_BATCH_FILES, compress, compr
 from build_disk_limits import BUILD_DISK_RESERVE_BYTES, XZ_LIST_BATCH, require_merge_disk_space, compressed_blob_sizes
 from build_artifact_root import configure_artifact_root, artifact_path, remove_artifact_tree, unlink_artifact, execution_paths, refuse_execution_destinations, PRODUCER_SOURCE_FILES, PRODUCER_SOURCE_DIRECTORIES, producer_source_inputs, producer_source_path, producer_relative_path, source_inventory_key
 from download_wiktionaries import digest, language_registry_snapshot, validate_item, write_language_registry, select_manifest_files, derived_registry_paths, load_input_manifest
-from edition_publication import language_headings
+from edition_publication import check_language_members, language_headings
 import reviewed_nonlexical as nonlexical
 
 PROJECT = _PYTHON_TOOLING.source_root if _PYTHON_TOOLING is not None else _script_source_root()
@@ -10770,14 +10770,80 @@ def publication_inventory(root, *, allow_raw=False, allow_fallback_pair=False, h
         raise ValueError('Multiple published fallback reports')
     return inventory
 
+def _check_language_owner(blocks, language_member, digest=None):
+    """Consume up to the block containing the second NUL, without reading the body again."""
+    # Same metadata limit as the native storage indexer. Only retain the prefix,
+    # even when the first decoded block contains a large article.
+    limit = 1024 * 1024
+    header = bytearray()
+    code_end = -1
+    consumed = 0
+    for block in blocks:
+        if digest is not None:
+            digest.update(block)
+        consumed += len(block)
+        previous = len(header)
+        stop = min(len(block), limit - previous)
+        start = max(0, 9 - previous)
+        if code_end < 0:
+            end = block.find(b'\0', start, stop)
+            if end >= 0:
+                code_end = previous + end
+                start = end + 1
+        end = block.find(b'\0', start, stop) if code_end >= 0 else -1
+        header.extend(memoryview(block)[:end if end >= 0 else stop])
+        if end >= 0:
+            heading = memoryview(header)[code_end + 1:]
+            if (not header.startswith(b'WIKBLB08\x01') or not heading or
+                    language_member != 'languages/' + hashlib.sha256(heading).hexdigest() + '.wikblb'):
+                raise ValueError('Publication member does not match its compiled language heading: ' + language_member)
+            return consumed
+        if len(header) == limit:
+            raise ValueError('Publication language header exceeds native Reader limit: ' + language_member)
+    raise ValueError('Incomplete publication language header: ' + language_member)
+
+
+def _hash_blob_blocks(blocks, language_member=None):
+    digest = hashlib.sha256()
+    size = _check_language_owner(blocks, language_member, digest) if language_member else 0
+    for block in blocks:
+        digest.update(block)
+        size += len(block)
+    return {'size': size, 'sha256': digest.hexdigest()}
+
+
+def _hash_raw_publication_member(name, path):
+    if name.startswith('languages/') and name.endswith('.wikblb'):
+        with path.open('rb') as source:
+            return _hash_blob_blocks(iter(lambda: source.read(1024 * 1024), b''), name)['sha256']
+    return sha256_file(path)
+
+
+def _hash_existing_publication_member(name, path):
+    if not (name.startswith('languages/') and name.endswith('.wikblb.xz')):
+        return sha256_file(path)
+    # Authenticate the compressed bytes exactly once. Stop inflating as soon
+    # as the Reader's language header has been identified; hash the unread tail.
+    digest = hashlib.sha256()
+    with path.open('rb') as source:
+        blocks = _verified_xz_blocks(source, None, digest)
+        try:
+            _check_language_owner(blocks, name[:-3])
+        finally:
+            blocks.close()
+        return hashlib.file_digest(source, lambda: digest).hexdigest()
+
+
 def seal_verified_publication_inventory(staging, *, fresh_compressed=False):
     """Seal native-verified logical bytes before compression can remove raw twins."""
-    files=publication_inventory(staging,allow_raw=True)
+    files=publication_inventory(staging,allow_raw=True,hash_member=_hash_raw_publication_member)
     if FALLBACK_REPORT_NAME not in files:
         raise ValueError('Initial verified inventory requires a plain fallback report')
     if type(fresh_compressed) is not bool:raise ValueError('Invalid fresh compressed seal mode')
     if not fresh_compressed and any(name.endswith('.wikblb.xz') for name in files):
         raise ValueError('Cannot establish verified inventory from compressed leftovers')
+    if not fresh_compressed:
+        check_language_members(staging, files)
     if fresh_compressed:
         # Only the fresh merge path calls this, immediately after ordinary deep
         # verification. Resume continues to require the existing sealed inventory.
@@ -10810,7 +10876,8 @@ def seal_verified_publication_inventory(staging, *, fresh_compressed=False):
             sizes = compressed_blob_sizes(members)
             for (name, _), (target, _), identity, size in zip(batch, members, before, sizes, strict=True):
                 physical = hashlib.sha256()
-                decoded = verified_xz_record(target, size, compressed_digest=physical)
+                decoded = verified_xz_record(target, size, compressed_digest=physical,
+                                             language_member=name if name.startswith('languages/') else None)
                 if decoded['size'] != size or stamp(target) != identity:
                     raise ValueError('Fresh compressed payload changed while reading: ' + name)
                 logical[name] = decoded
@@ -10837,54 +10904,58 @@ def seal_verified_publication_inventory(staging, *, fresh_compressed=False):
     if fresh_compressed:sync_shard_directory(staging)
 
 
-def verified_xz_record(path, expected_size, *, compressed_digest=None):
-    """Hash bounded logical bytes from every stream in a complete XZ file."""
+def verified_xz_record(path, expected_size, *, compressed_digest=None, language_member=None):
     if type(expected_size) is not int or expected_size < 0:
         raise ValueError('Invalid verified decoded size')
-    invalid = f'Invalid verified compressed payload: {path}'
-    size = 0
-    digest = hashlib.sha256()
-    data = b''
     with open(path, 'rb') as source:
-        def read():
-            block = source.read(64 * 1024)
-            if compressed_digest is not None:
-                compressed_digest.update(block)
-            return block
+        return _hash_blob_blocks(_verified_xz_blocks(source, expected_size, compressed_digest), language_member)
+
+
+def _verified_xz_blocks(source, expected_size, compressed_digest):
+    """Yield bounded logical bytes from every stream in an open XZ file."""
+    invalid = f'Invalid verified compressed payload: {source.name}'
+    size = 0
+    data = b''
+    def read():
+        block = source.read(64 * 1024)
+        if compressed_digest is not None:
+            compressed_digest.update(block)
+        return block
+    while True:
+        decoder = lzma.LZMADecompressor(format=lzma.FORMAT_XZ, memlimit=64 * 1024**2)
+        while not decoder.eof:
+            if decoder.needs_input and not data:
+                data = read()
+                if not data:
+                    raise ValueError(f'{invalid}; incomplete XZ stream')
+            try:
+                limit = 4096 if expected_size is None else min(1024**2, expected_size - size + 1)
+                block = decoder.decompress(data, max_length=limit)
+            except lzma.LZMAError as exc:
+                raise ValueError(f'{invalid}; {exc}') from exc
+            data = b''
+            size += len(block)
+            if expected_size is not None and size > expected_size:
+                raise ValueError(f'Verified decoded payload exceeds sealed size: {source.name}')
+            yield block
+        if not lzma.is_check_supported(decoder.check):
+            raise ValueError(f'{invalid}; unsupported XZ integrity check')
+        data = decoder.unused_data
+        del decoder
+        # XZ permits a multiple of four zero bytes between streams or after
+        # the final stream. Every other byte must belong to another stream.
+        padding = 0
         while True:
-            decoder = lzma.LZMADecompressor(format=lzma.FORMAT_XZ, memlimit=64 * 1024**2)
-            while not decoder.eof:
-                if decoder.needs_input and not data:
-                    data = read()
-                    if not data:
-                        raise ValueError(f'{invalid}; incomplete XZ stream')
-                try:
-                    block = decoder.decompress(data, max_length=min(1024**2, expected_size - size + 1))
-                except lzma.LZMAError as exc:
-                    raise ValueError(f'{invalid}; {exc}') from exc
-                data = b''
-                size += len(block)
-                if size > expected_size:
-                    raise ValueError(f'Verified decoded payload exceeds sealed size: {path}')
-                digest.update(block)
-            if not lzma.is_check_supported(decoder.check):
-                raise ValueError(f'{invalid}; unsupported XZ integrity check')
-            data = decoder.unused_data
-            del decoder
-            # XZ permits a multiple of four zero bytes between streams or after
-            # the final stream. Every other byte must belong to another stream.
-            padding = 0
-            while True:
-                data = data or read()
-                if not data or data[0] != 0:
-                    break
-                rest = data.lstrip(b'\0')
-                padding += len(data) - len(rest)
-                data = rest
-            if padding % 4:
-                raise ValueError(f'{invalid}; invalid XZ stream padding')
-            if not data:
-                return {'size': size, 'sha256': digest.hexdigest()}
+            data = data or read()
+            if not data or data[0] != 0:
+                break
+            rest = data.lstrip(b'\0')
+            padding += len(data) - len(rest)
+            data = rest
+        if padding % 4:
+            raise ValueError(f'{invalid}; invalid XZ stream padding')
+        if not data:
+            return
 
 
 def validate_verified_publication_inventory(staging, verified_compressed=None):
@@ -10901,7 +10972,9 @@ def _verified_publication_inventories(staging, verified_compressed, *, allow_raw
     if index_identity(path.stat())!=before:raise ValueError('Verified inventory changed while reading')
     if not isinstance(saved,dict) or set(saved)!={'version','files'} or type(saved['version']) is not int or saved['version']!=1 or not isinstance(saved['files'],dict):
         raise ValueError('Invalid verified publication inventory')
-    expected=saved['files'];actual=publication_inventory(staging,allow_raw=allow_raw,allow_fallback_pair=True);allowed=set()
+    expected=saved['files']
+    actual=publication_inventory(staging,allow_raw=allow_raw,allow_fallback_pair=True,hash_member=_hash_raw_publication_member)
+    allowed=set()
     verified_compressed=verified_compressed or {};checked={}
     for name,record in expected.items():
         relative=Path(name)
@@ -10928,7 +11001,7 @@ def _verified_publication_inventories(staging, verified_compressed, *, allow_raw
         if compressed in actual:
             if actual[compressed]!=verified_compressed.get(compressed):
                 target=artifact_path(staging/compressed);before=index_identity(target.stat())
-                decoded=verified_xz_record(target,record['size'])
+                decoded=verified_xz_record(target,record['size'],language_member=name if name.startswith('languages/') else None)
                 if index_identity(target.stat())!=before:raise ValueError('Verified compressed payload changed while reading')
                 if decoded!=record:
                     raise ValueError('Verified decoded payload changed: '+name)
@@ -10936,6 +11009,7 @@ def _verified_publication_inventories(staging, verified_compressed, *, allow_raw
     if set(actual)-allowed:raise ValueError('Unexpected member in verified staging')
     required={'languages.tsv','page-coverage.json','namespace-coverage.json','fallback-pages.jsonl'}
     if not required.issubset(expected):raise ValueError('Verified inventory misses publication metadata')
+    check_language_members(staging, actual)
     return expected, checked, actual
 
 
@@ -11307,11 +11381,12 @@ def _build_locked(items, downloads, output, zig, compression_workers=None, expan
         for field,name in (('page_coverage_report','page-coverage.json'),
                            ('namespace_coverage_report','namespace-coverage.json')):
             if metadata.get(field)!=name:raise ValueError('Existing output identifies a different coverage report')
-        inventory=publication_inventory(target)
+        inventory=publication_inventory(target,hash_member=_hash_existing_publication_member)
         recorded=metadata.get('publication_files')
         if (not isinstance(recorded,dict) or any(not isinstance(value,dict) or
                 type(value.get('size')) is not int for value in recorded.values()) or recorded!=inventory):
             raise ValueError('Existing output publication inventory is missing or changed')
+        check_language_members(target, inventory)
         blobs=sum(name.endswith('.wikblb.xz') for name in inventory)
         if (type(metadata.get('blobs')) is not int or metadata['blobs']!=blobs or
                 metadata.get('status')!=('built' if blobs else 'empty')):
