@@ -3499,3 +3499,58 @@ test('Malagasy Czech references navigate to their notes without masking visible 
     assert.deepEqual(seen.visibleCitationMarkupExamples,['</references>']);
   }
 });
+
+test('Greek reused notes and Ukrainian numbered groups keep the Reader marker on its own note', async t=>{
+  const files=new URL('../../compiler/src/encoder/testdata/',import.meta.url);
+  const receipt=async (file,pin)=>{
+    const bytes=await readFile(new URL(file,files));
+    assert.equal(createHash('sha256').update(bytes).digest('hex'),pin);
+    return bytes.toString('utf8');
+  };
+  const raw=await receipt('el-remaining-organization/diafanis/raw.wikitext','248b1145415d6cc71105400d8eac512dca30222b74709ecf54ec415d4dc4f70c');
+  const url='https://www.computerhope.com/jargon/t/transpar.htm';
+  // The later self-closing marker reuses the named source, not just its label.
+  assert.ok(raw.includes('<ref name="comp">') && raw.includes(url) && raw.includes('<ref name="comp" />'));
+  const greek=JSON.parse(await receipt('el-remaining-organization/diafanis/reader.json','db51c76cfa323165c1c2d9fbbb04ef793803d737a7a67432f0f27572875853b8'));
+  const ukrainian=JSON.parse(await receipt('uk-tomato/english-reader123.json','3a250492b52fba2156e80159ad98f016e189ce190027bac76ef73800e3f75065'));
+  const page=await readerPage(t);
+  const mount=(reply,changed=false)=>page.evaluate(async ({reply,changed})=>{
+    const {renderEntry}=await import('/renderer.js'),{validate}=await import('/validate.js');
+    const {entryTextProblems,expandArticleForInspection}=await import('/check-edition-text.js');
+    const [entry]=validate(reply).entries,main=document.querySelector('main');
+    if(changed){
+      // Change only the destination. Label, all prose, note count and even
+      // each group's ordinal (one) are unchanged.
+      const walk=v=>{
+        if(!v||typeof v!=='object')return;
+        if(v.role==='reference'&&v.text==='[▲ 1]')v.target='#reference-4';
+        for(const child of Object.values(v))walk(child);
+      };
+      walk(entry.sections);
+    }
+    window.outbound=[];main.replaceChildren(renderEntry(entry,(...args)=>window.outbound.push(args)));
+    const alt=expandArticleForInspection(main);
+    return entryTextProblems(entry,main.innerText,main.querySelectorAll('p,td').length,alt).citationMarkerDestinationCandidates ?? 0;
+  },{reply,changed});
+  for(const width of [360,900]){
+    await page.setViewportSize({width,height:780});
+    assert.equal(await mount(greek),0);
+    const named=page.getByRole('link',{name:'[3]',exact:true});
+    assert.equal(await named.count(),2);
+    for(let i=0;i<2;++i){
+      await named.nth(i).focus();await page.keyboard.press('Enter');
+      assert.deepEqual(await page.evaluate(url=>[document.activeElement.id,
+        [...document.activeElement.querySelectorAll('a')].some(a=>a.href===url),window.outbound],url),['reference-3',true,[]]);
+    }
+    assert.equal(await mount(ukrainian),0);
+    const marker=page.getByRole('link',{name:'[▲ 1]',exact:true});
+    await marker.focus();await page.keyboard.press('Enter');
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'reference-3');
+    assert.match(await page.locator(':focus').innerText(),/fruit, vegetable/u);
+    assert.equal(await mount(ukrainian,true),1);
+    await marker.focus();await page.keyboard.press('Enter');
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'reference-4');
+    assert.doesNotMatch(await page.locator(':focus').innerText(),/fruit, vegetable/u);
+    assert.deepEqual(await page.evaluate(()=>window.outbound),[]);
+  }
+});
