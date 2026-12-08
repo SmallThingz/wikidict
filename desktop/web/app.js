@@ -283,7 +283,12 @@ function legacySearch(){title('Find a word');const input=node('input');input.id=
  input.oninput=()=>{if(!owns())return;renderVersion++;return performAction(()=>update(true));};return update();
 }
 function sourceLabel(item){const edition=item.source_edition||libraries.find(d=>d.id===(item.context||item.dictionary))?.source_edition;return edition?' · '+edition.slice(0,-10).replaceAll('_','-')+'.wiktionary.org':'';}
-function wordButton(hit,owns){const b=button(hit.title,'Open '+hit.title,()=>{if(!owns||owns())return open(hit);},'word');b.append(node('small',(hit.language||hit.kind)+sourceLabel(hit)));if(hit.clue)b.append(node('p',hit.clue));return b;}
+function wordDetail(hit){return (hit.language||hit.kind)+sourceLabel(hit);}
+function wordButton(hit,owns,detail=wordDetail(hit)){
+ const b=button(hit.title,'Open '+hit.title,()=>{if(!owns||owns())return open(hit);},'word');
+ b.setAttribute('aria-description',hit.clue?detail+'. '+hit.clue:detail);
+ b.append(node('small',detail));if(hit.clue)b.append(node('p',hit.clue));return b;
+}
 async function nativeWordList(which,heading){
  const owns=()=>page===which&&heading.parentElement===panel;
  let wasm;
@@ -310,10 +315,12 @@ function wordList(which){title(which==='history'?'History':'Saved');
   const list=node('div',undefined,'word-list');
   for(const hit of state[which]){
    const row=node('div',undefined,'word-row'),owns=()=>page===which&&list.parentNode===panel&&row.parentNode===list;
-   row.append(wordButton(hit,owns),button('×','Remove '+hit.title,()=>{
+   const detail=wordDetail(hit),remove=button('×','Remove '+hit.title,()=>{
     if(!owns())return;
     state[which]=state[which].filter(x=>key(x)!==key(hit));save();navigate(which);
-   }));list.append(row);
+   });
+   remove.setAttribute('aria-description',detail);
+   row.append(wordButton(hit,owns,detail),remove);list.append(row);
   }
   panel.append(list);if(!state[which].length)panel.append(node('p',which==='history'?'Words you open will appear here.':'Bookmark a word to keep it here.'));
  }
