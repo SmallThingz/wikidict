@@ -309,6 +309,7 @@ def check_stream_table(path, dump_size, highest_id):
     header = b'# dict-dump-streams-v1'
     digest = hashlib.sha256()
     streams = 0
+    previous_end = None
     with path.open('rb') as table:
         size = os.fstat(table.fileno()).st_size
         if size > limit:
@@ -336,7 +337,15 @@ def check_stream_table(path, dump_size, highest_id):
                 raise ValueError(f'Invalid dump stream table row {streams}') from error
             if stream_id != streams or not length or offset > dump_size or length > dump_size - offset:
                 raise ValueError(f'Invalid dump stream table member {streams}')
+            # StreamIterator takes adjacent offsets from the original index
+            # and extends its final member to EOF. The first offset need
+            # not be zero, and a trailing member need not own a page row.
+            if previous_end is not None and offset != previous_end:
+                raise ValueError(f'Noncontiguous dump stream table at member {streams}')
+            previous_end = offset + length
             streams += 1
+    if previous_end != dump_size:
+        raise ValueError('Incomplete dump stream table at end of selected source')
     if highest_id >= streams:
         raise ValueError(f'Page index selects stream {highest_id} outside dump stream table ({streams} members)')
     return dict(streams=streams, highest_selected_id=highest_id, sha256=digest.hexdigest())
