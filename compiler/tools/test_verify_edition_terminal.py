@@ -227,6 +227,20 @@ class EditionTerminalTests(unittest.TestCase):
             with self.assertRaisesRegex(CheckFailure, 'missing from the catalog'):
                 choose_startup_language(reader, root, 'English')
 
+    def test_terminal_chooser_keeps_non_lf_separators_in_one_catalog_heading(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            heading = '\ufeffPol\u2028A\rB'
+            (root / 'languages.tsv').write_bytes(('heading\n' + heading + '\n').encode())
+            reader = Mock()
+            reader.screen.display = [' ' * 12 + heading + ' / language']
+            reader.page_is.return_value = True
+            reader.wait.side_effect = lambda ready, label: self.assertTrue(ready(), label)
+            choose_startup_language(reader, root, heading)
+            reader.action.assert_not_called()
+            with self.assertRaisesRegex(CheckFailure, 'missing from the catalog'):
+                choose_startup_language(reader, root, 'B')
+
     def test_batch_preserves_stale_generation_failure_and_runs_next_case(self):
         with tempfile.TemporaryDirectory() as tmp:
             parent = Path(tmp)

@@ -19,7 +19,7 @@ from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from typing import BinaryIO
 
-from edition_publication import validate_publication_inventory
+from edition_publication import language_headings, validate_publication_inventory
 from verify_reader_ux import CheckFailure, DOWN, ENTER, ReaderPty, normalized, require
 
 
@@ -576,8 +576,11 @@ def library_selection_keys(display, headings, target):
 
 
 def choose_startup_language(reader, root, language):
-    header, *headings = (root / 'languages.tsv').read_text(encoding='utf-8').splitlines()
-    require(header == 'heading' and language in headings, 'Selected language is missing from the catalog')
+    try:
+        headings = language_headings((root / 'languages.tsv').read_bytes())
+    except ValueError as error:
+        raise CheckFailure(str(error)) from error
+    require(language in headings, 'Selected language is missing from the catalog')
 
     def library_visible():
         return reader.screen.display[1].strip() == 'Library' and 'Installed dictionaries' in reader.text()

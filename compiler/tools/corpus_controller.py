@@ -73,7 +73,7 @@ if '--python-tooling-json' in sys.argv:
         raise ValueError('Invalid controller Python tooling CLI')
     _CONTROLLER_TOOLING=selected_python_tooling({'python_tooling':json.loads(sys.argv[sys.argv.index('--python-tooling-json')+1])})
 
-from edition_publication import validate_publication_inventory
+from edition_publication import language_headings, validate_publication_inventory
 from build_artifact_root import validate_pipeline_paths, execution_paths, refuse_execution_destinations, repository_root_from_tool, producer_source_path, producer_source_inputs, source_inventory_key
 
 ROOT = repository_root_from_tool(__file__)
@@ -1838,14 +1838,12 @@ def validate_content_review(value, source, rows, expected_editions, *, scope):
         with path.open('rb') as stream: inventory_bytes = stream.read(REVIEW_METADATA_LIMIT + 1)
         require(len(inventory_bytes) == inventory['bytes'] and
                 hashlib.sha256(inventory_bytes).hexdigest() == inventory['sha256'], 'Language inventory changed while reading')
-        headings = inventory_bytes.decode('utf-8').splitlines()
-        require(headings and headings[0] == 'heading' and all(headings[1:]) and
-                len(set(headings[1:])) == len(headings[1:]), 'Invalid authenticated language inventory')
-        unclassified = 'Unclassified' in headings[1:]
+        headings = language_headings(inventory_bytes)
+        unclassified = 'Unclassified' in headings
         require(type(review.get('unclassified_present')) is bool and review['unclassified_present'] == unclassified,
                 'Explicit Unclassified disposition differs')
         status = complete['status']
-        require(review.get('publication_status') == status and (status != 'empty' or not headings[1:]),
+        require(review.get('publication_status') == status and (status != 'empty' or not headings),
                 'Explicit empty-edition disposition differs')
         content = review.get('content_review')
         require(isinstance(content, dict) and content.get('edition') == row['edition'] and

@@ -9,10 +9,14 @@ export function publicationGroup(name='') {
   const date=match[2],iso=date.slice(0,4)+'-'+date.slice(4,6)+'-'+date.slice(6),parsed=new Date(iso+'T00:00:00Z');
   return Number.isFinite(parsed.getTime())&&parsed.toISOString().slice(0,10)===iso?match[1]+'/'+date:null;
 }
+export function publicationMemberStem(metadata) {
+  if (metadata.kind === 'language')
+    return Array.from(sha256(new TextEncoder().encode(metadata.language)), b => b.toString(16).padStart(2,'0')).join('');
+  return metadata.kind === 'alias' ? 'aliases' : metadata.kind.replaceAll('_','-');
+}
 export function validatePublicationName(name,metadata) {
   const edition=publicationGroup(name);if(!edition)return;
-  const expected=metadata.kind==='language'?Array.from(sha256(new TextEncoder().encode(metadata.language)),b=>b.toString(16).padStart(2,'0')).join(''):metadata.kind==='alias'?'aliases':metadata.kind.replaceAll('_','-');
-  if(publicationName.exec(name)[3]!==expected)throw Error('Dictionary filename does not match its compiled header');
+  if(publicationName.exec(name)[3]!==publicationMemberStem(metadata))throw Error('Dictionary filename does not match its compiled header');
 }
 const rawKey=row=>row.raw_key??row.title;
 // buildIndex verifies bytewise UTF-8 order before persisting the rows. JavaScript

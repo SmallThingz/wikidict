@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -1619,7 +1620,12 @@ class ControllerMemoryPolicyTests(unittest.TestCase):
 
 
 
-def content_review_fixture(top, editions, *, fallback_reasons=(), unclassified=False, empty=False, gzip_fallback=False):
+def review_language_member(heading='Test language'):
+    return Path('languages') / (hashlib.sha256(heading.encode()).hexdigest() + '.wikblb.xz')
+
+
+def content_review_fixture(top, editions, *, fallback_reasons=(), unclassified=False, empty=False,
+                           gzip_fallback=False, ordinary_heading='Test language'):
     """Synthetic authenticated metadata; no native publication is represented as tested."""
     source = dict(head='test-head', fingerprint='test-source')
     rows = []; reviews = []
@@ -1628,7 +1634,7 @@ def content_review_fixture(top, editions, *, fallback_reasons=(), unclassified=F
         special = index == 0
         reasons = list(fallback_reasons) if special else []
         is_empty = empty and special; is_unclassified = unclassified and special
-        headings = [] if is_empty else ['Unclassified' if is_unclassified else 'Test language']
+        headings = [] if is_empty else ['Unclassified' if is_unclassified else ordinary_heading]
         (root/'languages.tsv').write_text('heading\n' + ''.join(x+'\n' for x in headings))
         write_json(root/'page-coverage.json', dict(version=1,start_page=0,requested_limit=None,pages_seen=81,index_byte_offset=0,expected_input_pages=81,page_index_rows=81,page_index_identity=dict(device_major=1,device_minor=0,inode=1,size=81,mtime_ns=1)))
         counters=dict(input_rows=81,compile_only_rows=81 if is_empty else 0,source_unavailable_rows=0,dispatched_rows=0 if is_empty else 81,expanded_pages=0 if is_empty else 81-int(bool(reasons)),fallback_pages=int(bool(reasons)),duplicate_rows=0)
@@ -1640,8 +1646,12 @@ def content_review_fixture(top, editions, *, fallback_reasons=(), unclassified=F
             (root/report_name).write_bytes(gzip.compress(raw, mtime=0))
         else:
             (root/report_name).write_bytes(raw)
-        if not is_empty: (root/'test.wikblb.xz').write_bytes(b'synthetic payload; structurally qualified elsewhere')
-        files = {p.name:dict(size=p.stat().st_size,sha256=controller.digest(p)) for p in root.iterdir()}
+        if not is_empty:
+            member = root / review_language_member(headings[0])
+            member.parent.mkdir()
+            member.write_bytes(b'synthetic payload; structurally qualified elsewhere')
+        files = {p.relative_to(root).as_posix():dict(size=p.stat().st_size,sha256=controller.digest(p))
+                 for p in root.rglob('*') if p.is_file()}
         inputs = dict(source=source['fingerprint'], files=[[edition,'20261001','dump.xml',81,'test-sha1']])
         complete = dict(edition=edition,date='20261001',build_inputs=inputs,input_pages=81,
                         status='empty' if is_empty else 'built',blobs=0 if is_empty else 1,
@@ -1694,6 +1704,13 @@ class ContentReviewTests(unittest.TestCase):
 
     def test_exact_clean_pilot_passes(self):
         data=self.fixture(); self.assertIs(data[2],self.check(data))
+
+    def test_review_requires_unclassified_to_be_an_entire_catalog_heading(self):
+        data = self.fixture(ordinary_heading='Pol\u2028Unclassified')
+        self.assertIs(self.check(data), data[2])
+        data[2]['editions'][0]['unclassified_present'] = True
+        with self.assertRaisesRegex(ValueError, 'Explicit Unclassified disposition differs'):
+            self.check(data)
 
     def test_gzip_and_legacy_plain_reports_coexist_in_content_review(self):
         data=self.fixture(fallback_reasons=['unclosed_formatting'], gzip_fallback=True)
@@ -1834,7 +1851,7 @@ class ContentReviewTests(unittest.TestCase):
         with mock.patch('build_wiktionaries.select_manifest_files', return_value=items):
             accepted = controller.accept(cfg, wiki, marked, {'status': 'success'}, None)
             self.assertTrue(controller.publication_present(accepted))
-            raw = root / 'test.wikblb'
+            raw = (root / review_language_member()).with_suffix('')
             raw.touch()
             self.assertFalse(controller.publication_present(accepted))
             rejected = self.top / 'rejected'
@@ -1842,7 +1859,7 @@ class ContentReviewTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Unlisted dictionary representation'):
                 controller.accept(cfg, wiki, rejected, {'status': 'success'}, None)
             self.assertEqual(list(rejected.iterdir()), [])
-            complete['publication_files'][raw.name] = dict(size=0, sha256=controller.digest(raw))
+            complete['publication_files'][raw.relative_to(root).as_posix()] = dict(size=0, sha256=controller.digest(raw))
             complete['blobs'] = 2
             write_json(root / 'complete.json', complete)
             with self.assertRaisesRegex(ValueError, 'both dictionary representations'):
@@ -1852,7 +1869,7 @@ class ContentReviewTests(unittest.TestCase):
     def test_content_review_refuses_raw_member_that_shadows_accepted_xz(self):
         data = self.fixture()
         root = Path(data[1][0]['accepted']['root'])
-        (root / 'test.wikblb').touch()
+        ((root / review_language_member()).with_suffix('')).touch()
         with self.assertRaisesRegex(ValueError, 'Unlisted dictionary representation'):
             self.check(data)
 
@@ -1879,15 +1896,15 @@ class ContentReviewTests(unittest.TestCase):
 
     def test_intake_requires_declared_dictionary_files_in_the_selected_tree(self):
         row, root, _, cfg, items = self.acceptance_inputs()
-        member = root / 'test.wikblb.xz'
+        member = root / review_language_member()
         # Equal bytes and a valid completion digest cannot replace a regular member.
-        target = root / 'source-bytes'
+        target = member.with_name('source-bytes')
         member.rename(target)
         member.symlink_to(target.name)
         attempt = self.top / 'attempt'
         attempt.mkdir()
         with mock.patch('build_wiktionaries.select_manifest_files', return_value=items):
-            with self.assertRaisesRegex(ValueError, 'Expected regular publication file: test.wikblb.xz'):
+            with self.assertRaisesRegex(ValueError, 'Expected regular publication file: ' + re.escape(str(review_language_member())) + '$'):
                 controller.accept(cfg, row['edition'], attempt, {'status':'success'}, None)
             self.assertEqual(list(attempt.iterdir()), [])
             member.unlink()
@@ -1895,9 +1912,34 @@ class ContentReviewTests(unittest.TestCase):
             accepted = controller.accept(cfg, row['edition'], attempt, {'status':'success'}, None)
             self.assertTrue(controller.publication_present(accepted))
 
+    def test_intake_binds_literal_catalog_headings_to_the_declared_language_files(self):
+        row, root, complete, cfg, items = self.acceptance_inputs()
+        catalog = root / 'languages.tsv'
+        original = root / review_language_member()
+        heading = ' \ufeffPol\u2028A\rB\t'
+        member = root / review_language_member(heading)
+        original.rename(member)
+        files = complete['publication_files']
+        files[str(member.relative_to(root))] = files.pop(str(original.relative_to(root)))
+        with mock.patch('build_wiktionaries.select_manifest_files', return_value=items):
+            for name, headings in [('substituted', 'Pol'), ('orphan', ''), ('missing', heading + '\nOther'), ('valid', heading)]:
+                with self.subTest(name=name):
+                    catalog.write_bytes(('heading\n' + headings).encode())
+                    files[catalog.name] = dict(size=catalog.stat().st_size, sha256=controller.digest(catalog))
+                    write_json(root / 'complete.json', complete)
+                    attempt = self.top / name
+                    attempt.mkdir()
+                    if name == 'valid':
+                        accepted = controller.accept(cfg, row['edition'], attempt, {'status':'success'}, None)
+                        self.assertTrue(controller.publication_present(accepted))
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'Language catalog and publication members differ'):
+                            controller.accept(cfg, row['edition'], attempt, {'status':'success'}, None)
+                        self.assertEqual(list(attempt.iterdir()), [])
+
     def test_initial_acceptance_requires_all_declared_file_sizes_before_writing_receipts(self):
         row, root, _, cfg, items = self.acceptance_inputs()
-        member = root / 'test.wikblb.xz'
+        member = root / review_language_member()
         payload = member.read_bytes()
         member.unlink()
         with mock.patch('build_wiktionaries.select_manifest_files', return_value=items):
@@ -1912,15 +1954,15 @@ class ContentReviewTests(unittest.TestCase):
                     else:
                         if condition == 'short':
                             member.write_bytes(payload[:-1])
-                        with self.assertRaisesRegex(ValueError, 'Missing or resized publication: test.wikblb.xz'):
+                        with self.assertRaisesRegex(ValueError, 'Missing or resized publication: ' + re.escape(str(review_language_member())) + '$'):
                             controller.accept(cfg, row['edition'], attempt, {'status':'success'}, None)
                         self.assertEqual(list(attempt.iterdir()), [])
 
     def test_review_of_retained_completion_requires_the_declared_payload(self):
         data = self.fixture()
-        member = Path(data[1][0]['accepted']['root']) / 'test.wikblb.xz'
+        member = Path(data[1][0]['accepted']['root']) / review_language_member()
         member.unlink()
-        with self.assertRaisesRegex(ValueError, 'Missing or resized publication: test.wikblb.xz'):
+        with self.assertRaisesRegex(ValueError, 'Missing or resized publication: ' + re.escape(str(review_language_member())) + '$'):
             self.check(data)
 
     def test_built_intake_refuses_a_distinct_unlisted_reader_member(self):
@@ -1928,7 +1970,7 @@ class ContentReviewTests(unittest.TestCase):
         attempt = self.top / 'attempt'
         attempt.mkdir()
         languages = root / 'languages'
-        languages.mkdir()
+        languages.mkdir(exist_ok=True)
         with mock.patch('build_wiktionaries.select_manifest_files', return_value=items):
             accepted = controller.accept(cfg, row['edition'], attempt, {'status':'success'}, None)
             rejected = self.top / 'rejected'

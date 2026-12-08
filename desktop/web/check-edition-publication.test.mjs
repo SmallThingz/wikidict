@@ -7,11 +7,12 @@ import path from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
-import {verifiedPublicationBlob, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
+import {dictionaryBlob, presentation} from './alias-fixtures.mjs';
+import {openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const edition = 'testwiktionary';
-const files = {'languages.tsv': {size: 0, sha256: sha('')}, 'aliases.wikblb.xz': {size: 3, sha256: sha('one')}};
+const files = {'languages.tsv': {size: 8, sha256: sha('heading\n')}, 'aliases.wikblb.xz': {size: 3, sha256: sha('one')}};
 const manifest = {edition, date: '20261001', status: 'built', blobs: 1, publication_files: files};
 
 test('selection binds the exact generation, edition, status and declared member count', () => {
@@ -125,7 +126,7 @@ test('layout refuses an unfinished physical root before admitting fresh or resum
   await mkdir(out);
   const bytes = JSON.stringify({...manifest, status:'empty', blobs:0,
     publication_files:{'languages.tsv': files['languages.tsv']}});
-  await writeFile(path.join(root, 'languages.tsv'), '');
+  await writeFile(path.join(root, 'languages.tsv'), 'heading\n');
   await writeFile(path.join(root, 'complete.json'), bytes);
   const inventory = path.join(dir, 'inventory.tsv');
   await writeFile(inventory, 'edition\tstatus\toutput_directory\tcomplete_sha256\n' +
@@ -198,7 +199,7 @@ test('resume refuses a replaced payload before reusing partial or completed edit
   const selectedSha = sha(publication);
   const row = [edition, 'built', root, selectedSha];
   await writeFile(path.join(root, 'complete.json'), publication);
-  await writeFile(path.join(root, 'languages.tsv'), '');
+  await writeFile(path.join(root, 'languages.tsv'), 'heading\n');
   const member = 'aliases.wikblb.xz';
   await writeFile(path.join(root, member), 'two'); // Same length as the selected "one".
   const inventory = 'edition\tstatus\toutput_directory\tcomplete_sha256\n' + row.join('\t') + '\n';
@@ -488,5 +489,66 @@ test('resume binds external figure and scroll evidence before consuming saved pr
     await assert.rejects(resume, error => error.code === 1 && /ENOENT.*issues\.jsonl/.test(error.stderr));
     assert.equal(await readFile(checkpoint, 'utf8'), sealed);
     assert.equal(await readFile(journal, 'utf8'), 'retained measurements\n');
+  }
+});
+
+test('Web publication checks exact catalogue-to-member identity in both directions', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'edition-catalog-'));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  const heading = ' \uFEFFPol\u2028A\rB\t';
+  const stem = 'languages/' + sha(heading) + '.wikblb';
+  const catalog = path.join(root, 'languages.tsv');
+  await mkdir(path.join(root, 'languages'));
+  for (const name of [stem, stem + '.xz']) {
+    await writeFile(path.join(root, name), '');
+    for (const row of ['Pol', '', heading + '\nOther', heading, heading + '\n', heading + '\n' + heading]) {
+      const data = 'heading\n' + row;
+      await writeFile(catalog, data);
+      const files = {'languages.tsv':{size:Buffer.byteLength(data), sha256:sha(data)}, [name]:{size:0, sha256:sha('')}};
+      const bytes = JSON.stringify({...manifest, publication_files:files});
+      await writeFile(path.join(root, 'complete.json'), bytes);
+      const verify = () => verifyPublicationMetadata(root, edition, 'built', sha(bytes));
+      if (row === heading || row === heading + '\n') assert.deepEqual(await verify(), ['languages.tsv']);
+      else await assert.rejects(verify, /Language catalog and publication members differ|Invalid authenticated language inventory/);
+    }
+    await rm(path.join(root, name));
+  }
+});
+
+test('Web edition index opens the retained Pol member selected by its catalogue and native lookup', async () => {
+  const base = new URL('../tests/fixtures/', import.meta.url);
+  const contract = JSON.parse(await readFile(new URL('bew-pisany-contract01.json', base)));
+  const root = fileURLToPath(new URL('bew-pisany/', base));
+  const catalog = await readFile(new URL(contract.catalogue.path, base));
+  assert.equal(sha(catalog), contract.catalogue.sha256);
+  const name = path.relative(root, fileURLToPath(new URL(contract.member.path, base)));
+  const member = {size:contract.member.bytes, sha256:contract.member.sha256};
+  checkLanguageMembers(catalog, [[name, member]]);
+  const {index} = await openPublicationIndex(root, name, member);
+  const expected = await readFile(new URL(contract.reference_response.path, base));
+  assert.equal(sha(expected), contract.reference_response.sha256);
+  const lookup = JSON.parse(expected);
+  assert.equal(index.metadata.language, lookup.language);
+  assert.deepEqual(index.rows.map(row => row.title), [lookup.query]);
+});
+
+test('Web edition index refuses an authenticated member with a different compiled owner', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'edition-header-'));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  await mkdir(path.join(root, 'languages'));
+  const languageMember = heading => 'languages/' + sha(heading) + '.wikblb';
+  const cases = [
+    {payload:dictionaryBlob(8, []), owner:'aliases.wikblb', others:['rhymes.wikblb', languageMember('Pol')], kind:'alias'},
+    {payload:dictionaryBlob(1, [['example', presentation()]], {language:'Pol', code:'pl'}),
+      owner:languageMember('Pol'), others:[languageMember('pol'), languageMember('Pol '), 'aliases.wikblb'], kind:'language'},
+  ];
+  for (const {payload, owner, others, kind} of cases) {
+    const expected = {size:payload.length, sha256:sha(payload)};
+    await writeFile(path.join(root, owner), payload);
+    assert.equal((await openPublicationIndex(root, owner, expected)).index.metadata.kind, kind);
+    for (const name of others) {
+      await writeFile(path.join(root, name), payload);
+      await assert.rejects(openPublicationIndex(root, name, expected), /does not match its compiled header/);
+    }
   }
 });

@@ -1402,7 +1402,7 @@ class Fixture:
     def __enter__(self):
         self.directory = tempfile.TemporaryDirectory()
         self.root = Path(self.directory.name)
-        (self.root / 'languages.tsv').write_text('fixture')
+        (self.root / 'languages.tsv').write_bytes(b'heading\n')
         self.owners, self.tables = {}, {}
         self.page_size = 1000
         return self
@@ -1420,6 +1420,7 @@ class Fixture:
         path.mkdir(exist_ok=True)
         (path / (hashlib.sha256(owner.encode()).hexdigest() + '.wikblb')).touch()
         self.owners[owner] = len(entries)
+        (self.root / 'languages.tsv').write_bytes(('heading\n' + '\n'.join(self.owners) + '\n').encode())
         self.tables[('language', owner)] = {entry['title']: entry for entry in entries}
         self.tables[('language', owner)].update(aliases or {})
 
