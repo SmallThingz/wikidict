@@ -3,6 +3,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from edition_publication import verify_whole_page_coverage
+
 NAME = 'reviewed-nonlexical.json'
 SOURCE_SCHEMA = 'wikidict.reviewed-nonlexical-source.v1'
 SCHEMA = 'wikidict.reviewed-nonlexical.v1'
@@ -195,5 +197,10 @@ def check_publication(root, *, coverage=None, complete=None, collect_rows=None):
     require(manifest.get('schema') == SCHEMA and manifest.get('namespace_registry_sha256') == coverage.get('registry_sha256'), 'Review publication namespace differs')
     require(hex_digest(manifest.get('dump_sha256')) and hex_digest(manifest.get('page_index_sha256')) and hex_digest(identity.get('reviewed_nonlexical_source_review_sha256')), 'Missing review input authority')
     check_execution_coverage(coverage, identity, execution_hash, manifest)
+    if complete is not None:
+        page = verify_whole_page_coverage(root, complete)
+        if page is not None and 'page_index_sha256' in page:
+            require(page['page_index_sha256'] == manifest['page_index_sha256'],
+                    'Reviewed page index differs from whole-edition coverage')
     if collect_rows is not None:
         collect_rows.extend(manifest['rows'])

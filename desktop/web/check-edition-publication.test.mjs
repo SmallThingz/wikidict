@@ -198,7 +198,15 @@ test('edition evidence reconciles unavailable, fallback and reviewed source rows
     await writeFile(path.join(root,'complete.json'),data);
     return verifyPublicationEvidence(root,edition,'empty',sha(data),undefined,options);
   }
+  page.page_index_sha256 = execution.page_index_sha256;
+  await assert.rejects(check(rows,{},2,[12,18],{...execution,page_index_sha256:sha('different index')}), /Reviewed page index differs/);
+  for (const invalid of [null, 'A'.repeat(64)]) {
+    page.page_index_sha256 = invalid;
+    await assert.rejects(check(rows), /Invalid page index digest/);
+  }
+  page.page_index_sha256 = execution.page_index_sha256;
   const admitted = await check(rows, {}, 2, [12,18], execution, undefined, {includeExcludedTitles:true});
+  delete page.page_index_sha256; // Legacy coverage need not declare an index hash.
   assert.deepEqual(admitted.excludedTitles, new Set(execution.rows.map(row=>row.title)));
   await assert.rejects(check(rows, {}, 2, [12,19]), /Reviewed coverage IDs differ from execution/);
   await assert.rejects(check(rows, {}, 2, [12,18], execution, '{}'), /metadata differs/);
