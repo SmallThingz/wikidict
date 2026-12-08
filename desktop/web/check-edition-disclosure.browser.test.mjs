@@ -256,6 +256,69 @@ test('French eso renders all five named Reader results with their own senses and
   // The separate Unclassified banner needs container capabilities from its binary header.
 });
 
+test('Malagasy ti keeps the selected language’s authored senses, examples and keyboard actions together', async t => {
+  const root = new URL('../../compiler/src/encoder/testdata/mg-ti-pos/', import.meta.url);
+  const raw = await readFile(new URL('raw.wikitext',root));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'c05eb38e0b67e5dbf2dbdc8cc5ad38ed1c844a70d717b4a1015fd7544db65d97');
+  const languages = raw.toString().split(/^==\{\{=([^}]+)=\}\}==[ \t]*$/gm);
+  const page = await readerPage(t);
+  for (const [code,owner,pin,sections] of [
+    ['sq','Albanian','c0c7fcb504b41dd63bad48ec029bae9e11d24d317a23d51509ced8649997e139',[['Mpisolo anarana',1,0]]],
+    ['yo','Yoruba','9b84ab246aedbff4d0c30f21f2de0b8480a227df786f7dd5d27d8626deb38023',[['Matoanteny',5,1],['Mpisolo anarana',1,1]]]
+  ]) {
+    const ownerIndex = languages.indexOf(code);
+    assert.ok(ownerIndex > 0);
+    const lines = languages[ownerIndex+1].split('\n');
+    const definitions = lines.filter(line=>line.startsWith('# ')).map(line=>line.slice(2));
+    const examples = lines.filter(line=>line.startsWith('#* ')).map(line=>line.slice(3).replace(/'{2,3}/g,''));
+    const bytes = await readFile(new URL('ti-'+code+'.json',root));
+    assert.equal(createHash('sha256').update(bytes).digest('hex'),pin);
+    const result = JSON.parse(bytes);
+    assert.deepEqual([result.query,result.language,result.entries.length],['ti',owner,1]);
+    await page.evaluate(async result => {
+      const {validate} = await import('/validate.js');
+      const {renderEntry} = await import('/renderer.js');
+      window.actions = [];
+      document.querySelector('main').replaceChildren(renderEntry(validate(result).entries[0],
+        target=>window.actions.push(target), {allowImages:false,allowAudio:false,collapseOtherSections:true}));
+    },result);
+    const groups = page.locator('main details').filter({has:page.locator('.definition')});
+    assert.equal(await groups.count(),sections.length);
+    let sensesSeen = 0, examplesSeen = 0;
+    const targets = [];
+    for (const [i,[heading,senses,quotes]] of sections.entries()) {
+      const group = groups.nth(i), summary = group.locator(':scope > summary');
+      assert.ok((await summary.innerText()).includes(heading));
+      const bodies = group.locator('.definition > .body'), quotations = group.locator('.quotation > .body');
+      assert.deepEqual(await bodies.allInnerTexts(),definitions.slice(sensesSeen,sensesSeen+senses)
+        .map(line=>line.replace(/\[\[([^\]]+)\]\]/g,'$1')));
+      assert.deepEqual(await quotations.allInnerTexts(),examples.slice(examplesSeen,examplesSeen+quotes));
+      for (const body of await bodies.all()) assert.ok(await body.isVisible());
+      for (const quotation of await quotations.all()) assert.ok(await quotation.isVisible());
+      await summary.focus();
+      await page.keyboard.press('Enter');
+      assert.equal(await bodies.first().isVisible(),false);
+      if (i+1 < sections.length) assert.ok(await groups.nth(i+1).locator('.definition').first().isVisible());
+      await page.keyboard.press('Enter');
+      assert.ok(await bodies.first().isVisible());
+      const links = bodies.getByRole('link');
+      const expected = definitions.slice(sensesSeen,sensesSeen+senses).flatMap(line=>
+        [...line.matchAll(/\[\[([^\]]+)\]\]/g)].map(match=>match[1]));
+      assert.deepEqual(await links.allInnerTexts(),expected);
+      for (const link of await links.all()) {
+        await link.focus();
+        await page.keyboard.press('Enter');
+      }
+      targets.push(...expected);
+      sensesSeen += senses;
+      examplesSeen += quotes;
+    }
+    assert.equal(sensesSeen,definitions.length);
+    assert.equal(examplesSeen,examples.length);
+    assert.deepEqual(await page.evaluate(()=>window.actions),targets);
+  }
+});
+
 test('Chinese Wiktionary paints and separately focuses the reading and base of たびぢ', async t => {
   const root = fileURLToPath(new URL('../../android/app/src/test/resources/', import.meta.url));
   const name = 'zh-tabiji-typed-ruby.wikblb';
