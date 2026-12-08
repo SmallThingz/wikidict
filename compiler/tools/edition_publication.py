@@ -3,12 +3,15 @@ from collections import defaultdict
 from contextlib import nullcontext
 import gzip
 import hashlib
+import io
 import json
 import os
 import re
 import stat
 import zlib
 from pathlib import Path
+
+from page_index_audit import HEADERS as STREAM_INDEX_HEADERS, MAX_LINE_BYTES, index_uint
 
 
 REVIEWED_SOURCE_PAGE_COUNTS = Path(__file__).with_name('reviewed_source_page_counts.json')
@@ -116,22 +119,43 @@ def read_reviewed_input(review, name):
     return raw
 
 
+def match_fallback_index(stream, pending, source):
+    """Consume unique (namespace, original title) witnesses on source-present rows."""
+    remaining = sum(map(len, pending.values()))
+    streamed = 0
+    number = 0
+    while remaining:
+        line = stream.readline(MAX_LINE_BYTES + 1)
+        if not line:
+            break
+        if len(line) > MAX_LINE_BYTES:
+            raise ValueError(f'Oversized row in {source} index')
+        raw = line.removesuffix(b'\n')
+        if number == 0:
+            streamed = int(raw in STREAM_INDEX_HEADERS)
+        number += 1
+        if not raw or raw.startswith(b'#'):
+            continue
+        fields = raw.split(b'\t', 11 + streamed)
+        if len(fields) < 12 + streamed:
+            raise ValueError(f'Invalid row in {source} index: {number}')
+        titles = pending.get(index_uint(fields[9 + streamed], 32, number))
+        if titles and fields[10 + streamed] == b'1':
+            # Redirect fallbacks also name the source, not its destination.
+            title = fields[2 + streamed].decode('utf-8')
+            if title in titles:
+                titles.remove(title)
+                remaining -= 1
+    if remaining:
+        namespace, titles = next((ns, names) for ns, names in pending.items() if names)
+        raise ValueError(f'Fallback page absent from {source} index: {namespace}:{min(titles)!r}')
+
+
 def verify_fallback_sources(review, pending):
     """Consume the caller's unique fallback titles against the separately pinned index."""
-    if not pending or not review or 'page_index' not in review:
-        return
-    for line in read_reviewed_input(review, 'page_index').split(b'\n'):
-        if not line:
-            continue
-        fields = line.split(b'\t')
-        titles = pending.get(int(fields[9]))
-        if titles and fields[10] == b'1':
-            # Both normal and redirect fallback records carry the original
-            # page title, not a normalized lookup key or redirect target.
-            titles.discard(fields[2].decode('utf-8'))
-    for namespace, titles in pending.items():
-        if titles:
-            raise ValueError(f'Fallback page absent from reviewed source index: {namespace}:{min(titles)!r}')
+    if pending and review and 'page_index' in review:
+        with io.BytesIO(read_reviewed_input(review, 'page_index')) as stream:
+            match_fallback_index(stream, pending, 'reviewed source')
 
 
 def reviewed_language_records(review, *, sole_owners=None, main_sources=None):
@@ -416,10 +440,17 @@ def verify_excluded_fallbacks(titles, excluded):
             raise ValueError(f'Reviewed exclusion also appears in fallback report: {row["title"]!r}')
 
 
-def fallback_record_counts(lines, path, *, max_pages=None, source_review=None, excluded=()):
+def fallback_record_counts(lines, path, *, max_pages=None, source_review=None, excluded=(), producer_index=None):
     titles, reasons = _fallback_record_titles(lines, path, max_pages=max_pages)
     counts = {ns: len(names) for ns, names in titles.items()}
     verify_excluded_fallbacks(titles, excluded)
+    if producer_index is not None and titles:
+        # Only two independent inputs need a second set. The normal corpus
+        # build consumes its existing title set and writes no auxiliary index.
+        pending = ({ns: names.copy() for ns, names in titles.items()}
+                   if source_review and 'page_index' in source_review else titles)
+        with producer_index.open('rb') as stream:
+            match_fallback_index(stream, pending, 'selected producer')
     verify_fallback_sources(source_review, titles)
     return counts, reasons
 
