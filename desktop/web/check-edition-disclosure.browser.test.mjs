@@ -4307,3 +4307,51 @@ test('both Romanian casă pronunciations obey the preference and the second frag
     assert.deepEqual(await page.evaluate(()=>window.routes),[['Wikționar:Alfabetul Fonetic Internațional']]);
   }
 });
+test('a translated French quotation retains its verse breaks and Spanish sense owner',async t=>{
+  const dir=new URL('../../compiler/src/encoder/testdata/fr-reader13-organization/',import.meta.url);
+  const [src,bytes]=await Promise.all(['desaparecido.expanded.wikitext','desaparecido-es.json'].map(n=>readFile(new URL(n,dir))));
+  assert.equal(createHash('sha256').update(src).digest('hex'),'44c5662a4d4198aecfb0b39b45acb83043f0c1b37a52e9bdd8d220093960ff3a');
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),'dfddb7151b54bd1d27957990f333e677c428ccb144b86550efed05cbe761509e');
+  const translation=src.toString().split('\n').find(line=>line.startsWith('#*: Elles dansent'));
+  const category='[[Catégorie:Exemples en espagnol]]';
+  assert.ok(translation.endsWith(category));
+  const lines=translation.slice(4,-category.length).split('<br>');
+  assert.equal(lines.length,9);assert.equal(lines[0],'Elles dansent avec les disparus.');
+  const [entry]=JSON.parse(bytes).entries;
+  const noun=entry.organization.lexemes.find(l=>l.kind==='Noun'),id=entry.sections[noun.section].anchor;
+  const page=await readerPage(t);
+  for(const width of [390,960]) {
+    await page.setViewportSize({width,height:780});
+    const result=await page.evaluate(async({entry,id})=>{
+      const {renderEntry}=await import('/renderer.js');
+      const {expandArticleForInspection,entryTextProblems}=await import('/check-edition-text.js');
+      const main=document.querySelector('main');
+      main.replaceChildren(renderEntry(entry,()=>{}));
+      const extra=expandArticleForInspection(main);await document.fonts.ready;
+      const check=()=>entryTextProblems(entry,main.innerText,main.querySelectorAll('.block').length,extra,main);
+      const senses=document.getElementById(id).querySelectorAll(':scope > ol.compiled-sense-list > li');
+      const bullets=[...senses].map(li=>li.querySelector(':scope > ul.compiled-list > li'));
+      const [quote,translation]=bullets[1].querySelectorAll(':scope > .quotation');
+      const body=translation.querySelector('.body');
+      const original=body.innerText.split('\n'),good=check();
+      const sourceLink=quote.querySelector('a[href="https://fr.wikipedia.org/wiki/Gordon_Sumner"]');
+      const accessible=sourceLink.innerText;sourceLink.focus();
+      const focused=document.activeElement===sourceLink;
+      bullets[0].append(translation);const misplaced=check();bullets[1].append(translation);
+      // Retain every word and the translation's owner. Joining the first
+      // two lines with a space used to survive normalized-text comparison.
+      body.querySelector('br').replaceWith(document.createTextNode(' '));const joined=check();
+      return {original,focused,accessible,good:good.senseDetailMismatches,
+        misplaced:misplaced.senseDetailExamples,joined:joined.senseDetailExamples};
+    },{entry,id});
+    assert.deepEqual(result.original,lines);assert.equal(result.accessible,'Gordon Sumner');assert.equal(result.focused,true);
+    assert.equal(result.good,undefined);
+    for(const examples of [result.misplaced,result.joined]){
+      assert.equal(examples?.length,1);
+      assert.deepEqual([examples[0].section,examples[0].sense,examples[0].kind,examples[0].line],[id,2,'quotation-continuation',1]);
+      assert.equal(examples[0].expected,lines[0]);
+    }
+    assert.equal(result.misplaced[0].visible,null);
+    assert.equal(result.joined[0].visible,lines.slice(0,2).join(' '));
+  }
+});

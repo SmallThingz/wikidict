@@ -240,15 +240,22 @@ function checkSenseLinks(section, links, body, problems) {
   }
 }
 
-function drawnBodyText(body, firstOnly = false) {
-  const walk = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+function drawnBodyText(body, firstOnly = false, hardBreaks = false) {
+  const walk = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT | (hardBreaks ? NodeFilter.SHOW_ELEMENT : 0));
   const range = body.ownerDocument.createRange();
   let drawn = '', node;
   while ((node = walk.nextNode())) {
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      if (node.tagName === 'BR' && node.getClientRects().length && textCanPaint(node)) drawn += '\n';
+      continue;
+    }
     const parent = node.parentElement;
     if (!textCanPaint(parent)) continue;
     range.selectNodeContents(node);
-    if ([...range.getClientRects()].some(r => r.width && r.height)) {
+    // A collapsed or soft-wrapped whitespace node can have no range rect.
+    // Keep its logical separator, never a hard break or a missing word.
+    const separator = hardBreaks && !node.data.trim();
+    if (separator || [...range.getClientRects()].some(r => r.width && r.height)) {
       drawn += node.data;
       if (firstOnly && node.data.trim()) break;
     }
@@ -364,6 +371,33 @@ const senseDetails = [
   ['quotations','quotation','#*',':scope > ul.compiled-list > li > .quotation > .body'],
   ['examples','example','#:',':scope > dl.compiled-sense-details > dd > .example > .body']
 ];
+// One quotation bullet with a direct #*: continuation. Compare hard
+// breaks, not soft wraps. Rich continuations and mixed lists need another
+// oracle; they cannot be certified just because the same words occur nearby.
+function continuationLines(blocks, def, end) {
+  const refs = def.quotations;
+  if (refs?.length !== 2 || refs[0] !== def.block+1 || refs[1] !== def.block+2 || end !== def.block+3 ||
+      def.quotation_paths?.some(p=>p.length)) return null;
+  const head=blocks[refs[0]], tail=blocks[refs[1]];
+  if (head.kind!=='quotation' || (head.list_path ?? head.path)!=='#*' ||
+      tail.kind!=='quotation' || (tail.list_path ?? tail.path)!=='#*:' || tail.style || tail.feature ||
+      tail.container || tail.figure || tail.flow || tail.table || tail.description_body ||
+      !head.spans?.some(s=>s.text?.trim()) || !tail.spans?.some(s=>s.kind==='line_break')) return null;
+  const lines=[];
+  let runs=[];
+  for (const s of tail.spans) {
+    if (s.kind==='line_break') {
+      if (s.trail || !['','\n'].includes(s.text)) return null;
+      lines.push(literalBlockOrCellText({spans:runs})); runs=[];
+    } else {
+      if (/[\n\r]/u.test(s.text) || /[\n\r]/u.test(s.trail ?? '')) return null;
+      runs.push(s);
+    }
+  }
+  lines.push(literalBlockOrCellText({spans:runs}));
+  return lines.every(Boolean) ? lines.map(normalizeVisibleText) : null;
+}
+
 function checkSenseDetails(entry, main, problems) {
   lexemes: for (const lexeme of entry.organization?.lexemes ?? []) {
     const defs = lexeme.definitions;
@@ -375,8 +409,31 @@ function checkSenseDetails(entry, main, problems) {
     if (blocks.some((b,i) => b.kind === 'definition' &&
       ((b.list_path ?? b.path) !== '#' || defs[ordinal++]?.block !== i)) || ordinal !== defs.length) continue;
     let items;
+    function hasSenseItems() {
+      if (!items) {
+        const fold = main.ownerDocument.getElementById(section.anchor);
+        items = main.contains(fold) && fold.tagName==='DETAILS' ? fold.querySelectorAll(':scope > ol.compiled-sense-list > li') : [];
+      }
+      return items.length === defs.length;
+    }
     for (const [i,def] of defs.entries()) {
       const end = defs[i+1]?.block ?? blocks.length;
+      const lines = continuationLines(blocks,def,end);
+      if (lines) {
+        if (!hasSenseItems()) continue lexemes;
+        const bullets = items[i].querySelectorAll(':scope > ul.compiled-list > li');
+        const bodies = bullets.length===1 ? bullets[0].querySelectorAll(':scope > .quotation > .body') : [];
+        const visible = bodies.length===2 ? drawnBodyText(bodies[1],false,true).split('\n').map(normalizeVisibleText) : [];
+        for (let line=0;line<Math.max(lines.length,visible.length);++line) {
+          if (lines[line]===visible[line]) continue;
+          problems.senseDetailMismatches = (problems.senseDetailMismatches ?? 0) + 1;
+          if (problems.senseDetailMismatches<=4) (problems.senseDetailExamples ??= []).push({
+            section:section.anchor,sense:i+1,kind:'quotation-continuation',line:line+1,
+            expected:lines[line]?.slice(0,120) ?? null,visible:visible[line]?.slice(0,120) ?? null
+          });
+          break;
+        }
+      }
       for (const [field,kind,path,selector] of senseDetails) {
         const refs = def[field];
         if (!refs?.length || refs.length !== end-def.block-1 || refs.some((n,j) =>
@@ -384,12 +441,7 @@ function checkSenseDetails(entry, main, problems) {
         const expected = refs.map(n => blocks[n].style || blocks[n].feature || blocks[n].container ||
           blocks[n].figure || blocks[n].flow || blocks[n].table ? null : literalBlockOrCellText(blocks[n]));
         if (expected.some(text => !text)) continue;
-        if (!items) {
-          const fold = main.ownerDocument.getElementById(section.anchor);
-          if (!main.contains(fold) || fold.tagName !== 'DETAILS') continue lexemes;
-          items = fold.querySelectorAll(':scope > ol.compiled-sense-list > li');
-        }
-        if (items.length !== defs.length) continue lexemes; // cannot identify this sense by ordinal
+        if (!hasSenseItems()) continue lexemes; // cannot identify this sense by ordinal
         const details = items[i].querySelectorAll(selector);
         for (let j=0; j<Math.max(details.length,expected.length); ++j) {
           const text = details[j] ? normalizeVisibleText(drawnBodyText(details[j])) : null;
