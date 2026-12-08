@@ -312,6 +312,40 @@ test('fallback fragments on empty language sections focus the visible owner, not
   }
 });
 
+test('the genuine Urdu definition paints the authored words that a zero-size copy cannot witness', async t => {
+  const base=new URL('../../compiler/src/encoder/testdata/ur-lexical66/',import.meta.url);
+  const [raw,response]=await Promise.all(['page.raw.wikitext','reader.json'].map(f=>readFile(new URL(f,base))));
+  assert.deepEqual([raw,response].map(bytes=>createHash('sha256').update(bytes).digest('hex')),[
+    '95833d1d5018cd4f9e1de02a60134ad99f275788d6b755906eea2f155bf0dd22',
+    'a99ee2d1c43f04f545fac689c32efc86b78e1dd1dddc783f152739c4def7cb85']);
+  const senses=raw.toString().split('\n').filter(line=>line.startsWith('# ')).map(s=>s.slice(2));
+  assert.equal(senses.length,1);
+  const [expected]=senses, {entries:[entry]}=JSON.parse(response);
+  const page=await readerPage(t);
+  for(const width of [360,900]) {
+    await page.setViewportSize({width,height:620});
+    const seen=await page.evaluate(async ({entry,expected})=>{
+      const {renderEntry}=await import('/renderer.js');
+      const main=document.querySelector('main');
+      const block=entry.sections.flatMap(s=>s.blocks).find(b=>b.kind==='definition');
+      if(block.spans.length!==1 || block.spans[0].text!==expected) throw Error('Unexpected Urdu definition');
+      function measure(){
+        main.replaceChildren(renderEntry(entry,()=>{}));
+        const walker=document.createTreeWalker(main,NodeFilter.SHOW_TEXT);
+        let node;while((node=walker.nextNode())&&node.data!==expected){}
+        if(!node)throw Error('Definition node missing');
+        const range=document.createRange();range.selectNodeContents(node);
+        return {definition:!!node.parentElement.closest('.definition'),size:parseFloat(getComputedStyle(node.parentElement).fontSize),
+          paintedExtent:[...range.getClientRects()].some(r=>r.width>0&&r.height>0)};
+      }
+      const original=measure();block.spans[0].font_scale=0;
+      return [original,measure()];
+    },{entry,expected});
+    assert.ok(seen[0].definition && seen[0].size>0 && seen[0].paintedExtent);
+    assert.deepEqual(seen[1],{definition:true,size:0,paintedExtent:false});
+  }
+});
+
 test('the two medisch return links reveal the same authored heading without switching entries', async t => {
   const raw=await readFile(new URL('../../compiler/src/encoder/li-medisch-reader.json',import.meta.url));
   assert.equal(createHash('sha256').update(raw).digest('hex'),'7730d3d6c3394508bb7500d5ffb9ad972393ea63bf7295e2856cc251fbeec7b5');
