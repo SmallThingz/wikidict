@@ -16,6 +16,7 @@ from collections import Counter
 from pathlib import Path
 
 from audit_checkpoint import file_binding
+from template_source_audit import TemplateInputs, optional_binding
 from build_wiktionaries import (index_identity, open_fallback_report, read_namespace_coverage,
                                 read_namespace_routes, shard_blob_paths, validate_namespace_coverage_routes, validate_page_coverage)
 from edition_publication import (FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, check_language_member_names,
@@ -298,14 +299,6 @@ def selected_language_input(path, expected_language):
                 sha256=hashlib.sha256(raw).hexdigest())
 
 
-def optional_binding(path):
-    try:
-        path.lstat()
-    except FileNotFoundError:
-        return None
-    return file_binding(path)
-
-
 def validate(args):
     staging = args.output.with_name("." + args.output.name + ".building")
     if args.output.exists() or staging.exists():
@@ -336,8 +329,11 @@ def validate(args):
 
             stream_table = args.expander_root / "dump-streams.tsv"
             stream_binding = None
+            template_inputs = TemplateInputs(args.expander_root)
 
             def require_original_inputs():
+                if template_inputs.changed():
+                    raise ValueError('Selected template source changed during whole-corpus validation')
                 if [file_binding(p) for p in inputs] != original:
                     raise ValueError("Dump or page index changed during whole-corpus validation")
                 if stream_binding is not None and optional_binding(stream_table) != stream_binding:
@@ -358,10 +354,12 @@ def validate(args):
             # Gather namespace and redirect populations in the same pass that
             # counts and hashes the selection, without retaining any page rows.
             whole_raw = getattr(args, 'whole_raw_export', False)
-            with args.dump.open('rb') as raw_dump:
+            with args.dump.open('rb') as raw_dump, template_inputs.open() as templates:
                 census = selected_index_census(index_path.resolve(strict=True), dump_size=args.dump.stat().st_size,
                                                raw_dump=raw_dump, whole_raw_export=whole_raw,
-                                               expected_database=authority.wiki if whole_raw and authority else None)
+                                               expected_database=authority.wiki if whole_raw and authority else None, templates=templates)
+            if 'template_source' in census:
+                status['selected_template_source'] = census['template_source']
             if 'raw_xml_database' in census:
                 status['raw_xml_database'] = census['raw_xml_database']
             if 'raw_xml_extent_owners' in census:
