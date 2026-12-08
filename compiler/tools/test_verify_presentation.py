@@ -172,6 +172,17 @@ class PresentationDiagnosticTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIn('error-prose', audit.diagnostic_categories(text))
 
+    def test_generated_error_adjacent_to_chinese_and_thai_prose(self):
+        root = Path(__file__).parents[1] / 'src/encoder/testdata'
+        for folder, title, prefix in (
+                ('zh-estoire-etymology', 'estoire', '源自Lua error in Module:'),
+                ('th-image-pos', 'image', 'สืบทอดจากLua error in มอดูล:')):
+            with self.subTest(title=title):
+                entry, = json.loads((root / folder / 'reader.json').read_bytes())['entries']
+                self.assertEqual(entry['title'], title)
+                prose, = [value for _, value in audit.text_fields(entry) if value.startswith(prefix)]
+                self.assertIn('error-prose', audit.diagnostic_categories(prose))
+
     def test_writer_parser_diagnostics_in_retained_hungarian_expansion(self):
         root = Path(__file__).parent/'testdata/hu-klavulansav158'
         original = (root/'raw.wikitext').read_text()

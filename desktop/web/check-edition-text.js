@@ -54,8 +54,8 @@ export function entryTextProblems(entry, renderedText, bodyNodes) {
   const problems = {}, text = normalizeVisibleText(renderedText);
   // Screen actual visible text. A quotation can contain the same spelling,
   // so keep these as review candidates even when all expected prose rendered.
-  if (text.includes(' error')) {
-    const diagnostics = /\b(?:Lua error in [^ :]+:[^:]{1,160}:|(?:Expression|Time) error: [A-Z][A-Za-z0-9_]*\b)/gu;
+  if (text.includes(' error') || text.includes('[')) {
+    const diagnostics = /Lua error in [^ :]+:[^:]{1,160}:|(?:Expression|Time) error: [A-Z][A-Za-z0-9_]*|\[(?:malformed (?:template|link|table)|missing parameter|render (?:nesting limit|output truncated))\]/gu;
     for (const match of text.matchAll(diagnostics)) {
       problems.visibleCompilerDiagnosticCandidates = (problems.visibleCompilerDiagnosticCandidates ?? 0) + 1;
       if (problems.visibleCompilerDiagnosticCandidates <= 4)
