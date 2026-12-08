@@ -69,6 +69,22 @@ def file_sha(path):
         return hashlib.file_digest(f, 'sha256').hexdigest()
 
 
+def _stamp(st):
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def _changed_inputs(paths, before):
+    changed = []
+    for name, path in paths.items():
+        try:
+            if _stamp(path.stat()) == before[name]:
+                continue
+        except OSError:
+            pass  # A missing or now-inaccessible input cannot attest this comparison.
+        changed.append(name)
+    return changed
+
+
 def unescape(value):
     if "\\" not in value:
         return value
@@ -82,7 +98,7 @@ def row(fields, ordinal, index_offset, title):
                 has_source=fields[10] == b'1', content_model=fields[8].decode())
 
 
-def select_pages(index, count, seed, titles):
+def select_pages(index, count, seed, titles, *, digest=None):
     """Uniform reservoir over nonredirect main-namespace wikitext with source."""
     rng = random.Random(seed)
     selected, targets, revisions = [], {}, {}
@@ -91,6 +107,8 @@ def select_pages(index, count, seed, titles):
     with index.open('rb') as f:
         next_index_offset = 0
         for line in f:
+            if digest is not None:
+                digest.update(line)
             index_offset = next_index_offset
             next_index_offset += len(line)
             if line.startswith(b'#'):
@@ -129,10 +147,13 @@ def select_pages(index, count, seed, titles):
     return selected, targets, revisions, population
 
 
-def source_at(dump, page):
+def source_at(dump, page, *, expected_stamp=None):
     offset, length = page['offset'], page['length']
     with dump.open('rb') as f:
-        size = os.fstat(f.fileno()).st_size
+        info = os.fstat(f.fileno())
+        if expected_stamp is not None and _stamp(info) != expected_stamp:
+            raise ValueError('Input changed before comparison: dump')
+        size = info.st_size
         if offset < 0 or offset > size or length < 0 or length > size - offset:
             raise ValueError('Selected source extent is outside the dump')
         f.seek(offset)
@@ -503,7 +524,11 @@ def run(args):
     args.report.mkdir(parents=True, exist_ok=False)
     titles = list(dict.fromkeys(args.title if args.corpus_only else DEFAULT_TITLES + args.title))
     print('Selecting reproducible corpus sample...', flush=True)
-    random_pages, targets, revisions, population = select_pages(args.root / 'page-index.tsv', args.samples, args.seed, titles)
+    paths = dict(index=args.root / 'page-index.tsv', dump=args.dump,
+                 manifest=args.root / 'manifest.jsonl', executable=args.worker)
+    before = {name: _stamp(path.stat()) for name, path in paths.items()}
+    digest = hashlib.sha256()
+    random_pages, targets, revisions, population = select_pages(paths['index'], args.samples, args.seed, titles, digest=digest)
     ineligible = {}
     for title in titles:
         page = targets.get(title)
@@ -523,28 +548,32 @@ def run(args):
                               independent=independent, expected_error=expected_error))
     for page in sorted(random_pages, key=lambda p: p['ordinal']):
         cases.append(dict(name=f"random-{page['ordinal']}", kind='random-page', page=page,
-                          source=source_at(args.dump, page), independent=False, expected_error=False))
+                          source=source_at(args.dump, page, expected_stamp=before['dump']), independent=False, expected_error=False))
     sampled_ordinals = {page['ordinal'] for page in random_pages} if args.corpus_only else set()
     for title in titles:
         if title in targets and title not in ineligible and targets[title]['ordinal'] not in sampled_ordinals:
             page = targets[title]
             cases.append(dict(name=f"target-{page['ordinal']}", kind='targeted-page', page=page,
-                              source=source_at(args.dump, page), independent=False, expected_error=False))
+                              source=source_at(args.dump, page, expected_stamp=before['dump']), independent=False, expected_error=False))
     language = args.uselang if args.corpus_only else args.uselang or 'en'
     now = int(time.time())
-    provenance = dict(methodology_version=3, started_at=utc(), endpoint=args.endpoint, seed=args.seed, population=population,
+    provenance = dict(methodology_version=4, started_at=utc(), endpoint=args.endpoint, seed=args.seed, population=population,
                       corpus_only=args.corpus_only, requested_titles=titles, api_language=language,
                       sampling='uniform reservoir: main namespace, wikitext, nonredirect, has source',
                       samples_requested=args.samples, samples_selected=len(random_pages), cases=len(cases),
                       missing_targets=[t for t in titles if t not in targets], ineligible_targets=list(ineligible.values()),
                       pinned_local_time=now,
                       executable=str(args.worker), executable_sha256=file_sha(args.worker),
-                      manifest_sha256=file_sha(args.root / 'manifest.jsonl'), dump=str(args.dump),
-                      dump_size=args.dump.stat().st_size, index_sha256=file_sha(args.root / 'page-index.tsv'),
+                      manifest_sha256=file_sha(paths['manifest']), dump=str(args.dump),
+                      dump_size=before['dump'][2], index_sha256=digest.hexdigest(),
                       limits=['Sample evidence is not proof for the whole corpus.',
+                              'Input file identity and metadata are checked locally; dump size is not a whole-dump digest.',
                               'Live templates, modules, site configuration, extension versions and external data are not pinned.',
                               'Rendered comparison uses Wikimedia, not the shipped blob reader.',
                               'Current dependency revisions are checked after expansion; edits during the run remain possible.'])
+    changed = _changed_inputs(paths, before)
+    if changed:
+        raise ValueError('Inputs changed before comparison: ' + ', '.join(changed))
     write_json(args.report / 'manifest.json', {**provenance, 'cases': [{k: v for k, v in c.items() if k != 'source'} for c in cases]})
     api = API(args.endpoint, args.cache or args.report / 'api-cache', args.interval, args.api_timeout, args.user_agent, language)
     results = []
@@ -568,12 +597,15 @@ def run(args):
     counts = collections.Counter(r['status'] for r in results)
     passed = sum(counts[k] for k in ('exact_match', 'render_equivalent'))
     complete = cases and passed == len(cases) and not provenance['missing_targets'] and not ineligible and not dependency_error
-    state = 'passed_sample' if complete else 'not_verified'
-    summary = dict(**provenance, finished_at=utc(), state=state, counts=counts, dependency_error=dependency_error, results=results)
+    changed = _changed_inputs(paths, before)
+    state = 'passed_sample' if complete and not changed else 'not_verified'
+    summary = dict(**provenance, finished_at=utc(), state=state, counts=counts, changed_inputs=changed, dependency_error=dependency_error, results=results)
     write_json(args.report / 'report.json', summary)
     rows = ['# Wikimedia differential verification', '', f"Result: **{state}**. Seed: `{args.seed}`. Random sampling population: {population:,}.", '',
-            f"Requested targets: {len(titles)}; absent: {len(provenance['missing_targets'])}; ineligible: {len(ineligible)}.", '',
-            '| Classification | Cases |', '| --- | ---: |']
+            f"Requested targets: {len(titles)}; absent: {len(provenance['missing_targets'])}; ineligible: {len(ineligible)}.", '']
+    if changed:
+        rows += ['Local inputs changed or became unavailable: ' + ', '.join(changed) + '.', '']
+    rows += ['| Classification | Cases |', '| --- | ---: |']
     rows.extend(f'| {name} | {count} |' for name, count in sorted(counts.items()))
     rows += ['', 'This checks native expansion, not whole-corpus or blob-reader correctness. Dependency drift is unresolved evidence, not a pass.', '',
              '| Case | Title | Result | Evidence |', '| --- | --- | --- | --- |']
