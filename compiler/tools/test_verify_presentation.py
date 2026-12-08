@@ -2497,6 +2497,46 @@ class RedirectAuditTests(unittest.TestCase):
 
 
 class ResumeAuditTests(unittest.TestCase):
+    def test_ordinary_section_destinations_from_native_export_survive_resume(self):
+        # A retained Reader export, not a regenerated edition. Drive the real
+        # auditor via a paged CLI double; credit only the ordinary lookup, even
+        # when a redirect to the identical body sorts before it.
+        witness = Path(__file__).resolve().parents[2] / 'desktop/web/testdata/ruby/native-response01.json'
+        raw = witness.read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), '50ca74c6a3662bd94d8fd136b7fb1ce6943156c545e4d1ca6948fa50a85d6605')
+        entry, = json.loads(raw)['entries']
+        title, owner = entry['title'], entry['language']
+        expected = '07b28ea46a6c663f5b1bc70ab1e892d4f8ca761e9faa689cc882db727a0b915b'
+        with Fixture() as f:
+            later = f.entry(title + '2', 'word', language=owner)
+            f.language(owner, [entry, later], {'A':dict(entry, redirect=dict(
+                source_title='A', target_title=title, fragment='', followed=True))})
+            f.page_size = 1
+            offsets = []
+            def query(cmd, *args):
+                if cmd == 'search':
+                    offsets.append(int(args[args.index('--offset') + 1]))
+                    if offsets == [0, 1, 2]:
+                        raise RuntimeError('interrupt after anchored record')
+                return f.query(cmd, *args)
+            for first in (True, False):
+                with ExitStack() as resources:
+                    db = audit.AuditCheckpoint(resources, f.root/'scan.db', {'test':'section-destinations'})
+                    if first:
+                        with self.assertRaisesRegex(RuntimeError, 'interrupt after anchored record'):
+                            audit.scan(f.root, query, checkpoint=db, checkpoint_guard=lambda:None)
+                    else:
+                        result = audit.scan(f.root, query, checkpoint=db, checkpoint_guard=lambda:None)
+            self.assertEqual(offsets, [0, 1, 2, 2])
+            self.assertEqual(result['section_destinations_sha256'], expected)
+            # Keep search keys, printed headings and count unchanged; change
+            # only which section owns a genuine fallback destination.
+            a,b = entry['sections'][1:3]
+            a['anchor_fallback'],b['anchor_fallback'] = b['anchor_fallback'],a['anchor_fallback']
+            changed = audit.scan(f.root, f.query)
+            self.assertEqual(changed['search_keys_sha256'], result['search_keys_sha256'])
+            self.assertNotEqual(changed['section_destinations_sha256'], expected)
+
     def test_search_key_fingerprint_survives_resume_and_detects_equal_count_substitution(self):
         # Keys from desktop/tests/generate_fixture.zig. The CLI responses are
         # supplied; the Web control indexes the retained compiled members.

@@ -13,7 +13,7 @@ import {build} from 'esbuild';
 import {decode, decodeAlias} from './blob.js';
 import {inspectBatch} from './check-edition-batch.js';
 import {reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue} from './check-edition-record-owners.mjs';
-import {openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, recordRedirectEdge, extendXmlMainTargets, editionCoverage} from './check-edition-publication.mjs';
+import {openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, recordRedirectEdge, extendXmlMainTargets, editionCoverage} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(web, '../..');
@@ -593,7 +593,7 @@ try {
     if (reviewed) stat.reviewedMembers ??= [];
     const scan = scans.get(edition);
     const nativeReview = scan.nativeReviewedLanguageRecords;
-    if (scan.nativeSearchKeysSha256 || scan.nativeRedirectEdgesSha256) stat.searchKeyIndexes ??= {ordinary:[],redirects:{}};
+    if (scan.nativeSearchKeysSha256 || scan.nativeRedirectEdgesSha256 || scan.nativeSectionDestinationsSha256) stat.searchKeyIndexes ??= {ordinary:[],redirects:{}};
     if (scan.nativeRedirectEdgesSha256) stat.redirectEdges ??= {};
     if (scan.nativeXmlMainRedirectTargets) stat.xmlMainTargetsSha256 ??= '00'.repeat(32);
     const screens = widths.map((_,i) => new Set(previous?.screens?.[i]));
@@ -633,8 +633,11 @@ try {
             const evidence = reviewedMember(reviewed, index);
             if (evidence) stat.reviewedMembers.push(evidence);
           }
-          if (stat.searchKeyIndexes) recordIndexSearchKeys(stat.searchKeyIndexes,index);
+          if (stat.searchKeyIndexes) recordIndexSearchKeys(stat.searchKeyIndexes,index,!!scan.nativeSectionDestinationsSha256);
         }
+        // The current ordinary member is the last indexed view, including on
+        // resume; its fourth cell checkpoints the decoded prefix's section IDs.
+        const sectionView = scan.nativeSectionDestinationsSha256 && kind !== 'alias' ? stat.searchKeyIndexes.ordinary.at(-1) : null;
         let batch = [], batchBytes = 0, checkpoint = firstOrdinal;
         async function checkpointThrough(ordinal) {
           await progress.writeFile(JSON.stringify({edition, member, ordinal, completeHash, indexed:stat.indexed,
@@ -731,6 +734,7 @@ try {
               if (stat.redirectEdges) recordRedirectEdge(stat.redirectEdges, alias.alias);
             }
             const entry = alias ? alias.entry : decode(payload, {...index.metadata, title:row.title});
+            if (sectionView) sectionView[3] = extendSectionDestinations(sectionView[3],entry);
             // A raw alias presentation and its destination have distinct stored bodies.
             entry.source_edition = edition;
             entry.source_title = alias ? alias.alias.source_title : ['language','supplemental'].includes(index.metadata.kind) ? row.title : null;
@@ -793,6 +797,8 @@ try {
     if (stat.nativeLanguageDestinationMismatches?.length)
       await issue({completeHash},{nativeLanguageDestinations:stat.nativeLanguageDestinationMismatches});
     const edgeMismatch = ['different','incomplete-web-decode','unselectable-redirect-kind','unselectable-native-member'].includes(stat.nativeRedirectEdgeComparison);
+    const sectionMismatch = ['different','incomplete-web-decode','unselectable-redirect-kind','unselectable-native-member'].includes(stat.nativeSectionDestinationComparison);
+    if (sectionMismatch) await issue({completeHash},{nativeSectionDestinations:stat.nativeSectionDestinationComparison});
     if (edgeMismatch) await issue({completeHash},{nativeRedirectEdges:stat.nativeRedirectEdgeComparison});
     if (stat.mainRedirectTargetComparison && !['matched','no-emitted-main-redirects'].includes(stat.mainRedirectTargetComparison))
       await issue({completeHash},{xmlMainRedirectTargets:stat.mainRedirectTargetComparison});
@@ -804,7 +810,7 @@ try {
       await issue({completeHash}, {namespaceAliasCounts:stat.namespaceAliasMismatches});
     if (!(stat.fullLayoutAtBothWidths || stat.emptyCatalog) || stat.nativeScanEvidenceMissing || stat.readerReviewPending || stat.categories.missingHeading ||
         stat.namespaceRecordMismatches?.length || stat.namespaceAliasMismatches?.length || stat.reviewedLanguageRecords?.status === 'missing' ||
-        stat.reviewedExclusionSources === 'not-verified' || stat.reviewedLanguageRecords?.unexpectedOwnerCount || nativeMissingRecords || pendingDefinitions || stat.nativeLanguageDestinationMismatches?.length || keyMismatch || edgeMismatch) ++incompleteEditions;
+        stat.reviewedExclusionSources === 'not-verified' || stat.reviewedLanguageRecords?.unexpectedOwnerCount || nativeMissingRecords || pendingDefinitions || stat.nativeLanguageDestinationMismatches?.length || keyMismatch || edgeMismatch || sectionMismatch) ++incompleteEditions;
     stat.elapsedSeconds = priorSeconds+(performance.now()-started)/1000;
     await summary.writeFile(JSON.stringify(stat)+'\n'); await summary.sync(); await failures.sync();
     await commit(editionIndex+1,0,null,null);
