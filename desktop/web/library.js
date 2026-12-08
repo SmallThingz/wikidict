@@ -36,7 +36,7 @@ function compareRecordKeys(left, right) {
   return left.length - right.length;
 }
 
-function findRecord(rows, key) {
+export function findRecord(rows, key) {
   if (typeof key !== 'string') return undefined;
   let lo = 0, hi = rows.length;
   while (lo < hi) {

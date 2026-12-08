@@ -425,6 +425,19 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
   if (Object.hasOwn(report, 'namespace_coverage_totals'))
     assert.deepEqual(report.namespace_coverage_totals, namespaceTotals, 'Native namespace totals differ from publication');
   const scan = {nativeComparison:'matched', nativeScanStatus:report.status, nativeDistinctDestinations:report.records};
+  if (Object.hasOwn(report, 'language_destination_mismatches')) {
+    const mismatches = report.language_destination_mismatches;
+    assert.ok(Array.isArray(mismatches) && (!mismatches.length || report.status === 'failed'),
+      'Invalid native language destination findings');
+    const headings = new Set();
+    for (const {language, ordinary_keys, distinct_destinations} of mismatches) {
+      assert.ok(typeof language === 'string' && language.length && !headings.has(language) &&
+        Number.isSafeInteger(ordinary_keys) && ordinary_keys >= 0 && Number.isSafeInteger(distinct_destinations) &&
+        distinct_destinations > ordinary_keys && distinct_destinations <= report.records, 'Invalid native language destination count');
+      headings.add(language);
+    }
+    scan.nativeLanguageDestinationMismatches = mismatches;
+  }
   if (Object.hasOwn(report,'search_keys_sha256')) {
     assert.ok(validDigest(report.search_keys_sha256),'Invalid native search key fingerprint');
     scan.nativeSearchKeysSha256 = report.search_keys_sha256;

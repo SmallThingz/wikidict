@@ -1094,3 +1094,86 @@ test('Web edition index refuses an authenticated member with a different compile
     }
   }
 });
+
+test('dated Manx source owners require direct records in each named language', async () => {
+  const {reviewedLanguageRecords,reviewedMember,reviewedRecordCoverage} =
+    await import('./check-edition-record-owners.mjs');
+  const edition = 'gvwiktionary', pin = 'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0';
+  assert.equal(await reviewedLanguageRecords(edition, undefined), null);
+  assert.equal(await reviewedLanguageRecords(edition, sha('another source generation')), null);
+  assert.equal(await reviewedLanguageRecords('enwiktionary', pin), null);
+  const records = await reviewedLanguageRecords(edition, pin);
+  assert.equal(records.length, 148);
+  assert.equal(new Set(records.map(r => r.title)).size, 87);
+  const root = fileURLToPath(new URL('../../renderer/src/frontend/testdata/manx-plain-links/', import.meta.url));
+  const members = [];
+  for (const [name,size,sha256] of [
+    ['welsh.wikblb.xz',2984,'2d3da53de557484de90d1ac65ee99b1de4c563be8e69d5483111d5fbdc937cae'],
+    ['vietnamese.wikblb',3114,'dfd5ab1337218111936d98bd38a737be2635374fe66c964940a322d6e4995446'],
+    ['aliases.wikblb',309,'6bb031ea0f2799c2a64ffdd4bc1d4a16b949d0b4eaca7ca197f54dc5529ede4c'],
+  ]) {
+    const {index} = await openPublicationIndex(root,name,{size,sha256});
+    const id = index.metadata.language ?? 'aliases';
+    const stem = index.metadata.language ? sha(id) : 'aliases';
+    members.push({...index,id,name:edition+'-20261001-'+stem+'.wikblb'});
+  }
+  const [welsh,vietnamese,aliases] = members, views = collections(members);
+  assert.equal(exact(views,{context:'Vietnamese',title:'car'}).dictionary,'Welsh');
+  const matches = members.map(index => reviewedMember(records,index)).filter(Boolean);
+  assert.equal(matches.length, 1);
+  assert.ok(matches[0].present.includes('car'));
+  assert.deepEqual(records.filter(r => r.title === 'car').map(r => r.heading).sort(), ['English','Welsh']);
+  assert.equal(reviewedMember(records,vietnamese), null);
+  assert.equal(reviewedMember(records,aliases), null);
+  const partial = reviewedRecordCoverage(records,JSON.parse(JSON.stringify(matches)),false);
+  assert.equal(partial.status,'incomplete-index');
+  assert.equal(partial.matched,12);
+  assert.equal(Object.hasOwn(partial,'missing'),false);
+  // The same title in a sibling cannot fulfill an English record. A wrong
+  // code in an otherwise identical header is a different diagnostic.
+  const cars = records.filter(r => r.title === 'car');
+  const wrongCode = reviewedMember(cars,{...welsh,metadata:{...welsh.metadata,language_code:'en'}});
+  const mismatch = reviewedRecordCoverage(cars,[wrongCode],true);
+  assert.equal(mismatch.matched,0);
+  assert.deepEqual(mismatch.missing.map(r => [r.heading,r.reason,r.observedCode]),[
+    ['Welsh','language-code','en'], ['English','missing-heading',undefined],
+  ]);
+  const welshCar = cars.filter(r => r.heading === 'Welsh');
+  assert.equal(reviewedRecordCoverage(welshCar,matches,true).status,'matched');
+  // This is the complete Welsh member, not a complete edition.
+  const expectedWelsh = records.filter(r => r.heading === 'Welsh');
+  const result = reviewedRecordCoverage(expectedWelsh,matches,true);
+  assert.ok(result.missing.every(r => r.reason === 'missing-title'));
+  assert.equal(result.status,'missing');
+  assert.equal(result.expected,18);
+  assert.deepEqual(result.missing.map(r => [r.title,r.pageId,r.revisionId]).sort(), [
+    ['blodyn',2494,12935], ['ceffyl',2587,12967], ['dŵr',2938,13010],
+    ['llaeth',2535,13111], ['llwynog',2649,13115], ['teisen',2503,13230],
+  ]);
+});
+
+test('a generation-matched native direct-headword finding survives an equal physical count', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(),'native-direct-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const selected = sha('selected generation'), sourceHash = sha('selected source');
+  const finding = {language:'English',ordinary_keys:1,distinct_destinations:2};
+  async function compare(findings, changes = {}) {
+    const report = {records:3,publication_manifest_sha256:selected,source_inventory_sha256:sourceHash,
+      status:'failed',scan_complete:true,language_destination_mismatches:findings,...changes};
+    const raw = JSON.stringify(report);
+    await writeFile(path.join(dir,'summary.json'),raw);
+    const scan = await nativeScan({sha:selected,count:'3',summary:'summary.json',summarySha:sha(raw)},
+      selected,dir,sourceHash);
+    return editionCoverage({members:1,completedMembers:1,indexFailures:0,indexed:3,decoded:3,views:[3,3]},
+      scan,[['languages/'+sha('English')+'.wikblb']]);
+  }
+  const result = await compare([finding]);
+  assert.equal(result.storedRecordsMinusNativeDestinations,0);
+  assert.equal(result.fullLayoutAtBothWidths,true);
+  assert.deepEqual(result.nativeLanguageDestinationMismatches,[finding]);
+  const stale = await compare([finding],{source_inventory_sha256:sha('previous source')});
+  assert.equal(stale.nativeComparison,'unbound-native-sources');
+  assert.equal(Object.hasOwn(stale,'nativeLanguageDestinationMismatches'),false);
+  await assert.rejects(compare([finding],{status:'passed'}),/Invalid native language destination findings/);
+  await assert.rejects(compare([{...finding,distinct_destinations:1}]),/Invalid native language destination count/);
+});

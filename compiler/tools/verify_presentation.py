@@ -579,8 +579,14 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                     require(destination_references.setdefault(reference, identity) == identity,
                             'conflicting destination reference')
                 prior_digest = destinations.get(identity)
+                require(prior_digest is None or prior_digest == digest, 'conflicting duplicate destination')
+                # A redirect can sort before its target. Only a direct lookup
+                # witnesses the source definition at its own language headword.
+                if observe_record is not None:
+                    is_witness = redirect is None if actual_kind == 'language' else prior_digest is None
+                    if is_witness:
+                        observe_record(entry)
                 if prior_digest is not None:
-                    require(prior_digest == digest, 'conflicting duplicate destination')
                     summary['duplicate_destinations'] += 1
                     result['duplicate_destinations'] += 1
                     exported = entries = entry = content = redirect = None
@@ -588,6 +594,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                 destinations[identity] = digest
                 result['records'] += 1
                 summary['unique_records'] += 1
+                if actual_kind == 'language':
+                    summary['distinct_language_destinations'] = summary.get('distinct_language_destinations', 0) + 1
                 if (actual_kind == 'language' and entry.get('sections') == [] and entry.get('alias') is None
                         and entry.get('organization') == {'lexemes': [], 'other_sections': []}
                         and all(entry.get(key) == [] for key in ('display_title', 'preamble_spans', 'references', 'media'))):
@@ -598,8 +606,6 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                             source_title=redirect['source_title'] if redirect else title, redirect=redirect,
                             path='entry', text='', categories=['empty-language-body']))
                     summary['empty_language_records'] += 1
-                if observe_record is not None:
-                    observe_record(entry)
                 if inspect_layout is not None:
                     layout_start = time.monotonic_ns()
                     layout = inspect_layout(entry)
@@ -691,12 +697,20 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
     # The catalog counts physical language records. Search additionally exposes
     # the shared main redirects in each heading, including unresolved redirects.
     mismatches = []
+    unreachable = []
     for view in result['views']:
         if view['kind'] == 'language' and not view['neutral']:
             observed = view['matches'] - view.get('alias_matches', 0)
+            # Each directly exported language key is unique and resolves to
+            # itself in this heading. Any surplus destination was reachable
+            # only by following an alias, even if the catalog counts agree.
+            resolved = view.get('distinct_language_destinations', 0)
+            if resolved != observed:
+                unreachable.append(dict(language=view['language'], ordinary_keys=observed, distinct_destinations=resolved))
             if observed != view['minimum_records']:
                 mismatches.append(dict(language=view['language'], expected=view['minimum_records'], observed=observed))
     result['language_record_count_mismatches'] = mismatches
+    result['language_destination_mismatches'] = unreachable
     # All language views consult the same main-namespace alias directory.
     # Resolution is local to each heading; the incoming edges must agree.
     variants = {}
@@ -710,7 +724,7 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
     divergent = len(variants) > 1
     if divergent:
         result['shared_redirect_edge_variants'] = list(variants.values())
-    result['status'] = 'failed' if result['issues'] or mismatches or divergent else 'passed'
+    result['status'] = 'failed' if result['issues'] or mismatches or unreachable or divergent else 'passed'
     if rows is not None:
         expected = sum(row['expanded_pages'] + row['fallback_pages'] for row in main_rows)
         if count_source_keys:
@@ -1576,7 +1590,8 @@ def run_audit(args, report_files):
         summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'error', 'records', 'empty_language_records',
                                           'search_keys_sha256', 'redirect_edges_sha256', 'shared_redirect_edge_variants',
                                           'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',
-                                          'fixed_source_count_mismatches', 'language_record_count_mismatches', 'publication_manifest_sha256',
+                                          'fixed_source_count_mismatches', 'language_record_count_mismatches', 'language_destination_mismatches',
+                                          'publication_manifest_sha256',
                                           'source_inventory_sha256', 'namespace_coverage_totals') if k in result}
         if 'issues' in result:
             summary['review_fields'] = len(result['issues'])
@@ -1599,6 +1614,8 @@ def run_audit(args, report_files):
             print('FIXED_SOURCE_COUNT_MISMATCH ' + json.dumps(mismatch, ensure_ascii=False))
         for mismatch in result.get('language_record_count_mismatches', []):
             print('LANGUAGE_RECORD_COUNT_MISMATCH ' + json.dumps(mismatch, ensure_ascii=False))
+        for mismatch in result.get('language_destination_mismatches', []):
+            print('LANGUAGE_DESTINATION_MISMATCH ' + json.dumps(mismatch, ensure_ascii=False))
         if 'source_definitions' in result:
             score = result['source_definitions']
             print(f"SOURCE_DEFINITIONS matched={score['matched']} eligible={score['eligible']} "

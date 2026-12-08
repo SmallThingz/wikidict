@@ -11,6 +11,7 @@ import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {build} from 'esbuild';
 import {decode, decodeAlias} from './blob.js';
+import {reviewedLanguageRecords, reviewedMember, reviewedRecordCoverage} from './check-edition-record-owners.mjs';
 import {openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, recordRedirectEdge, editionCoverage} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
@@ -430,7 +431,7 @@ async function sample(page, payload, filename, keyboard) {
 
 let issueCount = 0, incompleteEditions = 0;
 try {
-  const inputPaths = ['check-edition-layout.mjs','check-edition-publication.mjs','blob.js','library.js','validate.js','xz.js','package.json','pnpm-lock.yaml'];
+  const inputPaths = ['check-edition-layout.mjs','check-edition-publication.mjs','check-edition-record-owners.mjs','blob.js','library.js','validate.js','xz.js','package.json','pnpm-lock.yaml'];
   const sources = {};
   for (const file of inputPaths) sources[file] = await fileDigest(path.join(web,file));
   const binding = {version:1, ...selectionBinding, sources,
@@ -637,6 +638,9 @@ try {
     const manifest = await readPublicationManifest(root);
     const members = publicationMembers(manifest,edition,selectedStatus,completeHash);
     stat.members = members.length;
+    const sourceHash = selectedSourceHash(edition);
+    const reviewed = await reviewedLanguageRecords(edition, sourceHash);
+    if (reviewed) stat.reviewedMembers ??= [];
     const scan = scans.get(edition);
     if (scan.nativeSearchKeysSha256 || scan.nativeRedirectEdgesSha256) stat.searchKeyIndexes ??= {ordinary:[],redirects:{}};
     if (scan.nativeRedirectEdgesSha256) stat.redirectEdges ??= {};
@@ -671,6 +675,10 @@ try {
         } else {
           stat.indexed += index.rows.length;
           stat.byKind[kind] = (stat.byKind[kind] || 0) + index.rows.length;
+          if (reviewed && member.startsWith('languages/')) {
+            const evidence = reviewedMember(reviewed, index);
+            if (evidence) stat.reviewedMembers.push(evidence);
+          }
           if (stat.searchKeyIndexes) recordIndexSearchKeys(stat.searchKeyIndexes,index);
         }
         let batch = [], batchBytes = 0, checkpoint = firstOrdinal;
@@ -798,12 +806,19 @@ try {
       }
     }
     if (process.exitCode === 75) break;
-    const sourceHash = selectedSourceHash(edition);
     Object.assign(stat, await verifyPublicationEvidence(root, edition, selectedStatus, completeHash, sourceHash));
     if (sourceHash !== undefined) stat.sourceInventorySha256 = sourceHash;
     Object.assign(stat, editionCoverage(stat, scan, members));
+    if (reviewed) {
+      stat.reviewedLanguageRecords = reviewedRecordCoverage(reviewed, stat.reviewedMembers, stat.enumerated);
+      delete stat.reviewedMembers;
+      if (stat.reviewedLanguageRecords.status === 'missing')
+        await issue({completeHash}, {missingReviewedLanguageRecords:stat.reviewedLanguageRecords.missing});
+    }
     delete stat.searchKeyIndexes;
     delete stat.redirectEdges;
+    if (stat.nativeLanguageDestinationMismatches?.length)
+      await issue({completeHash},{nativeLanguageDestinations:stat.nativeLanguageDestinationMismatches});
     const edgeMismatch = ['different','incomplete-web-decode','unselectable-redirect-kind','unselectable-native-member'].includes(stat.nativeRedirectEdgeComparison);
     if (edgeMismatch) await issue({completeHash},{nativeRedirectEdges:stat.nativeRedirectEdgeComparison});
     const keyMismatch = ['different','unselectable-redirect-kind','unselectable-native-member'].includes(stat.nativeSearchKeyComparison);
@@ -813,7 +828,8 @@ try {
     if (stat.namespaceAliasMismatches?.length)
       await issue({completeHash}, {namespaceAliasCounts:stat.namespaceAliasMismatches});
     if (!(stat.fullLayoutAtBothWidths || stat.emptyCatalog) || stat.categories.missingHeading ||
-        stat.namespaceRecordMismatches?.length || stat.namespaceAliasMismatches?.length || keyMismatch || edgeMismatch) ++incompleteEditions;
+        stat.namespaceRecordMismatches?.length || stat.namespaceAliasMismatches?.length || stat.reviewedLanguageRecords?.status === 'missing' ||
+        stat.nativeLanguageDestinationMismatches?.length || keyMismatch || edgeMismatch) ++incompleteEditions;
     stat.elapsedSeconds = priorSeconds+(performance.now()-started)/1000;
     await summary.writeFile(JSON.stringify(stat)+'\n'); await summary.sync(); await failures.sync();
     await commit(editionIndex+1,0,null,null);

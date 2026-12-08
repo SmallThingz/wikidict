@@ -1511,6 +1511,55 @@ class PresentationDiagnosticTests(unittest.TestCase):
 
 
 class RedirectAuditTests(unittest.TestCase):
+    def test_alias_destination_needs_a_direct_headword_in_its_own_language(self):
+        # Exercise a defective Reader boundary: one heading can export a target
+        # via a redirect but omits its direct key, while its sibling lists it.
+        # Catalog counts still agree with every ordinary search page.
+        with Fixture() as f:
+            for heading in ('English', 'Welsh'):
+                car = f.entry('car', 'gleashtan', language=heading)
+                edge = dict(source_title='Auto', target_title='car', fragment='', followed=True)
+                alias = dict(car, redirect=edge)
+                direct = [car] if heading == 'Welsh' else [f.entry('cat', 'animal', language=heading)]
+                f.language(heading, direct, {'Auto':alias})
+
+            witnessed = []
+            result = audit.scan(f.root, f.query, observe_record=lambda e: witnessed.append((e['language'], e['title'])))
+            self.assertEqual(result['language_record_count_mismatches'], [])
+            self.assertEqual(result['language_destination_mismatches'],
+                             [dict(language='English', ordinary_keys=1, distinct_destinations=2)])
+            self.assertEqual(result['status'], 'failed')
+            self.assertEqual(witnessed, [('English', 'cat'), ('Welsh', 'car')])
+
+    def test_direct_language_witness_after_alias_survives_a_checkpoint(self):
+        with Fixture() as f, tempfile.TemporaryDirectory() as temp:
+            target = f.entry('car', 'gleashtan', language='Welsh')
+            aliases = {name:dict(target, redirect=dict(source_title=name, target_title='car', fragment='', followed=True))
+                       for name in ('Auto', 'z')}
+            f.language('Welsh', [target], aliases)
+            f.page_size = 1
+            path = Path(temp) / 'progress.db'
+            seen = []
+            def observe(entry):
+                seen.append((entry['title'], entry.get('redirect')))
+
+            def interrupted(operation, *parts):
+                if operation == 'search' and parts[parts.index('--offset') + 1] == '1':
+                    raise RuntimeError('stop after first alias')
+                return f.query(operation, *parts)
+            with ExitStack() as resources:
+                checkpoint = audit.AuditCheckpoint(resources, path, {'case':'direct headword'})
+                with self.assertRaisesRegex(RuntimeError, 'stop after first alias'):
+                    audit.scan(f.root, interrupted, checkpoint=checkpoint, checkpoint_guard=lambda: None, observe_record=observe)
+            self.assertEqual(seen, [])
+            with ExitStack() as resources:
+                checkpoint = audit.AuditCheckpoint(resources, path, {'case':'direct headword'})
+                result = audit.scan(f.root, f.query, checkpoint=checkpoint, checkpoint_guard=lambda: None, observe_record=observe)
+            self.assertEqual(seen, [('car', None)])
+            self.assertEqual((result['records'], result['duplicate_destinations']), (1, 2))
+            self.assertEqual(result['language_destination_mismatches'], [])
+            self.assertEqual(result['status'], 'passed')
+
     def test_followed_export_must_display_its_direct_target_even_if_the_target_is_an_alias(self):
         with Fixture() as f:
             start = dict(source_title='Loop A', target_title='Loop B', fragment='First', followed=True)
