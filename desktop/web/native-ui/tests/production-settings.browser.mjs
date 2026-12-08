@@ -6,6 +6,7 @@ import {join, resolve} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {chromium} from 'playwright';
 import {admitPackages} from './package-inputs.mjs';
+import {dockAppearance} from './dock-appearance.browser-case.mjs';
 
 // Exercise already-built packages, without substituting app, bindings, or worker.
 const packages = Object.fromEntries(['stock', 'native'].map(mode => {
@@ -545,6 +546,7 @@ try {
   browser = await chromium.launch({executablePath, headless: true, args: ['--no-sandbox']});
   const scopedMode = process.env.WIKIDICT_SETTINGS_MODE;
   if (scopedMode) assert.ok(packages[scopedMode], 'Invalid Settings browser mode');
+  let stockDock;
   for (const mode of scopedMode ? [scopedMode] : ['stock', 'native']) {
     run = {mode, requests: [], errors: []};
     // New incognito profile per mode; never use or migrate a real user's storage.
@@ -576,7 +578,13 @@ try {
       const page = await context.newPage();
       page.setDefaultTimeout(7000);
       page.on('pageerror', error => run.errors.push(error.stack ?? error.message));
-      await exercise(page, await context.newCDPSession(page), origin, run);
+      const cdp = await context.newCDPSession(page);
+      await exercise(page, cdp, origin, run);
+      if (!scopedMode) {
+        const appearance = await dockAppearance(page, cdp);
+        if (mode === 'stock') stockDock = appearance;
+        else assert.deepEqual(appearance, stockDock, 'Navigation dock pixels differ from stock');
+      }
       assert.deepEqual(run.errors, []);
       console.log(mode + ' packaged Settings controls, app effects, and durable reload passed');
     } finally { await context.close(); }

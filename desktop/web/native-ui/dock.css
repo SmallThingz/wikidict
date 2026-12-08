@@ -1,6 +1,37 @@
-/* The retained WebDom frame lays out its buttons in the available inline width. */
-#dock[data-native-dock]{display:block;padding-inline:0}
-#dock[data-native-dock] button{font-size:1rem;padding:0;min-width:0}
-#dock[data-native-dock] button:focus-visible{outline-offset:-3px}
+/* Use the stock dock grid for the retained WebDom buttons. Their action IDs
+   and text remain on the mounted elements for keyboard and accessible names. */
+#dock[data-native-dock] {
+  container: navigation-dock / inline-size;
+  /* Leave five 48px targets when the mounted dock is at its minimum width. */
+  padding-inline: clamp(0px, calc(50% - 120px), 8px);
+}
+#dock[data-native-dock] > div { display: contents !important; }
+#dock[data-native-dock] button {
+  position: static !important;
+  width: auto !important;
+  height: auto !important;
+  max-width: 100% !important;
+  min-width: min(58px, 100%) !important;
+  margin: 0 auto !important;
+}
+/* Five stock buttons need 290px. The last can use the 8px end gutter. */
+@container navigation-dock (min-width: 282px) {
+  #dock[data-native-dock] button { min-width: 58px !important; }
+}
+@supports (content: "x" / "") {
+  #dock[data-native-dock] button { font-size: 0; }
+  #dock[data-native-dock] button::before {
+    content: var(--dock-icon) / "";
+    font-size: 1.65rem;
+  }
+  #dock [data-native-ui-action="1"] { --dock-icon: "♧"; }
+  #dock [data-native-ui-action="2"] { --dock-icon: "↶"; }
+  #dock [data-native-ui-action="3"] { --dock-icon: "⌕"; }
+  #dock [data-native-ui-action="4"] { --dock-icon: "◇"; }
+  #dock [data-native-ui-action="5"] { --dock-icon: "⚙"; }
+}
+@supports not (content: "x" / "") {
+  #dock[data-native-dock] button { font-size: 1rem; padding-inline: 0; }
+}
 #dock-status{position:fixed;bottom:0;left:50%;transform:translateX(-50%);z-index:6;width:min(100%,850px);min-height:68px;padding:12px;margin:0;text-align:center;background:var(--surface)}
 #dock[data-native-dock=ready]+#dock-status{display:none}
