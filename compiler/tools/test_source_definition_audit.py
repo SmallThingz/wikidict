@@ -143,6 +143,18 @@ class SourceDefinitionTests(unittest.TestCase):
                                  for code in codes)
             self.assertNotIn(label, localized_language_codes(raw + directives.encode()))
 
+    def test_registry_owners_and_trails_use_literal_lf_records(self):
+        for separator in ('\u2028', '\u0085'):
+            with self.subTest(separator=separator):
+                owner = 'Pol' + separator + 'Other'
+                raw = ('# wikidict-language-registry-v2\n# mediawiki\n'
+                       'pl\t' + owner + '\n# comment' + separator + '# link-trail-ranges\t0058\n').encode()
+                self.assertEqual(localized_language_codes(raw), {owner: 'pl'})
+                self.assertIsNone(registry_link_trail(raw))
+                rule = registry_link_trail(raw + b'# link-trail-ranges\t0061-007A\n')
+                self.assertIsNotNone(rule.fullmatch('az'))
+                self.assertIsNone(rule.fullmatch('X'))
+
     def test_localized_name_requires_one_owner_across_registry_sections(self):
         header = '# wikidict-language-registry-v2\n# mediawiki\n'
         raw = header + 'aa\tOne\taa\nfr\tfrançais\tFrench\n# iso-639-3\nzz\tTwo\tOne\n'

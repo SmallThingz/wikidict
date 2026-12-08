@@ -24,7 +24,7 @@ LABELED_URL = re.compile(r'\[(' + BARE_URL.pattern + r') ([^\[\]{}<>|&#=\n]+)\]'
 def registry_link_trail(raw):
     """Read the same scalar, sequence and lookahead rules as the build-time tokenizer."""
     fields = {}
-    for row in raw.decode('utf-8').splitlines():
+    for row in raw.decode('utf-8').split('\n'):
         if row.startswith('# link-trail-'):
             key, separator, value = row[len('# link-trail-'):].partition('\t')
             if not separator or key not in ('ranges', 'sequences', 'not-double') or key in fields:
@@ -342,7 +342,7 @@ def definitions(text, title, headings, trail_rule=None, *, case_sensitive_titles
 
 def localized_language_codes(raw):
     """Use unambiguous MediaWiki names, registered capitals and explicitly trusted headings."""
-    lines = raw.decode('utf-8').splitlines()
+    lines = raw.decode('utf-8').split('\n')
     if not lines or lines[0] != '# wikidict-language-registry-v2' or '# mediawiki' not in lines:
         raise ValueError('Expected a v2 language registry with MediaWiki names')
     # Each spelling needs only its sole owner, or None once two codes claim it.
