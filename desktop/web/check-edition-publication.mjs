@@ -631,6 +631,13 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
       if (pageCounts.dispositions)
         scan.nativeXmlRedirectBounds = sourceRedirectBounds(pageCounts.dispositions,redirects,'selected XML dumps');
     }
+    if (Object.hasOwn(census,'matched_redirect_edges')) {
+      const count = census.matched_redirect_edges;
+      assert.ok(scan.nativeXmlPageIdsIndexSha256 && Object.hasOwn(census,'redirect_rows') &&
+        Number.isSafeInteger(count) && count === Object.values(census.redirect_rows).reduce((a,b)=>a+b,0),
+        'Native XML redirect edges not matched to the sealed producer index');
+      scan.nativeXmlIndexedRedirectEdges = count;
+    }
     if (Object.hasOwn(census,'source_availability')) {
       const counts = census.source_availability;
       assert.ok(counts && typeof counts === 'object' && !Array.isArray(counts) && Object.entries(counts).every(([ns,pair]) =>

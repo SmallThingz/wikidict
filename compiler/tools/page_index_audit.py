@@ -57,13 +57,15 @@ class PageIdMembership:
     """Transient exact (page ID, namespace) membership for a paired XML audit.
 
     Only occupied 1024-ID bands cost memory; one dense namespace needs one
-    bit per ID. No retained titles, index copy, or on-disk XML join.
+    bit per ID. Only redirect rows retain their literal title and target,
+    released as their XML pages arrive. No index copy or on-disk XML join.
     """
     def __init__(self):
         self.bands = {}
+        self.redirects = {}
         self.index_sha256 = None
 
-    def add(self, page_id, ns):
+    def add(self, page_id, ns, redirect=None):
         if not page_id:
             raise ValueError('Invalid zero page ID in producer index')
         band = page_id >> 10
@@ -75,6 +77,8 @@ class PageIdMembership:
         if mask & bit:
             raise ValueError(f'Duplicate producer page ID {page_id}')
         owners[ns] = mask | bit
+        if redirect is not None:
+            self.redirects[page_id] = redirect
 
     def seal(self, index_sha256):
         # IDs are wiki-wide, not namespace-local. Check disjointness once per
@@ -88,13 +92,17 @@ class PageIdMembership:
                 used |= mask
         self.index_sha256 = index_sha256
 
-    def take(self, page_id, ns):
+    def take(self, page_id, ns, redirect=None):
         band = page_id >> 10
         owners = self.bands.get(band)
         mask = owners.get(ns, 0) if owners else 0
         bit = 1 << (page_id & 1023)
         if not mask & bit:
             raise ValueError(f'XML page ID {page_id} in namespace {ns} absent or already consumed in producer index')
+        if self.redirects.get(page_id) != redirect:
+            raise ValueError(f'XML redirect differs from producer index at page ID {page_id} in namespace {ns}')
+        if redirect is not None:
+            del self.redirects[page_id]
         if mask != bit:
             owners[ns] = mask ^ bit
         else:
@@ -147,7 +155,7 @@ def producer_census(path, coverage, *, page_ids=None):
                 index_uint(fields.pop(0), 32, ordinal)
             _, _, page_id, _, ns = page_fields(fields, ordinal)
             if page_ids is not None:
-                page_ids.add(page_id, ns)
+                page_ids.add(page_id, ns, (fields[2], fields[3]) if fields[3] else None)
             rows[ns] = rows.get(ns, 0) + 1
             if fields[3]:
                 redirects[ns] = redirects.get(ns, 0) + 1
