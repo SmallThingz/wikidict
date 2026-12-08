@@ -2398,3 +2398,42 @@ test('Italian selected member lookup matches the entire retained native FFI entr
   assert.deepEqual(web,{...expected(native),presentation_version:'DPRa',source_title:'cediglia',
     source_edition:null,navigation_context:name});
 });
+
+test('the full Manx Welsh source-marker cohort cannot be satisfied by the retained 64-title member', async t => {
+  const {reviewedLanguageRecords,reviewedMember,reviewedRecordCoverage,nativeOwnerReviewIssue}=await import('./check-edition-record-owners.mjs');
+  const data=(await import('../../compiler/tools/reviewed_source_page_counts.json',{with:{type:'json'}})).default;
+  const pin='e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0', review=data[pin];
+  const records=await reviewedLanguageRecords('gvwiktionary',pin,{includeSourceCohort:true});
+  const welsh=records.filter(r=>r.heading==='Welsh');
+  assert.equal(records.length,210);
+  assert.equal(welsh.length,73);
+  const dir=fileURLToPath(new URL('../../renderer/src/frontend/testdata/manx-plain-links/',import.meta.url));
+  const {index}=await openPublicationIndex(dir,'welsh.wikblb.xz',
+    {size:2984,sha256:'2d3da53de557484de90d1ac65ee99b1de4c563be8e69d5483111d5fbdc937cae'});
+  const coverage=reviewedRecordCoverage(welsh,[reviewedMember(welsh,index)],true);
+  assert.equal(coverage.matched,64);
+  assert.deepEqual(coverage.missing.map(r=>r.title).sort(),['barf','bitw','blodyn','ceffyl','dŵr','llaeth','llwynog','pili-pala','teisen']);
+  assert.ok(coverage.missing.every(r=>r.reason==='missing-title' && r.code==='cy'));
+  assert.equal(welsh.find(r=>r.title==='barf').soleOwner,undefined);
+  const tmp=await mkdtemp(path.join(tmpdir(),'welsh-source-scope-'));
+  t.after(()=>rm(tmp,{recursive:true,force:true}));
+  const selected=await manxSelection(new URL('../../compiler/tools/testdata/',import.meta.url));
+  const metadata=JSON.stringify({edition:selected.edition,date:selected.date,status:'empty',blobs:0,
+    build_inputs:{files:selected.inputs},publication_files:{}});
+  await writeFile(path.join(tmp,'complete.json'),metadata);
+  await verifyPublicationEvidence(tmp,selected.edition,'empty',sha(metadata),pin); // source binding only
+  const seal=sha('selected generation');
+  async function compare(n,cohort) {
+    const report={scan_complete:true,status:'passed',publication_manifest_sha256:seal,source_inventory_sha256:pin,
+      records:n,reviewed_language_records:{expected:n,matched:n,page_index_sha256:review.page_index_sha256,
+      cases_sha256:review.language_cases_sha256,single_owner_cases:review.single_owner_cases,unexpected_owner_count:0,
+      source_marker_cohort:cohort}};
+    const raw=JSON.stringify(report);await writeFile(path.join(tmp,'native.json'),raw);
+    return (await nativeScan({sha:seal,count:String(n),summary:'native.json',summarySha:sha(raw)},seal,tmp,pin)).nativeReviewedLanguageRecords;
+  }
+  const old=await compare(155,undefined);
+  assert.equal(nativeOwnerReviewIssue(records,old).additionalRecordsNotReviewed,55);
+  assert.equal(nativeOwnerReviewIssue(records,await compare(210,review.source_marker_cohort)),null);
+  await assert.rejects(compare(155,review.source_marker_cohort),/reviewed language record coverage/);
+  await assert.rejects(compare(210,{...review.source_marker_cohort,page_ids:review.source_marker_cohort.page_ids.slice(1)}),/review differs/);
+});

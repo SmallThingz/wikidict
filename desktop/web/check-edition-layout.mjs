@@ -551,7 +551,7 @@ try {
     stat.members = members.length;
     const sourceHash = selectedSourceHash(edition);
     const mainSources = new Map();
-    const reviewed = await reviewedLanguageRecords(edition, sourceHash, {mainSources});
+    const reviewed = await reviewedLanguageRecords(edition, sourceHash, {mainSources,includeSourceCohort:true});
     if (reviewed) stat.reviewedMembers ??= [];
     const scan = scans.get(edition);
     const nativeReview = scan.nativeReviewedLanguageRecords;

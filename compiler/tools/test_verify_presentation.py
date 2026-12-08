@@ -2922,6 +2922,40 @@ class RedirectAuditTests(unittest.TestCase):
                     with self.assertRaisesRegex(audit.ScanError, 'redirect destination'):
                         audit.scan(f.root,f.query,main_sources=sources)
 
+    def test_source_marker_cohort_adds_exact_welsh_records_without_claiming_sole_owners(self):
+        pub = audit.edition_publication
+        review = json.loads(pub.REVIEWED_SOURCE_PAGE_COUNTS.read_bytes())['e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0']
+        old = pub.reviewed_language_records(review)
+        sole = {}
+        full = pub.reviewed_language_records(review, sole_owners=sole, include_source_cohort=True)
+        self.assertEqual((len(old['Welsh']),len(full['Welsh']),sum(map(len,full.values()))),(18,73,210))
+        self.assertEqual(full['Welsh']['pili-pala'],('cy',2486,13177))
+        self.assertEqual(full['Welsh']['barf'],('cy',2142,12921))
+        self.assertNotIn('barf',sole)  # English on the same page is legitimate.
+        # Drive the maintained scan with controlled views: the same spelling in
+        # English cannot fill the Welsh requirement. No native process is run.
+        required = {'Welsh':{t:full['Welsh'][t] for t in ('barf','pili-pala')}}
+        with Fixture() as f:
+            f.language('Welsh',[dict(f.entry('barf','faasaag',language='Welsh'),language_code='cy')],{})
+            f.language('English',[dict(f.entry('pili-pala','other language',language='English'),language_code='en')],{})
+            result = audit.scan(f.root,f.query,reviewed_records=required)
+            self.assertEqual(result['status'],'failed')
+            self.assertEqual(result['reviewed_language_records'],dict(expected=2,matched=1,missing=[
+                dict(heading='Welsh',title='pili-pala',code='cy',page_id=2486,revision_id=13177,reason='missing-title')]))
+        import download_wiktionaries as discovery
+        jobs = json.loads(gzip.decompress((Path(__file__).with_name('testdata')/'gv-current-figure/dumpstatus.json.gz').read_bytes()))['jobs']
+        rows = [['gvwiktionary','20261001',name,info['size'],info['sha1']] for j in discovery.JOBS for name,info in jobs[j]['files'].items()]
+        pin = 'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0'
+        manifest = dict(edition='gvwiktionary',date='20261001',build_inputs=dict(files=rows))
+        self.assertEqual(pub.verify_source_inventory(manifest,pin),review)
+        wrong = dict(review,source_marker_cohort=dict(review['source_marker_cohort'],xml_sha1='0'*40))
+        with mock.patch.object(pub,'reviewed_page_index',return_value=wrong), self.assertRaisesRegex(ValueError,'differs from selected XML'):
+            pub.verify_source_inventory(manifest,pin)
+        cohort = review['source_marker_cohort']
+        for ids in ([2486,2486],[False],[2486,0],[10**9],[17]):  # 17 is a real template, not a main article
+            with self.subTest(ids=ids), self.assertRaisesRegex(ValueError,'source marker cohort'):
+                pub.reviewed_language_records(dict(review,source_marker_cohort=dict(cohort,page_ids=ids)),include_source_cohort=True)
+
     def test_reviewed_manx_owners_demand_the_direct_key_and_code_after_resume(self):
         publication = audit.edition_publication
         reviews = json.loads(publication.REVIEWED_SOURCE_PAGE_COUNTS.read_bytes())

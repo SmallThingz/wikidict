@@ -65,6 +65,11 @@ function verifySourceInventory(manifest, expected) {
   if (review) {
     assert.ok(review.edition === manifest.edition && review.date === manifest.date,
       'Reviewed page index belongs to a different source generation');
+    if (review.source_marker_cohort) {
+      const current = manifest.edition+'-'+manifest.date+'-pages-meta-current.xml.bz2';
+      assert.ok(rows.some(row=>row[2]===current && row[4]===review.source_marker_cohort.xml_sha1),
+        'Reviewed source marker cohort differs from selected XML');
+    }
     if (Object.hasOwn(manifest,'input_pages'))
       assert.equal(manifest.input_pages,Object.values(review.namespace_rows).reduce((sum,n)=>sum+n,0),
         'Publication input pages differ from reviewed source index');
@@ -787,11 +792,15 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     const includeSingleOwner = Object.hasOwn(report.reviewed_language_records,'single_owner_cases');
     if (includeSingleOwner) assert.deepEqual(report.reviewed_language_records.single_owner_cases,
       review.single_owner_cases,'Native language record review differs from selected source');
-    const records = await reviewedLanguageRecords(review.edition,sourceHash,{includeSingleOwner});
+    const includeSourceCohort = Object.hasOwn(report.reviewed_language_records,'source_marker_cohort');
+    if (includeSourceCohort) assert.deepEqual(report.reviewed_language_records.source_marker_cohort,
+      review.source_marker_cohort,'Native language record review differs from selected source');
+    const records = await reviewedLanguageRecords(review.edition,sourceHash,{includeSingleOwner,includeSourceCohort});
     assert.ok(expected === records.length && expected > 0 && Number.isSafeInteger(matched) &&
       matched >= 0 && matched <= expected && matched <= report.records && (matched === expected || report.status === 'failed'),
       'Invalid native reviewed language record coverage');
     scan.nativeReviewedLanguageRecords = {expected,matched};
+    if (includeSourceCohort) scan.nativeReviewedLanguageRecords.sourceMarkerCohort = review.source_marker_cohort;
     if (includeSingleOwner) scan.nativeReviewedLanguageRecords.singleOwnerCases = review.single_owner_cases;
     const owners = report.reviewed_language_records;
     if (Object.hasOwn(owners,'unexpected_owner_count')) {

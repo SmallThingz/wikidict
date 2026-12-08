@@ -102,7 +102,12 @@ def verify_source_inventory(manifest, expected):
     if _inventory_digest(rows) != expected:
         raise ValueError('Publication source inventory differs from discovery')
     selected_page_ranges(names)
-    return reviewed_page_index(manifest, expected)
+    review = reviewed_page_index(manifest, expected)
+    if review and (cohort := review.get('source_marker_cohort')):
+        current = f"{manifest['edition']}-{manifest['date']}-pages-meta-current.xml.bz2"
+        if not any(name == current and sha1 == cohort['xml_sha1'] for _, _, name, _, sha1 in rows):
+            raise ValueError('Reviewed source marker cohort differs from selected XML')
+    return review
 
 
 def reviewed_page_index(manifest, inventory_digest=None):
@@ -163,7 +168,7 @@ def verify_fallback_sources(review, pending):
             match_fallback_index(stream, pending, 'reviewed source')
 
 
-def reviewed_language_records(review, *, sole_owners=None, main_sources=None):
+def reviewed_language_records(review, *, sole_owners=None, main_sources=None, include_source_cohort=False):
     """Named owners in the reviewed compiler cases for this exact source."""
     if not review or 'language_cases' not in review:
         return None
@@ -206,6 +211,23 @@ def reviewed_language_records(review, *, sole_owners=None, main_sources=None):
                     # These complete source cases have exactly one compiled
                     # language owner (not merely one reviewed sense).
                     sole_owners[title] = heading
+    # A complete, separately reviewed source-marker cohort supplies positive
+    # owner requirements only. A page may also belong to another language.
+    if include_source_cohort and (cohort := review.get('source_marker_cohort')):
+        ids = cohort['page_ids']
+        if not ids or any(type(n) is not int or n <= 0 for n in ids) or ids != sorted(set(ids)):
+            raise ValueError('Invalid source marker cohort IDs')
+        pending = set(ids)
+        titles = records.setdefault(cohort['heading'], {})
+        for title, row in pages.items():
+            page_id = int(row[4])
+            if page_id in pending:
+                item = (cohort['code'],page_id,int(row[5]))
+                if titles.setdefault(title,item) != item:
+                    raise ValueError(f'Contradictory source marker cohort at {title!r}')
+                pending.remove(page_id)
+        if pending:
+            raise ValueError(f'Missing main source marker cohort page ID {min(pending)}')
     return records
 
 

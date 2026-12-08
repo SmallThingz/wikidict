@@ -31,7 +31,7 @@ export async function verifyFallbackSources(review, pending) {
 }
 
 // The verified discovery digest includes the edition and date in every row.
-export async function reviewedLanguageRecords(edition, sourceHash, {includeSingleOwner=true,mainSources}={}) {
+export async function reviewedLanguageRecords(edition, sourceHash, {includeSingleOwner=true,includeSourceCohort=false,mainSources}={}) {
   if (edition !== review.edition || sourceHash !== sourceInventory) return null;
   const groups = [review];
   if (includeSingleOwner && review.single_owner_cases) groups.push(review.single_owner_cases);
@@ -64,6 +64,19 @@ export async function reviewedLanguageRecords(edition, sourceHash, {includeSingl
         records.push({title, heading, code, pageId:Number(page[4]), revisionId:Number(page[5]), ...(group !== review && {soleOwner:true})});
       }
     }
+  }
+  if (includeSourceCohort && review.source_marker_cohort) {
+    const {page_ids:ids,heading,code}=review.source_marker_cohort;
+    assert.ok(ids.length && ids.every((id,i)=>Number.isSafeInteger(id) && id>0 && (!i || id>ids[i-1])), 'Invalid source marker cohort IDs');
+    const pending=new Set(ids), known=new Map(records.filter(r=>r.heading===heading).map(r=>[r.title,r]));
+    for (const [title,row] of pages) {
+      const pageId=Number(row[4]);
+      if (!pending.delete(pageId)) continue;
+      const revisionId=Number(row[5]), old=known.get(title);
+      if (old) assert.ok(old.code===code && old.pageId===pageId && old.revisionId===revisionId, 'Contradictory source marker cohort');
+      else records.push({title,heading,code,pageId,revisionId});
+    }
+    assert.equal(pending.size,0,'Missing main source marker cohort page');
   }
   return records;
 }
