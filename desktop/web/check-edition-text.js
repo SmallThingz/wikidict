@@ -120,9 +120,9 @@ export function* unnamedLinksForInspection(main) {
   yield* candidates(main);
 }
 
-// A global set of strings cannot distinguish two source sections that contain
-// the same definition. Compare uncomplicated literal senses in their actual
-// expanded disclosure; do not infer text from ruby, media, or styled boxes.
+// A matching substring elsewhere in the article is not a rendered numbered
+// sense. Check uncomplicated literals within the corresponding expanded fold;
+// do not infer text from ruby, media, styled boxes or nested list items.
 const literalFields = new Set(['kind','text','target','trail','bold','italic','role']);
 function literalSense(block) {
   if (block.kind !== 'definition' || block.list_path !== '#' || block.style || block.table ||
@@ -138,29 +138,29 @@ function literalSense(block) {
   return normalizeVisibleText(text);
 }
 
-function checkRepeatedDefinitionOwners(entry, main, problems) {
-  const sections = (entry.sections || []).filter(s => s.anchor && s.blocks.some(b => b.kind === 'definition'));
-  if (sections.length < 2) return;
-  const owners = new Map(), needed = new Map();
-  for (const section of sections) for (const block of section.blocks) {
-    const text = literalSense(block);
-    if (!text) continue;
-    let counts = owners.get(text);
-    if (!counts) owners.set(text, counts = new Map());
-    counts.set(section.anchor,(counts.get(section.anchor) ?? 0)+1);
-  }
-  for (const [text,counts] of owners) if (counts.size > 1) for (const [id,count] of counts) {
-    if (!needed.has(id)) needed.set(id,new Map());
-    needed.get(id).set(text,count);
+function checkDefinitionOwners(entry, main, problems) {
+  const owners = new Map(), shared = new Set();
+  const needed = [];
+  for (const section of entry.sections || []) {
+    if (!section.anchor) continue;
+    const expected = new Map();
+    for (const block of section.blocks) {
+      const text = literalSense(block);
+      if (!text) continue;
+      expected.set(text, (expected.get(text) ?? 0) + 1);
+      if (!owners.has(text)) owners.set(text,section.anchor);
+      else if (owners.get(text) !== section.anchor) shared.add(text);
+    }
+    if (expected.size) needed.push([section.anchor,expected]);
   }
   for (const [id,expected] of needed) {
     const fold = main.ownerDocument.getElementById(id), visible = new Map();
-    if (main.contains(fold) && fold.tagName === 'DETAILS') for (const body of fold.querySelectorAll('.definition > .body')) {
+    if (main.contains(fold) && fold.tagName === 'DETAILS') for (const body of fold.querySelectorAll(':scope > .compiled-sense-list > li > .definition > .body')) {
       if (body.closest('details') !== fold || !body.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) continue;
       const text = normalizeVisibleText(body.innerText);
       if (!expected.has(text)) continue;
       // innerText can retain a zero-size run alongside a visible word.
-      // Check the actual text boxes only for potential duplicate witnesses.
+      // Only count a matching body when its text actually occupies space.
       const walk = main.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT);
       const range = main.ownerDocument.createRange();
       let drawn = '', node;
@@ -175,9 +175,10 @@ function checkRepeatedDefinitionOwners(entry, main, problems) {
     for (const [text,count] of expected) {
       const seen = visible.get(text) ?? 0;
       if (seen >= count) continue;
-      problems.missingRepeatedSectionSenses = (problems.missingRepeatedSectionSenses ?? 0)+1;
-      if (problems.missingRepeatedSectionSenses <= 4)
-        (problems.missingRepeatedDefinitionExamples ??= []).push({section:id,text:text.slice(0,120),expected:count,visible:seen});
+      const key = shared.has(text) ? 'missingRepeatedSectionSenses' : 'missingSectionSenses';
+      const examples = shared.has(text) ? 'missingRepeatedDefinitionExamples' : 'missingDefinitionExamples';
+      problems[key] = (problems[key] ?? 0) + 1;
+      if (problems[key] <= 4) (problems[examples] ??= []).push({section:id,text:text.slice(0,120),expected:count,visible:seen});
     }
   }
 }
@@ -218,6 +219,6 @@ export function entryTextProblems(entry, renderedText, bodyNodes, alternateText 
   if (missing) problems.missingTextCandidates = missing;
   if (bodyNodes === 0 && !texts.some((text, index) => index > 0 && text) && expectedBodyTextFragments(entry).size)
     problems.emptyVisibleBody = true;
-  if (main) checkRepeatedDefinitionOwners(entry, main, problems);
+  if (main) checkDefinitionOwners(entry, main, problems);
   return problems;
 }
