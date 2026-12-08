@@ -168,7 +168,7 @@ def verify_namespace_inputs(report, totals, manifest):
             raise ValueError('Site metadata coverage authority differs')
 
 
-def verify_namespace_dispositions(root, manifest):
+def verify_namespace_dispositions(root, manifest, *, verify_execution_review=False):
     if 'namespace_coverage_totals' not in manifest and 'namespace_coverage_report' not in manifest:
         return None
     name = 'namespace-coverage.json'
@@ -176,7 +176,11 @@ def verify_namespace_dispositions(root, manifest):
     if manifest.get('namespace_coverage_report') != name or not isinstance(entry, dict):
         raise ValueError('Missing publication namespace coverage')
     report = read_sealed_report(root / name, entry, MAX_NAMESPACE_COVERAGE_BYTES)
-    return validate_namespace_dispositions(report, manifest)
+    totals = validate_namespace_dispositions(report, manifest)
+    if verify_execution_review:
+        import reviewed_nonlexical
+        reviewed_nonlexical.check_publication(root, coverage=report, complete=manifest)
+    return totals
 
 
 def validate_namespace_dispositions(report, manifest):
