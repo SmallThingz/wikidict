@@ -12,6 +12,14 @@ HEADERS = {b'# dict-page-index-v2\tmultistream-bz2', b'# dict-page-index-v3\tmul
 MAX_LINE_BYTES = 1024 * 1024  # Same limit, including LF, as the compiler shard index.
 
 
+def stream_declaration(comment, offset):
+    if not comment.startswith(b'# dict-page-index-'):
+        return False
+    if offset or comment not in HEADERS:
+        raise ValueError('Unexpected producer page index header')
+    return True
+
+
 def index_uint(raw, bits, ordinal):
     # Native page coordinates and identities are unsigned. Do not let an
     # unsampled or non-main row escape validation when building the census.
@@ -408,14 +416,13 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                 raise ValueError('Producer page index exceeds sealed size or row limit')
             digest.update(line)
             raw = line.removesuffix(b'\n')
-            if consumed == 0:
-                streamed = raw in HEADERS
-                if streamed and extent_owners is not None:
-                    raise ValueError('Stream-relative page index cannot attest to complete raw XML coordinates')
+            offset_in_index = consumed
             consumed += len(line)
             if not raw or raw.startswith(b'#'):
-                if raw.startswith(b'# dict-page-index-') and not (consumed == len(line) and streamed):
-                    raise ValueError('Unexpected producer page index header')
+                if stream_declaration(raw, offset_in_index):
+                    streamed = True
+                    if extent_owners is not None:
+                        raise ValueError('Stream-relative page index cannot attest to complete raw XML coordinates')
                 continue
             if ordinal == expected:
                 raise ValueError('Producer page index exceeds sealed row count')
