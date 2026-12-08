@@ -660,6 +660,14 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
         Object.entries(census.redirect_rows).every(([ns,n]) =>
           n - (overlap[ns] ?? 0) <= rows[ns] - (census.rows_without_source[ns] ?? 0)), 'Invalid producer redirect availability');
     }
+    if (Object.hasOwn(census,'reviewed_exclusions')) {
+      const proof = census.reviewed_exclusions, selected = pageCounts.reviewedExclusions;
+      assert.ok(census.namespaces_checked && selected && proof && Number.isSafeInteger(proof.pages) && proof.pages > 0 &&
+        proof.pages <= (rows[0] ?? 0) - (census.rows_without_source[0] ?? 0) && proof.pages === selected.pages &&
+        validDigest(proof.review_sha256) && proof.review_sha256 === selected.review_sha256,
+        'Native producer exclusion evidence differs from publication');
+      scan.nativeProducerReviewedExclusions = proof.pages;
+    }
     if (Object.hasOwn(census,'fallback_pages')) {
       const proof = census.fallback_pages, selected = pageCounts.fallbackPages;
       const unavailable = Object.values(census.rows_without_source).reduce((a,b)=>a+b,0);

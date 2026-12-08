@@ -915,6 +915,70 @@ class PublicationPageCoverageTests(unittest.TestCase):
                 index.write_bytes(bad)
                 check(problem.decode(),body=bad)
 
+    def test_sealed_index_binds_nonlexical_exclusion_before_reader(self):
+        from reviewed_nonlexical import NAME, SCHEMA
+        # Real Serbian producer row and decoded source. The one-page selection
+        # and nonlexical decision here are controls, not a compiled edition.
+        source = Path(__file__).with_name('testdata') / 'sr-current-events'
+        row = (source/'page.index-row.tsv').read_bytes()
+        self.assertEqual(hashlib.sha256(row).hexdigest(), '25513c65c5ec5ed324f525298bb17d125778156c68857a74439476412a74150d')
+        title = 'Тренутни догађаји'
+        original = dict(namespace=0, page_id=3536, revision_id=676116, title=title,
+                        decoded_source_sha256=audit.file_sha256(source/'page.wikitext'))
+        with tempfile.TemporaryDirectory() as temp, Fixture() as fixture:
+            base, root = Path(temp), fixture.root
+            index, out = base/'index', base/'report'
+            def check(changed=None, *, raw=row, problem=None):
+                index.write_bytes(b'# dict-page-index-v3\tmultistream-zstd\n'+raw+b'\n')
+                pin = audit.file_sha256(index)
+                chosen = dict(original, **(changed or {}))
+                def put(name, value):
+                    p = root/name
+                    p.write_text(json.dumps(value))
+                    return dict(size=p.stat().st_size, sha256=audit.file_sha256(p))
+                files = {NAME:put(NAME, dict(schema=SCHEMA,wiki='srwiktionary',date='20261001',rows=[chosen],
+                    dump_sha256='a'*64,page_index_sha256=pin,namespace_registry_sha256='b'*64,source_review_sha256='c'*64))}
+                seal = files[NAME]['sha256']
+                counts = dict(input_rows=1,compile_only_rows=0,source_unavailable_rows=0,site_metadata_rows=0,
+                              reviewed_nonlexical_rows=1,dispatched_rows=0,expanded_pages=0,fallback_pages=0,duplicate_rows=0)
+                ns = 'namespace-coverage.json'
+                files[ns] = put(ns,dict(version=2,registry_sha256='b'*64,reviewed_nonlexical_sha256=seal,
+                    reviewed_nonlexical_page_ids=[chosen['page_id']],namespaces=[dict(counts,id=0,name='',kind='language')]))
+                files['page-coverage.json'] = put('page-coverage.json',dict(version=1,start_page=0,requested_limit=None,index_byte_offset=0,
+                    pages_seen=1,expected_input_pages=1,page_index_sha256=pin,page_index_identity=dict(device_major=0,device_minor=0,
+                    inode=1,size=index.stat().st_size,mtime_ns=1)))
+                catalog = root/'languages.tsv'
+                catalog.write_bytes(b'heading\n')
+                files[catalog.name] = dict(size=catalog.stat().st_size,sha256=audit.file_sha256(catalog))
+                put('complete.json',dict(edition='srwiktionary',date='20261001',status='empty',blobs=0,input_pages=1,
+                    namespace_coverage_report=ns,namespace_coverage_totals=counts,publication_files=files,build_inputs=dict(
+                    files=[['srwiktionary','20261001','control.xml',1,'a'*40]],
+                    reviewed_nonlexical_source_review_sha256='c'*64,reviewed_nonlexical_sha256=seal)))
+                args = ['audit','--root',str(root),'--binary',audit.__file__,'--report',str(out),
+                        '--publication-sha256',audit.file_sha256(root/'complete.json'),'--producer-page-index',str(index)]
+                with mock.patch('sys.argv',args), mock.patch('sys.stdout',new_callable=io.StringIO), mock.patch.object(audit,'cli_query',
+                        side_effect=lambda _exe,_root,*parts:fixture.query(*parts)) as reader:
+                    code = audit.main()
+                    result = json.loads(out.read_bytes())
+                    if problem:
+                        self.assertEqual(code,2,result)
+                        self.assertIn(problem,result['error'])
+                        reader.assert_not_called()
+                    else:
+                        self.assertEqual(code,0,result)
+                        self.assertEqual(result['producer_page_index']['reviewed_exclusions'],dict(pages=1,review_sha256=seal))
+                        self.assertNotIn('source_xml_reviewed_exclusions',result)
+            for change in [dict(revision_id=676117),dict(title=title+' '),dict(page_id=3537)]:
+                check(change,problem='Reviewed exclusion identity differs')
+            check(dict(page_id=3537,title=title+' '),problem='Reviewed exclusion absent')
+            fields=row.split(b'\t')
+            fields[-3]=b'10'
+            check(raw=b'\t'.join(fields),problem='Reviewed exclusion identity differs')
+            fields[-3:]=[b'0',b'0',b'0']
+            fields[2]=b'0'
+            check(raw=b'\t'.join(fields),problem='Reviewed exclusion identity differs')
+            check()
+
     def test_reviewed_exclusions_must_match_the_selected_xml_source_before_browsing(self):
         from source_definition_audit import SourceDefinitions
         from reviewed_nonlexical import NAME, SCHEMA

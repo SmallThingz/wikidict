@@ -1691,7 +1691,7 @@ def run_audit(args, report_files):
         dispositions = None
         fallback_titles = None
         source_review = None
-        producer_index = producer_ids = None
+        producer_index = producer_ids = validated_coverage = None
         index_path = getattr(args, 'producer_page_index', None)
         verify_publication = bool(args.checkpoint or bound_publication)
         if verify_publication:
@@ -1726,8 +1726,13 @@ def run_audit(args, report_files):
                         if pending:
                             # The XML must witness each title independently of the index.
                             pending = {ns: titles.copy() for ns, titles in pending.items()}
+                    validated_coverage = scan_coverage(args.root)
+                    exclusions = validated_coverage[1]
                     producer_index = page_index_audit.producer_census(
-                        index_path, coverage, page_ids=producer_ids, fallback_titles=pending)
+                        index_path, coverage, page_ids=producer_ids, fallback_titles=pending, reviewed_exclusions=exclusions)
+                    if exclusions:
+                        producer_index['reviewed_exclusions'] = dict(pages=len(exclusions),
+                            review_sha256=publication['publication_files'][nonlexical.NAME]['sha256'])
                     if namespace_report is not None:
                         edition_publication.verify_reviewed_namespaces(namespace_report, producer_index, 'sealed producer page index')
                     if source_review is not None:
@@ -1831,7 +1836,8 @@ def run_audit(args, report_files):
                     checkpoint.put('qt_runtime', layout_profile)
             review = None
             xml_pages = None
-            validated_coverage = scan_coverage(args.root)
+            if validated_coverage is None:
+                validated_coverage = scan_coverage(args.root)
             if args.definition_dump:
                 from source_definition_audit import SourceDefinitions
                 exclusions = None

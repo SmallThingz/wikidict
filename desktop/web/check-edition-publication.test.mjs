@@ -2392,6 +2392,35 @@ test('Manx fallback page identity must belong to the selected dated source, even
   }
 });
 
+test('Web binds producer exclusion identities to stored main pages, independently of XML', async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),'producer-exclusions-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const seal=sha('generation'), index=sha('index'), proof={pages:1,review_sha256:sha('sealed exclusion')};
+  const rows={0:2,10:5};
+  async function compare(field, selected=proof, namespaces=true) {
+    const census={input_pages:7,page_index_sha256:index,namespaces_checked:namespaces,
+      namespace_rows:rows,redirect_rows:{},rows_without_source:{0:1},reviewed_exclusions:field};
+    const bytes=JSON.stringify({status:'passed',scan_complete:true,records:0,publication_manifest_sha256:seal,producer_page_index:census});
+    await writeFile(path.join(root,'reader.json'),bytes);
+    return nativeScan({sha:seal,count:'0',summary:'reader.json',summarySha:sha(bytes)},seal,root,undefined,undefined,
+      {inputPages:7,producerIndexSha256:index,namespaceRows:namespaces?rows:undefined,reviewedExclusions:selected});
+  }
+  const selected=await compare(proof);
+  assert.equal(selected.nativeProducerReviewedExclusions,1);
+  assert.equal(selected.nativeXmlStoredExclusions,undefined);
+  assert.equal((await compare(undefined)).nativeProducerReviewedExclusions,undefined);
+  for(const invalid of [0,2,-1,0.5,true]) {
+    const bad={...proof,pages:invalid};
+    await assert.rejects(compare(bad,bad),/Native producer exclusion evidence differs/);
+  }
+  for(const other of [null,{...proof,review_sha256:sha('other review')},{...proof,pages:2}])
+    await assert.rejects(compare(proof,other),/Native producer exclusion evidence differs/);
+  const bad={...proof,review_sha256:'not a digest'};
+  await assert.rejects(compare(bad,bad),/Native producer exclusion evidence differs/);
+  await assert.rejects(compare(null),/Native producer exclusion evidence differs/);
+  await assert.rejects(compare(proof,proof,false),/Native producer exclusion evidence differs/);
+});
+
 test('Web binds native producer fallback titles to the selected report and source-present population',async t=>{
   const root=await mkdtemp(path.join(tmpdir(),'index-fallback-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
