@@ -276,11 +276,34 @@ function drawnBodyText(body, firstOnly = false, hardBreaks = false) {
 
 // Bind the section to the only mounted entry language. Duplicate anchors are ambiguous.
 function sourceSection(main, section) {
-  const labels=main.querySelectorAll(':scope > .entry-language, :scope > .compiled-table-flow > .entry-language');
+  const labels=main.querySelectorAll(':scope > .entry-language, :scope > :is(.compiled-table-flow,wikidict-clipped-article) > .entry-language, :scope > wikidict-clipped-article > .compiled-table-flow > .entry-language');
   const label=labels.length===1 ? labels[0] : null, owner=label ? drawnBodyText(label) : null;
   const ids=label ? label.parentElement.querySelectorAll('#'+CSS.escape(section)) : [];
   const details=ids.length===1 && ids[0].tagName==='DETAILS' ? ids[0] : null;
   return {owner,details};
+}
+
+// Only an actual navigation to the heading (not a link or paragraph further
+// down the same section) can witness an authored whole-section destination.
+export function observeSourceHeadingFragment(main, section, fragment, reveal) {
+  const {owner,details}=sourceSection(main,section);
+  const summary=details?.querySelector(':scope > summary');
+  if (!summary) return {owner,label:null,reached:false,focused:false,visible:false};
+  const doc=main.ownerDocument, win=doc.defaultView, previous=doc.activeElement;
+  const x=win.scrollX, y=win.scrollY, open=details.open;
+  try {
+    const reached=reveal(main,fragment), active=doc.activeElement, box=summary.getBoundingClientRect();
+    return {owner,label:drawnBodyText(summary),reached,focused:reached && details.open &&
+      (active===details || active===summary),visible:box.width>0 && box.height>0 &&
+      box.top>=-1 && box.bottom<=win.innerHeight+1 && box.right>0 && box.left<win.innerWidth};
+  } finally {
+    details.open=open;
+    if(doc.activeElement!==previous){
+      if(previous===doc.body)doc.activeElement.blur();
+      else previous?.focus({preventScroll:true});
+    }
+    win.scrollTo({left:x,top:y,behavior:'instant'});
+  }
 }
 
 export function observeSourceLookup(main, section, target, tableCell) {

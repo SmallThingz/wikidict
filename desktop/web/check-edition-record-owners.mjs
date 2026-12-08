@@ -360,3 +360,23 @@ export async function verifySourceLookup(page,entry,witness) {
   assert.deepEqual(actions,[[target]],'Source lookup keyboard destination differs');
   return {owner:seen.owner,name:seen.name,target:actions[0][0]};
 }
+
+// The scroll-review selection supplies independently observed source spelling,
+// rather than deriving the requested fragment from the decoded heading.
+export async function verifySourceHeadingFragment(page,entry,witness) {
+  const {heading,code,section,label,fragment}=witness ?? {};
+  assert.ok([heading,section,label,fragment].every(s=>typeof s==='string' && s.trim()) &&
+    typeof code==='string','Invalid source heading fragment');
+  assert.ok(entry.kind==='language' && entry.language===heading && entry.language_code===code,
+    'Source heading fragment belongs to a different language member');
+  const seen=await page.evaluate(({title,display_title,section,fragment})=>{
+    const main=document.querySelector('main');
+    if(!Product.hasRenderedHeading(main,{title,display_title},true)) throw Error('Rendered fragment article title differs');
+    return Product.observeSourceHeadingFragment(main,section,fragment,Product.revealFragment);
+  },{title:entry.title,display_title:entry.display_title,section,fragment});
+  assert.equal(seen.owner,heading,'Rendered fragment language differs');
+  assert.equal(normalizeVisibleText(seen.label ?? ''),normalizeVisibleText(label),'Rendered fragment heading differs');
+  assert.ok(seen.reached,'Missing or ambiguous source fragment: '+fragment);
+  assert.ok(seen.focused && seen.visible,'Source fragment did not focus the visible heading: '+fragment);
+  return seen;
+}
