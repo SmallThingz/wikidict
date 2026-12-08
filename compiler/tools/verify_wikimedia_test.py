@@ -841,10 +841,12 @@ class VerifyWikimediaTest(unittest.TestCase):
         self.assertEqual(selected[1], targets[r'x\ty'])
         self.assertEqual((selected[1]['ordinal'], selected[1]['index_offset'], selected[1]['offset'],
                           selected[1]['length']), (1, len(legacy), 3, 7))
-        for size in (b'0', b'18446744073709551615'):
-            index.write_bytes(prefix + proof + size)
+        # Full-width counts are valid only with a sufficiently large XML extent.
+        maximum = b'18446744073709551615'
+        for extent, size in ((b'7', b'0'), (maximum, maximum)):
+            index.write_bytes(b'0\t' + extent + b'\t' + prefix.split(b'\t', 2)[2] + proof + size)
             self.assertEqual(select_pages(index, 1, 42, [])[3], 1)
-        for invalid in (proof, proof + b'+1', proof + b'01', proof + b'18446744073709551616',
+        for invalid in (proof, proof + b'+1', proof + b'01', proof + maximum, proof + b'18446744073709551616',
                         b'\twrong\t1', proof + b'1\textra', b'\t3'):
             with self.subTest(suffix=invalid):
                 index.write_bytes(legacy + prefix + invalid)

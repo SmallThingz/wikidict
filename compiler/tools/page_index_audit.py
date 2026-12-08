@@ -43,14 +43,18 @@ def page_fields(fields, ordinal, dump_size=None):
         if (proof != b'mw-export-0.11-single-main-wikitext-v1'
                 or fields[8] != b'wikitext' or fields[10] != b'1'
                 or len(size) > 20 or not size.isdigit()
-                or (len(size) > 1 and size.startswith(b'0')) or int(size) >= 1 << 64
-                or (size != b'0' and length == 0)):
+                or (len(size) > 1 and size.startswith(b'0'))):
             raise ValueError(f'Invalid revision size proof at ordinal {ordinal}')
-        # These are in-stream extent bytes even for compressed inputs. If
-        # no XML decode is needed, the stored UTF-8 must have exactly that
-        # length. Escaped rows still need an independent decoded-size check.
-        if fields[11] == b'0' and length != int(size):
+        # Even for compressed inputs this extent is in-stream XML, not the
+        # compressed member. Standard XML character/entity references cannot
+        # grow in UTF-8 on decode. In-range escaped sizes still need XML proof.
+        size = int(size)
+        if size >= 1 << 64 or (size and not length):
+            raise ValueError(f'Invalid revision size proof at ordinal {ordinal}')
+        if fields[11] == b'0' and length != size:
             raise ValueError(f'Inconsistent literal revision size at ordinal {ordinal}')
+        if size > length:
+            raise ValueError(f'Proved revision size exceeds source extent at ordinal {ordinal}')
     # These fields are mandatory even on unsampled rows. Filtering
     # first can silently remove a damaged entry from the population.
     if (not fields[2] or not fields[6] or not fields[8]

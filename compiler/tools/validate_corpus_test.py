@@ -212,6 +212,37 @@ class CorpusPublicationTest(unittest.TestCase):
                         spawn.assert_not_called()
                     self.assertFalse(args.output.exists())
 
+    def test_impossible_escaped_revision_size_is_rejected_before_encoding(self):
+        from page_index_audit import selected_index_census
+        source = Path(__file__).with_name('testdata')/'ru-current5573/source-anchor-page-index.tsv'
+        raw = source.read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), '697587d8f5c84d854e14fdb599741daf5c01b2b7e900adeda2ecf106effc5a3c')
+        row = next(r.split(b'\t') for r in raw.splitlines() if b'\t'+'か'.encode()+b'\t' in r)
+        self.assertEqual((row[2], row[12], row[-1]), (b'2185', b'1', b'2175'))
+        # Offset and length refer to XML *inside* a multistream member, not
+        # bytes on disk. In all three layouts the same proof cannot grow in XML decoding.
+        for header in (b'', b'# dict-page-index-v2\tmultistream-bz2\n', raw.splitlines(keepends=True)[0]):
+            fields = row if header else row[1:]
+            with self.subTest(header=header), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                index, dump = root/'page-index.tsv', root/'dump'
+                with dump.open('wb') as f:
+                    f.truncate(1 if header else int(row[1])+int(row[2]))
+                def claim(size):
+                    index.write_bytes(header + b'\t'.join([*fields[:-1], size]) + b'\n')
+                claim(row[-1])
+                self.assertEqual(selected_index_census(index, dump_size=dump.stat().st_size)['input_pages'], 1)
+                for size in (b'2186', b'18446744073709551615'):
+                    with self.subTest(size=size), tempfile.TemporaryDirectory(dir=root) as run:
+                        claim(size)
+                        args = argparse.Namespace(builder='builder', verifier='verifier', dump=dump,
+                            expander_root=root, output=Path(run)/'edition', report=Path(run)/'report', workers=1)
+                        with patch('validate_corpus.subprocess.run', side_effect=AssertionError('encoder reached')) as spawn:
+                            with self.assertRaisesRegex(ValueError, 'revision size.*ordinal 0'):
+                                validate(args)
+                            spawn.assert_not_called()
+                        self.assertFalse(args.output.exists())
+
     def test_empty_source_is_not_absent_and_nonempty_extent_cannot_be_withheld_before_encoding(self):
         from page_index_audit import selected_index_census
         original=Path(__file__).with_name('testdata')/'gv-regional-proper-nouns/dated-page-index.tsv'
