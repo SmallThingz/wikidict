@@ -262,7 +262,7 @@ class PresentationDiagnosticTests(unittest.TestCase):
     def test_qt_layout_refusal_counts_distinct_destinations_and_survives_resume(self):
         with Fixture() as fixture, ExitStack() as resources:
             entries = [fixture.entry(title, 'definition', language='Fazyij') for title in ('Chongzuo', 'football')]
-            alias = dict(entries[0], redirect=dict(source_title='redirect', target_title='Chongzuo', followed=True))
+            alias = dict(entries[0], redirect=dict(source_title='redirect', target_title='Chongzuo', fragment='', followed=True))
             fixture.language('Fazyij', entries, aliases={'redirect': alias})
             checkpoint = audit.AuditCheckpoint(resources, fixture.root / 'audit.sqlite', {})
             observed = []
@@ -324,12 +324,12 @@ class PresentationDiagnosticTests(unittest.TestCase):
                 (f.root / 'aliases.wikblb').touch()
                 for owner,count in zip(('L1','L2'),observed):
                     target = f.entry('abandon','word',language=owner)
-                    aliases = {title:dict(target,redirect=dict(source_title=title,target_title='abandon',followed=True))
+                    aliases = {title:dict(target,redirect=dict(source_title=title,target_title='abandon',fragment='', followed=True))
                                for title in ('Abandon','ABANDON')[:count]}
                     f.language(owner,[target],aliases)
                 dest = f.entry('Appendix:Word','word',kind='supplemental')
                 redirect = f.entry('Appendix:Old','word',kind='alias')
-                redirect['redirect'] = dict(source_title='Appendix:Old',target_title='missing',followed=False)
+                redirect['redirect'] = dict(source_title='Appendix:Old',target_title='missing',fragment='', followed=False)
                 f.feature('supplemental',[dest,redirect])
                 result = audit.scan(f.root,f.query)
                 self.assertFalse(result['main_title_count_mismatch'])
@@ -347,7 +347,7 @@ class PresentationDiagnosticTests(unittest.TestCase):
                         ordinary = [shared]
                         if owner == 'L1':
                             ordinary.append(f.entry('only', 'second definition', language=owner))
-                        alias = dict(shared, redirect=dict(source_title='old', target_title='shared', followed=True))
+                        alias = dict(shared, redirect=dict(source_title='old', target_title='shared', fragment='', followed=True))
                         f.language(owner, ordinary, aliases={'old':alias})
                     if coverage:
                         row = dict(id=0, kind='language', expanded_pages=2, fallback_pages=1, alias_pages=1)
@@ -398,7 +398,7 @@ class PresentationDiagnosticTests(unittest.TestCase):
                     for owner in ('L1', 'L2'):
                         target = f.entry('旅路', 'path', language=owner)
                         entry = f.entry('たびぢ', 'historical spelling', language=owner)
-                        alias = dict(target, redirect=dict(source_title='たびじ', target_title='旅路', followed=True))
+                        alias = dict(target, redirect=dict(source_title='たびじ', target_title='旅路', fragment='', followed=True))
                         f.language(owner, [target,entry], aliases={} if missing else {'たびじ':alias})
                     f.page_size = 1
                     checkpoint = None
@@ -433,7 +433,7 @@ class PresentationDiagnosticTests(unittest.TestCase):
         for kind in ('language','supplemental'):
             with self.subTest(kind=kind), Fixture() as f:
                 entry = f.entry('redirect', 'word', kind='alias')
-                entry['redirect'] = dict(source_title='redirect', followed=False)
+                entry['redirect'] = dict(source_title='redirect', target_title='missing', fragment='', followed=False)
                 if kind == 'language':
                     f.neutral([entry])
                 else:
@@ -468,7 +468,7 @@ class PresentationDiagnosticTests(unittest.TestCase):
                 entries.append(dict(blank, title=field, **{field: [dict(text='visible')]}))
             entries.append(dict(blank, title='lexeme', organization={'lexemes': ['lexical'], 'other_sections': []}))
             entries.append(f.entry('legacy', '', language='polski'))
-            alias = dict(first, redirect=dict(source_title='alias', target_title='czytać', followed=True))
+            alias = dict(first, redirect=dict(source_title='alias', target_title='czytać', fragment='', followed=True))
             f.language('polski', entries, aliases={'alias': alias})
             report = audit.scan(f.root, f.query)
             self.assertEqual(report['status'], 'failed')
@@ -839,7 +839,7 @@ class PresentationDiagnosticTests(unittest.TestCase):
     def test_neutral_main_alias_only_root(self):
         with Fixture() as f:
             entry = f.entry('only redirect', 'literal __NOEDITSECTION__', kind='alias')
-            entry['redirect'] = dict(source_title='only redirect', followed=False)
+            entry['redirect'] = dict(source_title='only redirect', target_title='missing', fragment='', followed=False)
             f.neutral([entry])
             result = audit.scan(f.root, f.query)
             self.assertTrue(result['views'][0]['neutral'])
@@ -851,7 +851,7 @@ class PresentationDiagnosticTests(unittest.TestCase):
     def test_neutral_without_producer_coverage_uses_native_stats(self):
         with Fixture() as f:
             entry = f.entry('redirect', 'plain', kind='alias')
-            entry['redirect'] = dict(source_title='redirect', followed=False)
+            entry['redirect'] = dict(source_title='redirect', target_title='missing', fragment='', followed=False)
             f.neutral([entry])
             (f.root / 'namespace-coverage.json').unlink()
             result = audit.scan(f.root, f.query)
@@ -872,7 +872,7 @@ class PresentationDiagnosticTests(unittest.TestCase):
     def test_feature_alias_only_does_not_invent_neutral_owner(self):
         with Fixture() as f:
             entry = f.entry('redirect', 'plain', kind='alias')
-            entry['redirect'] = dict(source_title='redirect', followed=False)
+            entry['redirect'] = dict(source_title='redirect', target_title='missing', fragment='', followed=False)
             f.feature('supplemental', [entry])
             f.alias_inventory([dict(id=100, kind='supplemental', alias_pages=1)])
             result = audit.scan(f.root, f.query)
@@ -895,7 +895,7 @@ class PresentationDiagnosticTests(unittest.TestCase):
     def test_cross_kind_follow_keeps_actual_owner(self):
         with Fixture() as f:
             target = f.entry('Appendix:T', 'Lua error', kind='supplemental')
-            alias = dict(target, redirect=dict(source_title='entry alias', followed=True))
+            alias = dict(target, redirect=dict(source_title='entry alias', target_title='Appendix:T', fragment='', followed=True))
             f.language('English', [], aliases={'entry alias': alias})
             f.feature('supplemental', [target])
             result = audit.scan(f.root, f.query)
@@ -935,7 +935,7 @@ class PresentationDiagnosticTests(unittest.TestCase):
                     (f.root / 'namespace-coverage.json').write_text(json.dumps(dict(version=1, namespaces=rows)))
                     (f.root / 'aliases.wikblb').touch()
                     word = f.entry('Appendix:Word', 'word', kind='supplemental')
-                    redirect = dict(word, redirect=dict(source_title='Old:Word', target_title=word['title'], followed=True))
+                    redirect = dict(word, redirect=dict(source_title='Old:Word', target_title=word['title'], fragment='', followed=True))
                     words = [word] if shift else [word, f.entry('Appendix:Second', 'two', kind='supplemental')]
                     f.feature('supplemental', words)
                     f.tables['supplemental', None]['Old:Word'] = redirect
@@ -983,7 +983,7 @@ class PresentationDiagnosticTests(unittest.TestCase):
         with Fixture() as f:
             target = f.entry('z', 'plain', language='English')
             alias = dict(target, preamble_spans=[dict(kind='text', text='different')],
-                         redirect=dict(source_title='a', followed=True))
+                         redirect=dict(source_title='a', target_title='z', fragment='', followed=True))
             f.language('English', [target], aliases={'a': alias})
             with self.assertRaisesRegex(audit.ScanError, 'conflicting duplicate'):
                 audit.scan(f.root, f.query)
@@ -1137,7 +1137,7 @@ class PresentationDiagnosticTests(unittest.TestCase):
         source = ' \ufeffcontrol e\u0301 '
         with Fixture() as f:
             target = f.entry('destination', 'plain', language='Model owner')
-            alias = dict(target, redirect=dict(source_title=source, target_title='destination', followed=True))
+            alias = dict(target, redirect=dict(source_title=source, target_title='destination', fragment='', followed=True))
             f.language('Model owner', [target], aliases={source: alias})
             queries = []
             def query(*parts):
@@ -1510,6 +1510,61 @@ class PresentationDiagnosticTests(unittest.TestCase):
                 self.assertFalse(result['semantic_acceptance'])
 
 
+class RedirectAuditTests(unittest.TestCase):
+    def test_followed_export_must_display_its_direct_target_even_if_the_target_is_an_alias(self):
+        with Fixture() as f:
+            start = dict(source_title='Loop A', target_title='Loop B', fragment='First', followed=True)
+            following = dict(xml_target='cat', target_title='cat', fragment='Next')
+            record = dict(f.entry('Loop B', 'next redirect', kind='alias'), redirect=start, alias=following)
+            f.language('English', [], {'Loop A':record})
+            self.assertEqual(audit.scan(f.root, f.query)['status'], 'passed')
+            for change in [dict(title='cat'), dict(redirect=dict(start, followed=False)),
+                           dict(redirect=dict(start, followed=1)), dict(redirect=dict(start, fragment=None)),
+                           dict(redirect=dict(start, fragment='é' * 128))]:
+                f.tables['language','English']['Loop A'] = dict(record, **change)
+                with self.subTest(change=change), self.assertRaisesRegex(audit.ScanError, 'redirect'):
+                    audit.scan(f.root, f.query)
+
+    def test_redirect_destinations_survive_disk_resume_and_detect_equal_key_substitution(self):
+        # Read only these two source pages, independently of the DAL1 decoder.
+        index = Path(__file__).parent / 'testdata/gv-regional-proper-nouns/dated-page-index.tsv'
+        expected = 'e5e66fae508a86b63fb15cf3f6d2b7406e82afb6fb5317ce354b5149eb262f7f'
+        self.assertEqual(audit.file_sha256(index), 'fe90eb7d04e2d2f2f0caaead9c595ccf5e56eb74915ba43de3dfd2d6a6d4a540')
+        with Fixture() as f:
+            entries = []
+            for line in index.read_text(encoding='utf-8').splitlines():
+                _, _, source, target, page, revision, *_ = line.split('\t')
+                if (page, revision) in [('2373', '5718'), ('2468', '6022')]:
+                    entries.append(dict(f.entry(source, 'redirect', kind='alias'), redirect=dict(
+                        source_title=source, target_title=target, fragment='', followed=False)))
+            self.assertEqual(len(entries), 2)
+            f.neutral(entries)
+            f.page_size = 1
+            offsets = []
+            def query(command, *args):
+                if command == 'search':
+                    offsets.append(int(args[args.index('--offset') + 1]))
+                    if offsets == [0, 1]:
+                        raise InterruptedError('committed first redirect')
+                return f.query(command, *args)
+            for reopen in (False, True):
+                with ExitStack() as resources:
+                    checkpoint = audit.AuditCheckpoint(resources, f.root / 'scan.db', {'test':'redirect-edges'})
+                    if reopen:
+                        result = audit.scan(f.root, query, checkpoint=checkpoint, checkpoint_guard=lambda:None)
+                    else:
+                        with self.assertRaises(InterruptedError):
+                            audit.scan(f.root, query, checkpoint=checkpoint, checkpoint_guard=lambda:None)
+            self.assertEqual(offsets, [0, 1, 1])
+            self.assertEqual(result['redirect_edges_sha256'], expected)
+            for field, value in [('target_title', 'an TSicil'), ('fragment', 'First section')]:
+                edge = entries[0]['redirect']
+                with self.subTest(field=field), mock.patch.dict(edge, {field:value}):
+                    changed = audit.scan(f.root, f.query)
+                    self.assertEqual(changed['search_keys_sha256'], result['search_keys_sha256'])
+                    self.assertNotEqual(changed['redirect_edges_sha256'], expected)
+
+
 class ResumeAuditTests(unittest.TestCase):
     def test_search_key_fingerprint_survives_resume_and_detects_equal_count_substitution(self):
         # Keys from desktop/tests/generate_fixture.zig. The CLI responses are
@@ -1518,13 +1573,13 @@ class ResumeAuditTests(unittest.TestCase):
         with Fixture() as f:
             titles = ['cat', 'dog', *(f'page{i:03}' for i in range(1, 181))]
             definitions = [f.entry(title, 'word', language='English') for title in titles]
-            redirects = {key:dict(definitions[0], redirect=dict(source_title=key, target_title='cat', followed=True))
+            redirects = {key:dict(definitions[0], redirect=dict(source_title=key, target_title='cat', fragment='', followed=True))
                          for key in ('Cats', 'History of cat', 'Loop A', 'Loop B', 'Missing')}
             f.language('English', definitions, redirects)
             supplement = [f.entry(key, 'word', kind='supplemental') for key in ('Annexe:école', 'Appendix:école')]
             f.feature('supplemental', supplement)
             f.tables['supplemental', None]['Annexe:École'] = dict(supplement[0],
-                redirect=dict(source_title='Annexe:École', target_title='Annexe:école', followed=True))
+                redirect=dict(source_title='Annexe:École', target_title='Annexe:école', fragment='', followed=True))
             f.page_size = 9
             offsets = []
             def query(cmd, *args):
@@ -1557,7 +1612,7 @@ class ResumeAuditTests(unittest.TestCase):
                 # UTF-16 sort and UTF-8 sort put these headings in opposite orders.
                 for owner, title in zip(('\U00010000','\uf900'), ('k','c') if swap else ('c','k')):
                     entry = f.entry(title, 'word', language=owner)
-                    aliases = {key:dict(entry,redirect=dict(source_title=key,target_title=title,followed=True))
+                    aliases = {key:dict(entry,redirect=dict(source_title=key,target_title=title,fragment='', followed=True))
                                for key in ('A','a')}
                     f.language(owner,[entry],aliases)
                 result = audit.scan(f.root,f.query)

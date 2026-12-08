@@ -11,7 +11,7 @@ import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {build} from 'esbuild';
 import {decode, decodeAlias} from './blob.js';
-import {openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, editionCoverage} from './check-edition-publication.mjs';
+import {openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, recordRedirectEdge, editionCoverage} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(web, '../..');
@@ -637,7 +637,9 @@ try {
     const manifest = await readPublicationManifest(root);
     const members = publicationMembers(manifest,edition,selectedStatus,completeHash);
     stat.members = members.length;
-    if (scans.get(edition)?.nativeSearchKeysSha256) stat.searchKeyIndexes ??= {ordinary:[],redirects:{}};
+    const scan = scans.get(edition);
+    if (scan.nativeSearchKeysSha256 || scan.nativeRedirectEdgesSha256) stat.searchKeyIndexes ??= {ordinary:[],redirects:{}};
+    if (scan.nativeRedirectEdgesSha256) stat.redirectEdges ??= {};
     const screens = widths.map((_,i) => new Set(previous?.screens?.[i]));
     stat.layout ??= widths.map(width => ({width, bodyTextNodes:0, visibleLinks:0, tableCells:0, emptyBodyViews:0}));
     const priorSeconds=stat.elapsedSeconds ?? 0;
@@ -760,7 +762,10 @@ try {
             const readStarted=performance.now();
             const payload = await source.read(row.offset,row.length);
             const alias = index.metadata.kind === 'alias' ? decodeAlias(payload, row.raw_key ?? row.title) : null;
-            if (alias) countAliasSource(stat.decodedAliasSources, alias.alias.source_namespace, alias.alias.source_kind);
+            if (alias) {
+              countAliasSource(stat.decodedAliasSources, alias.alias.source_namespace, alias.alias.source_kind);
+              if (stat.redirectEdges) recordRedirectEdge(stat.redirectEdges, alias.alias);
+            }
             const entry = alias ? alias.entry : decode(payload, {...index.metadata, title:row.title});
             // A raw alias presentation and its destination have distinct stored bodies.
             entry.source_edition = edition;
@@ -796,8 +801,11 @@ try {
     const sourceHash = selectedSourceHash(edition);
     Object.assign(stat, await verifyPublicationEvidence(root, edition, selectedStatus, completeHash, sourceHash));
     if (sourceHash !== undefined) stat.sourceInventorySha256 = sourceHash;
-    Object.assign(stat, editionCoverage(stat, scans.get(edition), members));
+    Object.assign(stat, editionCoverage(stat, scan, members));
     delete stat.searchKeyIndexes;
+    delete stat.redirectEdges;
+    const edgeMismatch = ['different','incomplete-web-decode','unselectable-redirect-kind','unselectable-native-member'].includes(stat.nativeRedirectEdgeComparison);
+    if (edgeMismatch) await issue({completeHash},{nativeRedirectEdges:stat.nativeRedirectEdgeComparison});
     const keyMismatch = ['different','unselectable-redirect-kind','unselectable-native-member'].includes(stat.nativeSearchKeyComparison);
     if (keyMismatch) await issue({completeHash},{nativeSearchKeys:stat.nativeSearchKeyComparison});
     if (stat.namespaceRecordMismatches?.length)
@@ -805,7 +813,7 @@ try {
     if (stat.namespaceAliasMismatches?.length)
       await issue({completeHash}, {namespaceAliasCounts:stat.namespaceAliasMismatches});
     if (!(stat.fullLayoutAtBothWidths || stat.emptyCatalog) || stat.categories.missingHeading ||
-        stat.namespaceRecordMismatches?.length || stat.namespaceAliasMismatches?.length || keyMismatch) ++incompleteEditions;
+        stat.namespaceRecordMismatches?.length || stat.namespaceAliasMismatches?.length || keyMismatch || edgeMismatch) ++incompleteEditions;
     stat.elapsedSeconds = priorSeconds+(performance.now()-started)/1000;
     await summary.writeFile(JSON.stringify(stat)+'\n'); await summary.sync(); await failures.sync();
     await commit(editionIndex+1,0,null,null);

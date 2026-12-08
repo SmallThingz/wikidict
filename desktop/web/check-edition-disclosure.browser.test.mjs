@@ -7,7 +7,7 @@ import {gunzipSync,zstdDecompressSync} from 'node:zlib';
 import {chromium} from 'playwright';
 import {openPublicationIndex} from './check-edition-publication.mjs';
 import {collections, exact, readEntry, search} from './library.js';
-import {decode} from './blob.js';
+import {decode,decodeAlias} from './blob.js';
 
 async function readerPage(t) {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || '/opt/brave-bin/brave', headless:true});
@@ -765,4 +765,59 @@ test('expanded German and Swedish articles preserve signed layout and accessible
         names, title);
     }
   }
+});
+
+
+test('every Afrikaans redirect in the retained sidecar renders its literal destination and keyboard action', async t => {
+  const root = fileURLToPath(new URL('../../android/app/src/androidTest/assets/', import.meta.url));
+  const {source,index} = await openPublicationIndex(root,'af-aliases.wikblb.xz', {size:3100,
+    sha256:'06f33dd2749511ea03cac4efe3814590cfbb91415ce66aa613007302ce993845'});
+  const member = {...index,source,id:'af-aliases',name:'afwiktionary-20261001-aliases.wikblb.xz'};
+  const views = collections([member]);
+  assert.equal(index.rows.length,88);
+  const page = await readerPage(t);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Accessibility.enable');
+  const fragments = [], unclassifiedTargets = [];
+  let leadingBOM = 0, additionalLinks = 0;
+  for (const row of index.rows) {
+    const {alias} = decodeAlias(await source.read(row.offset,row.length),row.raw_key);
+    const hit = exact(views,{context:member.id,title:alias.source_title});
+    assert.equal(hit.raw_key,row.raw_key);
+    const entry = await readEntry([member],hit,(owner,r)=>owner.source.read(r.offset,r.length));
+    const target = alias.target_title + (alias.fragment ? '#' + alias.fragment : '');
+    assert.deepEqual(entry.redirect,{source_title:alias.source_title,target_title:alias.target_title,
+      fragment:alias.fragment,followed:false});
+    assert.equal(alias.xml_target,alias.target_title);
+    await page.evaluate(async entry => {
+      const {renderEntry} = await import('/renderer.js');
+      window.actions = [];
+      document.querySelector('main').replaceChildren(renderEntry(entry,(...args) => window.actions.push(args)));
+    },entry);
+    assert.equal(await page.locator('h1').textContent(),alias.source_title);
+    assert.equal(await page.locator('.entry-redirect').textContent(),'Redirect to ' + target);
+    const bodyLinks = entry.sections.flatMap(section=>section.blocks.flatMap(block=>
+      block.spans.filter(span=>span.kind === 'link')));
+    const actions = [{text:target,target},...bodyLinks];
+    const {nodes} = await cdp.send('Accessibility.getFullAXTree');
+    assert.deepEqual(nodes.filter(n=>!n.ignored && n.role?.value === 'link').map(n=>n.name.value).sort(),
+      ['Wiktionary contributors',...actions.map(action=>action.text)].sort());
+    for (let i=0; i<actions.length; ++i) {
+      const action = actions[i];
+      await page.getByRole('link',{name:action.text,exact:true}).focus();
+      const prior = actions.slice(0,i).map(a=>[a.target]);
+      assert.deepEqual(await page.evaluate(()=>window.actions),prior);
+      await page.keyboard.press('Enter');
+      assert.deepEqual(await page.evaluate(()=>window.actions),[...prior,[action.target]]);
+    }
+    additionalLinks += bodyLinks.length;
+    if (alias.fragment) fragments.push([alias.source_title,alias.target_title,alias.fragment]);
+    if (!alias.target_kind) unclassifiedTargets.push(alias.source_title);
+    if (alias.source_title.startsWith('\ufeff')) ++leadingBOM;
+  }
+  assert.deepEqual(fragments,[['män','man','Sweeds']]);
+  assert.equal(unclassifiedTargets.length,5);
+  assert.equal(leadingBOM,1);
+  assert.equal(additionalLinks,17);
+  t.diagnostic('88 redirects and 17 additional authored links checked in the Chromium accessibility tree and activated with Enter');
 });

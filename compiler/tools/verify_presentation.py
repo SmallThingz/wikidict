@@ -314,14 +314,31 @@ def alias_count_mismatches(rows, views):
     return mismatches
 
 
-def search_keys_sha256(views):
-    # Wire format shared with check-edition-publication.mjs. Kind and heading
-    # are NUL-terminated UTF-8; the two following digests are exactly 32 bytes.
+def extend_redirect_edges(previous, edge, kind, title):
+    source, target, fragment = edge['source_title'], edge.get('target_title'), edge.get('fragment')
+    require(isinstance(target, str) and target and isinstance(fragment, str) and
+            all('\0' not in field for field in (source, target, fragment)) and
+            len(fragment.encode()) <= 255 and type(edge.get('followed')) is bool,
+            'invalid redirect metadata')
+    if edge['followed']:
+        # Feature records store the local key. Alias pages, main records and
+        # supplemental records retain the full title, including any prefix.
+        expected = target if kind in ('alias', 'language', 'supplemental') else target.partition(':')[2]
+        require(title == expected, 'followed redirect displayed a different target')
+    else:
+        require(kind == 'alias' and title == source, 'unfollowed redirect displayed a different source')
+    # DAL1 forbids NUL in every field. The selected language can change
+    # whether this edge is followed, but cannot change its stored destination.
+    return hashlib.sha256(previous + '\0'.join((source, target, fragment)).encode()).digest()
+
+
+def view_fingerprint(views, *fields):
+    # Kind and heading are NUL-terminated UTF-8; each digest is exactly 32 bytes.
     digest = hashlib.sha256()
     for view in sorted(views, key=lambda v: (v['kind'].replace('-', '_'), v['language'] or '')):
         digest.update(view['kind'].replace('-', '_').encode() + b'\0' + (view['language'] or '').encode() + b'\0')
-        digest.update(bytes.fromhex(view['ordinary_keys_sha256']))
-        digest.update(bytes.fromhex(view['redirect_keys_sha256']))
+        for field in fields:
+            digest.update(bytes.fromhex(view[field]))
     return digest.hexdigest()
 
 
@@ -436,10 +453,11 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
             summary = result['views'][index]
             ordinary_keys = bytes.fromhex(summary['ordinary_keys_sha256'])
             redirect_keys = bytes.fromhex(summary['redirect_keys_sha256'])
+            redirect_edges = bytes.fromhex(summary['redirect_edges_sha256'])
         else:
             summary = dict(view, matches=0, unique_records=0, duplicate_destinations=0, empty_language_records=0)
             result['views'].append(summary)
-            ordinary_keys = redirect_keys = bytes(32)
+            ordinary_keys = redirect_keys = redirect_edges = bytes(32)
         # Args requires a nonempty language; this reserved selector is only a
         # neutral-store transport argument, never an inferred record owner.
         language_arg = 'neutral-alias-view' if view['neutral'] else view['language']
@@ -524,6 +542,7 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                     require(isinstance(redirect, dict) and
                             source_lookup_key(view['kind'], redirect.get('source_title')) == title,
                             'alias source/query mismatch')
+                    redirect_edges = extend_redirect_edges(redirect_edges, redirect, actual_kind, actual_title)
                     result['alias_views'] += 1
                     # Each source kind has its own alias directory. Every
                     # language heading sees the same main-namespace aliases.
@@ -656,6 +675,7 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                 # titles or retaining them. Each step hashes prior || UTF-8 key.
                 summary['ordinary_keys_sha256'] = ordinary_keys.hex()
                 summary['redirect_keys_sha256'] = redirect_keys.hex()
+                summary['redirect_edges_sha256'] = redirect_edges.hex()
             if checkpoint is not None:
                 checkpoint_guard()
                 next_cursor = [index, offset, expected_total, previous] if page['has_more'] else [index + 1, 0, None, None]
@@ -665,7 +685,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
         require(offset == expected_total, 'incomplete view')
     result['empty_language_records'] = sum(view['empty_language_records'] for view in result['views'])
     result['view_count'] = len(result['views'])
-    result['search_keys_sha256'] = search_keys_sha256(result['views'])
+    result['search_keys_sha256'] = view_fingerprint(result['views'], 'ordinary_keys_sha256', 'redirect_keys_sha256')
+    result['redirect_edges_sha256'] = view_fingerprint(result['views'], 'redirect_edges_sha256')
     result['scan_complete'] = True
     # The catalog counts physical language records. Search additionally exposes
     # the shared main redirects in each heading, including unresolved redirects.
@@ -1540,7 +1561,7 @@ def run_audit(args, report_files):
             cleanup_failed = True
     if args.summary_json:
         summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'error', 'records', 'empty_language_records',
-                                          'search_keys_sha256', 'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',
+                                          'search_keys_sha256', 'redirect_edges_sha256', 'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',
                                           'fixed_source_count_mismatches', 'language_record_count_mismatches', 'publication_manifest_sha256',
                                           'source_inventory_sha256', 'namespace_coverage_totals') if k in result}
         if 'issues' in result:

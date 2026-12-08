@@ -12,7 +12,7 @@ import {promisify} from 'node:util';
 import {dictionaryBlob, presentation} from './alias-fixtures.mjs';
 import {RawSource, buildIndex, decodeAlias} from './blob.js';
 import {collections, exact, publicationGroup, readEntry, search} from './library.js';
-import {openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, editionCoverage} from './check-edition-publication.mjs';
+import {openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, recordRedirectEdge, editionCoverage} from './check-edition-publication.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const edition = 'testwiktionary';
@@ -470,6 +470,67 @@ test('native search keys join retained indexes by collection, heading and ordina
   assert.equal(summary(indexes,await native({})).nativeSearchKeyComparison,'unreported');
   await assert.rejects(native({search_keys_sha256:'bad'}),/Invalid native search key/);
   assert.equal(summary(indexes,scan,{indexFailures:1,completedMembers:2}).webSearchKeysSha256,undefined);
+});
+
+test('dated Manx redirect sources bind decoded first hops independently of the title index', async t => {
+  const root = fileURLToPath(new URL('../../renderer/src/frontend/testdata/manx-plain-links/', import.meta.url));
+  const member = 'aliases.wikblb';
+  const {index,source} = await openPublicationIndex(root, member, {size:309,
+    sha256:'6bb031ea0f2799c2a64ffdd4bc1d4a16b949d0b4eaca7ca197f54dc5529ede4c'});
+  const recordIndex = await readFile(new URL('../../compiler/tools/testdata/gv-regional-proper-nouns/dated-page-index.tsv', import.meta.url));
+  assert.equal(sha(recordIndex),'fe90eb7d04e2d2f2f0caaead9c595ccf5e56eb74915ba43de3dfd2d6a6d4a540');
+  const siteBytes = await readFile(new URL('../../compiler/tools/testdata/gv-current-figure/figure-siteinfo.raw.json', import.meta.url));
+  assert.equal(sha(siteBytes),'887ae30e111ad5476f338eb2f2545f4c19d5139f3314f10bc00c68b1cbc219b2');
+  const site = JSON.parse(siteBytes);
+  assert.deepEqual([site.wiki,site.date,site.query.general.mainpage],['gvwiktionary','20261001','Ard-ghuillag']);
+  const rows = recordIndex.toString('utf8').trimEnd().split('\n').map(line => line.split('\t'));
+  const mainRedirects = rows.filter(row => row[9] === '0' && row[10] === '1' && row[3]);
+  assert.deepEqual([rows.length,mainRedirects.length],[1560,4]);
+  // Two direct redirects to the site's main page are classified as site metadata.
+  // The other two must agree with the entire retained alias member.
+  assert.deepEqual(rows.filter(row=>row[2] === site.query.general.mainpage).map(row=>row.slice(3,6)),[['','1619','13784']]);
+  const siteRows = mainRedirects.filter(row => row[3] === site.query.general.mainpage);
+  assert.deepEqual(siteRows.map(row=>[row[2],row[4],row[5]]),[['main Page','1700','7089'],['Main Page','2211','5225']]);
+  const sourceRows = new Map(mainRedirects.filter(row=>row[3] !== site.query.general.mainpage).map(row=>[row[2],row]));
+  assert.equal(sourceRows.size,2);
+  const dir = await mkdtemp(path.join(tmpdir(),'edition-edges-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const selected = sha('partial Manx test selection');
+  async function native(extra) {
+    const body = JSON.stringify({scan_complete:true,status:'passed',records:2,publication_manifest_sha256:selected,...extra});
+    await writeFile(path.join(dir,'scan.json'),body);
+    return nativeScan({sha:selected,count:'2',summary:'scan.json',summarySha:sha(body)},selected,dir);
+  }
+  const digest = 'e5e66fae508a86b63fb15cf3f6d2b7406e82afb6fb5317ce354b5149eb262f7f';
+  const scan = await native({redirect_edges_sha256:digest});
+  assert.equal(scan.nativeRedirectEdgesSha256,digest);
+  const searchKeyIndexes = {ordinary:[],redirects:{}};
+  recordIndexSearchKeys(searchKeyIndexes,index);
+  const stored = [];
+  for (const row of index.rows) {
+    const {alias} = decodeAlias(await source.read(row.offset,row.length),row.raw_key);
+    const sourceRow = sourceRows.get(alias.source_title);
+    assert.deepEqual([alias.xml_target,alias.target_title,alias.target_key,alias.fragment],
+      [sourceRow[3],sourceRow[3],sourceRow[3],'']);
+    stored.push(alias);
+  }
+  assert.deepEqual(stored.map(alias=>sourceRows.get(alias.source_title)[5]),['5718','6022']);
+  function compare(records, reader=scan, decoded=2) {
+    let redirectEdges = {};
+    for (const record of records) {
+      recordRedirectEdge(redirectEdges,record);
+      redirectEdges = JSON.parse(JSON.stringify(redirectEdges)); // member can resume mid-directory
+    }
+    return editionCoverage({members:1,completedMembers:1,indexFailures:0,indexed:2,decoded,views:[0,0],
+      searchKeyIndexes,redirectEdges},reader,[[member]]);
+  }
+  assert.equal(compare(stored).nativeRedirectEdgeComparison,'matched');
+  assert.equal(compare(stored.slice(0,1),scan,1).nativeRedirectEdgeComparison,'incomplete-web-decode');
+  assert.equal(compare(stored,await native({})).nativeRedirectEdgeComparison,'unreported');
+  await assert.rejects(native({redirect_edges_sha256:'wrong'}),/Invalid native redirect edge/);
+  for (const delta of [{target_title:'an TSicil'},{fragment:'First section'},{target_title:stored[1].target_title}]) {
+    assert.equal(compare([{...stored[0],...delta},stored[1]]).nativeRedirectEdgeComparison,'different');
+  }
 });
 
 test('native neutral and multilingual key comparisons use the selected redirect directory', () => {
