@@ -342,6 +342,44 @@ test('French eso renders all five named Reader results with their own senses and
   // The separate Unclassified banner needs container capabilities from its binary header.
 });
 
+test('French eso source heading IDs and visible section headings are not interchangeable in the retained Reader output',async t=>{
+  const root=new URL('../../compiler/src/encoder/testdata/fr-eso-organization/',import.meta.url);
+  const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+  const expanded=await readFile(new URL('expanded.wikitext',root));
+  assert.equal(hash(expanded),'dbaad0135b229f19182b6d7bb2ca5dcec92458e4201d97c238f631071008db4f');
+  const source=new Map([...expanded.toString().matchAll(/^=== <span class="titredef" id="([^"]+)">([^<>]+)<\/span>/gm)]
+    .map(([,id,title])=>[id,title]));
+  assert.equal(source.size,5);
+  const page=await readerPage(t), missing=[];
+  for(const [code,id,pin] of [
+    ['conv','conv-symb-1','0652aa2c3bfbb717629a917af141a22b9f8504561ab3d091c8d79638c96c26e2'],
+    ['es','es-flex-pronom-dém-1','75cb62b610c3d47bd523b7b4bbeec8e398fb30ddebc4e7a79a45ca3390cf4d54'],
+    ['avk','avk-flex-adj-1','9f7f6c52d1c67b0eddb4f1812ebb9665270a44a535dfb21dfa0e0a6012bf3e7a'],
+    ['pln','pln-pronom-dém-1','023356d1137ddda215d032b734e3d0a1f1994694a40a4cd92d80e7625a8b6909'],
+    ['cs','cs-nom-1','891349083be6b2ef9fb6ba67430eb749342cfbd0120438d3d97c6392d287bed1']
+  ]){
+    const bytes=await readFile(new URL(code+'.json',root));assert.equal(hash(bytes),pin);
+    const reply=JSON.parse(bytes),title=source.get(id);
+    assert.equal(reply.query,'eso');assert.equal(reply.entries[0].language_code,code);assert.ok(title);
+    const result=await page.evaluate(async({reply,id,title})=>{
+      const {validate}=await import('/validate.js'),{renderEntry,revealFragment}=await import('/renderer.js');
+      const [entry]=validate(reply).entries, owner=entry.sections.filter(s=>s.title===title);
+      if(owner.length!==1||!owner[0].anchor)throw Error('No unique printed heading for '+title);
+      const root=document.querySelector('main');
+      root.replaceChildren(renderEntry(entry,()=>{}));
+      const authored=revealFragment(root,id);
+      const heading=revealFragment(root,owner[0].anchor);
+      const focused=document.activeElement;
+      return {authored,heading,visible:root.contains(focused)&&focused.getBoundingClientRect().height>0};
+    },{reply,id,title});
+    assert.deepEqual([result.heading,result.visible],[true,true],code);
+    if(!result.authored)missing.push(id);
+  }
+  // Historical, digest-bound findings, not expected behavior for a new compile.
+  assert.deepEqual(missing,[...source.keys()]);
+  t.diagnostic('5/5 printed section destinations reached; missing authored fragment IDs: '+missing.join(', '));
+});
+
 test('Betawi pisany exposes all native inflection cells and repeated link actions on keyboard expansion', async t => {
   const base = new URL('../tests/fixtures/',import.meta.url);
   const contract = JSON.parse(await readFile(new URL('bew-pisany-contract01.json',base)));

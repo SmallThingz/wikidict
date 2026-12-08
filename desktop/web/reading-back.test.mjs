@@ -53,6 +53,27 @@ bounded('named-link origin is added only after the current read commits',async()
  assert.equal(run.context.readingTrail.length,1);assert.equal(run.context.readingTrail[0],run.position);
  assert.equal(run.context.currentHit,targetHit);
 });
+bounded('a successful named lookup distinguishes a missing section from an ordinary entry opening',async()=>{
+ const message='Section could not be opened in this entry.';
+ for(const [fragment,redirect,found,saveError,want,renderError] of [
+  ['es-flex-pronom-dém-1',null,false,null,message], [undefined,'pln-pronom-dém-1',false,null,message],
+  ['','es-flex-pronom-dém-1',false,null,null], ['Forme_de_pronom_démonstratif',null,true,null,null],
+  ['absent',null,false,'History was not saved','History was not saved'],
+  ['absent',null,false,null,null,true]
+ ]){
+  const run=fixture({historyLimit:saveError?10:0}), target=hit('eso');
+  const field={classList:{contains:name=>name==='error'&&!!renderError}};
+  Object.assign(run.context,{$:()=>field,entryView:{firstElementChild:{},focus:()=>run.calls.push(['focus'])},
+   revealFragment:(_,id)=>{run.calls.push(['reveal',id]);return found;}});
+  if(saveError)run.context.flushSave=async()=>{throw Error(saveError)};
+  const pending=run.context.open(target,fragment,{fromLink:true});
+  run.reads[0].resolve({...entry('eso'),redirect:redirect?{followed:true,fragment:redirect}:null});await pending;
+  assert.equal(run.context.currentHit,target);assert.equal(run.context.readingTrail[0],run.position);
+  assert.deepEqual(run.calls.filter(c=>c[0]==='reveal'),[['reveal',fragment??redirect]]);
+  assert.deepEqual(run.calls.filter(c=>c[0]==='focus'),found?[]:[['focus']]);
+  assert.deepEqual(run.calls.filter(c=>c[0]==='status'&&c[1]!=='Opening…').map(c=>c[1]),want?[want]:[]);
+ }
+});
 bounded('failed named-link read keeps the visible origin and trail',async()=>{
  const run=fixture(),pending=run.context.open(hit('target'),undefined,{fromLink:true});
  const rejected=assert.rejects(pending,/controlled read failure/);
