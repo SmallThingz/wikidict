@@ -298,7 +298,13 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
     }
   }
   const fallback = await verifyFallbackReport(root, manifest, names, namespaces, sha, memberStamps, sourceReview);
-  if (fallback) evidence.verifiedMetadata.push(fallback);
+  if (fallback) {
+    evidence.verifiedMetadata.push(fallback);
+    if (includePageCounts) {
+      evidence.pageCounts ??= {};
+      evidence.pageCounts.fallbackPages = {pages:manifest.fallback_pages, report_sha256:files[fallback].sha256};
+    }
+  }
   for (const [name] of members) {
     const parent = path.posix.dirname(name);
     if (parent !== '.' && parent !== 'languages') {
@@ -515,6 +521,15 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     if (pageCounts.namespaceRows) compareNamespaceRows(pageCounts.namespaceRows, rows, 'selected XML dumps');
     scan.nativeXmlInputPages = census.input_pages;
     scan.nativeXmlPageComparison = pageCounts.namespaceRows ? 'matched-by-namespace' : 'matched-total';
+  }
+  if (sourceHash !== undefined && Object.hasOwn(report,'source_xml_fallback_pages')) {
+    // An older authenticated scan may give only XML namespace totals. Do
+    // not infer literal fallback title coverage from those totals.
+    const proof = report.source_xml_fallback_pages;
+    assert.ok(proof && Number.isSafeInteger(proof.pages) && proof.pages >= 0 && validDigest(proof.report_sha256) &&
+      proof.pages === pageCounts?.fallbackPages?.pages && proof.report_sha256 === pageCounts.fallbackPages.report_sha256,
+      'Native XML fallback evidence differs from publication');
+    scan.nativeXmlFallbackPages = proof.pages;
   }
   if (sourceHash !== undefined && Object.hasOwn(report,'reviewed_language_records')) {
     const review = reviewedPageCounts[sourceHash];

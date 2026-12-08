@@ -1459,6 +1459,7 @@ def run_audit(args, report_files):
         checkpoint = None
         disposable = None
         dispositions = None
+        fallback_titles = None
         source_review = None
         verify_publication = bool(args.checkpoint or bound_publication)
         if verify_publication:
@@ -1482,7 +1483,10 @@ def run_audit(args, report_files):
                 edition_publication.validate_publication_inventory(
                     args.root, publication, require_count=bound_publication)
                 edition_publication.verify_whole_page_coverage(args.root, publication)
-                dispositions = edition_publication.verify_namespace_dispositions(args.root, publication, source_review=source_review)
+                if args.definition_dump and 'fallback_report' in publication:
+                    fallback_titles = {}
+                dispositions = edition_publication.verify_namespace_dispositions(
+                    args.root, publication, source_review=source_review, xml_titles=fallback_titles)
                 require_reader_member_paths(publication['publication_files'])
             binary_before = dictionary_snapshot(args.binary)
             def unchanged():
@@ -1572,7 +1576,8 @@ def run_audit(args, report_files):
             xml_pages = None
             if args.definition_dump:
                 from source_definition_audit import SourceDefinitions
-                review = SourceDefinitions('', args.root, args.definition_dump, args.definition_registry, checkpoint=checkpoint)
+                review = SourceDefinitions('', args.root, args.definition_dump, args.definition_registry, checkpoint=checkpoint,
+                                           fallback_titles=fallback_titles)
                 resources.callback(review.close)
                 if verify_publication and 'input_pages' in publication:
                     xml_pages = sum(review.namespace_rows.values())
@@ -1593,6 +1598,8 @@ def run_audit(args, report_files):
                           catalog_page_size=args.catalog_page_size, checkpoint=checkpoint, browse_page=browse_page,
                           checkpoint_guard=checkpoint.guard if checkpoint is not None else None,
                           audit_alias_references=args.audit_alias_references)
+            if review is not None and review.xml_fallback_pages is not None:
+                result['source_xml_fallback_pages'] = review.xml_fallback_pages
             if xml_pages is not None:
                 result['source_xml_page_coverage'] = dict(input_pages=xml_pages, namespaces_checked=dispositions is not None,
                                                          namespace_rows=review.namespace_rows)
@@ -1663,7 +1670,7 @@ def run_audit(args, report_files):
                                           'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',
                                           'fixed_source_count_mismatches', 'language_record_count_mismatches', 'language_destination_mismatches',
                                           'publication_manifest_sha256',
-                                          'source_inventory_sha256', 'source_page_coverage', 'source_xml_page_coverage', 'namespace_coverage_totals') if k in result}
+                                          'source_inventory_sha256', 'source_page_coverage', 'source_xml_page_coverage', 'source_xml_fallback_pages', 'namespace_coverage_totals') if k in result}
         if 'reviewed_language_records' in result:
             summary['reviewed_language_records'] = {k:v for k,v in result['reviewed_language_records'].items() if k != 'missing'}
         if 'issues' in result:

@@ -1495,3 +1495,28 @@ test('Manx fallback page identity must belong to the selected dated source, even
     await assert.rejects(wrong(pin),/Fallback page absent from reviewed source/);
   }
 });
+
+test('Web pairs a native XML fallback check with the exact report bytes, not merely its count',async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),'xml-fallback-receipt-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const name='fallback-pages.jsonl', report=Buffer.from('{"namespace":0,"title":"A","reasons":["notice"]}\n');
+  const files=[[edition,manifest.date,'source.xml.bz2',100,'a'.repeat(40)]];
+  const generation=JSON.stringify({...manifest,status:'empty',blobs:0,build_inputs:{files},fallback_report:name,fallback_pages:1,
+    publication_files:{[name]:{size:report.length,sha256:sha(report)}}});
+  await writeFile(path.join(root,name),report);
+  await writeFile(path.join(root,'complete.json'),generation);
+  const seal=sha(generation), inputs=sha(JSON.stringify(files));
+  const {pageCounts}=await verifyPublicationEvidence(root,edition,'empty',seal,inputs,true);
+  const proof={pages:1,report_sha256:sha(report)};
+  async function compare(field,source=inputs) {
+    const bytes=JSON.stringify({status:'passed',scan_complete:true,records:0,publication_manifest_sha256:seal,
+      source_inventory_sha256:source,source_xml_fallback_pages:field});
+    await writeFile(path.join(root,'reader.json'),bytes);
+    return nativeScan({sha:seal,count:'0',summary:'reader.json',summarySha:sha(bytes)},seal,root,inputs,undefined,pageCounts);
+  }
+  assert.equal((await compare(proof)).nativeXmlFallbackPages,1);
+  assert.equal((await compare(undefined)).nativeXmlFallbackPages,undefined);
+  assert.equal((await compare(proof,sha('other inputs'))).nativeComparison,'unbound-native-sources');
+  for(const field of [null,{...proof,pages:true},{...proof,pages:0},{...proof,report_sha256:sha('another correctly sized report')}])
+    await assert.rejects(compare(field),/Native XML fallback evidence differs/);
+});
