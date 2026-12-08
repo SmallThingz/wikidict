@@ -325,6 +325,74 @@ class PresentationDiagnosticTests(unittest.TestCase):
                 self.assertEqual(result['main_title_counts'], dict(expected_distinct=3, observed_distinct=3))
                 self.assertFalse(result['main_title_count_mismatch'])
 
+    def test_legacy_main_page_coverage_counts_source_keys_across_owners_and_restarts(self):
+        for checkpointed in (False, True):
+            for missing in (False, True):
+                with self.subTest(checkpointed=checkpointed, missing=missing), Fixture() as f, ExitStack() as resources:
+                    row = dict(id=0, kind='language', expanded_pages=2, fallback_pages=1)
+                    (f.root / 'namespace-coverage.json').write_text(json.dumps(dict(version=1, namespaces=[row])))
+                    for owner in ('L1', 'L2'):
+                        target = f.entry('旅路', 'path', language=owner)
+                        entry = f.entry('たびぢ', 'historical spelling', language=owner)
+                        alias = dict(target, redirect=dict(source_title='たびじ', target_title='旅路', followed=True))
+                        f.language(owner, [target,entry], aliases={} if missing else {'たびじ':alias})
+                    f.page_size = 1
+                    checkpoint = None
+                    if checkpointed:
+                        db = f.root / 'checkpoint.sqlite'
+                        def interrupt(*parts):
+                            if parts[0] == 'export' and 'L2' in parts:
+                                raise InterruptedError('stop during second owner')
+                            return f.query(*parts)
+                        with ExitStack() as first:
+                            partial = audit.AuditCheckpoint(first, db, {})
+                            with self.assertRaises(InterruptedError):
+                                audit.scan(f.root, interrupt, checkpoint=partial, checkpoint_guard=lambda:None)
+                        checkpoint = audit.AuditCheckpoint(resources, db, {})
+                    calls = []
+                    def query(*parts):
+                        calls.append(parts[0])
+                        return f.query(*parts)
+                    result = audit.scan(f.root, query, checkpoint=checkpoint, checkpoint_guard=lambda:None)
+                    counts = dict(basis='source_keys_including_aliases', expected_distinct=3,
+                                  observed_distinct=2 if missing else 3)
+                    self.assertEqual(result['main_title_counts'], counts)
+                    self.assertEqual(result['main_title_count_mismatch'], missing)
+                    self.assertEqual(result['status'], 'failed' if missing else 'passed')
+                    if checkpointed:
+                        calls.clear()
+                        resumed = audit.scan(f.root, query, checkpoint=checkpoint, checkpoint_guard=lambda:None)
+                        self.assertEqual(resumed['main_title_counts'], counts)
+                        self.assertEqual(calls, [])
+
+    def test_legacy_neutral_alias_coverage_requires_reader_selection_only_for_main_pages(self):
+        for kind in ('language','supplemental'):
+            with self.subTest(kind=kind), Fixture() as f:
+                entry = f.entry('redirect', 'word', kind='alias')
+                entry['redirect'] = dict(source_title='redirect', followed=False)
+                if kind == 'language':
+                    f.neutral([entry])
+                else:
+                    f.feature(kind,[entry])
+                    f.alias_inventory([dict(id=100,kind=kind,alias_pages=1)])
+                path = f.root / 'namespace-coverage.json'
+                report = json.loads(path.read_bytes())
+                del report['namespaces'][0]['alias_pages']
+                path.write_text(json.dumps(report))
+                calls = []
+                def query(*parts):
+                    calls.append(parts[0])
+                    return f.query(*parts)
+                result = audit.scan(f.root, query)
+                self.assertEqual([view['kind'] for view in result['views']], [kind])
+                self.assertEqual(calls.count('stats'), int(kind == 'language'))
+                self.assertEqual(result['status'], 'passed')
+                if kind == 'language':
+                    self.assertEqual(result['main_title_counts']['observed_distinct'],1)
+                    f.tables[(kind,None)].clear()
+                    with self.assertRaisesRegex(audit.ScanError, 'invalid neutral alias stats'):
+                        audit.scan(f.root, query)
+
     def test_empty_language_bodies_are_counted_once_with_one_example_per_view(self):
         with Fixture() as f:
             blank = dict(kind='language', language='polski', language_code='pl', display_title=[],
