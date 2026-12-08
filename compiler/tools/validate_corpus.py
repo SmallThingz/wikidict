@@ -19,7 +19,7 @@ from audit_checkpoint import file_binding
 from build_wiktionaries import (index_identity, open_fallback_report, read_namespace_coverage,
                                 read_namespace_routes, shard_blob_paths, validate_namespace_coverage_routes, validate_page_coverage)
 from edition_publication import (FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, check_language_member_names,
-                                fallback_record_counts, require_dated_member, verify_reviewed_namespaces)
+                                fallback_record_counts, read_language_registry, registry_content_language, require_dated_member, verify_reviewed_namespaces)
 from page_index_audit import selected_index_census
 from reviewed_nonlexical import require_no_review_file, require_unreviewed_coverage
 
@@ -291,6 +291,13 @@ def check_site_identity(path, authority):
         raise ValueError('Selected namespace site identity differs from registry')
 
 
+def selected_language_input(path, expected_language):
+    """Bind the exact Writer language table, including its optional fallback code."""
+    raw = read_language_registry(path)
+    return dict(content_language=registry_content_language(raw, expected_language),
+                sha256=hashlib.sha256(raw).hexdigest())
+
+
 def optional_binding(path):
     try:
         path.lstat()
@@ -321,11 +328,11 @@ def validate(args):
             index_path = args.expander_root / "page-index.tsv"
             inputs = (args.dump, index_path)
             original = [file_binding(p) for p in inputs]
-            # These are the two route authorities opened by the Writer under
+            # These are route and language inputs opened by the Writer under
             # --expander-root. Preserve absence as well as identity until rename.
-            routing = [args.expander_root/name for name in ('namespace-registry.tsv','namespace-siteinfo.raw.json')]
+            routing = [args.expander_root/name for name in ('namespace-registry.tsv','namespace-siteinfo.raw.json','language-registry.tsv')]
             routing_bindings = [optional_binding(p) for p in routing]
-            registry, site_info = (p if binding is not None else None for p,binding in zip(routing,routing_bindings))
+            registry, site_info, language_registry = (p if binding is not None else None for p,binding in zip(routing,routing_bindings))
 
             def require_original_inputs():
                 if [file_binding(p) for p in inputs] != original:
@@ -341,6 +348,8 @@ def validate(args):
                     require_dated_member(authority.wiki, authority.date, name)
                 if site_info is not None:
                     check_site_identity(site_info, authority)
+            if language_registry is not None:
+                status['selected_language_input'] = selected_language_input(language_registry, authority.language if authority else None)
             # Gather namespace and redirect populations in the same pass that
             # counts and hashes the selection, without retaining any page rows.
             census = selected_index_census(index_path.resolve(strict=True), dump_size=args.dump.stat().st_size)

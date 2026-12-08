@@ -29,6 +29,66 @@ class ReviewedAliasesTest(unittest.TestCase):
         with patch.object(Path, 'read_bytes', return_value=changed_raw):
             self.assertNotEqual(producer.append_reviewed_language_aliases(rows), result)
 
+    def test_manifest_checksum_does_not_override_the_writer_content_language(self):
+        # No downloads or compiled edition. Each manifest here names the exact
+        # test bytes, even in the contradictory cases.
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            for label,text,accept in [
+                    ('current','# content-language\tit\nit\tItalian\n',True),
+                    ('foreign','# content-language\tgv\nit\tItalian\n',False),
+                    ('two-identical','# content-language\tit\n# content-language\tit\nit\tItalian\n',False),
+                    ('two-owners','# content-language\tit\n# content-language\tgv\nit\tItalian\n',False),
+                    ('comment','# not a declaration # content-language\tgv\nit\tItalian\n',True),
+                    ('legacy','it\tItalian\n',True)]:
+                with self.subTest(label):
+                    item=producer.write_language_registry(root,'itwiktionary','20261001',text,'it')
+                    path=root/item['wiki']/item['date']/item['name']
+                    if accept: self.assertEqual(producer.validate_registry_file(root,item),path)
+                    else:
+                        with self.assertRaisesRegex(ValueError,'language registry'): producer.validate_registry_file(root,item)
+                    self.assertEqual(path.read_bytes(),text.encode())
+
+    def test_batch_resolution_does_not_admit_a_correctly_hashed_foreign_language(self):
+        data=Path(__file__).resolve().with_name('testdata')
+        date='20261001'
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); groups={}; rows=[]
+            # The Italian row names a real Manx table with its real hash.
+            # Independently the Manx group names the same bytes legitimately.
+            language=data/'gv-bitw/language-registry.tsv'
+            pin='1090d56ab2249135982d548f3d39d37884f98cbea9f2a723a292c64d98595f85'
+            self.assertEqual(hashlib.sha256(language.read_bytes()).hexdigest(),pin)
+            for code,namespace in [('it',data/'it-per/namespace-registry.tsv'),('gv',data/'gv-bitw/namespace-registry.tsv')]:
+                wiki=code+'wiktionary'; folder=root/wiki/date;folder.mkdir(parents=True)
+                (folder/'namespace-registry.tsv').symlink_to(namespace)
+                (folder/'language-registry.tsv').symlink_to(language)
+                groups[wiki,date]=[]
+                rows.append(dict(wiki=wiki,date=date,name='language-registry.tsv',content_language=code,
+                                 size=language.stat().st_size,sha256=pin))
+            # Stop at the downstream auxiliary check; no build, provider acquisition or dump access.
+            errors={}
+            with patch.object(builder,'verified_auxiliary_hashes',return_value={}) as downstream:
+                eligible=builder.resolve_edition_snapshot_options(dict(language_registries=rows),groups,root,
+                    exact_snapshot_selection=True,input_failures=errors)
+            self.assertEqual(set(eligible),{('gvwiktionary',date)})
+            self.assertEqual(set(errors),{('itwiktionary',date)})
+            self.assertIn('language registry content language',errors['itwiktionary',date])
+            self.assertEqual(downstream.call_count,1)
+
+    def test_fresh_auxiliary_identity_rejects_crossed_language_and_namespace_inputs(self):
+        data=Path(__file__).resolve().with_name('testdata')
+        namespace=data/'it-per/namespace-registry.tsv'
+        language=data/'it-per/language-registry.tsv'
+        selection={'namespace-registry':namespace,'language-registry':language}
+        # The same role verifier used to make the build identity. No writer
+        # executable, dump, or upstream manifest claim stands in for its bytes.
+        expected={k:hashlib.sha256(p.read_bytes()).hexdigest() for k,p in selection.items()}
+        self.assertEqual(builder.verified_auxiliary_hashes(selection,'itwiktionary','20261001'),expected)
+        selection['language-registry']=data/'gv-bitw/language-registry.tsv'
+        with self.assertRaisesRegex(ValueError,'language registry content language'):
+            builder.verified_auxiliary_hashes(selection,'itwiktionary','20261001')
+
     def test_resume_rejects_stale_registry_without_rewriting_it(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
