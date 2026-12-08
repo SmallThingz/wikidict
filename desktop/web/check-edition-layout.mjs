@@ -12,7 +12,7 @@ import {chromium} from 'playwright';
 import {build} from 'esbuild';
 import {decode, decodeAlias} from './blob.js';
 import {reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue} from './check-edition-record-owners.mjs';
-import {openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, recordRedirectEdge, editionCoverage} from './check-edition-publication.mjs';
+import {openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, recordRedirectEdge, extendXmlMainTargets, editionCoverage} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(web, '../..');
@@ -664,6 +664,7 @@ try {
     const nativeReview = scan.nativeReviewedLanguageRecords;
     if (scan.nativeSearchKeysSha256 || scan.nativeRedirectEdgesSha256) stat.searchKeyIndexes ??= {ordinary:[],redirects:{}};
     if (scan.nativeRedirectEdgesSha256) stat.redirectEdges ??= {};
+    if (scan.nativeXmlMainRedirectTargets) stat.xmlMainTargetsSha256 ??= '00'.repeat(32);
     const screens = widths.map((_,i) => new Set(previous?.screens?.[i]));
     stat.layout ??= widths.map(width => ({width, bodyTextNodes:0, visibleLinks:0, tableCells:0, emptyBodyViews:0}));
     const priorSeconds=stat.elapsedSeconds ?? 0;
@@ -794,6 +795,7 @@ try {
             const alias = index.metadata.kind === 'alias' ? decodeAlias(payload, row.raw_key ?? row.title) : null;
             if (alias) {
               if (reviewed) checkMainRedirect(mainSources,alias.alias);
+              if (scan.nativeXmlMainRedirectTargets) stat.xmlMainTargetsSha256 = extendXmlMainTargets(stat.xmlMainTargetsSha256,alias.alias);
               countAliasSource(stat.decodedAliasSources, alias.alias.source_namespace, alias.alias.source_kind);
               if (stat.redirectEdges) recordRedirectEdge(stat.redirectEdges, alias.alias);
             }
@@ -857,6 +859,8 @@ try {
       await issue({completeHash},{nativeLanguageDestinations:stat.nativeLanguageDestinationMismatches});
     const edgeMismatch = ['different','incomplete-web-decode','unselectable-redirect-kind','unselectable-native-member'].includes(stat.nativeRedirectEdgeComparison);
     if (edgeMismatch) await issue({completeHash},{nativeRedirectEdges:stat.nativeRedirectEdgeComparison});
+    if (stat.mainRedirectTargetComparison && !['matched','no-emitted-main-redirects'].includes(stat.mainRedirectTargetComparison))
+      await issue({completeHash},{xmlMainRedirectTargets:stat.mainRedirectTargetComparison});
     const keyMismatch = ['different','unselectable-redirect-kind','unselectable-native-member'].includes(stat.nativeSearchKeyComparison);
     if (keyMismatch) await issue({completeHash},{nativeSearchKeys:stat.nativeSearchKeyComparison});
     if (stat.namespaceRecordMismatches?.length)

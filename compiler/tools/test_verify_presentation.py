@@ -2140,6 +2140,79 @@ class PresentationDiagnosticTests(unittest.TestCase):
 
 
 class RedirectAuditTests(unittest.TestCase):
+    def test_bound_xml_targets_follow_selected_source_keys_once_across_resume(self):
+        from source_definition_audit import SourceDefinitions
+        with Fixture() as f:
+            keys = ['An tSicil', 'Yn Rank']
+            for owner in ('English','Welsh'):
+                words = [f.entry(key[0].lower()+key[1:],'word',language=owner) for key in keys]
+                f.language(owner,words,{key:dict(word,redirect=dict(source_title=key,
+                    target_title=word['title'],fragment='',followed=True)) for key,word in zip(keys,words)})
+            # Controlled XML/Reader inputs. The stored Manx member is exercised
+            # separately in the Web test; no generation is manufactured here.
+            pages = [('Yn Rank','yn Rank',0),('An tSicil','an tSicil',0),('Excluded','Other',0),
+                     ('Conflict','One',0),('Conflict','Two',0),('Foreign','Else',100),
+                     ('A&amp;B','Té#Here',0),('A&amp;B','Té#Here',0)]
+            xml = '<mediawiki>'+''.join(f'<page><ns>{ns}</ns><title>{title}</title><redirect title="{target}"/></page>'
+                for title,target,ns in pages)+'</mediawiki>'
+            dump=f.root/'testwiktionary-20261001-pages-meta-current.xml.bz2'
+            data=bz2.compress(xml.encode()); dump.write_bytes(data)
+            files=[['testwiktionary','20261001',dump.name,len(data),hashlib.sha1(data).hexdigest()]]
+            (f.root/'complete.json').write_text(json.dumps(dict(edition='testwiktionary',date='20261001',build_inputs={'files':files})))
+            seen=[]
+            f.page_size=1
+            for resume in (False,True):
+                with ExitStack() as resources:
+                    cp=audit.AuditCheckpoint(resources,f.root/'audit.db',{'targets':'selected'})
+                    cp.guard=lambda: None
+                    if resume:
+                        resources.enter_context(mock.patch.object(SourceDefinitions,'_read_pages',side_effect=AssertionError('XML replay')))
+                    review=resources.enter_context(closing(SourceDefinitions('',f.root,[dump],checkpoint=cp,track_main_redirects=True)))
+                    self.assertEqual(review.main_redirect_target('A&B'),'Té#Here')
+                    self.assertIsNone(review.main_redirect_target('Conflict'))
+                    with self.assertRaisesRegex(ValueError,'absent from selected XML'):
+                        review.main_redirect_target('Foreign')
+                    def target(title):
+                        if not resume and seen:
+                            raise RuntimeError('pause before second redirect')
+                        seen.append(title)
+                        return review.main_redirect_target(title)
+                    def scan():
+                        return audit.scan(f.root,f.query,checkpoint=cp,checkpoint_guard=lambda: None,xml_redirect_target=target)
+                    if not resume:
+                        with self.assertRaisesRegex(RuntimeError,'pause before second'):
+                            scan()
+                    else:
+                        actual=scan()
+                        self.assertEqual(actual['status'],'passed')
+                        self.assertEqual(actual['source_xml_main_redirect_targets'],
+                            dict(selected=2,ambiguous=0,unfollowed_checked=0,sha256='7f7b408a3b006ce02ef857d12511e8dcac98dab0001661f6eb369976e7f799f0'))
+                        uncertain=audit.scan(f.root,f.query,xml_redirect_target=lambda _: review.main_redirect_target('Conflict'))
+                        self.assertEqual(uncertain['source_xml_main_redirect_targets'],dict(selected=2,ambiguous=2,unfollowed_checked=0))
+                        self.assertNotIn('source_xml_main_redirect_targets',audit.scan(f.root,f.query))
+            self.assertEqual(seen,keys)  # no duplicate work for a second language or after resume
+
+    def test_xml_target_is_compared_to_unfollowed_alias_body_not_a_second_hop(self):
+        def alias(title, dest, shown, followed):
+            return dict(Fixture.entry(shown, 'alias', kind='alias'),
+                alias=dict(xml_target=dest,target_title=dest,fragment=''),
+                redirect=dict(source_title=title,target_title=shown if followed else dest,fragment='',followed=followed))
+        with Fixture() as f:
+            f.neutral([alias('B','C','B',False)])
+            def scan():
+                return audit.scan(f.root,f.query,xml_redirect_target={'B':'C'}.__getitem__)
+            self.assertEqual(scan()['source_xml_main_redirect_targets']['unfollowed_checked'],1)
+            f.tables[('language',None)]['B']['alias']['xml_target']='D'
+            with self.assertRaisesRegex(audit.ScanError,"alias XML target differs.*'B'"):
+                scan()
+            f.tables[('language',None)]['B']=alias('B','D','C',True)
+            self.assertEqual(scan()['source_xml_main_redirect_targets']['unfollowed_checked'],0)
+            # Same number of valid edges, current lookup/display agree, but the
+            # incoming target no longer agrees with its selected XML source.
+            f.tables[('language',None)]['B']=alias('B','D','Wrong',True)
+            with self.assertRaisesRegex(audit.ScanError,"Reader redirect destination differs.*'B'"):
+                scan()
+
     def test_alias_destination_needs_a_direct_headword_in_its_own_language(self):
         # Exercise a defective Reader boundary: one heading can export a target
         # via a redirect but omits its direct key, while its sibling lists it.

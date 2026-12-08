@@ -426,12 +426,13 @@ class _ReviewedExclusions:
 
 
 class SourceDefinitions:
-    def __init__(self, database, root, dumps, registry=None, checkpoint=None, *, fallback_titles=None, reviewed_exclusions=None):
+    def __init__(self, database, root, dumps, registry=None, checkpoint=None, *, fallback_titles=None, reviewed_exclusions=None, track_main_redirects=False):
         self.owns_db = checkpoint is None
         self.db = sqlite3.connect(database) if self.owns_db else checkpoint.db
         self.matched_example = None
         self.namespace_rows = {}
         self.redirect_rows = {}
+        self.track_main_redirects = track_main_redirects
         self.source_availability = {}
         # Most Reader titles can have no source witness (e.g. template-only
         # pages). A fixed occupancy table avoids SQLite calls for definite
@@ -483,6 +484,8 @@ class SourceDefinitions:
             if not members or len(dumps) != len(members) or {path.name for path in dumps} != members.keys():
                 raise ValueError('Expected every selected XML dump member exactly once')
             if checkpoint is not None and checkpoint.get('source_index'):
+                if bool(checkpoint.get('track_main_redirects')) != track_main_redirects:
+                    raise ValueError('Source checkpoint XML redirect target scope differs')
                 saved_exclusions = checkpoint.get('xml_reviewed_exclusions')
                 if saved_exclusions != self.xml_reviewed_exclusions or (saved_exclusions is not None and type(saved_exclusions['pages']) is not int):
                     raise ValueError('Source checkpoint XML exclusion evidence differs')
@@ -512,6 +515,10 @@ class SourceDefinitions:
                 return
             if checkpoint is not None:
                 self.db.execute('BEGIN IMMEDIATE')
+            if track_main_redirects:
+                # Only the main redirect subset needs exact target lookup. Reuse
+                # the source-index transaction, without storing ordinary titles or XML.
+                self.db.execute('CREATE TABLE xml_main_redirect(title TEXT PRIMARY KEY,target TEXT) WITHOUT ROWID')
             self.db.execute('CREATE TABLE sense (title, owner, code, line, list_path, text, links, emphasis, page, revision, matched INTEGER DEFAULT 0)')
             self.inputs = {}
             for path in dumps:
@@ -543,6 +550,7 @@ class SourceDefinitions:
                 checkpoint.guard()
                 checkpoint.put('source_namespace_rows', self.namespace_rows)
                 checkpoint.put('source_redirect_rows', self.redirect_rows)
+                checkpoint.put('track_main_redirects', track_main_redirects)
                 checkpoint.put('source_availability', self.source_availability)
                 checkpoint.put('xml_fallback_pages', self.xml_fallback_pages)
                 checkpoint.put('xml_reviewed_exclusions', self.xml_reviewed_exclusions)
@@ -590,6 +598,15 @@ class SourceDefinitions:
                 if not fields['redirect'].get('title') or len(page.findall('{*}redirect')) != 1:
                     raise ValueError('Invalid XML page redirect')
                 self.redirect_rows[ns] = self.redirect_rows.get(ns, 0) + 1
+                if ns == '0' and self.track_main_redirects:
+                    title = fields['title'].text if 'title' in fields else None
+                    if not title:
+                        raise ValueError('Main XML redirect lacks a source title')
+                    # Conflicting duplicate inputs do not establish a single
+                    # edge. Never pick one by dump-part traversal order.
+                    self.db.execute('INSERT INTO xml_main_redirect VALUES (?,?) ON CONFLICT(title) '
+                                    'DO UPDATE SET target=NULL WHERE target IS NOT excluded.target',
+                                    (title, fields['redirect'].get('title')))
             # Only count unambiguous direct main wikitext. Other models,
             # secondary slots and older incomplete metadata are not evidence
             # for either side of a bound.
@@ -644,6 +661,12 @@ class SourceDefinitions:
             root.remove(page)
         if rows:
             self.db.executemany(insert, rows)
+
+    def main_redirect_target(self, title):
+        row = self.db.execute('SELECT target FROM xml_main_redirect WHERE title=?', (title,)).fetchone()
+        if row is None:
+            raise ValueError(f'Reader main redirect absent from selected XML: {title!r}')
+        return row[0]  # None means the source itself provides competing targets.
 
     def observe(self, entry):
         if entry['kind'] != 'language':

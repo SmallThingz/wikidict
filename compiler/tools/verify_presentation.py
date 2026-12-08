@@ -433,7 +433,7 @@ def emitted_views(root, catalog, query, rows):
 
 def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=None, audit_references=False, row_factory=list,
          catalog_page_size=None, audit_alias_references=False, checkpoint=None, checkpoint_guard=None, browse_page=None,
-         source_namespace_rows=None, source_redirect_rows=None, source_availability=None, reviewed_records=None, sole_owners=None, validated_coverage=None, main_sources=None):
+         source_namespace_rows=None, source_redirect_rows=None, source_availability=None, reviewed_records=None, sole_owners=None, validated_coverage=None, main_sources=None, xml_redirect_target=None):
     require(root.is_dir(), 'root does not exist')
     result = dict(records=0, issues=row_factory(), annotations=row_factory(), views=[], search_matches=0,
                   duplicate_destinations=0, alias_views=0, commands=0, image_alternatives=0,
@@ -481,6 +481,9 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
     shared_keys = None
     if count_source_keys and sum(view['kind'] == 'language' for view in views) > 1:
         shared_keys = {} if checkpoint is None else checkpoint.mapping('main_source_keys')
+    # Main aliases occur in every heading. Bind their source XML exactly
+    # once; the existing per-view edge/key checks cover differing overlays.
+    xml_view = next((i for i,v in enumerate(views) if v['kind'] == 'language'), None) if xml_redirect_target else None
     for index, view in enumerate(views):
         if index < cursor[0]:
             continue
@@ -493,6 +496,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
             summary = dict(view, matches=0, unique_records=0, duplicate_destinations=0, empty_language_records=0)
             result['views'].append(summary)
             ordinary_keys = redirect_keys = redirect_edges = bytes(32)
+        if index == xml_view:
+            xml_chain = bytes.fromhex(summary.get('xml_main_targets_sha256', '00'*32))
         # Args requires a nonempty language; this reserved selector is only a
         # neutral-store transport argument, never an inferred record owner.
         language_arg = 'neutral-alias-view' if view['neutral'] else view['language']
@@ -588,6 +593,25 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                             source_lookup_key(view['kind'], redirect.get('source_title')) == title,
                             'alias source/query mismatch')
                     redirect_edges = extend_redirect_edges(redirect_edges, redirect, actual_kind, actual_title)
+                    if index == xml_view:
+                        raw_target = xml_redirect_target(title)
+                        if raw_target is None:
+                            summary['ambiguous_xml_targets'] = summary.get('ambiguous_xml_targets', 0) + 1
+                        else:
+                            # page_redirects.Snapshot.lookup verifies the SQL
+                            # namespace/DB key and returns the literal XML title;
+                            # its fragment is a separate SQL field.
+                            require(redirect['target_title'] == raw_target,
+                                    f'Reader redirect destination differs from selected XML: {title!r}')
+                            # A followed export may display a different alias
+                            # (the next hop). Only an unfollowed full body
+                            # exposes this source's DAL1 xml_target.
+                            if not redirect['followed'] and reused is None:
+                                body = entry.get('alias')
+                                require(isinstance(body, dict) and body.get('xml_target') == raw_target,
+                                        f'Exported alias XML target differs from selected source: {title!r}')
+                                summary['unfollowed_xml_targets'] = summary.get('unfollowed_xml_targets', 0) + 1
+                            xml_chain = hashlib.sha256(xml_chain + title.encode() + b'\0' + raw_target.encode()).digest()
                     result['alias_views'] += 1
                     # Each source kind has its own alias directory. Every
                     # language heading sees the same main-namespace aliases.
@@ -735,6 +759,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                 summary['ordinary_keys_sha256'] = ordinary_keys.hex()
                 summary['redirect_keys_sha256'] = redirect_keys.hex()
                 summary['redirect_edges_sha256'] = redirect_edges.hex()
+                if index == xml_view:
+                    summary['xml_main_targets_sha256'] = xml_chain.hex()
             if checkpoint is not None:
                 checkpoint_guard()
                 next_cursor = [index, offset, expected_total, previous] if page['has_more'] else [index + 1, 0, None, None]
@@ -743,6 +769,14 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                 break
         require(offset == expected_total, 'incomplete view')
     result['empty_language_records'] = sum(view['empty_language_records'] for view in result['views'])
+    if xml_redirect_target is not None:
+        selected = result['views'][xml_view] if xml_view is not None else {}
+        ambiguous = selected.get('ambiguous_xml_targets', 0)
+        proof = dict(selected=selected.get('alias_matches', 0), ambiguous=ambiguous,
+                     unfollowed_checked=selected.get('unfollowed_xml_targets', 0))
+        if not ambiguous:
+            proof['sha256'] = selected.get('xml_main_targets_sha256', '00'*32)
+        result['source_xml_main_redirect_targets'] = proof
     result['view_count'] = len(result['views'])
     result['search_keys_sha256'] = view_fingerprint(result['views'], 'ordinary_keys_sha256', 'redirect_keys_sha256')
     result['redirect_edges_sha256'] = view_fingerprint(result['views'], 'redirect_edges_sha256')
@@ -1612,8 +1646,9 @@ def run_audit(args, report_files):
                 if verify_publication and nonlexical.NAME in publication['publication_files']:
                     exclusions = validated_coverage[1]
                     require(exclusions, 'No authenticated namespace coverage for reviewed exclusions')
+                track_main_redirects = bool(bound_publication and args.source_inventory_sha256 and 'input_pages' in publication)
                 review = SourceDefinitions('', args.root, args.definition_dump, args.definition_registry, checkpoint=checkpoint,
-                                           fallback_titles=fallback_titles, reviewed_exclusions=exclusions)
+                                           fallback_titles=fallback_titles, reviewed_exclusions=exclusions, track_main_redirects=track_main_redirects)
                 resources.callback(review.close)
                 if verify_publication and 'input_pages' in publication:
                     xml_pages = sum(review.namespace_rows.values())
@@ -1637,6 +1672,7 @@ def run_audit(args, report_files):
                           source_namespace_rows=review.namespace_rows if xml_pages is not None and dispositions is not None else None,
                           source_redirect_rows=review.redirect_rows if xml_pages is not None else None,
                           source_availability=review.source_availability if xml_pages is not None else None,
+                          xml_redirect_target=review.main_redirect_target if review and review.track_main_redirects else None,
                           inspect_layout=inspect_layout,
                           audit_references=args.audit_reference_hints, row_factory=row_factory,
                           catalog_page_size=args.catalog_page_size, checkpoint=checkpoint, browse_page=browse_page,
@@ -1719,7 +1755,7 @@ def run_audit(args, report_files):
                                           'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',
                                           'fixed_source_count_mismatches', 'language_record_count_mismatches', 'language_destination_mismatches',
                                           'publication_manifest_sha256',
-                                          'source_inventory_sha256', 'source_page_coverage', 'source_xml_page_coverage', 'source_xml_fallback_pages', 'source_xml_reviewed_exclusions', 'namespace_coverage_totals') if k in result}
+                                          'source_inventory_sha256', 'source_page_coverage', 'source_xml_page_coverage', 'source_xml_main_redirect_targets', 'source_xml_fallback_pages', 'source_xml_reviewed_exclusions', 'namespace_coverage_totals') if k in result}
         if 'reviewed_language_records' in result:
             summary['reviewed_language_records'] = {k:v for k,v in result['reviewed_language_records'].items() if k not in ('missing', 'unexpected_owner_examples')}
         if 'issues' in result:

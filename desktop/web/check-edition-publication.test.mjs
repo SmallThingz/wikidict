@@ -12,7 +12,7 @@ import {promisify} from 'node:util';
 import {dictionaryBlob, presentation} from './alias-fixtures.mjs';
 import {RawSource, buildIndex, decodeAlias} from './blob.js';
 import {collections, exact, publicationGroup, readEntry, search} from './library.js';
-import {openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, recordRedirectEdge, editionCoverage} from './check-edition-publication.mjs';
+import {openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, recordRedirectEdge, extendXmlMainTargets, editionCoverage} from './check-edition-publication.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const edition = 'testwiktionary';
@@ -546,6 +546,61 @@ test('native search keys join retained indexes by collection, heading and ordina
   assert.equal(summary(indexes,await native({})).nativeSearchKeyComparison,'unreported');
   await assert.rejects(native({search_keys_sha256:'bad'}),/Invalid native search key/);
   assert.equal(summary(indexes,scan,{indexFailures:1,completedMembers:2}).webSearchKeysSha256,undefined);
+});
+
+test('selected XML edge chain detects a raw-target-only change in a real DAL1 member', async t=>{
+  const root=fileURLToPath(new URL('../../renderer/src/frontend/testdata/manx-plain-links/',import.meta.url));
+  const {source,index}=await openPublicationIndex(root,'aliases.wikblb',{size:309,sha256:'6bb031ea0f2799c2a64ffdd4bc1d4a16b949d0b4eaca7ca197f54dc5529ede4c'});
+  const zero='00'.repeat(32), expected='7f7b408a3b006ce02ef857d12511e8dcac98dab0001661f6eb369976e7f799f0';
+  const dated=await readFile(new URL('../../compiler/tools/testdata/gv-regional-proper-nouns/dated-page-index.tsv',import.meta.url));
+  assert.equal(sha(dated),'fe90eb7d04e2d2f2f0caaead9c595ccf5e56eb74915ba43de3dfd2d6a6d4a540');
+  const wanted=new Set(['An tSicil','Yn Rank']);
+  const rows=dated.toString('utf8').trimEnd().split('\n').map(line=>line.split('\t'))
+    .filter(r=>r[9]==='0' && r[10]==='1' && wanted.has(r[2])).sort((a,b)=>Buffer.compare(Buffer.from(a[2]),Buffer.from(b[2])));
+  assert.equal(rows.length,2);
+  let oracle=Buffer.alloc(32);
+  for(const r of rows) oracle=createHash('sha256').update(oracle).update(r[2]+'\0'+r[3]).digest();
+  assert.equal(oracle.toString('hex'),expected);
+  let stored=zero, changed=zero, effective={}, changedEffective={};
+  for (const row of index.rows) {
+    const bytes=Buffer.from(await source.read(row.offset,row.length));
+    const {alias}=decodeAlias(bytes,row.raw_key);
+    stored=extendXmlMainTargets(stored,alias);
+    recordRedirectEdge(effective,alias);
+    if (alias.source_title==='An tSicil') {
+      const at=bytes.indexOf(Buffer.from(alias.xml_target)); assert.notEqual(at,-1);
+      bytes[at]=0x62; // change only raw 'an tSicil' to 'bn tSicil', same length
+    }
+    const other=decodeAlias(bytes,row.raw_key).alias;
+    assert.equal(other.source_title,alias.source_title);
+    assert.equal(other.target_title,alias.target_title);
+    changed=extendXmlMainTargets(changed,other);
+    recordRedirectEdge(changedEffective,other);
+  }
+  assert.deepEqual(changedEffective,effective);
+  assert.equal(stored,expected); assert.notEqual(changed,expected);
+  const scratch=await mkdtemp(path.join(tmpdir(),'xml-edges-'));
+  t.after(()=>rm(scratch,{recursive:true,force:true}));
+  const selected=sha('selected unit'), sourceHash=sha('selected inventory');
+  async function summary(proof) {
+    const report={status:'passed',scan_complete:true,records:2,publication_manifest_sha256:selected,source_inventory_sha256:sourceHash,
+      source_xml_page_coverage:{input_pages:8,namespaces_checked:false,namespace_rows:{0:7,100:1},redirect_rows:{0:7,100:1}},
+      source_xml_main_redirect_targets:proof};
+    const bytes=JSON.stringify(report); await writeFile(path.join(scratch,'scan.json'),bytes);
+    return nativeScan({sha:selected,count:'2',summary:'scan.json',summarySha:sha(bytes)},selected,scratch,sourceHash,{}, {inputPages:8});
+  }
+  const proof={selected:2,ambiguous:0,unfollowed_checked:0,sha256:expected}, scan=await summary(proof);
+  const stat={members:1,completedMembers:1,indexFailures:0,indexed:2,decoded:2,views:[2,2],byKind:{alias:2},
+    decodedAliasSources:{'0/language':2},xmlMainTargetsSha256:stored};
+  const check=(s,changes={})=>editionCoverage({...stat,...changes},s,[['aliases.wikblb']]);
+  assert.equal(check(scan).mainRedirectTargetComparison,'matched');
+  assert.equal(check(scan,{xmlMainTargetsSha256:changed}).mainRedirectTargetComparison,'different');
+  assert.equal(check(scan,{xmlMainTargetsSha256:changed}).readerReviewPending,true);
+  assert.equal(check(scan,{decoded:1}).mainRedirectTargetComparison,'incomplete-decode');
+  assert.equal(check(await summary({selected:2,ambiguous:1,unfollowed_checked:0})).mainRedirectTargetComparison,'ambiguous-source');
+  assert.equal(check(await summary(undefined)).mainRedirectTargetComparison,undefined);
+  for(const bad of [{...proof,selected:8},{...proof,ambiguous:1},{...proof,selected:0},{...proof,unfollowed_checked:3}])
+    await assert.rejects(summary(bad),/Invalid native XML main redirect target evidence/);
 });
 
 test('dated Manx redirect sources bind decoded first hops independently of the title index', async t => {

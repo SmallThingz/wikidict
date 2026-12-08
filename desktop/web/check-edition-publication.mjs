@@ -594,6 +594,17 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
       'Native XML exclusion evidence differs from publication');
     scan.nativeXmlReviewedExclusions = proof.pages;
   }
+  if (sourceHash !== undefined && Object.hasOwn(report,'source_xml_main_redirect_targets')) {
+    const proof=report.source_xml_main_redirect_targets, rows=report.source_xml_page_coverage?.redirect_rows;
+    assert.ok(scan.nativeXmlPageComparison && rows && proof && Number.isSafeInteger(proof.selected) &&
+      proof.selected >= 0 && proof.selected <= (rows[0] ?? 0) && Number.isSafeInteger(proof.ambiguous) &&
+      proof.ambiguous >= 0 && proof.ambiguous <= proof.selected && Number.isSafeInteger(proof.unfollowed_checked) &&
+      proof.unfollowed_checked >= 0 && proof.unfollowed_checked <= proof.selected - proof.ambiguous &&
+      (proof.ambiguous ? !Object.hasOwn(proof,'sha256') :
+        validDigest(proof.sha256) && (proof.selected || proof.sha256 === emptyKeys.toString('hex'))),
+      'Invalid native XML main redirect target evidence');
+    scan.nativeXmlMainRedirectTargets=proof;
+  }
   if (sourceHash !== undefined && Object.hasOwn(report,'source_xml_fallback_pages')) {
     // An older authenticated scan may give only XML namespace totals. Do
     // not infer literal fallback title coverage from those totals.
@@ -678,6 +689,15 @@ export function recordRedirectEdge(edges, {source_kind,source_title,target_title
     .update(source_title + '\0' + target_title + '\0' + fragment, 'utf8').digest('hex');
 }
 
+// The native source pass looks up these exact Reader search keys in the
+// selected XML. The SQL-normalized target and rendered destination are not
+// substitutes for the XML target field stored in the physical DAL1 record.
+export function extendXmlMainTargets(previous, alias) {
+  if (alias.source_kind !== 'language') return previous;
+  assert.equal(alias.source_namespace,0,'Main redirect source namespace differs');
+  return createHash('sha256').update(previous,'hex').update(alias.source_title+'\0'+alias.xml_target,'utf8').digest('hex');
+}
+
 function compareReaderViews(inventory, scan, edges) {
   const result = {nativeSearchKeyComparison:'unreported', nativeRedirectEdgeComparison:'unreported'};
   if (!scan.nativeSearchKeysSha256 && !scan.nativeRedirectEdgesSha256) return result;
@@ -726,6 +746,17 @@ export function editionCoverage(stat, scan, members, mainSources) {
     emptyCatalog: stat.selectedStatus === 'empty' && stat.members === 0};
   // Rendering every row is coverage, not disposition of a known Reader finding.
   // Don't turn a missing or differently bound Reader summary into a clean scan.
+  if (scan.nativeXmlMainRedirectTargets) {
+    const {selected, ambiguous, sha256} = scan.nativeXmlMainRedirectTargets;
+    let verdict;
+    if (!enumerated || stat.decoded !== stat.indexed) verdict = 'incomplete-decode';
+    else if ((stat.decodedAliasSources?.['0/language'] ?? 0) !== selected) verdict = 'different';
+    else if (ambiguous) verdict = 'ambiguous-source';
+    else if (stat.xmlMainTargetsSha256 !== sha256) verdict = 'different';
+    else verdict = selected ? 'matched' : 'no-emitted-main-redirects';
+    coverage.mainRedirectTargetComparison = verdict;
+    if (verdict !== 'matched' && verdict !== 'no-emitted-main-redirects') coverage.readerReviewPending = true;
+  }
   if (scan.nativeScanStatus === 'failed' || stat.categories?.decodedScriptErrorFields > 0)
     coverage.readerReviewPending = true;
   if (stat.namespaceCoverageTotals?.reviewed_nonlexical_rows > 0)
