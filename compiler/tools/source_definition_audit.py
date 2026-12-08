@@ -622,7 +622,7 @@ class SourceDefinitions:
             fields = {}
             for child in page:
                 key = child.tag.rpartition('}')[2]
-                if bounds and key == 'id' and (child.tag != id_tag or key in fields):
+                if bounds and key == 'id' and (child.tag != id_tag or key in fields or len(child)):
                     raise ValueError(f'Ambiguous XML page ID in selected range {bounds}')
                 if key in identity_tags and (child.tag != identity_tags[key] or key in fields or len(child)):
                     raise ValueError(f'Ambiguous or misowned XML page {key}')
