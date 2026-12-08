@@ -2499,3 +2499,58 @@ test('the Web reader keeps all 22 Manx quotation bullets under their dated paren
     }
   }
 });
+
+test('Serbian America review counts rendered senses even alongside two genuine source errors', async t => {
+  const {readAmerica,oracle}=await import('./source-anchor-fixtures.mjs');
+  const {entry}=await readAmerica('candidate');
+  const capture=new URL('../../compiler/tools/testdata/sr-wmf5-america/',import.meta.url);
+  const html=await readFile(new URL('get.html',capture)), receipt=JSON.parse(await readFile(new URL('get-receipt.json',capture)));
+  assert.equal(receipt.sources[0].final_url,'https://sr.wiktionary.org/w/index.php?title=America&oldid='+oracle.revision_id+'&useskin=vector-2022');
+  assert.equal(createHash('sha256').update(html).digest('hex'),receipt.sources[0].sha256);
+  const page=await readerPage(t), id='Властита_именица';
+  // Inspect only inert, dated reference markup. Quotations under a meaning and
+  // MediaWiki's empty list placeholder are not separate nonempty definitions.
+  const source=await page.evaluate(({html,id})=>{
+    const reference=new DOMParser().parseFromString(html,'text/html');
+    const ol=reference.getElementById('Енглески:_Q828').parentElement;
+    if(reference.getElementById(id).closest('.mw-heading').nextElementSibling.nextElementSibling!==ol)
+      throw Error('Wrong source section');
+    return [...ol.children].map(li=>{
+      const copy=li.cloneNode(true); for(const child of copy.querySelectorAll('ul,ol,dl'))child.remove();
+      return copy.textContent.trim();
+    }).filter(Boolean);
+  },{html:html.toString('utf8'),id});
+  assert.equal(source.length,4);
+  assert.deepEqual([source[0],source[3]],['The Americas.','The United States of America.']);
+  assert.match(source[1],/Модул:names.*Unrecognized gender: female/u);
+  assert.match(source[2],/Модул:place.*attempt to index upvalue 'implication_data'/u);
+  await page.evaluate(async()=>{window.Product=Object.assign({},...await Promise.all([
+    import('/renderer.js'),import('/media.js'),import('/check-edition-text.js'),import('/check-edition-link-name.js')]));});
+  const [seen]=await page.evaluate(inspectBatch,{entries:[entry],edition:'srwiktionary'});
+  assert.ifError(seen.error);
+  const items=page.locator('#'+id+' > ol > li > .definition > .body');
+  const output=(await items.allInnerTexts()).map(s=>s.trim());
+  assert.deepEqual(output,[source[0],'Lua error in Модул:names: Unrecognized gender: female.',
+    'Lua error in Модул:place: IndexType.',source[3]]);
+  assert.equal(seen.problems.decodedScriptErrorFields,2); // never clear those findings
+  assert.equal(seen.problems.surplusSectionSenses,undefined);
+  const check=mode=>page.evaluate(({entry,id,mode})=>{
+    const main=document.querySelector('main'), ol=document.getElementById(id).querySelector(':scope > ol');
+    const copy=ol.lastElementChild.cloneNode(false);copy.removeAttribute('id');
+    copy.append(ol.lastElementChild.querySelector(':scope > .definition').cloneNode(true));
+    if (mode==='unrecognized') copy.querySelector('.body').textContent='Unstored meaning.';
+    if (mode==='zero-font') copy.querySelector('.body').style.fontSize='0';
+    ol.append(copy); copy.hidden=mode==='hidden';
+    try {return Product.entryTextProblems(entry,main.innerText,1,[],main);}
+    finally {copy.remove();}
+  },{entry,id,mode});
+  assert.equal((await check('hidden')).surplusSectionSenses,undefined);
+  assert.equal((await check('zero-font')).surplusSectionSenses,undefined);
+  assert.equal((await check('unrecognized')).surplusSectionSenses,1);
+  const extra=await check('duplicate');
+  assert.equal(extra.missingSectionSenses,undefined);
+  assert.deepEqual(extra.surplusDefinitionExamples,[{section:id,expected:4,visible:5}]);
+  const coverage=editionCoverage({selectedStatus:'built',members:1,completedMembers:1,indexFailures:0,indexed:1,
+    decoded:1,views:[1,1],categories:{surplusSectionSenses:extra.surplusSectionSenses}},{nativeComparison:'no-reader-row'},[['America']]);
+  assert.equal(coverage.readerReviewPending,true);
+});
