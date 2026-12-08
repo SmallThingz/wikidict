@@ -269,7 +269,7 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
   const declared = ['languages.tsv', 'page-coverage.json', 'namespace-coverage.json'].filter(name => Object.hasOwn(files, name));
   const evidence = {verifiedMetadata:[...declared]};
   if (includePageCounts && claimsPageCount) evidence.pageCounts = {inputPages:manifest.input_pages};
-  let namespaces, excludedTitles;
+  let namespaces, excludedTitles, coverageIndexSha;
   for (const name of declared) {
     const filename = path.join(root, name);
     const catalog = name === 'languages.tsv' && status === 'built';
@@ -278,7 +278,7 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
     const limit = catalog ? 16 * 1024 * 1024 : coverage ? 64 * 1024 : dispositions ? 8 * 1024 * 1024 : 0;
     const bytes = await verifyPublishedFile(filename, files[name], 'Publication metadata differs', limit);
     if (catalog) checkLanguageMembers(bytes, members);
-    if (coverage) checkWholePageCoverage(JSON.parse(bytes), manifest.input_pages);
+    if (coverage) coverageIndexSha = checkWholePageCoverage(JSON.parse(bytes), manifest.input_pages);
     if (dispositions) {
       const report = JSON.parse(bytes);
       evidence.namespaceCoverageTotals = checkNamespaceDispositions(report, manifest);
@@ -320,6 +320,8 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
           'Review metadata differs from publication', 8 * 1024 * 1024);
         const execution = JSON.parse(raw);
         excludedTitles = checkExecutionReview(execution, report, manifest);
+        if (coverageIndexSha !== undefined)
+          assert.equal(execution.page_index_sha256, coverageIndexSha, 'Reviewed page index differs from whole-edition coverage');
         if (includeExcludedTitles) evidence.excludedTitles = excludedTitles;
         if (includePageCounts) evidence.pageCounts.reviewedExclusions = {
           pages:execution.rows.length,review_sha256:files[reviewFile].sha256};
@@ -371,6 +373,10 @@ function checkWholePageCoverage(report, inputPages) {
     'Incomplete whole-edition page coverage');
   assert.ok(['device_major','device_minor','inode','size','mtime_ns'].every(
     key => Number.isInteger(report.page_index_identity?.[key])), 'Invalid page index identity');
+  if (Object.hasOwn(report, 'page_index_sha256')) {
+    assert.ok(validDigest(report.page_index_sha256), 'Invalid page index digest');
+    return report.page_index_sha256;
+  }
 }
 
 function checkExecutionReview(record, report, manifest) {

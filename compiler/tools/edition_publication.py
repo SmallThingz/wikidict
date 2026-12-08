@@ -29,6 +29,12 @@ def validate_page_coverage_record(record, root, *, start=0, limit=None, expected
     identity=record.get('page_index_identity')
     if not isinstance(identity,dict) or any(type(identity.get(k)) is not int for k in ('device_major','device_minor','inode','size','mtime_ns')):
         raise ValueError(f'Invalid page index identity: {root}')
+    if 'page_index_sha256' in record:
+        digest = record['page_index_sha256']
+        if not isinstance(digest, str) or not re.fullmatch('[a-f0-9]{64}', digest):
+            raise ValueError(f'Invalid page index digest: {root}')
+        if expected is not None and 'sha256' in expected and digest != expected['sha256']:
+            raise ValueError(f'Page index digest mismatch: {root}')
     requested=record.get('requested_limit')
     if requested is not None and (type(requested) is not int or requested<0):
         raise ValueError(f'Invalid requested page limit: {root}')
@@ -184,7 +190,7 @@ def verify_whole_page_coverage(root, manifest):
             or total < 0 or not isinstance(entry, dict)):
         raise ValueError('Publication has no matching whole-edition page coverage')
     report = read_sealed_report(root / name, entry, MAX_PAGE_COVERAGE_BYTES)
-    validate_page_coverage_record(report, root, source_pages=total, require_total=True)
+    return validate_page_coverage_record(report, root, source_pages=total, require_total=True)
 
 
 def read_sealed_report(path, entry, limit):

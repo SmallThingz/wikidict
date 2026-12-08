@@ -172,7 +172,7 @@ class PublicationPageCoverageTests(unittest.TestCase):
             original = dict(page_id=18,revision_id=23,namespace=0,title='A&B',decoded_source_sha256=sha('甲&amp;乙\n'))
             counts = dict(input_rows=1,compile_only_rows=0,source_unavailable_rows=0,site_metadata_rows=0,
                           reviewed_nonlexical_rows=1,dispatched_rows=0,expanded_pages=0,fallback_pages=0,duplicate_rows=0)
-            def seal(row, xml):
+            def seal(row, xml, **producer):
                 data = bz2.compress(('<mediawiki xmlns="urn:mw">'+xml+'</mediawiki>').encode())
                 dump.write_bytes(data)
                 record = dict(schema=SCHEMA,wiki=edition,date=date,namespace_registry_sha256=sha('registry'),
@@ -183,7 +183,7 @@ class PublicationPageCoverageTests(unittest.TestCase):
                                 registry_sha256=sha('registry'),reviewed_nonlexical_page_ids=[row['page_id']],reviewed_nonlexical_sha256=digest)
                 (root/'namespace-coverage.json').write_text(json.dumps(coverage))
                 (root/'page-coverage.json').write_text(json.dumps(dict(version=1,start_page=0,requested_limit=None,index_byte_offset=0,
-                    pages_seen=1,expected_input_pages=1,page_index_identity=dict(device_major=0,device_minor=1,inode=1,size=12,mtime_ns=1))))
+                    pages_seen=1,expected_input_pages=1,page_index_identity=dict(device_major=0,device_minor=1,inode=1,size=12,mtime_ns=1),**producer)))
                 files = {name:dict(size=(root/name).stat().st_size,sha256=audit.file_sha256(root/name))
                          for name in [NAME,'namespace-coverage.json','page-coverage.json','languages.tsv']}
                 generation = dict(edition=edition,date=date,status='empty',blobs=0,input_pages=1,
@@ -211,7 +211,14 @@ class PublicationPageCoverageTests(unittest.TestCase):
                     result = json.loads((base/'report.json').read_bytes())
                     self.assertIn(problem, result['error'])
                     self.assertNotIn('source_xml_reviewed_exclusions',result)
-            digest = seal(original,page)
+            for index_hash, problem in [(sha('different index'),'Reviewed page index differs'),
+                                        (None,'Invalid page index digest'), ('A'*64,'Invalid page index digest')]:
+                seal(original,page,page_index_sha256=index_hash)
+                with mock.patch('sys.argv',args[:-1]+[audit.file_sha256(root/'complete.json')]), mock.patch.object(audit,'cli_query') as query:
+                    self.assertEqual(audit.main(),2)
+                    query.assert_not_called()
+                self.assertIn(problem,json.loads((base/'report.json').read_bytes())['error'])
+            digest = seal(original,page,page_index_sha256=sha('index'))
             # Drive the normal summary writer with an explicitly supplied
             # empty Reader catalog, not an executed native Reader.
             summary = io.StringIO()
