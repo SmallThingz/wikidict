@@ -56,7 +56,7 @@ export async function reviewedLanguageRecords(edition, sourceHash, {includeSingl
         const key = JSON.stringify([heading,title]);
         assert.ok(!seen.has(key), 'Duplicate reviewed record: ' + key);
         seen.add(key);
-        records.push({title, heading, code, pageId:Number(page[4]), revisionId:Number(page[5])});
+        records.push({title, heading, code, pageId:Number(page[4]), revisionId:Number(page[5]), ...(group !== review && {soleOwner:true})});
       }
     }
   }
@@ -68,9 +68,16 @@ export async function reviewedLanguageRecords(edition, sourceHash, {includeSingl
 export function reviewedMember(records, index) {
   const {kind, language, language_code} = index.metadata;
   if (kind !== 'language') return null;
-  const expected = records.filter(record => record.heading === language);
-  if (!expected.length) return null;
-  const present = expected.filter(record => findRecord(index.rows, record.title)).map(record => record.title);
+  let expected = false;
+  const present = [];
+  // A corrected member may coexist with stale direct keys under another
+  // heading. Only whole-page, single-owner witnesses authorize this negative.
+  for (const record of records) {
+    if (record.heading === language) expected = true;
+    else if (!record.soleOwner) continue;
+    if (findRecord(index.rows,record.title)) present.push(record.title);
+  }
+  if (!expected && !present.length) return null;
   return {heading:language, code:language_code, present};
 }
 
@@ -89,6 +96,29 @@ export function reviewedRecordCoverage(records, members, enumerated) {
   }
   const result = {casesSha256:review.language_cases_sha256, pageIndexSha256:review.page_index_sha256, expected:records.length, matched:records.length - missing.length};
   if (review.single_owner_cases) result.singleOwnerCases = review.single_owner_cases;
+  let unexpectedOwnerCount = 0;
+  const unexpectedOwnerExamples = [];
+  const exclusive = new Map(records.filter(r=>r.soleOwner).map(r=>[r.title,r.heading]));
+  if (exclusive.size) {
+    for (const [observedHeading,{code,titles}] of headings) for (const title of titles) {
+      const expectedHeading = exclusive.get(title);
+      if (!expectedHeading || observedHeading === expectedHeading) continue;
+      unexpectedOwnerCount++;
+      if (unexpectedOwnerExamples.length < 16) unexpectedOwnerExamples.push({title,expectedHeading,observedHeading,observedCode:code});
+    }
+    Object.assign(result,{unexpectedOwnerCount,unexpectedOwnerExamples});
+  }
   if (!enumerated) return {...result, status:'incomplete-index'};
-  return {...result, status:missing.length ? 'missing' : 'matched', missing};
+  return {...result, status:missing.length ? 'missing' : unexpectedOwnerCount ? 'wrong-owner' : 'matched', missing};
+}
+
+// Keep Web enumeration independent of older native scans. Missing evidence is
+// actionable, not proof the old scan found a wrong owner.
+export function nativeOwnerReviewIssue(records, native) {
+  if (!records) return null;
+  const shortfall = records.length - (native?.expected ?? 0);
+  const unchecked = records.some(record=>record.soleOwner) && native?.unexpectedOwnerCount === undefined;
+  if (!shortfall && !unchecked && native?.matched === native?.expected && !native?.unexpectedOwnerCount) return null;
+  return {nativeReviewedLanguageRecords:native ?? null, ...(shortfall > 0 && {additionalRecordsNotReviewed:shortfall}),
+    ...(unchecked && {singleOwnersNotChecked:true})};
 }

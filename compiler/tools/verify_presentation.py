@@ -426,7 +426,7 @@ def emitted_views(root, catalog, query, rows):
 
 def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=None, audit_references=False, row_factory=list,
          catalog_page_size=None, audit_alias_references=False, checkpoint=None, checkpoint_guard=None, browse_page=None,
-         source_namespace_rows=None, reviewed_records=None):
+         source_namespace_rows=None, reviewed_records=None, sole_owners=None):
     require(root.is_dir(), 'root does not exist')
     result = dict(records=0, issues=row_factory(), annotations=row_factory(), views=[], search_matches=0,
                   duplicate_destinations=0, alias_views=0, commands=0, image_alternatives=0,
@@ -579,7 +579,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                     require(actual_title == title and actual_kind == view['kind'].replace('-', '_'),
                             'unjoined export destination')
                     ordinary_keys = hashlib.sha256(ordinary_keys + title.encode()).digest()
-                    if expected_records and title in expected_records:
+                    if (expected_records and title in expected_records or
+                            sole_owners and actual_kind == 'language' and title in sole_owners):
                         summary.setdefault('reviewed_record_codes', {})[title] = entry.get('language_code')
                 identity = (actual_kind, owner, actual_title)
                 if reference is not None:
@@ -775,7 +776,19 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                     missing.append(dict(record, reason='language-code', observed_code=observed[title]))
         expected = sum(map(len, reviewed_records.values()))
         result['reviewed_language_records'] = dict(expected=expected, matched=expected-len(missing), missing=missing)
-        if missing:
+        unexpected_count = 0
+        if sole_owners:
+            sample = []
+            for heading, titles in observations.items():
+                for title, observed_code in titles.items():
+                    owner = sole_owners.get(title)
+                    if owner is None or heading == owner:
+                        continue
+                    unexpected_count += 1
+                    if len(sample) < 16:
+                        sample.append(dict(title=title, expected_heading=owner, observed_heading=heading, observed_code=observed_code))
+            result['reviewed_language_records'].update(unexpected_owner_count=unexpected_count, unexpected_owner_examples=sample)
+        if missing or unexpected_count:
             result['status'] = 'failed'
     if rows is not None:
         expected = sum(row['expanded_pages'] + row['fallback_pages'] for row in main_rows)
@@ -1590,8 +1603,10 @@ def run_audit(args, report_files):
             else:
                 kinds = iter(('issues', 'annotations'))
                 row_factory = lambda: checkpoint.rows(next(kinds), paged=True)
+            sole_owners = {}
+            records = edition_publication.reviewed_language_records(source_review, sole_owners=sole_owners)
             result = scan(args.root, query, exports, observe_record=review.observe if review and review.has_definitions else None,
-                          reviewed_records=edition_publication.reviewed_language_records(source_review),
+                          reviewed_records=records, sole_owners=sole_owners,
                           source_namespace_rows=review.namespace_rows if xml_pages is not None and dispositions is not None else None,
                           inspect_layout=inspect_layout,
                           audit_references=args.audit_reference_hints, row_factory=row_factory,
@@ -1674,7 +1689,7 @@ def run_audit(args, report_files):
                                           'publication_manifest_sha256',
                                           'source_inventory_sha256', 'source_page_coverage', 'source_xml_page_coverage', 'source_xml_fallback_pages', 'namespace_coverage_totals') if k in result}
         if 'reviewed_language_records' in result:
-            summary['reviewed_language_records'] = {k:v for k,v in result['reviewed_language_records'].items() if k != 'missing'}
+            summary['reviewed_language_records'] = {k:v for k,v in result['reviewed_language_records'].items() if k not in ('missing', 'unexpected_owner_examples')}
         if 'issues' in result:
             summary['review_fields'] = len(result['issues'])
         if 'source_definitions' in result:

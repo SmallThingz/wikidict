@@ -1527,18 +1527,49 @@ test('native language coverage cannot shrink its expected owner set to match a p
   const pin='e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0', selected=sha('selected');
   const inputs={cases_sha256:'9b66f30cdd0496be3b30097ae32976e9ae9928d3554513ef53b3fcc56cbbdb27',
     page_index_sha256:'fe90eb7d04e2d2f2f0caaead9c595ccf5e56eb74915ba43de3dfd2d6a6d4a540'};
-  async function compare(records){
-    const raw=JSON.stringify({status:'passed',scan_complete:true,records:155,source_inventory_sha256:pin,
+  async function compare(records,status='passed',destinations=155){
+    const raw=JSON.stringify({status,scan_complete:true,records:destinations,source_inventory_sha256:pin,
       publication_manifest_sha256:selected,reviewed_language_records:{...inputs,...records}});
     await writeFile(path.join(dir,'summary.json'),raw);
-    return nativeScan({sha:selected,count:'155',summary:'summary.json',summarySha:sha(raw)},selected,dir,pin);
+    return nativeScan({sha:selected,count:String(destinations),summary:'summary.json',summarySha:sha(raw)},selected,dir,pin);
   }
   await assert.rejects(compare({expected:1,matched:1}),/Invalid native reviewed language record coverage/);
   const single_owner_cases={language_cases:'gv-zaza/articles.json',
     language_cases_sha256:'20a73046283658309268c44a3b110990640ea6997e91ae6ff12f7df49542f92b',heading:'Zaza',code:'zza'};
   const current=await compare({expected:155,matched:155,single_owner_cases});
   assert.deepEqual(current.nativeReviewedLanguageRecords,{expected:155,matched:155,singleOwnerCases:single_owner_cases});
+  const occupied={expected:155,matched:155,single_owner_cases,unexpected_owner_count:7};
+  assert.equal((await compare(occupied,'failed',162)).nativeReviewedLanguageRecords.unexpectedOwnerCount,7);
+  await assert.rejects(compare(occupied,'passed',162),/Invalid native unexpected record owner count/);
+  await assert.rejects(compare(occupied,'failed',161),/Invalid native unexpected record owner count/);
+  await assert.rejects(compare({expected:148,matched:148,unexpected_owner_count:0}),/Invalid native unexpected record owner count/);
   await assert.rejects(compare({expected:148,matched:148,single_owner_cases}),/Invalid native reviewed language record coverage/);
   await assert.rejects(compare({expected:155,matched:155,single_owner_cases:{...single_owner_cases,code:'diq'}}),
     /Native language record review differs/);
+});
+
+test('an old Dimli member beside every required Zaza key remains a physical owner mismatch',async ()=>{
+  const {reviewedLanguageRecords,reviewedMember,reviewedRecordCoverage,nativeOwnerReviewIssue}=
+    await import('./check-edition-record-owners.mjs');
+  const all=await reviewedLanguageRecords('gvwiktionary','e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0');
+  const records=all.filter(r=>r.soleOwner);
+  assert.deepEqual([...new Set(records.map(r=>r.heading))],['Zaza']);
+  const root=fileURLToPath(new URL('../../compiler/tools/testdata/gv-zaza/',import.meta.url));
+  const {index}=await openPublicationIndex(root,'sealed-dimli.wikblb',
+    {size:2611,sha256:'8781638f1d2e187ab3067a1da617661348696f30d02b4b2665386839b4b7b344'});
+  const stale=reviewedMember(records,index);
+  // Hypothetical *additional* corrected header; not a new member/edition.
+  const fixed=reviewedMember(records,{metadata:{...index.metadata,language:'Zaza',language_code:'zza'},rows:index.rows});
+  const clean=reviewedRecordCoverage(records,[fixed],true);
+  assert.deepEqual([clean.status,clean.matched,clean.unexpectedOwnerCount],['matched',7,0]);
+  const both=reviewedRecordCoverage(records,JSON.parse(JSON.stringify([stale,fixed])),true);
+  assert.deepEqual([both.status,both.matched,both.missing,both.unexpectedOwnerCount],['wrong-owner',7,[],7]);
+  assert.deepEqual(both.unexpectedOwnerExamples.map(x=>[x.title,x.observedHeading,x.observedCode,x.expectedHeading]).sort(),
+    records.map(r=>[r.title,'Dimli','diq','Zaza']).sort());
+  assert.equal(reviewedMember(records,{...index,metadata:{kind:'alias'}}),null);
+  const legacy={expected:148,matched:148}, present={expected:155,matched:155,unexpectedOwnerCount:0};
+  assert.deepEqual(nativeOwnerReviewIssue(all,legacy),{nativeReviewedLanguageRecords:legacy,additionalRecordsNotReviewed:7,singleOwnersNotChecked:true});
+  assert.equal(nativeOwnerReviewIssue(all,null).additionalRecordsNotReviewed,155);
+  assert.equal(nativeOwnerReviewIssue(all,present),null);
+  assert.equal(nativeOwnerReviewIssue(all,{...present,unexpectedOwnerCount:7}).nativeReviewedLanguageRecords.unexpectedOwnerCount,7);
 });
