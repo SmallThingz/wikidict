@@ -45,6 +45,26 @@ def decode_extent(stream, length, consume, label):
         raise ValueError(f'Indexed decode flag disagrees with {label}')
 
 
+def canonical_slot_size(value):
+    if value and len(value) <= 20 and value.isascii() and value.isdigit() and (value == '0' or value[0] != '0'):
+        size = int(value)
+        if size < 1 << 64:
+            return size
+    return None
+
+
+def writer_newline(parser, chunk, offset):
+    # Expat reports literal CR, CRLF and LF as LF. The Writer decodes XML
+    # references but preserves physical newlines. Never rewrite &#10;.
+    if offset < 0:  # the CR was the last byte of a previous feed
+        chunk, offset = parser.GetInputContext(), 0
+        if not chunk:
+            raise ValueError('Missing raw XML input bytes for main text measurement')
+    if chunk.startswith(b'\r', offset):
+        return '\r\n' if chunk.startswith(b'\r\n', offset) else '\r'
+    return '\n'
+
+
 def require_text_digest(claim, actual, label, page_id):
     if not re.fullmatch('[0-9a-z]{1,31}', claim) or int(claim, 36) != actual:
         raise ValueError(f'Stored {label} SHA-1 differs in raw XML at page ID {page_id}')
@@ -236,18 +256,8 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
         at = parser.CurrentByteIndex
         if start_byte is None:
             start_byte = at
-        # Expat's unbuffered character callback reports a literal CR or CRLF
-        # as one LF event. The index Writer only decodes references. Restore
-        # the physical spelling, without changing an actual &#10; or &#13;.
         if chars == '\n':
-            i = at - feed_start
-            data = chunk
-            if i < 0:  # an event split across feeds (e.g. trailing CR)
-                data, i = parser.GetInputContext(), 0
-                if not data:
-                    raise ValueError('Missing XML input bytes for main text measurement')
-            if data.startswith(b'\r', i):
-                chars = '\r\n' if data.startswith(b'\r\n', i) else '\r'
+            chars = writer_newline(parser, chunk, at - feed_start)
         if main_digest is None and chars.isascii():
             measured += len(chars)
         else:
@@ -365,12 +375,9 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
             start_byte = slot_size = None
             measured = 0
             if 'deleted' not in attrs and 'location' not in attrs:
-                value = attrs.get('bytes', '')
-                if (page_routes and 0 < len(value) <= 20 and value.isascii() and value.isdigit()
-                        and (len(value) == 1 or value[0] != '0') and int(value) < 1 << 64):
-                    slot_size = int(value)
-                    if check_size and attrs.get(space_attr) == 'preserve':
-                        declared_size = slot_size
+                slot_size = canonical_slot_size(attrs.get('bytes')) if page_routes else None
+                if check_size and attrs.get(space_attr) == 'preserve':
+                    declared_size = slot_size
                 empty_size = attrs.get('bytes', '0')
                 declared_sha1 = attrs.get('sha1') if page_routes else None
                 if declared_sha1 or declared_size is not None:

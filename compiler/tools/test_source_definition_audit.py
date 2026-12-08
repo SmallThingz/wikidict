@@ -408,6 +408,63 @@ class SourceDefinitionTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError,'checkpoint XML revision checksum count'):
                         SourceDefinitions('',root,[dump],checkpoint=cp)
 
+    def test_streamed_physical_main_text_across_chunks_is_not_a_secondary_or_metadata_rule(self):
+        from io import BytesIO
+        from source_definition_audit import source_page_events
+        ns = 'http://www.mediawiki.org/xml/export-0.11/'
+        xml = (f'<mediawiki xmlns="{ns}" version="0.11"><siteinfo/><page><title>A\r\nB</title>'
+               '<revision><content><text>side\rslot</text></content>'
+               '<text xml:space="preserve">é\r\n&#10;&amp;amp;\rZ&#13;</text></revision></page></mediawiki>').encode()
+        class Chunked(BytesIO):
+            def read(self,n):
+                return super().read(min(n,step))
+        for step in (1,2,3,7,64,65536):
+            with self.subTest(step=step):
+                events = list(source_page_events(Chunked(xml)))
+                self.assertIs(events[0][1],events[-1][1])
+                root = events[-1][1]
+                main = root.find('{*}page/{*}revision/{*}text')
+                self.assertEqual(main.text,'é\r\n\n&amp;\rZ\r')
+                self.assertEqual(main.get('{http://www.w3.org/XML/1998/namespace}space'),'preserve')
+                self.assertEqual(root.findtext('{*}page/{*}title'),'A\nB')
+                self.assertEqual(root.findtext('.//{*}content/{*}text'),'side\nslot')
+        for bad in (b'<!--discard-->',b'<i/>',b'<?note opaque?>',b'<![CDATA[x]]>'):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError,'raw XML main text'):
+                list(source_page_events(BytesIO(xml.replace(b'&amp;amp;',bad))))
+
+    def test_selected_xml_checks_physical_main_line_endings_without_rewriting_metadata(self):
+        # Literal CR/CRLF and character references yield different article
+        # bytes. Metadata still follows XML 1.0 normalization rules.
+        encoded = 'x\r\ny\rz&#13;&#10;&amp;amp;é'.encode()
+        logical = 'x\r\ny\rz\r\n&amp;é'.encode()
+        physical_sha1 = '4h7bg71s70edftqu1kdzgtwwf1ny55a'
+        normalized_sha1 = '6p905269h4fixetg403rzrvd933ma1j'
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root/'languages.tsv').write_text('heading\n')
+            dump = root/'wiki-date-pages-meta-current.xml.bz2'
+            def inspect(claim,size,model=b'wikitext'):
+                header = (b'<mediawiki version="0.11" xmlns="http://www.mediawiki.org/xml/export-0.11/">'
+                          b'<siteinfo><dbname>wiki</dbname></siteinfo><page><ns>0</ns><id>2</id><title>T\r\nQ</title>'
+                          b'<revision><id>3</id><model>'+model+b'</model><format>text/x-wiki</format>'
+                          + f'<text bytes="{size}" sha1="{claim}" xml:space="preserve">'.encode())
+                data=bz2.compress(header+encoded+b'</text><sha1>'+claim.encode()+b'</sha1></revision></page></mediawiki>')
+                dump.write_bytes(data)
+                member=['wiki','date',dump.name,len(data),hashlib.sha1(data).hexdigest()]
+                (root/'complete.json').write_text(json.dumps(dict(edition='wiki',date='date',build_inputs=dict(files=[member]))))
+                with closing(SourceDefinitions('',root,[dump])) as audit:
+                    return audit.matched_main_text_sha1_rows,audit.matched_revision_sha1_rows
+            self.assertEqual(inspect(physical_sha1,len(logical)),(1,1))
+            self.assertEqual(inspect(physical_sha1,len(logical),b'css'),(1,0))
+            with self.assertRaisesRegex(ValueError,'revision size'):
+                inspect(physical_sha1,len(encoded),b'css')
+            normalized = 'x\ny\nz\r\n&amp;é'.encode()
+            with self.assertRaisesRegex(ValueError,'revision size'):
+                inspect(normalized_sha1,len(normalized))
+            with self.assertRaisesRegex(ValueError,'main text SHA-1') as mismatch:
+                inspect(normalized_sha1,len(logical))
+            self.assertIn(repr('T\nQ'),str(mismatch.exception))
+
     def test_main_slot_checksum_is_not_the_aggregate_revision_hash(self):
         # Literal input digests; an aggregate revision hash is not a slot hash.
         digest = '3jqj2q5l6q02du0s0nj9ryhpisqpmyw'  # UTF-8 Café & tea
