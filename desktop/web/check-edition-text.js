@@ -233,6 +233,22 @@ function checkSenseLinks(section, links, body, problems) {
   }
 }
 
+function drawnBodyText(body, firstOnly = false) {
+  const walk = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  const range = body.ownerDocument.createRange();
+  let drawn = '', node;
+  while ((node = walk.nextNode())) {
+    const parent = node.parentElement;
+    if (!textCanPaint(parent)) continue;
+    range.selectNodeContents(node);
+    if ([...range.getClientRects()].some(r => r.width && r.height)) {
+      drawn += node.data;
+      if (firstOnly && node.data.trim()) break;
+    }
+  }
+  return drawn;
+}
+
 function checkDefinitionOwners(entry, main, problems) {
   const owners = new Map(), shared = new Set();
   const needed = [];
@@ -270,18 +286,7 @@ function checkDefinitionOwners(entry, main, problems) {
       if (!text || (!recognized && flatCount === null)) continue;
       // innerText can retain a zero-size run alongside a visible word.
       // Only count a matching body when its text actually occupies space.
-      const walk = main.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-      const range = main.ownerDocument.createRange();
-      let drawn = '', node;
-      while ((node = walk.nextNode())) {
-        const parent = node.parentElement;
-        if (!textCanPaint(parent)) continue;
-        range.selectNodeContents(node);
-        if ([...range.getClientRects()].some(r => r.width && r.height)) {
-          drawn += node.data;
-          if (!recognized && node.data.trim()) break; // one drawn word suffices to count the row
-        }
-      }
+      const drawn = drawnBodyText(body,!recognized);
       if (!drawn.trim()) continue;
       ++drawnBodies;
       if (!recognized || normalizeVisibleText(drawn) !== text) continue;
@@ -339,10 +344,58 @@ function soleCellHref(cell) {
 // cell contains the same word. Disclosure headers can add generated controls;
 // rich spans, blocks and nested tables have their own projection contracts.
 const cellTextFields = new Set(['kind','text','trail','language','direction','role','bold','italic']);
-function literalCellText(cell) {
+function literalBlockOrCellText(cell) {
   if (!cell.spans?.length || cell.blocks || cell.nested_table ||
       cell.spans.some(s => s.role && s.role !== 'normal')) return null;
   return literalRunText(cell.spans, cellTextFields);
+}
+
+// The native organization supplies the owner, independent of the rendered
+// list nesting. Restrict positional comparisons to flat, fully enumerated
+// senses and an uninterrupted group of literal #* quotations or #: examples.
+const senseDetails = [
+  ['quotations','quotation','#*',':scope > ul.compiled-list > li > .quotation > .body'],
+  ['examples','example','#:',':scope > dl.compiled-sense-details > dd > .example > .body']
+];
+function checkSenseDetails(entry, main, problems) {
+  lexemes: for (const lexeme of entry.organization?.lexemes ?? []) {
+    const defs = lexeme.definitions;
+    if (!defs?.some(d => d.quotations?.length || d.examples?.length)) continue;
+    const section = entry.sections[lexeme.section];
+    if (!section?.anchor) continue;
+    const blocks = section.blocks;
+    let ordinal = 0;
+    if (blocks.some((b,i) => b.kind === 'definition' &&
+      ((b.list_path ?? b.path) !== '#' || defs[ordinal++]?.block !== i)) || ordinal !== defs.length) continue;
+    let items;
+    for (const [i,def] of defs.entries()) {
+      const end = defs[i+1]?.block ?? blocks.length;
+      for (const [field,kind,path,selector] of senseDetails) {
+        const refs = def[field];
+        if (!refs?.length || refs.length !== end-def.block-1 || refs.some((n,j) =>
+          n !== def.block+j+1 || blocks[n].kind !== kind || (blocks[n].list_path ?? blocks[n].path) !== path)) continue;
+        const expected = refs.map(n => blocks[n].style || blocks[n].feature || blocks[n].container ||
+          blocks[n].figure || blocks[n].flow || blocks[n].table ? null : literalBlockOrCellText(blocks[n]));
+        if (expected.some(text => !text)) continue;
+        if (!items) {
+          const fold = main.ownerDocument.getElementById(section.anchor);
+          if (!main.contains(fold) || fold.tagName !== 'DETAILS') continue lexemes;
+          items = fold.querySelectorAll(':scope > ol.compiled-sense-list > li');
+        }
+        if (items.length !== defs.length) continue lexemes; // cannot identify this sense by ordinal
+        const details = items[i].querySelectorAll(selector);
+        for (let j=0; j<Math.max(details.length,expected.length); ++j) {
+          const text = details[j] ? normalizeVisibleText(drawnBodyText(details[j])) : null;
+          if (j < expected.length && text === normalizeVisibleText(expected[j])) continue;
+          problems.senseDetailMismatches = (problems.senseDetailMismatches ?? 0) + 1;
+          if (problems.senseDetailMismatches <= 4) (problems.senseDetailExamples ??= []).push({
+            section:section.anchor,sense:i+1,kind,ordinal:j+1,expected:expected[j]?.slice(0,120) ?? null,visible:text?.slice(0,120) ?? null
+          });
+          break;
+        }
+      }
+    }
+  }
 }
 
 // In an anchored section with just one ordinary table, its owner and cell
@@ -367,7 +420,7 @@ function checkTableGrids(entry, main, problems) {
         if (a.tagName !== (e.header ? 'TH' : 'TD') || a.colSpan !== (e.colspan || 1) || a.rowSpan !== (e.rowspan || 1)) {
           at = {row:i+1,cell:j+1,reason:'cell-span-or-role'}; break;
         }
-        const label = !value.disclosure && !value.caption_disclosure && literalCellText(e);
+        const label = !value.disclosure && !value.caption_disclosure && literalBlockOrCellText(e);
         if (label && normalizeVisibleText(a.textContent) !== normalizeVisibleText(label)) {
           at = {row:i+1,cell:j+1,reason:'cell-text'}; break;
         }
@@ -452,6 +505,7 @@ export function entryTextProblems(entry, renderedText, bodyNodes, alternateText 
     problems.emptyVisibleBody = true;
   if (main) {
     checkDefinitionOwners(entry, main, problems);
+    checkSenseDetails(entry, main, problems);
     checkTableGrids(entry, main, problems);
   }
   return problems;

@@ -3838,3 +3838,81 @@ test('Back restores the activated Limburgish dictionary link even if focus moved
   assert.ok(await origin.evaluate(a=>a===document.activeElement),'focus did not return to the activated ich link');
   assert.deepEqual(exact,['ich']);assert.deepEqual(reads,['ik','ich','ik']);
 });
+
+test('edition review binds the eleven lunsj quotations to their two source senses',async t=>{
+  const dir=new URL('../../compiler/src/encoder/testdata/mg-affix-form-organization/',import.meta.url);
+  const [raw,wire]=await Promise.all(['lunsj.raw.wikitext','lunsj-nb.json'].map(p=>readFile(new URL(p,dir))));
+  const digest=b=>createHash('sha256').update(b).digest('hex');
+  assert.equal(digest(raw),'4f45e9a84934b589d9d29bcaa966f2901078df7606f9ff6d0bd8fe90e02e88f4');
+  assert.equal(digest(wire),'79272c904168e80f07d9e4b4e7f6937bde65d0d4b18517da7c968849ebf367ee');
+  const original=[];
+  for(const line of raw.toString().split('{{-ana-|nb}}')[1].split('\n')){
+    if(line.startsWith('{{-'))break; // next source section
+    if(line.startsWith('# '))original.push([]);
+    else if(line.startsWith('#* '))original.at(-1).push(line.slice(3).replace(/'{2,5}/gu,''));
+  }
+  assert.deepEqual(original.map(quotes=>quotes.length),[9,2]);
+  const reply=JSON.parse(wire),entry=reply.entries[0],[noun]=entry.organization.lexemes,section=entry.sections[noun.section];
+  assert.deepEqual(noun.definitions.map(s=>s.quotations.map(i=>section.blocks[i].spans.map(x=>x.text+(x.trail||'')).join(''))),original);
+  const page=await readerPage(t);
+  for(const width of [390,960]){
+    await page.setViewportSize({width,height:780});
+    const result=await page.evaluate(async({reply,id})=>{
+      const {renderEntry}=await import('/renderer.js'),{validate}=await import('/validate.js');
+      const {expandArticleForInspection,entryTextProblems}=await import('/check-edition-text.js');
+      const entry=validate(reply).entries[0],main=document.querySelector('main');
+      main.replaceChildren(renderEntry(entry,()=>{}));
+      const extra=expandArticleForInspection(main);
+      const check=()=>entryTextProblems(entry,main.innerText,main.querySelectorAll('.block').length,extra,main);
+      const items=[...document.getElementById(id).querySelectorAll(':scope > ol.compiled-sense-list > li')];
+      const rows=items.map(item=>[...item.querySelectorAll(':scope > .compiled-list > li > .quotation > .body')]);
+      const seen=rows.map(group=>group.map(b=>b.innerText)),original=check();
+      // Exchange two different examples without changing either definition,
+      // either list length, the global text inventory, or the compiled record.
+      const a=rows[0][0],b=rows[1][0],marker=document.createComment('');
+      a.replaceWith(marker);b.replaceWith(a);marker.replaceWith(b);
+      return {seen,good:original.senseDetailMismatches,bad:check()};
+    },{reply,id:section.anchor});
+    assert.deepEqual(result.seen,original);
+    assert.equal(result.good,undefined);
+    assert.equal(result.bad.missingTextCandidates,undefined);
+    assert.equal(result.bad.senseDetailMismatches,2);
+    assert.deepEqual(result.bad.senseDetailExamples.map(e=>[e.section,e.sense,e.kind,e.ordinal]),
+      [[section.anchor,1,'quotation',1],[section.anchor,2,'quotation',1]]);
+    const row=editionCoverage({members:1,completedMembers:1,indexFailures:0,indexed:1,decoded:1,
+      views:[1,1],categories:{senseDetailMismatches:2}},{nativeScanStatus:'passed'},[['control',{}]]);
+    assert.equal(row.fullLayoutAtBothWidths,true);assert.equal(row.readerReviewPending,true);
+  }
+});
+
+test('a painted Thai example moved to the next meaning is not evidence for the computing sense',async t=>{
+  const bytes=await readFile(new URL('../../compiler/src/encoder/testdata/th-image-pos/reader.json',import.meta.url));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),'a0159bf47e6af6d973323db1eecefca4595383ffa78eadd99d8056dcefda0afa');
+  const reply=JSON.parse(bytes),entry=reply.entries[0];
+  const lexeme=entry.organization.lexemes.find(l=>entry.sections[l.section].anchor==='คำนาม');
+  const sense=lexeme.definitions[3],section=entry.sections[lexeme.section];
+  const sentence='Most game console emulators do not come with any ROM images for copyright reasons.';
+  assert.ok(section.blocks[sense.block].spans.some(s=>s.text.includes('การคอมพิวเตอร์')));
+  assert.deepEqual(sense.examples.map(i=>section.blocks[i].spans.map(s=>s.text).join('')),[sentence]);
+  const page=await readerPage(t);
+  const result=await page.evaluate(async({reply,id})=>{
+    const {renderEntry}=await import('/renderer.js'),{validate}=await import('/validate.js');
+    const {expandArticleForInspection,entryTextProblems}=await import('/check-edition-text.js');
+    const main=document.querySelector('main'),entry=validate(reply).entries[0];
+    main.replaceChildren(renderEntry(entry,()=>{}));
+    const extra=expandArticleForInspection(main);
+    const check=()=>entryTextProblems(entry,main.innerText,main.querySelectorAll('.block').length,extra,main);
+    const items=document.getElementById(id).querySelectorAll(':scope > ol.compiled-sense-list > li');
+    const details=items[3].querySelector(':scope > dl'),body=details.querySelector('.example > .body');
+    const good=check();
+    const before=body.innerText;items[4].append(details);
+    const moved=check();items[3].append(details);
+    const bold=[...body.querySelectorAll('*')].find(n=>n.textContent==='images');
+    bold.style.opacity=0;
+    return {before,good:good.senseDetailMismatches,moved:moved.senseDetailExamples,hidden:check().senseDetailExamples};
+  },{reply,id:section.anchor});
+  assert.equal(result.before,sentence);assert.equal(result.good,undefined);
+  for(const [defect,visible] of [[result.moved,null],[result.hidden,sentence.replace('images ','')]]){
+    assert.deepEqual(defect,[{section:section.anchor,sense:4,kind:'example',ordinal:1,expected:sentence,visible}]);
+  }
+});
