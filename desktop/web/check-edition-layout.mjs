@@ -11,6 +11,7 @@ import {chromium} from 'playwright';
 import {build} from 'esbuild';
 import {buildIndex, decode, decodeAlias} from './blob.js';
 import {openSource} from './xz.js';
+import {publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(web, '../..');
@@ -68,22 +69,31 @@ const inventoryBytes = await readFile(inventory);
 const [header, ...lines] = inventoryBytes.toString('utf8').trimEnd().split('\n');
 assert.equal(header, 'edition\tstatus\toutput_directory\tcomplete_sha256');
 const selections = new Map(lines.map(line => { const row = line.split('\t'); return [row[0], row]; }));
+assert.equal(selections.size, lines.length, 'Duplicate edition selection');
 // Native Reader counts distinct resolved destinations. Web coverage visits each stored body, including redirect envelopes.
 const readerTable = await readFile(path.join(path.dirname(inventory), 'local-edition-reader-checks.tsv'));
 const [readerHead, ...readerLines] = readerTable.toString('utf8').trimEnd().split('\n');
 const columns = readerHead.split('\t');
 const readColumn = key => {const i = columns.indexOf(key); assert(i >= 0); return i;};
 const [editionCol, hashCol, countCol] = ['edition','selected_complete_sha256','records'].map(readColumn);
-const expectedCounts = new Map(readerLines.map(line => {
+const summaryCol = columns.indexOf('scan_summary'), summaryShaCol = columns.indexOf('scan_summary_sha256');
+const readerRows = new Map(readerLines.map(line => {
   const fields = line.split('\t');
-  return [fields[editionCol], {sha: fields[hashCol], count: fields[countCol]}];
+  return [fields[editionCol], {sha: fields[hashCol], count: fields[countCol], summary: fields[summaryCol], summarySha: fields[summaryShaCol]}];
 }));
+assert.equal(readerRows.size, readerLines.length, 'Duplicate Reader edition row');
 const selected = editions.map(id => {
   assert(/^[a-z0-9_-]+wiktionary$/.test(id));
   const row = selections.get(id);
   assert(row && ['built','empty'].includes(row[1]) && /^[0-9a-f]{64}$/.test(row[3]), `Missing built selection ${id}`);
   return row;
 });
+const scans = new Map();
+for (const [edition, status, relative, sha] of selected) {
+  const bytes = await readFile(path.resolve(repo, relative, 'complete.json'));
+  publicationMembers(bytes, edition, status, sha);
+  scans.set(edition, await nativeScan(readerRows.get(edition), sha, path.dirname(inventory)));
+}
 // Never create audit files inside an edition, including through a symlink.
 const parent = await realpath(path.dirname(out));
 const outputPath = path.join(parent, path.basename(out));
@@ -314,11 +324,7 @@ async function sample(page, payload, filename, keyboard) {
 
 let issueCount = 0, incompleteEditions = 0;
 try {
-  for (const [edition,,relative,sha] of selected) {
-    const bytes = await readFile(path.resolve(repo,relative,'complete.json'));
-    assert.equal(digest(bytes),sha,`Published manifest changed for ${edition}`);
-  }
-  const inputPaths = ['check-edition-layout.mjs','blob.js','validate.js','xz.js','package.json','pnpm-lock.yaml'];
+  const inputPaths = ['check-edition-layout.mjs','check-edition-publication.mjs','blob.js','validate.js','xz.js','package.json','pnpm-lock.yaml'];
   const sources = {};
   for (const file of inputPaths) sources[file] = await fileDigest(path.join(web,file));
   const binding = {version:1, selected, inventory:digest(inventoryBytes), reader:digest(readerTable), sources,
@@ -540,12 +546,7 @@ try {
     }
     const root = path.resolve(repo, relative);
     const manifest = await readFile(path.join(root,'complete.json'));
-    assert.equal(digest(manifest),completeHash);
-    const complete = JSON.parse(manifest);
-    assert.equal(complete.edition, edition);
-    const members = Object.entries(complete.publication_files).filter(([n]) => /\.wikblb(?:\.xz)?$/.test(n));
-    assert.equal(members.length, complete.blobs);
-    if (selectedStatus === 'empty') assert(complete.status === 'empty' && !members.length);
+    const members = publicationMembers(manifest,edition,selectedStatus,completeHash);
     stat.members = members.length;
     const screens = widths.map((_,i) => new Set(previous?.screens?.[i]));
     stat.layout ??= widths.map(width => ({width, bodyTextNodes:0, visibleLinks:0, tableCells:0, emptyBodyViews:0}));
@@ -704,14 +705,7 @@ try {
       }
     }
     if (process.exitCode === 75) break;
-    stat.enumerated = stat.members === stat.completedMembers && !stat.indexFailures;
-    const expected = expectedCounts.get(edition);
-    if (expected?.sha === completeHash && /^\d+$/.test(expected.count)) {
-      stat.nativeDistinctDestinations = Number(expected.count);
-      stat.storedRecordsMinusNativeDestinations = stat.indexed - stat.nativeDistinctDestinations;
-    }
-    stat.emptyCatalog = selectedStatus === 'empty' && !stat.members;
-    stat.fullLayoutAtBothWidths = !stat.emptyCatalog && stat.enumerated && stat.decoded===stat.indexed && stat.views.every(n => n===stat.indexed);
+    Object.assign(stat, editionCoverage(stat, scans.get(edition)));
     if (!(stat.fullLayoutAtBothWidths || stat.emptyCatalog) || stat.categories.missingHeading) ++incompleteEditions;
     stat.elapsedSeconds = priorSeconds+(performance.now()-started)/1000;
     await summary.writeFile(JSON.stringify(stat)+'\n'); await summary.sync(); await failures.sync();

@@ -2516,6 +2516,35 @@ def accept(cfg, edition, folder, phase, log_ref):
     require(complete['build_inputs']['source'] == cfg['source']['fingerprint']
             and complete['build_inputs']['zig_sha256'] == cfg['compiler']['sha256'], 'Publication source/compiler mismatch')
     _checked_descriptor(path, before, live['sha256'])
+    require(type(complete['input_pages']) is int and complete['input_pages'] >= 0, 'Invalid accepted page count')
+    stage = cfg.get('edition_options', {}).get(edition, {}).get('staged_input_root')
+    if stage is not None:
+        marker_ref = stage['completion']
+        require(marker_ref['path'] == str(Path(stage['path']) / '.complete.json'), 'Selected stage marker path differs')
+        marker = read_ref(marker_ref)
+        # The builder authenticates the selected staged input before use. At
+        # intake, compare its independently pinned total without reopening XML.
+        xml = builder.current_xml_inputs(items)
+        order = builder.stage_part_order(marker) if marker['version'] == builder.DUMP_STAGING_VERSION else None
+        require(marker['input_sha256'] == builder.dump_input_fingerprint(xml, part_order=order),
+                'Selected stage dump identity differs')
+        require(type(marker.get('source_pages')) is int and marker['source_pages'] == complete['input_pages'],
+                'Selected stage page count differs')
+    fallback_name, _ = builder.published_fallback_report(complete)
+    report_names = (*REVIEW_COVERAGE_NAMES, fallback_name)
+    reports = {name: dict(path=str(root / name), bytes=value['size'], sha256=value['sha256'])
+               for name, value in complete['publication_files'].items()
+               if name in report_names}
+    require(len(reports) == 3, 'Required publication reports absent')
+    coverage_ref = reports['page-coverage.json']
+    coverage_path = Path(coverage_ref['path'])
+    coverage_stat = _receipt_stat(coverage_path)
+    require(coverage_stat.st_size <= builder.MAX_PAGE_COVERAGE_BYTES, 'Page coverage exceeds size limit')
+    coverage_bytes, observed = _read_receipt_bytes(coverage_path, coverage_stat)
+    require(observed == coverage_ref, 'Page coverage differs from completion inventory')
+    builder.validate_page_coverage_record(json.loads(coverage_bytes), root,
+                                          source_pages=complete['input_pages'], require_total=True)
+    _checked_descriptor(path, before, live['sha256'])
     snapshot = folder / 'complete.json'
     with snapshot.open('xb') as f:
         f.write(raw)
@@ -2523,13 +2552,6 @@ def accept(cfg, edition, folder, phase, log_ref):
     require((snap['bytes'], snap['sha256']) == (live['bytes'], live['sha256']), 'Completion changed during snapshot')
     if isinstance(raw_identity, dict) and 'native_tool_roles_details' in raw_identity:
         builder.copy_publication_role_details(root, folder, raw_identity)
-    require(type(complete['input_pages']) is int and complete['input_pages'] >= 0, 'Invalid accepted page count')
-    fallback_name, _ = builder.published_fallback_report(complete)
-    report_names = (*REVIEW_COVERAGE_NAMES, fallback_name)
-    reports = {name: dict(path=str(root / name), bytes=value['size'], sha256=value['sha256'])
-               for name, value in complete['publication_files'].items()
-               if name in report_names}
-    require(len(reports) == 3, 'Required publication reports absent')
     _checked_descriptor(path, before, live['sha256'])
     accepted = dict(root=str(root), input_pages=complete['input_pages'], complete=live, complete_snapshot=snap,
                     source=cfg['source'], build_inputs=complete['build_inputs'], reports=reports, build_log=log_ref)

@@ -792,6 +792,56 @@ class PresentationDiagnosticTests(unittest.TestCase):
                 with self.assertRaises(audit.ScanError):
                     audit.scan(f.root, query)
 
+    def test_report_counts_are_bound_to_the_completed_publication_scan(self):
+        with Fixture() as f, tempfile.TemporaryDirectory() as out:
+            f.language('Test', [f.entry('one', 'body', language='Test')])
+            member = next((f.root / 'languages').iterdir())
+            member.write_bytes(b'one')
+            files = {p.relative_to(f.root).as_posix(): dict(size=p.stat().st_size, sha256=audit.file_sha256(p))
+                     for p in (member, f.root / 'languages.tsv')}
+            manifest = f.root / 'complete.json'
+            publication = dict(edition='testwiktionary', date='20261001', status='built', blobs=1, publication_files=files)
+            manifest.write_text(json.dumps(publication))
+            seal = audit.file_sha256(manifest)
+            binary = Path(out) / 'reader'
+            binary.touch()
+            report = Path(out) / 'result.json'
+            for mode in ('ok', 'findings', 'other-generation', 'incomplete-response', 'wrong-blob-total', 'changed-member'):
+                with self.subTest(mode=mode):
+                    manifest.write_text(json.dumps(publication | ({'blobs':2} if mode == 'wrong-blob-total' else {})))
+                    if mode == 'changed-member':
+                        member.write_bytes(b'two')
+                    argv = ['verify_presentation.py', '--binary', str(binary), '--root', str(f.root),
+                            '--report', str(report), '--summary-json', '--publication-sha256',
+                            '0' * 64 if mode == 'other-generation' else audit.file_sha256(manifest)]
+                    def response(binary, root, operation, *args):
+                        value = f.query(operation, *args)
+                        if mode == 'findings' and operation == 'export':
+                            entry = f.entry('one', '__NOEDITSECTION__', language='Test')
+                            value['entries'] = [entry]
+                        if mode == 'incomplete-response' and operation == 'search':
+                            value['matches'] = []
+                        return value
+                    with mock.patch('sys.argv', argv), mock.patch('builtins.print') as printed, \
+                         mock.patch.object(audit, 'cli_query', side_effect=response) as query:
+                        rc = audit.main()
+                    summary = json.loads(printed.call_args.args[0])
+                    full = json.loads(report.read_bytes())
+                    self.assertEqual(summary['scan_complete'], mode in ('ok', 'findings'))
+                    if mode in ('ok', 'findings'):
+                        self.assertEqual(rc, 0 if mode == 'ok' else 1)
+                        self.assertEqual(summary['status'], 'passed' if mode == 'ok' else 'failed')
+                        for result in (summary, full):
+                            self.assertEqual((result['publication_manifest_sha256'], result['records']), (seal, 1))
+                    else:
+                        self.assertNotEqual(rc, 0)
+                        for result in (summary, full):
+                            self.assertEqual(result['status'], 'error')
+                            self.assertNotIn('records', result)
+                            self.assertNotIn('publication_manifest_sha256', result)
+                        if mode != 'incomplete-response':
+                            query.assert_not_called()
+
     def run_report(self, text=None, error=None, compressed=False, summary_json=False):
         with Fixture() as f:
             if text is not None: f.language('English', [f.entry('fixture', text, language='English')])

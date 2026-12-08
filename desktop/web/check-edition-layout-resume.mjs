@@ -27,7 +27,7 @@ const editionRoot = path.join(root, 'edition');
 await mkdir(editionRoot);
 const filename = path.join(editionRoot, 'member.wikblb.xz');
 await symlink(path.resolve(member), filename);
-const manifest = {edition:'testwiktionary',blobs:1,publication_files:{'member.wikblb.xz':{size:memberBytes.length,sha256:expectedSha}}};
+const manifest = {edition:'testwiktionary',date:'20261001',status:'built',blobs:1,publication_files:{'member.wikblb.xz':{size:memberBytes.length,sha256:expectedSha}}};
 const manifestBytes = JSON.stringify(manifest);
 await writeFile(path.join(editionRoot,'complete.json'),manifestBytes);
 const inventory = path.join(root,'inventory.tsv');
