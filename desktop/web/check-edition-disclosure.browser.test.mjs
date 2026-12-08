@@ -2982,3 +2982,67 @@ test('successful native article reflow does not strand a retired action’s keyb
   await view.getByText('Rows 1–2 of 3.',{exact:true}).waitFor();
   assert.ok(await focused(page.getByRole('button',{name:'Toolbar'})),'do not reclaim a new focus owner');
 });
+
+test('Greek and Serbian pronunciation links follow the selected Reader preference from Settings through lookup',async t=>{
+  const page=await readerPage(t),members=[];
+  for(const [dir,name,size,sha256] of [
+    ['../../android/app/src/test/resources/el-p866/','25d77ab928cd7341e3cc64455f93db51c365aeffb6b6558975b28dfac2010667.wikblb',136161,
+      '0eb5dfd7d1f615bf1ff542402d913eb9a463616e999718fae64a24deda3433d9'],
+    ['testdata/sr-america/','america-dpra.wikblb',46363,'3f1c03f33455bb6f7258aa061de5533f3b41cd86f948f9b017ee2f9f68e56c68']
+  ]){
+    const {source,index}=await openPublicationIndex(fileURLToPath(new URL(dir,import.meta.url)),name,{size,sha256});
+    members.push({source,...index,id:name,name});
+  }
+  const views=collections(members),reads=[];
+  await page.exposeFunction('readerPort',async({type,args})=>{
+    if(type==='state')return {settings:{historyLimit:0}};
+    if(type==='list')return members.map(m=>({id:m.id,name:m.name,...m.metadata}));
+    if(type==='search')return {hits:search(views,args.query),hasDictionaries:true};
+    if(type==='saveState')return true;
+    assert.equal(type,'read');reads.push(args.title);
+    return readEntry(members,args,(m,r)=>m.source.read(r.offset,r.length));
+  });
+  await page.addInitScript(()=>{window.Worker=class{
+    async postMessage({id,type,args}){
+      try{this.onmessage({data:{id,value:await window.readerPort({type,args})}});}
+      catch(e){this.onmessage({data:{id,error:e.message}});}
+    }
+  };});
+  await page.route('https://reader.test/app',route=>readFile(new URL('./index.html',import.meta.url))
+    .then(body=>route.fulfill({contentType:'text/html',body})));
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto('https://reader.test/app');
+  const named=(role,name)=>page.getByRole(role,{name,exact:true});
+  for(const folded of [false,true]){
+    await named('button','Settings').press('Enter');
+    await named('switch','Pronunciation').setChecked(folded);
+    await named('switch','Other sections').setChecked(!folded);
+    for(const [title,label,link,other] of [
+      ['λέξη','Προφορά','ˈle.ksi','Εκφράσεις'],['America','Изговор','-ɛɹɪkə','Alternative forms']
+    ]){
+      await page.setViewportSize({width:title==='λέξη'?390:960,height:780});
+      await named('button','Search').press('Enter');
+      await named('searchbox','Find a word').fill(title);
+      await named('button','Open '+title).press('Enter');
+      const article=named('article','Dictionary entry');
+      const fold=article.locator('details').filter({has:page.locator(':scope > summary',{hasText:label})});
+      const neighbor=article.locator('details').filter({has:page.locator(':scope > summary',{hasText:other})});
+      await fold.waitFor(); assert.equal(await fold.evaluate(el=>el.open),!folded,title);
+      assert.equal(await neighbor.evaluate(el=>el.open),folded,other);
+      const phonetic=fold.getByRole('link',{name:link,exact:true});
+      if(folded){
+        assert.equal(await phonetic.count(),0);
+        await fold.locator(':scope > summary').press('Enter');
+      }
+      assert.ok(await phonetic.isVisible(),title);
+      if(!folded){
+        await page.evaluate(()=>document.fonts.ready);
+        const ink=await phonetic.screenshot({animations:'disabled'});
+        const blank=await phonetic.screenshot({animations:'disabled',style:'article a, article a * {color:transparent!important;text-decoration-color:transparent!important;text-shadow:none!important}'});
+        assert.ok(!ink.equals(blank),'the open transcription link must paint, not just occupy space: '+title);
+      }
+      await phonetic.focus();assert.ok(await phonetic.evaluate(el=>el===document.activeElement));
+    }
+  }
+  assert.deepEqual(reads,['λέξη','America','λέξη','America']);assert.deepEqual(errors,[]);
+});
