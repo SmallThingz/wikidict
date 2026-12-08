@@ -228,6 +228,9 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
         }
         evidence.expectedNamespaceRecords = expected;
         evidence.expectedAliasSources = aliases;
+      } else {
+        evidence.legacyNamespacePages = Object.fromEntries(report.namespaces.filter(row => row.kind !== null)
+          .map(row => [row.id + '/' + row.kind, row.expanded_pages + row.fallback_pages]));
       }
       if (report.version === 2) {
         const raw = await verifyPublishedFile(path.join(root, reviewFile), files[reviewFile],
@@ -438,12 +441,33 @@ export function editionCoverage(stat, scan, members) {
     emptyCatalog: stat.selectedStatus === 'empty' && stat.members === 0};
   if (enumerated && stat.namespaceCoverageTotals) {
     const mismatches = [];
-    const expected = stat.expectedNamespaceRecords;
+    let expected = stat.expectedNamespaceRecords, observed = stat.byKind, field = 'indexed';
+    const aliases = stat.decodedAliasSources;
+    const decoded = stat.decoded === stat.indexed;
+    if (decoded && (stat.expectedAliasSources || stat.legacyNamespacePages))
+      assert.equal(Object.values(aliases).reduce((sum,n) => sum+n,0), stat.byKind.alias ?? 0,
+        'Decoded redirect count differs from alias index');
+    if (decoded && stat.legacyNamespacePages) {
+      // Legacy reports count completed pages without splitting redirects out.
+      // Add the decoded redirect sources to the ordinary records in each kind.
+      expected = {};
+      observed = {...stat.byKind};
+      delete observed.alias;
+      field = 'sourceRecords';
+      for (const [key,pages] of Object.entries(stat.legacyNamespacePages)) {
+        const kind = key.split('/')[1];
+        expected[kind] = (expected[kind] ?? 0) + pages;
+      }
+      for (const [key,records] of Object.entries(aliases)) {
+        const kind = key.split('/')[1];
+        observed[kind] = (observed[kind] ?? 0) + records;
+      }
+    }
     if (expected) {
-      for (const kind of new Set([...Object.keys(expected), ...Object.keys(stat.byKind)])) {
-        const count = expected[kind] ?? 0, indexed = stat.byKind[kind] ?? 0;
-        if (kind === 'language' ? indexed < count : indexed !== count)
-          mismatches.push({kind,relation:kind === 'language' ? 'minimum' : 'exact',expected:count,indexed});
+      for (const kind of new Set([...Object.keys(expected), ...Object.keys(observed)])) {
+        const count = expected[kind] ?? 0, actual = observed[kind] ?? 0;
+        if (kind === 'language' ? actual < count : actual !== count)
+          mismatches.push({kind,relation:kind === 'language' ? 'minimum' : 'exact',expected:count,[field]:actual});
       }
     } else {
       const count = stat.namespaceCoverageTotals.expanded_pages + stat.namespaceCoverageTotals.fallback_pages;
@@ -451,16 +475,15 @@ export function editionCoverage(stat, scan, members) {
         mismatches.push({kind:'all',relation:'minimum',expected:count,indexed:stat.indexed});
     }
     coverage.namespaceRecordMismatches = mismatches;
-    if (stat.expectedAliasSources && stat.decoded === stat.indexed) {
-      const expected = stat.expectedAliasSources, actual = stat.decodedAliasSources;
-      assert.equal(Object.values(actual).reduce((sum,n) => sum+n,0), stat.byKind.alias ?? 0,
-        'Decoded redirect count differs from alias index');
+    const limits = stat.expectedAliasSources ?? stat.legacyNamespacePages;
+    if (decoded && limits) {
       coverage.namespaceAliasMismatches = [];
-      for (const key of new Set([...Object.keys(expected), ...Object.keys(actual)])) {
-        const count = expected[key] ?? 0, decoded = actual[key] ?? 0;
-        if (count !== decoded) {
+      for (const key of new Set([...Object.keys(limits), ...Object.keys(aliases)])) {
+        const limit = limits[key] ?? 0, records = aliases[key] ?? 0;
+        if (stat.expectedAliasSources ? records !== limit : records > limit) {
           const [namespace,kind] = key.split('/');
-          coverage.namespaceAliasMismatches.push({sourceNamespace:Number(namespace),sourceKind:kind,expected:count,decoded});
+          coverage.namespaceAliasMismatches.push({sourceNamespace:Number(namespace),sourceKind:kind,
+            [stat.expectedAliasSources ? 'expected' : 'maximum']:limit,decoded:records});
         }
       }
     }
