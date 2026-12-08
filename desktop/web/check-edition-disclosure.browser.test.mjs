@@ -2810,8 +2810,15 @@ test('same-title Greek search, history and saved buttons expose the owner that t
   await card(removed).getByRole('button',{name:removeName,exact:true}).press('Enter');
   await card(removed).waitFor({state:'detached'});
   assert.deepEqual(await descriptions(removeName),[detail(kept)]);
+  assert.ok(await card(kept).getByRole('button',{name:removeName}).evaluate(el=>el===document.activeElement),
+    'Keyboard removal should leave focus on the surviving dictionary, not the document body');
   await card(kept).getByRole('button',{name:openName,exact:true}).press('Enter');
   const label=page.locator('#entry .entry-language');
   await label.waitFor();assert.equal(await label.textContent(),kept);
   assert.deepEqual(reads,[removed,kept,kept].map(owner=>byOwner.get(owner).dictionary));
+  await named('button','Saved').press('Enter');
+  await card(kept).getByRole('button',{name:removeName}).press('Enter');
+  await card(kept).waitFor({state:'detached'});
+  assert.ok(await panel.getByRole('heading',{name:'Saved'}).evaluate(el=>el===document.activeElement));
+  assert.deepEqual(await descriptions(removeName),[]);
 });

@@ -305,24 +305,37 @@ async function nativeWordList(which,heading){
    if(!remove)return open(hit);
    state[which]=live.filter(item=>key(item)!==identity);
    save();
-   return navigate(which).then(mount=>mount?.focusAfterRemoval(index));
+   return returnToWordList(which,index);
   }));
  return wordListMount;
+}
+async function returnToWordList(which,index){
+ const mount=await navigate(which);
+ if(!mount)return;
+ // Removing a focused row normally drops focus onto the body. A slow
+ // replacement must not take it back from a control the user reached meanwhile.
+ const active=document.activeElement;
+ if(!active?.isConnected||active===document.body)mount.focusAfterRemoval(index);
 }
 function wordList(which){title(which==='history'?'History':'Saved');
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)return nativeWordList(which,panel.lastElementChild);
  else{
-  const list=node('div',undefined,'word-list');
-  for(const hit of state[which]){
+  const heading=panel.lastElementChild,list=node('div',undefined,'word-list'),removals=[];
+  for(const [index,hit] of state[which].entries()){
    const row=node('div',undefined,'word-row'),owns=()=>page===which&&list.parentNode===panel&&row.parentNode===list;
    const detail=wordDetail(hit),remove=button('×','Remove '+hit.title,()=>{
     if(!owns())return;
-    state[which]=state[which].filter(x=>key(x)!==key(hit));save();navigate(which);
+    state[which]=state[which].filter(x=>key(x)!==key(hit));save();return returnToWordList(which,index);
    });
-   remove.setAttribute('aria-description',detail);
+   remove.setAttribute('aria-description',detail);removals.push(remove);
    row.append(wordButton(hit,owns,detail),remove);list.append(row);
   }
   panel.append(list);if(!state[which].length)panel.append(node('p',which==='history'?'Words you open will appear here.':'Bookmark a word to keep it here.'));
+  return {focusAfterRemoval(index){
+   if(page!==which||list.parentNode!==panel||heading.parentNode!==panel)return;
+   const target=removals[Math.min(index,removals.length-1)];
+   if(target){if(list.contains(target))target.focus();}else{heading.tabIndex=-1;heading.focus();}
+  }};
  }
 }
 function toggle(label,field,owns){const row=node('label',undefined,'preference'),input=node('input');input.type='checkbox';input.checked=state.settings[field];input.setAttribute('role','switch');input.onchange=()=>{if(owns())setPreference(field,input.checked);};row.append(node('span',label),input);panel.append(row);}
