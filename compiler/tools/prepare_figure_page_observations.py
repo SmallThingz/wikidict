@@ -2319,6 +2319,22 @@ def validate_document(raw, namespace, defaults):
             not isinstance(doc.get('pages'), list) or len(doc['pages']) > 256 or
             (not doc['pages'] and not doc.get('table_roots') and not doc.get('current_get_expanded_operations') and not doc.get('literal_regions'))):
         raise ValueError('Invalid observation document identity')
+    # The hashes select the supplied files. Verify the edition those files describe
+    # before admitting their observations to the Writer.
+    site = decode(defaults)
+    query = site.get('query') if isinstance(site, dict) else None
+    general = query.get('general') if isinstance(query, dict) else None
+    if (not isinstance(general, dict) or site.get('schema') != 'wikidict.site-info.v2'
+            or site.get('profile') != 'general-statistics-and-figure-default-options'
+            or site.get('wiki') != doc['wiki'] or site.get('date') != doc['date']
+            or site.get('namespace_registry_sha256') != doc['namespace_sha256']
+            or general.get('wikiid') != doc['wiki'] or general.get('lang') != site.get('content_language')
+            or not isinstance(general.get('lang'), str) or not re.fullmatch('[a-z0-9-]{2,128}', general['lang'])):
+        raise ValueError('Observation provider identity mismatch')
+    header = (f"# wikidict-namespace-registry-v1\n# wiki\t{doc['wiki']}\n# dump-date\t{doc['date']}\n"
+              f"# content-language\t{general['lang']}\n").encode()
+    if not namespace.startswith(header):
+        raise ValueError('Observation provider identity mismatch')
     if 'literal_regions' in doc:
         if 'literal_screen_resources' in doc and not isinstance(doc['literal_screen_resources'], dict):
             raise ValueError('Invalid literal region stylesheet resources')

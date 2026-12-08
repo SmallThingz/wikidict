@@ -105,6 +105,25 @@ class SourceLinkBoundaryTest(unittest.TestCase):
 
 
 class ObservationContractTest(unittest.TestCase):
+    def test_italian_observation_rejects_rehashed_foreign_build_inputs(self):
+        raw, namespace, defaults = inputs('it')
+        _, german_namespace, german_defaults = inputs('de-mai')
+        original = observed.decode(raw)
+        for other_namespace, other_defaults in (
+                (german_namespace, defaults), (namespace, german_defaults), (german_namespace, german_defaults),
+                (german_namespace, mutate(defaults, lambda site: site.update(
+                    namespace_registry_sha256=observed.digest(german_namespace)))),
+                (namespace, mutate(defaults, lambda site: site.update(date='20260901'))),
+                (namespace, mutate(defaults, lambda site: site.update(namespace_registry_sha256='0' * 64))),
+                (namespace, mutate(defaults, lambda site: site['query']['general'].update(wikiid='dewiktionary'))),
+                (namespace, mutate(defaults, lambda site: site['query']['general'].update(lang='de')))):
+            candidate = dict(original, namespace_sha256=observed.digest(other_namespace),
+                             defaults_sha256=observed.digest(other_defaults))
+            with self.subTest(namespace=candidate['namespace_sha256'], defaults=candidate['defaults_sha256']):
+                with self.assertRaisesRegex(ValueError, 'Observation provider identity mismatch'):
+                    observed.validate_document(observed.encoded(candidate), other_namespace, other_defaults)
+        self.assertEqual(observed.validate_document(raw, namespace, defaults), original)
+
     def test_height_only_intake_is_independent_and_preserves_complete_el_response(self):
         raw, namespace, defaults = inputs('el-height')
         doc = observed.validate_document(raw, namespace, defaults)
