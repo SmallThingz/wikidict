@@ -458,6 +458,11 @@ def verify_fallback_reason_counts(manifest, reasons):
 
 def verify_namespace_dispositions(root, manifest, *, verify_execution_review=False, source_review=None, xml_titles=None):
     if 'namespace_coverage_totals' not in manifest and 'namespace_coverage_report' not in manifest:
+        inputs = manifest.get('build_inputs') or {}
+        if ('reviewed-nonlexical.json' in manifest.get('publication_files', {}) or
+                any(inputs.get(key) is not None for key in ('reviewed_nonlexical_sha256', 'reviewed_nonlexical_source_review_sha256')) or
+                os.path.lexists(root / 'reviewed-nonlexical.json')):
+            raise ValueError('Reviewed publication requires namespace coverage')
         verify_declared_fallback(root, manifest, source_review, xml_titles=xml_titles)
         return None
     name = 'namespace-coverage.json'

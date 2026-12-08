@@ -98,6 +98,10 @@ const selected = editions.map(id => {
   return row;
 });
 const scans = new Map();
+const exclusions = new Map();
+function openEditionIndex(edition, root, name, authority) {
+  return openPublicationIndex(root, name, authority, memberStamps.get(edition), exclusions.get(edition));
+}
 const memberStamps = new Map(selected.map(([edition]) => [edition,new Map()]));
 function finishPublication(edition) {
   const [,status,relative,sha] = selections.get(edition);
@@ -108,7 +112,8 @@ for (const [edition, status, relative, sha] of selected) {
   const root = path.resolve(repo, relative);
   const sourceHash = selectedSourceHash(edition);
   const evidence = await verifyPublicationEvidence(root, edition, status, sha, sourceHash,
-    {includePageCounts:sourceHash !== undefined, memberStamps:memberStamps.get(edition)});
+    {includePageCounts:sourceHash !== undefined, includeExcludedTitles:true, memberStamps:memberStamps.get(edition)});
+  if (evidence.excludedTitles) exclusions.set(edition,evidence.excludedTitles);
   scans.set(edition, await nativeScan(readerRows.get(edition), sha, path.dirname(inventory), sourceHash,
     evidence.namespaceCoverageTotals, evidence.pageCounts));
 }
@@ -121,8 +126,11 @@ async function bindReview(edition, sha, names) {
   if (!reviewPublications.has(edition)) {
     const root = path.resolve(repo, row[2]);
     if (!memberStamps.has(edition)) memberStamps.set(edition,new Map());
-    if (!scans.has(edition)) await verifyPublicationMetadata(root, edition, row[1], sha, selectedSourceHash(edition),
-      {memberStamps:memberStamps.get(edition)});
+    if (!scans.has(edition)) {
+      const evidence = await verifyPublicationEvidence(root, edition, row[1], sha, selectedSourceHash(edition),
+        {includeExcludedTitles:true, memberStamps:memberStamps.get(edition)});
+      if (evidence.excludedTitles) exclusions.set(edition,evidence.excludedTitles);
+    }
     const members = new Map(publicationMembers(await readPublicationManifest(root), edition, row[1], sha));
     reviewPublications.set(edition, {root, members, sha});
   }
@@ -520,7 +528,7 @@ try {
     for (const group of scrollCases) {
       const {root, members} = reviewPublications.get(group.edition);
       for (const [member,items] of Object.entries(group.members)) {
-        const {source, index} = await openPublicationIndex(root, member, members.get(member), memberStamps.get(group.edition));
+        const {source, index} = await openEditionIndex(group.edition, root, member, members.get(member));
         for (const j of items) {
           const row=index.rows[j.ordinal]; assert.equal(row.title,j.title); assert.equal(row.offset,j.offset); assert.equal(row.length,j.length);
           const payload=await source.read(row.offset,row.length);
@@ -612,7 +620,7 @@ try {
   if (figureWitness && !witnessDigest) {
     const w = figureWitness;
     const {root, members} = reviewPublications.get(w.edition);
-    const {source, index} = await openPublicationIndex(root, w.member, members.get(w.member), memberStamps.get(w.edition));
+    const {source, index} = await openEditionIndex(w.edition, root, w.member, members.get(w.member));
     const row = index.rows.find(r=>r.title===w.title); assert(row && index.metadata.kind==='language');
     const entry = decode(await source.read(row.offset,row.length),{...index.metadata,title:row.title});
     entry.source_edition=w.edition; entry.source_title=row.title;
@@ -668,7 +676,7 @@ try {
       let source, index;
       const memberStarted=performance.now();
       try {
-        ({source, index} = await openPublicationIndex(root, member, authority, memberStamps.get(edition)));
+        ({source, index} = await openEditionIndex(edition, root, member, authority));
       } catch(e) {
         if (active) throw e; // Never replace credited rows with a new index-failure result.
         ++stat.indexFailures; await issue({member}, {archiveOrIndex: String(e.message||e)});
