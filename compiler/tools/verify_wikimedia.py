@@ -112,7 +112,32 @@ def row(fields, ordinal, index_offset, title, offset, length, page_id, revision,
     return page
 
 
-def select_pages(index, count, seed, titles, *, digest=None):
+def read_module_inventory(path):
+    """Read the producer's manifest once; only keep identities for the index join."""
+    digest = hashlib.sha256()
+    pending = {}
+    with path.open('rb') as manifest:
+        for line_number, line in enumerate(manifest, 1):
+            digest.update(line)
+            record = json.loads(line)
+            if not isinstance(record, dict):
+                raise ValueError(f'Invalid module manifest row {line_number}')
+            page, revision, title = (record.get(k) for k in ('page_id','revision_id','title'))
+            if (type(page) is not int or not 0 <= page < 1 << 64 or
+                    type(revision) is not int or not 0 <= revision < 1 << 64 or
+                    not isinstance(title, str) or not title or record.get('model') != 'Scribunto' or
+                    record.get('path') != f'modules/{page}.lua' or page in pending):
+                raise ValueError(f'Invalid or duplicate module identity in manifest row {line_number}')
+            pending[page] = (revision, title)
+    return pending, digest.hexdigest()
+
+
+def match_indexed_module(pending, page_id, revision, title):
+    if pending.pop(page_id, None) != (revision, title):
+        raise ValueError(f'Module manifest does not match indexed page {page_id}, revision {revision}: {title!r}')
+
+
+def select_pages(index, count, seed, titles, *, digest=None, pending_modules=None):
     """Uniform reservoir over nonredirect main-namespace wikitext with source."""
     rng = random.Random(seed)
     selected, targets, revisions = [], {}, {}
@@ -154,6 +179,8 @@ def select_pages(index, count, seed, titles, *, digest=None):
                     or fields[10] not in (b'0', b'1') or fields[11] not in (b'0', b'1')):
                 raise ValueError(f'Invalid page metadata at ordinal {ordinal}')
             decoded_title = fields[2].decode()  # page-index titles are literal UTF-8, not escaped TSV
+            if pending_modules is not None and namespace == 828 and fields[8] == b'Scribunto' and fields[10] == b'1':
+                match_indexed_module(pending_modules, page_id, revision, decoded_title)
             if namespace in (10, 828):
                 revisions[decoded_title] = revision
             if decoded_title in wanted:
@@ -168,6 +195,8 @@ def select_pages(index, count, seed, titles, *, digest=None):
                     else:
                         selected[slot] = item
             ordinal += 1
+    if pending_modules:
+        raise ValueError(f'Module manifest has no stored Scribunto index row for page {next(iter(pending_modules))}')
     return selected, targets, revisions, population
 
 
@@ -592,7 +621,10 @@ def run(args):
     before = {name: _stamp(path.stat()) for name, path in paths.items()}
     database = dump_database(args.dump)
     digest = hashlib.sha256()
-    random_pages, targets, revisions, population = select_pages(paths['index'], args.samples, args.seed, titles, digest=digest)
+    modules, manifest_digest = read_module_inventory(paths['manifest'])
+    module_count = len(modules)
+    random_pages, targets, revisions, population = select_pages(paths['index'], args.samples, args.seed, titles,
+                                                                digest=digest, pending_modules=modules)
     ineligible = {}
     for title in titles:
         page = targets.get(title)
@@ -628,10 +660,11 @@ def run(args):
                       missing_targets=[t for t in titles if t not in targets], ineligible_targets=list(ineligible.values()),
                       pinned_local_time=now,
                       executable=str(args.worker), executable_sha256=file_sha(args.worker),
-                      manifest_sha256=file_sha(paths['manifest']), dump=str(args.dump),
+                      manifest_sha256=manifest_digest, matched_module_index_records=module_count, dump=str(args.dump),
                       dump_size=before['dump'][2], index_sha256=digest.hexdigest(),
                       limits=['Sample evidence is not proof for the whole corpus.',
                               'Input file identity and metadata are checked locally; dump size is not a whole-dump digest.',
+                              'Indexed module identities match the manifest; this does not attest to executable module contents.',
                               'Live templates, modules, site configuration, extension versions and external data are not pinned.',
                               'Rendered comparison uses Wikimedia, not the shipped blob reader.',
                               'Current dependency revisions are checked after expansion; edits during the run remain possible.'])
