@@ -892,6 +892,35 @@ class PresentationDiagnosticTests(unittest.TestCase):
                 self.assertEqual('Topic:part', audit.source_lookup_key(kind, 'Topic:part'))
             self.assertEqual('A:old', audit.source_lookup_key('thesaurus', 'Thésaurus:A:old'))
 
+    def test_fixed_collections_require_every_published_source_key_in_its_kind(self):
+        # Supplemental namespaces share one view. The alias is a source match
+        # even when its destination was already scanned under another key.
+        for modern in (False, True):
+            for shift in (False, True):
+                with self.subTest(modern=modern, shift=shift), Fixture() as f:
+                    rows = [dict(id=100, kind='supplemental', expanded_pages=2, fallback_pages=0),
+                            dict(id=102, kind='supplemental', expanded_pages=0, fallback_pages=1),
+                            dict(id=104, kind='sign_gloss', expanded_pages=1, fallback_pages=0)]
+                    if modern:
+                        for row in rows:
+                            row['alias_pages'] = int(row['id'] == 102)
+                    (f.root / 'namespace-coverage.json').write_text(json.dumps(dict(version=1, namespaces=rows)))
+                    (f.root / 'aliases.wikblb').touch()
+                    word = f.entry('Appendix:Word', 'word', kind='supplemental')
+                    redirect = dict(word, redirect=dict(source_title='Old:Word', target_title=word['title'], followed=True))
+                    words = [word] if shift else [word, f.entry('Appendix:Second', 'two', kind='supplemental')]
+                    f.feature('supplemental', words)
+                    f.tables['supplemental', None]['Old:Word'] = redirect
+                    signs = ['original', 'extra'] if shift else ['original']
+                    f.feature('sign-gloss', [f.entry(title, title, kind='sign_gloss') for title in signs])
+                    result = audit.scan(f.root, f.query)
+                    self.assertEqual(result['search_matches'], 4)
+                    self.assertEqual(result['status'], 'failed' if shift else 'passed')
+                    self.assertEqual(result['fixed_source_count_mismatches'], [
+                        dict(kind='sign-gloss', expected=1, observed=2),
+                        dict(kind='supplemental', expected=3, observed=2),
+                    ] if shift else [])
+
     def test_coverage_present_rejects_missing_fixed_payload(self):
         with Fixture() as f:
             (f.root / 'namespace-coverage.json').write_text(json.dumps(dict(version=1,
