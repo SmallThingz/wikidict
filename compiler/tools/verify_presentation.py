@@ -314,6 +314,17 @@ def alias_count_mismatches(rows, views):
     return mismatches
 
 
+def search_keys_sha256(views):
+    # Wire format shared with check-edition-publication.mjs. Kind and heading
+    # are NUL-terminated UTF-8; the two following digests are exactly 32 bytes.
+    digest = hashlib.sha256()
+    for view in sorted(views, key=lambda v: (v['kind'].replace('-', '_'), v['language'] or '')):
+        digest.update(view['kind'].replace('-', '_').encode() + b'\0' + (view['language'] or '').encode() + b'\0')
+        digest.update(bytes.fromhex(view['ordinary_keys_sha256']))
+        digest.update(bytes.fromhex(view['redirect_keys_sha256']))
+    return digest.hexdigest()
+
+
 def emitted_views(root, catalog, query, rows):
     """Native catalog accounting owns language names; fixed filenames own kinds."""
     headings, accounting = catalog['languages'], catalog['accounting']
@@ -423,9 +434,12 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
             continue
         if index < len(result['views']):
             summary = result['views'][index]
+            ordinary_keys = bytes.fromhex(summary['ordinary_keys_sha256'])
+            redirect_keys = bytes.fromhex(summary['redirect_keys_sha256'])
         else:
             summary = dict(view, matches=0, unique_records=0, duplicate_destinations=0, empty_language_records=0)
             result['views'].append(summary)
+            ordinary_keys = redirect_keys = bytes(32)
         # Args requires a nonempty language; this reserved selector is only a
         # neutral-store transport argument, never an inferred record owner.
         language_arg = 'neutral-alias-view' if view['neutral'] else view['language']
@@ -514,9 +528,11 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                     # Each source kind has its own alias directory. Every
                     # language heading sees the same main-namespace aliases.
                     summary['alias_matches'] = summary.get('alias_matches', 0) + 1
+                    redirect_keys = hashlib.sha256(redirect_keys + title.encode()).digest()
                 else:
                     require(actual_title == title and actual_kind == view['kind'].replace('-', '_'),
                             'unjoined export destination')
+                    ordinary_keys = hashlib.sha256(ordinary_keys + title.encode()).digest()
                 identity = (actual_kind, owner, actual_title)
                 if reference is not None:
                     require(isinstance(reference, str) and re.fullmatch('[0-9a-f]{64}', reference) is not None and
@@ -635,6 +651,11 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
             if page_exports is not None:
                 require(next(page_exports, None) is None, 'unexpected extra batch export')
             offset += len(matches)
+            if checkpoint is not None or not page['has_more']:
+                # The chain state resumes at any page boundary without replaying
+                # titles or retaining them. Each step hashes prior || UTF-8 key.
+                summary['ordinary_keys_sha256'] = ordinary_keys.hex()
+                summary['redirect_keys_sha256'] = redirect_keys.hex()
             if checkpoint is not None:
                 checkpoint_guard()
                 next_cursor = [index, offset, expected_total, previous] if page['has_more'] else [index + 1, 0, None, None]
@@ -644,6 +665,7 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
         require(offset == expected_total, 'incomplete view')
     result['empty_language_records'] = sum(view['empty_language_records'] for view in result['views'])
     result['view_count'] = len(result['views'])
+    result['search_keys_sha256'] = search_keys_sha256(result['views'])
     result['scan_complete'] = True
     # The catalog counts physical language records. Search additionally exposes
     # the shared main redirects in each heading, including unresolved redirects.
@@ -1518,7 +1540,7 @@ def run_audit(args, report_files):
             cleanup_failed = True
     if args.summary_json:
         summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'error', 'records', 'empty_language_records',
-                                          'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',
+                                          'search_keys_sha256', 'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',
                                           'fixed_source_count_mismatches', 'language_record_count_mismatches', 'publication_manifest_sha256',
                                           'source_inventory_sha256', 'namespace_coverage_totals') if k in result}
         if 'issues' in result:
