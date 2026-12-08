@@ -45,19 +45,43 @@ export async function verifyPublicationMetadata(root, edition, status, sha) {
   const declared = ['languages.tsv', 'page-coverage.json', 'namespace-coverage.json'].filter(name => Object.hasOwn(files, name));
   for (const name of declared) {
     const filename = path.join(root, name);
-    const file = await open(filename, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    try {
-      const info = await file.stat();
-      assert.ok(info.isFile() && info.size === files[name]?.size, `Publication metadata differs: ${filename}`);
-      const hash = createHash('sha256');
-      for await (const chunk of file.createReadStream()) hash.update(chunk);
-      assert.equal(hash.digest('hex'), files[name].sha256, `Publication metadata differs: ${filename}`);
-    } finally {
-      await file.close();
-    }
+    await verifyPublishedFile(filename, files[name], 'Publication metadata differs', constants.O_NOFOLLOW);
   }
   await requireFinishedPublication(root);
   return declared;
+}
+
+async function verifyPublishedFile(filename, expected, diagnostic, flags = 0) {
+  const file = await open(filename, constants.O_RDONLY | constants.O_NONBLOCK | flags);
+  try {
+    const info = await file.stat();
+    assert.ok(info.isFile() && info.size === expected?.size, `${diagnostic}: ${filename}`);
+    const hash = createHash('sha256');
+    for await (const chunk of file.createReadStream()) hash.update(chunk);
+    assert.equal(hash.digest('hex'), expected.sha256, `${diagnostic}: ${filename}`);
+  } finally {
+    await file.close();
+  }
+}
+
+export async function verifyCreditedMembers(root, members, names, nextMember, activeMember) {
+  assert.ok(Number.isSafeInteger(nextMember) && nextMember >= 0 && nextMember <= members.length,
+    'Invalid resume member position');
+  if (activeMember) {
+    assert.equal(members[nextMember]?.[0], activeMember.member, 'Active member differs from selected inventory');
+    assert.ok(names.has(activeMember.member), 'Active member missing from committed progress');
+  }
+  const end = nextMember + (activeMember ? 1 : 0);
+  let verified = 0;
+  for (let i = 0; i < end; ++i) {
+    const [name, expected] = members[i];
+    if (!names.has(name)) continue; // An index failure produced no row credit.
+    assert.ok(!path.isAbsolute(name) && name.split('/').every(part => part && part !== '.' && part !== '..'),
+      'Invalid publication member path');
+    await verifyPublishedFile(path.join(root, name), expected, 'Credited publication member differs');
+    ++verified;
+  }
+  assert.equal(verified, names.size, 'Progress names a member outside the committed inventory prefix');
 }
 
 // The inventory selects a generation. Only the Reader itself can attest which
