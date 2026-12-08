@@ -2276,6 +2276,37 @@ test('sealed Web fallback rows cannot launder fatal worker failures into semanti
   }
 });
 
+test('edition coverage retains compiler errors from the actual fallback rows after a successful layout', async t=>{
+  const root = await mkdtemp(path.join(tmpdir(),'edition-content-findings-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const name='fallback-pages.jsonl', member='templates.wikblb';
+  const stat={selectedStatus:'built',members:1,completedMembers:1,indexFailures:0,indexed:2,decoded:2,views:[2,2]};
+  async function ingest(rows) {
+    const raw=rows.map((reasons,i)=>JSON.stringify({namespace:0,title:'t'+i,reasons})).join('\n')+'\n';
+    const published={...manifest,fallback_pages:rows.length,fallback_report:name,
+      publication_files:{[member]:{size:3,sha256:sha('one')},[name]:{size:Buffer.byteLength(raw),sha256:sha(raw)}}};
+    const seal=JSON.stringify(published), stamps=new Map();
+    await writeFile(path.join(root,name),raw);
+    await writeFile(path.join(root,'complete.json'),seal);
+    const read=()=>verifyPublicationEvidence(root,edition,'built',sha(seal),undefined,{memberStamps:stamps});
+    const evidence=await read();
+    assert.deepEqual(await read(),evidence,'the finishing read must not erase the earlier finding');
+    const coverage=editionCoverage({...stat,...evidence},{},[[member,published.publication_files[member]]]);
+    assert.equal(coverage.fullLayoutAtBothWidths,true);
+    return {evidence,coverage};
+  }
+  const {evidence,coverage}=await ingest([['missing_template','expansion_error:expand:LuaRaised'],
+    ['expansion_error','rendered_extension_error','render_limit','template_presentation']]);
+  assert.deepEqual(evidence.compilerFallbackErrors,{expansion_error:2,missing_template:1,
+    rendered_extension_error:1,render_limit:1,template_presentation:1});
+  assert.equal(coverage.readerReviewPending,true);
+  // A differently named notice or a class requiring separate source disposition
+  // is not one of these unconditional errors; absence of a finding is not acceptance.
+  const other=await ingest([['missing_template_hint','rendered_lua_error','unresolved_language_heading']]);
+  assert.equal(other.evidence.compilerFallbackErrors,undefined);
+  assert.equal(other.coverage.readerReviewPending,undefined);
+});
+
 test('fallback evidence distinguishes empty reports, partial declarations and split UTF-8 rows', async t=>{
   const root = await mkdtemp(path.join(tmpdir(),'edition-fallback-lines-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
