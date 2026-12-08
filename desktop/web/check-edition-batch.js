@@ -40,11 +40,8 @@ export async function inspectBatch(payload) {
       const links = visibleLinks(main); // ordinary expanded state used for keyboard sampling
       inspectLinks(links);
       if (unnamed.size) problems.unnamedLinkCandidates = unnamed.size;
-      const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
-      let bodyNodes = 0, outside = 0, splitWords = 0, node;
-      while ((node = walker.nextNode())) {
-        const owner = node.parentElement;
-        if (!normalize(node.data) || owner.closest('h1,.entry-language,summary,footer,script,style') || parseFloat(getComputedStyle(owner).fontSize) === 0) continue;
+      let bodyNodes = 0, outside = 0, splitWords = 0;
+      for (const node of Product.articleGeometryText(main)) {
         const range = document.createRange(); range.selectNodeContents(node);
         const rects = [...range.getClientRects()].filter(r => r.width && r.height);
         if (!rects.length) continue;
@@ -79,4 +76,46 @@ export async function inspectBatch(payload) {
   }
   if (results.length) results[0].batchExecutionMs=performance.now()-batchStarted;
   return results;
+}
+
+// Test the leading and trailing edges independently: a long preformatted line
+// cannot fit in a single viewport, but a reader should be able to reach both ends.
+export function inspectScroll() {
+  const result={outsideNodes:0,reachableNodes:0,containers:{},unreachableExamples:[],keyboardTarget:null};
+  for (const node of Product.articleGeometryText(document.querySelector('main'))) {
+    const owner=node.parentElement;
+    const range=document.createRange(); range.selectNodeContents(node);
+    const rects=()=>[...range.getClientRects()].filter(r=>r.width && r.height);
+    const before=rects();
+    if (!before.some(r=>r.left<-.5 || r.right>innerWidth+.5)) continue;
+    ++result.outsideNodes;
+    const clips=[];
+    for (let el=owner;el && el!==document.body;el=el.parentElement) {
+      if (getComputedStyle(el).overflowX!=='visible') clips.push(el);
+    }
+    const scrollers=clips.filter(el=>/^(auto|scroll)$/.test(getComputedStyle(el).overflowX) && el.scrollWidth>el.clientWidth+1);
+    const names=scrollers.map(el=>el.tagName.toLowerCase()).join('/') || '(none)';
+    result.containers[names]=(result.containers[names]||0)+1;
+    const saved=scrollers.map(el=>el.scrollLeft);
+    function visible(x) {
+      if (x<-.5 || x>innerWidth+.5) return false;
+      return clips.every(el=>{const left=el.getBoundingClientRect().left+el.clientLeft;return x>=left-1 && x<=left+el.clientWidth+1;});
+    }
+    let reachable=true;
+    for (const [i,r] of before.entries()) for (const edge of ['left','right']) {
+      const target=r[edge]; if (target>=-.5 && target<=innerWidth+.5) continue;
+      for (const el of scrollers) {
+        const box=el.getBoundingClientRect(),left=box.left+el.clientLeft;
+        const x=rects()[i][edge];
+        el.scrollLeft+=x-Math.min(Math.max(x,left+1),left+el.clientWidth-1);
+      }
+      if (!visible(rects()[i][edge])) reachable=false;
+      scrollers.forEach((el,j)=>{el.scrollLeft=saved[j];});
+    }
+    if (reachable) ++result.reachableNodes;
+    else if (result.unreachableExamples.length<4) result.unreachableExamples.push({text:node.data.slice(0,100),containers:names});
+    const a=owner.closest('a[href^="#"]');
+    if (a && !result.keyboardTarget) {const links=[...document.querySelectorAll('main a[href^="#"]')];result.keyboardTarget={index:links.indexOf(a),href:a.getAttribute('href')};}
+  }
+  return result;
 }

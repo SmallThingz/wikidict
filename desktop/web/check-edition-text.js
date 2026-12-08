@@ -6,6 +6,22 @@ const visibleText = span => span && typeof span === 'object' && ['text', 'link',
 
 export const normalizeVisibleText = text => text.normalize('NFC').replace(/\s+/gu, ' ').trim();
 
+// Range rectangles describe the scrollable text even when clip-path removes
+// every painted pixel. Keep the Reader's live message in the accessibility
+// tree; only exclude it from article geometry while its actual clip applies.
+export function* articleGeometryText(main) {
+  const walker = main.ownerDocument.createTreeWalker(main,NodeFilter.SHOW_TEXT);
+  let node;
+  while ((node = walker.nextNode())) {
+    const owner = node.parentElement;
+    if (!node.data.trim() || owner.closest('h1,.entry-language,summary,footer,script,style')) continue;
+    const style = getComputedStyle(owner);
+    if (parseFloat(style.fontSize) === 0 ||
+        (style.clipPath === 'inset(50%)' && owner.matches(':is(.inline-audio-control,.phonos-control) > .audio-control-status[role="status"]'))) continue;
+    yield node;
+  }
+}
+
 export function expectedTextFragments(...roots) {
   return collectTextFragments(roots, 3);
 }

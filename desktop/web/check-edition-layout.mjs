@@ -11,7 +11,7 @@ import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {build} from 'esbuild';
 import {decode, decodeAlias} from './blob.js';
-import {inspectBatch} from './check-edition-batch.js';
+import {inspectBatch,inspectScroll} from './check-edition-batch.js';
 import {reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue} from './check-edition-record-owners.mjs';
 import {recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, recordRedirectEdge, recordXmlMainTarget, editionCoverage} from './check-edition-publication.mjs';
 
@@ -260,7 +260,7 @@ if (saved) {
   }
   assert.equal(creditedNames.size, 0, 'Progress names an uncommitted edition');
 }
-const productBundle = await build({stdin: {contents: "export {linkNameCandidate} from './check-edition-link-name.js'; export {entryTextProblems,expandArticleForInspection,normalizeVisibleText,unnamedLinksForInspection} from './check-edition-text.js'; export {renderEntry} from './renderer.js'; export {mediaView,loadInlineImage,inlineImageActionURL} from './media.js';", resolveDir: web}, bundle: true, format: 'iife', globalName: 'Product', write: false});
+const productBundle = await build({stdin: {contents: "export {linkNameCandidate} from './check-edition-link-name.js'; export {articleGeometryText,entryTextProblems,expandArticleForInspection,normalizeVisibleText,unnamedLinksForInspection} from './check-edition-text.js'; export {renderEntry} from './renderer.js'; export {mediaView,loadInlineImage,inlineImageActionURL} from './media.js';", resolveDir: web}, bundle: true, format: 'iife', globalName: 'Product', write: false});
 const js = productBundle.outputFiles[0].text;
 const css = await readFile(path.join(web, 'style.css'), 'utf8');
 const font = await readFile(path.join(web, 'reader.ttf'));
@@ -275,51 +275,6 @@ async function inspectEntries(page, edition, entries, encoded=JSON.stringify({ed
     return [...await inspectEntries(page, edition, entries.slice(0, half)),
       ...await inspectEntries(page, edition, entries.slice(half))];
   }
-}
-
-// Test the leading and trailing edges independently: a long preformatted line
-// cannot fit in a single viewport, but a reader should be able to reach both ends.
-function inspectScroll() {
-  const walker=document.createTreeWalker(document.querySelector('main'),NodeFilter.SHOW_TEXT);
-  const result={outsideNodes:0,reachableNodes:0,containers:{},unreachableExamples:[],keyboardTarget:null};
-  let node;
-  while ((node=walker.nextNode())) {
-    const owner=node.parentElement;
-    if (!node.data.trim() || owner.closest('h1,.entry-language,summary,footer,script,style') || parseFloat(getComputedStyle(owner).fontSize)===0) continue;
-    const range=document.createRange(); range.selectNodeContents(node);
-    const rects=()=>[...range.getClientRects()].filter(r=>r.width && r.height);
-    const before=rects();
-    if (!before.some(r=>r.left<-.5 || r.right>innerWidth+.5)) continue;
-    ++result.outsideNodes;
-    const clips=[];
-    for (let el=owner;el && el!==document.body;el=el.parentElement) {
-      if (getComputedStyle(el).overflowX!=='visible') clips.push(el);
-    }
-    const scrollers=clips.filter(el=>/^(auto|scroll)$/.test(getComputedStyle(el).overflowX) && el.scrollWidth>el.clientWidth+1);
-    const names=scrollers.map(el=>el.tagName.toLowerCase()).join('/') || '(none)';
-    result.containers[names]=(result.containers[names]||0)+1;
-    const saved=scrollers.map(el=>el.scrollLeft);
-    function visible(x) {
-      if (x<-.5 || x>innerWidth+.5) return false;
-      return clips.every(el=>{const left=el.getBoundingClientRect().left+el.clientLeft;return x>=left-1 && x<=left+el.clientWidth+1;});
-    }
-    let reachable=true;
-    for (const [i,r] of before.entries()) for (const edge of ['left','right']) {
-      const target=r[edge]; if (target>=-.5 && target<=innerWidth+.5) continue;
-      for (const el of scrollers) {
-        const box=el.getBoundingClientRect(),left=box.left+el.clientLeft;
-        const x=rects()[i][edge];
-        el.scrollLeft+=x-Math.min(Math.max(x,left+1),left+el.clientWidth-1);
-      }
-      if (!visible(rects()[i][edge])) reachable=false;
-      scrollers.forEach((el,j)=>{el.scrollLeft=saved[j];});
-    }
-    if (reachable) ++result.reachableNodes;
-    else if (result.unreachableExamples.length<4) result.unreachableExamples.push({text:node.data.slice(0,100),containers:names});
-    const a=owner.closest('a[href^="#"]');
-    if (a && !result.keyboardTarget) {const links=[...document.querySelectorAll('main a[href^="#"]')];result.keyboardTarget={index:links.indexOf(a),href:a.getAttribute('href')};}
-  }
-  return result;
 }
 
 async function activateLink(page,link) {
