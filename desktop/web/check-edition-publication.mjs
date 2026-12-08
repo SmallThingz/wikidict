@@ -777,6 +777,12 @@ export function editionCoverage(stat, scan, members, mainSources) {
     coverage.mainRedirectTargetComparison = verdict;
     if (verdict !== 'matched' && verdict !== 'no-emitted-main-redirects') coverage.readerReviewPending = true;
   }
+  // The scan can attest to the right generation and still contradict it.
+  // No redirect or ordinary record can come from a publication with no members.
+  if (coverage.emptyCatalog && scan.nativeComparison === 'matched' && scan.nativeDistinctDestinations > 0) {
+    coverage.nativeRecordsInEmptyCatalog = scan.nativeDistinctDestinations;
+    coverage.readerReviewPending = true;
+  }
   if (scan.nativeScanStatus === 'failed' || stat.categories?.decodedScriptErrorFields > 0)
     coverage.readerReviewPending = true;
   if (stat.namespaceCoverageTotals?.reviewed_nonlexical_rows > 0)
@@ -862,13 +868,19 @@ export function editionCoverage(stat, scan, members, mainSources) {
           coverage.nativeUnselectableMember = name;
           if (scan.nativeSearchKeysSha256) coverage.nativeSearchKeyComparison = 'unselectable-native-member';
           if (scan.nativeRedirectEdgesSha256) coverage.nativeRedirectEdgeComparison = 'unselectable-native-member';
-          return coverage;
+          break;
         }
       }
-      coverage.storedRecordsMinusNativeDestinations = stat.indexed - scan.nativeDistinctDestinations;
-      Object.assign(coverage,compareReaderViews(stat.searchKeyIndexes, scan,
-        stat.decoded === stat.indexed ? stat.redirectEdges : undefined));
+      if (coverage.nativeComparison === 'matched') {
+        coverage.storedRecordsMinusNativeDestinations = stat.indexed - scan.nativeDistinctDestinations;
+        Object.assign(coverage,compareReaderViews(stat.searchKeyIndexes, scan,
+          stat.decoded === stat.indexed ? stat.redirectEdges : undefined));
+      }
     }
   }
+  // A current paired intake needs a native scan bound to these same sources.
+  // Absence is incomplete evidence, not a failed native test or a lost Web view.
+  if (stat.sourceInventorySha256 !== undefined && coverage.nativeComparison !== 'matched')
+    coverage.nativeScanEvidenceMissing = true;
   return coverage;
 }

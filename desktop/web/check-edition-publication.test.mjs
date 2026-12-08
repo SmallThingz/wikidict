@@ -1517,6 +1517,47 @@ test('Web coverage preserves source-bound native definition findings even with e
     await assert.rejects(scan(changed),/Invalid native source definition counts/);
 });
 
+test('a source-bound full layout cannot close an edition with missing or differently bound native evidence', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(),'edition-paired-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const generation=sha('selected generation'), source=sha('selected discovery'), members=[['aliases.wikblb']];
+  const stat={sourceInventorySha256:source,selectedStatus:'built',members:1,completedMembers:1,indexFailures:0,
+    indexed:1,decoded:1,views:[1,1]};
+  const raw=JSON.stringify({status:'passed',scan_complete:true,records:1,
+    publication_manifest_sha256:generation,source_inventory_sha256:source});
+  await writeFile(path.join(dir,'native.json'),raw);
+  const row={sha:generation,count:'1',summary:'native.json',summarySha:sha(raw)};
+  for(const [selected,hash,why] of [
+    [null,source,'no-reader-row'],[{...row,sha:sha('other complete')},source,'different-selection'],
+    [{...row,summary:'-'},source,'no-scan-summary'],[row,sha('other inputs'),'unbound-native-sources']
+  ]) {
+    const scan=await nativeScan(selected,generation,dir,hash);
+    const result=editionCoverage({...stat,sourceInventorySha256:hash},scan,members);
+    assert.equal(result.nativeComparison,why);
+    assert.equal(result.fullLayoutAtBothWidths,true); // retain independently earned Web coverage
+    assert.equal(result.nativeScanEvidenceMissing,true);
+    assert.equal(result.nativeScanStatus,undefined); // no fabricated failure finding
+  }
+  const scan=await nativeScan(row,generation,dir,source);
+  assert.equal(editionCoverage(stat,scan,members).nativeScanEvidenceMissing,undefined);
+  assert.equal(editionCoverage(stat,scan,[['unselectable.wikblb']]).nativeScanEvidenceMissing,true);
+  const emptyStat={...stat,selectedStatus:'empty',members:0,completedMembers:0,indexed:0,decoded:0,views:[0,0]};
+  const empty=editionCoverage(emptyStat,await nativeScan(null,generation,dir,source),[]);
+  assert.deepEqual([empty.emptyCatalog,empty.nativeScanEvidenceMissing],[true,true]);
+  const conflict=editionCoverage(emptyStat,scan,[]);
+  assert.deepEqual([conflict.emptyCatalog,conflict.nativeComparison,conflict.nativeRecordsInEmptyCatalog,
+    conflict.readerReviewPending,conflict.nativeScanEvidenceMissing],[true,'matched',1,true,undefined]);
+  const zeroRaw=JSON.stringify({...JSON.parse(raw),records:0});
+  await writeFile(path.join(dir,'native.json'),zeroRaw);
+  const zero=await nativeScan({...row,count:'0',summarySha:sha(zeroRaw)},generation,dir,source);
+  const consistent=editionCoverage(emptyStat,zero,[]);
+  assert.deepEqual([consistent.emptyCatalog,consistent.readerReviewPending,consistent.nativeScanEvidenceMissing],
+    [true,undefined,undefined]);
+  // The historical Web-only inventory has a different acceptance contract.
+  const {sourceInventorySha256,...legacy}=stat;
+  assert.equal(editionCoverage(legacy,await nativeScan(null,generation,dir),members).nativeScanEvidenceMissing,undefined);
+});
+
 test('completed layouts do not clear marked script errors or a bound failed Reader review', async t => {
   const dir = await mkdtemp(path.join(tmpdir(),'reader-review-fields-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));
