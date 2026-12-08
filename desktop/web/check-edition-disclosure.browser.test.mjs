@@ -2311,3 +2311,52 @@ test('six retained Yonaguni ruby readings stay over their own bases and activate
     }
   }
 });
+
+test('Malagasy Ainu lookup cannot use its second numbered definition to hide loss of its first', async t => {
+  const base = new URL('../../compiler/src/encoder/testdata/mg-kampi-noun/', import.meta.url);
+  const [raw,wire] = await Promise.all(['page.raw.wikitext','reader.json'].map(name=>readFile(new URL(name,base))));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'69d914df70b58586efcfd2504bb9338fdf8372e0f17aef6b9a2202da1c98bdbe');
+  assert.equal(createHash('sha256').update(wire).digest('hex'),'c3f7270e52e9df1f1440badc0fedb3f8961c834a3b5af047f945669f80c79b9f');
+  assert.ok(raw.toString().includes('# [[taratasy]]\n# [[taratasy]], tarehin-tsoratra'));
+  const {entries:[entry]}=JSON.parse(wire), section='Anarana_iombonana';
+  assert.deepEqual([entry.title,entry.language],['カㇺピ','Ainu']);
+  const page=await readerPage(t);
+  await page.evaluate(async()=>{
+    window.Product=Object.assign({},...await Promise.all([
+      import('/renderer.js'),import('/media.js'),import('/check-edition-text.js'),import('/check-edition-link-name.js')
+    ]));
+  });
+  const links=page.locator('#'+section+' .definition').getByRole('link',{name:'taratasy',exact:true});
+  const inspect=()=>page.evaluate(inspectBatch,{entries:[entry],edition:'mgwiktionary'});
+  for (const width of [1000,640]) {
+    await page.setViewportSize({width,height:780});
+    const [seen]=await inspect();
+    assert.ifError(seen.error);
+    assert.equal(seen.problems.missingSectionSenses,undefined);
+    assert.deepEqual(await page.locator('#'+section+' .definition > .body').allInnerTexts(),
+      ['taratasy','taratasy, tarehin-tsoratra']);
+    assert.equal(await links.count(),2);
+    const [first,second]=await Promise.all([links.first().boundingBox(),links.last().boundingBox()]);
+    assert.ok(first?.height>0 && second?.y>=first.y+first.height-1);
+    await links.first().focus();
+    await page.keyboard.press('Tab');
+    assert.ok(await links.last().evaluate(a=>document.activeElement===a));
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await page.evaluate(()=>window.auditActions),[['taratasy']]);
+  }
+  // Independent negative control: only the first authored link loses its ink at narrow width.
+  // The second still supplies the exact same linked word, plus the distinguishing suffix.
+  await page.addStyleTag({content:'@media(max-width:640px){#Anarana_iombonana .compiled-sense-list>li:first-child .definition a{display:none}}'});
+  const [seen]=await inspect();
+  assert.ifError(seen.error);
+  assert.equal(await links.count(),1);
+  assert.match(await page.locator('#'+section).innerText(),/taratasy, tarehin-tsoratra/);
+  assert.ok(seen.bodyNodes>0);
+  assert.equal(seen.problems.missingTextCandidates??0,0);
+  assert.equal(seen.problems.missingSectionSenses,1);
+  assert.deepEqual(seen.problems.missingDefinitionExamples,[{section,text:'taratasy',expected:1,visible:0}]);
+  const result=editionCoverage({selectedStatus:'built',members:1,completedMembers:1,indexFailures:0,
+    indexed:1,decoded:1,views:[1,1],categories:seen.problems},{nativeComparison:'no-reader-row'},[['retained lookup']]);
+  assert.equal(result.fullLayoutAtBothWidths,true);
+  assert.equal(result.readerReviewPending,true);
+});
