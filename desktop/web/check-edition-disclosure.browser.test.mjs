@@ -3046,3 +3046,60 @@ test('Greek and Serbian pronunciation links follow the selected Reader preferenc
   }
   assert.deepEqual(reads,['λέξη','America','λέξη','America']);assert.deepEqual(errors,[]);
 });
+
+test('layout review checks the painted authored DISPLAYTITLE, not a surviving box or a repeated body glyph',async t=>{
+  const original = async (path,pin) => {
+    const raw=await readFile(new URL('../../compiler/src/encoder/testdata/'+path,import.meta.url));
+    assert.equal(createHash('sha256').update(raw).digest('hex'),pin);
+    return JSON.parse(raw).entries[0];
+  };
+  const sr=await original('sr-ji-affix210/reader.json','edc6a9c827c0e53c3bb27a749dd9571609a1e5ffeba34687704776cf426e09be');
+  const ms=await original('ms-kaeru-reader146/reader.ja.json','ede3f721c256c40bf81af35815bf6658601b7403d2711fb028da190905932fdb');
+  const root=fileURLToPath(new URL('../../android/app/src/androidTest/assets/sr-empty/',import.meta.url)),name='original-ja.wikblb.xz';
+  const {index,source}=await openPublicationIndex(root,name,{size:9988,sha256:'87f98c982729ab8d8b58e563ec2dd1895984119bacb740eca721e4084865a617'});
+  const member={...index,source,name,id:name},[hit]=search(collections([member]),'日');
+  const decoded=await readEntry([member],hit,(owner,row)=>owner.source.read(row.offset,row.length));
+  const spelling=e=>e.display_title.map(s=>[s.kind,s.role,s.text]);
+  assert.deepEqual(spelling(decoded),[['text','headword','日']]);
+  assert.deepEqual(spelling(decoded),spelling(sr));
+  assert.deepEqual(spelling(ms),[['text','headword','替える']]);
+  const page=await readerPage(t);
+  await page.evaluate(async()=>{
+    window.Product=Object.assign({},...await Promise.all([import('/renderer.js'),import('/media.js'),
+      import('/check-edition-text.js'),import('/check-edition-link-name.js')]));
+  });
+  const batch=async (entry,edition)=>{
+    const [result]=await page.evaluate(inspectBatch,{edition,entries:[entry]});
+    assert.ifError(result.error);assert.ok(result.bodyNodes>0);
+    return result.problems.missingHeading;
+  };
+  for (const [e,edition] of [[decoded,'srwiktionary'],[ms,'mswiktionary']]) {
+    assert.equal(await batch(e,edition),undefined);
+    const heading=page.getByRole('heading',{name:e.title,level:1,exact:true});
+    const word=heading.locator('.headword');
+    await page.evaluate(()=>document.fonts.ready);
+    const painted=await word.screenshot({animations:'disabled'});
+    const noInk=await word.screenshot({animations:'disabled',style:'main h1 .headword{color:transparent!important;text-shadow:none!important}'});
+    assert.equal(painted.equals(noInk),false,'the actual styled headword paints pixels');
+    const css=await page.addStyleTag({content:'main h1 .headword{opacity:0}'});
+    const missing=await batch(e,edition);
+    assert.equal(await heading.innerText(),e.title);
+    assert.ok((await word.boundingBox()).width>0);
+    assert.equal((await word.screenshot({animations:'disabled'})).equals(noInk),true);
+    assert.equal(missing,true);
+    await css.evaluate(el=>el.remove());
+  }
+  // A compiled DISPLAYTITLE need not equal its lookup key. The oracle for
+  // these controls is the original authored text, never a matching body run.
+  const alias={...decoded,title:'different lookup key'};
+  assert.equal(await batch(alias,'srwiktionary'),undefined);
+  await page.evaluate(()=>{
+    const render=Product.renderEntry;
+    Product.renderEntry=(...args)=>{
+      const article=render(...args);article.querySelector('h1 .headword').textContent='月';return article;
+    };
+  });
+  assert.equal(await batch(alias,'srwiktionary'),true);
+  assert.equal(await page.locator('main h1').innerText(),'月');
+  assert.ok((await page.locator('main').innerText()).includes('日'),'the unchanged article still mentions the headword');
+});
