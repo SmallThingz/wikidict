@@ -26,6 +26,7 @@ import re
 import resource
 import select
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -618,6 +619,24 @@ def require_finished_publication(root):
     require('.incomplete' not in os.listdir(root), f'Unfinished publication: {root}')
 
 
+def require_publication_sizes(root, files):
+    """Check availability after validating inventory paths. Payload hashes belong to the full scan."""
+    checked_parents = set()
+    for name, recorded in files.items():
+        member = root / name
+        try:
+            if member.parent not in checked_parents:
+                require(member.parent.resolve(strict=True) == member.parent.absolute(),
+                        f'Linked publication path: {name}')
+                checked_parents.add(member.parent)
+            info = member.lstat()
+        except (FileNotFoundError, NotADirectoryError) as exc:
+            raise ValueError(f'Missing or resized publication: {name}') from exc
+        require(stat.S_ISREG(info.st_mode) and isinstance(recorded, dict)
+                and type(recorded.get('size')) is int and info.st_size == recorded['size'],
+                f'Missing or resized publication: {name}')
+
+
 def publication_present(accepted):
     """Cheap resume guard; the builder/release performs complete byte hashes."""
     try:
@@ -629,12 +648,7 @@ def publication_present(accepted):
         complete = read_ref(accepted['complete_snapshot'])
         require_finished_publication(root)
         validate_publication_inventory(root, complete, require_count=False)
-        for name, recorded in complete['publication_files'].items():
-            relative = Path(name)
-            require(not relative.is_absolute() and '..' not in relative.parts, 'Escaped publication path')
-            path = root / relative
-            require(not any(p.is_symlink() for p in (path, *path.parents))
-                    and path.is_file() and path.stat().st_size == recorded['size'], 'Missing or resized publication')
+        require_publication_sizes(root, complete['publication_files'])
         return True
     except (OSError, ValueError, KeyError):
         return False
@@ -1883,6 +1897,7 @@ def validate_content_review(value, source, rows, expected_editions, *, scope):
             if wanted == 'source-verified':
                 require(isinstance(disposition.get('explanation'), str) and disposition['explanation'].strip(),
                         'Source-verified limitation needs actual source/output explanation: ' + kind)
+        require_publication_sizes(root, files)
     return value
 
 
@@ -2559,6 +2574,7 @@ def accept(cfg, edition, folder, phase, log_ref):
     _checked_descriptor(path, before, live['sha256'])
     require_finished_publication(root)
     validate_publication_inventory(root, complete)
+    require_publication_sizes(root, complete['publication_files'])
     snapshot = folder / 'complete.json'
     with snapshot.open('xb') as f:
         f.write(raw)
