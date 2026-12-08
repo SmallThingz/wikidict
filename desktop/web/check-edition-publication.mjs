@@ -50,15 +50,20 @@ function verifySourceInventory(manifest, expected) {
   const ordered = [...rows].sort((a, b) => a[2] < b[2] ? -1 : a[2] > b[2] ? 1 : 0);
   assert.equal(digest(JSON.stringify(ordered)), expected, 'Publication source inventory differs from discovery');
   // This checks the declared partition, not the contents of the source XML.
-  const ranges = [];
+  const ranges = [], prefix = manifest.edition+'-'+manifest.date+'-';
+  let hasPages = false;
   for (const name of names) {
     const match = /^(.*-pages-meta-current)([0-9]*)\.xml(?:-p([0-9]+)p([0-9]+))?\.bz2$/.exec(name);
+    if (name.startsWith(prefix)) {
+      if (match && match[1] === prefix+'pages-meta-current') hasPages = true;
+    } else if (/^.+\.xml(?:(?:-p[0-9]+p[0-9]+)?\.bz2)?$/.test(name)) hasPages = true;
     if (!match) continue;
     const [,stem,part,low,high] = match;
     if ((part && names.has(stem+'.xml.bz2')) || (low !== undefined && names.has(stem+part+'.xml.bz2')))
       throw Error('Selected XML includes a complete member and its partition: '+name);
     if (low !== undefined) ranges.push([BigInt(low), BigInt(high)]);
   }
+  assert.ok(hasPages, 'Publication source inventory has no current XML page input');
   ranges.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   let previous = -1n;
   for (const [low, high] of ranges) {

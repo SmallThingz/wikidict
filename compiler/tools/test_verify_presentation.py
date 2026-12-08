@@ -64,6 +64,27 @@ class PublicationSourceInventoryTests(unittest.TestCase):
             with self.subTest(old=old), self.assertRaisesRegex(ValueError,'filename differs.*generation'):
                 check('p1p2999999',lambda name:name.replace(old,new))
 
+    def test_source_bound_edition_requires_the_page_input_not_just_its_companion_tables(self):
+        import download_wiktionaries as discovery
+        publication = audit.edition_publication
+        archive = Path(__file__).parent/'testdata/gv-current-figure/dumpstatus.json.gz'
+        jobs = json.loads(gzip.decompress(archive.read_bytes()))['jobs']
+        def rows(job):
+            return [['gvwiktionary','20261001',name,info['size'],info['sha1']] for name,info in jobs[job]['files'].items()]
+        xml = rows('metacurrentdump')
+        companions = [row for job in discovery.JOBS if job != 'metacurrentdump' for row in rows(job)]
+        def verify(files):
+            return publication.verify_source_inventory(dict(edition='gvwiktionary',date='20261001',
+                                                          build_inputs=dict(files=files)),publication._inventory_digest(files))
+        self.assertEqual(verify(xml + companions)['edition'],'gvwiktionary')
+        for replacement in ([], [[*xml[0][:2], xml[0][2].replace('pages-meta-current','pages-articles'), *xml[0][3:]]]):
+            with self.subTest(replacement=replacement), self.assertRaisesRegex(ValueError,'no current XML'):
+                verify(replacement + companions)
+        # An XML-only plan is not incomplete just because optional tables were omitted.
+        verify(xml)
+        for legacy in ('selected.xml', 'dump.xml.bz2'):
+            verify([[*xml[0][:2], legacy, *xml[0][3:]], *companions])
+
     def test_complete_digest_cannot_replace_a_pinned_source_generation(self):
         import download_wiktionaries as discovery
         archive = Path(__file__).parent / 'testdata/gv-current-figure/dumpstatus.json.gz'

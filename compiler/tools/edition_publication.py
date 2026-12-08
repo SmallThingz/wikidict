@@ -137,6 +137,15 @@ def verify_source_inventory(manifest, expected):
         names.add(row[2])
     if _inventory_digest(rows) != expected:
         raise ValueError('Publication source inventory differs from discovery')
+    # Dated WMF inputs declare their roles; pages-articles, for example, is
+    # not a full-namespace source. Legacy inventories can name an XML directly.
+    prefix = f"{manifest['edition']}-{manifest['date']}-"
+    def page_input(name):
+        if name.startswith(prefix):
+            return re.fullmatch(r'pages-meta-current[0-9]*\.xml(?:-p[0-9]+p[0-9]+)?\.bz2', name[len(prefix):])
+        return re.fullmatch(r'.+\.xml(?:(?:-p[0-9]+p[0-9]+)?\.bz2)?', name)
+    if not any(map(page_input, names)):
+        raise ValueError('Publication source inventory has no current XML page input')
     selected_page_ranges(names)
     review = reviewed_page_index(manifest, expected)
     for key, label in [('source_marker_cohort','source marker cohort'), ('direct_noun_lists','direct noun lists')]:
