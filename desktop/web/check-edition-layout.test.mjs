@@ -126,3 +126,15 @@ test('PS heading-only screening preserves heading coverage and detects genuinely
     missingTextExamples:['Styled title'],missingTextCandidates:1
   });
 });
+
+test('collapsed row text counts on its own surface without joining unrelated fragments', () => {
+  const entry = {sections:[{blocks:[{spans:[{kind:'text', text:'two halves'}]}]}]};
+  const marker = '[malformed link]';
+  const split = entryTextProblems(entry, 'two', 0, ['halves', marker]);
+  assert.deepEqual(split, {
+    missingTextCandidates:1, missingTextExamples:['two halves'],
+    visibleCompilerDiagnosticCandidates:1, visibleCompilerDiagnosticExamples:[marker]
+  });
+  assert.deepEqual(entryTextProblems(entry, 'heading', 0, ['two halves']), {});
+  assert.equal(entryTextProblems(entry, 'heading', 0, [' \n ']).emptyVisibleBody, true);
+});

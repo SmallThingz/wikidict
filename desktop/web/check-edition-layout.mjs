@@ -253,7 +253,7 @@ async function inspectBatch(payload) {
         (m, c) => Product.mediaView(m, settings, edition, c),
         (el, img, occurrence) => Product.loadInlineImage(el, img, settings, edition, occurrence),
         (target, fragment) => Product.inlineImageActionURL(target, edition, fragment)));
-      Product.expandArticleForInspection(main);
+      const alternateText = Product.expandArticleForInspection(main);
       // Product figure sizing runs in a queued microtask after DOM attachment.
       await Promise.resolve();
       const problems = {};
@@ -284,7 +284,7 @@ async function inspectBatch(payload) {
       }
       if (outside) problems.outsideViewportCandidates = outside;
       if (splitWords) problems.fragmentedWordCandidates = splitWords;
-      Object.assign(problems, Product.entryTextProblems(entry, text, bodyNodes));
+      Object.assign(problems, Product.entryTextProblems(entry, text, bodyNodes, alternateText));
       let figure = null;
       if (measureFigure) {
         const frame = main.querySelector('figure.compiled-figure');
