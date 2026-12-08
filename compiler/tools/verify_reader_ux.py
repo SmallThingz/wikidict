@@ -666,8 +666,20 @@ def exercise_swatch(reader: ReaderPty, initial_width: int) -> None:
     exercise_spacing_mark_editing(reader)
     exercise_escaped_query_editing(reader)
     reader.search("CAT", 2, "catfish")
-    reader.action(DOWN, lambda: reader.screen.cursor.hidden, "focus first swatch fixture result")
-    reader.action(ENTER, lambda: reader.entry_focused(), "read swatch fixture cat")
+    # Split the writes across a pause longer than the 100 ms input timeout.
+    # The parser unit test drives the timeout directly.
+    pause = 0.3
+    require(time.monotonic() + pause < reader.budget_end, "Insufficient review time for the split paste terminator")
+    reader.action(DOWN + b"\x1b[200~\x1b[20",
+                  lambda: reader.page_is("search", 1, 2) and reader.screen.cursor.hidden,
+                  "focus first swatch fixture result")
+    until = time.monotonic() + pause
+    require(until < reader.budget_end, "Insufficient review time for the split paste terminator")
+    while (remaining := until - time.monotonic()) > 0:
+        reader.read(remaining)
+    reader.action(b"1~" + ENTER, lambda: reader.page_is("search", 1, 2)
+                  and reader.query() == "CAT" and reader.entry_focused(),
+                  "delayed paste terminator preserves the CAT result for Enter")
     label = "Color sample #ffff00"
     reader.action("d", lambda: label in reader.text(), "details exposes typed swatch")
 
