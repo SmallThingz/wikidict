@@ -696,6 +696,7 @@ fn analyzeManifest(
                 .title = try a.dupe(u8, row.title),
                 .path = try a.dupe(u8, row.path),
                 .source_bytes = row.bytes,
+                .source_sha256 = slot.source_sha256,
                 .source_index = module_index,
                 .function_base = function_base,
                 .function_count = 1,
@@ -739,6 +740,7 @@ fn analyzeManifest(
                 .title = try a.dupe(u8, row.title),
                 .path = try a.dupe(u8, row.path),
                 .source_bytes = row.bytes,
+                .source_sha256 = slot.source_sha256,
                 .source_index = module_index,
                 .function_base = function_base,
                 .function_count = 1,
@@ -760,6 +762,7 @@ fn analyzeManifest(
                 .title = try a.dupe(u8, row.title),
                 .path = try a.dupe(u8, row.path),
                 .source_bytes = row.bytes,
+                .source_sha256 = slot.source_sha256,
                 .source_index = module_index,
                 .function_base = function_base,
                 .function_count = 1,
@@ -1034,6 +1037,7 @@ fn analyzeManifest(
             .title = try a.dupe(u8, row.title),
             .path = try a.dupe(u8, row.path),
             .source_bytes = row.bytes,
+            .source_sha256 = slot.source_sha256,
             .source_index = module_index,
             .function_base = function_base,
             .function_count = count,
@@ -1093,7 +1097,7 @@ fn appendModuleToBatch(
 ) !void {
     const path = try sourcePath(scratch, source_root, record.path);
     std.debug.assert(record.syntax_error == null);
-    const source = try readAll(io, scratch, path);
+    const source = try parse_pipeline.readSource(io, scratch, path, record.source_bytes, record.source_sha256, null);
     var chunk = try lua.parse(scratch, source);
     defer chunk.deinit();
     var module = try analysis.analyze(scratch, globals, &chunk, record.function_base);
@@ -1303,7 +1307,7 @@ fn knownMethodCandidates(io: std.Io, a: A, source_root: []const u8, records: []c
         if (!is_languages and !is_parser) continue;
         const scratch = scratch_arena.allocator();
         const path = try sourcePath(scratch, source_root, record.path);
-        const source = try readAll(io, scratch, path);
+        const source = try parse_pipeline.readSource(io, scratch, path, record.source_bytes, record.source_sha256, null);
         var chunk = try lua.parse(scratch, source);
         var globals = try analysis.Globals.init(scratch);
         var module = try analysis.analyze(scratch, &globals, &chunk, record.function_base);
@@ -1695,7 +1699,7 @@ fn buildInputShapes(
         if (record.syntax_error != null) continue;
         const scratch = scratch_arena.allocator();
         const path = try sourcePath(scratch, source_root, record.path);
-        const source = try readAll(io, scratch, path);
+        const source = try parse_pipeline.readSource(io, scratch, path, record.source_bytes, record.source_sha256, null);
         var chunk = try lua.parse(scratch, source);
         // Both collectors read this AST; each owns its independent key order.
         try collectFrameArgBlock(&frame_keys, chunk.body);
@@ -2127,9 +2131,9 @@ pub export fn dict_llvm_build_main(argc: c_int, argv: [*][*:0]u8) callconv(.c) c
 
 // The reference helpers below retain the previous two source passes for tests.
 const InputShapesTest = struct {
-    fn makeRecord(path: []const u8) ModuleRecord {
+    fn makeRecord(path: []const u8, bytes: u64) ModuleRecord {
         return .{
-            .title = path, .path = path, .source_bytes = 0,
+            .title = path, .path = path, .source_bytes = bytes,
             .source_index = 0, .function_base = 0, .function_count = 1,
             .root_function = 0, .export_shape_id = null,
         };
@@ -2272,9 +2276,9 @@ test "input shape single source pass preserves complete shape IDs fields and sco
     try ids.put(a, "math", 2);
     for ([_]bool{ false, true }) |reverse| {
         var records = [_]ModuleRecord{
-            InputShapesTest.makeRecord(if (reverse) "b.lua" else "a.lua"),
-            InputShapesTest.makeRecord(if (reverse) "a.lua" else "b.lua"),
-            InputShapesTest.makeRecord("unread-syntax-error.lua"),
+            InputShapesTest.makeRecord(if (reverse) "b.lua" else "a.lua", if (reverse) second.len else first.len),
+            InputShapesTest.makeRecord(if (reverse) "a.lua" else "b.lua", if (reverse) first.len else second.len),
+            InputShapesTest.makeRecord("unread-syntax-error.lua", 0),
         };
         records[2].syntax_error = "retained parser error";
         var expected = shapes.Registry.init(a);
@@ -2311,7 +2315,7 @@ test "input shape single source pass preserves empty and retained syntax error m
     defer expected.deinit();
     var actual = shapes.Registry.init(a);
     defer actual.deinit();
-    var records = [_]ModuleRecord{InputShapesTest.makeRecord("not-opened.lua")};
+    var records = [_]ModuleRecord{InputShapesTest.makeRecord("not-opened.lua", 0)};
     records[0].syntax_error = "already represented syntax error";
     const old = try InputShapesTest.buildLegacy(std.testing.io, a, "absent-shape-fixture", &records, &ids, &expected);
     const current = try buildInputShapes(std.testing.io, a, "absent-shape-fixture", &records, &ids, &actual);
@@ -2324,6 +2328,28 @@ test "input shape single source pass preserves empty and retained syntax error m
     try InputShapesTest.expectRegistryEqual(&expected, &actual);
 }
 
+test "shape discovery rejects same-length source drift after module analysis" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer a.free(root);
+    const from = "return frame.args.alpha";
+    const to = "return frame.args.bravo";
+    var record = InputShapesTest.makeRecord("module.lua", from.len);
+    var pin: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(from, &pin, .{});
+    record.source_sha256 = pin;
+    try tmp.dir.writeFile(io, .{ .sub_path = "module.lua", .data = to });
+    var ids: emitter.ModuleIdMap = .empty;
+    defer ids.deinit(a);
+    var registry = shapes.Registry.init(a);
+    defer registry.deinit();
+    try std.testing.expectError(error.ModuleSourceDigestMismatch, buildInputShapes(io, a, root, &.{record}, &ids, &registry));
+    try std.testing.expectEqual(@as(usize, 0), registry.count());
+}
+
 test "input shape single source pass preserves late source and syntax failures without partial result" {
     const io = std.testing.io;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -2332,12 +2358,14 @@ test "input shape single source pass preserves late source and syntax failures w
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try sourcePath(a, root, "valid.lua"), .data = "local j = mw.text.jsonDecode('{}'); return frame.args.good, j.good" });
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try sourcePath(a, root, "invalid.lua"), .data = "local missing =" });
+    const valid = "local j = mw.text.jsonDecode('{}'); return frame.args.good, j.good";
+    const invalid = "local missing =";
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try sourcePath(a, root, "valid.lua"), .data = valid });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try sourcePath(a, root, "invalid.lua"), .data = invalid });
     var ids: emitter.ModuleIdMap = .empty;
     defer ids.deinit(a);
     for ([_][]const u8{ "missing.lua", "invalid.lua" }) |late| {
-        const records = [_]ModuleRecord{ InputShapesTest.makeRecord("valid.lua"), InputShapesTest.makeRecord(late) };
+        const records = [_]ModuleRecord{ InputShapesTest.makeRecord("valid.lua", valid.len), InputShapesTest.makeRecord(late, invalid.len) };
         var expected = shapes.Registry.init(a);
         defer expected.deinit();
         var actual = shapes.Registry.init(a);

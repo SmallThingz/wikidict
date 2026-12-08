@@ -16,6 +16,7 @@ pub const ModuleRecord = struct {
     title: []const u8,
     path: []const u8,
     source_bytes: u64,
+    source_sha256: ?[32]u8 = null, // Build-time only. Not serialized into the Reader ABI.
     source_index: u32,
     function_base: u32,
     function_count: u32,
