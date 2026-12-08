@@ -2533,6 +2533,14 @@ test('Reader noun organization is distinct from a matching gloss count and canno
   assert.equal((await read(undefined)).nativeDirectNounLists,undefined);
   const partial={...scope,organized_pages:0};
   assert.deepEqual((await read(partial,'failed')).nativeDirectNounLists,partial);
+  // Old reports attest organization in the expected member, not absence
+  // of a conflicting copy under a different language.
+  assert.equal((await read(scope)).nativeDirectNounLists.other_language_pages,undefined);
+  const conflict={...partial,other_language_pages:1};
+  assert.deepEqual((await read(conflict,'failed')).nativeDirectNounLists,conflict);
+  await assert.rejects(read({...partial,organized_pages:1,other_language_pages:1},'failed',source,undefined,1),/single-owner noun/);
+  for (const n of [1,-1,true,1.25])
+    await assert.rejects(read({...scope,other_language_pages:n}),/single-owner noun/);
   await assert.rejects(read(partial),/source noun list/);
   await assert.rejects(read(scope,'passed',source,undefined,188),/source noun list/);
   await assert.rejects(read({...scope,table_sha256:sha('swapped IDs')}),/source noun list/);
