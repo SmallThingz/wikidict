@@ -518,6 +518,45 @@ class VerifyWikimediaTest(unittest.TestCase):
                 self.assertEqual(result['index_sha256'], hashlib.sha256(raw_index).hexdigest())
                 self.assertEqual(result['counts'], {'exact_match': 1})
 
+    def test_unsampled_raw_extent_cannot_qualify_a_truncated_edition_dump(self):
+        from verify_wikimedia import main
+        data = Path(__file__).with_name('testdata')/'rw-current-figure'
+        raw = (data/'failure-00000001-raw.wikitext').read_bytes()
+        row = (data/'failure-00000001-index-row.tsv').read_bytes()
+        capture = json.loads((data/'capture.json').read_bytes())
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), capture['raw_source']['sha256'])
+        self.assertEqual(hashlib.sha256(row).hexdigest(), capture['index_row']['sha256'])
+        dump = self.root/'dump.xml'
+        offset, xml = sample_dump('rwwiktionary',raw)
+        dump.write_bytes(xml)
+        (self.root/'manifest.jsonl').write_text('')
+        # Only the target Itumba will be read. A never-sampled talk page
+        # still needs a physical coordinate in this raw dump.
+        chosen = row.rstrip(b'\n').split(b'\t')
+        chosen[0] = str(offset).encode()
+        for n, (start, length, valid) in enumerate([(len(xml),0,True),(len(xml)-1,1,True),
+                (len(xml),1,False),(len(xml)+1,0,False),(2**64-1,2**64-1,False)]):
+            with self.subTest(start=start,length=length):
+                tail = f'{start}\t{length}\tTalk:Itumba\t\t3\t4\tT\tu\twikitext\t1\t1\t0\n'.encode()
+                (self.root/'page-index.tsv').write_bytes(b'\t'.join(chosen)+b'\n'+tail)
+                report = self.root/f'report-{n}'
+                argv = ['verify_wikimedia','--corpus-only','--samples','0','--title','Itumba','--no-render',
+                        '--root',str(self.root),'--dump',str(dump),'--worker',str(dump),'--report',str(report)]
+                with mock.patch.object(sys,'argv',argv), mock.patch('builtins.print'), \
+                        mock.patch('verify_wikimedia.API') as api, mock.patch('verify_wikimedia.NativeWorker') as worker:
+                    api.return_value.call.side_effect=sample_oracle('rwwiktionary',raw.decode())
+                    worker.return_value.expand.return_value=(raw.decode(),'')
+                    if valid:
+                        self.assertEqual(main(),0)
+                        evidence = json.loads((report/'report.json').read_bytes())
+                        self.assertEqual(evidence['index_extents_checked'], 'all raw rows against dump size')
+                        self.assertEqual(evidence['population'], 1)
+                    else:
+                        with self.assertRaisesRegex(ValueError,'extent.*ordinal 1'):
+                            main()
+                        api.assert_not_called()
+                        worker.assert_not_called()
+
     def test_selected_raw_source_extent_must_fit_the_open_dump_before_reading(self):
         dump = self.root / 'dump.xml'
         dump.write_bytes(b'abc')
