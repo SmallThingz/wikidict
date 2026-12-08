@@ -70,15 +70,26 @@ class SourceDefinitionTests(unittest.TestCase):
                                        sections=[dict(blocks=defs)]))
                     self.assertEqual(audit.report()['matched'],matched)
                 receipt = dict(xml_sha1=sha,pages=3,definitions=4,organized_pages=0,other_language_pages=1,
-                               table_sha256='48a51dca653e3604b90b65d082bd2899ae107f6d7c8de29a386bd4e577d278c0')
+                               table_sha256='54cf5f8613760423cb23555253fa2e7be265aee28599367061162b6a101746a0')
                 self.assertEqual(audit.report()['direct_noun_lists'],receipt)
                 org = dict(lexemes=[dict(kind='Noun',language='Vietnamese',section=0,
-                                         definitions=[dict(block=0),dict(block=1)])],other_sections=[])
+                                         introduction=[0],definitions=[dict(block=1),dict(block=2)])],other_sections=[])
+                head = dict(kind='paragraph',spans=[dict(kind='text',text='nước',bold=True)])
                 entry = dict(title='nước',language='Vietnamese',language_code='vi',kind='language',
-                             sections=[dict(title='Ennymockle',level=3,blocks=[a,b])])
-                for refs in ([dict(block=1),dict(block=0)], [dict(block=0),dict(block=1,parent=0)],
-                             [dict(block=False),dict(block=1)], [dict(block=0,block_path=[0]),dict(block=1)]):
+                             sections=[dict(title='Ennymockle',level=3,blocks=[head,a,b])])
+                for refs in ([dict(block=2),dict(block=1)], [dict(block=1),dict(block=2,parent=0)],
+                             [dict(block=True),dict(block=2)], [dict(block=1,block_path=[0]),dict(block=2)]):
                     audit.observe(dict(entry,organization=dict(org,lexemes=[dict(org['lexemes'][0],definitions=refs)])))
+                    self.assertEqual(audit.report()['direct_noun_lists'],receipt)
+                for change in [dict(introduction=[]),dict(introduction=[False]),dict(introduction=[1]),
+                               dict(introduction_paths=[[0]]),dict(other_blocks=[0])]:
+                    audit.observe(dict(entry,organization=dict(org,lexemes=[dict(org['lexemes'][0],**change)])))
+                    self.assertEqual(audit.report()['direct_noun_lists'],receipt)
+                for spans in [[dict(kind='text',text='nước')], [dict(kind='link',text='nước',bold=True,target='nước')],
+                              [dict(kind='text',text='nước',bold=True,font_scale=0)],
+                              [*head['spans'],dict(kind='text',text=' ')]]:
+                    bad = dict(entry['sections'][0],blocks=[dict(head,spans=spans),a,b])
+                    audit.observe(dict(entry,organization=org,sections=[bad]))
                     self.assertEqual(audit.report()['direct_noun_lists'],receipt)
                 audit.observe(dict(entry,organization=org))
                 self.assertEqual(audit.report()['direct_noun_lists'],dict(receipt,organized_pages=1))

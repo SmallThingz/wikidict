@@ -2460,9 +2460,9 @@ test('source-owned Manx noun lists require a full ordered decoded definition und
     seen=JSON.parse(JSON.stringify(seen)); // persisted member/row cursor state
   }
   const all=directNounCoverage(required,seen);
-  assert.deepEqual([all.expectedTitles,all.matchedTitles,all.expectedDefinitions,all.matchedDefinitions],[189,0,195,53]);
+  assert.deepEqual([all.expectedTitles,all.matchedTitles,all.expectedDefinitions,all.matchedDefinitions],[206,0,212,53]);
   assert.equal(all.missing.filter(x=>x.reason==='noun-organization').length,51);
-  assert.equal(all.missing.filter(x=>x.reason==='no-language-record').length,138);
+  assert.equal(all.missing.filter(x=>x.reason==='no-language-record').length,155);
   assert.ok(all.missing.some(x=>x.title==='гліна' && x.revision===14164 && x.code==='be'));
   assert.equal(all.missing.find(x=>x.title==='nước').reason,'noun-organization');
   const id=required.get('nước').page;
@@ -2521,9 +2521,9 @@ test('Reader noun organization is distinct from a matching gloss count and canno
   const dir=await mkdtemp(path.join(tmpdir(),'native-direct-nouns-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));
   const selected=sha('complete manifest'), source='e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0';
-  const scope={xml_sha1:'f624470195b8747f3bd499deed8eb619bafc277c',pages:189,definitions:195,organized_pages:189,
-    table_sha256:'13ba2500aaa0c981b5b70aca00eac80f568c75c71acbe3c61102e18041505ff2'};
-  async function read(nouns,status='passed',sourceHash=source,counts={eligible:195,matched:195,unmatched:0},records=189){
+  const scope={xml_sha1:'f624470195b8747f3bd499deed8eb619bafc277c',pages:206,definitions:212,organized_pages:206,
+    table_sha256:'718026542fac1c6f6f89e29059c13b59b114119fcb8723483ffe53f3348b29f4'};
+  async function read(nouns,status='passed',sourceHash=source,counts={eligible:212,matched:212,unmatched:0},records=206){
     const body=JSON.stringify({records,scan_complete:true,status,publication_manifest_sha256:selected,
       source_inventory_sha256:sourceHash,...counts,direct_noun_lists:nouns});
     await writeFile(path.join(dir,'reader.json'),body);
@@ -2542,10 +2542,48 @@ test('Reader noun organization is distinct from a matching gloss count and canno
   for (const n of [1,-1,true,1.25])
     await assert.rejects(read({...scope,other_language_pages:n}),/single-owner noun/);
   await assert.rejects(read(partial),/source noun list/);
-  await assert.rejects(read(scope,'passed',source,undefined,188),/source noun list/);
+  await assert.rejects(read(scope,'passed',source,undefined,205),/source noun list/);
   await assert.rejects(read({...scope,table_sha256:sha('swapped IDs')}),/source noun list/);
-  await assert.rejects(read({...scope,definitions:194}),/source noun list/);
+  // An older report validated the gloss list but not the inflection or its owner.
+  await assert.rejects(read({...scope,pages:189,definitions:195,organized_pages:189,
+    table_sha256:'13ba2500aaa0c981b5b70aca00eac80f568c75c71acbe3c61102e18041505ff2'}),/source noun list/);
+  await assert.rejects(read({...scope,definitions:211}),/source noun list/);
   await assert.rejects(read({...scope,xml_sha1:'0'.repeat(40)}),/source noun list/);
   await assert.rejects(read(scope,'passed',sha('different dump')),/source noun list/);
-  await assert.rejects(read(scope,'failed',source,{eligible:195,matched:194,unmatched:1}),/source noun list/);
+  await assert.rejects(read(scope,'failed',source,{eligible:212,matched:211,unmatched:1}),/source noun list/);
+});
+
+test('noun intake rejects a lost inflection even with the right headword, definitions and noun section',async()=>{
+  const {reviewedLanguageRecords,observeDirectNoun,directNounCoverage}=await import('./check-edition-record-owners.mjs');
+  const required=new Map(), accepted={};
+  await reviewedLanguageRecords('gvwiktionary','e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0',{directNouns:required});
+  for(const [file,pin] of [
+    ['cases','f85a910c6e4369c2837c1a241a37079284b918e394b021078e4fac3631194f24'],
+    ['genitive','fb1218395a644ce3d683b2f3a44dac89853ec04da604b6ae0bb287404792b379'],
+    ['linked-genitive','cd4843f24f41632ce4cc5cb0bbbb2975e776d3bc0bbc18ce4a1cb6cd4da8f6d6'],
+  ]){
+    const bytes=await readFile(new URL('../../compiler/tools/testdata/gv-german-plural/'+file+'.json',import.meta.url));
+    assert.equal(sha(bytes),pin);
+    for(const c of JSON.parse(bytes)){
+      const e=decode(Buffer.from(c.expected_hex,'hex'),{kind:'language',language:'German',language_code:'de',title:c.title});
+      const id=required.get(c.title).page;
+      observeDirectNoun(required,accepted,e); assert.equal(accepted[id],'matched',c.title);
+      for(const change of [
+        n=>n.introduction=[],
+        n=>n.introduction=[1],
+        n=>n.introduction_paths=[[0]],
+        n=>n.other_blocks=[0],
+        (n,b)=>b.spans.find(s=>s.target===c.plural).target=c.title,
+        (n,b)=>b.spans.find(s=>s.target===c.plural).bold=false,
+        (n,b)=>b.spans[0].text+='!',
+      ]){
+        const copy=structuredClone(e),noun=copy.organization.lexemes[0];
+        change(noun,copy.sections[noun.section].blocks[0]);
+        const seen={};observeDirectNoun(required,seen,copy);
+        assert.equal(seen[id],'noun-headword',c.title);
+        assert.equal(directNounCoverage(required,seen).matchedDefinitions,1);
+      }
+    }
+  }
+  assert.equal(Object.keys(accepted).length,20);
 });
