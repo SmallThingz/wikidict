@@ -354,7 +354,9 @@ def validate(args):
             # counts and hashes the selection, without retaining any page rows.
             with args.dump.open('rb') as raw_dump:
                 census = selected_index_census(index_path.resolve(strict=True), dump_size=args.dump.stat().st_size,
-                                               raw_dump=raw_dump)
+                                               raw_dump=raw_dump, whole_raw_export=getattr(args, 'whole_raw_export', False))
+            if 'raw_xml_extent_owners' in census:
+                status['raw_xml_extent_owners'] = census['raw_xml_extent_owners']
             if 'raw_source_extents_checked' in census:
                 status.update(raw_source_extents_checked=census['raw_source_extents_checked'],
                               raw_escaped_extents_checked=census['raw_escaped_extents_checked'])
@@ -431,6 +433,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("builder", "verifier", "dump", "expander-root", "output", "report"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--whole-raw-export", action="store_true",
+                        help="Require a complete raw 0.11 XML export and match all nonempty main-text ranges to their page/revision before encoding")
     parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
     if args.workers < 1:

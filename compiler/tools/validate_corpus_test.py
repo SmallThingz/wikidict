@@ -449,6 +449,46 @@ class CorpusPublicationTest(unittest.TestCase):
                     self.assertNotIn('raw_source_extents_checked',selected_index_census(index,dump_size=len(text),raw_dump=f))
                     self.assertEqual(f.tell(),0)
 
+    def test_whole_raw_xml_claim_checks_every_extent_before_writer(self):
+        # Use a controlled single raw 0.11 source. Swapping the unused row
+        # with a selected row preserves all counts and both byte lengths.
+        root_tag = b'<mediawiki version="0.11" xmlns="http://www.mediawiki.org/xml/export-0.11/">'
+        xml = bytearray(root_tag)
+        rows = []
+        for pid, title, text in ((11,'L','aa'), (12,'M','bb')):
+            xml.extend(f'<page><title>{title}</title><ns>0</ns><id>{pid}</id><revision><id>{pid+1}</id><text>'.encode())
+            rows.append(f'{len(xml)}\t2\t{title}\t\t{pid}\t{pid+1}\tT\tu\twikitext\t0\t1\t0\n'.encode().split(b'\t'))
+            xml.extend(text.encode()+b'</text></revision></page>')
+        xml.extend(b'</mediawiki>')
+        class ReachedWriter(Exception): pass
+        for case in ('wrong','multistream','legacy','right'):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as td:
+                root=Path(td)
+                dump,index=root/'source',root/'page-index.tsv'
+                dump.write_bytes(xml if case!='legacy' else xml.replace(b'0.11',b'0.10'))
+                pair=[r[:] for r in rows]
+                if case=='wrong': pair[0][0],pair[1][0]=pair[1][0],pair[0][0]
+                lines=[b'\t'.join(r) for r in pair]
+                if case=='multistream':
+                    lines=[b'# dict-page-index-v3\tmultistream-zstd\n']+[b'0\t'+line for line in lines]
+                index.write_bytes(b''.join(lines))
+                args=argparse.Namespace(builder='builder',verifier='verifier',dump=dump,expander_root=root,
+                                        output=root/'edition',report=root/'report',workers=1,whole_raw_export=True)
+                with patch('validate_corpus.subprocess.run',side_effect=ReachedWriter()) as start:
+                    if case=='right':
+                        with self.assertRaises(ReachedWriter): validate(args)
+                        start.assert_called_once()
+                        status=json.loads((args.report/'status.json').read_text())
+                        self.assertEqual(status['raw_xml_extent_owners']['nonempty'],2)
+                    else:
+                        with self.assertRaisesRegex(ValueError,'raw XML|complete raw'): validate(args)
+                        start.assert_not_called()
+                        status=json.loads((args.report/'status.json').read_text())
+                        self.assertEqual(status['state'],'failed')
+                        self.assertNotIn('raw_xml_extent_owners',status)
+                    self.assertFalse(args.output.exists())
+                    self.assertTrue((root/'.edition.building'/'.incomplete').exists())
+
     def test_raw_extents_and_unique_page_ids_are_checked_before_encode(self):
         # Compile-only rows are part of the selected input even though the
         # writer need never read their article bytes. No native process starts.

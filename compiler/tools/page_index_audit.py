@@ -5,6 +5,8 @@ import os
 import re
 import stat
 
+from raw_export_extents import ExtentOwners, export_extents
+
 HEADERS = {b'# dict-page-index-v2\tmultistream-bz2', b'# dict-page-index-v3\tmultistream-zstd'}
 MAX_LINE_BYTES = 1024 * 1024  # Same limit, including LF, as the compiler shard index.
 
@@ -270,9 +272,17 @@ def producer_census(path, coverage, *, page_ids=None, fallback_titles=None):
     return _scan_producer_index(path, coverage, page_ids, fallback_titles)
 
 
-def selected_index_census(path, *, dump_size=None, raw_dump=None):
-    """Observe a pre-encode selection; no sealed generation or independent XML is implied."""
-    return _scan_producer_index(path, None, None, None, dump_size, raw_dump)
+def selected_index_census(path, *, dump_size=None, raw_dump=None, whole_raw_export=False):
+    """Inspect the input before encoding, optionally binding an entire raw export."""
+    if whole_raw_export and raw_dump is None:
+        raise ValueError('Missing complete raw XML input')
+    owners = ExtentOwners() if whole_raw_export else None
+    result = _scan_producer_index(path, None, None, None, dump_size, raw_dump, owners)
+    if owners is not None:
+        raw_dump.seek(0)
+        export_extents(raw_dump).match(owners)
+        result['raw_xml_extent_owners'] = owners.receipt()
+    return result
 
 
 def _contains_xml_escape(stream, offset, length):
@@ -289,7 +299,7 @@ def _contains_xml_escape(stream, offset, length):
     return False
 
 
-def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=None, raw_dump=None):
+def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=None, raw_dump=None, extent_owners=None):
     expected = coverage['pages_seen'] if coverage is not None else None
     digest = hashlib.sha256()
     rows, redirects, absent, absent_redirects = {}, {}, {}, {}
@@ -311,6 +321,8 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
             raw = line.removesuffix(b'\n')
             if consumed == 0:
                 streamed = raw in HEADERS
+                if streamed and extent_owners is not None:
+                    raise ValueError('Stream-relative page index cannot attest to complete raw XML coordinates')
             consumed += len(line)
             if not raw or raw.startswith(b'#'):
                 if raw.startswith(b'# dict-page-index-') and not (consumed == len(line) and streamed):
@@ -322,6 +334,8 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
             if streamed:
                 index_uint(fields.pop(0), 32, ordinal)
             offset, length, page_id, revision, ns = page_fields(fields, ordinal, None if streamed else dump_size)
+            if extent_owners is not None:
+                extent_owners.add(page_id, revision, offset, length)
             if raw_dump is not None and not streamed and length:
                 escaped = _contains_xml_escape(raw_dump, offset, length)
                 if (fields[11] == b'1') != escaped:
