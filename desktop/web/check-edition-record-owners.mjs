@@ -16,6 +16,20 @@ async function reviewedInput(name, sha256) {
   return bytes.toString('utf8');
 }
 
+// The Writer records (source namespace, literal page title) for fallbacks,
+// including redirects. The incoming sets are no longer needed for counting.
+export async function verifyFallbackSources(review, pending) {
+  if (!review?.page_index || !pending.size) return;
+  const index = await reviewedInput(review.page_index,review.page_index_sha256);
+  for (const line of index.split('\n')) {
+    if (!line) continue;
+    const fields = line.split('\t');
+    if (fields[10] === '1') pending.get(Number(fields[9]))?.delete(fields[2]);
+  }
+  for (const [ns,titles] of pending)
+    if (titles.size) throw Error(`Fallback page absent from reviewed source index: ${ns}:${JSON.stringify(titles.values().next().value)}`);
+}
+
 // The verified discovery digest includes the edition and date in every row.
 export async function reviewedLanguageRecords(edition, sourceHash) {
   if (edition !== review.edition || sourceHash !== sourceInventory) return null;
