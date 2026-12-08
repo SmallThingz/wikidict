@@ -818,6 +818,33 @@ class CorpusPublicationTest(unittest.TestCase):
                     self.assertNotIn('raw_source_extents_checked',selected_index_census(index,dump_size=len(text),raw_dump=f))
                     self.assertEqual(f.tell(),0)
 
+    def test_stream_completion_count_cannot_hide_a_shared_current_revision_before_encoding(self):
+        class AtWriter(Exception): pass
+        # Two different source pages, in different streams. Neither codec nor
+        # the Writer should run just to learn that the input IDs conflict.
+        for codec,version in (('bz2',2),('zstd',3)):
+            for revisions in ((101,101),(101,102),(0,0)):
+                with self.subTest(codec=codec,revisions=revisions),tempfile.TemporaryDirectory() as td:
+                    root=Path(td);dump=root/'dump';dump.write_bytes(bytes(12))
+                    rows=[f'{i}\t0\t1\tword{i}\t\t{i+1}\t{rev}\tT\tU\twikitext\t0\t1\t0\n'
+                          for i,rev in enumerate(revisions)]
+                    (root/'page-index.tsv').write_text(f'# dict-page-index-v{version}\tmultistream-{codec}\n'+''.join(rows))
+                    (root/'dump-streams.tsv').write_text('# dict-dump-streams-v1\n0\t0\t6\n1\t6\t6\n')
+                    (root/'extraction-completion.json').write_text(json.dumps(dict(
+                        schema='wikidict.extraction-completion.v1',version=1,expected_stream_count=2,consumed_stream_count=2,pages=2)))
+                    args=argparse.Namespace(builder='writer',verifier='verifier',dump=dump,expander_root=root,
+                        output=root/'edition',report=root/'report',workers=1)
+                    with patch('validate_corpus.subprocess.run',side_effect=AtWriter()) as writer:
+                        if revisions==(101,101):
+                            with self.assertRaisesRegex(ValueError,'Duplicate producer current revision ID 101'):validate(args)
+                            writer.assert_not_called()
+                        else:
+                            with self.assertRaises(AtWriter):validate(args)
+                            writer.assert_called_once()
+                            self.assertEqual(json.loads((args.report/'status.json').read_bytes())['distinct_current_revisions'],
+                                             sum(rev>0 for rev in revisions))
+                    self.assertFalse(args.output.exists())
+
     def test_whole_raw_writer_rejects_shared_current_revision_even_if_xml_and_index_agree(self):
         class AtWriter(Exception): pass
         # Two real, empty but stored Manx rows; controlled XML, not a new edition.

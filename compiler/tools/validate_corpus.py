@@ -446,6 +446,8 @@ def validate(args):
                                                module_redirects=redirects)
             if 'module_source' in census:
                 status['selected_module_manifest'] = dict(**census['module_source'], sha256=manifest_sha, **file_counts)
+            if 'distinct_revision_id_rows' in census:
+                status['distinct_current_revisions'] = census['distinct_revision_id_rows']
             if 'module_redirects' in census:
                 status['selected_module_redirects'] = census['module_redirects']
             if 'template_source' in census:

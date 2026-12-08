@@ -447,6 +447,11 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
             if not raw or raw.startswith(b'#'):
                 if stream_declaration(raw, offset_in_index):
                     streamed = True
+                    # Compressed coordinates have no raw XML join at preflight.
+                    # A complete stream table cannot disambiguate two pages
+                    # claiming the same positive current revision.
+                    if coverage is None:
+                        revision_bands = {}
                     if extent_owners is not None:
                         raise ValueError('Stream-relative page index cannot attest to complete raw XML coordinates')
                 continue
@@ -496,7 +501,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
             else:
                 mark_page_id(seen_bands, page_id >> 10, page_id)
             if revision_bands is not None and revision:
-                observe_current_revision(revision_bands, revision, source='producer', require_unique=page_ids is not None)
+                observe_current_revision(revision_bands, revision, source='producer', require_unique=coverage is None or page_ids is not None)
             if remaining and fields[10] == b'1':
                 remaining -= consume_fallback_title(fallback_titles, ns, fields[2])
             rows[ns] = rows.get(ns, 0) + 1
