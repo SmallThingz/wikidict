@@ -14,6 +14,8 @@ export async function inspectBatch(payload) {
         (m, c) => Product.mediaView(m, settings, edition, c),
         (el, img, occurrence) => Product.loadInlineImage(el, img, settings, edition, occurrence),
         (target, fragment) => Product.inlineImageActionURL(target, edition, fragment)));
+      // Match the Reader's post-mount range check before audit-only expansion.
+      Product.validateInlineDestinationLayout(main);
       // A collapsed-only row has no geometry after expansion. Inspect it
       // while reachable, retaining only defects (once per element across states).
       const overflowing = new Set(), unnamed = new Set();

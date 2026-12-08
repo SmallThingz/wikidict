@@ -260,7 +260,7 @@ if (saved) {
   }
   assert.equal(creditedNames.size, 0, 'Progress names an uncommitted edition');
 }
-const productBundle = await build({stdin: {contents: "export {linkNameCandidate} from './check-edition-link-name.js'; export {articleGeometryText,entryTextProblems,expandArticleForInspection,normalizeVisibleText,unnamedLinksForInspection} from './check-edition-text.js'; export {renderEntry} from './renderer.js'; export {mediaView,loadInlineImage,inlineImageActionURL} from './media.js';", resolveDir: web}, bundle: true, format: 'iife', globalName: 'Product', write: false});
+const productBundle = await build({stdin: {contents: "export {linkNameCandidate} from './check-edition-link-name.js'; export {articleGeometryText,entryTextProblems,expandArticleForInspection,normalizeVisibleText,unnamedLinksForInspection} from './check-edition-text.js'; export {renderEntry,validateInlineDestinationLayout} from './renderer.js'; export {mediaView,loadInlineImage,inlineImageActionURL} from './media.js';", resolveDir: web}, bundle: true, format: 'iife', globalName: 'Product', write: false});
 const js = productBundle.outputFiles[0].text;
 const css = await readFile(path.join(web, 'style.css'), 'utf8');
 const font = await readFile(path.join(web, 'reader.ttf'));

@@ -2655,3 +2655,50 @@ test('Greek audio status stays accessible without being counted as offscreen dic
   assert.equal(scroll.reachableNodes,scroll.outsideNodes);
   assert.deepEqual(scroll.unreachableExamples,[]);
 });
+
+test('edition layout applies the mounted Reader destination check before crediting a viewport', async t => {
+  const {records} = JSON.parse(await readFile(new URL('./testdata/za-heading-destinations.json',import.meta.url)));
+  const row = records.find(r=>r.title==='Audaihleihya');
+  const payload = Buffer.from(row.payload_b64,'base64');
+  assert.equal(createHash('sha256').update(payload).digest('hex'),'73e3cfe1528bb5f4325bf52554e7d379853dbd2a1861901ac60fe58aef498f16');
+  const original = decode(payload,{kind:'language',title:row.title,language:row.language,language_code:row.code});
+  // The source has a heading-content destination, not an inline one. Derive
+  // a supported run-boundary case from the same heading for the layout fault.
+  const derived = structuredClone(original);
+  const owner = derived.sections.find(s=>s.heading_content_destination==='toc');
+  assert.equal(owner.title,'Vahcuengh (za)');
+  delete owner.heading_content_destination;
+  const heading = owner.blocks[0];
+  heading.spans = [{kind:'text',text:'Vahcuengh '},{kind:'text',text:'(za)'}];
+  heading.inline_destinations = [{id:'inside-heading',before_run:1}];
+
+  const page = await readerPage(t);
+  await page.evaluate(async()=>{
+    window.Product=Object.assign({},...await Promise.all([
+      import('/renderer.js'),import('/media.js'),import('/check-edition-text.js'),import('/check-edition-link-name.js')
+    ]));
+  });
+  // Width-dependent layout, not malformed JSON: the very same valid run
+  // still has a rectangle at the narrow width, but has unsupported direction.
+  await page.addStyleTag({content:'@media(max-width:450px){main .heading-label{direction:rtl!important}}'});
+  for (const width of [390,1000]) {
+    await page.setViewportSize({width,height:780});
+    const observed = await page.evaluate(entry=>{
+      const main=document.querySelector('main');
+      main.replaceChildren(Product.renderEntry(entry,()=>{},{allowImages:false,allowAudio:false}));
+      const label=[...main.querySelectorAll('.heading-label')].find(el=>el.textContent==='Vahcuengh (za)');
+      const range=document.createRange();range.selectNodeContents(label);
+      const info={direction:getComputedStyle(label).direction,height:range.getBoundingClientRect().height};
+      try {Product.validateInlineDestinationLayout(main);} catch(e) {info.error=e.message;}
+      return info;
+    },derived);
+    assert.ok(observed.height>0);
+    assert.equal(observed.direction,width===390?'rtl':'ltr');
+    assert.equal(observed.error,width===390?'Unsupported inline destination layout':undefined);
+    const [variant,retained] = await page.evaluate(inspectBatch,{entries:[derived,original],edition:'zawiktionary'});
+    assert.equal(variant.error,observed.error);
+    if(observed.error) assert.equal(variant.bodyNodes,undefined);
+    else assert.ok(variant.bodyNodes>0);
+    assert.equal(retained.error,undefined);assert.ok(retained.bodyNodes>0);
+  }
+});
