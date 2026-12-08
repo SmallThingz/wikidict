@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -350,6 +351,26 @@ class VerifyWikimediaTest(unittest.TestCase):
                 self.assertEqual([case['page']['title'] for case in result['results']], [title] * expected_count)
                 self.assertTrue(result['corpus_only'])
                 self.assertEqual(result['api_language'], 'fy')
+
+    def test_positive_proved_revision_cannot_come_from_a_zero_length_source_extent(self):
+        data = Path(__file__).with_name('testdata') / 'rw-current-figure'
+        raw = (data / 'failure-00000001-index-row.tsv').read_bytes()
+        capture = json.loads((data / 'capture.json').read_text())
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), capture['index_row']['sha256'])
+        index = self.root / 'index'
+        index.write_bytes(raw)
+        selected, _, _, _ = select_pages(index, 1, 0, ['Itumba'])
+        self.assertEqual((selected[0]['length'], selected[0]['revision']), (capture['raw_source']['bytes'], capture['revision_id']))
+        fields = raw.rstrip(b'\n').split(b'\t')
+        fields[1] = b'0'
+        index.write_bytes(b'\t'.join(fields))
+        with self.assertRaisesRegex(ValueError, 'revision size proof'):
+            select_pages(index, 1, 0, ['Itumba'])
+        fields[-1] = b'0'
+        index.write_bytes(b'\t'.join(fields))
+        self.assertEqual(select_pages(index, 1, 0, ['Itumba'])[0][0]['length'], 0)
+        index.write_bytes(b'\t'.join(fields[:-2]))  # no proof claimed for this legacy row
+        self.assertEqual(select_pages(index, 1, 0, ['Itumba'])[0][0]['length'], 0)
 
     def test_mixed_revision_size_proofs_preserve_raw_coordinates(self):
         index = self.root / 'index'

@@ -290,29 +290,35 @@ fn sizeSchemaAfter(initial: SizeExportSchema, prefix: []const u8) SizeExportSche
     return schema;
 }
 
-fn exportedRevisionSize(page: PageView, schema: SizeExportSchema) !?u64 {
-    if (schema != .v011) return null;
+fn bindRevisionSize(page: *PageView, schema: SizeExportSchema) !void {
+    if (schema != .v011) return;
     if (!std.mem.eql(u8, page.model_raw orelse "", "wikitext") or
-        !std.mem.eql(u8, page.format_raw orelse "", "text/x-wiki")) return null;
-    const revision = element(page.raw, "revision", 0) orelse return null;
-    if (findOpen(page.raw, "revision", revision.close_start + "</revision>".len) != null) return null;
+        !std.mem.eql(u8, page.format_raw orelse "", "text/x-wiki")) return;
+    const revision = element(page.raw, "revision", 0) orelse return;
+    if (findOpen(page.raw, "revision", revision.close_start + "</revision>".len) != null) return;
     const rev = revision.content;
-    if (findOpen(rev, "content", 0) != null) return null;
-    const text = element(rev, "text", 0) orelse return null;
+    if (findOpen(rev, "content", 0) != null) return;
+    const text = element(rev, "text", 0) orelse return;
     const text_end = if (text.self_closing) text.open_end else text.close_start + "</text>".len;
-    if (findOpen(rev, "text", text_end) != null) return null;
-    const model = element(rev, "model", 0) orelse return null;
-    const format = element(rev, "format", 0) orelse return null;
+    if (findOpen(rev, "text", text_end) != null) return;
+    const model = element(rev, "model", 0) orelse return;
+    const format = element(rev, "format", 0) orelse return;
     if (findOpen(rev, "model", model.close_start + "</model>".len) != null or
-        findOpen(rev, "format", format.close_start + "</format>".len) != null) return null;
+        findOpen(rev, "format", format.close_start + "</format>".len) != null) return;
     const tag = rev[text.open_start..text.open_end];
-    if ((try uniqueAttributeRaw(tag, "deleted")) != null or (try uniqueAttributeRaw(tag, "location")) != null) return null;
-    const space = (try uniqueAttributeRaw(tag, "xml:space")) orelse return null;
-    if (!std.mem.eql(u8, space, "preserve")) return null;
-    const raw = (try uniqueAttributeRaw(tag, "bytes")) orelse return null;
+    if ((try uniqueAttributeRaw(tag, "deleted")) != null or (try uniqueAttributeRaw(tag, "location")) != null) return;
+    const space = (try uniqueAttributeRaw(tag, "xml:space")) orelse return;
+    if (!std.mem.eql(u8, space, "preserve")) return;
+    const raw = (try uniqueAttributeRaw(tag, "bytes")) orelse return;
     const size = try canonicalSize(raw);
-    if (text.self_closing and size != 0) return null;
-    return @as(?u64, size);
+    const stored = page.text_raw orelse return;
+    // The stored span is XML-escaped, so its length need not equal the
+    // decoded size. But neither spelling of an empty tag supplies any bytes.
+    if (stored.len == 0 and size != 0) {
+        page.text_raw = null;
+        return;
+    }
+    page.revision_size = size;
 }
 
 pub const PageIterator = struct {
@@ -331,7 +337,7 @@ pub const PageIterator = struct {
         const end = close + "</page>".len;
         self.pos = end;
         var page = try parsePage(self.bytes[start..end]);
-        page.revision_size = try exportedRevisionSize(page, self.size_schema);
+        try bindRevisionSize(&page, self.size_schema);
         return @as(?PageView, page);
     }
 };
@@ -723,7 +729,9 @@ pub fn parsePageIndexLine(kind: PageIndexKind, line: []const u8) !IndexedPage {
     if (fields.next()) |proof| {
         if (!std.mem.eql(u8, proof, revision_size_proof) or !has_source or
             !std.mem.eql(u8, content_model, "wikitext")) return error.InvalidPageIndex;
-        revision_size = canonicalSize(fields.next() orelse return error.InvalidPageIndex) catch return error.InvalidPageIndex;
+        const size = canonicalSize(fields.next() orelse return error.InvalidPageIndex) catch return error.InvalidPageIndex;
+        if (sourceLen(source) == 0 and size != 0) return error.InvalidPageIndex;
+        revision_size = size;
     }
     if (title.len == 0 or revision_timestamp.len == 0 or content_model.len == 0 or fields.next() != null) return error.InvalidPageIndex;
     return .{
@@ -1802,6 +1810,25 @@ test "export size requires explicit 0.11 single complete wikitext slot and prese
     try std.testing.expectEqual(@as(?u64, 0), (try zero.next()).?.revision_size);
 }
 
+test "an empty stored span cannot supply a positive export size in either XML spelling" {
+    const a = std.testing.allocator;
+    const T = SizeExportTest;
+    inline for (.{ "/>", "></text>" }) |end| {
+        const stub = try T.document(a, T.root, T.content, "<text bytes='7' xml:space='preserve'" ++ end, "");
+        defer a.free(stub);
+        var missing: PageIterator = .{ .bytes = stub };
+        const unavailable = (try missing.next()).?;
+        try std.testing.expect(unavailable.revision_size == null and unavailable.text_raw == null);
+
+        const stored = try T.document(a, T.root, T.content, "<text bytes='0' xml:space='preserve'" ++ end, "");
+        defer a.free(stored);
+        var present: PageIterator = .{ .bytes = stored };
+        const empty = (try present.next()).?;
+        try std.testing.expectEqual(@as(?u64, 0), empty.revision_size);
+        try std.testing.expectEqualStrings("", empty.text_raw.?);
+    }
+}
+
 test "export size refuses duplicate malformed overflow metadata and resets schema between roots" {
     const a = std.testing.allocator;
     const T = SizeExportTest;
@@ -1830,6 +1857,18 @@ test "page index numeric authority is optional explicit and rejects invalid proo
     try std.testing.expectEqual(@as(?u64, 0), (try parsePageIndexLine(.raw_xml, old ++ "\t" ++ revision_size_proof ++ "\t0")).revision_size);
     inline for (.{ "\t3", "\tunknown\t3", "\t" ++ revision_size_proof, "\t" ++ revision_size_proof ++ "\t01", "\t" ++ revision_size_proof ++ "\t3\textra" }) |suffix| {
         try std.testing.expectError(error.InvalidPageIndex, parsePageIndexLine(.raw_xml, old ++ suffix));
+    }
+}
+
+test "proved positive size requires a nonempty raw or compressed source extent" {
+    const info = "\tword\t\t7\t70\tT\tU\twikitext\t0\t1\t1";
+    const proof = info ++ "\t" ++ revision_size_proof ++ "\t";
+    inline for (.{ PageIndexKind.raw_xml, PageIndexKind.multistream_bz2, PageIndexKind.multistream_zstd }) |kind| {
+        const start = if (kind == .raw_xml) "19\t" else "4\t19\t";
+        try std.testing.expectError(error.InvalidPageIndex, parsePageIndexLine(kind, start ++ "0" ++ proof ++ "3"));
+        try std.testing.expectEqual(@as(?u64, 0), (try parsePageIndexLine(kind, start ++ "0" ++ proof ++ "0")).revision_size);
+        try std.testing.expectEqual(@as(?u64, 3), (try parsePageIndexLine(kind, start ++ "7" ++ proof ++ "3")).revision_size);
+        try std.testing.expect((try parsePageIndexLine(kind, start ++ "0" ++ info)).revision_size == null);
     }
 }
 
