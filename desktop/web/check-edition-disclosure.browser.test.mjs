@@ -2198,3 +2198,47 @@ test('a sibling-owned Serbian definition opens its authored body and receives br
   await page.keyboard.press('Enter');
   assert.equal(await page.evaluate(() => window.outgoing),source.outgoing);
 });
+
+test('one Malagasy Persian sense cannot witness its identical translation in another noun section', async t => {
+  const base = new URL('../../compiler/src/encoder/testdata/mg-karbord-etymology210/', import.meta.url);
+  const [raw, exported] = await Promise.all(['page.raw.wikitext','reader.json'].map(n => readFile(new URL(n,base))));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'a9fb9b05188db8235f0d1b9060bcac3d19e70239b460364be992a926c5e324e3');
+  assert.equal(createHash('sha256').update(exported).digest('hex'),'0f408c810ad6f1a1fbb1be9dfeff674eead240d2d7d4d65fc461fc11fdfc22da');
+  assert.equal(raw.toString().split('\n').filter(line => line==='# [[fampiasana]], [[fampiharana]]').length,2);
+  const [entry]=JSON.parse(exported).entries;
+  const ids=['Anarana_iombonana','Anarana_iombonana_2'], wording='fampiasana, fampiharana';
+  assert.deepEqual(entry.sections.filter(s=>s.title==='Anarana iombonana').map(s=>s.anchor),ids);
+  const page=await readerPage(t);
+  await page.evaluate(async()=>{
+    window.Product=Object.assign({},...await Promise.all([
+      import('/renderer.js'),import('/media.js'),import('/check-edition-text.js'),import('/check-edition-link-name.js')
+    ]));
+  });
+  for (const rule of ['', '.definition{display:none}', '.definition a:last-child{font-size:0!important}']) {
+    const lost=!!rule;
+    const override=lost && await page.addStyleTag({content:'@media(max-width:640px){#Anarana_iombonana_2 '+rule+'}'});
+    const categories={}, views=[];
+    for(const width of [1000,640]) {
+      await page.setViewportSize({width,height:780});
+      const [seen]=await page.evaluate(inspectBatch,{entries:[entry],edition:'mgwiktionary'});
+      assert.ifError(seen.error);
+      const missing=lost && width===640;
+      for (const [i,id] of ids.entries()) {
+        const link=page.locator('[id="'+id+'"] .definition').getByRole('link',{name:'fampiasana',exact:true});
+        assert.equal(await link.isVisible(),!missing || i===0 || rule.includes('last-child'));
+      }
+      assert.ok((await page.locator('main').innerText()).includes(wording));
+      assert.ok(seen.bodyNodes>0);
+      assert.equal(seen.problems.emptyVisibleBody,undefined);
+      assert.equal(seen.problems.missingRepeatedSectionSenses??0,Number(missing));
+      if(missing) assert.deepEqual(seen.problems.missingRepeatedDefinitionExamples,[{section:ids[1],text:wording,expected:1,visible:0}]);
+      views.push(1);
+      for (const key of Object.keys(seen.problems)) categories[key]=(categories[key]??0)+1;
+    }
+    const result=editionCoverage({selectedStatus:'built',members:1,completedMembers:1,indexFailures:0,
+      indexed:1,decoded:1,views,categories},{nativeComparison:'no-reader-row'},[['record']]);
+    assert.equal(result.fullLayoutAtBothWidths,true);
+    assert.equal(!!result.readerReviewPending,lost);
+    if(override) await override.evaluate(el=>el.remove());
+  }
+});

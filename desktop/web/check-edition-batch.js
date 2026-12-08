@@ -58,7 +58,7 @@ export async function inspectBatch(payload) {
       }
       if (outside) problems.outsideViewportCandidates = outside;
       if (splitWords) problems.fragmentedWordCandidates = splitWords;
-      Object.assign(problems, Product.entryTextProblems(entry, text, bodyNodes, alternateText));
+      Object.assign(problems, Product.entryTextProblems(entry, text, bodyNodes, alternateText, main));
       let figure = null;
       if (measureFigure) {
         const frame = main.querySelector('figure.compiled-figure');
