@@ -81,6 +81,18 @@ ROOT = repository_root_from_tool(__file__)
 PILOT = ('aawiktionary', 'abwiktionary', 'afwiktionary', 'akwiktionary',
          'amwiktionary', 'angwiktionary', 'anwiktionary', 'arwiktionary')
 EXCLUDED = frozenset(PILOT[:7])
+# The original October 2026 selection. Keep the IDs available to standalone
+# controllers; tests compare them with the edition column of wiktionary-builds.tsv.
+ORIGINAL_EDITIONS = frozenset(code + 'wiktionary' for code in '''
+    aa ab af ak am an ang ar as ast av ay az bcl be bew bg bh bi bjn blk bm bn bo br bs btm
+    ca ch chr ckb co cr cs csb cy da de diq dv dz el en eo es et eu fa fi fj fo fr fy
+    ga gd gl gn gom gor gu guw gv ha he hi hif hr hsb hu hy ia id ie ig ik io is it iu
+    ja jbo jv ka kaa kbd kcg kk kl km kn ko ks ku kw ky la lb li lmo ln lo lt lv
+    mad mg mh mi min mk ml mn mni mnw mr ms mt my na nah nds ne nia nl nn no oc om or
+    pa pi pl pnb ps pt qu rm rn ro roa_rup ru rw sa sat sc scn sd sg sh shn shy si simple
+    sk skr sl sm sn so sq sr ss st su sv sw ta tcy te tg th ti tk tl tn to tpi tr ts tt tw
+    ug uk ur uz vec vi vo wa wo xh yi yo yue za zgh zh zh_min_nan zu
+'''.split())
 WORKERS = (4, 2, 1)
 MEMORY = 8 * 1024**3
 
@@ -570,7 +582,7 @@ def summarize(attempt_results, editions, preparations=()):
             verification_seconds=None if edition in EXCLUDED or None in verification else sum(verification),
             original_build_time_unknown=original_unknown, latest_outcome=latest.get('outcome')))
     cohort = [x for x in rows if not x['timing_excluded']]
-    complete = len(rows) == 198 and len(cohort) == 191 and all(x['accepted'] is not None for x in rows)
+    complete = histories.keys() == ORIGINAL_EDITIONS and all(x['accepted'] is not None for x in rows)
     pages = sum(x['accepted']['input_pages'] for x in cohort if x['accepted'])
     build_elapsed = sum(x['known_production_seconds'] or 0 for x in cohort)
     preparation_elapsed = sum(x['observed_preparation_seconds'] or 0 for x in cohort)
@@ -1743,6 +1755,9 @@ def validate_content_review(value, source, rows, expected_editions, *, scope):
     require(scope in ('pilot', 'final') and
             ((scope == 'pilot' and expected_editions == set(PILOT)) or
              (scope == 'final' and len(expected_editions) == 198)), 'Invalid content review cohort')
+    if scope == 'final' and expected_editions != ORIGINAL_EDITIONS:
+        raise ValueError(f'Final review differs from original edition cohort: missing {sorted(ORIGINAL_EDITIONS - expected_editions)}, '
+                         f'unexpected {sorted(expected_editions - ORIGINAL_EDITIONS)}')
     schema = 'wikidict.corpus-pilot-content-review.v1' if scope == 'pilot' else 'wikidict.corpus-final-semantic-review.v1'
     require(value.get('passed', True) is True and value.get('schema') == schema and value.get('outcome') in ('passed', 'passed-closed'),
             'Explicit current content review schema required')

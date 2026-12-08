@@ -1,5 +1,6 @@
 """Pure controller controls; no builder, provider, or native process is invoked."""
 import copy
+import csv
 from contextlib import contextmanager
 import gzip
 import hashlib
@@ -28,7 +29,11 @@ def attempt(identity, sequence, edition='enwiktionary', seconds=2.0,
 
 
 def all_editions():
-    return list(controller.PILOT) + ['enwiktionary'] + [f'toy{i:03d}wiktionary' for i in range(189)]
+    inventory = Path(__file__).resolve().parents[1] / 'docs/wiktionary-builds.tsv'
+    with inventory.open(encoding='utf-8', newline='') as stream:
+        editions = [row['edition'] for row in csv.DictReader(stream, delimiter='\t')]
+    first = [*controller.PILOT, 'enwiktionary']
+    return [name for name in first if name in editions] + sorted(name for name in editions if name not in first)
 
 
 def write_json(path, value):
@@ -230,6 +235,18 @@ class LaunchOutputPathsTests(unittest.TestCase):
 
 
 class ControllerPureTests(unittest.TestCase):
+    def test_substituting_an_edition_cannot_close_the_original_corpus_or_earn_its_rate(self):
+        editions = all_editions()
+        self.assertEqual(len(set(editions)), 198)
+        rows = [attempt(str(i), i, edition=name) for i, name in enumerate(editions)]
+        self.assertTrue(controller.summarize(rows, editions)['final_cohort_complete'])
+        position = editions.index('itwiktionary')
+        editions[position] = rows[position]['edition'] = 'substitutewiktionary'
+        result = controller.summarize(rows, editions)
+        self.assertEqual(result['accepted_cohort_editions'], 191)
+        self.assertFalse(result['final_cohort_complete'])
+        self.assertIsNone(result['final_observed_pages_per_second'])
+
     def test_pilot_then_english_then_remaining_order_and_duplicate_refusal(self):
         editions = all_editions()
         actual = controller.edition_order(list(reversed(editions)))
@@ -1691,6 +1708,13 @@ def content_review_fixture(top, editions, *, fallback_reasons=(), unclassified=F
 
 
 class ContentReviewTests(unittest.TestCase):
+    def test_equal_sized_substitute_cohort_cannot_receive_final_semantic_verdict(self):
+        editions = all_editions()
+        editions[editions.index('itwiktionary')] = 'substitutewiktionary'
+        data = content_review_fixture(self.top, editions)
+        with self.assertRaisesRegex(ValueError, 'original edition cohort.*itwiktionary.*substitutewiktionary'):
+            self.check(data, 'final')
+
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.top=Path(self.temp.name).resolve()
