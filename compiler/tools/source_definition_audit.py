@@ -11,7 +11,7 @@ import unicodedata
 import xml.etree.ElementTree as ET
 from xml.parsers import expat
 
-from edition_publication import language_headings, selected_page_ranges
+from edition_publication import language_headings, read_language_catalog, selected_page_ranges
 from page_index_audit import mark_page_id
 from raw_export_extents import EXPORT, canonical_slot_size, writer_newline
 
@@ -641,7 +641,7 @@ class SourceDefinitions:
                 self._exclusions = _ReviewedExclusions(reviewed_exclusions)
                 self.xml_reviewed_exclusions = dict(pages=len(reviewed_exclusions), stored_main_source_pages=len(reviewed_exclusions),
                     review_sha256=manifest['publication_files']['reviewed-nonlexical.json']['sha256'])
-            headings = set(language_headings((root / 'languages.tsv').read_bytes()))
+            headings = set(language_headings(read_language_catalog(root / 'languages.tsv')))
             self.codes = {}
             self.trail_rule = None
             self.registry_sha256 = None

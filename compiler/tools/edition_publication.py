@@ -16,6 +16,7 @@ from page_index_audit import (HEADERS as STREAM_INDEX_HEADERS, MAX_LINE_BYTES, c
 
 
 REVIEWED_SOURCE_PAGE_COUNTS = Path(__file__).with_name('reviewed_source_page_counts.json')
+MAX_LANGUAGE_CATALOG_BYTES = 16 * 1024 * 1024  # frontend/languages.zig and the native language API
 MAX_PAGE_COVERAGE_BYTES = 64 * 1024
 MAX_NAMESPACE_COVERAGE_BYTES = 8 * 1024 * 1024
 
@@ -696,16 +697,22 @@ def language_headings(data, *, published=False):
     return headings
 
 
-def check_language_members(root, files):
-    path = root / 'languages.tsv'
-    limit = 16 * 1024 * 1024  # The native Reader's catalogue limit.
-    expected = files[path.name]
+def read_language_catalog(path):
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
         info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
-            raise ValueError('Invalid publication language catalog')
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_LANGUAGE_CATALOG_BYTES:
+            raise ValueError('Invalid language catalog size or file type')
         data = stream.read(info.st_size + 1)
-    if (not isinstance(expected, dict) or len(data) != info.st_size or expected.get('size') != len(data)
+    if len(data) != info.st_size:
+        raise ValueError('Language inventory changed while reading')
+    return data
+
+
+def check_language_members(root, files):
+    path = root / 'languages.tsv'
+    expected = files[path.name]
+    data = read_language_catalog(path)
+    if (not isinstance(expected, dict) or type(expected.get('size')) is not int or expected['size'] != len(data)
             or hashlib.sha256(data).hexdigest() != expected.get('sha256')):
         raise ValueError('Language inventory changed while reading')
     check_language_member_names(data, files)

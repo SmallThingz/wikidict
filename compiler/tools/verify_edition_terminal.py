@@ -19,7 +19,7 @@ from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from typing import BinaryIO
 
-from edition_publication import (language_headings, validate_publication_inventory, verify_namespace_dispositions,
+from edition_publication import (language_headings, read_language_catalog, validate_publication_inventory, verify_namespace_dispositions,
                                  verify_source_inventory, verify_whole_page_coverage)
 from verify_reader_ux import CheckFailure, DOWN, ENTER, ReaderPty, normalized, require
 
@@ -586,7 +586,7 @@ def library_selection_keys(display, headings, target):
 
 def choose_startup_language(reader, root, language):
     try:
-        headings = language_headings((root / 'languages.tsv').read_bytes())
+        headings = language_headings(read_language_catalog(root / 'languages.tsv'))
     except ValueError as error:
         raise CheckFailure(str(error)) from error
     require(language in headings, 'Selected language is missing from the catalog')

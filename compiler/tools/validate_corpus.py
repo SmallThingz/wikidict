@@ -21,7 +21,7 @@ from template_source_audit import TemplateInputs, optional_binding
 from build_wiktionaries import (index_identity, open_fallback_report, read_namespace_coverage,
                                 read_namespace_routes, shard_blob_paths, validate_namespace_coverage_routes, validate_page_coverage)
 from edition_publication import (FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, check_language_member_names,
-                                fallback_record_counts, read_language_registry, registry_content_language, require_dated_member, verify_reviewed_namespaces)
+                                fallback_record_counts, read_language_catalog, read_language_registry, registry_content_language, require_dated_member, verify_reviewed_namespaces)
 from page_index_audit import check_stream_table, selected_index_census
 from reviewed_nonlexical import require_no_review_file, require_unreviewed_coverage
 
@@ -249,7 +249,7 @@ def verifier_inputs(root, *, check_catalog):
             raise ValueError('Invalid verifier input: ' + name)
         paths[name] = file_binding(path)
     if check_catalog:
-        check_language_member_names((root / 'languages.tsv').read_bytes(), logical)
+        check_language_member_names(read_language_catalog(root / 'languages.tsv'), logical)
     return paths
 
 

@@ -308,6 +308,15 @@ class EditionTerminalTests(unittest.TestCase):
         display[-2] = 'Use arrows'
         self.assertEqual(library_selection_keys(display, names, names[2]), DOWN * 2 + ENTER)
 
+    def test_chooser_rejects_an_oversized_catalog_before_sending_a_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root,reader = Path(tmp),Mock()
+            with (root/'languages.tsv').open('wb') as catalog:
+                catalog.truncate(16 * 1024 * 1024 + 1)
+            with self.assertRaisesRegex(CheckFailure,'language catalog'):
+                choose_startup_language(reader,root,'A')
+            self.assertEqual(reader.mock_calls,[])
+
     def test_implicit_startup_selects_the_requested_catalog_heading(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
