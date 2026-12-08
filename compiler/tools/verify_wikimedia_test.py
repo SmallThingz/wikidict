@@ -1034,6 +1034,40 @@ class VerifyWikimediaTest(unittest.TestCase):
         dump.write_bytes(b'prefix' + raw)
         self.assertEqual(source_at(dump, dict(offset=6, length=len(raw), decode=True)), '&lt; <nowiki> é')
 
+    def test_page_comparison_preserves_literal_newlines_during_one_xml_decode(self):
+        # Genuine Malagasy template spelling; quoted tags decode once, while
+        # the authored &nbsp; is not another XML reference to decode.
+        root = Path(__file__).parents[1]/'src/encoder/testdata/mg-karbord-etymology210'
+        raw = (root/'etym-template.xmlencoded.wikitext').read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),'bc69442e1d3503512cfdbf86c271b91dacfba8568eb0f972ee96d0d46315aaf5')
+        expected = raw.replace(b'&lt;',b'<').replace(b'&gt;',b'>').replace(b'&quot;',b'"').replace(b'&amp;',b'&')
+        self.assertIn(b'&nbsp;',expected)
+        dump = self.root/'dump'
+        for ending in [b'\n',b'\r\n',b'\r']:
+            with self.subTest(ending=ending):
+                body = raw.replace(b'\n',ending)
+                want = expected.replace(b'\n',ending)
+                dump.write_bytes(b'ignored'+body+b'ignored')
+                page = dict(title='template',offset=7,length=len(body),decode=True)
+                self.assertEqual(source_at(dump,page).encode(),want)
+                self.assertEqual(source_at(dump,{**page,'revision_size':len(want)}).encode(),want)
+
+    def test_sampled_text_cannot_silently_drop_markup_and_its_following_bytes(self):
+        dump = self.root/'dump'
+        # ET.fromstring(...).text used to drop the child and everything
+        # following it. Refuse instead of feeding two engines a damaged page.
+        for inner in [b'<child/>',b'<!--hidden-->',b'<![CDATA[text]]>',b'<?x y?>']:
+            with self.subTest(inner=inner):
+                data=b'head&amp;'+inner+b'tail'
+                dump.write_bytes(data)
+                with self.assertRaisesRegex(ValueError,'markup.*selected'):
+                    source_at(dump,dict(offset=0,length=len(data),decode=True))
+        # A reference and a multibyte scalar straddle successive read buffers.
+        data=b'x'*65534+b'&amp;amp;'+b'y'*(65535-7)+'é'.encode()+b'&#13;z'
+        dump.write_bytes(data)
+        self.assertEqual(source_at(dump,dict(offset=0,length=len(data),decode=True)).encode(),
+                         data.replace(b'&amp;amp;',b'&amp;').replace(b'&#13;',b'\r'))
+
     def test_render_comparison_keeps_semantic_attributes_and_whitespace(self):
         def sig(text):
             return render_signature(dict(text=text))

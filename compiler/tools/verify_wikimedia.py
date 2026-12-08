@@ -11,6 +11,7 @@ import collections
 import datetime as dt
 import difflib
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -133,6 +134,38 @@ def match_indexed_module(pending, page_id, revision, title):
     return item[2]
 
 
+def _read_extent_chunks(stream, length, label):
+    while length:
+        data = stream.read(min(length, 65536))
+        if not data:
+            raise ValueError(f'Truncated {label}')
+        length -= len(data)
+        yield data
+
+
+def _decode_extent(stream, length, consume, label):
+    # Like the index Writer, decode only the XML references and preserve
+    # literal CR bytes. Never allow an XML subtree to discard a page suffix.
+    parser = expat.ParserCreate('UTF-8')
+    parser.Parse(b'<text>', False)
+    def markup(*_):
+        raise ValueError(f'Unexpected XML markup inside {label}')
+    parser.StartElementHandler = parser.EndElementHandler = parser.CommentHandler = markup
+    parser.ProcessingInstructionHandler = parser.StartCdataSectionHandler = markup
+    parser.CharacterDataHandler = lambda text: consume(text.encode())
+    escaped = False
+    try:
+        for data in _read_extent_chunks(stream, length, label):
+            escaped = escaped or b'&' in data
+            parser.Parse(data.replace(b'\r', b'&#13;'), False)
+        parser.EndElementHandler = None
+        parser.Parse(b'</text>', True)
+    except expat.ExpatError as e:
+        raise ValueError(f'Invalid XML in {label}') from e
+    if not escaped:
+        raise ValueError(f'Indexed decode flag disagrees with {label}')
+
+
 def verify_module_extent(stream, page_id, offset, length, decode, proof):
     """Hash the indexed module in place after one XML decode, not its markup or executable."""
     expected_size, checksum = proof
@@ -148,39 +181,16 @@ def verify_module_extent(stream, page_id, offset, length, decode, proof):
             raise ValueError(f'Module source exceeds manifest size at page ID {page_id}')
         digest.update(data)
 
-    if decode:
-        parser = expat.ParserCreate('UTF-8')
-        parser.Parse(b'<text>', False)
-
-        def markup(*_):
-            raise ValueError(f'Unexpected XML markup inside module source at page ID {page_id}')
-        parser.StartElementHandler = parser.EndElementHandler = parser.CommentHandler = markup
-        parser.ProcessingInstructionHandler = parser.StartCdataSectionHandler = markup
-        parser.CharacterDataHandler = lambda text: consume(text.encode())
     stream.seek(offset)
-    escaped = False
-    while length:
-        data = stream.read(min(length, 65536))
-        if not data:
-            raise ValueError(f'Truncated module source at page ID {page_id}')
-        length -= len(data)
-        escaped = escaped or b'&' in data
-        if decode:
-            # The producer decodes character references, but copies literal CR
-            # bytes. A generic XML document parse would normalize those to LF.
-            try:
-                parser.Parse(data.replace(b'\r', b'&#13;'), False)
-            except expat.ExpatError as e:
-                raise ValueError(f'Invalid module XML at page ID {page_id}') from e
-        else:
-            consume(data)
+    label = f'module source at page ID {page_id}'
     if decode:
-        parser.EndElementHandler = None
-        try:
-            parser.Parse(b'</text>', True)
-        except expat.ExpatError as e:
-            raise ValueError(f'Invalid module XML at page ID {page_id}') from e
-    if escaped != decode or size != expected_size or digest.digest() != checksum:
+        _decode_extent(stream, length, consume, label)
+    else:
+        for data in _read_extent_chunks(stream, length, label):
+            if b'&' in data:
+                raise ValueError(f'Indexed decode flag disagrees with {label}')
+            consume(data)
+    if size != expected_size or digest.digest() != checksum:
         raise ValueError(f'Module source differs from producer manifest at page ID {page_id}')
 
 
@@ -265,21 +275,20 @@ def source_at(dump, page, *, expected_stamp=None):
         if offset < 0 or offset > size or length < 0 or length > size - offset:
             raise ValueError('Selected source extent is outside the dump')
         f.seek(offset)
-        raw = f.read(length)
-    if len(raw) != length:
-        raise ValueError('Truncated dump source')
-    # The native index writer sets this bit from the XML bytes, not the
-    # expanded text. Both comparison engines would receive the same bad
-    # input if we trusted a damaged bit here.
-    if page['decode'] != (b'&' in raw):
-        raise ValueError('Indexed decode flag disagrees with selected raw XML source')
-    source = (ET.fromstring(b'<text>' + raw + b'</text>').text or '') if page['decode'] else raw.decode()
-    # The export proof counts stored UTF-8 after *one* XML decode. A valid
-    # physical extent alone does not establish that these are all its bytes.
+        if page['decode']:
+            with io.BytesIO() as decoded:
+                _decode_extent(f, length, decoded.write, 'selected raw XML source')
+                raw = decoded.getvalue()
+        else:
+            raw = f.read(length)
+            if len(raw) != length:
+                raise ValueError('Truncated dump source')
+            if b'&' in raw:
+                raise ValueError('Indexed decode flag disagrees with selected raw XML source')
     expected = page.get('revision_size')
-    if expected is not None and (len(source.encode()) if page['decode'] else length) != expected:
+    if expected is not None and len(raw) != expected:
         raise ValueError(f"Selected source differs from proved revision size for {page['title']!r}")
-    return source
+    return raw.decode()
 
 
 def request_payload(root, dump, now, page, source):
