@@ -1763,7 +1763,8 @@ def run_audit(args, report_files):
                                                          source_availability=review.source_availability)
                 if review.xml_page_ids_index_sha256 is not None:
                     result['source_xml_page_coverage'].update(matched_page_ids_index_sha256=review.xml_page_ids_index_sha256,
-                                                             matched_redirect_edges=review.xml_redirect_edges)
+                                                             matched_redirect_edges=review.xml_redirect_edges,
+                                                             matched_source_availability_rows=review.xml_indexed_availability_rows)
             if qt_test:
                 counts = [view['qt_layout'] for view in result['views'] if 'qt_layout' in view]
                 result['qt_layout'] = dict(layout_profile, **{

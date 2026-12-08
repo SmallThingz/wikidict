@@ -1516,6 +1516,13 @@ test('whole-page and namespace claims agree with the independent Manx index even
   const stale = await compareXml(rows,ids,producer,sha('another discovery'));
   assert.equal(stale.nativeXmlPageIdsIndexSha256,undefined);
   assert.equal(stale.nativeProducerPageComparison,undefined);
+  const available = {...ids,source_availability:{0:[600,0]},matched_source_availability_rows:600};
+  assert.equal((await compareXml(rows,available,producer)).nativeXmlIndexedAvailabilityRows,600);
+  assert.equal((await compareXml(rows,{...ids,source_availability:{},matched_source_availability_rows:0},producer)).nativeXmlIndexedAvailabilityRows,0);
+  assert.equal((await compareXml(rows,{...ids,source_availability:{0:[600,0]}},producer)).nativeXmlIndexedAvailabilityRows,undefined);
+  for (const proof of [{...available,matched_source_availability_rows:601},{...available,matched_source_availability_rows:true},
+    {source_availability:{},matched_source_availability_rows:0},{...ids,matched_source_availability_rows:0}])
+    await assert.rejects(compareXml(rows,proof,producer),/source availability not matched to individual producer pages/);
   const edges = {...ids,redirect_rows:redirectRows,matched_redirect_edges:142};
   assert.equal((await compareXml(rows,edges,producer)).nativeXmlIndexedRedirectEdges,142);
   assert.equal(result.nativeXmlIndexedRedirectEdges,undefined);
