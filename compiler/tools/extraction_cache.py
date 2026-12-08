@@ -2128,7 +2128,8 @@ def _raw_completion(root, bounds, binding, *, verified=None):
             if length:last_end=offset+length
             if len(fields)==14 and (fields[12]!=b'mw-export-0.11-single-main-wikitext-v1'
                     or fields[10]!=b'1' or fields[8]!=b'wikitext'
-                    or not re.fullmatch(rb'0|[1-9][0-9]*',fields[13]) or int(fields[13])>2**64-1):
+                    or not re.fullmatch(rb'0|[1-9][0-9]*',fields[13]) or int(fields[13])>2**64-1
+                    or (length == 0 and fields[13] != b'0')):
                 raise ValueError('Invalid raw original revision size proof')
             count+=1
     if count != rows:raise ValueError('Raw original TSV count differs from native title index')

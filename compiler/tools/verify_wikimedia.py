@@ -105,7 +105,8 @@ def select_pages(index, count, seed, titles):
                 if (proof != b'mw-export-0.11-single-main-wikitext-v1'
                         or fields[8] != b'wikitext' or fields[10] != b'1'
                         or len(size) > 20 or not size.isdigit()
-                        or (len(size) > 1 and size.startswith(b'0')) or int(size) >= 1 << 64):
+                        or (len(size) > 1 and size.startswith(b'0')) or int(size) >= 1 << 64
+                        or (size != b'0' and int(fields[1]) == 0)):
                     raise ValueError(f'Invalid revision size proof at ordinal {ordinal}')
             elif len(fields) != 12:
                 raise ValueError(f'Invalid index at ordinal {ordinal}')
