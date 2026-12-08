@@ -149,6 +149,56 @@ class CorpusPublicationTest(unittest.TestCase):
         self.run_scenarios(('unavailable_redirect_ok','unavailable_ordinary_ok',
                             'unavailable_redirect_claimed','only_redirect_not_counted'))
 
+    def test_dated_italian_routing_is_bound_before_any_writer_work(self):
+        # Real co-selected inputs for 我, p49004/r4026594, not a compiled edition.
+        # The sentinel represents entry into Writer; neither Writer nor verifier runs.
+        class ReachedWriter(Exception): pass
+        data = Path(__file__).with_name('testdata')
+        namespace = (data/'it-per/namespace-registry.tsv').read_bytes()
+        site = (data/'it-wo275/figure-siteinfo.raw.json').read_bytes()
+        row = (data/'it-wo275/index-row.tsv').read_bytes()
+        for raw, digest in ((namespace,'8fc73407a5f932ba725c3339034fc0aa9894078272b08a5ae62566a834496996'),
+                            (site,'58177d7029c25bdbb248f6b457c5872f304f2a4012cf054f68c35786f14e77db'),
+                            (row,'484c2265634ce38e5d74ccff9bc233701f2980b0d8ba00f38cb3074d94394bdc')):
+            self.assertEqual(hashlib.sha256(raw).hexdigest(),digest)
+        header = b'# dict-page-index-v3\tmultistream-zstd\n'
+        for variant,error in (('current',None),('no_site',None),('legacy',None),
+                              ('missing_route','unregistered namespace'),('unused_second_main','registry routing'),
+                              ('wrong_date','site identity'),('foreign_registry','site identity'),
+                              ('other_query_wiki','site identity'),('other_language','site identity')):
+            with self.subTest(variant=variant), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                selected = namespace
+                if variant=='unused_second_main':
+                    selected = selected.replace(b'compile_only\tvirtual_namespace',b'main\tvirtual_namespace',1)
+                    self.assertNotEqual(selected,namespace)
+                (root/'namespace-registry.tsv').write_bytes(selected)
+                record = json.loads(site)
+                if variant=='legacy': record = {'query':record['query']}
+                if variant=='wrong_date': record['date']='20260901'
+                if variant=='foreign_registry': record['namespace_registry_sha256']='0'*64
+                if variant=='other_query_wiki': record['query']['general']['wikiid']='srwiktionary'
+                if variant=='other_language': record['content_language']='fr'
+                if variant!='no_site':
+                    (root/'namespace-siteinfo.raw.json').write_bytes(site if variant=='current' else json.dumps(record).encode())
+                fields=row.rstrip(b'\n').split(b'\t')
+                if variant=='missing_route': fields[10]=b'999999'
+                (root/'page-index.tsv').write_bytes(header+b'\t'.join(fields)+b'\n')
+                args=argparse.Namespace(builder='writer',verifier='verifier',expander_root=root,
+                                        dump=root/'dump',output=root/'published',report=root/'report',workers=1)
+                args.dump.touch()  # no stream bytes are read by this index-only gate
+                with patch('validate_corpus.subprocess.run',side_effect=ReachedWriter()) as run:
+                    if error:
+                        with self.assertRaisesRegex(ValueError,error): validate(args)
+                        run.assert_not_called()
+                    else:
+                        with self.assertRaises(ReachedWriter): validate(args)
+                        self.assertEqual(run.call_args.args[0][0],'writer')
+                        status=json.loads((args.report/'status.json').read_text())
+                        self.assertEqual(status['selected_namespace_input']['wiki'],'itwiktionary')
+                        self.assertEqual(status['selected_namespace_input']['date'],'20261001')
+                self.assertFalse(args.output.exists())
+
     def test_whole_corpus_uses_the_expanders_selected_namespace_authority(self):
         # Controlled index/writer/verifier, real dated registry. The Rymy row
         # is supplemental according to that registry, NOT a guessed rhymes

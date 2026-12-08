@@ -10961,21 +10961,61 @@ def verify_publication_dispositions(root, fallback_path, identity, pages, namesp
     return fallback_pages, reasons, totals
 
 
+# The Writer loads a bounded UTF-8 registry. Derive the report digest and
+# effective routes from the same bytes, including namespaces with no pages.
+NamespaceRoutes = namedtuple('NamespaceRoutes','wiki date language sha256 routes')
+_NAMESPACE_KINDS = {'main':'language','compile_only':None,'supplemental':'supplemental',
+                    'rhymes':'rhymes','thesaurus':'thesaurus','citations':'citations',
+                    'sign_gloss':'sign_gloss','reconstruction':'reconstruction'}
+
+
+def read_namespace_routes(path):
+    limit = 1024 * 1024
+    with Path(path).open('rb') as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError('Oversized namespace registry')
+    lines = iter(raw.decode('utf-8').removesuffix('\n').split('\n'))
+    if next(lines, None) != '# wikidict-namespace-registry-v1':
+        raise ValueError('Invalid namespace registry header')
+    header = []
+    for field in ('wiki', 'dump-date', 'content-language'):
+        prefix = '# ' + field + '\t'
+        line = next(lines, '')
+        if not line.startswith(prefix) or not (value := line[len(prefix):]) or any(c in value for c in '\t\r\x00'):
+            raise ValueError('Invalid namespace registry identity: ' + field)
+        header.append(value)
+    routes = {}
+    previous = -(1 << 31) - 1
+    for line in lines:
+        columns = line.split('\t')
+        if len(columns) < 10 or not re.fullmatch(r'[+-]?[0-9]+(?:_[0-9]+)*', columns[0]):
+            raise ValueError('Invalid namespace registry row')
+        ns = int(columns[0])
+        name, canonical = columns[1:3]
+        role = columns[8]
+        if (not previous < ns < 1 << 31 or role not in _NAMESPACE_KINDS or (ns == 0) != (role == 'main')
+                or (ns == 0) != (name == '') or (ns == 0) != (canonical == '')):
+            raise ValueError('Invalid namespace registry routing')
+        routes[ns] = (name, _NAMESPACE_KINDS[role])
+        previous = ns
+    if not {0,10,14} <= routes.keys():
+        raise ValueError('Missing required namespace registry routes')
+    return NamespaceRoutes(*header, hashlib.sha256(raw).hexdigest(), routes)
+
+
 def validate_namespace_coverage_record(report, expected_rows, namespace_snapshot=None, fallback_counts=None, site_info_snapshot=None):
+    authority = None if namespace_snapshot is None else read_namespace_routes(namespace_snapshot)
+    return validate_namespace_coverage_routes(report, expected_rows, authority, fallback_counts, site_info_snapshot)
+
+
+def validate_namespace_coverage_routes(report, expected_rows, authority, fallback_counts, site_info_snapshot):
     if not isinstance(report,dict) or report.get('version') not in (1,2) or not isinstance(report.get('namespaces'),list):raise ValueError('Invalid namespace coverage')
-    expected_routes=None
-    if namespace_snapshot is not None:
-        expected_hash=sha256_file(Path(namespace_snapshot))
-        if report.get('registry_sha256')!=expected_hash:raise ValueError('Namespace coverage registry mismatch')
-        expected_routes={}
-        for line in Path(namespace_snapshot).read_text(encoding='utf-8').splitlines():
-            if not line or line.startswith('#'):continue
-            columns=line.split('\t')
-            if len(columns)<10:raise ValueError('Invalid namespace registry row')
-            ns=int(columns[0]);role=columns[8]
-            kind={'main':'language','compile_only':None,'supplemental':'supplemental','rhymes':'rhymes','thesaurus':'thesaurus','citations':'citations','sign_gloss':'sign_gloss','reconstruction':'reconstruction'}.get(role,'INVALID')
-            if ns in expected_routes or kind=='INVALID':raise ValueError('Invalid namespace registry routing')
-            expected_routes[ns]=(columns[1],kind)
+    expected_routes = None
+    if authority is not None:
+        if report.get('registry_sha256') != authority.sha256:
+            raise ValueError('Namespace coverage registry mismatch')
+        expected_routes = authority.routes
     totals = namespace_totals(report, expected_rows, expected_routes=expected_routes, fallback_counts=fallback_counts)
     if totals.get('site_metadata_rows', 0):
         if site_info_snapshot is None:raise ValueError('Site metadata coverage requires pinned site info')
