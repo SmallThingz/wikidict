@@ -12,7 +12,7 @@ import {promisify} from 'node:util';
 import {dictionaryBlob, presentation} from './alias-fixtures.mjs';
 import {RawSource, buildIndex, decode, decodeAlias} from './blob.js';
 import {collections, exact, publicationGroup, readEntry, search} from './library.js';
-import {recordLanguageMember, openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDefinitionRuns, recordRedirectEdge, extendXmlMainTargets, editionCoverage, validViewportCounts} from './check-edition-publication.mjs';
+import {recordLanguageMember, openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDefinitionRuns, extendSenseOwners, recordRedirectEdge, extendXmlMainTargets, editionCoverage, validViewportCounts} from './check-edition-publication.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const edition = 'testwiktionary';
@@ -714,6 +714,94 @@ test('dated Manx redirect sources bind decoded first hops independently of the t
     assert.equal(result.nativeSearchKeyComparison,'matched');
     assert.equal(result.nativeRedirectEdgeComparison,'different');
   }
+});
+
+test('moving or relabelling an owned quotation changes the paired sense fingerprint, not the glosses', async ()=>{
+  const data=await readFile(new URL('../../compiler/src/encoder/testdata/fr-reader13-organization/desaparecido-es.json',import.meta.url));
+  assert.equal(sha(data),'dfddb7151b54bd1d27957990f333e677c428ccb144b86550efed05cbe761509e');
+  const {validate}=await import('./validate.js');
+  const [entry]=validate(JSON.parse(data)).entries;
+  const proof={count:3,sha256:'abe8938364c88f3bbfd625045378500a202f65e622db54433809d0a176c08c87'};
+  const state={completedMembers:1,members:1,indexFailures:0,indexed:1,decoded:1,views:[0,0]};
+  const scan={nativeComparison:'matched',nativeDistinctDestinations:1,nativeSenseOwners:proof};
+  const name='languages/'+sha(entry.language)+'.wikblb';
+  function compare(e) {
+    const inventory={ordinary:[],redirects:{}};
+    recordIndexSearchKeys(inventory,{metadata:{kind:'language',language:e.language},rows:[{title:e.title}]},false,true,true);
+    const row=inventory.ordinary[0];
+    row[4]=extendDefinitionRuns(row[4],e);
+    row[5]=extendSenseOwners(row[5],e);
+    return [row[4],editionCoverage({...state,searchKeyIndexes:inventory},scan,[[name]])];
+  }
+  const [glosses,good]=compare(entry);
+  assert.deepEqual(good.webSenseOwners,proof);
+  for(const mutate of [
+    ([a,b])=>{[a.quotations,b.quotations]=[b.quotations,a.quotations];},
+    ([,b])=>b.quotations.reverse(),
+    ([a])=>{a.notes=a.quotations;a.quotations=[];},
+    ([,b])=>{b.parent=0;},
+    (defs,blocks)=>{blocks[defs[1].quotations[0]].spans[0].text+='!';}
+  ]) {
+    const e=structuredClone(entry),noun=e.organization.lexemes[1];
+    mutate(noun.definitions,e.sections[noun.section].blocks);
+    const [unchanged,bad]=compare(e);
+    assert.deepEqual(unchanged,glosses);
+    assert.equal(bad.nativeSenseOwnerComparison,'different');assert.equal(bad.readerReviewPending,true);
+  }
+});
+
+test('edition intake compares sense owners from the Italian member with the retained native reading', async t=>{
+  const root=fileURLToPath(new URL('../tests/fixtures/it-cediglia-disclosure/',import.meta.url));
+  const name='languages/2cb4c2ac5779606a1fc2ff523ddacb4fd3a31294935a676b44c8e5a966586c5a.wikblb';
+  const member={size:8368,sha256:'43cd39cdfbd3cf14a1dee5e925a872e5b718184d27446690d8e3c6007ff80ee0'};
+  const {index,source}=await openPublicationIndex(root,name,member);
+  const [row]=index.rows;
+  assert.equal(row.title,'cediglia');
+  const entry=decode(await source.read(row.offset,row.length),{...index.metadata,title:row.title});
+  const tmp=await mkdtemp(path.join(tmpdir(),'sense-owner-'));t.after(()=>rm(tmp,{recursive:true,force:true}));
+  const selected=sha('cediglia single-member comparison control');
+  const proof={count:1,sha256:'e7cbbc1f3b5c7ab0e2fd85054ceeb9a499bf9862f7c9ea2f62079f6aa54c6f7b'};
+  async function reader(sense_owners,records=1) {
+    const body=JSON.stringify({status:'passed',scan_complete:true,records,publication_manifest_sha256:selected,sense_owners});
+    await writeFile(path.join(tmp,'scan.json'),body);
+    return nativeScan({sha:selected,count:String(records),summary:'scan.json',summarySha:sha(body)},selected,tmp);
+  }
+  const report=await reader(proof);
+  const stat={members:1,completedMembers:1,indexFailures:0,indexed:1,decoded:1,views:[0,0]};
+  function compare(e,r=report,overrides={},metadata=index.metadata) {
+    const inventory={ordinary:[],redirects:{}};
+    recordIndexSearchKeys(inventory,{...index,metadata},false,false,true);
+    const view=inventory.ordinary[0];
+    assert.deepEqual(view.slice(3,5),[null,null]);
+    view[5]=extendSenseOwners(view[5],e);
+    return editionCoverage({...stat,searchKeyIndexes:inventory,...overrides},r,[[name,member]]);
+  }
+  const matched=compare(entry);
+  assert.deepEqual(matched.webSenseOwners,proof);
+  assert.equal(matched.nativeSenseOwnerComparison,'matched');
+  assert.equal(matched.nativeDefinitionRunComparison,'unreported');
+  assert.equal(matched.fullLayoutAtBothWidths,false);
+  for (const change of [l=>{l.kind+=' ';},l=>{l.etymology=0;},l=>{l.definitions[0].examples=[1];},
+    l=>{l.definitions[0].form={relation:'form',target:'cediglia',language:'it'};}]) {
+    const e=structuredClone(entry);
+    change(e.organization.lexemes[0]);
+    const wrong=compare(e);
+    assert.equal(wrong.webSenseOwners.count,proof.count);
+    assert.equal(wrong.nativeSenseOwnerComparison,'different');
+    assert.equal(wrong.readerReviewPending,true);
+  }
+  assert.equal(compare(entry,report,{}, {...index.metadata,language:'other'}).nativeSenseOwnerComparison,'different');
+  assert.equal(compare(entry,report,{decoded:0}).nativeSenseOwnerComparison,'incomplete-web-decode');
+  assert.equal(compare(entry,report,{completedMembers:0}).nativeSenseOwnerComparison,'incomplete-web-index');
+  assert.equal(compare(entry,await reader(undefined)).nativeSenseOwnerComparison,'unreported');
+  for(const bad of [null,{...proof,count:-1},{count:1,sha256:'not-a-digest'}])
+    await assert.rejects(reader(bad),/Invalid native sense owner comparison/);
+  await assert.rejects(reader(proof,0),/Invalid native sense owner comparison/);
+  const neutral={count:0,sha256:createHash('sha256').update('language\0\0').update(Buffer.alloc(32)).digest('hex')};
+  const aliases=editionCoverage({...stat,searchKeyIndexes:{ordinary:[],redirects:{language:sha('alias')}}},
+    await reader(neutral,0),[['aliases.wikblb']]);
+  assert.deepEqual(aliases.webSenseOwners,neutral);
+  assert.equal(aliases.nativeSenseOwnerComparison,'no-organized-senses');
 });
 
 test('paired definition run comparison catches changed glosses and link actions with unchanged keys and sections', async t=>{
