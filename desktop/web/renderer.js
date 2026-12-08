@@ -540,7 +540,8 @@ export function spans(values = [], onLink = () => {}, preserve = false, explanat
       if(span.image)nameBlankLink(link,span,el);
       if(withinSummary)link.addEventListener('click',event=>event.stopPropagation());link.append(el);el=link;
     } else if(span.image&&!span.image.map&&span.kind==='link'&&span.target?.startsWith('File:')){
-      const unresolved=node('span');unresolved.setAttribute('role','link');unresolved.setAttribute('aria-disabled','true');unresolved.dataset.actionTarget=span.target;unresolved.append(el);el=unresolved;
+      const unresolved=node('span');unresolved.setAttribute('role','link');unresolved.setAttribute('aria-disabled','true');unresolved.dataset.actionTarget=span.target;
+      nameBlankLink(unresolved,span,el);unresolved.append(el);el=unresolved;
     } else if (span.kind === 'link' && (span.target||span.target_fragment) && !span.image?.map) {
       const link = node('a');
       if (span.target_fragment == null) {
