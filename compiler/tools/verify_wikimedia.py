@@ -28,10 +28,9 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
-from xml.parsers import expat
 
-from page_index_audit import mark_page_id, page_fields
-from raw_export_extents import EXPORT, ExtentOwners, export_extents
+from page_index_audit import check_raw_extent, mark_page_id, page_fields
+from raw_export_extents import EXPORT, ExtentOwners, decode_extent, export_extents, read_extent_chunks
 
 DEFAULT_TITLES = ['cat', 'water', 'run', 'école', 'كتاب', '日本', '兇', 'აღმოაჩენს']
 # name, source, independent of live templates/modules, intentional error
@@ -134,38 +133,6 @@ def match_indexed_module(pending, page_id, revision, title):
     return item[2]
 
 
-def _read_extent_chunks(stream, length, label):
-    while length:
-        data = stream.read(min(length, 65536))
-        if not data:
-            raise ValueError(f'Truncated {label}')
-        length -= len(data)
-        yield data
-
-
-def _decode_extent(stream, length, consume, label):
-    # Like the index Writer, decode only the XML references and preserve
-    # literal CR bytes. Never allow an XML subtree to discard a page suffix.
-    parser = expat.ParserCreate('UTF-8')
-    parser.Parse(b'<text>', False)
-    def markup(*_):
-        raise ValueError(f'Unexpected XML markup inside {label}')
-    parser.StartElementHandler = parser.EndElementHandler = parser.CommentHandler = markup
-    parser.ProcessingInstructionHandler = parser.StartCdataSectionHandler = markup
-    parser.CharacterDataHandler = lambda text: consume(text.encode())
-    escaped = False
-    try:
-        for data in _read_extent_chunks(stream, length, label):
-            escaped = escaped or b'&' in data
-            parser.Parse(data.replace(b'\r', b'&#13;'), False)
-        parser.EndElementHandler = None
-        parser.Parse(b'</text>', True)
-    except expat.ExpatError as e:
-        raise ValueError(f'Invalid XML in {label}') from e
-    if not escaped:
-        raise ValueError(f'Indexed decode flag disagrees with {label}')
-
-
 def verify_module_extent(stream, page_id, offset, length, decode, proof):
     """Hash the indexed module in place after one XML decode, not its markup or executable."""
     expected_size, checksum = proof
@@ -184,9 +151,9 @@ def verify_module_extent(stream, page_id, offset, length, decode, proof):
     stream.seek(offset)
     label = f'module source at page ID {page_id}'
     if decode:
-        _decode_extent(stream, length, consume, label)
+        decode_extent(stream, length, consume, label)
     else:
-        for data in _read_extent_chunks(stream, length, label):
+        for data in read_extent_chunks(stream, length, label):
             if b'&' in data:
                 raise ValueError(f'Indexed decode flag disagrees with {label}')
             consume(data)
@@ -218,6 +185,8 @@ def select_pages(index, count, seed, titles, *, digest=None, pending_modules=Non
             fields = line.rstrip(b'\n').split(b'\t')
             offset, length, page_id, revision, namespace = page_fields(fields, ordinal, dump_size)
             mark_page_id(seen_ids, page_id >> 10, page_id)
+            if module_stream is not None and len(fields) == 14:
+                check_raw_extent(module_stream, offset, length, fields, ordinal, page_id)
             if extent_owners is not None:
                 extent_owners.add(page_id, revision, offset, length, has_source=fields[10] == b'1')
                 extent_owners.add_route(page_id, namespace, fields[2], fields[3])
@@ -278,7 +247,7 @@ def source_at(dump, page, *, expected_stamp=None):
         f.seek(offset)
         if page['decode']:
             with io.BytesIO() as decoded:
-                _decode_extent(f, length, decoded.write, 'selected raw XML source')
+                decode_extent(f, length, decoded.write, 'selected raw XML source')
                 raw = decoded.getvalue()
         else:
             raw = f.read(length)

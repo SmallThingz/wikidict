@@ -363,7 +363,8 @@ def validate(args):
                 status['raw_xml_extent_owners'] = census['raw_xml_extent_owners']
             if 'raw_source_extents_checked' in census:
                 status.update(raw_source_extents_checked=census['raw_source_extents_checked'],
-                              raw_escaped_extents_checked=census['raw_escaped_extents_checked'])
+                              raw_escaped_extents_checked=census['raw_escaped_extents_checked'],
+                              raw_revision_sizes_checked=census['raw_revision_sizes_checked'])
             if authority is not None:
                 for ns in census['namespace_rows']:
                     if int(ns) not in authority.routes:
