@@ -210,7 +210,7 @@ export async function verifiedPublicationBlob(root, name, expected, stamps) {
 export async function openPublicationIndex(root, name, expected, stamps, excludedTitles) {
   return observeMember(root, name, stamps, async filename => {
     const source = await openSource(await verifiedBlob(filename, name, expected));
-    const index = await buildIndex(source);
+    const index = await buildIndex(source, {publication:true});
     const logical = name.replace(/\.xz$/, '');
     if (logical.startsWith('languages/') || fixedMember.test(logical)) {
       const prefix = index.metadata.kind === 'language' ? 'languages/' : '';

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import {RawSource,buildIndex} from './blob.js';
+import {publicationGroup,publicationMemberStem,validatePublicationName} from './library.js';
+import {dictionaryBlob,presentation} from './alias-fixtures.mjs';
 import test from 'node:test';
 
 const source=fs.readFileSync(new URL('./import-worker.js',import.meta.url),'utf8');
@@ -18,7 +21,7 @@ function observe(promise){
 
 // Controlled transaction/event ports, not IndexedDB persistence. Execute the
 // actual dbcall, state actions and serialized dispatcher, omitting only imports.
-function worker(initial,onMessage){
+function worker(initial,onMessage,ports={}){
   let stored=initial,waiting;
   const transactions=[],attempts=[],messages=[],open={};
   const db={transaction(store,mode){
@@ -45,7 +48,7 @@ function worker(initial,onMessage){
     return tx;
   }};
   const self={postMessage:value=>{messages.push(value);onMessage?.(value);}};
-  const context=vm.createContext({indexedDB:{open(name,version){
+  const context=vm.createContext({...ports,indexedDB:{open(name,version){
     assert.equal(name,'wikidict-binary');assert.equal(version,1);return open;
   }},self});
   vm.runInContext(source.slice(start),context,{timeout:1000});
@@ -168,4 +171,32 @@ test('app and worker keep the connection usable after a confirmed storage abort'
   assert.deepEqual(engine.attempts,['put','get','put','get']);
   assert.equal(api.pending.size,0);assert.deepEqual(statuses,[[cause.message,true]]);
   assert.equal(constructed,1);assert.equal(terminated,0);
+});
+
+test('only a new canonically named member requires a resolved language or the reserved bucket',async()=>{
+  // Exercise the dispatcher's actual index/name checks, stopping before any
+  // persistence. The loose-file path retains its pre-publication semantics.
+  let blockChecks=0;
+  const w=worker(undefined,undefined,{buildIndex,publicationGroup,validatePublicationName,
+    openSource:async file=>Object.assign(new RawSource(file),{async verifyAllBlocks(){
+      blockChecks++;throw Error('reached block verification');
+    }})});
+  const name=h=>'orwiktionary-20261001-'+publicationMemberStem({kind:'language',language:h})+'.wikblb';
+  const blocked='Only the Unclassified publication heading may lack a language code';
+  for(const [heading,code,fileName,fallback,expected] of [
+    ['Pol','','',name('Pol'),blocked],
+    ['Pol','',name('Pol'),'loose.wikblb',blocked],
+    ['Pol','','loose.wikblb',name('Pol'),'reached block verification'],
+    ['Pol','pl','',name('Pol'),'reached block verification'],
+    ['Unclassified','','',name('Unclassified'),'reached block verification']
+  ]) {
+    const file=new Blob([dictionaryBlob(1,[['term',presentation()]],{language:heading,code})]);
+    Object.defineProperty(file,'name',{value:fileName});
+    const id=w.messages.length+1;
+    await w.send(id,'import',{file,name:fallback}).done;
+    assert.equal(w.messages.at(-1).id,id);
+    assert.equal(w.messages.at(-1).error,expected);
+  }
+  assert.equal(blockChecks,3);
+  assert.deepEqual(w.attempts,[]);
 });
