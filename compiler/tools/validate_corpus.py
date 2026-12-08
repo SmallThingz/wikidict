@@ -19,7 +19,7 @@ from audit_checkpoint import file_binding
 from build_wiktionaries import (index_identity, open_fallback_report, read_namespace_coverage,
                                 read_namespace_routes, shard_blob_paths, validate_namespace_coverage_routes, validate_page_coverage)
 from edition_publication import (FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, check_language_member_names,
-                                fallback_record_counts, verify_reviewed_namespaces)
+                                fallback_record_counts, require_dated_member, verify_reviewed_namespaces)
 from page_index_audit import selected_index_census
 from reviewed_nonlexical import require_no_review_file, require_unreviewed_coverage
 
@@ -334,8 +334,13 @@ def validate(args):
                     raise ValueError("Namespace routing input changed during whole-corpus validation")
 
             authority = read_namespace_routes(registry) if registry is not None else None
-            if authority is not None and site_info is not None:
-                check_site_identity(site_info, authority)
+            if authority is not None:
+                # Prepared dumps may use an undated local name. Neither a dated
+                # operand nor its resolved original may contradict the registry.
+                for name in {args.dump.name, args.dump.resolve(strict=True).name}:
+                    require_dated_member(authority.wiki, authority.date, name)
+                if site_info is not None:
+                    check_site_identity(site_info, authority)
             # Gather namespace and redirect populations in the same pass that
             # counts and hashes the selection, without retaining any page rows.
             census = selected_index_census(index_path.resolve(strict=True), dump_size=args.dump.stat().st_size)
