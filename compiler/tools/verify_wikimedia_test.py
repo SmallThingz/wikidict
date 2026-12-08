@@ -393,6 +393,57 @@ class VerifyWikimediaTest(unittest.TestCase):
                          [(config, 14143, 'not_wikitext'), ('Withheld', 20, 'source_unavailable')])
         self.assertEqual([r['page']['title'] for r in result['results']], ['Empty'])
 
+    def test_comparison_does_not_certify_inputs_replaced_after_selection(self):
+        from verify_wikimedia import main
+        raw_index = b'# index\n\n0\t3\tone\t\t1\t10\tT\tu\twikitext\t0\t1\t0\n'
+        index = self.root / 'page-index.tsv'
+        dump = self.root / 'dump.xml'
+        exe = self.root / 'worker'
+        exe.write_bytes(b'worker')
+        (self.root / 'manifest.jsonl').write_text('')
+        for event in ('index-before-comparison', 'dump-during-comparison', 'stable'):
+            with self.subTest(event=event):
+                index.write_bytes(raw_index)
+                dump.write_bytes(b'one')
+                report = self.root / event
+                argv = ['verify_wikimedia', '--corpus-only', '--root', str(self.root), '--dump', str(dump),
+                        '--worker', str(exe), '--report', str(report), '--samples', '1', '--no-render']
+
+                def read(*args, **kwargs):
+                    source = source_at(*args, **kwargs)
+                    if event == 'index-before-comparison':
+                        new = self.root / 'replacement'
+                        new.write_bytes(raw_index.replace(b'\t10\t', b'\t11\t'))
+                        new.replace(index)
+                    return source
+
+                def expand(page, source):
+                    if event == 'dump-during-comparison':
+                        new = self.root / 'replacement'
+                        new.write_bytes(b'two')  # Same extent; old bytes still match the API double.
+                        new.replace(dump)
+                    return source, ''
+
+                with mock.patch.object(sys, 'argv', argv), mock.patch('verify_wikimedia.API') as api, \
+                        mock.patch('verify_wikimedia.NativeWorker') as worker, mock.patch('builtins.print'), \
+                        mock.patch('verify_wikimedia.source_at', side_effect=read):
+                    worker.return_value.expand.side_effect = expand
+                    api.return_value.call.return_value = {'expandtemplates': {'wikitext': 'one'}}
+                    if event == 'index-before-comparison':
+                        with self.assertRaisesRegex(ValueError, 'changed before comparison.*index'):
+                            main()
+                        worker.assert_not_called()
+                        api.assert_not_called()
+                        self.assertFalse((report / 'report.json').exists())
+                        continue
+                    stable = event == 'stable'
+                    self.assertEqual(main(), 0 if stable else 1)
+                result = json.loads((report / 'report.json').read_bytes())
+                self.assertEqual(result['state'], 'passed_sample' if stable else 'not_verified')
+                self.assertEqual(result['changed_inputs'], [] if stable else ['dump'])
+                self.assertEqual(result['index_sha256'], hashlib.sha256(raw_index).hexdigest())
+                self.assertEqual(result['counts'], {'exact_match': 1})
+
     def test_selected_raw_source_extent_must_fit_the_open_dump_before_reading(self):
         dump = self.root / 'dump.xml'
         dump.write_bytes(b'abc')
