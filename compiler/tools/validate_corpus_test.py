@@ -126,6 +126,65 @@ class CorpusPublicationTest(unittest.TestCase):
         self.run_scenarios(('unavailable_redirect_ok','unavailable_ordinary_ok',
                             'unavailable_redirect_claimed','only_redirect_not_counted'))
 
+    def test_whole_corpus_uses_the_expanders_selected_namespace_authority(self):
+        # Controlled index/writer/verifier, real dated registry. The Rymy row
+        # is supplemental according to that registry, NOT a guessed rhymes
+        # owner. A buggy writer could even mark it compile-only and omit it.
+        source = Path(__file__).with_name('testdata')/'hsb-figure242'/'namespace-registry.tsv'
+        pin = '76424f58b5b3428af4b928f92915ecb48009469c8bffc3e335513ba9c8d12d48'
+        self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(),pin)
+        scratch = Path(__file__).resolve().parents[2]/'.tmp'
+        scratch.mkdir(exist_ok=True)
+        for variant,error in (('declared',None),('rhymes','routing differs'),('compile_only','routing differs'),
+                              ('bad_pin','registry mismatch'),('absent','registry'),('late_swap','routing input changed'),
+                              ('no_report','namespace coverage'),('invented_site_page','requires pinned site info')):
+            with self.subTest(variant=variant), tempfile.TemporaryDirectory(dir=scratch) as tmp:
+                root=Path(tmp); registry=root/'namespace-registry.tsv'; index=root/'page-index.tsv'
+                if variant!='absent': registry.symlink_to(source.resolve())
+                main=variant=='invented_site_page'
+                index.write_bytes(b'0\t1\tx\t\t1\t1\tT\tu\twikitext\t'+(b'0' if main else b'106')+b'\t1\t0\n')
+                args=argparse.Namespace(builder='builder',verifier='verifier',dump=root/'dump',expander_root=root,
+                                        output=root/'published',report=root/'report',workers=1)
+                args.dump.write_bytes(b'x')
+                st=index.stat()
+                identity=dict(device_major=os.major(st.st_dev),device_minor=os.minor(st.st_dev),inode=st.st_ino,size=st.st_size,mtime_ns=st.st_mtime_ns)
+                kind = 'language' if main else None if variant=='compile_only' else 'rhymes' if variant=='rhymes' else 'supplemental'
+                counter='language_records' if main else kind or 'supplemental'
+                measured=f'{counter}={int(kind is not None and not main)}'
+                run_log=[]
+                def invoke(argv,**opts):
+                    run_log.append(argv[0])
+                    if argv[0]=='verifier':
+                        opts['stdout'].write(f'verified compiled blobs: {measured}\n')
+                        if variant=='late_swap':
+                            registry.unlink()  # replace only the test-owned link
+                            registry.write_bytes(b'not the selected route map')
+                        return
+                    stage=Path(argv[2])
+                    (stage/'languages.tsv').write_text('heading\n')
+                    if kind and not main: (stage/(kind+'.wikblb')).write_bytes(b'controlled member')
+                    done=int(kind is not None and not main)
+                    row=dict(id=0 if main else 106,name='' if main else 'Rymy',kind=kind,input_rows=1,
+                             compile_only_rows=int(kind is None),source_unavailable_rows=0,dispatched_rows=done,
+                             expanded_pages=done,fallback_pages=0,duplicate_rows=0,alias_pages=0,site_metadata_rows=int(main))
+                    coverage=dict(version=1,registry_sha256='0'*64 if variant=='bad_pin' else pin,namespaces=[row])
+                    if main: coverage['site_info_sha256']='1'*64
+                    if variant!='no_report': (stage/'namespace-coverage.json').write_text(json.dumps(coverage))
+                    (stage/'page-coverage.json').write_text(json.dumps(dict(version=1,start_page=0,requested_limit=None,
+                        pages_seen=1,index_byte_offset=0,page_index_identity=identity)))
+                    opts['stdout'].write(f'pages=1 main_pages={int(main)} {measured}\n')
+                with patch('validate_corpus.subprocess.run',side_effect=invoke):
+                    if error:
+                        with self.assertRaisesRegex(ValueError,error):
+                            validate(args)
+                        self.assertFalse(args.output.exists())
+                        self.assertTrue((root/'.published.building'/'.incomplete').exists())
+                        self.assertEqual(run_log,['builder','verifier'] if variant=='late_swap' else ['builder'])
+                    else:
+                        validate(args)
+                        self.assertTrue((args.output/'supplemental.wikblb').is_file())
+                        self.assertEqual(run_log,['builder','verifier'])
+
     def run_scenarios(self, scenarios, *, namespace_cases=None):
         scratch = Path(__file__).resolve().parents[2] / '.tmp'
         scratch.mkdir(exist_ok=True)
