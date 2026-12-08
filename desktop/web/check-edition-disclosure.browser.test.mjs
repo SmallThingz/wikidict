@@ -4458,3 +4458,8 @@ test('Vietnamese whole-member scan keeps a soft-wrapped link separator in its ac
   const {checkVietnameseSense}=await import('./vietnamese-sense.browser-case.mjs');
   await checkVietnameseSense(await readerPage(t));
 });
+
+test('compiled Vietnamese translations dispatch the original multilingual targets',async t=>{
+  const {checkVietnameseTranslationRoutes}=await import('./vietnamese-sense.browser-case.mjs');
+  await checkVietnameseTranslationRoutes(await readerPage(t));
+});
