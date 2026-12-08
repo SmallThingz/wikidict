@@ -163,6 +163,24 @@ fn attributeRaw(open_tag: []const u8, comptime name: []const u8) ?[]const u8 {
     return null;
 }
 
+// Export 0.11 secondary slots have their own model/format/text inside
+// <content>. Skip those siblings; an absent main field must stay absent.
+// In the ordinary single-slot case scan only the prefix before the candidate,
+// not its (possibly very large) wikitext body.
+fn mainSlotElement(rev: []const u8, comptime name: []const u8, start: usize) !?Element {
+    var pos = start;
+    while (element(rev, name, pos)) |field| {
+        const side = findOpen(rev[0..field.open_start], "content", pos) orelse return field;
+        if (side.self_closing) {
+            pos = side.end;
+        } else {
+            const close = std.mem.indexOfPos(u8, rev, side.end, "</content>") orelse return error.InvalidPageXml;
+            pos = close + "</content>".len;
+        }
+    }
+    return null;
+}
+
 pub fn parsePage(raw: []const u8) !PageView {
     if (!std.mem.startsWith(u8, raw, "<page>")) return error.InvalidPageXml;
     const revision = element(raw, "revision", 0) orelse return error.InvalidPageXml;
@@ -185,9 +203,15 @@ pub fn parsePage(raw: []const u8) !PageView {
         if (element(contrib.content, "ip", 0)) |ip| break :blk ip.content;
         break :blk "";
     } else "";
-    const model = element(rev, "model", timestamp.close_start) orelse return error.InvalidPageXml;
-    const format = element(rev, "format", model.close_start);
-    const text = element(rev, "text", if (format) |value| value.close_start else model.close_start);
+    const model = (try mainSlotElement(rev, "model", timestamp.close_start)) orelse return error.InvalidPageXml;
+    const format = try mainSlotElement(rev, "format", model.close_start);
+    const text = try mainSlotElement(rev, "text", if (format) |value| value.close_start else model.close_start);
+    const source: ?[]const u8 = if (text) |value| blk: {
+        const tag = rev[value.open_start..value.open_end];
+        // The index uses null for unavailable and "" for a real empty page.
+        if (attributeRaw(tag, "deleted") != null or attributeRaw(tag, "location") != null) break :blk null;
+        break :blk value.content;
+    } else null;
 
     return .{
         .raw = raw,
@@ -200,7 +224,7 @@ pub fn parsePage(raw: []const u8) !PageView {
         .revision_user_raw = revision_user_raw,
         .model_raw = model.content,
         .format_raw = if (format) |value| value.content else null,
-        .text_raw = if (text) |value| value.content else null,
+        .text_raw = source,
     };
 }
 
@@ -1211,6 +1235,30 @@ test "specialized page parser handles ip contributors and self-closing text" {
     try std.testing.expectEqualStrings("192.0.2.1", page.revision_user_raw.?);
     try std.testing.expect(page.text_raw != null);
     try std.testing.expectEqualStrings("", page.text_raw.?);
+}
+
+test "index source is the stored main slot rather than withheld text or extra content" {
+    const begin = "<page><title>word</title><ns>0</ns><id>7</id><revision><id>8</id><timestamp>T</timestamp>";
+    const main = "<model>wikitext</model><format>text/x-wiki</format>";
+    const extra = "<content><role>side</role><model>json</model><format>application/json</format><text>auxiliary</text></content>";
+    const end = "</revision></page>";
+    for ([_][]const u8{
+        begin ++ main ++ "<text deleted='deleted'/>" ++ end,
+        begin ++ main ++ "<text bytes='17' location='tt:7'/>" ++ end,
+        begin ++ main ++ "<text deleted='deleted'>hidden</text>" ++ end,
+        begin ++ main ++ extra ++ end,
+    }) |xml| try std.testing.expect((try parsePage(xml)).text_raw == null);
+
+    const stored = try parsePage(begin ++ extra ++ main ++ "<text>é&amp;</text>" ++ extra ++ end);
+    try std.testing.expectEqualStrings("wikitext", stored.model_raw.?);
+    try std.testing.expectEqualStrings("text/x-wiki", stored.format_raw.?);
+    try std.testing.expectEqualStrings("é&amp;", stored.text_raw.?);
+    const legacy = try parsePage(begin ++ "<model>wikitext</model><text>legacy</text>" ++ extra ++ end);
+    try std.testing.expect(legacy.format_raw == null);
+    try std.testing.expectEqualStrings("legacy", legacy.text_raw.?);
+    const empty = try parsePage(begin ++ main ++ "<text bytes='0'/>" ++ extra ++ end);
+    try std.testing.expectEqualStrings("", empty.text_raw.?);
+    try std.testing.expectError(error.InvalidPageXml, parsePage(begin ++ extra ++ end));
 }
 
 test "page index parser accepts legacy raw and compressed v2 rows" {
