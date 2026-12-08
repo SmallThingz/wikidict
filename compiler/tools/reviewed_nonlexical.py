@@ -197,7 +197,9 @@ def check_publication(root, *, coverage=None, complete=None, collect_rows=None):
     require(manifest.get('schema') == SCHEMA and manifest.get('namespace_registry_sha256') == coverage.get('registry_sha256'), 'Review publication namespace differs')
     require(hex_digest(manifest.get('dump_sha256')) and hex_digest(manifest.get('page_index_sha256')) and hex_digest(identity.get('reviewed_nonlexical_source_review_sha256')), 'Missing review input authority')
     check_execution_coverage(coverage, identity, execution_hash, manifest)
-    if complete is not None:
+    # A namespace-only verification can legitimately receive a partial inventory.
+    # Whole-edition entry points independently require the page report.
+    if complete is not None and 'page-coverage.json' in complete.get('publication_files', {}):
         page = verify_whole_page_coverage(root, complete)
         if page is not None and 'page_index_sha256' in page:
             require(page['page_index_sha256'] == manifest['page_index_sha256'],
