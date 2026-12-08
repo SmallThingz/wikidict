@@ -100,7 +100,24 @@ class CorpusPublicationTest(unittest.TestCase):
     def test_completed_page_floor_distinguishes_empty_corpora_from_lost_records(self):
         self.run_scenarios(('all_zero_records','completed_but_no_member','completed_but_short_output','multiple_records_per_page','aliases_are_records'))
 
-    def run_scenarios(self, scenarios):
+    def test_alias_classified_namespaces_cannot_trade_records_between_kinds(self):
+        # The writer and verifier report the SAME counts. Two selected pages,
+        # one main and one rhyme, each either expanded or an emitted redirect.
+        # All cases clear the aggregate floor and have all four physical files.
+        cases = {
+            # rhyme-source aliases, language records, ordinary rhymes, aliases, mismatch
+            'missing_main': (0, 0, 2, 0, 'language'),
+            'missing_rhyme_summary': (0, 3, 1, 0, 'unreported'),
+            'rhyme_ordinary': (0, 3, 1, 0, None),
+            'rhyme_is_alias': (1, 3, 0, 1, None),
+            'lost_rhyme_in_language': (0, 4, 0, 0, 'rhymes'),
+            'extra_rhyme_from_language': (0, 2, 2, 0, 'rhymes'),
+            'lost_rhyme_alias': (1, 4, 0, 0, 'alias'),
+            'extra_alias_from_language': (0, 2, 1, 1, 'alias'),
+        }
+        self.run_scenarios(cases, namespace_cases=cases)
+
+    def run_scenarios(self, scenarios, *, namespace_cases=None):
         scratch = Path(__file__).resolve().parents[2] / '.tmp'
         scratch.mkdir(exist_ok=True)
         for scenario in scenarios:
@@ -117,6 +134,11 @@ class CorpusPublicationTest(unittest.TestCase):
                     index.write_bytes(index.read_bytes().replace(b'wikitext\t0\t1',b'wikitext\t10\t1'))
                 if scenario == 'aliases_are_records':
                     index.write_bytes(index.read_bytes().replace(b'\tx\t\t',b'\tx\tdestination\t').replace(b'\ty\t\t',b'\ty\tdestination\t'))
+                split = namespace_cases and namespace_cases[scenario]
+                if split:
+                    target = b'destination' if split[0] else b''
+                    index.write_bytes(index.read_bytes().replace(b'y\t\t2\t2\tT\tu\twikitext\t0',
+                                                                b'y\t' + target + b'\t2\t2\tT\tu\twikitext\t100'))
                 stamp = index.stat()
                 identity = dict(device_major=os.major(stamp.st_dev),device_minor=os.minor(stamp.st_dev),
                                 inode=stamp.st_ino,size=stamp.st_size,mtime_ns=stamp.st_mtime_ns)
@@ -135,6 +157,10 @@ class CorpusPublicationTest(unittest.TestCase):
                     shared['alias_records'] = 2
                 if scenario == 'wrong_language_blob_total':
                     shared['language_blobs'] = 1
+                if split:
+                    shared.update(language_records=split[1],rhymes=split[2],alias_records=split[3])
+                if scenario == 'missing_rhyme_summary':
+                    del shared['rhymes']  # Both older tools omit this counter; not a measured zero.
                 if scenario == 'present_zero_record_owner':
                     shared['rhymes'] = 0
                 diagnostics = (1 if scenario in ('with_diagnostics','missing_fallback','wrong_namespace_fallback',
@@ -181,7 +207,11 @@ class CorpusPublicationTest(unittest.TestCase):
                         if scenario == 'aliases_are_records': ns['alias_pages'] = 2
                         if scenario in ('all_zero_records','empty_with_records'):
                             ns.update(id=10,name='Template',kind=None,dispatched_rows=0,expanded_pages=0,compile_only_rows=2)
-                        (staging/'namespace-coverage.json').write_text(json.dumps(dict(version=1,namespaces=[ns])))
+                        ns_rows = [ns]
+                        if split:
+                            ns.update(input_rows=1,dispatched_rows=1,expanded_pages=1,alias_pages=0)
+                            ns_rows.append(dict(ns,id=100,name='Rhymes',kind='rhymes',alias_pages=split[0]))
+                        (staging/'namespace-coverage.json').write_text(json.dumps(dict(version=1,namespaces=ns_rows)))
                         fallback = staging/'fallback-pages.jsonl'
                         if scenario not in ('legacy_summary','missing_fallback'):
                             reason = {'operational_fallback':'expansion_error:expand:OutOfMemory',
@@ -215,6 +245,7 @@ class CorpusPublicationTest(unittest.TestCase):
                             if scenario=='duplicates_in_writer': modern += ' rhymes=1'
                             if scenario=='encoder_only_spoof': log.write("verified compiled blobs: "+fields(shared)+"\n")
                             main_count = 0 if scenario == 'all_zero_records' else selected
+                            if split: main_count = 1
                             log.write(f"pages={selected} main_pages={main_count}{extra}{modern}\n")
                         if scenario == "repeated_count":
                             log.write("pages=1 main_pages=1\n")
@@ -269,6 +300,8 @@ class CorpusPublicationTest(unittest.TestCase):
                             raise subprocess.CalledProcessError(1, argv)
 
                 passed = scenario in ('pass','with_diagnostics','legacy_summary','all_zero_records','partial_writer_summary','compressed_only','envelopes','unresolved_member','compressed_fallback','present_zero_record_owner','multiple_records_per_page','aliases_are_records')
+                if split:
+                    passed = split[4] is None
                 with patch("validate_corpus.subprocess.run", side_effect=run):
                     if passed:
                         validate(args)
@@ -302,6 +335,14 @@ class CorpusPublicationTest(unittest.TestCase):
                     self.assertEqual(calls,['builder'] if scenario=='completed_but_no_member' else ['builder','verifier'])
                 if passed and scenario in ('all_zero_records','multiple_records_per_page','aliases_are_records'):
                     self.assertEqual(status['minimum_completed_page_records'],0 if scenario=='all_zero_records' else 2)
+                if split and passed:
+                    self.assertTrue(status['namespace_record_kinds_checked'])
+                if split and not passed:
+                    if split[4] == 'unreported':
+                        self.assertIn('Missing verifier record count for namespace kind rhymes',status['error'])
+                    else:
+                        self.assertIn(f'Namespace record count differs for {split[4]}',status['error'])
+                    self.assertEqual(calls,['builder','verifier'])
                 if scenario in inventory_errors:
                     self.assertEqual(status['error'],inventory_errors[scenario])
                 if scenario in ('missing_coverage','foreign_index','offset','limited','changed_index','orphan_language','unseen_fixed','missing_selected_language','dual_representation','unfinished_representation'):
