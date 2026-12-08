@@ -54,6 +54,7 @@ class ExtentOwners:
     """Order-independent fingerprint; no second page table or copy of the dump."""
     def __init__(self):
         self.count = self.total = self.empty_count = self.empty_total = 0
+        self.measured_slots = self.measured_bytes = 0
         self.main_text_digests = self.single_main_digests = 0
         self.routes = self.redirects = self.route_sum = 0
         self.absent_count = self.absent_total = 0
@@ -144,6 +145,8 @@ class ExtentOwners:
                        unavailable_sha256_sum_be_u64x2=f'{self.absent_total:064x}')
         if self.single_main_digests:
             receipt['matched_single_main_revision_sha1_rows'] = self.single_main_digests
+        if self.measured_slots:
+            receipt.update(matched_main_text_size_rows=self.measured_slots, matched_main_text_bytes=self.measured_bytes)
         if self.main_text_digests:
             receipt['matched_main_text_sha1_rows'] = self.main_text_digests
         if self.routes:
@@ -166,9 +169,9 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
     its current revision to the model, timestamp and contributor. size_pages
     selects index rows that additionally claim a declared main wikitext size;
     read the direct XML fields for those rows, not every page with a size.
-    Check any nonempty direct text/@sha1 on stored source in that same XML
-    pass. Only an independently matched single-main wikitext size declaration
-    also lets a direct revision digest vouch for that text.
+    In that same pass check each stored main slot's canonical text/@bytes
+    and any nonempty direct text/@sha1, regardless of its content model.
+    Only an independently matched single-main wikitext size declaration lets a direct revision digest vouch for that text.
     The index scan checks decoded payload lengths separately.
     """
     if size_pages and not page_routes:
@@ -192,7 +195,8 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
     content_tag = prefix + 'content'
     space_attr = 'http://www.w3.org/XML/1998/namespace}space'
     check_size = eligible_size = seen_format = False
-    declared_size = None
+    declared_size = slot_size = None
+    measured = 0
     stamp_path = rev_path + [prefix + 'timestamp']
     title_path = page_path + [prefix + 'title']
     ns_path = page_path + [prefix + 'ns']
@@ -227,8 +231,8 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
         # Only the first event's byte position is needed, even on huge pages.
         parser.CharacterDataHandler = parser.DefaultHandler = None
 
-    def digest_chars(chars):
-        nonlocal start_byte
+    def measure_chars(chars):
+        nonlocal start_byte, measured
         at = parser.CurrentByteIndex
         if start_byte is None:
             start_byte = at
@@ -241,13 +245,19 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
             if i < 0:  # an event split across feeds (e.g. trailing CR)
                 data, i = parser.GetInputContext(), 0
                 if not data:
-                    raise ValueError('Missing XML input bytes for main text SHA-1')
+                    raise ValueError('Missing XML input bytes for main text measurement')
             if data.startswith(b'\r', i):
                 chars = '\r\n' if data.startswith(b'\r\n', i) else '\r'
-        main_digest.update(chars.encode('utf-8'))
+        if main_digest is None and chars.isascii():
+            measured += len(chars)
+        else:
+            data = chars.encode('utf-8')
+            measured += len(data)
+            if main_digest is not None:
+                main_digest.update(data)
 
-    def digest_markup(*_):
-        raise ValueError('Unexpected markup in raw XML main text SHA-1 input')
+    def measurement_markup(*_):
+        raise ValueError('Unexpected markup in raw XML main text SHA-1 or size input')
 
     def revision_chars(chars):
         nonlocal revision_sha1
@@ -260,7 +270,7 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
         nonlocal seen_site, seen_db, title, namespace, target, empty_size, model, timestamp
         nonlocal name, ip, seen_contributor, withheld_contributor
         nonlocal eligible_size, seen_format, declared_size, check_size, main_digest, declared_sha1
-        nonlocal stored_digest, revision_sha1
+        nonlocal stored_digest, revision_sha1, slot_size, measured
         if expected_database is not None:
             if path == root_path and not seen_site and tag != site_path[-1]:
                 raise ValueError('Missing initial raw XML site database')
@@ -352,19 +362,22 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
             if seen_text:
                 raise ValueError('Ambiguous raw XML main text owner')
             seen_text = True
-            start_byte = None
+            start_byte = slot_size = None
+            measured = 0
             if 'deleted' not in attrs and 'location' not in attrs:
-                if check_size and attrs.get(space_attr) == 'preserve':
-                    value = attrs.get('bytes', '')
-                    if (0 < len(value) <= 20 and value.isascii() and value.isdigit()
-                            and (len(value) == 1 or value[0] != '0') and int(value) < 1 << 64):
-                        declared_size = int(value)
+                value = attrs.get('bytes', '')
+                if (page_routes and 0 < len(value) <= 20 and value.isascii() and value.isdigit()
+                        and (len(value) == 1 or value[0] != '0') and int(value) < 1 << 64):
+                    slot_size = int(value)
+                    if check_size and attrs.get(space_attr) == 'preserve':
+                        declared_size = slot_size
                 empty_size = attrs.get('bytes', '0')
                 declared_sha1 = attrs.get('sha1') if page_routes else None
                 if declared_sha1 or declared_size is not None:
                     main_digest = hashlib.sha1()
-                    parser.CharacterDataHandler = digest_chars
-                    parser.DefaultHandler = digest_markup
+                if main_digest is not None or slot_size is not None:
+                    parser.CharacterDataHandler = measure_chars
+                    parser.DefaultHandler = measurement_markup
                 else:
                     parser.CharacterDataHandler = parser.DefaultHandler = first
 
@@ -380,15 +393,20 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
                 raise ValueError('Missing raw XML database')
         if path == text_path:
             parser.CharacterDataHandler = parser.DefaultHandler = None
-            if main_digest is not None:
-                # A no-inline-bytes placeholder with positive declared size is
-                # unavailable, not an authenticated empty article.
-                if start_byte is not None or not empty_size.strip('0'):
+            # A no-inline-bytes placeholder with positive declared size is
+            # unavailable, not an authenticated empty article.
+            if empty_size is not None and (start_byte is not None or not empty_size.strip('0')):
+                if main_digest is not None:
                     stored_digest = int.from_bytes(main_digest.digest(), 'big')
                     if declared_sha1:
                         require_text_digest(declared_sha1, stored_digest, 'main text', page_id)
                         owners.main_text_digests += 1
-                main_digest = None
+                if slot_size is not None:
+                    if measured != slot_size:
+                        raise ValueError(f'Stored main text differs from raw XML revision size declaration at page ID {page_id}')
+                    owners.measured_slots += 1
+                    owners.measured_bytes += measured
+            main_digest = None
             if start_byte is not None:
                 if page_id is None or revision is None:
                     raise ValueError('Missing raw XML main text extent owner')
