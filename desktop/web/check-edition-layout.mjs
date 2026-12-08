@@ -11,7 +11,7 @@ import {chromium} from 'playwright';
 import {build} from 'esbuild';
 import {buildIndex, decode, decodeAlias} from './blob.js';
 import {openSource} from './xz.js';
-import {publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
+import {verifyPublicationMetadata, publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(web, '../..');
@@ -90,8 +90,8 @@ const selected = editions.map(id => {
 });
 const scans = new Map();
 for (const [edition, status, relative, sha] of selected) {
-  const bytes = await readFile(path.resolve(repo, relative, 'complete.json'));
-  publicationMembers(bytes, edition, status, sha);
+  const root = path.resolve(repo, relative);
+  await verifyPublicationMetadata(root, edition, status, sha);
   scans.set(edition, await nativeScan(readerRows.get(edition), sha, path.dirname(inventory)));
 }
 // Never create audit files inside an edition, including through a symlink.
@@ -709,6 +709,7 @@ try {
       }
     }
     if (process.exitCode === 75) break;
+    stat.verifiedMetadata = await verifyPublicationMetadata(root, edition, selectedStatus, completeHash);
     Object.assign(stat, editionCoverage(stat, scans.get(edition)));
     if (!(stat.fullLayoutAtBothWidths || stat.emptyCatalog) || stat.categories.missingHeading) ++incompleteEditions;
     stat.elapsedSeconds = priorSeconds+(performance.now()-started)/1000;

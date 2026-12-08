@@ -1,11 +1,22 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {readFile} from 'node:fs/promises';
+import {constants} from 'node:fs';
+import {lstat, open, readFile} from 'node:fs/promises';
 import path from 'node:path';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
-export function publicationMembers(bytes, edition, status, sha) {
+async function requireFinishedPublication(root) {
+  try {
+    await lstat(path.join(root, '.incomplete'));
+  } catch (error) {
+    if (error.code === 'ENOENT') return;
+    throw error;
+  }
+  throw Error(`Unfinished publication: ${root}`);
+}
+
+function publicationInventory(bytes, edition, status, sha) {
   assert.equal(digest(bytes), sha, `Published manifest changed for ${edition}`);
   const manifest = JSON.parse(bytes);
   assert.equal(manifest.edition, edition, 'Publication edition differs');
@@ -18,7 +29,35 @@ export function publicationMembers(bytes, edition, status, sha) {
   const members = Object.entries(files).filter(([name]) => /\.wikblb(?:\.xz)?$/.test(name));
   assert.equal(manifest.blobs, members.length, 'Publication blob count differs');
   assert.equal(status, members.length ? 'built' : 'empty', 'Publication blob count contradicts status');
-  return members;
+  return {files, members};
+}
+
+export function publicationMembers(bytes, edition, status, sha) {
+  return publicationInventory(bytes, edition, status, sha).members;
+}
+
+// Older layout selections may inventory only blobs. Authenticate each declared
+// catalogue and coverage report alongside the independently checked payloads.
+export async function verifyPublicationMetadata(root, edition, status, sha) {
+  await requireFinishedPublication(root);
+  const bytes = await readFile(path.join(root, 'complete.json'));
+  const {files} = publicationInventory(bytes, edition, status, sha);
+  const declared = ['languages.tsv', 'page-coverage.json', 'namespace-coverage.json'].filter(name => Object.hasOwn(files, name));
+  for (const name of declared) {
+    const filename = path.join(root, name);
+    const file = await open(filename, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const info = await file.stat();
+      assert.ok(info.isFile() && info.size === files[name]?.size, `Publication metadata differs: ${filename}`);
+      const hash = createHash('sha256');
+      for await (const chunk of file.createReadStream()) hash.update(chunk);
+      assert.equal(hash.digest('hex'), files[name].sha256, `Publication metadata differs: ${filename}`);
+    } finally {
+      await file.close();
+    }
+  }
+  await requireFinishedPublication(root);
+  return declared;
 }
 
 // The inventory selects a generation. Only the Reader itself can attest which

@@ -1768,6 +1768,64 @@ class ContentReviewTests(unittest.TestCase):
                             controller.accept(cfg, edition, attempt, {'status':'success'}, None)
                         self.assertEqual(list(attempt.iterdir()), [])
 
+    def test_intake_and_presence_refuse_a_physically_unfinished_generation(self):
+        row, root, _, cfg, items = self.acceptance_inputs()
+        edition = row['edition']
+        marker = root / '.incomplete'
+        with mock.patch('build_wiktionaries.select_manifest_files', return_value=items):
+            accepted_dir = self.top / 'unmarked'
+            accepted_dir.mkdir()
+            accepted = controller.accept(cfg, edition, accepted_dir, {'status': 'success'}, None)
+            self.assertTrue(controller.publication_present(accepted))
+            for kind in ('file', 'directory', 'dangling'):
+                with self.subTest(kind=kind):
+                    if kind == 'file':
+                        marker.touch()
+                    elif kind == 'directory':
+                        marker.mkdir()
+                    else:
+                        marker.symlink_to('missing')
+                    attempt = self.top / kind
+                    attempt.mkdir()
+                    self.assertFalse(controller.publication_present(accepted))
+                    with self.assertRaisesRegex(ValueError, 'Unfinished publication'):
+                        controller.accept(cfg, edition, attempt, {'status': 'success'}, None)
+                    self.assertEqual(list(attempt.iterdir()), [])
+                    if kind == 'directory':
+                        marker.rmdir()
+                    else:
+                        marker.unlink()
+            self.assertTrue(controller.publication_present(accepted))
+
+        def mark_during_intake(*_):
+            marker.touch()
+            return items
+
+        attempt = self.top / 'interrupted'
+        attempt.mkdir()
+        with mock.patch('build_wiktionaries.select_manifest_files', side_effect=mark_during_intake):
+            with self.assertRaisesRegex(ValueError, 'Unfinished publication'):
+                controller.accept(cfg, edition, attempt, {'status': 'success'}, None)
+        self.assertEqual(list(attempt.iterdir()), [])
+
+    def test_intake_checks_namespace_bytes_before_writing_a_review_item(self):
+        row, root, _, cfg, items = self.acceptance_inputs()
+        coverage = root / 'namespace-coverage.json'
+        original = coverage.read_bytes()
+        changed = original.replace(b'"language"', b'"languagE"')
+        self.assertEqual(len(changed), len(original))
+        self.assertNotEqual(changed, original)
+        attempt = self.top / 'namespace-review'
+        attempt.mkdir()
+        with mock.patch('build_wiktionaries.select_manifest_files', return_value=items):
+            coverage.write_bytes(changed)
+            with self.assertRaisesRegex(ValueError, 'Namespace coverage differs'):
+                controller.accept(cfg, row['edition'], attempt, {'status': 'success'}, None)
+            self.assertEqual(list(attempt.iterdir()), [])
+            coverage.write_bytes(original)
+            receipt = controller.accept(cfg, row['edition'], attempt, {'status': 'success'}, None)
+        self.assertEqual(receipt['reports'][coverage.name], controller.descriptor(coverage))
+
     def test_accept_records_the_actual_gzip_report_member(self):
         row, root, complete, cfg, items = self.acceptance_inputs()
         wiki = row['edition']

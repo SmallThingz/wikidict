@@ -95,6 +95,42 @@ class EditionTerminalTests(unittest.TestCase):
             with self.assertRaisesRegex(CheckFailure, 'Invalid file'):
                 copy_indexed_page(case, parent / 'bad-member')
 
+    def test_marked_terminal_publication_is_rejected_before_staging(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'edition'
+            source.mkdir()
+            catalog = b'heading\n'
+            (source / 'languages.tsv').write_bytes(catalog)
+            manifest = json.dumps({'status': 'empty', 'publication_files': {'languages.tsv': {
+                'size': len(catalog), 'sha256': hashlib.sha256(catalog).hexdigest()}}}).encode()
+            (source / 'complete.json').write_bytes(manifest)
+            (source / '.incomplete').symlink_to('absent')
+            destination = Path(tmp) / 'stage'
+            with patch('verify_edition_terminal.copy_members') as stage:
+                with self.assertRaisesRegex(CheckFailure, 'Unfinished publication'):
+                    copy_publication(source, destination, hashlib.sha256(manifest).hexdigest(), expected_status='empty')
+                stage.assert_not_called()
+            self.assertFalse(destination.exists())
+
+    def test_terminal_marker_appearing_during_verification_withholds_completion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'edition'
+            destination = Path(tmp) / 'stage'
+            source.mkdir()
+            destination.mkdir()
+            catalog = b'heading\n'
+            (source / 'languages.tsv').write_bytes(catalog)
+            manifest = json.dumps({'status': 'empty', 'publication_files': {'languages.tsv': {
+                'size': len(catalog), 'sha256': hashlib.sha256(catalog).hexdigest()}}}).encode()
+            (source / 'complete.json').write_bytes(manifest)
+            marker = source / '.incomplete'
+            # Introduce the writer's marker between the two boundary checks.
+            with patch('verify_edition_terminal.copy_members', side_effect=lambda *a, **kw: marker.touch()) as members:
+                with self.assertRaisesRegex(CheckFailure, 'Unfinished publication'):
+                    copy_publication(source, destination, hashlib.sha256(manifest).hexdigest(), expected_status='empty')
+                members.assert_called_once()
+            self.assertFalse((destination / 'complete.json').exists())
+
     def test_whole_edition_cannot_opt_out_of_member_digest_verification(self):
         with tempfile.TemporaryDirectory() as tmp:
             parent = Path(tmp)

@@ -147,6 +147,7 @@ def verify_diagnostic(original, expected, seeds):
 
 
 def copy_publication(source, destination, expected_digest=None, *, expected_status='built', seeds=None, reader_stage=False):
+    require('.incomplete' not in os.listdir(source), 'Unfinished publication')
     manifest_path = source / 'complete.json'
     manifest_identity = binary_identity(manifest_path.lstat())
     raw = manifest_path.read_bytes()
@@ -169,6 +170,7 @@ def copy_publication(source, destination, expected_digest=None, *, expected_stat
         seeds.check_sources()
     require(manifest_path.read_bytes() == raw and binary_identity(manifest_path.lstat()) == manifest_identity,
             'Selected edition manifest has changed')
+    require('.incomplete' not in os.listdir(source), 'Unfinished publication')
     (destination / 'complete.json').write_bytes(raw)
     return digest
 

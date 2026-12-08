@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFile} from 'node:child_process';
-import {mkdir, mkdtemp, readFile, readdir, rm, writeFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
-import {publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
+import {verifyPublicationMetadata, publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const edition = 'testwiktionary';
@@ -115,4 +115,63 @@ test('layout resume rejects switched publication inputs and preserves missing jo
     assert.equal(await readFile(path.join(out, 'editions.jsonl'),'utf8'), retained);
     assert.deepEqual((await readdir(out)).sort(), ['checkpoint.json','editions.jsonl']);
   }
+});
+
+test('layout refuses an unfinished physical root before admitting fresh or resumed work', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'edition-marker-'));
+  t.after(() => rm(dir, {recursive: true, force: true}));
+  const root = path.join(dir, 'edition'), out = path.join(dir, 'audit');
+  await mkdir(root);
+  await mkdir(out);
+  const bytes = JSON.stringify({...manifest, status:'empty', blobs:0,
+    publication_files:{'languages.tsv': files['languages.tsv']}});
+  await writeFile(path.join(root, 'languages.tsv'), '');
+  await writeFile(path.join(root, 'complete.json'), bytes);
+  const inventory = path.join(dir, 'inventory.tsv');
+  await writeFile(inventory, 'edition\tstatus\toutput_directory\tcomplete_sha256\n' +
+    [edition, 'empty', root, sha(bytes)].join('\t') + '\n');
+  await writeFile(path.join(dir, 'local-edition-reader-checks.tsv'), 'edition\tselected_complete_sha256\trecords\n');
+  await writeFile(path.join(out, 'editions.jsonl'), 'retained\n');
+  const script = fileURLToPath(new URL('./check-edition-layout.mjs', import.meta.url));
+  const marker = path.join(root, '.incomplete');
+  for (const [createMarker, flags] of [
+    [() => writeFile(marker, ''), []],
+    [() => symlink('missing-target', marker), ['--resume']]
+  ]) {
+    await createMarker();
+    await assert.rejects(promisify(execFile)(process.execPath, [script, inventory, out, edition, ...flags]),
+      error => error.code === 1 && /Unfinished publication/.test(error.stderr));
+    assert.deepEqual(await readdir(out), ['editions.jsonl']);
+    assert.equal(await readFile(path.join(out, 'editions.jsonl'), 'utf8'), 'retained\n');
+    await rm(marker);
+  }
+});
+
+test('layout binds declared catalogue and coverage bytes even when sizes and blob counts agree', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'edition-metadata-'));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  const metadata = {'languages.tsv':'heading\n', 'page-coverage.json':'{"pages_seen":2}\n',
+    'namespace-coverage.json':'{"version":1}\n'};
+  const inventory = {...files};
+  for (const [name, contents] of Object.entries(metadata)) {
+    await writeFile(path.join(dir, name), contents);
+    inventory[name] = {size:Buffer.byteLength(contents), sha256:sha(contents)};
+  }
+  const bytes = JSON.stringify({...manifest, publication_files:inventory});
+  await writeFile(path.join(dir, 'complete.json'), bytes);
+  const verify = () => verifyPublicationMetadata(dir, edition, 'built', sha(bytes));
+  const expected = Object.keys(metadata);
+  assert.deepEqual(await verify(), expected);
+  for (const [name, contents] of Object.entries(metadata)) {
+    const file = path.join(dir, name);
+    await writeFile(file, contents.slice(0,-1) + ' ');
+    await assert.rejects(verify, error => error.message.includes('Publication metadata differs') && error.message.includes(name));
+    await rm(file);
+    await assert.rejects(verify, {code:'ENOENT'});
+    await writeFile(file, contents);
+  }
+  assert.deepEqual(await verify(), expected);
+  const legacy = JSON.stringify({...manifest, publication_files:{'aliases.wikblb.xz': files['aliases.wikblb.xz']}});
+  await writeFile(path.join(dir, 'complete.json'), legacy);
+  assert.deepEqual(await verifyPublicationMetadata(dir, edition, 'built', sha(legacy)), []);
 });

@@ -1246,9 +1246,11 @@ def run_audit(args, report_files):
         exports = None
         checkpoint = None
         disposable = None
+        verify_publication = bool(args.checkpoint or args.publication_sha256)
+        if verify_publication:
+            require('.incomplete' not in os.listdir(args.root), 'Unfinished publication')
         if args.discard_new_indexes:
             disposable = DisposableIndexes(args.root, report_files)
-        verify_publication = bool(args.checkpoint or args.publication_sha256)
         guarded = args.batch_size > 1 or args.definition_dump or verify_publication or qt_test or disposable is not None
         if guarded:
             prepare_index_directories(args.root)
@@ -1391,6 +1393,8 @@ def run_audit(args, report_files):
             unchanged()
         if checkpoint is not None:
             checkpoint.guard()
+        if verify_publication:
+            require('.incomplete' not in os.listdir(args.root), 'Unfinished publication')
         if args.publication_sha256 and result['scan_complete']:
             result['publication_manifest_sha256'] = manifest_digest
         if args.batch_size > 1:
