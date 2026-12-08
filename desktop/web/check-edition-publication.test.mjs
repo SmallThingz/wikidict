@@ -93,6 +93,34 @@ test('native comparison requires the source selection requested by the Web audit
   }
 });
 
+test('whole-edition page counts reject resealed shards, short reads and inconsistent index totals', async t => {
+  const root = await mkdtemp(path.join(tmpdir(),'edition-page-count-'));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  const name = 'page-coverage.json';
+  const full = {version:1, start_page:0, requested_limit:null, index_byte_offset:0, pages_seen:500,
+    expected_input_pages:500, page_index_rows:500, page_index_identity:{device_major:1,device_minor:0,inode:2,size:100,mtime_ns:1}};
+  async function select(report, changes = {}) {
+    const data = JSON.stringify(report);
+    const files = {[name]:{size:Buffer.byteLength(data), sha256:sha(data)}};
+    await writeFile(path.join(root,name), data);
+    const seal = JSON.stringify({...manifest, status:'empty', blobs:0, publication_files:files,
+      input_pages:500, page_coverage_report:name, ...changes});
+    await writeFile(path.join(root,'complete.json'), seal);
+    return verifyPublicationMetadata(root, edition, 'empty', sha(seal));
+  }
+  assert.deepEqual(await select(full), [name]);
+  assert.deepEqual(await select({...full, page_index_rows:undefined}), [name]);
+  assert.deepEqual(await select({...full, pages_seen:0, page_index_rows:0, expected_input_pages:0}, {input_pages:0}), [name]);
+  for (const changes of [{start_page:430, requested_limit:10, pages_seen:10}, {requested_limit:500}, {index_byte_offset:1}])
+    await assert.rejects(select({...full, ...changes}), /whole-edition page selection/);
+  for (const changes of [{pages_seen:499}, {page_index_rows:501}, {expected_input_pages:undefined}])
+    await assert.rejects(select({...full, ...changes}), /Incomplete whole-edition page coverage/);
+  for (const changes of [{page_coverage_report:'other.json'}, {input_pages:true}, {publication_files:{}}])
+    await assert.rejects(select(full, changes), /no matching whole-edition page coverage/);
+  await assert.rejects(select({...full, page_index_identity:{}}), /Invalid page index identity/);
+  await assert.rejects(select({...full, padding:'x'.repeat(65536)}), /metadata exceeds size limit/);
+});
+
 test('selected manifest dates agree with the generations used to group Reader members', () => {
   for (const [date, valid] of [['20261001',true], ['20240229',true], ['20260229',false],
                                ['20260230',false], ['20261301',false], ['20260900',false], ['00000229',false]]) {
