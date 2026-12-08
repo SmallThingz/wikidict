@@ -517,6 +517,7 @@ class SourceDefinitions:
         self.xml_page_ids_index_sha256 = None
         self.xml_redirect_edges = None
         self.xml_indexed_revision_rows = None
+        self.xml_indexed_model_rows = None
         self.xml_indexed_size_rows = None
         self.xml_indexed_availability_rows = None
         expected_redirects = len(producer_page_ids.redirects) if producer_page_ids is not None else None
@@ -633,6 +634,11 @@ class SourceDefinitions:
                 if (producer_page_ids is None and sizes is not None or producer_page_ids is not None and
                         (type(sizes) is not int or not 0 <= sizes <= min(n, producer_page_ids.size_proof_rows, stored_rows))):
                     raise ValueError('Invalid source checkpoint XML revision size comparison')
+                self.xml_indexed_model_rows = checkpoint.get('xml_indexed_model_rows')
+                models = self.xml_indexed_model_rows
+                if (producer_page_ids is None and models is not None or producer_page_ids is not None and
+                        (type(models) is not int or not max(sizes, self.matched_revision_sha1_rows) <= models <= n)):
+                    raise ValueError('Invalid source checkpoint XML content model comparison')
                 for title, in self.db.execute('SELECT DISTINCT title FROM sense'):
                     self._source_title_buckets[hash(title) % len(self._source_title_buckets)] = 1
                 self._producer_page_ids = None
@@ -683,6 +689,7 @@ class SourceDefinitions:
                 self.xml_redirect_edges = expected_redirects
                 self.xml_indexed_revision_rows = producer_page_ids.matched_revisions
                 self.xml_indexed_size_rows = producer_page_ids.matched_sizes
+                self.xml_indexed_model_rows = producer_page_ids.matched_models
                 self.xml_indexed_availability_rows = sum(map(sum, self.source_availability.values()))
                 self._producer_page_ids = None
             self.db.execute('CREATE INDEX by_owner ON sense (title, owner, line)')
@@ -700,6 +707,7 @@ class SourceDefinitions:
                 checkpoint.put('xml_redirect_edges', self.xml_redirect_edges)
                 checkpoint.put('xml_indexed_revision_rows', self.xml_indexed_revision_rows)
                 checkpoint.put('xml_indexed_size_rows', self.xml_indexed_size_rows)
+                checkpoint.put('xml_indexed_model_rows', self.xml_indexed_model_rows)
                 checkpoint.put('xml_indexed_availability_rows', self.xml_indexed_availability_rows)
                 checkpoint.put('source_index', True)
             self.db.commit()
@@ -802,6 +810,17 @@ class SourceDefinitions:
                 revision_id = _export_revision_id(rev, id_tag, page_id, complete_export)
             texts = rev.findall(text_tag) if rev is not None and rev.tag == rev_tag and (check_owners or len(page.findall(rev_tag)) == 1) else ()
             text = texts[0] if len(texts) == 1 and len(texts[0]) == 0 else None
+            # The Writer routes by the decoded model of the direct main slot.
+            # Secondary content, a contributor field, or a matching namespace
+            # histogram must never stand in for that page's own model.
+            content_model = None
+            if complete_export and self._producer_page_ids is not None:
+                models = rev.findall('{*}model')
+                if len(models) != 1 or models[0].tag != model_tag or len(models[0]) or not models[0].text:
+                    raise ValueError(f'Missing or ambiguous XML content model at page ID {page_id}')
+                content_model = models[0].text.encode('utf-8')
+            else:
+                models = rev.findall(model_tag) if text is not None else ()
             stored = False
             if text is not None:
                 size = text.get('bytes')
@@ -809,7 +828,7 @@ class SourceDefinitions:
                 # Legacy <text/> is a present empty source. An empty tag
                 # claiming external bytes cannot witness a fallback or DAL1.
                 stored = not withheld and (bool(text.text) or size in (None, '0'))
-                models, formats = rev.findall(model_tag), rev.findall(format_tag)
+                formats = rev.findall(format_tag)
                 standard = (len(models) == len(formats) == 1 and models[0].text == 'wikitext'
                             and formats[0].text == 'text/x-wiki')
                 if (complete_export and standard and stored and size is not None
@@ -845,7 +864,7 @@ class SourceDefinitions:
                     raise ValueError('XML page lacks a source title for producer comparison')
                 target = fields['redirect'].get('title').encode('utf-8') if 'redirect' in fields else None
                 indexed_source = self._producer_page_ids.take(page_id, int(ns), title.text.encode('utf-8'), target, revision=revision_id,
-                                                             verify_size=complete_export, revision_size=measured_size)
+                                                             content_model=content_model, verify_size=complete_export, revision_size=measured_size)
                 if slot is not None and indexed_source != stored:
                     raise ValueError(f'XML source availability differs from producer index at page ID {page_id} in namespace {ns}')
             if slot is not None:

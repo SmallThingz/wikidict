@@ -81,11 +81,12 @@ def mark_page_id(masks, key, page_id, source='producer'):
 
 class _PageBand:
     """Revisions packed by ascending page ID, not by the maximum ID in the wiki."""
-    __slots__ = ('ids', 'owners', 'revisions', 'size_ids', 'sizes')
+    __slots__ = ('ids', 'owners', 'models', 'revisions', 'size_ids', 'sizes')
 
     def __init__(self):
         self.ids = 0
         self.owners = {}
+        self.models = {}
         self.revisions = array('Q')
         self.size_ids = 0
         self.sizes = None
@@ -106,7 +107,8 @@ class PageIdMembership:
 
     Only occupied 1024-ID bands cost memory. One packed uint64 per row
     preserves the actual revision without a second index or disk join. Size
-    claims occupy only their packed ranks. Only redirect rows retain titles and targets,
+    claims occupy only their packed ranks. One mask per model in each band binds
+    the Writer's interpretation to the page. Only redirect rows retain titles and targets,
     released as their XML pages arrive. Only bands with unavailable source
     need a second mask. For ordinary titles, compare the same authenticated
     population in any traversal order, without retaining every title.
@@ -118,7 +120,7 @@ class PageIdMembership:
         self.unavailable = {}
         self.index_sha256 = None
         self._ordinary_titles = 0
-        self.matched_revisions = self.matched_sizes = self.size_proof_rows = 0
+        self.matched_models = self.matched_revisions = self.matched_sizes = self.size_proof_rows = 0
 
     def _observe_title(self, page_id, title):
         # Each side supplies each wiki-wide ID exactly once. Bind the literal
@@ -127,7 +129,7 @@ class PageIdMembership:
         value = hashlib.sha256(page_id.to_bytes(8, 'big') + title).digest()
         self._ordinary_titles ^= int.from_bytes(value, 'big')
 
-    def add(self, page_id, ns, title, target=None, *, revision, has_source=True, revision_size=None):
+    def add(self, page_id, ns, title, target=None, *, revision, content_model, has_source=True, revision_size=None):
         if not page_id:
             raise ValueError('Invalid zero page ID in producer index')
         band = page_id >> 10
@@ -145,6 +147,7 @@ class PageIdMembership:
             self.size_proof_rows += 1
         part.ids |= bit
         part.owners[ns] = part.owners.get(ns, 0) | bit
+        part.models[content_model] = part.models.get(content_model, 0) | bit
         if not has_source:
             self.unavailable[band] = self.unavailable.get(band, 0) | bit
         if target is None:
@@ -155,7 +158,7 @@ class PageIdMembership:
     def seal(self, index_sha256):
         self.index_sha256 = index_sha256
 
-    def take(self, page_id, ns, title, target=None, *, revision=None, verify_size=False, revision_size=None):
+    def take(self, page_id, ns, title, target=None, *, revision=None, content_model=None, verify_size=False, revision_size=None):
         """Consume this exact identity and return the row's producer has_source bit."""
         band = page_id >> 10
         part = self.bands.get(band)
@@ -174,6 +177,10 @@ class PageIdMembership:
             if revision_size != expected:
                 raise ValueError(f'Unmatched producer revision size at page ID {page_id}: index {expected}, XML {revision_size}')
             self.matched_sizes += 1
+        if content_model is not None:
+            if not part.models.get(content_model, 0) & bit:
+                raise ValueError(f'XML content model differs from producer index at page ID {page_id}: {content_model!r}')
+            self.matched_models += 1
         if revision is not None:
             self.matched_revisions += 1
         if target is None:
@@ -274,7 +281,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                 index_uint(fields.pop(0), 32, ordinal)
             _, _, page_id, revision, ns = page_fields(fields, ordinal, None if streamed else dump_size)
             if page_ids is not None:
-                page_ids.add(page_id, ns, fields[2], fields[3] or None, revision=revision, has_source=fields[10] == b'1',
+                page_ids.add(page_id, ns, fields[2], fields[3] or None, revision=revision, content_model=fields[8], has_source=fields[10] == b'1',
                              revision_size=int(fields[13]) if len(fields) == 14 else None)
             else:
                 mark_page_id(seen_bands, page_id >> 10, page_id)

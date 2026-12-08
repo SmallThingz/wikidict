@@ -1662,6 +1662,14 @@ test('whole-page and namespace claims agree with the independent Manx index even
   // A legacy receipt has neither this comparison nor an implied zero.
   const sizes={...available,matched_revision_id_rows:1200,matched_revision_size_rows:580};
   const sizedIndex={...producer,revision_size_proof_rows:1434};
+  const models={...sizes,matched_content_model_rows:1180};
+  assert.equal((await compareXml(rows,models,sizedIndex)).nativeXmlMatchedContentModelRows,1180);
+  assert.equal((await compareXml(rows,sizes,sizedIndex)).nativeXmlMatchedContentModelRows,undefined);
+  assert.equal((await compareXml(rows,models,sizedIndex,sha('another generation'))).nativeXmlMatchedContentModelRows,undefined);
+  for (const bad of [true,null,0,579,1201,-1,0.5])
+    await assert.rejects(compareXml(rows,{...models,matched_content_model_rows:bad},sizedIndex),/content model comparison/);
+  await assert.rejects(compareXml(rows,{...ids,matched_content_model_rows:0},producer),/content model comparison/);
+  await assert.rejects(compareXml(rows,{...partial,matched_content_model_rows:16},producer),/content model comparison/);
   const sized=await compareXml(rows,sizes,sizedIndex);
   assert.equal(sized.nativeXmlMatchedRevisionSizeRows,580);
   assert.equal(sized.nativeProducerRevisionSizeProofRows,1434);
