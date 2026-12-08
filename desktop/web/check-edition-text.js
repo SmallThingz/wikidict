@@ -316,6 +316,57 @@ function checkDefinitionOwners(entry, main, problems) {
   }
 }
 
+// Ordinary inflection cells often consist of one link. Check its address in
+// its own row; a second form elsewhere in the table cannot stand in for it.
+// Rich media/actions and special namespaces have different routing rules.
+function soleCellHref(cell) {
+  if (cell.blocks || cell.nested_table || cell.spans?.length !== 1) return null;
+  const [s] = cell.spans;
+  if (s.kind !== 'link' || !s.text?.trim() || !s.target || /^#|:/u.test(s.target) ||
+      (s.role && s.role !== 'normal') || s.explanation ||
+      Object.keys(s).some(k => k !== 'target' && k !== 'target_fragment' && !titleTextFields.has(k) &&
+        s[k] != null && s[k] !== false && s[k] !== '')) return null;
+  return '#' + encodeURIComponent(s.target) + (s.target_fragment == null ? '' : '#' + encodeURIComponent(s.target_fragment));
+}
+
+// In an anchored section with just one ordinary table, its owner and cell
+// positions are unambiguous. Text elsewhere (even in an identically titled
+// section) cannot witness a grid. HTMLTableElement.rows excludes nested rows.
+function checkTableGrids(entry, main, problems) {
+  for (const section of entry.sections || []) {
+    if (!section.anchor || section.blocks.length !== 1) continue;
+    const [block] = section.blocks, value = block.table;
+    if (block.kind !== 'table' || !value?.rows?.length || block.feature || value.caption_viewport || value.principal_viewport) continue;
+    const fold = main.ownerDocument.getElementById(section.anchor);
+    const tables = main.contains(fold) && fold.tagName === 'DETAILS'
+      ? fold.querySelectorAll(':scope > .table-scroll > table') : [];
+    const rows = tables.length === 1 ? tables[0].rows : null;
+    let at;
+    if (!rows || rows.length !== value.rows.length) at = {expectedRows:value.rows.length,actualRows:rows?.length ?? null};
+    else for (let i = 0; i < rows.length && !at; ++i) {
+      const expected = value.rows[i].cells, actual = rows[i].cells;
+      if (actual.length !== expected.length) at = {row:i+1,expectedCells:expected.length,actualCells:actual.length};
+      else for (let j = 0; j < actual.length; ++j) {
+        const a = actual[j], e = expected[j];
+        if (a.tagName !== (e.header ? 'TH' : 'TD') || a.colSpan !== (e.colspan || 1) || a.rowSpan !== (e.rowspan || 1)) {
+          at = {row:i+1,cell:j+1,reason:'cell-span-or-role'}; break;
+        }
+        const href = soleCellHref(e);
+        if (href !== null) {
+          const links = a.querySelectorAll('a[href]');
+          if (links.length !== 1 || links[0].getAttribute('href') !== href) {
+            at = {row:i+1,cell:j+1,reason:'link-destination'}; break;
+          }
+        }
+      }
+    }
+    if (at) {
+      problems.tableGridMismatches = (problems.tableGridMismatches ?? 0) + 1;
+      if (problems.tableGridMismatches <= 4) (problems.tableGridExamples ??= []).push({section:section.anchor,...at});
+    }
+  }
+}
+
 export function entryTextProblems(entry, renderedText, bodyNodes, alternateText = [], main) {
   const problems = {}, texts = [renderedText, ...alternateText].map(normalizeVisibleText);
   // A quotation can contain the same spelling. Report each visible occurrence
@@ -352,6 +403,9 @@ export function entryTextProblems(entry, renderedText, bodyNodes, alternateText 
   if (missing) problems.missingTextCandidates = missing;
   if (bodyNodes === 0 && !texts.some((text, index) => index > 0 && text) && expectedBodyTextFragments(entry).size)
     problems.emptyVisibleBody = true;
-  if (main) checkDefinitionOwners(entry, main, problems);
+  if (main) {
+    checkDefinitionOwners(entry, main, problems);
+    checkTableGrids(entry, main, problems);
+  }
   return problems;
 }
