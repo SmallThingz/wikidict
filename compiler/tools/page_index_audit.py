@@ -77,19 +77,32 @@ def mark_page_id(masks, key, page_id):
 
 class _PageBand:
     """Revisions packed by ascending page ID, not by the maximum ID in the wiki."""
-    __slots__ = ('ids', 'owners', 'revisions')
+    __slots__ = ('ids', 'owners', 'revisions', 'size_ids', 'sizes')
 
     def __init__(self):
         self.ids = 0
         self.owners = {}
         self.revisions = array('Q')
+        self.size_ids = 0
+        self.sizes = None
+
+    def add_size(self, bit, size):
+        # Allocate only for proof-bearing rows. Ordinary 32-bit byte counts
+        # cost 4 bytes; an exceptional wider claim widens just this band.
+        if self.sizes is None:
+            self.sizes = array('I')
+        if size > 0xffffffff and self.sizes.typecode == 'I':
+            self.sizes = array('Q', self.sizes)
+        self.sizes.insert((self.size_ids & (bit-1)).bit_count(), size)
+        self.size_ids |= bit
 
 
 class PageIdMembership:
     """Transient exact (page ID, namespace) membership for a paired XML audit.
 
     Only occupied 1024-ID bands cost memory. One packed uint64 per row
-    preserves the actual revision without a second index or disk join. Only redirect rows retain their literal title and target,
+    preserves the actual revision without a second index or disk join. Size
+    claims occupy only their packed ranks. Only redirect rows retain titles and targets,
     released as their XML pages arrive. Only bands with unavailable source
     need a second mask. For ordinary titles, compare the same authenticated
     population in any traversal order, without retaining every title.
@@ -101,7 +114,7 @@ class PageIdMembership:
         self.unavailable = {}
         self.index_sha256 = None
         self._ordinary_titles = 0
-        self.matched_revisions = 0
+        self.matched_revisions = self.matched_sizes = self.size_proof_rows = 0
 
     def _observe_title(self, page_id, title):
         # Each side supplies each wiki-wide ID exactly once. Bind the literal
@@ -110,7 +123,7 @@ class PageIdMembership:
         value = hashlib.sha256(page_id.to_bytes(8, 'big') + title).digest()
         self._ordinary_titles ^= int.from_bytes(value, 'big')
 
-    def add(self, page_id, ns, title, target=None, *, revision, has_source=True):
+    def add(self, page_id, ns, title, target=None, *, revision, has_source=True, revision_size=None):
         if not page_id:
             raise ValueError('Invalid zero page ID in producer index')
         band = page_id >> 10
@@ -123,6 +136,9 @@ class PageIdMembership:
         # In source order this is usually an append; a disordered row shifts
         # at most one band. The stable mask gives exact ranks in either pass.
         part.revisions.insert((part.ids & (bit - 1)).bit_count(), revision)
+        if revision_size is not None:
+            part.add_size(bit, revision_size)
+            self.size_proof_rows += 1
         part.ids |= bit
         part.owners[ns] = part.owners.get(ns, 0) | bit
         if not has_source:
@@ -135,7 +151,7 @@ class PageIdMembership:
     def seal(self, index_sha256):
         self.index_sha256 = index_sha256
 
-    def take(self, page_id, ns, title, target=None, *, revision=None):
+    def take(self, page_id, ns, title, target=None, *, revision=None, verify_size=False, revision_size=None):
         """Consume this exact identity and return the row's producer has_source bit."""
         band = page_id >> 10
         part = self.bands.get(band)
@@ -149,6 +165,12 @@ class PageIdMembership:
             expected = part.revisions[(part.ids & (bit - 1)).bit_count()]
             if revision != expected:
                 raise ValueError(f'XML revision ID differs from producer index at page ID {page_id}: {revision} != {expected}')
+        if verify_size and part.size_ids & bit:
+            expected = part.sizes[(part.size_ids & (bit - 1)).bit_count()]
+            if revision_size != expected:
+                raise ValueError(f'Unmatched producer revision size at page ID {page_id}: index {expected}, XML {revision_size}')
+            self.matched_sizes += 1
+        if revision is not None:
             self.matched_revisions += 1
         if target is None:
             self._observe_title(page_id, title)
@@ -248,7 +270,8 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                 index_uint(fields.pop(0), 32, ordinal)
             _, _, page_id, revision, ns = page_fields(fields, ordinal, None if streamed else dump_size)
             if page_ids is not None:
-                page_ids.add(page_id, ns, fields[2], fields[3] or None, revision=revision, has_source=fields[10] == b'1')
+                page_ids.add(page_id, ns, fields[2], fields[3] or None, revision=revision, has_source=fields[10] == b'1',
+                             revision_size=int(fields[13]) if len(fields) == 14 else None)
             else:
                 mark_page_id(seen_bands, page_id >> 10, page_id)
             if remaining and fields[10] == b'1':
@@ -274,6 +297,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
     if page_ids is not None:
         page_ids.seal(digest.hexdigest())
     return dict(page_index_sha256=digest.hexdigest(), input_pages=ordinal,
+                **({'revision_size_proof_rows':page_ids.size_proof_rows} if page_ids is not None else {}),
                 namespace_rows={str(k):v for k,v in rows.items()},
                 redirect_rows={str(k):v for k,v in redirects.items()},
                 rows_without_source={str(k):v for k,v in absent.items()},

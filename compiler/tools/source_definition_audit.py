@@ -464,6 +464,7 @@ class SourceDefinitions:
         self.xml_page_ids_index_sha256 = None
         self.xml_redirect_edges = None
         self.xml_indexed_revision_rows = None
+        self.xml_indexed_size_rows = None
         self.xml_indexed_availability_rows = None
         expected_redirects = len(producer_page_ids.redirects) if producer_page_ids is not None else None
         try:
@@ -550,9 +551,10 @@ class SourceDefinitions:
                         or any(type(n) is not int or n < 0 for n in pair)
                         or not 0 < sum(pair) <= self.namespace_rows[ns] for ns, pair in self.source_availability.items()):
                     raise ValueError('Invalid source checkpoint XML availability counts')
+                stored_rows = sum(pair[0] for pair in self.source_availability.values())
                 self.matched_revision_sha1_rows = checkpoint.get('matched_revision_sha1_rows')
                 if (type(self.matched_revision_sha1_rows) is not int or
-                        not 0 <= self.matched_revision_sha1_rows <= sum(pair[0] for pair in self.source_availability.values())):
+                        not 0 <= self.matched_revision_sha1_rows <= stored_rows):
                     raise ValueError('Invalid source checkpoint XML revision checksum count')
                 expected_rows = sum(map(sum, self.source_availability.values())) if producer_page_ids is not None else None
                 self.xml_indexed_availability_rows = checkpoint.get('xml_indexed_availability_rows')
@@ -564,6 +566,11 @@ class SourceDefinitions:
                 if (producer_page_ids is None and n is not None or
                         producer_page_ids is not None and (type(n) is not int or not self.matched_revision_sha1_rows <= n <= sum(self.namespace_rows.values()))):
                     raise ValueError('Invalid source checkpoint XML revision identity count')
+                self.xml_indexed_size_rows = checkpoint.get('xml_indexed_size_rows')
+                sizes = self.xml_indexed_size_rows
+                if (producer_page_ids is None and sizes is not None or producer_page_ids is not None and
+                        (type(sizes) is not int or not 0 <= sizes <= min(n, producer_page_ids.size_proof_rows, stored_rows))):
+                    raise ValueError('Invalid source checkpoint XML revision size comparison')
                 for title, in self.db.execute('SELECT DISTINCT title FROM sense'):
                     self._source_title_buckets[hash(title) % len(self._source_title_buckets)] = 1
                 self._producer_page_ids = None
@@ -606,6 +613,7 @@ class SourceDefinitions:
                 self.xml_page_ids_index_sha256 = producer_page_ids.finish()
                 self.xml_redirect_edges = expected_redirects
                 self.xml_indexed_revision_rows = producer_page_ids.matched_revisions
+                self.xml_indexed_size_rows = producer_page_ids.matched_sizes
                 self.xml_indexed_availability_rows = sum(map(sum, self.source_availability.values()))
                 self._producer_page_ids = None
             self.db.execute('CREATE INDEX by_owner ON sense (title, owner, line)')
@@ -621,6 +629,7 @@ class SourceDefinitions:
                 checkpoint.put('xml_page_ids_index_sha256', self.xml_page_ids_index_sha256)
                 checkpoint.put('xml_redirect_edges', self.xml_redirect_edges)
                 checkpoint.put('xml_indexed_revision_rows', self.xml_indexed_revision_rows)
+                checkpoint.put('xml_indexed_size_rows', self.xml_indexed_size_rows)
                 checkpoint.put('xml_indexed_availability_rows', self.xml_indexed_availability_rows)
                 checkpoint.put('source_index', True)
             self.db.commit()
@@ -709,14 +718,7 @@ class SourceDefinitions:
                 if not fields['redirect'].get('title') or len(page.findall('{*}redirect')) != 1:
                     raise ValueError('Invalid XML page redirect')
                 self.redirect_rows[ns] = self.redirect_rows.get(ns, 0) + 1
-            indexed_source = None
-            if self._producer_page_ids is not None:
-                title = fields.get('title')
-                if title is None or not title.text:
-                    raise ValueError('XML page lacks a source title for producer comparison')
-                target = fields['redirect'].get('title').encode('utf-8') if 'redirect' in fields else None
-                revision_id = _indexed_revision_id(fields.get('revision'), id_tag, page_id, complete_export)
-                indexed_source = self._producer_page_ids.take(page_id, int(ns), title.text.encode('utf-8'), target, revision=revision_id)
+            measured_size = slot = None
             # Only count unambiguous direct main wikitext. Other models,
             # secondary slots and older incomplete metadata are not evidence
             # for either side of a bound.
@@ -751,6 +753,7 @@ class SourceDefinitions:
                     title = fields['title'].text if 'title' in fields else None
                     if size != str(length):
                         raise ValueError(f'Stored revision size differs in selected XML: {title!r}')
+                    measured_size = length
                     if checksum:
                         if (not re.fullmatch('[0-9a-z]{1,31}', checksum) or
                                 int(checksum, 36) != int.from_bytes(hashlib.sha1(payload).digest(), 'big')):
@@ -758,13 +761,22 @@ class SourceDefinitions:
                         self.matched_revision_sha1_rows += 1
                     del payload
                 if standard and (withheld or text.text or size == '0'):
-                    if indexed_source is not None and indexed_source != stored:
-                        raise ValueError(f'XML source availability differs from producer index at page ID {page_id} in namespace {ns}')
                     slot = 1 if withheld else 0
-                    pair = self.source_availability.get(ns)
-                    if pair is None:
-                        pair = self.source_availability[ns] = [0, 0]
-                    pair[slot] += 1
+            if self._producer_page_ids is not None:
+                title = fields.get('title')
+                if title is None or not title.text:
+                    raise ValueError('XML page lacks a source title for producer comparison')
+                target = fields['redirect'].get('title').encode('utf-8') if 'redirect' in fields else None
+                revision_id = _indexed_revision_id(fields.get('revision'), id_tag, page_id, complete_export)
+                indexed_source = self._producer_page_ids.take(page_id, int(ns), title.text.encode('utf-8'), target, revision=revision_id,
+                                                             verify_size=complete_export, revision_size=measured_size)
+                if slot is not None and indexed_source != stored:
+                    raise ValueError(f'XML source availability differs from producer index at page ID {page_id} in namespace {ns}')
+            if slot is not None:
+                pair = self.source_availability.get(ns)
+                if pair is None:
+                    pair = self.source_availability[ns] = [0, 0]
+                pair[slot] += 1
             if stored and self.track_main_redirects and ns == '0' and 'redirect' in fields:
                 title = fields['title'].text if 'title' in fields else None
                 if not title:
