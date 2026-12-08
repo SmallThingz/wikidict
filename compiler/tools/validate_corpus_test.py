@@ -541,6 +541,23 @@ class CorpusPublicationTest(unittest.TestCase):
                     self.assertEqual(result['page_index_sha256'],'bd4d46438ae01d1d97392d0b4026f66b0a735bca2f5fbdaed3720c87ad9ab0ce')
                     self.assertEqual(result['module_redirects'],dict(matched_rows=3,sha256=hashlib.sha256(raw).hexdigest()))
 
+    def test_matching_but_unproducible_module_titles_do_not_qualify_a_redirect_map(self):
+        from module_source_audit import ModuleRedirects
+        from page_index_audit import selected_index_census
+        from verify_wikimedia import select_pages
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); index=root/'page-index.tsv'; path=root/'module-redirects.tsv'
+            for field in (2,3,6,7,8):
+                row=b'0\t0\tModul:A\tModul:B\t6188\t17210\tT\tU\twikitext\t828\t1\t0'.split(b'\t')
+                row[field]+=b'\rX'
+                index.write_bytes(b'\t'.join(row)+b'\n')
+                path.write_bytes(b'M\t'+row[2]+b'\t'+row[3]+b'\n')
+                with self.subTest(field=field):
+                    with self.assertRaisesRegex(ValueError,'Carriage return in index'):
+                        selected_index_census(index,module_redirects=ModuleRedirects(path,file_binding(path)))
+                    with self.assertRaisesRegex(ValueError,'Carriage return in index'):
+                        select_pages(index,0,0,[])
+
     def test_module_redirects_escape_literal_backslashes_and_do_not_follow_targets(self):
         from module_source_audit import ModuleRedirects
         from page_index_audit import selected_index_census

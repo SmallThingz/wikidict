@@ -42,6 +42,10 @@ def split_index_row(raw, ordinal):
     # compiled lookup keys are NUL-terminated. Check before sampling any rows.
     if b'\0' in raw:
         raise ValueError(f'NUL in index text at ordinal {ordinal}')
+    # The extractor forbids CR in every title, redirect and revision metadata
+    # field. Matching corrupt operands are not evidence of compiler output.
+    if b'\r' in raw:
+        raise ValueError(f'Carriage return in index at ordinal {ordinal}')
     if not raw.isascii():
         try:
             raw.decode('utf-8')
