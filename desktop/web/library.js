@@ -1,4 +1,5 @@
 import {aliasTargetIndexKey,decode,decodeAlias} from './blob.js';
+import {legacyFragmentRank} from './heading-addresses.js';
 import {sha256} from '@noble/hashes/sha2.js';
 
 // Edition provenance is external to DAL1. Unnamed imports remain independent.
@@ -189,13 +190,16 @@ export async function exactWithFragment(views, args, read) {
     if (ownsHeading(value) || value.inline_destinations?.some(destination => destination.id === args.fragment)) return true;
     return Object.values(value).some(ownsDestination);
   }
-  const ownsEntry = entry => ownsDestination(entry.sections) || ownsDestination(entry.references);
-  if (ownsEntry(await read(first))) return first;
+  const rank = (entry, needBody) => {
+    if (entry.sections.some(ownsHeading)) return 2;
+    return legacyFragmentRank(entry,matchesId) || Number(needBody && (ownsDestination(entry.sections) || ownsDestination(entry.references)));
+  };
+  if (rank(await read(first), true)) return first;
   let bodyOwner;
   for (let hit = second; hit; hit = matches.next().value) {
-    const entry = await read(hit);
-    if (entry.sections.some(ownsHeading)) return hit;
-    if (!bodyOwner && ownsEntry(entry)) bodyOwner = hit;
+    const priority = rank(await read(hit), !bodyOwner);
+    if (priority === 2) return hit;
+    if (!bodyOwner && priority) bodyOwner = hit;
   }
   return bodyOwner ?? first;
 }

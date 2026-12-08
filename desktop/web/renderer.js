@@ -54,6 +54,8 @@ import {validateColumnBreakInside,validateSourceAnchor,validateSourceAnchorDesti
 import {validateInlineDestinationList,validateInlineDestinationEntry} from './validate.js';
 import {validateResponsiveCaptionTable,validateCellBoxHeight,validateTablePrincipalViewport} from './validate.js';
 import {containerDisclosureItems,installContainerDisclosure} from './container-disclosure.js';
+import {isPoem,poemTokens,legacyDestinations,sectionHeadingCompanion,visibleBlock,sectionIsRendered} from './heading-addresses.js';
+export {sectionHeadingCompanion} from './heading-addresses.js';
 import {previewBlocks,inlineText} from './preview.js';
 import {figureImageSize,audioControlView,videoControlView} from './media.js';
 import {validateVideoContent,validateVideoEntry} from './video-content.js';
@@ -62,8 +64,6 @@ let explanationSequence = 0;
 // Data-only destinations refer to existing text nodes; they add no DOM box or focus target.
 const inlineDestinationOwners=new WeakMap();
 const fallbackOwners=new WeakMap();
-const poemTokens = span => (span.classes || '').split(/[ \t\r\n\v\f]+/).filter(Boolean);
-const isPoem = span => poemTokens(span).includes('wikidict-poem');
 function poemMetadata(span) {
   const tokens = poemTokens(span);
   if (!tokens.includes('wikidict-poem')) return {indent:0,direction:''};
@@ -691,27 +691,6 @@ function destination(el, value, legacy = '') {
       el.prepend(alias);
     }
   }
-}
-function legacyDestinations(entry) {
-  const candidates = [], counts = new Map();
-  // Only these older bodies predate stored section addresses. An empty ID
-  // on an anchored record (including the separate DPRP font family) is data.
-  const version = entry.presentation_version;
-  if (version !== undefined && version !== 'DPR2' && version !== 'DPR3' && version !== 'DPR4') return new Map();
-  const add = (value, label) => {
-    if (value.anchor || value.anchor_fallback) return;
-    const id = label.replaceAll(' ','_');
-    if (id) { candidates.push([value,id]); counts.set(id,(counts.get(id)||0)+1); }
-  };
-  for (const section of entry.sections) {
-    add(section,section.title);
-    const companion = sectionHeadingCompanion(section);
-    for (const block of section.blocks.slice(companion?1:0)) if (block.kind === 'heading') {
-      const label = inlineText(block.spans||[],'\n').trim();
-      add(block,label);
-    }
-  }
-  return new Map(candidates.filter(([,id]) => counts.get(id) === 1));
 }
 // Typed rich content extends the existing renderer; no source markup is interpreted.
 const richListKinds=new Set(['list_item','definition','example','quotation','term','list_detail','indent']);
@@ -1375,9 +1354,6 @@ function tableView(value,onLink,explanations,depth=1,inheritedBackground=null){
   }
   return value.principal_viewport?principalTableView(table,value):value.caption_viewport?responsiveCaptionView(table,value):table;
 }
-function visibleBlock(block,sourceAnchors){
-  return block.kind!=='blank'&&(((sourceAnchors||block.kind==='heading')&&(block.anchor||block.anchor_fallback))||block.description_body||block.container||block.figure||block.flow!=null||block.style||block.table||block.kind==='rule'||block.spans?.some(s=>s.inputbox_create||s.image||s.ruby!=null||s.audio_control!=null||s.inline_action_group||s.inline_box_group||s.clipped_absolute||s.text?.trim()||s.trail?.trim())||block.spans?.some(isPoem));
-}
 function appendBlocks(parent,values,render,sourceAnchors){
   const created=[];
   let lists=[];
@@ -1740,33 +1716,6 @@ function applyWrappedHeading(summary,style){
   title.append(label);
 }
 
-export function sectionHeadingCompanion(section){
-  const first=section.blocks?.[0];
-  if(!section.title||!first||first.kind!=='heading'||first.level!==section.level)return null;
-  if(first.text_align!=null)return null;
-  if(section.heading_content_destination)return first;
-  if(first.inline_destinations?.length)return first; // Already validated exact untrimmed title/run ownership.
-  // A companion moves into the disclosure summary. Don't discard a separately
-  // addressed heading, and don't paint two targets for the very same heading.
-  if((first.anchor && first.anchor!==section.anchor) ||
-     (first.anchor_fallback && first.anchor_fallback!==section.anchor_fallback))return null;
-  const mirrored=section.anchor && first.anchor===section.anchor &&
-    (first.anchor_fallback||'')===(section.anchor_fallback||'') && !first.style &&
-    first.spans?.every(span=>span.kind==='text'&&!span.target);
-  let navigable=false,explained=false,styledText=false,visual=false,label='';
-  for(const span of first.spans||[]){
-    if(span.kind==='line_break'&&span.trail)return null;
-    visual=visual||span.image!=null||span.inline_box_group!=null;
-    explained=explained||!!span.explanation;
-    navigable=navigable||(['link','external_link'].includes(span.kind)&&!!(span.target||(span.kind==='link'&&span.target_fragment))&&!!inlineText([span]));
-    const styled=['bold','italic','code','small','superscript','subscript','strike','underline'].some(flag=>span[flag])||
-      (span.font_scale_basis==='normal_body'||(span.font_scale!=null&&span.font_scale!==1))||span.foreground!=null||span.background!=null||!!span.classes||!!span.language||!!span.direction||(span.role??'normal')!=='normal';
-    styledText=styledText||(span.kind==='text'&&!!span.text&&!span.target&&styled);
-    label+=inlineText([span],'\n');
-  }
-  const trimmed=label.replace(/^[ \t\r\n\u00a0]+|[ \t\r\n\u00a0]+$/g,'');
-  return (mirrored||navigable||explained||styledText||visual||first.depth>0)&&trimmed===section.title?first:null;
-}
 // The presentation model can identify an owned etymology but has no general
 // pronunciation-section tag. Match observed localized headings as whole labels.
 // Older compiled entries may have the original heading but no lexeme pointing to it.
@@ -1886,7 +1835,7 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
     el.classList.toggle('meaning',meaning);destination(el,section,legacy.get(section)||'');
     const body=companion?section.blocks.slice(1):section.blocks;
     appendBlocks(el,body,block=>blockView(block,followLink,explanations,legacy.get(block)||''),sourceAnchors);
-    if(section.blocks.some(block=>visibleBlock(block,sourceAnchors))||companion||section.anchor||section.anchor_fallback)root.append(el);
+    if(sectionIsRendered(section,companion,sourceAnchors))root.append(el);
   }
   if (entry.references?.length) {
     const section=fold('References',!settings.collapseOtherSections);
