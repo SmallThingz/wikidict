@@ -130,8 +130,9 @@ def check_unreviewed(root, coverage, identity):
             all('reviewed_nonlexical_rows' not in row for row in coverage.get('namespaces', [])), 'Unexpected reviewed coverage')
 
 
-def check_coverage(root, identity):
-    _, coverage = read(Path(root) / 'namespace-coverage.json')
+def check_coverage(root, identity, *, coverage=None):
+    if coverage is None:
+        _, coverage = read(Path(root) / 'namespace-coverage.json')
     expected = identity.get('reviewed_nonlexical_sha256') if identity else None
     if expected is None:
         check_unreviewed(root, coverage, identity)

@@ -79,7 +79,7 @@ class ReviewedNonlexicalTests(unittest.TestCase):
         self.assertEqual(excluded, value['rows'])
         # Publication and reuse both pass these authenticated rows to the
         # normal staging report reader. A failed check commits no counters.
-        from build_wiktionaries import validate_fallback_report
+        from build_wiktionaries import validate_fallback_report, verify_publication_dispositions
         fallback = self.root/'fallback-pages.jsonl'
         namespaces, reasons = {1:2}, {'old':1}
         def read_fallback(title):
@@ -90,6 +90,15 @@ class ReviewedNonlexicalTests(unittest.TestCase):
         self.assertEqual((namespaces,reasons),({1:2},{'old':1}))
         self.assertEqual(read_fallback('home'),1)
         self.assertEqual((namespaces,reasons),({0:1},{'notice':1}))
+        coverage['namespaces'][0].update(name='',input_rows=2,dispatched_rows=1,fallback_pages=1)
+        path.write_text(json.dumps(coverage))
+        # Verify the same combined entry point used for fresh and reused
+        # publications; the distinct page balances the original two inputs.
+        pages, reasons, totals = verify_publication_dispositions(self.root,fallback,identity,2,None,None)
+        self.assertEqual((pages,reasons,totals['reviewed_nonlexical_rows']),(1,{'notice':1},1))
+        fallback.write_text(json.dumps(dict(namespace=0,title='Home',reasons=['notice']))+'\n')
+        with self.assertRaisesRegex(ValueError,'Reviewed exclusion also appears in fallback'):
+            verify_publication_dispositions(self.root,fallback,identity,2,None,None)
         coverage['reviewed_nonlexical_page_ids'] = [8]
         path.write_text(json.dumps(coverage))
         with self.assertRaisesRegex(ValueError, 'coverage identity'):

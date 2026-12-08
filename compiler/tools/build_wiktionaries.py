@@ -10938,12 +10938,27 @@ def _verified_publication_inventories(staging, verified_compressed, *, allow_raw
     return expected, checked, actual
 
 
+def read_namespace_coverage(root):
+    try:
+        return read_small_json(root / 'namespace-coverage.json', MAX_NAMESPACE_COVERAGE_BYTES)
+    except (OSError, ValueError) as error:
+        raise ValueError('Missing or invalid namespace coverage') from error
+
+
 def validate_namespace_coverage(root, expected_rows, namespace_snapshot=None, fallback_counts=None, site_info_snapshot=None):
     if type(expected_rows) is not int or expected_rows<0:raise ValueError('Missing expected namespace row count')
-    path=root/'namespace-coverage.json'
-    try:report=read_small_json(path,MAX_NAMESPACE_COVERAGE_BYTES)
-    except (OSError,ValueError,json.JSONDecodeError) as error:raise ValueError('Missing or invalid namespace coverage') from error
-    return validate_namespace_coverage_record(report, expected_rows, namespace_snapshot, fallback_counts, site_info_snapshot)
+    return validate_namespace_coverage_record(read_namespace_coverage(root), expected_rows, namespace_snapshot, fallback_counts, site_info_snapshot)
+
+
+def verify_publication_dispositions(root, fallback_path, identity, pages, namespace_snapshot, site_info_snapshot):
+    # Both the reviewed page list and per-namespace fallback totals must be
+    # compared against one bounded read of the same namespace report.
+    report = read_namespace_coverage(root)
+    excluded = nonlexical.check_coverage(root, identity, coverage=report)
+    counts, reasons = {}, {}
+    fallback_pages = validate_fallback_report(fallback_path, counts, reasons, excluded=excluded)
+    totals = validate_namespace_coverage_record(report, pages, namespace_snapshot, counts, site_info_snapshot)
+    return fallback_pages, reasons, totals
 
 
 def validate_namespace_coverage_record(report, expected_rows, namespace_snapshot=None, fallback_counts=None, site_info_snapshot=None):
@@ -11035,11 +11050,8 @@ def _publish_verified_staging(staging, target, edition, date, compression_worker
     # report records. Plain staging keeps the original validation order.
     fallback_path = fallback_gzip if not fallback_raw.exists() and fallback_gzip.is_file() else fallback_raw
     authenticated = checked_inventory() if fallback_path == fallback_gzip else None
-    fallback_counts = {}
-    fallback_reasons = {}
-    excluded = nonlexical.check_coverage(staging,build_identity)
-    fallback_pages = validate_fallback_report(fallback_path, fallback_counts, fallback_reasons, excluded=excluded)
-    namespace_totals=validate_namespace_coverage(staging,coverage['pages_seen'],namespace_snapshot,fallback_counts,site_info_snapshot)
+    fallback_pages, fallback_reasons, namespace_totals = verify_publication_dispositions(
+        staging, fallback_path, build_identity, coverage['pages_seen'], namespace_snapshot, site_info_snapshot)
     if namespace_snapshot is not None and namespace_totals['fallback_pages']!=fallback_pages:raise ValueError('Namespace fallback totals differ from fallback report')
     sealed,checked_compressed=authenticated if authenticated is not None else checked_inventory()
     if _staged_input_guard is not None:_staged_input_guard()
@@ -11258,14 +11270,11 @@ def _build_locked(items, downloads, output, zig, compression_workers=None, expan
         coverage=validate_page_coverage(target,require_total=True)
         if type(metadata.get('input_pages')) is not int or metadata['input_pages']!=coverage['pages_seen']:
             raise ValueError('Existing output page total differs from coverage')
-        fallback_counts = {}
-        fallback_reasons = {}
         fallback_name,fallback_decoded=published_fallback_report(metadata)
         if fallback_decoded is not None:
             require_decoded_fallback_report(target/fallback_name, fallback_decoded)
-        excluded = nonlexical.check_coverage(target,build_identity)
-        fallback_pages=validate_fallback_report(target/fallback_name, fallback_counts, fallback_reasons, excluded=excluded)
-        namespace_totals=validate_namespace_coverage(target,metadata['input_pages'],namespace,fallback_counts,auxiliary_snapshots.get('site-info'))
+        fallback_pages, fallback_reasons, namespace_totals = verify_publication_dispositions(
+            target, target/fallback_name, build_identity, metadata['input_pages'], namespace, auxiliary_snapshots.get('site-info'))
         if (type(metadata.get('fallback_pages')) is not int or metadata['fallback_pages']!=fallback_pages or
                 namespace_totals['fallback_pages']!=fallback_pages or
                 metadata.get('namespace_coverage_totals')!=namespace_totals):
