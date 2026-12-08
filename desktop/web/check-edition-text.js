@@ -144,8 +144,10 @@ function checkDefinitionOwners(entry, main, problems) {
   for (const section of entry.sections || []) {
     if (!section.anchor) continue;
     const expected = new Map(), order = [];
-    let simple = true;
+    let simple = true, flatCount = 0;
     for (const block of section.blocks) {
+      if (block.kind === 'definition' && flatCount !== null)
+        flatCount = (block.list_path ?? block.path) === '#' ? flatCount + 1 : null;
       const text = literalSense(block);
       if (!text) {
         if (block.kind === 'definition') simple = false;
@@ -156,15 +158,16 @@ function checkDefinitionOwners(entry, main, problems) {
       if (!owners.has(text)) owners.set(text,section.anchor);
       else if (owners.get(text) !== section.anchor) shared.add(text);
     }
-    if (expected.size) needed.push([section.anchor,expected,simple && order.length > 1 ? order : null]);
+    if (expected.size || flatCount) needed.push([section.anchor,expected,simple && order.length > 1 ? order : null,flatCount]);
   }
-  for (const [id,expected,order] of needed) {
+  for (const [id,expected,order,flatCount] of needed) {
     const fold = main.ownerDocument.getElementById(id), visible = new Map();
-    let seenCount = 0, firstDifference;
+    let seenCount = 0, drawnBodies = 0, firstDifference;
     if (main.contains(fold) && fold.tagName === 'DETAILS') for (const body of fold.querySelectorAll(':scope > .compiled-sense-list > li > .definition > .body')) {
       if (body.closest('details') !== fold || !body.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) continue;
       const text = normalizeVisibleText(body.innerText);
-      if (!expected.has(text)) continue;
+      const recognized = expected.has(text);
+      if (!text || (!recognized && flatCount === null)) continue;
       // innerText can retain a zero-size run alongside a visible word.
       // Only count a matching body when its text actually occupies space.
       const walk = main.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT);
@@ -174,13 +177,26 @@ function checkDefinitionOwners(entry, main, problems) {
         const parent = node.parentElement;
         if (!parent.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) || parseFloat(getComputedStyle(parent).fontSize) === 0) continue;
         range.selectNodeContents(node);
-        if ([...range.getClientRects()].some(r => r.width && r.height)) drawn += node.data;
+        if ([...range.getClientRects()].some(r => r.width && r.height)) {
+          drawn += node.data;
+          if (!recognized && node.data.trim()) break; // one drawn word suffices to count the row
+        }
       }
-      if (normalizeVisibleText(drawn) !== text) continue;
+      if (!drawn.trim()) continue;
+      ++drawnBodies;
+      if (!recognized || normalizeVisibleText(drawn) !== text) continue;
       visible.set(text,(visible.get(text) ?? 0)+1);
       if (order && seenCount < order.length && text !== order[seenCount] && !firstDifference)
         firstDifference = {section:id,ordinal:seenCount+1,expected:order[seenCount].slice(0,120),visible:text.slice(0,120)};
       ++seenCount;
+    }
+    // Mixed formatting (including a source error) can rule out literal text
+    // comparison without licensing more visible meanings than were encoded.
+    // Nested list paths have a different parent and are not a flat count oracle.
+    if (flatCount !== null && drawnBodies > flatCount) {
+      problems.surplusSectionSenses = (problems.surplusSectionSenses ?? 0) + drawnBodies - flatCount;
+      const examples = problems.surplusDefinitionExamples ??= [];
+      if (examples.length < 4) examples.push({section:id,expected:flatCount,visible:drawnBodies});
     }
     let allPresent = true;
     for (const [text,count] of expected) {
