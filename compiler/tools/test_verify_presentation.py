@@ -3608,6 +3608,59 @@ class RedirectAuditTests(unittest.TestCase):
 
 
 class ResumeAuditTests(unittest.TestCase):
+    def test_direct_body_destinations_bind_literal_ids_to_retained_serbian_owners(self):
+        # Reader-shaped test projection, not a new native run or whole edition.
+        data = Path(__file__).resolve().parents[2]/'desktop/web/testdata/sr-america/oracle.json'
+        self.assertEqual(hashlib.sha256(data.read_bytes()).hexdigest(),
+                         '3e9c48824d398b177a3ba037f32a4ce4b10f20ed6e6eeae0d207bd33063c1a8a')
+        oracle = json.loads(data.read_bytes())
+        owner = 'Енглески'
+        with Fixture() as f:
+            entry = f.entry(oracle['title'], 'body', language=owner)
+            sections = entry['sections'] = [dict(title='',blocks=[]) for _ in range(11)]
+            sections[5]['title'], sections[10]['title'] = 'Властита именица', 'Translations'
+            def text(value):
+                return dict(kind='text', text=value)
+            for anchor, ref in oracle['owners'].items():
+                _, sec, _, ordinal = ref['path']
+                blocks = sections[sec]['blocks']
+                while len(blocks) <= ordinal:
+                    blocks.append(dict(kind='paragraph', spans=[]))
+                name = ref['outgoing'].split('#')[0]
+                link = dict(kind='link', text=name, target=ref['outgoing'])
+                if ref['kind'] == 'definition':
+                    spans = [text('The ' if ordinal == 1 else ' The '), link, text('.')]
+                    blocks[ordinal].update(list_path='#', number='1' if ordinal == 1 else '4')
+                else:
+                    spans = [text(name+' '), text('— '), text('see'), text(' '), link]
+                blocks[ordinal].update(kind=ref['kind'], anchor=anchor, spans=spans)
+            f.language(owner, [entry, f.entry('B','later',language=owner)])
+            f.page_size = 1
+            offsets = []
+            def query(cmd, *args):
+                if cmd == 'search':
+                    offsets.append(int(args[args.index('--offset')+1]))
+                    if offsets == [0,1]:
+                        raise RuntimeError('interrupt after addressed blocks')
+                return f.query(cmd,*args)
+            with ExitStack() as stack:
+                cp = audit.AuditCheckpoint(stack,f.root/'body.db',{'test':'direct-body-addresses'})
+                with self.assertRaisesRegex(RuntimeError,'interrupt after addressed blocks'):
+                    audit.scan(f.root,query,checkpoint=cp,checkpoint_guard=lambda:None)
+            with ExitStack() as stack:
+                cp = audit.AuditCheckpoint(stack,f.root/'body.db',{'test':'direct-body-addresses'})
+                result = audit.scan(f.root,query,checkpoint=cp,checkpoint_guard=lambda:None)
+            self.assertEqual(offsets, [0,1,1])
+            self.assertEqual(result['direct_body_destinations'],dict(count=4,
+                sha256='02226c324bd947095e17da16f14e90e8d44ffcbb735eee3b404f50e92a1c348b'))
+            a,b = sections[10]['blocks']
+            a['anchor'],b['anchor'] = b['anchor'],a['anchor']
+            changed = audit.scan(f.root,f.query)
+            self.assertEqual(changed['direct_definition_runs'],result['direct_definition_runs'])
+            self.assertEqual(changed['section_destinations_sha256'],result['section_destinations_sha256'])
+            self.assertEqual(changed['direct_body_destinations']['count'],4)
+            self.assertNotEqual(changed['direct_body_destinations'],result['direct_body_destinations'])
+
     def test_sense_owners_survive_resume_and_distinguish_misplaced_quotations(self):
         data = Path(__file__).resolve().parents[1]/'src/encoder/testdata/fr-reader13-organization'
         raw = (data/'desaparecido-es.json').read_bytes()
