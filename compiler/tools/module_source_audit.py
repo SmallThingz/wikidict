@@ -77,6 +77,46 @@ def require_module_files_unchanged(bindings):
         raise ValueError(f'Selected module source changed during verification: {path}')
 
 
+class ModuleRedirects:
+    """Join the compiler's M records to literal redirect edges in namespace 828."""
+    def __init__(self, path, binding):
+        self.path, self.binding = path, binding
+        self.pending = {}
+        self.max_line = 0
+
+    def add(self, title, target):
+        # The page index forbids tabs and line breaks in these fields.
+        # The extractor's sidecar escapes literal backslashes; the index does not.
+        source = title.replace(b'\\', b'\\\\')
+        target = target.replace(b'\\', b'\\\\')
+        if source in self.pending:
+            raise ValueError(f'Ambiguous module redirect in page index: {title!r}')
+        self.pending[source] = target
+        self.max_line = max(self.max_line, 4 + len(source) + len(target))  # M, two tabs, LF
+
+    def finish(self):
+        count = len(self.pending)
+        if self.binding is None:
+            if count:
+                raise ValueError('Missing module redirects selected by page index')
+            return dict(matched_rows=0, sha256=None)
+        checksum = hashlib.sha256()
+        with os.fdopen(os.open(self.path, os.O_RDONLY | os.O_NONBLOCK), 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            if [info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns] != self.binding[-1]:
+                raise ValueError('Selected module redirects changed before comparison')
+            for _ in range(count):
+                line = stream.readline(self.max_line + 1)
+                fields = line.removesuffix(b'\n').split(b'\t')
+                if (len(line) > self.max_line or len(fields) != 3 or fields[0] != b'M' or
+                        self.pending.pop(fields[1], None) != fields[2]):
+                    raise ValueError('Selected module redirect differs from page index')
+                checksum.update(line)
+            if stream.read(1):
+                raise ValueError('Unexpected extra module redirect')
+        return dict(matched_rows=count, sha256=checksum.hexdigest())
+
+
 def match_indexed_module(pending, page_id, revision, title):
     item = pending.pop(page_id, None)
     if item is None or (revision, title) != item[:2]:
