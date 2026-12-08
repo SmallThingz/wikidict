@@ -1889,7 +1889,7 @@ class RedirectAuditTests(unittest.TestCase):
         reviews = json.loads(publication.REVIEWED_SOURCE_PAGE_COUNTS.read_bytes())
         review = reviews['e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0']
         all_records = publication.reviewed_language_records(review)
-        self.assertEqual(sum(map(len, all_records.values())),148)
+        self.assertEqual(sum(map(len, all_records.values())),155)
         self.assertEqual(all_records['Welsh']['dŵr'], ('cy',2938,13010))
         self.assertIsNone(publication.reviewed_language_records(None))
         with Fixture() as f, tempfile.TemporaryDirectory() as tmp:
@@ -1920,8 +1920,27 @@ class RedirectAuditTests(unittest.TestCase):
         with Fixture() as empty:
             result = audit.scan(empty.root,empty.query,reviewed_records=all_records)
             report = result['reviewed_language_records']
-            self.assertEqual((result['status'],report['expected'],report['matched']),('failed',148,0))
+            self.assertEqual((result['status'],report['expected'],report['matched']),('failed',155,0))
             self.assertEqual({r['reason'] for r in report['missing']},{'missing-heading'})
+
+    def test_manx_zaza_source_owners_are_not_satisfied_by_the_dimli_view(self):
+        publication = audit.edition_publication
+        pin = 'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0'
+        review = json.loads(publication.REVIEWED_SOURCE_PAGE_COUNTS.read_bytes())[pin]
+        records = publication.reviewed_language_records(review)
+        expected = records.get('Zaza', {})
+        self.assertEqual(len(expected), 7)
+        self.assertEqual(expected['awe'], ('zza', 3695, 14003))
+        self.assertEqual(expected['kutık'], ('zza', 3701, 14011))
+        # Supplied native responses reproduce the sealed member owner. A direct
+        # search result with exactly the right title cannot repair its language.
+        with Fixture() as f:
+            f.language('Dimli', [dict(f.entry(t, 'body', language='Dimli'), language_code='diq') for t in expected])
+            result = audit.scan(f.root, f.query, reviewed_records={'Zaza':expected})
+            coverage = result['reviewed_language_records']
+            self.assertEqual((result['status'], coverage['expected'], coverage['matched']), ('failed', 7, 0))
+            self.assertEqual({(m['title'], m['reason']) for m in coverage['missing']},
+                             {(t, 'missing-heading') for t in expected})
 
     def test_direct_language_witness_after_alias_survives_a_checkpoint(self):
         with Fixture() as f, tempfile.TemporaryDirectory() as temp:

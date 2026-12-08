@@ -117,7 +117,6 @@ def reviewed_language_records(review):
     if not review or 'language_cases' not in review:
         return None
 
-    cases = json.loads(read_reviewed_input(review, 'language_cases'))
     pages = {}
     for line in read_reviewed_input(review, 'page_index').decode('utf-8').split('\n'):
         if line:
@@ -125,19 +124,28 @@ def reviewed_language_records(review):
             if row[9] == '0' and row[10] == '1' and not row[3]:
                 pages[row[2]] = row
     records = {}
-    for case in cases:
-        title = case['title']
-        page = pages[title]
-        if len(case['raw'].encode()) != int(page[13]):
-            raise ValueError(f'Source page differs: {title}')
-        lines = set(case['raw'].split('\n'))
-        for owner in case['records']:
-            heading, code = owner['key'], owner['code']
-            if not code:
-                continue
-            if '{{=' + code + '=}}' not in lines:
-                raise ValueError(f'Missing reviewed source heading: {title}')
-            records.setdefault(heading, {})[title] = (code, int(page[4]), int(page[5]))
+    # Some compiler cases share one reviewed owner across all their pages.
+    # Keep their original source files intact and still require each literal declaration.
+    groups = [review]
+    if 'single_owner_cases' in review:
+        groups.append(review['single_owner_cases'])
+    for group in groups:
+        for case in json.loads(read_reviewed_input(group, 'language_cases')):
+            title = case['title']
+            page = pages[title]
+            if len(case['raw'].encode()) != int(page[13]):
+                raise ValueError(f'Source page differs: {title}')
+            lines = set(case['raw'].split('\n'))
+            owners = [(group['heading'], group['code'])] if group is not review else [(o['key'], o['code']) for o in case['records']]
+            for heading, code in owners:
+                if not code:
+                    continue
+                if '{{=' + code + '=}}' not in lines:
+                    raise ValueError(f'Missing reviewed source heading: {title}')
+                titles = records.setdefault(heading, {})
+                if title in titles:
+                    raise ValueError(f'Duplicate reviewed record: {heading}:{title}')
+                titles[title] = (code, int(page[4]), int(page[5]))
     return records
 
 

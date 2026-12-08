@@ -31,27 +31,33 @@ export async function verifyFallbackSources(review, pending) {
 }
 
 // The verified discovery digest includes the edition and date in every row.
-export async function reviewedLanguageRecords(edition, sourceHash) {
+export async function reviewedLanguageRecords(edition, sourceHash, {includeSingleOwner=true}={}) {
   if (edition !== review.edition || sourceHash !== sourceInventory) return null;
-  const [cases, index] = await Promise.all([
-    reviewedInput(review.language_cases, review.language_cases_sha256),
-    reviewedInput(review.page_index, review.page_index_sha256),
-  ]);
+  const groups = [review];
+  if (includeSingleOwner && review.single_owner_cases) groups.push(review.single_owner_cases);
+  const index = await reviewedInput(review.page_index, review.page_index_sha256);
   const pages = new Map();
   for (const line of index.trimEnd().split('\n')) {
     const row = line.split('\t');
     if (row[9] === '0' && row[10] === '1' && !row[3]) pages.set(row[2], row);
   }
   const records = [];
-  for (const {title, raw, records: owners} of JSON.parse(cases)) {
-    const page = pages.get(title);
-    assert.ok(page && Number(page[13]) === Buffer.byteLength(raw), 'Source page differs: ' + title);
-    const lines = new Set(raw.split('\n'));
-    for (const {key: heading, code} of owners) {
-      // No source language assertion is available for the unclassified record.
-      if (!code) continue;
-      assert.ok(lines.has('{{=' + code + '=}}'), 'Missing reviewed source heading: ' + title);
-      records.push({title, heading, code, pageId:Number(page[4]), revisionId:Number(page[5])});
+  const seen = new Set();
+  for (const group of groups) {
+    const cases = JSON.parse(await reviewedInput(group.language_cases, group.language_cases_sha256));
+    for (const {title, raw, records: owners} of cases) {
+      const page = pages.get(title);
+      assert.ok(page && Number(page[13]) === Buffer.byteLength(raw), 'Source page differs: ' + title);
+      const lines = new Set(raw.split('\n'));
+      for (const {key: heading, code} of group === review ? owners : [{key:group.heading, code:group.code}]) {
+        // No source language assertion is available for the unclassified record.
+        if (!code) continue;
+        assert.ok(lines.has('{{=' + code + '=}}'), 'Missing reviewed source heading: ' + title);
+        const key = JSON.stringify([heading,title]);
+        assert.ok(!seen.has(key), 'Duplicate reviewed record: ' + key);
+        seen.add(key);
+        records.push({title, heading, code, pageId:Number(page[4]), revisionId:Number(page[5])});
+      }
     }
   }
   return records;
@@ -82,6 +88,7 @@ export function reviewedRecordCoverage(records, members, enumerated) {
     else if (member.code !== record.code) missing.push({...record, reason:'language-code', observedCode:member.code});
   }
   const result = {casesSha256:review.language_cases_sha256, pageIndexSha256:review.page_index_sha256, expected:records.length, matched:records.length - missing.length};
+  if (review.single_owner_cases) result.singleOwnerCases = review.single_owner_cases;
   if (!enumerated) return {...result, status:'incomplete-index'};
   return {...result, status:missing.length ? 'missing' : 'matched', missing};
 }
