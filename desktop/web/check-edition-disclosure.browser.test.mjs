@@ -4671,3 +4671,46 @@ test('a source-bound Greek lookup distinguishes one authored link from three sep
   });
   await assert.rejects(verifySourceLookup(page,entry,witnesses[1]),/keyboard destination/);
 });
+
+test('plain mirrored Greek section headings expose one source fragment and keep independent destinations',async t=>{
+  const bytes=await readFile(new URL('../../compiler/src/encoder/testdata/el-remaining-organization/diafanis/reader.json',import.meta.url));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),'db51c76cfa323165c1c2d9fbbb04ef793803d737a7a67432f0f27572875853b8');
+  const [entry]=JSON.parse(bytes).entries;
+  const capture=JSON.parse(await readFile(new URL('../../compiler/tools/testdata/el-relation-style-conjunction/candidate-source.json',import.meta.url)));
+  const row=capture.pages.find(p=>p.page_id===59754 && p.revision_id===7300972);
+  assert.equal(createHash('sha256').update(row.response).digest('hex'),'a89df12deaf0fee417682674fac9e8c2c033c947fd92cd531663ebca16744735');
+  const page=await readerPage(t),cases=['Άλλες μορφές','Αντώνυμα','Συγγενικά','Σύνθετα'];
+  const ref=await page.evaluate(({html,cases})=>{
+    const doc=new DOMParser().parseFromString(html,'text/html');
+    return cases.map(title=>{
+      const ids=Array.from(doc.querySelectorAll('h4[id]')).filter(h=>h.id===title.replaceAll(' ','_'));
+      return ids.map(h=>[h.id,h.textContent.trim(),h.querySelector('[title]')?.getAttribute('title')??null]);
+    });
+  },{html:JSON.parse(row.response).parse.text,cases});
+  const mount=async change=>page.evaluate(async({entry,change})=>{
+    const {renderEntry,revealFragment}=await import('/renderer.js');
+    const main=document.querySelector('main'),s=entry.sections.find(s=>s.title==='Άλλες μορφές');
+    if(change==='distinct')s.blocks[0].anchor='independent';
+    if(change==='later')s.blocks.push(structuredClone(s.blocks[0]));
+    main.replaceChildren(renderEntry(entry,()=>{}, {collapseOtherSections:true}));
+    window.reveal=id=>revealFragment(main,id);
+  },{entry,change});
+  await mount(null);
+  for(const [i,title] of cases.entries()) {
+    const s=entry.sections.find(s=>s.title===title),first=s.blocks[0];
+    assert.deepEqual(ref[i],[[s.anchor,title,first.spans[0].tooltip??null]]);
+    for(const id of [s.anchor,s.anchor_fallback]){
+      const addressed=page.locator('[id="'+id+'"]');
+      assert.equal(await addressed.count(),1,'one destination for '+id);
+      assert.ok(await page.evaluate(id=>window.reveal(id),id));
+      assert.ok(await addressed.evaluate(el=>el.closest('details').open && el===document.activeElement));
+    }
+    const h=page.locator('details[id="'+s.anchor+'"] summary').getByRole('heading',{name:title,level:4,exact:true});
+    assert.ok(await h.isVisible());
+    if(first.spans[0].tooltip)assert.equal(await h.locator('[title]').getAttribute('title'),first.spans[0].tooltip);
+  }
+  await mount('distinct');
+  assert.ok(await page.evaluate(()=>window.reveal('independent')));
+  await mount('later');
+  assert.equal(await page.evaluate(()=>window.reveal('Άλλες_μορφές')),false,'independent repeated IDs stay ambiguous');
+});

@@ -1740,6 +1740,13 @@ export function sectionHeadingCompanion(section){
   if(first.text_align!=null)return null;
   if(section.heading_content_destination)return first;
   if(first.inline_destinations?.length)return first; // Already validated exact untrimmed title/run ownership.
+  // A companion moves into the disclosure summary. Don't discard a separately
+  // addressed heading, and don't paint two targets for the very same heading.
+  if((first.anchor && first.anchor!==section.anchor) ||
+     (first.anchor_fallback && first.anchor_fallback!==section.anchor_fallback))return null;
+  const mirrored=section.anchor && first.anchor===section.anchor &&
+    (first.anchor_fallback||'')===(section.anchor_fallback||'') && !first.style &&
+    first.spans?.every(span=>span.kind==='text'&&!span.target);
   let navigable=false,explained=false,styledText=false,visual=false,label='';
   for(const span of first.spans||[]){
     if(span.kind==='line_break'&&span.trail)return null;
@@ -1752,7 +1759,7 @@ export function sectionHeadingCompanion(section){
     label+=inlineText([span],'\n');
   }
   const trimmed=label.replace(/^[ \t\r\n\u00a0]+|[ \t\r\n\u00a0]+$/g,'');
-  return (navigable||explained||styledText||visual||first.depth>0)&&trimmed===section.title?first:null;
+  return (mirrored||navigable||explained||styledText||visual||first.depth>0)&&trimmed===section.title?first:null;
 }
 // The presentation model can identify an owned etymology but has no general
 // pronunciation-section tag. Match observed localized headings as whole labels.
