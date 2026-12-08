@@ -3554,3 +3554,59 @@ test('Greek reused notes and Ukrainian numbered groups keep the Reader marker on
     assert.deepEqual(await page.evaluate(()=>window.outbound),[]);
   }
 });
+
+test('a refused Ancient Greek article keeps its identity and a keyboard way back',async t=>{
+  const raw=await readFile(new URL('../../compiler/src/encoder/testdata/el-lekani-synonym/reader.json',import.meta.url));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'b8caa414f8444e0ee84b70aa13fa7fd32fcdda994ca4af9c52c0e42265959e61');
+  const [refused]=JSON.parse(raw).entries;
+  // The retained typed export has columns, but no wire profile. Do not
+  // synthesize a newer header, strip layout, or claim a successful render.
+  assert.equal(refused.presentation_version,undefined);
+  const origin={title:'Origin',kind:'language',language:'Greek',language_code:'el',display_title:[],references:[],media:[],
+    sections:[{title:'Route control',level:2,blocks:[{kind:'paragraph',spans:[{kind:'link',target:refused.title,text:refused.title}]}]}]};
+  const page=await readerPage(t),reads=[];
+  page.setDefaultTimeout(8000);
+  const hit=e=>({title:e.title,language:e.language,kind:'language',dictionary:'control',context:'control'});
+  await page.exposeFunction('routeReader',({type,args})=>{
+    if(type==='state')return {settings:{historyLimit:0,collapseOtherSections:false}};
+    if(type==='list')return [{id:'control',name:'route control',kind:'language',count:2}];
+    if(type==='search')return {hits:[hit(args.query==='Origin'?origin:refused)],hasDictionaries:true};
+    if(type==='exact'&&args.title===refused.title)return hit(refused);
+    assert.equal(type,'read');reads.push(args.title);return args.title==='Origin'?origin:refused;
+  });
+  await page.addInitScript(()=>{window.Worker=class{
+    async postMessage({id,type,args}){
+      try{this.onmessage({data:{id,value:await window.routeReader({type,args})}});}
+      catch(error){this.onmessage({data:{id,error:error.message}});}
+    }
+  };});
+  await page.route('https://reader.test/app',async route=>route.fulfill({contentType:'text/html',
+    body:await readFile(new URL('./index.html',import.meta.url))}));
+  await page.goto('https://reader.test/app');
+  const article=page.getByRole('article',{name:'Dictionary entry'}),edit=page.getByRole('searchbox');
+  async function rejected(){
+    await page.locator('#status.error').waitFor();
+    assert.match(await page.locator('#status').textContent(),/Invalid compiled container/);
+    assert.equal(await article.getByRole('heading',{level:1,name:refused.title,exact:true}).count(),1);
+    assert.equal(await article.locator('.entry-language').textContent(),refused.language);
+    assert.equal(await article.locator('details,.block,.compiled-container').count(),0);
+    assert.equal(await article.getByRole('button',{name:'Bookmark'}).count(),0);
+    assert.equal(await article.evaluate(a=>a===document.activeElement),true);
+  }
+  await page.getByRole('button',{name:'Open '+refused.title,exact:true}).press('Enter');
+  await rejected();
+  const find=article.getByRole('button',{name:'Find a word',exact:true});
+  await find.evaluate(b=>window.retiredFind=b);await find.press('Enter');
+  assert.equal(await edit.evaluate(e=>e===document.activeElement),true);
+  await edit.fill('Origin');await page.getByRole('button',{name:'Open Origin',exact:true}).press('Enter');
+  const link=article.getByRole('link',{name:refused.title,exact:true});
+  await link.press('Enter');await rejected();
+  const back=article.getByRole('button',{name:'Back',exact:true});await back.evaluate(b=>window.retiredBack=b);await back.press('Enter');
+  await link.waitFor();await page.waitForFunction(()=>document.activeElement?.tagName==='A');
+  assert.equal(await link.evaluate(a=>a===document.activeElement),true);
+  assert.equal(await page.locator('#status').textContent(),'');
+  await page.evaluate(()=>{window.retiredBack.click();window.retiredFind.click();});
+  assert.equal(await link.evaluate(a=>a===document.activeElement),true);
+  assert.equal(await edit.count(),0);
+  assert.deepEqual(reads,[refused.title,'Origin',refused.title,'Origin']);
+});
