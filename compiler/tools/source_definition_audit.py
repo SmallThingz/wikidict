@@ -517,6 +517,7 @@ class SourceDefinitions:
         self.xml_page_ids_index_sha256 = None
         self.xml_redirect_edges = None
         self.xml_indexed_revision_rows = None
+        self.xml_other_model_source_rows = 0 if producer_page_ids is not None else None
         self.xml_indexed_model_rows = None
         self.xml_indexed_size_rows = None
         self.xml_indexed_availability_rows = None
@@ -639,6 +640,12 @@ class SourceDefinitions:
                 if (producer_page_ids is None and models is not None or producer_page_ids is not None and
                         (type(models) is not int or not max(sizes, self.matched_revision_sha1_rows) <= models <= n)):
                     raise ValueError('Invalid source checkpoint XML content model comparison')
+                other = checkpoint.get('xml_other_model_source_rows')
+                if (producer_page_ids is None and other is not None or producer_page_ids is not None and
+                        (type(other) is not int or not 0 <= other <= min(models-max(sizes, self.matched_revision_sha1_rows),
+                            sum(self.namespace_rows.values())-expected_rows))):
+                    raise ValueError('Invalid source checkpoint non-wikitext availability comparison')
+                self.xml_other_model_source_rows = other
                 for title, in self.db.execute('SELECT DISTINCT title FROM sense'):
                     self._source_title_buckets[hash(title) % len(self._source_title_buckets)] = 1
                 self._producer_page_ids = None
@@ -708,6 +715,7 @@ class SourceDefinitions:
                 checkpoint.put('xml_indexed_revision_rows', self.xml_indexed_revision_rows)
                 checkpoint.put('xml_indexed_size_rows', self.xml_indexed_size_rows)
                 checkpoint.put('xml_indexed_model_rows', self.xml_indexed_model_rows)
+                checkpoint.put('xml_other_model_source_rows', self.xml_other_model_source_rows)
                 checkpoint.put('xml_indexed_availability_rows', self.xml_indexed_availability_rows)
                 checkpoint.put('source_index', True)
             self.db.commit()
@@ -800,9 +808,9 @@ class SourceDefinitions:
                     raise ValueError('Invalid XML page redirect')
                 self.redirect_rows[ns] = self.redirect_rows.get(ns, 0) + 1
             measured_size = slot = None
-            # Only count unambiguous direct main wikitext. Other models,
-            # secondary slots and older incomplete metadata are not evidence
-            # for either side of a bound.
+            other_slot = False
+            # Never infer main source availability from a secondary slot.
+            # Only standard wikitext can carry the decoded-size proof.
             rev = fields.get('revision')
             # pages-meta-current supplies one revision, not a history. Require
             # its own identity even for suppressed/non-main rows without an index.
@@ -856,8 +864,14 @@ class SourceDefinitions:
                             raise ValueError(f'Stored revision SHA-1 differs in selected XML: {title!r}')
                         self.matched_revision_sha1_rows += 1
                     del payload
-                if standard and (withheld or text.text or size == '0'):
-                    slot = 1 if withheld else 0
+                # For a paired current export the Writer's has_source bit is
+                # model-independent, including CSS, JS and Scribunto inputs.
+                # Do not extend wikitext size/checksum or lexical evidence.
+                if withheld or text.text or size == '0':
+                    if standard:
+                        slot = 1 if withheld else 0
+                    elif content_model is not None and content_model != b'wikitext':
+                        other_slot = True
             if self._producer_page_ids is not None:
                 title = fields.get('title')
                 if title is None or not title.text:
@@ -865,8 +879,10 @@ class SourceDefinitions:
                 target = fields['redirect'].get('title').encode('utf-8') if 'redirect' in fields else None
                 indexed_source = self._producer_page_ids.take(page_id, int(ns), title.text.encode('utf-8'), target, revision=revision_id,
                                                              content_model=content_model, verify_size=complete_export, revision_size=measured_size)
-                if slot is not None and indexed_source != stored:
+                if (slot is not None or other_slot) and indexed_source != stored:
                     raise ValueError(f'XML source availability differs from producer index at page ID {page_id} in namespace {ns}')
+                if other_slot:
+                    self.xml_other_model_source_rows += 1
             if slot is not None:
                 pair = self.source_availability.get(ns)
                 if pair is None:
