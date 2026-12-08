@@ -613,6 +613,10 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
       proof.pages === pageCounts?.fallbackPages?.pages && proof.report_sha256 === pageCounts.fallbackPages.report_sha256,
       'Native XML fallback evidence differs from publication');
     scan.nativeXmlFallbackPages = proof.pages;
+    if (Object.hasOwn(proof,'stored_main_source_pages')) {
+      assert.equal(proof.stored_main_source_pages, proof.pages, 'Native XML stored fallback sources differ from publication');
+      scan.nativeXmlStoredFallbackPages = proof.pages;
+    }
   }
   if (sourceHash !== undefined && Object.hasOwn(report,'reviewed_language_records')) {
     const review = reviewedPageCounts[sourceHash];

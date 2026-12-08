@@ -1728,7 +1728,12 @@ test('Web pairs a native XML fallback check with the exact report bytes, not mer
     await writeFile(path.join(root,'reader.json'),bytes);
     return nativeScan({sha:seal,count:'0',summary:'reader.json',summarySha:sha(bytes)},seal,root,inputs,undefined,pageCounts);
   }
-  assert.equal((await compare(proof)).nativeXmlFallbackPages,1);
+  const membershipOnly=await compare(proof);
+  assert.equal(membershipOnly.nativeXmlFallbackPages,1);
+  assert.equal(membershipOnly.nativeXmlStoredFallbackPages,undefined);
+  assert.equal((await compare({...proof,stored_main_source_pages:1})).nativeXmlStoredFallbackPages,1);
+  for(const invalid of [true,0,2,null])
+    await assert.rejects(compare({...proof,stored_main_source_pages:invalid}),/stored fallback sources differ/);
   assert.equal((await compare(undefined)).nativeXmlFallbackPages,undefined);
   assert.equal((await compare(proof,sha('other inputs'))).nativeComparison,'unbound-native-sources');
   for(const field of [null,{...proof,pages:true},{...proof,pages:0},{...proof,report_sha256:sha('another correctly sized report')}])
