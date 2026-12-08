@@ -394,14 +394,17 @@ def check_indexed_payload(stream, length, fields, label, *, full_read=False):
         decode_extent(stream, length, count, label)
         if size != int(fields[13]):
             raise ValueError(f'Producer decoded revision size differs from {label}')
+    elif full_read:
+        # The selected template store already requires every byte for its digest.
+        # Validate even a legacy row without a decoded-size proof; never materialize its text.
+        decode_extent(stream, length, None, label, needs_decode=declared_escape)
     else:
         # For a literal proof page_fields already matched size to length.
         escaped = False
         for block in read_extent_chunks(stream, length, label):
-            if not escaped and b'&' in block:
+            if b'&' in block:
                 escaped = True
-                if not full_read or not declared_escape:
-                    break
+                break
         if escaped != declared_escape:
             raise ValueError(f'Producer XML decode flag differs from {label}')
     return declared_escape

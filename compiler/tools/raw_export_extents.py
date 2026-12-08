@@ -31,7 +31,7 @@ def read_extent_chunks(stream, length, label):
         yield data
 
 
-def decode_extent(stream, length, consume, label):
+def decode_extent(stream, length, consume, label, *, needs_decode=True):
     # Like the index Writer, decode only the XML references and preserve
     # literal CR bytes. Never allow an XML subtree to discard a page suffix.
     parser = expat.ParserCreate('UTF-8')
@@ -40,17 +40,20 @@ def decode_extent(stream, length, consume, label):
         raise ValueError(f'Unexpected XML markup inside {label}')
     parser.StartElementHandler = parser.EndElementHandler = parser.CommentHandler = markup
     parser.ProcessingInstructionHandler = parser.StartCdataSectionHandler = markup
-    parser.CharacterDataHandler = lambda text: consume(text.encode())
+    if consume is not None:
+        parser.CharacterDataHandler = lambda text: consume(text.encode())
     escaped = False
     try:
         for data in read_extent_chunks(stream, length, label):
             escaped = escaped or b'&' in data
-            parser.Parse(data.replace(b'\r', b'&#13;'), False)
+            if escaped and not needs_decode:
+                raise ValueError(f'Indexed decode flag disagrees with {label}')
+            parser.Parse(data.replace(b'\r', b'&#13;') if consume is not None else data, False)
         parser.EndElementHandler = None
         parser.Parse(b'</text>', True)
     except expat.ExpatError as e:
         raise ValueError(f'Invalid XML in {label}') from e
-    if not escaped:
+    if escaped != needs_decode:
         raise ValueError(f'Indexed decode flag disagrees with {label}')
 
 

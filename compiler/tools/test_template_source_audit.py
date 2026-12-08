@@ -40,6 +40,34 @@ class TemplateSourceAuditTest(unittest.TestCase):
             data_sha256='a52e37f847ef5009293540b6e0ba1144d0b2e1ba75c867995680edf09275f5bd',
             record_sha256='7e65a1409e75aadd03d5418ac1945fa683f0c03b6f1d12679afcb6141543a213'))
 
+    def test_streamed_template_store_cannot_seal_invalid_xml_text_outside_the_sample(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            header=b'# dict-page-index-v3\tmultistream-zstd\n'
+            prefix=b'x'*65535
+            # The first byte of a Han character or XML entity lands at the chunk boundary.
+            for payload,escaped,problem in [
+                (prefix+'字'.encode(),0,None),(prefix+b'&amp;lt;\r',1,None),
+                (prefix+b'\xe5\xad',0,'Invalid XML'),(b'x\0y',0,'Invalid XML'),
+                (b'&amp;'+prefix+b'&unknown;',1,'Invalid XML'),
+                (b'x<!-- silently omitted -->y',0,'Unexpected XML markup'),
+                (b'&amp;'+prefix+b'<child/>',1,'Unexpected XML markup'),
+            ]:
+                with self.subTest(escaped=escaped,tail=payload[-12:]):
+                    # The sampled main page is unrelated. The paired data and record
+                    # digests agree with the corrupt template, and its old index has no size proof.
+                    selected=header+b'0\t0\t1\tA\t\t1\t21\tT\tu\twikitext\t0\t1\t0\n'+(
+                        f'0\t30\t{len(payload)}\tTemplate:B\t\t2\t22\tT\tu\twikitext\t10\t1\t{escaped}\n'.encode())
+                    index=root/'page-index.tsv';index.write_bytes(selected)
+                    source_pair(root,selected,[(1,2,22,0,len(payload))],payload)
+                    with TemplateInputs(root).open() as templates:
+                        if problem:
+                            with self.assertRaisesRegex(ValueError,problem+'.*template source at ordinal 1'):
+                                selected_index_census(index,templates=templates)
+                        else:
+                            seen=selected_index_census(index,templates=templates)['template_source']
+                            self.assertEqual((seen['rows'],seen['bytes'],seen['raw_dump_rows_compared']),(1,len(payload),0))
+
     def prepare(self):
         scratch=Path(__file__).resolve().parents[2]/'.tmp'
         scratch.mkdir(exist_ok=True)
