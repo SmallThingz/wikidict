@@ -2438,3 +2438,64 @@ test('whole-edition review checks the visible numbered senses decoded from the r
     }
   }
 });
+
+
+test('the Web reader keeps all 22 Manx quotation bullets under their dated parent sense', async t => {
+  // Parent sense and child labels transcribed from the gvwiktionary 20261001 XML
+  // (SHA1 f624470195b8747f3bd499deed8eb619bafc277c), not from the DPR decoder.
+  const cases = [
+    ["Corinthianee", 1, "Lioar Yn Vible cre shassoo daa lettyryn:", ["1 Corinthianee: 16 bun-argids;", "2 Corinthianee: 13 bun-argids"]],
+    ["Juan", 2, "Lioar Yn Vible cre shassoo tree lettyryn:", ["1 Juan: 5 bun-argids;", "2 Juan: 1 bun-argid covroojid 13 bingysyn. Beg lioar Yn Vible;", "3 Juan: 1 bun-argid covroojid 15 bingysyn. Tullagh beg lioar Yn Vible"]],
+    ["Peddyr", 1, "Lioar Yn Vible cre shassoo daa lettyryn:", ["1 Peddyr: 5 bun-argids;", "2 Peddyr: 3 bun-argids"]],
+    ["Psalmyn", 1, "Nuy-yeigoo as mooar lioar Yn Vible, covroojid keead jeih as daeed bun-argids, rheynnit stiagh queig lioaryn:", ["Lioar I: 1 aittyn 41;", "Lioar II: 42 aittyn 72;", "Lioar III: 73 aittyn 89;", "Lioar IV: 90 aittyn 106;", "Lioar V: 107 aittyn 150"]],
+    ["Recortyssyn", 1, "Lioar Yn Vible cre shassoo daa paarts:", ["1 Recortyssyn: 29 bun-argids;", "2 Recortyssyn: 36 bun-argids"]],
+    ["Reeaghyn", 1, "Lioar Yn Vible cre shassoo daa paarts:", ["1 Reeaghyn: 22 bun-argids;", "2 Reeaghyn: 25 bun-argids"]],
+    ["Samuel", 1, "Lioar Yn Vible cre shassoo daa paarts:", ["1 Samuel: 31 bun-argids;", "2 Samuel: 24 bun-argids"]],
+    ["Thessalonianee", 1, "Lioar Yn Chonaant Noa cre shassoo daa lettyryn:", ["1 Thessalonianee: 5 bun-argids;", "2 Thessalonianee: 3 bun-argids"]],
+    ["Timothy", 1, "Lioar Yn Vible cre shassoo daa lettyryn:", ["1 Timothy: 6 bun-argids;", "2 Timothy: 4 bun-argids"]],
+  ];
+  const page = await readerPage(t);
+  const files = new URL('../../renderer/src/frontend/testdata/gv-quotation-list/',import.meta.url);
+  for (const [title,ordinal,sense,labels] of cases) {
+    const entry = decode(await readFile(new URL(title+'.dpr',files)),{kind:'language',title,language:'Gaelg',language_code:'gv'});
+    for (const width of [1000,320]) {
+      await page.setViewportSize({width,height:780});
+      await page.evaluate(async entry => {
+        const {renderEntry}=await import('/renderer.js');
+        document.querySelector('main').replaceChildren(renderEntry(entry,()=>{}));
+        await document.fonts.ready;
+      },entry);
+      const section=page.locator('details#Ennymockle'), summary=section.locator(':scope > summary');
+      if (!await section.evaluate(el=>el.open)) { await summary.focus(); await page.keyboard.press('Enter'); }
+      const item=section.locator(':scope > ol > li').nth(ordinal-1);
+      assert.equal((await item.locator(':scope > .definition > .body').innerText()).trim(),sense,title);
+      const list=item.locator(':scope > ul'), children=list.getByRole('listitem');
+      assert.equal(await section.locator('li > .quotation').count(),labels.length,title);
+      assert.deepEqual(await children.locator(':scope > .quotation > .body').allInnerTexts(),labels,title);
+      assert.deepEqual(await children.locator('.quotation > .prefix[aria-hidden=true]').allInnerTexts(),labels.map(()=>'•'),title);
+      const tree=await list.ariaSnapshot();
+      assert.equal((tree.match(/- listitem\b/g)||[]).length,labels.length);
+      for (const label of labels) assert.ok(tree.includes(label),label);
+      assert.ok(!tree.includes('•'),'Decorative bullet leaked into the accessible list');
+      const boxes=await children.evaluateAll(items=>items.map(item=>{
+        const r=document.createRange(); r.selectNodeContents(item.querySelector('.body'));
+        return [...r.getClientRects()].filter(rect=>rect.width&&rect.height).map(({left,right,top,bottom})=>({left,right,top,bottom}));
+      }));
+      let last=-Infinity;
+      for (const rects of boxes) {
+        assert.ok(rects.length && rects.every(b=>b.left>=-1 && b.right<=width+1 && b.top>=last-1),title);
+        last=Math.max(...rects.map(b=>b.bottom));
+      }
+      if (title==='Juan') {
+        // Keyboard closes/reopens the actual owner. A hidden copy elsewhere
+        // cannot supply its accessible children or its three ordered labels.
+        await summary.focus(); await page.keyboard.press('Enter');
+        assert.equal(await section.evaluate(el=>el.open),false);
+        assert.equal(await children.count(),0);
+        await page.keyboard.press('Enter');
+        assert.ok(await summary.evaluate(s=>s===document.activeElement));
+        assert.deepEqual(await children.locator('.quotation > .body').allInnerTexts(),labels);
+      }
+    }
+  }
+});
