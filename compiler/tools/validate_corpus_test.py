@@ -772,6 +772,46 @@ class CorpusPublicationTest(unittest.TestCase):
                         spawn.assert_not_called()
                     self.assertFalse(args.output.exists())
 
+    def test_whole_raw_writer_checks_main_slot_bytes_outside_wikitext(self):
+        # No optional index-size proof. A side slot or a matching raw extent
+        # is not evidence for the declared decoded byte length of this module.
+        class WriterReached(Exception):
+            pass
+        raw = '&amp;amp;\r\n&#x1F4AC;'.encode()
+        size = len('&amp;\r\n💬'.encode())
+        for mode,attrs,source,stored,count in (
+            ('exact', f'bytes="{size}"',raw,True,1), ('short', f'bytes="{size-1}"',raw,True,None),
+            ('xml-length',f'bytes="{len(raw)}"',raw,True,None), ('no-claim','',raw,True,0),
+            ('empty','bytes="0"',b'',True,1), ('not-stored','bytes="200"',b'',False,0),
+            ('suppressed','bytes="0" deleted="deleted"',b'',False,0),
+            ('external','bytes="0" location="tt:1"',b'',False,0),
+        ):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                before = (b'<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11"><page>'
+                          b'<title>Module:Q</title><ns>828</ns><id>11</id><revision><id>21</id><timestamp>T</timestamp>'
+                          b'<model>Scribunto</model><format>text/plain</format><text '+attrs.encode()+b'>')
+                xml = before+source+b'</text><content><role>aux</role><text bytes="800">X</text></content></revision></page></mediawiki>'
+                dump = root/'dump.xml'
+                dump.write_bytes(xml)
+                (root/'page-index.tsv').write_text(f'{len(before)}\t{len(source)}\tModule:Q\t\t11\t21\tT\t\tScribunto\t828\t{int(stored)}\t{int(bool(source))}\n')
+                payload = '&amp;\r\n💬'.encode() if source else b''
+                module = dict(page_id=11,revision_id=21,title='Module:Q',model='Scribunto',path='modules/11.lua',
+                              bytes=len(payload),sha256=hashlib.sha256(payload).hexdigest())
+                (root/'manifest.jsonl').write_text(json.dumps(module)+'\n' if stored else '')
+                args=argparse.Namespace(builder='writer',verifier='verifier',dump=dump,expander_root=root,
+                    output=root/'edition',report=root/'report',workers=1,whole_raw_export=True)
+                with patch('validate_corpus.subprocess.run',side_effect=WriterReached()) as writer:
+                    if count is None:
+                        with self.assertRaisesRegex(ValueError,'raw XML.*size'):validate(args)
+                        writer.assert_not_called()
+                    else:
+                        with self.assertRaises(WriterReached):validate(args)
+                        owners=json.loads((args.report/'status.json').read_bytes())['raw_xml_extent_owners']
+                        self.assertEqual(owners.get('matched_main_text_size_rows',0),count)
+                        self.assertEqual(owners.get('matched_main_text_bytes',0),size if count and source else 0)
+                        self.assertNotIn('matched_size_declarations',owners)
+
     def test_raw_writer_and_sample_require_declared_main_text_digest_even_on_unselected_pages(self):
         from verify_wikimedia import main as compare
         # Put a literal CR at the last byte of the first parser feed. The
