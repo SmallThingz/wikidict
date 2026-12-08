@@ -2030,6 +2030,56 @@ class ContentReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Missing or resized publication: ' + re.escape(str(review_language_member())) + '$'):
             self.check(data)
 
+    def test_content_review_rejects_same_size_change_to_an_accepted_dictionary(self):
+        data = self.fixture()
+        accepted = data[1][0]['accepted']
+        root = Path(accepted['root'])
+        member = root / review_language_member()
+        original = member.read_bytes()
+        member.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+        # The cheap presence check remains available when resuming a cohort.
+        self.assertTrue(controller.publication_present(accepted))
+        with self.assertRaisesRegex(ValueError, 'Dictionary member digest differs.*' + re.escape(member.name)):
+            self.check(data)
+        member.write_bytes(original)
+        self.assertIs(self.check(data), data[2])
+
+    def test_unfinished_edition_cannot_receive_a_content_verdict(self):
+        data = self.fixture()
+        root = Path(data[1][0]['accepted']['root'])
+        (root / '.incomplete').symlink_to('unpublished')
+        with self.assertRaisesRegex(ValueError, 'Unfinished publication'):
+            self.check(data)
+
+    def test_cohort_review_withholds_verdict_if_earlier_edition_changes(self):
+        data = self.fixture()
+        members = [Path(row['accepted']['root']) / review_language_member() for row in data[1]]
+        original = members[0].read_bytes()
+        root = members[0].parent.parent
+        digest = hashlib.file_digest
+        for change, error in [('payload', 'changed during content review'), ('alternate', 'Unlisted dictionary'),
+                              ('marker', 'Unfinished publication')]:
+            with self.subTest(change=change):
+                read = []
+                def change_while_reading(stream, algorithm):
+                    result = digest(stream, algorithm)
+                    read.append(result.hexdigest())
+                    if len(read) == len(members):
+                        if change == 'payload':
+                            members[0].write_bytes(original[::-1])
+                        elif change == 'alternate':
+                            members[0].with_suffix('').touch()
+                        else:
+                            (root / '.incomplete').touch()
+                    return result
+                with mock.patch.object(hashlib, 'file_digest', side_effect=change_while_reading):
+                    with self.assertRaisesRegex(ValueError, error):
+                        self.check(data)
+                self.assertEqual(len(read), len(members))
+                members[0].write_bytes(original)
+                members[0].with_suffix('').unlink(missing_ok=True)
+                (root / '.incomplete').unlink(missing_ok=True)
+
     def test_built_intake_refuses_a_distinct_unlisted_reader_member(self):
         row, root, _, cfg, items = self.acceptance_inputs()
         attempt = self.top / 'attempt'
