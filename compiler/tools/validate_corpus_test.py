@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import hashlib
+import gzip
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,7 @@ from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 from validate_corpus import compare_verified_counts, validate
+from edition_publication import fallback_record_counts
 
 
 class CorpusPublicationTest(unittest.TestCase):
@@ -63,6 +65,29 @@ class CorpusPublicationTest(unittest.TestCase):
                 with self.subTest(counts=counts,options=options), self.assertRaises(ValueError):
                     run(counts,**options)
 
+    def test_fallback_titles_on_the_retained_upper_sorbian_stream_index(self):
+        # Original producer index, controlled claims. These rows do not assert
+        # a fallback actually occurred or that the compiled edition is present.
+        index = Path(__file__).with_name('testdata')/'hsb-figure242'/'page-index.tsv'
+        with index.open('rb') as stream:
+            self.assertEqual(hashlib.file_digest(stream,'sha256').hexdigest(),
+                             'bd4d46438ae01d1d97392d0b4026f66b0a735bca2f5fbdaed3720c87ad9ab0ce')
+        def check(owners):
+            lines = (json.dumps(dict(namespace=ns,title=t,reasons=['controlled'])) for ns,t in owners)
+            return fallback_record_counts(lines,'test claims',producer_index=index)
+        home = 'Wikisłownik:Hłowna strona'
+        self.assertEqual(check([(0,'Main Page'),(2,'Wužiwar:Tlustulimu'),(4,home)]),
+                         ({0:1,2:1,4:1},{'controlled':3}))
+        # Main Page redirects to home. Its destination exists as a page of
+        # namespace 4; neither fact makes it an original title in namespace 0.
+        with self.assertRaisesRegex(ValueError,'absent from selected producer index'):
+            check([(0,home)])
+
+    def test_whole_corpus_checks_fallback_reasons_and_page_dispositions(self):
+        self.run_scenarios(('with_diagnostics','missing_fallback','extra_fallback','wrong_namespace_fallback','foreign_fallback_title',
+                            'unavailable_fallback_title','compressed_fallback','legacy_summary',
+                            'operational_fallback','missing_input_fallback','changed_fallback','duplicate_fallback_reports'))
+
     def test_exposes_native_unresolved_counts_in_published_status(self):
         self.run_scenarios(('unresolved_member',))
 
@@ -75,6 +100,9 @@ class CorpusPublicationTest(unittest.TestCase):
                 index = root / "page-index.tsv"
                 index.write_bytes(b"0\t1\tx\t\t1\t1\tT\tu\twikitext\t0\t1\t0\n1\t1\ty\t\t2\t2\tT\tu\twikitext\t0\t1\t0\n")
                 (root / "dump").write_bytes(b"xy")
+                if scenario=='unavailable_fallback_title':
+                    index.write_bytes(index.read_bytes().replace(b'\tx\t\t1\t1\tT\tu\twikitext\t0\t1\t0',
+                                                                b'\tx\t\t1\t1\tT\tu\twikitext\t0\t0\t0'))
                 stamp = index.stat()
                 identity = dict(device_major=os.major(stamp.st_dev),device_minor=os.minor(stamp.st_dev),
                                 inode=stamp.st_ino,size=stamp.st_size,mtime_ns=stamp.st_mtime_ns)
@@ -84,6 +112,10 @@ class CorpusPublicationTest(unittest.TestCase):
                               sign_gloss=0,supplemental=0,alias_records=1)
                 if scenario == 'all_zero_records':
                     shared = dict.fromkeys(shared,0)
+                diagnostics = (1 if scenario in ('with_diagnostics','missing_fallback','wrong_namespace_fallback',
+                               'operational_fallback','missing_input_fallback','changed_fallback','duplicate_fallback_reports',
+                               'foreign_fallback_title','unavailable_fallback_title','compressed_fallback')
+                               else 3 if scenario=='invalid_diagnostics' else 0)
                 def fields(mapping):
                     return ' '.join(f'{k}={v}' for k,v in mapping.items())
                 args = argparse.Namespace(builder=Path("builder"), verifier=Path("verifier"), dump=root / "dump",
@@ -111,7 +143,21 @@ class CorpusPublicationTest(unittest.TestCase):
                         if scenario == 'compressed_only': (staging/'rhymes.wikblb').rename(staging/'rhymes.wikblb.xz')
                         if scenario == 'dual_representation': (staging/'rhymes.wikblb.xz').write_bytes(b'unvisited')
                         if scenario == 'unfinished_representation': (staging/'rhymes.wikblb.xz.part').write_bytes(b'partial')
-                        (staging/'namespace-coverage.json').write_text('{}')
+                        reported = int(diagnostics == 1)
+                        ns = dict(id=0,name='',kind='language',input_rows=2,dispatched_rows=2,duplicate_rows=0,
+                                  expanded_pages=2-reported,fallback_pages=reported,compile_only_rows=0,source_unavailable_rows=0)
+                        (staging/'namespace-coverage.json').write_text(json.dumps(dict(version=1,namespaces=[ns])))
+                        fallback = staging/'fallback-pages.jsonl'
+                        if scenario not in ('legacy_summary','missing_fallback'):
+                            reason = {'operational_fallback':'expansion_error:expand:OutOfMemory',
+                                      'missing_input_fallback':'expansion_error:expand:LanguageNameSnapshotMissing'}.get(scenario,'missing_parameter')
+                            row = dict(namespace=2 if scenario=='wrong_namespace_fallback' else 0,title='foreign' if scenario=='foreign_fallback_title' else 'x',reasons=[reason])
+                            fallback.write_text(json.dumps(row)+'\n' if reported or scenario=='extra_fallback' else '')
+                        if scenario=='compressed_fallback':
+                            fallback.with_suffix('.jsonl.gz').write_bytes(gzip.compress(fallback.read_bytes()))
+                            fallback.unlink()
+                        if scenario=='duplicate_fallback_reports':
+                            fallback.with_suffix('.jsonl.gz').write_bytes(b'not read')
                         record = dict(version=1,start_page=0,requested_limit=None,index_byte_offset=0,
                                       pages_seen=2,page_index_identity=identity.copy())
                         if scenario == 'foreign_index': record['page_index_identity']['inode'] += 1
@@ -128,8 +174,7 @@ class CorpusPublicationTest(unittest.TestCase):
                             log.write("pages=2 main_pages=unavailable\n")
                         else:
                             selected = 1 if scenario == 'short_corpus' else 2
-                            extra = '' if scenario == 'legacy_summary' else ' pages_with_diagnostics=' + {
-                                'with_diagnostics':'1','invalid_diagnostics':'3'}.get(scenario,'0')
+                            extra = '' if scenario == 'legacy_summary' else ' pages_with_diagnostics=' + str(diagnostics)
                             modern = '' if scenario=='legacy_summary' else ' '+fields(shared)
                             if scenario=='partial_writer_summary': modern = ' language_records=3'
                             if scenario=='duplicates_in_writer': modern += ' rhymes=1'
@@ -147,6 +192,11 @@ class CorpusPublicationTest(unittest.TestCase):
                             coverage.write_text(json.dumps(record))
                         if scenario == 'changed_dump': (root/'dump').write_bytes(b"yx")
                         staging = coverage.parent
+                        if scenario == 'changed_fallback':
+                            fallback = staging/'fallback-pages.jsonl'
+                            replacement = root/'new-report'
+                            replacement.write_bytes(fallback.read_bytes())
+                            replacement.replace(fallback)
                         if scenario == 'changed_blob':
                             # Same logical name, byte count and contents; different physical file.
                             replacement = root/'replacement'
@@ -183,7 +233,7 @@ class CorpusPublicationTest(unittest.TestCase):
                         if scenario == "verify_failure":
                             raise subprocess.CalledProcessError(1, argv)
 
-                passed = scenario in ('pass','with_diagnostics','legacy_summary','all_zero_records','partial_writer_summary','compressed_only','envelopes','unresolved_member')
+                passed = scenario in ('pass','with_diagnostics','legacy_summary','all_zero_records','partial_writer_summary','compressed_only','envelopes','unresolved_member','compressed_fallback')
                 with patch("validate_corpus.subprocess.run", side_effect=run):
                     if passed:
                         validate(args)
@@ -202,9 +252,17 @@ class CorpusPublicationTest(unittest.TestCase):
                     self.assertEqual(status['unverified_language_data'],dict(blobs=1,records=2) if scenario=='unresolved_member' else None)
                     self.assertEqual(status['compared_writer_counts'],None if scenario=='legacy_summary' else
                                      {'language_records':3} if scenario=='partial_writer_summary' else shared)
-                    self.assertEqual(status['pages_with_diagnostics'],{'with_diagnostics':1,'legacy_summary':None}.get(scenario,0))
+                    self.assertEqual(status['checked_fallback_pages'],None if scenario=='legacy_summary' else diagnostics)
+                    self.assertEqual(status['fallback_reason_counts'], None if scenario=='legacy_summary' else
+                                     {'missing_parameter':1} if diagnostics else {})
+                    self.assertEqual(status['pages_with_diagnostics'],None if scenario=='legacy_summary' else diagnostics)
                 if scenario in ('missing_coverage','foreign_index','offset','limited','changed_index','orphan_language','unseen_fixed','missing_selected_language','dual_representation','unfinished_representation'):
                     self.assertEqual(calls,['builder'])
+                if scenario in ('missing_fallback','extra_fallback','wrong_namespace_fallback','operational_fallback',
+                                'missing_input_fallback','duplicate_fallback_reports','foreign_fallback_title','unavailable_fallback_title'):
+                    self.assertEqual(calls,['builder'])
+                if scenario=='changed_fallback':
+                    self.assertEqual(calls,['builder','verifier'])
                 if not passed:
                     self.assertTrue((root / ".published.building" / ".incomplete").exists())
 

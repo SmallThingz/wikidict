@@ -15,8 +15,10 @@ import subprocess
 from pathlib import Path
 
 from audit_checkpoint import file_binding
-from build_wiktionaries import inspect_page_index, shard_blob_paths, validate_page_coverage
-from edition_publication import check_language_member_names
+from build_wiktionaries import (inspect_page_index, open_fallback_report, read_namespace_coverage,
+                                shard_blob_paths, validate_page_coverage)
+from edition_publication import (FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, check_language_member_names,
+                                fallback_record_counts, namespace_totals)
 
 
 # Keys shared by the writer's final summary and the deep blob verifier. A
@@ -154,12 +156,12 @@ def verifier_inputs(root, *, check_catalog):
             raise ValueError('Multiple representations in corpus output: ' + owner)
         logical.add(owner)
         paths[name] = file_binding(path)
-    for name in ('languages.tsv', 'namespace-coverage.json'):
+    for name in ('languages.tsv', 'namespace-coverage.json', FALLBACK_REPORT_NAME, FALLBACK_GZIP_NAME):
         path = root / name
         try:
             mode = path.lstat().st_mode
         except FileNotFoundError:
-            if name == 'namespace-coverage.json':
+            if name != 'languages.tsv':
                 continue
             raise ValueError('Missing verifier language catalog') from None
         if not stat.S_ISREG(mode):
@@ -168,6 +170,29 @@ def verifier_inputs(root, *, check_catalog):
     if check_catalog:
         check_language_member_names((root / 'languages.tsv').read_bytes(), logical)
     return paths
+
+
+def check_dispositions(root, files, pages, diagnostics, index_path):
+    # A readable fallback is not necessarily a usable compilation. The
+    # regular edition publisher rejects operational failures in these reports.
+    reports = [name for name in (FALLBACK_REPORT_NAME, FALLBACK_GZIP_NAME) if name in files]
+    if len(reports) > 1:
+        raise ValueError('Multiple representations of the fallback report')
+    checked = reasons = None
+    counts = {}
+    if reports:
+        path = root / reports[0]
+        with open_fallback_report(path, 'rt') as lines:
+            counts, reasons = fallback_record_counts(lines, path, max_pages=pages if diagnostics is None else diagnostics,
+                                                     producer_index=index_path)
+        checked = sum(counts.values())
+    if diagnostics and checked is None:
+        raise ValueError('Encoder reported diagnostic pages without a fallback report')
+    if diagnostics is not None and checked is not None and diagnostics != checked:
+        raise ValueError('Fallback report page count differs from encoder')
+    if 'namespace-coverage.json' in files:
+        namespace_totals(read_namespace_coverage(root), pages, fallback_counts=counts)
+    return checked, reasons
 
 
 def validate(args):
@@ -225,6 +250,8 @@ def validate(args):
             # The verifier rejects marked bundles; this directory remains hidden
             # and is never the published output until verification succeeds.
             reader_files = verifier_inputs(staging, check_catalog=True)
+            checked, reasons = check_dispositions(staging, reader_files, selected, diagnostics, index_path)
+            status.update(checked_fallback_pages=checked, fallback_reason_counts=reasons)
             verifier_start = log.tell()
             marker.unlink()
             subprocess.run([str(args.verifier), str(staging)], stdout=log, stderr=subprocess.STDOUT, check=True)
@@ -236,7 +263,7 @@ def validate(args):
             if file_binding(coverage_path) != coverage_binding:
                 raise ValueError("Encoder page coverage changed during blob verification")
             if verifier_inputs(staging, check_catalog=False) != reader_files:
-                raise ValueError("Reader files changed during whole-corpus verification")
+                raise ValueError("Reader files or reports changed during whole-corpus verification")
             if args.output.exists():
                 raise ValueError("Output appeared during validation; refusing to replace it")
             staging.rename(args.output)
