@@ -661,6 +661,78 @@ class VerifyWikimediaTest(unittest.TestCase):
             verify_module_extent(io.BytesIO(raw[:-1]), 12, 0, len(raw), True, proof)
         verify_module_extent(io.BytesIO(), 12, 0, 0, False, (0,hashlib.sha256(b'').digest()))
 
+    def test_raw_main_extent_boundaries_are_physical_not_decoded_character_counts(self):
+        from raw_export_extents import export_extents, ExtentOwners
+        head = b'<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11">'
+        # Large enough to straddle parser feeds. Quotes in the opening tag,
+        # entities, multibyte UTF-8, and normalized CRLF change logical length.
+        source = b'&amp;\r\n'+('é'*32769).encode()+b'&#x41;'
+        prefix = head+b'<page><id>4</id><revision><id>92</id><text note="a>b">'
+        tail = b'</text></revision></page>'
+        extra = (b'<page><id>9</id><revision><id>2</id><text location="tt:9">external</text></revision></page>'
+                 b'<page><id>6</id><revision><id>2</id><text bytes="0"/></revision></page>'
+                 b'<page><id>8</id><revision><id>3</id><content><text>side</text></content></revision></page>')
+        def scan(body):
+            return export_extents(io.BytesIO(body+b'</mediawiki>'))
+        owners = ExtentOwners()
+        owners.add(4,92,len(prefix),len(source))
+        self.assertEqual(scan(prefix+source+tail+extra).match(owners),1)
+        for content in (b'<!--ci-->x',b'<![CDATA[a&b]]>',b'<?pi x?>y'):
+            expected=ExtentOwners(); expected.add(4,92,len(prefix),len(content))
+            self.assertEqual(scan(prefix+content+tail).match(expected),1)
+        for bad in (prefix.replace(b'<id>92</id>',b'<contributor><id>92</id></contributor>'),
+                    prefix.replace(b'<id>4</id>',b'<id>4</id><id>9</id>'),
+                    prefix.replace(b'<text note="a>b">',b'<text/><text>'),
+                    prefix.replace(b'<id>92</id>',b'<id>0</id>')):
+            with self.subTest(bad=bad[-64:]), self.assertRaisesRegex(ValueError,'raw XML'):
+                scan(bad+source+tail)
+
+    def test_different_pages_cannot_trade_equal_sized_raw_sources_before_sampling(self):
+        from verify_wikimedia import main
+        data = Path(__file__).with_name('testdata')/'gv-regional-proper-nouns/dated-page-index.tsv'
+        raw = data.read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),'fe90eb7d04e2d2f2f0caaead9c595ccf5e56eb74915ba43de3dfd2d6a6d4a540')
+        rows = [l.split(b'\t') for l in raw.splitlines() if l.split(b'\t')[4] in (b'1948',b'2792')]
+        self.assertEqual([r[2] for r in rows],[b'aderyn', b'ocell'])
+        # Retained real identities and lengths, controlled 80-byte bodies.
+        # A secondary slot and contributor IDs must not supply coordinates.
+        xml = bytearray(b'<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11">'
+                        b'<siteinfo><dbname>gvwiktionary</dbname></siteinfo>')
+        for n,row in enumerate(rows):
+            xml.extend(b'<page><title>'+row[2]+b'</title><ns>0</ns><id>'+row[4]+b'</id><revision><id>'+row[5]+b'</id>'
+                       b'<contributor><id>9</id></contributor><content><text>'+b'S'*80+b'</text></content>'
+                       b'<model>wikitext</model><format>text/x-wiki</format><text bytes="80" xml:space="preserve">')
+            row[0]=str(len(xml)).encode(); xml.extend(bytes([65+n])*80+b'</text></revision></page>')
+        dump=self.root/'dump.xml'; dump.write_bytes(xml+b'</mediawiki>')
+        (self.root/'manifest.jsonl').write_text('')
+        for label in ('swap','shift','right','reordered'):
+            with self.subTest(label=label):
+                pair=[r[:] for r in rows]
+                if label=='swap': pair[0][0],pair[1][0]=pair[1][0],pair[0][0]
+                if label=='shift': pair[1][0]=str(int(pair[1][0])-1).encode()
+                if label=='reordered': pair.reverse()
+                (self.root/'page-index.tsv').write_bytes(b''.join(b'\t'.join(r)+b'\n' for r in pair))
+                report=self.root/label
+                argv=['verify_wikimedia','--corpus-only','--samples','0','--title','aderyn','--no-render',
+                      '--dump',str(dump),'--root',str(self.root),'--worker',str(dump),'--report',str(report)]
+                with mock.patch.object(sys,'argv',argv), mock.patch('builtins.print'), \
+                        mock.patch('verify_wikimedia.API') as api, mock.patch('verify_wikimedia.NativeWorker') as worker:
+                    # Both comparison engines could agree on the SAME wrong
+                    # reading. Even the other, unrequested row must be bound.
+                    text = ('B' if label=='swap' else 'A')*80
+                    worker.return_value.expand.return_value=(text,'')
+                    api.return_value.call.side_effect=sample_oracle('gvwiktionary',text)
+                    if label in ('swap','shift'):
+                        with self.assertRaisesRegex(ValueError,'raw XML.*extent'):
+                            main()
+                        worker.assert_not_called(); api.assert_not_called()
+                    else:
+                        self.assertEqual(main(),0)
+                        evidence=json.loads((report/'report.json').read_bytes())
+                        self.assertEqual(evidence['raw_xml_extent_owners']['nonempty'],2)
+                        if label=='right': proof=evidence['raw_xml_extent_owners']
+                        else: self.assertEqual(evidence['raw_xml_extent_owners'],proof)
+
     def test_module_source_identity_before_differential_sampling(self):
         from verify_wikimedia import main
         from xml.sax.saxutils import escape

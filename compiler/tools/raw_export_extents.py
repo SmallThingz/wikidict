@@ -1,0 +1,121 @@
+"""Bind raw page-index offsets to physical main text in a single 0.11 export."""
+import hashlib
+import struct
+from xml.parsers import expat
+
+EXPORT = 'http://www.mediawiki.org/xml/export-0.11/'
+_ROW = struct.Struct('>QQQQ')
+_MASK = (1 << 256) - 1
+
+
+class ExtentOwners:
+    """Order-independent fingerprint; no second page table or copy of the dump."""
+    def __init__(self):
+        self.count = self.total = 0
+
+    def add(self, page_id, revision, start, length):
+        if length:
+            value = hashlib.sha256(_ROW.pack(page_id, revision, start, length)).digest()
+            self.total = (self.total + int.from_bytes(value, 'big')) & _MASK
+            self.count += 1
+
+    def match(self, index):
+        if (self.count, self.total) != (index.count, index.total):
+            raise ValueError(f'Producer index differs from raw XML main text extent owners '
+                             f'(XML {self.count}, index {index.count} nonempty)')
+        return self.count
+
+    def receipt(self):
+        return dict(nonempty=self.count, sha256_sum_be_u64x4=f'{self.total:064x}')
+
+
+def export_extents(stream):
+    """Measure byte indices in the parser input, not decoded UTF-8 lengths.
+
+    Only direct main revision text is indexed. A self-closing or empty tag
+    supplies no physical payload; a side slot or external location cannot
+    supply one on behalf of the main slot.
+    """
+    prefix = EXPORT + '}'
+    root_path = [prefix + 'mediawiki']
+    page_path = root_path + [prefix + 'page']
+    rev_path = page_path + [prefix + 'revision']
+    pid_path = page_path + [prefix + 'id']
+    rid_path = rev_path + [prefix + 'id']
+    text_path = rev_path + [prefix + 'text']
+    parser = expat.ParserCreate(namespace_separator='}')
+    path = []
+    owners = ExtentOwners()
+    page_id = revision = start_byte = None
+    seen_revision = seen_text = False
+    id_parts = None
+
+    def first(*_):
+        nonlocal start_byte
+        start_byte = parser.CurrentByteIndex
+        # Only the first event's byte position is needed, even on huge pages.
+        parser.CharacterDataHandler = parser.DefaultHandler = None
+
+    def opening(tag, attrs):
+        nonlocal page_id, revision, start_byte, id_parts, seen_revision, seen_text
+        if id_parts is not None:
+            raise ValueError('Nested raw XML page or revision ID')
+        if path == text_path:
+            raise ValueError('Unexpected nested element in raw XML main text')
+        path.append(tag)
+        if len(path) == 1:
+            if path != root_path or attrs.get('version') != '0.11':
+                raise ValueError('Expected a complete raw XML 0.11 export')
+        elif path == page_path:
+            page_id = revision = None
+            seen_revision = seen_text = False
+        elif path == rev_path:
+            if seen_revision:
+                raise ValueError('Multiple raw XML revisions in a current page')
+            seen_revision = True
+        elif path == pid_path or path == rid_path:
+            if (page_id if path == pid_path else revision) is not None:
+                raise ValueError('Duplicate raw XML page or revision ID')
+            id_parts = []
+            parser.CharacterDataHandler = id_parts.append
+        elif path == text_path:
+            if seen_text:
+                raise ValueError('Ambiguous raw XML main text owner')
+            seen_text = True
+            start_byte = None
+            if 'deleted' not in attrs and 'location' not in attrs:
+                parser.CharacterDataHandler = parser.DefaultHandler = first
+
+    def closing(tag):
+        nonlocal start_byte, page_id, revision, id_parts
+        if path == text_path:
+            parser.CharacterDataHandler = parser.DefaultHandler = None
+            if start_byte is not None:
+                if page_id is None or revision is None:
+                    raise ValueError('Missing raw XML main text extent owner')
+                owners.add(page_id, revision, start_byte, parser.CurrentByteIndex - start_byte)
+            start_byte = None
+        elif id_parts is not None:
+            parser.CharacterDataHandler = None
+            text = ''.join(id_parts).strip(' \t\r\n')
+            digits = text.lstrip('0')
+            if not digits.isascii() or not digits.isdigit() or len(digits) > 20 or int(digits) >= 1 << 64:
+                raise ValueError('Invalid raw XML page or revision ID')
+            if path == pid_path: page_id = int(digits)
+            else: revision = int(digits)
+            id_parts = None
+        path.pop()
+
+    def refuse_dtd(*_):
+        raise ValueError('Unexpected DTD in raw XML export')
+
+    parser.StartElementHandler = opening
+    parser.EndElementHandler = closing
+    parser.StartDoctypeDeclHandler = refuse_dtd
+    try:
+        while chunk := stream.read(65536):
+            parser.Parse(chunk, False)
+        parser.Parse(b'', True)
+    except expat.ExpatError as error:
+        raise ValueError(f'Invalid raw XML export: {error}') from error
+    return owners
