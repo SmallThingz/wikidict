@@ -4000,3 +4000,48 @@ test('an edition scan flags an intact translation sent to the next language in i
   assert.equal(coverage.fullLayoutAtBothWidths,true);
   assert.equal(coverage.readerReviewPending,true);
 });
+
+test('French and Vietnamese Reader captures fold pronunciation independently of references and further reading', async t => {
+  const page=await readerPage(t);
+  for(const [wire,source,hash,title,code,label,id,other,link,target,occurrences] of [
+    ['../../compiler/src/encoder/testdata/fr-reader13-organization/desaparecido-pt.json',
+      '../../compiler/src/encoder/testdata/fr-reader13-organization/desaparecido.expanded.wikitext',
+      '3ba81fc650e4f5dbc891a295bec05143ed6712cf3e7f8fdcc86cdd531ebe73de','desaparecido','pt',
+      'Prononciation','Prononciation_2','Références_3','\\dɨ.zə.pə.ɾɨ.sˈi.dʊ\\','Annexe:Prononciation/portugais',1],
+    ['../tests/fixtures/vi-barracuda-es-installed-decoder.json','../../compiler/tools/testdata/vi-context347/01/expanded.wikitext',
+      'bb443bf2c091ca3f40e1eace775f565ce4d476d4a26199a97f00d9f21a581608','barracuda','es',
+      'Cách phát âm','Cách_phát_âm_6','Đọc_thêm_4','-uda','Vần:Tiếng Tây Ban Nha/uda',1]
+  ]){
+    const [bytes,expanded]=await Promise.all([wire,source].map(path=>readFile(new URL(path,import.meta.url))));
+    assert.equal(createHash('sha256').update(bytes).digest('hex'),hash);
+    const reply=JSON.parse(bytes);
+    assert.deepEqual([reply.operation,reply.query,reply.match_mode,reply.entries.length,reply.entries[0].language_code],
+      ['lookup',title,'exact-utf8',1,code]);
+    const original=expanded.toString().split('\n');
+    assert.ok(original.some(l=>l.startsWith('===')&&l.includes(label)&&l.endsWith('===')));
+    assert.ok(original.some(l=>l.startsWith('*')&&l.includes('[['+target+'|')&&l.includes('>'+link+'<')));
+    for(const [width,collapsed] of [[390,true],[960,false]]){
+      await page.setViewportSize({width,height:780});
+      await page.evaluate(async ({reply,collapsed})=>{
+        const {renderEntry}=await import('/renderer.js'),{validate}=await import('/validate.js');
+        window.followed=[];
+        document.querySelector('main').replaceChildren(renderEntry(validate(reply).entries[0],(...args)=>window.followed.push(args),
+          {collapsePronunciation:collapsed,collapseOtherSections:!collapsed,allowAudio:false,allowImages:false}));
+      },{reply,collapsed});
+      const section=page.locator('details[id="'+id+'"]'),neighbor=page.locator('details[id="'+other+'"]');
+      const summary=section.locator(':scope > summary'),read=section.getByRole('link',{name:link,exact:true});
+      assert.equal(await summary.innerText(),label);
+      assert.equal(await section.evaluate(e=>e.open),!collapsed,title+' pronunciation');
+      assert.equal(await neighbor.evaluate(e=>e.open),collapsed,title+' other section');
+      if(collapsed){
+        assert.equal(await read.count(),0);
+        await summary.press('Enter');
+        assert.ok(await summary.evaluate(e=>document.activeElement===e));
+      }
+      assert.equal(await read.count(),occurrences);
+      await read.press('Enter');
+      assert.deepEqual(await page.evaluate(()=>window.followed),[[target]]);
+      assert.equal(await neighbor.evaluate(e=>e.open),collapsed);
+    }
+  }
+});
