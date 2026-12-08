@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {gunzipSync,zstdDecompressSync} from 'node:zlib';
+import {gunzipSync,inflateSync,zstdDecompressSync} from 'node:zlib';
 import {chromium} from 'playwright';
 import {openPublicationIndex} from './check-edition-publication.mjs';
 import {collections, exact, readEntry, search} from './library.js';
@@ -1367,4 +1367,80 @@ test('Manx Zaza: all seven sealed records expose the old Dimli owner but preserv
     await sense.focus();await page.keyboard.press('Enter');
     assert.deepEqual(await page.evaluate(()=>window.followed),[target]);
   }
+});
+
+test('Chinese Korean display paints the retained Hanja border without giving the border its child link',async t=>{
+  const root=fileURLToPath(new URL('../../android/app/src/test/resources/',import.meta.url));
+  const name='zh-geoyigsimjo-c06.wikblb';
+  const {source,index}=await openPublicationIndex(root,name,{size:935,
+    sha256:'d52e17c8ce2d72029d3eedd6f77ac0d09f665f4906bcd8a2405ecdb6d85f5291'});
+  const packed=await readFile(new URL('../tests/fixtures/zh-geoyigsimjo-reader.qz',import.meta.url));
+  const raw=inflateSync(packed.subarray(4),{maxOutputLength:11926});
+  assert.equal(raw.length,packed.readUInt32BE());
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'3632474a63b5c0969e3f8ea2535d68c73666a06f9aa7b9f03927790d8f64f577');
+  // Use the stock Qt Reader export only as the oracle. The Web entry is read
+  // from the binary member, not rendered from a translated JSON fixture.
+  const native=JSON.parse(raw).entries[0], spans=native.sections[1].blocks[0].spans;
+  const group=spans.find(span=>span.inline_box_group).inline_box_group;
+  const actions=[...spans.filter(s=>s.kind==='link'),...group.spans].map(s=>s.target);
+  assert.deepEqual(actions,['거','익','심','조','去益深造']);
+  assert.deepEqual(group.border.top.solid,{width:{unit:'px',value:1},color:{rgb:'#cedff2'}});
+  const member={source,...index,id:name,name},hit=exact(collections([member]),{context:name,title:native.title});
+  const entry=await readEntry([member],hit,(owner,row)=>owner.source.read(row.offset,row.length));
+  const page=await readerPage(t);
+  await page.evaluate(async entry=>{
+    const {renderEntry}=await import('/renderer.js');
+    window.followed=[];
+    document.querySelector('main').replaceChildren(renderEntry(entry,key=>window.followed.push(key),{collapseOtherSections:true}));
+    await document.fonts.ready;
+  },entry);
+  const section=page.locator('details[id="汉字词"]'),toggle=section.locator(':scope > summary');
+  await toggle.focus();await page.keyboard.press('Enter');
+  assert.equal(await section.evaluate(el=>el.open),true);
+  const body=section.locator('.paragraph'),box=body.locator('.compiled-inline-box'),inner=box.getByRole('link');
+  assert.equal(await body.innerText(),'汉字或谚汉混合表记：거익심조〈去益深造〉');
+  assert.deepEqual(await body.getByRole('link').allTextContents(),actions);
+  assert.equal(await inner.getAttribute('title'),group.spans[0].tooltip);
+  for(const width of [900,320]){
+    await page.setViewportSize({width,height:700});
+    const tree=await body.ariaSnapshot();
+    assert.deepEqual(Array.from(tree.matchAll(/^\s*- link "([^"]+)"/gm),m=>m[1]),actions);
+    const png=await box.screenshot();
+    const ink=await page.evaluate(async png=>{
+      const image=await createImageBitmap(new Blob([Uint8Array.from(atob(png),c=>c.charCodeAt(0))],{type:'image/png'}));
+      const canvas=document.createElement('canvas');
+      canvas.width=image.width;canvas.height=image.height;
+      const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);image.close();
+      const rgba=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+      let edge=0,fill=0;
+      for(let i=0;i<rgba.length;i+=4){
+        const rgb=(rgba[i]<<16)|(rgba[i+1]<<8)|rgba[i+2];
+        if(rgb===0xcedff2)edge++;
+        if(rgb===0xf5faff)fill++;
+      }
+      return {edge,fill};
+    },png.toString('base64'));
+    assert.ok(ink.edge>0 && ink.fill>0,JSON.stringify({width,...ink}));
+    // Sample the CSS-pixel grid, not a fractional inline edge: Chromium
+    // hit-tests a pixel, and line wrapping can produce multiple fragments.
+    const point=await box.evaluate(el=>{
+      for(const r of el.getClientRects()){
+        for(let y=Math.ceil(r.top);y<r.bottom;y++) for(let x=Math.ceil(r.left);x<r.right;x++){
+          if(x-r.left>=1 && r.right-x>=1 && y-r.top>=1 && r.bottom-y>=1) continue;
+          if(document.elementFromPoint(x,y)===el) return {x,y};
+        }
+      }
+      return null;
+    });
+    assert.ok(point,'box owns a hit-testable border pixel');
+    await page.mouse.click(point.x,point.y);
+    assert.deepEqual(await page.evaluate(()=>window.followed),[]);
+  }
+  await toggle.focus();
+  for(const target of actions){
+    await page.keyboard.press('Tab');
+    assert.equal(await page.locator(':focus').innerText(),target);
+    await page.keyboard.press('Enter');
+  }
+  assert.deepEqual(await page.evaluate(()=>window.followed),actions);
 });
