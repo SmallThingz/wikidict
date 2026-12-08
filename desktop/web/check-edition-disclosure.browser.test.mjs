@@ -3236,3 +3236,60 @@ test('Norwegian noun and verb grids keep their own Grammatikk section and cell s
     assert.deepEqual(problems.tableGridExamples.map(e=>e.section),sections);
   }
 });
+
+test('Manx numbered meanings retain sequential keyboard and accessibility access to each word', async t => {
+  const root=fileURLToPath(new URL('../../renderer/src/frontend/testdata/manx-plain-links/',import.meta.url));
+  const bytes=await readFile(new URL('../../compiler/tools/testdata/gv-vietnamese-etymology/cases.json',import.meta.url));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),'860a28ea82f07a3fa32b0cce47cd638fa7eb61f00965c49fd343e552dd976a9d');
+  const {title,raw}=JSON.parse(bytes).find(c=>c.title==='nước');
+  const targets=[...raw.matchAll(/\[\[([^\]]+)\]\]/gu)].map(m=>m[1]);
+  assert.deepEqual(targets,['ushtey','soo','çheer']);
+  const name='vietnamese.wikblb', {source,index}=await openPublicationIndex(root,name,
+    {size:3114,sha256:'dfd5ab1337218111936d98bd38a737be2635374fe66c964940a322d6e4995446'});
+  const member={...index,source,name,id:name}, hit=exact(collections([member]),{context:name,title});
+  const entry=await readEntry([member],hit,(m,r)=>m.source.read(r.offset,r.length));
+  const page=await readerPage(t);
+  const session=await page.context().newCDPSession(page);
+  await session.send('Accessibility.enable');
+  const axLink=async()=> (await session.send('Accessibility.getFullAXTree')).nodes.some(n=>
+    !n.ignored && n.role?.value==='link' && n.name?.value==='soo' && n.properties?.some(p=>p.name==='url' && p.value.value.endsWith('#soo')));
+  await page.evaluate(async()=>{
+    window.Product=Object.assign({},...await Promise.all([
+      import('/renderer.js'),import('/media.js'),import('/check-edition-text.js'),import('/check-edition-link-name.js')]));
+  });
+  const all=page.locator('#Ennymockle .definition .body a');
+  for (const width of [900,390]) {
+    await page.setViewportSize({width,height:780});
+    const [seen]=await page.evaluate(inspectBatch,{entries:[entry],edition:'gvwiktionary'});
+    assert.ifError(seen.error);
+    assert.equal(seen.problems.sectionLinkMismatches,undefined);
+    assert.deepEqual(await all.allTextContents(),targets);
+    await all.first().focus(); await page.keyboard.press('Tab');
+    assert.ok(await all.nth(1).evaluate(a=>document.activeElement===a));
+    assert.equal(await axLink(),true);
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await page.evaluate(()=>window.auditActions),[['soo']]);
+    if (width!==390) continue;
+    // Preserve every visible glyph and address. Each fault changes only access
+    // to the middle word, not the surrounding definition or its other links.
+    for (const fault of ['tabindex','inert','aria-hidden']) {
+      await all.first().focus();
+      const problems=await page.evaluate(({entry,fault})=>{
+        const main=document.querySelector('main'), a=main.querySelector('#Ennymockle a[href="#soo"]');
+        const wrap=document.createElement('span');
+        a.replaceWith(wrap); wrap.append(a);
+        if(fault==='tabindex') a.tabIndex=-1;
+        else wrap.setAttribute(fault,fault==='inert'?'':'true');
+        return Product.entryTextProblems(entry,main.innerText,1,[],main);
+      },{entry,fault});
+      assert.deepEqual(await all.allInnerTexts(),targets);
+      assert.equal(await axLink(),fault==='tabindex',fault);
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('href')),fault==='aria-hidden'?'#soo':'#%C3%A7heer');
+      assert.equal(problems.sectionLinkMismatches,1,fault);
+      assert.equal(problems.sectionLinkExamples[0].access,fault);
+      assert.equal(problems.sectionLinkExamples[0].expectedTarget,'soo');
+      await all.nth(1).evaluate(a=>{a.removeAttribute('tabindex');a.parentElement.replaceWith(a);});
+    }
+  }
+});
