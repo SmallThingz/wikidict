@@ -13,6 +13,15 @@ _ROUTE = struct.Struct('>QIQ')  # page, namespace, byte length of the following 
 _MASK = (1 << 256) - 1
 
 
+def observe_current_revision(bands, revision, *, source, require_unique=True):
+    """Record a known positive wiki-wide ID without allocating up to its numeric value."""
+    band, bit = revision >> 10, 1 << (revision & 1023)
+    mask = bands.get(band, 0)
+    if require_unique and mask & bit:
+        raise ValueError(f'Duplicate {source} current revision ID {revision}')
+    bands[band] = mask | bit
+
+
 def read_extent_chunks(stream, length, label):
     while length:
         data = stream.read(min(length, 65536))
@@ -156,7 +165,7 @@ class ExtentOwners:
         physical = export_extents(stream, expected_database=expected_database, page_routes=True,
                                   size_pages=self.size_pages)
         physical.match(self)
-        return physical.receipt()
+        return dict(physical.receipt(), distinct_current_revision_ids=physical.count + physical.empty_count)
 
     def receipt(self):
         receipt = dict(nonempty=self.count, sha256_sum_be_u64x4=f'{self.total:064x}',
@@ -204,6 +213,7 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
     rev_path = page_path + [prefix + 'revision']
     pid_path = page_path + [prefix + 'id']
     rid_path = rev_path + [prefix + 'id']
+    revision_bands = {}  # one mask per occupied band; do not retain pages or revision bodies
     text_path = rev_path + [prefix + 'text']
     contributor_path = rev_path + [prefix + 'contributor']
     name_path = contributor_path + [prefix + 'username']
@@ -476,7 +486,9 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
                 if path == pid_path:
                     page_id = int(digits)
                     check_size = bool(size_pages and size_pages.get(page_id >> 10, 0) & (1 << (page_id & 1023)))
-                else: revision = int(digits)
+                else:
+                    revision = int(digits)
+                    observe_current_revision(revision_bands, revision, source='raw XML')
             field_parts = None
         path.pop()
 

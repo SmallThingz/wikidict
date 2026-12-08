@@ -154,6 +154,27 @@ class SourceDefinitionTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError,'checkpoint XML distinct page ID'):
                             read(parts,cp)
 
+    def test_unpaired_current_revision_ids_cannot_be_shared_across_selected_parts(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            (root/'languages.tsv').write_bytes(b'heading\n')
+            wiki,date='gvwiktionary','20261001'
+            for second,collision in [('02203',True),('2245',False)]:
+                dumps=[]; files=[]
+                for i,(pid,rev,ns) in enumerate([(17,'2203',10),(59,second,0)],1):
+                    name=f'{wiki}-{date}-pages-meta-current{i}.xml.bz2'
+                    xml=(f'<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11"><siteinfo><dbname>{wiki}</dbname></siteinfo>'
+                         f'<page><title>P{pid}</title><ns>{ns}</ns><id>{pid}</id><revision><id>{rev}</id><text/></revision></page></mediawiki>')
+                    raw=bz2.compress(xml.encode()); path=root/name; path.write_bytes(raw); dumps.append(path)
+                    files.append([wiki,date,name,len(raw),hashlib.sha1(raw).hexdigest()])
+                (root/'complete.json').write_text(json.dumps(dict(edition=wiki,date=date,build_inputs={'files':files})))
+                if collision:
+                    with self.assertRaisesRegex(ValueError,'Duplicate XML current revision ID 2203'):
+                        with closing(SourceDefinitions(':memory:',root,dumps)): pass
+                else:
+                    with closing(SourceDefinitions(':memory:',root,list(reversed(dumps)))) as checked:
+                        self.assertEqual(checked.namespace_rows,{'0':1,'10':1})
+
     def test_each_xml_members_internal_database_must_match_its_selected_edition(self):
         zh = (Path(__file__).with_name('testdata')/'category-tree-siteinfo-element/dump-siteinfo.xml').read_bytes()
         self.assertEqual(hashlib.sha256(zh).hexdigest(),'c1d4919428f2172ce5d497c56bfd767691954e2a436766efac73ebe93c40bf07')

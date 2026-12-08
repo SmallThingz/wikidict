@@ -715,13 +715,13 @@ class VerifyWikimediaTest(unittest.TestCase):
         prefix = head+b'<page><id>4</id><revision><id>92</id><text note="a>b">'
         tail = b'</text></revision></page>'
         extra = (b'<page><id>9</id><revision><id>2</id><text location="tt:9">external</text></revision></page>'
-                 b'<page><id>6</id><revision><id>2</id><text bytes="0"/></revision></page>'
+                 b'<page><id>6</id><revision><id>6</id><text bytes="0"/></revision></page>'
                  b'<page><id>8</id><revision><id>3</id><content><text>side</text></content></revision></page>')
         def scan(body):
             return export_extents(io.BytesIO(body+b'</mediawiki>'))
         owners = ExtentOwners()
         owners.add(4,92,len(prefix),len(source))
-        for page_id,revision in [(9,2),(6,2),(8,3)]:
+        for page_id,revision in [(9,2),(6,6),(8,3)]:
             owners.add(page_id,revision,0,0,has_source=page_id == 6)
         self.assertEqual(scan(prefix+source+tail+extra).match(owners),1)
         for content in (b'<!--ci-->x',b'<![CDATA[a&b]]>',b'<?pi x?>y'):
@@ -782,6 +782,25 @@ class VerifyWikimediaTest(unittest.TestCase):
                         self.assertEqual(evidence['raw_xml_extent_owners']['nonempty'],2)
                         if label=='right': proof=evidence['raw_xml_extent_owners']
                         else: self.assertEqual(evidence['raw_xml_extent_owners'],proof)
+
+    def test_differential_cannot_credit_two_pages_using_one_current_revision(self):
+        from verify_wikimedia import main
+        # Only A is requested. Both rows and the raw export agree even on
+        # the bad revision for B; neither comparison engine should be called.
+        dump=self.root/'dump.xml'
+        head='<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11"><siteinfo><dbname>gvwiktionary</dbname></siteinfo>'
+        pages=''.join(f'<page><title>{title}</title><ns>0</ns><id>{pid}</id><revision><id>12</id><timestamp>T</timestamp><model>wikitext</model><text>{title} body</text></revision></page>'
+                      for pid,title in [(1,'A'),(2,'B')])
+        raw=head+pages+'</mediawiki>'
+        dump.write_text(raw)
+        (self.root/'page-index.tsv').write_text(''.join(f'{raw.index(title+" body")}\t6\t{title}\t\t{pid}\t12\tT\t\twikitext\t0\t1\t0\n'
+                                                     for pid,title in [(1,'A'),(2,'B')]))
+        (self.root/'manifest.jsonl').write_text('')
+        argv=['verify_wikimedia','--corpus-only','--samples','0','--title','A','--no-render',
+              '--dump',str(dump),'--root',str(self.root),'--worker',str(dump),'--report',str(self.root/'report')]
+        with mock.patch.object(sys,'argv',argv), mock.patch('builtins.print'), mock.patch('verify_wikimedia.API') as api, mock.patch('verify_wikimedia.NativeWorker') as worker:
+            with self.assertRaisesRegex(ValueError,'Duplicate raw XML current revision ID 12'):main()
+            api.assert_not_called(); worker.assert_not_called()
 
     def test_differential_compares_unsampled_empty_source_owners_not_just_row_counts(self):
         from verify_wikimedia import main

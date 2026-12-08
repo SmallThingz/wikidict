@@ -1120,6 +1120,7 @@ export function validViewportCounts(stat, persisted=false) {
 // index seal. Keep this verdict independent of rendering and Reader findings.
 function sourcePageIdentities(scan) {
   if (scan.nativeComparison !== 'matched') return 'no-bound-scan';
+  if (scan.nativeXmlIndexedRevisionRows > scan.nativeProducerDistinctRevisionIdRows) return 'repeated-page-revisions';
   const pages = scan.nativeXmlInputPages;
   if (!Number.isSafeInteger(pages) || scan.nativeProducerPageComparison !== 'matched-by-namespace' ||
       scan.nativeXmlPageComparison !== 'matched-by-namespace') return 'missing-namespace-comparison';
@@ -1138,7 +1139,10 @@ export function editionCoverage(stat, scan, members, mainSources) {
     stat.views.every(count => count === stat.indexed);
   const coverage = {...scan, enumerated, fullLayoutAtBothWidths,
     emptyCatalog: stat.selectedStatus === 'empty' && stat.members === 0};
-  if (stat.sourceInventorySha256 !== undefined) coverage.sourcePageIdentities = sourcePageIdentities(scan);
+  if (stat.sourceInventorySha256 !== undefined) {
+    coverage.sourcePageIdentities = sourcePageIdentities(scan);
+    if (coverage.sourcePageIdentities === 'repeated-page-revisions') coverage.readerReviewPending = true;
+  }
   // Rendering every row is coverage, not disposition of a known Reader finding.
   // Don't turn a missing or differently bound Reader summary into a clean scan.
   if (scan.nativeXmlMainRedirectTargets) {

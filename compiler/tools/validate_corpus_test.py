@@ -696,6 +696,39 @@ class CorpusPublicationTest(unittest.TestCase):
                     self.assertNotIn('raw_source_extents_checked',selected_index_census(index,dump_size=len(text),raw_dump=f))
                     self.assertEqual(f.tell(),0)
 
+    def test_whole_raw_writer_rejects_shared_current_revision_even_if_xml_and_index_agree(self):
+        class AtWriter(Exception): pass
+        # Two real, empty but stored Manx rows; controlled XML, not a new edition.
+        index_data=Path(__file__).with_name('testdata')/'gv-regional-proper-nouns/dated-page-index.tsv'
+        with index_data.open('rb') as stream:
+            rows=[r for line in stream if (r:=line.rstrip(b'\n').split(b'\t'))[4] in (b'2300',b'2301')]
+        self.assertEqual([(r[4],r[5],r[1],r[10]) for r in rows],
+                         [(b'2300',b'5416',b'0',b'1'),(b'2301',b'5417',b'0',b'1')])
+        for collision in (True,False):
+            with self.subTest(collision=collision), tempfile.TemporaryDirectory() as td:
+                root=Path(td); dump=root/'gv.xml'
+                pages=[]; index=[]
+                for r in rows:
+                    rev=rows[0][5] if collision else r[5]
+                    pages.append(b'<page><title>'+r[2]+b'</title><ns>'+r[9]+b'</ns><id>'+r[4]+b'</id><revision><id>'+rev+
+                        b'</id><timestamp>'+r[6]+b'</timestamp><contributor><username>'+r[7]+b'</username></contributor><model>wikitext</model>'+
+                        b'<format>text/x-wiki</format><text bytes="0" xml:space="preserve"/></revision></page>')
+                    index.append(b'\t'.join([b'0',*r[1:5],rev,*r[6:]])+b'\n')
+                dump.write_bytes(b'<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11">'+b''.join(pages)+b'</mediawiki>')
+                (root/'page-index.tsv').write_bytes(b''.join(reversed(index)))
+                args=argparse.Namespace(builder='builder',verifier='verifier',dump=dump,expander_root=root,
+                                        output=root/'edition',report=root/'report',workers=1,whole_raw_export=True)
+                with patch('validate_corpus.subprocess.run',side_effect=AtWriter) as launch:
+                    if collision:
+                        with self.assertRaisesRegex(ValueError,'current revision ID 5416'): validate(args)
+                        launch.assert_not_called()
+                    else:
+                        with self.assertRaises(AtWriter): validate(args)
+                        launch.assert_called_once()
+                        proof=json.loads((args.report/'status.json').read_bytes())['raw_xml_extent_owners']
+                        self.assertEqual(proof['distinct_current_revision_ids'],2)
+                    self.assertFalse(args.output.exists())
+
     def test_whole_raw_generation_cannot_drop_a_page_with_no_payload_bytes(self):
         from page_index_audit import selected_index_census
         # Actual Manx page/revision pairs include these zero-length rows.

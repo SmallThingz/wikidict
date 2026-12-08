@@ -214,7 +214,7 @@ class PublicationPageCoverageTests(unittest.TestCase):
                              (total,14,main,redirects,{}))
 
     def test_sealed_current_revision_population_is_not_just_a_page_row_count(self):
-        from page_index_audit import producer_census
+        from page_index_audit import PageIdMembership, producer_census
         data = Path(__file__).with_name('testdata')
         def read(index, rows, pin):
             evidence = producer_census(index,dict(page_index_sha256=pin,pages_seen=rows,page_index_identity={'size':index.stat().st_size}))
@@ -233,7 +233,16 @@ class PublicationPageCoverageTests(unittest.TestCase):
                                        ([17, (1<<64)-1, 17],2),([17,1041,(1<<64)-1],3)]:
                 raw = b''.join(b'\t'.join(row[:5]+[str(n).encode()]+row[6:])+b'\n' for row,n in zip(rows,revisions))
                 index.write_bytes(raw)
-                self.assertEqual(read(index,len(revisions),hashlib.sha256(raw).hexdigest()),expected)
+                pin=hashlib.sha256(raw).hexdigest()
+                self.assertEqual(read(index,len(revisions),pin),expected)
+                # Historical unpaired evidence can count observable IDs. A
+                # paired current XML audit must not bless one ID on two pages.
+                coverage=dict(page_index_sha256=pin,pages_seen=len(revisions),page_index_identity={'size':len(raw)})
+                if sum(int(n)>0 for n in revisions)>expected:
+                    with self.assertRaisesRegex(ValueError,'Duplicate producer current revision ID'):
+                        producer_census(index,coverage,page_ids=PageIdMembership())
+                else:
+                    self.assertEqual(producer_census(index,coverage,page_ids=PageIdMembership())['distinct_revision_id_rows'],expected)
 
     def test_exact_membership_of_retained_hsb_and_manx_page_ids(self):
         from page_index_audit import PageIdMembership, producer_census

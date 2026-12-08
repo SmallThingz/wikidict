@@ -2929,7 +2929,9 @@ test('selected XML page identity is independent of rendering and distinguishes u
   }
   assert.equal((await result(3,r=>r.source_xml_page_coverage.matched_revision_id_rows=2)).sourcePageIdentities,'missing-page-revisions');
   assert.equal((await result(3,undefined,true,sha('other inputs'))).sourcePageIdentities,'no-bound-scan');
-  assert.equal((await result(3,r=>r.producer_page_index.distinct_revision_id_rows=2)).sourcePageIdentities,'missing-distinct-revisions');
+  const repeated=await result(3,r=>r.producer_page_index.distinct_revision_id_rows=2);
+  assert.equal(repeated.sourcePageIdentities,'repeated-page-revisions');
+  assert.equal(repeated.readerReviewPending,true);
   for (const bad of [true,-1,1.5,4,'3'])
     await assert.rejects(result(3,r=>r.producer_page_index.distinct_revision_id_rows=bad),/Invalid distinct producer revision count/);
   const review=await result(3,r=>r.status='failed');
