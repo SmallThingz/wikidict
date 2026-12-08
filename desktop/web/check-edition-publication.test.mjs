@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {openAsBlob} from 'node:fs';
-import {inflateSync} from 'node:zlib';
+import {gunzipSync, inflateSync} from 'node:zlib';
 import {execFile} from 'node:child_process';
 import {mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -30,6 +30,67 @@ test('selection binds the exact generation, edition, status and declared member 
   assert.throws(() => members({...manifest, publication_files:{'languages.tsv': files['languages.tsv']}}), /blob count differs/);
   assert.throws(() => members({...manifest, blobs:0, publication_files:{}}), /contradicts status/);
   assert.deepEqual(members({...manifest, status:'empty', blobs:0, publication_files:{}}, 'empty'), []);
+});
+
+test('Web intake compares the published inputs with the independent Manx discovery digest', async t => {
+  const fixture = new URL('../../compiler/tools/testdata/gv-current-figure/dumpstatus.json.gz', import.meta.url);
+  const {jobs} = JSON.parse(gunzipSync(await readFile(fixture)));
+  const selected = ['metacurrentdump','pagetable','categorytable','categorylinkstable','pagepropstable',
+    'redirecttable','sitestatstable','linktargettable','imagetable','imagelinkstable'];
+  const rows = selected.flatMap(job => Object.entries(jobs[job].files)
+    .map(([name, info]) => ['gvwiktionary','20261001',name,info.size,info.sha1]));
+  const pin = 'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0';
+  const dir = await mkdtemp(path.join(tmpdir(), 'edition-sources-'));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  const root = path.join(dir, 'edition');
+  await mkdir(root);
+  async function verify(files, sourceHash = pin) {
+    const publication = {edition:'gvwiktionary', date:'20261001', status:'empty', blobs:0, publication_files:{},
+      build_inputs:{files}};
+    const raw = JSON.stringify(publication);
+    await writeFile(path.join(root, 'complete.json'), raw);
+    return verifyPublicationMetadata(root, publication.edition, 'empty', sha(raw), sourceHash);
+  }
+  assert.deepEqual(await verify([...rows].reverse()), []);
+  await assert.rejects(verify(rows.slice(1)), /source inventory differs from discovery/);
+  await assert.rejects(verify(rows, '0'.repeat(64)), /source inventory differs from discovery/);
+  await assert.rejects(verify([]), /no source inventory/);
+  await assert.rejects(verify([...rows, rows[0]]), /Invalid publication source inventory/);
+  await assert.rejects(verify([['igwiktionary', ...rows[0].slice(1)], ...rows.slice(1)]), /Invalid publication source inventory/);
+
+  await verify(rows);
+  const selectedSha = sha(await readFile(path.join(root, 'complete.json')));
+  const inventory = path.join(dir, 'editions.tsv');
+  const out = path.join(dir, 'existing-audit');
+  // An existing output directory stops even a valid selection before any build.
+  await mkdir(out);
+  await writeFile(path.join(dir,'local-edition-reader-checks.tsv'), 'edition\tselected_complete_sha256\trecords\n');
+  const script = fileURLToPath(new URL('./check-edition-layout.mjs', import.meta.url));
+  for (const [value, expected] of [[pin, /EEXIST.*existing-audit/],
+    ['', /Missing source inventory digest/], ['0'.repeat(64), /source inventory differs from discovery/]]) {
+    await writeFile(inventory, 'edition\tstatus\toutput_directory\tcomplete_sha256\tsource_inventory_sha256\n' +
+      ['gvwiktionary','empty',root,selectedSha,value].join('\t') + '\n');
+    await assert.rejects(promisify(execFile)(process.execPath, [script, inventory, out, 'gvwiktionary']),
+      error => error.code === 1 && expected.test(error.stderr));
+    assert.deepEqual(await readdir(out), []);
+  }
+});
+
+test('native comparison requires the source selection requested by the Web auditor', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'edition-source-scan-'));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  const selectedSha = sha('compiled publication');
+  const pin = sha('selected source inventory');
+  const report = {status:'passed', scan_complete:true, records:7, publication_manifest_sha256:selectedSha};
+  for (const sourceHash of [undefined, sha('different source inventory'), pin]) {
+    const bytes = JSON.stringify({...report, source_inventory_sha256:sourceHash});
+    await writeFile(path.join(dir,'reader.json'), bytes);
+    const row = {sha:selectedSha, count:'7', summary:'reader.json', summarySha:sha(bytes)};
+    const result = await nativeScan(row, selectedSha, dir, pin);
+    if (sourceHash === pin) assert.equal(result.nativeDistinctDestinations, 7);
+    else assert.deepEqual(result, {nativeComparison:'unbound-native-sources'});
+    assert.equal((await nativeScan(row, selectedSha, dir)).nativeComparison, 'matched');
+  }
 });
 
 test('selected manifest dates agree with the generations used to group Reader members', () => {

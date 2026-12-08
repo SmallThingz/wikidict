@@ -17,6 +17,41 @@ from unittest import mock
 import verify_presentation as audit
 
 
+class PublicationSourceInventoryTests(unittest.TestCase):
+    def test_complete_digest_cannot_replace_a_pinned_source_generation(self):
+        import download_wiktionaries as discovery
+        archive = Path(__file__).parent / 'testdata/gv-current-figure/dumpstatus.json.gz'
+        jobs = json.loads(gzip.decompress(archive.read_bytes()))['jobs']
+        rows = [['gvwiktionary','20261001',name,info['size'],info['sha1']]
+                for job in discovery.JOBS for name, info in jobs[job]['files'].items()]
+        pin = 'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0'
+        manifest = dict(edition='gvwiktionary', date='20261001', status='empty', blobs=0,
+                        publication_files={}, build_inputs=dict(files=rows[::-1]))
+        audit.edition_publication.verify_source_inventory(manifest, pin)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'edition'
+            root.mkdir()
+            complete = root / 'complete.json'
+            report = Path(tmp) / 'report.json'
+            for label, inputs, diagnostic in [
+                    ('missing member', rows[1:], 'differs from discovery'),
+                    ('absent', [], 'no source inventory'),
+                    ('another generation', [[rows[0][0],'20260901',*rows[0][2:]], *rows[1:]], 'Invalid publication'),
+                    ('duplicate', [*rows,rows[0]], 'Invalid publication')]:
+                with self.subTest(label=label):
+                    complete.write_text(json.dumps(dict(manifest, build_inputs={'files':inputs})))
+                    args = ['audit','--root',str(root),'--binary',str(Path(tmp) / 'unused-reader'),
+                            '--report',str(report),'--publication-sha256',audit.file_sha256(complete),
+                            '--source-inventory-sha256',pin]
+                    with mock.patch('sys.argv', args), mock.patch.object(audit, 'cli_query') as query:
+                        self.assertEqual(audit.main(), 2)
+                        query.assert_not_called()
+                    result = json.loads(report.read_bytes())
+                    self.assertIn(diagnostic, result['error'])
+                    self.assertFalse(result['scan_complete'])
+                    self.assertNotIn('source_inventory_sha256', result)
+
+
 class PagedCatalogTests(unittest.TestCase):
     def test_joins_empty_exact_and_partial_pages(self):
         owners = [('Afrikaans', 'af', 'language'), ('Translingual', 'mul', 'translingual'),

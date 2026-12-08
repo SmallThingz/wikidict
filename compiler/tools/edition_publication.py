@@ -1,7 +1,27 @@
 """Validate the dictionary member names in a finished edition."""
 import hashlib
+import json
 import os
+import re
 import stat
+
+
+def verify_source_inventory(manifest, expected):
+    inputs = manifest.get('build_inputs') if isinstance(manifest, dict) else None
+    rows = inputs.get('files') if isinstance(inputs, dict) else None
+    if not isinstance(rows, list) or not rows:
+        raise ValueError('Publication has no source inventory')
+    names = set()
+    for row in rows:
+        if (not isinstance(row, list) or len(row) != 5 or row[:2] != [manifest.get('edition'), manifest.get('date')]
+                or not isinstance(row[2], str) or not re.fullmatch(r'[A-Za-z0-9_.-]+', row[2]) or row[2] in ('.', '..')
+                or type(row[3]) is not int or row[3] <= 0 or not isinstance(row[4], str)
+                or not re.fullmatch(r'[a-f0-9]{40}', row[4]) or row[2] in names):
+            raise ValueError('Invalid publication source inventory row')
+        names.add(row[2])
+    encoded = json.dumps(sorted(rows), separators=(',', ':')).encode('ascii')
+    if hashlib.sha256(encoded).hexdigest() != expected:
+        raise ValueError('Publication source inventory differs from discovery')
 
 
 def _alternate(name):

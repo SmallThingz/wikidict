@@ -495,6 +495,67 @@ class FigureOfficialSourceSelectionTests(unittest.TestCase):
             d.snapshot(wiki,d.JOBS)
 
 
+class SavedDiscoveryTests(unittest.TestCase):
+    def plan(self, root, xml_only=False, wiki='igwiktionary'):
+        source = {'igwiktionary':'ig-selected-figure-png', 'gvwiktionary':'gv-current-figure'}[wiki]
+        status = gzip.decompress((Path(__file__).parent /
+            'testdata' / source / 'dumpstatus.json.gz').read_bytes()).decode()
+        args = ['download_wiktionaries.py','--output',str(root),'--wikis',wiki,wiki,'--plan']
+        if xml_only:
+            args.append('--xml-only')
+        code, language = ('ig','Igbo') if wiki == 'igwiktionary' else ('gv','Manx')
+        registry = f'# wikidict-language-registry-v2\n# content-language\t{code}\n{code}\t{language}\t{code}\n'
+        with patch.object(sys, 'argv', args), patch.object(d, 'fetch', side_effect=['href="20261001/',status]), \
+             patch.object(d, 'language_registry_snapshot', return_value=(code,d.append_reviewed_language_aliases(registry))), \
+             patch.object(d, 'download_all', side_effect=AssertionError('unexpected transfer')), patch('builtins.print'):
+            d.main()
+        return json.loads((root / 'manifest.json').read_bytes())
+
+    def test_resume_plan_rejects_lost_or_changed_members_before_acquisition(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            original = self.plan(root)
+            rows = original['files']
+            self.assertEqual(len(rows), 10)
+            self.assertEqual(original['source_inventory_sha256']['igwiktionary'],
+                             '1603effcd13949f409166e15220dc3c472797a9d24eb2fadb97407def7c11020')
+            for label, subset in [
+                    ('lost XML', [r for r in rows if not r['name'].endswith('.xml.bz2')]),
+                    ('lost SQL', [r for r in rows if not r['name'].endswith('-imagelinks.sql.gz')]),
+                    ('changed checksum', [dict(rows[0],sha1='0'*40), *rows[1:]]),
+                    ('changed length', [dict(rows[0],size=rows[0]['size']+1), *rows[1:]])]:
+                with self.subTest(label=label):
+                    (root / 'manifest.json').write_text(json.dumps(dict(original, files=subset)))
+                    with patch.object(sys, 'argv', ['download_wiktionaries.py','--output',tmp,'--resume','--plan']), \
+                         patch.object(d, 'fetch', side_effect=AssertionError('unexpected rediscovery')), \
+                         patch.object(d, 'download_all', side_effect=AssertionError('unexpected transfer')), \
+                         self.assertRaisesRegex(ValueError, 'source inventory.*igwiktionary'):
+                        d.main()
+            self.assertEqual(d.select_manifest_files(dict(original, files=rows[::-1])), rows[::-1])
+
+    def test_one_damaged_edition_allows_an_independent_verified_subset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ig = self.plan(Path(tmp) / 'ig')
+            gv = self.plan(Path(tmp) / 'gv', wiki='gvwiktionary')
+        hashes = ig['source_inventory_sha256'] | gv['source_inventory_sha256']
+        self.assertEqual(hashes['gvwiktionary'], 'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0')
+        damaged = dict(requested_editions=sorted(hashes), files=ig['files'][1:] + gv['files'], source_inventory_sha256=hashes)
+        self.assertEqual(d.select_manifest_files(damaged, ['gvwiktionary']), gv['files'])
+        for requested in (None, ['igwiktionary']):
+            with self.assertRaisesRegex(ValueError, 'inventory differs for igwiktionary'):
+                d.select_manifest_files(damaged, requested)
+
+    def test_xml_only_selection_remains_complete_without_sql(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = self.plan(Path(tmp), xml_only=True)
+            rows = d.select_manifest_files(manifest)
+            self.assertEqual(manifest['source_inventory_sha256']['igwiktionary'],
+                             '3524f326e14569874f27c5e3b0927fd3fe40da8ebb8ce0868ac150ed9953a8e0')
+            self.assertEqual([(r['name'],r['sha1']) for r in rows],
+                             [('igwiktionary-20261001-pages-meta-current.xml.bz2','6594377ad4508fb2156743483b017af5c1b1cf4b')])
+            self.assertEqual(d.select_manifest_files({'files':rows}), rows)
+
+
 class ManifestSelectionTest(unittest.TestCase):
     @staticmethod
     def file(wiki):
