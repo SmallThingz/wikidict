@@ -73,7 +73,7 @@ if '--python-tooling-json' in sys.argv:
         raise ValueError('Invalid controller Python tooling CLI')
     _CONTROLLER_TOOLING=selected_python_tooling({'python_tooling':json.loads(sys.argv[sys.argv.index('--python-tooling-json')+1])})
 
-from edition_publication import language_headings, validate_publication_inventory
+from edition_publication import language_headings, validate_namespace_dispositions, validate_publication_inventory
 from build_artifact_root import validate_pipeline_paths, execution_paths, refuse_execution_destinations, repository_root_from_tool, producer_source_path, producer_source_inputs, source_inventory_key
 
 ROOT = repository_root_from_tool(__file__)
@@ -2559,8 +2559,15 @@ def accept(cfg, edition, folder, phase, log_ref):
     require(len(reports) == 3, 'Required publication reports absent')
     namespace_ref = reports['namespace-coverage.json']
     namespace_path = Path(namespace_ref['path'])
-    observed = _read_receipt_bytes(namespace_path, _receipt_stat(namespace_path))[1]
+    namespace_stat = _receipt_stat(namespace_path)
+    require(namespace_stat.st_size <= builder.MAX_NAMESPACE_COVERAGE_BYTES, 'Namespace coverage exceeds size limit')
+    namespace_bytes, observed = _read_receipt_bytes(namespace_path, namespace_stat)
     require(observed == namespace_ref, 'Namespace coverage differs from completion inventory')
+    require(complete.get('namespace_coverage_report', namespace_path.name) == namespace_path.name,
+            'Namespace coverage report differs from selected file')
+    namespace_totals = validate_namespace_dispositions(json.loads(namespace_bytes), complete)
+    require('fallback_pages' in complete, 'Missing publication fallback count')
+    del namespace_bytes
     coverage_ref = reports['page-coverage.json']
     coverage_path = Path(coverage_ref['path'])
     coverage_stat = _receipt_stat(coverage_path)
@@ -2585,7 +2592,7 @@ def accept(cfg, edition, folder, phase, log_ref):
                     source=cfg['source'], build_inputs=complete['build_inputs'], reports=reports, build_log=log_ref)
     write_json(folder / 'residual-review.json', dict(schema='wikidict.corpus-residual-review-item.v1',
         edition=edition, date=cfg['date'], accepted=accepted, verdict=None,
-        fallback_pages=complete['fallback_pages'], namespace_coverage_totals=complete['namespace_coverage_totals']))
+        fallback_pages=namespace_totals['fallback_pages'], namespace_coverage_totals=namespace_totals))
     return accepted
 
 

@@ -173,11 +173,17 @@ def verify_namespace_dispositions(root, manifest):
         return None
     name = 'namespace-coverage.json'
     entry = manifest['publication_files'].get(name)
-    claimed = manifest.get('namespace_coverage_totals')
-    if (manifest.get('namespace_coverage_report') != name or not isinstance(entry, dict)
-            or not isinstance(claimed, dict)):
+    if manifest.get('namespace_coverage_report') != name or not isinstance(entry, dict):
         raise ValueError('Missing publication namespace coverage')
     report = read_sealed_report(root / name, entry, MAX_NAMESPACE_COVERAGE_BYTES)
+    return validate_namespace_dispositions(report, manifest)
+
+
+def validate_namespace_dispositions(report, manifest):
+    """Reconcile the contents of the authenticated report with its generation."""
+    claimed = manifest.get('namespace_coverage_totals')
+    if not isinstance(claimed, dict):
+        raise ValueError('Missing publication namespace coverage')
     totals = namespace_totals(report, manifest.get('input_pages'))
     verify_namespace_inputs(report, totals, manifest)
     if report['version'] == 2:
