@@ -19,27 +19,7 @@ pub const Response = struct {
     entries: []const model.Entry = &.{},
 };
 
-pub fn terminalText(w: *std.Io.Writer, text: []const u8) !void {
-    var pos: usize = 0;
-    while (pos < text.len) {
-        const n: usize = std.unicode.utf8ByteSequenceLength(text[pos]) catch 1;
-        if (n > text.len - pos) {
-            try w.writeAll("�");
-            pos += 1;
-            continue;
-        }
-        const cp = std.unicode.utf8Decode(text[pos..][0..n]) catch {
-            try w.writeAll("�");
-            pos += 1;
-            continue;
-        };
-        if (cp == '\n' or cp == '\t') try w.writeByte(@intCast(cp)) else if (cp < 32 or (cp >= 0x7f and cp <= 0x9f) or cp == 0x061c or cp == 0x200e or cp == 0x200f or cp == 0x2028 or cp == 0x2029 or (cp >= 0x202a and cp <= 0x202e) or (cp >= 0x2066 and cp <= 0x206f))
-            try w.print("\\u{{{x}}}", .{cp})
-        else
-            try w.writeAll(text[pos..][0..n]);
-        pos += n;
-    }
-}
+pub const terminalText = terminal.writeSafeText;
 
 // Display metadata stays outside lexical spans and serialized DPR2 text.
 const PoemInfo = struct {

@@ -1,14 +1,78 @@
 #!/usr/bin/env python3
 import contextlib
 import importlib.util
+import os
 from pathlib import Path
 import signal
+import tempfile
+import tty
 import unittest
 from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("reader_ux", Path(__file__).with_name("verify_reader_ux.py"))
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
+
+
+class FocusReturnTests(unittest.TestCase):
+    def test_launcher_fingerprint_is_checked_before_using_a_fixture(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            candidate = root / "candidate"
+            candidate.write_bytes(b"fingerprint control only")
+            candidate.chmod(0o700)
+            fixture = root / "fixture"
+            report = root / "reports"
+            args = ["--focus-only", "--binary", str(candidate), "--root", str(fixture),
+                    "--report", str(report), "--binary-sha256"]
+            with patch.object(m.subprocess, "Popen") as launch:
+                with self.assertRaisesRegex(m.CheckFailure, "SHA-256 differs"):
+                    m.main(args + ["0" * 64])
+                fixture.mkdir()
+                digest = m.hashlib.sha256(candidate.read_bytes()).hexdigest()
+                with self.assertRaisesRegex(m.CheckFailure, "unmarked fixture"):
+                    m.main(args + [digest])
+                launch.assert_not_called()
+            self.assertFalse(report.exists())
+
+    @unittest.skipUnless(importlib.util.find_spec("pyte"), "requires the Reader PTY screen dependency")
+    def test_focused_query_requires_a_fresh_complete_frame_and_matching_cursor(self):
+        import pyte
+
+        reader = m.ReaderPty.__new__(m.ReaderPty)
+        reader.width, reader.rows = 40, 32
+        reader.screen = pyte.Screen(reader.width, reader.rows)
+        reader.stream = pyte.Stream(reader.screen)
+        reader.decoder = m.codecs.getincrementaldecoder("utf-8")("strict")
+        reader.raw, reader.frames, reader.projected = bytearray(), 0, 0
+        reader.master, slave = os.openpty()
+        self.addCleanup(os.close, reader.master)
+        self.addCleanup(os.close, slave)
+        tty.setraw(slave)
+        def deliver(data):
+            end = len(reader.raw) + len(data)
+            self.assertEqual(os.write(slave, data), len(data))
+            while len(reader.raw) < end:
+                self.assertTrue(reader.read(1))
+
+        frame = (b"\x1b[?2026h\x1b[?25l\x1b[2;3Hsearch  /  5 words  /  0/0"
+                 b"\x1b[4;13HCATq/\x1b[4;18H\x1b[?25h")
+        deliver(frame)
+        self.assertFalse(reader.focused_query("CATq/", 18, 0))
+        deliver(m.FRAME_END)
+        self.assertTrue(reader.focused_query("CATq/", 18, 0))
+        self.assertFalse(reader.focused_query("CATq/", 18, reader.frames))
+        self.assertFalse(reader.focused_query("CAT", 18, 0))
+        self.assertFalse(reader.focused_query("CATq/", 17, 0))
+        # Even a valid raw cursor instruction needs a matching projected screen.
+        reader.stream.feed("\x1b[?25l")
+        self.assertFalse(reader.focused_query("CATq/", 18, 0))
+        reader.stream.feed("\x1b[?25h\x1b[4;17H")
+        self.assertFalse(reader.focused_query("CATq/", 18, 0))
+        before = reader.frames
+        deliver(frame + b"\x1b[?25l" + m.FRAME_END)
+        self.assertTrue(reader.screen.cursor.hidden)
+        self.assertFalse(reader.focused_query("CATq/", 18, before))
 
 class ReaderInputTests(unittest.TestCase):
     def test_blocked_send_drains_output_and_resumes_at_first_unsent_byte(self):

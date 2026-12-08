@@ -17,7 +17,9 @@ const external_notice = "External links are unavailable in this terminal";
 const reader_media = @import("reader_media.zig");
 const library = @import("library.zig");
 const Page = enum { saved, history, search, learn, settings, library };
-const Focus = enum { search, matches, entry };
+const panes = @import("reader_focus.zig");
+const Focus = panes.Focus;
+const queryDisplay = panes.queryDisplay;
 
 const wideHelp = [_][]const u8{ "KEYBOARD", "Type in Search; ↑/↓ moves straight into results", "Enter reads the selected word; Esc steps back", "/ returns to Search from results or reading", "Tab cycles Search → Matches → Reading", "Arrows or j/k move; PgUp/PgDn and Home/End jump", "Ctrl-U clears the query; Ctrl-C/D quits", "[ ] selects a section; e toggles its fold", "d toggles all details; s saves the word", "r random word; 1 Saved 2 History 3 Search", "4 Learn: Tab game; Space reveal; y/n grade", "Quiz: 6-9 answer; Scramble: type then Enter", "v offline speech; m media in desktop player", "5 Settings: arrows adjust limits and appearance", "t cycles terminal/dark/light; q quits outside Search", "Reading: n/p disclosure focus; Space toggles focused body", "Reading: l opens links; Enter follows internal targets", "Any key closes this help" };
 const helpScrollHint = "↑↓ scroll PgUp/Dn Home/End Esc close";
@@ -102,34 +104,6 @@ fn palette(theme: Theme, color: bool) Palette {
         .light => .{ .base = "\x1b[0;47;30m", .accent = "\x1b[1;34m", .muted = "\x1b[38;5;240m", .selected = "\x1b[48;5;252;30m" },
     };
 }
-// The query retains its original bytes for search and editing. Measure the
-// exact escaped display, and scroll only past complete original clusters.
-const QueryDisplay = struct { text: []u8, caret_cells: usize };
-fn queryDisplay(a: std.mem.Allocator, query: []const u8, cursor: usize, cells: usize) !QueryDisplay {
-    var rendered: std.Io.Writer.Allocating = .init(a);
-    defer rendered.deinit();
-    var boundaries: std.ArrayList(usize) = .empty;
-    defer boundaries.deinit(a);
-    try boundaries.append(a, 0);
-    var raw: usize = 0;
-    while (raw < cursor) {
-        const end = @min(cursor, term.nextClusterEnd(query, raw));
-        try output.terminalText(&rendered.writer, query[raw..end]);
-        try boundaries.append(a, rendered.written().len);
-        raw = end;
-    }
-    const rendered_cursor = rendered.written().len;
-    try output.terminalText(&rendered.writer, query[cursor..]);
-    // Match the single-line field's existing whitespace presentation.
-    for (rendered.written()) |*byte| if (byte.* == '\n' or byte.* == '\t') {
-        byte.* = ' ';
-    };
-    var first: usize = 0;
-    while (term.cellWidth(rendered.written()[boundaries.items[first]..rendered_cursor]) >= @max(cells, 1)) first += 1;
-    const start = boundaries.items[first];
-    return .{ .text = try a.dupe(u8, rendered.written()[start..]), .caret_cells = term.cellWidth(rendered.written()[start..rendered_cursor]) };
-}
-
 const State = struct {
     io: std.Io = undefined,
     a: std.mem.Allocator,
@@ -548,11 +522,7 @@ const State = struct {
         return true;
     }
     fn insert(self: *State, text: []const u8) !void {
-        if (self.len + text.len > self.query.len) return;
-        std.mem.copyBackwards(u8, self.query[self.cursor + text.len .. self.len + text.len], self.query[self.cursor..self.len]);
-        @memcpy(self.query[self.cursor..][0..text.len], text);
-        self.len += text.len;
-        self.cursor += text.len;
+        if (!panes.insertQuery(&self.query, &self.len, &self.cursor, text)) return;
         try self.changed();
     }
     fn previous(self: State) usize {
@@ -563,6 +533,9 @@ const State = struct {
     }
     fn openSelected(self: *State) !void {
         self.focus = .entry;
+        try self.rememberSelected();
+    }
+    fn rememberSelected(self: *State) !void {
         if (self.count() != 0) if (self.reading) |r| {
             const index = self.recordIndex(self.selected);
             if (!try self.entryReadable(index)) return;
@@ -959,7 +932,7 @@ const State = struct {
                     if (editor.submitted) |url| try self.putLine(w, 9, 3, sz.cols - 4, url, p.muted, .ellipsis);
                     try self.put(w, sz.rows - 1, 3, sz.cols - 4, "Tab field/button  Enter submit  Esc back", p.muted);
                     try self.dock(w);
-                    if (!editor.button_focused) try w.print("\x1b[5;{d}H\x1b[?25h", .{5 + view.caret_cells});
+                    if (!editor.button_focused) try view.showCaret(w, 5, 5);
                     return;
                 };
             };
@@ -1249,21 +1222,18 @@ const State = struct {
                 }
             }
         }
+        if (self.focus.route(event, self.count() != 0)) |action| {
+            switch (action) {
+                .handled => {},
+                .read => try self.rememberSelected(),
+                .search => try self.navigate(.search),
+                .insert => try self.insert(event.bytes[0..event.len]),
+            }
+            return true;
+        }
         switch (event.key) {
-            .quit => unreachable,
-            .escape => switch (self.focus) {
-                .entry => self.focus = .matches,
-                .matches, .search => try self.navigate(.search),
-            },
-            .tab => switch (self.focus) {
-                .search => self.focus = .matches,
-                .matches => try self.openSelected(),
-                .entry => self.focus = .search,
-            },
-            .enter => if (self.count() != 0) try self.openSelected(),
-            .up, .down => {
-                if (self.focus == .search and self.count() != 0) self.focus = .matches else self.page(event.key == .down, 1);
-            },
+            .quit, .escape, .tab, .enter => unreachable,
+            .up, .down => self.page(event.key == .down, 1),
             .page_up => self.page(false, @max(1, self.bodyHeight() -| 1)),
             .page_down => self.page(true, @max(1, self.bodyHeight() -| 1)),
             .left => {
@@ -1318,8 +1288,7 @@ const State = struct {
             },
             .text => {
                 const text = event.bytes[0..event.len];
-                if (event.pasted) self.focus = .search;
-                if (self.focus == .search) try self.insert(text) else if (event.len == 1) switch (text[0]) {
+                if (event.len == 1) switch (text[0]) {
                     'q' => return false,
                     '/' => {
                         try self.navigate(.search);
@@ -1755,7 +1724,7 @@ const State = struct {
             try self.put(w, 4, 3, 10, if (self.nav == .learn) "Study" else "Search /", if (self.focus == .search) p.accent else p.muted);
             const input_width = sz.cols - 15;
             const query = self.query[0..self.len];
-            const query_view = if (self.focus == .search) try queryDisplay(self.a, query, self.cursor, input_width) else null;
+            const query_view = try self.focus.searchField(self.a, query, self.cursor, input_width);
             defer if (query_view) |view| self.a.free(view.text);
             if (self.nav == .learn) {
                 try self.put(w, 4, 13, input_width, "Tab game; Esc search", p.base);
@@ -1811,7 +1780,7 @@ const State = struct {
             try self.dock(w);
             if (self.help) {
                 try self.drawHelp(w);
-            } else if (query_view) |view| try w.print("\x1b[{d};{d}H\x1b[?25h", .{ 4, 13 + view.caret_cells });
+            } else if (query_view) |view| try view.showCaret(w, 4, 13);
         }
         try w.writeAll("\x1b[?2026l");
         try term.writeAll(frame.written());
@@ -2274,7 +2243,19 @@ test "terminal query editing is bounded and UTF8-aware" {
     try std.testing.expect(try state.key(input.feed('\r').?));
     try std.testing.expectEqual(Focus.entry, state.focus);
     try std.testing.expectEqual(choice, state.recordIndex(state.selected));
-    _ = try state.key(.{ .key = .escape });
+    try std.testing.expect(input.feed(0x1b) == null);
+    try std.testing.expect(try state.key(input.flushEscape().?));
+    try std.testing.expectEqual(Focus.matches, state.focus);
+    try std.testing.expectEqual(choice, state.recordIndex(state.selected));
+    for ("\x1b[20") |byte| try std.testing.expect(input.feed(byte) == null);
+    try std.testing.expect(input.flushEscape() == null);
+    for ("0~q/\x1b[201~") |byte| {
+        if (input.feed(byte)) |event| try std.testing.expect(try state.key(event));
+    }
+    try std.testing.expectEqual(Focus.search, state.focus);
+    try std.testing.expectEqualStrings("cq/", state.query[0..state.len]);
+    try std.testing.expectEqual(state.len, state.cursor);
+    _ = try state.key(.{ .key = .tab });
     try std.testing.expectEqual(Focus.matches, state.focus);
     _ = try state.key(.{ .key = .escape });
     try std.testing.expectEqual(Focus.search, state.focus);
