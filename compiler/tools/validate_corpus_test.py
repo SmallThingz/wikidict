@@ -117,6 +117,9 @@ class CorpusPublicationTest(unittest.TestCase):
         }
         self.run_scenarios(cases, namespace_cases=cases)
 
+    def test_namespace_dispositions_must_describe_the_selected_index(self):
+        self.run_scenarios(('wrong_source_namespace','wrong_redirect_source','lost_source_unavailable','indexed_bz2','indexed_zstd'))
+
     def run_scenarios(self, scenarios, *, namespace_cases=None):
         scratch = Path(__file__).resolve().parents[2] / '.tmp'
         scratch.mkdir(exist_ok=True)
@@ -139,6 +142,15 @@ class CorpusPublicationTest(unittest.TestCase):
                     target = b'destination' if split[0] else b''
                     index.write_bytes(index.read_bytes().replace(b'y\t\t2\t2\tT\tu\twikitext\t0',
                                                                 b'y\t' + target + b'\t2\t2\tT\tu\twikitext\t100'))
+                if scenario == 'wrong_source_namespace':
+                    index.write_bytes(index.read_bytes().replace(b'y\t\t2\t2\tT\tu\twikitext\t0',
+                                                                b'y\t\t2\t2\tT\tu\twikitext\t100'))
+                if scenario == 'lost_source_unavailable':
+                    index.write_bytes(index.read_bytes().replace(b'wikitext\t0\t1\t0', b'wikitext\t0\t0\t0',1))
+                if scenario.startswith('indexed_'):
+                    lines = index.read_bytes().splitlines(keepends=True)
+                    header = b'v3\tmultistream-zstd' if scenario == 'indexed_zstd' else b'v2\tmultistream-bz2'
+                    index.write_bytes(b'# dict-page-index-' + header + b'\n' + b''.join(b'0\t' + line for line in lines))
                 stamp = index.stat()
                 identity = dict(device_major=os.major(stamp.st_dev),device_minor=os.minor(stamp.st_dev),
                                 inode=stamp.st_ino,size=stamp.st_size,mtime_ns=stamp.st_mtime_ns)
@@ -159,6 +171,9 @@ class CorpusPublicationTest(unittest.TestCase):
                     shared['language_blobs'] = 1
                 if split:
                     shared.update(language_records=split[1],rhymes=split[2],alias_records=split[3])
+                if scenario == 'wrong_redirect_source' or scenario.startswith('indexed_'):
+                    shared['rhymes'] = 0
+                    if scenario.startswith('indexed_'): shared['alias_records'] = 0
                 if scenario == 'missing_rhyme_summary':
                     del shared['rhymes']  # Both older tools omit this counter; not a measured zero.
                 if scenario == 'present_zero_record_owner':
@@ -207,6 +222,8 @@ class CorpusPublicationTest(unittest.TestCase):
                         if scenario == 'aliases_are_records': ns['alias_pages'] = 2
                         if scenario in ('all_zero_records','empty_with_records'):
                             ns.update(id=10,name='Template',kind=None,dispatched_rows=0,expanded_pages=0,compile_only_rows=2)
+                        if scenario.startswith('indexed_'): ns['alias_pages'] = 0
+                        if scenario == 'wrong_redirect_source': ns['alias_pages'] = 1  # spurious alias, no redirect in input
                         ns_rows = [ns]
                         if split:
                             ns.update(input_rows=1,dispatched_rows=1,expanded_pages=1,alias_pages=0)
@@ -300,6 +317,7 @@ class CorpusPublicationTest(unittest.TestCase):
                             raise subprocess.CalledProcessError(1, argv)
 
                 passed = scenario in ('pass','with_diagnostics','legacy_summary','all_zero_records','partial_writer_summary','compressed_only','envelopes','unresolved_member','compressed_fallback','present_zero_record_owner','multiple_records_per_page','aliases_are_records')
+                if scenario.startswith('indexed_'): passed = True
                 if split:
                     passed = split[4] is None
                 with patch("validate_corpus.subprocess.run", side_effect=run):
@@ -335,6 +353,15 @@ class CorpusPublicationTest(unittest.TestCase):
                     self.assertEqual(calls,['builder'] if scenario=='completed_but_no_member' else ['builder','verifier'])
                 if passed and scenario in ('all_zero_records','multiple_records_per_page','aliases_are_records'):
                     self.assertEqual(status['minimum_completed_page_records'],0 if scenario=='all_zero_records' else 2)
+                source_errors = {'wrong_source_namespace':'Namespace 0 differs',
+                                 'wrong_redirect_source':'Namespace 0 redirect count differs',
+                                 'lost_source_unavailable':'Namespace 0 source availability differs'}
+                if scenario in source_errors:
+                    self.assertIn(source_errors[scenario],status['error'])
+                    self.assertIn('selected producer index',status['error'])
+                    self.assertEqual(calls,['builder'])
+                if scenario.startswith('indexed_'):
+                    self.assertTrue(status['namespace_input_rows_checked'])
                 if split and passed:
                     self.assertTrue(status['namespace_record_kinds_checked'])
                 if split and not passed:

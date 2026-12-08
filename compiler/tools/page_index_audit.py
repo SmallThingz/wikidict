@@ -158,8 +158,16 @@ def producer_census(path, coverage, *, page_ids=None, fallback_titles=None):
     """
     if not coverage or not coverage.get('page_index_sha256'):
         raise ValueError('Publication has no sealed producer page index digest')
-    expected = coverage['pages_seen']
-    size = coverage['page_index_identity']['size']
+    return _scan_producer_index(path, coverage, page_ids, fallback_titles)
+
+
+def selected_index_census(path):
+    """Observe a pre-encode selection; no sealed generation or independent XML is implied."""
+    return _scan_producer_index(path, None, None, None)
+
+
+def _scan_producer_index(path, coverage, page_ids, fallback_titles):
+    expected = coverage['pages_seen'] if coverage is not None else None
     digest = hashlib.sha256()
     rows, redirects, absent = {}, {}, {}
     remaining = sum(map(len, fallback_titles.values())) if fallback_titles else 0
@@ -167,7 +175,8 @@ def producer_census(path, coverage, *, page_ids=None, fallback_titles=None):
     streamed = False
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
         info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_size != size:
+        size = info.st_size
+        if not stat.S_ISREG(info.st_mode) or (coverage is not None and size != coverage['page_index_identity']['size']):
             raise ValueError('Producer page index differs in size or type')
         while line := stream.readline(MAX_LINE_BYTES + 1):
             if len(line) > MAX_LINE_BYTES or len(line) > size - consumed:
@@ -201,7 +210,9 @@ def producer_census(path, coverage, *, page_ids=None, fallback_titles=None):
         if not os.path.samestat(info, current) or (info.st_size, info.st_ctime_ns, info.st_mtime_ns) != (
                 current.st_size, current.st_ctime_ns, current.st_mtime_ns):
             raise ValueError('Producer page index changed during inspection')
-    if consumed != size or ordinal != expected or digest.hexdigest() != coverage['page_index_sha256']:
+    if consumed != size:
+        raise ValueError('Producer page index size changed during inspection')
+    if coverage is not None and (ordinal != expected or digest.hexdigest() != coverage['page_index_sha256']):
         raise ValueError('Producer page index differs from sealed whole-edition coverage')
     if remaining:
         require_fallback_titles_matched(fallback_titles, 'sealed producer')
