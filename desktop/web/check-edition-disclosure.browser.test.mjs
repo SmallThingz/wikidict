@@ -4945,3 +4945,31 @@ test('all seven Japanese affix senses in Serbian 日 retain their particular sou
     }
   }
 });
+
+test('the Hungarian Reader keeps the addressed heading on screen, not the middle of its definition list',async t=>{
+  const dir=fileURLToPath(new URL('../../android/app/src/androidTest/assets/hu-klavulansav/',import.meta.url));
+  const name='article-exterior.wikblb.xz', {source,index}=await openPublicationIndex(dir,name,{size:6664,
+    sha256:'9430388199d6cc1c9ea8a48fba5123aaf5021fc1a3c4482416357b6aa87ac67c'});
+  const m={source,...index,id:name,name},title='klavulánsav';
+  const entry=await readEntry([m],exact(collections([m]),{title,context:name}),(owner,row)=>owner.source.read(row.offset,row.length));
+  const section=entry.sections.find(s=>s.title==='Alkalmazási területek');
+  assert.equal(section.anchor,'Alkalmazási_területek');
+  const page=await readerPage(t);
+  for (const width of [360,900]) {
+    await page.setViewportSize({width,height:240});
+    const result=await page.evaluate(async({entry,primary})=>{
+      const {renderEntry,revealFragment}=await import('/renderer.js'),main=document.querySelector('main');
+      main.replaceChildren(renderEntry(entry,()=>{}, {collapseOtherSections:true}));
+      await document.fonts.ready;
+      const section=document.getElementById(primary);
+      section.open=false; // The reader may close a meaning section manually.
+      const closed=!section.open, found=revealFragment(main,primary),summary=section.querySelector(':scope > summary');
+      const {top,bottom}=summary.getBoundingClientRect();
+      return {closed,found,opened:section.open,focused:document.activeElement===section,
+        sectionHeight:section.getBoundingClientRect().height,top,bottom,viewport:innerHeight};
+    },{entry,primary:section.anchor});
+    assert.ok(result.closed && result.found && result.opened && result.focused,JSON.stringify(result));
+    if(width===360)assert.ok(result.sectionHeight>result.viewport);
+    assert.ok(result.top>=-1 && result.bottom<=result.viewport+1,JSON.stringify({width,...result}));
+  }
+});
