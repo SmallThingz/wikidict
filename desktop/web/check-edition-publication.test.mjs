@@ -1693,6 +1693,13 @@ test('whole-page and namespace claims agree with the independent Manx index even
   for (const bad of [true,0,1179,1181,null])
     await assert.rejects(compareXml(rows,{...timed,matched_revision_timestamp_rows:bad},sizedIndex),/timestamp comparison/);
   await assert.rejects(compareXml(rows,{...sizes,matched_revision_timestamp_rows:0},sizedIndex),/timestamp comparison/);
+  const attributed={...timed,matched_revision_contributor_rows:1180};
+  assert.equal((await compareXml(rows,attributed,sizedIndex)).nativeXmlMatchedRevisionContributorRows,1180);
+  assert.equal((await compareXml(rows,timed,sizedIndex)).nativeXmlMatchedRevisionContributorRows,undefined);
+  assert.equal((await compareXml(rows,attributed,sizedIndex,sha('other generation'))).nativeXmlMatchedRevisionContributorRows,undefined);
+  for(const bad of [true,1179,1181,null])
+    await assert.rejects(compareXml(rows,{...timed,matched_revision_contributor_rows:bad},sizedIndex),/contributor comparison/);
+  await assert.rejects(compareXml(rows,{...models,matched_revision_contributor_rows:1180},sizedIndex),/contributor comparison/);
   const mixed={...models,matched_non_wikitext_availability_rows:600};
   assert.equal((await compareXml(rows,mixed,sizedIndex)).nativeXmlNonWikitextAvailabilityRows,600);
   for (const change of [{matched_non_wikitext_availability_rows:601},{matched_non_wikitext_availability_rows:true},

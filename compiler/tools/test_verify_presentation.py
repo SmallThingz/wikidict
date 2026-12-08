@@ -255,14 +255,16 @@ class PublicationPageCoverageTests(unittest.TestCase):
                 coverage=dict(pages_seen=2,page_index_identity=dict(size=len(raw_index)),page_index_sha256=hashlib.sha256(raw_index).hexdigest())
                 xml=ET.Element('mediawiki',{'xmlns':'http://www.mediawiki.org/xml/export-0.11/','version':'0.11'} if current else {})
                 ET.SubElement(ET.SubElement(xml,'siteinfo'),'dbname').text=wiki
-                for p,identity in zip(pages,ids,strict=True):
+                for p,identity,row in zip(pages,ids,originals,strict=True):
                     node=ET.SubElement(xml,'page')
                     for name,value in [('title',p['title']),('ns',p['namespace_id']),('id',p['page_id'])]:
                         ET.SubElement(node,name).text=str(value)
                     rev=ET.SubElement(node,'revision')
                     if identity: rev.extend(ET.fromstring('<fields>'+identity+'</fields>'))
                     ET.SubElement(rev,'timestamp').text={'tibia':'2025-01-26T17:17:51Z','cranio':'2025-02-28T08:51:37Z'}[p['title']]
-                    ET.SubElement(ET.SubElement(rev,'contributor'),'id').text=str(p['revision_id'])
+                    actor=ET.SubElement(rev,'contributor')
+                    ET.SubElement(actor,'id').text=str(p['revision_id'])
+                    ET.SubElement(actor,'username').text=row.rstrip(b'\n').split(b'\t')[8].decode()
                     body=(data/p['title']/'raw.wikitext').read_bytes()
                     self.assertEqual(hashlib.sha256(body).hexdigest(),p['raw_sha256'])
                     ET.SubElement(rev,'model').text='wikitext'
@@ -292,6 +294,32 @@ class PublicationPageCoverageTests(unittest.TestCase):
                     self.assertEqual(result.xml_indexed_revision_rows,count)
             with self.assertRaisesRegex(ValueError,'revision ID differs.*13425'),closing(read([None,first],current=False)):
                 pass
+
+    def test_paired_contributor_is_exact_revision_input_including_on_resume(self):
+        import xml.etree.ElementTree as ET
+        with self.italian_source_pair() as (read,ids):
+            def crossed(rev):
+                value=rev.find('contributor/username')
+                # Numeric IDs, similarly named nested elements or a prior
+                # comparison before resume cannot certify the Writer field.
+                ET.SubElement(rev,'username').text=value.text
+                value.text='different compiler input'
+            with self.assertRaisesRegex(ValueError,'revision contributor differs.*13385'):
+                read(ids,edit=crossed)
+            with closing(read(ids,current=False,edit=crossed)) as partial:
+                self.assertEqual(partial.xml_indexed_contributor_rows,0)
+            with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+                cp=audit.AuditCheckpoint(stack,Path(td)/'audit.db',{'test':'revision contributor'})
+                cp.guard=lambda:None
+                with closing(read(ids,checkpoint=cp)) as result:
+                    self.assertEqual(result.xml_indexed_contributor_rows,2)
+                with mock.patch('source_definition_audit.SourceDefinitions._read_pages',side_effect=AssertionError('replayed XML')):
+                    with closing(read(ids,checkpoint=cp)) as cached:
+                        self.assertEqual(cached.xml_indexed_contributor_rows,2)
+                    for bad in (None,True,0,3):
+                        cp.put('xml_indexed_contributor_rows',bad)
+                        with self.assertRaisesRegex(ValueError,'checkpoint XML revision contributor'):
+                            read(ids,checkpoint=cp)
 
     def test_paired_revision_timestamp_belongs_to_the_page_not_its_contributor(self):
         import xml.etree.ElementTree as ET
@@ -386,7 +414,7 @@ class PublicationPageCoverageTests(unittest.TestCase):
             index=root/'index.tsv'
             dump=root/f'{wiki}-{date}-pages-meta-current.xml.bz2'
             def inspect(main,available,side=''):
-                raw=f'0\t{4 if available else 0}\tYmmydeyr:WikimediaNotifier/frame.css\t\t2231\t5319\tdate\tuser\tcss\t2\t{int(available)}\t0\n'.encode()
+                raw=f'0\t{4 if available else 0}\tYmmydeyr:WikimediaNotifier/frame.css\t\t2231\t5319\tdate\t\tcss\t2\t{int(available)}\t0\n'.encode()
                 index.write_bytes(raw); ids=PageIdMembership()
                 producer_census(index,dict(page_index_sha256=hashlib.sha256(raw).hexdigest(),pages_seen=1,
                     page_index_identity=dict(size=len(raw))),page_ids=ids)
@@ -708,7 +736,7 @@ class PublicationPageCoverageTests(unittest.TestCase):
             def check(problem=None, *, index_digest=True, ns=10, xml_ns=10, target='', identity='<id>2</id>', revision=7, body=observed, full=False):
                 start=(f'<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11"><siteinfo><dbname>{wiki}</dbname></siteinfo>'
                        if full else '<mediawiki>')
-                source=('<timestamp>date</timestamp><model>wikitext</model><format>text/x-wiki</format><text bytes="3" xml:space="preserve">a&amp;b</text>'
+                source=('<timestamp>date</timestamp><contributor><username>user</username></contributor><model>wikitext</model><format>text/x-wiki</format><text bytes="3" xml:space="preserve">a&amp;b</text>'
                         if full else '<text>body</text>')
                 xml.write_bytes(bz2.compress((start+f'<page><title>Template:A</title><ns>{xml_ns}</ns>{identity}{target}<revision><id>{revision}</id>{source}</revision></page></mediawiki>').encode()))
                 page = dict(version=1,start_page=0,requested_limit=None,index_byte_offset=0,pages_seen=1,
@@ -744,6 +772,7 @@ class PublicationPageCoverageTests(unittest.TestCase):
                         self.assertEqual(result['source_xml_page_coverage']['matched_source_availability_rows'],int(full))
                         self.assertEqual(result['source_xml_page_coverage']['matched_revision_size_rows'],int(full))
                         self.assertEqual(result['source_xml_page_coverage']['matched_revision_timestamp_rows'],int(full))
+                        self.assertEqual(result['source_xml_page_coverage']['matched_revision_contributor_rows'],int(full))
                         self.assertEqual(result['producer_page_index'],dict(page_index_sha256=page['page_index_sha256'],
                             input_pages=1,revision_size_proof_rows=int(full),namespaces_checked=True,namespace_rows={'10':1},rows_without_source={},
                             redirect_rows_without_source={},redirect_rows=({'10':1} if target else {})))

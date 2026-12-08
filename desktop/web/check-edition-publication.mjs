@@ -777,6 +777,12 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
         'Invalid native XML revision timestamp comparison');
       scan.nativeXmlMatchedRevisionTimestampRows = n;
     }
+    if (Object.hasOwn(census,'matched_revision_contributor_rows')) {
+      const n = census.matched_revision_contributor_rows;
+      assert.ok(Number.isSafeInteger(n) && n === scan.nativeXmlMatchedRevisionTimestampRows,
+        'Invalid native XML revision contributor comparison');
+      scan.nativeXmlMatchedRevisionContributorRows = n;
+    }
     if (Object.hasOwn(census,'matched_source_availability_rows')) {
       const count = census.matched_source_availability_rows;
       assert.ok(scan.nativeXmlPageIdsIndexSha256 && Object.hasOwn(census,'source_availability') &&
