@@ -40,7 +40,7 @@ class ExtentOwners:
                     zero_length_rows=self.empty_count, zero_length_sha256_sum_be_u64x2=f'{self.empty_total:064x}')
 
 
-def export_extents(stream):
+def export_extents(stream, *, expected_database=None):
     """Measure byte indices in the parser input, not decoded UTF-8 lengths.
 
     Only direct main revision text is indexed. A self-closing or empty tag
@@ -49,6 +49,8 @@ def export_extents(stream):
     """
     prefix = EXPORT + '}'
     root_path = [prefix + 'mediawiki']
+    site_path = root_path + [prefix + 'siteinfo']
+    db_path = site_path + [prefix + 'dbname']
     page_path = root_path + [prefix + 'page']
     rev_path = page_path + [prefix + 'revision']
     pid_path = page_path + [prefix + 'id']
@@ -61,6 +63,14 @@ def export_extents(stream):
     materialized = False
     seen_revision = seen_text = False
     id_parts = None
+    seen_site = seen_db = False
+    db_length = 0
+
+    def database_chars(chars):
+        nonlocal db_length
+        if not expected_database.startswith(chars, db_length):
+            raise ValueError(f'Raw source differs from selected raw XML database {expected_database!r}')
+        db_length += len(chars)
 
     def first(*_):
         nonlocal start_byte
@@ -70,6 +80,21 @@ def export_extents(stream):
 
     def opening(tag, attrs):
         nonlocal page_id, revision, start_byte, id_parts, seen_revision, seen_text, materialized
+        nonlocal seen_site, seen_db
+        if expected_database is not None:
+            if path == root_path and not seen_site and tag != site_path[-1]:
+                raise ValueError('Missing initial raw XML site database')
+            if path == root_path and tag.rpartition('}')[2] == 'siteinfo':
+                if seen_site or tag != site_path[-1]:
+                    raise ValueError('Ambiguous raw XML site database')
+                seen_site = True
+            elif path == site_path and tag.rpartition('}')[2] == 'dbname':
+                if seen_db or tag != db_path[-1]:
+                    raise ValueError('Ambiguous raw XML site database')
+                seen_db = True
+                parser.CharacterDataHandler = database_chars
+            elif path == db_path:
+                raise ValueError('Nested element in raw XML database')
         if id_parts is not None:
             raise ValueError('Nested raw XML page or revision ID')
         if path == text_path:
@@ -100,6 +125,13 @@ def export_extents(stream):
 
     def closing(tag):
         nonlocal start_byte, page_id, revision, id_parts, materialized
+        if expected_database is not None:
+            if path == db_path:
+                parser.CharacterDataHandler = None
+                if db_length != len(expected_database):
+                    raise ValueError(f'Short raw XML database, expected {expected_database!r}')
+            elif (path == site_path and not seen_db) or (path == root_path and not seen_site):
+                raise ValueError('Missing raw XML database')
         if path == text_path:
             parser.CharacterDataHandler = parser.DefaultHandler = None
             if start_byte is not None:

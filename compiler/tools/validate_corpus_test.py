@@ -484,6 +484,41 @@ class CorpusPublicationTest(unittest.TestCase):
                             with self.assertRaisesRegex(ValueError,'raw XML.*zero-length'):
                                 selected_index_census(index,raw_dump=source,whole_raw_export=True)
 
+    def test_whole_raw_writer_must_use_routes_for_the_xml_database(self):
+        # The independent wiki identity comes from the real dated writer
+        # routing registry; never infer it from the staging directory name.
+        registry = Path(__file__).with_name('testdata')/'it-per'/'namespace-registry.tsv'
+        prefix = '<mediawiki version="0.11" xmlns="http://www.mediawiki.org/xml/export-0.11/">'
+        page = '<page><title>A</title><ns>0</ns><id>1</id><revision><id>2</id><text>A</text></revision></page>'
+        db = '<dbname>itwiktionary</dbname>'
+        site = '<siteinfo>'+db+'</siteinfo>'
+        class AtWriter(Exception): pass
+        for header,tail,ok in [(site,'',True),(site.replace('itwiktionary','gvwiktionary'),'',False),
+                               ('',site,False),(site,site,False),('<siteinfo>'+db+db+'</siteinfo>','',False),
+                               ('<siteinfo><extra>'+db+'</extra></siteinfo>','',False),
+                               ('<siteinfo><dbname>it<w/>wiktionary</dbname></siteinfo>','',False),
+                               (site.replace('<dbname>', '<dbname xmlns="urn:foreign">'),'',False)]:
+            with self.subTest(header=header,tail=tail), tempfile.TemporaryDirectory() as td:
+                root=Path(td)
+                (root/'namespace-registry.tsv').symlink_to(registry.resolve())
+                dump=root/'pages.xml'
+                xml=(prefix+header+page+tail+'</mediawiki>').encode()
+                dump.write_bytes(xml)
+                offset=xml.index(b'<text>')+len('<text>')
+                (root/'page-index.tsv').write_text(f'{offset}\t1\tA\t\t1\t2\tT\tu\twikitext\t0\t1\t0\n')
+                args=argparse.Namespace(builder='builder',verifier='verifier',dump=dump,expander_root=root,
+                                        output=root/'edition',report=root/'report',workers=1,whole_raw_export=True)
+                with patch('validate_corpus.subprocess.run',side_effect=AtWriter()) as spawn:
+                    if ok:
+                        with self.assertRaises(AtWriter):validate(args)
+                        spawn.assert_called_once()
+                        status=json.loads((args.report/'status.json').read_bytes())
+                        self.assertEqual(status['raw_xml_database'],status['selected_namespace_input']['wiki'])
+                    else:
+                        with self.assertRaisesRegex(ValueError,'raw XML.*database'):validate(args)
+                        spawn.assert_not_called()
+                    self.assertFalse(args.output.exists())
+
     def test_whole_raw_xml_claim_checks_every_extent_before_writer(self):
         # Use a controlled single raw 0.11 source. Swapping the unused row
         # with a selected row preserves all counts and both byte lengths.

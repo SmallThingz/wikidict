@@ -272,15 +272,19 @@ def producer_census(path, coverage, *, page_ids=None, fallback_titles=None):
     return _scan_producer_index(path, coverage, page_ids, fallback_titles)
 
 
-def selected_index_census(path, *, dump_size=None, raw_dump=None, whole_raw_export=False):
+def selected_index_census(path, *, dump_size=None, raw_dump=None, whole_raw_export=False, expected_database=None):
     """Inspect the input before encoding, optionally binding an entire raw export."""
+    if expected_database is not None and not whole_raw_export:
+        raise ValueError('A raw XML database check requires a whole raw export')
     if whole_raw_export and raw_dump is None:
         raise ValueError('Missing complete raw XML input')
     owners = ExtentOwners() if whole_raw_export else None
     result = _scan_producer_index(path, None, None, None, dump_size, raw_dump, owners)
     if owners is not None:
         raw_dump.seek(0)
-        export_extents(raw_dump).match(owners)
+        export_extents(raw_dump, expected_database=expected_database).match(owners)
+        if expected_database is not None:
+            result['raw_xml_database'] = expected_database
         result['raw_xml_extent_owners'] = owners.receipt()
     return result
 

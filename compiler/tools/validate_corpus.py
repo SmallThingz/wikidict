@@ -352,9 +352,13 @@ def validate(args):
                 status['selected_language_input'] = selected_language_input(language_registry, authority.language if authority else None)
             # Gather namespace and redirect populations in the same pass that
             # counts and hashes the selection, without retaining any page rows.
+            whole_raw = getattr(args, 'whole_raw_export', False)
             with args.dump.open('rb') as raw_dump:
                 census = selected_index_census(index_path.resolve(strict=True), dump_size=args.dump.stat().st_size,
-                                               raw_dump=raw_dump, whole_raw_export=getattr(args, 'whole_raw_export', False))
+                                               raw_dump=raw_dump, whole_raw_export=whole_raw,
+                                               expected_database=authority.wiki if whole_raw and authority else None)
+            if 'raw_xml_database' in census:
+                status['raw_xml_database'] = census['raw_xml_database']
             if 'raw_xml_extent_owners' in census:
                 status['raw_xml_extent_owners'] = census['raw_xml_extent_owners']
             if 'raw_source_extents_checked' in census:
@@ -434,7 +438,7 @@ if __name__ == "__main__":
     for name in ("builder", "verifier", "dump", "expander-root", "output", "report"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--whole-raw-export", action="store_true",
-                        help="Require a complete raw 0.11 XML export and match all nonempty main-text ranges to their page/revision before encoding")
+                        help="Check every raw 0.11 page/revision and main-text range before encoding, including the site database when namespace routes are selected")
     parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
     if args.workers < 1:

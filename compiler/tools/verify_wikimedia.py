@@ -667,7 +667,7 @@ def run(args):
             dump_size=before['dump'][2], module_stream=module_stream, extent_owners=extent_owners)
         if extent_owners is not None:
             module_stream.seek(0)
-            export_extents(module_stream).match(extent_owners)
+            export_extents(module_stream, expected_database=database).match(extent_owners)
     ineligible = {}
     for title in titles:
         page = targets.get(title)
