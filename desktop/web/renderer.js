@@ -1750,7 +1750,7 @@ export function sectionHeadingCompanion(section){
 }
 // The presentation model can identify an owned etymology but has no general
 // pronunciation-section tag. Match observed localized headings as whole labels.
-const pronunciationHeadings = new Set(['prononciacion', 'prononciation', 'pronuncia', 'cách phát âm', 'προφορά', 'изговор']);
+const pronunciationHeadings = new Set(['prononciacion', 'prononciation', 'pronuncia', 'cách phát âm', 'wurjekowanje', 'προφορά', 'изговор']);
 
 export function renderEntry(entry, onLink, settings = {}, mediaView = () => null, inlineImage = () => {}, imageActionURL = () => null) {
   const legacy=legacyDestinations(entry);
