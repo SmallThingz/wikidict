@@ -9,6 +9,8 @@ import sqlite3
 import unicodedata
 import xml.etree.ElementTree as ET
 
+from edition_publication import language_headings
+
 
 HEADING = re.compile(r'==\s*([^=\[\]{}<>|]+?)\s*==')
 LINKED_HEADING = re.compile(r'==[ \t]*\[\[([^\[\]{}<>|#:_&=\'\n]+)\]\][ \t]*==')
@@ -316,7 +318,9 @@ def definitions(text, title, headings, trail_rule=None, *, case_sensitive_titles
         text = STANDALONE_COMMENT.sub(remove_editor_comment, text)
     if any(marker in text for marker in ('{{', '}}', '<', '>', '{|')):
         return
-    lines = text.splitlines()
+    # Only LF starts another wikitext line. A Unicode separator inside a
+    # title or paragraph must not manufacture a heading or numbered sense.
+    lines = text.split('\n')
     if '__' in text and any('__' in line and not re.fullmatch(r'#[ \t]*_+[ \t]*', line) for line in lines):
         return
     owner = None
@@ -395,7 +399,7 @@ class SourceDefinitions:
         self._source_title_buckets = bytearray(65536)
         try:
             manifest = json.loads((root / 'complete.json').read_bytes())
-            headings = set((root / 'languages.tsv').read_text().splitlines()[1:])
+            headings = set(language_headings((root / 'languages.tsv').read_bytes()))
             self.codes = {}
             self.trail_rule = None
             self.registry_sha256 = None
@@ -407,9 +411,16 @@ class SourceDefinitions:
                 self.codes = localized_language_codes(raw)
                 self.trail_rule = registry_link_trail(raw)
                 headings.update(self.codes)
-            members = {name: (size, sha1) for wiki, date, name, size, sha1 in manifest['build_inputs']['files']
-                       if wiki == manifest['edition'] and date == manifest['date']
-                       and '-pages-meta-current' in name and re.search(r'\.xml(?:-p[0-9]+p[0-9]+)?\.bz2$', name)}
+            members = {}
+            for wiki, date, name, size, sha1 in manifest['build_inputs']['files']:
+                if '-pages-meta-current' not in name or not re.search(r'\.xml(?:-p[0-9]+p[0-9]+)?\.bz2$', name):
+                    continue
+                if (wiki != manifest['edition'] or date != manifest['date']
+                        or not name.startswith(f'{wiki}-{date}-pages-meta-current')):
+                    raise ValueError('XML dump member belongs to a different edition or generation: ' + name)
+                if name in members:
+                    raise ValueError('Repeated selected XML dump member: ' + name)
+                members[name] = (size, sha1)
             if not members or len(dumps) != len(members) or {path.name for path in dumps} != members.keys():
                 raise ValueError('Expected every selected XML dump member exactly once')
             if checkpoint is not None and checkpoint.get('source_index'):
