@@ -59,7 +59,7 @@ def encoded_page_counts(log_path):
     return summary or (None, None, {})
 
 
-def compare_verified_counts(log_path, start, written, root, files):
+def compare_verified_counts(log_path, start, written, root, files, *, minimum_records=None):
     # Read only the verifier's output: a prefix in the encoder log (including
     # a dictionary diagnostic) cannot witness a verifier result.
     summary = None
@@ -127,6 +127,12 @@ def compare_verified_counts(log_path, start, written, root, files):
         for key, count in summary.items():
             if key != 'language_blobs' and count and not member_counts[key.removesuffix('_records')]:
                 raise ValueError('Verifier counted records without a published member: ' + key)
+        if minimum_records:
+            # Only sum a complete population. Older summaries may omit a
+            # selected kind; an unreported counter is not a measured zero.
+            needed = {kind + '_records' if kind in ('language', 'alias') else kind for kind in member_counts}
+            if needed <= summary.keys() and sum(summary[k] for k in needed) < minimum_records:
+                raise ValueError('Verified record count is smaller than the number of completed source pages')
     if observed:
         if pending:
             raise ValueError('Missing verifier member: ' + min(pending))
@@ -201,9 +207,16 @@ def check_dispositions(root, files, pages, diagnostics, index_path):
         raise ValueError('Encoder reported diagnostic pages without a fallback report')
     if diagnostics is not None and checked is not None and diagnostics != checked:
         raise ValueError('Fallback report page count differs from encoder')
+    minimum = None
     if 'namespace-coverage.json' in files:
-        namespace_totals(read_namespace_coverage(root), pages, fallback_counts=counts)
-    return checked, reasons
+        totals = namespace_totals(read_namespace_coverage(root), pages, fallback_counts=counts)
+        # Counts dispositioned as skipped, metadata or duplicate are not
+        # output pages. Each completed page needs at least one record; a
+        # multi-language page can supply more, and a redirect supplies an alias.
+        minimum = totals['expanded_pages'] + totals['fallback_pages']
+        if minimum and not any(name.endswith(('.wikblb', '.wikblb.xz')) for name in files):
+            raise ValueError('No dictionary member for completed source pages')
+    return checked, reasons, minimum
 
 
 def validate(args):
@@ -261,13 +274,15 @@ def validate(args):
             # The verifier rejects marked bundles; this directory remains hidden
             # and is never the published output until verification succeeds.
             reader_files = verifier_inputs(staging, check_catalog=True)
-            checked, reasons = check_dispositions(staging, reader_files, selected, diagnostics, index_path)
-            status.update(checked_fallback_pages=checked, fallback_reason_counts=reasons)
+            checked, reasons, minimum = check_dispositions(staging, reader_files, selected, diagnostics, index_path)
+            status.update(checked_fallback_pages=checked, fallback_reason_counts=reasons,
+                          minimum_completed_page_records=minimum)
             verifier_start = log.tell()
             marker.unlink()
             subprocess.run([str(args.verifier), str(staging)], stdout=log, stderr=subprocess.STDOUT, check=True)
             log.flush()
-            verified, observed, unresolved = compare_verified_counts(log_path, verifier_start, written, staging, reader_files)
+            verified, observed, unresolved = compare_verified_counts(
+                log_path, verifier_start, written, staging, reader_files, minimum_records=minimum)
             status.update(verified_record_counts=verified, compared_writer_counts=written or None,
                           unverified_language_data=unresolved)
             require_original_inputs()

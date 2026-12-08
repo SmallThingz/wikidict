@@ -97,6 +97,9 @@ class CorpusPublicationTest(unittest.TestCase):
     def test_exposes_native_unresolved_counts_in_published_status(self):
         self.run_scenarios(('unresolved_member',))
 
+    def test_completed_page_floor_distinguishes_empty_corpora_from_lost_records(self):
+        self.run_scenarios(('all_zero_records','completed_but_no_member','completed_but_short_output','multiple_records_per_page','aliases_are_records'))
+
     def run_scenarios(self, scenarios):
         scratch = Path(__file__).resolve().parents[2] / '.tmp'
         scratch.mkdir(exist_ok=True)
@@ -109,6 +112,11 @@ class CorpusPublicationTest(unittest.TestCase):
                 if scenario=='unavailable_fallback_title':
                     index.write_bytes(index.read_bytes().replace(b'\tx\t\t1\t1\tT\tu\twikitext\t0\t1\t0',
                                                                 b'\tx\t\t1\t1\tT\tu\twikitext\t0\t0\t0'))
+                if scenario in ('all_zero_records','empty_with_records'):
+                    # Two real index positions but neither namespace dispatches articles.
+                    index.write_bytes(index.read_bytes().replace(b'wikitext\t0\t1',b'wikitext\t10\t1'))
+                if scenario == 'aliases_are_records':
+                    index.write_bytes(index.read_bytes().replace(b'\tx\t\t',b'\tx\tdestination\t').replace(b'\ty\t\t',b'\ty\tdestination\t'))
                 stamp = index.stat()
                 identity = dict(device_major=os.major(stamp.st_dev),device_minor=os.minor(stamp.st_dev),
                                 inode=stamp.st_ino,size=stamp.st_size,mtime_ns=stamp.st_mtime_ns)
@@ -116,8 +124,15 @@ class CorpusPublicationTest(unittest.TestCase):
                 calls = []
                 shared = dict(language_records=3,language_blobs=2,thesaurus=0,citations=0,reconstruction=0,rhymes=1,
                               sign_gloss=0,supplemental=0,alias_records=1)
-                if scenario == 'all_zero_records':
+                if scenario in ('all_zero_records','completed_but_no_member','completed_but_short_output'):
                     shared = dict.fromkeys(shared,0)
+                if scenario == 'completed_but_short_output':
+                    shared.update(language_records=1,language_blobs=2)
+                if scenario == 'multiple_records_per_page':
+                    shared.update(rhymes=0,alias_records=0)
+                if scenario == 'aliases_are_records':
+                    shared = dict.fromkeys(shared,0)
+                    shared['alias_records'] = 2
                 if scenario == 'wrong_language_blob_total':
                     shared['language_blobs'] = 1
                 if scenario == 'present_zero_record_owner':
@@ -138,7 +153,7 @@ class CorpusPublicationTest(unittest.TestCase):
                         if scenario == "encode_failure":
                             raise subprocess.CalledProcessError(1, argv)
                         staging = coverage.parent
-                        names = [] if scenario in ('all_zero_records','empty_with_records') else ['English','Unclassified' if scenario=='unresolved_member' else 'polski']
+                        names = [] if scenario in ('all_zero_records','empty_with_records','completed_but_no_member','aliases_are_records') else ['English','Unclassified' if scenario=='unresolved_member' else 'polski']
                         (staging/'languages.tsv').write_bytes(('heading\n'+''.join(h+'\n' for h in names)).encode())
                         if names:
                             (staging/'languages').mkdir()
@@ -147,6 +162,11 @@ class CorpusPublicationTest(unittest.TestCase):
                                 member.write_bytes(b'controlled writer output')
                             (staging/'aliases.wikblb').write_bytes(b'alias')
                             (staging/'rhymes.wikblb').write_bytes(b'rhyme')
+                        if scenario == 'multiple_records_per_page':
+                            (staging/'aliases.wikblb').unlink()
+                            (staging/'rhymes.wikblb').unlink()
+                        if scenario == 'aliases_are_records':
+                            (staging/'aliases.wikblb').write_bytes(b'controlled aliases')
                         if scenario == 'missing_alias_owner': (staging/'aliases.wikblb').unlink()
                         if scenario == 'swapped_fixed_owner': (staging/'rhymes.wikblb').rename(staging/'citations.wikblb')
                         if scenario == 'missing_selected_language': member.unlink()
@@ -158,6 +178,9 @@ class CorpusPublicationTest(unittest.TestCase):
                         reported = int(diagnostics == 1)
                         ns = dict(id=0,name='',kind='language',input_rows=2,dispatched_rows=2,duplicate_rows=0,
                                   expanded_pages=2-reported,fallback_pages=reported,compile_only_rows=0,source_unavailable_rows=0)
+                        if scenario == 'aliases_are_records': ns['alias_pages'] = 2
+                        if scenario in ('all_zero_records','empty_with_records'):
+                            ns.update(id=10,name='Template',kind=None,dispatched_rows=0,expanded_pages=0,compile_only_rows=2)
                         (staging/'namespace-coverage.json').write_text(json.dumps(dict(version=1,namespaces=[ns])))
                         fallback = staging/'fallback-pages.jsonl'
                         if scenario not in ('legacy_summary','missing_fallback'):
@@ -245,7 +268,7 @@ class CorpusPublicationTest(unittest.TestCase):
                         if scenario == "verify_failure":
                             raise subprocess.CalledProcessError(1, argv)
 
-                passed = scenario in ('pass','with_diagnostics','legacy_summary','all_zero_records','partial_writer_summary','compressed_only','envelopes','unresolved_member','compressed_fallback','present_zero_record_owner')
+                passed = scenario in ('pass','with_diagnostics','legacy_summary','all_zero_records','partial_writer_summary','compressed_only','envelopes','unresolved_member','compressed_fallback','present_zero_record_owner','multiple_records_per_page','aliases_are_records')
                 with patch("validate_corpus.subprocess.run", side_effect=run):
                     if passed:
                         validate(args)
@@ -256,7 +279,7 @@ class CorpusPublicationTest(unittest.TestCase):
                 self.assertEqual(status["state"], "passed" if passed else "failed")
                 self.assertEqual(args.output.exists(), passed)
                 if passed:
-                    self.assertEqual(status['bound_blob_files'],0 if scenario=='all_zero_records' else 4)
+                    self.assertEqual(status['bound_blob_files'],{'all_zero_records':0,'aliases_are_records':1,'multiple_records_per_page':2}.get(scenario,4))
                     self.assertEqual(status['observed_verifier_blob_files'],4 if scenario in ('envelopes','compressed_only') else None)
                     self.assertEqual(status['page_index_sha256'],hashlib.sha256(index.read_bytes()).hexdigest())
                     self.assertEqual(status['selected_pages'],2)
@@ -274,6 +297,11 @@ class CorpusPublicationTest(unittest.TestCase):
                     'missing_alias_owner':'Verifier counted records without a published member: alias_records',
                     'swapped_fixed_owner':'Verifier counted records without a published member: rhymes',
                 }
+                if scenario in ('completed_but_no_member','completed_but_short_output'):
+                    self.assertIn('completed source pages',status['error'])
+                    self.assertEqual(calls,['builder'] if scenario=='completed_but_no_member' else ['builder','verifier'])
+                if passed and scenario in ('all_zero_records','multiple_records_per_page','aliases_are_records'):
+                    self.assertEqual(status['minimum_completed_page_records'],0 if scenario=='all_zero_records' else 2)
                 if scenario in inventory_errors:
                     self.assertEqual(status['error'],inventory_errors[scenario])
                 if scenario in ('missing_coverage','foreign_index','offset','limited','changed_index','orphan_language','unseen_fixed','missing_selected_language','dual_representation','unfinished_representation'):
