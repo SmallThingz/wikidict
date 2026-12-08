@@ -694,7 +694,10 @@ function destination(el, value, legacy = '') {
 }
 function legacyDestinations(entry) {
   const candidates = [], counts = new Map();
-  if (['DPR5','DPR6','DPR7','DPR8','DPR9','DPRA','DPRB','DPRC','DPRD','DPRE','DPRF','DPRG','DPRH','DPRI','DPRJ','DPRK','DPRL','DPRM','DPRS','DPRV','DPRY','DPRZ','DPRa','DPRb','DPRc'].includes(entry.presentation_version)) return new Map();
+  // Only these older bodies predate stored section addresses. An empty ID
+  // on an anchored record (including the separate DPRP font family) is data.
+  const version = entry.presentation_version;
+  if (version !== undefined && version !== 'DPR2' && version !== 'DPR3' && version !== 'DPR4') return new Map();
   const add = (value, label) => {
     if (value.anchor || value.anchor_fallback) return;
     const id = label.replaceAll(' ','_');
