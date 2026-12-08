@@ -163,6 +163,43 @@ test('edition evidence reconciles unavailable, fallback and reviewed source rows
   assert.equal(Object.hasOwn(legacy,'namespaceCoverageTotals'),false);
 });
 
+test('namespace registry and used site metadata agree with the selected routing inputs', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'edition-routing-'));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  const fixture = dir => new URL('../../compiler/tools/testdata/' + dir + '/namespace-registry.tsv', import.meta.url);
+  const ti = sha(await readFile(fixture('ti-heading-owners')));
+  const rw = sha(await readFile(fixture('rw-current-figure-source')));
+  assert.notEqual(ti, rw);
+  const site = sha('test site info');
+  const pins = {'namespace-registry':ti, 'site-info':site};
+  const page = JSON.stringify({version:1, start_page:0, requested_limit:null, index_byte_offset:0,
+    pages_seen:1, expected_input_pages:1, page_index_identity:{device_major:0,device_minor:1,inode:2,size:1,mtime_ns:1}});
+  await writeFile(path.join(root, 'page-coverage.json'), page);
+  async function check(reportInputs, {outer, nested, used=0} = {}) {
+    const counts = {input_rows:1, compile_only_rows:0, source_unavailable_rows:1-used, dispatched_rows:0,
+      expanded_pages:0, fallback_pages:0, duplicate_rows:0, site_metadata_rows:used};
+    const name = 'namespace-coverage.json';
+    const data = JSON.stringify({version:1, namespaces:[{id:0,name:'',kind:'language',...counts}], ...reportInputs});
+    await writeFile(path.join(root, name), data);
+    const files = {[name]:{size:Buffer.byteLength(data),sha256:sha(data)}, 'page-coverage.json':{size:page.length,sha256:sha(page)}};
+    const seal = JSON.stringify({...manifest, status:'empty', blobs:0, publication_files:files, input_pages:1,
+      namespace_coverage_report:name, namespace_coverage_totals:counts, auxiliary_snapshot_sha256:outer,
+      build_inputs: nested && {auxiliary_snapshot_sha256:nested}});
+    await writeFile(path.join(root, 'complete.json'), seal);
+    return (await verifyPublicationEvidence(root, edition, 'empty', sha(seal))).namespaceCoverageTotals;
+  }
+  const selected = {registry_sha256:ti};
+  assert.equal((await check(selected, {outer:pins, nested:pins})).source_unavailable_rows, 1);
+  for (const inputs of [{outer:pins}, {nested:pins}, {outer:{'namespace-registry':rw}, nested:pins}])
+    await assert.rejects(check({registry_sha256:rw}, inputs), /registry mismatch/);
+  await assert.rejects(check({}, {nested:pins}), /registry mismatch/);
+  const selectedSite = {...selected, site_info_sha256:site};
+  assert.equal((await check(selectedSite, {nested:pins, used:1})).site_metadata_rows, 1);
+  await assert.rejects(check(selectedSite, {outer:{'site-info':rw}, nested:pins, used:1}), /authority differs/);
+  await assert.rejects(check(selected, {nested:pins, used:1}), /Missing site metadata/);
+  await assert.rejects(check(selectedSite, {nested:pins}), /Unused site metadata/);
+});
+
 test('selected manifest dates agree with the generations used to group Reader members', () => {
   for (const [date, valid] of [['20261001',true], ['20240229',true], ['20260229',false],
                                ['20260230',false], ['20261301',false], ['20260900',false], ['00000229',false]]) {
