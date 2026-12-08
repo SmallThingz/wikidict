@@ -190,7 +190,7 @@ def select_pages(index, count, seed, titles, *, digest=None, pending_modules=Non
             if extent_owners is not None:
                 extent_owners.add(page_id, revision, offset, length, has_source=fields[10] == b'1')
                 extent_owners.add_route(page_id, namespace, fields[2], fields[3])
-                extent_owners.add_context(page_id, revision, fields[8], fields[6])
+                extent_owners.add_context(page_id, revision, fields[8], fields[6], fields[7])
             decoded_title = fields[2].decode()  # page-index titles are literal UTF-8, not escaped TSV
             if pending_modules is not None and namespace == 828 and fields[8] == b'Scribunto' and fields[10] == b'1':
                 proof = match_indexed_module(pending_modules, page_id, revision, decoded_title)

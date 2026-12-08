@@ -49,7 +49,7 @@ class ExtentOwners:
         self.count = self.total = self.empty_count = self.empty_total = 0
         self.routes = self.redirects = self.route_sum = 0
         self.absent_count = self.absent_total = 0
-        self.contexts = self.context_sum = 0
+        self.contexts = self.context_sum = self.contributor_sum = 0
 
     def add(self, page_id, revision, start, length, *, has_source=True):
         if length:
@@ -75,11 +75,16 @@ class ExtentOwners:
         self.routes += 1
         self.redirects += bool(target)
 
-    def add_context(self, page_id, revision, model, timestamp):
+    def add_context(self, page_id, revision, model, timestamp, contributor):
         h = hashlib.sha256(_CONTEXT.pack(page_id, revision, len(model)))
         h.update(model)
         h.update(timestamp)
         self.context_sum = (self.context_sum + int.from_bytes(h.digest(), 'big')) & _MASK
+        # Keep the existing model/stamp receipt stable. Never retain or print
+        # contributors: hash the exact Writer field with its revision owner.
+        user = hashlib.sha256(_IDENTITY.pack(page_id, revision))
+        user.update(contributor)
+        self.contributor_sum = (self.contributor_sum + int.from_bytes(user.digest(), 'big')) & _MASK
         self.contexts += 1
 
     def match(self, index):
@@ -98,6 +103,8 @@ class ExtentOwners:
         if (self.contexts, self.context_sum) != (index.contexts, index.context_sum):
             raise ValueError(f'Producer index differs from raw XML revision context '
                              f'(XML {self.contexts}, index {index.contexts} rows)')
+        if self.contributor_sum != index.contributor_sum:
+            raise ValueError('Producer index differs from raw XML revision contributor')
         return self.count
 
     def receipt(self):
@@ -108,7 +115,8 @@ class ExtentOwners:
         if self.routes:
             receipt.update(matched_page_routes=self.routes, redirect_routes=self.redirects, page_route_sha256_sum=f'{self.route_sum:064x}')
         if self.contexts:
-            receipt.update(matched_revision_contexts=self.contexts, revision_context_sha256_sum=f'{self.context_sum:064x}')
+            receipt.update(matched_revision_contexts=self.contexts, revision_context_sha256_sum=f'{self.context_sum:064x}',
+                           revision_contributor_sha256_sum=f'{self.contributor_sum:064x}')
         return receipt
 
 
@@ -130,13 +138,19 @@ def export_extents(stream, *, expected_database=None, page_routes=False):
     pid_path = page_path + [prefix + 'id']
     rid_path = rev_path + [prefix + 'id']
     text_path = rev_path + [prefix + 'text']
+    contributor_path = rev_path + [prefix + 'contributor']
+    name_path = contributor_path + [prefix + 'username']
+    ip_path = contributor_path + [prefix + 'ip']
+    actor_tags = {'username':name_path[-1], 'ip':ip_path[-1]}
     model_path = rev_path + [prefix + 'model']
     stamp_path = rev_path + [prefix + 'timestamp']
     title_path = page_path + [prefix + 'title']
     ns_path = page_path + [prefix + 'ns']
     redirect_path = page_path + [prefix + 'redirect']
     route_tags = {'title':title_path[-1], 'ns':ns_path[-1], 'redirect':redirect_path[-1]}
-    context_tags = {'model':model_path[-1], 'timestamp':stamp_path[-1]}
+    context_tags = {'model':model_path[-1], 'timestamp':stamp_path[-1], 'contributor':contributor_path[-1]}
+    name = ip = None
+    seen_contributor = withheld_contributor = False
     model = timestamp = title = namespace = target = None
     parser = expat.ParserCreate(namespace_separator='}')
     path = []
@@ -164,6 +178,7 @@ def export_extents(stream, *, expected_database=None, page_routes=False):
     def opening(tag, attrs):
         nonlocal page_id, revision, start_byte, field_parts, seen_revision, seen_text, materialized
         nonlocal seen_site, seen_db, title, namespace, target, empty_size, model, timestamp
+        nonlocal name, ip, seen_contributor, withheld_contributor
         if expected_database is not None:
             if path == root_path and not seen_site and tag != site_path[-1]:
                 raise ValueError('Missing initial raw XML site database')
@@ -184,6 +199,8 @@ def export_extents(stream, *, expected_database=None, page_routes=False):
             raise ValueError('Misowned raw XML page route field')
         if page_routes and path == rev_path and tag != context_tags.get(tag.rpartition('}')[2], tag):
             raise ValueError('Misowned raw XML revision context')
+        if page_routes and path == contributor_path and tag != actor_tags.get(tag.rpartition('}')[2], tag):
+            raise ValueError('Misowned raw XML revision contributor field')
         if page_routes and path == redirect_path:
             raise ValueError('Nested raw XML page redirect')
         if path == text_path:
@@ -194,7 +211,8 @@ def export_extents(stream, *, expected_database=None, page_routes=False):
                 raise ValueError('Expected a complete raw XML 0.11 export')
         elif path == page_path:
             page_id = revision = model = timestamp = title = namespace = target = None
-            seen_revision = seen_text = materialized = False
+            seen_revision = seen_text = materialized = seen_contributor = withheld_contributor = False
+            name = ip = None
             empty_size = None
         elif path == rev_path:
             if seen_revision:
@@ -208,6 +226,16 @@ def export_extents(stream, *, expected_database=None, page_routes=False):
         elif page_routes and (path == title_path or path == ns_path):
             if (title if path == title_path else namespace) is not None:
                 raise ValueError('Duplicate raw XML page route field')
+            field_parts = []
+            parser.CharacterDataHandler = field_parts.append
+        elif page_routes and path == contributor_path:
+            if seen_contributor:
+                raise ValueError('Duplicate raw XML revision contributor')
+            seen_contributor = True
+            withheld_contributor = 'deleted' in attrs
+        elif page_routes and (path == name_path or path == ip_path):
+            if (name if path == name_path else ip) is not None:
+                raise ValueError('Duplicate raw XML revision contributor field')
             field_parts = []
             parser.CharacterDataHandler = field_parts.append
         elif page_routes and (path == model_path or path == stamp_path):
@@ -230,6 +258,7 @@ def export_extents(stream, *, expected_database=None, page_routes=False):
 
     def closing(tag):
         nonlocal start_byte, page_id, revision, field_parts, materialized, title, namespace, model, timestamp
+        nonlocal name, ip
         if expected_database is not None:
             if path == db_path:
                 parser.CharacterDataHandler = None
@@ -262,12 +291,19 @@ def export_extents(stream, *, expected_database=None, page_routes=False):
                 owners.add_route(page_id, namespace, title, target or b'')
                 if not model or not timestamp:
                     raise ValueError('Missing raw XML revision context')
-                owners.add_context(page_id, revision, model, timestamp)
+                # parsePageCapture selects username (including a present
+                # empty one), then IP, then the empty string; not the ID.
+                owners.add_context(page_id, revision, model, timestamp, name if name is not None else ip or b'')
         elif field_parts is not None:
             parser.CharacterDataHandler = None
             text = ''.join(field_parts)
             if path == title_path:
                 title = text.encode('utf-8')
+            elif path == name_path or path == ip_path:
+                if withheld_contributor and text:
+                    raise ValueError('Contradictory withheld raw XML revision contributor')
+                if path == name_path: name = text.encode()
+                else: ip = text.encode()
             elif path == model_path:
                 model = text.encode('utf-8')
             elif path == stamp_path:
