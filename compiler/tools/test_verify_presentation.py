@@ -1000,6 +1000,58 @@ class PresentationDiagnosticTests(unittest.TestCase):
 
 
 class ResumeAuditTests(unittest.TestCase):
+    def test_pinned_scan_resumes_only_the_unread_page_of_its_generation(self):
+        with Fixture() as f, tempfile.TemporaryDirectory() as out:
+            f.page_size = 1
+            f.language('Test', [f.entry(title, 'body', language='Test') for title in ('one', 'two')])
+            files = {p.relative_to(f.root).as_posix(): dict(size=p.stat().st_size, sha256=audit.file_sha256(p))
+                     for p in f.root.rglob('*') if p.is_file()}
+            complete = f.root / 'complete.json'
+            publication = dict(edition='testwiktionary', date='20261001', status='built', blobs=1, publication_files=files)
+            complete.write_text(json.dumps(publication))
+            selected = audit.file_sha256(complete)
+            binary, checkpoint, report = (Path(out) / name for name in ('reader', 'checkpoint.sqlite', 'report.json'))
+            binary.touch()
+
+            def run(digest, query):
+                argv = ['verify_presentation.py', '--binary', str(binary), '--root', str(f.root),
+                        '--publication-sha256', digest, '--checkpoint', str(checkpoint), '--report', str(report)]
+                with mock.patch('sys.argv', argv), mock.patch.object(audit, 'cli_query', side_effect=query), mock.patch('builtins.print'):
+                    return audit.main()
+
+            def interrupted(_binary, _root, op, *parts):
+                if op == 'export' and parts[-1] == 'two':
+                    raise InterruptedError('lost second page')
+                return f.query(op, *parts)
+
+            self.assertEqual(run(selected, interrupted), 2)
+            self.assertFalse(json.loads(report.read_bytes())['scan_complete'])
+            no_query = lambda *args: self.fail('generation mismatch reached the Reader')
+            self.assertEqual(run('0' * 64, no_query), 2)
+            wrong_pin = json.loads(report.read_bytes())
+            self.assertIn('Selected publication manifest differs', wrong_pin['error'])
+            self.assertNotIn('records', wrong_pin)
+
+            offsets, exports = [], []
+            def remaining(_binary, _root, op, *parts):
+                if op == 'search':
+                    offsets.append(parts[parts.index('--offset') + 1])
+                if op == 'export':
+                    exports.append(parts[-1])
+                return f.query(op, *parts)
+
+            self.assertEqual(run(selected, remaining), 0)
+            result = json.loads(report.read_bytes())
+            self.assertEqual((result['publication_manifest_sha256'], result['records'], offsets, exports),
+                             (selected, 2, ['1'], ['two']))
+
+            complete.write_text(json.dumps(publication | {'date':'20261101'}))
+            self.assertEqual(run(audit.file_sha256(complete), no_query), 2)
+            refused = json.loads(report.read_bytes())
+            self.assertIn('checkpoint inputs or settings differ', refused['error'])
+            self.assertNotIn('records', refused)
+            self.assertNotIn('publication_manifest_sha256', refused)
+
     def test_invalid_reply_does_not_advance_the_committed_page(self):
         self.reject_reply_then_resume(lambda reply: reply.update(query='a'), 'export response/query mismatch')
 

@@ -2,7 +2,7 @@
 // Writes a summary per edition and one JSON line per failed/candidate check.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {createReadStream, openAsBlob} from 'node:fs';
+import {constants, createReadStream, openAsBlob} from 'node:fs';
 import {mkdir, open, readFile, realpath, rename, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -109,16 +109,20 @@ const directory = await open(out, 'r');
 const lock = spawnSync('flock', ['-n','3'], {stdio:['ignore','ignore','inherit',directory.fd]});
 assert.equal(lock.status, 0, 'Layout output is in use or cannot be locked');
 const checkpointPath = path.join(out, 'checkpoint.json');
+const selectionBinding = {selected, inventory:digest(inventoryBytes), reader:digest(readerTable)};
 let saved;
 if (resume) {
   const {state, sha256} = JSON.parse(await readFile(checkpointPath,'utf8'));
   assert.equal(digest(JSON.stringify(state)),sha256,'Damaged checkpoint');
+  for (const [key, value] of Object.entries(selectionBinding)) {
+    assert.deepEqual(state.binding[key], value, `Resume edition input changed: ${key}`);
+  }
   saved=state;
 }
 const journals = {};
 async function journal(name) {
   const filename = path.join(out, `${name}.jsonl`);
-  const handle = await open(filename, resume ? 'a+' : 'wx');
+  const handle = await open(filename, resume ? constants.O_RDWR | constants.O_APPEND : 'wx');
   const hash = createHash('sha256');
   const prefix = saved?.logs[name];
   let bytes = 0;
@@ -327,7 +331,7 @@ try {
   const inputPaths = ['check-edition-layout.mjs','check-edition-publication.mjs','blob.js','validate.js','xz.js','package.json','pnpm-lock.yaml'];
   const sources = {};
   for (const file of inputPaths) sources[file] = await fileDigest(path.join(web,file));
-  const binding = {version:1, selected, inventory:digest(inventoryBytes), reader:digest(readerTable), sources,
+  const binding = {version:1, ...selectionBinding, sources,
     bundle:digest(js), css:digest(css), font:digest(font), browser:browser.version(),
     executable:await fileDigest(process.env.CHROMIUM || '/opt/brave-bin/brave'), node:process.version, widths, checkpointRows, verifyViewport, compareTransport:!!compareTransport, scrollCasesSha256:scrollCases ? digest(JSON.stringify(scrollCases)) : null, figureWitness:figureWitness ?? null};
   let parityDigest = saved?.parityDigest ?? null;
