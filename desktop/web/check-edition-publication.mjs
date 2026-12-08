@@ -9,6 +9,7 @@ import {publicationMemberStem} from './library.js';
 import {openSource} from './xz.js';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+const fixedMember = /^(aliases|supplemental|thesaurus|citations|reconstruction|rhymes|sign-gloss)\.wikblb$/;
 
 async function requireAbsent(filename, diagnostic) {
   try {
@@ -143,7 +144,7 @@ export async function openPublicationIndex(root, name, expected) {
   const source = await openSource(await verifiedPublicationBlob(root, name, expected));
   const index = await buildIndex(source);
   const logical = name.replace(/\.xz$/, '');
-  if (logical.startsWith('languages/') || /^(aliases|supplemental|thesaurus|citations|reconstruction|rhymes|sign-gloss)\.wikblb$/.test(logical)) {
+  if (logical.startsWith('languages/') || fixedMember.test(logical)) {
     const prefix = index.metadata.kind === 'language' ? 'languages/' : '';
     assert.equal(logical, prefix + publicationMemberStem(index.metadata) + '.wikblb',
       `Publication member does not match its compiled header: ${name}`);
@@ -250,15 +251,27 @@ export async function nativeScan(row, selectedSha, directory) {
   return {nativeComparison: 'matched', nativeScanStatus: report.status, nativeDistinctDestinations: report.records};
 }
 
-export function editionCoverage(stat, scan) {
+export function editionCoverage(stat, scan, members) {
+  assert.equal(members.length, stat.members, 'Coverage inventory size differs');
   const enumerated = stat.members === stat.completedMembers && stat.indexFailures === 0;
   const fullLayoutAtBothWidths = enumerated && stat.indexed > 0 && stat.decoded === stat.indexed &&
     stat.views.every(count => count === stat.indexed);
   const coverage = {...scan, enumerated, fullLayoutAtBothWidths,
     emptyCatalog: stat.selectedStatus === 'empty' && stat.members === 0};
   if (scan.nativeComparison === 'matched') {
-    if (enumerated) coverage.storedRecordsMinusNativeDestinations = stat.indexed - scan.nativeDistinctDestinations;
-    else coverage.nativeComparison = 'incomplete-web-index';
+    if (!enumerated) coverage.nativeComparison = 'incomplete-web-index';
+    else {
+      // Older native summaries could finish without visiting a nonstandard member.
+      for (const [name] of members) {
+        const logical = name.replace(/\.xz$/, '');
+        if (!fixedMember.test(logical) && !/^languages\/[0-9a-f]{64}\.wikblb$/.test(logical)) {
+          coverage.nativeComparison = 'unselectable-native-member';
+          coverage.nativeUnselectableMember = name;
+          return coverage;
+        }
+      }
+      coverage.storedRecordsMinusNativeDestinations = stat.indexed - scan.nativeDistinctDestinations;
+    }
   }
   return coverage;
 }

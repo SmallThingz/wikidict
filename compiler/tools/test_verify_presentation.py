@@ -894,6 +894,32 @@ class PresentationDiagnosticTests(unittest.TestCase):
                     self.assertNotIn('records', report)
                     self.assertNotIn('publication_manifest_sha256', report)
 
+    def test_bound_scan_refuses_manifest_members_which_no_reader_selection_can_open(self):
+        with Fixture() as f, tempfile.TemporaryDirectory() as out:
+            f.language('Pol', [f.entry('a', 'body', language='Pol')])
+            base = {p.relative_to(f.root).as_posix(): dict(size=p.stat().st_size, sha256=audit.file_sha256(p))
+                    for p in f.root.rglob('*') if p.is_file()}
+            for name in ('other.wikblb', 'legacy/aliases.wikblb.xz', 'languages/' + 'A' * 64 + '.wikblb'):
+                with self.subTest(name=name):
+                    path = f.root / name
+                    path.parent.mkdir(exist_ok=True)
+                    path.write_bytes(b'test payload')
+                    files = base | {name: dict(size=path.stat().st_size, sha256=audit.file_sha256(path))}
+                    manifest = f.root / 'complete.json'
+                    manifest.write_text(json.dumps(dict(status='built', blobs=2, publication_files=files)))
+                    report = Path(out) / 'report.json'
+                    argv = ['audit', '--root', str(f.root), '--binary', str(Path(out) / 'unused-reader'),
+                            '--report', str(report), '--publication-sha256', audit.file_sha256(manifest)]
+                    with mock.patch('sys.argv', argv), mock.patch.object(audit, 'cli_query') as query:
+                        self.assertNotEqual(audit.main(), 0)
+                        query.assert_not_called()
+                    result = json.loads(report.read_bytes())
+                    self.assertIn(name, result['error'])
+                    self.assertFalse(result['scan_complete'])
+                    self.assertNotIn('records', result)
+                    self.assertNotIn('publication_manifest_sha256', result)
+                    path.unlink()
+
     def test_report_counts_are_bound_to_the_completed_publication_scan(self):
         with Fixture() as f, tempfile.TemporaryDirectory() as out:
             f.language('Test', [f.entry('one', 'body', language='Test')])

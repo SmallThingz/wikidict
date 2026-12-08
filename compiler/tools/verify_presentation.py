@@ -220,6 +220,16 @@ def present(root, stem):
     return any((root / (stem + suffix)).is_file() for suffix in ('', '.xz'))
 
 
+def require_reader_member_paths(files):
+    # Store.pathAlloc selects fixed collection names or a hash of a language heading.
+    fixed = {kind + '.wikblb' for kind in (*FEATURE_KINDS, 'aliases')}
+    for path in files:
+        logical = path.removesuffix('.xz')
+        if logical.endswith('.wikblb'):
+            require(logical in fixed or re.fullmatch(r'languages/[0-9a-f]{64}\.wikblb', logical),
+                    'Reader cannot select published dictionary: ' + path)
+
+
 def source_lookup_key(kind, full_title):
     # alias_codec.validate41-45: only these five source namespaces drop the
     # first (possibly localized) namespace prefix. Main/supplemental retain it.
@@ -1268,6 +1278,7 @@ def run_audit(args, report_files):
                 del manifest_bytes
                 edition_publication.validate_publication_inventory(
                     args.root, publication, require_count=bool(args.publication_sha256))
+                require_reader_member_paths(publication['publication_files'])
             binary_before = dictionary_snapshot(args.binary)
             def unchanged():
                 require(dictionary_snapshot(args.root, publication=verify_publication) == before, 'dictionary source changed during audit')

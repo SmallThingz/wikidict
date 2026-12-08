@@ -642,6 +642,10 @@ only when the native scan completed against the selected generation and every
 Web member was indexed. A native scan can complete with findings. The summary
 retains that status. The Web count covers stored rows, including redirect
 records, while the native count covers distinct resolved destinations.
+The native count requires every published dictionary to use a filename the
+Reader can select. The Web audit can still read older layouts and reports
+`unselectable-native-member` with the offending path if a native comparison
+would omit that file.
 Each Web edition summary lists the catalogue and coverage files it authenticated
 in `verifiedMetadata`. Older manifests may declare only payloads and yield an
 empty list. A root `.incomplete` marker blocks whole-edition verification.
