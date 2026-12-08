@@ -1809,6 +1809,43 @@ class AffinityAdmissionTests(unittest.TestCase):
 
 
 class ProvenanceBindingTests(unittest.TestCase):
+    def test_same_inode_index_rewrite_with_restored_mtime_cannot_join_two_shards(self):
+        # An original indexed page row; change only its revision in a private
+        # file. No edition compilation, detached process, or shard is needed.
+        data=(Path(__file__).with_name('testdata')/'hu-klavulansav158'/'index-row.tsv').read_bytes()
+        changed=data.replace(b'3513767', b'3513768')
+        self.assertNotEqual(data,changed)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'page-index.tsv'
+            identity=b.index_identity
+            for when in ('between', 'during'):
+                with self.subTest(when=when):
+                    path.write_bytes(data)
+                    before=path.stat()
+                    def rewrite():
+                        with path.open('r+b') as out:
+                            out.write(changed)
+                        os.utime(path,ns=(before.st_atime_ns,before.st_mtime_ns))
+                        self.assertEqual(identity(before),identity(path.stat()))
+                    if when=='between':
+                        selected=b.inspect_page_index(path)
+                        b.require_index_identity(path,selected)
+                        rewrite()
+                        with self.assertRaisesRegex(ValueError,'index changed'):
+                            b.require_index_identity(path,selected)
+                    else:
+                        # After the original descriptor is bound but before
+                        # inspection can return its digest and shard offsets.
+                        fired=False
+                        def after_binding(st):
+                            nonlocal fired
+                            if not fired:
+                                fired=True
+                                rewrite()
+                            return identity(st)
+                        with patch.object(b,'index_identity',side_effect=after_binding), self.assertRaisesRegex(ValueError,'index changed'):
+                            b.inspect_page_index(path)
+
     def test_autonym_capture_pin_isolates_strict_inventory_and_preserves_checkpoint(self):
         import prepare_language_names_autonyms as autonyms
         with tempfile.TemporaryDirectory() as tmp:
