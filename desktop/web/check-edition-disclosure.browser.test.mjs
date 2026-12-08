@@ -1041,3 +1041,65 @@ test('Vietnamese barracuda preserves the numbered senses and link destinations o
     assert.deepEqual(await page.evaluate(()=>window.followed),actions);
   }
 });
+
+test('Russian archaic kana retains both source tables and Japanese fragment links on keyboard navigation', async t => {
+  const root = new URL('../../compiler/tools/testdata/ru-current5573/', import.meta.url);
+  const [source, result] = await Promise.all(['expanded.wikitext','prior-reader.json'].map(name=>readFile(new URL(name,root))));
+  const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+  assert.equal(sha(source),'59188f807c4c2b6de829e42c79e8ceabb757562a17dd8a2f3c8ff20068564ecb');
+  assert.equal(sha(result),'cf45f50b089a3c9fef5394153601beb52f3f882168cbc2de3785c8b36b16a03c');
+  const original = source.toString('utf8');
+  const reply = JSON.parse(result);
+  assert.deepEqual([reply.query,reply.language,reply.entries[0].language_code],['𛀁','японский','ja']);
+  const page = await readerPage(t);
+  await page.evaluate(async data=>{
+    const {validate,linkTargetParts} = await import('/validate.js');
+    const {renderEntry} = await import('/renderer.js');
+    window.targets = [];
+    const article = renderEntry(validate(data).entries[0],(...args)=>window.targets.push(linkTargetParts(...args)),
+      {collapseOtherSections:true,allowImages:false,allowAudio:false});
+    document.querySelector('main').replaceChildren(article);
+  },reply);
+  const tableIn = async title=>{
+    const section = page.locator('details').filter({has:page.getByText(title,{exact:true})});
+    const summary = section.locator(':scope > summary');
+    assert.equal(await summary.innerText(),title);
+    assert.equal(await section.evaluate(el=>el.open),false);
+    await summary.focus();
+    await page.keyboard.press('Enter');
+    assert.ok(await section.evaluate(el=>el.open));
+    return section.getByRole('table');
+  };
+  const usage = await tableIn('Использование');
+  const tableLinks = original.match(/:\s*\{\| class="wikitable"[\s\S]*?\|\}/u)[0];
+  const links = [...tableLinks.matchAll(/\[\[([^|\]]+)\|([^\]]+)\]\]/gu)].map(([,target,label])=>[target,label]);
+  assert.equal(links.length,8);
+  assert.deepEqual(await usage.locator('tr').evaluateAll(rows=>rows.map(row=>[...row.cells].map(cell=>cell.innerText))),
+    [['','/e/','/je/'],['хирагана','яп.\u00a0え','яп.\u00a0𛀁'],['катакана','яп.\u00a0𛀀','яп.\u00a0エ']]);
+  const usageLinks = usage.getByRole('link');
+  assert.equal(await usageLinks.count(),links.length);
+  for (const [i,[target,label]] of links.entries()) {
+    const link = usageLinks.nth(i);
+    assert.equal(await link.innerText(),label);
+    assert.equal(await link.evaluate(el=>decodeURIComponent(el.hash.slice(1))),target);
+    if (target.includes('#')) assert.equal(await link.locator('[lang=ja]').innerText(),label);
+    await link.focus();
+    await page.keyboard.press('Enter');
+  }
+  assert.deepEqual(await page.evaluate(()=>window.targets), links.map(([target])=>{
+    const [title,fragment] = target.split('#');
+    return {title,fragment};
+  }));
+  const chart = await tableIn('Этимология');
+  const sourceRows = original.split('{|class="wikitable"')[1].split('|}')[0].split(/^\|-$/m).slice(1);
+  assert.equal(sourceRows.length,8);
+  const rows = chart.getByRole('row');
+  assert.equal(await rows.count(),8);
+  for (const [i,text] of sourceRows.entries()) {
+    const expected = text.trim().split(/\n(?=\|style=)/u).map(cell=>[...cell.matchAll(/\[\[([^\]]+)\]\]/gu)].map(m=>m[1]));
+    const actual = await rows.nth(i).evaluate(row=>[...row.cells].map(cell=>[...cell.querySelectorAll('a')].map(link=>[
+      link.innerText, decodeURIComponent(link.hash.slice(1))])));
+    assert.deepEqual(actual,expected.map(cell=>cell.map(kana=>[kana,kana])));
+  }
+  assert.equal(await chart.getByRole('link').count(),91);
+});
