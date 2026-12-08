@@ -15,8 +15,9 @@ class ExtentOwners:
     def __init__(self):
         self.count = self.total = self.empty_count = self.empty_total = 0
         self.routes = self.redirects = self.route_sum = 0
+        self.absent_count = self.absent_total = 0
 
-    def add(self, page_id, revision, start, length):
+    def add(self, page_id, revision, start, length, *, has_source=True):
         if length:
             value = hashlib.sha256(_ROW.pack(page_id, revision, start, length)).digest()
             self.total = (self.total + int.from_bytes(value, 'big')) & _MASK
@@ -24,9 +25,12 @@ class ExtentOwners:
         else:
             # There is no byte to address. Empty sentinels can use different
             # in-range offsets; bind the page/revision, not a fictitious slice.
-            value = hashlib.sha256(_IDENTITY.pack(page_id, revision)).digest()
-            self.empty_total = (self.empty_total + int.from_bytes(value, 'big')) & _MASK
+            value = int.from_bytes(hashlib.sha256(_IDENTITY.pack(page_id, revision)).digest(), 'big')
+            self.empty_total = (self.empty_total + value) & _MASK
             self.empty_count += 1
+            if not has_source:
+                self.absent_total = (self.absent_total + value) & _MASK
+                self.absent_count += 1
 
     def add_route(self, page_id, namespace, title, target):
         # Separately frame the title: ("ab","c") must not equal ("a","bc").
@@ -44,6 +48,9 @@ class ExtentOwners:
         if (self.empty_count, self.empty_total) != (index.empty_count, index.empty_total):
             raise ValueError(f'Producer index differs from raw XML zero-length page/revision owners '
                              f'(XML {self.empty_count}, index {index.empty_count})')
+        if (self.absent_count, self.absent_total) != (index.absent_count, index.absent_total):
+            raise ValueError(f'Producer index differs from raw XML source availability '
+                             f'(XML {self.absent_count}, index {index.absent_count} unavailable)')
         if (self.routes, self.redirects, self.route_sum) != (index.routes, index.redirects, index.route_sum):
             raise ValueError(f'Producer index differs from raw XML page routes '
                              f'(XML {self.routes} pages/{self.redirects} redirects, index {index.routes}/{index.redirects})')
@@ -51,7 +58,9 @@ class ExtentOwners:
 
     def receipt(self):
         receipt = dict(nonempty=self.count, sha256_sum_be_u64x4=f'{self.total:064x}',
-                       zero_length_rows=self.empty_count, zero_length_sha256_sum_be_u64x2=f'{self.empty_total:064x}')
+                       zero_length_rows=self.empty_count, zero_length_sha256_sum_be_u64x2=f'{self.empty_total:064x}',
+                       stored_empty_rows=self.empty_count-self.absent_count, unavailable_rows=self.absent_count,
+                       unavailable_sha256_sum_be_u64x2=f'{self.absent_total:064x}')
         if self.routes:
             receipt.update(matched_page_routes=self.routes, redirect_routes=self.redirects, page_route_sha256_sum=f'{self.route_sum:064x}')
         return receipt
@@ -84,6 +93,7 @@ def export_extents(stream, *, expected_database=None, page_routes=False):
     owners = ExtentOwners()
     page_id = revision = start_byte = None
     materialized = False
+    empty_size = None
     seen_revision = seen_text = False
     field_parts = None
     seen_site = seen_db = False
@@ -103,7 +113,7 @@ def export_extents(stream, *, expected_database=None, page_routes=False):
 
     def opening(tag, attrs):
         nonlocal page_id, revision, start_byte, field_parts, seen_revision, seen_text, materialized
-        nonlocal seen_site, seen_db, title, namespace, target
+        nonlocal seen_site, seen_db, title, namespace, target, empty_size
         if expected_database is not None:
             if path == root_path and not seen_site and tag != site_path[-1]:
                 raise ValueError('Missing initial raw XML site database')
@@ -133,6 +143,7 @@ def export_extents(stream, *, expected_database=None, page_routes=False):
         elif path == page_path:
             page_id = revision = title = namespace = target = None
             seen_revision = seen_text = materialized = False
+            empty_size = None
         elif path == rev_path:
             if seen_revision:
                 raise ValueError('Multiple raw XML revisions in a current page')
@@ -157,6 +168,7 @@ def export_extents(stream, *, expected_database=None, page_routes=False):
             seen_text = True
             start_byte = None
             if 'deleted' not in attrs and 'location' not in attrs:
+                empty_size = attrs.get('bytes', '0')
                 parser.CharacterDataHandler = parser.DefaultHandler = first
 
     def closing(tag):
@@ -180,7 +192,13 @@ def export_extents(stream, *, expected_database=None, page_routes=False):
             if not materialized:
                 if page_id is None or revision is None:
                     raise ValueError('Missing raw XML zero-length page/revision owner')
-                owners.add(page_id, revision, 0, 0)
+                # No direct text (or a suppressed/external slot) has no
+                # stored source. A direct empty element can witness a real
+                # empty page, but cannot supply a positive claimed byte size.
+                if empty_size is not None and not (empty_size.isascii() and empty_size.isdigit()):
+                    raise ValueError('Invalid raw XML byte size on empty main text')
+                stored = empty_size is not None and not empty_size.strip('0')
+                owners.add(page_id, revision, 0, 0, has_source=stored)
             if page_routes:
                 if not title or namespace is None:
                     raise ValueError('Missing raw XML page route field')

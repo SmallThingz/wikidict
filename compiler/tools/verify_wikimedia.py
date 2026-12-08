@@ -219,7 +219,7 @@ def select_pages(index, count, seed, titles, *, digest=None, pending_modules=Non
             offset, length, page_id, revision, namespace = page_fields(fields, ordinal, dump_size)
             mark_page_id(seen_ids, page_id >> 10, page_id)
             if extent_owners is not None:
-                extent_owners.add(page_id, revision, offset, length)
+                extent_owners.add(page_id, revision, offset, length, has_source=fields[10] == b'1')
                 extent_owners.add_route(page_id, namespace, fields[2], fields[3])
             decoded_title = fields[2].decode()  # page-index titles are literal UTF-8, not escaped TSV
             if pending_modules is not None and namespace == 828 and fields[8] == b'Scribunto' and fields[10] == b'1':
