@@ -1662,6 +1662,25 @@ test('a bound XML availability interval rejects both false empty output and supp
   assert.equal((await check(8,undefined)).nativeXmlSourceAvailability,undefined); // no retroactive qualification
 });
 
+test('Web credits native revision checksums only within the selected XML stored-text coverage',async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),'xml-main-digest-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const chosen=sha('edition'),sources=sha('selected sources'),counts={inputPages:8};
+  async function check(extra,pin=sources){
+    const bytes=JSON.stringify({status:'passed',scan_complete:true,records:0,publication_manifest_sha256:chosen,
+      source_inventory_sha256:sources,source_xml_page_coverage:{input_pages:8,namespaces_checked:false,
+        namespace_rows:{0:6,10:2},...extra}});
+    await writeFile(path.join(root,'scan.json'),bytes);
+    return nativeScan({sha:chosen,count:'0',summary:'scan.json',summarySha:sha(bytes)},chosen,root,pin,undefined,counts);
+  }
+  const availability={source_availability:{0:[3,2],10:[1,0]}};
+  for(const n of [0,2,4])assert.equal((await check({...availability,matched_revision_sha1_rows:n})).nativeXmlMatchedRevisionSha1Rows,n);
+  assert.equal((await check(availability)).nativeXmlMatchedRevisionSha1Rows,undefined);
+  for(const n of [5,-1,true,1.5])await assert.rejects(check({...availability,matched_revision_sha1_rows:n}),/revision checksum/);
+  await assert.rejects(check({matched_revision_sha1_rows:0}),/revision checksum/);
+  assert.deepEqual(await check({...availability,matched_revision_sha1_rows:4},sha('other sources')),{nativeComparison:'unbound-native-sources'});
+});
+
 test('bound XML redirect limits apply to legacy DAL1 counts without presuming skipped roles',async t=>{
   const root = await mkdtemp(path.join(tmpdir(),'xml-alias-bounds-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
