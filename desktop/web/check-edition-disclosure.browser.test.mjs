@@ -925,3 +925,53 @@ test('retained Manx language members expose source definitions and the Vietnames
     t.diagnostic(heading + ': ' + count + ' dated titles rendered; ' + checked + ' retained payloads and authored definitions compared');
   }
 });
+
+test('both Manx karr articles render the sense links of their own source section', async t => {
+  const fixture = new URL('../../compiler/tools/testdata/gv-karr-noun/',import.meta.url);
+  const raw = await readFile(new URL('karr.wikitext',fixture));
+  const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+  assert.equal(sha(raw),'4e1cb8a8297f1024ce09e9b5fb958b5ad9adee5bddec72c2a69a89ae82bc94f8');
+  const source = new Map();
+  for (const part of raw.toString('utf8').split(/(?=^\{\{=[a-z]+=\}\}$)/m)) {
+    const [header,...lines] = part.split('\n');
+    const code = /^\{\{=([a-z]+)=\}\}$/.exec(header)[1];
+    const senses = lines.filter(line=>line.startsWith('# ')).map(line=>/^# \[\[([^\]]+)\]\]$/.exec(line)[1]);
+    source.set(code,senses);
+  }
+  const page = await readerPage(t);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Accessibility.enable');
+  for (const [code,language,digest] of [
+    ['br','Breton','324f2e2f557df1104355f78af839db1b43a14ab3377343c59783c1b87e1e4816'],
+    ['kw','Cornish','e98b58edcc0bfd8da2a320a9e057e21d3a6120fd71ef092abb7d93aa92284ca5'],
+  ]) {
+    // The native detailed-reader controls supply the heading and code for these
+    // bare DPR frames. The two independent sets of links come from the wikitext.
+    const frame = await readFile(new URL('../../renderer/src/frontend/testdata/manx-karr-'+code+'.dpr',import.meta.url));
+    assert.equal(sha(frame),digest);
+    const entry = decode(frame,{title:'karr',kind:'language',language,language_code:code});
+    const expected = source.get(code);
+    assert.equal(expected.length,2);
+    await page.evaluate(async entry=>{
+      const {renderEntry} = await import('/renderer.js');
+      window.followed = [];
+      document.querySelector('main').replaceChildren(renderEntry(entry,target=>window.followed.push(target),
+        {collapseOtherSections:true}));
+    },entry);
+    assert.equal(await page.getByRole('heading',{level:1}).textContent(),'karr');
+    assert.equal(await page.locator('.entry-language').textContent(),language);
+    const meaning = page.locator('details.meaning');
+    assert.equal(await meaning.locator('summary').innerText(),'Ennymockle');
+    assert.deepEqual(await meaning.locator('.definition > .body').allInnerTexts(),expected);
+    const links = meaning.locator('.definition a');
+    assert.deepEqual(await links.evaluateAll(items=>items.map(a=>decodeURIComponent(a.hash.slice(1)))),expected);
+    const {nodes} = await cdp.send('Accessibility.getFullAXTree');
+    const names = nodes.filter(n=>!n.ignored && n.role?.value === 'link').map(n=>n.name.value);
+    assert.deepEqual(names.filter(name=>['cairt','gleashtan','ciart'].includes(name)),expected);
+    for (const link of await links.all()) {
+      await link.focus();
+      await page.keyboard.press('Enter');
+    }
+    assert.deepEqual(await page.evaluate(()=>window.followed),expected);
+  }
+});
