@@ -536,7 +536,7 @@ class SourceDefinitions:
                             return data
 
                     with bz2.BZ2File(CompressedInput()) as xml:
-                        self._read_pages(xml, headings)
+                        self._read_pages(xml, headings, manifest['edition'])
                     if digest.hexdigest() != expected:
                         raise ValueError(f'Dump SHA-1 differs: {path.name}')
                     self.inputs[path.name] = expected
@@ -565,7 +565,7 @@ class SourceDefinitions:
             self.close()
             raise
 
-    def _read_pages(self, xml, headings):
+    def _read_pages(self, xml, headings, edition):
         events = ET.iterparse(xml, events=('start', 'end'))
         _, root = next(events)
         namespace = root.tag.rpartition('}')[0]
@@ -578,7 +578,17 @@ class SourceDefinitions:
         rows = []
         characters = 0
         case_sensitive_titles = None
+        site_tag, db_tag = prefix + 'siteinfo', prefix + 'dbname'
+        saw_siteinfo = False
         for event, page in events:
+            if event == 'end' and page.tag == site_tag and page in root:
+                # The selected filename and hash identify a member, not the
+                # database its bytes describe. Check each part, even if empty.
+                names = page.findall(db_tag)
+                if saw_siteinfo or (names and (len(names) != 1 or len(names[0]) or names[0].text != edition)):
+                    raise ValueError(f'XML site database differs from selected edition {edition!r}')
+                saw_siteinfo = True
+                continue
             if event != 'end' or page.tag.rsplit('}', 1)[-1] != 'page':
                 continue
             if case_sensitive_titles is None:
