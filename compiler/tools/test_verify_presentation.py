@@ -868,6 +868,43 @@ class PublicationNamespaceTests(unittest.TestCase):
 
 
 class PagedCatalogTests(unittest.TestCase):
+    def test_catalog_code_binds_the_ordinary_export_even_with_the_same_heading_and_key(self):
+        import zlib
+        packed = (Path(__file__).resolve().parents[2] / 'desktop/tests/fixtures/zh-geoyigsimjo-reader.qz').read_bytes()
+        raw = zlib.decompress(packed[4:])
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), '3632474a63b5c0969e3f8ea2535d68c73666a06f9aa7b9f03927790d8f64f577')
+        entry, = json.loads(raw)['entries']
+        owner, code = entry['language'], entry['language_code']
+        self.assertEqual((owner, code, entry['title']), ('朝鮮語', 'ko', '거익심조'))
+        with Fixture() as fixture:
+            fixture.language(owner, [entry])
+            catalog_code = code
+            def query(op, *parts):
+                result = fixture.query(op, *parts)
+                if op == 'languages':
+                    result.update(schema='dict.languages.v1')
+                    result['accounting'][0].update(code=catalog_code, classification='language')
+                return result
+            result = audit.scan(fixture.root, query)
+            self.assertEqual(result['language_catalog_sha256'], 'f2c36930b752ed88c98d2c2d53a6d49ab8b4d81ffb759432b3e983b07f7a6fa3')
+            catalog_code = 'ja'
+            with self.assertRaisesRegex(audit.ScanError, 'language code'):
+                audit.scan(fixture.root, query)
+            # An old catalog with no code cannot supply this comparison.
+            self.assertNotIn('language_catalog_sha256', audit.scan(fixture.root, fixture.query))
+            # The blank code really is an identity, not an absent field.
+            entry['language_code'] = catalog_code = ''
+            def unverified(op, *parts):
+                result = query(op, *parts)
+                if op == 'languages':
+                    result['accounting'][0]['classification'] = 'unverified'
+                return result
+            self.assertNotEqual(audit.scan(fixture.root, unverified)['language_catalog_sha256'],
+                                result['language_catalog_sha256'])
+            del entry['language_code']
+            with self.assertRaisesRegex(audit.ScanError, 'language code'):
+                audit.scan(fixture.root, unverified)
+
     def test_joins_empty_exact_and_partial_pages(self):
         owners = [('Afrikaans', 'af', 'language'), ('Translingual', 'mul', 'translingual'),
                   ('未分類', '', 'unverified')]

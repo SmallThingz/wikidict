@@ -13,7 +13,7 @@ import {build} from 'esbuild';
 import {decode, decodeAlias} from './blob.js';
 import {inspectBatch} from './check-edition-batch.js';
 import {reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue} from './check-edition-record-owners.mjs';
-import {openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, recordRedirectEdge, extendXmlMainTargets, editionCoverage} from './check-edition-publication.mjs';
+import {recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, recordRedirectEdge, extendXmlMainTargets, editionCoverage} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(web, '../..');
@@ -600,6 +600,7 @@ try {
     if (reviewed) stat.reviewedMembers ??= [];
     const scan = scans.get(edition);
     const nativeReview = scan.nativeReviewedLanguageRecords;
+    if (scan.nativeLanguageCatalogSha256) stat.languageCatalog ??= [];
     if (scan.nativeSearchKeysSha256 || scan.nativeRedirectEdgesSha256 || scan.nativeSectionDestinationsSha256) stat.searchKeyIndexes ??= {ordinary:[],redirects:{}};
     if (scan.nativeRedirectEdgesSha256) stat.redirectEdges ??= {};
     if (scan.nativeXmlMainRedirectTargets) stat.xmlMainTargetsSha256 ??= '00'.repeat(32);
@@ -640,6 +641,7 @@ try {
             const evidence = reviewedMember(reviewed, index);
             if (evidence) stat.reviewedMembers.push(evidence);
           }
+          if (stat.languageCatalog) recordLanguageMember(stat.languageCatalog,index);
           if (stat.searchKeyIndexes) recordIndexSearchKeys(stat.searchKeyIndexes,index,!!scan.nativeSectionDestinationsSha256);
         }
         // The current ordinary member is the last indexed view, including on
@@ -799,8 +801,11 @@ try {
     const pendingDefinitions = stat.nativeSourceDefinitions?.unmatched > 0;
     if (pendingDefinitions)
       await issue({completeHash},{nativeSourceDefinitionsRequiringReview:stat.nativeSourceDefinitions});
+    delete stat.languageCatalog;
     delete stat.searchKeyIndexes;
     delete stat.redirectEdges;
+    if (stat.nativeLanguageCatalogIssue)
+      await issue({completeHash},{nativeLanguageCatalog:stat.nativeLanguageCatalogIssue});
     if (stat.nativeLanguageDestinationMismatches?.length)
       await issue({completeHash},{nativeLanguageDestinations:stat.nativeLanguageDestinationMismatches});
     const edgeMismatch = ['different','incomplete-web-decode','unselectable-redirect-kind','unselectable-native-member'].includes(stat.nativeRedirectEdgeComparison);

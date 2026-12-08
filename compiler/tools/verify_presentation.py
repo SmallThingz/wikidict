@@ -402,7 +402,12 @@ def emitted_views(root, catalog, query, rows):
         heading, records = row['heading'], row['records']
         require(heading not in owners and isinstance(heading, str) and natural(records),
                 'duplicate or invalid language accounting')
-        owners[heading] = records
+        if 'code' in row or catalog.get('schema') == 'dict.languages.v1':
+            code = row.get('code')
+            require(isinstance(code, str), 'invalid catalog language code')
+            classification = 'translingual' if code == 'mul' else 'language' if code else 'unverified'
+            require(row.get('classification', classification) == classification, 'invalid language classification')
+        owners[heading] = row
     require(set(owners) == set(headings), 'catalog/accounting owner mismatch')
     names = {hashlib.sha256(x.encode()).hexdigest() + '.wikblb' for x in headings}
     language_dir = root / 'languages'
@@ -412,8 +417,8 @@ def emitted_views(root, catalog, query, rows):
         require(actual == names, 'language payload inventory/catalog mismatch')
     else:
         require(not headings, 'language payload directory missing')
-    views = [dict(kind='language', language=x, minimum_records=owners[x], neutral=False)
-             for x in headings]
+    views = [dict(kind='language', language=x, minimum_records=owners[x]['records'], neutral=False,
+                  **({'code': owners[x]['code']} if 'code' in owners[x] else {})) for x in headings]
     source_counts = {}
     for row in rows or []:
         kind = row['kind']
@@ -602,6 +607,9 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                 if actual_kind == 'language':
                     require(owner is not None and owner == view['language'] and view['kind'] == 'language',
                             'exported language owner mismatch')
+                    if 'code' in view and reused is None:
+                        require(entry.get('language_code') == view['code'],
+                                f"Exported language code differs from catalog: {owner!r}, {actual_title!r}")
                 redirect = entry.get('redirect')
                 if main_sources is not None and view['kind'] == 'language':
                     target = main_sources.get(title)
@@ -801,6 +809,13 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
             proof['sha256'] = selected.get('xml_main_targets_sha256', '00'*32)
         result['source_xml_main_redirect_targets'] = proof
     result['view_count'] = len(result['views'])
+    # The language header owns the literal code (including an empty code)
+    # and its ordinary records. Shared redirects are not catalog members.
+    named = [v for v in views if v['kind'] == 'language' and not v['neutral']]
+    if all('code' in v for v in named):
+        catalog_rows = sorted([v['language'], v['code'], v['minimum_records']] for v in named)
+        result['language_catalog_sha256'] = hashlib.sha256(
+            json.dumps(catalog_rows, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
     result['search_keys_sha256'] = view_fingerprint(result['views'], 'ordinary_keys_sha256', 'redirect_keys_sha256')
     result['redirect_edges_sha256'] = view_fingerprint(result['views'], 'redirect_edges_sha256')
     result['section_destinations_sha256'] = view_fingerprint(result['views'], 'section_destinations_sha256')
@@ -1775,7 +1790,7 @@ def run_audit(args, report_files):
             cleanup_failed = True
     if args.summary_json:
         summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'error', 'records', 'empty_language_records',
-                                          'search_keys_sha256', 'redirect_edges_sha256', 'section_destinations_sha256', 'shared_redirect_edge_variants',
+                                          'search_keys_sha256', 'redirect_edges_sha256', 'section_destinations_sha256', 'language_catalog_sha256', 'shared_redirect_edge_variants',
                                           'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',
                                           'fixed_source_count_mismatches', 'language_record_count_mismatches', 'language_destination_mismatches',
                                           'publication_manifest_sha256',
