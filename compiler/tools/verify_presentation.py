@@ -44,7 +44,9 @@ MARKUP = re.compile(r'\[\[|\]\]|\{\{|\}\}|</?[A-Za-z][^>]*>|\{\||\|}')
 # literal spellings need source-backed disposition, including code=true spans.
 # A switch name needs a word character other than its underscore delimiters.
 BEHAVIOR_SWITCH = re.compile(r'(?<!_)_{2,}[^\W_]\w*__')
-ERROR_PROSE = re.compile(r'\b(?:Lua|Script|Parser|Scribunto)\s+error\b', re.IGNORECASE)
+# The Writer's parserError renders Expression/Time followed by a Zig error name.
+ERROR_PROSE = re.compile(r'(?i:\b(?:Lua|Script|Parser|Scribunto)\s+error\b)|'
+                        r'\b(?:Expression|Time) error: [A-Z][A-Za-z0-9_]*\b')
 UNAVAILABLE_TEMPLATE = re.compile(r'\[(?:missing template\]|unavailable template:)', re.IGNORECASE)
 RENDER_DIAGNOSTIC = re.compile(r'\[(?:malformed (?:template|link|table)|missing parameter|render (?:nesting limit|output truncated))\]')
 FEATURE_KINDS = ('thesaurus', 'citations', 'reconstruction', 'rhymes',
