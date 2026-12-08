@@ -237,11 +237,21 @@ def copy_indexed_page(case, destination):
                 reader_files=members)
 
 
+def reading_pane_start(width):
+    # State.split in tui.zig returns the one-based divider column.
+    return min(36, width // 3) if width >= 80 else 0
+
+
 def reading_text(reader):
-    # In split view the matches column is separate from the wrapped definition.
-    lines = reader.screen.display[6:-2]
-    if reader.width == 90:
-        lines = [line.partition('│')[2] for line in lines]
+    start = reading_pane_start(reader.width)
+    if not start:
+        lines = reader.screen.display[6:-2]
+    elif hasattr(reader.screen, 'cell_rows'):
+        lines = (''.join(cell['text'] for cell in row) for row in reading_cell_rows(reader))
+    else:
+        buffer = reader.screen.buffer
+        lines = (''.join(buffer[y][x].data for x in range(start, reader.width))
+                 for y in range(6, reader.rows - 2))
     return normalized(' '.join(' '.join(lines).split()))
 
 
@@ -348,7 +358,7 @@ def table_group_matches(lines, edges, expected):
 
 
 def reading_cell_rows(reader):
-    start = min(36, reader.width // 3) if reader.width >= 80 else 0
+    start = reading_pane_start(reader.width)
     return [row[start:] for row in reader.screen.cell_rows()[6:-2]]
 
 
@@ -405,7 +415,7 @@ def source_witness_visible(reader, wanted, heading):
 
     # Prose can wrap beside a floated table. Compare consecutive lines in the
     # same physical column without interleaving cells from the table or sidebar.
-    start = min(36, reader.width // 3) if reader.width >= 80 else 0
+    start = reading_pane_start(reader.width)
     rows = reader.screen.cell_rows()[6:-2]
 
     # A full line may split a word (including an unspaced CJK sentence).

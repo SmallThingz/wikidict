@@ -434,14 +434,31 @@ class EditionTerminalTests(unittest.TestCase):
             with self.assertRaisesRegex(CheckFailure, 'Source witness missing'):
                 reveal_witness(pages, 'absent', 'title')
 
-    def test_body_witness_excludes_match_sidebar_and_reading_title(self):
-        lines = [''] * 11
-        lines[6:9] = ['other title │ chosen / owner', 'sidebar │', 'wrong │ actual definition']
-        reader = SimpleNamespace(width=90, screen=SimpleNamespace(display=lines))
-        self.assertEqual(reading_body(reader, 'chosen / owner'), 'actual definition')
-        reader.width = 45
-        lines[6:8] = ['first scrolled definition line', 'second line']
-        lines[8] = 'part one │ part two'
+    def test_split_witness_uses_reading_pane_cells_even_with_a_divider_in_the_match_title(self):
+        heading = 'chosen / owner'
+        for width, start in ((90, 30), (80, 26), (120, 36)):
+            def split_row(body):
+                # A wide glyph occupies two cells and the combining mark shares one.
+                sidebar = [' ', ' ', '界', '', 'e\u0301', '│', *'sidebar witness']
+                row = sidebar + [' '] * (start - 1 - len(sidebar)) + ['│', ' ', ' ', *body]
+                return row + [' '] * (width - len(row))
+
+            blank = [' '] * width
+            rows = [blank] * 6 + [split_row(heading), split_row('actual │ definition')] + [blank] * 2
+            display = [''.join(row) for row in rows]
+            grid = [[{'text': text} for text in row] for row in rows]
+            native = SimpleNamespace(display=display, cell_rows=lambda: grid)
+            pyte = SimpleNamespace(display=display, buffer=[[SimpleNamespace(data=text) for text in row] for row in rows])
+            for projection, screen in (('native', native), ('pyte', pyte)):
+                with self.subTest(width=width, projection=projection):
+                    reader = SimpleNamespace(width=width, rows=len(rows), screen=screen)
+                    self.assertFalse(source_witness_visible(reader, 'sidebar witness', heading))
+                    self.assertEqual(reading_body(reader, heading), 'actual │ definition')
+                    self.assertTrue(source_witness_visible(reader, 'actual │ definition', heading))
+
+    def test_compact_reading_body_keeps_literal_dividers(self):
+        lines = [''] * 6 + ['first scrolled definition line', 'second line', 'part one │ part two'] + [''] * 2
+        reader = SimpleNamespace(width=45, screen=SimpleNamespace(display=lines))
         self.assertEqual(reading_body(reader, 'chosen / owner'), 'first scrolled definition line second line part one │ part two')
 
     def test_complete_table_verifies_wraps_in_their_original_rows_and_columns(self):
