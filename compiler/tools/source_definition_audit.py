@@ -642,10 +642,13 @@ class SourceDefinitions:
                 revision = fields.get('revision')
                 if revision is None or not title:
                     raise ValueError('Main-namespace source page lacks a title or revision')
-                element = revision.find('{*}text')
-                # Do not turn redacted or external main text into a definition
-                # witness, even if an anomalous export includes inline characters.
-                source = (element.text or '') if element is not None and 'deleted' not in element.attrib and 'location' not in element.attrib else ''
+                # A second wildcard lookup could pick a foreign or duplicate
+                # text. Use the same stored main revision as the page census.
+                # Legacy snapshots may omit model/format; explicit metadata
+                # must not identify another model or compete for ownership.
+                eligible = (stored and (not models or (len(models) == 1 and models[0].text == 'wikitext'))
+                            and (not formats or (len(formats) == 1 and formats[0].text == 'text/x-wiki')))
+                source = (text.text or '') if eligible else ''
                 origin = None
                 for owner, n, list_path, text, links, emphasis in definitions(
                         source, title, headings, self.trail_rule,
@@ -737,7 +740,7 @@ class SourceDefinitions:
                     language_registry_sha256=self.registry_sha256,
                     has_source_evidence=count > 0,
                     examples=examples, matched_example=self.matched_example,
-                    scope='Compare simple numbered lines under exact plain or unpiped linked language headings on template-free pages, ignoring standalone plain editor comments, to ordered definition blocks at their authored nesting depth. Compare the visible ranges of bold and italic text, including disjoint runs and plain text with one nested run. Require the registered code for a unique primary name or its explicitly listed initial-capital spelling. Unmatched items need source review; numbered examples and related terms can be intentional.')
+                    scope='Compare simple numbered lines in a single stored main revision (wikitext where model/format is declared), under exact plain or unpiped linked language headings on template-free pages, ignoring standalone plain editor comments, to ordered definition blocks at their authored nesting depth. Compare the visible ranges of bold and italic text, including disjoint runs and plain text with one nested run. Require the registered code for a unique primary name or its explicitly listed initial-capital spelling. Unmatched items need source review; numbered examples and related terms can be intentional.')
 
     def unmatched_locations(self, *, after_examples):
         rows = self.db.execute('SELECT title,owner,page,revision,line FROM sense WHERE matched=0 '

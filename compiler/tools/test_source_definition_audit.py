@@ -15,6 +15,45 @@ from source_definition_audit import (SourceDefinitions, compiled_emphasis, compi
 class SourceDefinitionTests(unittest.TestCase):
 
 
+    def test_definition_evidence_uses_one_stored_main_wikitext_revision(self):
+        body = '<text>==English==\n# A small tree.</text>'
+        model = '<model>wikitext</model><format>text/x-wiki</format>'
+        def revision(payload):
+            return '<revision><id>42</id>'+payload+'</revision>'
+        cases = [
+            ('Current',revision(model+body)), ('Legacy',revision(body)),
+            ('Side',revision(model+'<content>'+body+'</content>')),
+            ('Remote',revision(model+body.replace('<text>', '<text location="tt:42">'))),
+            ('Two revisions',revision(model+body)+revision(model+body)),
+            ('Two texts',revision(model+body+body)),
+            ('Foreign text',revision(model+body.replace('<text>', '<text xmlns="urn:other">'))),
+            ('Nested text',revision(model+body.replace('</text>', '<child/></text>'))),
+            ('Other model',revision(model.replace('wikitext','css')+body)),
+            ('Other format',revision(model.replace('text/x-wiki','application/json')+body)),
+            ('Two models',revision(model+'<model>css</model>'+body)),
+            ('Two formats',revision(model+'<format>application/json</format>'+body)),
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root/'languages.tsv').write_text('heading\nEnglish\n')
+            xml = '<mediawiki xmlns="urn:mw">'+''.join(f'<page><title>{name}</title><ns>0</ns><id>{i}</id>{rev}</page>'
+                    for i,(name,rev) in enumerate(cases,1))+'</mediawiki>'
+            dump = root/'wiki-date-pages-meta-current.xml.bz2'
+            data = bz2.compress(xml.encode())
+            dump.write_bytes(data)
+            member = ['wiki','date',dump.name,len(data),hashlib.sha1(data).hexdigest()]
+            (root/'complete.json').write_text(json.dumps(dict(edition='wiki',date='date',build_inputs=dict(files=[member]))))
+            with closing(SourceDefinitions('',root,[dump])) as selected:
+                result = selected.report()
+                self.assertEqual(result['namespace_rows'],{'0':len(cases)})
+                self.assertEqual([(r['title'],r['revision']) for r in result['examples']],
+                                 [('Current','42'),('Legacy','42')])
+                self.assertEqual(result['eligible'],2)
+                for title,_ in cases:
+                    selected.observe(dict(kind='language',title=title,language='English',sections=[
+                        dict(blocks=[dict(kind='definition',list_path='#',spans=[dict(kind='text',text='A small tree.')])])]))
+                self.assertEqual(selected.report()['matched'],2)
+
     def test_zhuang_definitions_preserve_literal_dots(self):
         body = '==Cuengh==\n# .\n# ...\n# [[]]\n# {{unexpanded}}'
         # A template elsewhere can change section ownership.
