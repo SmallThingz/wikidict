@@ -306,13 +306,14 @@ export function observeSourceLookup(main, section, target, tableCell) {
 }
 
 // Only a directly owned top-level definition can satisfy a source sense witness.
-export function observeSourceSense(main, section, text) {
+export function observeSourceSense(main, section, text, locate = false) {
   const {owner,details}=sourceSection(main,section);
-  let matches=0;
+  let matches=0, ordinal=-1, total=0;
   if(details) for(const body of details.querySelectorAll(':scope > .compiled-sense-list > li > .definition > .body')) {
-    if(normalizeVisibleText(drawnBodyText(body))===normalizeVisibleText(text)) ++matches;
+    if(normalizeVisibleText(drawnBodyText(body))===normalizeVisibleText(text)) { ++matches; ordinal=total; }
+    ++total;
   }
-  return {owner,sectionFound:!!details,matches};
+  return {owner,sectionFound:!!details,matches,...(locate && {ordinal,total})};
 }
 
 function checkDefinitionOwners(entry, main, problems) {

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {findRecord} from './library.js';
+import {normalizeVisibleText} from './check-edition-text.js';
 import pageCounts from '../../compiler/tools/reviewed_source_page_counts.json' with {type:'json'};
 
 const sourceInventory = 'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0';
@@ -289,13 +290,43 @@ export async function verifySourceSense(page, entry, witness) {
   assert.ok(typeof witness.code==='string','Invalid source sense code');
   assert.ok(entry.kind==='language' && entry.language===witness.heading && entry.language_code===witness.code,
     'Source sense belongs to a different language member');
-  const {hasTitle,seen}=await page.evaluate(({title,display_title,section,text})=>{
+  const locate=Object.hasOwn(witness,'etymology');
+  const {hasTitle,seen}=await page.evaluate(({title,display_title,section,text,locate})=>{
     const main=document.querySelector('main');
-    return {hasTitle:Product.hasRenderedHeading(main,{title,display_title},true),seen:Product.observeSourceSense(main,section,text)};
-  },{title:entry.title,display_title:entry.display_title,section:witness.section,text:witness.text});
+    return {hasTitle:Product.hasRenderedHeading(main,{title,display_title},true),seen:Product.observeSourceSense(main,section,text,locate)};
+  },{title:entry.title,display_title:entry.display_title,section:witness.section,text:witness.text,locate});
   assert.ok(hasTitle,'Rendered source sense title differs or cannot be verified');
   assert.equal(seen.owner,witness.heading,'Rendered source sense language differs');
   assert.ok(seen.sectionFound && seen.matches===1,'Expected one visible source definition in '+witness.section);
+  if (locate) {
+    const origin=witness.etymology;
+    assert.ok(origin===null || (typeof origin==='string' && origin.trim()),'Invalid source sense etymology');
+    const sections=entry.sections;
+    const indexOfAnchor=anchor=>{
+      const i=sections.findIndex(s=>s.anchor===anchor);
+      assert.ok(i!==-1 && sections.findLastIndex(s=>s.anchor===anchor)===i,'Missing or ambiguous source section: '+anchor);
+      return i;
+    };
+    const section=indexOfAnchor(witness.section), blocks=sections[section].blocks;
+    // A section title or a spelling in a sibling lexeme is not an owner.
+    // Tie the actually painted body to the corresponding direct block and its unique lexical reference.
+    const roots=blocks.flatMap((b,i)=>b.kind==='definition' && (b.list_path ?? b.path)==='#' ? [i] : []);
+    assert.equal(seen.total,roots.length,'Cannot bind visible source definitions to direct compiled blocks');
+    const block=roots[seen.ordinal], runs=blocks[block]?.spans;
+    assert.ok(runs?.length && runs.every(s=>['text','link','external_link'].includes(s.kind) && typeof s.text==='string') &&
+      normalizeVisibleText(runs.map(s=>s.text+(s.trail || '')).join(''))===normalizeVisibleText(witness.text),
+      'Compiled source sense spelling differs or cannot be verified');
+    const owners=[];
+    for (const lex of entry.organization?.lexemes ?? []) if (lex.section===section)
+      for (const def of lex.definitions) if (def.block===block && !def.block_path?.length) {
+        assert.equal(def.parent,null,'Expected a direct source sense owner');
+        owners.push(lex);
+      }
+    assert.ok(owners.length===1 && owners[0].language===witness.heading,'Missing or ambiguous source sense owner');
+    const recorded=owners[0].etymology;
+    assert.equal(recorded,origin===null ? null : indexOfAnchor(origin),'Recorded source sense etymology differs');
+    return {...seen,block,etymology:recorded===null ? null : sections[recorded].anchor};
+  }
   return seen;
 }
 
