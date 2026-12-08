@@ -11,7 +11,8 @@ import stat
 import zlib
 from pathlib import Path
 
-from page_index_audit import HEADERS as STREAM_INDEX_HEADERS, MAX_LINE_BYTES, index_uint
+from page_index_audit import (HEADERS as STREAM_INDEX_HEADERS, MAX_LINE_BYTES, consume_fallback_title,
+                              index_uint, require_fallback_titles_matched)
 
 
 REVIEWED_SOURCE_PAGE_COUNTS = Path(__file__).with_name('reviewed_source_page_counts.json')
@@ -139,16 +140,11 @@ def match_fallback_index(stream, pending, source):
         fields = raw.split(b'\t', 11 + streamed)
         if len(fields) < 12 + streamed:
             raise ValueError(f'Invalid row in {source} index: {number}')
-        titles = pending.get(index_uint(fields[9 + streamed], 32, number))
-        if titles and fields[10 + streamed] == b'1':
-            # Redirect fallbacks also name the source, not its destination.
-            title = fields[2 + streamed].decode('utf-8')
-            if title in titles:
-                titles.remove(title)
-                remaining -= 1
+        ns = index_uint(fields[9 + streamed], 32, number)
+        if fields[10 + streamed] == b'1':
+            remaining -= consume_fallback_title(pending, ns, fields[2 + streamed])
     if remaining:
-        namespace, titles = next((ns, names) for ns, names in pending.items() if names)
-        raise ValueError(f'Fallback page absent from {source} index: {namespace}:{min(titles)!r}')
+        require_fallback_titles_matched(pending, source)
 
 
 def verify_fallback_sources(review, pending):
@@ -537,6 +533,15 @@ def verify_fallback_reason_counts(manifest, reasons):
 
 
 def verify_namespace_dispositions(root, manifest, *, verify_execution_review=False, source_review=None, xml_titles=None, producer_index=None):
+    totals, report = read_namespace_dispositions(root, manifest, verify_execution_review=verify_execution_review,
+                                                 source_review=source_review, xml_titles=xml_titles)
+    if report is not None:
+        verify_reviewed_namespaces(report, producer_index, 'sealed producer page index')
+    return totals
+
+
+def read_namespace_dispositions(root, manifest, *, verify_execution_review=False, source_review=None, xml_titles=None):
+    """Return the checked totals and their authenticated rows, without a second report read."""
     if 'namespace_coverage_totals' not in manifest and 'namespace_coverage_report' not in manifest:
         inputs = manifest.get('build_inputs') or {}
         if ('reviewed-nonlexical.json' in manifest.get('publication_files', {}) or
@@ -544,7 +549,7 @@ def verify_namespace_dispositions(root, manifest, *, verify_execution_review=Fal
                 os.path.lexists(root / 'reviewed-nonlexical.json')):
             raise ValueError('Reviewed publication requires namespace coverage')
         verify_declared_fallback(root, manifest, source_review, xml_titles=xml_titles)
-        return None
+        return None, None
     name = 'namespace-coverage.json'
     entry = manifest['publication_files'].get(name)
     if manifest.get('namespace_coverage_report') != name or not isinstance(entry, dict):
@@ -552,7 +557,6 @@ def verify_namespace_dispositions(root, manifest, *, verify_execution_review=Fal
     report = read_sealed_report(root / name, entry, MAX_NAMESPACE_COVERAGE_BYTES)
     totals = validate_namespace_dispositions(report, manifest)
     verify_reviewed_namespaces(report, source_review)
-    verify_reviewed_namespaces(report, producer_index, 'sealed producer page index')
     excluded = [] if report['version'] == 2 and 'fallback_report' in manifest else None
     if verify_execution_review or excluded is not None:
         import reviewed_nonlexical
@@ -560,7 +564,7 @@ def verify_namespace_dispositions(root, manifest, *, verify_execution_review=Fal
     fallback_counts = verify_declared_fallback(root, manifest, source_review, xml_titles=xml_titles, excluded=excluded or ())
     if fallback_counts is not None:
         verify_namespace_fallback_counts(report['namespaces'], fallback_counts)
-    return totals
+    return totals, report
 
 
 def validate_namespace_dispositions(report, manifest, *, fallback_counts=None):

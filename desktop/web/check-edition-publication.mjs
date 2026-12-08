@@ -592,6 +592,15 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     checkCensusRows(rows, census.input_pages, 'producer index');
     for (const counts of [census.redirect_rows, census.rows_without_source])
       assert.ok(validRowSubset(counts, rows), 'Invalid producer index subset counts');
+    if (Object.hasOwn(census,'fallback_pages')) {
+      const proof = census.fallback_pages, selected = pageCounts.fallbackPages;
+      const unavailable = Object.values(census.rows_without_source).reduce((a,b)=>a+b,0);
+      assert.ok(proof && selected && Number.isSafeInteger(proof.pages) && proof.pages >= 0 &&
+        proof.pages <= census.input_pages - unavailable && proof.pages === selected.pages &&
+        validDigest(proof.report_sha256) && proof.report_sha256 === selected.report_sha256,
+        'Native producer fallback evidence differs from publication');
+      scan.nativeProducerFallbackPages = proof.pages;
+    }
     const source = 'sealed producer page index';
     if (pageCounts.namespaceRows) compareNamespaceRows(pageCounts.namespaceRows, rows, source);
     if (pageCounts.dispositions) {

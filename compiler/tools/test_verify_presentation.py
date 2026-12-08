@@ -338,6 +338,71 @@ class PublicationPageCoverageTests(unittest.TestCase):
                 self.assertEqual(review.xml_redirect_edges,3)
                 self.assertEqual(review.redirect_rows,{'10':2,'0':1})
 
+    def test_producer_only_reader_intake_checks_literal_fallback_titles_before_lookup(self):
+        # Original Hungarian source row; controlled generation, diagnostics
+        # and Reader port, not an execution of the compiler or a real edition.
+        row=(Path(__file__).with_name('testdata')/'hu-klavulansav158'/'index-row.tsv').read_bytes()
+        self.assertEqual(hashlib.sha256(row).hexdigest(),'4792395673ff3a09aefcd4c3d078aae76ba9d9806d297d8a34eb367285e22001')
+        title='klavulánsav'
+        with tempfile.TemporaryDirectory() as temp, Fixture() as fixture:
+            base,root=Path(temp),fixture.root
+            fixture.language('Magyar',[fixture.entry(title,'text',language='Magyar')])
+            index,output=base/'index.tsv',base/'summary.json'
+            fallback=root/'fallback-pages.jsonl'
+            def check(reported,stored=True,ns=0,xml_title=None):
+                raw=b'# dict-page-index-v3\tmultistream-zstd\n'+row.rstrip(b'\n')+b'\n'
+                if not stored: raw=raw.replace(b'\twikitext\t0\t1\t1',b'\twikitext\t0\t0\t1')
+                index.write_bytes(raw)
+                coverage=dict(version=1,start_page=0,requested_limit=None,index_byte_offset=0,pages_seen=1,
+                    expected_input_pages=1,page_index_sha256=hashlib.sha256(raw).hexdigest(),
+                    page_index_identity=dict(size=len(raw),device_major=0,device_minor=1,inode=1,mtime_ns=1))
+                (root/'page-coverage.json').write_text(json.dumps(coverage))
+                fallback.write_text(json.dumps(dict(namespace=ns,title=reported,reasons=['controlled']))+'\n')
+                paths=[root/'languages.tsv',root/'page-coverage.json',fallback,*((root/'languages').glob('*.wikblb'))]
+                files={p.relative_to(root).as_posix():dict(size=p.stat().st_size,sha256=audit.file_sha256(p)) for p in paths}
+                manifest=dict(edition='testwiktionary',date='20261001',status='built',blobs=1,input_pages=1,publication_files=files,
+                              fallback_pages=1,fallback_report=fallback.name)
+                if xml_title is not None:
+                    # Same page ID and namespace on both sides, independent literal title.
+                    dump=base/'testwiktionary-20261001-pages-meta-current.xml.bz2'
+                    xml=(f'<mediawiki><page><id>83843</id><ns>0</ns><title>{xml_title}</title>'
+                         '<revision><id>3513767</id><model>wikitext</model><format>text/x-wiki</format>'
+                         '<text>text</text></revision></page></mediawiki>')
+                    data=bz2.compress(xml.encode())
+                    dump.write_bytes(data)
+                    manifest['build_inputs']=dict(files=[['testwiktionary','20261001',dump.name,len(data),hashlib.sha1(data).hexdigest()]])
+                (root/'complete.json').write_text(json.dumps(manifest))
+                args=['audit','--root',str(root),'--report',str(output),'--producer-page-index',str(index),
+                      '--publication-sha256',audit.file_sha256(root/'complete.json'),'--binary',audit.__file__,'--summary-json']
+                if xml_title is not None:
+                    args.extend(['--definition-dump',str(dump)])
+                with mock.patch('sys.argv',args), mock.patch('sys.stdout',new_callable=io.StringIO) as stdout, mock.patch.object(
+                        audit,'cli_query',side_effect=lambda _exe,_root,*parts:fixture.query(*parts)) as reader:
+                    code=audit.main()
+                    result=json.loads(stdout.getvalue())
+                    if stored and ns==0 and reported==title and xml_title in (None,title):
+                        self.assertEqual(code,0,result)
+                        self.assertEqual(result['producer_page_index']['fallback_pages'],
+                            dict(pages=1,report_sha256=audit.file_sha256(fallback)))
+                        if xml_title is None:
+                            self.assertNotIn('source_xml_fallback_pages',result)
+                        else:
+                            self.assertEqual(result['source_xml_fallback_pages'],
+                                dict(pages=1,report_sha256=audit.file_sha256(fallback),stored_main_source_pages=1))
+                        self.assertTrue(reader.called)
+                    else:
+                        self.assertEqual(code,2,result)
+                        expected='sealed producer index' if xml_title is None else 'selected XML dumps'
+                        self.assertIn('Fallback page absent from '+expected,result['error'])
+                        self.assertNotIn('source_xml_fallback_pages',result)
+                        reader.assert_not_called()
+            check(title+' ')
+            check(title,False)
+            check(title,ns=10)
+            check(title)
+            check(title,xml_title=title)
+            check(title,xml_title=title+'x')
+
     def test_retained_producer_index_reconciles_with_sealed_generation_and_xml_before_browsing(self):
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)

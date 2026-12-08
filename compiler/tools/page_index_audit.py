@@ -132,7 +132,25 @@ class PageIdMembership:
         return self.index_sha256
 
 
-def producer_census(path, coverage, *, page_ids=None):
+def consume_fallback_title(pending, ns, raw_title):
+    # Both normal and redirect diagnostics use the original title, not a
+    # normalized lookup key or a redirect destination.
+    titles = pending.get(ns)
+    if titles:
+        title = raw_title.decode('utf-8')
+        if title in titles:
+            titles.remove(title)
+            return 1
+    return 0
+
+
+def require_fallback_titles_matched(pending, source):
+    for ns, titles in pending.items():
+        if titles:
+            raise ValueError(f'Fallback page absent from {source} index: {ns}:{min(titles)!r}')
+
+
+def producer_census(path, coverage, *, page_ids=None, fallback_titles=None):
     """Compare the retained physical index with *this* generation's sealed whole-page report.
 
     Stream coordinates are parsed, not dereferenced. This attests the input to
@@ -144,6 +162,7 @@ def producer_census(path, coverage, *, page_ids=None):
     size = coverage['page_index_identity']['size']
     digest = hashlib.sha256()
     rows, redirects, absent = {}, {}, {}
+    remaining = sum(map(len, fallback_titles.values())) if fallback_titles else 0
     ordinal = consumed = 0
     streamed = False
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
@@ -170,6 +189,8 @@ def producer_census(path, coverage, *, page_ids=None):
             _, _, page_id, _, ns = page_fields(fields, ordinal)
             if page_ids is not None:
                 page_ids.add(page_id, ns, (fields[2], fields[3]) if fields[3] else None, has_source=fields[10] == b'1')
+            if remaining and fields[10] == b'1':
+                remaining -= consume_fallback_title(fallback_titles, ns, fields[2])
             rows[ns] = rows.get(ns, 0) + 1
             if fields[3]:
                 redirects[ns] = redirects.get(ns, 0) + 1
@@ -182,6 +203,8 @@ def producer_census(path, coverage, *, page_ids=None):
             raise ValueError('Producer page index changed during inspection')
     if consumed != size or ordinal != expected or digest.hexdigest() != coverage['page_index_sha256']:
         raise ValueError('Producer page index differs from sealed whole-edition coverage')
+    if remaining:
+        require_fallback_titles_matched(fallback_titles, 'sealed producer')
     if page_ids is not None:
         page_ids.seal(digest.hexdigest())
     return dict(page_index_sha256=digest.hexdigest(), input_pages=ordinal,
