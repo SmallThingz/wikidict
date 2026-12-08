@@ -697,7 +697,20 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
             if observed != view['minimum_records']:
                 mismatches.append(dict(language=view['language'], expected=view['minimum_records'], observed=observed))
     result['language_record_count_mismatches'] = mismatches
-    result['status'] = 'failed' if result['issues'] or mismatches else 'passed'
+    # All language views consult the same main-namespace alias directory.
+    # Resolution is local to each heading; the incoming edges must agree.
+    variants = {}
+    for view in result['views']:
+        if view['kind'] == 'language' and not view['neutral']:
+            key = view['redirect_edges_sha256']
+            if key not in variants:
+                variants[key] = dict(sha256=key, example_heading=view['language'], headings=0,
+                                     redirects=view.get('alias_matches', 0))
+            variants[key]['headings'] += 1
+    divergent = len(variants) > 1
+    if divergent:
+        result['shared_redirect_edge_variants'] = list(variants.values())
+    result['status'] = 'failed' if result['issues'] or mismatches or divergent else 'passed'
     if rows is not None:
         expected = sum(row['expanded_pages'] + row['fallback_pages'] for row in main_rows)
         if count_source_keys:
@@ -1561,7 +1574,8 @@ def run_audit(args, report_files):
             cleanup_failed = True
     if args.summary_json:
         summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'error', 'records', 'empty_language_records',
-                                          'search_keys_sha256', 'redirect_edges_sha256', 'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',
+                                          'search_keys_sha256', 'redirect_edges_sha256', 'shared_redirect_edge_variants',
+                                          'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',
                                           'fixed_source_count_mismatches', 'language_record_count_mismatches', 'publication_manifest_sha256',
                                           'source_inventory_sha256', 'namespace_coverage_totals') if k in result}
         if 'issues' in result:

@@ -69,3 +69,20 @@ test('authentic Cherokee redirect does not invent a missing or differently dated
   }
   assert.equal(exact(collections(all), {title: 'ABANDON', context: 'unclassified'}), null);
 });
+
+test('the same Cherokee source redirect keeps its destination across resolved and unresolved language views',async()=>{
+  const all = await dictionaries(), views = collections(all);
+  const observed = [];
+  for (const context of ['unclassified','english']) {
+    const hit = exact(views,{context,title:'Abandon'});
+    assert.deepEqual([hit.context,hit.dictionary,hit.raw_key],[context,'aliases','1\tAbandon']);
+    const entry = await read(all,hit);
+    const {source_title,target_title,fragment,followed} = entry.redirect;
+    // Dated source page 2288, revision 4843, is exactly one redirect with no fragment.
+    assert.equal(sha('#REDIRECT [[' + target_title + ']]'),
+      '5f8c2f877ad3f7ac7c7874e97f07c9897daade1e56143996db39a7e3ac2e1345');
+    assert.deepEqual([source_title,fragment],['Abandon','']);
+    observed.push([entry.kind,entry.title,entry.navigation_context,followed]);
+  }
+  assert.deepEqual(observed,[['alias','Abandon','unclassified',false],['language','abandon','english',true]]);
+});
