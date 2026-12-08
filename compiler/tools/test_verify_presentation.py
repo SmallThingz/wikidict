@@ -1515,7 +1515,7 @@ class ResumeAuditTests(unittest.TestCase):
         # Keys from desktop/tests/generate_fixture.zig. The CLI responses are
         # supplied; the Web control indexes the retained compiled members.
         expected = '86116424f1c0374ede0964b0ea891c65f4ba714db7354323c26791e74aae1d74'
-        with Fixture() as f, ExitStack() as resources:
+        with Fixture() as f:
             titles = ['cat', 'dog', *(f'page{i:03}' for i in range(1, 181))]
             definitions = [f.entry(title, 'word', language='English') for title in titles]
             redirects = {key:dict(definitions[0], redirect=dict(source_title=key, target_title='cat', followed=True))
@@ -1526,7 +1526,6 @@ class ResumeAuditTests(unittest.TestCase):
             f.tables['supplemental', None]['Annexe:École'] = dict(supplement[0],
                 redirect=dict(source_title='Annexe:École', target_title='Annexe:école', followed=True))
             f.page_size = 9
-            checkpoint = audit.AuditCheckpoint(resources, f.root / 'audit.db', {'test':'search-keys'})
             offsets = []
             def query(cmd, *args):
                 if cmd == 'search' and '--language' in args:
@@ -1535,9 +1534,14 @@ class ResumeAuditTests(unittest.TestCase):
                     if offsets == [0, 9]:
                         raise RuntimeError('interrupt after committed keys')
                 return f.query(cmd, *args)
-            with self.assertRaisesRegex(RuntimeError, 'interrupt after committed keys'):
-                audit.scan(f.root, query, checkpoint=checkpoint, checkpoint_guard=lambda:None)
-            result = audit.scan(f.root, query, checkpoint=checkpoint, checkpoint_guard=lambda:None)
+            path = f.root / 'audit.db'
+            with ExitStack() as resources:
+                checkpoint = audit.AuditCheckpoint(resources, path, {'test':'search-keys'})
+                with self.assertRaisesRegex(RuntimeError, 'interrupt after committed keys'):
+                    audit.scan(f.root, query, checkpoint=checkpoint, checkpoint_guard=lambda:None)
+            with ExitStack() as resources:
+                reopened = audit.AuditCheckpoint(resources, path, {'test':'search-keys'})
+                result = audit.scan(f.root, query, checkpoint=reopened, checkpoint_guard=lambda:None)
             self.assertEqual(offsets[:3], [0, 9, 9])
             self.assertEqual(result['search_keys_sha256'], expected)
             table = f.tables['language', 'English']

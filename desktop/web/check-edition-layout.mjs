@@ -798,7 +798,7 @@ try {
     if (sourceHash !== undefined) stat.sourceInventorySha256 = sourceHash;
     Object.assign(stat, editionCoverage(stat, scans.get(edition), members));
     delete stat.searchKeyIndexes;
-    const keyMismatch = ['different','unselectable-redirect-kind'].includes(stat.nativeSearchKeyComparison);
+    const keyMismatch = ['different','unselectable-redirect-kind','unselectable-native-member'].includes(stat.nativeSearchKeyComparison);
     if (keyMismatch) await issue({completeHash},{nativeSearchKeys:stat.nativeSearchKeyComparison});
     if (stat.namespaceRecordMismatches?.length)
       await issue({completeHash}, {namespaceRecordCounts:stat.namespaceRecordMismatches});
