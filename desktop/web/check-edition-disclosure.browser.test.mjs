@@ -110,3 +110,46 @@ test('Tagalog table audit includes mutually exclusive rows and preserves genuine
   assert.deepEqual(observed.actions, []);
   assert.equal(observed.preference, 'false');
 });
+
+test('expanded German and Swedish articles preserve signed layout and accessible image labels', async t => {
+  const root = fileURLToPath(new URL('testdata/de-tiff/', import.meta.url));
+  const page = await readerPage(t);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Accessibility.enable');
+  for (const [file, size, sha256, title, locale, names] of [
+    ['p3289.wikblb',25824,'ca4bdbbdbac2c17d96610f0a34b7d75206b38a75306364f34898a8c687b734e0',
+      'kakophonisch','de',['Lautsprecherbild: Images are disabled.','Images are disabled.']],
+    ['p519864.wikblb',8982,'217f02b706024d06687f47cad03824ddfc474ea2a7f65688a4aac6a11fc013ec',
+      'vit som ett lakan','sv',['Images are disabled.']]
+  ]) {
+    const {source, index} = await openPublicationIndex(root, file, {size, sha256});
+    const stem = createHash('sha256').update(index.metadata.language).digest('hex');
+    const member = {...index, source, id:file, name:`dewiktionary-20261001-${stem}.wikblb`};
+    const hit = exact(collections([member]), {title, context:file});
+    const entry = await readEntry([member], hit, (owner,row) => owner.source.read(row.offset,row.length));
+    assert.equal(entry.language_code, locale);
+    assert.equal(entry.source_edition, 'dewiktionary');
+    assert.deepEqual(entry.sections[2].blocks[2].container.style.margins.bottom, {unit:'em',value:-0.5});
+    for (const width of [390,900]) {
+      await page.setViewportSize({width, height:780});
+      const bounds = await page.evaluate(async entry => {
+        const {renderEntry} = await import('/renderer.js');
+        const {mediaView, loadInlineImage, inlineImageActionURL} = await import('/media.js');
+        const {expandArticleForInspection} = await import('/check-edition-text.js');
+        const main = document.querySelector('main'), settings = {allowImages:false,allowAudio:false};
+        const edition = entry.source_edition;
+        main.replaceChildren(renderEntry(entry, () => {}, settings, (m,c) => mediaView(m,settings,edition,c),
+          (el,img,occurrence) => loadInlineImage(el,img,settings,edition,occurrence),
+          (target,fragment) => inlineImageActionURL(target,edition,fragment)));
+        expandArticleForInspection(main);
+        await document.fonts.ready;
+        return [...main.querySelectorAll('.compiled-container')].filter(el => parseFloat(getComputedStyle(el).marginBottom) < 0)
+          .map(el => ({margin:getComputedStyle(el).marginBottom, laidOut:el.getBoundingClientRect().height > 0}));
+      }, entry);
+      assert.deepEqual(bounds, [{margin:'-9.6px',laidOut:true}], title);
+      const {nodes} = await cdp.send('Accessibility.getFullAXTree');
+      assert.deepEqual(nodes.filter(node => !node.ignored && node.role?.value === 'image').map(node => node.name.value),
+        names, title);
+    }
+  }
+});
