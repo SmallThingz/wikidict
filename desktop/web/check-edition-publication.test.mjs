@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {openAsBlob} from 'node:fs';
 import {gunzipSync, inflateSync} from 'node:zlib';
 import {execFile} from 'node:child_process';
-import {mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -1322,4 +1322,61 @@ test('completed layouts do not clear marked script errors or a bound failed Read
   for(const fields of [-1,1.5,'4',false,null,Number.MAX_SAFE_INTEGER+1])
     await assert.rejects(scan('failed',{review_fields:fields}),/native review field count/);
   await assert.rejects(scan('passed',{review_fields:4}),/native review field count/);
+});
+
+test('edition finish refuses an earlier credited member changed after the last row read', async t => {
+  const root = await mkdtemp(path.join(tmpdir(),'edition-last-row-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const members = new Map();
+  for (const heading of ['One','Two']) {
+    const name = 'languages/'+sha(heading)+'.wikblb';
+    const payload = Buffer.from(dictionaryBlob(1,[['word',presentation()]],{language:heading,code:'en'}));
+    members.set(name,{payload,expected:{size:payload.length,sha256:sha(payload)}});
+  }
+  await mkdir(path.join(root,'languages'));
+  const catalog = 'heading\nOne\nTwo\n';
+  const inventory = {'languages.tsv':{size:Buffer.byteLength(catalog),sha256:sha(catalog)}};
+  await writeFile(path.join(root,'languages.tsv'),catalog);
+  for (const [name,{payload,expected}] of members) {
+    inventory[name]=expected;
+    await writeFile(path.join(root,name),payload);
+  }
+  const bytes = JSON.stringify({...manifest,blobs:members.size,publication_files:inventory});
+  await writeFile(path.join(root,'complete.json'),bytes);
+  const observed = new Map();
+  for (const [name,{expected}] of members) {
+    const {source,index} = await openPublicationIndex(root,name,expected,observed);
+    const [row] = index.rows;
+    assert.equal(row.title,'word');
+    assert.deepEqual(Buffer.from(await source.read(row.offset,row.length)),Buffer.from(presentation()));
+  }
+  const finish = () => verifyPublicationEvidence(root,edition,'built',sha(bytes),undefined,{memberStamps:observed});
+  assert.deepEqual((await finish()).verifiedMetadata,['languages.tsv']);
+  // Resume reconstructs identities from the verified prefix (including the
+  // active member), not from the saved counters or serialized file stamps.
+  const inventoryRows = [...members].map(([name,{expected}])=>[name,expected]);
+  const [first,second] = members.keys();
+  const resumed = new Map();
+  await verifyCreditedMembers(root,inventoryRows,new Set([first,second]),1,{member:second},resumed);
+  assert.deepEqual(resumed,observed);
+  const {payload} = members.get(first);
+  const changed = Buffer.from(payload);
+  changed[changed.length-1] ^= 1;
+  await writeFile(path.join(root,first),changed);
+  await assert.rejects(finish(),/Credited publication member changed/);
+  await assert.rejects(verifyPublicationEvidence(root,edition,'built',sha(bytes),undefined,{memberStamps:resumed}),
+    /Credited publication member changed/);
+  // A later fresh scan can authenticate identical bytes in a replacement;
+  // replacing the pathname does not restore this running scan's custody.
+  const replacement = path.join(root,'replacement');
+  await writeFile(replacement,payload);
+  await rename(replacement,path.join(root,first));
+  await assert.rejects(finish(),/Credited publication member changed/);
+  const fresh = new Map();
+  await verifyCreditedMembers(root,inventoryRows,new Set([first,second]),2,null,fresh);
+  assert.equal(fresh.size,2);
+  assert.deepEqual((await verifyPublicationEvidence(root,edition,'built',sha(bytes),undefined,{memberStamps:fresh})).verifiedMetadata,
+    ['languages.tsv']);
+  await writeFile(path.join(root,'.incomplete'),'');
+  await assert.rejects(verifyPublicationEvidence(root,edition,'built',sha(bytes),undefined,{memberStamps:fresh}),/Unfinished publication/);
 });
