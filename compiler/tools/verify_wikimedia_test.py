@@ -18,6 +18,20 @@ from verify_wikimedia import (decode_reply, select_pages, source_at, render_sign
                               unresolved_syntax, dependency_revisions, compare, request_payload, NativeWorker, API)
 
 
+def sample_dump(wiki, text):
+    prefix = f'<mediawiki><siteinfo><dbname>{wiki}</dbname></siteinfo><page><revision><text>'.encode()
+    return len(prefix), prefix + text + b'</text></revision></page></mediawiki>'
+
+
+def sample_oracle(wiki, text):
+    def reply(**params):
+        if params == dict(action='query', meta='siteinfo', siprop='general'):
+            return {'query': {'general': {'wikiid': wiki}}}
+        assert params['action'] == 'expandtemplates'
+        return {'expandtemplates': {'wikitext': text}}
+    return reply
+
+
 class VerifyWikimediaTest(unittest.TestCase):
     def setUp(self):
         scratch = Path(__file__).resolve().parents[2] / '.tmp'
@@ -315,6 +329,42 @@ class VerifyWikimediaTest(unittest.TestCase):
         self.assertEqual(a[2]['Module:M'], 202)
         self.assertTrue(any(p['ordinal'] > 50 for p in a[0]))
 
+    def test_differential_sample_refuses_a_different_api_database_before_expansion(self):
+        from verify_wikimedia import main
+        header = (Path(__file__).with_name('testdata')/'category-tree-siteinfo-element/dump-siteinfo.xml').read_bytes()
+        self.assertEqual(hashlib.sha256(header).hexdigest(),'c1d4919428f2172ce5d497c56bfd767691954e2a436766efac73ebe93c40bf07')
+        # Preserve the original Chinese siteinfo. The single controlled page
+        # expands identically in the two API doubles; wording is not identity.
+        prefix = header[:header.index(b'</mediawiki>')] + b'<page><revision><text>'
+        dump = self.root/'dump.xml'
+        dump.write_bytes(prefix+b'one</text></revision></page></mediawiki>')
+        (self.root/'page-index.tsv').write_text(f'{len(prefix)}\t3\tone\t\t1\t2\tT\tu\twikitext\t0\t1\t0\n')
+        (self.root/'manifest.jsonl').write_text('')
+        for wiki, ok in [('zhwiktionary',True),('itwiktionary',False),(None,False)]:
+            with self.subTest(wiki=wiki):
+                calls = []
+                def reply(**params):
+                    calls.append(params)
+                    if params['action']=='query':
+                        return {'query':{'general':{} if wiki is None else {'wikiid':wiki}}}
+                    return {'expandtemplates':{'wikitext':'one'}}
+                report = self.root/str(wiki)
+                argv = ['verify_wikimedia','--corpus-only','--root',str(self.root),'--dump',str(dump),
+                        '--worker',str(dump),'--samples','1','--report',str(report),'--no-render']
+                with mock.patch.object(sys,'argv',argv), mock.patch('builtins.print'), \
+                        mock.patch('verify_wikimedia.API') as api, mock.patch('verify_wikimedia.NativeWorker') as worker:
+                    api.return_value.call.side_effect=reply
+                    worker.return_value.expand.return_value=('one','')
+                    self.assertEqual(main(), 0 if ok else 1)
+                    self.assertEqual(worker.call_count, int(ok))
+                self.assertEqual(calls[0],{'action':'query','meta':'siteinfo','siprop':'general'})
+                self.assertEqual([c['action'] for c in calls[1:]],['expandtemplates'] if ok else [])
+                result=json.loads((report/'report.json').read_bytes())
+                self.assertEqual(result['dump_database'],'zhwiktionary')
+                self.assertEqual(result['oracle_database'],wiki)
+                self.assertEqual(result['state'],'passed_sample' if ok else 'not_verified')
+                self.assertEqual(bool(result['oracle_identity_error']),not ok)
+
     def test_corpus_only_uses_local_titles_and_refuses_empty_coverage(self):
         from verify_wikimedia import main
 
@@ -322,10 +372,11 @@ class VerifyWikimediaTest(unittest.TestCase):
         source = '[[hûn]]'
         raw = source.encode()
         dump = self.root / 'dump.xml'
-        dump.write_bytes(raw)
+        offset, xml = sample_dump('fywiktionary', raw)
+        dump.write_bytes(xml)
         (self.root / 'manifest.jsonl').write_text('')
         index = self.root / 'page-index.tsv'
-        index.write_text(f'0\t{len(raw)}\t{title}\t\t1643\t155355\tdate\tuser\twikitext\t0\t1\t0\n')
+        index.write_text(f'{offset}\t{len(raw)}\t{title}\t\t1643\t155355\tdate\tuser\twikitext\t0\t1\t0\n')
         for samples, titles, expected_count, expected_missing, status in [
             (1, [title, title], 1, [], 0),
             (0, [title], 1, [], 0),
@@ -342,10 +393,10 @@ class VerifyWikimediaTest(unittest.TestCase):
                 with mock.patch.object(sys, 'argv', argv), mock.patch('verify_wikimedia.API') as api, \
                         mock.patch('verify_wikimedia.NativeWorker') as worker, mock.patch('builtins.print'):
                     worker.return_value.expand.return_value = (source, '')
-                    api.return_value.call.return_value = {'expandtemplates': {'wikitext': source}}
+                    api.return_value.call.side_effect = sample_oracle('fywiktionary', source)
                     self.assertEqual(main(), status)
                     self.assertEqual(worker.return_value.expand.call_count, expected_count)
-                    self.assertEqual(api.return_value.call.call_count, expected_count)
+                    self.assertEqual(api.return_value.call.call_count, expected_count + bool(expected_count))
                 result = json.loads((report / 'report.json').read_text())
                 self.assertEqual(result['requested_titles'], list(dict.fromkeys(titles)))
                 self.assertEqual(result['missing_targets'], expected_missing)
@@ -366,10 +417,11 @@ class VerifyWikimediaTest(unittest.TestCase):
         # Controlled adjacent rows: an actual empty wikitext page and a
         # suppressed revision can share identical physical length/offset.
         index = self.root / 'page-index.tsv'
-        index.write_bytes(row + b'\n0\t0\tEmpty\t\t1\t10\tT\tu\twikitext\t0\t1\t0\n'
-                          b'0\t0\tWithheld\t\t2\t20\tT\tu\twikitext\t0\t0\t0\n')
+        offset, xml = sample_dump('gvwiktionary', b'')
+        index.write_bytes(row + f'\n{offset}\t0\tEmpty\t\t1\t10\tT\tu\twikitext\t0\t1\t0\n'.encode()
+                          + f'{offset}\t0\tWithheld\t\t2\t20\tT\tu\twikitext\t0\t0\t0\n'.encode())
         dump = self.root / 'dump.xml'
-        dump.write_bytes(b'')
+        dump.write_bytes(xml)
         (self.root / 'manifest.jsonl').write_text('')
         report = self.root / 'report'
         requested = [config, 'Withheld', 'Empty']
@@ -380,12 +432,12 @@ class VerifyWikimediaTest(unittest.TestCase):
         with mock.patch.object(sys, 'argv', argv), mock.patch('verify_wikimedia.API') as api, \
                 mock.patch('verify_wikimedia.NativeWorker') as worker, mock.patch('builtins.print'), \
                 mock.patch('verify_wikimedia.source_at', wraps=source_at) as read:
-            api.return_value.call.return_value = {'expandtemplates': {'wikitext': ''}}
+            api.return_value.call.side_effect = sample_oracle('gvwiktionary', '')
             worker.return_value.expand.return_value = ('', '')
             self.assertEqual(main(), 1)
             self.assertEqual([c.args[1]['title'] for c in read.call_args_list], ['Empty'])
             self.assertEqual(worker.return_value.expand.call_count, 1)
-            self.assertEqual(api.return_value.call.call_count, 1)
+            self.assertEqual(api.return_value.call.call_count, 2)
         result = json.loads((report / 'report.json').read_text())
         self.assertEqual(result['state'], 'not_verified')
         self.assertEqual(result['missing_targets'], [])
@@ -395,7 +447,8 @@ class VerifyWikimediaTest(unittest.TestCase):
 
     def test_comparison_does_not_certify_inputs_replaced_after_selection(self):
         from verify_wikimedia import main
-        raw_index = b'# index\n\n0\t3\tone\t\t1\t10\tT\tu\twikitext\t0\t1\t0\n'
+        offset, xml = sample_dump('testwiktionary', b'one')
+        raw_index = f'# index\n\n{offset}\t3\tone\t\t1\t10\tT\tu\twikitext\t0\t1\t0\n'.encode()
         index = self.root / 'page-index.tsv'
         dump = self.root / 'dump.xml'
         exe = self.root / 'worker'
@@ -404,7 +457,7 @@ class VerifyWikimediaTest(unittest.TestCase):
         for event in ('index-before-comparison', 'dump-during-comparison', 'stable'):
             with self.subTest(event=event):
                 index.write_bytes(raw_index)
-                dump.write_bytes(b'one')
+                dump.write_bytes(xml)
                 report = self.root / event
                 argv = ['verify_wikimedia', '--corpus-only', '--root', str(self.root), '--dump', str(dump),
                         '--worker', str(exe), '--report', str(report), '--samples', '1', '--no-render']
@@ -420,7 +473,7 @@ class VerifyWikimediaTest(unittest.TestCase):
                 def expand(page, source):
                     if event == 'dump-during-comparison':
                         new = self.root / 'replacement'
-                        new.write_bytes(b'two')  # Same extent; old bytes still match the API double.
+                        new.write_bytes(xml.replace(b'>one<',b'>two<'))  # Same extent; old bytes still match the API double.
                         new.replace(dump)
                     return source, ''
 
@@ -428,7 +481,7 @@ class VerifyWikimediaTest(unittest.TestCase):
                         mock.patch('verify_wikimedia.NativeWorker') as worker, mock.patch('builtins.print'), \
                         mock.patch('verify_wikimedia.source_at', side_effect=read):
                     worker.return_value.expand.side_effect = expand
-                    api.return_value.call.return_value = {'expandtemplates': {'wikitext': 'one'}}
+                    api.return_value.call.side_effect = sample_oracle('testwiktionary', 'one')
                     if event == 'index-before-comparison':
                         with self.assertRaisesRegex(ValueError, 'changed before comparison.*index'):
                             main()

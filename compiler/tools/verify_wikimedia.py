@@ -150,6 +150,26 @@ def select_pages(index, count, seed, titles, *, digest=None):
     return selected, targets, revisions, population
 
 
+def dump_database(dump):
+    """Read the first export siteinfo, not the pages or a filename-derived wiki."""
+    with dump.open('rb') as f:
+        events = ET.iterparse(f, events=('start', 'end'))
+        _, root = next(events)
+        ns, _, local = root.tag.rpartition('}')
+        prefix = ns + '}' if ns else ''
+        event, site = next(events)
+        if local == 'mediawiki' and event == 'start' and site.tag == prefix + 'siteinfo':
+            for event, node in events:
+                if event == 'end' and node is site:
+                    names = site.findall(prefix + 'dbname')
+                    if len(names) == 1 and not len(names[0]):
+                        value = names[0].text
+                        if value and value == value.strip():
+                            return value
+                    break
+    raise ValueError('Missing or ambiguous database in dump siteinfo')
+
+
 def source_at(dump, page, *, expected_stamp=None):
     offset, length = page['offset'], page['length']
     with dump.open('rb') as f:
@@ -536,6 +556,7 @@ def run(args):
     paths = dict(index=args.root / 'page-index.tsv', dump=args.dump,
                  manifest=args.root / 'manifest.jsonl', executable=args.worker)
     before = {name: _stamp(path.stat()) for name, path in paths.items()}
+    database = dump_database(args.dump)
     digest = hashlib.sha256()
     random_pages, targets, revisions, population = select_pages(paths['index'], args.samples, args.seed, titles, digest=digest)
     ineligible = {}
@@ -566,7 +587,7 @@ def run(args):
                               source=source_at(args.dump, page, expected_stamp=before['dump']), independent=False, expected_error=False))
     language = args.uselang if args.corpus_only else args.uselang or 'en'
     now = int(time.time())
-    provenance = dict(methodology_version=4, started_at=utc(), endpoint=args.endpoint, seed=args.seed, population=population,
+    provenance = dict(methodology_version=5, dump_database=database, started_at=utc(), endpoint=args.endpoint, seed=args.seed, population=population,
                       corpus_only=args.corpus_only, requested_titles=titles, api_language=language,
                       sampling='uniform reservoir: main namespace, wikitext, nonredirect, has source',
                       samples_requested=args.samples, samples_selected=len(random_pages), cases=len(cases),
@@ -583,20 +604,34 @@ def run(args):
     changed = _changed_inputs(paths, before)
     if changed:
         raise ValueError('Inputs changed before comparison: ' + ', '.join(changed))
-    write_json(args.report / 'manifest.json', {**provenance, 'cases': [{k: v for k, v in c.items() if k != 'source'} for c in cases]})
     api = API(args.endpoint, args.cache or args.report / 'api-cache', args.interval, args.api_timeout, args.user_agent, language)
-    results = []
-    with (args.report / 'worker.log').open('wb') as log, (args.report / 'results.jsonl').open('w') as journal:
-        worker = NativeWorker(args.worker, args.root, args.dump, now, args.local_timeout, log)
+    oracle_database = identity_error = None
+    if cases:
         try:
-            for index, case in enumerate(cases):
-                result = compare(case, worker, api, args.report / case['name'], not args.no_render)
-                results.append(result)
-                journal.write(json.dumps(result, ensure_ascii=False) + '\n')
-                journal.flush()
-                print(f"[{index + 1}/{len(cases)}] {case['name']} {case['page']['title']}: {result['status']}", flush=True)
-        finally:
-            worker.close()
+            general = api.call(action='query', meta='siteinfo', siprop='general')['query']['general']
+            value = general.get('wikiid')
+            if not isinstance(value, str) or not value:
+                raise ValueError('API siteinfo has no wikiid')
+            oracle_database = value
+            if oracle_database != database:
+                raise ValueError(f'API database {oracle_database!r} differs from dump {database!r}')
+        except Exception as error:
+            identity_error = f'{type(error).__name__}: {error}'
+    provenance.update(oracle_database=oracle_database, oracle_identity_error=identity_error)
+    write_json(args.report / 'manifest.json', {**provenance, 'cases': [{k: v for k, v in c.items() if k != 'source'} for c in cases]})
+    results = []
+    if cases and identity_error is None:
+        with (args.report / 'worker.log').open('wb') as log, (args.report / 'results.jsonl').open('w') as journal:
+            worker = NativeWorker(args.worker, args.root, args.dump, now, args.local_timeout, log)
+            try:
+                for index, case in enumerate(cases):
+                    result = compare(case, worker, api, args.report / case['name'], not args.no_render)
+                    results.append(result)
+                    journal.write(json.dumps(result, ensure_ascii=False) + '\n')
+                    journal.flush()
+                    print(f"[{index + 1}/{len(cases)}] {case['name']} {case['page']['title']}: {result['status']}", flush=True)
+            finally:
+                worker.close()
     dependency_error = None
     try:
         current = dependency_revisions(api, results, revisions)
@@ -612,6 +647,8 @@ def run(args):
     write_json(args.report / 'report.json', summary)
     rows = ['# Wikimedia differential verification', '', f"Result: **{state}**. Seed: `{args.seed}`. Random sampling population: {population:,}.", '',
             f"Requested targets: {len(titles)}; absent: {len(provenance['missing_targets'])}; ineligible: {len(ineligible)}.", '']
+    if identity_error:
+        rows += ['No corpus text was submitted: ' + identity_error, '']
     if changed:
         rows += ['Local inputs changed or became unavailable: ' + ', '.join(changed) + '.', '']
     rows += ['| Classification | Cases |', '| --- | ---: |']
