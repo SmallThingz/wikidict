@@ -103,11 +103,11 @@ test('tooltip naming remains authored', () => {
   const {link} = check(external('\u00a0', {tooltip: 'Biography', explanation: 'Other'}), undefined);
   assert.equal(link.title, 'Biography');
 });
-test('image alt and tooltip retain their names and sizing without a URL override', () => {
+test('image links retain authored names and sizing, falling back to their target only without a name', () => {
   for (const description of [{alt: 'Portrait'}, {tooltip: 'Portrait tooltip'}, {alt: ''}]) {
     const {current} = check(external('', {
       image: {file: 'Portrait.svg', width_px: 18, height_px: 12, ...description}
-    }), undefined);
+    }), description.alt === '' ? target : undefined);
     const image = descendants(current).find(node => node.tagName === 'IMG');
     assert.equal(image.style.width, '18px');
     assert.equal(image.style.height, '12px');

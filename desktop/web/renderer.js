@@ -154,6 +154,13 @@ function validateImageOccurrence(image){
        (key.startsWith('padding_')&&length.value<0))throw Error('Invalid inline image occurrence length');
   }
 }
+// A disabled image's status is not the name of the action around it.
+function nameBlankLink(link, span, content, fallback) {
+  if (!span.image?.alt?.trim() && !span.image?.tooltip?.trim() && !span.ruby && !span.clipped_absolute &&
+      !span.tooltip?.trim() && !content.textContent.trim())
+    link.setAttribute('aria-label',span.explanation?.trim() || fallback ||
+      (span.target_fragment ? span.target+'#'+span.target_fragment : span.target));
+}
 function inlineImageElement(image,load,options={}){
   if(!image||typeof image.file!=='string'||!image.file||new TextEncoder().encode(image.file).length>32*1024*1024||image.file.startsWith(' ')||image.file.endsWith(' ')||/[_\[\]{}<>|#\x00-\x1f\x7f-\x9f]/u.test(image.file))throw Error('Invalid inline image');
   if(image.border!==undefined&&typeof image.border!=='boolean')throw Error('Invalid inline image border');
@@ -529,7 +536,9 @@ export function spans(values = [], onLink = () => {}, preserve = false, explanat
       el=explanations.audioControl(audioSpan,el,explanations.inlinePhonos===span);
       if(withinSummary)el.addEventListener('click',event=>event.stopPropagation());
     }else if(!span.image?.map&&(sourceURL||imageURL)){
-      const link=node('a');link.href=sourceURL||imageURL;link.rel='noopener noreferrer';link.target='_blank';if(withinSummary)link.addEventListener('click',event=>event.stopPropagation());link.append(el);el=link;
+      const link=node('a');link.href=sourceURL||imageURL;link.rel='noopener noreferrer';link.target='_blank';
+      if(span.image)nameBlankLink(link,span,el);
+      if(withinSummary)link.addEventListener('click',event=>event.stopPropagation());link.append(el);el=link;
     } else if(span.image&&!span.image.map&&span.kind==='link'&&span.target?.startsWith('File:')){
       const unresolved=node('span');unresolved.setAttribute('role','link');unresolved.setAttribute('aria-disabled','true');unresolved.dataset.actionTarget=span.target;unresolved.append(el);el=unresolved;
     } else if (span.kind === 'link' && (span.target||span.target_fragment) && !span.image?.map) {
@@ -541,11 +550,7 @@ export function spans(values = [], onLink = () => {}, preserve = false, explanat
       } else {
         link.href = '#' + (span.target ? encodeURIComponent(span.target) + '#' : '') + encodeURIComponent(span.target_fragment);
       }
-      // A symbol can be an image-only word link. Keep its destination identifiable even with images off.
-      if (!span.image?.alt?.trim() && !span.image?.tooltip?.trim() && !span.ruby && !span.clipped_absolute &&
-          !el.textContent.trim() && !span.tooltip?.trim()) {
-        link.setAttribute('aria-label', span.explanation?.trim() || (span.target_fragment ? `${span.target}#${span.target_fragment}` : span.target));
-      }
+      nameBlankLink(link,span,el);
       link.addEventListener('click', event => { event.preventDefault(); if(withinSummary)event.stopPropagation(); if(span.target_fragment==null)onLink(span.target);else onLink(span.target,span.target_fragment); }); link.append(el); el = link;
     } else if (span.kind === 'external_link' && externalURL && !span.image?.map) {
       const link = node('a'); link.href = externalURL; link.rel = 'noopener noreferrer'; link.target = '_blank';
@@ -561,7 +566,7 @@ export function spans(values = [], onLink = () => {}, preserve = false, explanat
           textStart.replaceWith(label);
         }
       }
-      if(!span.image&&!span.ruby&&!span.clipped_absolute&&!el.textContent.trim()&&!span.tooltip?.trim())link.setAttribute('aria-label',span.explanation?.trim()||externalURL);
+      nameBlankLink(link,span,el,externalURL);
       if(withinSummary)link.addEventListener('click',event=>event.stopPropagation()); link.append(el); el = link;
     }
     if(described.has(i) && el.tagName==='A')el.setAttribute('aria-describedby',described.get(i));
