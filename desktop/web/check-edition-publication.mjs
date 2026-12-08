@@ -569,6 +569,21 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
       if (pageCounts.dispositions)
         scan.nativeXmlRedirectBounds = sourceRedirectBounds(pageCounts.dispositions,redirects,'selected XML dumps');
     }
+    if (Object.hasOwn(census,'source_availability')) {
+      const counts = census.source_availability;
+      assert.ok(counts && typeof counts === 'object' && !Array.isArray(counts) && Object.entries(counts).every(([ns,pair]) =>
+        Object.hasOwn(rows,ns) && Array.isArray(pair) && pair.length === 2 && pair.every(n => Number.isSafeInteger(n) && n >= 0) &&
+        pair[0]+pair[1] > 0 && pair[0]+pair[1] <= rows[ns]), 'Invalid native XML source availability counts');
+      if (pageCounts.dispositions) {
+        for (const row of pageCounts.dispositions) {
+          if (row.kind === null) continue;
+          const [present,lo] = counts[row.id] ?? [0,0], hi = row.input_rows-present;
+          assert.ok(row.source_unavailable_rows >= lo && row.source_unavailable_rows <= hi,
+            `Namespace ${row.id} source availability differs from selected XML dumps: expected ${lo}..${hi}, got ${row.source_unavailable_rows}`);
+        }
+        scan.nativeXmlSourceAvailability = counts;
+      }
+    }
     scan.nativeXmlInputPages = census.input_pages;
     scan.nativeXmlPageComparison = pageCounts.namespaceRows ? 'matched-by-namespace' : 'matched-total';
   }

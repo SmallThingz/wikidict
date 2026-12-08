@@ -275,13 +275,22 @@ def verify_namespace_inputs(report, totals, manifest):
             raise ValueError('Site metadata coverage authority differs')
 
 
-def verify_namespace_input_rows(rows, counts, source, *, redirect_rows=None):
+def verify_namespace_input_rows(rows, counts, source, *, redirect_rows=None, availability=None):
     expected = {int(ns): count for ns, count in counts.items()}
     observed = {row['id']: row['input_rows'] for row in rows}
     for ns in sorted(expected.keys() | observed.keys()):
         want, got = expected.get(ns, 0), observed.get(ns, 0)
         if want != got:
             raise ValueError(f'Namespace {ns} differs from {source}: expected {want}, got {got}')
+    if availability is not None:
+        for row in rows:
+            if row['kind'] is None:  # the writer classifies compile-only before unavailable
+                continue
+            ns = row['id']
+            present, lo = availability.get(str(ns), (0, 0))
+            hi = row['input_rows'] - present
+            if not lo <= row['source_unavailable_rows'] <= hi:
+                raise ValueError(f"Namespace {ns} source availability differs from {source}: expected {lo}..{hi}, got {row['source_unavailable_rows']}")
     if redirect_rows is not None:
         for row in rows:
             if 'alias_pages' not in row:
