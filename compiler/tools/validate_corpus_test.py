@@ -11,7 +11,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.dont_write_bytecode = True
-from validate_corpus import check_main_pages, compare_verified_counts, validate
+from validate_corpus import check_main_pages, compare_verified_counts, validate, verifier_inputs
+from audit_checkpoint import file_binding
 from edition_publication import fallback_record_counts
 
 
@@ -45,6 +46,30 @@ class CorpusPublicationTest(unittest.TestCase):
                             "envelopes", "incomplete_envelopes", "unbound_envelope", "duplicate_envelope",
                             "wrong_kind_envelope", "wrong_count_envelope"))
 
+    def test_verifier_byte_measurements_bind_to_selected_members_before_publication(self):
+        self.run_scenarios(('raw_bytes_envelope', 'catalog_bytes_envelope', 'missing_size_envelope',
+                            'xz_bool_envelope', 'xz_catalog_envelope', 'xz_logical_envelope_ok'))
+
+    def test_retained_cediglia_member_and_catalog_sizes_are_not_interchangeable(self):
+        # Real file bindings, controlled verifier protocol; not a native run.
+        root = Path(__file__).resolve().parents[2]/'desktop/tests/fixtures/it-cediglia-disclosure'
+        files = verifier_inputs(root, check_catalog=True)
+        name = 'languages/2cb4c2ac5779606a1fc2ff523ddacb4fd3a31294935a676b44c8e5a966586c5a.wikblb'
+        self.assertEqual(hashlib.sha256((root/name).read_bytes()).hexdigest(),
+                         '43cd39cdfbd3cf14a1dee5e925a872e5b718184d27446690d8e3c6007ff80ee0')
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp)/'verifier.log'
+            def compare(logical, catalog):
+                row = dict(schema='wikidict.verified-blob-reader-envelope.v1', path=str(root/name),
+                           kind='language', measurements=dict(records=1, logical_bytes=logical, catalog_bytes=catalog))
+                log.write_text('BLOB_READER_ENVELOPE '+json.dumps(row)+'\n'
+                               'verified compiled blobs: language_blobs=1 language_records=1\n')
+                return compare_verified_counts(log,0,{},root,files)
+            self.assertEqual(compare(8368,17)[1],1)
+            for logical,catalog in ((8367,17),(8368,18),(17,8368),(8368,True),(8368.0,17)):
+                with self.subTest(logical=logical,catalog=catalog), self.assertRaisesRegex(ValueError,'bytes'):
+                    compare(logical,catalog)
+
     def test_publication_requires_complete_encoding_and_verification(self):
         self.run_scenarios(("pass", "encode_failure", "short_corpus", "missing_count", "repeated_count", "verify_failure",
                          "missing_coverage", "foreign_index", "offset", "limited", "changed_index", "changed_dump", "changed_coverage",
@@ -54,15 +79,19 @@ class CorpusPublicationTest(unittest.TestCase):
 
     def test_unresolved_records_bind_to_the_reserved_member(self):
         # These are verifier *protocol* cases, not a replacement for its binary.
-        root = Path('output')
         member = 'languages/' + hashlib.sha256(b'Unclassified').hexdigest() + '.wikblb'
         other = 'languages/' + hashlib.sha256(b'English').hexdigest() + '.wikblb'
         def envelope(name, count):
             return 'BLOB_READER_ENVELOPE ' + json.dumps(dict(
                 schema='wikidict.verified-blob-reader-envelope.v1', path=str(root/name),
-                kind='language', measurements={'records':count}))
+                kind='language', measurements=dict(records=count, logical_bytes=64, catalog_bytes=17)))
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp)/'combined'
+            root = Path(tmp)/'root'
+            (root/'languages').mkdir(parents=True)
+            (root/other).write_bytes(bytes(64))
+            (root/(member+'.xz')).write_bytes(bytes(12))
+            (root/'languages.tsv').write_bytes(bytes(17))
             before = b'unverified language data: blobs=1 records=9999\n'
             def run(counts, *, reserved=True, envelopes=True, total=5):
                 files = [other] + ([member+'.xz'] if reserved else [])
@@ -71,7 +100,8 @@ class CorpusPublicationTest(unittest.TestCase):
                 lines.append(f'verified compiled blobs: language_blobs={len(files)} language_records={total}')
                 lines.extend('unverified language data: '+line for line in counts)
                 log.write_bytes(before + ('\n'.join(lines)+'\n').encode())
-                return compare_verified_counts(log,len(before),{},root,files)[2]
+                bindings = {name:file_binding(root/name) for name in [*files,'languages.tsv']}
+                return compare_verified_counts(log,len(before),{},root,bindings)[2]
             self.assertIsNone(run([]))  # omitted is unknown, not zero
             self.assertEqual(run(['blobs=0 records=0']),dict(blobs=0,records=0))
             self.assertEqual(run(['blobs=1 records=2']),dict(blobs=1,records=2))
@@ -1072,7 +1102,7 @@ class CorpusPublicationTest(unittest.TestCase):
                         if scenario == 'missing_selected_language': member.unlink()
                         if scenario == 'orphan_language': (member.parent/('a'*64+'.wikblb')).write_bytes(b'orphan')
                         if scenario == 'unseen_fixed': (staging/'other.wikblb').write_bytes(b'unvisited')
-                        if scenario == 'compressed_only': (staging/'rhymes.wikblb').rename(staging/'rhymes.wikblb.xz')
+                        if scenario == 'compressed_only' or scenario.startswith('xz_') and 'envelope' in scenario: (staging/'rhymes.wikblb').rename(staging/'rhymes.wikblb.xz')
                         if scenario == 'dual_representation': (staging/'rhymes.wikblb.xz').write_bytes(b'unvisited')
                         if scenario == 'unfinished_representation': (staging/'rhymes.wikblb.xz.part').write_bytes(b'partial')
                         reported = int(diagnostics == 1)
@@ -1176,9 +1206,17 @@ class CorpusPublicationTest(unittest.TestCase):
                             if scenario == 'wrong_kind_envelope': observations[-1]=(observations[-1][0],'thesaurus',1)
                             if scenario == 'wrong_count_envelope': observations[-1]=(observations[-1][0],'rhymes',2)
                             for name,kind,n in observations:
+                                logical = len(b'controlled writer output') if kind=='language' else 5
+                                metrics = dict(records=n, logical_bytes=logical, catalog_bytes=(staging/'languages.tsv').stat().st_size)
+                                if name.endswith('/rhymes.wikblb'):
+                                    if scenario=='raw_bytes_envelope': metrics['logical_bytes'] += 1
+                                    if scenario in ('catalog_bytes_envelope','xz_catalog_envelope'): metrics['catalog_bytes'] += 1
+                                    if scenario=='missing_size_envelope': del metrics['logical_bytes']
+                                    if scenario=='xz_bool_envelope': metrics['logical_bytes'] = True
+                                    if scenario in ('compressed_only','xz_logical_envelope_ok'): metrics['logical_bytes'] = 1000
                                 kwargs['stdout'].write('BLOB_READER_ENVELOPE '+json.dumps(dict(
                                     schema='wikidict.verified-blob-reader-envelope.v1',path=name,kind=kind,
-                                    measurements={'records':n}))+'\n')
+                                    measurements=metrics))+'\n')
                         actual = shared.copy()
                         if scenario=='lost_language_record': actual['language_records'] -= 1
                         if scenario=='lost_alias':
@@ -1195,7 +1233,7 @@ class CorpusPublicationTest(unittest.TestCase):
                         if scenario == "verify_failure":
                             raise subprocess.CalledProcessError(1, argv)
 
-                passed = scenario in ('pass','unrelated_input_review','with_diagnostics','legacy_summary','all_zero_records','partial_writer_summary','compressed_only','envelopes','unresolved_member','compressed_fallback','present_zero_record_owner','multiple_records_per_page','aliases_are_records')
+                passed = scenario in ('pass','unrelated_input_review','with_diagnostics','legacy_summary','all_zero_records','partial_writer_summary','compressed_only','xz_logical_envelope_ok','envelopes','unresolved_member','compressed_fallback','present_zero_record_owner','multiple_records_per_page','aliases_are_records')
                 if availability_case: passed = scenario.endswith('_ok')
                 if scenario.startswith('indexed_'): passed = True
                 if split:
@@ -1211,7 +1249,7 @@ class CorpusPublicationTest(unittest.TestCase):
                 self.assertEqual(args.output.exists(), passed)
                 if passed:
                     self.assertEqual(status['bound_blob_files'],{'all_zero_records':0,'aliases_are_records':1,'multiple_records_per_page':2}.get(scenario,4))
-                    self.assertEqual(status['observed_verifier_blob_files'],4 if scenario in ('envelopes','compressed_only') else None)
+                    self.assertEqual(status['observed_verifier_blob_files'],4 if scenario in ('envelopes','compressed_only','xz_logical_envelope_ok') else None)
                     self.assertEqual(status['page_index_sha256'],hashlib.sha256(index.read_bytes()).hexdigest())
                     self.assertEqual(status['selected_pages'],2)
                     self.assertEqual(status['verified_record_counts'],None if scenario=='legacy_summary' else shared)
@@ -1259,6 +1297,11 @@ class CorpusPublicationTest(unittest.TestCase):
                 if scenario in ('main_count_underclaim','main_count_twice','selected_count_twice'):
                     self.assertIn('main page count' if scenario=='main_count_underclaim' else 'repeated output counter',status['error'])
                     self.assertEqual(calls,['builder'])
+                if scenario in ('raw_bytes_envelope','catalog_bytes_envelope','missing_size_envelope',
+                                'xz_bool_envelope','xz_catalog_envelope'):
+                    self.assertIn('bytes',status['error'])
+                    self.assertEqual(calls,['builder','verifier'])
+                    self.assertTrue((coverage.parent/'.incomplete').is_file())
                 if scenario in inventory_errors:
                     self.assertEqual(status['error'],inventory_errors[scenario])
                 if scenario in ('missing_coverage','foreign_index','offset','limited','changed_index','orphan_language','unseen_fixed','missing_selected_language','dual_representation','unfinished_representation'):
