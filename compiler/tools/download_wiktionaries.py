@@ -55,21 +55,24 @@ def snapshot(wiki, jobs):
         raise ValueError(f"Invalid edition: {wiki}")
     dates = sorted(set(re.findall(r'href=["\'](\d{8})/', fetch(f"{BASE}/{wiki}/"))), reverse=True)
     for date in dates:
-        status = json.loads(fetch(f"{BASE}/{wiki}/{date}/dumpstatus.json"))["jobs"]
-        if not all(status.get(job, {}).get("status") == "done" for job in jobs):
+        if not valid_dump_date(date):
             continue
-        files = []
-        for job in jobs:
-            for name, info in sorted(status[job]["files"].items()):
-                if Path(name).name != name or not name.startswith(f"{wiki}-{date}-"):
+        status = json.loads(fetch(f"{BASE}/{wiki}/{date}/dumpstatus.json"))["jobs"]
+        required = [status.get(job, {}) for job in jobs]
+        if not all(job.get("status") == "done" and job.get("files") for job in required):
+            continue
+        files = {}
+        for job in required:
+            for name, info in sorted(job["files"].items()):
+                if not name.startswith(f"{wiki}-{date}-"):
                     raise ValueError("Invalid dump filename")
-                url = urllib.parse.urljoin(BASE, info["url"])
-                if not url.startswith(f"{BASE}/{wiki}/{date}/"):
-                    raise ValueError("Unexpected dump URL")
-                if not re.fullmatch(r"[a-f0-9]{40}", info.get("sha1", "")) or info["size"] <= 0:
-                    raise ValueError("Missing checksum or size")
-                files.append(dict(wiki=wiki, date=date, name=name, url=url, size=info["size"], sha1=info["sha1"]))
-        return files
+                if name in files:
+                    raise ValueError(f"Duplicate selected dump member: {name}")
+                item = dict(wiki=wiki, date=date, name=name, url=urllib.parse.urljoin(BASE, info["url"]),
+                            size=info["size"], sha1=info["sha1"])
+                validate_item(item)
+                files[name] = item
+        return list(files.values())
     raise ValueError(f"No complete snapshot for {wiki}")
 
 def wiktionary_api(wiki):
@@ -817,7 +820,7 @@ def validate_item(item):
         raise ValueError("Dump filename differs from the selected edition or generation")
     if item["url"] != f"{BASE}/{item['wiki']}/{item['date']}/{item['name']}":
         raise ValueError("Unexpected dump URL")
-    if not re.fullmatch(r"[a-f0-9]{40}", item["sha1"]) or not isinstance(item["size"], int) or item["size"] <= 0:
+    if not re.fullmatch(r"[a-f0-9]{40}", item["sha1"]) or type(item["size"]) is not int or item["size"] <= 0:
         raise ValueError("Invalid checksum or size")
 
 def aria2_queue(files, root):
