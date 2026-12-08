@@ -2242,3 +2242,72 @@ test('one Malagasy Persian sense cannot witness its identical translation in ano
     if(override) await override.evaluate(el=>el.remove());
   }
 });
+
+test('six retained Yonaguni ruby readings stay over their own bases and activate their own word by keyboard', async t => {
+  const fixture = new URL('testdata/ruby/',import.meta.url);
+  const payload = await readFile(new URL('payload01.bin',fixture));
+  const response = await readFile(new URL('native-response01.json',fixture));
+  assert.equal(createHash('sha256').update(payload).digest('hex'),'2a96d866d3398b5fd3c9ad3a7e4856eeef73e61b23719d50e0693d98c1fc86dd');
+  assert.equal(createHash('sha256').update(response).digest('hex'),'50ca74c6a3662bd94d8fd136b7fb1ce6943156c545e4d1ca6948fa50a85d6605');
+  const native = JSON.parse(response).entries[0];
+  const expected = [['女','み','みぬんが'],['子','んが','みぬんが'],['女','み','みぬが'],
+    ['子','が','みぬが'],['女','み','みぬか゚'],['子','か゚','みぬか゚']];
+  const associated = [];
+  function collect(obj) {
+    if (!obj || typeof obj!=='object') return;
+    if (!obj.ruby) { for (const child of Object.values(obj)) collect(child); return; }
+    for (const seg of obj.ruby.segments) for (const a of seg.annotations) {
+      assert.equal(a.base_count,1);
+      associated.push([seg.bases[a.base_start].spans[0].text, a.spans[0].text, a.spans[0].target]);
+    }
+  }
+  collect(native);
+  assert.deepEqual(associated,expected.map(([b,r,d])=>[b,r,d+'#Yonaguni']));
+  const {title,kind,language,language_code}=native;
+  const entry=decode(payload,{title,kind,language,language_code});
+  const page=await readerPage(t), cdp=await page.context().newCDPSession(page);
+  await cdp.send('Accessibility.enable');
+  for (const width of [360,900]) {
+    await page.setViewportSize({width,height:780});
+    await page.reload();
+    await page.evaluate(async entry=>{
+      const main=document.querySelector('main');
+      const {renderEntry}=await import('/renderer.js');
+      const {expandArticleForInspection}=await import('/check-edition-text.js');
+      window.rubyCalls=[];
+      main.append(renderEntry(entry,(...args)=>window.rubyCalls.push(args),{allowAudio:false,allowImages:false}));
+      expandArticleForInspection(main);
+      await document.fonts.ready;
+    },entry);
+    const rubies=page.locator('ruby.compiled-ruby');
+    assert.equal(await rubies.count(),expected.length);
+    const stops=await page.locator('a, button, summary, [tabindex]').count();
+    for(const [i,[base,reading,word]] of expected.entries()){
+      const ruby=rubies.nth(i), link=ruby.locator(':scope > rt a');
+      assert.equal(await ruby.locator(':scope > .compiled-ruby-base').textContent(),base);
+      assert.equal(await link.textContent(),reading);
+      assert.equal(await link.getAttribute('href'),'#'+encodeURIComponent(word+'#Yonaguni'));
+      const fits=await ruby.evaluate(el=>{
+        function textBox(child) {
+          const range=document.createRange();range.selectNodeContents(child);
+          return range.getBoundingClientRect();
+        }
+        const b=textBox(el.querySelector('.compiled-ruby-base')),r=textBox(el.querySelector('rt a'));
+        return b.width>0 && b.height>0 && r.width>0 && r.height>0 &&
+          r.y+r.height/2<b.y+b.height/2 && Math.min(b.right,r.right)>Math.max(b.left,r.left);
+      });
+      assert.ok(fits,base+' / '+reading+' at '+width+'px');
+      let found=false;
+      for(let step=0;step<stops+2;step++){
+        await page.keyboard.press('Tab');
+        if(await link.evaluate(a=>document.activeElement===a)){found=true;break;}
+      }
+      assert.ok(found,'Missing keyboard stop for '+word);
+      const ax=(await cdp.send('Accessibility.getFullAXTree')).nodes;
+      assert.ok(ax.some(n=>!n.ignored && n.role?.value==='link' && n.name?.value===reading &&
+        n.properties?.some(p=>p.name==='focused' && p.value.value===true)));
+      await page.keyboard.press('Enter');
+      assert.deepEqual(await page.evaluate(()=>window.rubyCalls),expected.slice(0,i+1).map(([, ,w])=>[w+'#Yonaguni']));
+    }
+  }
+});
