@@ -22,6 +22,13 @@ export function createArticleRoute(load = loadBindings) {
     language.className = 'entry-language';
     language.textContent = entry.language || entry.kind;
     head.append(actions, language, title);
+    // While bindings are loading, these describe the record already returned
+    // by lookup. A failed/refused mount must keep that same lookup identity.
+    const notices = entry.redirect ? node('div') : null;
+    if (notices) {
+      appendRedirectNotices(notices, entry);
+      if (notices.firstChild) head.append(notices);
+    }
     const host = node('div'), pager = node('nav'), feedback = node('p');
     host.style.cssText = 'position:relative;width:100%;height:65vh;height:65dvh;min-height:48px';
     pager.setAttribute('aria-label', 'Article pages');
@@ -80,9 +87,7 @@ export function createArticleRoute(load = loadBindings) {
       const returnFocus = article && (host.contains(focus) || pager.contains(focus));
       release();
       if (!ownsRoot()) return;
-      // With no mounted article, the chrome owns the surviving identity.
-      // Restore the source/target notice alongside the now-visible heading.
-      if (!host.hidden) appendRedirectNotices(head, entry);
+      if (notices) notices.hidden = false;
       host.hidden = pager.hidden = true;
       title.style.cssText = ''; // No visible native title on this route.
       if (!ownsRoot()) return;
@@ -110,7 +115,10 @@ export function createArticleRoute(load = loadBindings) {
         throw Error('Invalid native article row window.');
       // Native rows now draw the title. Keep the route heading for accessibility,
       // but do not paint it twice or hide it before a valid first presentation.
-      if (width === undefined) title.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0;padding:0';
+      if (width === undefined) {
+        title.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0;padding:0';
+        if (notices) notices.hidden = true;
+      }
       // A short last page does not establish the page capacity at this size.
       if (w !== width || h !== height) step = undefined;
       if (limit < total || start === 0) step = limit - start;

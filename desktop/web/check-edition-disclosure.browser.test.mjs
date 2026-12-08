@@ -1315,7 +1315,7 @@ test('a refused native section retains the exact Cherokee redirect shown by the 
   }
 });
 
-test('native article load failures keep only the current Cherokee lookup identity',async t=>{
+test('pending and failed native reads keep only the current Cherokee redirect notice',async t=>{
   const members=await cherokeeNavigationMembers(), views=collections(members);
   const read=title=>readEntry(members,exact(views,{context:'english',title}),(d,row)=>d.source.read(row.offset,row.length));
   const alias=await read('Abandon'), direct=await read('abandon');
@@ -1350,8 +1350,23 @@ test('native article load failures keep only the current Cherokee lookup identit
       if(view.dataset.nativeArticle!=='pending'||view.querySelector('.entry-redirect')) throw Error('Retired load painted');
       loads.shift()(Error('current direct load')); await b;
       if(view.dataset.nativeArticle!=='error'||view.querySelector('.entry-redirect')) throw Error('Direct lookup inherited redirect');
-      const fresh=show(alias); loads.shift()(Error('current alias load')); await fresh;
+      const fresh=show(alias), original=view.querySelector('.entry-redirect');
+      window.failCurrentRead=async()=>{
+        const active=document.activeElement;
+        loads.shift()(Error('current alias load')); await fresh;
+        return original===view.querySelector('.entry-redirect') && active===document.activeElement;
+      };
     },{alias,direct});
+    assert.equal(await page.locator('main').getAttribute('data-native-article'),'pending');
+    assert.deepEqual(await label.allTextContents(),[notice]);
+    const pending=await label.screenshot({animations:'disabled'});
+    assert.ok(pending.equals(reference),'pending redirect notice differs from the stock Reader');
+    const pendingAX=(await cdp.send('Accessibility.getFullAXTree')).nodes;
+    assert.equal(pendingAX.filter(n=>!n.ignored && n.role?.value==='StaticText' && n.name?.value===notice).length,1);
+    // The notice describes the lookup; it must not become an extra link stop.
+    await page.keyboard.press('Tab');
+    assert.ok(await page.getByRole('link',{name:'Wiktionary contributors'}).evaluate(el=>el===document.activeElement));
+    assert.ok(await page.evaluate(()=>window.failCurrentRead()),'failure replaced the notice or stole focus');
     assert.equal(await page.getByRole('heading',{level:1}).textContent(),'abandon');
     assert.match(await page.getByRole('status').textContent(),/current alias load/);
     assert.deepEqual(await label.allTextContents(),[notice]);
