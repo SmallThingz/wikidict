@@ -4688,6 +4688,29 @@ class RawOriginalCacheTests(unittest.TestCase):
         generation=next(p for p in self.cache.iterdir()if not p.name.startswith('.'))
         self.assertTrue(cache.extraction_ownership_proven(generation))
 
+    def test_raw_completion_does_not_seal_duplicate_pages_or_impossible_source_flags(self):
+        # Freshly bound receipts with the same row count and valid source extents.
+        # Do not start the extractor or publish a cache generation.
+        def row(name, pid, ns, extent, present, decode):
+            return f'20\t{extent}\t{name}\t\t{pid}\t110\t20261001\tu\twikitext\t{ns}\t{present}\t{decode}\n'.encode()
+        cases = [(row('T2','0001',10,0,1,0),'Duplicate raw original page ID'),
+                 (row('T2',0,10,0,1,0),'Invalid zero raw original page ID'),
+                 (row('T2',2,10,3,0,0),'source flags contradict extent'),
+                 (row('T2',2,10,0,1,1),'source flags contradict extent'),
+                 (row('T2',2,10,0,0,1),'source flags contradict extent')]
+        for second, message in cases:
+            with self.subTest(second=second):
+                self.install_indexes([self.rows[0],second])
+                proof = {}
+                with self.assertRaisesRegex(ValueError,message):
+                    cache._raw_completion(self.source,{'pages':2,'xml_bytes':100},self.binding,verified=proof)
+                self.assertEqual(proof,{})
+        # Equal titles are not equal page IDs. A stored empty revision and a
+        # missing source both have zero length; only the presence flag differs.
+        for second in (row('T1',2,0,0,1,0),row('T2',2**64-1,10,0,0,0),row('T2',2,10,5,1,1)):
+            self.install_indexes([self.rows[0],second])
+            self.assertEqual(cache._raw_completion(self.source,{'pages':2,'xml_bytes':100},self.binding)['pages'],2)
+
     def test_raw_completion_binds_byte_proof_to_the_source_extent(self):
         # Only the raw completion reader: no extraction, cache install or compiler.
         bounds = {'pages':1, 'xml_bytes':100}

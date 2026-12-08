@@ -2106,6 +2106,7 @@ def _raw_completion(root, bounds, binding, *, verified=None):
             or title.stat().st_size != 64+16*capacity or page.stat().st_size != page_size or rows != bounds['pages']):
         raise ValueError('Raw original title index differs from verified source count')
     count=0;last_end=0;page_hash=hashlib.sha256()
+    id_bands={}  # One sparse mask per 1024 IDs, not one retained row per page.
     with page.open('rb') as stream:
         for raw in iter(lambda:stream.readline(16*1024*1024+1),b''):
             page_hash.update(raw)
@@ -2125,6 +2126,14 @@ def _raw_completion(root, bounds, binding, *, verified=None):
             if (offset>bounds['xml_bytes'] or length>bounds['xml_bytes']-offset
                     or (length and offset<last_end) or fields[10] not in (b'0',b'1') or fields[11] not in (b'0',b'1')):
                 raise ValueError('Raw original XML extent is outside its source')
+            if (length and fields[10]==b'0') or (not length and fields[11]==b'1'):
+                raise ValueError('Raw original source flags contradict extent')
+            page_id=values[2]
+            if not page_id:raise ValueError('Invalid zero raw original page ID')
+            band,bit=page_id >> 10,1 << (page_id & 1023)
+            mask=id_bands.get(band,0)
+            if mask & bit:raise ValueError(f'Duplicate raw original page ID {page_id}')
+            id_bands[band]=mask | bit
             if length:last_end=offset+length
             if len(fields)==14:
                 proof,size=fields[12:]
