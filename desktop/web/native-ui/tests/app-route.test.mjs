@@ -459,6 +459,49 @@ bounded('complete-range pager: only verified complete success suppresses control
   resize(h,host,240); view(true,true,true,''); assert.equal(moves,1);
 });
 
+bounded('article pager keeps keyboard focus on the available return direction at both boundaries', async()=>{
+  const h=harness({capacity:()=>6});
+  await h.openHit();
+  const {previous,next,feedback}=pagingControls(h);
+  const moved=[];
+  for(const el of [previous,next]) el.focus=opts=>{
+    assert.deepEqual(opts,{preventScroll:true});
+    assert.equal(el.disabled,false);
+    moved.push(el);
+    h.document.activeElement=el;
+  };
+  h.document.activeElement=next;
+  next.onclick();
+  assert.equal(feedback.textContent,'Rows 7–10 of 10.');
+  assert.equal(h.document.activeElement,previous);
+  previous.onclick();
+  assert.equal(feedback.textContent,'Rows 1–6 of 10.');
+  assert.equal(h.document.activeElement,next);
+  const bookmark=control(h.entry,'Bookmark');
+  h.document.activeElement=bookmark;
+  next.onclick();
+  assert.equal(h.document.activeElement,bookmark);
+  assert.deepEqual(moved,[previous,next]);
+});
+
+bounded('article pager cannot disable the return control of a newer range after a focus handoff',async()=>{
+  const h=harness({capacity:()=>6});
+  await h.openHit();
+  const {previous,next,feedback}=pagingControls(h);
+  h.document.activeElement=next;
+  previous.focus=()=>{
+    h.document.activeElement=previous;
+    previous.onclick();
+  };
+  next.focus=()=>{h.document.activeElement=next;};
+  next.onclick();
+  assert.equal(h.handles[0].firstRow,0);
+  assert.equal(feedback.textContent,'Rows 1–6 of 10.');
+  assert.equal(previous.disabled,true);
+  assert.equal(next.disabled,false);
+  assert.equal(h.document.activeElement,next);
+});
+
 bounded('complete-range pager: reentrant handoff cannot hide a newer partial page error', async () => {
   const h=harness({capacity:(_,height)=>height>=300?10:4,
     beforeTurn:row=>{if(row===4)throw Error('newer turn refused');}});
