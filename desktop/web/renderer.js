@@ -1049,13 +1049,14 @@ function applyStyleBorder(el, value) {
 function styleEdges(el,name,value,resolveLength=styleLength){if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Invalid style edges');for(const side of ['top','right','bottom','left'])el.style[name+side[0].toUpperCase()+side.slice(1)]=resolveLength(value[side]);}
 function applyTableStyle(el,value){
   const s=styleObject(value);if(!s)return;
-  for(const key of Object.keys(s))if(!['background','border','collapse','margins','float_side','width','padding','clear','display','vertical_align','line_height'].includes(key))throw Error('Invalid table style field');
+  for(const key of Object.keys(s))if(!['background','border','collapse','margins','float_side','width','min_width','padding','clear','display','vertical_align','line_height'].includes(key))throw Error('Invalid table style field');
   if(s.background!=null){if(!canonicalRGB(s.background))throw Error('Invalid table background');el.style.backgroundColor=s.background;}
   if(s.border!=null)applyStyleBorder(el,s.border);
   if(s.collapse!=null){if(!['separate','collapse'].includes(s.collapse))throw Error('Invalid border collapse');el.style.borderCollapse=s.collapse;}
   if(s.margins!=null)styleEdges(el,'margin',s.margins);
   if(s.float_side!=null&&!['left','right'].includes(s.float_side))throw Error('Invalid table float side');
   if(s.width!=null){const w=s.width;if(!w||typeof w!=='object'||Array.isArray(w)||Object.keys(w).length!==2||!Number.isFinite(w.value)||w.value<0||!['px','em','percent'].includes(w.unit))throw Error('Invalid typed table width');el.style.width=w.unit==='percent'?w.value+'%':styleLength(w);}
+  if(Object.hasOwn(s,'min_width')){const w=s.min_width;richLength(w,['px','em','percent']);el.style.minWidth=w.unit==='percent'?w.value+'%':styleLength(w);}
   if(s.padding!=null)styleEdges(el,'padding',s.padding);
   if(s.clear!=null){if(!['none','left','right','both'].includes(s.clear))throw Error('Invalid table clear');el.style.clear=s.clear;}
   if(s.display!=null){if(!['table','inline_block','inline_table'].includes(s.display))throw Error('Invalid table display');if(s.display!=='table'&&s.float_side!=null)throw Error('Invalid floated inline table');el.style.display=s.display.replace('_','-');}
@@ -1600,7 +1601,8 @@ function blockView(block, onLink, explanations, legacy = '', context = {}) {
     if(context.tableDepth&&!block.table.style?.float_side){table.style.marginInlineStart=margin;return table;}
     const wrap = node('div', null, 'table-scroll'); wrap.style.marginInlineStart = margin; wrap.tabIndex = 0; wrap.setAttribute('aria-label','Scrollable table');
     // Preserve intrinsic fit beside floats while keeping indentation inside the article.
-    if(!inline&&!block.table.style?.float_side&&block.table.style?.display==null&&block.table.style?.width==null&&block.table.geometry?.width==null){
+    // A percentage minimum needs the article-width block, not an intrinsic scroll box.
+    if(!inline&&!block.table.style?.float_side&&block.table.style?.display==null&&block.table.style?.width==null&&block.table.geometry?.width==null&&block.table.style?.min_width?.unit!=='percent'){
       wrap.style.width='fit-content';wrap.style.maxWidth=`calc(100% - ${margin})`;
     }
     if(block.table.style?.display!=null||block.table.style?.vertical_align!=null||block.table.style?.line_height!=null){
