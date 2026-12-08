@@ -215,12 +215,26 @@ function renderWord(){
    }),
   });
  }else{
-  const content=renderEntry(current,(target,targetFragment)=>owns()&&performAction(()=>openLink(target,targetFragment)),state.settings,(m,canonicalIdentity)=>mediaView(m,state.settings,current.source_edition,canonicalIdentity),(el,image,occurrence)=>loadInlineImage(el,image,state.settings,current.source_edition,occurrence),(target,targetFragment)=>inlineImageActionURL(target,current.source_edition,targetFragment));
-  // Keep the actions beside the heading without narrowing the whole flow root.
-  const actionParent=content.querySelector('.compiled-table-flow')??content;
-  actionParent.prepend(actions);
-  entryView.append(content);
-  validateInlineDestinationLayout(entryView);
+  const generation=renderVersion;
+  try{
+   const content=renderEntry(current,(target,targetFragment)=>owns()&&performAction(()=>openLink(target,targetFragment)),state.settings,(m,canonicalIdentity)=>mediaView(m,state.settings,current.source_edition,canonicalIdentity),(el,image,occurrence)=>loadInlineImage(el,image,state.settings,current.source_edition,occurrence),(target,targetFragment)=>inlineImageActionURL(target,current.source_edition,targetFragment));
+   // Keep the actions beside the heading without narrowing the whole flow root.
+   const actionParent=content.querySelector('.compiled-table-flow')??content;
+   actionParent.prepend(actions);
+   entryView.append(content);
+   validateInlineDestinationLayout(entryView);
+  }catch(error){
+   if(page!=='reading'||renderVersion!==generation||current!==entry||currentHit!==hit)return;
+   // A refused layout is not a readable article. Drop even a partially
+   // mounted body, but keep the exact lookup identity and a way to leave it.
+   const prior=readingTrail.length>0;
+   const leave=button(prior?'←':'Find a word',prior?'Back':'Find a word',()=>{
+    if(page==='reading'&&current===entry&&currentHit===hit&&entryView.contains(leave))
+     return prior?back():navigate('search');
+   });
+   entryView.replaceChildren(node('p',entry.language||entry.kind,'entry-language'),node('h1',entry.title),leave);
+   throw error; // Existing live status reports the actual renderer failure.
+  }
  }
 }
 // A compiled title may contain literal U+FEFF. Trim other ECMAScript padding only at the edges.
