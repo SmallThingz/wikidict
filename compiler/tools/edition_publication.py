@@ -145,6 +145,29 @@ def namespace_totals(report, expected_rows, *, expected_routes=None, fallback_co
     return totals
 
 
+def verify_namespace_inputs(report, totals, manifest):
+    registry = report.get('registry_sha256')
+    site_info = report.get('site_info_sha256')
+    uses_site_info = totals.get('site_metadata_rows', 0) > 0
+    if registry is not None and (not isinstance(registry, str) or not re.fullmatch('[0-9a-f]{64}', registry)):
+        raise ValueError('Invalid namespace registry digest')
+    if uses_site_info:
+        if not isinstance(site_info, str) or not re.fullmatch('[0-9a-f]{64}', site_info):
+            raise ValueError('Missing site metadata coverage digest')
+    elif site_info is not None:
+        raise ValueError('Unused site metadata authority')
+    for source in (manifest, manifest.get('build_inputs', {})):
+        if not isinstance(source, dict):
+            raise ValueError('Invalid publication build inputs')
+        pins = source.get('auxiliary_snapshot_sha256', {})
+        if not isinstance(pins, dict):
+            raise ValueError('Invalid publication auxiliary snapshot hashes')
+        if 'namespace-registry' in pins and (registry is None or pins['namespace-registry'] != registry):
+            raise ValueError('Namespace coverage registry mismatch')
+        if uses_site_info and 'site-info' in pins and pins['site-info'] != site_info:
+            raise ValueError('Site metadata coverage authority differs')
+
+
 def verify_namespace_dispositions(root, manifest):
     if 'namespace_coverage_totals' not in manifest and 'namespace_coverage_report' not in manifest:
         return None
@@ -156,6 +179,7 @@ def verify_namespace_dispositions(root, manifest):
         raise ValueError('Missing publication namespace coverage')
     report = read_sealed_report(root / name, entry, MAX_NAMESPACE_COVERAGE_BYTES)
     totals = namespace_totals(report, manifest.get('input_pages'))
+    verify_namespace_inputs(report, totals, manifest)
     if report['version'] == 2:
         review_hash = report.get('reviewed_nonlexical_sha256')
         identity = manifest.get('build_inputs')

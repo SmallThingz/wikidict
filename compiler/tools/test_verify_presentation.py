@@ -94,6 +94,47 @@ class PublicationPageCoverageTests(unittest.TestCase):
 
 
 class PublicationNamespaceTests(unittest.TestCase):
+    def test_namespace_report_uses_the_selected_routing_inputs(self):
+        fixtures = Path(__file__).parent / 'testdata'
+        ti = audit.file_sha256(fixtures / 'ti-heading-owners/namespace-registry.tsv')
+        rw = audit.file_sha256(fixtures / 'rw-current-figure-source/namespace-registry.tsv')
+        self.assertNotEqual(ti, rw)
+        site = hashlib.sha256(b'test site info').hexdigest()
+        name = 'namespace-coverage.json'
+        pins = {'namespace-registry': ti, 'site-info': site}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def check(report_inputs, *, outer=None, nested=None, used=0):
+                counts = dict(input_rows=1, compile_only_rows=0, source_unavailable_rows=1-used,
+                              dispatched_rows=0, expanded_pages=0, fallback_pages=0, duplicate_rows=0,
+                              site_metadata_rows=used)
+                data = json.dumps(dict(version=1, namespaces=[dict(counts, id=0, name='', kind='language')],
+                                       **report_inputs)).encode()
+                (root / name).write_bytes(data)
+                manifest = dict(input_pages=1, namespace_coverage_report=name, namespace_coverage_totals=counts,
+                                publication_files={name:dict(size=len(data), sha256=hashlib.sha256(data).hexdigest())})
+                if outer is not None:
+                    manifest['auxiliary_snapshot_sha256'] = outer
+                if nested is not None:
+                    manifest['build_inputs'] = {'auxiliary_snapshot_sha256': nested}
+                return audit.edition_publication.verify_namespace_dispositions(root, manifest)
+
+            selected = dict(registry_sha256=ti)
+            self.assertEqual(check(selected, outer=pins, nested=pins)['source_unavailable_rows'], 1)
+            for outer, nested in [(pins, None), (None, pins), ({'namespace-registry':rw}, pins)]:
+                with self.subTest(outer=outer, nested=nested), self.assertRaisesRegex(ValueError, 'registry mismatch'):
+                    check(dict(registry_sha256=rw), outer=outer, nested=nested)
+            with self.assertRaisesRegex(ValueError, 'registry mismatch'):
+                check({}, nested=pins)
+            selected_site = dict(selected, site_info_sha256=site)
+            self.assertEqual(check(selected_site, nested=pins, used=1)['site_metadata_rows'], 1)
+            with self.assertRaisesRegex(ValueError, 'authority differs'):
+                check(selected_site, outer={'site-info':rw}, nested=pins, used=1)
+            with self.assertRaisesRegex(ValueError, 'Missing site metadata'):
+                check(selected, nested=pins, used=1)
+            with self.assertRaisesRegex(ValueError, 'Unused site metadata'):
+                check(selected_site, nested=pins)
+
     def test_namespace_dispositions_are_bound_before_invoking_reader(self):
         main = dict(input_rows=2, compile_only_rows=0, source_unavailable_rows=1, dispatched_rows=1,
                     expanded_pages=0, fallback_pages=1, duplicate_rows=0, alias_pages=1, site_metadata_rows=0)

@@ -239,6 +239,26 @@ function checkWholePageCoverage(report, inputPages) {
     key => Number.isInteger(report.page_index_identity?.[key])), 'Invalid page index identity');
 }
 
+function checkNamespaceInputs(report, totals, manifest) {
+  const digest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+  const registry = report.registry_sha256;
+  const site = report.site_info_sha256;
+  const usesSite = totals.site_metadata_rows > 0;
+  if (registry != null) assert.ok(digest(registry), 'Invalid namespace registry digest');
+  if (usesSite) assert.ok(digest(site), 'Missing site metadata coverage digest');
+  else assert.ok(site == null, 'Unused site metadata authority');
+  for (const source of [manifest, Object.hasOwn(manifest, 'build_inputs') ? manifest.build_inputs : {}]) {
+    assert.ok(source && typeof source === 'object' && !Array.isArray(source), 'Invalid publication build inputs');
+    if (!Object.hasOwn(source, 'auxiliary_snapshot_sha256')) continue;
+    const pins = source.auxiliary_snapshot_sha256;
+    assert.ok(pins && typeof pins === 'object' && !Array.isArray(pins), 'Invalid publication auxiliary snapshot hashes');
+    if (Object.hasOwn(pins, 'namespace-registry'))
+      assert.ok(registry != null && pins['namespace-registry'] === registry, 'Namespace coverage registry mismatch');
+    if (usesSite && Object.hasOwn(pins, 'site-info'))
+      assert.equal(pins['site-info'], site, 'Site metadata coverage authority differs');
+  }
+}
+
 function checkNamespaceDispositions(report, manifest) {
   const natural = value => Number.isSafeInteger(value) && value >= 0;
   assert.ok([1, 2].includes(report?.version) && Array.isArray(report.namespaces), 'Invalid namespace coverage');
@@ -273,6 +293,7 @@ function checkNamespaceDispositions(report, manifest) {
       (row.alias_pages ?? 0) <= completed, 'Invalid namespace coverage disposition');
   }
   assert.equal(totals.input_rows, manifest.input_pages, 'Namespace coverage does not match selected rows');
+  checkNamespaceInputs(report, totals, manifest);
   if (report.version === 2) {
     const hash = report.reviewed_nonlexical_sha256;
     assert.ok(typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash) &&
