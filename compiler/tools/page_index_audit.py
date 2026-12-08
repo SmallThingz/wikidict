@@ -92,7 +92,7 @@ def _stamp(timestamp):
 
 class _PageBand:
     """Revisions packed by ascending page ID, not by the maximum ID in the wiki."""
-    __slots__ = ('ids', 'owners', 'models', 'revisions', 'timestamps', 'size_ids', 'sizes')
+    __slots__ = ('ids', 'owners', 'models', 'revisions', 'timestamps', 'contributors', 'size_ids', 'sizes')
 
     def __init__(self):
         self.ids = 0
@@ -100,6 +100,7 @@ class _PageBand:
         self.models = {}
         self.revisions = array('Q')
         self.timestamps = array('Q')
+        self.contributors = array('I')
         self.size_ids = 0
         self.sizes = None
 
@@ -133,6 +134,8 @@ class PageIdMembership:
         self.index_sha256 = None
         self._ordinary_titles = 0
         self._other_stamps = {}
+        self._contributors = {}
+        self.matched_contributors = 0
         self.matched_timestamps = 0
         self.matched_models = self.matched_revisions = self.matched_sizes = self.size_proof_rows = 0
 
@@ -143,7 +146,7 @@ class PageIdMembership:
         value = hashlib.sha256(page_id.to_bytes(8, 'big') + title).digest()
         self._ordinary_titles ^= int.from_bytes(value, 'big')
 
-    def add(self, page_id, ns, title, target=None, *, revision, content_model, timestamp, has_source=True, revision_size=None):
+    def add(self, page_id, ns, title, target=None, *, revision, content_model, timestamp, contributor=b'', has_source=True, revision_size=None):
         if not page_id:
             raise ValueError('Invalid zero page ID in producer index')
         band = page_id >> 10
@@ -163,6 +166,13 @@ class PageIdMembership:
             # alias canonical stamps or one another. Intern only those outliers.
             stamp = self._other_stamps.setdefault(timestamp, 10**14 + len(self._other_stamps))
         part.timestamps.insert(rank, stamp)
+        # One ephemeral ID per distinct spelling across parts, not one copy
+        # per revision. Old/partial XML can still be audited without claiming
+        # that its optional contributor metadata was authentic.
+        actor = self._contributors.setdefault(contributor, len(self._contributors))
+        if actor > 0xffffffff and part.contributors.typecode == 'I':
+            part.contributors = array('Q', part.contributors)
+        part.contributors.insert(rank, actor)
         if revision_size is not None:
             part.add_size(bit, revision_size)
             self.size_proof_rows += 1
@@ -179,7 +189,7 @@ class PageIdMembership:
     def seal(self, index_sha256):
         self.index_sha256 = index_sha256
 
-    def take(self, page_id, ns, title, target=None, *, revision=None, content_model=None, timestamp=None, verify_size=False, revision_size=None):
+    def take(self, page_id, ns, title, target=None, *, revision=None, content_model=None, timestamp=None, contributor=None, verify_size=False, revision_size=None):
         """Consume this exact identity and return the row's producer has_source bit."""
         band = page_id >> 10
         part = self.bands.get(band)
@@ -200,6 +210,8 @@ class PageIdMembership:
                 stamp = self._other_stamps.get(timestamp)
             if stamp != part.timestamps[rank]:
                 raise ValueError(f'XML revision timestamp differs from producer index at page ID {page_id}')
+        if contributor is not None and self._contributors.get(contributor) != part.contributors[rank]:
+            raise ValueError(f'XML revision contributor differs from producer index at page ID {page_id}')
         if verify_size and part.size_ids & bit:
             expected = part.sizes[(part.size_ids & (bit - 1)).bit_count()]
             if revision_size != expected:
@@ -211,6 +223,8 @@ class PageIdMembership:
             self.matched_models += 1
         if timestamp is not None:
             self.matched_timestamps += 1
+        if contributor is not None:
+            self.matched_contributors += 1
         if revision is not None:
             self.matched_revisions += 1
         if target is None:
@@ -240,6 +254,7 @@ class PageIdMembership:
             raise ValueError(f'Producer page ID {(band << 10) + mask.bit_length() - 1} in namespace {ns} absent from XML')
         if self._ordinary_titles:
             raise ValueError('XML page titles differ from producer index for the matched ordinary page IDs')
+        self._contributors.clear()
         return self.index_sha256
 
 
@@ -404,7 +419,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                 checked_sizes += 1
             if page_ids is not None:
                 page_ids.add(page_id, ns, fields[2], fields[3] or None, revision=revision, content_model=fields[8],
-                             timestamp=fields[6], has_source=fields[10] == b'1', revision_size=int(fields[13]) if len(fields) == 14 else None)
+                             timestamp=fields[6], contributor=fields[7], has_source=fields[10] == b'1', revision_size=int(fields[13]) if len(fields) == 14 else None)
             else:
                 mark_page_id(seen_bands, page_id >> 10, page_id)
             if remaining and fields[10] == b'1':
