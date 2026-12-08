@@ -132,24 +132,45 @@ test('edition evidence reconciles unavailable, fallback and reviewed source rows
   const totals = {...primary, input_rows:7, compile_only_rows:2};
   const page = {version:1,start_page:0,requested_limit:null,index_byte_offset:0,pages_seen:7,expected_input_pages:7,
     page_index_identity:{device_major:1,device_minor:1,inode:2,size:80,mtime_ns:1}};
-  const review = JSON.stringify({rows:[{page_id:12},{page_id:18}]});
-  const hash = sha(review);
-  async function check(reportRows, changes = {}, version = 2, ids = [12,18]) {
+  const registry = sha('test registry');
+  const sourceReview = sha('test source review');
+  const reviewName = 'reviewed-nonlexical.json';
+  const execution = {schema:'wikidict.reviewed-nonlexical.v1', wiki:edition, date:'20261001',
+    dump_sha256:sha('test dump'), page_index_sha256:sha('test index'),
+    namespace_registry_sha256:registry, source_review_sha256:sourceReview,
+    rows:[18,12].map(page_id => ({page_id, namespace:0, revision_id:page_id+1,
+      title:'Test ' + page_id, decoded_source_sha256:sha(String(page_id))}))};
+  async function check(reportRows, changes = {}, version = 2, ids = [12,18], record = execution, physical) {
+    const review = JSON.stringify(record);
+    const hash = sha(review);
     const inventory = {};
-    for (const [name, value] of Object.entries({'page-coverage.json':page,'namespace-coverage.json':{version,namespaces:reportRows,reviewed_nonlexical_sha256:hash,reviewed_nonlexical_page_ids:ids}})) {
+    for (const [name, value] of Object.entries({'page-coverage.json':page,'namespace-coverage.json':{version,namespaces:reportRows,registry_sha256:registry,reviewed_nonlexical_sha256:hash,reviewed_nonlexical_page_ids:ids}})) {
       const data = JSON.stringify(value);
       inventory[name] = {size:Buffer.byteLength(data),sha256:sha(data)};
       await writeFile(path.join(root,name), data);
     }
-    inventory['reviewed-nonlexical.json'] = {size:Buffer.byteLength(review),sha256:hash};
-    await writeFile(path.join(root,'reviewed-nonlexical.json'),review);
+    inventory[reviewName] = {size:Buffer.byteLength(review),sha256:hash};
+    await writeFile(path.join(root,reviewName), physical ?? review);
     const data = JSON.stringify({...manifest,status:'empty',blobs:0,publication_files:inventory,input_pages:7,
-      build_inputs:{reviewed_nonlexical_sha256:hash},
+      build_inputs:{reviewed_nonlexical_sha256:hash, reviewed_nonlexical_source_review_sha256:sourceReview,
+        files:[[edition,'20261001','test.xml',1,'a'.repeat(40)]]},
       fallback_pages:1,namespace_coverage_report:'namespace-coverage.json',namespace_coverage_totals:totals,...changes});
     await writeFile(path.join(root,'complete.json'),data);
     return verifyPublicationEvidence(root,edition,'empty',sha(data));
   }
-  assert.deepEqual(await check(rows), {verifiedMetadata:['page-coverage.json','namespace-coverage.json'],namespaceCoverageTotals:totals});
+  await assert.rejects(check(rows, {}, 2, [12,19]), /Reviewed coverage IDs differ from execution/);
+  await assert.rejects(check(rows, {}, 2, [12,18], execution, '{}'), /metadata differs/);
+  for (const change of [{wiki:'otherwiktionary'}, {date:'20261101'}, {namespace_registry_sha256:sha('other')},
+    {source_review_sha256:sha('other')}, {page_index_sha256:''}])
+    await assert.rejects(check(rows, {}, 2, [12,18], {...execution, ...change}), /Invalid execution review/);
+  for (const change of [{namespace:1}, {revision_id:0}, {decoded_source_sha256:''}, {reason:'extra field'}])
+    await assert.rejects(check(rows, {}, 2, [12,18], {...execution, rows:[{...execution.rows[0],...change},execution.rows[1]]}), /Invalid reviewed row/);
+  const noReview = rows.map(({reviewed_nonlexical_rows, ...row}) =>
+    ({...row, source_unavailable_rows:row.source_unavailable_rows + reviewed_nonlexical_rows}));
+  const {reviewed_nonlexical_rows, ...oldTotals} = totals;
+  oldTotals.source_unavailable_rows += reviewed_nonlexical_rows;
+  await assert.rejects(check(noReview, {namespace_coverage_totals:oldTotals}, 1), /Unexpected reviewed publication/);
+  assert.deepEqual(await check(rows), {verifiedMetadata:['page-coverage.json','namespace-coverage.json',reviewName],namespaceCoverageTotals:totals});
   const wrong = {...totals,source_unavailable_rows:0,expanded_pages:2,dispatched_rows:3};
   await assert.rejects(check(rows, {namespace_coverage_totals:wrong}), /Namespace totals differ/);
   await assert.rejects(check(rows, {namespace_coverage_totals:{...totals,fallback_pages:true}}), /Namespace totals differ/);

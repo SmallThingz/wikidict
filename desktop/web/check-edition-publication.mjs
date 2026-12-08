@@ -9,6 +9,8 @@ import {publicationMemberStem, validPublicationDate} from './library.js';
 import {openSource} from './xz.js';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+const validDigest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+const reviewFile = 'reviewed-nonlexical.json';
 const fixedMember = /^(aliases|supplemental|thesaurus|citations|reconstruction|rhymes|sign-gloss)\.wikblb$/;
 
 async function requireAbsent(filename, diagnostic) {
@@ -201,7 +203,7 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
   }
   if (status === 'empty') checkEmptyCatalog(names, files);
   const declared = ['languages.tsv', 'page-coverage.json', 'namespace-coverage.json'].filter(name => Object.hasOwn(files, name));
-  const evidence = {verifiedMetadata:declared};
+  const evidence = {verifiedMetadata:[...declared]};
   for (const name of declared) {
     const filename = path.join(root, name);
     const catalog = name === 'languages.tsv' && status === 'built';
@@ -211,7 +213,21 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
     const bytes = await verifyPublishedFile(filename, files[name], 'Publication metadata differs', limit);
     if (catalog) checkLanguageMembers(bytes, members);
     if (coverage) checkWholePageCoverage(JSON.parse(bytes), manifest.input_pages);
-    if (dispositions) evidence.namespaceCoverageTotals = checkNamespaceDispositions(JSON.parse(bytes), manifest);
+    if (dispositions) {
+      const report = JSON.parse(bytes);
+      evidence.namespaceCoverageTotals = checkNamespaceDispositions(report, manifest);
+      if (report.version === 2) {
+        const raw = await verifyPublishedFile(path.join(root, reviewFile), files[reviewFile],
+          'Review metadata differs from publication', 8 * 1024 * 1024);
+        checkExecutionReview(JSON.parse(raw), report, manifest);
+        evidence.verifiedMetadata.push(reviewFile);
+      } else {
+        assert.ok(!names.includes(reviewFile) && !Object.hasOwn(files, reviewFile) &&
+          manifest.build_inputs?.reviewed_nonlexical_sha256 == null && manifest.build_inputs?.reviewed_nonlexical_source_review_sha256 == null &&
+          !Object.hasOwn(report, 'reviewed_nonlexical_sha256') && !Object.hasOwn(report, 'reviewed_nonlexical_page_ids'),
+          'Unexpected reviewed publication');
+      }
+    }
   }
   for (const [name] of members) {
     const parent = path.posix.dirname(name);
@@ -239,13 +255,32 @@ function checkWholePageCoverage(report, inputPages) {
     key => Number.isInteger(report.page_index_identity?.[key])), 'Invalid page index identity');
 }
 
+function checkExecutionReview(record, report, manifest) {
+  const inputs = manifest.build_inputs;
+  assert.ok(record?.schema === 'wikidict.reviewed-nonlexical.v1' && Object.keys(record).length === 8 &&
+    record.wiki === manifest.edition && record.date === manifest.date &&
+    validDigest(record.namespace_registry_sha256) && record.namespace_registry_sha256 === report.registry_sha256 &&
+    validDigest(record.source_review_sha256) && record.source_review_sha256 === inputs.reviewed_nonlexical_source_review_sha256 &&
+    validDigest(record.dump_sha256) && validDigest(record.page_index_sha256) &&
+    Array.isArray(inputs.files) && inputs.files.length > 0 &&
+    inputs.files.every(row => Array.isArray(row) && row[0] === record.wiki && row[1] === record.date) &&
+    Array.isArray(record.rows) && record.rows.length > 0, 'Invalid execution review');
+  const remaining = new Set(report.reviewed_nonlexical_page_ids);
+  for (const row of record.rows) {
+    assert.ok(row?.namespace === 0 && Object.keys(row).length === 5 &&
+      Number.isSafeInteger(row.page_id) && row.page_id > 0 && Number.isSafeInteger(row.revision_id) && row.revision_id > 0 &&
+      typeof row.title === 'string' && row.title.length > 0 && validDigest(row.decoded_source_sha256), 'Invalid reviewed row');
+    assert.ok(remaining.delete(row.page_id), 'Reviewed coverage IDs differ from execution');
+  }
+  assert.equal(remaining.size, 0, 'Reviewed coverage IDs differ from execution');
+}
+
 function checkNamespaceInputs(report, totals, manifest) {
-  const digest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
   const registry = report.registry_sha256;
   const site = report.site_info_sha256;
   const usesSite = totals.site_metadata_rows > 0;
-  if (registry != null) assert.ok(digest(registry), 'Invalid namespace registry digest');
-  if (usesSite) assert.ok(digest(site), 'Missing site metadata coverage digest');
+  if (registry != null) assert.ok(validDigest(registry), 'Invalid namespace registry digest');
+  if (usesSite) assert.ok(validDigest(site), 'Missing site metadata coverage digest');
   else assert.ok(site == null, 'Unused site metadata authority');
   for (const source of [manifest, Object.hasOwn(manifest, 'build_inputs') ? manifest.build_inputs : {}]) {
     assert.ok(source && typeof source === 'object' && !Array.isArray(source), 'Invalid publication build inputs');
@@ -296,9 +331,9 @@ function checkNamespaceDispositions(report, manifest) {
   checkNamespaceInputs(report, totals, manifest);
   if (report.version === 2) {
     const hash = report.reviewed_nonlexical_sha256;
-    assert.ok(typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash) &&
+    assert.ok(validDigest(hash) &&
       hash === manifest.build_inputs?.reviewed_nonlexical_sha256 &&
-      hash === manifest.publication_files['reviewed-nonlexical.json']?.sha256, 'Reviewed namespace coverage identity differs');
+      hash === manifest.publication_files[reviewFile]?.sha256, 'Reviewed namespace coverage identity differs');
     const ids = report.reviewed_nonlexical_page_ids;
     assert.ok(Array.isArray(ids) && ids.length === totals.reviewed_nonlexical_rows &&
       ids.every((id, i) => natural(id) && id > 0 && (!i || ids[i-1] < id)), 'Reviewed namespace coverage page IDs differ');
