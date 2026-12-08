@@ -3103,3 +3103,48 @@ test('layout review checks the painted authored DISPLAYTITLE, not a surviving bo
   assert.equal(await page.locator('main h1').innerText(),'月');
   assert.ok((await page.locator('main').innerText()).includes('日'),'the unchanged article still mentions the headword');
 });
+
+test('offline Reader image links identify their actual destinations separately from disabled media status',async t=>{
+  const page=await readerPage(t);
+  const session=await page.context().newCDPSession(page);
+  try {
+    const edition='srwiktionary';
+    const bytes=await readFile(new URL('../../android/app/src/androidTest/assets/captured-sr-current212.dprj',import.meta.url));
+    assert.equal(createHash('sha256').update(bytes).digest('hex'),'f5824c51a366cbc8fa9cca2b078743b4075b2ef99c5eee25933434195d34c534');
+    const serbia=decode(bytes,{title:'Србија',kind:'language',language:'Српски',language_code:'sr'});
+    const raw=await readFile(new URL('../../compiler/src/encoder/testdata/sr-ji-mul210/chinese-reader.json',import.meta.url));
+    assert.equal(createHash('sha256').update(raw).digest('hex'),'6931dcefa5d048090138106d16855d9348b8b34f2e2022b94fc453267a938090');
+    const [sun]=JSON.parse(raw).entries;
+    for (const [entry,links] of [
+      [serbia,[['https://sr.wiktionary.org/wiki/File%3ASerbia%20in%20Europe.svg','File:Serbia in Europe.svg']]],
+      [sun,[['https://www.wikidata.org/wiki/Q3594977','https://www.wikidata.org/wiki/Q3594977'],
+        ['https://commons.wikimedia.org/wiki/Category:Radical_072','https://commons.wikimedia.org/wiki/Category:Radical_072'],
+        ['https://sr.wiktionary.org/wiki/File%3A%E6%97%A5-bw.png','4 потеза: Images are disabled.','4 потеза: Images are disabled.']]]
+    ]) {
+      await page.evaluate(async({entry,edition})=>{
+        const {renderEntry}=await import('/renderer.js'),{loadInlineImage,inlineImageActionURL}=await import('/media.js');
+        const main=document.querySelector('main'),settings={allowImages:false,allowAudio:false};
+        main.replaceChildren(renderEntry(entry,()=>{},settings,()=>null,(el,img,occ)=>loadInlineImage(el,img,settings,edition,occ),
+          (target,frag)=>inlineImageActionURL(target,edition,frag)));
+        for(const fold of main.querySelectorAll('details')) fold.open=true;
+        window.pressed=[];
+        main.onclick=e=>{e.preventDefault();window.pressed.push(e.target.closest('a')?.href);};
+      },{entry,edition});
+      const {root}=await session.send('DOM.getDocument');
+      for(const [url,expected,imageStatus='Images are disabled.'] of links) {
+        const selector='a[href="'+url+'"]:has(img)',anchor=page.locator(selector);
+        assert.equal(await anchor.count(),1);
+        assert.equal(await anchor.getAttribute('target'),'_blank');
+        assert.equal(await anchor.locator('img').getAttribute('data-media-state'),'disabled');
+        const status=anchor.locator('[role="img"]');
+        assert.equal(await status.getAttribute('aria-label'),imageStatus);
+        const {nodeId}=await session.send('DOM.querySelector',{nodeId:root.nodeId,selector});
+        const {nodes}=await session.send('Accessibility.getPartialAXTree',{nodeId,fetchRelatives:false});
+        assert.deepEqual(nodes.filter(n=>!n.ignored).map(n=>[n.role.value,n.name.value]),[['link',expected]]);
+        await anchor.focus();assert.ok(await anchor.evaluate(a=>a===document.activeElement));
+        await page.keyboard.press('Enter');
+        assert.deepEqual(await page.evaluate(()=>window.pressed.splice(0)),[url]);
+      }
+    }
+  } finally {await session.detach();}
+});
