@@ -5012,3 +5012,24 @@ test('Hungarian source fragment review distinguishes all nine explicit IDs from 
     await assert.rejects(verifySourceHeadingFragment(page,entry,w),/did not focus the visible heading/);
   }
 });
+
+test('the retained Yiddish DPRP record does not invent a destination from its empty section anchor', async t=>{
+  const file=new URL('./testdata/yi-named-font/tog.dpr',import.meta.url),bytes=await readFile(file);
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),'351046ab2224cd239539115b2b6b7a43bcf8377265c56b90e1f6b3a6d1b03f26');
+  const current=decode(bytes,{kind:'language',title:'טאָג',language_code:'',language:'Unclassified'});
+  assert.equal(current.presentation_version,'DPRP');
+  assert.deepEqual(current.sections.map(s=>[s.title,s.anchor,s.anchor_fallback]),[['Unclassified','','']]);
+  const legacy=JSON.parse(await readFile(new URL('./native-ui/tests/supplemental-ecole.json',import.meta.url)));
+  assert.equal(legacy.presentation_version,'DPR2');
+  const page=await readerPage(t);
+  for(const [entry,label,reachable] of [[legacy,'Supplemental',true],[current,'Unclassified',false]]){
+    const seen=await page.evaluate(async({entry,label})=>{
+      const {renderEntry,revealFragment}=await import('/renderer.js'),root=document.querySelector('main');
+      root.replaceChildren(renderEntry(entry,()=>{}));
+      const before=document.activeElement,found=revealFragment(root,label);
+      return {found,ids:[...root.querySelectorAll('[id]')].filter(el=>el.id===label).length,
+        moved:before!==document.activeElement,title:root.querySelector('h1').textContent};
+    },{entry,label});
+    assert.deepEqual(seen,{found:reachable,ids:Number(reachable),moved:reachable,title:entry.title});
+  }
+});
