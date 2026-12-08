@@ -1,3 +1,4 @@
+import gzip
 import hashlib
 import io
 import json
@@ -421,6 +422,62 @@ class ReviewedRegistryDerivationTest(unittest.TestCase):
 
 
 class FigureOfficialSourceSelectionTests(unittest.TestCase):
+    def test_retained_generation_job_inventories_select_the_actual_members(self):
+        base = Path(__file__).parent / 'testdata'
+        for folder, wiki, xml_sha in [
+                ('gv-current-figure', 'gvwiktionary', 'f624470195b8747f3bd499deed8eb619bafc277c'),
+                ('ig-selected-figure-png', 'igwiktionary', '6594377ad4508fb2156743483b017af5c1b1cf4b')]:
+            with self.subTest(wiki=wiki):
+                root = base / folder
+                status = gzip.decompress((root / 'dumpstatus.json.gz').read_bytes()).decode()
+                with patch.object(d, 'fetch', side_effect=['href="20261099/ href="20261001/', status]) as fetch:
+                    selected = d.snapshot(wiki, d.JOBS)
+                self.assertEqual(fetch.call_args.args, (f'{d.BASE}/{wiki}/20261001/dumpstatus.json',))
+                self.assertEqual(len(selected), 10)
+                xml, = [item for item in selected if item['name'].endswith('.xml.bz2')]
+                self.assertEqual(xml['sha1'], xml_sha)
+                companions = [item for item in selected if (root / item['name']).is_file()]
+                self.assertEqual(len(companions), 3)
+                for item in companions:
+                    payload = root / item['name']
+                    self.assertEqual(payload.stat().st_size, item['size'])
+                    self.assertEqual(d.digest(payload), item['sha1'])
+
+    def test_done_job_without_files_cannot_select_a_partial_generation(self):
+        status = gzip.decompress((Path(__file__).parent /
+            'testdata/ig-selected-figure-png/dumpstatus.json.gz').read_bytes()).decode()
+        newer = json.loads(status.replace('20261001','20261020'))
+        for missing in ('metacurrentdump','imagelinkstable'):
+            with self.subTest(job=missing):
+                jobs = {**newer['jobs'], missing:{'status':'done','files':{}}}
+                listing = 'href="20261020/ href="20261001/'
+                with patch.object(d, 'fetch', side_effect=[listing, json.dumps({'jobs':jobs}), status]):
+                    selected = d.snapshot('igwiktionary', d.JOBS)
+                self.assertEqual({row['date'] for row in selected}, {'20261001'})
+                self.assertEqual(len(selected), 10)
+                with patch.object(d, 'fetch', side_effect=['href="20261020/', json.dumps({'jobs':jobs})]):
+                    with self.assertRaisesRegex(ValueError, 'No complete snapshot'):
+                        d.snapshot('igwiktionary', d.JOBS)
+
+    def test_discovery_rejects_a_different_member_url_or_reused_filename(self):
+        raw = gzip.decompress((Path(__file__).parent /
+            'testdata/gv-current-figure/dumpstatus.json.gz').read_bytes())
+        for failure, message in [('url','Unexpected dump URL'), ('duplicate','Duplicate selected'),
+                                 ('size','Invalid checksum or size')]:
+            with self.subTest(failure=failure):
+                jobs = json.loads(raw)['jobs']
+                xml, = jobs['metacurrentdump']['files'].values()
+                if failure == 'url':
+                    companion, = jobs['pagetable']['files'].values()
+                    xml['url'] = companion['url']
+                elif failure == 'size':
+                    xml['size'] = True
+                else:
+                    jobs['imagetable']['files'] = jobs['imagelinkstable']['files']
+                with patch.object(d, 'fetch', side_effect=['href="20261001/', json.dumps({'jobs':jobs})]):
+                    with self.assertRaisesRegex(ValueError, message):
+                        d.snapshot('gvwiktionary', d.JOBS)
+
     def test_normal_snapshot_includes_image_and_imagelinks_from_one_complete_date(self):
         wiki='viwiktionary';date='20261001'
         self.assertIn('imagetable',d.JOBS);self.assertIn('imagelinkstable',d.JOBS)
@@ -437,8 +494,6 @@ class FigureOfficialSourceSelectionTests(unittest.TestCase):
         with patch.object(d,'fetch',side_effect=['href="'+date+'/',json.dumps({'jobs':jobs})]),self.assertRaisesRegex(ValueError,'No complete snapshot'):
             d.snapshot(wiki,d.JOBS)
 
-
-if __name__=='__main__':unittest.main()
 
 class ManifestSelectionTest(unittest.TestCase):
     @staticmethod
@@ -485,3 +540,7 @@ class ManifestSelectionTest(unittest.TestCase):
 
     def test_required_jobs_include_page_table_for_category_tree(self):
         self.assertIn('pagetable',d.JOBS)
+
+
+if __name__ == '__main__':
+    unittest.main()
