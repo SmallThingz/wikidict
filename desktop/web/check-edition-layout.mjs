@@ -11,7 +11,7 @@ import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {build} from 'esbuild';
 import {decode, decodeAlias} from './blob.js';
-import {openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
+import {openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(web, '../..');
@@ -790,7 +790,7 @@ try {
     }
     if (process.exitCode === 75) break;
     const sourceHash = selectedSourceHash(edition);
-    stat.verifiedMetadata = await verifyPublicationMetadata(root, edition, selectedStatus, completeHash, sourceHash);
+    Object.assign(stat, await verifyPublicationEvidence(root, edition, selectedStatus, completeHash, sourceHash));
     if (sourceHash !== undefined) stat.sourceInventorySha256 = sourceHash;
     Object.assign(stat, editionCoverage(stat, scans.get(edition), members));
     if (!(stat.fullLayoutAtBothWidths || stat.emptyCatalog) || stat.categories.missingHeading) ++incompleteEditions;
