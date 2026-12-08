@@ -11,11 +11,34 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.dont_write_bytecode = True
-from validate_corpus import compare_verified_counts, validate
+from validate_corpus import check_main_pages, compare_verified_counts, validate
 from edition_publication import fallback_record_counts
 
 
 class CorpusPublicationTest(unittest.TestCase):
+    def test_full_index_cannot_hide_a_false_or_repeated_writer_main_page_count(self):
+        self.run_scenarios(('main_count_underclaim','main_count_twice','selected_count_twice'))
+
+    def test_writer_main_ceiling_uses_source_present_rows_not_total_index_size(self):
+        from page_index_audit import selected_index_census
+        index=Path(__file__).with_name('testdata')/'gv-regional-proper-nouns'/'dated-page-index.tsv'
+        census=selected_index_census(index)
+        self.assertEqual(census['page_index_sha256'],'fe90eb7d04e2d2f2f0caaead9c595ccf5e56eb74915ba43de3dfd2d6a6d4a540')
+        self.assertEqual((census['input_pages'],census['namespace_rows']['0']),(1560,613))
+        check_main_pages(613,census,None)
+        with self.assertRaisesRegex(ValueError,'0..613, got 614'):
+            check_main_pages(614,census,None)
+        withheld=dict(census,rows_without_source={'0':1})
+        with self.assertRaisesRegex(ValueError,'0..612, got 613'):
+            check_main_pages(613,withheld,None)
+        # Only completed and metadata main pages prove a lower bound. Duplicate
+        # rows, other namespaces and record multiplicity do not raise it.
+        row=dict(id=0,expanded_pages=600,fallback_pages=2,site_metadata_rows=1,duplicate_rows=9)
+        coverage=dict(namespaces=[dict(row,id=10),row])
+        check_main_pages(603,withheld,coverage)
+        with self.assertRaisesRegex(ValueError,'603..612, got 602'):
+            check_main_pages(602,withheld,coverage)
+
     def test_physical_output_belongs_to_deep_verifier(self):
         self.run_scenarios(("orphan_language", "unseen_fixed", "missing_selected_language", "compressed_only", "dual_representation", "unfinished_representation",
                             "changed_blob", "added_after_verify", "changed_catalog", "changed_namespace",
@@ -481,6 +504,11 @@ class CorpusPublicationTest(unittest.TestCase):
                             if scenario=='encoder_only_spoof': log.write("verified compiled blobs: "+fields(shared)+"\n")
                             main_count = 0 if scenario == 'all_zero_records' else selected
                             if split: main_count = 1
+                            if availability_case: main_count = 1
+                            if scenario == 'empty_with_records': main_count = 0
+                            if scenario == 'main_count_underclaim': main_count = 1
+                            if scenario == 'main_count_twice': modern += ' main_pages=2'
+                            if scenario == 'selected_count_twice': modern += ' pages=2'
                             log.write(f"pages={selected} main_pages={main_count}{extra}{modern}\n")
                         if scenario == "repeated_count":
                             log.write("pages=1 main_pages=1\n")
@@ -597,6 +625,9 @@ class CorpusPublicationTest(unittest.TestCase):
                     else:
                         self.assertIn(f'Namespace record count differs for {split[4]}',status['error'])
                     self.assertEqual(calls,['builder','verifier'])
+                if scenario in ('main_count_underclaim','main_count_twice','selected_count_twice'):
+                    self.assertIn('main page count' if scenario=='main_count_underclaim' else 'repeated output counter',status['error'])
+                    self.assertEqual(calls,['builder'])
                 if scenario in inventory_errors:
                     self.assertEqual(status['error'],inventory_errors[scenario])
                 if scenario in ('missing_coverage','foreign_index','offset','limited','changed_index','orphan_language','unseen_fixed','missing_selected_language','dual_representation','unfinished_representation'):
