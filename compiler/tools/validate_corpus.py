@@ -17,7 +17,7 @@ from pathlib import Path
 
 from audit_checkpoint import file_binding
 from build_wiktionaries import (index_identity, open_fallback_report, read_namespace_coverage,
-                                shard_blob_paths, validate_namespace_coverage_record, validate_page_coverage)
+                                read_namespace_routes, shard_blob_paths, validate_namespace_coverage_routes, validate_page_coverage)
 from edition_publication import (FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, check_language_member_names,
                                 fallback_record_counts, verify_reviewed_namespaces)
 from page_index_audit import selected_index_census
@@ -227,7 +227,7 @@ def verifier_inputs(root, *, check_catalog):
     return paths
 
 
-def check_dispositions(root, files, pages, main, diagnostics, index_path, source_census, registry, site_info):
+def check_dispositions(root, files, pages, main, diagnostics, index_path, source_census, authority, site_info):
     # A readable fallback is not necessarily a usable compilation. The
     # regular edition publisher rejects operational failures in these reports.
     reports = [name for name in (FALLBACK_REPORT_NAME, FALLBACK_GZIP_NAME) if name in files]
@@ -248,9 +248,9 @@ def check_dispositions(root, files, pages, main, diagnostics, index_path, source
     minimum = by_kind = coverage = None
     if 'namespace-coverage.json' in files:
         coverage = read_namespace_coverage(root)
-        if registry is None and coverage.get('registry_sha256') is not None:
+        if authority is None and coverage.get('registry_sha256') is not None:
             raise ValueError('Missing selected namespace registry')
-        totals = validate_namespace_coverage_record(coverage, pages, registry, counts, site_info)
+        totals = validate_namespace_coverage_routes(coverage, pages, authority, counts, site_info)
         require_unreviewed_coverage(coverage)
         verify_reviewed_namespaces(coverage, source_census, 'selected producer index')
         if 'alias_pages' in totals:
@@ -264,10 +264,31 @@ def check_dispositions(root, files, pages, main, diagnostics, index_path, source
         minimum = totals['expanded_pages'] + totals['fallback_pages']
         if minimum and not any(name.endswith(('.wikblb', '.wikblb.xz')) for name in files):
             raise ValueError('No dictionary member for completed source pages')
-    elif registry is not None:
+    elif authority is not None:
         raise ValueError('Missing namespace coverage for the selected registry')
     check_main_pages(main, source_census, coverage)
     return checked, reasons, minimum, by_kind
+
+
+def check_site_identity(path, authority):
+    # loadSiteMainPage ignores a missing/unversioned legacy object. If v2 is
+    # selected, Writer binds this identity even when it encounters no mainpage.
+    with path.open('rb') as f:
+        raw = f.read(1024 * 1024 + 1)
+    if len(raw) > 1024 * 1024:
+        raise ValueError('Oversized namespace site input')
+    site = json.loads(raw)
+    if not isinstance(site, dict):
+        raise ValueError('Invalid namespace site input')
+    if site.get('schema') != 'wikidict.site-info.v2':
+        return
+    query = site.get('query')
+    general = query.get('general') if isinstance(query, dict) else None
+    if (not isinstance(general, dict) or general.get('wikiid') != authority.wiki
+            or general.get('lang') != authority.language or site.get('wiki') != authority.wiki
+            or site.get('date') != authority.date or site.get('content_language') != authority.language
+            or site.get('namespace_registry_sha256') != authority.sha256):
+        raise ValueError('Selected namespace site identity differs from registry')
 
 
 def optional_binding(path):
@@ -312,9 +333,18 @@ def validate(args):
                 if [optional_binding(p) for p in routing] != routing_bindings:
                     raise ValueError("Namespace routing input changed during whole-corpus validation")
 
+            authority = read_namespace_routes(registry) if registry is not None else None
+            if authority is not None and site_info is not None:
+                check_site_identity(site_info, authority)
             # Gather namespace and redirect populations in the same pass that
             # counts and hashes the selection, without retaining any page rows.
             census = selected_index_census(index_path.resolve(strict=True), dump_size=args.dump.stat().st_size)
+            if authority is not None:
+                for ns in census['namespace_rows']:
+                    if int(ns) not in authority.routes:
+                        raise ValueError('Producer index selects unregistered namespace ' + ns)
+                status['selected_namespace_input'] = dict(wiki=authority.wiki, date=authority.date,
+                                                          sha256=authority.sha256)
             index = dict(rows=census['input_pages'], sha256=census['page_index_sha256'],
                          identity=index_identity(index_path.stat()))
             require_original_inputs()
@@ -346,7 +376,7 @@ def validate(args):
             # and is never the published output until verification succeeds.
             reader_files = verifier_inputs(staging, check_catalog=True)
             checked, reasons, minimum, by_kind = check_dispositions(
-                staging, reader_files, selected, main, diagnostics, index_path, census, registry, site_info)
+                staging, reader_files, selected, main, diagnostics, index_path, census, authority, site_info)
             status.update(checked_fallback_pages=checked, fallback_reason_counts=reasons,
                           minimum_completed_page_records=minimum, namespace_input_rows_checked='namespace-coverage.json' in reader_files,
                           namespace_registry_checked=registry is not None)
