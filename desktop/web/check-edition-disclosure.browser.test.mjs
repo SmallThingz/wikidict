@@ -4355,3 +4355,46 @@ test('a translated French quotation retains its verse breaks and Spanish sense o
     assert.equal(result.joined[0].visible,lines.slice(0,2).join(' '));
   }
 });
+
+test('Turkish and Malagasy pronunciations keep their own folding preference and link targets',async t=>{
+  const page=await readerPage(t);
+  for(const c of [
+    {file:'tr-sadaka-reader151/reader.tr.json',sha:'c8bacaa5971d7c01ddf3087e768cca25ca5e3fe9e9acf6ffc031294989c10c11',
+      title:'sadaka-i cariye',ids:['Söyleniş'],other:'Kaynakça',meaning:'Ad',forms:['/sa.da.ˈka.ʔi d͡ʒaː.ɾi.ˈje/','/sa.da.ka.ˈʔi d͡ʒaː.ɾi.ˈje/'],
+      target:'Vikisözlük:Uluslararası Fonetik Alfabesi'},
+    {file:'mg-karbord-etymology210/reader.json',sha:'0f408c810ad6f1a1fbb1be9dfeff674eead240d2d7d4d65fc461fc11fdfc22da',
+      title:'کاربرد',ids:['Fanononana','Fanononana_2'],other:'Tsiahy_2',meaning:'Anarana_iombonana_2',forms:['[kʰɑːɾ.bʊ́ɹd̪]'],
+      target:'Wiktionary:International Phonetic Alphabet'},
+  ]) await t.test(c.title,async()=>{
+    const bytes=await readFile(new URL('../../compiler/src/encoder/testdata/'+c.file,import.meta.url));
+    assert.equal(createHash('sha256').update(bytes).digest('hex'),c.sha);
+    const [entry]=JSON.parse(bytes).entries;
+    assert.equal(entry.title,c.title);
+    assert.deepEqual(entry.sections.filter(s=>s.title===c.ids[0]).map(s=>s.anchor),c.ids);
+    for(const [width,collapse] of [[390,true],[960,false]]){
+      await page.setViewportSize({width,height:780});
+      await page.evaluate(async ({entry,collapse})=>{
+        const {renderEntry,revealFragment}=await import('/renderer.js');
+        const main=document.querySelector('main');window.followed=[];
+        main.replaceChildren(renderEntry(entry,(...args)=>window.followed.push(args),
+          {collapsePronunciation:collapse,collapseOtherSections:!collapse,allowAudio:false,allowImages:false}));
+        window.go=id=>revealFragment(main,id);
+      },{entry,collapse});
+      const groups=c.ids.map(id=>page.locator('details[id="'+id+'"]'));
+      for(const group of groups)assert.equal(await group.evaluate(d=>d.open),!collapse);
+      assert.equal(await page.locator('details[id="'+c.other+'"]').evaluate(d=>d.open),collapse);
+      assert.ok(await page.locator('details[id="'+c.meaning+'"]').evaluate(d=>d.open));
+      const chosen=groups.at(-1);
+      if(collapse){
+        assert.ok(await page.evaluate(id=>window.go(id),c.ids.at(-1)));
+        assert.ok(await chosen.evaluate(d=>d.open&&document.activeElement===d));
+        if(groups.length>1)assert.equal(await groups[0].evaluate(d=>d.open),false);
+      }
+      const text=await chosen.innerText();
+      for(const form of c.forms)assert.ok(text.includes(form),form);
+      const ipa=chosen.getByRole('link',{name:'IPA',exact:true}).first();
+      await ipa.press('Enter');
+      assert.deepEqual(await page.evaluate(()=>window.followed),[[c.target]]);
+    }
+  });
+});
