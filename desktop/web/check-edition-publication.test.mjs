@@ -12,7 +12,7 @@ import {promisify} from 'node:util';
 import {dictionaryBlob, presentation} from './alias-fixtures.mjs';
 import {RawSource, buildIndex, decode, decodeAlias} from './blob.js';
 import {collections, exact, publicationGroup, readEntry, search} from './library.js';
-import {recordLanguageMember, openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDefinitionRuns, extendSenseOwners, recordRedirectEdge, extendXmlMainTargets, editionCoverage, validViewportCounts} from './check-edition-publication.mjs';
+import {recordLanguageMember, openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendDefinitionRuns, extendSenseOwners, recordRedirectEdge, extendXmlMainTargets, editionCoverage, validViewportCounts} from './check-edition-publication.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const edition = 'testwiktionary';
@@ -976,6 +976,51 @@ test('paired definition run comparison catches changed glosses and link actions 
     selectedStatus:'empty',searchKeyIndexes:{ordinary:[],redirects:{}}},empty,[]).nativeDefinitionRunComparison,'different');
   for(const p of [null,{...proof,count:-1},{...proof,count:false},{count:3,sha256:'bad'}])
     await assert.rejects(scan(p),/Invalid native definition run comparison/);
+});
+
+test('direct body destinations distinguish both original Serbian Writer members and misplaced IDs', async t => {
+  const {americaFixture,oracle} = await import('./source-anchor-fixtures.mjs');
+  const proof = {count:4,sha256:'02226c324bd947095e17da16f14e90e8d44ffcbb735eee3b404f50e92a1c348b'};
+  const noIds = {count:0,sha256:'ee69d0ef9c8da67359750296196ea603b56a597648eed5e38aff421fb6812b2f'};
+  const selected = sha('controlled source address comparison');
+  const dir = await mkdtemp(path.join(tmpdir(),'address-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  async function report(proof) {
+    const raw=JSON.stringify({scan_complete:true,status:'passed',records:1,publication_manifest_sha256:selected,direct_body_destinations:proof});
+    await writeFile(path.join(dir,'summary.json'),raw);
+    return nativeScan({sha:selected,count:'1',summary:'summary.json',summarySha:sha(raw)},selected,dir);
+  }
+  async function read(branch) {
+    const {bytes,filename}=await americaFixture(branch);
+    const source=new RawSource(new Blob([bytes])), index=await buildIndex(source);
+    const member={id:'retained-test-member',name:filename,...index};
+    const hit=exact(collections([member]),{context:member.id,title:oracle.title});
+    const entry=await readEntry([member],hit,(_,row)=>source.read(row.offset,row.length));
+    return {index,entry};
+  }
+  function compare({index,entry},scan,decoded=1) {
+    const inventory={ordinary:[],redirects:{}};
+    recordIndexSearchKeys(inventory,index,false,false,false,true);
+    const row=inventory.ordinary[0];
+    [,row[6]]=extendDirectBlockProofs(null,row[6],entry);
+    return editionCoverage({members:1,completedMembers:1,indexFailures:0,indexed:1,decoded,views:[0,0],
+      searchKeyIndexes:inventory},scan,[['languages/'+sha(index.metadata.language)+'.wikblb']]);
+  }
+  const next=await read('candidate'), old=await read('baseline'), current=await report(proof);
+  const same=compare(next,current);
+  assert.deepEqual(same.webBodyDestinations,proof);assert.equal(same.nativeBodyDestinationComparison,'matched');
+  assert.equal(same.fullLayoutAtBothWidths,false);
+  const before=compare(old,current);
+  assert.deepEqual(before.webBodyDestinations,noIds);assert.equal(before.nativeBodyDestinationComparison,'different');
+  assert.equal(before.readerReviewPending,true);
+  assert.equal(compare(old,await report(noIds)).nativeBodyDestinationComparison,'no-direct-body-destinations');
+  for(const change of [b=>b.reverse(), b=>{b[0].anchor=b[1].anchor;}, b=>{b[0].spans.at(-1).target+='#other';}]) {
+    const entry=structuredClone(next.entry);change(entry.sections[10].blocks);
+    const bad=compare({...next,entry},current);assert.equal(bad.webBodyDestinations.count,4);
+    assert.equal(bad.nativeBodyDestinationComparison,'different');
+  }
+  assert.equal(compare(next,current,0).nativeBodyDestinationComparison,'incomplete-web-decode');
+  assert.equal(compare(next,await report(undefined)).nativeBodyDestinationComparison,'unreported');
+  await assert.rejects(report({...proof,count:-1}),/Invalid native body destination comparison/);
 });
 
 test('ordinary section destinations compare a retained native export with the original decoded payload', async t => {

@@ -467,20 +467,25 @@ def extend_sense_owners(previous, entry):
     return previous, count
 
 
-def extend_definition_runs(previous, entry):
-    """Fingerprint the direct run fields in ordinary definitions, in source order.
-    Not an oracle for nested ruby/media, styling, actual paint, or the source XML.
-    Per-definition framing keeps working storage independent of edition size.
+def extend_direct_blocks(definitions, destinations, entry):
+    """Hash ordinary section-root blocks, never a followed redirect's copy.
+    The definition chain predates body IDs. Keep its framing unchanged.
     """
-    count = 0
+    ndefs = nids = 0
     for ordinal, section in enumerate(entry.get('sections', [])):
-        for block in section.get('blocks', []):
-            if block.get('kind') != 'definition':
+        for index, block in enumerate(section.get('blocks', [])):
+            kind = block.get('kind')
+            if kind != 'definition' and not (kind == 'paragraph' and block.get('anchor')):
                 continue
-            previous = extend_frame(previous, [entry['title'], ordinal, section.get('title', ''), block.get('list_path', ''),
-                                               block.get('number', ''), run_fields(block)])
-            count += 1
-    return previous, count
+            owner = [entry['title'], ordinal, section.get('title', '')]
+            body = [block.get('list_path', ''), block.get('number', ''), run_fields(block)]
+            if kind == 'definition':
+                definitions = extend_frame(definitions, owner + body)
+                ndefs += 1
+            if block.get('anchor'):
+                destinations = extend_frame(destinations, owner + [index, kind, block['anchor']] + body)
+                nids += 1
+    return definitions, ndefs, destinations, nids
 
 
 def view_fingerprint(views, *fields):
@@ -570,6 +575,7 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                              aliases='selected CLI export view, including one-hop follows; not raw DAL1 coverage',
                              section_destinations='Ordered explicit section IDs (primary, fallback, heading content) at ordinary keys; not block/inline IDs or proof against source markup.',
                              sense_owners='Ordinary records only: compiled sense locations, form, parent, and ordered example/quotation/note paths and direct run fields; not rich layout or independent source agreement.',
+                             direct_body_destinations='Literal IDs, locations and direct run fields of addressed definition/paragraph blocks at ordinary section roots. Not nested IDs, source agreement or navigation.',
                              direct_definition_runs='Ordinary direct section definitions: section owner, list path/number and ordered run kind, text, trail, target and explicit fragment. Not nested content, style or a source comparison.',
                              protected_literal_provenance=False,
                              empty_language_records='Distinct language records with no decoded body, organization, display title, references or media. One example per view.',
@@ -627,12 +633,15 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
             sense_owners = bytes.fromhex(summary['sense_owners_sha256'])
             sense_count = summary['owned_senses']
             definition_count = summary['direct_definitions']
+            body_ids = bytes.fromhex(summary['body_destinations_sha256'])
+            body_count = summary['direct_body_ids']
         else:
             summary = dict(view, matches=0, unique_records=0, duplicate_destinations=0, empty_language_records=0)
             result['views'].append(summary)
             ordinary_keys = redirect_keys = redirect_edges = section_destinations = definition_runs = bytes(32)
             sense_owners, sense_count = bytes(32), 0
             definition_count = 0
+            body_ids, body_count = bytes(32), 0
         if index == xml_view:
             xml_chain = bytes.fromhex(summary.get('xml_main_targets_sha256', '00'*32))
         # Args requires a nonempty language; this reserved selector is only a
@@ -754,8 +763,9 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                             'unjoined export destination')
                     ordinary_keys = hashlib.sha256(ordinary_keys + title.encode()).digest()
                     section_destinations = extend_section_destinations(section_destinations, entry)
-                    definition_runs, added = extend_definition_runs(definition_runs, entry)
-                    definition_count += added
+                    definition_runs, ndefs, body_ids, nids = extend_direct_blocks(definition_runs, body_ids, entry)
+                    definition_count += ndefs
+                    body_count += nids
                     sense_owners, added = extend_sense_owners(sense_owners, entry)
                     sense_count += added
                     if (expected_records and title in expected_records or
@@ -904,6 +914,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                 summary['section_destinations_sha256'] = section_destinations.hex()
                 summary['definition_runs_sha256'] = definition_runs.hex()
                 summary['direct_definitions'] = definition_count
+                summary['body_destinations_sha256'] = body_ids.hex()
+                summary['direct_body_ids'] = body_count
                 summary['sense_owners_sha256'] = sense_owners.hex()
                 summary['owned_senses'] = sense_count
                 if index == xml_view:
@@ -937,6 +949,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
     result['section_destinations_sha256'] = view_fingerprint(result['views'], 'section_destinations_sha256')
     result['sense_owners'] = dict(count=sum(v['owned_senses'] for v in result['views']),
                                   sha256=view_fingerprint(result['views'], 'sense_owners_sha256'))
+    result['direct_body_destinations'] = dict(count=sum(v['direct_body_ids'] for v in result['views']),
+                                              sha256=view_fingerprint(result['views'], 'body_destinations_sha256'))
     result['direct_definition_runs'] = dict(count=sum(v['direct_definitions'] for v in result['views']),
                                             sha256=view_fingerprint(result['views'], 'definition_runs_sha256'))
     result['scan_complete'] = True
@@ -1984,7 +1998,7 @@ def run_audit(args, report_files):
             cleanup_failed = True
     if args.summary_json:
         summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'error', 'records', 'empty_language_records',
-                                          'search_keys_sha256', 'redirect_edges_sha256', 'section_destinations_sha256', 'direct_definition_runs', 'sense_owners', 'direct_noun_lists', 'language_catalog_sha256', 'shared_redirect_edge_variants',
+                                          'search_keys_sha256', 'redirect_edges_sha256', 'section_destinations_sha256', 'direct_body_destinations', 'direct_definition_runs', 'sense_owners', 'direct_noun_lists', 'language_catalog_sha256', 'shared_redirect_edge_variants',
                                           'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',
                                           'fixed_source_count_mismatches', 'language_record_count_mismatches', 'language_destination_mismatches',
                                           'publication_manifest_sha256',
