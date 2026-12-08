@@ -1762,7 +1762,8 @@ def run_audit(args, report_files):
                                                          namespace_rows=review.namespace_rows, redirect_rows=review.redirect_rows,
                                                          source_availability=review.source_availability)
                 if review.xml_page_ids_index_sha256 is not None:
-                    result['source_xml_page_coverage']['matched_page_ids_index_sha256'] = review.xml_page_ids_index_sha256
+                    result['source_xml_page_coverage'].update(matched_page_ids_index_sha256=review.xml_page_ids_index_sha256,
+                                                             matched_redirect_edges=review.xml_redirect_edges)
             if qt_test:
                 counts = [view['qt_layout'] for view in result['views'] if 'qt_layout' in view]
                 result['qt_layout'] = dict(layout_profile, **{

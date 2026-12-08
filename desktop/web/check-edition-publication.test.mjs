@@ -1516,6 +1516,14 @@ test('whole-page and namespace claims agree with the independent Manx index even
   const stale = await compareXml(rows,ids,producer,sha('another discovery'));
   assert.equal(stale.nativeXmlPageIdsIndexSha256,undefined);
   assert.equal(stale.nativeProducerPageComparison,undefined);
+  const edges = {...ids,redirect_rows:redirectRows,matched_redirect_edges:142};
+  assert.equal((await compareXml(rows,edges,producer)).nativeXmlIndexedRedirectEdges,142);
+  assert.equal(result.nativeXmlIndexedRedirectEdges,undefined);
+  for (const bad of [141,true,'142',null])
+    await assert.rejects(compareXml(rows,{...edges,matched_redirect_edges:bad},producer),/redirect edges not matched/);
+  await assert.rejects(compareXml(rows,{...ids,matched_redirect_edges:0},producer),/redirect edges not matched/);
+  await assert.rejects(compareXml(rows,{redirect_rows:redirectRows,matched_redirect_edges:142},producer),/redirect edges not matched/);
+  assert.equal((await compareXml(rows,edges,producer,sha('wrong discovery'))).nativeXmlIndexedRedirectEdges,undefined);
   const exact = {'0/language':[4,4]};
   assert.deepEqual(evidence.reviewedSourceRedirectBounds,exact);
   assert.deepEqual((await compareXml(rows,{redirect_rows:redirectRows})).nativeXmlRedirectBounds,exact);

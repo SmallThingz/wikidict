@@ -444,6 +444,8 @@ class SourceDefinitions:
         self._source_title_buckets = bytearray(65536)
         self._producer_page_ids = producer_page_ids
         self.xml_page_ids_index_sha256 = None
+        self.xml_redirect_edges = None
+        expected_redirects = len(producer_page_ids.redirects) if producer_page_ids is not None else None
         try:
             if producer_page_ids is not None and producer_page_ids.index_sha256 is None:
                 raise ValueError('Missing sealed producer index for XML page IDs')
@@ -517,6 +519,11 @@ class SourceDefinitions:
                 if (not isinstance(self.redirect_rows, dict) or any(ns not in self.namespace_rows or
                         type(n) is not int or not 0 < n <= self.namespace_rows[ns] for ns, n in self.redirect_rows.items())):
                     raise ValueError('Invalid source checkpoint XML redirect counts')
+                self.xml_redirect_edges = checkpoint.get('xml_redirect_edges')
+                if (type(self.xml_redirect_edges) is not type(expected_redirects)
+                        or self.xml_redirect_edges != expected_redirects
+                        or (expected_redirects is not None and expected_redirects != sum(self.redirect_rows.values()))):
+                    raise ValueError('Source checkpoint XML redirect comparison differs')
                 self.source_availability = checkpoint.get('source_availability')
                 if not isinstance(self.source_availability, dict) or any(
                         ns not in self.namespace_rows or not isinstance(pair, list) or len(pair) != 2
@@ -556,6 +563,7 @@ class SourceDefinitions:
                     self.inputs[path.name] = expected
             if producer_page_ids is not None:
                 self.xml_page_ids_index_sha256 = producer_page_ids.finish()
+                self.xml_redirect_edges = expected_redirects
                 self._producer_page_ids = None
             if self._exclusions is not None:
                 self._exclusions.finish()
@@ -573,6 +581,7 @@ class SourceDefinitions:
                 checkpoint.put('xml_fallback_pages', self.xml_fallback_pages)
                 checkpoint.put('xml_reviewed_exclusions', self.xml_reviewed_exclusions)
                 checkpoint.put('xml_page_ids_index_sha256', self.xml_page_ids_index_sha256)
+                checkpoint.put('xml_redirect_edges', self.xml_redirect_edges)
                 checkpoint.put('source_index', True)
             self.db.commit()
             self.has_definitions = self.db.execute('SELECT 1 FROM sense LIMIT 1').fetchone() is not None
@@ -596,9 +605,7 @@ class SourceDefinitions:
         content_tag, page_tag, id_tag = (prefix + name for name in ('content','page','id'))
         # A complete 0.11 export gives these identity fields a specific owner.
         # Never let the first local-name match decide a title, namespace or edge.
-        identity_tags = {name:prefix + name for name in ('title','ns','id','redirect')} if complete_export else {}
-        if self._producer_page_ids is not None:
-            identity_tags.update(id=id_tag, ns=prefix + 'ns')
+        identity_tags = {name:prefix + name for name in ('title','ns','id','redirect')} if complete_export or self._producer_page_ids is not None else {}
         insert = 'INSERT INTO sense (title,owner,code,line,list_path,text,links,emphasis,page,revision) VALUES (?,?,?,?,?,?,?,?,?,?)'
         rows = []
         characters = 0
@@ -656,13 +663,19 @@ class SourceDefinitions:
                 if ns is None or not re.fullmatch(r'0|[1-9][0-9]{0,9}', ns) or int(ns) >= 2**32:
                     raise ValueError('Invalid source page namespace')
                 self.namespace_rows[ns] = 0
-            if self._producer_page_ids is not None:
-                self._producer_page_ids.take(page_id, int(ns))
             self.namespace_rows[ns] += 1
             if 'redirect' in fields:
                 if not fields['redirect'].get('title') or len(page.findall('{*}redirect')) != 1:
                     raise ValueError('Invalid XML page redirect')
                 self.redirect_rows[ns] = self.redirect_rows.get(ns, 0) + 1
+            if self._producer_page_ids is not None:
+                redirect = None
+                if 'redirect' in fields:
+                    title = fields.get('title')
+                    if title is None or not title.text:
+                        raise ValueError('XML redirect lacks a source title')
+                    redirect = (title.text.encode('utf-8'), fields['redirect'].get('title').encode('utf-8'))
+                self._producer_page_ids.take(page_id, int(ns), redirect)
             # Only count unambiguous direct main wikitext. Other models,
             # secondary slots and older incomplete metadata are not evidence
             # for either side of a bound.
