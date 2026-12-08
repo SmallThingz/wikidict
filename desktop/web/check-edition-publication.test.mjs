@@ -2027,4 +2027,30 @@ test('dated Manx source rejects a decodable alias that routes to itself instead 
   const misrouted = await readEntry([dict],hit,(d,r)=>r.raw_key===row.raw_key?changed:read(d,r));
   assert.deepEqual(misrouted.redirect,{source_title:'Yn Rank',target_title:'Yn Rank',fragment:'',followed:true});
   assert.throws(()=>checkMainRedirect(main,altered),/Reviewed redirect destination differs/);
+  // The general XML comparison must make the same distinction without
+  // loading Manx-specific rules or requiring an optional native view hash.
+  const {recordXmlMainTarget} = await import('./check-edition-publication.mjs');
+  const originalRecords = [];
+  let proof = Buffer.alloc(32);
+  for (const r of index.rows) {
+    const value = decodeAlias(await read(dict,r),r.raw_key).alias;
+    originalRecords.push(value);
+    proof = createHash('sha256').update(proof).update(r.source_title+'\0'+main.get(r.source_title).xmlTarget).digest();
+  }
+  const comparison = {nativeXmlMainRedirectTargets:{selected:2,ambiguous:0,unfollowed_checked:0,sha256:proof.toString('hex')}};
+  function compare(records,changes={}) {
+    const stat={members:1,completedMembers:1,indexFailures:0,indexed:2,decoded:2,views:[2,2],byKind:{alias:2},
+      decodedAliasSources:{'0/language':2},xmlMainTargetsSha256:'00'.repeat(32),xmlMainDestinationMismatches:0};
+    for (const a of records) recordXmlMainTarget(stat,a);
+    return {stat,coverage:editionCoverage({...stat,...changes},comparison,[['aliases.wikblb']])};
+  }
+  const good = compare(originalRecords);
+  assert.equal(good.coverage.mainRedirectTargetComparison,'matched');
+  const changedRecords = originalRecords.map(a=>a.source_title===altered.source_title?altered:a);
+  const bad = compare(changedRecords);
+  assert.equal(bad.stat.xmlMainTargetsSha256,good.stat.xmlMainTargetsSha256);
+  assert.equal(bad.stat.xmlMainDestinationMismatches,1);
+  assert.equal(bad.coverage.mainRedirectTargetComparison,'different-destination');
+  assert.equal(bad.coverage.readerReviewPending,true);
+  assert.equal(compare(changedRecords,{decoded:1}).coverage.mainRedirectTargetComparison,'incomplete-decode');
 });
