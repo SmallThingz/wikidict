@@ -653,7 +653,7 @@ class CorpusPublicationTest(unittest.TestCase):
             xml.extend(text.encode()+b'</text></revision></page>')
         xml.extend(b'</mediawiki>')
         class ReachedWriter(Exception): pass
-        for case in ('wrong','multistream','legacy','right'):
+        for case in ('wrong','multistream','legacy','false-size','right'):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as td:
                 root=Path(td)
                 dump,index=root/'source',root/'page-index.tsv'
@@ -661,6 +661,9 @@ class CorpusPublicationTest(unittest.TestCase):
                 pair=[r[:] for r in rows]
                 if case=='wrong': pair[0][0],pair[1][0]=pair[1][0],pair[0][0]
                 lines=[b'\t'.join(r) for r in pair]
+                if case=='false-size':
+                    # Exact decoded byte count, but no XML size declaration.
+                    lines[1]=lines[1].rstrip(b'\n')+b'\tmw-export-0.11-single-main-wikitext-v1\t2\n'
                 if case=='multistream':
                     lines=[b'# dict-page-index-v3\tmultistream-zstd\n']+[b'0\t'+line for line in lines]
                 index.write_bytes(b''.join(lines))

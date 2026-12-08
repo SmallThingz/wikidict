@@ -717,6 +717,9 @@ class VerifyWikimediaTest(unittest.TestCase):
         self.assertEqual([r[2] for r in rows],[b'aderyn', b'ocell'])
         # Retained real identities and lengths, controlled 80-byte bodies.
         # A secondary slot and contributor IDs must not supply coordinates.
+        # This controlled XML adds a side slot to the original main-only
+        # pages, so it cannot retain their optional single-slot size claim.
+        rows = [r[:12] for r in rows]
         xml = bytearray(b'<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11">'
                         b'<siteinfo><dbname>gvwiktionary</dbname></siteinfo>')
         for n,row in enumerate(rows):
@@ -798,6 +801,59 @@ class VerifyWikimediaTest(unittest.TestCase):
                 scan(bad)
         self.assertEqual(scan(stamp+b'<content><model>css</model></content>'+model).receipt(),
                          scan(stamp+b'<model>wiki&#116;ext</model>').receipt())
+
+    def test_unsampled_size_claim_requires_its_own_export_main_slot(self):
+        from page_index_audit import selected_index_census
+        from verify_wikimedia import main
+        envelope='<format>text/x-wiki</format><text bytes="1" xml:space="preserve">'
+        # Identical payloads, except that the second page is entity encoded.
+        # Even a true decoded count is not a Writer size proof on its own.
+        variants={'matched':envelope, 'wrong-declared':envelope.replace('"1"', '"2"'),
+                  'padded-size':envelope.replace('"1"', '"01"'),
+                  'undeclared':envelope.replace(' bytes="1"',''),
+                  'inherited-space':envelope.replace(' xml:space="preserve"',''),
+                  'foreign-format':envelope.replace('<format>','<format xmlns="urn:other">'),
+                  'duplicate-format':'<format>text/x-wiki</format>'+envelope,
+                  'secondary':'<content><format>text/x-wiki</format></content>'+envelope,
+                  'not-claimed':'<format>text/plain</format><text>',
+                  'bad-format':envelope.replace('text/x-wiki','text/plain'),
+                  'overflow':envelope.replace('"1"','"18446744073709551616"'),
+                  'stored-empty':envelope.replace('"1"','"0"')}
+        dump=self.root/'dump.xml'; index=self.root/'page-index.tsv'
+        (self.root/'manifest.jsonl').write_bytes(b'')
+        for mode,second in variants.items():
+            with self.subTest(mode=mode):
+                xml=bytearray(b'<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11" xml:space="preserve"><siteinfo><dbname>gvwiktionary</dbname></siteinfo>')
+                rows=[]
+                other=b'' if mode=='stored-empty' else b'&#120;'
+                for pid,header,raw,claim in ((1,envelope,b'x',False),(1025,second,other,mode!='not-claimed')):
+                    xml.extend(f'<page><title>P{pid}</title><ns>0</ns><id>{pid}</id><revision><id>{pid+8}</id><timestamp>T</timestamp><model>wikitext</model>{header}'.encode())
+                    extra=f'\tmw-export-0.11-single-main-wikitext-v1\t{int(bool(raw))}' if claim else ''
+                    rows.append(f"{len(xml)}\t{len(raw)}\tP{pid}\t\t{pid}\t{pid+8}\tT\t\twikitext\t0\t1\t{int(b'&' in raw)}{extra}\n")
+                    xml.extend(raw+b'</text></revision></page>')
+                dump.write_bytes(xml+b'</mediawiki>'); index.write_text(''.join(reversed(rows)))
+                ok=mode in ('matched','not-claimed','stored-empty')
+                with dump.open('rb') as stream:
+                    if ok:
+                        seen=selected_index_census(index,raw_dump=stream,whole_raw_export=True)
+                        count=int(mode!='not-claimed')
+                        self.assertEqual(seen['raw_revision_sizes_checked'],count)
+                        self.assertEqual(seen['raw_xml_extent_owners'].get('matched_size_declarations',0),count)
+                    else:
+                        with self.assertRaisesRegex(ValueError,'raw XML revision size'):
+                            selected_index_census(index,raw_dump=stream,whole_raw_export=True)
+                report=self.root/mode
+                argv=['verify_wikimedia','--corpus-only','--samples','0','--title','P1','--no-render',
+                      '--dump',str(dump),'--root',str(self.root),'--worker',str(dump),'--report',str(report)]
+                with mock.patch.object(sys,'argv',argv), mock.patch('builtins.print'), \
+                        mock.patch('verify_wikimedia.API') as api, mock.patch('verify_wikimedia.NativeWorker') as worker:
+                    if ok:
+                        api.return_value.call.side_effect=sample_oracle('gvwiktionary','x')
+                        worker.return_value.expand.return_value=('x','')
+                        self.assertEqual(main(),0)
+                    else:
+                        with self.assertRaisesRegex(ValueError,'raw XML revision size'): main()
+                        api.assert_not_called(); worker.assert_not_called()
 
     def test_in_range_revision_size_on_unselected_raw_page_must_match_writer_decode(self):
         from page_index_audit import selected_index_census
