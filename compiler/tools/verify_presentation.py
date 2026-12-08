@@ -1287,6 +1287,7 @@ def run_audit(args, report_files):
                     edition_publication.verify_source_inventory(publication, args.source_inventory_sha256)
                 edition_publication.validate_publication_inventory(
                     args.root, publication, require_count=bound_publication)
+                edition_publication.verify_whole_page_coverage(args.root, publication)
                 require_reader_member_paths(publication['publication_files'])
             binary_before = dictionary_snapshot(args.binary)
             def unchanged():

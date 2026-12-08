@@ -52,6 +52,47 @@ class PublicationSourceInventoryTests(unittest.TestCase):
                     self.assertNotIn('source_inventory_sha256', result)
 
 
+class PublicationPageCoverageTests(unittest.TestCase):
+    def test_whole_edition_audit_refuses_rehashed_partial_coverage_before_reader(self):
+        identity = dict(device_major=1, device_minor=0, inode=2, size=1234, mtime_ns=1234567890123456789)
+        full = dict(version=1, start_page=0, requested_limit=None, index_byte_offset=0, pages_seen=500,
+                    expected_input_pages=500, page_index_rows=500, page_index_identity=identity)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'edition'
+            root.mkdir()
+            page_report = root / 'page-coverage.json'
+            complete = root / 'complete.json'
+            result = Path(tmp) / 'audit.json'
+            def seal(record, **changes):
+                page_report.write_text(json.dumps(record))
+                entry = dict(size=page_report.stat().st_size, sha256=audit.file_sha256(page_report))
+                manifest = dict(edition='gvwiktionary', date='20261001', status='empty', blobs=0, input_pages=500,
+                                page_coverage_report=page_report.name, publication_files={page_report.name:entry})
+                manifest.update(changes)
+                complete.write_text(json.dumps(manifest))
+                return manifest
+
+            audit.edition_publication.verify_whole_page_coverage(root, seal(full))
+            for record, changes, error in [
+                    (dict(full, start_page=430, requested_limit=10, pages_seen=10), {}, 'Page selection mismatch'),
+                    (dict(full, pages_seen=499), {}, 'Incomplete page coverage'),
+                    (dict(full, expected_input_pages=501), {}, 'Unverified total page coverage'),
+                    (dict(full, page_index_rows=501), {}, 'Inconsistent index page total'),
+                    (full, dict(input_pages=True), 'no matching whole-edition'),
+                    (full, dict(page_coverage_report='other.json'), 'no matching whole-edition'),
+                    (full, dict(publication_files={}), 'no matching whole-edition')]:
+                with self.subTest(error=error):
+                    seal(record, **changes)
+                    args = ['audit','--root',str(root),'--binary',str(Path(tmp) / 'unused-reader'),
+                            '--report',str(result),'--publication-sha256',audit.file_sha256(complete)]
+                    with mock.patch('sys.argv', args), mock.patch.object(audit, 'cli_query') as query:
+                        self.assertEqual(audit.main(), 2)
+                        query.assert_not_called()
+                    report = json.loads(result.read_bytes())
+                    self.assertFalse(report['scan_complete'])
+                    self.assertIn(error, report['error'])
+
+
 class PagedCatalogTests(unittest.TestCase):
     def test_joins_empty_exact_and_partial_pages(self):
         owners = [('Afrikaans', 'af', 'language'), ('Translingual', 'mul', 'translingual'),

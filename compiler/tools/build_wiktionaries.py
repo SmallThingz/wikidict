@@ -732,7 +732,7 @@ from compress_blobs import SHARD_BATCH_BYTES, SHARD_BATCH_FILES, compress, compr
 from build_disk_limits import FEATURE_MEMBER_KINDS, BUILD_DISK_RESERVE_BYTES, XZ_LIST_BATCH, require_merge_disk_space, compressed_blob_sizes
 from build_artifact_root import configure_artifact_root, artifact_path, remove_artifact_tree, unlink_artifact, execution_paths, refuse_execution_destinations, PRODUCER_SOURCE_FILES, PRODUCER_SOURCE_DIRECTORIES, producer_source_inputs, producer_source_path, producer_relative_path, source_inventory_key
 from download_wiktionaries import digest, language_registry_snapshot, validate_item, write_language_registry, select_manifest_files, derived_registry_paths, load_input_manifest
-from edition_publication import check_language_members, language_headings
+from edition_publication import MAX_PAGE_COVERAGE_BYTES, check_language_members, language_headings, validate_page_coverage_record
 import reviewed_nonlexical as nonlexical
 
 PROJECT = _PYTHON_TOOLING.source_root if _PYTHON_TOOLING is not None else _script_source_root()
@@ -775,7 +775,6 @@ MAX_PIPELINE_WORKERS = 4
 MAX_PAGE_EXPANSION_WORKERS = 8
 MAX_EXPANSION_TIMEOUT_MS = 3_600_000
 MAX_PAGE_INDEX_LINE_BYTES = 1024 * 1024
-MAX_PAGE_COVERAGE_BYTES = 64 * 1024
 MEMORY_PER_BUILD_WORKER = 1536 * 1024 * 1024
 CPU_UTILIZATION_TARGET = 0.75
 RESOURCE_ADMISSION_WAIT_SECONDS = 10 * 60
@@ -4441,38 +4440,6 @@ def validate_page_coverage(root, start=0, limit=None, expected=None, offset=0, s
         raise ValueError(f'Missing or invalid page coverage: {root}') from error
     return validate_page_coverage_record(record, root, start=start, limit=limit, expected=expected,
                                          offset=offset, source_pages=source_pages, require_total=require_total)
-
-
-def validate_page_coverage_record(record, root, *, start=0, limit=None, expected=None, offset=0,
-                                  source_pages=None, require_total=False):
-    if not isinstance(record,dict) or type(record.get('version')) is not int or record['version']!=1:
-        raise ValueError(f'Invalid page coverage version: {root}')
-    required={'version','start_page','requested_limit','pages_seen','index_byte_offset','page_index_identity'}
-    if not required.issubset(record):
-        raise ValueError(f'Missing required page coverage fields: {root}')
-    for key in ('start_page','pages_seen','index_byte_offset'):
-        if type(record.get(key)) is not int or record[key]<0:
-            raise ValueError(f'Invalid page coverage {key}: {root}')
-    identity=record.get('page_index_identity')
-    if not isinstance(identity,dict) or any(type(identity.get(k)) is not int for k in ('device_major','device_minor','inode','size','mtime_ns')):
-        raise ValueError(f'Invalid page index identity: {root}')
-    requested=record.get('requested_limit')
-    if requested is not None and (type(requested) is not int or requested<0):
-        raise ValueError(f'Invalid requested page limit: {root}')
-    if record['start_page']!=start or requested!=limit or record['index_byte_offset']!=offset:
-        raise ValueError(f'Page selection mismatch: {root}')
-    count=limit if limit is not None else (expected['rows'] if expected is not None else source_pages)
-    if count is not None and record['pages_seen']!=count:
-        raise ValueError(f'Incomplete page coverage: {root}')
-    if expected is not None and identity!=expected['identity']:
-        raise ValueError(f'Page index identity mismatch: {root}')
-    if require_total:
-        total=record.get('expected_input_pages')
-        if type(total) is not int or total<0 or record['pages_seen']!=total:
-            raise ValueError(f'Unverified total page coverage: {root}')
-        if 'page_index_rows' in record and (type(record['page_index_rows']) is not int or record['page_index_rows']!=total):
-            raise ValueError(f'Inconsistent index page total: {root}')
-    return record
 
 
 def require_index_identity(path, expected):

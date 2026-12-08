@@ -64,7 +64,7 @@ function publicationInventory(bytes, edition, status, sha, sourceHash) {
   }
   assert.equal(manifest.blobs, members.length, 'Publication blob count differs');
   assert.equal(status, members.length ? 'built' : 'empty', 'Publication blob count contradicts status');
-  return {files, members};
+  return {manifest, files, members};
 }
 
 export function publicationMembers(bytes, edition, status, sha) {
@@ -173,7 +173,14 @@ export async function openPublicationIndex(root, name, expected) {
 export async function verifyPublicationMetadata(root, edition, status, sha, sourceHash) {
   await requireAbsent(path.join(root, '.incomplete'), 'Unfinished publication');
   const bytes = await readPublicationManifest(root);
-  const {files, members} = publicationInventory(bytes, edition, status, sha, sourceHash);
+  const {manifest, files, members} = publicationInventory(bytes, edition, status, sha, sourceHash);
+  const pageReport = 'page-coverage.json';
+  const claimsPageCount = Object.hasOwn(manifest, 'input_pages') || Object.hasOwn(manifest, 'page_coverage_report');
+  if (claimsPageCount) {
+    assert.ok(Number.isSafeInteger(manifest.input_pages) && manifest.input_pages >= 0 && Object.hasOwn(files, pageReport) &&
+      (!Object.hasOwn(manifest, 'page_coverage_report') || manifest.page_coverage_report === pageReport),
+      'Publication has no matching whole-edition page coverage');
+  }
   const names = await checkReaderDirectory(root, '', files, status);
   if (names.includes('languages')) {
     const directory = path.join(root, 'languages');
@@ -185,8 +192,11 @@ export async function verifyPublicationMetadata(root, edition, status, sha, sour
   for (const name of declared) {
     const filename = path.join(root, name);
     const catalog = name === 'languages.tsv' && status === 'built';
-    const bytes = await verifyPublishedFile(filename, files[name], 'Publication metadata differs', catalog);
+    const coverage = name === pageReport && claimsPageCount;
+    const limit = catalog ? 16 * 1024 * 1024 : coverage ? 64 * 1024 : 0;
+    const bytes = await verifyPublishedFile(filename, files[name], 'Publication metadata differs', limit);
     if (catalog) checkLanguageMembers(bytes, members);
+    if (coverage) checkWholePageCoverage(JSON.parse(bytes), manifest.input_pages);
   }
   for (const [name] of members) {
     const parent = path.posix.dirname(name);
@@ -204,26 +214,36 @@ export async function verifyPublicationMetadata(root, edition, status, sha, sour
   return declared;
 }
 
-async function verifyPublishedFile(filename, expected, diagnostic, retainCatalog = false) {
+function checkWholePageCoverage(report, inputPages) {
+  assert.ok(report?.version === 1 && report.start_page === 0 && report.index_byte_offset === 0 &&
+    report.requested_limit === null, 'Invalid whole-edition page selection');
+  assert.ok(report.pages_seen === inputPages && report.expected_input_pages === inputPages &&
+    (!Object.hasOwn(report, 'page_index_rows') || report.page_index_rows === inputPages),
+    'Incomplete whole-edition page coverage');
+  assert.ok(['device_major','device_minor','inode','size','mtime_ns'].every(
+    key => Number.isInteger(report.page_index_identity?.[key])), 'Invalid page index identity');
+}
+
+async function verifyPublishedFile(filename, expected, diagnostic, retainLimit = 0) {
   const file = await open(filename, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
   try {
     const info = await file.stat();
     assert.ok(info.isFile() && info.size === expected?.size, `${diagnostic}: ${filename}`);
-    if (retainCatalog) assert.ok(info.size <= 16 * 1024 * 1024, 'Publication language catalog exceeds Reader limit');
-    const catalog = retainCatalog ? Buffer.allocUnsafe(info.size) : null;
+    if (retainLimit) assert.ok(info.size <= retainLimit, `Publication metadata exceeds size limit: ${filename}`);
+    const bytes = retainLimit ? Buffer.allocUnsafe(info.size) : null;
     let offset = 0;
     const hash = createHash('sha256');
     for await (const chunk of file.createReadStream()) {
       hash.update(chunk);
-      if (catalog) {
-        assert.ok(offset + chunk.length <= catalog.length, `${diagnostic}: ${filename}`);
-        offset += chunk.copy(catalog, offset);
+      if (bytes) {
+        assert.ok(offset + chunk.length <= bytes.length, `${diagnostic}: ${filename}`);
+        offset += chunk.copy(bytes, offset);
       }
     }
     assert.equal(hash.digest('hex'), expected.sha256, `${diagnostic}: ${filename}`);
-    if (catalog) {
-      assert.equal(offset, catalog.length, `${diagnostic}: ${filename}`);
-      return catalog;
+    if (bytes) {
+      assert.equal(offset, bytes.length, `${diagnostic}: ${filename}`);
+      return bytes;
     }
   } finally {
     await file.close();

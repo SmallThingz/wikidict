@@ -647,6 +647,10 @@ the edition and date. With this column, the Web audit compares native counts
 only when the native summary records the same source digest. The four-column
 TSV remains supported.
 
+When a publication declares an input page count, both auditors check its
+authenticated page coverage report. The scan must start at page zero with
+no page limit and account for the declared total.
+
 In the Reader checks TSV, `scan_summary` gives the summary path relative to the
 TSV and `scan_summary_sha256` gives its SHA-256. The Web audit compares counts
 only when the native scan completed against the selected generation and every

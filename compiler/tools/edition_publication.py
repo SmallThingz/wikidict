@@ -6,6 +6,41 @@ import re
 import stat
 
 
+MAX_PAGE_COVERAGE_BYTES = 64 * 1024
+
+
+def validate_page_coverage_record(record, root, *, start=0, limit=None, expected=None, offset=0,
+                                  source_pages=None, require_total=False):
+    if not isinstance(record,dict) or type(record.get('version')) is not int or record['version']!=1:
+        raise ValueError(f'Invalid page coverage version: {root}')
+    required={'version','start_page','requested_limit','pages_seen','index_byte_offset','page_index_identity'}
+    if not required.issubset(record):
+        raise ValueError(f'Missing required page coverage fields: {root}')
+    for key in ('start_page','pages_seen','index_byte_offset'):
+        if type(record.get(key)) is not int or record[key]<0:
+            raise ValueError(f'Invalid page coverage {key}: {root}')
+    identity=record.get('page_index_identity')
+    if not isinstance(identity,dict) or any(type(identity.get(k)) is not int for k in ('device_major','device_minor','inode','size','mtime_ns')):
+        raise ValueError(f'Invalid page index identity: {root}')
+    requested=record.get('requested_limit')
+    if requested is not None and (type(requested) is not int or requested<0):
+        raise ValueError(f'Invalid requested page limit: {root}')
+    if record['start_page']!=start or requested!=limit or record['index_byte_offset']!=offset:
+        raise ValueError(f'Page selection mismatch: {root}')
+    count=limit if limit is not None else (expected['rows'] if expected is not None else source_pages)
+    if count is not None and record['pages_seen']!=count:
+        raise ValueError(f'Incomplete page coverage: {root}')
+    if expected is not None and identity!=expected['identity']:
+        raise ValueError(f'Page index identity mismatch: {root}')
+    if require_total:
+        total=record.get('expected_input_pages')
+        if type(total) is not int or total<0 or record['pages_seen']!=total:
+            raise ValueError(f'Unverified total page coverage: {root}')
+        if 'page_index_rows' in record and (type(record['page_index_rows']) is not int or record['page_index_rows']!=total):
+            raise ValueError(f'Inconsistent index page total: {root}')
+    return record
+
+
 def verify_source_inventory(manifest, expected):
     inputs = manifest.get('build_inputs') if isinstance(manifest, dict) else None
     rows = inputs.get('files') if isinstance(inputs, dict) else None
@@ -22,6 +57,26 @@ def verify_source_inventory(manifest, expected):
     encoded = json.dumps(sorted(rows), separators=(',', ':')).encode('ascii')
     if hashlib.sha256(encoded).hexdigest() != expected:
         raise ValueError('Publication source inventory differs from discovery')
+
+
+def verify_whole_page_coverage(root, manifest):
+    if 'input_pages' not in manifest and 'page_coverage_report' not in manifest:
+        return  # Older output inventories can identify members without a source-page claim.
+    name = 'page-coverage.json'
+    total = manifest.get('input_pages')
+    entry = manifest['publication_files'].get(name)
+    if (manifest.get('page_coverage_report', name) != name or type(total) is not int
+            or total < 0 or not isinstance(entry, dict)):
+        raise ValueError('Publication has no matching whole-edition page coverage')
+    with os.fdopen(os.open(root / name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_PAGE_COVERAGE_BYTES:
+            raise ValueError('Invalid publication page coverage size or file type')
+        data = stream.read(info.st_size + 1)
+    if (len(data) != info.st_size or type(entry.get('size')) is not int or entry['size'] != len(data)
+            or hashlib.sha256(data).hexdigest() != entry.get('sha256')):
+        raise ValueError('Page coverage differs from publication inventory')
+    validate_page_coverage_record(json.loads(data), root, source_pages=total, require_total=True)
 
 
 def _alternate(name):
