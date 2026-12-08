@@ -12,6 +12,7 @@ import codecs
 import errno
 import fcntl
 import gzip
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -209,6 +210,13 @@ class ReaderPty:
 
     def query(self) -> str:
         return normalized(self.screen.display[3][12:].rstrip())
+
+    def focused_query(self, expected: str, column: int, after_frame: int) -> bool:
+        capture = latest_query_projection(self.raw, after_frame)
+        return (capture is not None and capture[1:] == (expected, column)
+                and self.page_is("search") and "Searching..." not in self.text()
+                and not self.screen.cursor.hidden
+                and (self.screen.cursor.y, self.screen.cursor.x) == (3, column - 1))
 
     def page_is(self, page: str, selected: int | None = None,
                 count: int | None = None) -> bool:
@@ -592,18 +600,11 @@ def exercise_escaped_query_editing(reader: ReaderPty) -> None:
     accent = "\u0301"
     last_watermark = -1
 
-    def query_is(expected: str, column: int, after_frame: int) -> bool:
-        captured = latest_query_projection(reader.raw, after_frame)
-        return (captured is not None and captured[1:] == (expected, column)
-                and reader.page_is("search") and "Searching..." not in reader.text()
-                and not reader.screen.cursor.hidden
-                and (reader.screen.cursor.y, reader.screen.cursor.x) == (3, column - 1))
-
     def action(keys: bytes | str, expected: str, column: int, label: str,
                all_results: bool = False) -> None:
         nonlocal last_watermark
         last_watermark = reader.send(keys)
-        reader.wait(lambda: query_is(expected, column, last_watermark)
+        reader.wait(lambda: reader.focused_query(expected, column, last_watermark)
                     and (not all_results or reader.page_is("search", 1, len(TITLES))),
                     label, after=last_watermark)
 
@@ -629,7 +630,7 @@ def exercise_escaped_query_editing(reader: ReaderPty) -> None:
     for width, count, visible_count, caret in ((80, 12, 10, 74), (40, 4, 3, 32)):
         if width != reader.width:
             before = reader.resize(width)
-            reader.wait(lambda: query_is("", 13, before)
+            reader.wait(lambda: reader.focused_query("", 13, before)
                         and reader.page_is("search", 1, len(TITLES)),
                         f"empty query survives escaped-query resize to {width}", after=before)
         query = "a" + control + "b"
@@ -656,7 +657,7 @@ def exercise_escaped_query_editing(reader: ReaderPty) -> None:
         snapshot(f"escaped-query-combining-backspace-{width}", "", 13, "")
     if reader.width != initial_width:
         before = reader.resize(initial_width)
-        reader.wait(lambda: query_is("", 13, before) and reader.page_is("search", 1, len(TITLES)),
+        reader.wait(lambda: reader.focused_query("", 13, before) and reader.page_is("search", 1, len(TITLES)),
                     "restore initial width after escaped-query editing", after=before)
 
     draft = "x👩\u200d"
@@ -749,7 +750,38 @@ def exercise_swatch(reader: ReaderPty, initial_width: int) -> None:
     reader.snapshot("anchored-parent-narrow")
     reader.action("[[", lambda: parent_selected("Personal"), "narrow previous navigation skips neither parent nor child")
     reader.snapshot("anchored-parent-personal")
-    reader.finish(b"q")
+    check_back_and_paste(reader)
+
+
+def exercise_focus_return(reader: ReaderPty) -> None:
+    reader.wait(lambda: reader.page_is("search") and not reader.screen.cursor.hidden,
+                "reader opens Search in the marked English fixture")
+    reader.search("CAT", 2, "catfish")
+    reader.action(ENTER, lambda: reader.page_is("search", 1, 2) and reader.entry_focused(),
+                  "open the first result from Search")
+    check_back_and_paste(reader)
+
+
+def check_back_and_paste(reader: ReaderPty) -> None:
+    # At 40 columns the results list and the focused article occupy the same
+    # space. Check the selected row as well as the route on each return.
+    def matches_at(position: int, title: str) -> bool:
+        return (reader.page_is("search", position, 2) and reader.query() == "CAT"
+                and reader.screen.cursor.hidden and reader.screen.display[5].strip() == "MATCHES  2"
+                and reader.screen.display[5 + position].strip() == title)
+
+    reader.action(ESCAPE, lambda: matches_at(1, "cat"), "Back returns to the selected cat result")
+    reader.action(DOWN, lambda: matches_at(2, "catfish"), "select the second result before reading")
+    reader.action(ENTER, lambda: reader.page_is("search", 2, 2) and reader.entry_focused()
+                  and "catfish" in reader.text(), "open the selected catfish article")
+    reader.action(ESCAPE, lambda: matches_at(2, "catfish"), "Back preserves the second result and query")
+    before = reader.send(b"\x1b[200~q/\x1b[201~")
+
+    reader.wait(lambda: reader.focused_query("CATq/", 18, before) and reader.page_is("search", 0, 0)
+                and "No matching words." in reader.text(),
+                "paste after Back edits CAT at the retained caret", after=before)
+    reader.snapshot("back-paste-search")
+    reader.finish(b"\x03")
 
 
 def exercise_abbreviations(reader: ReaderPty) -> None:
@@ -885,9 +917,10 @@ def copy_fixture(source: Path, destination: Path) -> None:
     require((destination / ".reader-fixture").is_file(), "Copied fixture marker missing")
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--binary-sha256", help="Require the selected launcher file to match this SHA-256 before validation")
     parser.add_argument("--root", "--fixture-root", dest="fixture_root", type=Path, required=True)
     parser.add_argument("--report", "--report-dir", dest="report_dir", type=Path,
                         help="Parent directory for a new, uniquely named report folder")
@@ -899,14 +932,25 @@ def main() -> int:
     parser.add_argument("--study-only", action="store_true", help="Run only marked missing-meaning and ordinary graded study CLI/PTY controls")
     parser.add_argument("--study-width", type=int, choices=(40, 80, 120),
                         help="Run one initial width with --study-only (default: all three)")
-    args = parser.parse_args()
+    parser.add_argument("--focus-only", action="store_true", help="Run only Search, Reading, Back and bracketed paste at 40 columns")
+    args = parser.parse_args(argv)
+    require(not args.focus_only or not (args.swatch_only or args.study_only or args.abbreviation_only or args.abbreviation_root),
+            "--focus-only requires the ordinary marked fixture and cannot combine with other selections")
     require(args.study_width is None or args.study_only, "--study-width requires --study-only")
     require(not args.study_only or (not args.swatch_only and not args.abbreviation_only and args.abbreviation_root is None), "--study-only cannot combine with other selections")
     require(not args.swatch_only or (not args.abbreviation_only and args.abbreviation_root is None), "--swatch-only cannot combine with abbreviation selection")
     require(not args.abbreviation_only or args.abbreviation_root is not None, "--abbreviation-only requires --abbreviation-root")
     require(0.2 <= args.timeout <= 15, "Timeout must be between 0.2 and 15 seconds")
-    binary, source = args.binary.resolve(strict=True), args.fixture_root.resolve(strict=True)
+    binary = args.binary.resolve(strict=True)
     require(binary.is_file() and os.access(binary, os.X_OK), "--binary is not executable")
+    digest = hashlib.sha256()
+    with binary.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    binary_digest = digest.hexdigest()
+    if args.binary_sha256 is not None:
+        require(binary_digest == args.binary_sha256.lower(), "Selected Reader executable SHA-256 differs")
+    source = args.fixture_root.resolve(strict=True)
     require((source / ".reader-fixture").is_file(), "Refusing an unmarked fixture root")
     require((source / "languages.tsv").is_file(), "Fixture languages.tsv is missing")
     require(any((source / "languages").glob("*.wikblb")), "Fixture contains no language blobs")
@@ -920,15 +964,24 @@ def main() -> int:
             "Report directory must be outside the original fixture")
     parent.mkdir(parents=True, exist_ok=True)
     report_dir = Path(tempfile.mkdtemp(prefix="reader-ux-", dir=parent))
-    report = {"binary": str(binary), "fixture": str(source),
+    report = {"binary": str(binary), "binary_sha256_before_launch": binary_digest, "fixture": str(source),
               "report_dir": str(report_dir), "status": "passed", "cases": []}
-    report["historical_cases_executed"] = not (args.abbreviation_only or args.swatch_only or args.study_only)
+    if args.binary_sha256 is not None:
+        report["expected_binary_sha256"] = args.binary_sha256.lower()
+    report["historical_cases_executed"] = not (args.abbreviation_only or args.swatch_only or args.study_only or args.focus_only)
+    report["focus_only"] = args.focus_only
     report["swatch_only"] = args.swatch_only
     report["study_only"] = args.study_only
     started = time.monotonic()
     budget_end = started + 110
-    study_widths = (args.study_width,) if args.study_width is not None else (40, 80, 120)
-    for width in (() if args.abbreviation_only else (80,) if args.swatch_only else study_widths):
+    widths = (args.study_width,) if args.study_width is not None else (40, 80, 120)
+    if args.focus_only:
+        widths = (40,)
+    elif args.swatch_only:
+        widths = (80,)
+    elif args.abbreviation_only:
+        widths = ()
+    for width in widths:
         case = {"width": width, "status": "passed", "checks": [], "snapshots": []}
         reader = None
         case_started = time.monotonic()
@@ -940,9 +993,16 @@ def main() -> int:
                 copy_fixture(source, root)
                 reader = ReaderPty(binary, root, width, 32, report_dir / f"width-{width}",
                                    args.timeout, budget_end, pyte, force_color=args.swatch_only)
-                if args.swatch_only:
+                if args.swatch_only or args.focus_only:
                     case["launch"] = reader.launch
-                (exercise_unscored_study if args.study_only else exercise_swatch if args.swatch_only else exercise)(reader, width)
+                if args.focus_only:
+                    exercise_focus_return(reader)
+                elif args.swatch_only:
+                    exercise_swatch(reader, width)
+                elif args.study_only:
+                    exercise_unscored_study(reader, width)
+                else:
+                    exercise(reader, width)
             except Exception as error:
                 case.update(status="failed", error=f"{type(error).__name__}: {error}")
                 report["status"] = "failed"

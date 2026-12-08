@@ -214,17 +214,25 @@ pub const Input = struct {
     utf8_len: usize = 0,
     utf8_need: usize = 0,
     paste: bool = false,
+    const paste_start = "\x1b[200~";
     const paste_end = "\x1b[201~";
     pub fn flushEscape(self: *Input) ?Event {
         if (self.escape_len == 0) return null;
-        if (self.paste and std.mem.startsWith(u8, paste_end, self.escape[0..self.escape_len])) return null;
+        const sequence = self.escape[0..self.escape_len];
+        const back = !self.paste and sequence.len == 1;
+        if (!back and std.mem.startsWith(u8, if (self.paste) paste_end else paste_start, sequence)) return null;
         self.escape_len = 0;
-        return if (self.paste) null else .{ .key = .escape };
+        return if (back) .{ .key = .escape } else null;
     }
     pub fn feed(self: *Input, byte: u8) ?Event {
-        // The paste terminator starts a fresh escape sequence, even when the
-        // final byte of the clipboard was itself an ESC.
-        if (self.paste and byte == 0x1b) self.escape_len = 0;
+        if (byte == 0x1b) {
+            // A second ESC can start a paste immediately after a real Back.
+            const back = !self.paste and self.escape_len == 1;
+            self.utf8_len = 0;
+            self.escape[0] = byte;
+            self.escape_len = 1;
+            return if (back) .{ .key = .escape } else null;
+        }
         if (self.escape_len != 0) {
             if (self.escape_len == self.escape.len) {
                 self.escape_len = 0;
@@ -236,7 +244,7 @@ pub const Input = struct {
             if (self.escape_len > 2 and byte >= 0x30 and byte <= 0x3f) return null;
             const sequence = self.escape[0..self.escape_len];
             self.escape_len = 0;
-            if (std.mem.eql(u8, sequence, "\x1b[200~")) {
+            if (std.mem.eql(u8, sequence, paste_start)) {
                 self.paste = true;
                 return null;
             }
@@ -258,12 +266,6 @@ pub const Input = struct {
             }
             const mappings = .{ .{ "\x1b[5~", Key.page_up }, .{ "\x1b[6~", Key.page_down }, .{ "\x1b[1~", Key.home }, .{ "\x1b[4~", Key.end }, .{ "\x1b[3~", Key.delete } };
             inline for (mappings) |mapping| if (std.mem.eql(u8, sequence, mapping[0])) return .{ .key = mapping[1] };
-            return null;
-        }
-        if (byte == 0x1b) {
-            self.utf8_len = 0;
-            self.escape[0] = byte;
-            self.escape_len = 1;
             return null;
         }
         if (byte < 32 or byte == 127) {
@@ -299,6 +301,28 @@ pub fn size() Size {
     if (L.errno(L.ioctl(1, L.T.IOCGWINSZ, @intFromPtr(&ws))) != .SUCCESS or ws.row == 0 or ws.col == 0) return .{};
     return .{ .rows = @min(ws.row, 200), .cols = @min(ws.col, 512) };
 }
+pub fn writeSafeText(w: *std.Io.Writer, text: []const u8) !void {
+    var pos: usize = 0;
+    while (pos < text.len) {
+        const n: usize = std.unicode.utf8ByteSequenceLength(text[pos]) catch 1;
+        if (n > text.len - pos) {
+            try w.writeAll("�");
+            pos += 1;
+            continue;
+        }
+        const cp = std.unicode.utf8Decode(text[pos..][0..n]) catch {
+            try w.writeAll("�");
+            pos += 1;
+            continue;
+        };
+        if (cp == '\n' or cp == '\t') try w.writeByte(@intCast(cp)) else if (cp < 32 or (cp >= 0x7f and cp <= 0x9f) or cp == 0x061c or cp == 0x200e or cp == 0x200f or cp == 0x2028 or cp == 0x2029 or (cp >= 0x202a and cp <= 0x202e) or (cp >= 0x2066 and cp <= 0x206f))
+            try w.print("\\u{{{x}}}", .{cp})
+        else
+            try w.writeAll(text[pos..][0..n]);
+        pos += n;
+    }
+}
+
 pub fn writeAll(bytes: []const u8) !void {
     var pos: usize = 0;
     while (pos < bytes.len) {
