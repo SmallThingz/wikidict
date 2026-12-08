@@ -3163,3 +3163,76 @@ test('offline Reader image links identify their actual destinations separately f
     assert.equal(link.name.value,'File:Serbia in Europe.svg');
   } finally {await session.detach();}
 });
+
+test('Norwegian noun and verb grids keep their own Grammatikk section and cell spans', async t => {
+  const qz = await readFile(new URL('../tests/fixtures/no-bibringe-reader.qz',import.meta.url));
+  const bytes = inflateSync(qz.subarray(4));
+  assert.equal(bytes.length,qz.readUInt32BE(0));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),'6a2fa0ab990831638b1129cadbc068741295688fd147ac68d78b75e438d1d2ba');
+  const [entry] = JSON.parse(bytes).entries;
+  const raw = await readFile(new URL('../../compiler/tools/testdata/no-bibringe/page.raw.wikitext',import.meta.url));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'a7a8b45f820644fac327e4dbdcd3cdb98322a57023c2235012792f9910856a06');
+  assert.ok(raw.includes('====Grammatikk====\n{{no-sub-m1e|bibring}}'));
+  assert.ok(raw.includes('====Grammatikk====\n{{Verb-topp|reg=blandingsform}}'));
+  const page = await readerPage(t);
+  await page.evaluate(async () => {
+    window.Product = Object.assign({},...await Promise.all([import('/check-edition-text.js'),
+      import('/renderer.js'),import('/media.js'),import('/check-edition-link-name.js')]));
+  });
+  const batch = async () => {
+    const [result] = await page.evaluate(inspectBatch,{edition:'nowiktionary',entries:[entry]});
+    assert.ifError(result.error);
+    return result.problems;
+  };
+  for (const width of [390,900]) {
+    await page.setViewportSize({width,height:780});
+    assert.equal((await batch()).tableGridMismatches,undefined);
+    const noun = page.locator('#Grammatikk table'), verb = page.locator('#Grammatikk_2 table');
+    assert.equal(await noun.count(),1);
+    assert.equal(await verb.count(),1);
+    for (const [table,span,cell] of [[noun,5,'bibringane'],[verb,8,'bibragte']]) {
+      const grid = await table.evaluate(el => {
+        const heading = el.rows[0].cells[0], box = heading.getBoundingClientRect();
+        const next = Array.from(el.rows[1].cells,c=>c.getBoundingClientRect());
+        return [el.rows.length,heading.colSpan,box.width,box.left-next[0].left,box.right-next.at(-1).right];
+      });
+      assert.equal(grid[0],span===5 ? 6 : 4);
+      assert.equal(grid[1],span);
+      assert.ok(grid[2]>0 && Math.abs(grid[3])<=1 && Math.abs(grid[4])<=1,JSON.stringify(grid));
+      assert.ok(await table.getByRole('cell',{name:cell,exact:true}).isVisible());
+    }
+  }
+  // The original marks the two otherwise similar forms as different authored rows.
+  const verb = page.locator('#Grammatikk_2 table');
+  for (const [form,norm] of [['bibrakte','(bokmål)'],['bibragte','(riksmål)']]) {
+    const row = verb.getByRole('row').filter({has:page.getByRole('cell',{name:norm,exact:true})});
+    const action = row.getByRole('link',{name:form,exact:true});
+    await action.focus();
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await page.evaluate(()=>window.auditActions.at(-1)),[form+'#Norsk']);
+  }
+
+  // Damage the real mounted projection, leaving the dictionary and every visible word intact.
+  await page.evaluate(() => {
+    const render = Product.renderEntry;
+    Product.renderEntry = (...args) => {
+      const article = render(...args);
+      const noun = article.querySelector('#Grammatikk table'), verb = article.querySelector('#Grammatikk_2 table');
+      if (window.fault === 'owner') {
+        const a = noun.parentNode, b = verb.parentNode; a.append(verb); b.append(noun);
+      } else if (window.fault === 'span') noun.rows[1].cells[2].rowSpan=1;
+      else if (window.fault === 'target') {
+        const a = verb.rows[2].cells[2].querySelector('a'), b = verb.rows[3].cells[2].querySelector('a');
+        a.href=b.href; // Replaces only the displayed link's destination, not its visible spelling.
+      }
+      return article;
+    };
+  });
+  for (const [fault,sections] of [['owner',['Grammatikk','Grammatikk_2']],['span',['Grammatikk']],['target',['Grammatikk_2']]]) {
+    await page.evaluate(fault=>{window.fault=fault;},fault);
+    const problems = await batch();
+    assert.equal(problems.missingTextCandidates,undefined);
+    assert.equal(problems.tableGridMismatches,sections.length,fault);
+    assert.deepEqual(problems.tableGridExamples.map(e=>e.section),sections);
+  }
+});
