@@ -218,10 +218,15 @@ function checkSenseLinks(section, links, body, problems) {
     if (href?.startsWith('#')) {
       try { target = decodeURIComponent(href.slice(1)); } catch (error) { if (!(error instanceof URIError)) throw error; }
     }
-    if (span && a && target === span.target && normalizeVisibleText(a.innerText) === normalizeVisibleText(span.text)) continue;
+    // A correctly painted word and href can still be withheld from ordinary
+    // keyboard or accessibility navigation. Inspect the mounted link without
+    // moving focus during a whole-edition scan.
+    const barrier = a?.closest('[inert],[aria-hidden="true" i]');
+    const access = barrier ? (barrier.hasAttribute('inert') ? 'inert' : 'aria-hidden') : a?.tabIndex < 0 ? 'tabindex' : null;
+    if (!access && span && a && target === span.target && normalizeVisibleText(a.innerText) === normalizeVisibleText(span.text)) continue;
     problems.sectionLinkMismatches = (problems.sectionLinkMismatches ?? 0) + 1;
     if (problems.sectionLinkMismatches <= 4) (problems.sectionLinkExamples ??= []).push({
-      section, ordinal:i+1, expectedTarget:span?.target.slice(0,120) ?? null, visibleHref:href?.slice(0,160) ?? null
+      section, ordinal:i+1, expectedTarget:span?.target.slice(0,120) ?? null, visibleHref:href?.slice(0,160) ?? null, ...(access ? {access} : {})
     });
     break; // one defect per drawn meaning, not one per shifted anchor
   }
