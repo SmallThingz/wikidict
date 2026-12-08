@@ -335,6 +335,42 @@ class CorpusPublicationTest(unittest.TestCase):
                         self.assertTrue((args.output/'supplemental.wikblb').is_file())
                         self.assertEqual(run_log,['builder','verifier'])
 
+    def test_compressed_source_members_cannot_overlap_skip_or_leave_a_footer_unaccounted(self):
+        # Genuine v3 Italian selected row, including stream 144, and the
+        # same ordinal layout under v2. Table bytes and dump are controlled.
+        # Stop before any codec runs; no dictionary/manifest is manufactured.
+        row=(Path(__file__).with_name('testdata')/'it-wo275/index-row.tsv').read_bytes()
+        self.assertEqual(hashlib.sha256(row).hexdigest(),'484c2265634ce38e5d74ccff9bc233701f2980b0d8ba00f38cb3074d94394bdc')
+        selected=int(row.split(b'\t',1)[0])
+        self.assertEqual(selected,144)
+        class ReachedWriter(Exception): pass
+        for fmt in (b'v2\tmultistream-bz2',b'v3\tmultistream-zstd'):
+            for mode in ('duplicate','overlap','gap','reversed','short-footer','valid'):
+                with self.subTest(fmt=fmt,mode=mode), tempfile.TemporaryDirectory() as td:
+                    root=Path(td); dump=root/'dump'; count=selected+2  # footer has no page rows
+                    spans=[(7+4*i,4) for i in range(count)]
+                    if mode=='duplicate': spans[selected]=spans[selected-1]
+                    if mode=='overlap': spans[selected]=(spans[selected][0]-1,5)
+                    if mode=='gap': spans[selected]=(spans[selected][0]+1,3)
+                    if mode=='reversed': spans[1],spans[2]=spans[2],spans[1]
+                    if mode=='short-footer': spans[-1]=(spans[-1][0],3)
+                    dump.write_bytes(bytes(7+4*count))
+                    (root/'dump-streams.tsv').write_text('# dict-dump-streams-v1\n'+''.join(
+                        f'{i}\t{start}\t{length}\n' for i,(start,length) in enumerate(spans)))
+                    (root/'page-index.tsv').write_bytes(b'# dict-page-index-'+fmt+b'\n'+row+b'\n')
+                    args=argparse.Namespace(builder='writer',verifier='verifier',expander_root=root,dump=dump,
+                                            output=root/'edition',report=root/'report',workers=1)
+                    with patch('validate_corpus.subprocess.run',side_effect=ReachedWriter) as writer:
+                        if mode=='valid':
+                            with self.assertRaises(ReachedWriter): validate(args)
+                            writer.assert_called_once()
+                            table=json.loads((args.report/'status.json').read_bytes())['selected_stream_table']
+                            self.assertEqual((table['streams'],table['highest_selected_id']),(count,selected))
+                        else:
+                            with self.assertRaisesRegex(ValueError,'stream table'): validate(args)
+                            writer.assert_not_called()
+                            self.assertFalse(args.output.exists())
+
     def test_streamed_pages_require_their_selected_physical_stream_table_through_verification(self):
         from page_index_audit import selected_index_census
         from validate_corpus import index_identity
