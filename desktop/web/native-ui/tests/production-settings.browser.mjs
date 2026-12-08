@@ -6,6 +6,7 @@ import {join, resolve} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {chromium} from 'playwright';
 import {admitPackages} from './package-inputs.mjs';
+import {searchComposition} from './search-composition.browser-case.mjs';
 import {dockAppearance} from './dock-appearance.browser-case.mjs';
 
 // Exercise already-built packages, without substituting app, bindings, or worker.
@@ -213,6 +214,7 @@ async function exercise(page, cdp, origin, scenario) {
   }
   await page.goto(origin + '/nested/' + scenario.mode + '/index.html');
   await heading('Dictionaries').waitFor();
+  scenario.composedSearch = await searchComposition(page, cdp);
   await show('Settings');
   await selected('Atmosphere', 'system');
   await selected('Practice pool', 'all');
@@ -546,7 +548,7 @@ try {
   browser = await chromium.launch({executablePath, headless: true, args: ['--no-sandbox']});
   const scopedMode = process.env.WIKIDICT_SETTINGS_MODE;
   if (scopedMode) assert.ok(packages[scopedMode], 'Invalid Settings browser mode');
-  let stockDock;
+  let stockDock, stockSearch;
   for (const mode of scopedMode ? [scopedMode] : ['stock', 'native']) {
     run = {mode, requests: [], errors: []};
     // New incognito profile per mode; never use or migrate a real user's storage.
@@ -582,8 +584,13 @@ try {
       await exercise(page, cdp, origin, run);
       if (!scopedMode) {
         const appearance = await dockAppearance(page, cdp);
-        if (mode === 'stock') stockDock = appearance;
-        else assert.deepEqual(appearance, stockDock, 'Navigation dock pixels differ from stock');
+        if (mode === 'stock') {
+          stockDock = appearance;
+          stockSearch = run.composedSearch;
+        } else {
+          assert.deepEqual(appearance, stockDock, 'Navigation dock pixels differ from stock');
+          assert.equal(run.composedSearch, stockSearch, 'Search after IME commit differs from stock');
+        }
       }
       assert.deepEqual(run.errors, []);
       console.log(mode + ' packaged Settings controls, app effects, and durable reload passed');
