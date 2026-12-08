@@ -1090,6 +1090,7 @@ export function editionCoverage(stat, scan, members, mainSources) {
   // span; a literal quotation remains a review candidate, not a proven loss.
   if (scan.nativeScanStatus === 'failed' || stat.categories?.missingHeading > 0 ||
       stat.categories?.decodedScriptErrorFields > 0 || stat.categories?.visibleCompilerDiagnosticCandidates > 0 ||
+      stat.categories?.visiblePropertyInvocationCandidates > 0 ||
       stat.categories?.citationMarkerDestinationCandidates > 0 || stat.categories?.visibleCitationMarkupCandidates > 0 || stat.categories?.emptyVisibleBody > 0 || stat.categories?.missingRepeatedSectionSenses > 0 || stat.categories?.missingSectionSenses > 0 ||
       stat.categories?.sectionSenseOrder > 0 || stat.categories?.surplusSectionSenses > 0 || stat.categories?.sectionLinkMismatches > 0 ||
       stat.categories?.tableGridMismatches > 0 || stat.categories?.senseDetailMismatches > 0)

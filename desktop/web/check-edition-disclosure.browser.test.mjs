@@ -4045,3 +4045,35 @@ test('French and Vietnamese Reader captures fold pronunciation independently of 
     }
   }
 });
+
+test('an unevaluated Hungarian E number cannot qualify an otherwise reviewed edition layout',async t=>{
+  const name='article-exterior.wikblb.xz';
+  const {source,index}=await openPublicationIndex(fileURLToPath(new URL('../../android/app/src/androidTest/assets/hu-klavulansav/',import.meta.url)),
+    name,{size:6664,sha256:'9430388199d6cc1c9ea8a48fba5123aaf5021fc1a3c4482416357b6aa87ac67c'});
+  const m={...index,id:name,name,source};
+  const entry=await readEntry([m],exact(collections([m]),{title:'klavulánsav',context:name}),(owner,row)=>owner.source.read(row.offset,row.length));
+  const page=await readerPage(t);
+  // Isolate this cell's disposition: the absence of a Scribunto error in it
+  // cannot turn its literal parser call into a usable identifier.
+  const counts=[];
+  for(const width of [1000,640]){
+    await page.setViewportSize({width,height:720});
+    const observed=await page.evaluate(async entry=>{
+      const {renderEntry}=await import('/renderer.js'),{entryTextProblems,expandArticleForInspection}=await import('/check-edition-text.js');
+      const main=document.querySelector('main');main.replaceChildren(renderEntry(entry,()=>{},{allowImages:false,allowAudio:false}));
+      expandArticleForInspection(main);
+      const link=Array.from(main.querySelectorAll('th a')).find(a=>a.textContent==='E number');
+      const cell=link.closest('tr').cells[1],text=cell.innerText;
+      return {text,visible:cell.getBoundingClientRect().height>0,issues:entryTextProblems({sections:[]},text,1)};
+    },entry);
+    assert.deepEqual([observed.visible,observed.text],[true,'{{#property:P628}}']);
+    assert.equal(observed.issues.decodedScriptErrorFields,undefined);
+    counts.push(observed.issues.visiblePropertyInvocationCandidates);
+  }
+  assert.deepEqual(counts,[1,1]);
+  const stat={selectedStatus:'built',members:1,completedMembers:1,indexFailures:0,indexed:1,decoded:1,views:[1,1]};
+  const measured=editionCoverage({...stat,categories:{visiblePropertyInvocationCandidates:counts.length}},{},[[name]]);
+  assert.equal(measured.fullLayoutAtBothWidths,true);
+  assert.equal(measured.readerReviewPending,true);
+  assert.equal(editionCoverage({...stat,categories:{}},{},[[name]]).readerReviewPending,undefined);
+});
