@@ -675,6 +675,10 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     assert.ok(validDigest(report.search_keys_sha256),'Invalid native search key fingerprint');
     scan.nativeSearchKeysSha256 = report.search_keys_sha256;
   }
+  if (Object.hasOwn(report,'language_catalog_sha256')) {
+    assert.ok(validDigest(report.language_catalog_sha256),'Invalid native language catalog fingerprint');
+    scan.nativeLanguageCatalogSha256 = report.language_catalog_sha256;
+  }
   if (Object.hasOwn(report,'section_destinations_sha256')) {
     assert.ok(validDigest(report.section_destinations_sha256),'Invalid native section destination fingerprint');
     scan.nativeSectionDestinationsSha256 = report.section_destinations_sha256;
@@ -684,6 +688,13 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     scan.nativeRedirectEdgesSha256 = report.redirect_edges_sha256;
   }
   return scan;
+}
+
+// One row per physical language member, including zero-record members. Never
+// use the count of merged search hits (which also sees shared redirects).
+export function recordLanguageMember(rows, index) {
+  const {kind,language,language_code} = index.metadata;
+  if (kind === 'language') rows.push([language,language_code,index.rows.length]);
 }
 
 const emptyKeys = Buffer.alloc(32);
@@ -908,6 +919,29 @@ export function editionCoverage(stat, scan, members, mainSources) {
         Object.assign(coverage,compareReaderViews(stat.searchKeyIndexes, scan,
           stat.decoded === stat.indexed ? stat.redirectEdges : undefined, stat.decoded === stat.indexed));
       }
+    }
+  }
+  if (scan.nativeComparison === 'matched') {
+    const named = members.filter(([name]) => /^languages\/[0-9a-f]{64}\.wikblb(?:\.xz)?$/.test(name)).length;
+    if (!scan.nativeLanguageCatalogSha256) coverage.nativeLanguageCatalogComparison = 'unreported';
+    else if (coverage.nativeComparison !== 'matched') coverage.nativeLanguageCatalogComparison = coverage.nativeComparison;
+    else {
+      const rows = stat.languageCatalog ?? [];
+      if (rows.length !== named) coverage.nativeLanguageCatalogComparison = 'incomplete-web-index';
+      else {
+        // Match Python's Unicode scalar order rather than JS UTF-16 order.
+        const ordered = [...rows].sort(([a],[b]) => Buffer.compare(Buffer.from(a),Buffer.from(b)));
+        coverage.webLanguageCatalogSha256 = digest(JSON.stringify(ordered));
+        coverage.nativeLanguageCatalogComparison = coverage.webLanguageCatalogSha256 === scan.nativeLanguageCatalogSha256
+          ? 'matched' : 'different';
+      }
+    }
+    // Preserve old diagnostic-only reports, but they cannot qualify a
+    // source-bound edition's named language members for this comparison.
+    if ((scan.nativeLanguageCatalogSha256 || (named && stat.sourceInventorySha256 !== undefined)) &&
+        coverage.nativeLanguageCatalogComparison !== 'matched') {
+      coverage.nativeLanguageCatalogIssue = coverage.nativeLanguageCatalogComparison;
+      coverage.readerReviewPending = true;
     }
   }
   // A current paired intake needs a native scan bound to these same sources.

@@ -12,7 +12,7 @@ import {promisify} from 'node:util';
 import {dictionaryBlob, presentation} from './alias-fixtures.mjs';
 import {RawSource, buildIndex, decode, decodeAlias} from './blob.js';
 import {collections, exact, publicationGroup, readEntry, search} from './library.js';
-import {openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, recordRedirectEdge, extendXmlMainTargets, editionCoverage} from './check-edition-publication.mjs';
+import {recordLanguageMember, openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, recordRedirectEdge, extendXmlMainTargets, editionCoverage} from './check-edition-publication.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const edition = 'testwiktionary';
@@ -728,6 +728,42 @@ test('ordinary section destinations compare a retained native export with the or
   assert.equal(compare(entry,reader,heading,0).nativeSectionDestinationComparison,'incomplete-web-decode');
   assert.equal(compare(entry,await scan({})).nativeSectionDestinationComparison,'unreported');
   await assert.rejects(scan({section_destinations_sha256:'bad'}),/Invalid native section destination/);
+});
+
+test('a whole-edition language catalog comparison distinguishes identical keys under a changed member code', async t=>{
+  const data=await readFile(new URL('../../android/app/src/test/resources/zh-geoyigsimjo-c06.wikblb',import.meta.url));
+  assert.equal(sha(data),'d52e17c8ce2d72029d3eedd6f77ac0d09f665f4906bcd8a2405ecdb6d85f5291');
+  const expected='f2c36930b752ed88c98d2c2d53a6d49ab8b4d81ffb759432b3e983b07f7a6fa3';
+  const dir=await mkdtemp(path.join(tmpdir(),'catalog-code-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const generation=sha('controlled selection'), sourceHash=sha('controlled source');
+  async function scan(extra){
+    const raw=JSON.stringify({status:'passed',records:1,scan_complete:true,publication_manifest_sha256:generation,
+      source_inventory_sha256:sourceHash,...extra});
+    await writeFile(path.join(dir,'reader.json'),raw);
+    return nativeScan({sha:generation,count:'1',summary:'reader.json',summarySha:sha(raw)},generation,dir,sourceHash);
+  }
+  const original=await buildIndex(new RawSource(new Blob([data])));
+  const members=[['languages/'+sha('朝鮮語')+'.wikblb']];
+  const bound=await scan({language_catalog_sha256:expected});
+  function check(index,native=bound,overrides={}){
+    const languageCatalog=[];
+    recordLanguageMember(languageCatalog,index);
+    recordLanguageMember(languageCatalog,{metadata:{kind:'alias'},rows:[{}]}); // no neutral pseudo-heading
+    return editionCoverage({selectedStatus:'built',sourceInventorySha256:sourceHash,members:1,completedMembers:1,indexFailures:0,
+      indexed:1,decoded:0,views:[0,0],languageCatalog,...overrides},native,members);
+  }
+  assert.equal(check(original).nativeLanguageCatalogComparison,'matched');
+  assert.equal(check(original).fullLayoutAtBothWidths,false); // headers only, no browser result
+  const changed=Buffer.from(data); assert.equal(changed.subarray(9,12).toString(),'ko\0');
+  changed.write('ja',9);
+  const wrong=await buildIndex(new RawSource(new Blob([changed])));
+  assert.deepEqual(wrong.rows,original.rows);
+  assert.deepEqual(wrong.metadata,{...original.metadata,language_code:'ja'});
+  assert.equal(check(wrong).nativeLanguageCatalogComparison,'different');
+  assert.equal(check(wrong).readerReviewPending,true);
+  assert.equal(check(original,bound,{indexFailures:1,completedMembers:0}).nativeLanguageCatalogComparison,'incomplete-web-index');
+  assert.equal(check(original,await scan({})).nativeLanguageCatalogComparison,'unreported');
+  await assert.rejects(scan({language_catalog_sha256:'bad'}),/catalog fingerprint/);
 });
 
 test('native neutral and multilingual key comparisons use the selected redirect directory', () => {
