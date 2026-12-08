@@ -122,6 +122,16 @@ export async function checkPackagedArticle(page, indexURL, {somaliMember, onScen
     await source();
     await onScene?.('source-after-back');
 
+    // A real, already-mounted native action loses its widget when the host
+    // has no drawable width. The surviving entry (not body) owns the error.
+    await link.focus();
+    assert.ok(await link.evaluate(el=>el===document.activeElement));
+    await host.evaluate(el=>{el.style.width='0px';});
+    await mounted('ilmo','error');
+    assert.ok(await host.isHidden() && await pager.isHidden());
+    assert.match(await status.innerText(),/visible, nonempty page area/);
+    assert.ok(await entry.evaluate(el=>el===document.activeElement));
+
     await open(negative);
     await unsupported(negative, 'Organization');
     await onScene?.('unsupported-after');
