@@ -45,6 +45,11 @@ def page_fields(fields, ordinal, dump_size=None):
                 or (len(size) > 1 and size.startswith(b'0')) or int(size) >= 1 << 64
                 or (size != b'0' and length == 0)):
             raise ValueError(f'Invalid revision size proof at ordinal {ordinal}')
+        # These are in-stream extent bytes even for compressed inputs. If
+        # no XML decode is needed, the stored UTF-8 must have exactly that
+        # length. Escaped rows still need an independent decoded-size check.
+        if fields[11] == b'0' and length != int(size):
+            raise ValueError(f'Inconsistent literal revision size at ordinal {ordinal}')
     # These fields are mandatory even on unsampled rows. Filtering
     # first can silently remove a damaged entry from the population.
     if (not fields[2] or not fields[6] or not fields[8]

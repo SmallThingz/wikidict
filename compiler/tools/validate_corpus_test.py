@@ -185,6 +185,33 @@ class CorpusPublicationTest(unittest.TestCase):
                         self.assertTrue((args.output/'supplemental.wikblb').is_file())
                         self.assertEqual(run_log,['builder','verifier'])
 
+    def test_revision_extent_agreement_precedes_encoding_for_multistream_inputs(self):
+        from page_index_audit import selected_index_census
+        source=Path(__file__).with_name('testdata')/'ru-current5573/source-anchor-page-index.tsv'
+        raw=source.read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),'697587d8f5c84d854e14fdb599741daf5c01b2b7e900adeda2ecf106effc5a3c')
+        # 66 literal rows have exact sizes; 14 XML-escaped rows need not.
+        # This is the retained Russian input slice, not an edition verification.
+        self.assertEqual(selected_index_census(source)['input_pages'],80)
+        rows=raw.splitlines()
+        self.assertEqual(sum(r.split(b'\t')[12]==b'0' for r in rows[1:]),66)
+        bad=rows[-1].split(b'\t')
+        self.assertEqual((bad[3].decode(),bad[2],bad[12],bad[-1]),('ー',b'414',b'0',b'414'))
+        scratch=Path(__file__).resolve().parents[2]/'.tmp'
+        scratch.mkdir(exist_ok=True)
+        for format_header in (rows[0], b'# dict-page-index-v2\tmultistream-bz2'):
+            for claimed in (b'413',b'415',b'0'):
+                with self.subTest(header=format_header,claimed=claimed), tempfile.TemporaryDirectory(dir=scratch) as tmp:
+                    root=Path(tmp); dump=root/'dump'; dump.write_bytes(b'not opened')
+                    (root/'page-index.tsv').write_bytes(b'\n'.join([format_header,*rows[1:-1],
+                        b'\t'.join([*bad[:-1],claimed])])+b'\n')
+                    args=argparse.Namespace(builder='builder',verifier='verifier',dump=dump,expander_root=root,
+                                            output=root/'edition',report=root/'report',workers=1)
+                    with patch('validate_corpus.subprocess.run',side_effect=AssertionError('encoder reached')) as spawn:
+                        with self.assertRaisesRegex(ValueError,'revision size.*ordinal 79'):validate(args)
+                        spawn.assert_not_called()
+                    self.assertFalse(args.output.exists())
+
     def test_raw_extents_and_unique_page_ids_are_checked_before_encode(self):
         # Compile-only rows are part of the selected input even though the
         # writer need never read their article bytes. No native process starts.

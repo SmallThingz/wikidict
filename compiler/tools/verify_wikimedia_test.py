@@ -589,9 +589,10 @@ class VerifyWikimediaTest(unittest.TestCase):
         fields = row.split(b'\t')
         fields[-1] = b'572'  # Extent is still fully in range and nonempty.
         index.write_bytes(b'\t'.join(fields))
-        wrong, = select_pages(index, 1, 42, [])[0]
+        with self.assertRaisesRegex(ValueError, 'literal revision size at ordinal 0'):
+            select_pages(index, 0, 42, [])  # even without sampling the bad row
         with self.assertRaisesRegex(ValueError, 'revision size'):
-            source_at(saved, {**wrong, 'offset': 0})
+            source_at(saved, {**page, 'offset': 0, 'revision_size': 572})
 
         dump = self.root / 'dump.xml'
         raw = 'é&amp;amp;'.encode()
