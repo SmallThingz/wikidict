@@ -555,6 +555,55 @@ class SavedDiscoveryTests(unittest.TestCase):
                              [('igwiktionary-20261001-pages-meta-current.xml.bz2','6594377ad4508fb2156743483b017af5c1b1cf4b')])
             self.assertEqual(d.select_manifest_files({'files':rows}), rows)
 
+    def test_legacy_plan_is_checked_offline_against_an_independent_dated_status(self):
+        status = Path(__file__).parent / 'testdata/ig-selected-figure-png/dumpstatus.json.gz'
+        raw_sha = '88a013b337637e69be817052a2bda0e95d356e60f07997ffe837fef95cd80fca'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plan = self.plan(root)
+            del plan['source_inventory_sha256']
+            saved = root / 'manifest.json'
+            original = json.dumps(plan).encode()
+            saved.write_bytes(original)
+            argv = ['download','--resume','--plan','--output',tmp,'--wikis','igwiktionary',
+                    '--check-dumpstatus',str(status),raw_sha]
+            with patch.object(sys,'argv',argv), patch.object(d,'fetch',side_effect=AssertionError('unexpected network')), \
+                 patch.object(d,'download_all',side_effect=AssertionError('unexpected transfer')), patch('builtins.print') as output:
+                d.main()
+                output.assert_any_call('igwiktionary source_inventory_sha256=1603effcd13949f409166e15220dc3c472797a9d24eb2fadb97407def7c11020')
+                self.assertEqual(saved.read_bytes(),original)
+                del plan['files'][1]
+                damaged = json.dumps(plan).encode()
+                saved.write_bytes(damaged)
+                with self.assertRaisesRegex(ValueError,'manifest differs from the original dump status'):
+                    d.main()
+                self.assertEqual(saved.read_bytes(),damaged)
+            with self.assertRaisesRegex(ValueError,'SHA-256 differs'):
+                d.check_saved_status(plan['files'],d.JOBS,status,'0'*64)
+
+    def test_kinyarwanda_status_in_the_retained_source_record(self):
+        root = Path(__file__).parent / 'testdata/rw-current-figure-source'
+        binding = next(row for row in json.loads((root/'source-bindings.json').read_bytes()) if row['leaf']=='inventory.json')
+        original = (root/'inventory.json').read_bytes()
+        self.assertEqual([len(original),hashlib.sha256(original).hexdigest()],binding['stored_pin'])
+        inventory = json.loads(original)
+        raw = inventory['dumpstatus_raw'].encode()
+        # SHA-256 of the original HTTP body in the maintained WMF6 SQL inventory.
+        status_pin = '8849670c6b3adeae4637e308b203ff91b26a45ae4e14dec82629ff608de04577'
+        files = d.files_from_status('rwwiktionary','20261001',d.JOBS,json.loads(raw)['jobs'])
+        by_name = {row['name']:row for row in files}
+        self.assertEqual(len(by_name),10)
+        for original in inventory['sources']:
+            selected = by_name[original['name']]
+            self.assertEqual((selected['size'], selected['sha1']), (original['size'], original['sha1']))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'dumpstatus.json'
+            path.write_bytes(raw)
+            self.assertEqual(d.check_saved_status(files, d.JOBS, path, status_pin),
+                             '14709c647738885493c357922e865cdcfc2df5300f0bfe1ccc9c01aa62729b1d')
+            with self.assertRaisesRegex(ValueError,'manifest differs'):
+                d.check_saved_status(files, d.JOBS[:1], path, status_pin)
+
 
 class ManifestSelectionTest(unittest.TestCase):
     @staticmethod

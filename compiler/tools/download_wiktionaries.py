@@ -7,6 +7,7 @@ publication and at most three connections keep reruns safe and predictable.
 import argparse
 import concurrent.futures
 import datetime
+import gzip
 import hashlib
 import functools
 import json
@@ -50,6 +51,24 @@ def fetch(url):
 def editions():
     return sorted(set(re.findall(r'href=["\'](?:https://dumps.wikimedia.org/)?/?([a-z0-9_]+wiktionary)/', fetch(BASE + "/backup-index.html"))))
 
+def files_from_status(wiki, date, jobs, status):
+    required = [status.get(job, {}) for job in jobs]
+    if not all(job.get("status") == "done" and job.get("files") for job in required):
+        return []
+    files = {}
+    for job in required:
+        for name, info in sorted(job["files"].items()):
+            if not name.startswith(f"{wiki}-{date}-"):
+                raise ValueError("Invalid dump filename")
+            if name in files:
+                raise ValueError(f"Duplicate selected dump member: {name}")
+            item = dict(wiki=wiki, date=date, name=name, url=urllib.parse.urljoin(BASE, info["url"]),
+                        size=info["size"], sha1=info["sha1"])
+            validate_item(item)
+            files[name] = item
+    return list(files.values())
+
+
 def snapshot(wiki, jobs):
     if not re.fullmatch(r"[a-z0-9_]+wiktionary", wiki):
         raise ValueError(f"Invalid edition: {wiki}")
@@ -58,21 +77,9 @@ def snapshot(wiki, jobs):
         if not valid_dump_date(date):
             continue
         status = json.loads(fetch(f"{BASE}/{wiki}/{date}/dumpstatus.json"))["jobs"]
-        required = [status.get(job, {}) for job in jobs]
-        if not all(job.get("status") == "done" and job.get("files") for job in required):
-            continue
-        files = {}
-        for job in required:
-            for name, info in sorted(job["files"].items()):
-                if not name.startswith(f"{wiki}-{date}-"):
-                    raise ValueError("Invalid dump filename")
-                if name in files:
-                    raise ValueError(f"Duplicate selected dump member: {name}")
-                item = dict(wiki=wiki, date=date, name=name, url=urllib.parse.urljoin(BASE, info["url"]),
-                            size=info["size"], sha1=info["sha1"])
-                validate_item(item)
-                files[name] = item
-        return list(files.values())
+        files = files_from_status(wiki, date, jobs, status)
+        if files:
+            return files
     raise ValueError(f"No complete snapshot for {wiki}")
 
 def wiktionary_api(wiki):
@@ -954,6 +961,27 @@ def source_inventory_sha256(files):
     return hashlib.sha256(json.dumps(rows, separators=(',', ':')).encode('ascii')).hexdigest()
 
 
+def check_saved_status(selected, jobs, filename, expected):
+    editions = {(item['wiki'], item['date']) for item in selected}
+    if len(editions) != 1:
+        raise ValueError('A dump status can verify only one edition and date')
+    wiki, date = editions.pop()
+    path = Path(filename)
+    opener = gzip.open if path.suffix == '.gz' else open
+    limit = 16 * 1024 * 1024
+    with opener(path, 'rb') as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit or hashlib.sha256(raw).hexdigest() != expected:
+        raise ValueError('Saved dump status size or SHA-256 differs')
+    files = files_from_status(wiki, date, jobs, json.loads(raw)['jobs'])
+    if not files:
+        raise ValueError(f'Saved dump status is incomplete for {wiki}/{date}')
+    pin = source_inventory_sha256(files)
+    if pin != source_inventory_sha256(selected):
+        raise ValueError(f'Saved manifest differs from the original dump status for {wiki}/{date}')
+    return pin
+
+
 def select_manifest_files(manifest, requested=None):
     """Fail closed on incomplete discovery; explicit subsets may exclude failures."""
     if not isinstance(manifest, dict) or not isinstance(manifest.get('files'), list):
@@ -1013,6 +1041,8 @@ def main():
     parser.add_argument("--xml-only", action="store_true", help="Omit companion SQL snapshots")
     parser.add_argument("--plan", action="store_true", help="Resolve and save manifest without downloading dump files")
     parser.add_argument("--resume", action="store_true", help="Use the saved manifest, preserving snapshot dates across restarts")
+    parser.add_argument('--check-dumpstatus', nargs=2, metavar=('FILE','SHA256'),
+                        help='Verify a saved plan against the original dumpstatus JSON (plain or gzip) and its uncompressed SHA-256')
     parser.add_argument("--interwiki-map-only", action="store_true",
                         help="Capture the current siteinfo interwiki map for exactly one --wikis edition")
     parser.add_argument('--derive-reviewed-language-aliases', type=Path, metavar='SOURCE_MANIFEST',
@@ -1024,6 +1054,8 @@ def main():
     parser.add_argument('--input-manifest', type=Path, help='Explicit authenticated original or derived manifest for --resume')
     parser.add_argument('--input-manifest-sha256')
     args = parser.parse_args()
+    if args.check_dumpstatus and not (args.resume and args.plan and args.wikis and len(args.wikis) == 1):
+        parser.error('--check-dumpstatus requires --resume --plan and one --wikis edition')
     args.output = args.output.expanduser().resolve()
     if args.derive_reviewed_language_aliases is not None:
         if args.resume or args.plan or args.xml_only or args.interwiki_map_only or args.input_manifest is not None:
@@ -1047,7 +1079,8 @@ def main():
         parser.error('Source derivation options require --derive-reviewed-language-aliases')
     if bool(args.input_manifest) != bool(args.input_manifest_sha256) or args.input_manifest is not None and not args.resume:
         parser.error('Explicit manifest requires --resume and --input-manifest-sha256')
-    args.output.mkdir(parents=True, exist_ok=True)
+    if not args.check_dumpstatus:
+        args.output.mkdir(parents=True, exist_ok=True)
 
     if args.interwiki_map_only:
         if args.resume or args.plan or args.xml_only or not args.wikis or len(args.wikis) != 1:
@@ -1063,6 +1096,8 @@ def main():
             manifest = json.loads((args.output / "manifest.json").read_text())
             registry_paths = None
         selected_files = select_manifest_files(manifest, args.wikis)
+        if args.check_dumpstatus:
+            pin = check_saved_status(selected_files, JOBS[:1] if args.xml_only else JOBS, *args.check_dumpstatus)
         if registry_paths is None:
             registry_paths = derived_registry_paths(manifest, args.output)
         selected_editions = {item['wiki'] for item in selected_files}
@@ -1072,6 +1107,8 @@ def main():
                 _validate_registry_file_path(path, item)
         if args.plan:
             print(f"{len(selected_files)} files in saved manifest")
+            if args.check_dumpstatus:
+                print(f"{args.wikis[0]} source_inventory_sha256={pin}")
         else:
             download_all(selected_files, args.output, args.connections)
         return
