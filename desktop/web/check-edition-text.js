@@ -97,6 +97,16 @@ export function entryTextProblems(entry, renderedText, bodyNodes, alternateText 
   // A quotation can contain the same spelling. Report each visible occurrence
   // in its own rendered text, without joining phrases from different states.
   for (const text of texts) {
+    // HTML entities in a compiler expansion can become separate brace spans.
+    // Inspect the displayed spelling, never join separate disclosure states or
+    // execute a parser function. Literal quotations are candidates for review.
+    if (text.includes('{{')) {
+      for (const match of text.matchAll(/\{\{#property:P[1-9][0-9]*\}\}/gi)) {
+        problems.visiblePropertyInvocationCandidates = (problems.visiblePropertyInvocationCandidates ?? 0) + 1;
+        if (problems.visiblePropertyInvocationCandidates <= 4)
+          (problems.visiblePropertyInvocationExamples ??= []).push(match[0].slice(0,160));
+      }
+    }
     if (!text.includes(' error') && !text.includes('[')) continue;
     const diagnostics = /Lua error in [^ :]+:[^:]{1,160}:|(?:Expression|Time) error: [A-Z][A-Za-z0-9_]*|\[(?:malformed (?:template|link|table)|missing parameter|render (?:nesting limit|output truncated))\]/gu;
     for (const match of text.matchAll(diagnostics)) {

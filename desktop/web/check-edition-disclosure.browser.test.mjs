@@ -1271,3 +1271,49 @@ test('Serbian 日 renders the empty Japanese pitch edge between the kana and its
   assert.deepEqual(await page.evaluate(()=>[document.activeElement.id,document.activeElement.closest('details')?.open,
     window.followed]),['reference-1',true,['平板型']]);
 });
+
+test('Hungarian klavulánsav audit finds three unresolved property calls in their original infobox rows', async t=>{
+  const root = fileURLToPath(new URL('../../android/app/src/androidTest/assets/hu-klavulansav/',import.meta.url));
+  const name='article-exterior.wikblb.xz', title='klavulánsav';
+  const {source,index} = await openPublicationIndex(root,name,{size:6664,
+    sha256:'9430388199d6cc1c9ea8a48fba5123aaf5021fc1a3c4482416357b6aa87ac67c'});
+  const member={source,...index,name,id:name}, hits=search(collections([member]),title);
+  assert.deepEqual(hits.map(h=>[h.title,h.language]),[[title,'Unclassified']]);
+  const entry=await readEntry([member],hits[0],async (owner,row)=>{
+    assert.deepEqual([row.offset,row.length],[39,28150]);
+    const bytes=await owner.source.read(row.offset,row.length);
+    assert.equal(createHash('sha256').update(bytes).digest('hex'),'0224b0ff05d849a36883499aceb2286745f6670d4cf1e9094dcd8fa4460f5aed');
+    return bytes;
+  });
+  const expansion=await readFile(new URL('../../compiler/tools/testdata/hu-klavulansav158/expanded.wikitext',import.meta.url));
+  assert.equal(createHash('sha256').update(expansion).digest('hex'),'50a9f702730d1c36a72a4736383c782c55dd2cfd71a953b28055cdeaa800a824');
+  const missing='Lua error in Modul:0EditAtWikidata: Wikibase page-link snapshot missing title='+title;
+  const italic='Lua error in Modul:0Italic title: NotCallable';
+  const pairs=[['E number','P628',false],['CompTox Dashboard','P3117',true],['ECHA InfoCard','P2566',true]];
+  const affected=expansion.toString().split('<tr>').map(s=>s.split('</tr>')[0]).filter(row=>row.includes('&#123;&#123;#property:'));
+  assert.equal(affected.length,3);
+  for(const [i,[label,id,hasError]] of pairs.entries()){
+    assert.ok(affected[i].includes(label) && affected[i].includes('&#123;&#123;#property:'+id+'&#125;&#125;'));
+    assert.equal(affected[i].includes(missing),hasError);
+  }
+  const page=await readerPage(t);
+  const shown=await page.evaluate(async ({entry,pairs,missing})=>{
+    const {renderEntry}=await import('/renderer.js');
+    const {expandArticleForInspection,entryTextProblems}=await import('/check-edition-text.js');
+    const main=document.querySelector('main');
+    main.replaceChildren(renderEntry(entry,()=>{},{allowAudio:false,allowImages:false,collapseOtherSections:true}));
+    const other=expandArticleForInspection(main);
+    const rows=pairs.map(([label,id])=>{
+      const link=[...main.querySelectorAll('th a')].find(a=>a.textContent===label);
+      const cell=link.closest('tr').cells[1], token='{{#property:'+id+'}}';
+      return [link.innerText,cell.innerText.includes(token),cell.innerText.includes(missing),cell.getClientRects().length>0];
+    });
+    const audit=entryTextProblems(entry,main.innerText,main.querySelectorAll('p,td').length,other);
+    return {rows,errors:audit.decodedScriptErrorExamples,properties:audit.visiblePropertyInvocationExamples,
+      count:audit.visiblePropertyInvocationCandidates};
+  },{entry,pairs,missing});
+  assert.deepEqual(shown.rows,pairs.map(([label,,hasError])=>[label,true,hasError,true]));
+  assert.deepEqual(shown.errors,[italic,missing,missing]);
+  assert.equal(shown.count,3);
+  assert.deepEqual(shown.properties,pairs.map(([,id])=>'{{#property:'+id+'}}'));
+});
