@@ -9,9 +9,11 @@ import re
 import sqlite3
 import unicodedata
 import xml.etree.ElementTree as ET
+from xml.parsers import expat
 
 from edition_publication import language_headings, selected_page_ranges
 from page_index_audit import mark_page_id
+from raw_export_extents import EXPORT, canonical_slot_size, writer_newline
 
 
 HEADING = re.compile(r'==\s*([^=\[\]{}<>|]+?)\s*==')
@@ -481,6 +483,76 @@ class _ReviewedExclusions:
             raise ValueError(f'Reviewed exclusion absent from selected XML: {missing["page_id"]}:{missing["title"]!r}')
 
 
+def source_page_events(stream):
+    """Build the source tree in one pass, preserving the Writer's main-slot bytes.
+    Ordinary XML metadata keeps XML newline normalization. Only complete
+    0.11 direct revision text uses the raw spelling of literal CR and CRLF.
+    """
+    parser = expat.ParserCreate(namespace_separator='}')
+    tree = ET.TreeBuilder()
+    stack, events = [], []
+    prefix = '{' + EXPORT + '}'
+    slot = [prefix + name for name in ('mediawiki','page','revision','text')]
+    complete = False
+
+    def qname(name):
+        return '{' + name if '}' in name else name
+
+    def main_data(chars):
+        if chars == '\n':
+            chars = writer_newline(parser, chunk, parser.CurrentByteIndex - feed_start)
+        tree.data(chars)
+
+    def refuse_markup(*_):
+        raise ValueError('Unexpected markup in raw XML main text')
+
+    def start(name, attrs):
+        nonlocal complete
+        tag = qname(name)
+        stack.append(tag)
+        element = tree.start(tag, {qname(k): v for k,v in attrs.items()} if attrs else attrs)
+        if len(stack) == 1:
+            complete = tag == slot[0] and attrs.get('version') == '0.11'
+        if len(stack) <= 2:
+            events.append(('start',element))
+        if complete and stack == slot:
+            parser.CharacterDataHandler = main_data
+            parser.CommentHandler = parser.ProcessingInstructionHandler = parser.StartCdataSectionHandler = refuse_markup
+        elif complete and len(stack) == 5 and stack[:4] == slot:
+            raise ValueError('Unexpected nested element in raw XML main text')
+
+    def end(name):
+        if complete and stack == slot:
+            parser.CharacterDataHandler = tree.data
+            parser.CommentHandler = parser.ProcessingInstructionHandler = parser.StartCdataSectionHandler = None
+        tag = stack.pop()
+        element = tree.end(tag)
+        if len(stack) <= 1 or tag.rpartition('}')[2] == 'page':
+            events.append(('end',element))
+
+    def refuse_dtd(*_):
+        raise ValueError('Unexpected DTD in dictionary source XML')
+
+    parser.StartElementHandler, parser.EndElementHandler = start, end
+    parser.StartDoctypeDeclHandler = refuse_dtd
+    parser.CharacterDataHandler = tree.data
+    feed_start = 0
+    try:
+        while chunk := stream.read(65536):
+            parser.Parse(chunk, False)
+            yield from events
+            events.clear()
+            feed_start += len(chunk)
+        parser.Parse(b'', True)
+        tree.close()
+        yield from events
+    except expat.ExpatError as exc:
+        raise ET.ParseError(str(exc)) from exc
+    finally:
+        # Drop callbacks that close over the parser even on an early rejection.
+        parser.StartElementHandler = parser.EndElementHandler = parser.CharacterDataHandler = None
+
+
 def _xml_id(text):
     digits = text.lstrip('0') if text and text.isascii() and text.isdecimal() else ''
     n = int(digits) if 0 < len(digits) <= 20 else 0
@@ -770,7 +842,7 @@ class SourceDefinitions:
             raise
 
     def _read_pages(self, xml, headings, edition, bounds, id_masks):
-        events = ET.iterparse(xml, events=('start', 'end'))
+        events = source_page_events(xml)
         _, root = next(events)
         if root.tag.rpartition('}')[2] != 'mediawiki':
             raise ValueError('Expected a MediaWiki export root')
@@ -894,7 +966,8 @@ class SourceDefinitions:
                 # empty stored text and non-wikitext. A revision with auxiliary slots
                 # may have an aggregate digest that does not describe any one slot.
                 slot_hash = text.get('sha1') if complete_export and stored else None
-                if revision_proof or slot_hash:
+                slot_size = canonical_slot_size(size) if complete_export and stored else None
+                if revision_proof or slot_hash or slot_size is not None:
                     revision_hash = None
                     if revision_proof:
                         hashes = rev.findall(prefix + 'sha1')
@@ -905,10 +978,10 @@ class SourceDefinitions:
                     value = text.text or ''
                     payload = value.encode('utf-8') if slot_hash or revision_hash or not value.isascii() else None
                     title = fields['title'].text if 'title' in fields else None
+                    length = len(value) if payload is None else len(payload)
+                    if (revision_proof or slot_size is not None) and slot_size != length:
+                        raise ValueError(f'Stored revision size differs in selected XML: {title!r}')
                     if revision_proof:
-                        length = len(value) if payload is None else len(payload)
-                        if size != str(length):
-                            raise ValueError(f'Stored revision size differs in selected XML: {title!r}')
                         measured_size = length
                     if slot_hash or revision_hash:
                         digest = int.from_bytes(hashlib.sha1(payload).digest(), 'big')

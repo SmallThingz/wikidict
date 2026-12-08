@@ -1747,8 +1747,9 @@ def run_audit(args, report_files):
             if args.checkpoint:
                 import audit_checkpoint
                 import source_definition_audit
+                import raw_export_extents
                 tooling = [Path(__file__), Path(audit_checkpoint.__file__), Path(source_definition_audit.__file__),
-                           Path(nonlexical.__file__), Path(edition_publication.__file__)]
+                           Path(nonlexical.__file__), Path(edition_publication.__file__), Path(raw_export_extents.__file__)]
                 if args.source_inventory_sha256:
                     tooling.append(edition_publication.REVIEWED_SOURCE_PAGE_COUNTS)
                 if index_path is not None or args.definition_dump:
