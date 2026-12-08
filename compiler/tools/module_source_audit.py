@@ -1,8 +1,10 @@
 """Join a producer module manifest to the indexed inputs without loading or executing Lua."""
 import hashlib
 import json
+import os
 import re
 
+from audit_checkpoint import file_binding
 from raw_export_extents import decode_extent, read_extent_chunks
 
 
@@ -31,6 +33,42 @@ def read_module_inventory(path):
                 proof = (size, bytes.fromhex(checksum))
             pending[page] = (revision, title, proof)
     return pending, digest.hexdigest()
+
+
+def verify_module_files(root, inventory):
+    """Verify the named Lua sources, not the machine code in an existing expander."""
+    if inventory is None:
+        raise ValueError('Module file verification requires its producer manifest')
+    bindings, total = {}, 0
+    for page, (_, _, proof) in inventory.items():
+        path = root / 'modules' / f'{page}.lua'
+        if proof is None:
+            raise ValueError(f'Missing module source digest at page ID {page}')
+        size, digest = proof
+        try:
+            binding = file_binding(path)
+            with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK), 'rb') as stream:
+                info = os.fstat(stream.fileno())
+                if [info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns] != binding[-1]:
+                    raise ValueError(f'Module source changed before inspection at page ID {page}')
+                if info.st_size != size or hashlib.file_digest(stream, 'sha256').digest() != digest:
+                    raise ValueError(f'Module file differs from its manifest at page ID {page}')
+        except (OSError, ValueError) as error:
+            raise ValueError(f'Cannot verify module source at {path}: {error}') from error
+        bindings[path] = binding
+        total += size
+    require_module_files_unchanged(bindings)
+    return bindings, dict(source_files_checked=len(bindings), source_bytes_checked=total)
+
+
+def require_module_files_unchanged(bindings):
+    for path, before in bindings.items():
+        try:
+            if file_binding(path) == before:
+                continue
+        except (OSError, ValueError):
+            pass
+        raise ValueError(f'Selected module source changed during verification: {path}')
 
 
 def match_indexed_module(pending, page_id, revision, title):

@@ -437,6 +437,51 @@ class CorpusPublicationTest(unittest.TestCase):
                     self.assertEqual(writer.call_count,int(mode in ('valid','legacy-proofless','changed')))
                     self.assertFalse(args.output.exists())
 
+    def test_physical_module_source_preflight_stays_bound_until_publication(self):
+        from module_source_audit import read_module_inventory
+        retained=Path(__file__).with_name('testdata')/'it-nero227'
+        page=491823
+        rows,_=read_module_inventory(retained/'manifest.jsonl')
+        rev,title,(n,digest)=rows[page]
+        self.assertEqual((rev,title,n,digest.hex()),(2781860,'Modulo:languages',10582,
+            '129f57d9c95edf65ba22406abc39875ec815ddde7366597c75c24c52e222058a'))
+        source=(retained/'modules'/f'{page}.lua').read_bytes()
+        self.assertEqual(hashlib.sha256(source).digest(),digest)
+        class ReachedWriter(Exception):pass
+        for mode in ('wrong-bytes','truncated','absent','no-manifest','proofless','changed','valid'):
+            with self.subTest(mode=mode),tempfile.TemporaryDirectory() as td:
+                root=Path(td); mods=root/'modules';mods.mkdir()
+                lua=mods/f'{page}.lua'
+                if mode!='absent':
+                    lua.write_bytes(source[:-1]+bytes([source[-1]^1]) if mode=='wrong-bytes' else
+                                    source[:-1] if mode=='truncated' else source)
+                claimed=dict(page_id=page,revision_id=rev,title=title,model='Scribunto',path=f'modules/{page}.lua')
+                if mode!='proofless':claimed.update(bytes=n,sha256=digest.hex())
+                if mode!='no-manifest':(root/'manifest.jsonl').write_text(json.dumps(claimed)+'\n')
+                # The authenticated module bytes are real; the one-module index
+                # and raw operand are controls. No Lua or compiler is executed.
+                encoded=source.replace(b'&',b'&amp;').replace(b'<',b'&lt;').replace(b'>',b'&gt;')
+                dump=root/'control.xml';dump.write_bytes(encoded)
+                (root/'page-index.tsv').write_text('\t'.join(map(str,[0,len(encoded),title,'',page,rev,'T','C',
+                    'Scribunto',828,1,int(b'&' in encoded)]))+'\n')
+                args=argparse.Namespace(builder='writer',verifier='verifier',dump=dump,expander_root=root,
+                    output=root/'edition',report=root/'report',workers=1,verify_module_files=True)
+                def at_writer(*_,**opts):
+                    if mode=='changed':
+                        opts['stdout'].write('pages=1 main_pages=0\n')
+                        lua.write_bytes(source[:-1]+bytes([source[-1]^1]))
+                        return
+                    raise ReachedWriter()
+                with patch('validate_corpus.subprocess.run',side_effect=at_writer) as writer:
+                    if mode=='valid':
+                        with self.assertRaises(ReachedWriter):validate(args)
+                        receipt=json.loads((args.report/'status.json').read_bytes())['selected_module_manifest']
+                        self.assertEqual((receipt['source_files_checked'],receipt['source_bytes_checked']),(1,n))
+                    else:
+                        with self.assertRaisesRegex(ValueError,'(?i)module'):validate(args)
+                    self.assertEqual(writer.call_count,int(mode in ('valid','changed')))
+                    self.assertFalse(args.output.exists())
+
     def test_compressed_template_and_module_inputs_join_one_upper_sorbian_census(self):
         from module_source_audit import read_module_inventory
         from page_index_audit import selected_index_census

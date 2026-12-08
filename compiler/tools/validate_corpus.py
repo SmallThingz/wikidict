@@ -17,7 +17,7 @@ from pathlib import Path
 
 from audit_checkpoint import file_binding
 from build_disk_limits import XZ_LIST_BATCH, indexed_blob_sizes
-from module_source_audit import read_module_inventory
+from module_source_audit import read_module_inventory, require_module_files_unchanged, verify_module_files
 from template_source_audit import TemplateInputs, optional_binding
 from build_wiktionaries import (index_identity, open_fallback_report, read_namespace_coverage,
                                 read_namespace_routes, shard_blob_paths, validate_namespace_coverage_routes, validate_page_coverage)
@@ -401,7 +401,12 @@ def validate(args):
             manifest_binding = optional_binding(manifest_path)
             modules, manifest_sha = read_module_inventory(manifest_path) if manifest_binding is not None else (None, None)
 
+            module_files, file_counts = {}, {}
+            if getattr(args, 'verify_module_files', False):
+                module_files, file_counts = verify_module_files(args.expander_root, modules)
+
             def require_original_inputs():
+                require_module_files_unchanged(module_files)
                 if optional_binding(manifest_path) != manifest_binding:
                     raise ValueError('Selected module manifest changed during whole-corpus validation')
                 if template_inputs.changed():
@@ -433,7 +438,7 @@ def validate(args):
                                                raw_dump=raw_dump, whole_raw_export=whole_raw,
                                                expected_database=authority.wiki if whole_raw and authority else None, templates=templates, modules=modules)
             if 'module_source' in census:
-                status['selected_module_manifest'] = dict(**census['module_source'], sha256=manifest_sha)
+                status['selected_module_manifest'] = dict(**census['module_source'], sha256=manifest_sha, **file_counts)
             if 'template_source' in census:
                 status['selected_template_source'] = census['template_source']
             if 'raw_xml_database' in census:
@@ -529,6 +534,8 @@ if __name__ == "__main__":
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--whole-raw-export", action="store_true",
                         help="Check every raw 0.11 page/revision and main-text range before encoding, including the site database when namespace routes are selected")
+    parser.add_argument("--verify-module-files", action="store_true",
+                        help="Require every manifest Lua file to match its producer size and SHA-256; does not attest to expander machine code")
     parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
     if args.workers < 1:
