@@ -92,10 +92,13 @@ def unescape(value):
 
 
 def row(fields, ordinal, index_offset, title):
-    return dict(index_offset=index_offset, offset=int(fields[0]), length=int(fields[1]), title=title,
+    page = dict(index_offset=index_offset, offset=int(fields[0]), length=int(fields[1]), title=title,
                 page_id=int(fields[4]), revision=int(fields[5]), timestamp=fields[6].decode(),
                 namespace=int(fields[9]), ordinal=ordinal, decode=fields[11] == b'1',
                 has_source=fields[10] == b'1', content_model=fields[8].decode())
+    if len(fields) == 14:
+        page['revision_size'] = int(fields[13])
+    return page
 
 
 def select_pages(index, count, seed, titles, *, digest=None):
@@ -160,7 +163,13 @@ def source_at(dump, page, *, expected_stamp=None):
         raw = f.read(length)
     if len(raw) != length:
         raise ValueError('Truncated dump source')
-    return (ET.fromstring(b'<text>' + raw + b'</text>').text or '') if page['decode'] else raw.decode()
+    source = (ET.fromstring(b'<text>' + raw + b'</text>').text or '') if page['decode'] else raw.decode()
+    # The export proof counts stored UTF-8 after *one* XML decode. A valid
+    # physical extent alone does not establish that these are all its bytes.
+    expected = page.get('revision_size')
+    if expected is not None and (len(source.encode()) if page['decode'] else length) != expected:
+        raise ValueError(f"Selected source differs from proved revision size for {page['title']!r}")
+    return source
 
 
 def request_payload(root, dump, now, page, source):
