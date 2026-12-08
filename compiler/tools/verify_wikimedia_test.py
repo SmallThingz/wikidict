@@ -460,6 +460,41 @@ class VerifyWikimediaTest(unittest.TestCase):
         self.assertEqual(source_at(dump, dict(offset=3, length=0, decode=False)), '')
         self.assertEqual(source_at(dump, dict(offset=1, length=2, decode=False)), 'bc')
 
+    def test_selected_source_must_have_the_proved_decoded_revision_size(self):
+        data = Path(__file__).with_name('testdata') / 'rw-current-figure'
+        capture = json.loads((data / 'capture.json').read_bytes())
+        index = self.root / 'index'
+        row = (data / 'failure-00000001-index-row.tsv').read_bytes()
+        self.assertEqual(hashlib.sha256(row).hexdigest(), capture['index_row']['sha256'])
+        index.write_bytes(row)
+        page, = select_pages(index, 1, 42, [])[0]
+        # This is the retained diagnostic slice, not a reconstruction of the
+        # whole XML file. Rebase its single read to the start of that slice.
+        saved = data / 'failure-00000001-raw.wikitext'
+        self.assertEqual(hashlib.sha256(saved.read_bytes()).hexdigest(), capture['raw_source']['sha256'])
+        self.assertEqual(source_at(saved, {**page, 'offset': 0}).encode(), saved.read_bytes())
+        fields = row.split(b'\t')
+        fields[-1] = b'572'  # Extent is still fully in range and nonempty.
+        index.write_bytes(b'\t'.join(fields))
+        wrong, = select_pages(index, 1, 42, [])[0]
+        with self.assertRaisesRegex(ValueError, 'revision size'):
+            source_at(saved, {**wrong, 'offset': 0})
+
+        dump = self.root / 'dump.xml'
+        raw = 'é&amp;amp;'.encode()
+        dump.write_bytes(raw)
+        fields[:2] = [b'0', str(len(raw)).encode()]
+        fields[11] = b'1'
+        for size in [b'7', b'6', b'0', None]:
+            with self.subTest(size=size):
+                index.write_bytes(b'\t'.join(fields[:12] if size is None else [*fields[:13], size]))
+                page, = select_pages(index, 1, 42, [])[0]
+                if size in (None, b'7'):
+                    self.assertEqual(source_at(dump, page), 'é&amp;')
+                else:
+                    with self.assertRaisesRegex(ValueError, 'revision size'):
+                        source_at(dump, page)
+
     def test_positive_proved_revision_cannot_come_from_a_zero_length_source_extent(self):
         data = Path(__file__).with_name('testdata') / 'rw-current-figure'
         raw = (data / 'failure-00000001-index-row.tsv').read_bytes()
