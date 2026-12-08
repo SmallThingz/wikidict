@@ -1373,6 +1373,7 @@ name = "wikidict-native-app"
 version = "0.1.0"
 dependencies = [
  "native-ui",
+ "serde_json",
  "smallthingz-native-ui",
  "wikidict-native-library",
  "wikidict-native-reader",

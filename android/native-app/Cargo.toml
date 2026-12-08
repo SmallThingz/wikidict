@@ -27,3 +27,6 @@ wikidict-native-library = { workspace = true, optional = true }
 # no Android host, JNI, or SQLite staging adapter is involved in these tests.
 [target.'cfg(not(target_os = "android"))'.dev-dependencies]
 wikidict-native-state.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+serde_json.workspace = true

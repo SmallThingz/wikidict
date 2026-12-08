@@ -258,6 +258,39 @@ test('a Greek fallback fragment moves focus to the visible sibling disclosure', 
   }
 });
 
+test('the two medisch return links reveal the same authored heading without switching entries', async t => {
+  const raw=await readFile(new URL('../../compiler/src/encoder/li-medisch-reader.json',import.meta.url));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'7730d3d6c3394508bb7500d5ffb9ad972393ea63bf7295e2856cc251fbeec7b5');
+  const {entries:[entry]}=JSON.parse(raw);
+  assert.equal(entry.title,'medisch');
+  assert.equal(entry.sections[2].anchor,'Bieveugelik_naamwaord');
+  const page=await readerPage(t);
+  await page.evaluate(async entry=>{
+    const {renderEntry,revealFragment}=await import('/renderer.js');
+    const main=document.querySelector('main');
+    window.jumps=[];
+    main.replaceChildren(renderEntry(entry,target=>{
+      window.jumps.push([target,revealFragment(main,target.slice(1))]);
+    }));
+    for(const d of main.querySelectorAll('details'))d.open=true;
+  },entry);
+  const original=await page.locator('main > :first-child').elementHandle();
+  const fragment='#Bieveugelik naamwaord', heading=page.locator('details[id="Bieveugelik_naamwaord"]');
+  // These are separate link occurrences in the actual stored text, not a
+  // synthesized back button. Exercise both even when their destination agrees.
+  for(const label of ['[↑',']']) {
+    const link=page.getByRole('link',{name:label,exact:true}).filter({visible:true});
+    const target=link.and(page.locator('a[href*="Bieveugelik"]'));
+    assert.equal(await target.count(),1);
+    await target.focus();
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await page.evaluate(()=>window.jumps.at(-1)),[fragment,true]);
+    assert.equal(await heading.evaluate(d=>d.open && d.contains(document.activeElement)),true);
+    assert.ok(await original.evaluate(node=>node.isConnected && node===document.querySelector('main').firstElementChild));
+  }
+  assert.equal(await page.evaluate(()=>window.jumps.length),2);
+});
+
 test('French eso renders all five named Reader results with their own senses and word links', async t => {
   const root = new URL('../../compiler/src/encoder/testdata/fr-eso-organization/', import.meta.url);
   const hash = value => createHash('sha256').update(value).digest('hex');

@@ -644,15 +644,19 @@ mod linux_search_body {
     }
 
     // Start with the same threadless mailbox as the worker tests, not a real edition.
-    fn blank_page() -> WikiDict {
-        let mut s = WikiDict {
+    fn unopened() -> WikiDict {
+        WikiDict {
             typed_feedback: crate::TypedFeedback::Idle,
             worker: Some(Worker { mailbox: Default::default(), thread: None }), retired_reader: None,
             edition_dir: Some("unused".into()), installed_at: None, contexts: None,
             metrics: WindowMetrics::new(0, 0), route: Route::Catalog, catalog: EditionCatalog::Headings(vec![]), catalog_at: 0,
             language: None, query: String::new(), page: None, previous_query: None, visit: None,
             history: vec![], pending: false, error: None, request: None, serial: 0, item_base: FIRST_ITEM,
-        };
+        }
+    }
+
+    fn blank_page() -> WikiDict {
+        let mut s = unopened();
         update(&mut s, AppEvent::Opened(WindowMetrics::new(420, 800)));
         assert!(matches!(next(&s), Command::Request(_, Job::Catalog)));
         post(&s, Ok(Answer::Catalog(EditionCatalog::Headings(vec!["Pol".into()]))));
@@ -661,6 +665,72 @@ mod linux_search_body {
         post(&s, page(0, 0));
         ready(&mut s);
         s
+    }
+
+    #[test]
+    fn a_visible_local_link_repositions_the_same_reader_entry() {
+        use native_ui::dsl::ActionId;
+        use wikidict_native_ui::Article;
+        let captured: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../compiler/src/encoder/li-medisch-reader.json")).unwrap();
+        let entry = &captured["entries"][0];
+        assert_eq!(entry["title"], "medisch");
+        assert_eq!(entry["language"], "Unclassified");
+        // One complete article row. Capture the actual scene child rather than
+        // searching the article index for an action that was never offered.
+        fn shown(s: &WikiDict) -> (String, Option<ActionId>) {
+            struct Host(Option<(String, Option<ActionId>)>);
+            impl AppHost for Host {
+                type Error = ();
+                fn present(&mut self, root: &Node<'_>) -> Result<(), ()> {
+                    let Content::Frame { children } = &root.content else { panic!("window") };
+                    let Content::Frame { children: rows } = &children[1].content else { panic!("article body") };
+                    let [row] = *rows else { panic!("expected one visible article row") };
+                    self.0 = Some(match &row.content {
+                        Content::Text { text, .. } => (text.to_string(), None),
+                        Content::Button { label, action, enabled: true, .. } => (label.to_string(), Some(*action)),
+                        _ => panic!("unexpected article row"),
+                    });
+                    Ok(())
+                }
+            }
+            let mut h = Host(None);
+            let mut app = App::new(s, |_: &mut &WikiDict, _: AppEvent| AppChanges::ALL,
+                |s: &&WikiDict, f: Frame<'_, Host>| view(*s, f));
+            app.open(s.metrics, &mut h).unwrap();
+            h.0.unwrap()
+        }
+        let mut s = unopened();
+        update(&mut s, AppEvent::Opened(WindowMetrics::new(420, 180)));
+        assert!(matches!(next(&s), Command::Request(_, Job::Catalog)));
+        post(&s, Ok(Answer::Catalog(EditionCatalog::Headings(vec!["Unclassified".into()]))));
+        ready(&mut s);
+        assert!(matches!(next(&s), Command::Request(_, Job::Search { language, .. }) if language=="Unclassified"));
+        post(&s, Ok(Answer::Page(SearchPage { offset:0, total_matches:1, has_more:false, titles:vec!["medisch".into()] })));
+        ready(&mut s);
+        let hit = s.item_id(0);
+        update(&mut s, AppEvent::Action(hit));
+        assert!(matches!(next(&s), Command::Request(_, Job::Lookup { title, language })
+            if title=="medisch" && language=="Unclassified"));
+        post(&s, Ok(Answer::Entry(Some(("medisch".into(),"medisch".into(),Article::from_entry(entry).unwrap())))));
+        ready(&mut s);
+        let serial = s.serial;
+        let mut arrow = None;
+        for _ in 0..s.visit.as_ref().unwrap().article.row_count() {
+            let (caption, id) = shown(&s);
+            if caption == "[↑" { arrow = id; break; }
+            assert!(!update(&mut s, AppEvent::Action(crate::NEXT)).is_empty());
+        }
+        let arrow = arrow.expect("captured local arrow");
+        assert!(!update(&mut s, AppEvent::Action(arrow)).is_empty());
+        assert_eq!(shown(&s), ("Bieveugelik naamwaord".to_owned(), None));
+        assert!(update(&mut s, AppEvent::Action(arrow)).is_empty(), "off-page arrow is inert");
+        assert!(s.error.is_none() && !s.pending && s.history.is_empty());
+        assert!(mailbox(&s).slots.lock().unwrap().queued.is_none());
+        assert_eq!(s.serial, serial);
+        s.back();
+        assert!(s.route == Route::Search && s.visit.is_none());
+        assert_eq!(s.page.as_ref().unwrap().titles, ["medisch"]);
     }
 
     #[test]
