@@ -3115,21 +3115,22 @@ test('offline Reader image links identify their actual destinations separately f
     const raw=await readFile(new URL('../../compiler/src/encoder/testdata/sr-ji-mul210/chinese-reader.json',import.meta.url));
     assert.equal(createHash('sha256').update(raw).digest('hex'),'6931dcefa5d048090138106d16855d9348b8b34f2e2022b94fc453267a938090');
     const [sun]=JSON.parse(raw).entries;
+    const mount=(entry,edition)=>page.evaluate(async({entry,edition})=>{
+      const {renderEntry}=await import('/renderer.js'),{loadInlineImage,inlineImageActionURL}=await import('/media.js');
+      const main=document.querySelector('main'),settings={allowImages:false,allowAudio:false};
+      main.replaceChildren(renderEntry(entry,()=>{},settings,()=>null,(el,img,occ)=>loadInlineImage(el,img,settings,edition,occ),
+        (target,frag)=>inlineImageActionURL(target,edition,frag)));
+      for(const fold of main.querySelectorAll('details')) fold.open=true;
+      window.pressed=[];
+      main.onclick=e=>{e.preventDefault();window.pressed.push(e.target.closest('a')?.href);};
+    },{entry,edition});
     for (const [entry,links] of [
       [serbia,[['https://sr.wiktionary.org/wiki/File%3ASerbia%20in%20Europe.svg','File:Serbia in Europe.svg']]],
       [sun,[['https://www.wikidata.org/wiki/Q3594977','https://www.wikidata.org/wiki/Q3594977'],
         ['https://commons.wikimedia.org/wiki/Category:Radical_072','https://commons.wikimedia.org/wiki/Category:Radical_072'],
         ['https://sr.wiktionary.org/wiki/File%3A%E6%97%A5-bw.png','4 потеза: Images are disabled.','4 потеза: Images are disabled.']]]
     ]) {
-      await page.evaluate(async({entry,edition})=>{
-        const {renderEntry}=await import('/renderer.js'),{loadInlineImage,inlineImageActionURL}=await import('/media.js');
-        const main=document.querySelector('main'),settings={allowImages:false,allowAudio:false};
-        main.replaceChildren(renderEntry(entry,()=>{},settings,()=>null,(el,img,occ)=>loadInlineImage(el,img,settings,edition,occ),
-          (target,frag)=>inlineImageActionURL(target,edition,frag)));
-        for(const fold of main.querySelectorAll('details')) fold.open=true;
-        window.pressed=[];
-        main.onclick=e=>{e.preventDefault();window.pressed.push(e.target.closest('a')?.href);};
-      },{entry,edition});
+      await mount(entry,edition);
       const {root}=await session.send('DOM.getDocument');
       for(const [url,expected,imageStatus='Images are disabled.'] of links) {
         const selector='a[href="'+url+'"]:has(img)',anchor=page.locator(selector);
@@ -3146,5 +3147,19 @@ test('offline Reader image links identify their actual destinations separately f
         assert.deepEqual(await page.evaluate(()=>window.pressed.splice(0)),[url]);
       }
     }
+    // A locally supplied member need not have an edition to resolve File:
+    // against. Retain its stored target without inventing a live destination.
+    await mount(serbia,null);
+    const selector='[role="link"][data-action-target="File:Serbia in Europe.svg"]';
+    const unresolved=page.locator(selector);
+    assert.equal(await unresolved.count(),1);
+    assert.deepEqual(await unresolved.evaluate(el=>[el.tagName,el.tabIndex,el.closest('a'),el.getAttribute('href')]),
+      ['SPAN',-1,null,null]);
+    const {root}=await session.send('DOM.getDocument');
+    const {nodeId}=await session.send('DOM.querySelector',{nodeId:root.nodeId,selector});
+    const {nodes:[link]}=await session.send('Accessibility.getPartialAXTree',{nodeId,fetchRelatives:false});
+    assert.equal(link.role.value,'link');
+    assert.equal(link.properties.find(p=>p.name==='disabled')?.value.value,true);
+    assert.equal(link.name.value,'File:Serbia in Europe.svg');
   } finally {await session.detach();}
 });
