@@ -463,7 +463,7 @@ class CorpusPublicationTest(unittest.TestCase):
             head=b'<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11">'
             pages=[]
             for row in rows:
-                pages.append(b'<page><title>'+row[2]+b'</title><ns>2</ns><id>'+row[4]+b'</id><revision><id>'+row[5]+b'</id><text bytes="0"/></revision></page>')
+                pages.append(b'<page><title>'+row[2]+b'</title><ns>2</ns><id>'+row[4]+b'</id><revision><id>'+row[5]+b'</id><timestamp>'+row[6]+b'</timestamp><model>'+row[8]+b'</model><text bytes="0"/></revision></page>')
             dump.write_bytes(head+b''.join(pages)+b'</mediawiki>')
             rows[0][0]=b'0'; rows[1][0]=str(dump.stat().st_size).encode()
             for variant in ('omit','other-revision','other-page','intact','reordered'):
@@ -492,7 +492,7 @@ class CorpusPublicationTest(unittest.TestCase):
         present = [True,False,False,False,True,False]
         header = '<mediawiki version="0.11" xmlns="http://www.mediawiki.org/xml/export-0.11/">'
         xml = header+''.join(f'<page><title>p{n}</title><ns>0</ns><id>{n}</id><revision><id>{n+10}</id>'
-                             f'<model>wikitext</model><format>text/x-wiki</format>{slot}</revision></page>'
+                             f'<timestamp>T</timestamp><model>wikitext</model><format>text/x-wiki</format>{slot}</revision></page>'
                              for n,slot in enumerate(slots,1))+'</mediawiki>'
         for missing in (1,2,3,5,None):
             with self.subTest(missing=missing), tempfile.TemporaryDirectory() as td:
@@ -525,12 +525,13 @@ class CorpusPublicationTest(unittest.TestCase):
         xml = bytearray(head)
         rows = []
         for i,(name,title,ns,target_xml,target) in enumerate(specs,1):
+            stamp,model = ('T1','wikitext') if i==1 else ('T2','javascript')
             xml.extend(f'<page><title>{name}</title><ns>{ns}</ns><id>{i}</id><redirect title="{target_xml}"/>'
-                       f'<revision><id>{i+2}</id><contributor><id>90</id></contributor><text>'.encode())
-            rows.append([str(len(xml)),'1',title,target,str(i),str(i+2),'time','user','wikitext',str(ns),'1','0'])
+                       f'<revision><id>{i+2}</id><timestamp>{stamp}</timestamp><contributor><id>90</id></contributor><model>{model}</model><text>'.encode())
+            rows.append([str(len(xml)),'1',title,target,str(i),str(i+2),stamp,'user',model,str(ns),'1','0'])
             xml.extend(b'x</text></revision></page>')
         xml.extend(b'</mediawiki>')
-        for swap in (2,3,9,None):
+        for swap in (2,3,9,6,8,None):
             with self.subTest(column=swap), tempfile.TemporaryDirectory() as td:
                 root=Path(td);dump=root/'pages.xml';dump.write_bytes(xml)
                 changed=[r.copy() for r in rows]
@@ -546,7 +547,8 @@ class CorpusPublicationTest(unittest.TestCase):
                         status=json.loads((args.report/'status.json').read_bytes())
                         self.assertEqual(status['raw_xml_extent_owners']['matched_page_routes'],2)
                     else:
-                        with self.assertRaisesRegex(ValueError,'raw XML page routes'):validate(args)
+                        reason='raw XML revision context' if swap in (6,8) else 'raw XML page routes'
+                        with self.assertRaisesRegex(ValueError,reason):validate(args)
                         spawn.assert_not_called()
                     self.assertFalse(args.output.exists())
 
@@ -555,7 +557,7 @@ class CorpusPublicationTest(unittest.TestCase):
         # routing registry; never infer it from the staging directory name.
         registry = Path(__file__).with_name('testdata')/'it-per'/'namespace-registry.tsv'
         prefix = '<mediawiki version="0.11" xmlns="http://www.mediawiki.org/xml/export-0.11/">'
-        page = '<page><title>A</title><ns>0</ns><id>1</id><revision><id>2</id><text>A</text></revision></page>'
+        page = '<page><title>A</title><ns>0</ns><id>1</id><revision><id>2</id><timestamp>T</timestamp><model>wikitext</model><text>A</text></revision></page>'
         db = '<dbname>itwiktionary</dbname>'
         site = '<siteinfo>'+db+'</siteinfo>'
         class AtWriter(Exception): pass
@@ -592,7 +594,7 @@ class CorpusPublicationTest(unittest.TestCase):
         xml = bytearray(root_tag)
         rows = []
         for pid, title, text in ((11,'L','aa'), (12,'M','bb')):
-            xml.extend(f'<page><title>{title}</title><ns>0</ns><id>{pid}</id><revision><id>{pid+1}</id><text>'.encode())
+            xml.extend(f'<page><title>{title}</title><ns>0</ns><id>{pid}</id><revision><id>{pid+1}</id><timestamp>T</timestamp><model>wikitext</model><text>'.encode())
             rows.append(f'{len(xml)}\t2\t{title}\t\t{pid}\t{pid+1}\tT\tu\twikitext\t0\t1\t0\n'.encode().split(b'\t'))
             xml.extend(text.encode()+b'</text></revision></page>')
         xml.extend(b'</mediawiki>')

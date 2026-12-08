@@ -664,13 +664,14 @@ class VerifyWikimediaTest(unittest.TestCase):
     def test_only_direct_export_page_fields_can_identify_a_raw_lookup_route(self):
         from raw_export_extents import export_extents, ExtentOwners
         prefix=b'<mediawiki version="0.11" xmlns="http://www.mediawiki.org/xml/export-0.11/"><page>'
-        tail=b'<id>7</id><revision><id>8</id><text/></revision></page></mediawiki>'
+        tail=b'<id>7</id><revision><id>8</id><timestamp>T</timestamp><model>wikitext</model><text/></revision></page></mediawiki>'
         def measure(fields):
             return export_extents(io.BytesIO(prefix+fields+tail),page_routes=True)
         title=b'<title> A&amp;amp; </title>'; ns=b'<ns>000</ns>'; redirect=b'<redirect title="B&amp;C"/>'
         # A secondary field neither owns nor shadows the direct route.
         actual=measure(title+ns+redirect+b'<extra><ns>123</ns><title>other</title></extra>')
         expected=ExtentOwners();expected.add(7,8,0,0);expected.add_route(7,0,b' A&amp; ',b'B&C')
+        expected.add_context(7,8,b'wikitext',b'T')
         self.assertEqual(actual.match(expected),0)
         for fields in (title,title+ns+ns,title+title+ns,title+ns+redirect+redirect,
                        ns+b'<title xmlns="urn:other">other</title>',title+ns+b'<redirect title=""/>',
@@ -720,7 +721,7 @@ class VerifyWikimediaTest(unittest.TestCase):
                         b'<siteinfo><dbname>gvwiktionary</dbname></siteinfo>')
         for n,row in enumerate(rows):
             xml.extend(b'<page><title>'+row[2]+b'</title><ns>0</ns><id>'+row[4]+b'</id><revision><id>'+row[5]+b'</id>'
-                       b'<contributor><id>9</id></contributor><content><text>'+b'S'*80+b'</text></content>'
+                       b'<timestamp>'+row[6]+b'</timestamp><contributor><id>9</id></contributor><content><text>'+b'S'*80+b'</text></content>'
                        b'<model>wikitext</model><format>text/x-wiki</format><text bytes="80" xml:space="preserve">')
             row[0]=str(len(xml)).encode(); xml.extend(bytes([65+n])*80+b'</text></revision></page>')
         dump=self.root/'dump.xml'; dump.write_bytes(xml+b'</mediawiki>')
@@ -757,7 +758,7 @@ class VerifyWikimediaTest(unittest.TestCase):
         from verify_wikimedia import main
         head='<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11"><siteinfo><dbname>gvwiktionary</dbname></siteinfo>'
         def page(i,slot):
-            return f'<page><title>P{i}</title><ns>0</ns><id>{i}</id><revision><id>{i+10}</id>{slot}</revision></page>'
+            return f'<page><title>P{i}</title><ns>0</ns><id>{i}</id><revision><id>{i+10}</id><timestamp>T</timestamp><model>wikitext</model>{slot}</revision></page>'
         dump=self.root/'dump.xml'
         xml=head+page(1,'<text>read me</text>')+page(2,'<text/>')+page(3,'<text deleted="deleted"/>')+'</mediawiki>'
         dump.write_text(xml)
@@ -780,6 +781,60 @@ class VerifyWikimediaTest(unittest.TestCase):
                     self.assertEqual(main(),0)
                     proof=json.loads((report/'report.json').read_bytes())['raw_xml_extent_owners']
                     self.assertEqual((proof['stored_empty_rows'],proof['unavailable_rows']),(1,1))
+
+    def test_whole_revision_context_cannot_be_supplied_by_secondary_or_foreign_fields(self):
+        from raw_export_extents import export_extents
+        def scan(fields):
+            raw = (b'<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11"><page>'
+                   b'<title>p</title><ns>0</ns><id>1</id><revision><id>41</id>' + fields +
+                   b'<text/></revision></page></mediawiki>')
+            return export_extents(io.BytesIO(raw),page_routes=True)
+        stamp=b'<timestamp>2026-01-02T00:00:00Z</timestamp>'
+        model=b'<model>wikitext</model>'
+        for bad in (stamp+b'<content>'+model+b'</content>', model+b'<contributor>'+stamp+b'</contributor>',
+                    model+stamp+stamp, stamp+model+b'<model xmlns="urn:secondary">wikitext</model>',
+                    stamp+b'<model>wiki<value/>text</model>',model+b'<timestamp/>'):
+            with self.subTest(fields=bad), self.assertRaisesRegex(ValueError,'raw XML'):
+                scan(bad)
+        self.assertEqual(scan(stamp+b'<content><model>css</model></content>'+model).receipt(),
+                         scan(stamp+b'<model>wiki&#116;ext</model>').receipt())
+
+    def test_unsampled_revision_context_must_match_before_comparing_other_dictionary_entries(self):
+        from verify_wikimedia import main
+        head = b'<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11"><siteinfo><dbname>gvwiktionary</dbname></siteinfo>'
+        xml = bytearray(head)
+        rows = []
+        for page_id, model, ts in ((1,'wikitext','2020-07-20T17:56:24Z'), (2,'javascript','2008-01-01T00:00:00Z'),
+                                   (3,'wikitext','2020-07-20T17:56:25Z')):
+            xml.extend(f'<page><title>P{page_id}</title><ns>0</ns><id>{page_id}</id><revision><id>{page_id+8}</id>'
+                       f'<timestamp>{ts}</timestamp><content><model>NotMain</model></content><model>{model}</model><text>'.encode())
+            rows.append([str(len(xml)),'1',f'P{page_id}','',str(page_id),str(page_id+8),ts,'',model,'0','1','0'])
+            xml.extend(b'x</text></revision></page>')
+        xml.extend(b'</mediawiki>')
+        dump=self.root/'dump.xml'; dump.write_bytes(xml)
+        (self.root/'manifest.jsonl').write_text('')
+        # Same selected P1, same lexical population and bytes; only the
+        # unsampled revisions exchange either their parser or their timestamp.
+        for field in (8,6,None):
+            with self.subTest(field=field):
+                selected=[r[:] for r in rows]
+                if field is not None:
+                    selected[1][field],selected[2][field]=selected[2][field],selected[1][field]
+                (self.root/'page-index.tsv').write_text(''.join('\t'.join(r)+'\n' for r in reversed(selected)))
+                report=self.root/str(field)
+                argv=['verify_wikimedia','--corpus-only','--samples','0','--title','P1','--no-render',
+                      '--dump',str(dump),'--root',str(self.root),'--worker',str(dump),'--report',str(report)]
+                with mock.patch.object(sys,'argv',argv), mock.patch('builtins.print'), \
+                        mock.patch('verify_wikimedia.API') as api, mock.patch('verify_wikimedia.NativeWorker') as worker:
+                    if field is None:
+                        api.return_value.call.side_effect=sample_oracle('gvwiktionary','x')
+                        worker.return_value.expand.return_value=('x','')
+                        self.assertEqual(main(),0)
+                        proof=json.loads((report/'report.json').read_bytes())['raw_xml_extent_owners']
+                        self.assertEqual(proof['matched_revision_contexts'],3)
+                    else:
+                        with self.assertRaisesRegex(ValueError,'raw XML revision context'):main()
+                        api.assert_not_called(); worker.assert_not_called()
 
     def test_module_source_identity_before_differential_sampling(self):
         from verify_wikimedia import main
