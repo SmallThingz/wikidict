@@ -72,6 +72,42 @@ def verify_source_inventory(manifest, expected):
     return review
 
 
+def reviewed_language_records(review):
+    """Named owners in the reviewed compiler cases for this exact source."""
+    if not review or 'language_cases' not in review:
+        return None
+
+    def checked(name):
+        file = Path(__file__).with_name('testdata') / review[name]
+        raw = file.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != review[name + '_sha256']:
+            raise ValueError(f'Changed language record review: {file.name}')
+        return raw
+
+    cases = json.loads(checked('language_cases'))
+    pages = {}
+    for line in checked('page_index').decode('utf-8').split('\n'):
+        if line:
+            row = line.split('\t')
+            if row[9] == '0' and row[10] == '1' and not row[3]:
+                pages[row[2]] = row
+    records = {}
+    for case in cases:
+        title = case['title']
+        page = pages[title]
+        if len(case['raw'].encode()) != int(page[13]):
+            raise ValueError(f'Source page differs: {title}')
+        lines = set(case['raw'].split('\n'))
+        for owner in case['records']:
+            heading, code = owner['key'], owner['code']
+            if not code:
+                continue
+            if '{{=' + code + '=}}' not in lines:
+                raise ValueError(f'Missing reviewed source heading: {title}')
+            records.setdefault(heading, {})[title] = (code, int(page[4]), int(page[5]))
+    return records
+
+
 def verify_whole_page_coverage(root, manifest):
     if 'input_pages' not in manifest and 'page_coverage_report' not in manifest:
         return  # Older output inventories can identify members without a source-page claim.

@@ -19,6 +19,9 @@
       "14": 48,
       "828": 4
     },
-    "rows_without_source": {}
+    "rows_without_source": {},
+    "page_index": "gv-regional-proper-nouns/dated-page-index.tsv",
+    "language_cases": "gv-regional-plurals/cases.json",
+    "language_cases_sha256": "9b66f30cdd0496be3b30097ae32976e9ae9928d3554513ef53b3fcc56cbbdb27"
   }
 }

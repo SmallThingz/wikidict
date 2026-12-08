@@ -4,10 +4,10 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {findRecord} from './library.js';
+import pageCounts from '../../compiler/tools/reviewed_source_page_counts.json' with {type:'json'};
 
 const sourceInventory = 'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0';
-const casesHash = '9b66f30cdd0496be3b30097ae32976e9ae9928d3554513ef53b3fcc56cbbdb27';
-const indexHash = 'fe90eb7d04e2d2f2f0caaead9c595ccf5e56eb74915ba43de3dfd2d6a6d4a540';
+const review = pageCounts[sourceInventory];
 
 async function reviewedInput(name, sha256) {
   const url = new URL('../../compiler/tools/testdata/' + name, import.meta.url);
@@ -18,10 +18,10 @@ async function reviewedInput(name, sha256) {
 
 // The verified discovery digest includes the edition and date in every row.
 export async function reviewedLanguageRecords(edition, sourceHash) {
-  if (edition !== 'gvwiktionary' || sourceHash !== sourceInventory) return null;
+  if (edition !== review.edition || sourceHash !== sourceInventory) return null;
   const [cases, index] = await Promise.all([
-    reviewedInput('gv-regional-plurals/cases.json', casesHash),
-    reviewedInput('gv-regional-proper-nouns/dated-page-index.tsv', indexHash),
+    reviewedInput(review.language_cases, review.language_cases_sha256),
+    reviewedInput(review.page_index, review.page_index_sha256),
   ]);
   const pages = new Map();
   for (const line of index.trimEnd().split('\n')) {
@@ -67,7 +67,7 @@ export function reviewedRecordCoverage(records, members, enumerated) {
     else if (!member.titles.has(record.title)) missing.push({...record, reason:'missing-title'});
     else if (member.code !== record.code) missing.push({...record, reason:'language-code', observedCode:member.code});
   }
-  const result = {casesSha256:casesHash, pageIndexSha256:indexHash, expected:records.length, matched:records.length - missing.length};
+  const result = {casesSha256:review.language_cases_sha256, pageIndexSha256:review.page_index_sha256, expected:records.length, matched:records.length - missing.length};
   if (!enumerated) return {...result, status:'incomplete-index'};
   return {...result, status:missing.length ? 'missing' : 'matched', missing};
 }

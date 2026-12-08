@@ -683,9 +683,10 @@ comparison and report `unreported` for the key check.
 The native scan requires every resolved language headword to have a direct
 search key in its own heading. Source-definition coverage credits the direct
 lookup, including when a redirect was visited first. For the source-bound
-20261001 Manx selection, the Web audit also checks 148 named-language records
-from the compiler's regional plural cases. `reviewedLanguageRecords` gives
-the heading, title, page and revision for missing records and distinguishes
+20261001 Manx selection, both auditors also check 148 named-language records
+from the compiler's regional plural cases. The native `reviewed_language_records`
+and Web `reviewedLanguageRecords` reports give the heading, title, page and
+revision for missing records and distinguish
 a missing member, missing key and wrong language code. A partial index reports
 how many expectations matched and leaves missing records undecided.
 

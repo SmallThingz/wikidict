@@ -1243,3 +1243,22 @@ test('whole-page and namespace claims agree with the independent Manx index even
   await assert.rejects(compare(new Map(counts).set(2,334)),/Publication input pages differ from reviewed source index/);
   await assert.rejects(compare(counts,true,1),/Namespace 0 source availability differs from reviewed source index/);
 });
+
+test('native reviewed headword counts require the same dated language case inputs', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(),'native-source-owners-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const pin = 'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0';
+  const selected = sha('selected receipt');
+  const review = {expected:148,matched:147,cases_sha256:'9b66f30cdd0496be3b30097ae32976e9ae9928d3554513ef53b3fcc56cbbdb27',
+    page_index_sha256:'fe90eb7d04e2d2f2f0caaead9c595ccf5e56eb74915ba43de3dfd2d6a6d4a540'};
+  async function compare(counts, status) {
+    const raw = JSON.stringify({status,scan_complete:true,records:147,publication_manifest_sha256:selected,
+      source_inventory_sha256:pin,reviewed_language_records:counts});
+    await writeFile(path.join(dir,'reader.json'),raw);
+    return nativeScan({sha:selected,count:'147',summary:'reader.json',summarySha:sha(raw)},selected,dir,pin);
+  }
+  assert.deepEqual((await compare(review,'failed')).nativeReviewedLanguageRecords,{expected:148,matched:147});
+  await assert.rejects(compare(review,'passed'),/Invalid native reviewed language record coverage/);
+  await assert.rejects(compare({...review,matched:148},'passed'),/Invalid native reviewed language record coverage/);
+  await assert.rejects(compare({...review,page_index_sha256:sha('earlier index')},'failed'),/differs from selected source/);
+});

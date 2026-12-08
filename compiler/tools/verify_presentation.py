@@ -404,7 +404,7 @@ def emitted_views(root, catalog, query, rows):
 
 def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=None, audit_references=False, row_factory=list,
          catalog_page_size=None, audit_alias_references=False, checkpoint=None, checkpoint_guard=None, browse_page=None,
-         source_namespace_rows=None):
+         source_namespace_rows=None, reviewed_records=None):
     require(root.is_dir(), 'root does not exist')
     result = dict(records=0, issues=row_factory(), annotations=row_factory(), views=[], search_matches=0,
                   duplicate_destinations=0, alias_views=0, commands=0, image_alternatives=0,
@@ -469,6 +469,7 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
         if language_arg is not None:
             selection += ['--language', language_arg]
         offset, expected_total, previous = cursor[1:] if index == cursor[0] else (0, None, None)
+        expected_records = reviewed_records.get(view['language']) if reviewed_records and view['kind'] == 'language' else None
         while True:
             if checkpoint is not None:
                 checkpoint_guard()
@@ -556,6 +557,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                     require(actual_title == title and actual_kind == view['kind'].replace('-', '_'),
                             'unjoined export destination')
                     ordinary_keys = hashlib.sha256(ordinary_keys + title.encode()).digest()
+                    if expected_records and title in expected_records:
+                        summary.setdefault('reviewed_record_codes', {})[title] = entry.get('language_code')
                 identity = (actual_kind, owner, actual_title)
                 if reference is not None:
                     require(isinstance(reference, str) and re.fullmatch('[0-9a-f]{64}', reference) is not None and
@@ -729,6 +732,24 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
     if divergent:
         result['shared_redirect_edge_variants'] = list(variants.values())
     result['status'] = 'failed' if result['issues'] or mismatches or unreachable or divergent else 'passed'
+    if reviewed_records is not None:
+        observations = {view['language']:view.pop('reviewed_record_codes', {}) for view in result['views']
+                        if view['kind'] == 'language' and not view['neutral']}
+        missing = []
+        for heading, titles in reviewed_records.items():
+            observed = observations.get(heading)
+            for title, (code, page, revision) in titles.items():
+                record = dict(heading=heading, title=title, code=code, page_id=page, revision_id=revision)
+                if observed is None:
+                    missing.append(dict(record, reason='missing-heading'))
+                elif title not in observed:
+                    missing.append(dict(record, reason='missing-title'))
+                elif observed[title] != code:
+                    missing.append(dict(record, reason='language-code', observed_code=observed[title]))
+        expected = sum(map(len, reviewed_records.values()))
+        result['reviewed_language_records'] = dict(expected=expected, matched=expected-len(missing), missing=missing)
+        if missing:
+            result['status'] = 'failed'
     if rows is not None:
         expected = sum(row['expanded_pages'] + row['fallback_pages'] for row in main_rows)
         if count_source_keys:
@@ -1538,6 +1559,7 @@ def run_audit(args, report_files):
                 kinds = iter(('issues', 'annotations'))
                 row_factory = lambda: checkpoint.rows(next(kinds), paged=True)
             result = scan(args.root, query, exports, observe_record=review.observe if review and review.has_definitions else None,
+                          reviewed_records=edition_publication.reviewed_language_records(source_review),
                           source_namespace_rows=review.namespace_rows if xml_pages is not None and dispositions is not None else None,
                           inspect_layout=inspect_layout,
                           audit_references=args.audit_reference_hints, row_factory=row_factory,
@@ -1583,6 +1605,9 @@ def run_audit(args, report_files):
             result['publication_manifest_sha256'] = manifest_digest
             if args.source_inventory_sha256:
                 result['source_inventory_sha256'] = args.source_inventory_sha256
+            if 'reviewed_language_records' in result:
+                result['reviewed_language_records'].update(cases_sha256=source_review['language_cases_sha256'],
+                                                          page_index_sha256=source_review['page_index_sha256'])
             if source_review is not None and 'input_pages' in publication:
                 result['source_page_coverage'] = dict(page_index_sha256=source_review['page_index_sha256'],
                     input_pages=publication['input_pages'], namespaces_checked=dispositions is not None)
@@ -1612,6 +1637,8 @@ def run_audit(args, report_files):
                                           'fixed_source_count_mismatches', 'language_record_count_mismatches', 'language_destination_mismatches',
                                           'publication_manifest_sha256',
                                           'source_inventory_sha256', 'source_page_coverage', 'source_xml_page_coverage', 'namespace_coverage_totals') if k in result}
+        if 'reviewed_language_records' in result:
+            summary['reviewed_language_records'] = {k:v for k,v in result['reviewed_language_records'].items() if k != 'missing'}
         if 'issues' in result:
             summary['review_fields'] = len(result['issues'])
         if 'source_definitions' in result:

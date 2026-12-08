@@ -468,6 +468,16 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     scan.nativeXmlInputPages = census.input_pages;
     scan.nativeXmlPageComparison = pageCounts.namespaceRows ? 'matched-by-namespace' : 'matched-total';
   }
+  if (sourceHash !== undefined && Object.hasOwn(report,'reviewed_language_records')) {
+    const review = reviewedPageCounts[sourceHash];
+    const {expected,matched,cases_sha256,page_index_sha256} = report.reviewed_language_records;
+    assert.ok(review?.language_cases && review.language_cases_sha256 === cases_sha256 &&
+      review.page_index_sha256 === page_index_sha256, 'Native language record review differs from selected source');
+    assert.ok(Number.isSafeInteger(expected) && expected > 0 && Number.isSafeInteger(matched) &&
+      matched >= 0 && matched <= expected && matched <= report.records && (matched === expected || report.status === 'failed'),
+      'Invalid native reviewed language record coverage');
+    scan.nativeReviewedLanguageRecords = {expected,matched};
+  }
   if (Object.hasOwn(report, 'language_destination_mismatches')) {
     const mismatches = report.language_destination_mismatches;
     assert.ok(Array.isArray(mismatches) && (!mismatches.length || report.status === 'failed'),
