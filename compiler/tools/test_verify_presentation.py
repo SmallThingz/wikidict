@@ -1127,6 +1127,35 @@ class PublicationNamespaceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Unused site metadata'):
                 check(selected_site, nested=pins)
 
+    def test_one_canonical_homepage_cannot_dispose_multiple_nonredirect_entries(self):
+        # isSiteMetadata compares each terminal's page+revision identity to one
+        # canonical page. Distinct nonredirects terminate on themselves.
+        p = audit.edition_publication
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def compare(redirects, aliases, missing_redirects):
+                counts = dict(input_rows=5,compile_only_rows=0,source_unavailable_rows=1,site_metadata_rows=2,
+                              dispatched_rows=2,duplicate_rows=0,expanded_pages=2,fallback_pages=0)
+                if aliases is not None: counts['alias_pages'] = aliases
+                site = 'c'*64; name = 'namespace-coverage.json'
+                data = json.dumps(dict(version=1,site_info_sha256=site,
+                    namespaces=[dict(counts,id=0,name='',kind='language')])).encode()
+                (root/name).write_bytes(data)
+                manifest = dict(input_pages=5,namespace_coverage_report=name,namespace_coverage_totals=counts,
+                    publication_files={name:dict(size=len(data),sha256=hashlib.sha256(data).hexdigest())},
+                    build_inputs={'auxiliary_snapshot_sha256':{'site-info':site}})
+                census = dict(namespace_rows={'0':5},rows_without_source={'0':1},redirect_rows={'0':redirects})
+                if missing_redirects is not None:
+                    census['redirect_rows_without_source']={'0':missing_redirects}
+                return p.verify_namespace_dispositions(root,manifest,producer_index=census)
+            self.assertEqual(compare(1,0,0)['site_metadata_rows'],2)  # canonical + redirect, two ordinary outputs
+            self.assertEqual(compare(2,1,0)['alias_pages'],1)        # distinct redirect supplies the alias
+            self.assertEqual(compare(2,1,None)['alias_pages'],1)     # overlap unknown, still possible
+            with self.assertRaisesRegex(ValueError,'site metadata'): compare(0,None,0)
+            for redirects,missing in [(1,0),(2,1)]:
+                with self.subTest(redirects=redirects), self.assertRaisesRegex(ValueError,'redirect count'):
+                    compare(redirects,1,missing)
+
     def test_namespace_dispositions_are_bound_before_invoking_reader(self):
         main = dict(input_rows=2, compile_only_rows=0, source_unavailable_rows=1, dispatched_rows=1,
                     expanded_pages=0, fallback_pages=1, duplicate_rows=0, alias_pages=1, site_metadata_rows=0)
