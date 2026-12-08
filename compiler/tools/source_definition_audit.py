@@ -581,6 +581,9 @@ class SourceDefinitions:
         complete_export = (root.tag == '{http://www.mediawiki.org/xml/export-0.11/}mediawiki'
                            and root.get('version') == '0.11')
         content_tag, page_tag, id_tag = (prefix + name for name in ('content','page','id'))
+        # A complete 0.11 export gives these identity fields a specific owner.
+        # Never let the first local-name match decide a title, namespace or edge.
+        identity_tags = {name:prefix + name for name in ('title','ns','id','redirect')} if complete_export else {}
         insert = 'INSERT INTO sense (title,owner,code,line,list_path,text,links,emphasis,page,revision) VALUES (?,?,?,?,?,?,?,?,?,?)'
         rows = []
         characters = 0
@@ -608,17 +611,21 @@ class SourceDefinitions:
                 continue
             if bounds and page.tag != page_tag:
                 raise ValueError(f'XML page ID has no export page owner in selected range {bounds}')
+            if complete_export and page.tag != page_tag:
+                raise ValueError('XML page does not belong to the declared export namespace')
             if case_sensitive_titles is None:
                 # Look up the main namespace once per authenticated dump member.
                 main = root.findall("{*}siteinfo/{*}namespaces/{*}namespace[@key='0']")
                 case_sensitive_titles = len(main) == 1 and main[0].get('case') == 'case-sensitive'
-            # Read each group of direct children once, preserving the first local
-            # name just as ElementTree's wildcard find/findtext do.
+            # Legacy partial captures lack the full export declaration. Preserve
+            # their previous first-field handling (and the existing shard ID guard).
             fields = {}
             for child in page:
                 key = child.tag.rpartition('}')[2]
                 if bounds and key == 'id' and (child.tag != id_tag or key in fields):
                     raise ValueError(f'Ambiguous XML page ID in selected range {bounds}')
+                if key in identity_tags and (child.tag != identity_tags[key] or key in fields or len(child)):
+                    raise ValueError(f'Ambiguous or misowned XML page {key}')
                 fields.setdefault(key, child)
             if bounds:
                 identity = fields.get('id')
