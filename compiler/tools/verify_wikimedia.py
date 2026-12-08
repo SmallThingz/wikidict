@@ -150,8 +150,12 @@ def select_pages(index, count, seed, titles, *, digest=None, pending_modules=Non
                 if module_stream is not None and proof is not None:
                     verify_module_extent(module_stream, page_id, offset, length, fields[11] == b'1', proof)
             if namespace in (10, 828):
+                if decoded_title in revisions:
+                    raise ValueError(f'Ambiguous dependency title in page index: {decoded_title!r}')
                 revisions[decoded_title] = revision
             if decoded_title in wanted:
+                if decoded_title in targets:
+                    raise ValueError(f'Ambiguous target title in page index: {decoded_title!r}')
                 targets[decoded_title] = row(fields, ordinal, index_offset, decoded_title, offset, length, page_id, revision, namespace)
             if namespace == 0 and fields[8] == b'wikitext' and not fields[3] and fields[10] == b'1':
                 population += 1
