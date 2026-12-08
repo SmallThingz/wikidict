@@ -95,6 +95,13 @@ class PublicationSourceInventoryTests(unittest.TestCase):
         review = publication.verify_source_inventory(manifest, pin)
         self.assertEqual(review['page_index_sha256'],audit.file_sha256(index))
         self.assertEqual(review['namespace_rows'], {str(ns):n for ns,n in counts.items()})
+        actual_redirects = {}
+        for row in rows:
+            if row[3]:
+                ns = row[9].decode()
+                actual_redirects[ns] = actual_redirects.get(ns,0) + 1
+        self.assertEqual(review['redirect_rows'],actual_redirects)
+        self.assertEqual(sum(actual_redirects.values()),142)
         self.assertEqual({row[10] for row in rows}, {b'1'})
         self.assertEqual(review['rows_without_source'], {})
         with self.assertRaisesRegex(ValueError,'expected 1560, got 1559'):
@@ -395,6 +402,43 @@ class PublicationPageCoverageTests(unittest.TestCase):
                 self.assertIsNone(cp.get('source_index'))
                 self.assertIsNone(cp.get('xml_fallback_pages'))
 
+    def test_xml_redirect_census_bounds_outputs_in_each_namespace_after_resume(self):
+        from source_definition_audit import SourceDefinitions
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root/'languages.tsv').write_text('heading\n')
+            xml = '<mediawiki xmlns="urn:mw">'
+            for i,(ns,redirect) in enumerate([(0,True),(0,False),(0,False),(100,True),(100,True)]):
+                edge = '<redirect title="Exact &amp; target"/>' if redirect else ''
+                xml += (f'<page><title>T{i}</title><ns>{ns}</ns><id>{i+1}</id>{edge}'
+                    '<revision><id>9</id><text>&lt;redirect title="prose"/&gt;</text></revision></page>')
+            data = bz2.compress((xml+'</mediawiki>').encode())
+            dump = root/'testwiktionary-20261001-pages-meta-current.xml.bz2'
+            dump.write_bytes(data)
+            files = [['testwiktionary','20261001',dump.name,len(data),hashlib.sha1(data).hexdigest()]]
+            (root/'complete.json').write_text(json.dumps(dict(edition='testwiktionary',date='20261001',build_inputs={'files':files})))
+            for resume in (False,True):
+                with ExitStack() as resources:
+                    cp = audit.AuditCheckpoint(resources,root/'state.db',{'test':'source redirects'})
+                    cp.guard = lambda: None
+                    if resume:
+                        resources.enter_context(mock.patch.object(SourceDefinitions,'_read_pages',side_effect=AssertionError('replayed XML')))
+                    source = resources.enter_context(closing(SourceDefinitions('',root,[dump],checkpoint=cp)))
+                    self.assertEqual(source.redirect_rows,{'0':1,'100':2})
+                    def check(main,feature,completed=3):
+                        rows = [dict(id=0,input_rows=3,expanded_pages=completed-1,fallback_pages=1,alias_pages=main),
+                                dict(id=100,input_rows=2,expanded_pages=2,fallback_pages=0,alias_pages=feature)]
+                        audit.edition_publication.verify_namespace_input_rows(rows,source.namespace_rows,'selected XML dumps',
+                            redirect_rows=source.redirect_rows)
+                    check(1,2)
+                    check(0,2,2)  # The non-emitted page might have been the redirect.
+                    check(1,2,2)  # Or an ordinary page might have been excluded.
+                    for main,feature in [(2,1),(0,2)]:
+                        with self.assertRaisesRegex(ValueError,'Namespace 0 redirect count.*selected XML dumps'):
+                            check(main,feature)
+                    with self.assertRaisesRegex(ValueError,'Namespace 100 redirect count'):
+                        check(1,1)
+
     def test_authenticated_multipart_xml_refuses_an_omitted_page_or_moved_namespace_before_reader(self):
         from source_definition_audit import SourceDefinitions
         with tempfile.TemporaryDirectory() as tmp:
@@ -411,7 +455,8 @@ class PublicationPageCoverageTests(unittest.TestCase):
             # before the Reader sees a request, even with zero eligible senses.
             for number, namespace in [(1,0), (2,10)]:
                 dump = base / f'{edition}-{date}-pages-meta-current.xml-p{number}p{number}.bz2'
-                xml = (f'<mediawiki><page><title>page{number}</title><id>{number}</id><ns>{namespace}</ns>'
+                marker = '<redirect title="Template:Else"/>' if namespace == 10 else ''
+                xml = (f'<mediawiki><page><title>page{number}</title><id>{number}</id><ns>{namespace}</ns>{marker}'
                        '<revision><id>10</id><text>{{template}}</text></revision></page></mediawiki>')
                 data = bz2.compress(xml.encode())
                 dump.write_bytes(data)
@@ -460,6 +505,31 @@ class PublicationPageCoverageTests(unittest.TestCase):
                     self.assertFalse(record['scan_complete'])
                     self.assertIn(error,record['error'])
                     self.assertNotIn('source_xml_page_coverage',record)
+
+            seal(2,1)
+            args[args.index('--publication-sha256')+1] = audit.file_sha256(complete)
+            summary = io.StringIO()
+            with Fixture() as reader, mock.patch('sys.argv',args+['--summary-json']), mock.patch('sys.stdout',summary), \
+                    mock.patch.object(audit,'cli_query',side_effect=lambda _binary,_root,*parts:reader.query(*parts)):
+                self.assertEqual(audit.main(),0)
+            self.assertEqual(json.loads(summary.getvalue())['source_xml_page_coverage']['redirect_rows'],{'10':1})
+            # Same authenticated page and namespace totals, but the one main
+            # source is ordinary while the producer claims to have emitted DAL1.
+            seal(2,1)
+            manifest = json.loads(complete.read_bytes())
+            claimed = json.loads(namespaces.read_bytes())
+            for row in claimed['namespaces']:
+                main = int(row['id'] == 0)
+                row.update(alias_pages=main, expanded_pages=main, dispatched_rows=main, source_unavailable_rows=0)
+            manifest['namespace_coverage_totals'].update(alias_pages=1,expanded_pages=1,dispatched_rows=1,source_unavailable_rows=0)
+            namespaces.write_text(json.dumps(claimed))
+            manifest['publication_files'][namespaces.name] = dict(size=namespaces.stat().st_size,sha256=audit.file_sha256(namespaces))
+            complete.write_text(json.dumps(manifest))
+            args[args.index('--publication-sha256')+1] = audit.file_sha256(complete)
+            with mock.patch('sys.argv',args), mock.patch.object(audit,'cli_query') as query:
+                self.assertEqual(audit.main(),2)
+                query.assert_not_called()
+            self.assertIn('Namespace 0 redirect count differs from selected XML dumps',json.loads(output.read_bytes())['error'])
 
     def test_whole_edition_audit_refuses_rehashed_partial_coverage_before_reader(self):
         identity = dict(device_major=1, device_minor=0, inode=2, size=1234, mtime_ns=1234567890123456789)
