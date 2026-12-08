@@ -5,11 +5,12 @@ import vm from 'node:vm';
 import {createHash} from 'node:crypto';
 import {mediaView,trimMedia,loadInlineImage,inlineImageActionURL} from '../../media.js';
 import {__WIKIDICT_SETTINGS_API__ as settingsAPI} from '../settings.mjs';
-import {buildIndex, RawSource} from '../../blob.js';
+import {buildIndex, decode, RawSource} from '../../blob.js';
 import {collections, search, readingLink, readEntry} from '../../library.js';
 import {entryClue as clue, hitKey as key, refreshSavedClue} from '../../preview.js';
 import {linkTargetParts, sourceSpecialPageURL, isSourceSpecialPageTitle, safeURL} from '../../validate.js';
 import {renderEntry, revealFragment, validateInlineDestinationLayout} from '../../renderer.js';
+import {declensionRows, checkCrepansRows} from '../../table-float-body-cases.mjs';
 import {createArticleRoute} from '../article-route.mjs';
 import {bindSearch} from '../results-adapter.mjs';
 import {__WIKIDICT_WORD_LIST_API__ as wordListAPI} from '../word-lists.mjs';
@@ -2790,4 +2791,16 @@ bounded('table minimum declarations: reject malformed field without widening cel
  for(const value of [{unit:'vw',value:10},{unit:'percent',value:-1},{unit:'em',value:NaN},{unit:'px',value:Infinity},{unit:'px',value:1e39},{unit:'px',value:'1'},{unit:'px'},{value:1},{unit:'px',value:1,extra:0},[],true,null,Object.assign(Object.create({value:1}),{unit:'px'}),Object.assign(Object.create({value:1}),{unit:'px',extra:0})])assert.throws(()=>declaration(minimumEntry({width:{unit:'px',value:10},min_width:value})),/Invalid compiled rich content/);
  const cell=minimumEntry({border:{none:{}}});cell.sections[0].blocks[0].table.rows[0].cells[0].style={min_width:{unit:'percent',value:70}};assert.throws(()=>declaration(cell),/Invalid compiled container/);
  const unknown=minimumEntry({min_width:{unit:'px',value:1},minimum_width:{unit:'px',value:1}});assert.throws(()=>declaration(unknown),/Invalid table style field/);
+});
+
+bounded('Italian crepans table preserves case rows and number groups in the reading view', async () => {
+  const bytes = await readFile(new URL('../../testdata/it-float-body/crepans.dpr', import.meta.url));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),
+    '73e12e7e2e0717ab9dc1079a1c5659d37899d6d25baf43e1a858d7d4dbdb01f2');
+  const entry = decode(bytes, {kind: 'language', title: 'crepans', language: 'latino', language_code: 'la'});
+  const {root, table, wrap} = declaration(entry);
+  assert.equal(root.querySelectorAll('table').length, 1);
+  assert.equal(wrap.style.cssFloat, 'right');
+
+  checkCrepansRows(declensionRows(table));
 });

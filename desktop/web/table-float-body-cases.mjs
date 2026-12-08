@@ -1,5 +1,43 @@
 import assert from 'node:assert/strict';
 
+// Shared with the DOM declaration test. This function also runs in the browser.
+export function declensionRows(table) {
+  return Array.from(table.querySelectorAll('tr'), row => Array.from(row.children, cell => ({
+    tag: cell.tagName, columns: cell.colSpan, rows: cell.rowSpan, text: cell.textContent,
+    breaks: cell.querySelectorAll('br').length,
+  })));
+}
+
+export function checkCrepansRows(rows) {
+  assert.equal(rows.length, 17);
+  for (const [index, text] of [[0, 'singolare'], [8, 'plurale'], [16, '1solo quando usato come aggettivo']]) {
+    assert.deepEqual(rows[index], [{tag: 'TD', columns: 4, rows: 1, text, breaks: 0}]);
+  }
+  // The two number groups have the same labels but different forms. Preserve
+  // the source's long and short vowel marks and the singular ablative note.
+  const cases = [
+    ['nominativo', 'crepans', 'crepans', 'crepantes', 'crepantĭa'],
+    ['genitivo', 'crepantis', 'crepantis', 'crepantĭum', 'crepantĭum'],
+    ['dativo', 'crepantī', 'crepantī', 'crepantĭbus', 'crepantĭbus'],
+    ['accusativo', 'crepantem', 'crepans', 'crepantes', 'crepantĭa'],
+    ['vocativo', 'crepans', 'crepans', 'crepantes', 'crepantĭa'],
+    ['ablativo', 'crepante,crepantī1', 'crepante,crepantī1', 'crepantĭbus', 'crepantĭbus'],
+  ];
+  for (const group of [0, 8]) {
+    assert.deepEqual(rows[group + 1], ['', 'masc./fem.', 'neutro'].map(text => ({
+      tag: 'TH', columns: 1, rows: 1, text, breaks: 0,
+    })));
+    for (const [offset, [label, singular, neuterSingular, plural, neuterPlural]] of cases.entries()) {
+      const cells = rows[group + 2 + offset];
+      assert.deepEqual(cells.map(cell => [cell.tag, cell.columns, cell.rows]),
+        [['TH', 1, 1], ['TD', 1, 1], ['TD', 1, 1]]);
+      assert.deepEqual(cells.map(cell => cell.breaks), group === 0 && label === 'ablativo' ? [0, 1, 1] : [0, 0, 0]);
+      assert.deepEqual(cells.map(cell => cell.text), group === 0
+        ? [label, singular, neuterSingular] : [label, plural, neuterPlural]);
+    }
+  }
+}
+
 // The fixture is a complete ordinary compiled record, not hand-authored DOM.
 export async function checkTableFloatBody(page, fixture) {
   await page.evaluate(bytes => {
@@ -16,6 +54,8 @@ export async function checkTableFloatBody(page, fixture) {
     };
     floatBodyRender(entry);
   }, [...fixture]);
+
+  checkCrepansRows(await page.$eval('#entry .compiled-table-float table', declensionRows));
 
   const measure = () => page.evaluate(() => {
     const host = document.querySelector('#entry');
