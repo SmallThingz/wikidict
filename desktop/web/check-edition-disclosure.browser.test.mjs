@@ -2883,6 +2883,35 @@ test('a styled translation toggle keeps literal U+FEFF at each compiled label ru
   }
 });
 
+test('Italian compound etymology honors its own preference and retains the authored lookup',async t=>{
+  const entry=await italianCediglia(), page=await readerPage(t);
+  const authored=JSON.parse(await readFile(new URL('../tests/fixtures/it-cediglia-disclosure/authored.json',import.meta.url)));
+  const raw=await readFile(new URL('../../compiler/tools/testdata/it-cediglia-right-default/raw.wikitext',import.meta.url));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),authored.references.raw_sha256);
+  assert.ok(raw.toString().includes("{{-etim-}}\ndallo [[spagnolo]] ''[[cedilla]]''"));
+  const i=entry.sections.findIndex(s=>s.title==='Etimologia / Derivazione');
+  assert.ok(i>=0 && !entry.organization.lexemes.some(l=>l.etymology===i));
+  const fold=page.locator('details[id="Etimologia_/_Derivazione"]'), body=fold.locator('.block.paragraph .body');
+  for(const width of [390,960]) {
+    await page.setViewportSize({width,height:780});
+    for(const collapse of [true,false]) {
+      await page.evaluate(async({entry,collapse})=>{
+        const {renderEntry}=await import('/renderer.js'); window.lookups=[];
+        document.querySelector('main').replaceChildren(renderEntry(entry,target=>window.lookups.push(target),{
+          collapseEtymology:collapse,collapseOtherSections:!collapse,allowImages:false,allowAudio:false}));
+      },{entry,collapse});
+      assert.equal(await fold.evaluate(s=>s.open),!collapse);
+      assert.equal(await page.locator('details#Sillabazione').evaluate(s=>s.open),collapse);
+      assert.equal(await page.locator('details#Sostantivo').evaluate(s=>s.open),true);
+      if(collapse) await fold.locator(':scope > summary').press('Enter');
+      assert.ok(await body.isVisible());
+      assert.equal(await body.innerText(),authored.etymology.plain_text);
+      for(const target of authored.etymology.source_link_targets) await body.getByRole('link',{name:target,exact:true}).press('Enter');
+      assert.deepEqual(await page.evaluate(()=>window.lookups),authored.etymology.source_link_targets);
+    }
+  }
+});
+
 test('Italian Pronuncia obeys the pronunciation preference without folding the noun or syllabification with it',async t=>{
   const entry=await italianCediglia();
   const ipa='/t͡ʃeˈdiʎʎa/';
