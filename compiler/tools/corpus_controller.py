@@ -73,7 +73,8 @@ if '--python-tooling-json' in sys.argv:
         raise ValueError('Invalid controller Python tooling CLI')
     _CONTROLLER_TOOLING=selected_python_tooling({'python_tooling':json.loads(sys.argv[sys.argv.index('--python-tooling-json')+1])})
 
-from edition_publication import language_headings, validate_namespace_dispositions, validate_publication_inventory
+from edition_publication import (language_headings, read_sealed_report, validate_namespace_dispositions,
+                                 validate_publication_inventory, verify_namespace_inputs)
 from build_artifact_root import validate_pipeline_paths, execution_paths, refuse_execution_destinations, repository_root_from_tool, producer_source_path, producer_source_inputs, source_inventory_key
 
 ROOT = repository_root_from_tool(__file__)
@@ -1786,8 +1787,14 @@ def validate_content_review(value, source, rows, expected_editions, *, scope):
         validate_publication_inventory(root, complete)
         for name in report_names:
             expected_ref = dict(path=str(root / name), bytes=files[name]['size'], sha256=files[name]['sha256'])
-            require(reports[name] == expected_ref, 'Content report differs from completion inventory')
-            path = _review_file(reports[name], root, name)
+            require(reports[name] == expected_ref and type(reports[name]['bytes']) is int,
+                    'Content report differs from completion inventory')
+            if name == 'namespace-coverage.json':
+                require(complete.get('namespace_coverage_report', name) == name,
+                        'Namespace coverage report differs from selected file')
+                namespace_report = read_sealed_report(root / name, files[name], builder.MAX_NAMESPACE_COVERAGE_BYTES)
+            else:
+                _review_file(reports[name], root, name)
         require(type(complete.get('input_pages')) is int and complete['input_pages'] >= 0 and
                 review.get('input_pages') == complete['input_pages'] and
                 review.get('namespace_coverage_totals') == complete['namespace_coverage_totals'] and
@@ -1822,8 +1829,9 @@ def validate_content_review(value, source, rows, expected_editions, *, scope):
             site_info_path = Path(site_info_ref['path'])
         if complete['build_inputs'].get('reviewed_nonlexical_sha256') is not None:
             builder.nonlexical.check_publication(root)
-        namespace_totals = builder.validate_namespace_coverage(root, coverage['pages_seen'],
+        namespace_totals = builder.validate_namespace_coverage_record(namespace_report, coverage['pages_seen'],
             fallback_counts=fallback_namespaces, site_info_snapshot=site_info_path)
+        verify_namespace_inputs(namespace_report, namespace_totals, complete)
         require(coverage['pages_seen'] == complete['input_pages'] == accepted['input_pages'] and
                 namespace_totals == complete['namespace_coverage_totals'] and
                 namespace_totals['fallback_pages'] == fallback_count,
