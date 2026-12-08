@@ -23,11 +23,11 @@ function textCanPaint(owner, style = getComputedStyle(owner)) {
 // text equivalent. Only compare runs whose fields preserve their spelling.
 const titleTextFields = new Set(['kind','text','trail','language','direction','role','classes','bold','italic',
   'code','small','superscript','subscript','strike','underline','explanation','tooltip','foreground','background']);
-function authoredTitleText(spans) {
+function literalRunText(spans, fields) {
   let result = '';
   for (const span of spans) {
     if (span?.kind !== 'text' || typeof span.text !== 'string' ||
-        Object.keys(span).some(k => !titleTextFields.has(k) && span[k] != null && span[k] !== false && span[k] !== ''))
+        Object.keys(span).some(k => !fields.has(k) && span[k] != null && span[k] !== false && span[k] !== ''))
       return null;
     result += span.text + (span.trail || '');
   }
@@ -38,7 +38,7 @@ export function hasRenderedHeading(main, entry) {
   const h = main.querySelector('h1');
   if (!h?.getBoundingClientRect().height || !h.checkVisibility({checkOpacity:true})) return false;
   const authored = !!entry.display_title?.length;
-  const expected = authored ? authoredTitleText(entry.display_title) : entry.title;
+  const expected = authored ? literalRunText(entry.display_title, titleTextFields) : entry.title;
   if (!expected?.trim()) return true;
   const walker = main.ownerDocument.createTreeWalker(h, NodeFilter.SHOW_TEXT);
   const range = main.ownerDocument.createRange();
@@ -335,6 +335,16 @@ function soleCellHref(cell) {
   return '#' + encodeURIComponent(s.target) + (s.target_fragment == null ? '' : '#' + encodeURIComponent(s.target_fragment));
 }
 
+// Check logical text ownership independently of CSS casing or whether another
+// cell contains the same word. Disclosure headers can add generated controls;
+// rich spans, blocks and nested tables have their own projection contracts.
+const cellTextFields = new Set(['kind','text','trail','language','direction','role','bold','italic']);
+function literalCellText(cell) {
+  if (!cell.spans?.length || cell.blocks || cell.nested_table ||
+      cell.spans.some(s => s.role && s.role !== 'normal')) return null;
+  return literalRunText(cell.spans, cellTextFields);
+}
+
 // In an anchored section with just one ordinary table, its owner and cell
 // positions are unambiguous. Text elsewhere (even in an identically titled
 // section) cannot witness a grid. HTMLTableElement.rows excludes nested rows.
@@ -356,6 +366,10 @@ function checkTableGrids(entry, main, problems) {
         const a = actual[j], e = expected[j];
         if (a.tagName !== (e.header ? 'TH' : 'TD') || a.colSpan !== (e.colspan || 1) || a.rowSpan !== (e.rowspan || 1)) {
           at = {row:i+1,cell:j+1,reason:'cell-span-or-role'}; break;
+        }
+        const label = !value.disclosure && !value.caption_disclosure && literalCellText(e);
+        if (label && normalizeVisibleText(a.textContent) !== normalizeVisibleText(label)) {
+          at = {row:i+1,cell:j+1,reason:'cell-text'}; break;
         }
         const href = soleCellHref(e);
         if (href !== null) {
