@@ -1853,7 +1853,8 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
     if(section===emptyOwner)continue;
     const containsDefinition=block=>previewBlocks([block]).some(value=>value.kind==='definition');
     const meaning=section.blocks.some(containsDefinition);
-    const foldSetting = etymologySections.has(index) || section.title.startsWith('Etymology') ? 'collapseEtymology'
+    // Older Greek records can retain the source heading without a lexeme's etymology pointer.
+    const foldSetting = etymologySections.has(index) || section.title.startsWith('Etymology') || section.title==='Ετυμολογία' ? 'collapseEtymology'
       : (section.title.startsWith('Pronunciation') || pronunciationHeadings.has(section.title.toLowerCase()))
         ? 'collapsePronunciation' : 'collapseOtherSections';
     const expanded = meaning || !settings[foldSetting];
