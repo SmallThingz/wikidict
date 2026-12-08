@@ -313,3 +313,56 @@ test('Web resume refuses an unlisted representation before opening the audit che
   assert.deepEqual(await readdir(out), ['editions.jsonl']);
   assert.equal(await readFile(journal, 'utf8'), 'retained\n');
 });
+
+test('empty Web selection authenticates exactly the Reader catalogue header', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'edition-empty-catalog-'));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  const catalog = path.join(root, 'languages.tsv');
+  async function select(contents) {
+    const publication_files = contents === undefined ? {} :
+      {'languages.tsv': {size:Buffer.byteLength(contents), sha256:sha(contents)}};
+    const bytes = JSON.stringify({...manifest, status:'empty', blobs:0, publication_files});
+    await writeFile(path.join(root, 'complete.json'), bytes);
+    return verifyPublicationMetadata(root, edition, 'empty', sha(bytes));
+  }
+  assert.deepEqual(await select(), []);
+  for (const header of ['heading', 'heading\n']) {
+    await writeFile(catalog, header);
+    assert.deepEqual(await select(header), ['languages.tsv']);
+    await assert.rejects(select(), /unlisted language catalog/);
+  }
+  for (const contents of ['', 'heading\r\n', 'heading\n\n', 'heading\n\uFEFF\n']) {
+    await writeFile(catalog, contents);
+    await assert.rejects(select(contents), /header-only language catalog/);
+  }
+  await writeFile(catalog, 'headin?\n');
+  await assert.rejects(select('heading\n'), /Publication metadata differs/);
+});
+
+test('Web resume withholds empty edition credit for a retained dictionary member', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'edition-empty-member-'));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  const root = path.join(dir, 'edition'), out = path.join(dir, 'audit');
+  const languages = path.join(root, 'languages');
+  await mkdir(languages, {recursive:true});
+  await mkdir(out);
+  const bytes = JSON.stringify({...manifest, status:'empty', blobs:0, publication_files:{}});
+  await writeFile(path.join(root, 'complete.json'), bytes);
+  const inventory = path.join(dir, 'editions.tsv');
+  await writeFile(inventory, 'edition\tstatus\toutput_directory\tcomplete_sha256\n' +
+    [edition, 'empty', root, sha(bytes)].join('\t') + '\n');
+  await writeFile(path.join(dir, 'local-edition-reader-checks.tsv'), 'edition\tselected_complete_sha256\trecords\n');
+  const journal = path.join(out, 'editions.jsonl');
+  await writeFile(journal, 'retained\n');
+  const script = fileURLToPath(new URL('./check-edition-layout.mjs', import.meta.url));
+  const resume = () => promisify(execFile)(process.execPath, [script, inventory, out, edition, '--resume']);
+  for (const member of [path.join(root, 'aliases.wikblb'), path.join(languages, 'a'.repeat(64) + '.wikblb.xz')]) {
+    await writeFile(member, '');
+    await assert.rejects(resume, error => error.code === 1 &&
+      error.stderr.includes('Empty publication contains a dictionary member: ' + member));
+    await rm(member);
+  }
+  await assert.rejects(resume, error => error.code === 1 && /ENOENT.*checkpoint\.json/.test(error.stderr));
+  assert.deepEqual(await readdir(out), ['editions.jsonl']);
+  assert.equal(await readFile(journal, 'utf8'), 'retained\n');
+});

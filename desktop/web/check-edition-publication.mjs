@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {constants} from 'node:fs';
-import {lstat, open, readFile} from 'node:fs/promises';
+import {lstat, open, readdir, readFile} from 'node:fs/promises';
 import path from 'node:path';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -50,12 +50,37 @@ export function publicationMembers(bytes, edition, status, sha) {
   return publicationInventory(bytes, edition, status, sha).members;
 }
 
+async function emptyDirectoryEntries(directory) {
+  const names = await readdir(directory);
+  for (const name of names)
+    assert.ok(alternateRepresentation(name) === null, `Empty publication contains a dictionary member: ${path.join(directory, name)}`);
+  return names;
+}
+
+async function checkEmptyCatalog(root, files) {
+  const names = await emptyDirectoryEntries(root);
+  if (names.includes('languages')) {
+    const directory = path.join(root, 'languages');
+    assert.ok((await lstat(directory)).isDirectory(), `Invalid language directory: ${directory}`);
+    await emptyDirectoryEntries(directory);
+  }
+  if (!Object.hasOwn(files, 'languages.tsv')) {
+    assert.ok(!names.includes('languages.tsv'), 'Empty publication has an unlisted language catalog');
+    return;
+  }
+  // The metadata hash check below binds the actual file to this descriptor.
+  const entry = files['languages.tsv'];
+  assert.ok(['heading', 'heading\n'].some(header => entry?.size === header.length && entry.sha256 === digest(header)),
+    'Empty publication requires a header-only language catalog');
+}
+
 // Older layout selections may inventory only blobs. Authenticate each declared
 // catalogue and coverage report alongside the independently checked payloads.
 export async function verifyPublicationMetadata(root, edition, status, sha) {
   await requireAbsent(path.join(root, '.incomplete'), 'Unfinished publication');
   const bytes = await readFile(path.join(root, 'complete.json'));
   const {files, members} = publicationInventory(bytes, edition, status, sha);
+  if (status === 'empty') await checkEmptyCatalog(root, files);
   const declared = ['languages.tsv', 'page-coverage.json', 'namespace-coverage.json'].filter(name => Object.hasOwn(files, name));
   for (const name of declared) {
     const filename = path.join(root, name);
