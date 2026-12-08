@@ -2343,12 +2343,47 @@ class RedirectAuditTests(unittest.TestCase):
             with self.subTest(direct=direct,redirect=redirect), Fixture() as f:
                 edge = dict(source_title=redirect,target_title='yn Rank',fragment='',followed=False)
                 f.language('English',[f.entry(direct,'word',language='English')],
-                    {redirect:dict(f.entry(redirect,'redirect',kind='alias'),redirect=edge)})
+                    {redirect:dict(f.entry(redirect,'redirect',kind='alias'),redirect=edge,alias=dict(xml_target='yn Rank'))})
                 if error:
                     with self.assertRaisesRegex(audit.ScanError, 'Reviewed main source '+error):
                         audit.scan(f.root,f.query,main_sources=sources)
                 else:
                     self.assertEqual(audit.scan(f.root,f.query,main_sources=sources)['status'],'passed')
+
+    def test_main_redirect_must_route_to_its_indexed_title_in_each_view(self):
+        publication = audit.edition_publication
+        review = json.loads(publication.REVIEWED_SOURCE_PAGE_COUNTS.read_bytes())[
+            'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0']
+        sources = {}
+        publication.reviewed_language_records(review, main_sources=sources)
+        source, target = 'Yn Rank', 'yn Rank'
+        self.assertEqual(sources[source], target)
+        # An unfollowed full export exposes both the routed title and the
+        # original alias body. Neither is an independent source for the other.
+        for routed, xml, error in [(source,target,'redirect destination'),(target,source,'alias XML target'),
+                                   (target,target,None)]:
+            with self.subTest(routed=routed, xml=xml), Fixture() as f:
+                edge = dict(source_title=source,target_title=routed,fragment='',followed=False)
+                f.neutral([dict(f.entry(source,'alias',kind='alias'),redirect=edge,alias=dict(xml_target=xml))])
+                if error:
+                    with self.assertRaisesRegex(audit.ScanError, error):
+                        audit.scan(f.root, f.query, main_sources=sources)
+                else:
+                    self.assertEqual(audit.scan(f.root, f.query, main_sources=sources)['status'], 'passed')
+        # The displayed alias can be the *next* hop. Its own XML field must
+        # not be checked against the first source. A self-consistent but
+        # misrouted second overlay must still be rejected.
+        for routed in (target, source):
+            with self.subTest(second_overlay=routed), Fixture() as f:
+                for owner, dest in [('English',target),('Welsh',routed)]:
+                    edge = dict(source_title=source,target_title=dest,fragment='',followed=True)
+                    f.language(owner, [], {source:dict(f.entry(dest,'second alias',kind='alias'),
+                                                       redirect=edge,alias=dict(xml_target='another hop'))})
+                if routed == target:
+                    self.assertEqual(audit.scan(f.root,f.query,main_sources=sources)['status'],'passed')
+                else:
+                    with self.assertRaisesRegex(audit.ScanError, 'redirect destination'):
+                        audit.scan(f.root,f.query,main_sources=sources)
 
     def test_reviewed_manx_owners_demand_the_direct_key_and_code_after_resume(self):
         publication = audit.edition_publication

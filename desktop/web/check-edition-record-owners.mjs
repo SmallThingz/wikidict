@@ -98,8 +98,12 @@ export function creditMainSources(main, index, saved) {
 }
 
 export function checkMainRedirect(main, alias) {
-  if (alias.source_kind === 'language' && main.get(alias.source_title)?.xmlTarget !== alias.xml_target)
+  if (alias.source_kind !== 'language') return;
+  const target = main.get(alias.source_title)?.xmlTarget;
+  if (!target || target !== alias.xml_target)
     throw Error('Reviewed XML redirect target differs: ' + JSON.stringify(alias.source_title));
+  if (target !== alias.target_title)
+    throw Error('Reviewed redirect destination differs: ' + JSON.stringify(alias.source_title));
 }
 
 export function mainSourceCoverage(main, saved, stat, enumerated = stat.enumerated) {
