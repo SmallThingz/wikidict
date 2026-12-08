@@ -459,6 +459,45 @@ bounded('complete-range pager: only verified complete success suppresses control
   resize(h,host,240); view(true,true,true,''); assert.equal(moves,1);
 });
 
+for (const origin of ['pager','article','toolbar','moved during release'])
+  bounded('native size refusal preserves keyboard ownership: '+origin,async()=>{
+    const h=harness(); await h.openHit();
+    const handle=h.handles[0], {next,pager,feedback}=pagingControls(h);
+    const toolbar=control(h.entry,'Bookmark');
+    const focused=origin==='toolbar'?toolbar:origin==='pager'?next:handle.host.firstChild;
+    h.document.activeElement=focused;
+    const free=handle.free.bind(handle);
+    handle.free=()=>{
+      free();
+      if(origin==='moved during release') h.document.activeElement=toolbar;
+      else if(origin==='article') h.document.activeElement=h.document.body; // browser drops removed focus
+    };
+    const handoffs=[];
+    h.entry.focus=opts=>{handoffs.push(opts);h.document.activeElement=h.entry;};
+    resize(h,handle.host,0);
+    assert.equal(h.entry.dataset.nativeArticle,'error');
+    assert.equal(handle.freed,1);
+    assert.ok(handle.host.hidden && pager.hidden);
+    assert.match(feedback.textContent,/visible, nonempty page area/);
+    const returnToEntry=origin==='pager'||origin==='article';
+    assert.ok(h.document.activeElement===(returnToEntry?h.entry:toolbar),origin);
+    assert.deepEqual(handoffs,returnToEntry?[{preventScroll:true}]:[]);
+  });
+
+bounded('native size refusal cannot report or reclaim focus after release navigates away',async()=>{
+  const h=harness(); await h.openHit();
+  const handle=h.handles[0];
+  h.document.activeElement=pagingControls(h).next;
+  const free=handle.free.bind(handle);
+  let left;
+  handle.free=()=>{free(); left=h.requestSearch();};
+  h.entry.focus=()=>assert.fail('retired article reclaimed focus');
+  resize(h,handle.host,0);
+  await left;
+  assert.equal(handle.freed,1); assert.ok(!handle.host.isConnected);
+  assert.equal(h.entry.dataset.nativeArticle,undefined);
+});
+
 bounded('article pager keeps keyboard focus on the available return direction at both boundaries', async()=>{
   const h=harness({capacity:()=>6});
   await h.openHit();

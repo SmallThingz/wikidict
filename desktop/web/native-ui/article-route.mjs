@@ -51,7 +51,8 @@ export function createArticleRoute(load = loadBindings) {
 
     let article, observer, frame, fontDirty = false, publication = 0;
     let width, height, first, end, count, step;
-    const attached = () => current === route && root.parentNode === entryView && host.parentNode === root && host.isConnected;
+    const ownsRoot = () => current === route && root.parentNode === entryView;
+    const attached = () => ownsRoot() && host.parentNode === root && host.isConnected;
     const live = () => article && attached();
     function report(state, message) {
       ++publication;
@@ -75,14 +76,23 @@ export function createArticleRoute(load = loadBindings) {
       } finally { owned?.dispose(); }
     }
     function stop(state, message) {
-      if (current !== route || root.parentNode !== entryView) return;
+      if (!ownsRoot()) return;
+      // Capture before freeing native children or hiding the pager: either
+      // can send the focused element back to the document body.
+      const focus = doc.activeElement;
+      const returnFocus = article && (host.contains(focus) || pager.contains(focus));
       release();
+      if (!ownsRoot()) return;
       // With no mounted article, the chrome owns the surviving identity.
       // Restore the source/target notice alongside the now-visible heading.
       if (!host.hidden) appendRedirectNotices(head, entry);
       host.hidden = pager.hidden = true;
       title.style.cssText = ''; // No visible native title on this route.
+      if (!ownsRoot()) return;
       report(state, message);
+      if (returnFocus && attached() &&
+          (doc.activeElement === focus || !doc.activeElement || doc.activeElement === doc.body))
+        entryView.focus({preventScroll:true});
     }
     function failed(error) {
       const unsupported = error instanceof Error && error.name === 'UnsupportedEntry';
