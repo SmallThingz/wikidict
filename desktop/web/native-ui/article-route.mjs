@@ -16,10 +16,7 @@ export function createArticleRoute(load = loadBindings) {
     const doc = entryView.ownerDocument, win = doc.defaultView;
     const node = tag => doc.createElement(tag);
     const root = node('div'), head = node('header'), title = node('h1');
-    // Widgets have no heading-role API. Name this route without drawing a second
-    // title or reconstructing semantic headings from native row positions.
     title.textContent = entry.title;
-    title.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0;padding:0';
     head.style.display = 'flow-root'; // contain the app's floated word-actions
     const language = node('p');
     language.className = 'entry-language';
@@ -111,6 +108,9 @@ export function createArticleRoute(load = loadBindings) {
       if (start !== requested || !Number.isInteger(limit) || !Number.isInteger(total) ||
           limit <= start || limit > total || total > 0xffffffff)
         throw Error('Invalid native article row window.');
+      // Native rows now draw the title. Keep the route heading for accessibility,
+      // but do not paint it twice or hide it before a valid first presentation.
+      if (width === undefined) title.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0;padding:0';
       // A short last page does not establish the page capacity at this size.
       if (w !== width || h !== height) step = undefined;
       if (limit < total || start === 0) step = limit - start;
