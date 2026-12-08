@@ -1142,3 +1142,48 @@ test('Thai image exposes the recorded Lua failures in the sections that own them
     ]);
   }
 });
+
+test('French ♃ keeps the international symbol senses distinct from the character entry', async t => {
+  const base = new URL('../../compiler/src/encoder/testdata/fr-jupiter-organization/', import.meta.url);
+  const [raw, bytes] = await Promise.all(['raw.wikitext','reader.json'].map(name => readFile(new URL(name,base))));
+  const digest = b => createHash('sha256').update(b).digest('hex');
+  assert.equal(digest(raw),'6655ded4f3edf35c386e80f122fd3849e621fefdc27325efa4564af87bbf55cb');
+  assert.equal(digest(bytes),'0cd3cdf3839a4a788e647a4cc32d456c3ffb699721958e6a9fbd4f4978ae0b65');
+  const [character, conventions] = raw.toString().split('== {{langue|conv}} ==');
+  assert.match(character, /\[\[Unicode\]\] : U\+2643/);
+  const senses = conventions.split('\n').filter(line => line.startsWith('# '));
+  assert.equal(senses.length,3);
+  const expected = senses.map(line => line.slice(2)
+    .replace(/\{\{lexique\|([^|]+)\|conv\}\}/gu, (_, field) => '(' + field[0].toUpperCase() + field.slice(1) + ')')
+    .replace(/\[\[([^\]]+)\]\]/gu, '$1'));
+  const targets = senses.flatMap(line => [...line.matchAll(/\[\[([^\]]+)\]\]/gu)].map(m=>m[1]));
+  const response = JSON.parse(bytes);
+  assert.deepEqual([response.query,response.language,response.entries.length],['♃','Conventions internationales',1]);
+  // The saved Reader has no lexeme metadata. Render its actual sections;
+  // neither repair the fixture nor count the historical writer as verified.
+  assert.equal(response.entries[0].organization.lexemes.length,0);
+  const page = await readerPage(t);
+  await page.evaluate(async reply => {
+    const {validate} = await import('/validate.js'), {renderEntry} = await import('/renderer.js');
+    window.followed = [];
+    document.querySelector('main').replaceChildren(renderEntry(validate(reply).entries[0],
+      target => window.followed.push(target), {collapseOtherSections:true,allowImages:false,allowAudio:false}));
+  }, response);
+  const group = page.locator('details').filter({has:page.locator(':scope > summary', {hasText:/^Symbole$/u})});
+  const body = group.locator('.definition > .body');
+  assert.deepEqual(await body.allInnerTexts(),expected);
+  assert.equal(await page.locator('main').getByText('U+2643',{exact:false}).count(),0);
+  const summary = group.locator(':scope > summary');
+  await summary.focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await body.first().isVisible(),false);
+  await page.keyboard.press('Enter');
+  for (const sense of await body.all()) assert.ok(await sense.isVisible());
+  const links = body.getByRole('link');
+  assert.deepEqual(await links.allInnerTexts(),targets);
+  for (const link of await links.all()) {
+    await link.focus();
+    await page.keyboard.press('Enter');
+  }
+  assert.deepEqual(await page.evaluate(()=>window.followed),targets);
+});
