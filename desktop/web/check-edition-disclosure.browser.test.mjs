@@ -256,6 +256,93 @@ test('French eso renders all five named Reader results with their own senses and
   // The separate Unclassified banner needs container capabilities from its binary header.
 });
 
+test('Betawi pisany exposes all native inflection cells and repeated link actions on keyboard expansion', async t => {
+  const base = new URL('../tests/fixtures/',import.meta.url);
+  const contract = JSON.parse(await readFile(new URL('bew-pisany-contract01.json',base)));
+  const raw = await readFile(new URL(contract.reference_response.path,base));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),contract.reference_response.sha256);
+  const lookup = JSON.parse(raw), reference = lookup.entries[0].sections[1].blocks[5].table;
+  const root = fileURLToPath(new URL('bew-pisany/',base)), name = contract.member_relative;
+  const {index,source} = await openPublicationIndex(root,name,{size:contract.member.bytes,sha256:contract.member.sha256});
+  const member = {source,...index,id:name,name};
+  const hits = search(collections([member]),'pisa');
+  assert.equal(hits.length,1);
+  const entry = await readEntry([member],hits[0],(owner,row)=>owner.source.read(row.offset,row.length));
+  assert.deepEqual([entry.language,entry.title,index.rows.length],[lookup.language,lookup.query,lookup.record_count]);
+  const page = await readerPage(t);
+  await page.evaluate(async entry => {
+    const {renderEntry} = await import('/renderer.js');
+    window.actions = [];
+    document.querySelector('main').append(renderEntry(entry,target=>window.actions.push(target),{allowImages:false}));
+  },entry);
+  const table = page.locator('main table').filter({hasText:contract.expected.caption_text});
+  assert.equal(await table.count(),1);
+  const toggle = table.locator('caption button');
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Accessibility.enable');
+  const {root:doc} = await cdp.send('DOM.getDocument');
+  const {nodeId} = await cdp.send('DOM.querySelector',{nodeId:doc.nodeId,selector:'.table-caption-disclosure-rows'});
+  const {nodeIds} = await cdp.send('DOM.querySelectorAll',{nodeId,selector:'a'});
+  const linkIDs = new Set(await Promise.all(nodeIds.map(async nodeId =>
+    (await cdp.send('DOM.describeNode',{nodeId})).node.backendNodeId)));
+  async function accessibleLinks() {
+    const {nodes} = await cdp.send('Accessibility.getFullAXTree');
+    return nodes.filter(n=>linkIDs.has(n.backendDOMNodeId) && !n.ignored && n.role?.value === 'link').map(n=>n.name.value);
+  }
+  assert.equal(linkIDs.size,4);
+  const sourceRows = reference.rows.map(row=>row.cells.map(cell=>({
+    tag:cell.header ? 'TH' : 'TD',cols:cell.colspan,rows:cell.rowspan,
+    text:cell.spans.map(s=>s.text+s.trail).join(''),
+    links:cell.spans.filter(s=>s.kind==='link').map(s=>[s.text,s.target])
+  })));
+  const links = sourceRows.flat().flatMap(cell=>cell.links);
+  const policy = reference.caption_disclosure;
+  assert.equal(await toggle.innerText(),policy.expand_label);
+  assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+  assert.deepEqual(await accessibleLinks(),[]);
+  await toggle.focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await toggle.innerText(),policy.collapse_label);
+  assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+  assert.deepEqual(await accessibleLinks(),links.map(([text])=>text));
+  const observed = await table.evaluate(table=>Array.from(table.tBodies[0].rows,row=>Array.from(row.cells,cell=>({
+    tag:cell.tagName,cols:cell.colSpan,rows:cell.rowSpan,text:cell.innerText,
+    links:Array.from(cell.querySelectorAll('a'),a=>[a.innerText,decodeURIComponent(a.hash.slice(1))])
+  }))));
+  assert.deepEqual(observed,sourceRows);
+  for (const width of [360,960]) {
+    await page.setViewportSize({width,height:780});
+    await page.evaluate(()=>document.fonts.ready);
+    const grid = await table.evaluate(table=>Array.from(table.tBodies[0].rows,row=>Array.from(row.cells,cell=>{
+      const r = cell.getBoundingClientRect();
+      return {left:r.left,right:r.right,height:r.height};
+    })));
+    const columns = grid[1]; // The native lookup's second row has seven single-column headers.
+    assert.deepEqual(sourceRows[1].map(cell=>cell.cols),[1,1,1,1,1,1,1]);
+    for (const [r,cells] of sourceRows.entries()) {
+      let column = 0;
+      for (const [c,cell] of cells.entries()) {
+        const box = grid[r][c];
+        assert.ok(box.height > 0 && box.right > box.left);
+        assert.ok(Math.abs(box.left - columns[column].left) <= 1,`left edge at ${width}, row ${r}, cell ${c}`);
+        column += cell.cols;
+        assert.ok(Math.abs(box.right - columns[column-1].right) <= 1,`right edge at ${width}, row ${r}, cell ${c}`);
+      }
+      assert.equal(column,columns.length);
+    }
+  }
+  for (const link of await table.locator('tbody').getByRole('link').all()) {
+    await link.focus();
+    await page.keyboard.press('Enter');
+  }
+  assert.deepEqual(await page.evaluate(()=>window.actions),links.map(([,target])=>target));
+  await toggle.focus();
+  await page.keyboard.press('Space');
+  assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+  assert.ok(await toggle.evaluate(b=>b === document.activeElement));
+  assert.deepEqual(await accessibleLinks(),[]);
+});
+
 test('Malagasy ti keeps the selected language’s authored senses, examples and keyboard actions together', async t => {
   const root = new URL('../../compiler/src/encoder/testdata/mg-ti-pos/', import.meta.url);
   const raw = await readFile(new URL('raw.wikitext',root));
