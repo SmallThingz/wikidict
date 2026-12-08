@@ -435,7 +435,7 @@ def _xml_id(text):
     return n if n < 1 << 64 else 0
 
 
-def _indexed_revision_id(rev, id_tag, page_id, required):
+def _export_revision_id(rev, id_tag, page_id, required):
     ids = rev.findall('{*}id') if rev is not None else ()
     if not ids and not required:
         return None  # Older partial XML can lack a revision identity.
@@ -668,7 +668,8 @@ class SourceDefinitions:
         content_tag, page_tag, id_tag = (prefix + name for name in ('content','page','id'))
         # A complete 0.11 export gives these identity fields a specific owner.
         # Never let the first local-name match decide a title, namespace or edge.
-        identity_tags = {name:prefix + name for name in ('title','ns','id','redirect')} if complete_export or self._producer_page_ids is not None else {}
+        check_owners = complete_export or self._producer_page_ids is not None
+        identity_tags = {name:prefix + name for name in ('title','ns','id','redirect')} if check_owners else {}
         insert = 'INSERT INTO sense (title,owner,code,line,list_path,text,links,emphasis,page,revision) VALUES (?,?,?,?,?,?,?,?,?,?)'
         rows = []
         characters = 0
@@ -696,7 +697,7 @@ class SourceDefinitions:
                 continue
             if bounds and page.tag != page_tag:
                 raise ValueError(f'XML page ID has no export page owner in selected range {bounds}')
-            if (complete_export or self._producer_page_ids is not None) and page.tag != page_tag:
+            if check_owners and page.tag != page_tag:
                 raise ValueError('XML page does not belong to the declared export namespace')
             if case_sensitive_titles is None:
                 # Look up the main namespace once per authenticated dump member.
@@ -711,10 +712,10 @@ class SourceDefinitions:
                     raise ValueError(f'Ambiguous XML page ID in selected range {bounds}')
                 if key in identity_tags and (child.tag != identity_tags[key] or key in fields or len(child)):
                     raise ValueError(f'Ambiguous or misowned XML page {key}')
-                if key == 'revision' and self._producer_page_ids is not None and (child.tag != rev_tag or key in fields):
+                if key == 'revision' and check_owners and (child.tag != rev_tag or key in fields):
                     raise ValueError('Ambiguous or misowned XML revision ID owner')
                 fields.setdefault(key, child)
-            if complete_export or bounds or self._producer_page_ids is not None:
+            if check_owners or bounds:
                 identity = fields.get('id')
                 value = identity.text if identity is not None else None
                 page_id = _xml_id(value)
@@ -739,7 +740,11 @@ class SourceDefinitions:
             # secondary slots and older incomplete metadata are not evidence
             # for either side of a bound.
             rev = fields.get('revision')
-            texts = rev.findall(text_tag) if rev is not None and rev.tag == rev_tag and len(page.findall(rev_tag)) == 1 else ()
+            # pages-meta-current supplies one revision, not a history. Require
+            # its own identity even for suppressed/non-main rows without an index.
+            if check_owners:
+                revision_id = _export_revision_id(rev, id_tag, page_id, complete_export)
+            texts = rev.findall(text_tag) if rev is not None and rev.tag == rev_tag and (check_owners or len(page.findall(rev_tag)) == 1) else ()
             text = texts[0] if len(texts) == 1 and len(texts[0]) == 0 else None
             stored = False
             if text is not None:
@@ -783,7 +788,6 @@ class SourceDefinitions:
                 if title is None or not title.text:
                     raise ValueError('XML page lacks a source title for producer comparison')
                 target = fields['redirect'].get('title').encode('utf-8') if 'redirect' in fields else None
-                revision_id = _indexed_revision_id(fields.get('revision'), id_tag, page_id, complete_export)
                 indexed_source = self._producer_page_ids.take(page_id, int(ns), title.text.encode('utf-8'), target, revision=revision_id,
                                                              verify_size=complete_export, revision_size=measured_size)
                 if slot is not None and indexed_source != stored:
