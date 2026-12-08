@@ -3293,3 +3293,46 @@ test('Manx numbered meanings retain sequential keyboard and accessibility access
     }
   }
 });
+
+test('German Reader citations reopen the right Swedish note with a visible separator before its text', async t=>{
+  const dir=fileURLToPath(new URL('testdata/de-tiff/',import.meta.url)), name='p519864.wikblb';
+  const {source,index}=await openPublicationIndex(dir,name,{size:8982,
+    sha256:'217f02b706024d06687f47cad03824ddfc474ea2a7f65688a4aac6a11fc013ec'});
+  const m={...index,id:name,name,source}, title='vit som ett lakan';
+  const entry=await readEntry([m],exact(collections([m]),{context:name,title}),(owner,r)=>owner.source.read(r.offset,r.length));
+  assert.deepEqual(entry.references.map(r=>[r.number,r.group_number,r.spans[0].text.split(/\s/u)[0]]),
+    [[1,1,'Norstedt'],[2,2,'Hans'],[3,3,'Übersetzung']]);
+  const page=await readerPage(t);
+  for(const width of [900,390]){
+    await page.setViewportSize({width,height:780});
+    await page.evaluate(async entry=>{
+      const {renderEntry}=await import('/renderer.js'), main=document.querySelector('main');
+      window.followed=[];
+      main.replaceChildren(renderEntry(entry,(...a)=>followed.push(a),{collapseOtherSections:false,allowImages:false,allowAudio:false}));
+      await document.fonts.ready;
+    },entry);
+    const notes=page.locator('.compiled-table-flow .reference'), citations=page.locator('main a[href^="#reference-"]');
+    assert.equal(await notes.count(),3);
+    assert.deepEqual(await citations.allTextContents(),['[1]','[2]','[1]','[3]']);
+    for(const [i,n] of [1,2,1,3].entries()){
+      const note=notes.nth(n-1);
+      await note.evaluate(p=>{p.closest('details').open=false;});
+      const link=citations.nth(i); await link.focus(); await page.keyboard.press('Enter');
+      const metrics=await note.evaluate(p=>{
+        const first=p.firstElementChild, body=p.lastElementChild;
+        const glyph=el=>p.ownerDocument.createTreeWalker(el,NodeFilter.SHOW_TEXT).nextNode();
+        const label=glyph(first), word=glyph(body), r=p.ownerDocument.createRange();
+        const end=label.data.indexOf(']')+1;
+        r.setStart(label,end-1);r.setEnd(label,end);const bracket=r.getBoundingClientRect();
+        r.setStart(word,0);r.setEnd(word,1);const initial=r.getBoundingClientRect();
+        return {id:p.id,focused:p===document.activeElement,opened:p.closest('details').open,
+          text:p.innerText,display:getComputedStyle(p).display,gap:initial.left-bracket.right,sameLine:Math.abs(initial.top-bracket.top)<2};
+      });
+      assert.deepEqual([metrics.id,metrics.focused,metrics.opened,metrics.display],['reference-'+n,true,true,'block']);
+      const first=['Norstedt','Hans','Übersetzung'][n-1];
+      assert.ok(metrics.text.startsWith('['+n+'] '+first),metrics.text.slice(0,48));
+      assert.ok(metrics.sameLine && metrics.gap>1,JSON.stringify(metrics));
+    }
+    assert.deepEqual(await page.evaluate(()=>followed),[]);
+  }
+});
