@@ -752,7 +752,7 @@ try {
     if (directNouns.size) {
       stat.directNounCoverage=directNounCoverage(directNouns,stat.directNounRows);
       delete stat.directNounRows;
-      stat.nativeNounOrganization=scan.nativeDirectNounLists ?
+      stat.nativeNounOrganization=scan.nativeDirectNounLists?.other_language_pages !== undefined ?
         (scan.nativeDirectNounLists.organized_pages===directNouns.size ? 'matched' : 'incomplete') : 'not-checked';
       if (stat.nativeNounOrganization!=='matched')
         await issue({completeHash},{nativeNounOrganization:scan.nativeDirectNounLists ?? 'not-checked'});

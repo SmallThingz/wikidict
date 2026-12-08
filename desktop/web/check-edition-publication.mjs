@@ -608,6 +608,12 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
       nouns.organized_pages>=0 && nouns.organized_pages<=Math.min(nouns.pages,report.records,scan.nativeSourceDefinitions.matched) &&
       (nouns.organized_pages===nouns.pages ? scan.nativeSourceDefinitions.matched>=nouns.definitions : report.status==='failed'),
       'Invalid native source noun list comparison');
+    if (Object.hasOwn(nouns,'other_language_pages')) {
+      assert.ok(Number.isSafeInteger(nouns.other_language_pages) && nouns.other_language_pages>=0 &&
+        nouns.other_language_pages<=nouns.pages-nouns.organized_pages &&
+        nouns.other_language_pages<=report.records-nouns.organized_pages && (!nouns.other_language_pages || report.status==='failed'),
+        'Invalid native single-owner noun comparison');
+    }
     scan.nativeDirectNounLists=nouns;
   }
   if (Object.hasOwn(report, 'producer_page_index')) {

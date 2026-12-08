@@ -912,6 +912,12 @@ class SourceDefinitions:
                                    '(code=? OR (code IS NULL AND owner=?)) ORDER BY line',
                                    (entry['title'], entry.get('language_code'), entry['language'])).fetchall()
         if not expected:
+            # This pinned source grammar declares exactly one language. Keep
+            # conflicting direct records disqualifying in either scan order,
+            # even if a separate member later supplies all the right senses.
+            if self.manx_noun_source:
+                self.db.execute('UPDATE sense SET noun_organized=-1 WHERE title=? AND noun_organized>=0 AND code IS NOT ?',
+                                (entry['title'], entry.get('language_code')))
             return
         # Plain and directly linked senses must occupy a definition block in
         # order. A coincidental match in a translation or example cannot pass.
@@ -958,7 +964,7 @@ class SourceDefinitions:
                 cursor = next_position + 1
         if matches:
             organized = whole_list and self._owned_noun(entry, len(expected))
-            self.db.executemany('UPDATE sense SET matched=1,noun_organized=1 WHERE rowid=?' if organized else
+            self.db.executemany('UPDATE sense SET matched=1,noun_organized=CASE WHEN noun_organized=-1 THEN -1 ELSE 1 END WHERE rowid=?' if organized else
                                 'UPDATE sense SET matched=1 WHERE rowid=?', matches)
             if self.matched_example is None:
                 page, revision, line, text = self.db.execute('SELECT page,revision,line,text FROM sense WHERE rowid=?', matches[0]).fetchone()
@@ -993,23 +999,25 @@ class SourceDefinitions:
         rows = self.db.execute('SELECT CAST(page AS INTEGER),CAST(revision AS INTEGER),title,code,list_path,text,links,emphasis,'
                                'noun_organized FROM sense WHERE noun_organized IS NOT NULL ORDER BY CAST(page AS INTEGER),line')
         table = hashlib.sha256()
-        pages = definitions = organized = 0
+        pages = definitions = organized = other_language_pages = 0
         for (pid,rid,title,code), group in groupby(rows, lambda row: row[:4]):
             senses = []
-            owned = True
+            owned, foreign = True, False
             for *_, path,text,links,style,checked in group:
                 emphasis = json.loads(style) if style else []
                 if emphasis and not isinstance(emphasis[0],list):
                     emphasis = [emphasis]
                 senses.append((path,text,json.loads(links),emphasis))
-                owned = owned and checked
+                owned = owned and checked == 1
+                foreign = foreign or checked == -1
             raw = json.dumps([pid,rid,title,code,senses],ensure_ascii=False,separators=(',',':')).encode()
             table.update(f'{pid}\t{code}\t{len(senses)}\t{hashlib.sha256(raw).hexdigest()}\n'.encode())
             pages += 1
             definitions += len(senses)
             organized += owned
+            other_language_pages += foreign
         return dict(xml_sha1=MANX_NOUN_XML_SHA1, table_sha256=table.hexdigest(), pages=pages, definitions=definitions,
-                    organized_pages=organized)
+                    organized_pages=organized, other_language_pages=other_language_pages)
 
     def unmatched_locations(self, *, after_examples):
         rows = self.db.execute('SELECT title,owner,page,revision,line FROM sense WHERE matched=0 '

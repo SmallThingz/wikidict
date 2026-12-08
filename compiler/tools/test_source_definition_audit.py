@@ -69,7 +69,7 @@ class SourceDefinitionTests(unittest.TestCase):
                     audit.observe(dict(title='nước',language='Vietnamese',language_code='vi',kind='language',
                                        sections=[dict(blocks=defs)]))
                     self.assertEqual(audit.report()['matched'],matched)
-                receipt = dict(xml_sha1=sha,pages=3,definitions=4,organized_pages=0,
+                receipt = dict(xml_sha1=sha,pages=3,definitions=4,organized_pages=0,other_language_pages=1,
                                table_sha256='48a51dca653e3604b90b65d082bd2899ae107f6d7c8de29a386bd4e577d278c0')
                 self.assertEqual(audit.report()['direct_noun_lists'],receipt)
                 org = dict(lexemes=[dict(kind='Noun',language='Vietnamese',section=0,
@@ -82,6 +82,15 @@ class SourceDefinitionTests(unittest.TestCase):
                     self.assertEqual(audit.report()['direct_noun_lists'],receipt)
                 audit.observe(dict(entry,organization=org))
                 self.assertEqual(audit.report()['direct_noun_lists'],dict(receipt,organized_pages=1))
+                # Reading the right source does not authorize *also* filing
+                # its single-owner article in another language collection.
+                audit.observe(dict(entry,kind='supplemental',language='Swedish',language_code='sv'))
+                self.assertEqual(audit.report()['direct_noun_lists']['organized_pages'],1)
+                audit.observe(dict(entry,language='Swedish',language_code='sv'))
+                self.assertEqual(audit.report()['direct_noun_lists']['organized_pages'],0)
+                audit.observe(dict(entry,organization=org))
+                self.assertEqual(audit.report()['direct_noun_lists'],dict(receipt,other_language_pages=2))
+
 
 
     def test_distinct_xml_page_ids_span_all_selected_current_members(self):
