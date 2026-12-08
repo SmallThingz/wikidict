@@ -403,7 +403,8 @@ def emitted_views(root, catalog, query, rows):
 
 
 def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=None, audit_references=False, row_factory=list,
-         catalog_page_size=None, audit_alias_references=False, checkpoint=None, checkpoint_guard=None, browse_page=None):
+         catalog_page_size=None, audit_alias_references=False, checkpoint=None, checkpoint_guard=None, browse_page=None,
+         source_namespace_rows=None):
     require(root.is_dir(), 'root does not exist')
     result = dict(records=0, issues=row_factory(), annotations=row_factory(), views=[], search_matches=0,
                   duplicate_destinations=0, alias_views=0, commands=0, image_alternatives=0,
@@ -426,6 +427,9 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
     destinations = {} if checkpoint is None else checkpoint.mapping('destinations')
     destination_references = {} if checkpoint is None else checkpoint.mapping('references')
     rows = coverage_rows(root)
+    if source_namespace_rows is not None:
+        require(rows is not None, 'Missing declared namespace coverage')
+        edition_publication.verify_namespace_input_rows(rows, source_namespace_rows, 'selected XML dumps')
     cursor = [0, 0, None, None]
     views = None if checkpoint is None else checkpoint.get('inventory')
     if views is None:
@@ -1517,10 +1521,15 @@ def run_audit(args, report_files):
                     require(previous is None or previous == layout_profile, 'checkpoint Qt runtime changed')
                     checkpoint.put('qt_runtime', layout_profile)
             review = None
+            xml_pages = None
             if args.definition_dump:
                 from source_definition_audit import SourceDefinitions
                 review = SourceDefinitions('', args.root, args.definition_dump, args.definition_registry, checkpoint=checkpoint)
                 resources.callback(review.close)
+                if verify_publication and 'input_pages' in publication:
+                    xml_pages = sum(review.namespace_rows.values())
+                    require(publication['input_pages'] == xml_pages,
+                            f"Publication input pages differ from selected XML dumps: expected {xml_pages}, got {publication['input_pages']}")
                 if checkpoint is not None:
                     checkpoint.review = review
             if checkpoint is None:
@@ -1529,11 +1538,15 @@ def run_audit(args, report_files):
                 kinds = iter(('issues', 'annotations'))
                 row_factory = lambda: checkpoint.rows(next(kinds), paged=True)
             result = scan(args.root, query, exports, observe_record=review.observe if review and review.has_definitions else None,
+                          source_namespace_rows=review.namespace_rows if xml_pages is not None and dispositions is not None else None,
                           inspect_layout=inspect_layout,
                           audit_references=args.audit_reference_hints, row_factory=row_factory,
                           catalog_page_size=args.catalog_page_size, checkpoint=checkpoint, browse_page=browse_page,
                           checkpoint_guard=checkpoint.guard if checkpoint is not None else None,
                           audit_alias_references=args.audit_alias_references)
+            if xml_pages is not None:
+                result['source_xml_page_coverage'] = dict(input_pages=xml_pages, namespaces_checked=dispositions is not None,
+                                                         namespace_rows=review.namespace_rows)
             if qt_test:
                 counts = [view['qt_layout'] for view in result['views'] if 'qt_layout' in view]
                 result['qt_layout'] = dict(layout_profile, **{
@@ -1598,7 +1611,7 @@ def run_audit(args, report_files):
                                           'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',
                                           'fixed_source_count_mismatches', 'language_record_count_mismatches', 'language_destination_mismatches',
                                           'publication_manifest_sha256',
-                                          'source_inventory_sha256', 'source_page_coverage', 'namespace_coverage_totals') if k in result}
+                                          'source_inventory_sha256', 'source_page_coverage', 'source_xml_page_coverage', 'namespace_coverage_totals') if k in result}
         if 'issues' in result:
             summary['review_fields'] = len(result['issues'])
         if 'source_definitions' in result:

@@ -1219,11 +1219,26 @@ test('whole-page and namespace claims agree with the independent Manx index even
     }
     const body = JSON.stringify(manifest);
     await writeFile(path.join(root,'complete.json'),body);
-    return verifyPublicationEvidence(root,edition,'empty',sha(body),pin);
+    return verifyPublicationEvidence(root,edition,'empty',sha(body),pin,true);
   }
   const checked = {pageIndexSha256:sha(dated),inputPages:1560,namespacesChecked:true};
   assert.deepEqual((await compare(counts,false)).sourcePageCoverage,{...checked,namespacesChecked:false});
-  assert.deepEqual((await compare(counts)).sourcePageCoverage,checked);
+  const evidence = await compare(counts);
+  assert.deepEqual(evidence.sourcePageCoverage,checked);
+  const selected = sha(await readFile(path.join(root,'complete.json')));
+  async function compareXml(namespace_rows, options = {}) {
+    const report = {records:0,publication_manifest_sha256:selected,source_inventory_sha256:pin,status:'passed',
+      scan_complete:true,source_xml_page_coverage:{input_pages:1560,namespaces_checked:true,namespace_rows,...options}};
+    const body = JSON.stringify(report);
+    await writeFile(path.join(root,'reader-summary.json'),body);
+    return nativeScan({sha:selected,count:'0',summary:'reader-summary.json',summarySha:sha(body)},
+      selected,root,pin,evidence.namespaceCoverageTotals,evidence.pageCounts);
+  }
+  const rows = Object.fromEntries(counts);
+  assert.equal((await compareXml(rows)).nativeXmlPageComparison,'matched-by-namespace');
+  await assert.rejects(compareXml({...rows,2:334,3:98}),/Namespace 2 differs from selected XML dumps/);
+  await assert.rejects(compareXml({...rows,2:334}),/Invalid native XML namespace counts/);
+  await assert.rejects(compareXml(rows,{namespaces_checked:false}),/coverage scope differs/);
   await assert.rejects(compare(new Map(counts).set(2,334).set(3,98)),/Namespace 2 differs from reviewed source index/);
   await assert.rejects(compare(new Map(counts).set(2,334)),/Publication input pages differ from reviewed source index/);
   await assert.rejects(compare(counts,true,1),/Namespace 0 source availability differs from reviewed source index/);
