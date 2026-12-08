@@ -210,14 +210,71 @@ class PublicationPageCoverageTests(unittest.TestCase):
                     if line.startswith(b'#'):
                         continue
                     fields = line.split(b'\t')
-                    pairs.append((int(fields[4+skip]), int(fields[9+skip]), fields[2+skip], fields[3+skip] or None))
+                    pairs.append((int(fields[4+skip]), int(fields[9+skip]), fields[2+skip], fields[3+skip] or None, int(fields[5+skip])))
             self.assertTrue(any(pair[:2] == witness for pair in pairs))
             self.assertEqual(len({pair[0] for pair in pairs}),count)
             with self.assertRaisesRegex(ValueError,'absent or already consumed'):
                 ids.take(witness[0], witness[1]+1, b'unrelated')
-            for identity in reversed(pairs):
-                ids.take(*identity)
+            for pid, ns, title, target, revision in reversed(pairs):
+                ids.take(pid,ns,title,target,revision=revision)
+            self.assertEqual(ids.matched_revisions,count)
             self.assertEqual(ids.finish(),pin)
+
+    def test_paired_revision_ids_cannot_be_exchanged_between_italian_pages(self):
+        from page_index_audit import PageIdMembership, producer_census
+        from source_definition_audit import SourceDefinitions
+        import xml.etree.ElementTree as ET
+        data = Path(__file__).with_name('testdata')/'it-static-poster'
+        raw = (data/'figure-page-observations.outer03.json').read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),'1e3eebf24c230eabfac673e71bcb3090d6db7498edd970ecba98b6e15c8b705d')
+        observed = json.loads(raw)
+        wiki, date = observed['wiki'], observed['date']
+        pages = sorted(observed['pages'],key=lambda p:p['page_id'])
+        self.assertEqual([(p['title'],p['revision_id']) for p in pages],[('tibia',4013082),('cranio',4018843)])
+        # Physical rows and separately recorded identities/text. The XML envelope
+        # and selection below are test controls, not a complete Italian edition.
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp); (root/'languages.tsv').write_text('heading\n')
+            index=root/'index.tsv'
+            # Nonmonotone IDs in the same band; XML order needn't match the index.
+            rows=b'# dict-page-index-v3\tmultistream-zstd\n'+b''.join(
+                (data/p['title']/'index-row.tsv').read_bytes().rstrip(b'\n')+b'\n' for p in reversed(pages))
+            index.write_bytes(rows)
+            coverage=dict(pages_seen=2,page_index_identity=dict(size=len(rows)),page_index_sha256=hashlib.sha256(rows).hexdigest())
+            def read(ids,*,current=True):
+                xml=ET.Element('mediawiki',{'xmlns':'http://www.mediawiki.org/xml/export-0.11/','version':'0.11'} if current else {})
+                ET.SubElement(ET.SubElement(xml,'siteinfo'),'dbname').text=wiki
+                for p,identity in zip(pages,ids,strict=True):
+                    node=ET.SubElement(xml,'page')
+                    for name,value in [('title',p['title']),('ns',p['namespace_id']),('id',p['page_id'])]:
+                        ET.SubElement(node,name).text=str(value)
+                    rev=ET.SubElement(node,'revision')
+                    if identity: rev.extend(ET.fromstring('<fields>'+identity+'</fields>'))
+                    ET.SubElement(ET.SubElement(rev,'contributor'),'id').text=str(p['revision_id'])
+                    body=(data/p['title']/'raw.wikitext').read_bytes()
+                    self.assertEqual(hashlib.sha256(body).hexdigest(),p['raw_sha256'])
+                    ET.SubElement(rev,'model').text='wikitext'
+                    ET.SubElement(rev,'format').text='text/x-wiki'
+                    ET.SubElement(rev,'text',{'bytes':str(len(body)),'xml:space':'preserve'}).text=body.decode()
+                dump=root/f'{wiki}-{date}-pages-meta-current.xml.bz2'
+                raw=bz2.compress(ET.tostring(xml,encoding='utf-8'));dump.write_bytes(raw)
+                (root/'complete.json').write_text(json.dumps(dict(edition=wiki,date=date,
+                    build_inputs={'files':[[wiki,date,dump.name,len(raw),hashlib.sha1(raw).hexdigest()]]})))
+                selected=PageIdMembership()
+                producer_census(index,coverage,page_ids=selected)
+                return SourceDefinitions('',root,[dump],producer_page_ids=selected)
+            first,second = [f"<id>{p['revision_id']}</id>" for p in pages]
+            with self.assertRaisesRegex(ValueError,'revision ID differs.*13385'),closing(read([second,first])):
+                pass
+            for invalid in ['',first+first,'<id xmlns="urn:other">4013082</id>','<id><value>4013082</value></id>',
+                            '<id>0</id>','<id>18446744073709551616</id>']:
+                with self.subTest(invalid=invalid),self.assertRaisesRegex(ValueError,'XML revision ID'),closing(read([invalid,second])):
+                    pass
+            for ids,current,count in [([first,second],True,2),([None,second],False,1)]:
+                with closing(read(ids,current=current)) as result:
+                    self.assertEqual(result.xml_indexed_revision_rows,count)
+            with self.assertRaisesRegex(ValueError,'revision ID differs.*13425'),closing(read([None,first],current=False)):
+                pass
 
     def test_paired_page_ids_are_unique_wiki_wide_and_checkpointed_only_after_exact_match(self):
         from page_index_audit import PageIdMembership, producer_census
@@ -230,14 +287,14 @@ class PublicationPageCoverageTests(unittest.TestCase):
             index = base/'producer.tsv'
             expected = [(1023,10),(1024,12),((1<<64)-1,10)]
             def membership(rows):
-                raw = ''.join(f'0\t1\tT{n}\t\t{n}\t7\tdate\tuser\twikitext\t{ns}\t1\t0\n' for n,ns in rows).encode()
+                raw = ''.join(f'0\t1\tT{n}\t\t{n}\t{n}\tdate\tuser\twikitext\t{ns}\t1\t0\n' for n,ns in rows).encode()
                 index.write_bytes(raw)
                 ids = PageIdMembership()
                 producer_census(index,dict(page_index_sha256=hashlib.sha256(raw).hexdigest(),pages_seen=len(rows),
                     page_index_identity={'size':len(raw)}),page_ids=ids)
                 return ids
             def write_xml(rows):
-                pages = ''.join(f'<page><id>{n}</id><ns>{ns}</ns><title>T{n}</title></page>' for n,ns in rows)
+                pages = ''.join(f'<page><id>{n}</id><ns>{ns}</ns><title>T{n}</title><revision><id>{n}</id></revision></page>' for n,ns in rows)
                 raw = bz2.compress(f'<mediawiki>{pages}</mediawiki>'.encode())
                 dump.write_bytes(raw)
                 (base/'complete.json').write_text(json.dumps(dict(edition=edition,date=date,build_inputs={
@@ -262,10 +319,27 @@ class PublicationPageCoverageTests(unittest.TestCase):
                         stack.enter_context(mock.patch.object(SourceDefinitions,'_read_pages',side_effect=AssertionError('replayed XML')))
                     with closing(SourceDefinitions('',base,[dump],checkpoint=cp,producer_page_ids=ids)) as checked:
                         self.assertEqual(checked.xml_page_ids_index_sha256,ids.index_sha256)
+                        self.assertEqual(checked.xml_indexed_revision_rows,len(expected))
                     self.assertEqual(cp.get('xml_page_ids_index_sha256'),ids.index_sha256)
                     self.assertIs(type(cp.get('xml_redirect_edges')),int)
                     self.assertEqual(cp.get('xml_redirect_edges'),0)
                     if resume:
+                        for bad in (True,None,len(expected)+1,-1):
+                            cp.put('xml_indexed_revision_rows',bad)
+                            with self.assertRaisesRegex(ValueError,'checkpoint XML revision identity count'):
+                                SourceDefinitions('',base,[dump],checkpoint=cp,producer_page_ids=ids)
+                        # A stored revision digest from a complete export has an
+                        # indexed identity when the XML and producer index are paired.
+                        cp.put('source_availability',{'10':[1,0]})
+                        cp.put('xml_indexed_availability_rows',1)
+                        cp.put('matched_revision_sha1_rows',1)
+                        cp.put('xml_indexed_revision_rows',0)
+                        with self.assertRaisesRegex(ValueError,'checkpoint XML revision identity count'):
+                            SourceDefinitions('',base,[dump],checkpoint=cp,producer_page_ids=ids)
+                        cp.put('source_availability',{})
+                        cp.put('xml_indexed_availability_rows',0)
+                        cp.put('matched_revision_sha1_rows',0)
+                        cp.put('xml_indexed_revision_rows',len(expected))
                         for another in (None,membership(expected[::-1])):
                             with self.assertRaisesRegex(ValueError,'checkpoint XML page ID comparison differs'):
                                 SourceDefinitions('',base,[dump],checkpoint=cp,producer_page_ids=another)
@@ -442,8 +516,8 @@ class PublicationPageCoverageTests(unittest.TestCase):
             index.write_bytes(observed)
             counts = dict(input_rows=1,compile_only_rows=1,source_unavailable_rows=0,dispatched_rows=0,
                           expanded_pages=0,fallback_pages=0,duplicate_rows=0,alias_pages=0)
-            def check(problem=None, *, index_digest=True, ns=10, xml_ns=10, target='', identity='<id>2</id>', body=observed):
-                xml.write_bytes(bz2.compress(f'<mediawiki><page><title>Template:A</title><ns>{xml_ns}</ns>{identity}{target}<revision><id>7</id><text>body</text></revision></page></mediawiki>'.encode()))
+            def check(problem=None, *, index_digest=True, ns=10, xml_ns=10, target='', identity='<id>2</id>', revision=7, body=observed):
+                xml.write_bytes(bz2.compress(f'<mediawiki><page><title>Template:A</title><ns>{xml_ns}</ns>{identity}{target}<revision><id>{revision}</id><text>body</text></revision></page></mediawiki>'.encode()))
                 page = dict(version=1,start_page=0,requested_limit=None,index_byte_offset=0,pages_seen=1,
                     expected_input_pages=1,page_index_identity=dict(size=len(body),device_major=0,device_minor=1,inode=1,mtime_ns=1))
                 if index_digest:
@@ -473,6 +547,7 @@ class PublicationPageCoverageTests(unittest.TestCase):
                         self.assertEqual(result['source_xml_page_coverage']['matched_page_ids_index_sha256'],page['page_index_sha256'])
                         self.assertEqual(result['source_xml_page_coverage']['matched_redirect_edges'],int(bool(target)))
                         self.assertEqual(result['source_xml_page_coverage']['ordinary_title_fingerprint_rows'],int(not target))
+                        self.assertEqual(result['source_xml_page_coverage']['matched_revision_id_rows'],1)
                         self.assertEqual(result['source_xml_page_coverage']['matched_source_availability_rows'],0)
                         self.assertEqual(result['producer_page_index'],dict(page_index_sha256=page['page_index_sha256'],
                             input_pages=1,namespaces_checked=True,namespace_rows={'10':1},rows_without_source={},
@@ -484,6 +559,7 @@ class PublicationPageCoverageTests(unittest.TestCase):
             check('differs from sealed producer page index',ns=12)
             check('XML page ID 2 in namespace 12',xml_ns=12)
             check('XML page ID 3 in namespace 10',identity='<id>3</id>')
+            check('revision ID differs from producer index at page ID 2',revision=8)
             for identity in ('', '<id>0</id>', '<id>18446744073709551616</id>', '<id>١</id>'):
                 check('out-of-range XML page ID',identity=identity)
             for identity in ('<id>2</id><id>2</id>', '<id xmlns="foreign">2</id>', '<id><v>2</v></id>'):

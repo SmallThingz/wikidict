@@ -1609,8 +1609,19 @@ test('whole-page and namespace claims agree with the independent Manx index even
   const stale = await compareXml(rows,ids,producer,sha('another discovery'));
   assert.equal(stale.nativeXmlPageIdsIndexSha256,undefined);
   assert.equal(stale.nativeProducerPageComparison,undefined);
+  assert.equal((await compareXml(rows,ids,producer)).nativeXmlIndexedRevisionRows,undefined);
+  for(const n of [0,1,1559,1560])
+    assert.equal((await compareXml(rows,{...ids,matched_revision_id_rows:n},producer)).nativeXmlIndexedRevisionRows,n);
+  for(const bad of [true,null,'1560',1561,-1,0.5])
+    await assert.rejects(compareXml(rows,{...ids,matched_revision_id_rows:bad},producer),/revision identity comparison/);
+  await assert.rejects(compareXml(rows,{matched_revision_id_rows:1560},producer),/revision identity comparison/);
+  assert.equal((await compareXml(rows,{...ids,matched_revision_id_rows:1560},producer,sha('another discovery')))
+    .nativeXmlIndexedRevisionRows,undefined);
   const available = {...ids,source_availability:{0:[600,0]},matched_source_availability_rows:600};
   assert.equal((await compareXml(rows,available,producer)).nativeXmlIndexedAvailabilityRows,600);
+  const partial = {...available,matched_revision_id_rows:17,matched_revision_sha1_rows:17};
+  assert.equal((await compareXml(rows,partial,producer)).nativeXmlMatchedRevisionSha1Rows,17);
+  await assert.rejects(compareXml(rows,{...partial,matched_revision_sha1_rows:18},producer),/exceed matched revision IDs/);
   assert.equal((await compareXml(rows,{...ids,source_availability:{},matched_source_availability_rows:0},producer)).nativeXmlIndexedAvailabilityRows,0);
   assert.equal((await compareXml(rows,{...ids,source_availability:{0:[600,0]}},producer)).nativeXmlIndexedAvailabilityRows,undefined);
   for (const proof of [{...available,matched_source_availability_rows:601},{...available,matched_source_availability_rows:true},

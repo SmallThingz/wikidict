@@ -660,6 +660,13 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
       if (pageCounts.dispositions)
         scan.nativeXmlRedirectBounds = sourceRedirectBounds(pageCounts.dispositions,redirects,'selected XML dumps');
     }
+    if (Object.hasOwn(census,'matched_revision_id_rows')) {
+      const count = census.matched_revision_id_rows;
+      assert.ok(Object.hasOwn(census,'matched_page_ids_index_sha256') && Number.isSafeInteger(count) &&
+        count >= 0 && count <= census.input_pages, 'Invalid native XML revision identity comparison');
+      // Old partial XML may omit revision IDs; its count is not whole-edition coverage.
+      scan.nativeXmlIndexedRevisionRows = count;
+    }
     if (Object.hasOwn(census,'matched_redirect_edges')) {
       const count = census.matched_redirect_edges;
       assert.ok(scan.nativeXmlPageIdsIndexSha256 && Object.hasOwn(census,'redirect_rows') &&
@@ -700,6 +707,8 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
       assert.ok(Object.hasOwn(census,'source_availability') && Number.isSafeInteger(n) && n >= 0 &&
         n <= Object.values(census.source_availability).reduce((sum,[stored])=>sum+stored,0),
         'Native XML revision checksum count exceeds stored-text evidence or is invalid');
+      if (Object.hasOwn(census,'matched_revision_id_rows'))
+        assert.ok(n <= census.matched_revision_id_rows, 'Native XML revision checksums exceed matched revision IDs');
       scan.nativeXmlMatchedRevisionSha1Rows = n;
     }
     if (Object.hasOwn(census,'matched_source_availability_rows')) {

@@ -428,6 +428,23 @@ class _ReviewedExclusions:
             raise ValueError(f'Reviewed exclusion absent from selected XML: {missing["page_id"]}:{missing["title"]!r}')
 
 
+def _xml_id(text):
+    digits = text.lstrip('0') if text and text.isascii() and text.isdecimal() else ''
+    n = int(digits) if 0 < len(digits) <= 20 else 0
+    return n if n < 1 << 64 else 0
+
+
+def _indexed_revision_id(rev, id_tag, page_id, required):
+    ids = rev.findall('{*}id') if rev is not None else ()
+    if not ids and not required:
+        return None  # Older partial XML can lack a revision identity.
+    if len(ids) == 1 and ids[0].tag == id_tag and not len(ids[0]):
+        n = _xml_id((ids[0].text or '').strip(' \t\r\n'))
+        if n:
+            return n
+    raise ValueError(f'Missing, invalid or ambiguous XML revision ID for page {page_id}')
+
+
 class SourceDefinitions:
     def __init__(self, database, root, dumps, registry=None, checkpoint=None, *, fallback_titles=None, reviewed_exclusions=None, track_main_redirects=False,
                  producer_page_ids=None):
@@ -446,6 +463,7 @@ class SourceDefinitions:
         self._producer_page_ids = producer_page_ids
         self.xml_page_ids_index_sha256 = None
         self.xml_redirect_edges = None
+        self.xml_indexed_revision_rows = None
         self.xml_indexed_availability_rows = None
         expected_redirects = len(producer_page_ids.redirects) if producer_page_ids is not None else None
         try:
@@ -541,6 +559,11 @@ class SourceDefinitions:
                 if (type(self.xml_indexed_availability_rows) is not type(expected_rows)
                         or self.xml_indexed_availability_rows != expected_rows):
                     raise ValueError('Source checkpoint XML source availability comparison differs')
+                self.xml_indexed_revision_rows = checkpoint.get('xml_indexed_revision_rows')
+                n = self.xml_indexed_revision_rows
+                if (producer_page_ids is None and n is not None or
+                        producer_page_ids is not None and (type(n) is not int or not self.matched_revision_sha1_rows <= n <= sum(self.namespace_rows.values()))):
+                    raise ValueError('Invalid source checkpoint XML revision identity count')
                 for title, in self.db.execute('SELECT DISTINCT title FROM sense'):
                     self._source_title_buckets[hash(title) % len(self._source_title_buckets)] = 1
                 self._producer_page_ids = None
@@ -582,6 +605,7 @@ class SourceDefinitions:
             if producer_page_ids is not None:
                 self.xml_page_ids_index_sha256 = producer_page_ids.finish()
                 self.xml_redirect_edges = expected_redirects
+                self.xml_indexed_revision_rows = producer_page_ids.matched_revisions
                 self.xml_indexed_availability_rows = sum(map(sum, self.source_availability.values()))
                 self._producer_page_ids = None
             self.db.execute('CREATE INDEX by_owner ON sense (title, owner, line)')
@@ -596,6 +620,7 @@ class SourceDefinitions:
                 checkpoint.put('xml_reviewed_exclusions', self.xml_reviewed_exclusions)
                 checkpoint.put('xml_page_ids_index_sha256', self.xml_page_ids_index_sha256)
                 checkpoint.put('xml_redirect_edges', self.xml_redirect_edges)
+                checkpoint.put('xml_indexed_revision_rows', self.xml_indexed_revision_rows)
                 checkpoint.put('xml_indexed_availability_rows', self.xml_indexed_availability_rows)
                 checkpoint.put('source_index', True)
             self.db.commit()
@@ -663,13 +688,14 @@ class SourceDefinitions:
                     raise ValueError(f'Ambiguous XML page ID in selected range {bounds}')
                 if key in identity_tags and (child.tag != identity_tags[key] or key in fields or len(child)):
                     raise ValueError(f'Ambiguous or misowned XML page {key}')
+                if key == 'revision' and self._producer_page_ids is not None and (child.tag != rev_tag or key in fields):
+                    raise ValueError('Ambiguous or misowned XML revision ID owner')
                 fields.setdefault(key, child)
             if bounds or self._producer_page_ids is not None:
                 identity = fields.get('id')
                 value = identity.text if identity is not None else None
-                digits = value.lstrip('0') if value and value.isascii() and value.isdecimal() else ''
-                page_id = int(digits) if 0 < len(digits) <= 20 else 0
-                if not 0 < page_id < 1 << 64 or (bounds and not bounds[0] <= page_id <= bounds[1]):
+                page_id = _xml_id(value)
+                if not page_id or (bounds and not bounds[0] <= page_id <= bounds[1]):
                     raise ValueError('Missing, invalid or out-of-range XML page ID' + (f' (selected range {bounds})' if bounds else ''))
             ns = fields['ns'].text if 'ns' in fields else None
             # Each page contributes once, even if none of its definitions is
@@ -689,7 +715,8 @@ class SourceDefinitions:
                 if title is None or not title.text:
                     raise ValueError('XML page lacks a source title for producer comparison')
                 target = fields['redirect'].get('title').encode('utf-8') if 'redirect' in fields else None
-                indexed_source = self._producer_page_ids.take(page_id, int(ns), title.text.encode('utf-8'), target)
+                revision_id = _indexed_revision_id(fields.get('revision'), id_tag, page_id, complete_export)
+                indexed_source = self._producer_page_ids.take(page_id, int(ns), title.text.encode('utf-8'), target, revision=revision_id)
             # Only count unambiguous direct main wikitext. Other models,
             # secondary slots and older incomplete metadata are not evidence
             # for either side of a bound.
