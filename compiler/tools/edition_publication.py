@@ -93,7 +93,10 @@ def _inventory_digest(rows):
 def require_dated_member(wiki, date, name):
     # Undated legacy names don't declare an identity. A dated name does,
     # independently of the edition/date columns and their inventory digest.
-    dated = re.match(r'^([a-z0-9_]+wiktionary)-([0-9]{8})-', name)
+    # Page dump names also declare their project when it is not a Wiktionary.
+    # Do not interpret arbitrary local XML aliases as Wikimedia dump names.
+    dated = (re.match(r'^([a-z0-9_]+wiktionary)-([0-9]{8})-', name)
+             or re.match(r'^([A-Za-z0-9_-]+)-([0-9]{8})-pages-[A-Za-z0-9-]+\.xml(?:[.-]|$)', name))
     if dated and dated.groups() != (wiki, date):
         raise ValueError('Dump filename differs from the selected edition or generation')
 

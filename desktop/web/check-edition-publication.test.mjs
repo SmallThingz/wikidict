@@ -54,6 +54,24 @@ test('Web source intake rejects overlapping and reversed declared XML page range
 
 });
 
+test('foreign Wikimedia page XML cannot supply a legacy Wiktionary source', async t => {
+  const data=new URL('../../compiler/tools/testdata/category-tree-siteinfo-element/capture.complete.json',import.meta.url);
+  const {source_xml:s}=JSON.parse(await readFile(data));
+  const root=await mkdtemp(path.join(tmpdir(),'xml-project-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  async function verify(names) {
+    const rows=names.toSorted().map(name=>[s.wiki,s.date,name,s.size,s.sha1]);
+    const raw=JSON.stringify({edition:s.wiki,date:s.date,status:'empty',blobs:0,publication_files:{},build_inputs:{files:rows}});
+    await writeFile(path.join(root,'complete.json'),raw);
+    return verifyPublicationMetadata(root,s.wiki,'empty',sha(raw),sha(JSON.stringify(rows)));
+  }
+  for(const name of [s.name,'archive-20261001-selected.xml.bz2']) assert.deepEqual(await verify([name]),[]);
+  for(const other of ['commonswiki-20261101-pages-meta-current.xml.bz2','enwiki-20261001-pages-articles.xml.bz2',
+    s.name.replace(s.wiki,'enwikibooks')]) {
+    for(const names of [[other],[s.name,other]]) await assert.rejects(verify(names),/filename differs/);
+  }
+});
+
 test('whole current XML cannot also contribute its partitions to the Web inventory', async t => {
   const data = new URL('../../compiler/tools/testdata/',import.meta.url);
   const {dumpstatus_raw:rawStatus} = JSON.parse(await readFile(new URL('rw-current-figure-source/inventory.json',data)));

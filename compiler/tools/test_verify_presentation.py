@@ -64,6 +64,28 @@ class PublicationSourceInventoryTests(unittest.TestCase):
             with self.subTest(old=old), self.assertRaisesRegex(ValueError,'filename differs.*generation'):
                 check('p1p2999999',lambda name:name.replace(old,new))
 
+    def test_dated_foreign_project_xml_is_not_a_legacy_wiktionary_input(self):
+        import download_wiktionaries as discovery
+        publication = audit.edition_publication
+        capture = Path(__file__).parent / 'testdata/category-tree-siteinfo-element/capture.complete.json'
+        source = json.loads(capture.read_bytes())['source_xml']
+        wiki, date = source['wiki'], source['date']
+        def inputs(names):
+            files = [dict(source, name=n, url=f'{discovery.BASE}/{wiki}/{date}/{n}') for n in names]
+            pin = discovery.source_inventory_sha256(files)
+            rows = [[f[k] for k in ('wiki','date','name','size','sha1')] for f in files]
+            return (lambda: discovery.select_manifest_files(dict(files=files, source_inventory_sha256={wiki:pin})),
+                    lambda: publication.verify_source_inventory(dict(edition=wiki,date=date,build_inputs=dict(files=rows)),pin))
+        for name in (source['name'], 'archive-20261001-selected.xml.bz2'):
+            for verify in inputs([name]):
+                verify()
+        for foreign in ('commonswiki-20261101-pages-meta-current.xml.bz2', 'enwiki-20261001-pages-articles.xml.bz2',
+                        source['name'].replace(wiki,'enwikibooks')):
+            for names in ([foreign], [source['name'],foreign]):
+                for i,verify in enumerate(inputs(names)):
+                    with self.subTest(names=names,consumer=i), self.assertRaisesRegex(ValueError,'filename differs'):
+                        verify()
+
     def test_source_bound_edition_requires_the_page_input_not_just_its_companion_tables(self):
         import download_wiktionaries as discovery
         publication = audit.edition_publication
