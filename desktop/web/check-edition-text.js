@@ -120,7 +120,69 @@ export function* unnamedLinksForInspection(main) {
   yield* candidates(main);
 }
 
-export function entryTextProblems(entry, renderedText, bodyNodes, alternateText = []) {
+// A global set of strings cannot distinguish two source sections that contain
+// the same definition. Compare uncomplicated literal senses in their actual
+// expanded disclosure; do not infer text from ruby, media, or styled boxes.
+const literalFields = new Set(['kind','text','target','trail','bold','italic','role']);
+function literalSense(block) {
+  if (block.kind !== 'definition' || block.list_path !== '#' || block.style || block.table ||
+      block.description_body || block.container || block.figure || block.flow || !block.spans?.length) return '';
+  let text = '';
+  for (const span of block.spans) {
+    if (!['text','link'].includes(span.kind) || typeof span.text !== 'string' ||
+        (span.role && span.role !== 'normal') || (span.kind === 'link' && !span.text) ||
+        Object.keys(span).some(key => !literalFields.has(key) && span[key] != null && span[key] !== false && span[key] !== ''))
+      return '';
+    text += span.text + (span.trail || '');
+  }
+  return normalizeVisibleText(text);
+}
+
+function checkRepeatedDefinitionOwners(entry, main, problems) {
+  const sections = (entry.sections || []).filter(s => s.anchor && s.blocks.some(b => b.kind === 'definition'));
+  if (sections.length < 2) return;
+  const owners = new Map(), needed = new Map();
+  for (const section of sections) for (const block of section.blocks) {
+    const text = literalSense(block);
+    if (!text) continue;
+    let counts = owners.get(text);
+    if (!counts) owners.set(text, counts = new Map());
+    counts.set(section.anchor,(counts.get(section.anchor) ?? 0)+1);
+  }
+  for (const [text,counts] of owners) if (counts.size > 1) for (const [id,count] of counts) {
+    if (!needed.has(id)) needed.set(id,new Map());
+    needed.get(id).set(text,count);
+  }
+  for (const [id,expected] of needed) {
+    const fold = main.ownerDocument.getElementById(id), visible = new Map();
+    if (main.contains(fold) && fold.tagName === 'DETAILS') for (const body of fold.querySelectorAll('.definition > .body')) {
+      if (body.closest('details') !== fold || !body.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) continue;
+      const text = normalizeVisibleText(body.innerText);
+      if (!expected.has(text)) continue;
+      // innerText can retain a zero-size run alongside a visible word.
+      // Check the actual text boxes only for potential duplicate witnesses.
+      const walk = main.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      const range = main.ownerDocument.createRange();
+      let drawn = '', node;
+      while ((node = walk.nextNode())) {
+        const parent = node.parentElement;
+        if (!parent.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) || parseFloat(getComputedStyle(parent).fontSize) === 0) continue;
+        range.selectNodeContents(node);
+        if ([...range.getClientRects()].some(r => r.width && r.height)) drawn += node.data;
+      }
+      if (normalizeVisibleText(drawn) === text) visible.set(text,(visible.get(text) ?? 0)+1);
+    }
+    for (const [text,count] of expected) {
+      const seen = visible.get(text) ?? 0;
+      if (seen >= count) continue;
+      problems.missingRepeatedSectionSenses = (problems.missingRepeatedSectionSenses ?? 0)+1;
+      if (problems.missingRepeatedSectionSenses <= 4)
+        (problems.missingRepeatedDefinitionExamples ??= []).push({section:id,text:text.slice(0,120),expected:count,visible:seen});
+    }
+  }
+}
+
+export function entryTextProblems(entry, renderedText, bodyNodes, alternateText = [], main) {
   const problems = {}, texts = [renderedText, ...alternateText].map(normalizeVisibleText);
   // A quotation can contain the same spelling. Report each visible occurrence
   // in its own rendered text, without joining phrases from different states.
@@ -156,5 +218,6 @@ export function entryTextProblems(entry, renderedText, bodyNodes, alternateText 
   if (missing) problems.missingTextCandidates = missing;
   if (bodyNodes === 0 && !texts.some((text, index) => index > 0 && text) && expectedBodyTextFragments(entry).size)
     problems.emptyVisibleBody = true;
+  if (main) checkRepeatedDefinitionOwners(entry, main, problems);
   return problems;
 }
