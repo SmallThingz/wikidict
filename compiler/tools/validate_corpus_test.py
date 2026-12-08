@@ -185,6 +185,40 @@ class CorpusPublicationTest(unittest.TestCase):
                         self.assertTrue((args.output/'supplemental.wikblb').is_file())
                         self.assertEqual(run_log,['builder','verifier'])
 
+    def test_raw_extents_and_unique_page_ids_are_checked_before_encode(self):
+        # Compile-only rows are part of the selected input even though the
+        # writer need never read their article bytes. No native process starts.
+        class ReachedWriter(Exception): pass
+        scratch = Path(__file__).resolve().parents[2]/'.tmp'
+        scratch.mkdir(exist_ok=True)
+        for mode,start,size,page,error in (
+            ('raw',1,1,2,None), ('raw',2,0,2,None),
+            ('raw',2,1,2,'extent outside dump'), ('raw',3,0,2,'extent outside dump'),
+            ('raw',2**64-1,2,2,'extent outside dump'), ('raw',1,1,0,'zero page ID'),
+            ('raw',1,1,'+01','Duplicate producer page ID 1'), # distinct titles/namespaces
+            ('bz2',900,7,2,None), ('zstd',900,7,2**64-1,None),
+            ('zstd',900,7,1,'Duplicate producer page ID 1'),
+        ):
+            with self.subTest(mode=mode,start=start,size=size,page=page), tempfile.TemporaryDirectory(dir=scratch) as tmp:
+                root=Path(tmp); args=argparse.Namespace(builder='builder',verifier='verifier',dump=root/'dump',
+                    expander_root=root,output=root/'published',report=root/'report',workers=1)
+                args.dump.write_bytes(b'xy')
+                rows=['0\t1\tx\t\t1\t11\tT\tu\twikitext\t0\t1\t0',
+                      f'{start}\t{size}\tTemplate:y\t\t{page}\t12\tT\tu\twikitext\t10\t1\t0']
+                if mode!='raw':
+                    # Offset refers to the *decompressed* stream, not the physical dump.
+                    header='v2\tmultistream-bz2' if mode=='bz2' else 'v3\tmultistream-zstd'
+                    rows=['# dict-page-index-'+header,*('0\t'+r for r in rows)]
+                (root/'page-index.tsv').write_text('\n'.join(rows)+'\n')
+                with patch('validate_corpus.subprocess.run', side_effect=ReachedWriter) as start_process:
+                    if error:
+                        with self.assertRaisesRegex(ValueError,error): validate(args)
+                        start_process.assert_not_called()
+                    else:
+                        with self.assertRaises(ReachedWriter): validate(args)
+                        start_process.assert_called_once()
+                self.assertFalse(args.output.exists())
+
     def test_corpus_without_review_selection_cannot_publish_exclusions(self):
         # No --reviewed-nonlexical operand is passed. Even IDs that exactly
         # match the two source rows cannot authorize a zero-member publication.

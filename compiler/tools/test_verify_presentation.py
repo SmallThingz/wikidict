@@ -157,6 +157,23 @@ class PublicationSourceInventoryTests(unittest.TestCase):
 
 
 class PublicationPageCoverageTests(unittest.TestCase):
+    def test_sealed_index_cannot_count_reused_page_ids_without_an_xml_join(self):
+        from page_index_audit import producer_census
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'page-index.tsv'
+            def observe(second_id):
+                # A matching digest and row count can seal an internally wrong index.
+                # Different titles/owners do not make repeated wiki-wide IDs distinct.
+                raw=(f'0\t1\tx\t\t1024\t9\tT\tu\twikitext\t0\t1\t0\n'
+                     f'1\t0\tTemplate:y\t\t{second_id}\t10\tT\tu\twikitext\t10\t0\t0\n').encode()
+                path.write_bytes(raw)
+                return producer_census(path,dict(pages_seen=2,page_index_sha256=hashlib.sha256(raw).hexdigest(),
+                                                 page_index_identity={'size':len(raw)}))
+            for page in (1023,1025,2**64-1):
+                self.assertEqual(observe(page)['namespace_rows'],{'0':1,'10':1})
+            for page,reason in [('1_024','Duplicate producer page ID 1024'),(0,'zero page ID')]:
+                with self.subTest(page=page), self.assertRaisesRegex(ValueError,reason): observe(page)
+
     def test_census_of_retained_producer_indexes_without_an_edition_claim(self):
         from page_index_audit import producer_census
         data = Path(__file__).with_name('testdata')
