@@ -2748,3 +2748,70 @@ test('the Reader still opens a compiled article and returns to Search without a 
   await editor.waitFor();assert.ok(await editor.evaluate(el=>el===document.activeElement));
   assert.deepEqual(reads,['Wiktionary']);assert.deepEqual(errors,[]);
 });
+
+test('same-title Greek search, history and saved buttons expose the owner that their actions use',async t=>{
+  const members=await greekMembers(),views=collections(members);
+  const byOwner=new Map(search(views,'Wiktionary').map(hit=>[hit.language,hit]));
+  const owners=['Αγγλικά','Γερμανικά','Ολλανδικά'];
+  assert.deepEqual([...byOwner.keys()].sort(),owners);
+  const page=await readerPage(t),cdp=await page.context().newCDPSession(page),reads=[];
+  // Only the installed worker/storage port is controlled. The three member
+  // indexes, bytes, lookup, application controls and Chromium AX tree are real.
+  await page.exposeFunction('editionPort',async({type,args})=>{
+    if(type==='state')return {};
+    if(type==='list')return members.map(m=>({id:m.id,name:m.name,...m.metadata}));
+    if(type==='search')return {hits:search(views,args.query),hasDictionaries:true};
+    if(type==='saveState')return true;
+    assert.equal(type,'read');
+    reads.push(args.dictionary);
+    return readEntry(members,args,(owner,row)=>owner.source.read(row.offset,row.length));
+  });
+  await page.addInitScript(()=>{window.Worker=class {
+    async postMessage({id,type,args}){
+      try{this.onmessage({data:{id,value:await window.editionPort({type,args})}});}
+      catch(e){this.onmessage({data:{id,error:e.message}});}
+    }
+  };});
+  await page.route('https://reader.test/app',async route=>route.fulfill({contentType:'text/html',
+    body:await readFile(new URL('./index.html',import.meta.url))}));
+  await page.goto('https://reader.test/app');
+  const panel=page.locator('#panel'),named=(role,name)=>page.getByRole(role,{name,exact:true});
+  const detail=owner=>owner+' · el.wiktionary.org', openName='Open Wiktionary', removeName='Remove Wiktionary';
+  async function descriptions(name) {
+    const {nodes}=await cdp.send('Accessibility.getFullAXTree');
+    return nodes.filter(n=>!n.ignored && n.role.value==='button' && n.name?.value===name).map(n=>n.description?.value).sort();
+  }
+  // These retained entries encode their meanings as list items, not definition blocks.
+  const expectedClues=new Map([[owners[1],'Ετυμολογία'],[owners[2],'Προφορά']]);
+  for(const owner of [owners[1],owners[2]]){
+    const editor=named('searchbox','Find a word');
+    await editor.fill('Wiktionary');
+    const opens=panel.getByRole('button',{name:openName,exact:true});
+    await opens.nth(2).waitFor();
+    assert.deepEqual(await descriptions(openName),owners.map(detail));
+    const selected=opens.filter({has:page.getByText(detail(owner),{exact:true})});
+    await selected.press('Enter');
+    const article=named('article','Dictionary entry');
+    await article.locator('.entry-language').waitFor();
+    assert.equal(await article.locator('.entry-language').textContent(),owner);
+    assert.ok((await article.textContent()).includes(expectedClues.get(owner)));
+    await article.getByRole('button',{name:'Bookmark',exact:true}).press('Enter');
+    await article.locator('button[aria-label=Bookmark][aria-pressed=true]').waitFor();
+    await named('button','Search').press('Enter');
+  }
+  const kept=owners[2], removed=owners[1];
+  for(const route of ['History','Saved']){
+    await named('button',route).press('Enter');
+    await panel.getByRole('heading',{name:route,exact:true}).waitFor();
+    assert.deepEqual(await descriptions(removeName),[detail(removed),detail(kept)]);
+    assert.deepEqual(await descriptions(openName),[removed,kept].map(owner=>detail(owner)+'. '+expectedClues.get(owner)));
+  }
+  const card=owner=>panel.locator('.word-row').filter({has:page.getByText(detail(owner),{exact:true})});
+  await card(removed).getByRole('button',{name:removeName,exact:true}).press('Enter');
+  await card(removed).waitFor({state:'detached'});
+  assert.deepEqual(await descriptions(removeName),[detail(kept)]);
+  await card(kept).getByRole('button',{name:openName,exact:true}).press('Enter');
+  const label=page.locator('#entry .entry-language');
+  await label.waitFor();assert.equal(await label.textContent(),kept);
+  assert.deepEqual(reads,[removed,kept,kept].map(owner=>byOwner.get(owner).dictionary));
+});
