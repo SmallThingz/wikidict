@@ -298,7 +298,7 @@ def require_fallback_titles_matched(pending, source):
             raise ValueError(f'Fallback page absent from {source} index: {ns}:{min(titles)!r}')
 
 
-def producer_census(path, coverage, *, page_ids=None, fallback_titles=None):
+def producer_census(path, coverage, *, page_ids=None, fallback_titles=None, reviewed_exclusions=()):
     """Compare the retained physical index with *this* generation's sealed whole-page report.
 
     Stream coordinates are parsed, not dereferenced. This attests the input to
@@ -306,7 +306,7 @@ def producer_census(path, coverage, *, page_ids=None, fallback_titles=None):
     """
     if not coverage or not coverage.get('page_index_sha256'):
         raise ValueError('Publication has no sealed producer page index digest')
-    return _scan_producer_index(path, coverage, page_ids, fallback_titles)
+    return _scan_producer_index(path, coverage, page_ids, fallback_titles, reviewed_exclusions=reviewed_exclusions)
 
 
 def selected_index_census(path, *, dump_size=None, raw_dump=None, whole_raw_export=False, expected_database=None, templates=None, modules=None):
@@ -410,7 +410,7 @@ def check_indexed_payload(stream, length, fields, label, *, full_read=False):
     return declared_escape
 
 
-def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=None, raw_dump=None, extent_owners=None, templates=None, modules=None):
+def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=None, raw_dump=None, extent_owners=None, templates=None, modules=None, *, reviewed_exclusions=()):
     expected = coverage['pages_seen'] if coverage is not None else None
     digest = hashlib.sha256()
     rows, redirects, absent, absent_redirects = {}, {}, {}, {}
@@ -421,6 +421,12 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
     # Count distinct positive current revisions in a sealed input without
     # retaining rows or allocating up to the highest revision ID.
     revision_bands = {} if coverage is not None else None
+    # reviewed_nonlexical.Review.rowIndex checks a collision on either the
+    # page ID or the literal title. Keep the title keys after a match so a
+    # second, differently numbered row cannot reuse an already consumed name.
+    review_by_id = {r['page_id']: r['revision_id'] for r in reviewed_exclusions}
+    review_by_title = {r['title'].encode(): r['page_id'] for r in reviewed_exclusions}
+    matched_reviews = 0
     remaining = sum(map(len, fallback_titles.values())) if fallback_titles else 0
     ordinal = consumed = checked_extents = escaped_extents = checked_sizes = 0
     module_count = module_proofs = module_raw_rows = 0
@@ -452,6 +458,12 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                 if stream_id > highest_stream_id:
                     highest_stream_id = stream_id
             offset, length, page_id, revision, ns = page_fields(fields, ordinal, None if streamed else dump_size)
+            if review_by_id:
+                owner = review_by_title.get(fields[2])
+                if owner is not None or page_id in review_by_id:
+                    if ns != 0 or fields[10] != b'1' or owner != page_id or review_by_id[page_id] != revision:
+                        raise ValueError(f'Reviewed exclusion identity differs in sealed producer index at ordinal {ordinal}')
+                    matched_reviews += 1  # All page IDs also pass the normal uniqueness check.
             if extent_owners is not None:
                 extent_owners.add(page_id, revision, offset, length, has_source=fields[10] == b'1',
                                   proved_size=int(fields[13]) if len(fields) == 14 else None)
@@ -503,6 +515,8 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
         raise ValueError('Producer page index size changed during inspection')
     if coverage is not None and (ordinal != expected or digest.hexdigest() != coverage['page_index_sha256']):
         raise ValueError('Producer page index differs from sealed whole-edition coverage')
+    if matched_reviews != len(reviewed_exclusions):
+        raise ValueError('Reviewed exclusion absent from sealed producer index')
     if remaining:
         require_fallback_titles_matched(fallback_titles, 'sealed producer')
     if page_ids is not None:
