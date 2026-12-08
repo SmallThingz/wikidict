@@ -268,3 +268,48 @@ test('audit output stays outside physical edition roots reached through inventor
   assert.deepEqual(await readdir(nested), []);
   assert.deepEqual(await readdir(sibling), []);
 });
+
+test('whole-edition inventory gives each literal blob path one storage representation', () => {
+  const raw = 'languages/\uFEFFentry.wikblb', packed = raw + '.xz';
+  const expected = files['aliases.wikblb.xz'];
+  function select(names) {
+    const entries = names.map(name => [name, expected]);
+    const bytes = JSON.stringify({...manifest, blobs:names.length, publication_files:Object.fromEntries(entries)});
+    return publicationMembers(bytes, edition, 'built', sha(bytes)).map(([name]) => name);
+  }
+  assert.deepEqual(select([raw]), [raw]);
+  assert.deepEqual(select([packed, 'other/\uFEFFentry.wikblb']), [packed, 'other/\uFEFFentry.wikblb']);
+  assert.deepEqual(select([raw, 'languages/entry.wikblb.xz']), [raw, 'languages/entry.wikblb.xz']);
+  for (const names of [[raw, packed], [packed, raw]])
+    assert.throws(() => select(names), /both dictionary representations/);
+  for (const alias of ['./' + raw, raw.replace('/', '//'), raw.replace('/', '/sub/../')])
+    assert.throws(() => select([packed, alias]), /Invalid publication member path/);
+});
+
+test('Web resume refuses an unlisted representation before opening the audit checkpoint', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'edition-twin-'));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  const root = path.join(dir, 'edition'), out = path.join(dir, 'audit');
+  await mkdir(root);
+  await mkdir(out);
+  const packed = 'aliases.wikblb.xz', raw = path.join(root, 'aliases.wikblb');
+  const bytes = JSON.stringify({...manifest, publication_files:{[packed]: files[packed]}});
+  await writeFile(path.join(root, 'complete.json'), bytes);
+  await writeFile(path.join(root, packed), 'one');
+  const list = path.join(dir, 'inventory.tsv');
+  await writeFile(list, 'edition\tstatus\toutput_directory\tcomplete_sha256\n' +
+    [edition, 'built', root, sha(bytes)].join('\t') + '\n');
+  await writeFile(path.join(dir, 'local-edition-reader-checks.tsv'), 'edition\tselected_complete_sha256\trecords\n');
+  const journal = path.join(out, 'editions.jsonl');
+  await writeFile(journal, 'retained\n');
+  const script = fileURLToPath(new URL('./check-edition-layout.mjs', import.meta.url));
+  const resume = () => promisify(execFile)(process.execPath, [script, list, out, edition, '--resume']);
+  for (const create of [() => writeFile(raw, 'two'), () => symlink('absent', raw)]) {
+    await create();
+    await assert.rejects(resume, error => error.code === 1 && /Unlisted dictionary representation: .*aliases\.wikblb/.test(error.stderr));
+    await rm(raw);
+  }
+  await assert.rejects(resume, error => error.code === 1 && /ENOENT.*checkpoint\.json/.test(error.stderr));
+  assert.deepEqual(await readdir(out), ['editions.jsonl']);
+  assert.equal(await readFile(journal, 'utf8'), 'retained\n');
+});

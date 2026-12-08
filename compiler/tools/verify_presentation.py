@@ -30,6 +30,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
+import edition_publication
 import reviewed_nonlexical as nonlexical
 from audit_checkpoint import AuditCheckpoint, CheckpointRows, file_binding
 
@@ -1255,10 +1256,6 @@ def run_audit(args, report_files):
         if guarded:
             prepare_index_directories(args.root)
             before = dictionary_snapshot(args.root)
-            binary_before = dictionary_snapshot(args.binary)
-            def unchanged():
-                require(dictionary_snapshot(args.root) == before, 'dictionary source changed during audit')
-                require(dictionary_snapshot(args.binary) == binary_before, 'CLI binary changed during audit')
             if verify_publication:
                 manifest_bytes = (args.root / 'complete.json').read_bytes()
                 manifest_digest = hashlib.sha256(manifest_bytes).hexdigest()
@@ -1266,17 +1263,18 @@ def run_audit(args, report_files):
                         'Selected publication manifest differs')
                 publication = json.loads(manifest_bytes)
                 del manifest_bytes
-                if args.publication_sha256:
-                    members = publication['publication_files']
-                    require(isinstance(members, dict) and '.incomplete' not in members, 'Invalid publication inventory')
-                    blobs = sum(name.endswith(('.wikblb', '.wikblb.xz')) for name in members)
-                    require(natural(publication.get('blobs')) and publication['blobs'] == blobs and
-                            publication.get('status') == ('built' if blobs else 'empty'), 'Publication blob count differs')
+                edition_publication.validate_publication_inventory(
+                    args.root, publication, require_count=bool(args.publication_sha256))
+            binary_before = dictionary_snapshot(args.binary)
+            def unchanged():
+                require(dictionary_snapshot(args.root) == before, 'dictionary source changed during audit')
+                require(dictionary_snapshot(args.binary) == binary_before, 'CLI binary changed during audit')
             if args.checkpoint:
                 import audit_checkpoint
                 import source_definition_audit
-                inputs = [*(args.definition_dump or []), *([args.definition_registry] if args.definition_registry else []),
-                          Path(__file__), Path(audit_checkpoint.__file__), Path(source_definition_audit.__file__), Path(nonlexical.__file__)]
+                tooling = [Path(__file__), Path(audit_checkpoint.__file__), Path(source_definition_audit.__file__),
+                           Path(nonlexical.__file__), Path(edition_publication.__file__)]
+                inputs = [*(args.definition_dump or []), *([args.definition_registry] if args.definition_registry else []), *tooling]
                 file_inputs = [file_binding(path) for path in inputs]
                 def checkpoint_guard():
                     unchanged()
@@ -1290,7 +1288,7 @@ def run_audit(args, report_files):
                     return [value[0], {str(key): stamp for key, stamp in value[1].items()}]
                 binding = dict(version=1, dictionary=serial_snapshot(before), binary=serial_snapshot(binary_before),
                                inputs=file_inputs, manifest_sha256=manifest_digest, binary_sha256=file_sha256(args.binary),
-                               tooling_sha256=[file_sha256(path) for path in inputs[-4:]],
+                               tooling_sha256=[file_sha256(path) for path in tooling],
                                options=dict(batch_size=args.batch_size, reference_hints=args.audit_reference_hints,
                                             export_session=args.audit_export_session, alias_references=args.audit_alias_references,
                                             catalog_page_size=args.catalog_page_size))

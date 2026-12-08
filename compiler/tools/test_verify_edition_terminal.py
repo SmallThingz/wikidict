@@ -131,6 +131,25 @@ class EditionTerminalTests(unittest.TestCase):
                 members.assert_called_once()
             self.assertFalse((destination / 'complete.json').exists())
 
+    def test_terminal_withholds_completion_if_an_alternate_appears_during_verification(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'edition'
+            destination = Path(tmp) / 'stage'
+            source.mkdir()
+            destination.mkdir()
+            files = {}
+            for name, data in [('languages.tsv', b'heading\n'), ('aliases.wikblb', b'fixture')]:
+                (source / name).write_bytes(data)
+                files[name] = dict(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+            raw = json.dumps(dict(status='built', blobs=1, publication_files=files)).encode()
+            (source / 'complete.json').write_bytes(raw)
+            alternate = source / 'aliases.wikblb.xz'
+            with patch('verify_edition_terminal.copy_members', side_effect=lambda *a, **kw: alternate.touch()) as stage:
+                with self.assertRaisesRegex(CheckFailure, 'Unlisted dictionary representation'):
+                    copy_publication(source, destination, hashlib.sha256(raw).hexdigest())
+                stage.assert_called_once()
+            self.assertFalse((destination / 'complete.json').exists())
+
     def test_whole_edition_cannot_opt_out_of_member_digest_verification(self):
         with tempfile.TemporaryDirectory() as tmp:
             parent = Path(tmp)
