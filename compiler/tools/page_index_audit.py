@@ -5,7 +5,7 @@ import os
 import re
 import stat
 
-from raw_export_extents import ExtentOwners, export_extents
+from raw_export_extents import ExtentOwners, decode_extent, export_extents, read_extent_chunks
 
 HEADERS = {b'# dict-page-index-v2\tmultistream-bz2', b'# dict-page-index-v3\tmultistream-zstd'}
 MAX_LINE_BYTES = 1024 * 1024  # Same limit, including LF, as the compiler shard index.
@@ -289,18 +289,30 @@ def selected_index_census(path, *, dump_size=None, raw_dump=None, whole_raw_expo
     return result
 
 
-def _contains_xml_escape(stream, offset, length):
-    # Match the Writer's mem.indexOfScalar(text_raw, '&'). A single source
-    # can be huge; stop at the first match and never look outside this row.
+def check_raw_extent(stream, offset, length, fields, ordinal, page_id):
+    """Bind the decode bit, and any claimed UTF-8 size, to the Writer's input bytes."""
+    if not length:
+        return False  # page_fields already checked the zero-length flags and size.
+    declared_escape = fields[11] == b'1'
     stream.seek(offset)
-    while length:
-        block = stream.read(min(length, 65536))
-        if not block:
-            raise ValueError('Truncated raw source extent')
-        if b'&' in block:
-            return True
-        length -= len(block)
-    return False
+    label = f'raw source at ordinal {ordinal} (page ID {page_id})'
+    if declared_escape and len(fields) == 14:
+        # A number within the encoded extent is not proof. Decode just once,
+        # preserving literal CR bytes; do not allocate the whole page or seek
+        # a second time to check its escape flag.
+        size = 0
+        def count(data):
+            nonlocal size
+            size += len(data)
+        decode_extent(stream, length, count, label)
+        if size != int(fields[13]):
+            raise ValueError(f'Producer decoded revision size differs from {label}')
+    else:
+        # For a literal proof page_fields already matched size to length.
+        escaped = any(b'&' in block for block in read_extent_chunks(stream, length, label))
+        if escaped != declared_escape:
+            raise ValueError(f'Producer XML decode flag differs from {label}')
+    return declared_escape
 
 
 def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=None, raw_dump=None, extent_owners=None):
@@ -311,7 +323,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
     # namespace per page. Allocate one integer per occupied 1024-ID band.
     seen_bands = {} if page_ids is None else None
     remaining = sum(map(len, fallback_titles.values())) if fallback_titles else 0
-    ordinal = consumed = checked_extents = escaped_extents = 0
+    ordinal = consumed = checked_extents = escaped_extents = checked_sizes = 0
     streamed = False
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
         info = os.fstat(stream.fileno())
@@ -343,11 +355,11 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                 extent_owners.add_route(page_id, ns, fields[2], fields[3])
                 extent_owners.add_context(page_id, revision, fields[8], fields[6])
             if raw_dump is not None and not streamed and length:
-                escaped = _contains_xml_escape(raw_dump, offset, length)
-                if (fields[11] == b'1') != escaped:
-                    raise ValueError(f'Producer XML decode flag differs from raw source at ordinal {ordinal} (page ID {page_id})')
+                escaped_extents += check_raw_extent(raw_dump, offset, length, fields, ordinal, page_id)
                 checked_extents += 1
-                escaped_extents += escaped
+            if raw_dump is not None and not streamed and len(fields) == 14:
+                # page_fields also requires a canonical zero on zero-length extents.
+                checked_sizes += 1
             if page_ids is not None:
                 page_ids.add(page_id, ns, fields[2], fields[3] or None, revision=revision, content_model=fields[8],
                              timestamp=fields[6], has_source=fields[10] == b'1', revision_size=int(fields[13]) if len(fields) == 14 else None)
@@ -376,7 +388,8 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
     if page_ids is not None:
         page_ids.seal(digest.hexdigest())
     return dict(page_index_sha256=digest.hexdigest(), input_pages=ordinal,
-                **({'raw_source_extents_checked':checked_extents, 'raw_escaped_extents_checked':escaped_extents}
+                **({'raw_source_extents_checked':checked_extents, 'raw_escaped_extents_checked':escaped_extents,
+                    'raw_revision_sizes_checked':checked_sizes}
                    if raw_dump is not None and not streamed else {}),
                 **({'revision_size_proof_rows':page_ids.size_proof_rows} if page_ids is not None else {}),
                 namespace_rows={str(k):v for k,v in rows.items()},

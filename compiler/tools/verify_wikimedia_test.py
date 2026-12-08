@@ -799,6 +799,50 @@ class VerifyWikimediaTest(unittest.TestCase):
         self.assertEqual(scan(stamp+b'<content><model>css</model></content>'+model).receipt(),
                          scan(stamp+b'<model>wiki&#116;ext</model>').receipt())
 
+    def test_in_range_revision_size_on_unselected_raw_page_must_match_writer_decode(self):
+        from page_index_audit import selected_index_census
+        from verify_wikimedia import main
+        # P1 is the only comparison case. P2's escape crosses the decoder's
+        # read boundary. XML newline normalization or a second HTML decode
+        # would both produce the wrong length for the actual Writer input.
+        prefix = b'x' * 65534
+        literal = prefix + '&amp;\r\n💬'.encode()
+        escaped = prefix + b'&amp;amp;\r\n&#x1F4AC;'
+        size = len(literal)
+        xml = bytearray(b'<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11"><siteinfo><dbname>gvwiktionary</dbname></siteinfo>')
+        rows = []
+        for key, raw, n in ((1,b'x',1), (2,escaped,size)):
+            xml.extend(f'<page><title>P{key}</title><ns>0</ns><id>{key}</id><revision><id>{key+8}</id><timestamp>date</timestamp>'
+                       f'<model>wikitext</model><format>text/x-wiki</format><text bytes="{n}" xml:space="preserve">'.encode())
+            rows.append([str(len(xml)),str(len(raw)),f'P{key}','',str(key),str(key+8),'date','','wikitext','0','1',str(int(key==2)),
+                         'mw-export-0.11-single-main-wikitext-v1',str(n)])
+            xml.extend(raw+b'</text></revision></page>')
+        dump=self.root/'dump.xml'; dump.write_bytes(xml+b'</mediawiki>')
+        index=self.root/'page-index.tsv'
+        (self.root/'manifest.jsonl').write_bytes(b'')
+        for tag,flag,claim in [('correct','1',size),('normalized','1',size-1),('once-more','1',size-4),
+                               ('literal','0',len(escaped))]:
+            with self.subTest(tag=tag):
+                rows[1][11],rows[1][13]=flag,str(claim)
+                index.write_text(''.join('\t'.join(r)+'\n' for r in rows))
+                with dump.open('rb') as f:
+                    if tag=='correct':
+                        self.assertEqual(selected_index_census(index,raw_dump=f,whole_raw_export=True)['input_pages'],2)
+                    else:
+                        with self.assertRaisesRegex(ValueError,'decode flag|decoded revision size'):
+                            selected_index_census(index,raw_dump=f,whole_raw_export=True)
+                argv=['verify_wikimedia','--corpus-only','--samples','0','--title','P1','--no-render','--dump',str(dump),
+                      '--root',str(self.root),'--worker',str(dump),'--report',str(self.root/tag)]
+                with mock.patch.object(sys,'argv',argv), mock.patch('builtins.print'), \
+                        mock.patch('verify_wikimedia.API') as api, mock.patch('verify_wikimedia.NativeWorker') as worker:
+                    if tag=='correct':
+                        api.return_value.call.side_effect=sample_oracle('gvwiktionary','x')
+                        worker.return_value.expand.return_value=('x','')
+                        self.assertEqual(main(),0)
+                    else:
+                        with self.assertRaisesRegex(ValueError,'decode flag|decoded revision size'):main()
+                        api.assert_not_called();worker.assert_not_called()
+
     def test_unsampled_revision_context_must_match_before_comparing_other_dictionary_entries(self):
         from verify_wikimedia import main
         head = b'<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11"><siteinfo><dbname>gvwiktionary</dbname></siteinfo>'
