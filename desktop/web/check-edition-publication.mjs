@@ -429,6 +429,10 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     assert.ok(validDigest(report.search_keys_sha256),'Invalid native search key fingerprint');
     scan.nativeSearchKeysSha256 = report.search_keys_sha256;
   }
+  if (Object.hasOwn(report,'redirect_edges_sha256')) {
+    assert.ok(validDigest(report.redirect_edges_sha256),'Invalid native redirect edge fingerprint');
+    scan.nativeRedirectEdgesSha256 = report.redirect_edges_sha256;
+  }
   return scan;
 }
 
@@ -451,23 +455,46 @@ export function recordIndexSearchKeys(inventory, index) {
   }
 }
 
-function compareSearchKeys(inventory, nativeDigest) {
-  if (nativeDigest === undefined) return {nativeSearchKeyComparison:'unreported'};
+// Source, target and fragment are validated, NUL-free DAL1 strings. Store
+// one chain per source kind; the same main aliases overlay every named language.
+export function recordRedirectEdge(edges, {source_kind,source_title,target_title,fragment}) {
+  const previous = edges[source_kind] ? Buffer.from(edges[source_kind], 'hex') : emptyKeys;
+  edges[source_kind] = createHash('sha256').update(previous)
+    .update(source_title + '\0' + target_title + '\0' + fragment, 'utf8').digest('hex');
+}
+
+function compareReaderViews(inventory, scan, edges) {
+  const result = {nativeSearchKeyComparison:'unreported', nativeRedirectEdgeComparison:'unreported'};
+  if (!scan.nativeSearchKeysSha256 && !scan.nativeRedirectEdgesSha256) return result;
   const views = [...inventory.ordinary], kinds = new Set(views.map(([kind])=>kind));
   for (const kind of Object.keys(inventory.redirects)) {
     if (kinds.has(kind)) continue;
-    if (kind !== 'language') return {nativeSearchKeyComparison:'unselectable-redirect-kind',nativeUnselectableKind:kind};
-    // A header-only language catalog selects the neutral main redirect store.
+    if (kind !== 'language') {
+      if (scan.nativeSearchKeysSha256) result.nativeSearchKeyComparison = 'unselectable-redirect-kind';
+      if (scan.nativeRedirectEdgesSha256) result.nativeRedirectEdgeComparison = 'unselectable-redirect-kind';
+      return {...result,nativeUnselectableKind:kind};
+    }
     views.push([kind,'',emptyKeys.toString('hex')]);
   }
-  const descriptors = views.map(([kind,heading,ordinary]) => Buffer.concat([
-    Buffer.from(kind+'\0'+heading+'\0'), Buffer.from(ordinary,'hex'),
-    inventory.redirects[kind] ? Buffer.from(inventory.redirects[kind],'hex') : emptyKeys
-  ]));
-  const digest = createHash('sha256');
-  for (const descriptor of descriptors.sort(Buffer.compare)) digest.update(descriptor);
-  const webSearchKeysSha256 = digest.digest('hex');
-  return {webSearchKeysSha256,nativeSearchKeyComparison:webSearchKeysSha256 === nativeDigest ? 'matched' : 'different'};
+  const descriptors = views.map(([kind,heading,ordinary]) => ({
+    kind, ordinary, owner:Buffer.from(kind + '\0' + heading + '\0')
+  })).sort((a,b)=>Buffer.compare(a.owner,b.owner));
+  if (scan.nativeSearchKeysSha256) {
+    const keys = createHash('sha256');
+    for (const {kind,owner,ordinary} of descriptors) {
+      keys.update(owner).update(ordinary,'hex').update(inventory.redirects[kind] ?? emptyKeys, 'hex');
+    }
+    result.webSearchKeysSha256 = keys.digest('hex');
+    result.nativeSearchKeyComparison = result.webSearchKeysSha256 === scan.nativeSearchKeysSha256 ? 'matched' : 'different';
+  }
+  if (scan.nativeRedirectEdgesSha256) {
+    if (!edges) return {...result,nativeRedirectEdgeComparison:'incomplete-web-decode'};
+    const hash = createHash('sha256');
+    for (const {kind,owner} of descriptors) hash.update(owner).update(edges[kind] ?? emptyKeys, 'hex');
+    result.webRedirectEdgesSha256 = hash.digest('hex');
+    result.nativeRedirectEdgeComparison = result.webRedirectEdgesSha256 === scan.nativeRedirectEdgesSha256 ? 'matched' : 'different';
+  }
+  return result;
 }
 
 export function countAliasSource(counts, namespace, kind, amount = 1) {
@@ -541,11 +568,13 @@ export function editionCoverage(stat, scan, members) {
           coverage.nativeComparison = 'unselectable-native-member';
           coverage.nativeUnselectableMember = name;
           if (scan.nativeSearchKeysSha256) coverage.nativeSearchKeyComparison = 'unselectable-native-member';
+          if (scan.nativeRedirectEdgesSha256) coverage.nativeRedirectEdgeComparison = 'unselectable-native-member';
           return coverage;
         }
       }
       coverage.storedRecordsMinusNativeDestinations = stat.indexed - scan.nativeDistinctDestinations;
-      Object.assign(coverage,compareSearchKeys(stat.searchKeyIndexes, scan.nativeSearchKeysSha256));
+      Object.assign(coverage,compareReaderViews(stat.searchKeyIndexes, scan,
+        stat.decoded === stat.indexed ? stat.redirectEdges : undefined));
     }
   }
   return coverage;
