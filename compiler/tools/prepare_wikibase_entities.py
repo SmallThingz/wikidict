@@ -300,8 +300,13 @@ def response_records(raw, ids, mode, *, retain=None):
         if not isinstance(entity, dict):
             raise ValueError('Invalid entity record')
         if 'missing' in entity:
-            if (entity.get('id') != requested or entity['missing'] not in ('', True)
-                    or any(key in entity for key in ('claims', 'lemmas', 'labels', 'redirects'))):
+            # A negative row may identify the requested page (e.g. pageid=-1,
+            # ns, title). Never turn a revision or entity payload into an M row.
+            if (entity.get('id') != requested or not (entity['missing'] is True or entity['missing'] == '')
+                    or 'pageid' in entity and (type(entity['pageid']) is not int or entity['pageid'] > 0)
+                    or any(key in entity for key in ('lastrevid', 'modified', 'redirects', 'claims', 'labels',
+                        'descriptions', 'aliases', 'sitelinks', 'datatype', 'lemmas', 'forms', 'senses',
+                        'lexicalCategory', 'language', 'representations', 'grammaticalFeatures', 'glosses'))):
                 raise ValueError('Invalid explicit missing entity')
             records[requested] = None
             continue
@@ -394,13 +399,26 @@ def derived_entity(entity):
     return result
 
 
+def _term_evidence(entity, plural, content_language):
+    values = map_field(entity, plural)
+    return bool(values), values[content_language]['value'] if content_language in values else None
+
+
 def resolved_terms(full, response, content_language):
     result = {}
     for singular, plural in (('label', 'labels'), ('description', 'descriptions')):
-        original = full.term_presence[plural] if isinstance(full, _ReplayEntity) else map_field(full, plural)
+        present, direct = (full.term_evidence[plural] if isinstance(full, _ReplayEntity)
+                           else _term_evidence(full, plural, content_language))
         term = map_field(response, plural).get(content_language) if response is not None else None
-        if response is None and original:
+        if response is None and present:
             raise ValueError('Missing default-term response for nonempty terms')
+        # Revision equality alone cannot establish that a missing or direct
+        # value agrees. Do not guess which fallback or conversion should win.
+        if ((term is None and direct is not None) or (term is not None and not present)
+                or (term is not None and direct is not None and term['language'] == content_language
+                    and term.get('source-language', content_language) == content_language and term['value'] != direct)):
+            raise ValueError('Resolved ' + singular + ' conflicts with full entity ' +
+                             (full.canonical if isinstance(full, _ReplayEntity) else full['id']))
         if term is None:
             result[singular] = None
             continue
@@ -457,14 +475,14 @@ def render_outputs(records, terms, wiki, date, content_language):
 
 class _ReplayEntity:
     """Validated replay data, not a parsed tree or an alternate JSON parser."""
-    __slots__ = ('payload', 'canonical', 'revision', 'modified', 'term_presence', 'dependencies')
+    __slots__ = ('payload', 'canonical', 'revision', 'modified', 'term_evidence', 'dependencies')
 
-    def __init__(self, requested, entity, payload, seeds):
+    def __init__(self, requested, entity, payload, seeds, content_language):
         self.payload = payload  # Reuse response_records' exact size-checked UTF8.
         self.canonical = entity['id']
         self.revision = entity['lastrevid']
         self.modified = entity['modified']
-        self.term_presence = {name: bool(map_field(entity, name)) for name in ('labels', 'descriptions')}
+        self.term_evidence = {name: _term_evidence(entity, name, content_language) for name in ('labels', 'descriptions')}
         self.dependencies = dependency_rows({requested: entity}, [requested]) if requested in seeds else []
 
     def materialize(self):
@@ -490,7 +508,7 @@ def replay(blobs, requests, seeds, content_language):
         verify_request(parse_json(blobs[request['request']]), raw, request['ids'], request['mode'], content_language)
         def retain(requested, entity, payload):
             if request['mode'] == 'full':
-                return _ReplayEntity(requested, entity, payload, seed_set)
+                return _ReplayEntity(requested, entity, payload, seed_set, content_language)
             # Only these actual term values participate in resolved_terms; the
             # complete response was still parsed and validated above.
             result = {key: entity[key] for key in ('id', 'lastrevid', 'modified')}
@@ -536,7 +554,7 @@ def replay(blobs, requests, seeds, content_language):
     for requested, entity in records.items():
         if entity is None:
             continue
-        needs_terms = any(entity.term_presence.values())
+        needs_terms = any(present for present, _ in entity.term_evidence.values())
         response = term_records.get(requested)
         if needs_terms:
             expected_term_ids.add(requested)

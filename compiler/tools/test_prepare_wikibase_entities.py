@@ -118,7 +118,11 @@ class WikibaseCaptureTests(unittest.TestCase):
             capture=workspace/'source'/entities.DIRECTORY
             for role in entities.NAMES:
                 sidecar=capture/(role+'.manifest.json')
-                sidecar.write_bytes(sidecar.read_bytes()+b' '*(64*1024))
+                # Only pad this test's private, originally sealed manifest.
+                sidecar.chmod(0o644)
+                with sidecar.open('ab') as out:
+                    out.write(b' '*(64*1024))
+                sidecar.chmod(0o444)
                 self.assertGreater(sidecar.stat().st_size,64*1024)
             declarations={}
             journal=[]
@@ -234,6 +238,65 @@ class WikibaseCaptureTests(unittest.TestCase):
             fetch.assert_not_called()
             self.assertEqual(manifest['temporal_scope'], 'current-at-retrieval')
             self.assertNotEqual(manifest['retrieved_utc'][:10].replace('-', ''), manifest['date'])
+
+    def test_missing_entity_cannot_hide_revision_or_payload_in_either_input(self):
+        # A captured M row is a positive assertion of absence. It must not
+        # erase a real label, sitelink, inflection or observed revision.
+        for mode in ('full', 'terms'):
+            def decode(**fields):
+                row = dict(id='Q397', missing=True, **fields)
+                return entities.response_records(entities.document({'success':1, 'entities':{'Q397':row}}),
+                                                 ['Q397'], mode)
+            self.assertEqual(decode(pageid=-1, ns=0, title='Q397'), {'Q397':None})
+            for conflict in (dict(pageid=42), dict(lastrevid=100), dict(modified='2026-10-05T09:00:00Z'),
+                             dict(sitelinks={'thwiki':{'title':'A'}}), dict(descriptions={'th':{'value':'x'}}),
+                             dict(aliases={'th':[]}), dict(forms=[{'id':'L1-F1'}]),
+                             dict(senses=[{'id':'L1-S1'}]), dict(datatype='string')):
+                with self.subTest(mode=mode, conflict=conflict), self.assertRaisesRegex(ValueError, 'missing entity'):
+                    decode(**conflict)
+            for missing in (0, 1, 1.0, None, False, 'yes'):
+                raw = entities.document({'success':1, 'entities':{'Q397':{'id':'Q397', 'missing':missing}}})
+                with self.subTest(mode=mode, marker=repr(missing)), self.assertRaisesRegex(ValueError, 'missing entity'):
+                    entities.response_records(raw, ['Q397'], mode)
+
+    def test_offline_replay_does_not_lose_or_invent_terms_at_the_same_revision(self):
+        # Only the authenticated response pair and dependency list are consumed
+        # by replay(). No provider call, capture, directory or projection file.
+        direct = {'language':'ar', 'value':'اسم'}
+        full = entity('Q3', labels={'ar':direct, 'en':{'language':'en', 'value':'name'}})
+        def replay(terms):
+            blobs = dict.fromkeys(entities.BASE_ARTIFACTS, b'')
+            blobs['wikibase-dependencies.json'] = b'[]'
+            requests = []
+            for i, (mode, row) in enumerate((('full', full), ('terms', terms)), 1):
+                ids = ['Q3']
+                url = entities.query_url(ids, mode, 'ar')
+                raw = entities.document({'success':1, 'entities':{'Q3':row}})
+                stem = f'wikibase-request-{i:06d}'
+                request, response = stem+'.request.json', stem+'.raw.json'
+                blobs[response] = raw
+                blobs[request] = entities.document(dict(source_url=url, response_url=url, status=200,
+                    started_utc='2026-10-05T09:01:00+00:00', retrieved_utc='2026-10-05T09:01:01+00:00',
+                    raw_bytes=len(raw), raw_sha256=entities.digest(raw)))
+                requests.append(dict(ids=ids, mode=mode, request=request, response=response))
+            return entities.replay(blobs, requests, ids, 'ar')[1]['Q3']
+
+        response = {k:full[k] for k in ('id','lastrevid','modified')}
+        response['labels'] = {'ar':direct}
+        self.assertEqual(replay(response), {'label':direct, 'description':None})
+        for case in (dict(labels={}), dict(labels={'ar':{'language':'ar','value':'different'}}),
+                     dict(descriptions={'ar':direct})):
+            changed = {**response, **case}
+            with self.subTest(case=case):
+                for verify in (replay, lambda reply: entities.resolved_terms(full, reply, 'ar')):
+                    with self.assertRaisesRegex(ValueError, 'full entity'):
+                        verify(changed)
+        # No invented local fallback: the repository can return a fallback or
+        # no match when other languages, but no direct content-language term, exist.
+        del full['labels']['ar']
+        fallback = full['labels']['en']
+        self.assertEqual(replay({**response,'labels':{'ar':{**fallback,'for-language':'ar'}}})['label'],fallback)
+        self.assertIsNone(replay({**response,'labels':{}})['label'])
 
     def test_partial_missing_or_error_response_does_not_publish(self):
         cases = (
@@ -729,7 +792,7 @@ class WikibaseCaptureTests(unittest.TestCase):
             return original(value)
         with patch.object(entities, 'compact', compact):
             records = entities.response_records(raw, ['L1'], 'full', retain=lambda key, value, payload:
-                entities._ReplayEntity(key, value, payload, {'L1'}))
+                entities._ReplayEntity(key, value, payload, {'L1'}, 'ar'))
         self.assertEqual(len(calls), 1)
         self.assertEqual(entities.parse_json(records['L1'].payload), self.data()['L1'])
 
