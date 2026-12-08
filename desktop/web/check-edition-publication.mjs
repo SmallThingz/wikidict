@@ -747,6 +747,14 @@ export function extendXmlMainTargets(previous, alias) {
   return createHash('sha256').update(previous,'hex').update(alias.source_title+'\0'+alias.xml_target,'utf8').digest('hex');
 }
 
+// Preserve the physical XML field's independent fingerprint. A matching
+// fingerprint is not enough if the key used by readEntry routes elsewhere.
+export function recordXmlMainTarget(stat, alias) {
+  if (alias.source_kind !== 'language') return;
+  stat.xmlMainTargetsSha256 = extendXmlMainTargets(stat.xmlMainTargetsSha256, alias);
+  if (alias.target_title !== alias.xml_target) ++stat.xmlMainDestinationMismatches;
+}
+
 function compareReaderViews(inventory, scan, edges, decoded) {
   const result = {nativeSearchKeyComparison:'unreported', nativeRedirectEdgeComparison:'unreported', nativeSectionDestinationComparison:'unreported'};
   if (!scan.nativeSearchKeysSha256 && !scan.nativeRedirectEdgesSha256 && !scan.nativeSectionDestinationsSha256) return result;
@@ -812,6 +820,7 @@ export function editionCoverage(stat, scan, members, mainSources) {
     else if ((stat.decodedAliasSources?.['0/language'] ?? 0) !== selected) verdict = 'different';
     else if (ambiguous) verdict = 'ambiguous-source';
     else if (stat.xmlMainTargetsSha256 !== sha256) verdict = 'different';
+    else if (stat.xmlMainDestinationMismatches > 0) verdict = 'different-destination';
     else verdict = selected ? 'matched' : 'no-emitted-main-redirects';
     coverage.mainRedirectTargetComparison = verdict;
     if (verdict !== 'matched' && verdict !== 'no-emitted-main-redirects') coverage.readerReviewPending = true;
