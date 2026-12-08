@@ -4272,3 +4272,38 @@ test('French desaparecido keeps identically labelled definition links on their o
     assert.equal((await page.evaluate(()=>window.inspectDefinitions())).sectionLinkMismatches,undefined);
   }
 });
+
+test('both Romanian casă pronunciations obey the preference and the second fragment opens only its own section', async t=>{
+  const base=new URL('../../compiler/src/encoder/testdata/ro-casa-etymology83/',import.meta.url);
+  const [raw,reply]=await Promise.all(['page.raw.wikitext','reader.json'].map(f=>readFile(new URL(f,base))));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'38ea070097ee1026b33e25336d9611820d4c9a005cb61f13989f4065e9d2dc4d');
+  assert.equal(createHash('sha256').update(reply).digest('hex'),'d7086f12204989b8d122111342b81d86c398dfedc8cd9ba1ab101cab03ad8a0e');
+  assert.equal(raw.toString().split("{{-pronunție-}}\n* {{AFI}}: {{AFI|/'ka.sə/}}").length-1,2);
+  const entry=JSON.parse(reply).entries[0], page=await readerPage(t);
+  const ids=['Pronunție','Pronunție_2'];
+  assert.deepEqual(entry.sections.filter(s=>s.title==='Pronunție').map(s=>s.anchor),ids);
+  for(const [width,collapse] of [[390,true],[960,false]]){
+    await page.setViewportSize({width,height:780});
+    await page.evaluate(async ({entry,collapse})=>{
+      const {renderEntry,revealFragment}=await import('/renderer.js');
+      const main=document.querySelector('main');window.routes=[];
+      main.replaceChildren(renderEntry(entry,(...args)=>window.routes.push(args),
+        {collapsePronunciation:collapse,collapseOtherSections:!collapse,allowImages:false,allowAudio:false}));
+      window.goToFragment=f=>revealFragment(main,f);
+    },{entry,collapse});
+    const [first,second]=ids.map(id=>page.locator('details[id="'+id+'"]'));
+    for(const group of [first,second]){
+      assert.equal(await group.locator(':scope > summary').innerText(),'Pronunție');
+      assert.equal(await group.getByText("/'ka.sə/",{exact:true}).isVisible(),!collapse);
+    }
+    assert.equal(await page.locator('#Anagrame').evaluate(d=>d.open),collapse);
+    if(collapse){
+      assert.ok(await page.evaluate(()=>window.goToFragment('Pronunție_2')));
+      assert.ok(await second.evaluate(d=>d.open&&document.activeElement===d));
+      assert.equal(await first.evaluate(d=>d.open),false);
+    }
+    assert.ok((await second.ariaSnapshot()).includes("/'ka.sə/"));
+    await second.getByRole('link',{name:'AFI',exact:true}).press('Enter');
+    assert.deepEqual(await page.evaluate(()=>window.routes),[['Wikționar:Alfabetul Fonetic Internațional']]);
+  }
+});
