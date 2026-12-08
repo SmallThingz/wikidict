@@ -88,6 +88,12 @@ class CorpusPublicationTest(unittest.TestCase):
                             'unavailable_fallback_title','compressed_fallback','legacy_summary',
                             'operational_fallback','missing_input_fallback','changed_fallback','duplicate_fallback_reports'))
 
+    def test_summary_only_verifier_cannot_count_records_without_their_published_member(self):
+        # Matching writer/verifier summaries are not independent of the inventory.
+        # Exercise the publication decision, even with no per-member envelopes.
+        self.run_scenarios(('empty_with_records', 'wrong_language_blob_total', 'missing_alias_owner',
+                            'swapped_fixed_owner', 'present_zero_record_owner'))
+
     def test_exposes_native_unresolved_counts_in_published_status(self):
         self.run_scenarios(('unresolved_member',))
 
@@ -112,6 +118,10 @@ class CorpusPublicationTest(unittest.TestCase):
                               sign_gloss=0,supplemental=0,alias_records=1)
                 if scenario == 'all_zero_records':
                     shared = dict.fromkeys(shared,0)
+                if scenario == 'wrong_language_blob_total':
+                    shared['language_blobs'] = 1
+                if scenario == 'present_zero_record_owner':
+                    shared['rhymes'] = 0
                 diagnostics = (1 if scenario in ('with_diagnostics','missing_fallback','wrong_namespace_fallback',
                                'operational_fallback','missing_input_fallback','changed_fallback','duplicate_fallback_reports',
                                'foreign_fallback_title','unavailable_fallback_title','compressed_fallback')
@@ -128,7 +138,7 @@ class CorpusPublicationTest(unittest.TestCase):
                         if scenario == "encode_failure":
                             raise subprocess.CalledProcessError(1, argv)
                         staging = coverage.parent
-                        names = [] if scenario == 'all_zero_records' else ['English','Unclassified' if scenario=='unresolved_member' else 'polski']
+                        names = [] if scenario in ('all_zero_records','empty_with_records') else ['English','Unclassified' if scenario=='unresolved_member' else 'polski']
                         (staging/'languages.tsv').write_bytes(('heading\n'+''.join(h+'\n' for h in names)).encode())
                         if names:
                             (staging/'languages').mkdir()
@@ -137,6 +147,8 @@ class CorpusPublicationTest(unittest.TestCase):
                                 member.write_bytes(b'controlled writer output')
                             (staging/'aliases.wikblb').write_bytes(b'alias')
                             (staging/'rhymes.wikblb').write_bytes(b'rhyme')
+                        if scenario == 'missing_alias_owner': (staging/'aliases.wikblb').unlink()
+                        if scenario == 'swapped_fixed_owner': (staging/'rhymes.wikblb').rename(staging/'citations.wikblb')
                         if scenario == 'missing_selected_language': member.unlink()
                         if scenario == 'orphan_language': (member.parent/('a'*64+'.wikblb')).write_bytes(b'orphan')
                         if scenario == 'unseen_fixed': (staging/'other.wikblb').write_bytes(b'unvisited')
@@ -233,7 +245,7 @@ class CorpusPublicationTest(unittest.TestCase):
                         if scenario == "verify_failure":
                             raise subprocess.CalledProcessError(1, argv)
 
-                passed = scenario in ('pass','with_diagnostics','legacy_summary','all_zero_records','partial_writer_summary','compressed_only','envelopes','unresolved_member','compressed_fallback')
+                passed = scenario in ('pass','with_diagnostics','legacy_summary','all_zero_records','partial_writer_summary','compressed_only','envelopes','unresolved_member','compressed_fallback','present_zero_record_owner')
                 with patch("validate_corpus.subprocess.run", side_effect=run):
                     if passed:
                         validate(args)
@@ -256,12 +268,20 @@ class CorpusPublicationTest(unittest.TestCase):
                     self.assertEqual(status['fallback_reason_counts'], None if scenario=='legacy_summary' else
                                      {'missing_parameter':1} if diagnostics else {})
                     self.assertEqual(status['pages_with_diagnostics'],None if scenario=='legacy_summary' else diagnostics)
+                inventory_errors = {
+                    'empty_with_records':'Verifier language blob count differs from the published catalog',
+                    'wrong_language_blob_total':'Verifier language blob count differs from the published catalog',
+                    'missing_alias_owner':'Verifier counted records without a published member: alias_records',
+                    'swapped_fixed_owner':'Verifier counted records without a published member: rhymes',
+                }
+                if scenario in inventory_errors:
+                    self.assertEqual(status['error'],inventory_errors[scenario])
                 if scenario in ('missing_coverage','foreign_index','offset','limited','changed_index','orphan_language','unseen_fixed','missing_selected_language','dual_representation','unfinished_representation'):
                     self.assertEqual(calls,['builder'])
                 if scenario in ('missing_fallback','extra_fallback','wrong_namespace_fallback','operational_fallback',
                                 'missing_input_fallback','duplicate_fallback_reports','foreign_fallback_title','unavailable_fallback_title'):
                     self.assertEqual(calls,['builder'])
-                if scenario=='changed_fallback':
+                if scenario in ('changed_fallback','empty_with_records','wrong_language_blob_total','missing_alias_owner','swapped_fixed_owner'):
                     self.assertEqual(calls,['builder','verifier'])
                 if not passed:
                     self.assertTrue((root / ".published.building" / ".incomplete").exists())
