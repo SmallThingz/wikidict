@@ -40,6 +40,27 @@ class VerifyWikimediaTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
 
+    def test_cached_expansion_has_to_belong_to_the_request_not_only_its_filename(self):
+        api = API('https://fy.example.invalid/api', self.root, 0, 2, 'offline-test', language='fy')
+        query = dict(action='expandtemplates',title='hûn',revid=1,text='{{wurd}}')
+        response = {'expandtemplates':{'wikitext':'hûn'}}
+        with mock.patch('verify_wikimedia.urllib.request.urlopen',return_value=self.api_response(response)) as fetch:
+            self.assertEqual(api.call(**query),response)
+            path, = self.root.glob('*.json')
+            original = json.loads(path.read_bytes())
+            for change in [dict(endpoint='https://en.example.invalid/api'),dict(params=None),
+                           *(dict(params=dict(original['params'],**{key:value})) for key,value in
+                             [('title','kat'),('revid',True),('revid',2),('uselang','en'),('text','{{kat}}')])]:
+                with self.subTest(change=change):
+                    raw = json.dumps(dict(original,**change)).encode()
+                    path.write_bytes(raw)
+                    with self.assertRaisesRegex(ValueError,'Cached API request identity'):
+                        api.call(**query)
+                    self.assertEqual(path.read_bytes(),raw)  # retain the conflicting evidence
+            path.write_text(json.dumps(original,sort_keys=True))
+            self.assertEqual(api.call(**query),response)
+            fetch.assert_called_once()
+
     def test_endpoint_backoff_preserves_cached_checks_and_defers_other_cases(self):
         api = API('https://example.invalid/api', self.root, 0.5, 2, 'offline-test')
         ok = lambda: self.api_response({'ok': 1})
