@@ -17,7 +17,7 @@ from pathlib import Path
 
 from audit_checkpoint import file_binding
 from build_disk_limits import XZ_LIST_BATCH, indexed_blob_sizes
-from module_source_audit import read_module_inventory, require_module_files_unchanged, verify_module_files
+from module_source_audit import ModuleRedirects, read_module_inventory, require_module_files_unchanged, verify_module_files
 from template_source_audit import TemplateInputs, optional_binding
 from build_wiktionaries import (index_identity, open_fallback_report, read_namespace_coverage,
                                 read_namespace_routes, shard_blob_paths, validate_namespace_coverage_routes, validate_page_coverage)
@@ -401,12 +401,18 @@ def validate(args):
             manifest_binding = optional_binding(manifest_path)
             modules, manifest_sha = read_module_inventory(manifest_path) if manifest_binding is not None else (None, None)
 
+            redirects_path = args.expander_root / 'module-redirects.tsv'
+            redirects_binding = optional_binding(redirects_path)
+            strict_modules = getattr(args, 'verify_module_files', False)
+            redirects = ModuleRedirects(redirects_path, redirects_binding) if redirects_binding is not None or strict_modules else None
             module_files, file_counts = {}, {}
-            if getattr(args, 'verify_module_files', False):
+            if strict_modules:
                 module_files, file_counts = verify_module_files(args.expander_root, modules)
 
             def require_original_inputs():
                 require_module_files_unchanged(module_files)
+                if optional_binding(redirects_path) != redirects_binding:
+                    raise ValueError('Selected module redirects changed during whole-corpus validation')
                 if optional_binding(manifest_path) != manifest_binding:
                     raise ValueError('Selected module manifest changed during whole-corpus validation')
                 if template_inputs.changed():
@@ -436,9 +442,12 @@ def validate(args):
             with args.dump.open('rb') as raw_dump, template_inputs.open() as templates:
                 census = selected_index_census(index_path.resolve(strict=True), dump_size=args.dump.stat().st_size,
                                                raw_dump=raw_dump, whole_raw_export=whole_raw,
-                                               expected_database=authority.wiki if whole_raw and authority else None, templates=templates, modules=modules)
+                                               expected_database=authority.wiki if whole_raw and authority else None, templates=templates, modules=modules,
+                                               module_redirects=redirects)
             if 'module_source' in census:
                 status['selected_module_manifest'] = dict(**census['module_source'], sha256=manifest_sha, **file_counts)
+            if 'module_redirects' in census:
+                status['selected_module_redirects'] = census['module_redirects']
             if 'template_source' in census:
                 status['selected_template_source'] = census['template_source']
             if 'raw_xml_database' in census:
@@ -535,7 +544,7 @@ if __name__ == "__main__":
     parser.add_argument("--whole-raw-export", action="store_true",
                         help="Check every raw 0.11 page/revision and main-text range before encoding, including the site database when namespace routes are selected")
     parser.add_argument("--verify-module-files", action="store_true",
-                        help="Require every manifest Lua file to match its producer size and SHA-256; does not attest to expander machine code")
+                        help="Check every manifest Lua file and require the compiler redirect map to match indexed module redirects; does not attest to machine code")
     parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
     if args.workers < 1:

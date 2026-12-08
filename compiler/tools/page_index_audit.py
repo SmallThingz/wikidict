@@ -309,14 +309,14 @@ def producer_census(path, coverage, *, page_ids=None, fallback_titles=None, revi
     return _scan_producer_index(path, coverage, page_ids, fallback_titles, reviewed_exclusions=reviewed_exclusions)
 
 
-def selected_index_census(path, *, dump_size=None, raw_dump=None, whole_raw_export=False, expected_database=None, templates=None, modules=None):
+def selected_index_census(path, *, dump_size=None, raw_dump=None, whole_raw_export=False, expected_database=None, templates=None, modules=None, module_redirects=None):
     """Inspect the input before encoding, optionally binding an entire raw export."""
     if expected_database is not None and not whole_raw_export:
         raise ValueError('A raw XML database check requires a whole raw export')
     if whole_raw_export and raw_dump is None:
         raise ValueError('Missing complete raw XML input')
     owners = ExtentOwners() if whole_raw_export else None
-    result = _scan_producer_index(path, None, None, None, dump_size, raw_dump, owners, templates, modules)
+    result = _scan_producer_index(path, None, None, None, dump_size, raw_dump, owners, templates, modules, module_redirects=module_redirects)
     if owners is not None:
         raw_dump.seek(0)
         result['raw_xml_extent_owners'] = owners.compare_export(raw_dump, expected_database)
@@ -410,7 +410,7 @@ def check_indexed_payload(stream, length, fields, label, *, full_read=False):
     return declared_escape
 
 
-def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=None, raw_dump=None, extent_owners=None, templates=None, modules=None, *, reviewed_exclusions=()):
+def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=None, raw_dump=None, extent_owners=None, templates=None, modules=None, *, reviewed_exclusions=(), module_redirects=None):
     expected = coverage['pages_seen'] if coverage is not None else None
     digest = hashlib.sha256()
     rows, redirects, absent, absent_redirects = {}, {}, {}, {}
@@ -469,6 +469,8 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                                   proved_size=int(fields[13]) if len(fields) == 14 else None)
                 extent_owners.add_route(page_id, ns, fields[2], fields[3])
                 extent_owners.add_context(page_id, revision, fields[8], fields[6], fields[7])
+            if module_redirects is not None and ns == 828 and fields[3]:
+                module_redirects.add(fields[2], fields[3])
             via_template = templates is not None and templates.check(
                 ordinal, fields, page_id, revision, ns, offset, length, None if streamed else raw_dump)
             via_module = False
@@ -526,6 +528,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                    if revision_bands is not None else {}),
                 **({'module_source':dict(matched_rows=module_count, declared_digests=module_proofs,
                                         raw_dump_digests_checked=module_raw_rows)} if modules is not None else {}),
+                **({'module_redirects':module_redirects.finish()} if module_redirects is not None else {}),
                 **({'template_source':templates.finish(size, digest.digest())} if templates is not None else {}),
                 **({'highest_stream_id':highest_stream_id} if streamed and coverage is None else {}),
                 **({'raw_source_extents_checked':checked_extents, 'raw_escaped_extents_checked':escaped_extents,

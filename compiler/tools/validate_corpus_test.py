@@ -482,6 +482,83 @@ class CorpusPublicationTest(unittest.TestCase):
                     self.assertEqual(writer.call_count,int(mode in ('valid','changed')))
                     self.assertFalse(args.output.exists())
 
+    def test_wrong_module_redirect_refused_before_encoding_and_on_change(self):
+        # The first redirect is Upper Sorbian p6188/r17210. Exercise the
+        # sidecar independently of Lua bytes and of the Writer executable.
+        src=b'Modul:utilities/require when needed'; dst=b'Modul:require when needed'
+        class ReachedWriter(Exception): pass
+        for mode in ('wrong','extra','duplicate','missing','malformed','changed','appeared','valid'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp); path=root/'module-redirects.tsv'; dump=root/'dump'; dump.write_bytes(b'x')
+                redirected=mode!='appeared'
+                fields=[b'0',b'1',src,dst if redirected else b'',b'6188',b'17210',b'T',b'U',b'wikitext',b'828',b'1',b'0']
+                (root/'page-index.tsv').write_bytes(b'\t'.join(fields)+b'\n')
+                (root/'manifest.jsonl').write_bytes(b'')
+                row=b'M\t'+src+b'\t'+dst+b'\n'
+                if mode not in ('missing','appeared'):
+                    path.write_bytes({'wrong':row.replace(dst+b'\n',dst+b'x\n'),'extra':row+b'M\tOther\tTarget\n',
+                                      'duplicate':row*2,'malformed':row.replace(b'M\t',b'X\t')}.get(mode,row))
+                args=argparse.Namespace(builder='writer',verifier='verifier',dump=dump,expander_root=root,
+                    output=root/'edition',report=root/'report',workers=1,verify_module_files=True)
+                def writer(*_,**opts):
+                    if mode in ('changed','appeared'):
+                        path.write_bytes(row+b'M\tX\tY\n');opts['stdout'].write('pages=1 main_pages=0\n')
+                        return
+                    raise ReachedWriter()
+                with patch('validate_corpus.subprocess.run',side_effect=writer) as run:
+                    if mode=='valid':
+                        with self.assertRaises(ReachedWriter):validate(args)
+                        receipt=json.loads((args.report/'status.json').read_bytes())['selected_module_redirects']
+                        self.assertEqual(receipt,{'matched_rows':1,'sha256':hashlib.sha256(row).hexdigest()})
+                    else:
+                        with self.assertRaisesRegex(ValueError,'module redirect'):validate(args)
+                    self.assertEqual(run.call_count,int(mode in ('valid','changed','appeared')))
+                    self.assertFalse(args.output.exists())
+
+    def test_upper_sorbian_stream_index_requires_its_three_module_redirect_edges(self):
+        from module_source_audit import ModuleRedirects
+        from page_index_audit import selected_index_census
+        root=Path(__file__).with_name('testdata')/'hsb-figure242'
+        index=root/'page-index.tsv'
+        # A supplied test map, not an original compiler sidecar. Map order is
+        # immaterial; the digest is of the actual compared bytes in that order.
+        rows=['M\tModul:R:de:Duden\tModul:Ž:de:Duden',
+              'M\tModul:form of/data2\tModul:form of/data/2',
+              'M\tModul:utilities/require when needed\tModul:require when needed']
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'map'
+            for changed in (False,True):
+                supplied=rows.copy()
+                if changed:supplied[0]=supplied[0].replace('Ž:', 'Z:')
+                raw='\n'.join(supplied).encode()
+                path.write_bytes(raw)
+                audit=ModuleRedirects(path,file_binding(path))
+                if changed:
+                    with self.assertRaisesRegex(ValueError,'module redirect differs'):
+                        selected_index_census(index,module_redirects=audit)
+                else:
+                    result=selected_index_census(index,module_redirects=audit)
+                    self.assertEqual(result['page_index_sha256'],'bd4d46438ae01d1d97392d0b4026f66b0a735bca2f5fbdaed3720c87ad9ab0ce')
+                    self.assertEqual(result['module_redirects'],dict(matched_rows=3,sha256=hashlib.sha256(raw).hexdigest()))
+
+    def test_module_redirects_escape_literal_backslashes_and_do_not_follow_targets(self):
+        from module_source_audit import ModuleRedirects
+        from page_index_audit import selected_index_census
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); path=root/'module-redirects.tsv'; index=root/'page-index.tsv'
+            # A cycle, a cross-namespace destination, and a literal backslash-t
+            # are source facts, not requests for preflight to resolve aliases.
+            edges=[(b'Module:A',b'Module:B'),(b'Module:B',b'Module:A'),(br'Module:C\t',br'Template:P\ath')]
+            index.write_bytes(b''.join(b'\t'.join([b'0',b'0',src,dst,str(i).encode(),str(i+100).encode(),
+                b'T',b'U',b'wikitext',b'828',b'0',b'0'])+b'\n' for i,(src,dst) in enumerate(edges,1)))
+            raw=b''.join(b'M\t'+s.replace(b'\\',b'\\\\')+b'\t'+t.replace(b'\\',b'\\\\')+b'\n' for s,t in edges)
+            path.write_bytes(raw)
+            seen=selected_index_census(index,module_redirects=ModuleRedirects(path,file_binding(path)))
+            self.assertEqual(seen['module_redirects']['matched_rows'],3)
+            path.write_bytes(raw.replace(br'C\\t',br'C\t'))
+            with self.assertRaisesRegex(ValueError,'module redirect differs'):
+                selected_index_census(index,module_redirects=ModuleRedirects(path,file_binding(path)))
+
     def test_compressed_template_and_module_inputs_join_one_upper_sorbian_census(self):
         from module_source_audit import read_module_inventory
         from page_index_audit import selected_index_census
