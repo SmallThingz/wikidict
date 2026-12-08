@@ -221,6 +221,49 @@ test('namespace registry and used site metadata agree with the selected routing 
   await assert.rejects(check(selectedSite, {nested:pins}), /Unused site metadata/);
 });
 
+test('layout preflight reconciles native dispositions with the sealed edition report', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'reader-dispositions-'));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  const root = path.join(dir, 'edition'), out = path.join(dir, 'existing-audit');
+  await mkdir(root);
+  await mkdir(out);
+  const totals = {input_rows:1, compile_only_rows:0, source_unavailable_rows:1, dispatched_rows:0,
+    expanded_pages:0, fallback_pages:0, duplicate_rows:0};
+  const files = {};
+  for (const [name, report] of [
+    ['page-coverage.json', {version:1, start_page:0, requested_limit:null, index_byte_offset:0,
+      expected_input_pages:1, pages_seen:1, page_index_identity:{device_major:0,device_minor:1,inode:2,size:1,mtime_ns:1}}],
+    ['namespace-coverage.json', {version:1, namespaces:[{id:0,name:'',kind:'language',...totals}]}]
+  ]) {
+    const bytes = Buffer.from(JSON.stringify(report));
+    await writeFile(path.join(root, name), bytes);
+    files[name] = {size:bytes.length, sha256:sha(bytes)};
+  }
+  const seal = JSON.stringify({edition, date:'20261001', status:'empty', blobs:0, publication_files:files,
+    input_pages:1, namespace_coverage_report:'namespace-coverage.json', namespace_coverage_totals:totals});
+  await writeFile(path.join(root, 'complete.json'), seal);
+  const selected = sha(seal), inventory = path.join(dir, 'editions.tsv');
+  await writeFile(inventory, 'edition\tstatus\toutput_directory\tcomplete_sha256\n' +
+    [edition,'empty',root,selected].join('\t') + '\n');
+  const script = fileURLToPath(new URL('./check-edition-layout.mjs', import.meta.url));
+  for (const [counts, error] of [
+    [{...totals, source_unavailable_rows:0, compile_only_rows:1}, /Native namespace totals differ/],
+    [{...totals, source_unavailable_rows:'1'}, /Native namespace totals differ/],
+    [totals, /EEXIST.*existing-audit/], [undefined, /EEXIST.*existing-audit/]
+  ]) {
+    const summary = JSON.stringify({publication_manifest_sha256:selected, records:0, status:'passed',
+      scan_complete:true, namespace_coverage_totals:counts});
+    await writeFile(path.join(dir, 'scan.json'), summary);
+    await writeFile(path.join(dir, 'local-edition-reader-checks.tsv'),
+      'edition\tselected_complete_sha256\trecords\tscan_summary\tscan_summary_sha256\n' +
+      [edition,selected,0,'scan.json',sha(summary)].join('\t') + '\n');
+    // Valid comparisons reach the existing-output guard before any build or browser.
+    await assert.rejects(promisify(execFile)(process.execPath, [script, inventory, out, edition]),
+      cause => cause.code === 1 && error.test(cause.stderr));
+    assert.deepEqual(await readdir(out), []);
+  }
+});
+
 test('selected manifest dates agree with the generations used to group Reader members', () => {
   for (const [date, valid] of [['20261001',true], ['20240229',true], ['20260229',false],
                                ['20260230',false], ['20261301',false], ['20260900',false], ['00000229',false]]) {

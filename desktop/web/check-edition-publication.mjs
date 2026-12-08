@@ -390,7 +390,7 @@ export async function verifyCreditedMembers(root, members, names, nextMember, ac
 
 // The inventory selects a generation. Only the Reader itself can attest which
 // generation it scanned. Older tables may contain a count without that evidence.
-export async function nativeScan(row, selectedSha, directory, sourceHash) {
+export async function nativeScan(row, selectedSha, directory, sourceHash, namespaceTotals) {
   if (!row) return {nativeComparison: 'no-reader-row'};
   if (row.sha !== selectedSha) return {nativeComparison: 'different-selection'};
   if (!row.summary || row.summary === '-') return {nativeComparison: 'no-scan-summary'};
@@ -406,6 +406,8 @@ export async function nativeScan(row, selectedSha, directory, sourceHash) {
     return {nativeComparison: 'unbound-native-sources'};
   assert.ok(Number.isSafeInteger(report.records) && report.records >= 0, 'Invalid native destination count');
   assert.equal(row.count, String(report.records), 'Reader count differs from scan');
+  if (Object.hasOwn(report, 'namespace_coverage_totals'))
+    assert.deepEqual(report.namespace_coverage_totals, namespaceTotals, 'Native namespace totals differ from publication');
   return {nativeComparison: 'matched', nativeScanStatus: report.status, nativeDistinctDestinations: report.records};
 }
 
