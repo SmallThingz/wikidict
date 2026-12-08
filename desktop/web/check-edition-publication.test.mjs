@@ -2298,3 +2298,35 @@ test('Web does not spend one source redirect on both the homepage and an output 
   await assert.rejects(compare(1,1,0),/redirect count/);
   await assert.rejects(compare(2,1,1),/redirect count/);
 });
+
+test('Italian selected member lookup matches the entire retained native FFI entry',async()=>{
+  // This fixture is one complete entry, not a generation or a whole Italian edition.
+  const dir=fileURLToPath(new URL('../tests/fixtures/it-cediglia-disclosure/',import.meta.url));
+  const nativeBytes=await readFile(path.join(dir,'entry.json'));
+  assert.equal(sha(nativeBytes),'24858c50a946139afa44c87d4d4f34bf4c53b7dc519b9aca6d130e9f01c3ed70');
+  const {redirect,alias,...native}=JSON.parse(nativeBytes);
+  assert.equal(redirect,null); assert.equal(alias,null);
+  const name='languages/2cb4c2ac5779606a1fc2ff523ddacb4fd3a31294935a676b44c8e5a966586c5a.wikblb';
+  const {source,index}=await openPublicationIndex(dir,name,{size:8368,
+    sha256:'43cd39cdfbd3cf14a1dee5e925a872e5b718184d27446690d8e3c6007ff80ee0'});
+  assert.deepEqual(index.rows.map(r=>r.title),['cediglia']);
+  const owner={source,...index,id:name,name};
+  const hit=exact(collections([owner]),{context:name,title:'cediglia'});
+  const web=await readEntry([owner],hit,(d,r)=>d.source.read(r.offset,r.length));
+  // Adapt only the native schema's known spelling and nullable defaults.
+  // Do not project the actual Web output: unexpected fields or lost owners fail.
+  function expected(v){
+    if(Array.isArray(v))return v.map(expected);
+    if(!v||typeof v!=='object')return v;
+    const obj=Object.fromEntries(Object.entries(v).map(([k,x])=>[k,expected(x)]));
+    if(Object.hasOwn(obj,'list_path')&&Array.isArray(obj.spans)){
+      obj.path=obj.list_path; delete obj.list_path;
+      if(obj.table===null)delete obj.table;
+      if(obj.feature===null)delete obj.feature;
+    }
+    if(Object.hasOwn(obj,'trail')&&Object.hasOwn(obj,'text')&&Object.hasOwn(obj,'target'))obj.background??=null;
+    return obj;
+  }
+  assert.deepEqual(web,{...expected(native),presentation_version:'DPRa',source_title:'cediglia',
+    source_edition:null,navigation_context:name});
+});
