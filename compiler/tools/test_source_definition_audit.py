@@ -68,6 +68,41 @@ class SourceDefinitionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'MediaWiki export root'):
                 read(header.replace(b'<mediawiki ',b'<archive ').replace(b'</mediawiki>',b'</archive>'))
 
+    def test_whole_export_redirect_census_requires_owned_unambiguous_page_fields(self):
+        data = Path(__file__).with_name('testdata')
+        header = (data/'category-tree-siteinfo-element/dump-siteinfo.xml').read_bytes()
+        self.assertEqual(hashlib.sha256(header).hexdigest(),'c1d4919428f2172ce5d497c56bfd767691954e2a436766efac73ebe93c40bf07')
+        # Use a real indexed identity, not a claim that this original word is
+        # a redirect. Only the XML header and identity are dated source bytes.
+        row = (data/'zh-kanakan159/page.index-row.tsv').read_text().split('\t')
+        title, pid, rid = row[3],row[5],row[6]
+        self.assertEqual((title,pid,rid),('kanakan','1500005','9816799'))
+        page = (f'<page xmlns:x="urn:extension"><ns>0</ns><title>{title}</title><id>{pid}</id>'
+                f'<redirect title="Destination"/><revision><id>{rid}</id><text/></revision></page>')
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root/'languages.tsv').write_text('heading\n')
+            dump = root/'zhwiktionary-20261001-pages-meta-current.xml.bz2'
+            def inspect(body):
+                raw = bz2.compress(header.replace(b'</mediawiki>',body.encode()+b'</mediawiki>'))
+                dump.write_bytes(raw)
+                member = ['zhwiktionary','20261001',dump.name,len(raw),hashlib.sha1(raw).hexdigest()]
+                (root/'complete.json').write_text(json.dumps(dict(edition=member[0],date=member[1],
+                                                                  build_inputs=dict(files=[member]))))
+                with closing(SourceDefinitions('',root,[dump],track_main_redirects=True)) as s:
+                    return s.namespace_rows,s.redirect_rows,s.main_redirect_target(title)
+            self.assertEqual(inspect(page.replace('<ns>', '<x:note>metadata</x:note><ns>')),
+                             ({'0':1},{'0':1},'Destination'))
+            for tag in ('page','ns','title','id','redirect'):
+                altered = page.replace('<'+tag, '<x:'+tag, 1).replace('</'+tag+'>', '</x:'+tag+'>', 1)
+                with self.subTest(foreign=tag), self.assertRaisesRegex(ValueError,'XML page'):
+                    inspect(altered)
+            for duplicate in ('<title>shadow</title>','<ns>4</ns>',f'<id>{pid}</id>'):
+                with self.subTest(duplicate=duplicate), self.assertRaisesRegex(ValueError,'XML page'):
+                    inspect(page.replace('<revision>',duplicate+'<revision>'))
+            with self.assertRaisesRegex(ValueError,'XML page'):
+                inspect(page.replace(title+'</title>',title+'<x:note/>shadow</title>'))
+
     def test_selected_xml_shard_owns_its_export_page_ids(self):
         # Actual Chinese index identity and selected member name; XML envelopes
         # and compressed hashes here belong to the test, not the original dump.
