@@ -316,11 +316,36 @@ _MANX_NOUN_START = re.compile(
     r"\{\{-noun-\}\}\n\{\{pn\}\}(?: \{\{(?:m|f|fir|n)\}\})?"
     r"(?: \(\{\{p\}\}: '''\[\[[^\[\]{}<>|#\n]+\]\]'''\))?\n")
 
+# German genitives in this same member may give a literal form, a linked
+# form, or two alternatives joined by an italic "ny".
+_FORM_TEXT = r"[^\[\]{}<>|:#'\n]+"
+_FORM = "'''" + rf"(?:\[\[{_FORM_TEXT}\]\]|{_FORM_TEXT})" + "'''"
+_CHOICES = rf"{_FORM}(?: ''ny'' {_FORM})?"
+_MANX_GERMAN_NOUN_START = re.compile(
+    r"\{\{=(de)=\}\}\n\{\{-noun-\}\}\n\{\{pn\}\} \{\{(?:m|f|fir|n)\}\} "
+    rf"\(''gienneydagh'': {_CHOICES}, \{{\{{p\}}\}}: {_CHOICES}\)\n")
+
+
+def _head_digest(text, links, emphasis):
+    styles = ([emphasis] if emphasis and isinstance(emphasis[0], int) else emphasis) or []
+    return hashlib.sha256(json.dumps([text,links,styles],ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
+
 
 def manx_noun_senses(source, title, trail_rule, case_sensitive_titles):
     """Recognize a whole, single-owner noun; don't guess across an unknown line."""
-    heading = _MANX_NOUN_START.match(source)
+    heading = _MANX_NOUN_START.match(source) or _MANX_GERMAN_NOUN_START.match(source)
     if not heading:
+        return None
+    # Only expand the five verified zero-argument labels and the title on
+    # this pinned production. Everything else stays literal source markup.
+    line = heading[0].split('\n')[2]
+    for name,label in (('m','fir.'),('f','bwo.'),('fir','fir.'),('n','n'),('p','ylrey')):
+        line = line.replace('{{' + name + '}}', "''" + label + "''")
+    if not PLAIN.fullmatch(title) or "''" in title:
+        return None
+    line = line.replace('{{pn}}', "'''" + title + "'''")
+    head = source_line(line, title, trail_rule, case_sensitive_titles=case_sensitive_titles)
+    if not head:
         return None
     senses = []
     marker = source[:source.index('\n')]
@@ -331,7 +356,7 @@ def manx_noun_senses(source, title, trail_rule, case_sensitive_titles):
         if witness is None:
             return None
         senses.append((marker, number, '#', *witness))
-    return heading[1], senses
+    return heading[1], senses, _head_digest(*head)
 
 
 def definitions(text, title, headings, trail_rule=None, *, case_sensitive_titles=False):
@@ -619,7 +644,7 @@ class SourceDefinitions:
                 # Only the main redirect subset needs exact target lookup. Reuse
                 # the source-index transaction, without storing ordinary titles or XML.
                 self.db.execute('CREATE TABLE xml_main_redirect(title TEXT PRIMARY KEY,target TEXT) WITHOUT ROWID')
-            self.db.execute('CREATE TABLE sense (title, owner, code, line, list_path, text, links, emphasis, page, revision, noun_organized INTEGER, matched INTEGER DEFAULT 0)')
+            self.db.execute('CREATE TABLE sense (title, owner, code, line, list_path, text, links, emphasis, page, revision, noun_organized INTEGER, noun_head_sha TEXT, matched INTEGER DEFAULT 0)')
             self.inputs = {}
             # IDs belong to the wiki, not to a namespace or a dump member.
             # The paired path already consumes each ID exactly once.
@@ -701,7 +726,7 @@ class SourceDefinitions:
         # Never let the first local-name match decide a title, namespace or edge.
         check_owners = complete_export or self._producer_page_ids is not None
         identity_tags = {name:prefix + name for name in ('title','ns','id','redirect')} if check_owners else {}
-        insert = 'INSERT INTO sense (title,owner,code,line,list_path,text,links,emphasis,page,revision,noun_organized) VALUES (?,?,?,?,?,?,?,?,?,?,?)'
+        insert = 'INSERT INTO sense (title,owner,code,line,list_path,text,links,emphasis,page,revision,noun_organized,noun_head_sha) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)'
         rows = []
         characters = 0
         case_sensitive_titles = None
@@ -868,7 +893,7 @@ class SourceDefinitions:
                         self._source_title_buckets[hash(title) % len(self._source_title_buckets)] = 1
                     actions = json.dumps(links, ensure_ascii=False)
                     rows.append((title, owner, noun[0] if noun else self.codes.get(owner), n, list_path, text, actions,
-                                 json.dumps(emphasis) if emphasis else None, *origin, 0 if noun else None))
+                                 json.dumps(emphasis) if emphasis else None, *origin, 0 if noun else None, noun[2] if noun and n == 4 else None))
                     characters += len(title) + len(owner) + len(list_path) + len(text) + len(actions)
                     if len(rows) == 256 or characters >= 128 * 1024:
                         self.db.executemany(insert, rows)
@@ -885,7 +910,7 @@ class SourceDefinitions:
         return row[0]  # None means the source itself provides competing targets.
 
     @staticmethod
-    def _owned_noun(entry, count):
+    def _owned_noun(entry, count, head_sha):
         org = entry.get('organization') or {}
         lexemes = org.get('lexemes', [])
         if len(lexemes) != 1:
@@ -899,6 +924,16 @@ class SourceDefinitions:
         if section.get('level') != 3 or section.get('title') != 'Ennymockle':
             return False
         blocks = [n for n,b in enumerate(section['blocks']) if b['kind'] == 'definition']
+        intro = noun.get('introduction')
+        if (not blocks or blocks[0] == 0 or not isinstance(intro, list) or len(intro) != 1
+                or type(intro[0]) is not int or intro[0] != 0 or noun.get('introduction_paths', []) not in ([], [[]])
+                or 0 in noun.get('other_blocks', []) or section['blocks'][0]['kind'] != 'paragraph'):
+            return False
+        spans = section['blocks'][0]['spans']
+        head = compiled_line(spans)
+        if (head is None or edge_padding(spans, leading=True) or edge_padding(spans, leading=False)
+                or _head_digest(*head, compiled_emphasis(spans)) != head_sha):
+            return False
         refs = noun.get('definitions', [])
         return len(blocks) == count == len(refs) and all(type(r.get('block')) is int and r['block'] == n and
             r.get('parent') is None and not r.get('block_path') for r,n in zip(refs,blocks))
@@ -908,7 +943,7 @@ class SourceDefinitions:
             return
         if not self._source_title_buckets[hash(entry['title']) % len(self._source_title_buckets)]:
             return
-        expected = self.db.execute('SELECT rowid,list_path,text,links,emphasis,noun_organized IS NOT NULL FROM sense WHERE title=? AND '
+        expected = self.db.execute('SELECT rowid,list_path,text,links,emphasis,noun_organized IS NOT NULL,noun_head_sha FROM sense WHERE title=? AND '
                                    '(code=? OR (code IS NULL AND owner=?)) ORDER BY line',
                                    (entry['title'], entry.get('language_code'), entry['language'])).fetchall()
         if not expected:
@@ -935,14 +970,14 @@ class SourceDefinitions:
                         elif (emphasis := compiled_emphasis(block['spans'])) is not None:
                             positions[(list_path, text, emphasis)][actions].append(position)
                     position += 1
-        whole_list = expected[0][-1]
+        whole_list, head_sha = expected[0][-2:]
         if whole_list and position != len(expected):
             # This article has no other source sense. An invented duplicate
             # is a failure even when its first copy is a perfect match.
             return
         cursor = 0
         matches = []
-        for rowid, list_path, text, links, emphasis, _ in expected:
+        for rowid, list_path, text, links, emphasis, _, _ in expected:
             actions = tuple(tuple(action) for action in json.loads(links))
             style = json.loads(emphasis) if emphasis else None
             if style:
@@ -963,7 +998,7 @@ class SourceDefinitions:
                 matches.append((rowid,))
                 cursor = next_position + 1
         if matches:
-            organized = whole_list and self._owned_noun(entry, len(expected))
+            organized = whole_list and self._owned_noun(entry, len(expected), head_sha)
             self.db.executemany('UPDATE sense SET matched=1,noun_organized=CASE WHEN noun_organized=-1 THEN -1 ELSE 1 END WHERE rowid=?' if organized else
                                 'UPDATE sense SET matched=1 WHERE rowid=?', matches)
             if self.matched_example is None:
@@ -987,7 +1022,7 @@ class SourceDefinitions:
                     language_registry_sha256=self.registry_sha256,
                     has_source_evidence=count > 0,
                     examples=examples, matched_example=self.matched_example,
-                    scope='Compare simple numbered lines in a single stored main revision (wikitext where model/format is declared), under exact plain or unpiped linked language headings on template-free pages, ignoring standalone plain editor comments, to ordered definition blocks at their authored nesting depth. Compare the visible ranges of bold and italic text, including disjoint runs and plain text with one nested run. Require the registered code for a unique primary name or its explicitly listed initial-capital spelling. For the reviewed October 2026 Manx source, also compare complete directly authored noun lists of the recognized shape by declared code, including their exact definition count. Unmatched items need source review; numbered examples and related terms can be intentional.')
+                    scope='Compare simple numbered lines in a single stored main revision (wikitext where model/format is declared), under exact plain or unpiped linked language headings on template-free pages, ignoring standalone plain editor comments, to ordered definition blocks at their authored nesting depth. Compare the visible ranges of bold and italic text, including disjoint runs and plain text with one nested run. Require the registered code for a unique primary name or its explicitly listed initial-capital spelling. For the reviewed October 2026 Manx source, also compare complete directly authored noun lists of the recognized shape by declared code, including their exact definition count and the lexical owner, text, links and emphasis of the headword paragraph. Unmatched items need source review; numbered examples and related terms can be intentional.')
 
         if self.manx_noun_source:
             report['direct_noun_lists'] = self._noun_lists_report()
@@ -997,13 +1032,15 @@ class SourceDefinitions:
         # Reproduce the independent Web source review, including title and
         # revision. Only the current page's glosses need to be materialized.
         rows = self.db.execute('SELECT CAST(page AS INTEGER),CAST(revision AS INTEGER),title,code,list_path,text,links,emphasis,'
-                               'noun_organized FROM sense WHERE noun_organized IS NOT NULL ORDER BY CAST(page AS INTEGER),line')
+                               'noun_organized,noun_head_sha FROM sense WHERE noun_organized IS NOT NULL ORDER BY CAST(page AS INTEGER),line')
         table = hashlib.sha256()
         pages = definitions = organized = other_language_pages = 0
         for (pid,rid,title,code), group in groupby(rows, lambda row: row[:4]):
             senses = []
             owned, foreign = True, False
-            for *_, path,text,links,style,checked in group:
+            for *_, path,text,links,style,checked,head in group:
+                if not senses:
+                    head_sha = head
                 emphasis = json.loads(style) if style else []
                 if emphasis and not isinstance(emphasis[0],list):
                     emphasis = [emphasis]
@@ -1011,7 +1048,7 @@ class SourceDefinitions:
                 owned = owned and checked == 1
                 foreign = foreign or checked == -1
             raw = json.dumps([pid,rid,title,code,senses],ensure_ascii=False,separators=(',',':')).encode()
-            table.update(f'{pid}\t{code}\t{len(senses)}\t{hashlib.sha256(raw).hexdigest()}\n'.encode())
+            table.update(f'{pid}\t{code}\t{len(senses)}\t{hashlib.sha256(raw).hexdigest()}\t{head_sha}\n'.encode())
             pages += 1
             definitions += len(senses)
             organized += owned
