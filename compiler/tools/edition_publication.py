@@ -180,6 +180,15 @@ def verify_namespace_inputs(report, totals, manifest):
             raise ValueError('Site metadata coverage authority differs')
 
 
+def verify_namespace_input_rows(rows, counts, source):
+    expected = {int(ns): count for ns, count in counts.items()}
+    observed = {row['id']: row['input_rows'] for row in rows}
+    for ns in sorted(expected.keys() | observed.keys()):
+        want, got = expected.get(ns, 0), observed.get(ns, 0)
+        if want != got:
+            raise ValueError(f'Namespace {ns} differs from {source}: expected {want}, got {got}')
+
+
 def verify_namespace_dispositions(root, manifest, *, verify_execution_review=False, source_review=None):
     if 'namespace_coverage_totals' not in manifest and 'namespace_coverage_report' not in manifest:
         return None
@@ -190,11 +199,7 @@ def verify_namespace_dispositions(root, manifest, *, verify_execution_review=Fal
     report = read_sealed_report(root / name, entry, MAX_NAMESPACE_COVERAGE_BYTES)
     totals = validate_namespace_dispositions(report, manifest)
     if source_review is not None:
-        expected = {int(ns): count for ns, count in source_review['namespace_rows'].items()}
-        observed = {row['id']: row['input_rows'] for row in report['namespaces']}
-        for ns in sorted(expected.keys() | observed.keys()):
-            if expected.get(ns, 0) != observed.get(ns, 0):
-                raise ValueError(f'Namespace {ns} differs from reviewed source index: expected {expected.get(ns, 0)}, got {observed.get(ns, 0)}')
+        verify_namespace_input_rows(report['namespaces'], source_review['namespace_rows'], 'reviewed source index')
         # The compiler counts an unavailable source only on a routed row.
         # Compile-only namespaces consume all their inputs in compile_only_rows.
         for row in report['namespaces']:

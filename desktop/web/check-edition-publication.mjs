@@ -187,7 +187,7 @@ export async function verifyPublicationMetadata(root, edition, status, sha, sour
   return evidence.verifiedMetadata;
 }
 
-export async function verifyPublicationEvidence(root, edition, status, sha, sourceHash) {
+export async function verifyPublicationEvidence(root, edition, status, sha, sourceHash, includePageCounts = false) {
   await requireAbsent(path.join(root, '.incomplete'), 'Unfinished publication');
   const bytes = await readPublicationManifest(root);
   const {manifest, files, members, sourceReview} = publicationInventory(bytes, edition, status, sha, sourceHash);
@@ -214,6 +214,7 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
   if (status === 'empty') checkEmptyCatalog(names, files);
   const declared = ['languages.tsv', 'page-coverage.json', 'namespace-coverage.json'].filter(name => Object.hasOwn(files, name));
   const evidence = {verifiedMetadata:[...declared]};
+  if (includePageCounts && claimsPageCount) evidence.pageCounts = {inputPages:manifest.input_pages};
   for (const name of declared) {
     const filename = path.join(root, name);
     const catalog = name === 'languages.tsv' && status === 'built';
@@ -226,10 +227,12 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
     if (dispositions) {
       const report = JSON.parse(bytes);
       evidence.namespaceCoverageTotals = checkNamespaceDispositions(report, manifest);
-      if (sourceReview) {
+      if (includePageCounts || sourceReview) {
         const observed = Object.fromEntries(report.namespaces.map(row => [row.id, row.input_rows]));
-        for (const ns of new Set([...Object.keys(sourceReview.namespace_rows), ...Object.keys(observed)]))
-          assert.equal(observed[ns] ?? 0, sourceReview.namespace_rows[ns] ?? 0, `Namespace ${ns} differs from reviewed source index`);
+        if (includePageCounts) evidence.pageCounts.namespaceRows = observed;
+        if (sourceReview) compareNamespaceRows(observed, sourceReview.namespace_rows, 'reviewed source index');
+      }
+      if (sourceReview) {
         for (const row of report.namespaces) {
           const unavailable = row.kind === null ? 0 : (sourceReview.rows_without_source[row.id] ?? 0);
           assert.equal(row.source_unavailable_rows, unavailable, `Namespace ${row.id} source availability differs from reviewed source index`);
@@ -332,6 +335,11 @@ function checkNamespaceInputs(report, totals, manifest) {
   }
 }
 
+function compareNamespaceRows(observed, expected, source) {
+  for (const ns of new Set([...Object.keys(expected), ...Object.keys(observed)]))
+    assert.equal(observed[ns] ?? 0, expected[ns] ?? 0, `Namespace ${ns} differs from ${source}`);
+}
+
 function checkNamespaceDispositions(report, manifest) {
   const natural = value => Number.isSafeInteger(value) && value >= 0;
   assert.ok([1, 2].includes(report?.version) && Array.isArray(report.namespaces), 'Invalid namespace coverage');
@@ -428,7 +436,7 @@ export async function verifyCreditedMembers(root, members, names, nextMember, ac
 
 // The inventory selects a generation. Only the Reader itself can attest which
 // generation it scanned. Older tables may contain a count without that evidence.
-export async function nativeScan(row, selectedSha, directory, sourceHash, namespaceTotals) {
+export async function nativeScan(row, selectedSha, directory, sourceHash, namespaceTotals, pageCounts) {
   if (!row) return {nativeComparison: 'no-reader-row'};
   if (row.sha !== selectedSha) return {nativeComparison: 'different-selection'};
   if (!row.summary || row.summary === '-') return {nativeComparison: 'no-scan-summary'};
@@ -447,6 +455,19 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
   if (Object.hasOwn(report, 'namespace_coverage_totals'))
     assert.deepEqual(report.namespace_coverage_totals, namespaceTotals, 'Native namespace totals differ from publication');
   const scan = {nativeComparison:'matched', nativeScanStatus:report.status, nativeDistinctDestinations:report.records};
+  if (sourceHash !== undefined && Object.hasOwn(report, 'source_xml_page_coverage')) {
+    const census = report.source_xml_page_coverage;
+    assert.ok(pageCounts && census && Number.isSafeInteger(census.input_pages) && census.input_pages >= 0 &&
+      census.input_pages === pageCounts.inputPages, 'Native XML page count differs from publication');
+    const rows = census.namespace_rows;
+    assert.ok(rows && typeof rows === 'object' && !Array.isArray(rows) && Object.entries(rows).every(([ns,n]) =>
+      /^(0|[1-9][0-9]*)$/.test(ns) && Number(ns) < 2**32 && Number.isSafeInteger(n) && n > 0) &&
+      Object.values(rows).reduce((sum,n)=>sum+n,0) === census.input_pages, 'Invalid native XML namespace counts');
+    assert.equal(census.namespaces_checked, !!pageCounts.namespaceRows, 'Native XML namespace coverage scope differs');
+    if (pageCounts.namespaceRows) compareNamespaceRows(pageCounts.namespaceRows, rows, 'selected XML dumps');
+    scan.nativeXmlInputPages = census.input_pages;
+    scan.nativeXmlPageComparison = pageCounts.namespaceRows ? 'matched-by-namespace' : 'matched-total';
+  }
   if (Object.hasOwn(report, 'language_destination_mismatches')) {
     const mismatches = report.language_destination_mismatches;
     assert.ok(Array.isArray(mismatches) && (!mismatches.length || report.status === 'failed'),

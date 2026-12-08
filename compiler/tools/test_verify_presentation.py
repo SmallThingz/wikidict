@@ -108,6 +108,72 @@ class PublicationSourceInventoryTests(unittest.TestCase):
 
 
 class PublicationPageCoverageTests(unittest.TestCase):
+    def test_authenticated_multipart_xml_refuses_an_omitted_page_or_moved_namespace_before_reader(self):
+        from source_definition_audit import SourceDefinitions
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / 'edition'
+            root.mkdir()
+            catalog = root / 'languages.tsv'
+            catalog.write_bytes(b'heading\n')
+            binary = base / 'unused-reader'
+            binary.touch()
+            files, dumps = [], []
+            edition, date = 'testwiktionary', '20261001'
+            # No compiled edition is needed: both negative cases must fail
+            # before the Reader sees a request, even with zero eligible senses.
+            for number, namespace in [(1,0), (2,10)]:
+                dump = base / f'{edition}-{date}-pages-meta-current.xml-p{number}p{number}.bz2'
+                xml = (f'<mediawiki><page><title>page{number}</title><id>{number}</id><ns>{namespace}</ns>'
+                       '<revision><id>10</id><text>{{template}}</text></revision></page></mediawiki>')
+                data = bz2.compress(xml.encode())
+                dump.write_bytes(data)
+                dumps.append(dump)
+                files.append([edition,date,dump.name,len(data),hashlib.sha1(data).hexdigest()])
+            complete = root / 'complete.json'
+            coverage = root / 'page-coverage.json'
+            namespaces = root / 'namespace-coverage.json'
+            def seal(total, main):
+                coverage.write_text(json.dumps(dict(version=1,start_page=0,requested_limit=None,index_byte_offset=0,
+                    pages_seen=total,expected_input_pages=total,page_index_rows=total,
+                    page_index_identity=dict(device_major=0,device_minor=1,inode=1,size=12,mtime_ns=1))))
+                counters = dict(input_rows=main,compile_only_rows=0,source_unavailable_rows=main,dispatched_rows=0,
+                                expanded_pages=0,fallback_pages=0,duplicate_rows=0)
+                other = dict.fromkeys(counters,0)
+                other.update(input_rows=total-main,compile_only_rows=total-main)
+                rows = [dict(counters,id=0,name='',kind='language'),dict(other,id=10,name='Template',kind=None)]
+                namespaces.write_text(json.dumps(dict(version=1,namespaces=rows)))
+                members = {p.name:dict(size=p.stat().st_size,sha256=audit.file_sha256(p))
+                           for p in (catalog,coverage,namespaces)}
+                complete.write_text(json.dumps(dict(edition=edition,date=date,status='empty',blobs=0,
+                    publication_files=members,build_inputs=dict(files=files),input_pages=total,
+                    namespace_coverage_report=namespaces.name,
+                    namespace_coverage_totals={k:n+other[k] for k,n in counters.items()})))
+            seal(2,1)
+            for resume in (False,True):
+                with ExitStack() as resources:
+                    cp = audit.AuditCheckpoint(resources,base/'source.db',{'case':'source rows'})
+                    cp.guard = lambda: None
+                    if resume:
+                        resources.enter_context(mock.patch.object(SourceDefinitions,'_read_pages',side_effect=AssertionError('replayed XML')))
+                    review = SourceDefinitions('',root,dumps,checkpoint=cp)
+                    self.assertFalse(review.has_definitions)
+                    self.assertEqual(review.report()['namespace_rows'],{'0':1,'10':1})
+            for total, main, error in [(1,1,'expected 2, got 1'),(2,0,'Namespace 0 differs from selected XML dumps')]:
+                seal(total,main)
+                output = base/'audit.json'
+                args = ['audit','--root',str(root),'--binary',str(binary),'--report',str(output),
+                        '--publication-sha256',audit.file_sha256(complete)]
+                for dump in dumps:
+                    args.extend(['--definition-dump',str(dump)])
+                with self.subTest(total=total), mock.patch('sys.argv',args), mock.patch.object(audit,'cli_query') as query:
+                    self.assertEqual(audit.main(),2)
+                    query.assert_not_called()
+                    record = json.loads(output.read_bytes())
+                    self.assertFalse(record['scan_complete'])
+                    self.assertIn(error,record['error'])
+                    self.assertNotIn('source_xml_page_coverage',record)
+
     def test_whole_edition_audit_refuses_rehashed_partial_coverage_before_reader(self):
         identity = dict(device_major=1, device_minor=0, inode=2, size=1234, mtime_ns=1234567890123456789)
         full = dict(version=1, start_page=0, requested_limit=None, index_byte_offset=0, pages_seen=500,

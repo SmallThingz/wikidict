@@ -660,6 +660,14 @@ When namespace dispositions are present, the auditors check the input count
 and source availability in each namespace. The retained October 2026 Manx
 index covers 1,560 pages across 14 namespaces.
 
+For any edition audited with all selected `--definition-dump` parts, the
+native verifier counts pages by namespace during its existing XML pass.
+Redirects, templates and pages without eligible definitions count toward the
+source total. A publication-bound audit compares the result with its declared
+page and namespace coverage before querying the Reader. The Web verifier
+compares these counts when the native summary, publication and source digest
+match. A page count alone establishes no record or rendering coverage.
+
 In the Reader checks TSV, `scan_summary` gives the summary path relative to the
 TSV and `scan_summary_sha256` gives its SHA-256. The Web audit compares counts
 only when the native scan completed against the selected generation and every

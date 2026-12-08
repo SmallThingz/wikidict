@@ -393,6 +393,7 @@ class SourceDefinitions:
         self.owns_db = checkpoint is None
         self.db = sqlite3.connect(database) if self.owns_db else checkpoint.db
         self.matched_example = None
+        self.namespace_rows = {}
         # Most Reader titles can have no source witness (e.g. template-only
         # pages). A fixed occupancy table avoids SQLite calls for definite
         # misses. Collisions still go through the exact title/owner query.
@@ -426,6 +427,9 @@ class SourceDefinitions:
             if checkpoint is not None and checkpoint.get('source_index'):
                 self.inputs = {p.name: members[p.name][1] for p in dumps}
                 self.matched_example = checkpoint.get('matched_example')
+                self.namespace_rows = checkpoint.get('source_namespace_rows')
+                if self.namespace_rows is None:
+                    raise ValueError('Source checkpoint lacks XML namespace counts')
                 for title, in self.db.execute('SELECT DISTINCT title FROM sense'):
                     self._source_title_buckets[hash(title) % len(self._source_title_buckets)] = 1
                 self.has_definitions = self.db.execute('SELECT 1 FROM sense LIMIT 1').fetchone() is not None
@@ -455,6 +459,7 @@ class SourceDefinitions:
             self.db.execute('CREATE INDEX by_owner ON sense (title, owner, line)')
             if checkpoint is not None:
                 checkpoint.guard()
+                checkpoint.put('source_namespace_rows', self.namespace_rows)
                 checkpoint.put('source_index', True)
             self.db.commit()
             self.has_definitions = self.db.execute('SELECT 1 FROM sense LIMIT 1').fetchone() is not None
@@ -484,7 +489,15 @@ class SourceDefinitions:
             fields = {}
             for child in page:
                 fields.setdefault(child.tag.rpartition('}')[2], child)
-            if 'ns' in fields and fields['ns'].text == '0' and 'redirect' not in fields:
+            ns = fields['ns'].text if 'ns' in fields else None
+            # Each page contributes once, even if none of its definitions is
+            # eligible. Namespace spelling is shared by many pages.
+            if ns not in self.namespace_rows:
+                if ns is None or not re.fullmatch(r'0|[1-9][0-9]{0,9}', ns) or int(ns) >= 2**32:
+                    raise ValueError('Invalid source page namespace')
+                self.namespace_rows[ns] = 0
+            self.namespace_rows[ns] += 1
+            if ns == '0' and 'redirect' not in fields:
                 title = fields['title'].text if 'title' in fields else None
                 revision = fields.get('revision')
                 if revision is None or not title:
@@ -570,6 +583,7 @@ class SourceDefinitions:
             public_actions = [action[:3] if isinstance(action[-1], int) else action for action in actions]
             examples.append(dict(title=title, owner=owner, line=line, list_path=list_path, text=text, links=public_actions, emphasis=json.loads(emphasis) if emphasis else None, target=target, page=page, revision=revision))
         return dict(eligible=count, matched=matched, unmatched=count-matched, dump_sha1=self.inputs,
+                    namespace_rows=self.namespace_rows,
                     language_registry_sha256=self.registry_sha256,
                     has_source_evidence=count > 0,
                     examples=examples, matched_example=self.matched_example,
