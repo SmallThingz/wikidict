@@ -106,7 +106,7 @@ export function createArticleRoute(load = loadBindings) {
         throw Error('The native article needs a visible, nonempty page area.');
       return [w, h];
     }
-    function publish(w, h, requested) {
+    function publish(w, h, requested, formerAction) {
       const start = article.firstRow, limit = article.endRow, total = article.rowCount;
       if (start !== requested || !Number.isInteger(limit) || !Number.isInteger(total) ||
           limit <= start || limit > total || total > 0xffffffff)
@@ -120,7 +120,11 @@ export function createArticleRoute(load = loadBindings) {
       // boundary keep the keyboard on the way back; for a disappearing pager
       // return it to the entry. Never move an unrelated field or toolbar.
       const focused = doc.activeElement;
-      const handoff = pager.hidden ? null
+      // A successful resize or font reflow can replace the complete native
+      // page, including the focused widget. Never guess its replacement by
+      // label or action attribute, or reclaim focus from a live control.
+      const lostAction = formerAction && !formerAction.isConnected && (!focused || focused === doc.body);
+      const handoff = lostAction ? entryView : pager.hidden ? null
         : complete && pager.contains(focused) ? entryView
         : !complete && first === 0 && focused === previous ? next
         : !complete && end === count && focused === next ? previous : null;
@@ -138,15 +142,20 @@ export function createArticleRoute(load = loadBindings) {
       report('native', complete ? '' : `Rows ${first + 1}–${end} of ${count}.`);
     }
     function show(w, h, row, turn = false) {
-      try { article.showPage(w, h, row); }
+      const owner = article, revision = publication, focused = doc.activeElement;
+      const formerAction = host.contains(focused) ? focused : null;
+      try { owner.showPage(w, h, row); }
       catch (error) {
         // The bridge commits a new page only on success. Keep the old one on
         // a failed turn, but never present it as a successful resized layout.
+        if (!live() || article !== owner || publication !== revision) return false;
         if (!turn || w !== width || h !== height) throw error;
         report('page-error', `Native page unavailable: ${error.message}. Still showing rows ${first + 1}–${end} of ${count}.`);
         return false;
       }
-      publish(w, h, row);
+      // Removing the old subtree can synchronously run blur handlers.
+      if (!live() || article !== owner || publication !== revision) return false;
+      publish(w, h, row, formerAction);
       return true;
     }
     function move(forward) {
