@@ -169,7 +169,7 @@ def selected_index_census(path):
 def _scan_producer_index(path, coverage, page_ids, fallback_titles):
     expected = coverage['pages_seen'] if coverage is not None else None
     digest = hashlib.sha256()
-    rows, redirects, absent = {}, {}, {}
+    rows, redirects, absent, absent_redirects = {}, {}, {}, {}
     remaining = sum(map(len, fallback_titles.values())) if fallback_titles else 0
     ordinal = consumed = 0
     streamed = False
@@ -205,6 +205,8 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles):
                 redirects[ns] = redirects.get(ns, 0) + 1
             if fields[10] == b'0':
                 absent[ns] = absent.get(ns, 0) + 1
+                if fields[3]:
+                    absent_redirects[ns] = absent_redirects.get(ns, 0) + 1
             ordinal += 1
         current = path.lstat()
         if not os.path.samestat(info, current) or (info.st_size, info.st_ctime_ns, info.st_mtime_ns) != (
@@ -221,4 +223,5 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles):
     return dict(page_index_sha256=digest.hexdigest(), input_pages=ordinal,
                 namespace_rows={str(k):v for k,v in rows.items()},
                 redirect_rows={str(k):v for k,v in redirects.items()},
-                rows_without_source={str(k):v for k,v in absent.items()})
+                rows_without_source={str(k):v for k,v in absent.items()},
+                redirect_rows_without_source={str(k):v for k,v in absent_redirects.items()})

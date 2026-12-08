@@ -120,6 +120,12 @@ class CorpusPublicationTest(unittest.TestCase):
     def test_namespace_dispositions_must_describe_the_selected_index(self):
         self.run_scenarios(('wrong_source_namespace','wrong_redirect_source','lost_source_unavailable','indexed_bz2','indexed_zstd'))
 
+    def test_only_source_present_rows_can_supply_completed_aliases(self):
+        # Same namespace/redirect/availability totals throughout; which row
+        # has source determines whether the only completed row can be an alias.
+        self.run_scenarios(('unavailable_redirect_ok','unavailable_ordinary_ok',
+                            'unavailable_redirect_claimed','only_redirect_not_counted'))
+
     def run_scenarios(self, scenarios, *, namespace_cases=None):
         scratch = Path(__file__).resolve().parents[2] / '.tmp'
         scratch.mkdir(exist_ok=True)
@@ -151,6 +157,15 @@ class CorpusPublicationTest(unittest.TestCase):
                     lines = index.read_bytes().splitlines(keepends=True)
                     header = b'v3\tmultistream-zstd' if scenario == 'indexed_zstd' else b'v2\tmultistream-bz2'
                     index.write_bytes(b'# dict-page-index-' + header + b'\n' + b''.join(b'0\t' + line for line in lines))
+                availability_case = scenario in ('unavailable_redirect_ok','unavailable_ordinary_ok',
+                                                 'unavailable_redirect_claimed','only_redirect_not_counted')
+                if availability_case:
+                    absent_is_redirect = scenario.startswith('unavailable_redirect')
+                    rows = [line.split(b'\t') for line in index.read_bytes().splitlines()]
+                    rows[0][10] = b'0'
+                    rows[0 if absent_is_redirect else 1][3] = b'destination'
+                    index.write_bytes(b''.join(b'\t'.join(row) + b'\n' for row in rows))
+                    emitted_aliases = int(scenario in ('unavailable_redirect_claimed','unavailable_ordinary_ok'))
                 stamp = index.stat()
                 identity = dict(device_major=os.major(stamp.st_dev),device_minor=os.minor(stamp.st_dev),
                                 inode=stamp.st_ino,size=stamp.st_size,mtime_ns=stamp.st_mtime_ns)
@@ -174,6 +189,8 @@ class CorpusPublicationTest(unittest.TestCase):
                 if scenario == 'wrong_redirect_source' or scenario.startswith('indexed_'):
                     shared['rhymes'] = 0
                     if scenario.startswith('indexed_'): shared['alias_records'] = 0
+                if availability_case:
+                    shared.update(rhymes=0,language_records=1-emitted_aliases,alias_records=emitted_aliases)
                 if scenario == 'missing_rhyme_summary':
                     del shared['rhymes']  # Both older tools omit this counter; not a measured zero.
                 if scenario == 'present_zero_record_owner':
@@ -224,6 +241,8 @@ class CorpusPublicationTest(unittest.TestCase):
                             ns.update(id=10,name='Template',kind=None,dispatched_rows=0,expanded_pages=0,compile_only_rows=2)
                         if scenario.startswith('indexed_'): ns['alias_pages'] = 0
                         if scenario == 'wrong_redirect_source': ns['alias_pages'] = 1  # spurious alias, no redirect in input
+                        if availability_case:
+                            ns.update(dispatched_rows=1,expanded_pages=1,source_unavailable_rows=1,alias_pages=emitted_aliases)
                         ns_rows = [ns]
                         if split:
                             ns.update(input_rows=1,dispatched_rows=1,expanded_pages=1,alias_pages=0)
@@ -317,6 +336,7 @@ class CorpusPublicationTest(unittest.TestCase):
                             raise subprocess.CalledProcessError(1, argv)
 
                 passed = scenario in ('pass','with_diagnostics','legacy_summary','all_zero_records','partial_writer_summary','compressed_only','envelopes','unresolved_member','compressed_fallback','present_zero_record_owner','multiple_records_per_page','aliases_are_records')
+                if availability_case: passed = scenario.endswith('_ok')
                 if scenario.startswith('indexed_'): passed = True
                 if split:
                     passed = split[4] is None
@@ -362,6 +382,9 @@ class CorpusPublicationTest(unittest.TestCase):
                     self.assertEqual(calls,['builder'])
                 if scenario.startswith('indexed_'):
                     self.assertTrue(status['namespace_input_rows_checked'])
+                if availability_case and not passed:
+                    self.assertIn('Namespace 0 redirect count differs from selected producer index',status['error'])
+                    self.assertEqual(calls,['builder'])
                 if split and passed:
                     self.assertTrue(status['namespace_record_kinds_checked'])
                 if split and not passed:

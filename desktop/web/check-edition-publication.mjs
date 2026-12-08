@@ -426,12 +426,17 @@ function checkNamespaceInputs(report, totals, manifest) {
   }
 }
 
-function sourceRedirectBounds(rows, redirects, source) {
+function sourceRedirectBounds(rows, redirects, source, absentRedirects) {
   const bounds = {};
   for (const row of rows) {
     if (row.kind === null) continue;
-    const n = redirects[row.id] ?? 0, done = row.expanded_pages + row.fallback_pages;
-    const lo = Math.max(0, done - (row.input_rows - n)), hi = Math.min(done,n);
+    let n = redirects[row.id] ?? 0, eligible = row.input_rows;
+    if (absentRedirects !== undefined) {
+      n -= absentRedirects[row.id] ?? 0;
+      eligible -= row.source_unavailable_rows;
+    }
+    const done = row.expanded_pages + row.fallback_pages;
+    const lo = Math.max(0, done - (eligible - n)), hi = Math.min(done,n);
     if (row.alias_pages !== undefined)
       assert.ok(row.alias_pages >= lo && row.alias_pages <= hi,
         `Namespace ${row.id} redirect count differs from ${source}: expected ${lo}..${hi}, got ${row.alias_pages}`);
@@ -592,6 +597,14 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     checkCensusRows(rows, census.input_pages, 'producer index');
     for (const counts of [census.redirect_rows, census.rows_without_source])
       assert.ok(validRowSubset(counts, rows), 'Invalid producer index subset counts');
+    const overlap = census.redirect_rows_without_source;
+    if (overlap !== undefined) {
+      // Sparse intersection: missing keys are measured zeros only when this
+      // field exists. Its union cannot exceed the namespace population.
+      assert.ok(validRowSubset(overlap,census.redirect_rows) && validRowSubset(overlap,census.rows_without_source) &&
+        Object.entries(census.redirect_rows).every(([ns,n]) =>
+          n - (overlap[ns] ?? 0) <= rows[ns] - (census.rows_without_source[ns] ?? 0)), 'Invalid producer redirect availability');
+    }
     if (Object.hasOwn(census,'fallback_pages')) {
       const proof = census.fallback_pages, selected = pageCounts.fallbackPages;
       const unavailable = Object.values(census.rows_without_source).reduce((a,b)=>a+b,0);
@@ -604,7 +617,7 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     const source = 'sealed producer page index';
     if (pageCounts.namespaceRows) compareNamespaceRows(pageCounts.namespaceRows, rows, source);
     if (pageCounts.dispositions) {
-      sourceRedirectBounds(pageCounts.dispositions,census.redirect_rows,source);
+      sourceRedirectBounds(pageCounts.dispositions,census.redirect_rows,source,overlap);
       for (const row of pageCounts.dispositions)
         assert.equal(row.source_unavailable_rows, row.kind === null ? 0 : census.rows_without_source[row.id] ?? 0,
           `Namespace ${row.id} source availability differs from ${source}`);

@@ -317,7 +317,7 @@ def verify_namespace_inputs(report, totals, manifest):
             raise ValueError('Site metadata coverage authority differs')
 
 
-def verify_namespace_input_rows(rows, counts, source, *, redirect_rows=None, availability=None):
+def verify_namespace_input_rows(rows, counts, source, *, redirect_rows=None, availability=None, absent_redirects=None):
     expected = {int(ns): count for ns, count in counts.items()}
     observed = {row['id']: row['input_rows'] for row in rows}
     for ns in sorted(expected.keys() | observed.keys()):
@@ -342,7 +342,13 @@ def verify_namespace_input_rows(rows, counts, source, *, redirect_rows=None, ava
             done = row['expanded_pages'] + row['fallback_pages']
             # Skips/duplicates can come from either class. When every page
             # completes the interval collapses to the exact source redirect count.
-            lo, hi = max(0, done - (row['input_rows'] - redirects)), min(done, redirects)
+            eligible = row['input_rows']
+            if absent_redirects is not None and row['kind'] is not None:
+                # Source-unavailable rows never dispatch, even if their index
+                # row names a redirect target. Do not spend them on either side.
+                eligible -= row['source_unavailable_rows']
+                redirects -= absent_redirects.get(str(ns), 0)
+            lo, hi = max(0, done - (eligible - redirects)), min(done, redirects)
             if not lo <= row['alias_pages'] <= hi:
                 raise ValueError(f"Namespace {ns} redirect count differs from {source}: expected {lo}..{hi}, got {row['alias_pages']}")
 
@@ -351,7 +357,8 @@ def verify_reviewed_namespaces(report, source_review, source='reviewed source in
     if source_review is None:
         return
     verify_namespace_input_rows(report['namespaces'], source_review['namespace_rows'], source,
-                                redirect_rows=source_review.get('redirect_rows'))
+                                redirect_rows=source_review.get('redirect_rows'),
+                                absent_redirects=source_review.get('redirect_rows_without_source'))
     # The compiler counts an unavailable source only on a routed row.
     for row in report['namespaces']:
         ns = row['id']
