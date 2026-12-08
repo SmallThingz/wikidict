@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {RawSource,buildIndex} from './blob.js';
-import {publicationGroup,publicationMemberStem,validatePublicationName} from './library.js';
+import {openSource} from './xz.js';
+import {publicationGroup,publicationMemberStem,readEntry,validatePublicationName} from './library.js';
 import {dictionaryBlob,presentation} from './alias-fixtures.mjs';
 import test from 'node:test';
 
@@ -199,4 +200,27 @@ test('only a new canonically named member requires a resolved language or the re
   }
   assert.equal(blockChecks,3);
   assert.deepEqual(w.attempts,[]);
+});
+
+test('dated storage is checked before indexing and again on cold saved-hit reads',async()=>{
+  const file=new Blob([dictionaryBlob(5,[['term',presentation()]])]);
+  const name='testwiktionary-20261001-rhymes.wikblb.xz';
+  const record={id:'saved',name,file,...await buildIndex(new RawSource(file))};
+  const pick={getAll:()=>[record],get:id=>{assert.equal(id,record.id);return record;}};
+  const gets=[];
+  // Use only read-only, in-memory record access. No persistence or import succeeds.
+  const ctx=vm.createContext({openSource,buildIndex,publicationGroup,validatePublicationName,readEntry,
+    dbcall:async(store,mode,get)=>{assert.equal(store,'dictionaries');assert.equal(mode,'readonly');gets.push(1);return get(pick);},
+    self:{},file,name,hit:{dictionary:'saved',title:'term'}});
+  vm.runInContext(source.slice(source.indexOf('const loaded=')),ctx);
+  const call=expression=>vm.runInContext(expression,ctx);
+  await assert.rejects(call("action('import',{file,name})"),/storage representation/);
+  assert.equal(gets.length,0);
+  await assert.rejects(call("action('read',hit)"),/storage representation/);
+  assert.equal(gets.length,2);
+  // A separately supplied loose record still uses byte detection, regardless
+  // of the user's filename. The rejected source was not cached.
+  record.name='my-loose-file.xz';
+  const entry=await call("action('read',hit)");
+  assert.equal(entry.title,'term');assert.equal(entry.source_edition,null);assert.equal(gets.length,3);
 });

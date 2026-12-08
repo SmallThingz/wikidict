@@ -16,7 +16,7 @@ const loaded=new Map();
 let catalog,views;
 async function library(){if(!catalog)catalog=await dbcall('dictionaries','readonly',s=>s.getAll());return catalog;}
 async function selections(){if(!views)views=collections(await library());return views;}
-async function source(id){let value=loaded.get(id);if(!value){const data=await dbcall('dictionaries','readonly',s=>s.get(id));if(!data)throw Error('Dictionary was removed');value={...data,source:await openSource(data.file)};loaded.set(id,value);}return value;}
+async function source(id){let value=loaded.get(id);if(!value){const data=await dbcall('dictionaries','readonly',s=>s.get(id));if(!data)throw Error('Dictionary was removed');value={...data,source:await openSource(data.file,publicationGroup(data.name)?data.name:undefined)};loaded.set(id,value);}return value;}
 async function readHit(hit){
   return readEntry(await library(),hit,async(d,row)=>(await source(d.id)).source.read(row.offset,row.length));
 }
@@ -24,8 +24,9 @@ async function action(type,args){switch(type){
  case 'list':return (await library()).map(({id,name,file,metadata,rows})=>({id,name,bytes:file.size,count:rows.length,...metadata,source_edition:publicationGroup(name)?.split('/')[0]||null}));
  case 'import':{
   if(args.sha256){const hash=sha256.create(),reader=args.file.stream().getReader();while(true){const {value,done}=await reader.read();if(done)break;hash.update(value);}const actual=Array.from(hash.digest(),x=>x.toString(16).padStart(2,'0')).join('');if(actual!==args.sha256.toLowerCase())throw Error('Dictionary checksum mismatch');}
-  const name=args.file.name||args.name||'Dictionary',src=await openSource(args.file);
-  const index=await buildIndex(src,{publication:!!publicationGroup(name)});
+  const name=args.file.name||args.name||'Dictionary',publication=!!publicationGroup(name);
+  const src=await openSource(args.file,publication?name:undefined);
+  const index=await buildIndex(src,{publication});
   validatePublicationName(name,index.metadata);
   // Validate blocks skipped by record framing before committing the immutable file.
   if(src.verifyAllBlocks)await src.verifyAllBlocks();

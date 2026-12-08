@@ -2,6 +2,14 @@ import xz from 'xz-decompress';
 const {XzReadableStream} = xz;
 import {RawSource} from './blob.js';
 const check=(ok)=>{if(!ok)throw Error('Invalid or unsupported XZ dictionary');};
+const xzMagic=[253,55,122,88,90,0], rawMagic=new TextEncoder().encode('WIKBLB08');
+// Loose files are content-detected; an edition selects a particular on-disk representation.
+export function storageIsXz(prefix,member) {
+  const isXz=xzMagic.every((v,i)=>v===prefix[i]);
+  if(member && !(member.endsWith('.xz')?isXz:rawMagic.every((v,i)=>v===prefix[i])))
+    throw Error('Dictionary storage representation does not match '+member);
+  return isXz;
+}
 const u32=(b,p)=>new DataView(b.buffer,b.byteOffset,b.byteLength).getUint32(p,true);
 const word=n=>{const b=new Uint8Array(4);new DataView(b.buffer).setUint32(0,n,true);return b;};
 function crc(b){let c=0xffffffff;for(const x of b){c^=x;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^0xffffffff)>>>0;}
@@ -26,7 +34,7 @@ export class XzSource {
       check(state.p<=indexSize-4 && index.subarray(state.p,-4).every(x=>x===0));
       const start=end-12-indexSize-compressedSize-12;check(start>=0);
       const header=await source.raw.read(start,12);
-      check(header.slice(0,6).join(',')==='253,55,122,88,90,0'&&header[6]===footer[8]&&header[7]===footer[9]&&crc(header.subarray(6,8))===u32(header,8));
+      check(storageIsXz(header)&&header[6]===footer[8]&&header[7]===footer[9]&&crc(header.subarray(6,8))===u32(header,8));
       let offset=start+12;for(const block of blocks){block.offset=offset;block.header=header;offset+=round4(block.packed);}
       streams.unshift(blocks);end=start;
     }
@@ -59,4 +67,7 @@ export class XzSource {
     return result;
   }
 }
-export async function openSource(file){const magic=new Uint8Array(await file.slice(0,6).arrayBuffer());return magic.join(',')==='253,55,122,88,90,0'?XzSource.open(file):new RawSource(file);}
+export async function openSource(file,member) {
+  const prefix=new Uint8Array(await file.slice(0,8).arrayBuffer());
+  return storageIsXz(prefix,member)?XzSource.open(file):new RawSource(file);
+}
