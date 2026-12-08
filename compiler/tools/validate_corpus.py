@@ -52,13 +52,26 @@ def encoded_page_counts(log_path):
                 continue
             if summary is not None:
                 raise ValueError("Encoder reported multiple corpus summaries")
-            pages, main = map(int, match.groups())
-            counts = counters(line[match.end():], RECORD_COUNTS | {b'pages_with_diagnostics'})
+            counts = counters(line, RECORD_COUNTS | {b'pages', b'main_pages', b'pages_with_diagnostics'})
+            pages, main = counts.pop('pages'), counts.pop('main_pages')
             diagnostics = counts.pop('pages_with_diagnostics', None)
             if main > pages or (diagnostics is not None and diagnostics > pages):
                 raise ValueError("Invalid encoder page counts")
-            summary = pages, diagnostics, counts
-    return summary or (None, None, {})
+            summary = pages, main, diagnostics, counts
+    return summary or (None, None, None, {})
+
+
+def check_main_pages(main, census, coverage):
+    # main_pages counts processed namespace-zero sources, not emitted language
+    # records: multilingual pages count once, compile-only namespaces never do.
+    maximum = census['namespace_rows'].get('0', 0) - census['rows_without_source'].get('0', 0)
+    minimum = 0
+    if coverage is not None:
+        row = next((r for r in coverage['namespaces'] if r['id'] == 0), None)
+        if row is not None:
+            minimum = row['expanded_pages'] + row['fallback_pages'] + row.get('site_metadata_rows', 0) + row.get('reviewed_nonlexical_rows', 0)
+    if not minimum <= main <= maximum:
+        raise ValueError(f'Encoder main page count differs from selected input: expected {minimum}..{maximum}, got {main}')
 
 
 def record_counter(kind):
@@ -214,7 +227,7 @@ def verifier_inputs(root, *, check_catalog):
     return paths
 
 
-def check_dispositions(root, files, pages, diagnostics, index_path, source_census, registry, site_info):
+def check_dispositions(root, files, pages, main, diagnostics, index_path, source_census, registry, site_info):
     # A readable fallback is not necessarily a usable compilation. The
     # regular edition publisher rejects operational failures in these reports.
     reports = [name for name in (FALLBACK_REPORT_NAME, FALLBACK_GZIP_NAME) if name in files]
@@ -232,7 +245,7 @@ def check_dispositions(root, files, pages, diagnostics, index_path, source_censu
         raise ValueError('Encoder reported diagnostic pages without a fallback report')
     if diagnostics is not None and checked is not None and diagnostics != checked:
         raise ValueError('Fallback report page count differs from encoder')
-    minimum = by_kind = None
+    minimum = by_kind = coverage = None
     if 'namespace-coverage.json' in files:
         coverage = read_namespace_coverage(root)
         if registry is None and coverage.get('registry_sha256') is not None:
@@ -253,6 +266,7 @@ def check_dispositions(root, files, pages, diagnostics, index_path, source_censu
             raise ValueError('No dictionary member for completed source pages')
     elif registry is not None:
         raise ValueError('Missing namespace coverage for the selected registry')
+    check_main_pages(main, source_census, coverage)
     return checked, reasons, minimum, by_kind
 
 
@@ -313,7 +327,7 @@ def validate(args):
                             "--expander-root", str(args.expander_root), "--workers", str(args.workers)],
                            stdout=log, stderr=subprocess.STDOUT, check=True)
             log.flush()
-            selected, diagnostics, written = encoded_page_counts(log_path)
+            selected, main, diagnostics, written = encoded_page_counts(log_path)
             if selected != status["expected_pages"]:
                 raise ValueError("Encoder did not report the complete indexed corpus")
             # The summary alone cannot distinguish a limited selection or a
@@ -324,7 +338,7 @@ def validate(args):
                 raise ValueError("Missing or invalid encoder page coverage")
             coverage_binding = file_binding(coverage_path)
             validate_page_coverage(staging, expected=index)
-            status.update(selected_pages=selected, pages_with_diagnostics=diagnostics,
+            status.update(selected_pages=selected, encoder_main_pages=main, pages_with_diagnostics=diagnostics,
                           verification_scope="whole-index-selection-and-blob-verifier")
             status["stage"] = "verify"
             report()
@@ -332,7 +346,7 @@ def validate(args):
             # and is never the published output until verification succeeds.
             reader_files = verifier_inputs(staging, check_catalog=True)
             checked, reasons, minimum, by_kind = check_dispositions(
-                staging, reader_files, selected, diagnostics, index_path, census, registry, site_info)
+                staging, reader_files, selected, main, diagnostics, index_path, census, registry, site_info)
             status.update(checked_fallback_pages=checked, fallback_reason_counts=reasons,
                           minimum_completed_page_records=minimum, namespace_input_rows_checked='namespace-coverage.json' in reader_files,
                           namespace_registry_checked=registry is not None)
