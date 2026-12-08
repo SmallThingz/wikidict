@@ -769,6 +769,13 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
         'Native XML source availability not matched to individual producer pages');
       scan.nativeXmlIndexedAvailabilityRows = count;
     }
+    if (Object.hasOwn(census,'matched_non_wikitext_availability_rows')) {
+      const n=census.matched_non_wikitext_availability_rows;
+      assert.ok(Number.isSafeInteger(n) && n >= 0 && n <= census.input_pages - scan.nativeXmlIndexedAvailabilityRows &&
+        n <= scan.nativeXmlMatchedContentModelRows - Math.max(scan.nativeXmlMatchedRevisionSha1Rows ?? 0,
+          scan.nativeXmlMatchedRevisionSizeRows ?? 0), 'Invalid native non-wikitext source availability comparison');
+      scan.nativeXmlNonWikitextAvailabilityRows = n;
+    }
     scan.nativeXmlInputPages = census.input_pages;
     scan.nativeXmlPageComparison = pageCounts.namespaceRows ? 'matched-by-namespace' : 'matched-total';
   }

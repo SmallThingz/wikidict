@@ -344,6 +344,40 @@ class PublicationPageCoverageTests(unittest.TestCase):
             ids.take(pid,2,title,revision=rid,content_model=model)
         self.assertEqual(ids.matched_models,2)
 
+    def test_paired_current_nonlexical_sources_cannot_be_silently_dropped(self):
+        from page_index_audit import PageIdMembership, producer_census
+        from source_definition_audit import SourceDefinitions
+        # Metadata from the physical Manx CSS row used in the model exchange
+        # control. The small XML envelopes below vary storage, not edition data.
+        wiki,date='gvwiktionary','20261001'
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); (root/'languages.tsv').write_bytes(b'heading\n')
+            index=root/'index.tsv'
+            dump=root/f'{wiki}-{date}-pages-meta-current.xml.bz2'
+            def inspect(main,available,side=''):
+                raw=f'0\t{4 if available else 0}\tYmmydeyr:WikimediaNotifier/frame.css\t\t2231\t5319\tdate\tuser\tcss\t2\t{int(available)}\t0\n'.encode()
+                index.write_bytes(raw); ids=PageIdMembership()
+                producer_census(index,dict(page_index_sha256=hashlib.sha256(raw).hexdigest(),pages_seen=1,
+                    page_index_identity=dict(size=len(raw))),page_ids=ids)
+                xml=(f'<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11"><siteinfo><dbname>{wiki}</dbname></siteinfo>'
+                    '<page><title>Ymmydeyr:WikimediaNotifier/frame.css</title><ns>2</ns><id>2231</id><revision><id>5319</id>'
+                    f'<model>css</model><format>text/css</format>{main}{side}</revision></page></mediawiki>')
+                data=bz2.compress(xml.encode());dump.write_bytes(data)
+                (root/'complete.json').write_text(json.dumps(dict(edition=wiki,date=date,build_inputs={
+                    'files':[[wiki,date,dump.name,len(data),hashlib.sha1(data).hexdigest()]]})))
+                with closing(SourceDefinitions('',root,[dump],producer_page_ids=ids)) as checked:
+                    self.assertEqual((checked.xml_indexed_model_rows,checked.xml_indexed_size_rows,checked.matched_revision_sha1_rows),(1,0,0))
+                    self.assertEqual(checked.source_availability,{})  # Do not widen stored-wikitext evidence.
+                    return checked.xml_other_model_source_rows
+            side='<content><role>aux</role><text>side</text></content>'
+            for main,available in [('<text>body</text>',True),('<text bytes="0"/>',True),
+                                   ('<text location="tt:1"/>',False),('<text deleted="deleted"/>',False)]:
+                self.assertEqual(inspect(main,available,side),1)
+                with self.assertRaisesRegex(ValueError,'source availability differs.*2231'):
+                    inspect(main,not available,side)
+            for ambiguous in ['','<text bytes="8"/>','<text>a</text><text>b</text>']:
+                self.assertEqual(inspect(ambiguous,False,side),0)
+
     def test_current_revision_main_model_is_bound_on_resume(self):
         from source_definition_audit import SourceDefinitions
         with self.italian_source_pair() as (read,ids), tempfile.TemporaryDirectory() as td, ExitStack() as stack:
@@ -354,6 +388,12 @@ class PublicationPageCoverageTests(unittest.TestCase):
             with mock.patch.object(SourceDefinitions,'_read_pages',side_effect=AssertionError('replayed XML')):
                 with closing(read(ids,checkpoint=cp)) as cached:
                     self.assertEqual(cached.xml_indexed_model_rows,2)
+                self.assertEqual(cached.xml_other_model_source_rows,0)
+                for bad in [1,None,False]:
+                    cp.put('xml_other_model_source_rows',bad)
+                    with self.assertRaisesRegex(ValueError,'non-wikitext availability'),closing(read(ids,checkpoint=cp)):
+                        pass
+                cp.put('xml_other_model_source_rows',0)
                 for bad in [None,True,0,1,3]:
                     cp.put('xml_indexed_model_rows',bad)
                     with self.assertRaisesRegex(ValueError,'checkpoint XML content model'),closing(read(ids,checkpoint=cp)):

@@ -1670,6 +1670,15 @@ test('whole-page and namespace claims agree with the independent Manx index even
     await assert.rejects(compareXml(rows,{...models,matched_content_model_rows:bad},sizedIndex),/content model comparison/);
   await assert.rejects(compareXml(rows,{...ids,matched_content_model_rows:0},producer),/content model comparison/);
   await assert.rejects(compareXml(rows,{...partial,matched_content_model_rows:16},producer),/content model comparison/);
+  const mixed={...models,matched_non_wikitext_availability_rows:600};
+  assert.equal((await compareXml(rows,mixed,sizedIndex)).nativeXmlNonWikitextAvailabilityRows,600);
+  for (const change of [{matched_non_wikitext_availability_rows:601},{matched_non_wikitext_availability_rows:true},
+                        {matched_content_model_rows:1179}])
+    await assert.rejects(compareXml(rows,{...mixed,...change},sizedIndex),/non-wikitext source availability/);
+  for (const missing of ['matched_content_model_rows','matched_source_availability_rows']) {
+    const absent={...mixed}; delete absent[missing];
+    await assert.rejects(compareXml(rows,absent,sizedIndex),/non-wikitext source availability/);
+  }
   const sized=await compareXml(rows,sizes,sizedIndex);
   assert.equal(sized.nativeXmlMatchedRevisionSizeRows,580);
   assert.equal(sized.nativeProducerRevisionSizeProofRows,1434);

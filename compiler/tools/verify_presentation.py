@@ -1841,6 +1841,7 @@ def run_audit(args, report_files):
                                                              matched_revision_id_rows=review.xml_indexed_revision_rows,
                                                              matched_revision_size_rows=review.xml_indexed_size_rows,
                                                              matched_content_model_rows=review.xml_indexed_model_rows,
+                                                             matched_non_wikitext_availability_rows=review.xml_other_model_source_rows,
                                                              matched_redirect_edges=review.xml_redirect_edges,
                                                              ordinary_title_fingerprint_rows=xml_pages-review.xml_redirect_edges,
                                                              matched_source_availability_rows=review.xml_indexed_availability_rows)
