@@ -404,6 +404,45 @@ class WikibaseCaptureTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Conflicting revisions'):
                 self.capture(Path(tmp) / 'capture', ('L1', 'L2'), self.fetcher(data))
 
+    def test_full_entity_sitelink_cannot_supply_another_sites_title(self):
+        def full(links):
+            raw=entities.document(dict(success=1, entities={'Q1':entity('Q1',sitelinks=links)}))
+            return entities.response_records(raw,['Q1'],'full')['Q1']
+        # Names are data, not identifiers to strip, case-fold or normalize.
+        title='\ufeffFiancée e\u0301'
+        for link in ({'site':'frwiki','title':title,'badges':[]},{'title':title}):
+            self.assertEqual(full({'frwiki':link})['sitelinks']['frwiki'],link)
+        for links in ([],{}):
+            self.assertEqual(full(links)['sitelinks'],links)
+        for links in ({'zhwiki':{'site':'enwiki','title':'A'}},{'zhwiki':{'site':None,'title':'A'}},
+                      {'zhwiki':{'site':'zhwiki'}},{'zhwiki':{'title':42}},{'zhwiki':{'title':''}},
+                      {'zhwiki':[]},{'':{'title':'A'}}):
+            with self.subTest(links=links), self.assertRaisesRegex(ValueError,'Invalid entity sitelink'):
+                full(links)
+
+    def test_rehashed_full_response_and_matching_projection_cannot_cross_sitelinks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/'capture'
+            links={'zhwiki':{'site':'zhwiki','title':'甲'},'enwiki':{'site':'enwiki','title':'A'}}
+            (manifest,_),_=self.capture(root,('Q1',),self.fetcher({'Q1':entity('Q1',sitelinks=links)}))
+            folder=root/entities.DIRECTORY
+            self.assertEqual(entities.validate_snapshot(folder),manifest)
+            row=manifest['requests'][0]
+            response=(folder/row['response']).read_bytes()
+            original=b'"site": "zhwiki"'
+            self.assertEqual(response.count(original),1)
+            crossed=response.replace(original,b'"site": "enwiki"')
+            receipt=json.loads((folder/row['request']).read_bytes())
+            receipt.update(raw_sha256=entities.digest(crossed),raw_bytes=len(crossed))
+            self.rebind(folder,row['response'],crossed)
+            self.rebind(folder,row['request'],entities.document(receipt))
+            name='wikibase-entities.tsv'
+            projection=(folder/name).read_bytes()
+            self.assertEqual(projection.count(b'"site":"zhwiki"'),1)
+            self.rebind(folder,name,projection.replace(b'"site":"zhwiki"',b'"site":"enwiki"'))
+            with self.assertRaisesRegex(ValueError,'Invalid entity sitelink for Q1'):
+                entities.validate_snapshot(folder)
+
     def test_unknown_entity_type_invalid_revision_and_oversize_are_rejected(self):
         full = entity('L1')
         for field, value in (('type', 'item'), ('lastrevid', 0), ('modified', 'yesterday')):
