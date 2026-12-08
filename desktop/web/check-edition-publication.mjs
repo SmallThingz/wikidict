@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
+import {isUtf8} from 'node:buffer';
 import {createHash} from 'node:crypto';
 import {constants, openAsBlob} from 'node:fs';
 import {lstat, open, readdir, readFile, realpath} from 'node:fs/promises';
 import path from 'node:path';
+import {buildIndex} from './blob.js';
+import {publicationMemberStem} from './library.js';
+import {openSource} from './xz.js';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
@@ -79,6 +83,30 @@ function checkEmptyCatalog(names, files) {
     'Empty publication requires a header-only language catalog');
 }
 
+// The native catalogue uses literal LF as its only separator. Hash each
+// original UTF-8 heading, preserving any BOM, CR, spaces or combining marks.
+export function checkLanguageMembers(bytes, members) {
+  const remaining = new Set();
+  for (const [name] of members)
+    if (name.startsWith('languages/')) remaining.add(name.replace(/\.xz$/, ''));
+  let offset = 0;
+  do {
+    const lf = bytes.indexOf(10, offset);
+    const end = lf === -1 ? bytes.length : lf;
+    const field = bytes.subarray(offset, end);
+    if (offset === 0) {
+      assert.ok(field.equals(Buffer.from('heading')), 'Invalid authenticated language inventory');
+    } else {
+      assert.ok(field.length && isUtf8(field), 'Invalid authenticated language inventory');
+      const name = 'languages/' + digest(field) + '.wikblb';
+      assert.ok(remaining.delete(name), `Language catalog and publication members differ: missing or repeated ${name}`);
+    }
+    offset = end + 1;
+  } while (offset < bytes.length);
+  if (remaining.size)
+    throw Error(`Language catalog and publication members differ: unselected ${remaining.values().next().value}`);
+}
+
 export async function readPublicationManifest(root) {
   const file = await open(path.join(root, 'complete.json'), constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
   try {
@@ -111,6 +139,18 @@ export async function verifiedPublicationBlob(root, name, expected) {
   return blob;
 }
 
+export async function openPublicationIndex(root, name, expected) {
+  const source = await openSource(await verifiedPublicationBlob(root, name, expected));
+  const index = await buildIndex(source);
+  const logical = name.replace(/\.xz$/, '');
+  if (logical.startsWith('languages/') || /^(aliases|supplemental|thesaurus|citations|reconstruction|rhymes|sign-gloss)\.wikblb$/.test(logical)) {
+    const prefix = index.metadata.kind === 'language' ? 'languages/' : '';
+    assert.equal(logical, prefix + publicationMemberStem(index.metadata) + '.wikblb',
+      `Publication member does not match its compiled header: ${name}`);
+  }
+  return {source, index};
+}
+
 // Older layout selections may inventory only blobs. Authenticate each declared
 // catalogue and coverage report alongside the independently checked payloads.
 export async function verifyPublicationMetadata(root, edition, status, sha) {
@@ -127,7 +167,9 @@ export async function verifyPublicationMetadata(root, edition, status, sha) {
   const declared = ['languages.tsv', 'page-coverage.json', 'namespace-coverage.json'].filter(name => Object.hasOwn(files, name));
   for (const name of declared) {
     const filename = path.join(root, name);
-    await verifyPublishedFile(filename, files[name], 'Publication metadata differs');
+    const catalog = name === 'languages.tsv' && status === 'built';
+    const bytes = await verifyPublishedFile(filename, files[name], 'Publication metadata differs', catalog);
+    if (catalog) checkLanguageMembers(bytes, members);
   }
   for (const [name] of members) {
     const parent = path.posix.dirname(name);
@@ -145,14 +187,27 @@ export async function verifyPublicationMetadata(root, edition, status, sha) {
   return declared;
 }
 
-async function verifyPublishedFile(filename, expected, diagnostic) {
+async function verifyPublishedFile(filename, expected, diagnostic, retainCatalog = false) {
   const file = await open(filename, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
   try {
     const info = await file.stat();
     assert.ok(info.isFile() && info.size === expected?.size, `${diagnostic}: ${filename}`);
+    if (retainCatalog) assert.ok(info.size <= 16 * 1024 * 1024, 'Publication language catalog exceeds Reader limit');
+    const catalog = retainCatalog ? Buffer.allocUnsafe(info.size) : null;
+    let offset = 0;
     const hash = createHash('sha256');
-    for await (const chunk of file.createReadStream()) hash.update(chunk);
+    for await (const chunk of file.createReadStream()) {
+      hash.update(chunk);
+      if (catalog) {
+        assert.ok(offset + chunk.length <= catalog.length, `${diagnostic}: ${filename}`);
+        offset += chunk.copy(catalog, offset);
+      }
+    }
     assert.equal(hash.digest('hex'), expected.sha256, `${diagnostic}: ${filename}`);
+    if (catalog) {
+      assert.equal(offset, catalog.length, `${diagnostic}: ${filename}`);
+      return catalog;
+    }
   } finally {
     await file.close();
   }

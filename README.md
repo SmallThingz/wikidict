@@ -645,6 +645,10 @@ records, while the native count covers distinct resolved destinations.
 Each Web edition summary lists the catalogue and coverage files it authenticated
 in `verifiedMetadata`. Older manifests may declare only payloads and yield an
 empty list. A root `.incomplete` marker blocks whole-edition verification.
+For editions that publish a blob count and language catalogue, the headings must account for
+all declared `languages/` members. The Reader selects each filename by the
+SHA-256 of the heading's exact UTF-8 bytes. The Web layout audit also checks
+the indexed blob's language or fixed collection kind against its publication path.
 Each dictionary member must have one storage representation at its full relative
 path. For example, publishing both `aliases.wikblb` and `aliases.wikblb.xz`
 would give native and Web consumers different inventories.

@@ -10,9 +10,8 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {build} from 'esbuild';
-import {buildIndex, decode, decodeAlias} from './blob.js';
-import {openSource} from './xz.js';
-import {readPublicationManifest, verifiedPublicationBlob, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
+import {decode, decodeAlias} from './blob.js';
+import {openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(web, '../..');
@@ -421,7 +420,7 @@ async function sample(page, payload, filename, keyboard) {
 
 let issueCount = 0, incompleteEditions = 0;
 try {
-  const inputPaths = ['check-edition-layout.mjs','check-edition-publication.mjs','blob.js','validate.js','xz.js','package.json','pnpm-lock.yaml'];
+  const inputPaths = ['check-edition-layout.mjs','check-edition-publication.mjs','blob.js','library.js','validate.js','xz.js','package.json','pnpm-lock.yaml'];
   const sources = {};
   for (const file of inputPaths) sources[file] = await fileDigest(path.join(web,file));
   const binding = {version:1, ...selectionBinding, sources,
@@ -501,7 +500,7 @@ try {
     for (const group of scrollCases) {
       const {root, members} = reviewPublications.get(group.edition);
       for (const [member,items] of Object.entries(group.members)) {
-        const source=await openSource(await verifiedPublicationBlob(root, member, members.get(member))),index=await buildIndex(source);
+        const {source, index} = await openPublicationIndex(root, member, members.get(member));
         for (const j of items) {
           const row=index.rows[j.ordinal]; assert.equal(row.title,j.title); assert.equal(row.offset,j.offset); assert.equal(row.length,j.length);
           const payload=await source.read(row.offset,row.length);
@@ -593,8 +592,7 @@ try {
   if (figureWitness && !witnessDigest) {
     const w = figureWitness;
     const {root, members} = reviewPublications.get(w.edition);
-    const source = await openSource(await verifiedPublicationBlob(root, w.member, members.get(w.member)));
-    const index = await buildIndex(source);
+    const {source, index} = await openPublicationIndex(root, w.member, members.get(w.member));
     const row = index.rows.find(r=>r.title===w.title); assert(row && index.metadata.kind==='language');
     const entry = decode(await source.read(row.offset,row.length),{...index.metadata,title:row.title});
     entry.source_edition=w.edition; entry.source_title=row.title;
@@ -642,8 +640,7 @@ try {
       let source, index;
       const memberStarted=performance.now();
       try {
-        const blob = await verifiedPublicationBlob(root, member, authority);
-        source = await openSource(blob); index = await buildIndex(source);
+        ({source, index} = await openPublicationIndex(root, member, authority));
       } catch(e) {
         if (active) throw e; // Never replace credited rows with a new index-failure result.
         ++stat.indexFailures; await issue({member}, {archiveOrIndex: String(e.message||e)});

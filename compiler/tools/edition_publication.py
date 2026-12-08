@@ -12,6 +12,37 @@ def _alternate(name):
     return None
 
 
+def language_headings(data):
+    # blob_catalog.Iterator splits only at LF. CR, U+2028, BOM and spaces
+    # inside a heading are part of the key that selects its hashed filename.
+    header, *headings = data.removesuffix(b'\n').decode('utf-8').split('\n')
+    if header != 'heading' or not all(headings) or len(set(headings)) != len(headings):
+        raise ValueError('Invalid authenticated language inventory')
+    return headings
+
+
+def _check_language_members(root, files):
+    path = root / 'languages.tsv'
+    limit = 16 * 1024 * 1024  # The native Reader's catalogue limit.
+    expected = files[path.name]
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise ValueError('Invalid publication language catalog')
+        data = stream.read(info.st_size + 1)
+    if (not isinstance(expected, dict) or len(data) != info.st_size or expected.get('size') != len(data)
+            or hashlib.sha256(data).hexdigest() != expected.get('sha256')):
+        raise ValueError('Language inventory changed while reading')
+    selected = {'languages/' + hashlib.sha256(heading.encode()).hexdigest() + '.wikblb'
+                for heading in language_headings(data)}
+    declared = {name.removesuffix('.xz') for name in files
+                if name.startswith('languages/') and name.endswith(('.wikblb', '.wikblb.xz'))}
+    if selected != declared:
+        missing = selected - declared
+        detail = 'missing ' + min(missing) if missing else 'unselected ' + min(declared - selected)
+        raise ValueError('Language catalog and publication members differ: ' + detail)
+
+
 def _check_reader_directory(directory, prefix, files, empty):
     names = set()
     with os.scandir(directory) as entries:
@@ -96,4 +127,6 @@ def validate_publication_inventory(root, manifest, *, require_count=True):
         _check_reader_directory(directory, 'languages/', files, empty)
     if empty:
         _check_empty_catalog(root, files, names)
+    elif 'blobs' in manifest and 'languages.tsv' in files:
+        _check_language_members(root, files)
     return blobs
