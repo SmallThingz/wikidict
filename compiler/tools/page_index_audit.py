@@ -56,6 +56,11 @@ def page_fields(fields, ordinal, dump_size=None):
     if (not fields[2] or not fields[6] or not fields[8]
             or fields[10] not in (b'0', b'1') or fields[11] not in (b'0', b'1')):
         raise ValueError(f'Invalid page metadata at ordinal {ordinal}')
+    # All producer layouts take the extent from text_raw or the empty
+    # slice, and set needs_decode by scanning those same bytes for '&'.
+    # Keep genuine stored zero-byte text distinct from unavailable source.
+    if (length and fields[10] == b'0') or (not length and fields[11] == b'1'):
+        raise ValueError(f'Producer source flags contradict extent at ordinal {ordinal}')
     return offset, length, page_id, revision, namespace
 
 

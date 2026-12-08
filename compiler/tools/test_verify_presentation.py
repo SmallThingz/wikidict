@@ -451,7 +451,10 @@ class PublicationPageCoverageTests(unittest.TestCase):
             fallback=root/'fallback-pages.jsonl'
             def check(reported,stored=True,ns=0,xml_title=None):
                 raw=b'# dict-page-index-v3\tmultistream-zstd\n'+row.rstrip(b'\n')+b'\n'
-                if not stored: raw=raw.replace(b'\twikitext\t0\t1\t1',b'\twikitext\t0\t0\t1')
+                if not stored:
+                    fields=row.rstrip(b'\n').split(b'\t')
+                    fields[2]=fields[-2]=fields[-1]=b'0'  # unavailable source has no addressed bytes
+                    raw=raw.splitlines(keepends=True)[0]+b'\t'.join(fields)+b'\n'
                 index.write_bytes(raw)
                 coverage=dict(version=1,start_page=0,requested_limit=None,index_byte_offset=0,pages_seen=1,
                     expected_input_pages=1,page_index_sha256=hashlib.sha256(raw).hexdigest(),
