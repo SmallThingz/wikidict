@@ -3686,3 +3686,46 @@ test('Saved cannot open a Greek definition under a different retained dictionary
   assert.deepEqual(reads,[second.dictionary]);
   assert.deepEqual(writes.at(-1).history.map(h=>[h.dictionary,h.context]),[[second.dictionary,second.context]]);
 });
+
+test('Slovak case labels stay with their Czech inflections at both Reader widths', async t => {
+  const bytes=await readFile(new URL('../../compiler/src/encoder/sk-houslista-reader.json',import.meta.url));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),'546cd0bff7fe9b303664c5492bc025c09061af7b32e2b571241245a2c8a32b70');
+  const page=await readerPage(t);
+  const entry=await page.evaluate(async reply=>{
+    window.Product=Object.assign({},...await Promise.all([import('/renderer.js'),import('/media.js'),
+      import('/check-edition-text.js'),import('/check-edition-link-name.js')]));
+    const {validate}=await import('/validate.js');
+    return validate(reply).entries[0];
+  },JSON.parse(bytes));
+  assert.deepEqual([entry.title,entry.language],['houslista','čeština']);
+  const grid=page.locator('#Skloňovanie table');
+  let swappedViews=0;
+  for (const width of [1000,640]) {
+    await page.setViewportSize({width,height:780});
+    const [seen]=await page.evaluate(inspectBatch,{edition:'skwiktionary',entries:[entry]});
+    assert.ifError(seen.error);
+    assert.equal(seen.problems.tableGridMismatches,undefined);
+    for (const [label,forms] of [['Genitív',['houslisty','houslistů']],['Datív',['houslistovi','houslistům']]]) {
+      const row=grid.getByRole('row').filter({has:page.getByText(label,{exact:true})});
+      assert.ok(await row.isVisible());
+      assert.deepEqual(await row.locator('a').allInnerTexts(),forms);
+    }
+    const damaged=await page.evaluate(entry=>{
+      const main=document.querySelector('main'),table=document.querySelector('#Skloňovanie table');
+      const a=table.rows[2].cells[0], b=table.rows[3].cells[0];
+      [a.textContent,b.textContent]=[b.textContent,a.textContent];
+      return Product.entryTextProblems(entry,main.innerText,main.querySelectorAll('td,th').length,[],main);
+    },entry);
+    assert.equal(damaged.missingTextCandidates,undefined);
+    assert.deepEqual(damaged.tableGridExamples,[{section:'Skloňovanie',row:3,cell:1,reason:'cell-text'}]);
+    assert.equal(damaged.tableGridMismatches,1);
+    swappedViews++;
+  }
+  for (const [mismatches,review] of [[0,undefined],[swappedViews,true]]) {
+    const stat={members:1,completedMembers:1,indexFailures:0,indexed:1,decoded:1,
+      views:[1,1],categories:{tableGridMismatches:mismatches}};
+    const result=editionCoverage(stat,{nativeScanStatus:'passed'},[['control',{}]]);
+    assert.equal(result.fullLayoutAtBothWidths,true);
+    assert.equal(result.readerReviewPending,review);
+  }
+});

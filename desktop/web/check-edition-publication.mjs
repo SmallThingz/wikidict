@@ -1082,7 +1082,8 @@ export function editionCoverage(stat, scan, members, mainSources) {
   if (scan.nativeScanStatus === 'failed' || stat.categories?.missingHeading > 0 ||
       stat.categories?.decodedScriptErrorFields > 0 || stat.categories?.visibleCompilerDiagnosticCandidates > 0 ||
       stat.categories?.citationMarkerDestinationCandidates > 0 || stat.categories?.visibleCitationMarkupCandidates > 0 || stat.categories?.emptyVisibleBody > 0 || stat.categories?.missingRepeatedSectionSenses > 0 || stat.categories?.missingSectionSenses > 0 ||
-      stat.categories?.sectionSenseOrder > 0 || stat.categories?.surplusSectionSenses > 0 || stat.categories?.sectionLinkMismatches > 0)
+      stat.categories?.sectionSenseOrder > 0 || stat.categories?.surplusSectionSenses > 0 || stat.categories?.sectionLinkMismatches > 0 ||
+      stat.categories?.tableGridMismatches > 0)
     coverage.readerReviewPending = true;
   if (stat.namespaceCoverageTotals?.reviewed_nonlexical_rows > 0)
     coverage.reviewedExclusionSources = scan.nativeXmlStoredExclusions === stat.namespaceCoverageTotals.reviewed_nonlexical_rows
