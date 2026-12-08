@@ -132,7 +132,7 @@ export function checkLanguageMembers(bytes, members) {
   const remaining = new Set();
   for (const [name] of members)
     if (name.startsWith('languages/')) remaining.add(name.replace(/\.xz$/, ''));
-  let offset = 0;
+  let offset = 0, previous;
   do {
     const lf = bytes.indexOf(10, offset);
     const end = lf === -1 ? bytes.length : lf;
@@ -141,6 +141,8 @@ export function checkLanguageMembers(bytes, members) {
       assert.ok(field.equals(Buffer.from('heading')), 'Invalid authenticated language inventory');
     } else {
       assert.ok(field.length && isUtf8(field), 'Invalid authenticated language inventory');
+      assert.ok(!previous || Buffer.compare(previous,field) < 0, 'Invalid authenticated language inventory: headings not in strict UTF-8 order');
+      previous = field;
       const name = 'languages/' + digest(field) + '.wikblb';
       assert.ok(remaining.delete(name), `Language catalog and publication members differ: missing or repeated ${name}`);
     }

@@ -5007,6 +5007,22 @@ class VerifiedPublicationInventoryTests(PublicationCompilerFixture):
                 final=root/'final';self.assertEqual(lzma.decompress((final/blob.name).read_bytes()),payload)
                 self.assertEqual(json.loads((final/'complete.json').read_text())['publication_files'][blob.name]['sha256'],b.sha256_file(final/blob.name))
 
+    def test_reordered_catalog_cannot_be_sealed_even_with_every_expected_member(self):
+        # Scalar order of the last two headings differs from UTF-16 order.
+        headings = ['A', '\ue000', '\U00010000']
+        files = {'languages/'+hashlib.sha256(h.encode()).hexdigest()+'.wikblb':{} for h in headings}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for values in (headings, [headings[0],headings[2],headings[1]], headings[::-1]):
+                raw = ('heading\n'+'\n'.join(values)).encode()
+                (root/'languages.tsv').write_bytes(raw)
+                files['languages.tsv'] = dict(size=len(raw),sha256=hashlib.sha256(raw).hexdigest())
+                if values == headings:
+                    b.check_language_members(root,files)
+                else:
+                    with self.assertRaisesRegex(ValueError,'strict UTF-8 order'):
+                        b.check_language_members(root,files)
+
     def test_fresh_seal_uses_the_same_literal_heading_bytes_as_the_reader(self):
         heading = ' \ufeffOne\rTwo\u2028Three '
         filename = 'languages/' + hashlib.sha256(heading.encode()).hexdigest() + '.wikblb'
@@ -5023,7 +5039,7 @@ class VerifiedPublicationInventoryTests(PublicationCompilerFixture):
                 records = json.loads((staging / b.VERIFIED_INVENTORY_NAME).read_bytes())['files']
                 self.assertEqual(records[filename], dict(size=len(logical), sha256=hashlib.sha256(logical).hexdigest()))
                 self.assertFalse((staging / filename).exists())
-            for i, bad in enumerate((b'heading\r\n', b'heading\n\xff\n', b'heading\n\n')):
+            for i, bad in enumerate((b'heading\r\n', b'heading\n\xff\n', b'heading\n\n', b'heading\nB\nA\n')):
                 with self.subTest(catalog=bad):
                     empty = Path(tmp) / str(i)
                     empty.mkdir()
@@ -5221,7 +5237,7 @@ class VerifiedPublicationInventoryTests(PublicationCompilerFixture):
             root = Path(tmp)
             staging = root / 'staging'
             (staging / 'languages').mkdir(parents=True)
-            headings = [f'Language {i}' for i in range(17)]
+            headings = sorted(f'Language {i}' for i in range(17))
             write_coverage(staging)
             (staging / 'languages.tsv').write_text('heading\n' + '\n'.join(headings) + '\n')
             records = {}
