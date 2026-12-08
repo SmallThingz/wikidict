@@ -133,7 +133,12 @@ def check_coverage(root, identity):
         check_unreviewed(root, coverage, identity)
         return
     raw, record = read(Path(root) / NAME)
-    require(hashlib.sha256(raw).hexdigest() == expected and record['source_review_sha256'] == identity['reviewed_nonlexical_source_review_sha256'], 'Published review identity differs')
+    check_execution_coverage(coverage, identity, hashlib.sha256(raw).hexdigest(), record)
+
+
+def check_execution_coverage(coverage, identity, execution_hash, record):
+    expected = identity['reviewed_nonlexical_sha256']
+    require(execution_hash == expected and record['source_review_sha256'] == identity['reviewed_nonlexical_source_review_sha256'], 'Published review identity differs')
     ids = sorted(row['page_id'] for row in rows(record, False))
     reported = coverage.get('reviewed_nonlexical_page_ids')
     require(isinstance(reported, list) and all(type(page) is int for page in reported), 'Invalid reviewed coverage page IDs')
@@ -150,26 +155,31 @@ def check_coverage(root, identity):
     require(total == len(ids), 'Reviewed coverage is incomplete')
 
 
-def check_publication(root):
+def check_publication(root, *, coverage=None, complete=None):
     """Scanner binding to a normal builder's publication or sealed staging identity."""
     root = Path(root).absolute()
-    coverage = json.loads((root/'namespace-coverage.json').read_text())
+    if coverage is None:
+        coverage = json.loads((root / 'namespace-coverage.json').read_text())
+    complete_path = root / 'complete.json'
     if coverage.get('version') == 1:
         identity = None
-        if (root/'complete.json').exists():
-            complete = json.loads((root/'complete.json').read_text())
+        if complete is None and complete_path.exists():
+            complete = json.loads(complete_path.read_text())
+        if complete is not None:
             identity = complete.get('build_inputs')
-        elif (root/'.build-inputs.json').exists():
-            identity = json.loads((root/'.build-inputs.json').read_text())
+            require(NAME not in complete.get('publication_files', {}), 'Unexpected reviewed publication')
+        elif (root / '.build-inputs.json').exists():
+            identity = json.loads((root / '.build-inputs.json').read_text())
         check_unreviewed(root, coverage, identity)
         return
     raw, manifest = read(root / NAME)
-    complete_path = root / 'complete.json'
-    if complete_path.exists():
+    execution_hash = hashlib.sha256(raw).hexdigest()
+    if complete is None and complete_path.exists():
         _, complete = read(complete_path)
+    if complete is not None:
         identity = complete['build_inputs']
-        selected = complete['publication_files'][NAME]
-        require(selected == {'size': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}, 'Review publication inventory differs')
+        selected = complete['publication_files'].get(NAME)
+        require(selected == {'size': len(raw), 'sha256': execution_hash}, 'Review publication inventory differs')
         require((manifest['wiki'], manifest['date']) == (complete['edition'], complete['date']), 'Review publication edition differs')
     else:
         _, identity = read(root / '.build-inputs.json')
@@ -178,4 +188,4 @@ def check_publication(root):
     require(identity.get('files') and all(row[:2] == [manifest['wiki'], manifest['date']] for row in identity['files']), 'Review selected edition differs')
     require(manifest.get('schema') == SCHEMA and manifest.get('namespace_registry_sha256') == coverage.get('registry_sha256'), 'Review publication namespace differs')
     require(hex_digest(manifest.get('dump_sha256')) and hex_digest(manifest.get('page_index_sha256')) and hex_digest(identity.get('reviewed_nonlexical_source_review_sha256')), 'Missing review input authority')
-    check_coverage(root, identity)
+    check_execution_coverage(coverage, identity, execution_hash, manifest)
