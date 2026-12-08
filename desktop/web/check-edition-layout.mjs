@@ -431,7 +431,7 @@ async function sample(page, payload, filename, keyboard) {
 
 let issueCount = 0, incompleteEditions = 0;
 try {
-  const inputPaths = ['check-edition-layout.mjs','check-edition-publication.mjs','check-edition-record-owners.mjs','blob.js','library.js','validate.js','xz.js','package.json','pnpm-lock.yaml'];
+  const inputPaths = ['check-edition-layout.mjs','check-edition-publication.mjs','check-edition-record-owners.mjs','../../compiler/tools/reviewed_source_page_counts.json','blob.js','library.js','validate.js','xz.js','package.json','pnpm-lock.yaml'];
   const sources = {};
   for (const file of inputPaths) sources[file] = await fileDigest(path.join(web,file));
   const binding = {version:1, ...selectionBinding, sources,

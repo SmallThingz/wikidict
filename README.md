@@ -654,7 +654,11 @@ TSV remains supported.
 
 When a publication declares an input page count, both auditors check its
 authenticated page coverage report. The scan must start at page zero with
-no page limit and account for the declared total.
+no page limit and account for the declared total. For a source selection with
+a reviewed complete page index, the total must also agree with that index.
+When namespace dispositions are present, the auditors check the input count
+and source availability in each namespace. The retained October 2026 Manx
+index covers 1,560 pages across 14 namespaces.
 
 In the Reader checks TSV, `scan_summary` gives the summary path relative to the
 TSV and `scan_summary_sha256` gives its SHA-256. The Web audit compares counts

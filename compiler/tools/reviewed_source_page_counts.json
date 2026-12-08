@@ -1,0 +1,24 @@
+{
+  "e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0": {
+    "edition": "gvwiktionary",
+    "date": "20261001",
+    "page_index_sha256": "fe90eb7d04e2d2f2f0caaead9c595ccf5e56eb74915ba43de3dfd2d6a6d4a540",
+    "namespace_rows": {
+      "0": 613,
+      "1": 1,
+      "2": 335,
+      "3": 97,
+      "4": 10,
+      "5": 1,
+      "6": 1,
+      "7": 1,
+      "8": 3,
+      "9": 2,
+      "10": 439,
+      "12": 5,
+      "14": 48,
+      "828": 4
+    },
+    "rows_without_source": {}
+  }
+}

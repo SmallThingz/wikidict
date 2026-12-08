@@ -52,6 +52,61 @@ class PublicationSourceInventoryTests(unittest.TestCase):
                     self.assertNotIn('source_inventory_sha256', result)
 
 
+    def test_source_bound_page_and_namespace_claims_cover_the_complete_dated_index(self):
+        from collections import Counter
+        import download_wiktionaries as discovery
+        tools = Path(__file__).parent
+        index = tools / 'testdata/gv-regional-proper-nouns/dated-page-index.tsv'
+        rows = [line.split(b'\t') for line in index.read_bytes().split(b'\n') if line]
+        counts = Counter(int(row[9]) for row in rows)
+        self.assertEqual((len(rows), len(counts), len({row[4] for row in rows})), (1560, 14, 1560))
+        self.assertEqual((counts[0], counts[2], counts[3]), (613, 335, 97))
+        jobs = json.loads(gzip.decompress((tools / 'testdata/gv-current-figure/dumpstatus.json.gz').read_bytes()))['jobs']
+        files = [['gvwiktionary','20261001',name,info['size'],info['sha1']]
+                 for job in discovery.JOBS for name, info in jobs[job]['files'].items()]
+        pin = 'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0'
+        manifest = dict(edition='gvwiktionary', date='20261001', build_inputs={'files':files}, input_pages=1560)
+        publication = audit.edition_publication
+        review = publication.verify_source_inventory(manifest, pin)
+        self.assertEqual(review['page_index_sha256'],audit.file_sha256(index))
+        self.assertEqual(review['namespace_rows'], {str(ns):n for ns,n in counts.items()})
+        self.assertEqual({row[10] for row in rows}, {b'1'})
+        self.assertEqual(review['rows_without_source'], {})
+        with self.assertRaisesRegex(ValueError,'expected 1560, got 1559'):
+            publication.verify_source_inventory(dict(manifest,input_pages=1559), pin)
+
+        # Only the input-row census comes from the dated index. Disposition
+        # counters here exercise the report boundary and imply no compiler run.
+        def report_row(ns, n):
+            return dict(id=ns, name=str(ns) if ns else '', kind=None if ns else 'language', input_rows=n,
+                        compile_only_rows=n if ns else 0, source_unavailable_rows=0,
+                        dispatched_rows=0 if ns else n, expanded_pages=0 if ns else n, fallback_pages=0, duplicate_rows=0)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / 'namespace-coverage.json'
+            def compare(observed, unavailable=0):
+                rows = [report_row(ns,n) for ns,n in observed.items()]
+                main = next(row for row in rows if row['id'] == 0)
+                main['source_unavailable_rows'] += unavailable
+                main['dispatched_rows'] -= unavailable
+                main['expanded_pages'] -= unavailable
+                report = dict(version=1,namespaces=rows)
+                path.write_text(json.dumps(report))
+                sealed = dict(manifest,namespace_coverage_report=path.name,
+                              publication_files={path.name:dict(size=path.stat().st_size,sha256=audit.file_sha256(path))},
+                              namespace_coverage_totals=publication.namespace_totals(report,1560))
+                return publication.verify_namespace_dispositions(root,sealed,source_review=review)
+            self.assertEqual(compare(counts)['input_rows'],1560)
+            self.assertEqual(compare({**counts,11:0})['input_rows'],1560)
+            shifted = dict(counts)
+            shifted[2] -= 1
+            shifted[3] += 1
+            with self.assertRaisesRegex(ValueError,'Namespace 2 .*expected 335, got 334'):
+                compare(shifted)
+            with self.assertRaisesRegex(ValueError,'Namespace 0 source availability .*expected 0, got 1'):
+                compare(counts,unavailable=1)
+
+
 class PublicationPageCoverageTests(unittest.TestCase):
     def test_whole_edition_audit_refuses_rehashed_partial_coverage_before_reader(self):
         identity = dict(device_major=1, device_minor=0, inode=2, size=1234, mtime_ns=1234567890123456789)

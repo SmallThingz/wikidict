@@ -1407,6 +1407,7 @@ def run_audit(args, report_files):
         checkpoint = None
         disposable = None
         dispositions = None
+        source_review = None
         verify_publication = bool(args.checkpoint or bound_publication)
         if verify_publication:
             require('.incomplete' not in os.listdir(args.root), 'Unfinished publication')
@@ -1425,11 +1426,11 @@ def run_audit(args, report_files):
                 publication = json.loads(manifest_bytes)
                 del manifest_bytes
                 if args.source_inventory_sha256:
-                    edition_publication.verify_source_inventory(publication, args.source_inventory_sha256)
+                    source_review = edition_publication.verify_source_inventory(publication, args.source_inventory_sha256)
                 edition_publication.validate_publication_inventory(
                     args.root, publication, require_count=bound_publication)
                 edition_publication.verify_whole_page_coverage(args.root, publication)
-                dispositions = edition_publication.verify_namespace_dispositions(args.root, publication)
+                dispositions = edition_publication.verify_namespace_dispositions(args.root, publication, source_review=source_review)
                 require_reader_member_paths(publication['publication_files'])
             binary_before = dictionary_snapshot(args.binary)
             def unchanged():
@@ -1440,6 +1441,8 @@ def run_audit(args, report_files):
                 import source_definition_audit
                 tooling = [Path(__file__), Path(audit_checkpoint.__file__), Path(source_definition_audit.__file__),
                            Path(nonlexical.__file__), Path(edition_publication.__file__)]
+                if args.source_inventory_sha256:
+                    tooling.append(edition_publication.REVIEWED_SOURCE_PAGE_COUNTS)
                 inputs = [*(args.definition_dump or []), *([args.definition_registry] if args.definition_registry else []), *tooling]
                 file_inputs = [file_binding(path) for path in inputs]
                 def checkpoint_guard():
@@ -1567,6 +1570,9 @@ def run_audit(args, report_files):
             result['publication_manifest_sha256'] = manifest_digest
             if args.source_inventory_sha256:
                 result['source_inventory_sha256'] = args.source_inventory_sha256
+            if source_review is not None and 'input_pages' in publication:
+                result['source_page_coverage'] = dict(page_index_sha256=source_review['page_index_sha256'],
+                    input_pages=publication['input_pages'], namespaces_checked=dispositions is not None)
         if args.batch_size > 1:
             result['export_transport'] = dict(mode='guarded-native-json-lines', batch_size=args.batch_size,
                 timeout_seconds=60, immutable_source_guard=True, logical_commands=result['commands'])
@@ -1592,7 +1598,7 @@ def run_audit(args, report_files):
                                           'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',
                                           'fixed_source_count_mismatches', 'language_record_count_mismatches', 'language_destination_mismatches',
                                           'publication_manifest_sha256',
-                                          'source_inventory_sha256', 'namespace_coverage_totals') if k in result}
+                                          'source_inventory_sha256', 'source_page_coverage', 'namespace_coverage_totals') if k in result}
         if 'issues' in result:
             summary['review_fields'] = len(result['issues'])
         if 'source_definitions' in result:
