@@ -4516,3 +4516,59 @@ test('a reviewed Vietnamese definition belongs to one visible language record',a
   const {checkReviewedVietnameseDefinition}=await import('./vietnamese-sense.browser-case.mjs');
   await checkReviewedVietnameseDefinition(await readerPage(t));
 });
+
+test('Serbian BookSources keeps its authored name and names a blank special-page action without changing its target',async t=>{
+  const {americaFixture,orderedActions,at}=await import('./source-anchor-fixtures.mjs');
+  const {filename,file,bytes}=await americaFixture('candidate');
+  const {RawSource,buildIndex}=await import('./blob.js');
+  const source=new RawSource(new Blob([bytes])), index=await buildIndex(source,{publication:true});
+  const member={...index,source,id:file,name:filename};
+  const hit=exact(collections([member]),{title:'America',context:file});
+  const entry=await readEntry([member],hit,(owner,row)=>owner.source.read(row.offset,row.length));
+  assert.equal(entry.source_edition,'srwiktionary');
+  const target='Special:BookSources/9780897338677';
+  const records=orderedActions.filter(row=>row.target===target);
+  assert.equal(records.length,1);
+  const span=at(entry,records[0].path);
+  assert.deepEqual([span.kind,span.text,span.target],['link','→ISBN',target]);
+  const page=await readerPage(t), dest='https://sr.wiktionary.org/wiki/'+encodeURIComponent(target);
+  const capture=new URL('../../compiler/tools/testdata/sr-wmf5-america/',import.meta.url);
+  const html=await readFile(new URL('get.html',capture));
+  const receipt=JSON.parse(await readFile(new URL('get-receipt.json',capture))).sources[0];
+  assert.equal(receipt.final_url,'https://sr.wiktionary.org/w/index.php?title=America&oldid=711271&useskin=vector-2022');
+  assert.equal(createHash('sha256').update(html).digest('hex'),receipt.sha256);
+  assert.deepEqual(await page.evaluate(html=>[...new DOMParser().parseFromString(html,'text/html')
+    .querySelectorAll('a[href$="/9780897338677"]')].map(a=>[a.textContent,decodeURIComponent(a.getAttribute('href'))]),
+    html.toString()),[['→ISBN','/wiki/Посебно:Штампани_извори/9780897338677']]);
+  const visits=[];
+  await page.context().route('https://sr.wiktionary.org/**',route=>{
+    visits.push(route.request().url());
+    return route.fulfill({status:200,contentType:'text/plain',body:'Local navigation witness'});
+  });
+  const cdp=await page.context().newCDPSession(page);
+  await cdp.send('Accessibility.enable');
+  for(const [label,name] of [['→ISBN','→ISBN'],['\u00a0',target]]) {
+    // Only the second iteration alters the decoded control, never the original bytes.
+    await page.evaluate(async({entry,path,label})=>{
+      path.reduce((o,k)=>o[k],entry).text=label;
+      const {renderEntry}=await import('/renderer.js');
+      const {expandArticleForInspection}=await import('/check-edition-text.js');
+      const main=document.querySelector('main');
+      main.replaceChildren(renderEntry(entry,()=>{throw Error('Unexpected local lookup');},{allowImages:false,allowAudio:false}));
+      expandArticleForInspection(main);
+    },{entry,path:records[0].path,label});
+    const link=page.locator('a[href="'+dest+'"]');
+    assert.equal(await link.count(),1);
+    assert.equal(await link.textContent(),label);
+    assert.equal(await link.getAttribute('target'),'_blank');
+    assert.equal(await link.getAttribute('rel'),'noopener noreferrer');
+    await link.focus();
+    const {nodes}=await cdp.send('Accessibility.getFullAXTree');
+    const focused=nodes.filter(n=>n.role?.value==='link' && n.properties?.some(p=>p.name==='focused' && p.value.value));
+    assert.deepEqual(focused.map(n=>[n.name.value,n.properties.find(p=>p.name==='url')?.value.value]),[[name,dest]]);
+    if(label===name) assert.equal(await link.getAttribute('aria-label'),null);
+    const [popup]=await Promise.all([page.waitForEvent('popup'),link.press('Enter')]);
+    try { await popup.waitForURL(dest); } finally { await popup.close(); }
+  }
+  assert.deepEqual(visits,[dest,dest]);
+});
