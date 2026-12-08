@@ -366,7 +366,15 @@ class API:
         key = sha(self.endpoint.encode() + b'\0' + encoded)
         path = self.cache / (key + '.json')
         if path.exists():
-            return json.loads(path.read_text())['response']
+            record = json.loads(path.read_bytes())
+            saved = record.get('params') if isinstance(record, dict) else None
+            # Cache files can be copied or misfiled. Verify the envelope, including
+            # scalar types (e.g. JSON true != integer revid 1), not key order.
+            if (not isinstance(saved, dict) or record.get('endpoint') != self.endpoint
+                    or saved.keys() != params.keys()
+                    or any(type(saved[k]) is not type(v) or saved[k] != v for k, v in params.items())):
+                raise ValueError(f'Cached API request identity differs: {path.name}')
+            return record['response']
         for attempt in range(3):
             if self.retry_at is None:
                 raise RuntimeError('Remote verification deferred after unrecognized Retry-After')
