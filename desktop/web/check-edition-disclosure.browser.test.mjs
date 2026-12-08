@@ -3916,3 +3916,54 @@ test('a painted Thai example moved to the next meaning is not evidence for the c
     assert.deepEqual(defect,[{section:section.anchor,sense:4,kind:'example',ordinal:1,expected:sentence,visible}]);
   }
 });
+
+test('the two Persian quotations in Malagasy paint the emphasis of their own source line', async t => {
+  const base = new URL('../../compiler/src/encoder/testdata/mg-karbord-etymology210/', import.meta.url);
+  const [raw, exported] = await Promise.all(['page.raw.wikitext','reader.json'].map(n => readFile(new URL(n,base))));
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'a9fb9b05188db8235f0d1b9060bcac3d19e70239b460364be992a926c5e324e3');
+  assert.equal(createHash('sha256').update(exported).digest('hex'),'0f408c810ad6f1a1fbb1be9dfeff674eead240d2d7d4d65fc461fc11fdfc22da');
+  const prefix='کاربردها', tail='ی هوش مصنوعی', quote=prefix+tail;
+  assert.deepEqual(raw.toString().split('\n').filter(line=>line.startsWith('#*')),[
+    "#* ''"+quote+"''", "#* '''''"+prefix+"'''"+tail+"''"
+  ]);
+  const [entry]=JSON.parse(exported).entries;
+  const ids=['Anarana_iombonana','Anarana_iombonana_2'];
+  const page=await readerPage(t);
+  await page.evaluate(async entry=>{
+    const main=document.querySelector('main');
+    const {renderEntry}=await import('/renderer.js');
+    const {expandArticleForInspection}=await import('/check-edition-text.js');
+    main.append(renderEntry(entry,()=>{}));
+    expandArticleForInspection(main);
+    await document.fonts.ready;
+  },entry);
+  for(const width of [390,960]) {
+    await page.setViewportSize({width,height:780});
+    for(const [i,id] of ids.entries()) {
+      const body=page.locator('#'+id+' .compiled-sense-list .quotation > .body');
+      assert.equal(await body.count(),1);
+      assert.equal(await body.textContent(),quote);
+      await body.scrollIntoViewIfNeeded();
+      const clip=await body.boundingBox();
+      assert.ok(clip && clip.width>0 && clip.height>0);
+      const crop=()=>page.screenshot({clip,animations:'disabled'});
+      const actual=await crop();
+      // Same reading surface, line width and font. Construct the oracle from
+      // the two literal source lines, not from the emitted inline elements.
+      const original=await body.evaluateHandle(el=>Array.from(el.childNodes));
+      for(const bold of [!!i,!i]) {
+        await body.evaluate((el,{prefix,tail,bold})=>{
+          const em=document.createElement('em');
+          if(bold) {
+            const strong=document.createElement('strong');
+            strong.textContent=prefix; em.append(strong,tail);
+          } else em.textContent=prefix+tail;
+          el.replaceChildren(em);
+        },{prefix,tail,bold});
+        assert.equal(actual.equals(await crop()),bold===!!i,'painted bold range at '+id+' / '+width+'px');
+      }
+      await body.evaluate((el,children)=>el.replaceChildren(...children),original);
+      await original.dispose();
+    }
+  }
+});
