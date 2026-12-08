@@ -1763,6 +1763,13 @@ export function sectionHeadingCompanion(section){
 }
 // The presentation model can identify an owned etymology but has no general
 // pronunciation-section tag. Match observed localized headings as whole labels.
+// Older compiled entries may have the original heading but no lexeme pointing to it.
+// These are literal source headings recognized by the Writer, not translated UI labels.
+const etymologyHeadings = new Set(['Etimôlôjia','Étymologie','Etimologie','Etimologia','Etimología','ရင်းမြစ်','Gerdarzh','Ετυμολογία']);
+function isEtymologyHeading(title) {
+  return title.startsWith('Etymology') || etymologyHeadings.has(title) ||
+    /^(?:词源(?:[1-9][0-9]*)?|Etimolohiya(?: [1-9][0-9]*)?)$/u.test(title);
+}
 const pronunciationHeadings = new Set(['prononciacion', 'prononciation', 'pronuncia', 'pronunție', 'cách phát âm', 'fanononana', 'söyleniş', 'wurjekowanje', 'προφορά', 'изговор', 'произношение', 'การออกเสียง']);
 
 export function renderEntry(entry, onLink, settings = {}, mediaView = () => null, inlineImage = () => {}, imageActionURL = () => null) {
@@ -1860,8 +1867,7 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
     if(section===emptyOwner)continue;
     const containsDefinition=block=>previewBlocks([block]).some(value=>value.kind==='definition');
     const meaning=section.blocks.some(containsDefinition);
-    // Older Greek records can retain the source heading without a lexeme's etymology pointer.
-    const foldSetting = etymologySections.has(index) || section.title.startsWith('Etymology') || section.title==='Ετυμολογία' ? 'collapseEtymology'
+    const foldSetting = etymologySections.has(index) || isEtymologyHeading(section.title) ? 'collapseEtymology'
       : (section.title.startsWith('Pronunciation') || pronunciationHeadings.has(section.title.toLowerCase()))
         ? 'collapsePronunciation' : 'collapseOtherSections';
     const expanded = meaning || !settings[foldSetting];
