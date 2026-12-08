@@ -10,7 +10,7 @@ python -B tools/verify_wikimedia.py \
   --report data/wikimedia-check --samples 32 --seed 20260922
 ```
 
-For another edition, pass its Action API URL with `--endpoint` and select `--corpus-only`. The API uses the endpoint’s default interface language unless you select one with `--uselang`, for example `--uselang fy`. This mode compares the edition’s sampled pages and any `--title` entries. A title selected both ways is compared once. Missing requested titles and empty selections leave the run unverified.
+For another edition, pass its Action API URL with `--endpoint` and select `--corpus-only`. The API uses the endpoint’s default interface language unless you select one with `--uselang`, for example `--uselang fy`. This mode compares the edition’s sampled pages and any `--title` entries. A title selected both ways is compared once. The verifier reads the export’s siteinfo database name and checks it against the endpoint’s `query.general.wikiid` before sending any page text. A different or unknown endpoint database, missing requested titles, and empty selections leave the run unverified. The interface language is not an edition identifier.
 
 Use a new report directory for each run. `--cache PATH` reuses recorded API responses, including their timestamps. The checker honors `Retry-After` across all cases in a run, including HTTP 200 responses with a `maxlag` error. When more than 30 seconds remain, it records uncached comparisons as deferred and continues with local and cached evidence. The report preserves the failure for each affected case. Exit zero means every selected case passed. Run `python -B tools/verify_wikimedia_test.py` for offline protocol, sampling, normalization and classification tests.
 
