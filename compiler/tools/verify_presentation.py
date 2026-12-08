@@ -1532,7 +1532,7 @@ def main():
     parser.add_argument('--report', type=Path, required=True, help='JSON report path. A .gz suffix writes gzip-compressed JSON.')
     parser.add_argument('--publication-sha256', help='Require this complete.json digest and verify all published members before scanning.')
     parser.add_argument('--producer-page-index', type=Path,
-                        help='Read the existing page index in place and reconcile its sealed bytes and namespace counts; with --definition-dump, match every page ID and namespace exactly (requires --publication-sha256).')
+                        help='Read the existing page index in place and reconcile its sealed bytes, namespace counts and declared fallback page titles; with --definition-dump, match every page ID and namespace exactly (requires --publication-sha256).')
     parser.add_argument('--source-inventory-sha256', help='Match the discovery digest for this edition against the published build inputs.')
     parser.add_argument('--summary-json', action='store_true', help='Print counts and status as JSON after writing the full report.')
     parser.add_argument('--qt-layout-test', type=Path,
@@ -1633,18 +1633,30 @@ def run_audit(args, report_files):
                 edition_publication.validate_publication_inventory(
                     args.root, publication, require_count=bound_publication)
                 coverage = edition_publication.verify_whole_page_coverage(args.root, publication)
+                if (index_path is not None or args.definition_dump) and 'fallback_report' in publication:
+                    fallback_titles = {}
+                dispositions, namespace_report = edition_publication.read_namespace_dispositions(
+                    args.root, publication, source_review=source_review, xml_titles=fallback_titles)
                 if index_path is not None:
+                    pending = fallback_titles
                     if args.definition_dump:
                         producer_ids = page_index_audit.PageIdMembership()
-                    producer_index = page_index_audit.producer_census(index_path, coverage, page_ids=producer_ids)
+                        if pending:
+                            # The XML must witness each title independently of the index.
+                            pending = {ns: titles.copy() for ns, titles in pending.items()}
+                    producer_index = page_index_audit.producer_census(
+                        index_path, coverage, page_ids=producer_ids, fallback_titles=pending)
+                    if namespace_report is not None:
+                        edition_publication.verify_reviewed_namespaces(namespace_report, producer_index, 'sealed producer page index')
                     if source_review is not None:
                         for key in ('namespace_rows', 'redirect_rows', 'rows_without_source'):
                             require(key not in source_review or producer_index[key] == source_review[key],
                                     f'Producer {key} differs from reviewed source index')
-                if args.definition_dump and 'fallback_report' in publication:
-                    fallback_titles = {}
-                dispositions = edition_publication.verify_namespace_dispositions(
-                    args.root, publication, source_review=source_review, xml_titles=fallback_titles, producer_index=producer_index)
+                    if pending is not None:
+                        producer_index['fallback_pages'] = dict(pages=publication['fallback_pages'],
+                            report_sha256=publication['publication_files'][publication['fallback_report']]['sha256'])
+                    del pending
+                del namespace_report
                 require_reader_member_paths(publication['publication_files'])
             binary_before = dictionary_snapshot(args.binary)
             def unchanged():

@@ -2015,6 +2015,36 @@ test('Manx fallback page identity must belong to the selected dated source, even
   }
 });
 
+test('Web binds native producer fallback titles to the selected report and source-present population',async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),'index-fallback-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const seal=sha('generation'), producerIndexSha256=sha('producer'), proof={pages:2,report_sha256:sha('fallback report')};
+  async function compare(field,descriptor=proof) {
+    const census={input_pages:3,page_index_sha256:producerIndexSha256,namespaces_checked:false,
+      namespace_rows:{0:3},redirect_rows:{},rows_without_source:{0:1}};
+    if(field!==undefined) census.fallback_pages=field;
+    const bytes=JSON.stringify({status:'passed',scan_complete:true,records:0,publication_manifest_sha256:seal,producer_page_index:census});
+    await writeFile(path.join(root,'reader.json'),bytes);
+    return nativeScan({sha:seal,count:'0',summary:'reader.json',summarySha:sha(bytes)},seal,root,undefined,undefined,
+      {inputPages:3,producerIndexSha256,fallbackPages:descriptor});
+  }
+  const result=await compare(proof);
+  assert.equal(result.nativeProducerFallbackPages,2);
+  assert.equal(result.nativeXmlStoredFallbackPages,undefined);
+  assert.equal((await compare(undefined)).nativeProducerFallbackPages,undefined); // unmeasured is not zero
+  const empty={...proof,pages:0};
+  assert.equal((await compare(empty,empty)).nativeProducerFallbackPages,0);
+  for(const n of [3,-1,0.5,true,undefined]) {
+    const bad={...proof,pages:n};
+    await assert.rejects(compare(bad,bad),/Native producer fallback evidence differs/);
+  }
+  for(const other of [null,{...proof,report_sha256:sha('other')},empty])
+    await assert.rejects(compare(proof,other),/Native producer fallback evidence differs/);
+  const badPin={...proof,report_sha256:'wrong'};
+  await assert.rejects(compare(badPin,badPin),/Native producer fallback evidence differs/);
+  await assert.rejects(compare(null),/Native producer fallback evidence differs/);
+});
+
 test('Web pairs a native XML fallback check with the exact report bytes, not merely its count',async t=>{
   const root=await mkdtemp(path.join(tmpdir(),'xml-fallback-receipt-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
