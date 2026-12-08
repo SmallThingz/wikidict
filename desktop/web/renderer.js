@@ -61,6 +61,7 @@ const node = (tag, text, cls) => { const el = document.createElement(tag); if (t
 let explanationSequence = 0;
 // Data-only destinations refer to existing text nodes; they add no DOM box or focus target.
 const inlineDestinationOwners=new WeakMap();
+const fallbackOwners=new WeakMap();
 const poemTokens = span => (span.classes || '').split(/[ \t\r\n\v\f]+/).filter(Boolean);
 const isPoem = span => poemTokens(span).includes('wikidict-poem');
 function poemMetadata(span) {
@@ -615,8 +616,10 @@ export function revealFragment(root, fragment) {
   let matches = [...destinations.filter(el => el.id === fragment),...inline];
   if (!matches.length) matches = destinations.filter(el => el.id === fragment.replaceAll(' ','_'));
   if (matches.length !== 1) return false;
-  const target = matches[0];
-  if(inline.includes(target))return revealInlineDestination(target.label,target.text);
+  const match = matches[0];
+  if(inline.includes(match))return revealInlineDestination(match.label,match.text);
+  // The zero-sized alternate spelling is an address, not a focus target.
+  const target = fallbackOwners.get(match) ?? match;
   for(let el=target;el&&el!==root;el=el.parentElement){
     if(el.tagName==='DETAILS')el.open=true;
     if(el.tagName==='TR'&&(el.hidden||el.parentElement?.hidden))revealTableRow.get(el)?.();
@@ -669,6 +672,7 @@ function destination(el, value, legacy = '') {
     if (el.tagName === 'DETAILS') el.firstElementChild.id = fallback;
     else {
       const alias = node('span',null,'compiled-fragment-alias'); alias.id = fallback;
+      fallbackOwners.set(alias,el);
       el.prepend(alias);
     }
   }

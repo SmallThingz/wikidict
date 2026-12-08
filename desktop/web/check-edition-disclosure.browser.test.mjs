@@ -258,6 +258,60 @@ test('a Greek fallback fragment moves focus to the visible sibling disclosure', 
   }
 });
 
+test('fallback fragments on empty language sections focus the visible owner, not the zero-sized marker', async t => {
+  const page=await readerPage(t), cdp=await page.context().newCDPSession(page);
+  await page.emulateMedia({reducedMotion:'reduce'});
+  const fixtures=new URL('../../compiler/src/encoder/testdata/',import.meta.url);
+  for(const [file,sha,language,fallback] of [
+    ['bn-longingly/reader128.json','26393afa5504e792f5fbc3d7acdfd5af5c924918ec784f1358a218f2b48acdcd','ইংরেজি','.E0.A6.87.E0.A6.82.E0.A6.B0.E0.A7.87.E0.A6.9C.E0.A6.BF'],
+    ['cs-organization/owned-reader50.json','ea1b6adc36a5f4caaae6abb43f6c93cb69042474091133a114278ec19b4d3626','čeština','.C4.8De.C5.A1tina'],
+    ['ur-lexical66/reader.json','a99ee2d1c43f04f545fac689c32efc86b78e1dd1dddc783f152739c4def7cb85','اردو','.D8.A7.D8.B1.D8.AF.D9.88']
+  ]) {
+    const raw=await readFile(new URL(file,fixtures));assert.equal(createHash('sha256').update(raw).digest('hex'),sha);
+    const {entries:[entry]}=JSON.parse(raw);
+    assert.deepEqual(entry.sections.filter(s=>s.level===2 && s.title===language)
+      .map(s=>[s.anchor,s.anchor_fallback,s.blocks.length]),[[language,fallback,0]]);
+    for(const width of [360,900]) {
+      await page.setViewportSize({width,height:620});
+      await page.evaluate(async entry=>{
+        const {renderEntry}=await import('/renderer.js');
+        document.querySelector('main').replaceChildren(renderEntry(entry,()=>{}));
+        await document.fonts.load('16px Reader'); await document.fonts.ready;
+      },entry);
+      const owner=page.locator('.entry-language');
+      let canonicalPaint;
+      for(const id of [language,fallback]) {
+        const actual=await page.evaluate(async ({id,language,fallback})=>{
+          const {revealFragment}=await import('/renderer.js'), main=document.querySelector('main');
+          const owner=main.querySelector('.entry-language'), marker=document.getElementById(fallback);
+          document.activeElement.blur(); scrollTo(0,document.body.scrollHeight);
+          const found=revealFragment(main,id), focus=document.activeElement, rect=focus.getBoundingClientRect();
+          return {found,focusedOwner:focus===owner && focus.id===language,tabIndex:focus.tabIndex,
+            visible:rect.width>0 && rect.height>0 && rect.bottom>0 && rect.top<innerHeight,
+            preserved:marker.parentNode===owner && !marker.hasAttribute('tabindex')};
+        },{id,language,fallback});
+        assert.deepEqual(actual,{found:true,focusedOwner:true,tabIndex:-1,visible:true,preserved:true},language+' '+id);
+        const {nodes}=await cdp.send('Accessibility.getFullAXTree');
+        const focused=nodes.find(n=>!n.ignored && n.properties?.some(p=>p.name==='focused'&&p.value.value===true) && n.role.value==='paragraph');
+        assert.ok(focused,language+' paragraph must have accessibility focus');
+        assert.deepEqual(nodes.filter(n=>n.parentId===focused.nodeId && n.role.value==='StaticText').map(n=>n.name.value),
+          [language.toUpperCase()],language+' visible paragraph text'); // .entry-language uses text-transform:uppercase
+        // Compare the actual glyph crop, not the browser's animated focus-ring
+        // corners. The alternate marker has no painted area of its own.
+        const clip=await owner.evaluate(n=>{
+          const range=document.createRange();range.selectNodeContents(n.lastChild);
+          const box=range.getBoundingClientRect();
+          return {x:box.x+scrollX,y:box.y+scrollY,width:box.width,height:box.height};
+        });
+        assert.ok(clip.width>0 && clip.height>0);
+        const paint=await page.screenshot({clip,animations:'disabled'});
+        if(id===language)canonicalPaint=paint;
+        else assert.ok(paint.equals(canonicalPaint),'Paint differs for '+language+' at '+width);
+      }
+    }
+  }
+});
+
 test('the two medisch return links reveal the same authored heading without switching entries', async t => {
   const raw=await readFile(new URL('../../compiler/src/encoder/li-medisch-reader.json',import.meta.url));
   assert.equal(createHash('sha256').update(raw).digest('hex'),'7730d3d6c3394508bb7500d5ffb9ad972393ea63bf7295e2856cc251fbeec7b5');
