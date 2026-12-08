@@ -44,6 +44,10 @@ def validate_page_coverage_record(record, root, *, start=0, limit=None, expected
     return record
 
 
+def _inventory_digest(rows):
+    return hashlib.sha256(json.dumps(sorted(rows), separators=(',', ':')).encode('ascii')).hexdigest()
+
+
 def verify_source_inventory(manifest, expected):
     inputs = manifest.get('build_inputs') if isinstance(manifest, dict) else None
     rows = inputs.get('files') if isinstance(inputs, dict) else None
@@ -57,12 +61,18 @@ def verify_source_inventory(manifest, expected):
                 or not re.fullmatch(r'[a-f0-9]{40}', row[4]) or row[2] in names):
             raise ValueError('Invalid publication source inventory row')
         names.add(row[2])
-    encoded = json.dumps(sorted(rows), separators=(',', ':')).encode('ascii')
-    if hashlib.sha256(encoded).hexdigest() != expected:
+    if _inventory_digest(rows) != expected:
         raise ValueError('Publication source inventory differs from discovery')
+    return reviewed_page_index(manifest, expected)
+
+
+def reviewed_page_index(manifest, inventory_digest=None):
+    """Look up independent counts after the caller has authenticated the selected inputs."""
+    if inventory_digest is None:
+        inventory_digest = _inventory_digest(manifest['build_inputs']['files'])
     # Only a generation with a separately retained complete dated index has
     # this independent count. Older blob-only manifests make no page claim.
-    review = json.loads(REVIEWED_SOURCE_PAGE_COUNTS.read_bytes()).get(expected)
+    review = json.loads(REVIEWED_SOURCE_PAGE_COUNTS.read_bytes()).get(inventory_digest)
     if review is not None:
         if (manifest['edition'], manifest['date']) != (review['edition'], review['date']):
             raise ValueError('Reviewed page index belongs to a different source generation')
@@ -225,6 +235,18 @@ def verify_namespace_input_rows(rows, counts, source):
             raise ValueError(f'Namespace {ns} differs from {source}: expected {want}, got {got}')
 
 
+def verify_reviewed_namespaces(report, source_review):
+    if source_review is None:
+        return
+    verify_namespace_input_rows(report['namespaces'], source_review['namespace_rows'], 'reviewed source index')
+    # The compiler counts an unavailable source only on a routed row.
+    for row in report['namespaces']:
+        ns = row['id']
+        unavailable = source_review['rows_without_source'].get(str(ns), 0) if row['kind'] is not None else 0
+        if row['source_unavailable_rows'] != unavailable:
+            raise ValueError(f'Namespace {ns} source availability differs from reviewed source index: expected {unavailable}, got {row["source_unavailable_rows"]}')
+
+
 def verify_namespace_dispositions(root, manifest, *, verify_execution_review=False, source_review=None):
     if 'namespace_coverage_totals' not in manifest and 'namespace_coverage_report' not in manifest:
         return None
@@ -234,15 +256,7 @@ def verify_namespace_dispositions(root, manifest, *, verify_execution_review=Fal
         raise ValueError('Missing publication namespace coverage')
     report = read_sealed_report(root / name, entry, MAX_NAMESPACE_COVERAGE_BYTES)
     totals = validate_namespace_dispositions(report, manifest)
-    if source_review is not None:
-        verify_namespace_input_rows(report['namespaces'], source_review['namespace_rows'], 'reviewed source index')
-        # The compiler counts an unavailable source only on a routed row.
-        # Compile-only namespaces consume all their inputs in compile_only_rows.
-        for row in report['namespaces']:
-            ns = row['id']
-            unavailable = source_review['rows_without_source'].get(str(ns), 0) if row['kind'] is not None else 0
-            if row['source_unavailable_rows'] != unavailable:
-                raise ValueError(f'Namespace {ns} source availability differs from reviewed source index: expected {unavailable}, got {row["source_unavailable_rows"]}')
+    verify_reviewed_namespaces(report, source_review)
     if verify_execution_review:
         import reviewed_nonlexical
         reviewed_nonlexical.check_publication(root, coverage=report, complete=manifest)

@@ -1708,6 +1708,65 @@ def content_review_fixture(top, editions, *, fallback_reasons=(), unclassified=F
 
 
 class ContentReviewTests(unittest.TestCase):
+    def test_original_manx_index_required_at_intake_and_when_reviewing_retained_acceptance(self):
+        import download_wiktionaries as discovery
+        from collections import Counter
+        tools = Path(__file__).parent
+        wiki, date = 'gvwiktionary', '20261001'
+        editions = [wiki] + [name for name in all_editions() if name != wiki]
+        data = content_review_fixture(self.top, editions)
+        source, rows, review = data
+        accepted = rows[0]['accepted']
+        root = Path(accepted['root'])
+        complete = controller.read_ref(accepted['complete'])
+        status = json.loads(gzip.decompress((tools/'testdata/gv-current-figure/dumpstatus.json.gz').read_bytes()))
+        items = discovery.files_from_status(wiki, date, discovery.JOBS, status['jobs'])
+        manifest = self.top/'discovery.json'
+        write_json(manifest, dict(files=items, requested_editions=[wiki]))
+        cfg = dict(output=str(root.parents[1]), date=date, now_unix=123, manifest=controller.descriptor(manifest),
+                   expansion_timeout_ms=60000, source=source, compiler={'sha256':'test-zig'})
+        inputs = complete['build_inputs']
+        inputs.update(files=sorted([[r['wiki'], r['date'], r['name'], r['size'], r['sha1']] for r in items]),
+                      expansion_timeout_ms=60000, zig_sha256='test-zig')
+        accepted['build_inputs'] = review['editions'][0]['content_review']['build_inputs'] = inputs
+        index = tools/'testdata/gv-regional-proper-nouns/dated-page-index.tsv'
+        counts = Counter(int(line.split(b'\t')[9]) for line in index.read_bytes().split(b'\n') if line)
+        self.assertEqual((sum(counts.values()), len(counts)), (1560,14))
+        for name, changes, error in [('short', {2:-1}, 'expected 1560, got 1559'),
+                                     ('moved', {2:-1,3:1}, 'Namespace 2 .*expected 335, got 334'),
+                                     ('matched', {}, None)]:
+            with self.subTest(name=name):
+                observed = counts.copy()
+                observed.update(changes)
+                total = sum(observed.values())
+                namespaces = []
+                for ns, n in sorted(observed.items()):
+                    namespaces.append(dict(id=ns, name=str(ns) if ns else '', kind=None if ns else 'language',
+                        input_rows=n, compile_only_rows=n if ns else 0, dispatched_rows=0 if ns else n,
+                        expanded_pages=0 if ns else n, fallback_pages=0, duplicate_rows=0, source_unavailable_rows=0))
+                totals = {key:sum(row[key] for row in namespaces) for key in complete['namespace_coverage_totals']}
+                complete.update(input_pages=total, now_unix=123, namespace_coverage_totals=totals)
+                entry = review['editions'][0]
+                accepted['input_pages'] = entry['input_pages'] = entry['content_review']['input_pages'] = total
+                entry['namespace_coverage_totals'] = totals
+                page = json.loads((root/'page-coverage.json').read_bytes())
+                page.update(pages_seen=total, expected_input_pages=total, page_index_rows=total)
+                write_json(root/'complete.json', complete)
+                self.rewrite_report(data, 'page-coverage.json', page)
+                self.rewrite_report(data, 'namespace-coverage.json', dict(version=1,namespaces=namespaces))
+                complete = controller.read_ref(accepted['complete'])
+                attempt = self.top/name
+                attempt.mkdir()
+                if error:
+                    with self.assertRaisesRegex(ValueError, error):
+                        controller.accept(cfg, wiki, attempt, {'status':'success'}, None)
+                    self.assertEqual(list(attempt.iterdir()), [])
+                    with self.assertRaisesRegex(ValueError, error):
+                        self.check(data, 'final')
+                else:
+                    self.assertEqual(controller.accept(cfg, wiki, attempt, {'status':'success'}, None)['input_pages'], 1560)
+                    self.assertIs(self.check(data, 'final'), review)
+
     def test_equal_sized_substitute_cohort_cannot_receive_final_semantic_verdict(self):
         editions = all_editions()
         editions[editions.index('itwiktionary')] = 'substitutewiktionary'
