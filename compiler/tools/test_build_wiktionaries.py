@@ -5,6 +5,7 @@ import errno
 from compression import zstd
 import gzip
 import hashlib
+import random
 import io
 import inspect
 import lzma
@@ -5083,6 +5084,103 @@ class VerifiedPublicationInventoryTests(PublicationCompilerFixture):
                                  dict(size=len(payload), sha256=hashlib.sha256(payload).hexdigest()))
                 self.assertFalse((stage / 'supplemental.wikblb').exists())
 
+    def test_seal_binds_raw_and_compressed_writer_members_to_their_catalogue_owners(self):
+        fixtures = Path(__file__).resolve().parents[2] / 'android/app/src/test/resources'
+        inputs = [('日語', 'zh-tabiji-typed-ruby.wikblb', '5a674511ec65701532d90c002e9285d76dcbe806c050a488c463b79a24bfcce4'),
+                  ('泉漳話', 'zh-cheng-khi-minimum229.wikblb', '8ace2c6c99c42a29e1fd49e78616873a9f107c58bd3782a58c2adea42dcea8e6')]
+        records = {}
+        for heading, filename, sha in inputs:
+            member = 'languages/' + hashlib.sha256(heading.encode()).hexdigest() + '.wikblb'
+            payload = (fixtures / filename).read_bytes()
+            self.assertEqual(hashlib.sha256(payload).hexdigest(), sha)
+            records[member] = payload
+        for packed in (False, True):
+            with self.subTest(packed=packed), tempfile.TemporaryDirectory() as tmp:
+                stage = Path(tmp)
+                with patch.object(b, 'PROJECT', stage):
+                    write_coverage(stage)
+                    (stage/'languages.tsv').write_text('heading\n日語\n泉漳話\n')
+                    paths = [stage/(member + ('.xz' if packed else '')) for member in records]
+                    physical = [lzma.compress(value, preset=0) if packed else value for value in records.values()]
+                    # Same two real members, headings, files and row counts. Only ownership differs.
+                    for path, data in zip(paths, reversed(physical), strict=True):
+                        path.write_bytes(data)
+                    seal = stage / b.VERIFIED_INVENTORY_NAME
+                    with self.assertRaisesRegex(ValueError, 'compiled language heading'):
+                        b.seal_verified_publication_inventory(stage, fresh_compressed=packed)
+                    self.assertFalse(seal.exists())
+                    self.assertEqual([p.read_bytes() for p in paths], physical[::-1])
+                    for path, data in zip(paths, physical, strict=True):
+                        path.write_bytes(data)
+                    b.seal_verified_publication_inventory(stage, fresh_compressed=packed)
+                    sealed = json.loads(seal.read_bytes())['files']
+                    for name, data in records.items():
+                        self.assertEqual(sealed[name], dict(sha256=hashlib.sha256(data).hexdigest(), size=len(data)))
+
+    def test_legacy_resume_and_existing_generation_bind_member_owner_before_cleanup(self):
+        for packed, published in [(False, False), (True, False), (True, True)]:
+            with self.subTest(packed=packed, published=published), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                with patch.object(b, 'PROJECT', root):
+                    item, target, workspace = self.prepare(root, publish=published)
+                    stage = target if published else target.with_name(item['date'] + '.building')
+                    # Old seals name and hash logical bytes even after the raw twin was removed.
+                    raw = (Path(__file__).resolve().parents[2] /
+                           'android/app/src/test/resources/zh-tabiji-typed-ruby.wikblb').read_bytes()
+                    payload = lzma.compress(raw, preset=0) if packed else raw
+                    catalog = stage/'languages.tsv'
+                    meta = stage/('complete.json' if published else b.VERIFIED_INVENTORY_NAME)
+                    original = meta.read_bytes()
+                    for heading in ['藏語', '日語']:
+                        old = json.loads(original)
+                        files = old['publication_files' if published else 'files']
+                        if published:
+                            old['blobs'] += 1
+                        name = 'languages/' + hashlib.sha256(heading.encode()).hexdigest() + '.wikblb'
+                        member = stage/(name + ('.xz' if packed else ''))
+                        member.write_bytes(payload)
+                        catalog.write_text('heading\n' + heading + '\n')
+                        files[catalog.name] = dict(size=catalog.stat().st_size, sha256=b.sha256_file(catalog))
+                        key = member.relative_to(stage).as_posix() if published else name
+                        data = payload if published else raw
+                        files[key] = dict(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+                        before = json.dumps(old).encode()
+                        meta.write_bytes(before)
+                        with patch.object(b, 'run_checked', side_effect=AssertionError('Unexpected compiler execution')):
+                            if heading == '藏語':
+                                with self.assertRaisesRegex(ValueError, 'compiled language heading'):
+                                    b.build_locked([item], root, root/'output', 'zig', 1)
+                                self.assertEqual(meta.read_bytes(), before)
+                                self.assertEqual(member.read_bytes(), payload)
+                                self.assertTrue((workspace/'sentinel').exists())
+                                member.unlink()
+                            else:
+                                mode = b.build_locked([item], root, root/'output', 'zig', 1)
+                                self.assertEqual(mode, 'existing_output' if published else 'resumed_publication')
+                                with lzma.open(target/(name + '.xz')) as completed:
+                                    self.assertEqual(completed.read(), raw)
+
+    def test_language_header_crosses_xz_streams_and_binds_the_unread_compressed_tail(self):
+        heading = ' \ufeff𐐀 '
+        name = 'languages/' + hashlib.sha256(heading.encode()).hexdigest() + '.wikblb'
+        pieces = [b'WIKBLB08', b'\x01ja', b'\0', heading.encode()[:3], heading.encode()[3:], b'\0']
+        body = random.Random(18).randbytes(220000)
+        packed = b''.join(lzma.compress(piece, preset=0) + bytes(4) for piece in [*pieces, body])
+        raw = b''.join([*pieces, body])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'member.xz'
+            path.write_bytes(packed)
+            digest = hashlib.sha256()
+            self.assertEqual(b.verified_xz_record(path, len(raw), compressed_digest=digest, language_member=name),
+                             dict(size=len(raw), sha256=hashlib.sha256(raw).hexdigest()))
+            self.assertEqual(digest.hexdigest(), hashlib.sha256(packed).hexdigest())
+            self.assertEqual(b._hash_existing_publication_member(name + '.xz', path), digest.hexdigest())
+            for prefix, reason in [(b'WIKBLB08\x01ja', 'Incomplete'), (b'WIKBLB08\x01ja\0', 'Incomplete'),
+                                   (b'WIKBLB08\x01ja\0\0', 'compiled language heading'),
+                                   (b'WIKBLB08\x01' + b'x'*(1024*1024), 'exceeds native Reader limit')]:
+                with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                    b._hash_blob_blocks(iter([prefix]), name)
+
     def test_fresh_compressed_seal_binds_batched_sizes_to_the_correct_languages(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -5094,7 +5192,7 @@ class VerifiedPublicationInventoryTests(PublicationCompilerFixture):
             records = {}
             for index, heading in enumerate(headings):
                 name = 'languages/' + hashlib.sha256(heading.encode()).hexdigest() + '.wikblb'
-                logical = b'WIKBLB08\x01' + bytes(index) + heading.encode()
+                logical = b'WIKBLB08\x01' + b'x' * index + b'\0' + heading.encode() + b'\0'
                 records[name] = {'size': len(logical), 'sha256': hashlib.sha256(logical).hexdigest()}
                 (staging / (name + '.xz')).write_bytes(lzma.compress(logical, preset=0))
             with patch.object(b, 'PROJECT', root), patch.object(b.subprocess, 'run', wraps=b.subprocess.run) as listing:

@@ -21,7 +21,7 @@ def language_headings(data):
     return headings
 
 
-def _check_language_members(root, files):
+def check_language_members(root, files):
     path = root / 'languages.tsv'
     limit = 16 * 1024 * 1024  # The native Reader's catalogue limit.
     expected = files[path.name]
@@ -128,5 +128,5 @@ def validate_publication_inventory(root, manifest, *, require_count=True):
     if empty:
         _check_empty_catalog(root, files, names)
     elif 'blobs' in manifest and 'languages.tsv' in files:
-        _check_language_members(root, files)
+        check_language_members(root, files)
     return blobs
