@@ -1290,3 +1290,36 @@ test('Web coverage preserves source-bound native definition findings even with e
   for (const changed of [{eligible:3,matched:1}, {...counts, matched:4}, {...counts,unmatched:0}, {...counts,eligible:'3'}])
     await assert.rejects(scan(changed),/Invalid native source definition counts/);
 });
+
+test('completed layouts do not clear marked script errors or a bound failed Reader review', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(),'reader-review-fields-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const generation=sha('selected generation'), source=sha('selected source'), name='reader.json';
+  async function scan(status,extra={},selectedSource=source) {
+    const body=JSON.stringify({status,records:1,scan_complete:true,publication_manifest_sha256:generation,
+      source_inventory_sha256:source,...extra});
+    await writeFile(path.join(dir,name),body);
+    return nativeScan({sha:generation,count:'1',summary:name,summarySha:sha(body)},generation,dir,selectedSource);
+  }
+  const members=[['aliases.wikblb',{}]];
+  function finish(native,categories={}) {
+    return editionCoverage({selectedStatus:'built',members:1,completedMembers:1,indexFailures:0,indexed:1,
+      decoded:1,views:[1,1],categories},native,members);
+  }
+  for (const count of [0,4,undefined]) {
+    const result=finish(await scan('failed',count===undefined?{}:{review_fields:count}));
+    assert.equal(result.nativeReviewFields,count);
+    assert.equal(result.fullLayoutAtBothWidths,true);
+    assert.equal(result.readerReviewPending,true);
+  }
+  const clean=await scan('passed',{review_fields:0});
+  assert.equal(finish(clean).readerReviewPending,undefined);
+  assert.equal(finish(clean,{decodedScriptErrorFields:2}).readerReviewPending,true);
+  const unbound=finish(await scan('failed',{review_fields:4},sha('other source')));
+  assert.equal(unbound.nativeComparison,'unbound-native-sources');
+  assert.equal(unbound.nativeReviewFields,undefined);
+  assert.equal(unbound.readerReviewPending,undefined);
+  for(const fields of [-1,1.5,'4',false,null,Number.MAX_SAFE_INTEGER+1])
+    await assert.rejects(scan('failed',{review_fields:fields}),/native review field count/);
+  await assert.rejects(scan('passed',{review_fields:4}),/native review field count/);
+});
