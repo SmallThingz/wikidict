@@ -150,6 +150,22 @@ class EditionTerminalTests(unittest.TestCase):
                 stage.assert_called_once()
             self.assertFalse((destination / 'complete.json').exists())
 
+    def test_legacy_empty_manifest_cannot_stage_a_declared_dictionary_member(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'edition'
+            root.mkdir()
+            member = root / 'aliases.wikblb'
+            member.touch()
+            files = {member.name: {'size': 0, 'sha256': hashlib.sha256(b'').hexdigest()}}
+            raw = json.dumps(dict(status='empty', publication_files=files)).encode()
+            (root / 'complete.json').write_bytes(raw)
+            destination = Path(tmp) / 'stage'
+            with patch('verify_edition_terminal.copy_members') as stage:
+                with self.assertRaisesRegex(CheckFailure, 'Empty publication declares a dictionary member'):
+                    copy_publication(root, destination, hashlib.sha256(raw).hexdigest(), expected_status='empty')
+                stage.assert_not_called()
+            self.assertFalse(destination.exists())
+
     def test_whole_edition_cannot_opt_out_of_member_digest_verification(self):
         with tempfile.TemporaryDirectory() as tmp:
             parent = Path(tmp)

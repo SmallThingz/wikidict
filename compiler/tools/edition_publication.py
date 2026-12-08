@@ -4,21 +4,30 @@ import os
 import stat
 
 
-def _empty_directory_entries(directory):
+def _alternate(name):
+    if name.endswith('.wikblb.xz'):
+        return name[:-3]
+    if name.endswith('.wikblb'):
+        return name + '.xz'
+    return None
+
+
+def _check_reader_directory(directory, prefix, files, empty):
     names = os.listdir(directory)
     for name in names:
-        if name.endswith(('.wikblb', '.wikblb.xz')):
+        member = prefix + name
+        alternate = _alternate(member)
+        if alternate is None or member in files:
+            continue
+        if alternate in files:
+            raise ValueError(f'Unlisted dictionary representation: {member}')
+        if empty:
             raise ValueError(f'Empty publication contains a dictionary member: {directory / name}')
+        raise ValueError(f'Unlisted dictionary member: {member}')
     return names
 
 
-def _check_empty_catalog(root, files):
-    names = _empty_directory_entries(root)
-    if 'languages' in names:
-        directory = root / 'languages'
-        if not stat.S_ISDIR(directory.lstat().st_mode):
-            raise ValueError(f'Invalid language directory: {directory}')
-        _empty_directory_entries(directory)
+def _check_empty_catalog(root, files, names):
     if 'languages.tsv' not in files:
         if 'languages.tsv' in names:
             raise ValueError('Empty publication has an unlisted language catalog')
@@ -45,17 +54,16 @@ def validate_publication_inventory(root, manifest, *, require_count=True):
     for name in files:
         if not isinstance(name, str) or '\x00' in name or any(part in ('', '.', '..') for part in name.split('/')):
             raise ValueError(f'Invalid publication member path: {name!r}')
-        if name.endswith('.wikblb.xz'):
-            alternate = name[:-3]
-        elif name.endswith('.wikblb'):
-            alternate = name + '.xz'
-        else:
+        alternate = _alternate(name)
+        if alternate is None:
             continue
         blobs += 1
         if alternate in files:
             raise ValueError(f'Publication declares both dictionary representations: {name} and {alternate}')
-        # Native lookup tries the raw name first. Check directory entries so
-        # even a dangling alternate cannot be mistaken for a clean publication.
+        # The two Reader directories are checked together below. Older manifests
+        # can also declare members in other directories.
+        if name.rpartition('/')[0] in ('', 'languages'):
+            continue
         try:
             (root / alternate).lstat()
         except FileNotFoundError:
@@ -65,6 +73,15 @@ def validate_publication_inventory(root, manifest, *, require_count=True):
         if (type(manifest.get('blobs')) is not int or manifest['blobs'] != blobs
                 or manifest.get('status') != ('built' if blobs else 'empty')):
             raise ValueError('Publication blob count differs')
-    if not blobs and manifest.get('status') == 'empty':
-        _check_empty_catalog(root, files)
+    elif blobs and manifest.get('status') == 'empty':
+        raise ValueError('Empty publication declares a dictionary member')
+    empty = not blobs and manifest.get('status') == 'empty'
+    names = _check_reader_directory(root, '', files, empty)
+    if 'languages' in names:
+        directory = root / 'languages'
+        if not stat.S_ISDIR(directory.lstat().st_mode):
+            raise ValueError(f'Invalid language directory: {directory}')
+        _check_reader_directory(directory, 'languages/', files, empty)
+    if empty:
+        _check_empty_catalog(root, files, names)
     return blobs

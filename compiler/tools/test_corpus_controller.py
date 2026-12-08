@@ -1877,6 +1877,26 @@ class ContentReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Invalid language directory'):
             self.check(data)
 
+    def test_built_intake_refuses_a_distinct_unlisted_reader_member(self):
+        row, root, _, cfg, items = self.acceptance_inputs()
+        attempt = self.top / 'attempt'
+        attempt.mkdir()
+        languages = root / 'languages'
+        languages.mkdir()
+        with mock.patch('build_wiktionaries.select_manifest_files', return_value=items):
+            accepted = controller.accept(cfg, row['edition'], attempt, {'status':'success'}, None)
+            rejected = self.top / 'rejected'
+            rejected.mkdir()
+            for member in (root / 'aliases.wikblb', languages / ('a' * 64 + '.wikblb.xz')):
+                with self.subTest(member=member.name):
+                    member.touch()
+                    self.assertFalse(controller.publication_present(accepted))
+                    with self.assertRaisesRegex(ValueError, 'Unlisted dictionary member'):
+                        controller.accept(cfg, row['edition'], rejected, {'status':'success'}, None)
+                    self.assertEqual(list(rejected.iterdir()), [])
+                    member.unlink()
+            self.assertTrue(controller.publication_present(accepted))
+
     def test_accept_records_the_actual_gzip_report_member(self):
         row, root, complete, cfg, items = self.acceptance_inputs()
         wiki = row['edition']
