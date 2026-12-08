@@ -67,9 +67,17 @@ function indexDigest(index) {
 }
 const inventoryBytes = await readFile(inventory);
 const [header, ...lines] = inventoryBytes.toString('utf8').trimEnd().split('\n');
-assert.equal(header, 'edition\tstatus\toutput_directory\tcomplete_sha256');
+const legacyHeader = 'edition\tstatus\toutput_directory\tcomplete_sha256';
+const hasSourceHashes = header === legacyHeader + '\tsource_inventory_sha256';
+assert.ok(hasSourceHashes || header === legacyHeader, 'Invalid edition inventory header');
 const selections = new Map(lines.map(line => { const row = line.split('\t'); return [row[0], row]; }));
 assert.equal(selections.size, lines.length, 'Duplicate edition selection');
+function selectedSourceHash(edition) {
+  if (!hasSourceHashes) return undefined;
+  const hash = selections.get(edition)?.[4];
+  assert.ok(typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash), `Missing source inventory digest for ${edition}`);
+  return hash;
+}
 // Native Reader counts distinct resolved destinations. Web coverage visits each stored body, including redirect envelopes.
 const readerTable = await readFile(path.join(path.dirname(inventory), 'local-edition-reader-checks.tsv'));
 const [readerHead, ...readerLines] = readerTable.toString('utf8').trimEnd().split('\n');
@@ -91,8 +99,9 @@ const selected = editions.map(id => {
 const scans = new Map();
 for (const [edition, status, relative, sha] of selected) {
   const root = path.resolve(repo, relative);
-  await verifyPublicationMetadata(root, edition, status, sha);
-  scans.set(edition, await nativeScan(readerRows.get(edition), sha, path.dirname(inventory)));
+  const sourceHash = selectedSourceHash(edition);
+  await verifyPublicationMetadata(root, edition, status, sha, sourceHash);
+  scans.set(edition, await nativeScan(readerRows.get(edition), sha, path.dirname(inventory), sourceHash));
 }
 
 // Optional reviews can cover an edition outside the whole-edition selection.
@@ -102,7 +111,7 @@ async function bindReview(edition, sha, names) {
   assert.ok(row && row[1] === 'built' && row[3] === sha, `Review edition selection differs: ${edition}`);
   if (!reviewPublications.has(edition)) {
     const root = path.resolve(repo, row[2]);
-    if (!scans.has(edition)) await verifyPublicationMetadata(root, edition, row[1], sha);
+    if (!scans.has(edition)) await verifyPublicationMetadata(root, edition, row[1], sha, selectedSourceHash(edition));
     const members = new Map(publicationMembers(await readPublicationManifest(root), edition, row[1], sha));
     reviewPublications.set(edition, {root, members, sha});
   }
@@ -612,7 +621,7 @@ try {
     const filename = path.join(out,'figure-witness.json'); await syncFile(filename); witnessDigest=await fileDigest(filename);
   }
   for (const [edition, {root, sha}] of reviewPublications)
-    await verifyPublicationMetadata(root, edition, 'built', sha);
+    await verifyPublicationMetadata(root, edition, 'built', sha, selectedSourceHash(edition));
   for (let editionIndex=saved?.editionIndex ?? 0; editionIndex < selected.length; ++editionIndex) {
     const [edition,selectedStatus,relative,completeHash]=selected[editionIndex];
     const previous=saved?.editionIndex===editionIndex ? saved : null;
@@ -780,7 +789,9 @@ try {
       }
     }
     if (process.exitCode === 75) break;
-    stat.verifiedMetadata = await verifyPublicationMetadata(root, edition, selectedStatus, completeHash);
+    const sourceHash = selectedSourceHash(edition);
+    stat.verifiedMetadata = await verifyPublicationMetadata(root, edition, selectedStatus, completeHash, sourceHash);
+    if (sourceHash !== undefined) stat.sourceInventorySha256 = sourceHash;
     Object.assign(stat, editionCoverage(stat, scans.get(edition), members));
     if (!(stat.fullLayoutAtBothWidths || stat.emptyCatalog) || stat.categories.missingHeading) ++incompleteEditions;
     stat.elapsedSeconds = priorSeconds+(performance.now()-started)/1000;

@@ -636,6 +636,17 @@ python3 compiler/tools/verify_presentation.py --root "$EDITION_DIR" --binary "$R
     --summary-json > "$AUDIT/native-summary.json"
 ```
 
+New discovery manifests record a `source_inventory_sha256` value for each
+edition. Resume checks this value against the selected dump files. To bind an
+audit to those same inputs, pass the edition's value to the native scanner
+with `--source-inventory-sha256`. For the Web audit, append a
+`source_inventory_sha256` column to the edition TSV and supply the value for
+each selected edition. Both checks compare the filenames, sizes, and SHA-1
+digests in the compiled publication with the discovery selection, including
+the edition and date. With this column, the Web audit compares native counts
+only when the native summary records the same source digest. The four-column
+TSV remains supported.
+
 In the Reader checks TSV, `scan_summary` gives the summary path relative to the
 TSV and `scan_summary_sha256` gives its SHA-256. The Web audit compares counts
 only when the native scan completed against the selected generation and every

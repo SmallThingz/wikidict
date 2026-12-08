@@ -27,12 +27,29 @@ function alternateRepresentation(name) {
   return null;
 }
 
-function publicationInventory(bytes, edition, status, sha) {
+function verifySourceInventory(manifest, expected) {
+  const rows = manifest.build_inputs?.files;
+  assert.ok(Array.isArray(rows) && rows.length, 'Publication has no source inventory');
+  const names = new Set();
+  for (const row of rows) {
+    assert.ok(Array.isArray(row) && row.length === 5 && row[0] === manifest.edition && row[1] === manifest.date &&
+      typeof row[2] === 'string' && /^[A-Za-z0-9_.-]+$/.test(row[2]) && !['.', '..'].includes(row[2]) &&
+      Number.isSafeInteger(row[3]) && row[3] > 0 && typeof row[4] === 'string' && /^[0-9a-f]{40}$/.test(row[4]) &&
+      !names.has(row[2]), 'Invalid publication source inventory row');
+    names.add(row[2]);
+  }
+  // The edition and date are constant. Unique ASCII filenames order these rows.
+  const ordered = [...rows].sort((a, b) => a[2] < b[2] ? -1 : a[2] > b[2] ? 1 : 0);
+  assert.equal(digest(JSON.stringify(ordered)), expected, 'Publication source inventory differs from discovery');
+}
+
+function publicationInventory(bytes, edition, status, sha, sourceHash) {
   assert.equal(digest(bytes), sha, `Published manifest changed for ${edition}`);
   const manifest = JSON.parse(bytes);
   assert.equal(manifest.edition, edition, 'Publication edition differs');
   assert.equal(manifest.status, status, 'Publication status differs');
   assert.ok(validPublicationDate(manifest.date), 'Invalid publication date');
+  if (sourceHash !== undefined) verifySourceInventory(manifest, sourceHash);
   const files = manifest.publication_files;
   assert.ok(files && typeof files === 'object' && !Array.isArray(files), 'Missing publication inventory');
   assert.ok(!Object.hasOwn(files, '.incomplete'), 'Unfinished publication');
@@ -153,10 +170,10 @@ export async function openPublicationIndex(root, name, expected) {
 
 // Older layout selections may inventory only blobs. Authenticate each declared
 // catalogue and coverage report alongside the independently checked payloads.
-export async function verifyPublicationMetadata(root, edition, status, sha) {
+export async function verifyPublicationMetadata(root, edition, status, sha, sourceHash) {
   await requireAbsent(path.join(root, '.incomplete'), 'Unfinished publication');
   const bytes = await readPublicationManifest(root);
-  const {files, members} = publicationInventory(bytes, edition, status, sha);
+  const {files, members} = publicationInventory(bytes, edition, status, sha, sourceHash);
   const names = await checkReaderDirectory(root, '', files, status);
   if (names.includes('languages')) {
     const directory = path.join(root, 'languages');
@@ -233,7 +250,7 @@ export async function verifyCreditedMembers(root, members, names, nextMember, ac
 
 // The inventory selects a generation. Only the Reader itself can attest which
 // generation it scanned. Older tables may contain a count without that evidence.
-export async function nativeScan(row, selectedSha, directory) {
+export async function nativeScan(row, selectedSha, directory, sourceHash) {
   if (!row) return {nativeComparison: 'no-reader-row'};
   if (row.sha !== selectedSha) return {nativeComparison: 'different-selection'};
   if (!row.summary || row.summary === '-') return {nativeComparison: 'no-scan-summary'};
@@ -245,6 +262,8 @@ export async function nativeScan(row, selectedSha, directory) {
     return {nativeComparison: 'incomplete-native-scan'};
   if (report.publication_manifest_sha256 !== selectedSha)
     return {nativeComparison: 'unbound-native-generation'};
+  if (sourceHash !== undefined && report.source_inventory_sha256 !== sourceHash)
+    return {nativeComparison: 'unbound-native-sources'};
   assert.ok(Number.isSafeInteger(report.records) && report.records >= 0, 'Invalid native destination count');
   assert.equal(row.count, String(report.records), 'Reader count differs from scan');
   return {nativeComparison: 'matched', nativeScanStatus: report.status, nativeDistinctDestinations: report.records};

@@ -1197,6 +1197,7 @@ def main():
     parser.add_argument('--root', type=Path, required=True)
     parser.add_argument('--report', type=Path, required=True, help='JSON report path. A .gz suffix writes gzip-compressed JSON.')
     parser.add_argument('--publication-sha256', help='Require this complete.json digest and verify all published members before scanning.')
+    parser.add_argument('--source-inventory-sha256', help='Match the discovery digest for this edition against the published build inputs.')
     parser.add_argument('--summary-json', action='store_true', help='Print counts and status as JSON after writing the full report.')
     parser.add_argument('--qt-layout-test', type=Path,
                         help='Send each distinct decoded destination to the opt-in MainWindow Qt Test layout probe')
@@ -1237,7 +1238,9 @@ def main():
         parser.error('--audit-export-session requires batch export')
     if args.publication_sha256 is not None and not re.fullmatch('[0-9a-f]{64}', args.publication_sha256):
         parser.error('--publication-sha256 requires a lowercase SHA-256 digest')
-    if args.checkpoint or args.discard_new_indexes or args.publication_sha256:
+    if args.source_inventory_sha256 is not None and not re.fullmatch('[0-9a-f]{64}', args.source_inventory_sha256):
+        parser.error('--source-inventory-sha256 requires a lowercase SHA-256 digest')
+    if args.checkpoint or args.discard_new_indexes or args.publication_sha256 or args.source_inventory_sha256:
         stage = args.root.resolve()
         checkpoint_path = args.checkpoint.resolve() if args.checkpoint else None
         report_path = args.report.resolve()
@@ -1256,13 +1259,14 @@ def run_audit(args, report_files):
     def query(*parts):
         return cli_query(args.binary, args.root, *parts)
 
+    bound_publication = bool(args.publication_sha256 or args.source_inventory_sha256)
     try:
         qt_test = getattr(args, 'qt_layout_test', None)
         browse_page = None
         exports = None
         checkpoint = None
         disposable = None
-        verify_publication = bool(args.checkpoint or args.publication_sha256)
+        verify_publication = bool(args.checkpoint or bound_publication)
         if verify_publication:
             require('.incomplete' not in os.listdir(args.root), 'Unfinished publication')
             require(not (args.root / 'languages').is_symlink(), 'Linked publication path: languages')
@@ -1279,8 +1283,10 @@ def run_audit(args, report_files):
                         'Selected publication manifest differs')
                 publication = json.loads(manifest_bytes)
                 del manifest_bytes
+                if args.source_inventory_sha256:
+                    edition_publication.verify_source_inventory(publication, args.source_inventory_sha256)
                 edition_publication.validate_publication_inventory(
-                    args.root, publication, require_count=bool(args.publication_sha256))
+                    args.root, publication, require_count=bound_publication)
                 require_reader_member_paths(publication['publication_files'])
             binary_before = dictionary_snapshot(args.binary)
             def unchanged():
@@ -1309,6 +1315,8 @@ def run_audit(args, report_files):
                                options=dict(batch_size=args.batch_size, reference_hints=args.audit_reference_hints,
                                             export_session=args.audit_export_session, alias_references=args.audit_alias_references,
                                             catalog_page_size=args.catalog_page_size))
+                if args.source_inventory_sha256:
+                    binding['options']['source_inventory_sha256'] = args.source_inventory_sha256
                 if args.audit_browse_session:
                     binding['options']['browse_session'] = True
                 if qt_test:
@@ -1410,15 +1418,17 @@ def run_audit(args, report_files):
             checkpoint.guard()
         if verify_publication:
             require('.incomplete' not in os.listdir(args.root), 'Unfinished publication')
-        if args.publication_sha256 and result['scan_complete']:
+        if bound_publication and result['scan_complete']:
             result['publication_manifest_sha256'] = manifest_digest
+            if args.source_inventory_sha256:
+                result['source_inventory_sha256'] = args.source_inventory_sha256
         if args.batch_size > 1:
             result['export_transport'] = dict(mode='guarded-native-json-lines', batch_size=args.batch_size,
                 timeout_seconds=60, immutable_source_guard=True, logical_commands=result['commands'])
     except (OSError, subprocess.SubprocessError, sqlite3.Error, ValueError, KeyError, TypeError) as error:
         result = dict(status='error', scan_complete=False, diagnostic_only=True,
                       semantic_acceptance=False, error=f'{type(error).__name__}: {error}')
-    write_report(args.report, result, require_regular=bool(args.checkpoint or args.discard_new_indexes or args.publication_sha256))
+    write_report(args.report, result, require_regular=bool(args.checkpoint or args.discard_new_indexes or bound_publication))
     cleanup_failed = False
     if disposable is not None and result.get('scan_complete') and result['status'] != 'error':
         try:
@@ -1433,7 +1443,7 @@ def run_audit(args, report_files):
             cleanup_failed = True
     if args.summary_json:
         summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'error', 'records', 'empty_language_records',
-                                          'main_title_counts', 'main_title_count_mismatch', 'publication_manifest_sha256') if k in result}
+                                          'main_title_counts', 'main_title_count_mismatch', 'publication_manifest_sha256', 'source_inventory_sha256') if k in result}
         if 'issues' in result:
             summary['review_fields'] = len(result['issues'])
         if 'source_definitions' in result:

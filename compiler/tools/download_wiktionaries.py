@@ -948,6 +948,12 @@ def download_all(files, root, connections):
     if result or failures:
         raise SystemExit(f"{len(failures)} downloads incomplete. Resume with the same --output and --resume.")
 
+def source_inventory_sha256(files):
+    # The URL is uniquely determined by wiki, date and name in validate_item.
+    rows = sorted((item['wiki'], item['date'], item['name'], item['size'], item['sha1']) for item in files)
+    return hashlib.sha256(json.dumps(rows, separators=(',', ':')).encode('ascii')).hexdigest()
+
+
 def select_manifest_files(manifest, requested=None):
     """Fail closed on incomplete discovery; explicit subsets may exclude failures."""
     if not isinstance(manifest, dict) or not isinstance(manifest.get('files'), list):
@@ -986,6 +992,16 @@ def select_manifest_files(manifest, requested=None):
         if key in seen:
             raise ValueError('Duplicate selected dump member: ' + '/'.join(key))
         seen.add(key)
+    if 'source_inventory_sha256' in manifest:
+        hashes = manifest['source_inventory_sha256']
+        if not isinstance(hashes, dict) or (requested is None and set(hashes) != wanted):
+            raise ValueError('Invalid saved source inventory')
+        groups = {wiki: [] for wiki in wanted}
+        for item in selected:
+            groups[item['wiki']].append(item)
+        for wiki, items in groups.items():
+            if hashes.get(wiki) != source_inventory_sha256(items):
+                raise ValueError(f'Saved source inventory differs for {wiki}')
     return selected
 
 
@@ -1060,8 +1076,9 @@ def main():
             download_all(selected_files, args.output, args.connections)
         return
 
-    requested = args.wikis or editions()
+    requested = list(dict.fromkeys(args.wikis)) if args.wikis else editions()
     files, registries, failures = [], [], []
+    source_hashes = {}
 
     def discover(wiki):
         selected = snapshot(wiki, JOBS[:1] if args.xml_only else JOBS)
@@ -1079,10 +1096,11 @@ def main():
             wiki = jobs[future]
             try:
                 selected, content_language, registry_text = future.result()
-                files.extend(selected)
                 registries.append(write_language_registry(
                     args.output, wiki, selected[0]["date"], registry_text, content_language,
                 ))
+                source_hashes[wiki] = source_inventory_sha256(selected)
+                files.extend(selected)
             except Exception as error:
                 failures.append(f"{wiki}: {error}")
             line = discovery_line(completed, len(jobs), wiki, args.output)
@@ -1097,7 +1115,8 @@ def main():
     registries.sort(key=lambda x: x["wiki"])
     manifest = args.output / "manifest.json"
     temp = manifest.with_suffix(".part")
-    temp.write_text(json.dumps(dict(requested_editions=sorted(set(requested)), files=files, language_registries=registries, failures=failures), indent=2) + "\n")
+    temp.write_text(json.dumps(dict(requested_editions=sorted(requested), files=files, language_registries=registries,
+                                    source_inventory_sha256=dict(sorted(source_hashes.items())), failures=failures), indent=2) + "\n")
     os.replace(temp, manifest)
     print(f"{len(files)} files, {sum(x['size'] for x in files):,} bytes; manifest: {manifest}", flush=True)
 
