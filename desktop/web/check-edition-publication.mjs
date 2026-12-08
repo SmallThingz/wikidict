@@ -50,20 +50,20 @@ export function publicationMembers(bytes, edition, status, sha) {
   return publicationInventory(bytes, edition, status, sha).members;
 }
 
-async function emptyDirectoryEntries(directory) {
+async function checkReaderDirectory(directory, prefix, files, status) {
   const names = await readdir(directory);
-  for (const name of names)
-    assert.ok(alternateRepresentation(name) === null, `Empty publication contains a dictionary member: ${path.join(directory, name)}`);
+  for (const name of names) {
+    const member = prefix + name;
+    const alternate = alternateRepresentation(member);
+    if (alternate === null || Object.hasOwn(files, member)) continue;
+    if (Object.hasOwn(files, alternate)) throw Error(`Unlisted dictionary representation: ${path.join(directory, name)}`);
+    if (status === 'empty') throw Error(`Empty publication contains a dictionary member: ${path.join(directory, name)}`);
+    throw Error(`Unlisted dictionary member: ${member}`);
+  }
   return names;
 }
 
-async function checkEmptyCatalog(root, files) {
-  const names = await emptyDirectoryEntries(root);
-  if (names.includes('languages')) {
-    const directory = path.join(root, 'languages');
-    assert.ok((await lstat(directory)).isDirectory(), `Invalid language directory: ${directory}`);
-    await emptyDirectoryEntries(directory);
-  }
+function checkEmptyCatalog(names, files) {
   if (!Object.hasOwn(files, 'languages.tsv')) {
     assert.ok(!names.includes('languages.tsv'), 'Empty publication has an unlisted language catalog');
     return;
@@ -80,14 +80,23 @@ export async function verifyPublicationMetadata(root, edition, status, sha) {
   await requireAbsent(path.join(root, '.incomplete'), 'Unfinished publication');
   const bytes = await readFile(path.join(root, 'complete.json'));
   const {files, members} = publicationInventory(bytes, edition, status, sha);
-  if (status === 'empty') await checkEmptyCatalog(root, files);
+  const names = await checkReaderDirectory(root, '', files, status);
+  if (names.includes('languages')) {
+    const directory = path.join(root, 'languages');
+    assert.ok((await lstat(directory)).isDirectory(), `Invalid language directory: ${directory}`);
+    await checkReaderDirectory(directory, 'languages/', files, status);
+  }
+  if (status === 'empty') checkEmptyCatalog(names, files);
   const declared = ['languages.tsv', 'page-coverage.json', 'namespace-coverage.json'].filter(name => Object.hasOwn(files, name));
   for (const name of declared) {
     const filename = path.join(root, name);
     await verifyPublishedFile(filename, files[name], 'Publication metadata differs', constants.O_NOFOLLOW);
   }
-  for (const [name] of members)
-    await requireAbsent(path.join(root, alternateRepresentation(name)), 'Unlisted dictionary representation');
+  for (const [name] of members) {
+    const parent = path.posix.dirname(name);
+    if (parent !== '.' && parent !== 'languages')
+      await requireAbsent(path.join(root, alternateRepresentation(name)), 'Unlisted dictionary representation');
+  }
   await requireAbsent(path.join(root, '.incomplete'), 'Unfinished publication');
   return declared;
 }

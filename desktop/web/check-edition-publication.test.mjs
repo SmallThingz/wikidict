@@ -366,3 +366,23 @@ test('Web resume withholds empty edition credit for a retained dictionary member
   assert.deepEqual(await readdir(out), ['editions.jsonl']);
   assert.equal(await readFile(journal, 'utf8'), 'retained\n');
 });
+
+test('built Web selection rejects a distinct dictionary omitted from Reader directories', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'edition-built-members-'));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  const languages = path.join(root, 'languages');
+  await mkdir(languages);
+  const name = 'aliases.wikblb.xz';
+  const bytes = JSON.stringify({...manifest, publication_files:{[name]: files[name]}});
+  await writeFile(path.join(root, 'complete.json'), bytes);
+  await writeFile(path.join(root, name), 'one');
+  const verify = () => verifyPublicationMetadata(root, edition, 'built', sha(bytes));
+  assert.deepEqual(await verify(), []);
+  for (const extra of ['thesaurus.wikblb.xz', 'languages/' + '9'.repeat(64) + '.wikblb']) {
+    const member = path.join(root, extra);
+    await writeFile(member, 'two');
+    await assert.rejects(verify, error => error.message.includes('Unlisted dictionary member: ' + extra));
+    await rm(member);
+  }
+  assert.deepEqual(await verify(), []);
+});
