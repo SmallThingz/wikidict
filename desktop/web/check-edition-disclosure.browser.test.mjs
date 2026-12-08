@@ -821,3 +821,107 @@ test('every Afrikaans redirect in the retained sidecar renders its literal desti
   assert.equal(additionalLinks,17);
   t.diagnostic('88 redirects and 17 additional authored links checked in the Chromium accessibility tree and activated with Enter');
 });
+
+test('retained Manx language members expose source definitions and the Vietnamese etymology setting', async t => {
+  const root = fileURLToPath(new URL('../../renderer/src/frontend/testdata/manx-plain-links/',import.meta.url));
+  const data = new URL('../../compiler/tools/testdata/',import.meta.url);
+  const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+  async function sourceCases(folder, digest) {
+    const bytes = await readFile(new URL(folder + '/cases.json',data));
+    assert.equal(sha(bytes),digest);
+    return JSON.parse(bytes);
+  }
+  const welsh = await sourceCases('gv-welsh-linked-nouns','6e45a657108c101c1f48e276bc4917ca9a68b48b781ef570a15e5ffe6865f83a');
+  // These multilingual source cases carry separate golden payload hashes for each heading.
+  const regional = [
+    ...await sourceCases('gv-regional-plurals','9b66f30cdd0496be3b30097ae32976e9ae9928d3554513ef53b3fcc56cbbdb27'),
+    ...await sourceCases('gv-regional-proper-nouns','9bf3922b07e09ecc6460eb7fc858ba15c389cefc44c453dd1b25ef3af2d90b2e'),
+    ...await sourceCases('gv-terminal-verbs','493320eb756c760b28f2456193e21187b352f5b0c3835662f8288bd53b25d4b7'),
+  ];
+  for (const record of regional) {
+    const owner = record.records.find(r=>r.key === 'Welsh');
+    if (!owner) continue;
+    const sections = record.raw.split(/(?=^\{\{=[^=}]+?=\}\}$)/mu);
+    const selected = sections.filter(section=>section.startsWith('{{=cy=}}\n'));
+    assert.equal(selected.length,1,record.title);
+    welsh.push({title:record.title,raw:selected[0],baseline:owner.baseline});
+  }
+  const vietnamese = await sourceCases('gv-vietnamese-nouns','4180a4d9dbb0b257c2cd8717c6cf8efcdb3d56df9c6c2a520fd7a92772245e45');
+  const etymologies = await sourceCases('gv-vietnamese-etymology','860a28ea82f07a3fa32b0cce47cd638fa7eb61f00965c49fd343e552dd976a9d');
+  const sun = etymologies.find(row=>row.title === 'mặt trời');
+  const dated = await readFile(new URL('gv-regional-proper-nouns/dated-page-index.tsv',data));
+  assert.equal(sha(dated),'fe90eb7d04e2d2f2f0caaead9c595ccf5e56eb74915ba43de3dfd2d6a6d4a540');
+  const lexicalTitles = new Set(dated.toString('utf8').trimEnd().split('\n').map(line=>line.split('\t'))
+    .filter(row=>row[9] === '0' && row[10] === '1' && !row[3]).map(row=>row[2]));
+  const page = await readerPage(t);
+  async function mount(entry, settings = {}) {
+    await page.evaluate(async ({entry,settings})=>{
+      const {renderEntry} = await import('/renderer.js');
+      document.querySelector('main').replaceChildren(renderEntry(entry,()=>{},settings));
+    },{entry,settings});
+  }
+  for (const [heading,file,size,hash,count,cases] of [
+    ['Welsh','welsh.wikblb.xz',2984,'2d3da53de557484de90d1ac65ee99b1de4c563be8e69d5483111d5fbdc937cae',64,welsh],
+    ['Vietnamese','vietnamese.wikblb',3114,'dfd5ab1337218111936d98bd38a737be2635374fe66c964940a322d6e4995446',10,[...vietnamese,sun]],
+  ]) {
+    const {source,index} = await openPublicationIndex(root,file,{size,sha256:hash});
+    assert.equal(index.metadata.language,heading);
+    assert.equal(index.rows.length,count);
+    const member = {...index,source,id:heading,name:'gvwiktionary-20261001-'+sha(heading)+'.wikblb'};
+    const views = collections([member]);
+    const sources = new Map(cases.map(row=>[row.title,row]));
+    let checked = 0;
+    for (const row of index.rows) {
+      assert.ok(lexicalTitles.has(row.title),row.title);
+      const ref = sources.get(row.title);
+      const hit = exact(views,{context:heading,title:row.title});
+      const entry = await readEntry([member],hit,async(owner,r)=>{
+        const bytes = await owner.source.read(r.offset,r.length);
+        if (ref?.baseline) assert.equal(sha(bytes),ref.baseline,row.title);
+        else if (ref) assert.deepEqual(Buffer.from(bytes),Buffer.from(ref.frame ?? ref.original_hex ?? ref.withheld_hex,'hex'),row.title);
+        return bytes;
+      });
+      await mount(entry);
+      assert.equal(await page.locator('h1').textContent(),row.title);
+      const definitions = page.locator('.definition > .body');
+      assert.ok(await definitions.count(),row.title);
+      if (!ref) continue;
+      const authored = ref.raw.split('\n').filter(line=>line.startsWith('# ')).map(line=>line.slice(2));
+      assert.ok(authored.length,row.title);
+      assert.deepEqual(await definitions.allTextContents(),
+        authored.map(line=>line.replace(/\[\[([^\]|]+)\]\]/gu,'$1').replaceAll("''",'')),row.title);
+      for (let i=0; i<authored.length; ++i) {
+        const targets = Array.from(authored[i].matchAll(/\[\[([^\]|]+)\]\]/gu), match=>match[1]);
+        assert.deepEqual(await definitions.nth(i).locator('a').evaluateAll(links=>links.map(a=>decodeURIComponent(a.hash.slice(1)))),targets);
+      }
+      ++checked;
+      if (ref !== sun) continue;
+      // The retained member predates the compiler's organization fix. Both
+      // wires preserve the same sections; only the later one identifies the etymology.
+      const expected = decode(Buffer.from(sun.expected_hex,'hex'),{...index.metadata,title:row.title});
+      assert.deepEqual(expected.sections,entry.sections);
+      assert.deepEqual(entry.organization.lexemes,[]);
+      assert.deepEqual(expected.organization.lexemes.map(x=>[x.section,x.etymology]),[[2,1]]);
+      for (const [article,open] of [[entry,true],[expected,false]]) {
+        await mount(article,{collapseEtymology:true,collapseOtherSections:false});
+        const summary = page.locator('summary').filter({hasText:'Bun-Ocklaght'});
+        assert.equal(await summary.count(),1);
+        assert.equal(await summary.evaluate(s=>s.parentElement.open),open);
+        assert.ok(await page.getByRole('link',{name:'grian',exact:true}).isVisible());
+        if (!open) {
+          await summary.focus();
+          await page.keyboard.press('Enter');
+        }
+        for (const name of ['mặt','trời']) assert.ok(await page.getByRole('link',{name,exact:true}).isVisible());
+      }
+    }
+    const missing = cases.filter(ref=>!exact(views,{context:heading,title:ref.title})).map(ref=>ref.title).sort();
+    // The hash-pinned historical Welsh member covers only part of the compiler's
+    // recorded Welsh cases. Preserve that gap when reporting source coverage.
+    assert.deepEqual(missing,heading === 'Welsh' ? ['blodyn','ceffyl','dŵr','llwynog','llaeth','teisen'].sort() : []);
+    assert.ok(missing.every(title=>lexicalTitles.has(title)));
+    assert.equal(checked + missing.length,cases.length);
+    if (missing.length) t.diagnostic('Source-expected Welsh records absent from the retained member: ' + missing.join(', '));
+    t.diagnostic(heading + ': ' + count + ' dated titles rendered; ' + checked + ' retained payloads and authored definitions compared');
+  }
+});
