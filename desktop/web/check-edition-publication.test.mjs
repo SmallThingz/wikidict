@@ -122,6 +122,29 @@ test('Web intake compares the published inputs with the independent Manx discove
   }
 });
 
+test('a source-bound Web edition needs a current XML input even if every companion table is sealed', async t => {
+  const archive = new URL('../../compiler/tools/testdata/gv-current-figure/dumpstatus.json.gz',import.meta.url);
+  const {jobs}=JSON.parse(gunzipSync(await readFile(archive)));
+  const wiki='gvwiktionary',date='20261001';
+  const rows=role=>Object.entries(jobs[role].files).map(([name,file])=>[wiki,date,name,file.size,file.sha1]);
+  const xml=rows('metacurrentdump'), tables=['pagetable','categorytable','redirecttable'].flatMap(rows);
+  const root=await mkdtemp(path.join(tmpdir(),'edition-page-role-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  async function select(files) {
+    const raw=JSON.stringify({edition:wiki,date,status:'empty',blobs:0,publication_files:{},build_inputs:{files}});
+    await writeFile(path.join(root,'complete.json'),raw);
+    return verifyPublicationMetadata(root,wiki,'empty',sha(raw),sha(JSON.stringify([...files].sort((a,b)=>a[2]<b[2]?-1:1))));
+  }
+  assert.deepEqual(await select(xml),[]);
+  assert.deepEqual(await select([...tables,...xml]),[]);
+  for(const legacy of ['selected.xml','dump.xml.bz2']){
+    const direct=[...xml[0]]; direct[2]=legacy;
+    assert.deepEqual(await select([...tables,direct]),[]);
+  }
+  const articles=[...xml[0]]; articles[2]=articles[2].replace('pages-meta-current','pages-articles');
+  for(const files of [tables,[articles,...tables]]) await assert.rejects(select(files),/no current XML/);
+});
+
 test('native comparison requires the source selection requested by the Web auditor', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'edition-source-scan-'));
   t.after(() => rm(dir, {recursive:true, force:true}));
