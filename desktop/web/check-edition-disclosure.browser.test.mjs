@@ -1103,3 +1103,42 @@ test('Russian archaic kana retains both source tables and Japanese fragment link
   }
   assert.equal(await chart.getByRole('link').count(),91);
 });
+
+test('Thai image exposes the recorded Lua failures in the sections that own them', async t => {
+  const url = new URL('../../compiler/src/encoder/testdata/th-image-pos/reader.json',import.meta.url);
+  const bytes = await readFile(url);
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),'a0159bf47e6af6d973323db1eecefca4595383ffa78eadd99d8056dcefda0afa');
+  const result = JSON.parse(bytes);
+  assert.deepEqual([result.query,result.language,result.entries[0].language_code],['image','อังกฤษ','en']);
+  const page = await readerPage(t);
+  // This earlier Reader export contains the failures. Seeing them remains a
+  // diagnostic result even when the browser presents every definition.
+  for (const width of [1000,640]) {
+    await page.setViewportSize({width,height:780});
+    const seen = await page.evaluate(async reply=>{
+      const {validate} = await import('/validate.js');
+      const {renderEntry} = await import('/renderer.js');
+      const {entryTextProblems,expandArticleForInspection} = await import('/check-edition-text.js');
+      const entry = validate(reply).entries[0];
+      const article = renderEntry(entry,()=>{}, {collapseOtherSections:true,allowImages:false,allowAudio:false});
+      const main = document.querySelector('main');
+      main.replaceChildren(article);
+      const alternate = expandArticleForInspection(main);
+      const problems = entryTextProblems(entry,main.innerText,main.querySelectorAll('p,td').length,alternate);
+      const sections = [...main.querySelectorAll('details')].map(section=>{
+        const text = section.innerText;
+        return {heading:section.querySelector('summary').innerText,definitions:section.querySelectorAll('.definition').length,
+          errors:(text.match(/Lua error in /gu) ?? []).length,
+          entities:[...text.matchAll(/Wikibase entity snapshot missing entity=(Q\d+)/gu)].map(match=>match[1]),
+          parameters:[...text.matchAll(/Parameter "([^"]+)" is not used by this template\./gu)].map(match=>match[1])};
+      });
+      return {count:problems.visibleCompilerDiagnosticCandidates,affected:sections.filter(section=>section.errors)};
+    },result);
+    assert.equal(seen.count,10);
+    assert.deepEqual(seen.affected,[
+      {heading:'รากศัพท์',definitions:0,errors:4,entities:['Q36395','Q35222','Q397','Q37178'],parameters:[]},
+      {heading:'คำนาม',definitions:9,errors:1,entities:[],parameters:['format']},
+      {heading:'คำกริยา',definitions:4,errors:5,entities:[],parameters:Array(5).fill('url')}
+    ]);
+  }
+});
