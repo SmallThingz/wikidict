@@ -199,6 +199,33 @@ class CorpusPublicationTest(unittest.TestCase):
                         self.assertEqual(status['selected_namespace_input']['date'],'20261001')
                 self.assertFalse(args.output.exists())
 
+    def test_dated_dump_and_resolved_name_cannot_cross_the_expander_generation(self):
+        registry=Path(__file__).with_name('testdata')/'it-per/namespace-registry.tsv'
+        # A name is a negative identity check, not a checksum or a whole edition.
+        good='itwiktionary-20261001-pages-meta-current.xml'
+        for supplied,physical,accept in (
+                (good,good,True),('raw.xml',good,True),('raw.xml','dump.data',True),
+                ('gvwiktionary-20261001-pages-meta-current.xml','dump.data',False),
+                ('raw.xml','itwiktionary-20260901-pages-meta-current.xml.bz2',False),
+                (good,'gvwiktionary-20261001-pages-meta-current.xml',False)):
+            with self.subTest(supplied=supplied,physical=physical), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp)
+                (root/'namespace-registry.tsv').symlink_to(registry)
+                (root/'page-index.tsv').write_bytes(b'0\t1\tt\t\t9\t8\tT\tu\twikitext\t0\t1\t0\n')
+                (root/physical).write_bytes(b't')
+                if physical!=supplied: (root/supplied).symlink_to(root/physical)
+                args=argparse.Namespace(builder='writer',verifier='verifier',expander_root=root,
+                                        dump=root/supplied,output=root/'edition',report=root/'report',workers=1)
+                class ReachedWriter(Exception): pass
+                with patch('validate_corpus.subprocess.run',side_effect=ReachedWriter()) as run:
+                    if accept:
+                        with self.assertRaises(ReachedWriter): validate(args)
+                        run.assert_called_once()
+                    else:
+                        with self.assertRaisesRegex(ValueError,'Dump filename differs'): validate(args)
+                        run.assert_not_called()
+                self.assertFalse(args.output.exists())
+
     def test_whole_corpus_uses_the_expanders_selected_namespace_authority(self):
         # Controlled index/writer/verifier, real dated registry. The Rymy row
         # is supplemental according to that registry, NOT a guessed rhymes
