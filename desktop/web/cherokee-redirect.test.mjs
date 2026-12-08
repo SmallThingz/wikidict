@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {buildIndex} from './blob.js';
 import {openSource} from './xz.js';
-import {collections, exact, readEntry} from './library.js';
+import {collections, exact, readEntry, search} from './library.js';
 
 const fixtures = [
   ['unclassified', '1372a3810da5224a8d1007de41ff5f9bc16030f824f09ed65e954e00a1ade1a6', 'ce11146ae96dc59d247d4dbd36b9162eba77d40eb6bba52e936072f75ee3911a'],
@@ -85,4 +85,24 @@ test('the same Cherokee source redirect keeps its destination across resolved an
     observed.push([entry.kind,entry.title,entry.navigation_context,followed]);
   }
   assert.deepEqual(observed,[['alias','Abandon','unclassified',false],['language','abandon','english',true]]);
+});
+
+test('the exact Cherokee headword wins a capped search before a different-case redirect', async () => {
+  const all=await dictionaries();
+  for(const order of [all,[all[1],all[2],all[0]]]) {
+    const views=collections(order);
+    const lower=search(views,'abandon',1), upper=search(views,'Abandon',1);
+    assert.deepEqual(lower.map(h=>[h.title,h.dictionary,h.context,h.raw_key]),[['abandon','english','english','abandon']]);
+    assert.equal(upper.length,1);
+    assert.deepEqual([upper[0].title,upper[0].dictionary,upper[0].raw_key],['Abandon','aliases','1\tAbandon']);
+    assert.equal((await read(order,lower[0])).title,'abandon');
+    const variants=search(views,'abandon').filter(h=>h.title.toLowerCase()==='abandon');
+    assert.deepEqual(variants.map(h=>h.title),['abandon','Abandon','Abandon']);
+    assert.deepEqual(search(views,'abandon',2),variants.slice(0,2));
+    assert.deepEqual(search(views,'Abandon').slice(0,3).map(h=>h.title),['Abandon','Abandon','abandon']);
+    // When neither source spells the query exactly, keep the existing view/index ordering.
+    const folded=views.flatMap(v=>v.hits.filter(h=>h.normalized==='abandon'));
+    assert.deepEqual(search(views,'ABANDON',3).map(h=>[h.context,h.raw_key]),folded.map(h=>[h.context,h.raw_key]));
+    assert.deepEqual(search(views,'abandon',0),[]);
+  }
 });

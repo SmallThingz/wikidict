@@ -99,7 +99,7 @@ export function collections(dictionaries) {
   return views;
 }
 export function search(views,query,limit=80) {
-  const q = query.toLowerCase(), result = [], prefixes = [];
+  const q = query.toLowerCase(), result = [], peers = [], prefixes = [];
   if (limit <= 0) return result;
   for (const {hits} of views) {
     let lo = 0, hi = hits.length;
@@ -108,14 +108,21 @@ export function search(views,query,limit=80) {
       if (hits[mid].normalized < q) lo = mid + 1;
       else hi = mid;
     }
-    // A prefix in an earlier dictionary must not consume the last slot
-    // before an exact headword in another installed dictionary is visited.
+    // A folded peer (including a redirect) may belong to a different page.
+    // Reserve the first slots for literal spellings even in later collections.
     while (lo < hits.length && hits[lo].normalized === q) {
-      const {normalized, ...hit} = hits[lo++];
-      result.push(hit);
-      if (result.length >= limit) return result;
+      const candidate = hits[lo++];
+      if (candidate.title === query) {
+        const {normalized, ...hit} = candidate;
+        result.push(hit);
+        if (result.length >= limit) return result;
+      } else if (peers.length + result.length < limit) peers.push(candidate);
     }
     if (lo < hits.length && hits[lo].normalized.startsWith(q)) prefixes.push({hits, start: lo});
+  }
+  for (const {normalized, ...hit} of peers) {
+    result.push(hit);
+    if (result.length >= limit) return result;
   }
   for (const {hits, start} of prefixes) {
     for (let i = start; i < hits.length && hits[i].normalized.startsWith(q); ++i) {
