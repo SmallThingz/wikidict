@@ -571,6 +571,9 @@ class SourceDefinitions:
         namespace = root.tag.rpartition('}')[0]
         prefix = namespace + '}' if namespace else ''
         rev_tag, model_tag, format_tag, text_tag = (prefix + name for name in ('revision', 'model', 'format', 'text'))
+        complete_export = (root.tag == '{http://www.mediawiki.org/xml/export-0.11/}mediawiki'
+                           and root.get('version') == '0.11')
+        content_tag = prefix + 'content'
         insert = 'INSERT INTO sense (title,owner,code,line,list_path,text,links,emphasis,page,revision) VALUES (?,?,?,?,?,?,?,?,?,?)'
         rows = []
         characters = 0
@@ -613,8 +616,19 @@ class SourceDefinitions:
                 # claiming external bytes cannot witness a fallback or DAL1.
                 stored = not withheld and (bool(text.text) or size in (None, '0'))
                 models, formats = rev.findall(model_tag), rev.findall(format_tag)
-                if (len(models) == len(formats) == 1 and models[0].text == 'wikitext'
-                        and formats[0].text == 'text/x-wiki' and (withheld or text.text or size == '0')):
+                standard = (len(models) == len(formats) == 1 and models[0].text == 'wikitext'
+                            and formats[0].text == 'text/x-wiki')
+                if (complete_export and standard and stored and size is not None
+                        and text.get('{http://www.w3.org/XML/1998/namespace}space') == 'preserve'
+                        and rev.find(content_tag) is None):
+                    # Same size authority as the producer's export-0.11 proof.
+                    # Compare the parsed main text, not XML escaping or code points.
+                    value = text.text or ''
+                    length = len(value) if value.isascii() else len(value.encode('utf-8'))
+                    if size != str(length):
+                        title = fields['title'].text if 'title' in fields else None
+                        raise ValueError(f'Stored revision size differs in selected XML: {title!r}')
+                if standard and (withheld or text.text or size == '0'):
                     slot = 1 if withheld else 0
                     pair = self.source_availability.get(ns)
                     if pair is None:
