@@ -113,7 +113,7 @@ for (const [edition, status, relative, sha] of selected) {
   const root = path.resolve(repo, relative);
   const sourceHash = selectedSourceHash(edition);
   const evidence = await verifyPublicationEvidence(root, edition, status, sha, sourceHash,
-    {includePageCounts:sourceHash !== undefined, includeExcludedTitles:true, memberStamps:memberStamps.get(edition)});
+    {includePageCounts:true, includeExcludedTitles:true, memberStamps:memberStamps.get(edition)});
   if (evidence.excludedTitles) exclusions.set(edition,evidence.excludedTitles);
   scans.set(edition, await nativeScan(readerRows.get(edition), sha, path.dirname(inventory), sourceHash,
     evidence.namespaceCoverageTotals, evidence.pageCounts));

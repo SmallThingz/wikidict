@@ -28,6 +28,8 @@ import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 
+from page_index_audit import page_fields
+
 DEFAULT_TITLES = ['cat', 'water', 'run', 'école', 'كتاب', '日本', '兇', 'აღმოაჩენს']
 # name, source, independent of live templates/modules, intentional error
 PROBES = [
@@ -83,23 +85,6 @@ def _changed_inputs(paths, before):
             pass  # A missing or now-inaccessible input cannot attest this comparison.
         changed.append(name)
     return changed
-
-
-def index_uint(raw, bits, ordinal):
-    # Native page coordinates and identities are unsigned. Do not let an
-    # unsampled or non-main row escape validation when building the census.
-    if not raw.isdigit():
-        if not re.fullmatch(rb'\+?[0-9]+(?:_[0-9]+)*', raw):
-            raise ValueError(f'Invalid unsigned index field at ordinal {ordinal}')
-        raw = raw.removeprefix(b'+').replace(b'_', b'')
-    if len(raw) > (10 if bits == 32 else 20):
-        raw = raw.lstrip(b'0') or b'0'
-        if len(raw) > (10 if bits == 32 else 20):
-            raise ValueError(f'Index field out of range at ordinal {ordinal}')
-    n = int(raw)
-    if n.bit_length() > bits:
-        raise ValueError(f'Index field out of range at ordinal {ordinal}')
-    return n
 
 
 def row(fields, ordinal, index_offset, title, offset, length, page_id, revision, namespace):
@@ -158,30 +143,7 @@ def select_pages(index, count, seed, titles, *, digest=None, pending_modules=Non
             if not line.strip():
                 continue
             fields = line.rstrip(b'\n').split(b'\t')
-            if len(fields) not in (12, 14):
-                raise ValueError(f'Invalid index at ordinal {ordinal}')
-            offset = index_uint(fields[0], 64, ordinal)
-            length = index_uint(fields[1], 64, ordinal)
-            # The index is already being streamed. Check every extent against
-            # the bound raw dump, even when neither engine will read that row.
-            if dump_size is not None and (offset > dump_size or length > dump_size - offset):
-                raise ValueError(f'Raw source extent outside dump at ordinal {ordinal}')
-            page_id = index_uint(fields[4], 64, ordinal)
-            revision = index_uint(fields[5], 64, ordinal)
-            namespace = index_uint(fields[9], 32, ordinal)
-            if len(fields) == 14:
-                proof, size = fields[12:]
-                if (proof != b'mw-export-0.11-single-main-wikitext-v1'
-                        or fields[8] != b'wikitext' or fields[10] != b'1'
-                        or len(size) > 20 or not size.isdigit()
-                        or (len(size) > 1 and size.startswith(b'0')) or int(size) >= 1 << 64
-                        or (size != b'0' and length == 0)):
-                    raise ValueError(f'Invalid revision size proof at ordinal {ordinal}')
-            # These fields are mandatory even on unsampled rows. Filtering
-            # first can silently remove a damaged entry from the population.
-            if (not fields[2] or not fields[6] or not fields[8]
-                    or fields[10] not in (b'0', b'1') or fields[11] not in (b'0', b'1')):
-                raise ValueError(f'Invalid page metadata at ordinal {ordinal}')
+            offset, length, page_id, revision, namespace = page_fields(fields, ordinal, dump_size)
             decoded_title = fields[2].decode()  # page-index titles are literal UTF-8, not escaped TSV
             if pending_modules is not None and namespace == 828 and fields[8] == b'Scribunto' and fields[10] == b'1':
                 match_indexed_module(pending_modules, page_id, revision, decoded_title)

@@ -1451,7 +1451,7 @@ test('whole-page and namespace claims agree with the independent Manx index even
       manifest.publication_files[name] = {size:bytes.length,sha256:sha(bytes)};
     }
     await put('page-coverage.json',{version:1,start_page:0,requested_limit:null,index_byte_offset:0,pages_seen:input_pages,
-      expected_input_pages:input_pages,page_index_identity:{device_major:0,device_minor:1,inode:1,size:123,mtime_ns:2}});
+      expected_input_pages:input_pages,page_index_sha256:sha(dated),page_index_identity:{device_major:0,device_minor:1,inode:1,size:dated.length,mtime_ns:2}});
     if (namespaces) {
       const rows = [...values].map(([id,n])=>({id,name:id ? String(id) : '',kind:id ? null : 'language',
         input_rows:n,compile_only_rows:id ? n : 0,source_unavailable_rows:id ? 0 : unavailable,
@@ -1475,15 +1475,29 @@ test('whole-page and namespace claims agree with the independent Manx index even
   const evidence = await compare(counts);
   assert.deepEqual(evidence.sourcePageCoverage,checked);
   const selected = sha(await readFile(path.join(root,'complete.json')));
-  async function compareXml(namespace_rows, options = {}) {
+  async function compareXml(namespace_rows, options = {}, producer, inputPin = pin) {
     const report = {records:0,publication_manifest_sha256:selected,source_inventory_sha256:pin,status:'passed',
-      scan_complete:true,source_xml_page_coverage:{input_pages:1560,namespaces_checked:true,namespace_rows,...options}};
+      scan_complete:true,producer_page_index:producer,source_xml_page_coverage:{input_pages:1560,namespaces_checked:true,namespace_rows,...options}};
     const body = JSON.stringify(report);
     await writeFile(path.join(root,'reader-summary.json'),body);
     return nativeScan({sha:selected,count:'0',summary:'reader-summary.json',summarySha:sha(body)},
-      selected,root,pin,evidence.namespaceCoverageTotals,evidence.pageCounts);
+      selected,root,inputPin,evidence.namespaceCoverageTotals,evidence.pageCounts);
   }
   const rows = Object.fromEntries(counts);
+  const producer = {input_pages:1560,page_index_sha256:sha(dated),namespaces_checked:true,namespace_rows:rows,
+    redirect_rows:redirectRows,rows_without_source:{}};
+  const result = await compareXml(rows,{redirect_rows:redirectRows},producer);
+  assert.equal(result.nativeProducerPageComparison,'matched-by-namespace');
+  assert.equal(result.nativeProducerIndexSha256,sha(dated));
+  assert.equal((await compareXml(rows)).nativeProducerIndexSha256,undefined);
+  for (const change of [{page_index_sha256:sha('different')},{input_pages:1559},{namespaces_checked:false}])
+    await assert.rejects(compareXml(rows,{}, {...producer,...change}), /Native producer page index differs/);
+  await assert.rejects(compareXml(rows,{}, {...producer,rows_without_source:{0:1}}), /source availability differs/);
+  await assert.rejects(compareXml(rows,{}, {...producer,rows_without_source:{999:1}}), /Invalid producer index subset/);
+  await assert.rejects(compareXml(rows,{}, {...producer,redirect_rows:{...redirectRows,2:28}}), /differs from reviewed source index/);
+  await assert.rejects(compareXml(rows,{redirect_rows:{...redirectRows,2:28}},producer), /Producer redirect census differs from selected XML/);
+  const stale = await compareXml(rows,{},producer,sha('another discovery'));
+  assert.equal(stale.nativeProducerPageComparison,undefined);
   const exact = {'0/language':[4,4]};
   assert.deepEqual(evidence.reviewedSourceRedirectBounds,exact);
   assert.deepEqual((await compareXml(rows,{redirect_rows:redirectRows})).nativeXmlRedirectBounds,exact);

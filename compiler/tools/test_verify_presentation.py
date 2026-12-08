@@ -157,6 +157,76 @@ class PublicationSourceInventoryTests(unittest.TestCase):
 
 
 class PublicationPageCoverageTests(unittest.TestCase):
+    def test_census_of_retained_producer_indexes_without_an_edition_claim(self):
+        from page_index_audit import producer_census
+        data = Path(__file__).with_name('testdata')
+        hsb = data/'hsb-figure242/page-index.tsv'
+        gv = data/'gv-regional-proper-nouns/dated-page-index.tsv'
+        # These are pins for the physical retained artifacts, not complete.json for a publication.
+        for index, sha, total, main, redirects in [
+            (hsb,'bd4d46438ae01d1d97392d0b4026f66b0a735bca2f5fbdaed3720c87ad9ab0ce',7016,4252,10),
+            (gv,'fe90eb7d04e2d2f2f0caaead9c595ccf5e56eb74915ba43de3dfd2d6a6d4a540',1560,613,4)]:
+            observed = producer_census(index,dict(page_index_sha256=sha, pages_seen=total, page_index_identity={'size':index.stat().st_size}))
+            self.assertEqual((sum(observed['namespace_rows'].values()),len(observed['namespace_rows']),
+                              observed['namespace_rows']['0'], observed['redirect_rows']['0'], observed['rows_without_source']),
+                             (total,14,main,redirects,{}))
+
+    def test_retained_producer_index_reconciles_with_sealed_generation_and_xml_before_browsing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            root, index, output = base/'edition', base/'original-index.tsv', base/'summary.json'
+            root.mkdir()
+            (root/'languages.tsv').write_bytes(b'heading\n')
+            wiki,date = 'testwiktionary','20261001'
+            xml = base/f'{wiki}-{date}-pages-meta-current.xml.bz2'
+            template = b'0\t4\tTemplate:A\t\t2\t7\tdate\tuser\twikitext\t10\t1\t0'
+            observed = b'# dict-page-index-v2\tmultistream-bz2\n0\t'+template+b'\n'
+            index.write_bytes(observed)
+            counts = dict(input_rows=1,compile_only_rows=1,source_unavailable_rows=0,dispatched_rows=0,
+                          expanded_pages=0,fallback_pages=0,duplicate_rows=0,alias_pages=0)
+            def check(problem=None, *, index_digest=True, ns=10, xml_ns=10, target='', body=observed):
+                xml.write_bytes(bz2.compress(f'<mediawiki><page><title>Template:A</title><ns>{xml_ns}</ns><id>2</id>{target}<revision><id>7</id><text>body</text></revision></page></mediawiki>'.encode()))
+                page = dict(version=1,start_page=0,requested_limit=None,index_byte_offset=0,pages_seen=1,
+                    expected_input_pages=1,page_index_identity=dict(size=len(body),device_major=0,device_minor=1,inode=1,mtime_ns=1))
+                if index_digest:
+                    page['page_index_sha256'] = hashlib.sha256(body).hexdigest()
+                (root/'page-coverage.json').write_text(json.dumps(page))
+                (root/'namespace-coverage.json').write_text(json.dumps(dict(version=1,namespaces=[
+                    dict(counts,id=ns,name='Template',kind=None)])))
+                files = {f.name:dict(size=f.stat().st_size,sha256=audit.file_sha256(f)) for f in (
+                    root/'languages.tsv',root/'page-coverage.json',root/'namespace-coverage.json')}
+                manifest = dict(edition=wiki,date=date,status='empty',blobs=0,input_pages=1, publication_files=files,
+                    namespace_coverage_totals=counts,namespace_coverage_report='namespace-coverage.json',
+                    build_inputs=dict(files=[[wiki,date,xml.name,xml.stat().st_size,hashlib.sha1(xml.read_bytes()).hexdigest()]]))
+                (root/'complete.json').write_text(json.dumps(manifest))
+                args=['audit','--root',str(root),'--report',str(output),'--producer-page-index',str(index),
+                      '--publication-sha256',audit.file_sha256(root/'complete.json'),'--binary',audit.__file__,
+                      '--definition-dump',str(xml),'--summary-json']
+                with Fixture() as fixture, mock.patch('sys.argv',args), mock.patch('sys.stdout',new_callable=io.StringIO) as stdout, mock.patch.object(
+                        audit,'cli_query',side_effect=lambda _exe,_root,*parts:fixture.query(*parts)) as reader:
+                    self.assertEqual(audit.main(),2 if problem else 0)
+                    result = json.loads(stdout.getvalue())
+                    if problem:
+                        reader.assert_not_called()
+                        self.assertIn(problem,result['error'])
+                        self.assertNotIn('producer_page_index',result)
+                    else:
+                        reader.assert_called()
+                        self.assertEqual(result['producer_page_index'],dict(page_index_sha256=page['page_index_sha256'],
+                            input_pages=1,namespaces_checked=True,namespace_rows={'10':1},rows_without_source={},redirect_rows={}))
+            check()
+            check('no sealed producer',index_digest=False)
+            check('differs from sealed',body=observed.replace(b'Template:A',b'Template:B'))
+            check('size or type',body=observed+b' ')
+            check('differs from sealed producer page index',ns=12)
+            check('Producer namespace census differs',xml_ns=12)
+            check('Producer redirect census differs',target='<redirect title="B"/>')
+            for raw,problem in [(b'1'+template,b'Invalid index'), (b'not-an-id\t'+template,b'Invalid unsigned'),
+                    (b'0\t'+template+b'\tbad proof\t4',b'Invalid revision size proof')]:
+                bad = observed.splitlines(keepends=True)[0]+raw+b'\n'
+                index.write_bytes(bad)
+                check(problem.decode(),body=bad)
+
     def test_reviewed_exclusions_must_match_the_selected_xml_source_before_browsing(self):
         from source_definition_audit import SourceDefinitions
         from reviewed_nonlexical import NAME, SCHEMA
