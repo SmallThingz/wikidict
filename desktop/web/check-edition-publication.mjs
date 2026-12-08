@@ -8,7 +8,7 @@ import path from 'node:path';
 import {buildIndex} from './blob.js';
 import {publicationMemberStem, validPublicationDate} from './library.js';
 import {openSource} from './xz.js';
-import {reviewedLanguageRecords} from './check-edition-record-owners.mjs';
+import {mainSourceCoverage, reviewedLanguageRecords} from './check-edition-record-owners.mjs';
 import {verifyFallbackReport} from './check-edition-fallback.mjs';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -673,7 +673,7 @@ export function countAliasSource(counts, namespace, kind, amount = 1) {
   counts[key] = (counts[key] ?? 0) + amount;
 }
 
-export function editionCoverage(stat, scan, members) {
+export function editionCoverage(stat, scan, members, mainSources) {
   assert.equal(members.length, stat.members, 'Coverage inventory size differs');
   const enumerated = stat.members === stat.completedMembers && stat.indexFailures === 0;
   const fullLayoutAtBothWidths = enumerated && stat.indexed > 0 && stat.decoded === stat.indexed &&
@@ -735,6 +735,13 @@ export function editionCoverage(stat, scan, members) {
         }
       }
     }
+  }
+  if (mainSources) {
+    const proof = mainSourceCoverage(mainSources, stat.mainSourceMask, stat, enumerated);
+    coverage.reviewedMainSources = proof;
+    if (proof.status === 'count-mismatch')
+      (coverage.namespaceRecordMismatches ??= []).push({kind:'language',relation:'exact',
+        expected:proof.expectedCompleted,distinctMainSourceKeys:proof.indexed});
   }
   if (scan.nativeComparison === 'matched') {
     if (!enumerated) coverage.nativeComparison = 'incomplete-web-index';

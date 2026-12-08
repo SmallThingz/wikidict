@@ -11,7 +11,7 @@ import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {build} from 'esbuild';
 import {decode, decodeAlias} from './blob.js';
-import {reviewedLanguageRecords, creditMainSources, checkMainRedirect, mainSourceCoverage, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue} from './check-edition-record-owners.mjs';
+import {reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue} from './check-edition-record-owners.mjs';
 import {openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, recordRedirectEdge, editionCoverage} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
@@ -831,12 +831,9 @@ try {
     if (process.exitCode === 75) break;
     Object.assign(stat, await finishPublication(edition));
     if (sourceHash !== undefined) stat.sourceInventorySha256 = sourceHash;
-    Object.assign(stat, editionCoverage(stat, scan, members));
+    Object.assign(stat, editionCoverage(stat, scan, members, reviewed ? mainSources : undefined));
     if (reviewed) {
-      stat.reviewedMainSources = mainSourceCoverage(mainSources,stat.mainSourceMask,stat);
       delete stat.mainSourceMask;
-      if (stat.reviewedMainSources.status === 'count-mismatch')
-        await issue({completeHash},{distinctMainSources:stat.reviewedMainSources});
       stat.reviewedLanguageRecords = reviewedRecordCoverage(reviewed, stat.reviewedMembers, stat.enumerated);
       delete stat.reviewedMembers;
       if (stat.reviewedLanguageRecords.status === 'missing')

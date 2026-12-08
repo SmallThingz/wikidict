@@ -102,7 +102,7 @@ export function checkMainRedirect(main, alias) {
     throw Error('Reviewed XML redirect target differs: ' + JSON.stringify(alias.source_title));
 }
 
-export function mainSourceCoverage(main, saved, stat) {
+export function mainSourceCoverage(main, saved, stat, enumerated = stat.enumerated) {
   const mask = sourceMask(main,saved);
   let indexed = 0;
   for (let byte of mask) while (byte) { byte &= byte - 1; ++indexed; }
@@ -110,7 +110,7 @@ export function mainSourceCoverage(main, saved, stat) {
   if (stat.expectedNamespaceRecords)
     evidence.expectedCompleted = (stat.expectedNamespaceRecords.language ?? 0) + (stat.expectedAliasSources['0/language'] ?? 0);
   else if (stat.legacyNamespacePages) evidence.expectedCompleted = stat.legacyNamespacePages['0/language'] ?? 0;
-  evidence.status = !stat.enumerated ? 'incomplete-index' : evidence.expectedCompleted === undefined ? 'source-membership-only'
+  evidence.status = !enumerated ? 'incomplete-index' : evidence.expectedCompleted === undefined ? 'source-membership-only'
     : indexed !== evidence.expectedCompleted ? 'count-mismatch' : 'count-matched';
   return evidence;
 }
