@@ -4177,3 +4177,47 @@ test('Reader Back distinguishes the second pisane link inside the compiled Betaw
   await page.getByText('Word is not installed in this dictionary.',{exact:true}).waitFor();
   assert.deepEqual(lookups,[['pisane',undefined]]);assert.deepEqual(reads,['pisany','pisany','pisany']);
 });
+
+test('Upper Sorbian Wurjekowanje exposes the correct pronunciation and help action for each stary article',async t=>{
+  const base=new URL('../../compiler/src/encoder/testdata/hsb-stary-organization/',import.meta.url);
+  const expansion=await readFile(new URL('expanded.wikitext',base));
+  assert.equal(createHash('sha256').update(expansion).digest('hex'),'d9dc29fb9fd2acf9ca3c3dd638827b464ab10de8bcd6796c2e3d5cde2e56728f');
+  const sections=expansion.toString().split(/^====\s*Wurjekowanje\s*====$/mu).slice(1).map(s=>s.split(/^=/mu)[0]);
+  assert.equal(sections.length,3);
+  const page=await readerPage(t);
+  for(const [i,[name,hash,id,ipa,label]] of [
+    ['upper','4baf5b48f2df35021672cca712d8450f555b38fb51e3ec752ef0ceae91db4be0','Wurjekowanje',"'starɛ / 'stara / 'starɨɪ",'IPA'],
+    ['lower','b3a6532aaf8c62369da4396a3f5a806c33a67f067cf5cf2f21e6293c993ec2fa','Wurjekowanje_2',"'starɛ / 'stara / 'starɨ",'Mfa'],
+    ['polish','abdf77a48ceb251304f046b438d0369379f48502f24a62def9cb1ff622b92748','Wurjekowanje_3',"'starɛ / 'stara / 'starɪ",'Mfa']
+  ].entries()){
+    const bytes=await readFile(new URL(name+'.json',base));
+    assert.equal(createHash('sha256').update(bytes).digest('hex'),hash);
+    const entry=JSON.parse(bytes),other=entry.sections.find(s=>s.title==='Ortografija').anchor;
+    assert.equal(entry.title,'stary');
+    assert.ok(sections[i].includes(ipa) && sections[i].includes('[[Pomoc:IPA|'+label+']]'));
+    for(const [width,collapsed] of [[390,true],[960,false]]){
+      await page.setViewportSize({width,height:780});
+      await page.evaluate(async ({entry,collapsed})=>{
+        const {renderEntry}=await import('/renderer.js');
+        window.targets=[];
+        document.querySelector('main').replaceChildren(renderEntry(entry,(...args)=>window.targets.push(args),
+          {collapsePronunciation:collapsed,collapseOtherSections:!collapsed,allowAudio:false,allowImages:false}));
+      },{entry,collapsed});
+      const group=page.locator('details[id="'+id+'"]'),summary=group.locator(':scope > summary');
+      const transcription=group.getByText(ipa,{exact:true}),help=group.getByRole('link',{name:label,exact:true});
+      assert.equal(await summary.innerText(),'Wurjekowanje');
+      assert.equal(await group.evaluate(d=>d.open),!collapsed,name+' pronunciation setting');
+      assert.equal(await transcription.isVisible(),!collapsed);
+      assert.equal(await page.locator('details[id="'+other+'"]').evaluate(d=>d.open),collapsed);
+      if(collapsed){
+        assert.equal(await help.count(),0);
+        await summary.press('Enter');
+        assert.ok(await summary.evaluate(s=>document.activeElement===s));
+      }
+      assert.ok(await transcription.isVisible());
+      assert.ok((await group.ariaSnapshot()).includes(ipa));
+      await help.press('Enter');
+      assert.deepEqual(await page.evaluate(()=>window.targets),[['Pomoc:IPA']]);
+    }
+  }
+});
