@@ -21,7 +21,7 @@ const widths = [1000, 640];
 if (process.argv.slice(2).join(' ') === '--help') {
   console.log('node desktop/web/check-edition-layout.mjs INVENTORY.tsv NEW_OUTPUT_DIR EDITION... [--resume] [--compare-transport] [--verify-viewport-parity] [--pause-after-members N] [--checkpoint-rows N] [--pause-after-rows N] [--scroll-review CASES.json] [--figure-witness FILE.json]');
   console.log('Atomic checkpoints retain each completed member and at most 2048 processed rows within a member. --resume requires the same inputs and renderer. --checkpoint-rows N (1..2048) selects a smaller interval; --pause-after-rows N stops at the next checkpoint. Pause options exit 75.');
-  console.log('Reads an existing local edition inventory and its sibling Reader checks, then writes editions.jsonl, issues.jsonl, progress.jsonl and sampled viewport PNGs. Exit 2 means edition checks remain incomplete, including a failed generation-bound Reader audit or marked script errors.');
+  console.log('Reads an existing local edition inventory and its sibling Reader checks, then writes editions.jsonl, issues.jsonl, progress.jsonl and sampled viewport PNGs. Exit 2 means edition checks remain incomplete, including an absent or mismatched Reader scan for a source-bound inventory, a failed Reader audit, or marked script errors.');
   process.exit(0);
 }
 const [inventory, destination, ...editions] = process.argv.slice(2);
@@ -775,6 +775,10 @@ try {
         await issue({completeHash}, {unexpectedLanguageOwners:stat.reviewedLanguageRecords.unexpectedOwnerCount,
           examples:stat.reviewedLanguageRecords.unexpectedOwnerExamples});
     }
+    if (stat.nativeScanEvidenceMissing)
+      await issue({completeHash},{nativeScanEvidenceMissing:stat.nativeComparison});
+    if (stat.nativeRecordsInEmptyCatalog)
+      await issue({completeHash},{nativeRecordsInEmptyCatalog:stat.nativeRecordsInEmptyCatalog});
     if (stat.nativeReviewFields > 0)
       await issue({completeHash},{nativePresentationFieldsRequiringReview:stat.nativeReviewFields});
     const nativeMissingRecords = nativeOwnerReviewIssue(reviewed,nativeReview);
@@ -798,7 +802,7 @@ try {
       await issue({completeHash}, {namespaceRecordCounts:stat.namespaceRecordMismatches});
     if (stat.namespaceAliasMismatches?.length)
       await issue({completeHash}, {namespaceAliasCounts:stat.namespaceAliasMismatches});
-    if (!(stat.fullLayoutAtBothWidths || stat.emptyCatalog) || stat.readerReviewPending || stat.categories.missingHeading ||
+    if (!(stat.fullLayoutAtBothWidths || stat.emptyCatalog) || stat.nativeScanEvidenceMissing || stat.readerReviewPending || stat.categories.missingHeading ||
         stat.namespaceRecordMismatches?.length || stat.namespaceAliasMismatches?.length || stat.reviewedLanguageRecords?.status === 'missing' ||
         stat.reviewedExclusionSources === 'not-verified' || stat.reviewedLanguageRecords?.unexpectedOwnerCount || nativeMissingRecords || pendingDefinitions || stat.nativeLanguageDestinationMismatches?.length || keyMismatch || edgeMismatch) ++incompleteEditions;
     stat.elapsedSeconds = priorSeconds+(performance.now()-started)/1000;
