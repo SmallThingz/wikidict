@@ -106,9 +106,18 @@ export function createArticleRoute(load = loadBindings) {
       if (limit < total || start === 0) step = limit - start;
       width = w; height = h; first = start; end = limit; count = total;
       const complete = first === 0 && end === count;
-      if (complete && !pager.hidden && pager.contains(doc.activeElement)) {
+      // Disabling the focused button sends focus to the document. At a page
+      // boundary keep the keyboard on the way back; for a disappearing pager
+      // return it to the entry. Never move an unrelated field or toolbar.
+      const focused = doc.activeElement;
+      const handoff = pager.hidden ? null
+        : complete && pager.contains(focused) ? entryView
+        : !complete && first === 0 && focused === previous ? next
+        : !complete && end === count && focused === next ? previous : null;
+      if (handoff) {
         const owner = article, revision = publication;
-        entryView.focus({preventScroll:true});
+        if (handoff !== entryView) handoff.disabled = false;
+        handoff.focus({preventScroll:true});
         // Synchronous focus handlers can replace this route or publish another
         // range/error on the same controller, even with the same row bounds.
         if (!live() || article !== owner || publication !== revision) return;

@@ -104,9 +104,10 @@ export async function checkPackagedArticle(page, indexURL, {somaliMember, onScen
     await next.press('Enter');
     await entry.getByText('Rows 3–3 of 3.', {exact:true}).waitFor();
     assert.ok(await previous.isEnabled() && await next.isDisabled());
-    await previous.press('Enter');
+    assert.ok(await previous.evaluate(el => document.activeElement === el));
+    // A second physical key must work without Playwright focusing Previous.
+    await page.keyboard.press('Enter');
     await entry.getByText('Rows 1–2 of 3.', {exact:true}).waitFor();
-    await next.focus();
     assert.ok(await next.evaluate(el => document.activeElement === el));
     await page.setViewportSize(viewport);
     await pager.waitFor({state:'hidden'});
