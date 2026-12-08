@@ -1,4 +1,4 @@
-"""Read the compiler's existing raw/bz2/zstd page index without copying its rows or opening the dump."""
+"""Read the compiler's existing raw/bz2/zstd page index without copying its rows; optionally check raw source extents in place."""
 from array import array
 import hashlib
 import os
@@ -270,12 +270,26 @@ def producer_census(path, coverage, *, page_ids=None, fallback_titles=None):
     return _scan_producer_index(path, coverage, page_ids, fallback_titles)
 
 
-def selected_index_census(path, *, dump_size=None):
+def selected_index_census(path, *, dump_size=None, raw_dump=None):
     """Observe a pre-encode selection; no sealed generation or independent XML is implied."""
-    return _scan_producer_index(path, None, None, None, dump_size)
+    return _scan_producer_index(path, None, None, None, dump_size, raw_dump)
 
 
-def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=None):
+def _contains_xml_escape(stream, offset, length):
+    # Match the Writer's mem.indexOfScalar(text_raw, '&'). A single source
+    # can be huge; stop at the first match and never look outside this row.
+    stream.seek(offset)
+    while length:
+        block = stream.read(min(length, 65536))
+        if not block:
+            raise ValueError('Truncated raw source extent')
+        if b'&' in block:
+            return True
+        length -= len(block)
+    return False
+
+
+def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=None, raw_dump=None):
     expected = coverage['pages_seen'] if coverage is not None else None
     digest = hashlib.sha256()
     rows, redirects, absent, absent_redirects = {}, {}, {}, {}
@@ -283,7 +297,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
     # namespace per page. Allocate one integer per occupied 1024-ID band.
     seen_bands = {} if page_ids is None else None
     remaining = sum(map(len, fallback_titles.values())) if fallback_titles else 0
-    ordinal = consumed = 0
+    ordinal = consumed = checked_extents = escaped_extents = 0
     streamed = False
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
         info = os.fstat(stream.fileno())
@@ -307,7 +321,13 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
             fields = raw.split(b'\t', 15)
             if streamed:
                 index_uint(fields.pop(0), 32, ordinal)
-            _, _, page_id, revision, ns = page_fields(fields, ordinal, None if streamed else dump_size)
+            offset, length, page_id, revision, ns = page_fields(fields, ordinal, None if streamed else dump_size)
+            if raw_dump is not None and not streamed and length:
+                escaped = _contains_xml_escape(raw_dump, offset, length)
+                if (fields[11] == b'1') != escaped:
+                    raise ValueError(f'Producer XML decode flag differs from raw source at ordinal {ordinal} (page ID {page_id})')
+                checked_extents += 1
+                escaped_extents += escaped
             if page_ids is not None:
                 page_ids.add(page_id, ns, fields[2], fields[3] or None, revision=revision, content_model=fields[8],
                              timestamp=fields[6], has_source=fields[10] == b'1', revision_size=int(fields[13]) if len(fields) == 14 else None)
@@ -336,6 +356,8 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
     if page_ids is not None:
         page_ids.seal(digest.hexdigest())
     return dict(page_index_sha256=digest.hexdigest(), input_pages=ordinal,
+                **({'raw_source_extents_checked':checked_extents, 'raw_escaped_extents_checked':escaped_extents}
+                   if raw_dump is not None and not streamed else {}),
                 **({'revision_size_proof_rows':page_ids.size_proof_rows} if page_ids is not None else {}),
                 namespace_rows={str(k):v for k,v in rows.items()},
                 redirect_rows={str(k):v for k,v in redirects.items()},

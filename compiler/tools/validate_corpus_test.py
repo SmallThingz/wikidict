@@ -400,7 +400,7 @@ class CorpusPublicationTest(unittest.TestCase):
         for header in (b'',b'# dict-page-index-v2\tmultistream-bz2\n',b'# dict-page-index-v3\tmultistream-zstd\n'):
             with self.subTest(header=header), tempfile.TemporaryDirectory() as tmp:
                 root=Path(tmp); index=root/'page-index.tsv'; dump=root/'dump'
-                with dump.open('wb') as f:f.truncate(int(stored[0])+int(stored[1]))
+                with dump.open('wb') as f:f.seek(int(stored[0]));f.write(b'&'+b'x'*(int(stored[1])-1))
                 def write(rows):
                     index.write_bytes(header+b''.join((b'0\t' if header else b'')+b'\t'.join(r)+b'\n' for r in rows))
                 for tag,expected in [(b'1',{}),(b'0',{'8':1})]:
@@ -417,6 +417,37 @@ class CorpusPublicationTest(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError,'source flags.*extent'):validate(args)
                         spawn.assert_not_called()
                     self.assertFalse(args.output.exists())
+
+    def test_raw_xml_decode_bit_matches_bytes_inside_the_selected_extent(self):
+        from page_index_audit import selected_index_census
+        title='Template:Test'
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td); index=root/'page-index.tsv'; dump=root/'dump'
+            # The ampersand outside the first extent must not count. The one
+            # inside the second extent follows more than one read buffer.
+            text=b'plain&'+b'x'*131072+b'&amp;'
+            dump.write_bytes(text)
+            for first,second,wrong in [(0,1,None),(1,1,0),(0,0,1)]:
+                index.write_text(f'0\t5\tA\t\t1\t10\tdate\tuser\twikitext\t0\t1\t{first}\n'
+                    f'6\t{len(text)-6}\t{title}\t\t2\t11\tdate\tuser\twikitext\t10\t1\t{second}\n')
+                if wrong is None:
+                    with dump.open('rb') as f:
+                        seen=selected_index_census(index,dump_size=len(text),raw_dump=f)
+                    self.assertEqual((seen['raw_source_extents_checked'],seen['raw_escaped_extents_checked']),(2,1))
+                    raw=index.read_bytes()
+                else:
+                    args=argparse.Namespace(builder='builder',verifier='verifier',dump=dump,expander_root=root,
+                        output=root/f'edition-{wrong}',report=root/f'report-{wrong}',workers=1)
+                    with patch('validate_corpus.subprocess.run',side_effect=AssertionError('encoder reached')) as start:
+                        with self.assertRaisesRegex(ValueError,f'decode flag.*ordinal {wrong}'):validate(args)
+                        start.assert_not_called()
+                    self.assertFalse(args.output.exists())
+            # Stream-relative offsets do not point at these physical bytes.
+            for header in [b'v2\tmultistream-bz2',b'v3\tmultistream-zstd']:
+                index.write_bytes(b'# dict-page-index-'+header+b'\n'+b''.join(b'0\t'+r for r in raw.splitlines(keepends=True)))
+                with dump.open('rb') as f:
+                    self.assertNotIn('raw_source_extents_checked',selected_index_census(index,dump_size=len(text),raw_dump=f))
+                    self.assertEqual(f.tell(),0)
 
     def test_raw_extents_and_unique_page_ids_are_checked_before_encode(self):
         # Compile-only rows are part of the selected input even though the

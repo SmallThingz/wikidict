@@ -352,7 +352,12 @@ def validate(args):
                 status['selected_language_input'] = selected_language_input(language_registry, authority.language if authority else None)
             # Gather namespace and redirect populations in the same pass that
             # counts and hashes the selection, without retaining any page rows.
-            census = selected_index_census(index_path.resolve(strict=True), dump_size=args.dump.stat().st_size)
+            with args.dump.open('rb') as raw_dump:
+                census = selected_index_census(index_path.resolve(strict=True), dump_size=args.dump.stat().st_size,
+                                               raw_dump=raw_dump)
+            if 'raw_source_extents_checked' in census:
+                status.update(raw_source_extents_checked=census['raw_source_extents_checked'],
+                              raw_escaped_extents_checked=census['raw_escaped_extents_checked'])
             if authority is not None:
                 for ns in census['namespace_rows']:
                     if int(ns) not in authority.routes:
