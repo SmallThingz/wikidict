@@ -102,8 +102,13 @@ async function open(hit,fragment,{fromLink=false,restore=null,originPosition=nul
   navigate('reading');
   if(historyError)status(historyError,true);
   if(restore){const restorationVersion=renderVersion;await new Promise(requestAnimationFrame);if(page!=='reading'||renderVersion!==restorationVersion||currentHit!==hit)return;restoreReadingPosition(restore);return;}
-  if(!revealFragment(entryView,fragment===undefined?(value.redirect?.followed?value.redirect.fragment:''):fragment)&&entryView.firstElementChild)
+  const anchor=fragment===undefined?(value.redirect?.followed?value.redirect.fragment:''):fragment;
+  if(!revealFragment(entryView,anchor)&&entryView.firstElementChild){
+   // The entry itself opened. Don't imply that its requested section did,
+   // or replace a more specific rendering/history error with this notice.
+   if(anchor&&!historyError&&!$('status').classList.contains('error'))status('Section could not be opened in this entry.');
    entryView.focus({preventScroll:true});
+  }
  }
 }
 async function openLink(target,targetFragment){
