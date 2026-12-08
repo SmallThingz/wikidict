@@ -220,11 +220,14 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
         // Each completed fixed-kind page produces one record. Language pages
         // can produce records for multiple headings. Redirects live in aliases.
         const expected = {alias:evidence.namespaceCoverageTotals.alias_pages};
+        const aliases = {};
         for (const row of report.namespaces) {
           if (row.kind !== null)
             expected[row.kind] = (expected[row.kind] ?? 0) + row.expanded_pages + row.fallback_pages - row.alias_pages;
+          if (row.alias_pages) countAliasSource(aliases, row.id, row.kind, row.alias_pages);
         }
         evidence.expectedNamespaceRecords = expected;
+        evidence.expectedAliasSources = aliases;
       }
       if (report.version === 2) {
         const raw = await verifyPublishedFile(path.join(root, reviewFile), files[reviewFile],
@@ -421,6 +424,11 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
   return {nativeComparison: 'matched', nativeScanStatus: report.status, nativeDistinctDestinations: report.records};
 }
 
+export function countAliasSource(counts, namespace, kind, amount = 1) {
+  const key = namespace + '/' + kind;
+  counts[key] = (counts[key] ?? 0) + amount;
+}
+
 export function editionCoverage(stat, scan, members) {
   assert.equal(members.length, stat.members, 'Coverage inventory size differs');
   const enumerated = stat.members === stat.completedMembers && stat.indexFailures === 0;
@@ -443,6 +451,19 @@ export function editionCoverage(stat, scan, members) {
         mismatches.push({kind:'all',relation:'minimum',expected:count,indexed:stat.indexed});
     }
     coverage.namespaceRecordMismatches = mismatches;
+    if (stat.expectedAliasSources && stat.decoded === stat.indexed) {
+      const expected = stat.expectedAliasSources, actual = stat.decodedAliasSources;
+      assert.equal(Object.values(actual).reduce((sum,n) => sum+n,0), stat.byKind.alias ?? 0,
+        'Decoded redirect count differs from alias index');
+      coverage.namespaceAliasMismatches = [];
+      for (const key of new Set([...Object.keys(expected), ...Object.keys(actual)])) {
+        const count = expected[key] ?? 0, decoded = actual[key] ?? 0;
+        if (count !== decoded) {
+          const [namespace,kind] = key.split('/');
+          coverage.namespaceAliasMismatches.push({sourceNamespace:Number(namespace),sourceKind:kind,expected:count,decoded});
+        }
+      }
+    }
   }
   if (scan.nativeComparison === 'matched') {
     if (!enumerated) coverage.nativeComparison = 'incomplete-web-index';

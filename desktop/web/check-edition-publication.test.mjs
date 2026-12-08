@@ -10,9 +10,9 @@ import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {dictionaryBlob, presentation} from './alias-fixtures.mjs';
-import {RawSource, buildIndex} from './blob.js';
+import {RawSource, buildIndex, decodeAlias} from './blob.js';
 import {collections, exact, publicationGroup, readEntry, search} from './library.js';
-import {openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
+import {openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, editionCoverage} from './check-edition-publication.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const edition = 'testwiktionary';
@@ -171,7 +171,7 @@ test('edition evidence reconciles unavailable, fallback and reviewed source rows
   oldTotals.source_unavailable_rows += reviewed_nonlexical_rows;
   await assert.rejects(check(noReview, {namespace_coverage_totals:oldTotals}, 1), /Unexpected reviewed publication/);
   assert.deepEqual(await check(rows), {verifiedMetadata:['page-coverage.json','namespace-coverage.json',reviewName],
-    namespaceCoverageTotals:totals,expectedNamespaceRecords:{alias:1,language:1}});
+    namespaceCoverageTotals:totals,expectedNamespaceRecords:{alias:1,language:1},expectedAliasSources:{'0/language':1}});
   const wrong = {...totals,source_unavailable_rows:0,expanded_pages:2,dispatched_rows:3};
   await assert.rejects(check(rows, {namespace_coverage_totals:wrong}), /Namespace totals differ/);
   await assert.rejects(check(rows, {namespace_coverage_totals:{...totals,fallback_pages:true}}), /Namespace totals differ/);
@@ -289,11 +289,13 @@ test('rendering every stored row cannot cover a missing compiled namespace recor
     return verifyPublicationEvidence(root,edition,'empty',sha(seal));
   }
   const selected = await evidence(false);
+  assert.deepEqual(selected.expectedAliasSources,{'0/language':1,'100/supplemental':1});
   function report(byKind, publication = selected, indexFailures = 0) {
     const indexed = Object.values(byKind).reduce((a,b) => a+b,0);
     const members = Object.keys(byKind).map(kind => [kind + '.wikblb']);
     const stat = {...publication,selectedStatus:members.length ? 'built':'empty',members:members.length,
-      completedMembers:members.length-indexFailures,indexFailures,indexed,decoded:indexed,views:[indexed,indexed],byKind};
+      completedMembers:members.length-indexFailures,indexFailures,indexed,decoded:indexed,views:[indexed,indexed],byKind,
+      decodedAliasSources:{'0/language':byKind.alias ?? 0}};
     return editionCoverage(stat, {nativeComparison:'no-reader-row'}, members);
   }
   assert.equal(report({}).emptyCatalog,true);
@@ -308,9 +310,35 @@ test('rendering every stored row cannot cover a missing compiled namespace recor
     [{kind:'supplemental',relation:'exact',expected:1,indexed:2}]);
   assert.equal(report({language:2},selected,1).namespaceRecordMismatches,undefined);
   const old = await evidence(true);
+  assert.equal(Object.hasOwn(old,'expectedAliasSources'),false);
   assert.deepEqual(report({language:1,supplemental:1},old).namespaceRecordMismatches,
     [{kind:'all',relation:'minimum',expected:4,indexed:2}]);
   assert.deepEqual(report({language:4},old).namespaceRecordMismatches,[]);
+});
+
+test('source namespace counts distinguish two intact Manx redirects from a misclassified pair', async () => {
+  const root = fileURLToPath(new URL('../../renderer/src/frontend/testdata/manx-plain-links/', import.meta.url));
+  const member = 'aliases.wikblb';
+  const {index,source} = await openPublicationIndex(root, member, {size:309,
+    sha256:'6bb031ea0f2799c2a64ffdd4bc1d4a16b949d0b4eaca7ca197f54dc5529ede4c'});
+  const observed = {}, titles = [];
+  for (const row of index.rows) {
+    const {alias} = decodeAlias(await source.read(row.offset,row.length),row.raw_key);
+    countAliasSource(observed,alias.source_namespace,alias.source_kind);
+    titles.push([alias.source_title,alias.target_title]);
+  }
+  assert.deepEqual(titles,[['An tSicil','an tSicil'],['Yn Rank','yn Rank']]);
+  const stat = {members:1,completedMembers:1,indexFailures:0,byKind:{alias:2},indexed:2,decoded:2,views:[2,2],
+    namespaceCoverageTotals:{alias_pages:2},expectedNamespaceRecords:{alias:2},decodedAliasSources:observed};
+  const compare = (expectedAliasSources, changes) => editionCoverage({...stat,expectedAliasSources,...changes},
+    {nativeComparison:'no-reader-row'}, [[member]]).namespaceAliasMismatches;
+  assert.deepEqual(compare({'0/language':2}),[]);
+  assert.deepEqual(compare({'0/language':1,'100/supplemental':1}),[
+    {sourceNamespace:0,sourceKind:'language',expected:1,decoded:2},
+    {sourceNamespace:100,sourceKind:'supplemental',expected:1,decoded:0}]);
+  // The unfinished decode cannot assert where the remaining redirect came from.
+  assert.equal(compare({'0/language':1,'100/supplemental':1},{decoded:1,decodedAliasSources:{'0/language':1}}),undefined);
+  assert.throws(() => compare({'0/language':2},{decodedAliasSources:{'0/language':1}}),/Decoded redirect count differs/);
 });
 
 test('selected manifest dates agree with the generations used to group Reader members', () => {
