@@ -251,7 +251,7 @@ def coverage_rows(root):
     coverage = json.loads(path.read_text())
     require(coverage.get('version') in (1, 2) and isinstance(coverage.get('namespaces'), list),
             'invalid namespace coverage')
-    nonlexical.check_publication(root)
+    nonlexical.check_publication(root, coverage=coverage)
     rows, ids = coverage['namespaces'], set()
     has_alias_counts = any('alias_pages' in row for row in rows)
     for row in rows:

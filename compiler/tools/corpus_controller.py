@@ -1827,8 +1827,7 @@ def validate_content_review(value, source, rows, expected_editions, *, scope):
                     site_info.get('wiki') == row['edition'] and site_info.get('date') == complete['date'],
                     'Site-info review authority differs from accepted build inputs')
             site_info_path = Path(site_info_ref['path'])
-        if complete['build_inputs'].get('reviewed_nonlexical_sha256') is not None:
-            builder.nonlexical.check_publication(root)
+        builder.nonlexical.check_publication(root, coverage=namespace_report, complete=complete)
         namespace_totals = builder.validate_namespace_coverage_record(namespace_report, coverage['pages_seen'],
             fallback_counts=fallback_namespaces, site_info_snapshot=site_info_path)
         verify_namespace_inputs(namespace_report, namespace_totals, complete)
@@ -2573,9 +2572,11 @@ def accept(cfg, edition, folder, phase, log_ref):
     require(observed == namespace_ref, 'Namespace coverage differs from completion inventory')
     require(complete.get('namespace_coverage_report', namespace_path.name) == namespace_path.name,
             'Namespace coverage report differs from selected file')
-    namespace_totals = validate_namespace_dispositions(json.loads(namespace_bytes), complete)
-    require('fallback_pages' in complete, 'Missing publication fallback count')
+    namespace_report = json.loads(namespace_bytes)
     del namespace_bytes
+    namespace_totals = validate_namespace_dispositions(namespace_report, complete)
+    builder.nonlexical.check_publication(root, coverage=namespace_report, complete=complete)
+    require('fallback_pages' in complete, 'Missing publication fallback count')
     coverage_ref = reports['page-coverage.json']
     coverage_path = Path(coverage_ref['path'])
     coverage_stat = _receipt_stat(coverage_path)

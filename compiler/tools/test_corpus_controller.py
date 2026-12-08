@@ -1874,6 +1874,40 @@ class ContentReviewTests(unittest.TestCase):
                         self.assertEqual(accepted['reports'][path.name], controller.descriptor(path))
                         self.assertIsNone(review['verdict'])
 
+    def test_accept_requires_the_actual_pages_named_by_a_nonlexical_review(self):
+        row, root, complete, cfg, items = self.acceptance_inputs()
+        execution = root / 'reviewed-nonlexical.json'
+        name = 'namespace-coverage.json'
+        report = json.loads((root / name).read_bytes())
+        totals = dict(complete['namespace_coverage_totals'], expanded_pages=78, dispatched_rows=79,
+                      reviewed_nonlexical_rows=2, site_metadata_rows=0)
+        report['namespaces'][0].update(totals)
+        write_json(execution, dict(schema='wikidict.reviewed-nonlexical.v1', wiki=row['edition'], date=cfg['date'],
+            namespace_registry_sha256='a'*64, source_review_sha256='b'*64, dump_sha256='c'*64, page_index_sha256='d'*64,
+            rows=[dict(namespace=0,page_id=i,revision_id=i+100,title=str(i),decoded_source_sha256='e'*64)
+                  for i in [18,12]]))
+        pin = controller.digest(execution)
+        complete['publication_files'][execution.name] = dict(size=execution.stat().st_size, sha256=pin)
+        complete['build_inputs'].update(reviewed_nonlexical_sha256=pin, reviewed_nonlexical_source_review_sha256='b'*64)
+        complete['namespace_coverage_totals'] = totals
+        report.update(version=2, registry_sha256='a'*64, reviewed_nonlexical_sha256=pin)
+        for ids in ([12,17],[12,18]):
+            with self.subTest(ids=ids):
+                path = root / name
+                write_json(path, dict(report, reviewed_nonlexical_page_ids=ids))
+                complete['publication_files'][name] = dict(size=path.stat().st_size, sha256=controller.digest(path))
+                write_json(root / 'complete.json', complete)
+                attempt = self.top / str(ids[-1])
+                attempt.mkdir()
+                with mock.patch('build_wiktionaries.select_manifest_files', return_value=items):
+                    if ids[-1] == 17:
+                        with self.assertRaisesRegex(ValueError, 'Reviewed coverage identity differs'):
+                            controller.accept(cfg, row['edition'], attempt, {'status':'success'}, None)
+                        self.assertEqual(list(attempt.iterdir()), [])
+                    else:
+                        accepted = controller.accept(cfg, row['edition'], attempt, {'status':'success'}, None)
+                        self.assertEqual(accepted['build_inputs']['reviewed_nonlexical_sha256'], pin)
+
     def test_intake_distinguishes_a_published_blob_from_its_unlisted_raw_twin(self):
         row, root, complete, cfg, items = self.acceptance_inputs()
         wiki = row['edition']
