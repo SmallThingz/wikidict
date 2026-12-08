@@ -22,6 +22,23 @@ test('visible compiler failures remain reviewable when the rendered article cont
   assert.deepEqual(entryTextProblems({sections:[]}, 'A time error estimate and an expression error in the proof', 1), {});
 });
 
+test('inline Writer diagnostics survive adjacent text and stand-alone recovery markers', async () => {
+  const src = new URL('../../compiler/src/encoder/testdata/sr-ji-affix210/reader.json', import.meta.url);
+  const {entries:[native]} = JSON.parse(await readFile(src));
+  const spans = native.sections[23].blocks[0].spans;
+  const text = spans.map(s => s.text + (s.trail || '')).join('');
+  assert.ok(text.endsWith('[malformed link]'));
+  const screen = value => entryTextProblems({sections:[]}, value, 1);
+  assert.deepEqual(screen(text), {
+    visibleCompilerDiagnosticCandidates:1, visibleCompilerDiagnosticExamples:['[malformed link]']
+  });
+  const message = 'Lua error in Module:Links/templates:';
+  assert.deepEqual(screen('A' + message + ' NotCallable'), {
+    visibleCompilerDiagnosticCandidates:1, visibleCompilerDiagnosticExamples:[message]
+  });
+  assert.deepEqual(screen('a malformed link or missing parameter'), {});
+});
+
 test('screening recognizes explicit labels and leaves unlabeled whitespace as a candidate', () => {
   assert.equal(linkNameCandidate(element(' ', {'aria-label':'File:Sugar-485057.jpg'})), 'File:Sugar-485057.jpg');
   assert.equal(linkNameCandidate(element('caption', {'aria-label':'  explicit   label '})), 'explicit label');
