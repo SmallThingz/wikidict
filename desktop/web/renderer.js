@@ -626,10 +626,7 @@ export function revealFragment(root, fragment) {
   if(inline.includes(match))return revealInlineDestination(match.label,match.text);
   // The zero-sized alternate spelling is an address, not a focus target.
   const target = fallbackOwners.get(match) ?? match;
-  for(let el=target;el&&el!==root;el=el.parentElement){
-    if(el.tagName==='DETAILS')el.open=true;
-    if(el.tagName==='TR'&&(el.hidden||el.parentElement?.hidden))revealTableRow.get(el)?.();
-  }
+  revealReadingAncestors(root,target,true);
   if (!target.hasAttribute('tabindex') && !target.matches('details > summary:first-of-type')) target.tabIndex = -1;
   const clipped=target.closest('.compiled-clipped-body');
   // A sense owns the list item, but its examples and quotations can extend beyond the viewport.
@@ -638,6 +635,15 @@ export function revealFragment(root, fragment) {
   target.focus({preventScroll:true});
   return true;
 }
+// Back already restored the reader's details state: a link inside the
+// summary of a closed section must not open it. Fragment navigation does.
+export function revealReadingAncestors(root,target,openDetails=false){
+  for(let el=target;el&&el!==root;el=el.parentElement){
+    if(openDetails&&el.tagName==='DETAILS')el.open=true;
+    if(el.hidden)revealReadingPart.get(el)?.();
+  }
+}
+
 function inlineDestinationRange(label,text){
   if(!label.isConnected||!label.contains(text)||text.nodeType!==3||!text.length||
      getComputedStyle(label).direction!=='ltr'||getComputedStyle(text.parentElement).direction!=='ltr')throw Error('Unsupported inline destination layout');
@@ -1141,7 +1147,7 @@ function principalTableView(table,value){
   style.textContent=`.${id}{${declarations(owner.wide)}}@media(max-width:${owner.max_viewport_width_px}px){.${id}{${declarations(owner.narrow)}}`;
   host.append(style,table);return host;
 }
-const revealTableRow=new WeakMap();
+const revealReadingPart=new WeakMap();
 let captionTableSequence=0;
 function responsiveCaptionView(table,value){
   const owner=value.caption_viewport,caption=table.caption;
@@ -1275,8 +1281,9 @@ function installTableCaptionDisclosure(table,group,policy){
     button.setAttribute('aria-expanded',String(!next));
   }
   if('ariaControlsElements' in button)button.ariaControlsElements=[group];
-  for(const row of group.rows)revealTableRow.set(row,()=>show(false));
-  group.addEventListener('beforematch',event=>{if(event.target===group)show(false);});
+  const reveal=()=>show(false);
+  revealReadingPart.set(group,reveal);
+  group.addEventListener('beforematch',event=>{if(event.target===group)reveal();});
   button.addEventListener('click',()=>show(!collapsed));
   show(policy.initially_collapsed);
 }
@@ -1302,7 +1309,7 @@ function installTableDisclosure(group,policy,explanations){
     const mode=policy.row_modes[index];
     if(mode==='always')continue;
     controlled.push(row);
-    revealTableRow.set(row,()=>category.change(show,mode==='collapsed'));
+    revealReadingPart.set(row,()=>category.change(show,mode==='collapsed'));
   }
   // Associate the existing physical rows without manufacturing public fragment IDs.
   if('ariaControlsElements' in button)button.ariaControlsElements=controlled;
@@ -1552,7 +1559,7 @@ function containerView(value,onLink,explanations,context,before=null){
   },explanations?.sourceAnchors);
   if(value.disclosure!=null){
     if(targets!==1||!(content instanceof Element))throw Error('Missing compiled disclosure content owner');
-    installContainerDisclosure(el,content,value);
+    revealReadingPart.set(content,installContainerDisclosure(el,content,value).reveal);
   }
   return el;
 }

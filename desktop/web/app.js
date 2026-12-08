@@ -1,5 +1,5 @@
 import {linkTargetParts,sourceSpecialPageURL,isSourceSpecialPageTitle,safeURL} from './validate.js';
-import {renderEntry,revealFragment,validateInlineDestinationLayout} from './renderer.js';
+import {renderEntry,revealFragment,revealReadingAncestors,validateInlineDestinationLayout} from './renderer.js';
 import {entryClue as clue,hitKey as key,refreshSavedClue} from './preview.js';
 import {mediaView,trimMedia,clearMedia,loadInlineImage,inlineImageActionURL} from './media.js';
 const $=id=>document.getElementById(id),panel=$('panel'),entryView=$('entry');
@@ -43,7 +43,10 @@ function restoreReadingPosition(previous){
  const details=[...entryView.querySelectorAll('details')];
  if(details.length===previous.details.length)details.forEach((el,i)=>{el.open=previous.details[i];});
  const link=previous.link&&entryView.querySelectorAll('a')[previous.link.index];
- if(link&&link.getAttribute('href')===previous.link.href)link.focus({preventScroll:true});
+ if(link&&link.getAttribute('href')===previous.link.href){
+  revealReadingAncestors(entryView,link);
+  link.focus({preventScroll:true});
+ }
  else entryView.focus({preventScroll:true});
  // Restoring focus can synchronously navigate or start another read.
  if(page==='reading'&&renderVersion===version)window.scrollTo(previous.scroll[0],previous.scroll[1]);

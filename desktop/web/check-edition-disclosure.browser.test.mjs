@@ -4077,3 +4077,103 @@ test('an unevaluated Hungarian E number cannot qualify an otherwise reviewed edi
   assert.equal(measured.readerReviewPending,true);
   assert.equal(editionCoverage({...stat,categories:{}},{},[[name]]).readerReviewPending,undefined);
 });
+
+async function oneRecordBack(t,source,member,title){
+  const views=collections([member]),load=(_,r)=>source.read(r.offset,r.length),reads=[],lookups=[];
+  assert.deepEqual(member.rows.map(r=>r.title),[title]);
+  const page=await readerPage(t);
+  await page.exposeFunction('tableReader',async({type,args})=>{
+    if(type==='state')return {settings:{historyLimit:0,collapseOtherSections:false}};
+    if(type==='list')return [{id:member.id,name:member.name,kind:member.metadata.kind,count:1}];
+    if(type==='search')return {hits:search(views,args.query),hasDictionaries:true};
+    if(type==='exact'){lookups.push([args.title,args.fragment]);return readingLink(views,args,h=>readEntry([member],h,load));}
+    assert.equal(type,'read');reads.push(args.raw_key);return readEntry([member],args,load);
+  });
+  await page.addInitScript(()=>{window.Worker=class{
+    async postMessage({id,type,args}){
+      try{this.onmessage({data:{id,value:await window.tableReader({type,args})}});}
+      catch(error){this.onmessage({data:{id,error:error.message}});}
+    }
+  };});
+  // There is one genuine record in the member. Admit a second visit to that
+  // same key to exercise the real trail/Back, not a fabricated inflection entry.
+  await page.route('https://reader.test/app.js',async route=>route.fulfill({contentType:'text/javascript',
+    body:(await readFile(new URL('./app.js',import.meta.url),'utf8'))+'\nwindow.revisitWord=()=>open(currentHit,undefined,{fromLink:true});'}));
+  await page.route('https://reader.test/app',async route=>route.fulfill({contentType:'text/html',
+    body:await readFile(new URL('./index.html',import.meta.url))}));
+  await page.goto('https://reader.test/app');
+  await page.getByRole('button',{name:'Open '+title,exact:true}).press('Enter');
+  const article=page.getByRole('article',{name:'Dictionary entry'}),ax=await page.context().newCDPSession(page);
+  async function restore(toggle,link){
+    const initial=reads.length;
+    await toggle.press('Enter');await link.focus();
+    const label=await link.innerText();
+    assert.ok(await link.evaluate(a=>a===document.activeElement));
+    await page.evaluate(()=>window.revisitWord());
+    assert.equal(await link.count(),0,'new visit uses the actual initially collapsed policy');
+    // Wait for the Back action's own RAF, not the still-identical page title.
+    await article.getByRole('button',{name:'Back',exact:true}).press('Enter');
+    await article.getByRole('button',{name:'Back',exact:true}).waitFor({state:'detached'});
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.equal(reads.length,initial+2);
+    const {nodes}=await ax.send('Accessibility.getFullAXTree');
+    assert.deepEqual(nodes.filter(n=>!n.ignored&&n.role?.value==='link'&&
+      n.properties?.some(p=>p.name==='focused'&&p.value.value===true)).map(n=>n.name.value),[label]);
+  }
+  return {page,article,restore,reads,lookups};
+}
+
+test('Reader Back makes the activated Marathi inflection row visible before restoring keyboard focus',async t=>{
+  const {openSource}=await import('./xz.js'),{buildIndex}=await import('./blob.js');
+  const bytes=await readFile(new URL('../../android/app/src/androidTest/assets/tl-society/disclosure.wikblb.xz',import.meta.url));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),'e0939f8fe55bb31f92ffa4b5ad2b25d9d593e3d8e83983dfa166bcbf52d89918');
+  const source=await openSource(new Blob([bytes])),member={...await buildIndex(source),name:'disclosure.wikblb.xz',id:'tl-society'};
+  const {page,article,restore,reads,lookups}=await oneRecordBack(t,source,member,'समाज');
+  const buttons=article.locator('.table-disclosure-header button');
+  for(const [i,row,width,label] of [[0,5,390,'समाजा'],[1,3,960,'समाजाचा']]){
+    await page.setViewportSize({width,height:780});
+    const table=buttons.nth(i).locator('xpath=ancestor::table[1]'),link=table.locator(':scope > tbody > tr').nth(row).getByRole('link',{name:label,exact:true});
+    await restore(buttons.nth(i),link);
+    assert.equal(await buttons.nth(i).getAttribute('aria-expanded'),'true');
+    assert.equal(await buttons.nth(1-i).getAttribute('aria-expanded'),'false');
+    assert.ok(await link.evaluate(a=>a===document.activeElement&&a.getBoundingClientRect().width>0));
+    await page.keyboard.press('Enter');
+    await page.getByText('Word is not installed in this dictionary.',{exact:true}).waitFor();
+    assert.deepEqual(lookups.at(-1),[label,'Marati']);
+    await buttons.nth(i).press('Enter'); // restore this independent table for the next case
+  }
+  assert.ok(reads.every(key=>key==='समाज'));assert.equal(lookups.length,2);
+});
+
+test('Reader Back reveals the specific collapsed Italian translation before focusing its link',async t=>{
+  const fixture=new URL('../tests/fixtures/it-cediglia-disclosure/',import.meta.url);
+  const {files}=JSON.parse(await readFile(new URL('manifest.json',fixture)));
+  const [name]=Object.keys(files).filter(k=>k.endsWith('.wikblb'));
+  const {source,index}=await openPublicationIndex(fileURLToPath(fixture),name,{size:files[name].bytes,sha256:files[name].sha256});
+  const {page,article,restore,reads,lookups}=await oneRecordBack(t,source,{...index,id:name,name},'cediglia');
+  const toggle=article.locator('button.compiled-container-disclosure'),link=article.getByRole('link',{name:'cedilo',exact:true});
+  await restore(toggle,link);
+  assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+  assert.ok(await link.evaluate(a=>a===document.activeElement&&a.getBoundingClientRect().width>0));
+  await page.keyboard.press('Enter');
+  await page.getByText('Word is not installed in this dictionary.',{exact:true}).waitFor();
+  assert.deepEqual(lookups,[['cedilo',undefined]]);assert.deepEqual(reads,['cediglia','cediglia','cediglia']);
+});
+
+test('Reader Back distinguishes the second pisane link inside the compiled Betawi caption group',async t=>{
+  const base=new URL('../tests/fixtures/',import.meta.url);
+  const contract=JSON.parse(await readFile(new URL('bew-pisany-contract01.json',base)));
+  const name=contract.member_relative;
+  const {source,index}=await openPublicationIndex(fileURLToPath(new URL('bew-pisany/',base)),name,
+    {size:contract.member.bytes,sha256:contract.member.sha256});
+  const {page,article,restore,reads,lookups}=await oneRecordBack(t,source,{...index,id:name,name},'pisany');
+  const table=article.locator('table').filter({hasText:contract.expected.caption_text});
+  const toggle=table.locator('caption button'),repeats=table.getByRole('link',{name:'pisane',exact:true});
+  await restore(toggle,repeats.nth(1));
+  assert.equal(await repeats.count(),2);
+  assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+  assert.ok(await repeats.nth(1).evaluate(a=>a===document.activeElement&&a.getBoundingClientRect().width>0));
+  await page.keyboard.press('Enter');
+  await page.getByText('Word is not installed in this dictionary.',{exact:true}).waitFor();
+  assert.deepEqual(lookups,[['pisane',undefined]]);assert.deepEqual(reads,['pisany','pisany','pisany']);
+});
