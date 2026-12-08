@@ -232,8 +232,11 @@ function renderWord(){
     if(page==='reading'&&current===entry&&currentHit===hit&&entryView.contains(leave))
      return prior?back():navigate('search');
    });
-   entryView.replaceChildren(node('p',entry.language||entry.kind,'entry-language'),node('h1',entry.title),leave);
-   throw error; // Existing live status reports the actual renderer failure.
+   // The live status can also owe the user a storage error. Keep the
+   // rendering reason with this entry, without creating a second live region.
+   const reason=node('p','This entry could not be displayed. '+error.message);
+   entryView.replaceChildren(node('p',entry.language||entry.kind,'entry-language'),node('h1',entry.title),reason,leave);
+   throw error;
   }
  }
 }
