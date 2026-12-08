@@ -1429,6 +1429,34 @@ class PublicationNamespaceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'fallback report declaration'):
                 verify([first,other],fallback_report='../other')
 
+    def test_operational_worker_failure_is_not_a_sealed_semantic_fallback(self):
+        publication = audit.edition_publication
+        def descriptor(data):
+            return dict(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for packed in (False, True):
+                name = publication.FALLBACK_GZIP_NAME if packed else publication.FALLBACK_REPORT_NAME
+                def check(reason):
+                    raw = (json.dumps(dict(namespace=0, title='頁', reasons=[reason])) + '\n').encode()
+                    wire = gzip.compress(raw) if packed else raw
+                    (root / name).write_bytes(wire)
+                    manifest = dict(fallback_report=name, fallback_pages=1, fallback_reason_counts={reason:1},
+                                    publication_files={name:descriptor(wire)})
+                    if packed:
+                        manifest['fallback_report_decoded'] = descriptor(raw)
+                    return publication.verify_declared_fallback(root, manifest, None)
+                for semantic in ('expansion_error:expand:LuaRaised', 'expansion_error:ExpansionFailed',
+                                 'expansion_error:expand:InvalidPageIndexHint', 'rendered_lua_error'):
+                    self.assertEqual(check(semantic), {0:1})
+                for name_part in ('InvalidPageIndex', 'BundleDumpChanged', 'InvalidStoredRedirectTarget',
+                                  'InvalidProgramMetadata', 'MissingPoemMetadata', 'FrameTooLarge'):
+                    for prefix in ('expansion_error:', 'expansion_error:expand:'):
+                        with self.subTest(packed=packed, reason=prefix+name_part):
+                            with self.assertRaisesRegex(ValueError, 'Infrastructure expansion failure'):
+                                check(prefix + name_part)
+                (root / name).unlink()
+
     def test_empty_fallback_and_both_stored_and_decoded_seals(self):
         verify = audit.edition_publication.verify_namespace_dispositions
         with tempfile.TemporaryDirectory() as tmp:

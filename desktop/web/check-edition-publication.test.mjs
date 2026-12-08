@@ -2249,6 +2249,33 @@ test('Web intake reconciles declared fallback rows, namespaces and reasons with 
   await assert.rejects(verify(fallback,false,{publication_files:metadata}),/fallback report/i);
 });
 
+test('sealed Web fallback rows cannot launder fatal worker failures into semantic dispositions', async t=>{
+  const root = await mkdtemp(path.join(tmpdir(),'edition-worker-disposition-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const desc = bytes=>({size:bytes.length,sha256:sha(bytes)});
+  for (const packed of [false,true]) {
+    const name = packed ? 'fallback-pages.jsonl.gz' : 'fallback-pages.jsonl';
+    async function check(reason) {
+      const logical = Buffer.from(JSON.stringify({namespace:0,title:'頁',reasons:[reason]})+'\n');
+      const stored = packed ? gzipSync(logical) : logical;
+      const seal = JSON.stringify({...manifest,status:'empty',blobs:0,fallback_report:name,fallback_pages:1,
+        fallback_reason_counts:{[reason]:1},publication_files:{[name]:desc(stored)},
+        ...(packed ? {fallback_report_decoded:desc(logical)} : {})});
+      await writeFile(path.join(root,name),stored);
+      await writeFile(path.join(root,'complete.json'),seal);
+      return (await verifyPublicationEvidence(root,edition,'empty',sha(seal))).verifiedMetadata;
+    }
+    for (const semantic of ['expansion_error:expand:LuaRaised','expansion_error:ExpansionFailed',
+      'expansion_error:expand:InvalidPageIndexHint','rendered_lua_error'])
+      assert.deepEqual(await check(semantic),[name]);
+    for (const fatal of ['InvalidPageIndex','BundleDumpChanged','InvalidStoredRedirectTarget',
+      'InvalidProgramMetadata','MissingPoemMetadata','FrameTooLarge'])
+      for (const prefix of ['expansion_error:','expansion_error:expand:'])
+        await assert.rejects(check(prefix+fatal),/Unusable expansion fallback/);
+    await rm(path.join(root,name));
+  }
+});
+
 test('fallback evidence distinguishes empty reports, partial declarations and split UTF-8 rows', async t=>{
   const root = await mkdtemp(path.join(tmpdir(),'edition-fallback-lines-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
