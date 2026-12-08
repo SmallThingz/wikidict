@@ -308,6 +308,57 @@ class PublicationPageCoverageTests(unittest.TestCase):
                 with closing(read(ids,**options)) as review:
                     self.assertEqual(review.xml_indexed_size_rows,matched)
 
+    def test_current_revision_main_model_is_bound_without_a_size_claim(self):
+        import xml.etree.ElementTree as ET
+        with self.italian_source_pair() as (read,ids):
+            # Even without a size claim, a matching revision ID/extent is not
+            # enough to interpret its source as the Writer's indexed model.
+            def check(**options):
+                return closing(read(ids,counts=(None,None),**options))
+            def side(rev):
+                ET.SubElement(ET.SubElement(rev,'content'),'model').text='json'
+            with check(edit=side) as review:
+                self.assertEqual(review.xml_indexed_model_rows,2)
+            with check(current=False) as review:
+                self.assertEqual(review.xml_indexed_model_rows,0)
+            for edit in [lambda rev: setattr(rev.find('model'),'text','javascript'),
+                         lambda rev: setattr(rev.find('model'),'tag','{urn:else}model'),
+                         lambda rev: rev.remove(rev.find('model')),
+                         lambda rev: ET.SubElement(rev,'model'),
+                         lambda rev: ET.SubElement(rev.find('model'),'value')]:
+                with self.assertRaisesRegex(ValueError,'XML content model.*13385'),check(edit=edit):
+                    pass
+
+    def test_exchanged_manx_models_do_not_cancel_out_within_one_namespace(self):
+        from page_index_audit import PageIdMembership, producer_census
+        data=Path(__file__).with_name('testdata')/'gv-regional-proper-nouns/dated-page-index.tsv'
+        raw=data.read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),'fe90eb7d04e2d2f2f0caaead9c595ccf5e56eb74915ba43de3dfd2d6a6d4a540')
+        ids=PageIdMembership()
+        producer_census(data,dict(page_index_sha256=hashlib.sha256(raw).hexdigest(),pages_seen=1560,
+            page_index_identity=dict(size=len(raw))),page_ids=ids)
+        for pid,rid,path,model,wrong in [(2234,5324,b'self.js',b'javascript',b'css'),(2231,5319,b'frame.css',b'css',b'javascript')]:
+            title=b'Ymmydeyr:WikimediaNotifier/'+path
+            with self.assertRaisesRegex(ValueError,f'content model.*{pid}'):
+                ids.take(pid,2,title,revision=rid,content_model=wrong)
+            ids.take(pid,2,title,revision=rid,content_model=model)
+        self.assertEqual(ids.matched_models,2)
+
+    def test_current_revision_main_model_is_bound_on_resume(self):
+        from source_definition_audit import SourceDefinitions
+        with self.italian_source_pair() as (read,ids), tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            cp=audit.AuditCheckpoint(stack,Path(td)/'audit.db',{'test':'model'})
+            cp.guard=lambda:None
+            with closing(read(ids,checkpoint=cp)) as review:
+                self.assertEqual(review.xml_indexed_model_rows,2)
+            with mock.patch.object(SourceDefinitions,'_read_pages',side_effect=AssertionError('replayed XML')):
+                with closing(read(ids,checkpoint=cp)) as cached:
+                    self.assertEqual(cached.xml_indexed_model_rows,2)
+                for bad in [None,True,0,1,3]:
+                    cp.put('xml_indexed_model_rows',bad)
+                    with self.assertRaisesRegex(ValueError,'checkpoint XML content model'),closing(read(ids,checkpoint=cp)):
+                        pass
+
     def test_paired_size_proof_resume_rejects_impossible_coverage(self):
         from source_definition_audit import SourceDefinitions
         with self.italian_source_pair() as (read,ids), tempfile.TemporaryDirectory() as td, ExitStack() as stack:
@@ -331,7 +382,7 @@ class PublicationPageCoverageTests(unittest.TestCase):
         # Promote a band after a small value, then insert a zero before it.
         rows=[(23,19),(24,None),(26,(1<<64)-1),(21,0),(1049,None)]
         for pid,size in rows:
-            join.add(pid,10,b'Name',revision=pid,revision_size=size)
+            join.add(pid,10,b'Name',revision=pid,content_model=b'wikitext',revision_size=size)
         for pid,size in reversed(rows):
             if size is not None:
                 with self.assertRaisesRegex(ValueError,'revision size'):

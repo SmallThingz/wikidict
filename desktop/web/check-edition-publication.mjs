@@ -753,6 +753,15 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
         assert.ok(n <= census.matched_revision_id_rows, 'Native XML revision checksums exceed matched revision IDs');
       scan.nativeXmlMatchedRevisionSha1Rows = n;
     }
+    if (Object.hasOwn(census,'matched_content_model_rows')) {
+      // Only paired full-format XML rows can establish the Writer's main-slot
+      // model. Old partial snapshots may match revision IDs but not models.
+      const n = census.matched_content_model_rows;
+      assert.ok(Number.isSafeInteger(n) && n >= Math.max(scan.nativeXmlMatchedRevisionSizeRows ?? 0,
+        scan.nativeXmlMatchedRevisionSha1Rows ?? 0) && n <= scan.nativeXmlIndexedRevisionRows,
+        'Invalid native XML content model comparison');
+      scan.nativeXmlMatchedContentModelRows = n;
+    }
     if (Object.hasOwn(census,'matched_source_availability_rows')) {
       const count = census.matched_source_availability_rows;
       assert.ok(scan.nativeXmlPageIdsIndexSha256 && Object.hasOwn(census,'source_availability') &&
