@@ -429,7 +429,8 @@ class _ReviewedExclusions:
 
 
 class SourceDefinitions:
-    def __init__(self, database, root, dumps, registry=None, checkpoint=None, *, fallback_titles=None, reviewed_exclusions=None, track_main_redirects=False):
+    def __init__(self, database, root, dumps, registry=None, checkpoint=None, *, fallback_titles=None, reviewed_exclusions=None, track_main_redirects=False,
+                 producer_page_ids=None):
         self.owns_db = checkpoint is None
         self.db = sqlite3.connect(database) if self.owns_db else checkpoint.db
         self.matched_example = None
@@ -441,7 +442,11 @@ class SourceDefinitions:
         # pages). A fixed occupancy table avoids SQLite calls for definite
         # misses. Collisions still go through the exact title/owner query.
         self._source_title_buckets = bytearray(65536)
+        self._producer_page_ids = producer_page_ids
+        self.xml_page_ids_index_sha256 = None
         try:
+            if producer_page_ids is not None and producer_page_ids.index_sha256 is None:
+                raise ValueError('Missing sealed producer index for XML page IDs')
             manifest = json.loads((root / 'complete.json').read_bytes())
             # The intake has already parsed and authenticated these exact JSONL
             # rows. Consume the transient sets while indexing the selected XML;
@@ -488,6 +493,9 @@ class SourceDefinitions:
                 raise ValueError('Expected every selected XML dump member exactly once')
             ranges = selected_page_ranges(members)
             if checkpoint is not None and checkpoint.get('source_index'):
+                self.xml_page_ids_index_sha256 = checkpoint.get('xml_page_ids_index_sha256')
+                if self.xml_page_ids_index_sha256 != (producer_page_ids.index_sha256 if producer_page_ids is not None else None):
+                    raise ValueError('Source checkpoint XML page ID comparison differs')
                 if bool(checkpoint.get('track_main_redirects')) != track_main_redirects:
                     raise ValueError('Source checkpoint XML redirect target scope differs')
                 saved_exclusions = checkpoint.get('xml_reviewed_exclusions')
@@ -517,6 +525,7 @@ class SourceDefinitions:
                     raise ValueError('Invalid source checkpoint XML availability counts')
                 for title, in self.db.execute('SELECT DISTINCT title FROM sense'):
                     self._source_title_buckets[hash(title) % len(self._source_title_buckets)] = 1
+                self._producer_page_ids = None
                 self.has_definitions = self.db.execute('SELECT 1 FROM sense LIMIT 1').fetchone() is not None
                 return
             if checkpoint is not None:
@@ -545,6 +554,9 @@ class SourceDefinitions:
                     if digest.hexdigest() != expected:
                         raise ValueError(f'Dump SHA-1 differs: {path.name}')
                     self.inputs[path.name] = expected
+            if producer_page_ids is not None:
+                self.xml_page_ids_index_sha256 = producer_page_ids.finish()
+                self._producer_page_ids = None
             if self._exclusions is not None:
                 self._exclusions.finish()
                 self._exclusions = None
@@ -560,6 +572,7 @@ class SourceDefinitions:
                 checkpoint.put('source_availability', self.source_availability)
                 checkpoint.put('xml_fallback_pages', self.xml_fallback_pages)
                 checkpoint.put('xml_reviewed_exclusions', self.xml_reviewed_exclusions)
+                checkpoint.put('xml_page_ids_index_sha256', self.xml_page_ids_index_sha256)
                 checkpoint.put('source_index', True)
             self.db.commit()
             self.has_definitions = self.db.execute('SELECT 1 FROM sense LIMIT 1').fetchone() is not None
@@ -584,6 +597,8 @@ class SourceDefinitions:
         # A complete 0.11 export gives these identity fields a specific owner.
         # Never let the first local-name match decide a title, namespace or edge.
         identity_tags = {name:prefix + name for name in ('title','ns','id','redirect')} if complete_export else {}
+        if self._producer_page_ids is not None:
+            identity_tags.update(id=id_tag, ns=prefix + 'ns')
         insert = 'INSERT INTO sense (title,owner,code,line,list_path,text,links,emphasis,page,revision) VALUES (?,?,?,?,?,?,?,?,?,?)'
         rows = []
         characters = 0
@@ -611,7 +626,7 @@ class SourceDefinitions:
                 continue
             if bounds and page.tag != page_tag:
                 raise ValueError(f'XML page ID has no export page owner in selected range {bounds}')
-            if complete_export and page.tag != page_tag:
+            if (complete_export or self._producer_page_ids is not None) and page.tag != page_tag:
                 raise ValueError('XML page does not belong to the declared export namespace')
             if case_sensitive_titles is None:
                 # Look up the main namespace once per authenticated dump member.
@@ -627,11 +642,13 @@ class SourceDefinitions:
                 if key in identity_tags and (child.tag != identity_tags[key] or key in fields or len(child)):
                     raise ValueError(f'Ambiguous or misowned XML page {key}')
                 fields.setdefault(key, child)
-            if bounds:
+            if bounds or self._producer_page_ids is not None:
                 identity = fields.get('id')
-                value = identity.text if identity is not None and len(identity) == 0 else None
-                if not (value and value.isascii() and value.isdecimal() and bounds[0] <= int(value) <= bounds[1]):
-                    raise ValueError(f'Missing, invalid or out-of-range XML page ID (selected range {bounds})')
+                value = identity.text if identity is not None else None
+                digits = value.lstrip('0') if value and value.isascii() and value.isdecimal() else ''
+                page_id = int(digits) if 0 < len(digits) <= 20 else 0
+                if not 0 < page_id < 1 << 64 or (bounds and not bounds[0] <= page_id <= bounds[1]):
+                    raise ValueError('Missing, invalid or out-of-range XML page ID' + (f' (selected range {bounds})' if bounds else ''))
             ns = fields['ns'].text if 'ns' in fields else None
             # Each page contributes once, even if none of its definitions is
             # eligible. Namespace spelling is shared by many pages.
@@ -639,6 +656,8 @@ class SourceDefinitions:
                 if ns is None or not re.fullmatch(r'0|[1-9][0-9]{0,9}', ns) or int(ns) >= 2**32:
                     raise ValueError('Invalid source page namespace')
                 self.namespace_rows[ns] = 0
+            if self._producer_page_ids is not None:
+                self._producer_page_ids.take(page_id, int(ns))
             self.namespace_rows[ns] += 1
             if 'redirect' in fields:
                 if not fields['redirect'].get('title') or len(page.findall('{*}redirect')) != 1:

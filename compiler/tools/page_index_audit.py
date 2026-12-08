@@ -53,7 +53,64 @@ def page_fields(fields, ordinal, dump_size=None):
     return offset, length, page_id, revision, namespace
 
 
-def producer_census(path, coverage):
+class PageIdMembership:
+    """Transient exact (page ID, namespace) membership for a paired XML audit.
+
+    Only occupied 1024-ID bands cost memory; one dense namespace needs one
+    bit per ID. No retained titles, index copy, or on-disk XML join.
+    """
+    def __init__(self):
+        self.bands = {}
+        self.index_sha256 = None
+
+    def add(self, page_id, ns):
+        if not page_id:
+            raise ValueError('Invalid zero page ID in producer index')
+        band = page_id >> 10
+        owners = self.bands.get(band)
+        if owners is None:
+            owners = self.bands[band] = {}
+        mask = owners.get(ns, 0)
+        bit = 1 << (page_id & 1023)
+        if mask & bit:
+            raise ValueError(f'Duplicate producer page ID {page_id}')
+        owners[ns] = mask | bit
+
+    def seal(self, index_sha256):
+        # IDs are wiki-wide, not namespace-local. Check disjointness once per
+        # band rather than maintaining another full membership on every insert.
+        for band, owners in self.bands.items():
+            used = 0
+            for mask in owners.values():
+                overlap = used & mask
+                if overlap:
+                    raise ValueError(f'Duplicate producer page ID {(band << 10) + overlap.bit_length() - 1}')
+                used |= mask
+        self.index_sha256 = index_sha256
+
+    def take(self, page_id, ns):
+        band = page_id >> 10
+        owners = self.bands.get(band)
+        mask = owners.get(ns, 0) if owners else 0
+        bit = 1 << (page_id & 1023)
+        if not mask & bit:
+            raise ValueError(f'XML page ID {page_id} in namespace {ns} absent or already consumed in producer index')
+        if mask != bit:
+            owners[ns] = mask ^ bit
+        else:
+            del owners[ns]
+            if not owners:
+                del self.bands[band]
+
+    def finish(self):
+        if self.bands:
+            band, owners = next(iter(self.bands.items()))
+            ns, mask = next(iter(owners.items()))
+            raise ValueError(f'Producer page ID {(band << 10) + mask.bit_length() - 1} in namespace {ns} absent from XML')
+        return self.index_sha256
+
+
+def producer_census(path, coverage, *, page_ids=None):
     """Compare the retained physical index with *this* generation's sealed whole-page report.
 
     Stream coordinates are parsed, not dereferenced. This attests the input to
@@ -88,7 +145,9 @@ def producer_census(path, coverage):
             fields = raw.split(b'\t', 15)
             if streamed:
                 index_uint(fields.pop(0), 32, ordinal)
-            *_, ns = page_fields(fields, ordinal)
+            _, _, page_id, _, ns = page_fields(fields, ordinal)
+            if page_ids is not None:
+                page_ids.add(page_id, ns)
             rows[ns] = rows.get(ns, 0) + 1
             if fields[3]:
                 redirects[ns] = redirects.get(ns, 0) + 1
@@ -101,6 +160,8 @@ def producer_census(path, coverage):
             raise ValueError('Producer page index changed during inspection')
     if consumed != size or ordinal != expected or digest.hexdigest() != coverage['page_index_sha256']:
         raise ValueError('Producer page index differs from sealed whole-edition coverage')
+    if page_ids is not None:
+        page_ids.seal(digest.hexdigest())
     return dict(page_index_sha256=digest.hexdigest(), input_pages=ordinal,
                 namespace_rows={str(k):v for k,v in rows.items()},
                 redirect_rows={str(k):v for k,v in redirects.items()},

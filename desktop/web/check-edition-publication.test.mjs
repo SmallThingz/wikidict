@@ -1496,7 +1496,16 @@ test('whole-page and namespace claims agree with the independent Manx index even
   await assert.rejects(compareXml(rows,{}, {...producer,rows_without_source:{999:1}}), /Invalid producer index subset/);
   await assert.rejects(compareXml(rows,{}, {...producer,redirect_rows:{...redirectRows,2:28}}), /differs from reviewed source index/);
   await assert.rejects(compareXml(rows,{redirect_rows:{...redirectRows,2:28}},producer), /Producer redirect census differs from selected XML/);
-  const stale = await compareXml(rows,{},producer,sha('another discovery'));
+  // Counts alone never attest XML membership. Bind a new Reader claim to the
+  // exact sealed physical producer index, not just another index with 1560 rows.
+  const ids = {matched_page_ids_index_sha256:sha(dated)};
+  assert.equal(result.nativeXmlPageIdsIndexSha256,undefined);
+  assert.equal((await compareXml(rows,ids,producer)).nativeXmlPageIdsIndexSha256,sha(dated));
+  await assert.rejects(compareXml(rows,ids),/XML page IDs not matched/);
+  for (const bad of [null, true, 'broken', sha('different index with equal counts')])
+    await assert.rejects(compareXml(rows,{matched_page_ids_index_sha256:bad},producer),/XML page IDs not matched/);
+  const stale = await compareXml(rows,ids,producer,sha('another discovery'));
+  assert.equal(stale.nativeXmlPageIdsIndexSha256,undefined);
   assert.equal(stale.nativeProducerPageComparison,undefined);
   const exact = {'0/language':[4,4]};
   assert.deepEqual(evidence.reviewedSourceRedirectBounds,exact);
