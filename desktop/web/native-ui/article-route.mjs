@@ -43,7 +43,9 @@ export function createArticleRoute(load = loadBindings) {
     source.target = '_blank';
     source.rel = 'noopener noreferrer';
     source.textContent = 'Wiktionary contributors';
-    credit.append(source, ' · CC BY-SA 4.0');
+    const license = node('span');
+    license.textContent = 'CC BY-SA 4.0';
+    credit.append(source, license);
     root.append(head, host, pager, feedback, credit);
 
     let article, observer, frame, fontDirty = false, publication = 0;
