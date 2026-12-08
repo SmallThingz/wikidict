@@ -335,6 +335,48 @@ class CorpusPublicationTest(unittest.TestCase):
                         self.assertTrue((args.output/'supplemental.wikblb').is_file())
                         self.assertEqual(run_log,['builder','verifier'])
 
+    def test_truncated_page_selection_does_not_override_the_selected_stream_completion(self):
+        # All rows, offsets and the final empty footer are legal. The
+        # extractor's own page total can still contradict the shorter index.
+        prefix=b'# dict-page-index-v3\tmultistream-zstd\n'
+        row=b'0\t70\t7\tWord\t\t18\t90\tT\tU\twikitext\t0\t1\t0\n'
+        table=b'# dict-dump-streams-v1\n0\t3\t4\n1\t7\t5\n'
+        current=dict(schema='wikidict.extraction-completion.v1',version=1,
+                     expected_stream_count=2,consumed_stream_count=2,pages=1)
+        class ReachedWriter(Exception):pass
+        for mode in ('truncated','partial','footer-missing','boolean','duplicate','changed','appeared','valid','legacy'):
+            with self.subTest(mode=mode),tempfile.TemporaryDirectory() as td:
+                root=Path(td);dump=root/'dump';dump.write_bytes(bytes(12))
+                (root/'page-index.tsv').write_bytes(prefix+row);(root/'dump-streams.tsv').write_bytes(table)
+                proof=root/'extraction-completion.json'
+                value=dict(current)
+                if mode=='truncated':value['pages']=2
+                if mode=='partial':value['consumed_stream_count']=1
+                if mode=='footer-missing':value.update(expected_stream_count=1,consumed_stream_count=1)
+                if mode=='boolean':value['pages']=True
+                raw=json.dumps(value).encode()
+                if mode=='duplicate':raw=raw.replace(b'"pages": 1',b'"pages": 2, "pages": 1')
+                if mode not in ('legacy','appeared'):proof.write_bytes(raw)
+                args=argparse.Namespace(builder='writer',verifier='verifier',dump=dump,expander_root=root,
+                                        output=root/'edition',report=root/'report',workers=1)
+                def writer(*argv,**options):
+                    if mode in ('changed','appeared'):
+                        proof.write_bytes(json.dumps(dict(current,pages=2)).encode())
+                        options['stdout'].write('pages=1 main_pages=1\n')
+                    else:raise ReachedWriter()
+                with patch('validate_corpus.subprocess.run',side_effect=writer) as run:
+                    if mode in ('valid','legacy'):
+                        with self.assertRaises(ReachedWriter):validate(args)
+                        state=json.loads((args.report/'status.json').read_bytes())
+                        if mode=='valid':
+                            self.assertEqual(state['selected_stream_completion'],dict(streams=2,pages=1,sha256=hashlib.sha256(raw).hexdigest()))
+                        else:self.assertNotIn('selected_stream_completion',state)
+                        run.assert_called_once()
+                    else:
+                        with self.assertRaisesRegex(ValueError,'stream completion'):validate(args)
+                        self.assertEqual(run.call_count,int(mode in ('changed','appeared')))
+                    self.assertFalse(args.output.exists())
+
     def test_compressed_source_members_cannot_overlap_skip_or_leave_a_footer_unaccounted(self):
         # Genuine v3 Italian selected row, including stream 144, and the
         # same ordinal layout under v2. Table bytes and dump are controlled.
