@@ -149,6 +149,10 @@ export async function checkReviewedVietnameseDefinition(page) {
     return {heading:'Tiếng Việt',code:'vi',section:'Danh_từ',text:ref.textContent};
   },{entry,html});
   assert.deepEqual(await verifySourceSense(page,entry,witness),{owner:witness.heading,sectionFound:true,matches:1});
+  const heading=page.locator('main h1');
+  const previous=await heading.evaluate(h=>{const old=h.textContent;h.textContent='wrong entry';return old;});
+  await assert.rejects(verifySourceSense(page,entry,witness),/Rendered source sense title differs/);
+  await heading.evaluate((h,text)=>{h.textContent=text;},previous);
   // Two simultaneously mounted records cannot supply one another's proof.
   await page.evaluate(()=>{
     const label=document.querySelector('main .entry-language');label.after(label.cloneNode(true));
