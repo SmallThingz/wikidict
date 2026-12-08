@@ -306,6 +306,40 @@ export function observeSourceHeadingFragment(main, section, fragment, reveal) {
   }
 }
 
+// Probe the genuine Reader's navigation, then restore the review surface for
+// subsequent checks. The LI owns focus, but only its own definition (not a
+// nested example or quotation) can supply the requested visible text.
+export function observeSourceBodyFragment(main, section, fragment, kind, reveal) {
+  const {owner,details}=sourceSection(main,section);
+  const candidates=main.querySelectorAll('#'+CSS.escape(fragment)), target=candidates[0];
+  const body=candidates.length!==1 || !details || target.closest('details')!==details ? null :
+    kind==='definition' && target.matches('ol > li') ? target.querySelector(':scope > .definition > .body') :
+    kind==='paragraph' && target.matches('.block.paragraph') ? target.querySelector(':scope > .body') : null;
+  if(!body)return {owner,reached:false,focused:false,visible:false,text:null};
+  const doc=main.ownerDocument, win=doc.defaultView, previous=doc.activeElement;
+  const x=win.scrollX, y=win.scrollY, closed=[], scrollers=[], hadTab=target.hasAttribute('tabindex');
+  for(let el=target.parentElement;el;el=el.parentElement){
+    if(el.tagName==='DETAILS' && !el.open)closed.push(el);
+    if(el.scrollWidth>el.clientWidth || el.scrollHeight>el.clientHeight)scrollers.push([el,el.scrollLeft,el.scrollTop]);
+  }
+  try {
+    const reached=reveal(main,fragment);
+    const visible=body.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) &&
+      !body.closest('[inert],[aria-hidden="true" i]') && [...body.getClientRects()].some(r=>
+        r.width>0 && r.height>0 && r.right>0 && r.left<win.innerWidth && r.bottom>0 && r.top<win.innerHeight);
+    return {owner,reached,focused:doc.activeElement===target,visible,text:drawnBodyText(body)};
+  } finally {
+    if(doc.activeElement!==previous){
+      if(previous===doc.body)doc.activeElement?.blur();
+      else previous?.focus({preventScroll:true});
+    }
+    if(!hadTab)target.removeAttribute('tabindex');
+    for(const el of closed)el.open=false;
+    for(const [el,left,top] of scrollers)el.scrollTo({left,top,behavior:'instant'});
+    win.scrollTo({left:x,top:y,behavior:'instant'});
+  }
+}
+
 export function observeSourceLookup(main, section, target, tableCell) {
   const {owner,details}=sourceSection(main,section);
   const href='#'+encodeURIComponent(target);

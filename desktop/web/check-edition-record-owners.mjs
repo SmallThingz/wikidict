@@ -380,3 +380,25 @@ export async function verifySourceHeadingFragment(page,entry,witness) {
   assert.ok(seen.focused && seen.visible,'Source fragment did not focus the visible heading: '+fragment);
   return seen;
 }
+
+// Unlike the decoded-body fingerprint, this expectation comes from the selected
+// source revision. Agreement between two Readers on a missing ID cannot pass.
+export async function verifySourceBodyFragment(page,entry,witness) {
+  const {heading,code,section,kind,fragment,text}=witness ?? {};
+  assert.ok([heading,section,fragment,text].every(s=>typeof s==='string' && s.trim()) &&
+    typeof code==='string' && ['paragraph','definition'].includes(kind),'Invalid source body fragment');
+  assert.ok(entry.kind==='language' && entry.language===heading && entry.language_code===code && !entry.redirect,
+    'Source body fragment belongs to a different direct record');
+  const sections=entry.sections.filter(s=>s.anchor===section);
+  assert.ok(sections.length===1 && sections[0].blocks.filter(b=>b.kind===kind && b.anchor===fragment).length===1,
+    'Missing or ambiguous source body destination: '+fragment);
+  const seen=await page.evaluate(({title,display_title,section,fragment,kind})=>{
+    const main=document.querySelector('main');
+    if(!Product.hasRenderedHeading(main,{title,display_title},true))throw Error('Rendered body fragment title differs');
+    return Product.observeSourceBodyFragment(main,section,fragment,kind,Product.revealFragment);
+  },{title:entry.title,display_title:entry.display_title,section,fragment,kind});
+  assert.equal(seen.owner,heading,'Rendered body fragment language differs');
+  assert.ok(seen.reached && seen.focused && seen.visible,'Source body fragment did not focus the visible owner: '+fragment);
+  assert.equal(normalizeVisibleText(seen.text),normalizeVisibleText(text),'Source body text differs: '+fragment);
+  return seen;
+}
