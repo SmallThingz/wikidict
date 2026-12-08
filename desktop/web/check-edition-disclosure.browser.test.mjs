@@ -4760,3 +4760,44 @@ test('inflection lookups belong to the source table cell, not another case or nu
     assert.deepEqual(await page.evaluate(()=>auditActions),expected===1?cells.map(()=>[target]):[]);
   }
 });
+
+test('localized origins in retained Malagasy, Chinese and French entries use the etymology preference', async t=>{
+  const page=await readerPage(t),data=new URL('../../compiler/src/encoder/testdata/',import.meta.url);
+  for(const c of [
+    ['mg-karbord-etymology210','reader.json','0f408c810ad6f1a1fbb1be9dfeff674eead240d2d7d4d65fc461fc11fdfc22da','page.expanded.wikitext','68ea7cb5e325d80854167375937ffe42a6913562a3f48f208c321aa392aa68c1',['Etimôlôjia'],'Teny_mifandraika','بردن'],
+    ['zh-estoire-etymology','reader.json','ccc129ac9f8412da13267fb1378640397d0bc66c60496cca85c46685acf867af','expanded.wikitext','48bbadcde64d36556b4ccdb08fba228b77ba474e93368f610fdd69934875893c',['词源1','词源2'],'其他写法','στολή'],
+    ['fr-borracho-organization','stored.json','bf7ad1c6618d5db98b81231c09d2c5a2f2d5cfaf45470f2859f4ff763cb185f7','expanded.wikitext','cbe2925704897feefbd00e44b02ab7534e590239e13ff3b853ad0b9a14669f31',['Étymologie'],'Dérivés','borracha'],
+  ]){
+    const [folder,file,digest,source,sourceDigest,titles,other,linkName]=c;
+    const pinned=async(name,hash)=>{
+      const bytes=await readFile(new URL(folder+'/'+name,data));
+      assert.equal(createHash('sha256').update(bytes).digest('hex'),hash);return bytes.toString();
+    };
+    const reply=JSON.parse(await pinned(file,digest)),expanded=await pinned(source,sourceDigest);
+    const entry=reply.entries?.[0]??reply.records[0].stored.entry;
+    const sections=titles.map(title=>{
+      assert.ok(expanded.split('\n').some(s=>s.startsWith('===')&&s.includes(title)),title);
+      const index=entry.sections.findIndex(s=>s.title===title);
+      assert.ok(index>=0 && !entry.organization.lexemes.some(lex=>lex.etymology===index));return entry.sections[index];
+    });
+    for(const [width,collapsed] of [[390,false],[960,true]]){
+      await page.setViewportSize({width,height:780});
+      await page.evaluate(async({entry,collapsed})=>{
+        const {renderEntry}=await import('/renderer.js');window.calls=[];
+        document.querySelector('main').replaceChildren(renderEntry(entry,(...args)=>calls.push(args),
+          {collapseEtymology:collapsed,collapsePronunciation:!collapsed,collapseOtherSections:!collapsed}));
+      },{entry,collapsed});
+      const detail=id=>page.locator('main details').and(page.locator('[id="'+id+'"]'));
+      for(const s of sections)assert.equal(await detail(s.anchor).evaluate(d=>d.open),!collapsed,folder+': '+s.title);
+      assert.equal(await detail(other).evaluate(d=>d.open),collapsed);
+      const origin=detail(sections.at(-1).anchor);
+      if(collapsed)await origin.locator(':scope > summary').press('Enter');
+      const link=origin.getByRole('link',{name:linkName,exact:true});
+      await link.focus();assert.ok(await link.evaluate(a=>a===document.activeElement));
+      assert.deepEqual(await page.evaluate(()=>calls),[]);
+      await link.press('Enter');
+      const expected=sections.at(-1).blocks.flatMap(b=>b.spans).find(s=>s.kind==='link'&&s.text===linkName).target;
+      assert.deepEqual(await page.evaluate(()=>calls),[[expected]]);
+    }
+  }
+});
