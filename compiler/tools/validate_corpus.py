@@ -59,7 +59,26 @@ def encoded_page_counts(log_path):
     return summary or (None, None, {})
 
 
-def compare_verified_counts(log_path, start, written, root, files, *, minimum_records=None):
+def record_counter(kind):
+    return kind + '_records' if kind in ('language', 'alias') else kind
+
+
+def compare_namespace_records(expected, summary, member_counts):
+    if expected is None:
+        return  # Older reports need not split redirects out of their source namespaces.
+    for kind in sorted(expected.keys() | member_counts.keys()):
+        # A missing file cannot contribute any records. A selected file
+        # without a corresponding measured count is unknown, not empty.
+        actual = (summary or {}).get(record_counter(kind)) if member_counts[kind] else 0
+        wanted = expected.get(kind, 0)
+        if actual is None:
+            raise ValueError(f'Missing verifier record count for namespace kind {kind}')
+        if actual < wanted or (kind != 'language' and actual > wanted):
+            relation = 'at least' if kind == 'language' else 'exactly'
+            raise ValueError(f'Namespace record count differs for {kind}: expected {relation} {wanted}, got {actual}')
+
+
+def compare_verified_counts(log_path, start, written, root, files, *, minimum_records=None, by_kind=None):
     # Read only the verifier's output: a prefix in the encoder log (including
     # a dictionary diagnostic) cannot witness a verifier result.
     summary = None
@@ -98,7 +117,7 @@ def compare_verified_counts(log_path, start, written, root, files, *, minimum_re
                     reserved_records = records
                 if kind == 'language':
                     observed['language_blobs'] = observed.get('language_blobs', 0) + 1
-                key = kind + '_records' if kind in ('language', 'alias') else kind
+                key = record_counter(kind)
                 observed[key] = observed.get(key, 0) + records
             elif line.startswith(unresolved_prefix):
                 if unresolved is not None:
@@ -130,7 +149,7 @@ def compare_verified_counts(log_path, start, written, root, files, *, minimum_re
         if minimum_records:
             # Only sum a complete population. Older summaries may omit a
             # selected kind; an unreported counter is not a measured zero.
-            needed = {kind + '_records' if kind in ('language', 'alias') else kind for kind in member_counts}
+            needed = {record_counter(kind) for kind in member_counts}
             if needed <= summary.keys() and sum(summary[k] for k in needed) < minimum_records:
                 raise ValueError('Verified record count is smaller than the number of completed source pages')
     if observed:
@@ -150,6 +169,7 @@ def compare_verified_counts(log_path, start, written, root, files, *, minimum_re
             raise ValueError('Unresolved-language counts disagree with language totals')
         if blobs and reserved_records is not None and records != reserved_records:
             raise ValueError('Unresolved-language count differs from the reserved member envelope')
+    compare_namespace_records(by_kind, summary, member_counts)
     return summary, total if observed else None, unresolved
 
 
@@ -207,16 +227,22 @@ def check_dispositions(root, files, pages, diagnostics, index_path):
         raise ValueError('Encoder reported diagnostic pages without a fallback report')
     if diagnostics is not None and checked is not None and diagnostics != checked:
         raise ValueError('Fallback report page count differs from encoder')
-    minimum = None
+    minimum = by_kind = None
     if 'namespace-coverage.json' in files:
-        totals = namespace_totals(read_namespace_coverage(root), pages, fallback_counts=counts)
+        coverage = read_namespace_coverage(root)
+        totals = namespace_totals(coverage, pages, fallback_counts=counts)
+        if 'alias_pages' in totals:
+            by_kind = Counter(alias=totals['alias_pages'])
+            for row in coverage['namespaces']:
+                if row['kind'] is not None:
+                    by_kind[row['kind']] += row['expanded_pages'] + row['fallback_pages'] - row['alias_pages']
         # Counts dispositioned as skipped, metadata or duplicate are not
         # output pages. Each completed page needs at least one record; a
         # multi-language page can supply more, and a redirect supplies an alias.
         minimum = totals['expanded_pages'] + totals['fallback_pages']
         if minimum and not any(name.endswith(('.wikblb', '.wikblb.xz')) for name in files):
             raise ValueError('No dictionary member for completed source pages')
-    return checked, reasons, minimum
+    return checked, reasons, minimum, by_kind
 
 
 def validate(args):
@@ -274,7 +300,7 @@ def validate(args):
             # The verifier rejects marked bundles; this directory remains hidden
             # and is never the published output until verification succeeds.
             reader_files = verifier_inputs(staging, check_catalog=True)
-            checked, reasons, minimum = check_dispositions(staging, reader_files, selected, diagnostics, index_path)
+            checked, reasons, minimum, by_kind = check_dispositions(staging, reader_files, selected, diagnostics, index_path)
             status.update(checked_fallback_pages=checked, fallback_reason_counts=reasons,
                           minimum_completed_page_records=minimum)
             verifier_start = log.tell()
@@ -282,9 +308,9 @@ def validate(args):
             subprocess.run([str(args.verifier), str(staging)], stdout=log, stderr=subprocess.STDOUT, check=True)
             log.flush()
             verified, observed, unresolved = compare_verified_counts(
-                log_path, verifier_start, written, staging, reader_files, minimum_records=minimum)
+                log_path, verifier_start, written, staging, reader_files, minimum_records=minimum, by_kind=by_kind)
             status.update(verified_record_counts=verified, compared_writer_counts=written or None,
-                          unverified_language_data=unresolved)
+                          unverified_language_data=unresolved, namespace_record_kinds_checked=by_kind is not None)
             require_original_inputs()
             if file_binding(coverage_path) != coverage_binding:
                 raise ValueError("Encoder page coverage changed during blob verification")
