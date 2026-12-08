@@ -13,7 +13,7 @@ from unittest.mock import patch
 sys.dont_write_bytecode = True
 from validate_corpus import check_main_pages, compare_verified_counts, validate, verifier_inputs
 from audit_checkpoint import file_binding
-from edition_publication import fallback_record_counts
+from edition_publication import check_language_members, fallback_record_counts
 
 
 class CorpusPublicationTest(unittest.TestCase):
@@ -39,6 +39,27 @@ class CorpusPublicationTest(unittest.TestCase):
         check_main_pages(603,withheld,coverage)
         with self.assertRaisesRegex(ValueError,'603..612, got 602'):
             check_main_pages(602,withheld,coverage)
+
+    def test_preverification_catalog_fits_the_actual_native_reader_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # One byte above the Reader limit, sparse: do not write or parse 16 MiB of text.
+            with (root/'languages.tsv').open('wb') as catalog:
+                catalog.truncate(16 * 1024 * 1024 + 1)
+            with self.assertRaisesRegex(ValueError,'language catalog'):
+                verifier_inputs(root,check_catalog=True)
+
+    def test_bound_catalog_bytes_still_select_the_retained_italian_member(self):
+        root = Path(__file__).resolve().parents[2]/'desktop/tests/fixtures/it-cediglia-disclosure'
+        files = {'languages.tsv': dict(size=17, sha256='26b96e37e99806d7fd54ca15386b1c10c3c668fc987aa52d169ae355d915b9b7'),
+                 'languages/2cb4c2ac5779606a1fc2ff523ddacb4fd3a31294935a676b44c8e5a966586c5a.wikblb': {}}
+        with patch('edition_publication.MAX_LANGUAGE_CATALOG_BYTES', 17):
+            check_language_members(root, files)
+        with patch('edition_publication.MAX_LANGUAGE_CATALOG_BYTES', 16), self.assertRaisesRegex(ValueError,'catalog size'):
+            check_language_members(root, files)
+        for altered in ({'size': 17.0}, {'sha256': 'a' * 64}):
+            with self.subTest(altered=altered), self.assertRaisesRegex(ValueError,'inventory changed'):
+                check_language_members(root, {**files, 'languages.tsv': {**files['languages.tsv'], **altered}})
 
     def test_physical_output_belongs_to_deep_verifier(self):
         self.run_scenarios(("orphan_language", "unseen_fixed", "missing_selected_language", "compressed_only", "dual_representation", "unfinished_representation",
