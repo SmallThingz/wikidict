@@ -473,20 +473,41 @@ class FigureOfficialSourceSelectionTests(unittest.TestCase):
                 elif failure == 'size':
                     xml['size'] = True
                 else:
-                    jobs['imagetable']['files'] = jobs['imagelinkstable']['files']
+                    jobs['imagelinkstable']['files'] = jobs['imagetable']['files']
                 with patch.object(d, 'fetch', side_effect=['href="20261001/', json.dumps({'jobs':jobs})]):
                     with self.assertRaisesRegex(ValueError, message):
                         d.snapshot('gvwiktionary', d.JOBS)
 
     def test_normal_snapshot_includes_image_and_imagelinks_from_one_complete_date(self):
-        wiki='viwiktionary';date='20261001'
-        self.assertIn('imagetable',d.JOBS);self.assertIn('imagelinkstable',d.JOBS)
-        jobs={job:{'status':'done','files':{wiki+'-'+date+'-'+job+'.sql.gz':{'url':'/'+wiki+'/'+date+'/'+wiki+'-'+date+'-'+job+'.sql.gz','size':1,'sha1':'a'*40}}}for job in d.JOBS}
-        with patch.object(d,'fetch',side_effect=['href="'+date+'/',json.dumps({'jobs':jobs})]):
-            rows=d.snapshot(wiki,d.JOBS)
-        self.assertEqual(len(rows),len(d.JOBS))
-        self.assertEqual({row['date']for row in rows},{date})
-        self.assertTrue(all(row['url'].startswith(d.BASE+'/'+wiki+'/'+date+'/')for row in rows))
+        wiki, date = 'rwwiktionary', '20261001'
+        inventory = Path(__file__).parent / 'testdata/rw-current-figure-source/inventory.json'
+        raw = json.loads(inventory.read_bytes())['dumpstatus_raw']
+        with patch.object(d, 'fetch', side_effect=['href="20261001/', raw]):
+            rows = d.snapshot(wiki, d.JOBS)
+        self.assertEqual(len(rows), 10)
+        self.assertEqual({row['date'] for row in rows}, {date})
+        names = {row['name'] for row in rows}
+        self.assertTrue({f'{wiki}-{date}-image.sql.gz', f'{wiki}-{date}-imagelinks.sql.gz'} <= names)
+
+    def test_completed_job_cannot_substitute_another_source_from_the_same_generation(self):
+        wiki, date = 'rwwiktionary', '20261001'
+        inventory = Path(__file__).parent / 'testdata/rw-current-figure-source/inventory.json'
+        raw = json.loads(inventory.read_bytes())['dumpstatus_raw']
+        jobs = json.loads(raw)['jobs']
+        for role, donor in [('metacurrentdump','articlesdump'), ('metacurrentdump','xmlstubsdump'),
+                            ('imagelinkstable','iwlinkstable'), ('pagepropstable','pagetable')]:
+            with self.subTest(role=role, donor=donor):
+                changed = {**jobs, role:jobs[donor]}
+                with self.assertRaisesRegex(ValueError, f'Unexpected member for {role}'):
+                    d.files_from_status(wiki, date, [role], changed)
+
+    def test_full_namespace_xml_role_accepts_numbered_page_ranges(self):
+        wiki, date = 'testwiktionary', '20261001'
+        names = [f'{wiki}-{date}-pages-meta-current{n}.xml-p{first}p{last}.bz2'
+                 for n, first, last in [(1,1,999), (2,1000,1999)]]
+        files = {name:dict(url=f'/{wiki}/{date}/{name}', size=24, sha1='a'*40) for name in names}
+        jobs = {'metacurrentdump':dict(status='done', files=files)}
+        self.assertEqual([row['name'] for row in d.files_from_status(wiki,date,['metacurrentdump'],jobs)],names)
 
     def test_missing_official_image_job_is_not_fabricated(self):
         wiki='viwiktionary';date='20261001'
