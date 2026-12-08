@@ -145,6 +145,32 @@ test('a source-bound Web edition needs a current XML input even if every compani
   for(const files of [tables,[articles,...tables]]) await assert.rejects(select(files),/no current XML/);
 });
 
+test('visible source definition reviews require a matching discovery and nonempty edition',async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),'source-sense-selection-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  // Real XML selection; an empty metadata control, not a published Manx edition.
+  const {jobs}=JSON.parse(gunzipSync(await readFile(new URL('../../compiler/tools/testdata/gv-current-figure/dumpstatus.json.gz',import.meta.url))));
+  const wiki='gvwiktionary',date='20261001';
+  const files=Object.entries(jobs.metacurrentdump.files).map(([name,m])=>[wiki,date,name,m.size,m.sha1]);
+  const pin=sha(JSON.stringify(files)), meta=JSON.stringify({edition:wiki,date,status:'empty',blobs:0,publication_files:{},build_inputs:{files}});
+  const inventory=path.join(root,'selection.tsv'),cases=path.join(root,'cases.json'),out=path.join(root,'existing');
+  await writeFile(path.join(root,'complete.json'),meta);
+  await writeFile(inventory,'edition\tstatus\toutput_directory\tcomplete_sha256\tsource_inventory_sha256\n'+
+    [wiki,'empty',root,sha(meta),pin].join('\t')+'\n');
+  await writeFile(path.join(root,'local-edition-reader-checks.tsv'),'edition\tselected_complete_sha256\trecords\n');
+  await mkdir(out); // Even an erroneous selection cannot reach a build or browser.
+  const script=fileURLToPath(new URL('./check-edition-layout.mjs',import.meta.url));
+  for(const [sourceInventorySha256,expected] of [
+    [undefined,/requires its discovery digest/], [sha('other'),/differs from discovery/], [pin,/Review edition selection differs/]
+  ]){
+    await writeFile(cases,JSON.stringify([{edition:wiki,completeHash:sha(meta),sourceInventorySha256,
+      members:{'aliases.wikblb':[{sourceSense:{heading:'Amharic',code:'am',section:'sense',text:'word'}}]}}]));
+    await assert.rejects(promisify(execFile)(process.execPath,[script,inventory,out,wiki,'--scroll-review',cases]),
+      error=>error.code===1 && expected.test(error.stderr));
+    assert.deepEqual(await readdir(out),[]);
+  }
+});
+
 test('native comparison requires the source selection requested by the Web auditor', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'edition-source-scan-'));
   t.after(() => rm(dir, {recursive:true, force:true}));
