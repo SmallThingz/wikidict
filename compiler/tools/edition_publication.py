@@ -292,7 +292,7 @@ MISSING_EXPANSION_INPUT_ERRORS = (
 )
 
 
-def fallback_record_counts(lines, path, *, max_pages=None, source_review=None):
+def _fallback_record_titles(lines, path, *, max_pages=None):
     reasons_seen = {}
     titles_by_namespace = defaultdict(set)
     for line_number, line in enumerate(lines, 1):
@@ -334,12 +334,17 @@ def fallback_record_counts(lines, path, *, max_pages=None, source_review=None):
         if title in titles:
             raise ValueError(f'Duplicate fallback page at {path}:{line_number}: {namespace}:{title}')
         titles.add(title)
-    counts = {ns: len(titles) for ns, titles in titles_by_namespace.items()}
-    verify_fallback_sources(source_review, titles_by_namespace)
-    return counts, reasons_seen
+    return titles_by_namespace, reasons_seen
 
 
-def verify_declared_fallback(root, manifest, source_review):
+def fallback_record_counts(lines, path, *, max_pages=None, source_review=None):
+    titles, reasons = _fallback_record_titles(lines, path, max_pages=max_pages)
+    counts = {ns: len(names) for ns, names in titles.items()}
+    verify_fallback_sources(source_review, titles)
+    return counts, reasons
+
+
+def verify_declared_fallback(root, manifest, source_review, *, xml_titles=None):
     if not any(k in manifest for k in ('fallback_report', 'fallback_report_decoded', 'fallback_reason_counts')):
         return None  # Older inventories do not declare a fallback report.
     name, decoded = published_fallback_report(manifest)
@@ -391,7 +396,7 @@ def verify_declared_fallback(root, manifest, source_review):
 
         try:
             with (gzip.GzipFile(fileobj=PackedInput(), mode='rb') if decoded else nullcontext(source)) as stream:
-                counts, reasons = fallback_record_counts(lines(stream), path, max_pages=pages, source_review=source_review)
+                titles, reasons = _fallback_record_titles(lines(stream), path, max_pages=pages)
         except (gzip.BadGzipFile, EOFError, zlib.error) as error:
             raise ValueError('Invalid compressed fallback report') from error
         if decoded and stored_hash.hexdigest() != stored['sha256']:
@@ -400,9 +405,15 @@ def verify_declared_fallback(root, manifest, source_review):
         if not os.path.samestat(info, current) or (info.st_size, info.st_ctime_ns, info.st_mtime_ns) != (
                 current.st_size, current.st_ctime_ns, current.st_mtime_ns):
             raise ValueError('Fallback report changed during verification')
+    counts = {ns: len(names) for ns, names in titles.items()}
     if sum(counts.values()) != pages:
         raise ValueError('Fallback page count differs from publication')
     verify_fallback_reason_counts(manifest, reasons)
+    if source_review and 'page_index' in source_review:
+        verify_fallback_sources(source_review, titles if xml_titles is None else
+                                {ns: names.copy() for ns, names in titles.items()})
+    if xml_titles is not None:
+        xml_titles.update(titles)
     return counts
 
 
@@ -413,16 +424,17 @@ def verify_fallback_reason_counts(manifest, reasons):
             raise ValueError('Fallback reason counts differ from publication')
 
 
-def verify_namespace_dispositions(root, manifest, *, verify_execution_review=False, source_review=None):
+def verify_namespace_dispositions(root, manifest, *, verify_execution_review=False, source_review=None, xml_titles=None):
     if 'namespace_coverage_totals' not in manifest and 'namespace_coverage_report' not in manifest:
-        verify_declared_fallback(root, manifest, source_review)
+        verify_declared_fallback(root, manifest, source_review, xml_titles=xml_titles)
         return None
     name = 'namespace-coverage.json'
     entry = manifest['publication_files'].get(name)
     if manifest.get('namespace_coverage_report') != name or not isinstance(entry, dict):
         raise ValueError('Missing publication namespace coverage')
     report = read_sealed_report(root / name, entry, MAX_NAMESPACE_COVERAGE_BYTES)
-    totals = validate_namespace_dispositions(report, manifest, fallback_counts=verify_declared_fallback(root, manifest, source_review))
+    fallback_counts = verify_declared_fallback(root, manifest, source_review, xml_titles=xml_titles)
+    totals = validate_namespace_dispositions(report, manifest, fallback_counts=fallback_counts)
     verify_reviewed_namespaces(report, source_review)
     if verify_execution_review:
         import reviewed_nonlexical

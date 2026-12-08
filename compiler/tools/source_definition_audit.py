@@ -389,7 +389,7 @@ def localized_language_codes(raw):
 
 
 class SourceDefinitions:
-    def __init__(self, database, root, dumps, registry=None, checkpoint=None):
+    def __init__(self, database, root, dumps, registry=None, checkpoint=None, *, fallback_titles=None):
         self.owns_db = checkpoint is None
         self.db = sqlite3.connect(database) if self.owns_db else checkpoint.db
         self.matched_example = None
@@ -400,6 +400,19 @@ class SourceDefinitions:
         self._source_title_buckets = bytearray(65536)
         try:
             manifest = json.loads((root / 'complete.json').read_bytes())
+            # The intake has already parsed and authenticated these exact JSONL
+            # rows. Consume the transient sets while indexing the selected XML;
+            # do not create a full corpus title database just to prove membership.
+            self.xml_fallback_pages = None
+            self._pending_fallback = {}
+            if fallback_titles is not None:
+                count = sum(map(len, fallback_titles.values()))
+                if count != manifest['fallback_pages']:
+                    raise ValueError('XML fallback page inventory differs from publication')
+                stored = manifest['publication_files'][manifest['fallback_report']]
+                self.xml_fallback_pages = dict(pages=count, report_sha256=stored['sha256'])
+                self._pending_fallback = {str(ns): titles for ns, titles in fallback_titles.items()}
+                fallback_titles.clear()
             headings = set(language_headings((root / 'languages.tsv').read_bytes()))
             self.codes = {}
             self.trail_rule = None
@@ -425,6 +438,10 @@ class SourceDefinitions:
             if not members or len(dumps) != len(members) or {path.name for path in dumps} != members.keys():
                 raise ValueError('Expected every selected XML dump member exactly once')
             if checkpoint is not None and checkpoint.get('source_index'):
+                saved = checkpoint.get('xml_fallback_pages')
+                if saved != self.xml_fallback_pages or (saved is not None and type(saved['pages']) is not int):
+                    raise ValueError('Source checkpoint XML fallback evidence differs')
+                self._pending_fallback.clear()
                 self.inputs = {p.name: members[p.name][1] for p in dumps}
                 self.matched_example = checkpoint.get('matched_example')
                 self.namespace_rows = checkpoint.get('source_namespace_rows')
@@ -456,10 +473,14 @@ class SourceDefinitions:
                     if digest.hexdigest() != expected:
                         raise ValueError(f'Dump SHA-1 differs: {path.name}')
                     self.inputs[path.name] = expected
+            if self._pending_fallback:
+                ns, titles = next(iter(self._pending_fallback.items()))
+                raise ValueError(f'Fallback page absent from selected XML dumps: {ns}:{min(titles)!r}')
             self.db.execute('CREATE INDEX by_owner ON sense (title, owner, line)')
             if checkpoint is not None:
                 checkpoint.guard()
                 checkpoint.put('source_namespace_rows', self.namespace_rows)
+                checkpoint.put('xml_fallback_pages', self.xml_fallback_pages)
                 checkpoint.put('source_index', True)
             self.db.commit()
             self.has_definitions = self.db.execute('SELECT 1 FROM sense LIMIT 1').fetchone() is not None
@@ -497,6 +518,12 @@ class SourceDefinitions:
                     raise ValueError('Invalid source page namespace')
                 self.namespace_rows[ns] = 0
             self.namespace_rows[ns] += 1
+            if self._pending_fallback and ns in self._pending_fallback:
+                titles = self._pending_fallback[ns]
+                if 'title' in fields:
+                    titles.discard(fields['title'].text)
+                if not titles:
+                    del self._pending_fallback[ns]
             if ns == '0' and 'redirect' not in fields:
                 title = fields['title'].text if 'title' in fields else None
                 revision = fields.get('revision')

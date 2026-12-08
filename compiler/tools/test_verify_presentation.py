@@ -133,6 +133,106 @@ class PublicationSourceInventoryTests(unittest.TestCase):
 
 
 class PublicationPageCoverageTests(unittest.TestCase):
+    def test_selected_xml_rejects_fallback_page_substitution_before_reader(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / 'edition'
+            root.mkdir()
+            (root / 'languages.tsv').write_bytes(b'heading\n')
+            wiki, date = 'testwiktionary','20261001'
+            dumps, inputs = [], []
+            # Deliberately overlap the literal title between namespaces. Moving
+            # a row must not be masked by a title-only membership test.
+            for n,(ns,names) in enumerate([(0,['A','Same']), (100,['Same','B'])],1):
+                xml = '<mediawiki>'+''.join(f'<page><ns>{ns}</ns><title>{title}</title><revision><text>x</text></revision></page>' for title in names)+'</mediawiki>'
+                data = bz2.compress(xml.encode())
+                dump = base / f'{wiki}-{date}-pages-meta-current.xml-p{2*n-1}p{2*n}.bz2'
+                dump.write_bytes(data)
+                dumps.append(dump)
+                inputs.append([wiki,date,dump.name,len(data),hashlib.sha1(data).hexdigest()])
+            name = 'fallback-pages.jsonl'
+            def seal(title,ns):
+                (root/name).write_text(json.dumps(dict(namespace=ns,title=title,reasons=['notice']))+'\n')
+                files = {f.name:dict(size=f.stat().st_size,sha256=audit.file_sha256(f)) for f in [root/name,root/'languages.tsv']}
+                manifest = dict(edition=wiki,date=date,build_inputs=dict(files=inputs),status='empty',blobs=0,
+                                fallback_report=name,fallback_pages=1,fallback_reason_counts={'notice':1},publication_files=files)
+                (root/'complete.json').write_text(json.dumps(manifest))
+                return manifest
+            for title,ns in [('A',100),('B ',100)]:
+                seal(title,ns)
+                output = base/'report.json'
+                args = ['audit','--root',str(root),'--binary',audit.__file__,'--report',str(output),
+                        '--publication-sha256',audit.file_sha256(root/'complete.json')]
+                for dump in dumps:
+                    args.extend(['--definition-dump',str(dump)])
+                with self.subTest(title=title), mock.patch('sys.argv',args), mock.patch.object(
+                        audit,'cli_query',side_effect=ValueError('should not reach Reader')) as reader:
+                    self.assertEqual(audit.main(),2)
+                    result = json.loads(output.read_bytes())
+                    self.assertIn('Fallback page absent from selected XML',result['error'])
+                    reader.assert_not_called()
+                    self.assertIs(result['scan_complete'],False)
+                    self.assertNotIn('source_xml_fallback_pages',result)
+
+    def test_matching_fallback_titles_use_one_authenticated_xml_pass_and_resume_without_a_second(self):
+        from source_definition_audit import SourceDefinitions
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / 'edition'
+            root.mkdir()
+            (root/'languages.tsv').write_bytes(b'heading\n')
+            wiki, date = 'testwiktionary','20261001'
+            dump = base/f'{wiki}-{date}-pages-meta-current.xml.bz2'
+            xml = ('<mediawiki><page><title>R&amp;D</title><ns>100</ns><redirect title="Other"/>'
+                   '<revision><text>#REDIRECT [[Other]]</text></revision></page>'
+                   '<page><title>R&amp;D</title><ns>0</ns><revision><text/></revision></page></mediawiki>')
+            packed = bz2.compress(xml.encode())
+            dump.write_bytes(packed)
+            name = 'fallback-pages.jsonl.gz'
+            def select(names):
+                data = b''.join(json.dumps(dict(namespace=ns,title=title,reasons=['notice'])).encode()+b'\n'
+                                for ns,title in names)
+                stored = gzip.compress(data,mtime=0)
+                (root/name).write_bytes(stored)
+                generation = dict(edition=wiki,date=date,build_inputs=dict(files=[
+                    [wiki,date,dump.name,len(packed),hashlib.sha1(packed).hexdigest()]]),
+                    fallback_report=name,fallback_pages=len(names),fallback_report_decoded=dict(
+                    size=len(data),sha256=hashlib.sha256(data).hexdigest()),publication_files={
+                    name:dict(size=len(stored),sha256=hashlib.sha256(stored).hexdigest())})
+                (root/'complete.json').write_text(json.dumps(generation))
+                titles = {}
+                audit.edition_publication.verify_namespace_dispositions(root,generation,xml_titles=titles)
+                return titles,dict(pages=len(names),report_sha256=generation['publication_files'][name]['sha256'])
+            for resumed in (False,True):
+                with ExitStack() as resources:
+                    cp = audit.AuditCheckpoint(resources,base/'index.db',{'case':'xml fallback titles'})
+                    cp.guard = lambda: None
+                    titles, proof = select([(0,'R&D'),(100,'R&D')])
+                    if resumed:
+                        resources.enter_context(mock.patch.object(SourceDefinitions,'_read_pages',side_effect=AssertionError('replayed XML')))
+                    review = SourceDefinitions('',root,[dump],checkpoint=cp,fallback_titles=titles)
+                    self.assertEqual(review.xml_fallback_pages,proof)
+                    self.assertEqual(titles,{})
+                    self.assertFalse(review.has_definitions)
+            with ExitStack() as resources:
+                cp = audit.AuditCheckpoint(resources,base/'index.db',{'case':'xml fallback titles'})
+                titles,_ = select([(0,'Other'),(100,'R&D')])
+                with self.assertRaisesRegex(ValueError,'checkpoint XML fallback evidence differs'):
+                    SourceDefinitions('',root,[dump],checkpoint=cp,fallback_titles=titles)
+            # A final dump digest mismatch must not commit an XML census
+            # even when every expected title was seen before EOF.
+            titles,_ = select([(0,'R&D'),(100,'R&D')])
+            bad = json.loads((root/'complete.json').read_bytes())
+            bad['build_inputs']['files'][0][4] = '0'*40
+            (root/'complete.json').write_text(json.dumps(bad))
+            with ExitStack() as resources:
+                cp = audit.AuditCheckpoint(resources,base/'bad.db',{'case':'xml digest'})
+                cp.guard = lambda: None
+                with self.assertRaisesRegex(ValueError,'Dump SHA-1 differs'):
+                    SourceDefinitions('',root,[dump],checkpoint=cp,fallback_titles=titles)
+                self.assertIsNone(cp.get('source_index'))
+                self.assertIsNone(cp.get('xml_fallback_pages'))
+
     def test_authenticated_multipart_xml_refuses_an_omitted_page_or_moved_namespace_before_reader(self):
         from source_definition_audit import SourceDefinitions
         with tempfile.TemporaryDirectory() as tmp:
