@@ -39,6 +39,35 @@ class SourceDefinitionTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError,'XML site database'), closing(SourceDefinitions('',root,dumps)):
                             pass
 
+    def test_current_export_requires_an_owned_database_before_crediting_even_an_empty_member(self):
+        data = Path(__file__).with_name('testdata')/'category-tree-siteinfo-element'
+        header = (data/'dump-siteinfo.xml').read_bytes()
+        self.assertEqual(hashlib.sha256(header).hexdigest(),'c1d4919428f2172ce5d497c56bfd767691954e2a436766efac73ebe93c40bf07')
+        db = b'<dbname>zhwiktionary</dbname>'
+        self.assertEqual(header.count(db),1)
+        first, last = header.index(b'<siteinfo>'), header.index(b'</siteinfo>')+len(b'</siteinfo>')
+        no_site = header[:first]+header[last:]
+        page = b'<page><title>Test</title><ns>0</ns><id>1</id><revision><id>2</id><text/></revision></page>'
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root/'languages.tsv').write_text('heading\n')
+            path = root/'zhwiktionary-20261001-pages-meta-current.xml.bz2'
+            def read(xml):
+                compressed = bz2.compress(xml)
+                path.write_bytes(compressed)
+                member = ['zhwiktionary','20261001',path.name,len(compressed),hashlib.sha1(compressed).hexdigest()]
+                (root/'complete.json').write_text(json.dumps(dict(edition=member[0],date=member[1],build_inputs=dict(files=[member]))))
+                with closing(SourceDefinitions('',root,[path])) as selected:
+                    return selected.namespace_rows
+            self.assertEqual(read(header),{})
+            for bad in (no_site, header.replace(db,b''), header.replace(db,b'<extra>'+db+b'</extra>'),
+                        header.replace(db,b'<dbname xmlns="urn:foreign">zhwiktionary</dbname>'),
+                        header[:first]+page+header[first:]):
+                with self.subTest(xml=bad[:64]), self.assertRaisesRegex(ValueError,'XML site database'):
+                    read(bad)
+            with self.assertRaisesRegex(ValueError,'MediaWiki export root'):
+                read(header.replace(b'<mediawiki ',b'<archive ').replace(b'</mediawiki>',b'</archive>'))
+
     def test_selected_xml_shard_owns_its_export_page_ids(self):
         # Actual Chinese index identity and selected member name; XML envelopes
         # and compressed hashes here belong to the test, not the original dump.
@@ -95,7 +124,7 @@ class SourceDefinitionTests(unittest.TestCase):
             for declared, payload, expect in [(count,body,True), (count,body[:-1],False),
                                               (len(source),body,False), (0,body,False)]:
                 with self.subTest(declared=declared, payload=payload):
-                    xml = (root_tag + '<page><title>Café</title><ns>0</ns><id>17</id><revision><id>42</id>'
+                    xml = (root_tag + '<siteinfo><dbname>wiki</dbname></siteinfo><page><title>Café</title><ns>0</ns><id>17</id><revision><id>42</id>'
                            '<model>wikitext</model><format>text/x-wiki</format>'
                            f'<text xml:space="preserve" bytes="{declared}">{payload}</text>'
                            '</revision></page></mediawiki>')
