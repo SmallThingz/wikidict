@@ -450,7 +450,7 @@ class SourceDefinitions:
                 if count != manifest['fallback_pages']:
                     raise ValueError('XML fallback page inventory differs from publication')
                 stored = manifest['publication_files'][manifest['fallback_report']]
-                self.xml_fallback_pages = dict(pages=count, report_sha256=stored['sha256'])
+                self.xml_fallback_pages = dict(pages=count, report_sha256=stored['sha256'], stored_main_source_pages=count)
                 self._pending_fallback = {str(ns): titles for ns, titles in fallback_titles.items()}
                 fallback_titles.clear()
             self._exclusions = None
@@ -491,7 +491,8 @@ class SourceDefinitions:
                     raise ValueError('Source checkpoint XML exclusion evidence differs')
                 self._exclusions = None
                 saved = checkpoint.get('xml_fallback_pages')
-                if saved != self.xml_fallback_pages or (saved is not None and type(saved['pages']) is not int):
+                if saved != self.xml_fallback_pages or (saved is not None and
+                        any(type(saved[k]) is not int for k in ('pages','stored_main_source_pages'))):
                     raise ValueError('Source checkpoint XML fallback evidence differs')
                 self._pending_fallback.clear()
                 self.inputs = {p.name: members[p.name][1] for p in dumps}
@@ -544,7 +545,7 @@ class SourceDefinitions:
                 self._exclusions = None
             if self._pending_fallback:
                 ns, titles = next(iter(self._pending_fallback.items()))
-                raise ValueError(f'Fallback page absent from selected XML dumps: {ns}:{min(titles)!r}')
+                raise ValueError(f'Fallback page absent from selected XML dumps or lacks a stored main revision: {ns}:{min(titles)!r}')
             self.db.execute('CREATE INDEX by_owner ON sense (title, owner, line)')
             if checkpoint is not None:
                 checkpoint.guard()
@@ -598,37 +599,39 @@ class SourceDefinitions:
                 if not fields['redirect'].get('title') or len(page.findall('{*}redirect')) != 1:
                     raise ValueError('Invalid XML page redirect')
                 self.redirect_rows[ns] = self.redirect_rows.get(ns, 0) + 1
-                if ns == '0' and self.track_main_redirects:
-                    title = fields['title'].text if 'title' in fields else None
-                    if not title:
-                        raise ValueError('Main XML redirect lacks a source title')
-                    # Conflicting duplicate inputs do not establish a single
-                    # edge. Never pick one by dump-part traversal order.
-                    self.db.execute('INSERT INTO xml_main_redirect VALUES (?,?) ON CONFLICT(title) '
-                                    'DO UPDATE SET target=NULL WHERE target IS NOT excluded.target',
-                                    (title, fields['redirect'].get('title')))
             # Only count unambiguous direct main wikitext. Other models,
             # secondary slots and older incomplete metadata are not evidence
             # for either side of a bound.
             rev = fields.get('revision')
-            if rev is not None and rev.tag == rev_tag and len(page.findall(rev_tag)) == 1:
-                texts, models, formats = rev.findall(text_tag), rev.findall(model_tag), rev.findall(format_tag)
-                if (len(texts) == len(models) == len(formats) == 1 and len(texts[0]) == 0
-                        and models[0].text == 'wikitext' and formats[0].text == 'text/x-wiki'):
-                    text = texts[0]
-                    size = text.get('bytes')
-                    withheld = 'deleted' in text.attrib or 'location' in text.attrib
-                    # A size-only tag need not bind the bytes of a full revision.
-                    # Do not infer a disposition from an unverified positive size.
-                    if withheld or text.text or size == '0':
-                        slot = 1 if withheld else 0
-                        pair = self.source_availability.get(ns)
-                        if pair is None:
-                            pair = self.source_availability[ns] = [0, 0]
-                        pair[slot] += 1
+            texts = rev.findall(text_tag) if rev is not None and rev.tag == rev_tag and len(page.findall(rev_tag)) == 1 else ()
+            text = texts[0] if len(texts) == 1 and len(texts[0]) == 0 else None
+            stored = False
+            if text is not None:
+                size = text.get('bytes')
+                withheld = 'deleted' in text.attrib or 'location' in text.attrib
+                # Legacy <text/> is a present empty source. An empty tag
+                # claiming external bytes cannot witness a fallback or DAL1.
+                stored = not withheld and (bool(text.text) or size in (None, '0'))
+                models, formats = rev.findall(model_tag), rev.findall(format_tag)
+                if (len(models) == len(formats) == 1 and models[0].text == 'wikitext'
+                        and formats[0].text == 'text/x-wiki' and (withheld or text.text or size == '0')):
+                    slot = 1 if withheld else 0
+                    pair = self.source_availability.get(ns)
+                    if pair is None:
+                        pair = self.source_availability[ns] = [0, 0]
+                    pair[slot] += 1
+            if stored and self.track_main_redirects and ns == '0' and 'redirect' in fields:
+                title = fields['title'].text if 'title' in fields else None
+                if not title:
+                    raise ValueError('Main XML redirect lacks a source title')
+                # Conflicting duplicate inputs do not establish a single
+                # edge. Never pick one by dump-part traversal order.
+                self.db.execute('INSERT INTO xml_main_redirect VALUES (?,?) ON CONFLICT(title) '
+                                'DO UPDATE SET target=NULL WHERE target IS NOT excluded.target',
+                                (title, fields['redirect'].get('title')))
             if self._exclusions is not None:
                 self._exclusions.observe(page, fields, ns)
-            if self._pending_fallback and ns in self._pending_fallback:
+            if stored and self._pending_fallback and ns in self._pending_fallback:
                 titles = self._pending_fallback[ns]
                 if 'title' in fields:
                     titles.discard(fields['title'].text)
@@ -665,7 +668,7 @@ class SourceDefinitions:
     def main_redirect_target(self, title):
         row = self.db.execute('SELECT target FROM xml_main_redirect WHERE title=?', (title,)).fetchone()
         if row is None:
-            raise ValueError(f'Reader main redirect absent from selected XML: {title!r}')
+            raise ValueError(f'Reader main redirect absent from selected XML or lacks a stored main revision: {title!r}')
         return row[0]  # None means the source itself provides competing targets.
 
     def observe(self, entry):

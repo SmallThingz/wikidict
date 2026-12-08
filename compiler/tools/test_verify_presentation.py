@@ -371,7 +371,7 @@ class PublicationPageCoverageTests(unittest.TestCase):
                 (root/'complete.json').write_text(json.dumps(generation))
                 titles = {}
                 audit.edition_publication.verify_namespace_dispositions(root,generation,xml_titles=titles)
-                return titles,dict(pages=len(names),report_sha256=generation['publication_files'][name]['sha256'])
+                return titles,dict(pages=len(names),stored_main_source_pages=len(names),report_sha256=generation['publication_files'][name]['sha256'])
             for resumed in (False,True):
                 with ExitStack() as resources:
                     cp = audit.AuditCheckpoint(resources,base/'index.db',{'case':'xml fallback titles'})
@@ -401,6 +401,40 @@ class PublicationPageCoverageTests(unittest.TestCase):
                     SourceDefinitions('',root,[dump],checkpoint=cp,fallback_titles=titles)
                 self.assertIsNone(cp.get('source_index'))
                 self.assertIsNone(cp.get('xml_fallback_pages'))
+
+    def test_fallback_identity_must_belong_to_a_stored_main_revision(self):
+        from source_definition_audit import SourceDefinitions
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            (root/'languages.tsv').write_text('heading\n')
+            # Same titles, counts and namespace. An available neighbour does
+            # not supply bytes for a fallback attributed to a withheld page.
+            sources=[('Present','<text>definition</text>'), ('Empty','<text bytes="0"/>'),
+                ('Deleted','<text deleted="deleted"/>'), ('Remote','<text location="tt:7"/>'),
+                ('OtherSlot','<content><role>extra</role><text>x</text></content>'),
+                ('SizeOnly','<text bytes="7"/>'), ('Multiple','<text>x</text><text>y</text>'),
+                ('Duplicate','<text deleted="deleted"/>'), ('Duplicate','<text>x</text>')]
+            xml='<mediawiki xmlns="urn:mw">'+''.join(f'<page><title>{t}</title><ns>0</ns><revision><model>wikitext</model>'
+                f'<format>text/x-wiki</format>{text}</revision></page>' for t,text in sources)+'</mediawiki>'
+            dump=root/'testwiktionary-20261001-pages-meta-current.xml.bz2'
+            packed=bz2.compress(xml.encode()); dump.write_bytes(packed)
+            files=[['testwiktionary','20261001',dump.name,len(packed),hashlib.sha1(packed).hexdigest()]]
+            name='fallback-pages.jsonl'
+            def select(title):
+                data=json.dumps(dict(namespace=0,title=title,reasons=['notice'])).encode()+b'\n'
+                (root/name).write_bytes(data)
+                manifest=dict(edition='testwiktionary',date='20261001',build_inputs={'files':files},
+                    fallback_pages=1,fallback_report=name,publication_files={name:dict(size=len(data),sha256=hashlib.sha256(data).hexdigest())})
+                (root/'complete.json').write_text(json.dumps(manifest))
+                titles={}
+                audit.edition_publication.verify_namespace_dispositions(root,manifest,xml_titles=titles)
+                return titles
+            for title in ('Deleted','Remote','OtherSlot','SizeOnly','Multiple'):
+                with self.subTest(title=title),self.assertRaisesRegex(ValueError,'stored main revision'):
+                    SourceDefinitions('',root,[dump],fallback_titles=select(title)).close()
+            for title in ('Present','Empty','Duplicate'):
+                with closing(SourceDefinitions('',root,[dump],fallback_titles=select(title))) as review:
+                    self.assertEqual(review.xml_fallback_pages['stored_main_source_pages'],1)
 
     def test_xml_main_slot_availability_bounds_are_bound_and_resumable(self):
         from source_definition_audit import SourceDefinitions
@@ -2153,8 +2187,8 @@ class RedirectAuditTests(unittest.TestCase):
             pages = [('Yn Rank','yn Rank',0),('An tSicil','an tSicil',0),('Excluded','Other',0),
                      ('Conflict','One',0),('Conflict','Two',0),('Foreign','Else',100),
                      ('A&amp;B','Té#Here',0),('A&amp;B','Té#Here',0)]
-            xml = '<mediawiki>'+''.join(f'<page><ns>{ns}</ns><title>{title}</title><redirect title="{target}"/></page>'
-                for title,target,ns in pages)+'</mediawiki>'
+            xml = '<mediawiki>'+''.join(f'<page><ns>{ns}</ns><title>{title}</title><redirect title="{target}"/><revision><text>#REDIRECT [[{target}]]</text></revision></page>'
+                for title,target,ns in pages)+'<page><ns>0</ns><title>Private</title><redirect title="One"/><revision><text deleted="deleted"/></revision></page></mediawiki>'
             dump=f.root/'testwiktionary-20261001-pages-meta-current.xml.bz2'
             data=bz2.compress(xml.encode()); dump.write_bytes(data)
             files=[['testwiktionary','20261001',dump.name,len(data),hashlib.sha1(data).hexdigest()]]
@@ -2170,8 +2204,9 @@ class RedirectAuditTests(unittest.TestCase):
                     review=resources.enter_context(closing(SourceDefinitions('',f.root,[dump],checkpoint=cp,track_main_redirects=True)))
                     self.assertEqual(review.main_redirect_target('A&B'),'Té#Here')
                     self.assertIsNone(review.main_redirect_target('Conflict'))
-                    with self.assertRaisesRegex(ValueError,'absent from selected XML'):
-                        review.main_redirect_target('Foreign')
+                    for absent in ('Foreign','Private'):
+                        with self.assertRaisesRegex(ValueError,'absent from selected XML'):
+                            review.main_redirect_target(absent)
                     def target(title):
                         if not resume and seen:
                             raise RuntimeError('pause before second redirect')
