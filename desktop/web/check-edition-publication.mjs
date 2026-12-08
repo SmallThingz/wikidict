@@ -65,10 +65,11 @@ function verifySourceInventory(manifest, expected) {
   if (review) {
     assert.ok(review.edition === manifest.edition && review.date === manifest.date,
       'Reviewed page index belongs to a different source generation');
-    if (review.source_marker_cohort) {
+    for (const [scope,name] of [[review.source_marker_cohort,'source marker cohort'],[review.direct_noun_lists,'direct noun lists']]) {
+      if (!scope) continue;
       const current = manifest.edition+'-'+manifest.date+'-pages-meta-current.xml.bz2';
-      assert.ok(rows.some(row=>row[2]===current && row[4]===review.source_marker_cohort.xml_sha1),
-        'Reviewed source marker cohort differs from selected XML');
+      assert.ok(rows.some(row=>row[2]===current && row[4]===scope.xml_sha1),
+        'Reviewed '+name+' differs from selected XML');
     }
     if (Object.hasOwn(manifest,'input_pages'))
       assert.equal(manifest.input_pages,Object.values(review.namespace_rows).reduce((sum,n)=>sum+n,0),
@@ -599,6 +600,15 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
       matched <= eligible && unmatched === eligible - matched && (unmatched === 0 || report.status === 'failed'),
       'Invalid native source definition counts');
     scan.nativeSourceDefinitions = {eligible,matched,unmatched};
+  }
+  if (sourceHash !== undefined && Object.hasOwn(report,'direct_noun_lists')) {
+    const scope=reviewedPageCounts[sourceHash]?.direct_noun_lists, nouns=report.direct_noun_lists;
+    assert.ok(scope && nouns?.xml_sha1===scope.xml_sha1 && nouns.table_sha256===scope.table_sha256 && nouns.pages===scope.pages && nouns.definitions===scope.definitions &&
+      scan.nativeSourceDefinitions?.eligible>=nouns.definitions && Number.isSafeInteger(nouns.organized_pages) &&
+      nouns.organized_pages>=0 && nouns.organized_pages<=Math.min(nouns.pages,report.records,scan.nativeSourceDefinitions.matched) &&
+      (nouns.organized_pages===nouns.pages ? scan.nativeSourceDefinitions.matched>=nouns.definitions : report.status==='failed'),
+      'Invalid native source noun list comparison');
+    scan.nativeDirectNounLists=nouns;
   }
   if (Object.hasOwn(report, 'producer_page_index')) {
     const census = report.producer_page_index;

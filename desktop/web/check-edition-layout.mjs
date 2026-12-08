@@ -12,7 +12,7 @@ import {chromium} from 'playwright';
 import {build} from 'esbuild';
 import {decode, decodeAlias} from './blob.js';
 import {inspectBatch,inspectScroll} from './check-edition-batch.js';
-import {reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue} from './check-edition-record-owners.mjs';
+import {reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage} from './check-edition-record-owners.mjs';
 import {recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDefinitionRuns, recordRedirectEdge, recordXmlMainTarget, editionCoverage} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
@@ -550,9 +550,10 @@ try {
     const members = publicationMembers(manifest,edition,selectedStatus,completeHash);
     stat.members = members.length;
     const sourceHash = selectedSourceHash(edition);
-    const mainSources = new Map();
-    const reviewed = await reviewedLanguageRecords(edition, sourceHash, {mainSources,includeSourceCohort:true});
+    const mainSources = new Map(), directNouns = new Map();
+    const reviewed = await reviewedLanguageRecords(edition, sourceHash, {mainSources,includeSourceCohort:true,directNouns});
     if (reviewed) stat.reviewedMembers ??= [];
+    if (directNouns.size) stat.directNounRows ??= {};
     const scan = scans.get(edition);
     const nativeReview = scan.nativeReviewedLanguageRecords;
     if (scan.nativeLanguageCatalogSha256) stat.languageCatalog ??= [];
@@ -701,6 +702,7 @@ try {
               if (stat.redirectEdges) recordRedirectEdge(stat.redirectEdges, alias.alias);
             }
             const entry = alias ? alias.entry : decode(payload, {...index.metadata, title:row.title});
+            if (directNouns.size && member.startsWith('languages/')) observeDirectNoun(directNouns,stat.directNounRows,entry);
             if (decodedView && scan.nativeSectionDestinationsSha256) decodedView[3] = extendSectionDestinations(decodedView[3],entry);
             if (decodedView && scan.nativeDefinitionRuns) decodedView[4] = extendDefinitionRuns(decodedView[4],entry);
             // A raw alias presentation and its destination have distinct stored bodies.
@@ -747,6 +749,16 @@ try {
         await issue({completeHash}, {unexpectedLanguageOwners:stat.reviewedLanguageRecords.unexpectedOwnerCount,
           examples:stat.reviewedLanguageRecords.unexpectedOwnerExamples});
     }
+    if (directNouns.size) {
+      stat.directNounCoverage=directNounCoverage(directNouns,stat.directNounRows);
+      delete stat.directNounRows;
+      stat.nativeNounOrganization=scan.nativeDirectNounLists ?
+        (scan.nativeDirectNounLists.organized_pages===directNouns.size ? 'matched' : 'incomplete') : 'not-checked';
+      if (stat.nativeNounOrganization!=='matched')
+        await issue({completeHash},{nativeNounOrganization:scan.nativeDirectNounLists ?? 'not-checked'});
+      if (stat.directNounCoverage.missing.length)
+        await issue({completeHash},{directNounSourceMismatches:stat.directNounCoverage.missing});
+    }
     if (stat.nativeScanEvidenceMissing)
       await issue({completeHash},{nativeScanEvidenceMissing:stat.nativeComparison});
     if (stat.nativeRecordsInEmptyCatalog)
@@ -783,7 +795,8 @@ try {
       await issue({completeHash}, {namespaceAliasCounts:stat.namespaceAliasMismatches});
     if (!(stat.fullLayoutAtBothWidths || stat.emptyCatalog) || stat.nativeScanEvidenceMissing || stat.readerReviewPending || stat.categories.missingHeading ||
         stat.namespaceRecordMismatches?.length || stat.namespaceAliasMismatches?.length || stat.reviewedLanguageRecords?.status === 'missing' ||
-        stat.reviewedExclusionSources === 'not-verified' || stat.reviewedLanguageRecords?.unexpectedOwnerCount || nativeMissingRecords || pendingDefinitions || stat.nativeLanguageDestinationMismatches?.length || keyMismatch || edgeMismatch || sectionMismatch) ++incompleteEditions;
+        stat.reviewedExclusionSources === 'not-verified' || stat.reviewedLanguageRecords?.unexpectedOwnerCount || nativeMissingRecords || pendingDefinitions || stat.directNounCoverage?.missing.length ||
+        (stat.directNounCoverage && stat.nativeNounOrganization!=='matched') || stat.nativeLanguageDestinationMismatches?.length || keyMismatch || edgeMismatch || sectionMismatch) ++incompleteEditions;
     stat.elapsedSeconds = priorSeconds+(performance.now()-started)/1000;
     await summary.writeFile(JSON.stringify(stat)+'\n'); await summary.sync(); await failures.sync();
     await commit(editionIndex+1,0,null,null);

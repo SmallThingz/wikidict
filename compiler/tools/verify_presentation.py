@@ -1831,7 +1831,13 @@ def run_audit(args, report_files):
             if review is not None:
                 definitions = review.report()
                 result['source_definitions'] = definitions
-                if definitions['unmatched']:
+                nouns = definitions.get('direct_noun_lists')
+                if nouns is not None:
+                    result['direct_noun_lists'] = nouns
+                    if source_review and (authority := source_review.get('direct_noun_lists')):
+                        require(all(nouns[k] == authority[k] for k in ('xml_sha1','table_sha256','pages','definitions')),
+                                'Source noun list census differs from reviewed generation')
+                if definitions['unmatched'] or (nouns and nouns['organized_pages'] != nouns['pages']):
                     result['status'] = 'failed'
                 examples = len(definitions['examples'])
                 if definitions['unmatched'] > examples:
@@ -1883,7 +1889,7 @@ def run_audit(args, report_files):
             cleanup_failed = True
     if args.summary_json:
         summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'error', 'records', 'empty_language_records',
-                                          'search_keys_sha256', 'redirect_edges_sha256', 'section_destinations_sha256', 'direct_definition_runs', 'language_catalog_sha256', 'shared_redirect_edge_variants',
+                                          'search_keys_sha256', 'redirect_edges_sha256', 'section_destinations_sha256', 'direct_definition_runs', 'direct_noun_lists', 'language_catalog_sha256', 'shared_redirect_edge_variants',
                                           'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',
                                           'fixed_source_count_mismatches', 'language_record_count_mismatches', 'language_destination_mismatches',
                                           'publication_manifest_sha256',
@@ -1917,6 +1923,9 @@ def run_audit(args, report_files):
             score = result['source_definitions']
             print(f"SOURCE_DEFINITIONS matched={score['matched']} eligible={score['eligible']} "
                   f"unmatched={score['unmatched']}")
+        if nouns := result.get('direct_noun_lists'):
+            print(f"DIRECT_NOUN_LISTS organized={nouns['organized_pages']} expected={nouns['pages']} "
+                  f"definitions={nouns['definitions']}")
     return 2 if result['status'] == 'error' or cleanup_failed else int(result['status'] == 'failed')
 
 

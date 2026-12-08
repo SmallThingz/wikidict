@@ -32,6 +32,13 @@
     "page_index": "gv-regional-proper-nouns/dated-page-index.tsv",
     "language_cases": "gv-regional-plurals/cases.json",
     "language_cases_sha256": "9b66f30cdd0496be3b30097ae32976e9ae9928d3554513ef53b3fcc56cbbdb27",
+    "direct_noun_lists": {
+      "table": "gv-noun-senses/direct-list-digests.tsv",
+      "table_sha256": "13ba2500aaa0c981b5b70aca00eac80f568c75c71acbe3c61102e18041505ff2",
+      "xml_sha1": "f624470195b8747f3bd499deed8eb619bafc277c",
+      "pages": 189,
+      "definitions": 195
+    },
     "source_marker_cohort": {
       "heading": "Welsh",
       "code": "cy",
