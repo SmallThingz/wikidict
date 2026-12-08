@@ -138,3 +138,18 @@ test('collapsed row text counts on its own surface without joining unrelated fra
   assert.deepEqual(entryTextProblems(entry, 'heading', 0, ['two halves']), {});
   assert.equal(entryTextProblems(entry, 'heading', 0, [' \n ']).emptyVisibleBody, true);
 });
+
+test('linked Scottish Gaelic error fragments count as one decoded field, not five screen errors', async () => {
+  const src = new URL('../../compiler/src/encoder/gd-cat-gd-reader.json',import.meta.url);
+  const {entries:[entry]} = JSON.parse(await readFile(src));
+  const section = entry.sections[2], spans = section.blocks[0].spans;
+  assert.equal(section.title,'Fuaimneachadh');
+  assert.deepEqual(spans.map(s=>s.kind),['text','link','text','link','text']);
+  assert.deepEqual(spans.filter(s=>s.kind==='link').map(s=>s.target),['WT:LOL','WT:LOL/E']);
+  const visible = spans.map(s=>s.text).join('');
+  const inspect = spans => entryTextProblems({sections:[{blocks:[{spans}]}]},visible,1);
+  const {decodedScriptErrorFields,decodedScriptErrorExamples} = inspect(spans);
+  assert.equal(decodedScriptErrorFields,1);
+  assert.deepEqual(decodedScriptErrorExamples,[spans[0].text]);
+  assert.equal(inspect(spans.map(s=>({...s,classes:'not-scribunto-error',tooltip:'scribunto-error'}))).decodedScriptErrorFields,undefined);
+});

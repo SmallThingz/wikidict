@@ -1187,3 +1187,32 @@ test('French ♃ keeps the international symbol senses distinct from the charact
   }
   assert.deepEqual(await page.evaluate(()=>window.followed),targets);
 });
+
+test('Malagasy lunsj audit identifies localized module errors alongside English errors', async t => {
+  const root = new URL('../../compiler/src/encoder/testdata/mg-affix-form-organization/',import.meta.url);
+  const [raw, bytes] = await Promise.all(['lunsj.raw.wikitext','lunsj-nb.json'].map(name=>readFile(new URL(name,root))));
+  const sha = data => createHash('sha256').update(data).digest('hex');
+  assert.equal(sha(raw),'4f45e9a84934b589d9d29bcaa966f2901078df7606f9ff6d0bd8fe90e02e88f4');
+  assert.equal(sha(bytes),'79272c904168e80f07d9e4b4e7f6937bde65d0d4b18517da7c968849ebf367ee');
+  assert.equal(raw.toString().split('{{Tsiahy:nb:NAOB|lunsj}}').length-1,2);
+  const page = await readerPage(t);
+  const found = await page.evaluate(async reply=>{
+    const {validate} = await import('/validate.js'), {renderEntry} = await import('/renderer.js');
+    const {expandArticleForInspection,entryTextProblems} = await import('/check-edition-text.js');
+    const [entry] = validate(reply).entries;
+    const main = document.querySelector('main');
+    main.replaceChildren(renderEntry(entry,()=>{}, {allowImages:false,allowAudio:false,collapseOtherSections:true}));
+    const extra = expandArticleForInspection(main);
+    const report = entryTextProblems(entry,main.innerText,main.querySelectorAll('p,td').length,extra);
+    return {count:report.decodedScriptErrorFields,examples:report.decodedScriptErrorExamples,
+      englishCandidates:report.visibleCompilerDiagnosticCandidates,
+      references:[...main.querySelectorAll('details')].filter(g=>g.querySelector('summary')?.innerText.trim()==='Tsiahy')
+        .map(g=>g.innerText)};
+  },JSON.parse(bytes));
+  const localized='Erreur de script : le module « R:nb:NAOB » n’existe pas.';
+  assert.equal(found.references.length,2);
+  for (const text of found.references) assert.ok(text.includes(localized));
+  assert.equal(found.englishCandidates,2);
+  assert.equal(found.count,4);
+  assert.equal(found.examples.filter(text=>text===localized).length,2);
+});
