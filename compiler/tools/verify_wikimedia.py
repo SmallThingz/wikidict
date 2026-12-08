@@ -137,7 +137,7 @@ def match_indexed_module(pending, page_id, revision, title):
         raise ValueError(f'Module manifest does not match indexed page {page_id}, revision {revision}: {title!r}')
 
 
-def select_pages(index, count, seed, titles, *, digest=None, pending_modules=None):
+def select_pages(index, count, seed, titles, *, digest=None, pending_modules=None, dump_size=None):
     """Uniform reservoir over nonredirect main-namespace wikitext with source."""
     rng = random.Random(seed)
     selected, targets, revisions = [], {}, {}
@@ -162,6 +162,10 @@ def select_pages(index, count, seed, titles, *, digest=None, pending_modules=Non
                 raise ValueError(f'Invalid index at ordinal {ordinal}')
             offset = index_uint(fields[0], 64, ordinal)
             length = index_uint(fields[1], 64, ordinal)
+            # The index is already being streamed. Check every extent against
+            # the bound raw dump, even when neither engine will read that row.
+            if dump_size is not None and (offset > dump_size or length > dump_size - offset):
+                raise ValueError(f'Raw source extent outside dump at ordinal {ordinal}')
             page_id = index_uint(fields[4], 64, ordinal)
             revision = index_uint(fields[5], 64, ordinal)
             namespace = index_uint(fields[9], 32, ordinal)
@@ -624,7 +628,8 @@ def run(args):
     modules, manifest_digest = read_module_inventory(paths['manifest'])
     module_count = len(modules)
     random_pages, targets, revisions, population = select_pages(paths['index'], args.samples, args.seed, titles,
-                                                                digest=digest, pending_modules=modules)
+                                                                digest=digest, pending_modules=modules,
+                                                                dump_size=before['dump'][2])
     ineligible = {}
     for title in titles:
         page = targets.get(title)
@@ -653,7 +658,7 @@ def run(args):
                               source=source_at(args.dump, page, expected_stamp=before['dump']), independent=False, expected_error=False))
     language = args.uselang if args.corpus_only else args.uselang or 'en'
     now = int(time.time())
-    provenance = dict(methodology_version=5, dump_database=database, started_at=utc(), endpoint=args.endpoint, seed=args.seed, population=population,
+    provenance = dict(methodology_version=6, index_extents_checked='all raw rows against dump size', dump_database=database, started_at=utc(), endpoint=args.endpoint, seed=args.seed, population=population,
                       corpus_only=args.corpus_only, requested_titles=titles, api_language=language,
                       sampling='uniform reservoir: main namespace, wikitext, nonredirect, has source',
                       samples_requested=args.samples, samples_selected=len(random_pages), cases=len(cases),
