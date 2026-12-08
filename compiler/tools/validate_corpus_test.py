@@ -14,14 +14,23 @@ from validate_corpus import validate
 
 
 class CorpusPublicationTest(unittest.TestCase):
+    def test_physical_output_belongs_to_deep_verifier(self):
+        self.run_scenarios(("orphan_language", "unseen_fixed", "missing_selected_language", "compressed_only", "dual_representation", "unfinished_representation",
+                            "changed_blob", "added_after_verify", "changed_catalog", "changed_namespace",
+                            "envelopes", "incomplete_envelopes", "unbound_envelope", "duplicate_envelope",
+                            "wrong_kind_envelope", "wrong_count_envelope"))
+
     def test_publication_requires_complete_encoding_and_verification(self):
-        scratch = Path(__file__).resolve().parents[2] / '.tmp'
-        scratch.mkdir(exist_ok=True)
-        for scenario in ("pass", "encode_failure", "short_corpus", "missing_count", "repeated_count", "verify_failure",
+        self.run_scenarios(("pass", "encode_failure", "short_corpus", "missing_count", "repeated_count", "verify_failure",
                          "missing_coverage", "foreign_index", "offset", "limited", "changed_index", "changed_dump", "changed_coverage",
                          "with_diagnostics", "invalid_diagnostics", "legacy_summary", "lost_language_record", "lost_alias",
                          "no_verifier_summary", "repeated_verifier_summary", "encoder_only_spoof", "missing_verified_field",
-                         "malformed_verified", "duplicates_in_writer", "partial_writer_summary", "all_zero_records"):
+                         "malformed_verified", "duplicates_in_writer", "partial_writer_summary", "all_zero_records"))
+
+    def run_scenarios(self, scenarios):
+        scratch = Path(__file__).resolve().parents[2] / '.tmp'
+        scratch.mkdir(exist_ok=True)
+        for scenario in scenarios:
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory(dir=scratch) as directory:
                 root = Path(directory)
                 index = root / "page-index.tsv"
@@ -47,6 +56,23 @@ class CorpusPublicationTest(unittest.TestCase):
                         self.assertTrue((root / ".published.building" / ".incomplete").exists())
                         if scenario == "encode_failure":
                             raise subprocess.CalledProcessError(1, argv)
+                        staging = coverage.parent
+                        names = [] if scenario == 'all_zero_records' else ['English','polski']
+                        (staging/'languages.tsv').write_bytes(('heading\n'+''.join(h+'\n' for h in names)).encode())
+                        if names:
+                            (staging/'languages').mkdir()
+                            for h in names:
+                                member = staging/'languages'/(hashlib.sha256(h.encode()).hexdigest()+'.wikblb')
+                                member.write_bytes(b'controlled writer output')
+                            (staging/'aliases.wikblb').write_bytes(b'alias')
+                            (staging/'rhymes.wikblb').write_bytes(b'rhyme')
+                        if scenario == 'missing_selected_language': member.unlink()
+                        if scenario == 'orphan_language': (member.parent/('a'*64+'.wikblb')).write_bytes(b'orphan')
+                        if scenario == 'unseen_fixed': (staging/'other.wikblb').write_bytes(b'unvisited')
+                        if scenario == 'compressed_only': (staging/'rhymes.wikblb').rename(staging/'rhymes.wikblb.xz')
+                        if scenario == 'dual_representation': (staging/'rhymes.wikblb.xz').write_bytes(b'unvisited')
+                        if scenario == 'unfinished_representation': (staging/'rhymes.wikblb.xz.part').write_bytes(b'partial')
+                        (staging/'namespace-coverage.json').write_text('{}')
                         record = dict(version=1,start_page=0,requested_limit=None,index_byte_offset=0,
                                       pages_seen=2,page_index_identity=identity.copy())
                         if scenario == 'foreign_index': record['page_index_identity']['inode'] += 1
@@ -81,6 +107,27 @@ class CorpusPublicationTest(unittest.TestCase):
                             record['pages_seen'] = 1
                             coverage.write_text(json.dumps(record))
                         if scenario == 'changed_dump': (root/'dump').write_bytes(b"yx")
+                        staging = coverage.parent
+                        if scenario == 'changed_blob':
+                            # Same logical name, byte count and contents; different physical file.
+                            replacement = root/'replacement'
+                            replacement.write_bytes((staging/'rhymes.wikblb').read_bytes())
+                            replacement.replace(staging/'rhymes.wikblb')
+                        if scenario == 'added_after_verify': (staging/'citations.wikblb').write_bytes(b'late')
+                        if scenario == 'changed_catalog': (staging/'languages.tsv').write_text('heading\n')
+                        if scenario == 'changed_namespace': (staging/'namespace-coverage.json').write_text('{ }')
+                        if 'envelope' in scenario or scenario == 'compressed_only':
+                            observations = [(str(path),'language',n) for n,path in enumerate(sorted((staging/'languages').iterdir()),1)]
+                            observations += [(str(staging/'aliases.wikblb'),'alias',1),(str(staging/'rhymes.wikblb'),'rhymes',1)]
+                            if scenario == 'incomplete_envelopes': observations.pop()
+                            if scenario == 'unbound_envelope': observations[-1]=(str(root/'rhymes.wikblb'),'rhymes',1)
+                            if scenario == 'duplicate_envelope': observations.append(observations[-1])
+                            if scenario == 'wrong_kind_envelope': observations[-1]=(observations[-1][0],'thesaurus',1)
+                            if scenario == 'wrong_count_envelope': observations[-1]=(observations[-1][0],'rhymes',2)
+                            for name,kind,n in observations:
+                                kwargs['stdout'].write('BLOB_READER_ENVELOPE '+json.dumps(dict(
+                                    schema='wikidict.verified-blob-reader-envelope.v1',path=name,kind=kind,
+                                    measurements={'records':n}))+'\n')
                         actual = shared.copy()
                         if scenario=='lost_language_record': actual['language_records'] -= 1
                         if scenario=='lost_alias':
@@ -95,7 +142,7 @@ class CorpusPublicationTest(unittest.TestCase):
                         if scenario == "verify_failure":
                             raise subprocess.CalledProcessError(1, argv)
 
-                passed = scenario in ('pass','with_diagnostics','legacy_summary','all_zero_records','partial_writer_summary')
+                passed = scenario in ('pass','with_diagnostics','legacy_summary','all_zero_records','partial_writer_summary','compressed_only','envelopes')
                 with patch("validate_corpus.subprocess.run", side_effect=run):
                     if passed:
                         validate(args)
@@ -106,13 +153,15 @@ class CorpusPublicationTest(unittest.TestCase):
                 self.assertEqual(status["state"], "passed" if passed else "failed")
                 self.assertEqual(args.output.exists(), passed)
                 if passed:
+                    self.assertEqual(status['bound_blob_files'],0 if scenario=='all_zero_records' else 4)
+                    self.assertEqual(status['observed_verifier_blob_files'],4 if scenario in ('envelopes','compressed_only') else None)
                     self.assertEqual(status['page_index_sha256'],hashlib.sha256(index.read_bytes()).hexdigest())
                     self.assertEqual(status['selected_pages'],2)
                     self.assertEqual(status['verified_record_counts'],None if scenario=='legacy_summary' else shared)
                     self.assertEqual(status['compared_writer_counts'],None if scenario=='legacy_summary' else
                                      {'language_records':3} if scenario=='partial_writer_summary' else shared)
                     self.assertEqual(status['pages_with_diagnostics'],{'with_diagnostics':1,'legacy_summary':None}.get(scenario,0))
-                if scenario in ('missing_coverage','foreign_index','offset','limited','changed_index'):
+                if scenario in ('missing_coverage','foreign_index','offset','limited','changed_index','orphan_language','unseen_fixed','missing_selected_language','dual_representation','unfinished_representation'):
                     self.assertEqual(calls,['builder'])
                 if not passed:
                     self.assertTrue((root / ".published.building" / ".incomplete").exists())

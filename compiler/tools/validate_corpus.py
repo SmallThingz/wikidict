@@ -9,11 +9,13 @@ import argparse
 import datetime
 import json
 import re
+import stat
 import subprocess
 from pathlib import Path
 
 from audit_checkpoint import file_binding
-from build_wiktionaries import inspect_page_index, validate_page_coverage
+from build_wiktionaries import inspect_page_index, shard_blob_paths, validate_page_coverage
+from edition_publication import check_language_member_names
 
 
 # Keys shared by the writer's final summary and the deep blob verifier. A
@@ -53,14 +55,37 @@ def encoded_page_counts(log_path):
     return summary or (None, None, {})
 
 
-def compare_verified_counts(log_path, start, written):
+def compare_verified_counts(log_path, start, written, root, files):
     # Read only the verifier's output: a prefix in the encoder log (including
     # a dictionary diagnostic) cannot witness a verifier result.
     summary = None
+    pending = {}
+    for name in files:
+        if name.endswith(('.wikblb', '.wikblb.xz')):
+            owner = name.removesuffix('.xz')
+            kind = 'language' if '/' in owner else owner.removesuffix('.wikblb').replace('-', '_')
+            pending[str(root / owner)] = 'alias' if kind == 'aliases' else kind
+    total = len(pending)
+    observed = {}
+    envelope = b'BLOB_READER_ENVELOPE '
     prefix = b'verified compiled blobs: '
     with log_path.open('rb') as stream:
         stream.seek(start)
         for line in stream:
+            if line.startswith(envelope):
+                row = json.loads(line[len(envelope):])
+                if not isinstance(row, dict) or row.get('schema') != 'wikidict.verified-blob-reader-envelope.v1':
+                    raise ValueError('Invalid verifier member envelope')
+                name, kind, metrics = row.get('path'), row.get('kind'), row.get('measurements')
+                if not isinstance(name, str) or name not in pending or kind != pending.pop(name):
+                    raise ValueError('Unexpected or repeated verifier member: ' + str(name))
+                records = metrics.get('records') if isinstance(metrics, dict) else None
+                if type(records) is not int or not 0 <= records < 1 << 64:
+                    raise ValueError('Invalid record count in verifier member: ' + name)
+                if kind == 'language':
+                    observed['language_blobs'] = observed.get('language_blobs', 0) + 1
+                key = kind + '_records' if kind in ('language', 'alias') else kind
+                observed[key] = observed.get(key, 0) + records
             if line.startswith(prefix):
                 if summary is not None:
                     raise ValueError('Verifier reported multiple record summaries')
@@ -73,7 +98,49 @@ def compare_verified_counts(log_path, start, written):
         for key, expected in written.items():
             if summary.get(key) != expected:
                 raise ValueError(f'Verified {key} differs from encoder: expected {expected}, got {summary.get(key)}')
-    return summary
+    if observed:
+        if pending:
+            raise ValueError('Missing verifier member: ' + min(pending))
+        if (not summary or not observed.keys() <= summary.keys()
+                or any(observed.get(key, 0) != count for key, count in summary.items())):
+            raise ValueError('Verifier member record counts differ from its summary')
+    return summary, total if observed else None
+
+
+# The deep verifier walks the catalog and these optional fixed owners. It
+# selects raw before xz; two representations do not mean two checked files.
+FIXED_BLOBS = {name + '.wikblb' for name in
+               ('thesaurus', 'citations', 'reconstruction', 'rhymes', 'sign-gloss', 'supplemental', 'aliases')}
+
+
+def verifier_inputs(root, *, check_catalog):
+    if (root / 'languages').is_symlink():
+        raise ValueError('Linked language directory in corpus output')
+    paths = {}
+    logical = set()
+    for path in shard_blob_paths(root):
+        name = path.relative_to(root).as_posix()
+        owner = name.removesuffix('.xz')
+        if not owner.endswith('.wikblb') or ('/' not in owner and owner not in FIXED_BLOBS):
+            raise ValueError('Unselectable corpus output: ' + name)
+        if owner in logical:
+            raise ValueError('Multiple representations in corpus output: ' + owner)
+        logical.add(owner)
+        paths[name] = file_binding(path)
+    for name in ('languages.tsv', 'namespace-coverage.json'):
+        path = root / name
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            if name == 'namespace-coverage.json':
+                continue
+            raise ValueError('Missing verifier language catalog') from None
+        if not stat.S_ISREG(mode):
+            raise ValueError('Invalid verifier input: ' + name)
+        paths[name] = file_binding(path)
+    if check_catalog:
+        check_language_member_names((root / 'languages.tsv').read_bytes(), logical)
+    return paths
 
 
 def validate(args):
@@ -130,19 +197,24 @@ def validate(args):
             report()
             # The verifier rejects marked bundles; this directory remains hidden
             # and is never the published output until verification succeeds.
+            reader_files = verifier_inputs(staging, check_catalog=True)
             verifier_start = log.tell()
             marker.unlink()
             subprocess.run([str(args.verifier), str(staging)], stdout=log, stderr=subprocess.STDOUT, check=True)
             log.flush()
-            verified = compare_verified_counts(log_path, verifier_start, written)
+            verified, observed = compare_verified_counts(log_path, verifier_start, written, staging, reader_files)
             status.update(verified_record_counts=verified, compared_writer_counts=written or None)
             require_original_inputs()
             if file_binding(coverage_path) != coverage_binding:
                 raise ValueError("Encoder page coverage changed during blob verification")
+            if verifier_inputs(staging, check_catalog=False) != reader_files:
+                raise ValueError("Reader files changed during whole-corpus verification")
             if args.output.exists():
                 raise ValueError("Output appeared during validation; refusing to replace it")
             staging.rename(args.output)
-            status.update(state="passed", stage="complete")
+            status.update(state="passed", stage="complete",
+                          bound_blob_files=sum(name.endswith(('.wikblb', '.wikblb.xz')) for name in reader_files),
+                          observed_verifier_blob_files=observed)
             report()
         except BaseException as error:
             if staging.exists():
