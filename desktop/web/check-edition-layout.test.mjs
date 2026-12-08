@@ -153,3 +153,14 @@ test('linked Scottish Gaelic error fragments count as one decoded field, not fiv
   assert.deepEqual(decodedScriptErrorExamples,[spans[0].text]);
   assert.equal(inspect(spans.map(s=>({...s,classes:'not-scribunto-error',tooltip:'scribunto-error'}))).decodedScriptErrorFields,undefined);
 });
+
+test('visible property calls are counted per disclosure state without reconstructing quoted fragments',()=>{
+  const inspect=(text,other=[])=>entryTextProblems({sections:[]},text,0,other);
+  const call='{{#property:P3117}}';
+  const reported=inspect(call.repeat(3),[call,call]);
+  assert.equal(reported.visiblePropertyInvocationCandidates,5);
+  assert.deepEqual(reported.visiblePropertyInvocationExamples,Array(4).fill(call));
+  for (const [text,other] of [['{{#property:', ['P3117}}']],['{{#property: P 31 17}}',[]],
+    ['#property:P3117',[]],['&#123;&#123;#property:P3117&#125;&#125;',[]]])
+    assert.equal(inspect(text,other).visiblePropertyInvocationCandidates,undefined);
+});
