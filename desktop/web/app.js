@@ -67,7 +67,7 @@ function navigate(next){return performAction(()=>{
   dictionariesMount?.dispose();dictionariesMount=undefined;
   __WIKIDICT_NATIVE_ARTICLE__.dispose();
  }
- page=next;renderVersion++;panel.replaceChildren();entryView.replaceChildren();status('');$('dock').classList.remove('away');if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)nativeDock.select(page);else document.querySelectorAll('[data-page]').forEach(b=>{const active=b.dataset.page===next||(next==='reading'&&b.dataset.page==='search')||(next==='dictionaries'&&b.dataset.page==='settings');b.setAttribute('aria-current',active?'page':'false');});window.scrollTo(0,0);speechSynthesis.cancel();
+ page=next;renderVersion++;panel.replaceChildren();entryView.replaceChildren();status('');$('dock').classList.remove('away');if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)nativeDock.select(page);else document.querySelectorAll('[data-page]').forEach(b=>{const active=b.dataset.page===next||(next==='reading'&&b.dataset.page==='search')||(next==='dictionaries'&&b.dataset.page==='settings');b.setAttribute('aria-current',active?'page':'false');});window.scrollTo(0,0);globalThis.speechSynthesis?.cancel();
  if(next==='search')return search();else if(next==='history'||next==='saved')return wordList(next);else if(next==='learn')return learn();else if(next==='settings')return settings();else if(next==='dictionaries')return dictionaries();else if(next==='reading'){
   if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)return renderWord(arguments[1]);
   return renderWord();
@@ -160,7 +160,18 @@ function chooseLinkLanguage(title,choices,isCurrent){
  panel.append(dialog);
  dialog.showModal();
 }
-function speak(){if(!current)return;const lang=current.language_code;if(!lang||lang==='und'){status('No language is identified for offline pronunciation.');return;}const voices=speechSynthesis.getVoices().filter(v=>v.localService&&v.lang.split('-')[0]===lang.split('-')[0]);const voice=voices.find(v=>v.default)||voices.find(v=>v.lang===navigator.language)||voices[0];if(!voice){status('No offline voice for this language is installed.');return;}speechSynthesis.cancel();const speech=new SpeechSynthesisUtterance(current.title);speech.voice=voice;speech.lang=voice.lang;speechSynthesis.speak(speech);}
+function speak(){
+ if(!current)return;
+ const lang=current.language_code;
+ if(!lang||lang==='und'){status('No language is identified for offline pronunciation.');return;}
+ const synth=globalThis.speechSynthesis;
+ if(!synth||typeof SpeechSynthesisUtterance!=='function'){status('Offline pronunciation is unavailable in this browser.');return;}
+ const voices=synth.getVoices().filter(v=>v.localService&&v.lang.split('-')[0]===lang.split('-')[0]);
+ const voice=voices.find(v=>v.default)||voices.find(v=>v.lang===navigator.language)||voices[0];
+ if(!voice){status('No offline voice for this language is installed.');return;}
+ synth.cancel();
+ const speech=new SpeechSynthesisUtterance(current.title);speech.voice=voice;speech.lang=voice.lang;synth.speak(speech);
+}
 function renderWord(){
  if(!current){navigate('search');return;}
  const actions=node('div',undefined,'word-actions'),saved=state.saved.some(x=>key(x)===key(currentHit));

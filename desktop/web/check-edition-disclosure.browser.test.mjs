@@ -2702,3 +2702,49 @@ test('edition layout applies the mounted Reader destination check before crediti
     assert.equal(retained.error,undefined);assert.ok(retained.bodyNodes>0);
   }
 });
+
+test('the Reader still opens a compiled article and returns to Search without a speech backend',async t=>{
+  const page=await readerPage(t);
+  const root=fileURLToPath(new URL('../tests/fixtures/',import.meta.url));
+  const name='el-wiktionary-p855-dutch.wikblb';
+  const {source,index}=await openPublicationIndex(root,name,{size:3371,
+    sha256:'919e1c01698ceadf0e74eb930c22c0d997dfb568ed39dc73c89b42707e390736'});
+  const member={source,...index,id:name,name},views=collections([member]),reads=[];
+  // Real index/search/decoder; only the installed storage/worker is a test port.
+  // No writes or downloads. Load the maintained app and renderer as native ES modules.
+  await page.exposeFunction('installedReader',async({type,args})=>{
+    if(type==='state')return {settings:{historyLimit:0,collapsePronunciation:false,collapseOtherSections:false}};
+    if(type==='list')return [{id:name,name,count:index.rows.length,bytes:source.size,...index.metadata}];
+    if(type==='search')return {hits:search(views,args.query),hasDictionaries:true};
+    assert.equal(type,'read');reads.push(args.title);
+    return readEntry([member],args,(owner,row)=>owner.source.read(row.offset,row.length));
+  });
+  await page.addInitScript(()=>{
+    Object.defineProperty(window,'speechSynthesis',{value:undefined});
+    Object.defineProperty(window,'SpeechSynthesisUtterance',{value:undefined});
+    window.Worker=class {
+      async postMessage({id,type,args}){
+        try{this.onmessage({data:{id,value:await window.installedReader({type,args})}});}
+        catch(error){this.onmessage({data:{id,error:error.message}});}
+      }
+    };
+  });
+  await page.route('https://reader.test/app',async route=>route.fulfill({contentType:'text/html',
+    body:await readFile(new URL('./index.html',import.meta.url))}));
+  const errors=[];page.on('pageerror',error=>errors.push(error.message));
+  await page.goto('https://reader.test/app');
+  const editor=page.getByRole('searchbox',{name:'Find a word'}),status=page.locator('#status[role=status]');
+  await page.waitForFunction(()=>document.querySelector('#query')||document.querySelector('#status.error'));
+  assert.ok(await editor.isVisible(),await status.textContent());
+  await editor.fill('Wiktionary');
+  await page.getByRole('button',{name:'Open Wiktionary',exact:true}).press('Enter');
+  const article=page.getByRole('article',{name:'Dictionary entry'}),credit=article.getByRole('link',{name:'ⓘ',exact:true});
+  await credit.waitFor();assert.equal(await credit.getAttribute('title'),'Αρχείο:Nl-Wiktionary.ogg');
+  const pronounce=article.getByRole('button',{name:'Pronounce word offline'});
+  await pronounce.press('Enter');assert.equal(await status.textContent(),'Offline pronunciation is unavailable in this browser.');
+  assert.equal(await article.getByRole('status').textContent(),'Enable online audio in Settings.');
+  assert.ok(await credit.isVisible());assert.ok(await pronounce.evaluate(b=>b===document.activeElement));
+  await page.getByRole('button',{name:'Search',exact:true}).press('Enter');
+  await editor.waitFor();assert.ok(await editor.evaluate(el=>el===document.activeElement));
+  assert.deepEqual(reads,['Wiktionary']);assert.deepEqual(errors,[]);
+});
