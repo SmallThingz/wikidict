@@ -72,6 +72,32 @@ class MergeDiskAdmissionTests(unittest.TestCase):
         self.assertFalse(self.destination.exists())
         self.assertEqual(before, {p: p.read_bytes() for p in before})
 
+    def test_index_listing_matches_retained_cherokee_member_sizes_without_unpacking(self):
+        root = HERE.parents[1]/'desktop/web/testdata/chr-redirect'
+        # Original stored members; independent ordinary Reader traversal gives
+        # these logical endpoints. These three files do not constitute an edition seal.
+        expected = [
+            ('aliases', 'bcb8c77ae938fe9c95c4a43f22d259662bdac9ee6263bf89e7b7e3fd35a133e3', 7255),
+            ('1372a3810da5224a8d1007de41ff5f9bc16030f824f09ed65e954e00a1ade1a6',
+             'ce11146ae96dc59d247d4dbd36b9162eba77d40eb6bba52e936072f75ee3911a', 158317),
+            ('a63b467cfe34b2b81bf4eda43f46823b638c6a991826756b803c86bb22eea3cf',
+             '02bf63c6f22891dd26b69fc71cfec79c8d5bd9dad7c805123d421dd72ddc0171', 61002),
+        ]
+        bound = []
+        for name, digest, _ in expected:
+            path = root/(name+'.wikblb.xz')
+            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest)
+            bound.append((path, d._identity(path.lstat())))
+        with mock.patch.object(d.subprocess, 'run', wraps=d.subprocess.run) as listing:
+            self.assertEqual(d.indexed_blob_sizes(bound), [n for _, _, n in expected])
+            self.assertEqual(listing.call_args.args[0], ['xz','--robot','--list','--',*[str(p) for p,_ in bound]])
+            listing.assert_called_once()
+        # A measurement from a different inode/size stamp cannot spend this admission.
+        with mock.patch.object(d.subprocess, 'run') as listing:
+            with self.assertRaisesRegex(ValueError,'changed'):
+                d.indexed_blob_sizes([(bound[0][0], bound[1][1])])
+            listing.assert_not_called()
+
     def test_compressed_merge_lists_multiple_shards_in_bounded_groups(self):
         shards = []
         logical = 0
