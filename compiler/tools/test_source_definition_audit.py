@@ -15,6 +15,30 @@ from source_definition_audit import (SourceDefinitions, compiled_emphasis, compi
 class SourceDefinitionTests(unittest.TestCase):
 
 
+    def test_each_xml_members_internal_database_must_match_its_selected_edition(self):
+        zh = (Path(__file__).with_name('testdata')/'category-tree-siteinfo-element/dump-siteinfo.xml').read_bytes()
+        self.assertEqual(hashlib.sha256(zh).hexdigest(),'c1d4919428f2172ce5d497c56bfd767691954e2a436766efac73ebe93c40bf07')
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root/'languages.tsv').write_text('heading\n')
+            for edition, second in [('zhwiktionary',zh), ('itwiktionary',zh),
+                                    ('zhwiktionary',zh.replace(b'zhwiktionary</dbname>',b'zhwiktionary</dbname><dbname>zhwiktionary</dbname>'))]:
+                with self.subTest(edition=edition, duplicate=second!=zh):
+                    members, dumps = [], []
+                    for i,xml in enumerate((zh.replace(b'zhwiktionary</dbname>',edition.encode()+b'</dbname>'),second),1):
+                        path = root/f'{edition}-20261001-pages-meta-current{i}.xml-p{i}p{i}.bz2'
+                        data = bz2.compress(xml)
+                        path.write_bytes(data)
+                        members.append([edition,'20261001',path.name,len(data),hashlib.sha1(data).hexdigest()])
+                        dumps.append(path)
+                    (root/'complete.json').write_text(json.dumps(dict(edition=edition,date='20261001',build_inputs=dict(files=members))))
+                    if edition=='zhwiktionary' and second==zh:
+                        with closing(SourceDefinitions('',root,dumps)) as selected:
+                            self.assertEqual(selected.inputs,{p.name:m[-1] for p,m in zip(dumps,members)})
+                    else:
+                        with self.assertRaisesRegex(ValueError,'XML site database'), closing(SourceDefinitions('',root,dumps)):
+                            pass
+
     def test_complete_export_size_is_checked_before_crediting_a_stored_definition(self):
         root_tag = '<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11">'
         source = '==English==\n# A small tree.\nCafé & tea.'
