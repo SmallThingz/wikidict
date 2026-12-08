@@ -1169,9 +1169,11 @@ export function editionCoverage(stat, scan, members, mainSources) {
   if (scan.nativeComparison === 'matched') {
     if (!enumerated) coverage.nativeComparison = 'incomplete-web-index';
     else {
+      let hasAliases = false;
       // Older native summaries could finish without visiting a nonstandard member.
       for (const [name] of members) {
         const logical = name.replace(/\.xz$/, '');
+        if (logical === 'aliases.wikblb') hasAliases = true;
         if (!fixedMember.test(logical) && !/^languages\/[0-9a-f]{64}\.wikblb$/.test(logical)) {
           coverage.nativeComparison = 'unselectable-native-member';
           coverage.nativeUnselectableMember = name;
@@ -1184,6 +1186,13 @@ export function editionCoverage(stat, scan, members, mainSources) {
       }
       if (coverage.nativeComparison === 'matched') {
         coverage.storedRecordsMinusNativeDestinations = stat.indexed - scan.nativeDistinctDestinations;
+        // Without an alias sidecar there is no coalescing: every selectable
+        // ordinary key resolves directly to its own (kind, heading, title).
+        // Counting both widths or authenticating the report is not enough.
+        if (stat.selectedStatus === 'built' && !hasAliases && coverage.storedRecordsMinusNativeDestinations !== 0) {
+          coverage.nativeDirectRecordMismatch = {indexed:stat.indexed, nativeDistinct:scan.nativeDistinctDestinations};
+          coverage.readerReviewPending = true;
+        }
         Object.assign(coverage,compareReaderViews(stat.searchKeyIndexes, scan,
           stat.decoded === stat.indexed ? stat.redirectEdges : undefined, stat.decoded === stat.indexed));
       }

@@ -761,6 +761,8 @@ try {
     }
     if (stat.nativeScanEvidenceMissing)
       await issue({completeHash},{nativeScanEvidenceMissing:stat.nativeComparison});
+    if (stat.nativeDirectRecordMismatch)
+      await issue({completeHash},{nativeDirectRecordMismatch:stat.nativeDirectRecordMismatch});
     if (stat.nativeRecordsInEmptyCatalog)
       await issue({completeHash},{nativeRecordsInEmptyCatalog:stat.nativeRecordsInEmptyCatalog});
     if (stat.nativeReviewFields > 0)

@@ -2648,3 +2648,44 @@ test('noun intake rejects a lost inflection even with the right headword, defini
   }
   assert.equal(Object.keys(accepted).length,20);
 });
+
+test('a completed ordinary-only native scan must account for both literal lookup destinations', async t => {
+  const root=fileURLToPath(new URL('../tests/fixtures/',import.meta.url)), name='supplemental.wikblb';
+  const identity={size:263,sha256:'65b85eeaa867d0f2f6a55be2350ea1d0cbc8d8cbe58a11ef192a8bbf06dc2b9c'};
+  const {index,source}=await openPublicationIndex(root,name,identity);
+  const member={...index,source,id:name,name},views=collections([member]);
+  const direct=[];
+  for(const {title} of member.rows){
+    const hit=exact(views,{context:name,title});
+    const entry=await readEntry([member],hit,(owner,row)=>owner.source.read(row.offset,row.length));
+    assert.equal(entry.redirect,undefined);
+    direct.push(entry.title);
+  }
+  assert.deepEqual(direct,['Annexe:école','Appendix:école']);
+  // Actual raw index and Web lookups; controlled scan summaries, not a native run.
+  const dir=await mkdtemp(path.join(tmpdir(),'direct-destinations-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const selected=sha('ordinary fixture selection'), inputs=sha('fixture source inventory'), count=direct.length;
+  const stat={sourceInventorySha256:inputs,selectedStatus:'built',members:1,completedMembers:1,indexFailures:0,
+    indexed:count,decoded:count,views:[count,count]};
+  const finish=(scan,changes={},files=[[name,identity]])=>editionCoverage({...stat,...changes},scan,files);
+  const scan=async n=>{
+    const raw=JSON.stringify({scan_complete:true,status:'passed',records:n,publication_manifest_sha256:selected,
+      source_inventory_sha256:inputs});
+    await writeFile(path.join(dir,'summary.json'),raw);
+    return nativeScan({sha:selected,count:String(n),summary:'summary.json',summarySha:sha(raw)},selected,dir,inputs);
+  };
+  for(const n of [0,1,2,3]){
+    const native=await scan(n), result=finish(native);
+    assert.equal(result.fullLayoutAtBothWidths,true); // independent Web coverage
+    assert.equal(result.nativeComparison,'matched'); // same selected bytes
+    if(n===count)assert.equal(result.readerReviewPending,undefined);
+    else{
+      assert.equal(result.readerReviewPending,true);
+      assert.deepEqual(result.nativeDirectRecordMismatch,{indexed:count,nativeDistinct:n});
+    }
+    const incomplete=finish(native,{indexFailures:1,completedMembers:0});
+    assert.equal(incomplete.nativeDirectRecordMismatch,undefined);
+    // Shared redirects can legitimately coalesce with an ordinary destination.
+    assert.equal(finish(native,{members:2,completedMembers:2},[[name],['aliases.wikblb.xz']]).nativeDirectRecordMismatch,undefined);
+  }
+});
