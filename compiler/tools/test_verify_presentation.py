@@ -757,6 +757,88 @@ class PublicationPageCoverageTests(unittest.TestCase):
                 self.assertEqual(review.xml_redirect_edges,3)
                 self.assertEqual(review.redirect_rows,{'10':2,'0':1})
 
+    def test_reviewed_hungarian_section_ids_require_one_direct_owner_and_survive_resume(self):
+        from source_definition_audit import SourceDefinitions
+        from xml.sax.saxutils import escape
+        import re
+        article = Path(__file__).with_name('testdata')/'hu-klavulansav158'/'raw.wikitext'
+        raw = article.read_bytes()
+        title, wiki = 'klavulánsav', 'huwiktionary'
+        pairs = re.findall(r'^<span id="([^"]+)"></span>\n=== (.+) ===$', raw.decode(), re.M)
+        self.assertEqual(len(pairs), 9)
+        xml = ('<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11">'
+               f'<siteinfo><dbname>{wiki}</dbname></siteinfo><page><title>{title}</title><ns>0</ns><id>83843</id>'
+               '<revision><id>3513767</id><model>wikitext</model><format>text/x-wiki</format>'
+               f'<text>{escape(raw.decode())}</text></revision></page></mediawiki>')
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root/'languages.tsv').write_text('heading\nUnclassified\n')
+            dump = root/f'{wiki}-20261001-pages-meta-current.xml.bz2'
+            def bind(text):
+                data = bz2.compress(text.encode())
+                dump.write_bytes(data)
+                (root/'complete.json').write_text(json.dumps(dict(edition=wiki,date='20261001',
+                    build_inputs=dict(files=[[wiki,'20261001',dump.name,len(data),hashlib.sha1(data).hexdigest()]]))))
+            def record(ids, **rest):
+                return dict(dict(title=title,kind='language',language='Unclassified',language_code='',
+                                 sections=[dict(level=3,title=label,anchor=label.replace(' ','_'),
+                                                heading_content_destination=value,blocks=[]) for (_,label), value in zip(pairs,ids)]),**rest)
+            bind(xml)
+            ids = [key for key,_ in pairs]
+            with ExitStack() as stack:
+                cp = audit.AuditCheckpoint(stack, root/'state.db', {'case':'literal HU heading IDs'})
+                cp.guard = lambda: None
+                review = stack.enter_context(closing(SourceDefinitions('',root,[dump],checkpoint=cp)))
+                self.assertTrue(review.heading_pairs)
+                self.assertFalse(review.has_definitions)
+                seen = lambda: review.report()['reviewed_section_destinations']
+                for wrong in (record(ids,kind='alias'), record(ids,title='más'), record(ids,language='Italiano',language_code='it')):
+                    review.observe(wrong)
+                self.assertFalse(seen()['direct_record_seen'])
+                review.observe(record(['']*9))
+                self.assertTrue(seen()['direct_record_seen'])
+                self.assertEqual(seen()['unmatched_ids'], ids)
+                review.observe(record(ids[1:]+ids[:1]))
+                review.observe(record(ids,sections=record(ids)['sections'][::-1]))
+                self.assertEqual(seen()['matched'], 0)
+                review.observe(record(ids[:5]+['']*4))
+                review.observe(record(['']*5+ids[5:]))
+                self.assertEqual(seen()['unmatched_ids'], ids[5:])
+                duplicate = record(ids)
+                duplicate['sections'].append(dict(level=2,title='Other',anchor=ids[-1],blocks=[]))
+                review.observe(duplicate)
+                self.assertEqual(seen()['unmatched_ids'], ids[-1:])
+                cp.db.commit()
+            with ExitStack() as stack:
+                cp = audit.AuditCheckpoint(stack, root/'state.db', {'case':'literal HU heading IDs'})
+                cp.guard = lambda: None
+                with mock.patch.object(SourceDefinitions,'_read_pages',side_effect=AssertionError('replayed XML')):
+                    review = stack.enter_context(closing(SourceDefinitions('',root,[dump],checkpoint=cp)))
+                self.assertEqual(seen()['unmatched_ids'], ids[-1:])
+                review.observe(record(ids,language='Magyar',language_code='hu'))
+                self.assertEqual((seen()['eligible'],seen()['matched'],seen()['unmatched_ids']), (9,9,[]))
+            # Reach the maintained CLI status and JSON handoff even on a page
+            # with no eligible simple source definitions. Mock the Reader RPC,
+            # not the intake/scan, and do not claim a native execution.
+            with Fixture() as fixture:
+                (fixture.root/'complete.json').write_bytes((root/'complete.json').read_bytes())
+                for expected,values in ((1, ['']*9), (0, ids)):
+                    fixture.language('Unclassified',[record(values, preamble_spans=[])])
+                    argv = ['audit','--root',str(fixture.root),'--report',str(root/'report.json'),'--definition-dump',
+                            str(dump),'--binary',audit.__file__,'--summary-json']
+                    with mock.patch('sys.argv',argv), mock.patch('sys.stdout',new_callable=io.StringIO) as out, mock.patch.object(
+                            audit,'cli_query',side_effect=lambda _exe,_root,*parts:fixture.query(*parts)):
+                        code = audit.main()
+                        summary = json.loads(out.getvalue())
+                        self.assertEqual(code,expected,summary)
+                        self.assertEqual(summary['reviewed_section_destinations']['unmatched_ids'],ids if expected else [])
+            bind(xml.replace('3513767','3513768'))
+            with closing(SourceDefinitions('',root,[dump])) as other:
+                self.assertNotIn('reviewed_section_destinations',other.report())
+            bind(xml.replace(ids[-1],'different-id'))
+            with self.assertRaisesRegex(ValueError,'reviewed.*source'):
+                SourceDefinitions('',root,[dump])
+
     def test_producer_only_reader_intake_checks_literal_fallback_titles_before_lookup(self):
         # Original Hungarian source row; controlled generation, diagnostics
         # and Reader port, not an execution of the compiler or a real edition.
