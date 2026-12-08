@@ -335,8 +335,8 @@ def verify_namespace_input_rows(rows, counts, source, *, redirect_rows=None, ava
                 raise ValueError(f"Namespace {ns} source availability differs from {source}: expected {lo}..{hi}, got {row['source_unavailable_rows']}")
     if redirect_rows is not None:
         for row in rows:
-            if 'alias_pages' not in row:
-                continue  # Older coverage does not split completed pages by role.
+            if 'alias_pages' not in row and not row.get('site_metadata_rows'):
+                continue
             ns = row['id']
             redirects = redirect_rows.get(str(ns), 0)
             done = row['expanded_pages'] + row['fallback_pages']
@@ -348,7 +348,15 @@ def verify_namespace_input_rows(rows, counts, source, *, redirect_rows=None, ava
                 # row names a redirect target. Do not spend them on either side.
                 eligible -= row['source_unavailable_rows']
                 redirects -= absent_redirects.get(str(ns), 0)
-            lo, hi = max(0, done - (eligible - redirects)), min(done, redirects)
+            # A nonredirect terminates on itself. Only the one canonical home
+            # page can qualify directly; all other site-metadata rows must
+            # resolve there via a redirect and cannot also emit an alias.
+            site_redirects = max(0, row.get('site_metadata_rows', 0) - 1)
+            if site_redirects > redirects:
+                raise ValueError(f'Namespace {ns} site metadata exceeds redirects in {source}')
+            if 'alias_pages' not in row:
+                continue
+            lo, hi = max(0, done - (eligible - redirects)), min(done, redirects - site_redirects)
             if not lo <= row['alias_pages'] <= hi:
                 raise ValueError(f"Namespace {ns} redirect count differs from {source}: expected {lo}..{hi}, got {row['alias_pages']}")
 

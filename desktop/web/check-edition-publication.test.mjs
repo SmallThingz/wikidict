@@ -2275,3 +2275,26 @@ test('Web compares completed aliases to the source-present part of the native pr
     await assert.rejects(compare(overlap,0),/producer redirect availability/);
   await assert.rejects(compare({},1,2,1),/producer redirect availability/); // disjoint sets cannot contain three of two rows
 });
+
+test('Web does not spend one source redirect on both the homepage and an output alias',async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),'home-dispositions-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const selected=sha('controlled manifest'),producerIndexSha256=sha('selected index');
+  async function compare(redirects,aliasPages,missing) {
+    const census={input_pages:5,page_index_sha256:producerIndexSha256,namespaces_checked:true,
+      namespace_rows:{0:5},redirect_rows:redirects?{0:redirects}:{},rows_without_source:{0:1}};
+    if(missing!==undefined)census.redirect_rows_without_source=missing?{0:missing}:{};
+    const bytes=JSON.stringify({status:'passed',scan_complete:true,records:2,publication_manifest_sha256:selected,producer_page_index:census});
+    await writeFile(path.join(root,'reader.json'),bytes);
+    const disposition={id:0,kind:'language',input_rows:5,site_metadata_rows:2,source_unavailable_rows:1,
+      expanded_pages:2,fallback_pages:0};
+    if(aliasPages!==undefined)disposition.alias_pages=aliasPages;
+    return nativeScan({sha:selected,count:'2',summary:'reader.json',summarySha:sha(bytes)},selected,root,undefined,undefined,
+      {inputPages:5,producerIndexSha256,namespaceRows:{0:5},dispositions:[disposition]});
+  }
+  for(const args of [[1,0,0],[2,1,0],[2,1,undefined]])
+    assert.equal((await compare(...args)).nativeProducerPageComparison,'matched-by-namespace');
+  await assert.rejects(compare(0,undefined,0),/site metadata/i);
+  await assert.rejects(compare(1,1,0),/redirect count/);
+  await assert.rejects(compare(2,1,1),/redirect count/);
+});

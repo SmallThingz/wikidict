@@ -436,7 +436,11 @@ function sourceRedirectBounds(rows, redirects, source, absentRedirects) {
       eligible -= row.source_unavailable_rows;
     }
     const done = row.expanded_pages + row.fallback_pages;
-    const lo = Math.max(0, done - (eligible - n)), hi = Math.min(done,n);
+    // At most one nonredirect is itself the canonical homepage. Other
+    // metadata rows require redirect sources not available to output aliases.
+    const siteRedirects = Math.max(0, (row.site_metadata_rows ?? 0) - 1);
+    assert.ok(siteRedirects <= n, `Namespace ${row.id} site metadata exceeds redirects in ${source}`);
+    const lo = Math.max(0, done - (eligible - n)), hi = Math.min(done,n-siteRedirects);
     if (row.alias_pages !== undefined)
       assert.ok(row.alias_pages >= lo && row.alias_pages <= hi,
         `Namespace ${row.id} redirect count differs from ${source}: expected ${lo}..${hi}, got ${row.alias_pages}`);
