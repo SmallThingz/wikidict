@@ -85,12 +85,6 @@ def _changed_inputs(paths, before):
     return changed
 
 
-def unescape(value):
-    if "\\" not in value:
-        return value
-    return re.sub(r'\\([tnr\\])', lambda m: {'t': '\t', 'n': '\n', 'r': '\r', '\\': '\\'}[m[1]], value)
-
-
 def index_uint(raw, bits, ordinal):
     # Native page coordinates and identities are unsigned. Do not let an
     # unsampled or non-main row escape validation when building the census.
@@ -159,7 +153,7 @@ def select_pages(index, count, seed, titles, *, digest=None):
             if (not fields[2] or not fields[6] or not fields[8]
                     or fields[10] not in (b'0', b'1') or fields[11] not in (b'0', b'1')):
                 raise ValueError(f'Invalid page metadata at ordinal {ordinal}')
-            decoded_title = unescape(fields[2].decode())
+            decoded_title = fields[2].decode()  # page-index titles are literal UTF-8, not escaped TSV
             if namespace in (10, 828):
                 revisions[decoded_title] = revision
             if decoded_title in wanted:

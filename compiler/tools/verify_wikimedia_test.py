@@ -690,6 +690,23 @@ class VerifyWikimediaTest(unittest.TestCase):
         index.write_bytes(b'\t'.join(fields[:-2]))  # no proof claimed for this legacy row
         self.assertEqual(select_pages(index, 1, 0, ['Itumba'])[0][0]['length'], 0)
 
+    def test_raw_index_titles_are_literal_for_reader_requests_and_dependency_identity(self):
+        # writePageIndexRow prints the decoded title verbatim and refuses
+        # actual tabs/newlines. The separate redirects TSV has its own escaping.
+        wanted = [r'entry\name', r'Module:two\\slashes', r'Module:two\slashes']
+        rows = []
+        for i,title in enumerate(wanted,1):
+            rows.append(f'0\t1\t{title}\t\t{i}\t{10+i}\tT\tu\t' +
+                        ('wikitext\t0' if i==1 else 'Scribunto\t828') + '\t1\t0\n')
+        path = self.root/'index'
+        path.write_text(''.join(rows))
+        sample, targets, revisions, count = select_pages(path,1,42,wanted)
+        self.assertEqual(count,1)
+        self.assertEqual(list(targets),wanted)
+        self.assertEqual(sample[0]['title'],wanted[0])
+        self.assertEqual(revisions,{wanted[1]:12,wanted[2]:13})
+        self.assertIn(wanted[0].encode(),request_payload(self.root,self.root/'dump',0,sample[0],'x'))
+
     def test_mixed_revision_size_proofs_preserve_raw_coordinates(self):
         index = self.root / 'index'
         legacy = b'0\t3\told\t\t1\t2\ttime\tuser\twikitext\t0\t1\t0\n'
@@ -697,9 +714,9 @@ class VerifyWikimediaTest(unittest.TestCase):
         proof = b'\tmw-export-0.11-single-main-wikitext-v1\t'
         proved = prefix + proof + b'3\n'
         index.write_bytes(legacy + proved)
-        selected, targets, _, population = select_pages(index, 2, 42, ['x\ty'])
+        selected, targets, _, population = select_pages(index, 2, 42, [r'x\ty'])
         self.assertEqual(population, 2)
-        self.assertEqual(selected[1], targets['x\ty'])
+        self.assertEqual(selected[1], targets[r'x\ty'])
         self.assertEqual((selected[1]['ordinal'], selected[1]['index_offset'], selected[1]['offset'],
                           selected[1]['length']), (1, len(legacy), 3, 7))
         for size in (b'0', b'18446744073709551615'):
