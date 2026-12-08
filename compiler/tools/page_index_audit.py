@@ -401,6 +401,10 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
     # Without an XML join we only need wiki-wide uniqueness, not a title or
     # namespace per page. Allocate one integer per occupied 1024-ID band.
     seen_bands = {} if page_ids is None else None
+    # Two distinct pages can agree with the XML on the same revision ID.
+    # Count distinct positive current revisions in a sealed input without
+    # retaining rows or allocating up to the highest revision ID.
+    revision_bands = {} if coverage is not None else None
     remaining = sum(map(len, fallback_titles.values())) if fallback_titles else 0
     ordinal = consumed = checked_extents = escaped_extents = checked_sizes = 0
     module_count = module_proofs = module_raw_rows = 0
@@ -432,6 +436,9 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                 if stream_id > highest_stream_id:
                     highest_stream_id = stream_id
             offset, length, page_id, revision, ns = page_fields(fields, ordinal, None if streamed else dump_size)
+            if revision_bands is not None and revision:
+                band = revision >> 10
+                revision_bands[band] = revision_bands.get(band, 0) | (1 << (revision & 1023))
             if extent_owners is not None:
                 extent_owners.add(page_id, revision, offset, length, has_source=fields[10] == b'1',
                                   proved_size=int(fields[13]) if len(fields) == 14 else None)
@@ -486,6 +493,8 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
     if page_ids is not None:
         page_ids.seal(digest.hexdigest())
     return dict(page_index_sha256=digest.hexdigest(), input_pages=ordinal,
+                **({'distinct_revision_id_rows':sum(bits.bit_count() for bits in revision_bands.values())}
+                   if revision_bands is not None else {}),
                 **({'module_source':dict(matched_rows=module_count, declared_digests=module_proofs,
                                         raw_dump_digests_checked=module_raw_rows)} if modules is not None else {}),
                 **({'template_source':templates.finish(size, digest.digest())} if templates is not None else {}),

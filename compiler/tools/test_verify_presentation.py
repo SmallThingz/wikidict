@@ -213,6 +213,28 @@ class PublicationPageCoverageTests(unittest.TestCase):
                               observed['namespace_rows']['0'], observed['redirect_rows']['0'], observed['rows_without_source']),
                              (total,14,main,redirects,{}))
 
+    def test_sealed_current_revision_population_is_not_just_a_page_row_count(self):
+        from page_index_audit import producer_census
+        data = Path(__file__).with_name('testdata')
+        def read(index, rows, pin):
+            evidence = producer_census(index,dict(page_index_sha256=pin,pages_seen=rows,page_index_identity={'size':index.stat().st_size}))
+            return evidence['distinct_revision_id_rows']
+        gv = data/'gv-regional-proper-nouns/dated-page-index.tsv'
+        hsb = data/'hsb-figure242/page-index.tsv'
+        self.assertEqual(read(gv,1560,'fe90eb7d04e2d2f2f0caaead9c595ccf5e56eb74915ba43de3dfd2d6a6d4a540'),1560)
+        self.assertEqual(read(hsb,7016,'bd4d46438ae01d1d97392d0b4026f66b0a735bca2f5fbdaed3720c87ad9ab0ce'),7016)
+        # Distinct, valid page IDs with reused, absent or numerically equivalent
+        # revision IDs cannot certify one distinct current revision per page.
+        with gv.open('rb') as f:
+            rows = [next(f).rstrip(b'\n').split(b'\t') for _ in range(3)]
+        with tempfile.TemporaryDirectory() as tmp:
+            index = Path(tmp)/'index'
+            for revisions,expected in [([],0),([0,0,0],0),([2203,'002203',0],1),
+                                       ([17, (1<<64)-1, 17],2),([17,1041,(1<<64)-1],3)]:
+                raw = b''.join(b'\t'.join(row[:5]+[str(n).encode()]+row[6:])+b'\n' for row,n in zip(rows,revisions))
+                index.write_bytes(raw)
+                self.assertEqual(read(index,len(revisions),hashlib.sha256(raw).hexdigest()),expected)
+
     def test_exact_membership_of_retained_hsb_and_manx_page_ids(self):
         from page_index_audit import PageIdMembership, producer_census
         data = Path(__file__).with_name('testdata')
@@ -795,7 +817,7 @@ class PublicationPageCoverageTests(unittest.TestCase):
                         self.assertEqual(result['source_xml_page_coverage']['matched_revision_timestamp_rows'],int(full))
                         self.assertEqual(result['source_xml_page_coverage']['matched_revision_contributor_rows'],int(full))
                         self.assertEqual(result['producer_page_index'],dict(page_index_sha256=page['page_index_sha256'],
-                            input_pages=1,revision_size_proof_rows=int(full),namespaces_checked=True,namespace_rows={'10':1},rows_without_source={},
+                            input_pages=1,distinct_revision_id_rows=1,revision_size_proof_rows=int(full),namespaces_checked=True,namespace_rows={'10':1},rows_without_source={},
                             redirect_rows_without_source={},redirect_rows=({'10':1} if target else {})))
             check()
             check('no sealed producer',index_digest=False)

@@ -2891,3 +2891,59 @@ test('a matching manifest digest cannot credit a raw member named as XZ at scan 
     assert.equal(stamps.size,0);
   }
 });
+
+test('selected XML page identity is independent of rendering and distinguishes unknown from measured zero', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'source-pages-'));
+  t.after(() => rm(dir, {recursive:true,force:true}));
+  const generation = sha('generation'), source = sha('discovery');
+  const stat = {sourceInventorySha256:source, selectedStatus:'empty', members:0,completedMembers:0,
+    indexFailures:0,indexed:0,decoded:0,views:[0,0]};
+  async function result(n, change=()=>{}, namespaces=true, scanSource=source) {
+    const namespace_rows = n ? {0:n} : {};
+    const pin = sha('producer index for '+n);
+    const common = {input_pages:n,namespace_rows,namespaces_checked:namespaces};
+    const report = {publication_manifest_sha256:generation,source_inventory_sha256:source,records:0,status:'passed',scan_complete:true,
+      producer_page_index:{...common,page_index_sha256:pin,distinct_revision_id_rows:n,redirect_rows:{},rows_without_source:{}},
+      source_xml_page_coverage:{...common,matched_page_ids_index_sha256:pin,distinct_page_id_rows:n,matched_revision_id_rows:n}};
+    change(report);
+    const bytes = JSON.stringify(report);
+    await writeFile(path.join(dir,'scan.json'),bytes);
+    const scan = await nativeScan({sha:generation,count:'0',summary:'scan.json',summarySha:sha(bytes)},generation,dir,scanSource,
+      undefined,{inputPages:n,producerIndexSha256:pin,namespaceRows:namespaces ? namespace_rows : undefined});
+    return editionCoverage(stat,scan,[]);
+  }
+  for (const n of [0,3]) {
+    const complete=await result(n);
+    assert.equal(complete.sourcePageIdentities,'matched');
+    assert.equal(complete.nativeXmlIndexedRevisionRows,n);
+    assert.equal((await result(n,r=>delete r.producer_page_index.distinct_revision_id_rows)).sourcePageIdentities,'missing-distinct-revisions');
+    const prior=await result(n,r=>{delete r.producer_page_index; delete r.source_xml_page_coverage;});
+    assert.equal(prior.sourcePageIdentities,'missing-namespace-comparison');
+    assert.equal(prior.nativeScanEvidenceMissing,undefined);
+    assert.equal(prior.emptyCatalog,true);
+    assert.equal((await result(n,r=>delete r.source_xml_page_coverage.distinct_page_id_rows)).sourcePageIdentities,'missing-distinct-pages');
+    assert.equal((await result(n,r=>delete r.source_xml_page_coverage.matched_revision_id_rows)).sourcePageIdentities,'missing-page-revisions');
+    assert.equal((await result(n,r=>{delete r.source_xml_page_coverage.matched_page_ids_index_sha256;
+      delete r.source_xml_page_coverage.matched_revision_id_rows;})).sourcePageIdentities,'missing-index-membership');
+    assert.equal((await result(n,undefined,false)).sourcePageIdentities,'missing-namespace-comparison');
+  }
+  assert.equal((await result(3,r=>r.source_xml_page_coverage.matched_revision_id_rows=2)).sourcePageIdentities,'missing-page-revisions');
+  assert.equal((await result(3,undefined,true,sha('other inputs'))).sourcePageIdentities,'no-bound-scan');
+  assert.equal((await result(3,r=>r.producer_page_index.distinct_revision_id_rows=2)).sourcePageIdentities,'missing-distinct-revisions');
+  for (const bad of [true,-1,1.5,4,'3'])
+    await assert.rejects(result(3,r=>r.producer_page_index.distinct_revision_id_rows=bad),/Invalid distinct producer revision count/);
+  const review=await result(3,r=>r.status='failed');
+  assert.equal(review.sourcePageIdentities,'matched');
+  assert.equal(review.readerReviewPending,true); // page identity does not pardon a Reader finding
+});
+
+test('strict page accounting rejects an unbound inventory before opening its output', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(),'strict-pages-'));
+  t.after(()=>rm(dir,{force:true,recursive:true}));
+  const list=path.join(dir,'local.tsv'), out=path.join(dir,'unused');
+  await writeFile(list,'edition\tstatus\toutput_directory\tcomplete_sha256\n');
+  const script=fileURLToPath(new URL('check-edition-layout.mjs',import.meta.url));
+  await assert.rejects(promisify(execFile)(process.execPath,[script,list,out,edition,'--require-source-pages']),
+    error=>error.code===1 && /needs a source-bound edition inventory/.test(error.stderr));
+  assert.deepEqual(await readdir(dir),['local.tsv']);
+});
