@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.dont_write_bytecode = True
-from validate_corpus import validate
+from validate_corpus import compare_verified_counts, validate
 
 
 class CorpusPublicationTest(unittest.TestCase):
@@ -26,6 +26,45 @@ class CorpusPublicationTest(unittest.TestCase):
                          "with_diagnostics", "invalid_diagnostics", "legacy_summary", "lost_language_record", "lost_alias",
                          "no_verifier_summary", "repeated_verifier_summary", "encoder_only_spoof", "missing_verified_field",
                          "malformed_verified", "duplicates_in_writer", "partial_writer_summary", "all_zero_records"))
+
+    def test_unresolved_records_bind_to_the_reserved_member(self):
+        # These are verifier *protocol* cases, not a replacement for its binary.
+        root = Path('output')
+        member = 'languages/' + hashlib.sha256(b'Unclassified').hexdigest() + '.wikblb'
+        other = 'languages/' + hashlib.sha256(b'English').hexdigest() + '.wikblb'
+        def envelope(name, count):
+            return 'BLOB_READER_ENVELOPE ' + json.dumps(dict(
+                schema='wikidict.verified-blob-reader-envelope.v1', path=str(root/name),
+                kind='language', measurements={'records':count}))
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp)/'combined'
+            before = b'unverified language data: blobs=1 records=9999\n'
+            def run(counts, *, reserved=True, envelopes=True, total=5):
+                files = [other] + ([member+'.xz'] if reserved else [])
+                lines = ([envelope(other,total-2 if reserved else total)] +
+                         ([envelope(member,2)] if reserved else [])) if envelopes else []
+                lines.append(f'verified compiled blobs: language_blobs={len(files)} language_records={total}')
+                lines.extend('unverified language data: '+line for line in counts)
+                log.write_bytes(before + ('\n'.join(lines)+'\n').encode())
+                return compare_verified_counts(log,len(before),{},root,files)[2]
+            self.assertIsNone(run([]))  # omitted is unknown, not zero
+            self.assertEqual(run(['blobs=0 records=0']),dict(blobs=0,records=0))
+            self.assertEqual(run(['blobs=1 records=2']),dict(blobs=1,records=2))
+            self.assertEqual(run(['blobs=1 records=2'],envelopes=False),dict(blobs=1,records=2))
+            for counts, options in [
+                (['blobs=1 records=2'], {'reserved':False}),
+                (['blobs=1 records=3'], {}),  # still below total, but from another member
+                (['blobs=0 records=2'], {}), (['blobs=2 records=5'], {}),
+                (['blobs=1 records=6'], {'envelopes':False}),
+                (['blobs=1'], {}), (['blobs=1 records=-1'], {}),
+                (['blobs=1 records=2 records=2'], {}),
+                (['blobs=1 records=2','blobs=0 records=0'], {}),
+            ]:
+                with self.subTest(counts=counts,options=options), self.assertRaises(ValueError):
+                    run(counts,**options)
+
+    def test_exposes_native_unresolved_counts_in_published_status(self):
+        self.run_scenarios(('unresolved_member',))
 
     def run_scenarios(self, scenarios):
         scratch = Path(__file__).resolve().parents[2] / '.tmp'
@@ -57,7 +96,7 @@ class CorpusPublicationTest(unittest.TestCase):
                         if scenario == "encode_failure":
                             raise subprocess.CalledProcessError(1, argv)
                         staging = coverage.parent
-                        names = [] if scenario == 'all_zero_records' else ['English','polski']
+                        names = [] if scenario == 'all_zero_records' else ['English','Unclassified' if scenario=='unresolved_member' else 'polski']
                         (staging/'languages.tsv').write_bytes(('heading\n'+''.join(h+'\n' for h in names)).encode())
                         if names:
                             (staging/'languages').mkdir()
@@ -137,12 +176,14 @@ class CorpusPublicationTest(unittest.TestCase):
                         if scenario=='malformed_verified': actual['language_records'] = '3.0'
                         if scenario not in ('legacy_summary','encoder_only_spoof','no_verifier_summary'):
                             kwargs["stdout"].write("verified compiled blobs: "+fields(actual)+"\n")
+                            if scenario=='unresolved_member':
+                                kwargs['stdout'].write('unverified language data: blobs=1 records=2\n')
                             if scenario=='repeated_verifier_summary':
                                 kwargs["stdout"].write("verified compiled blobs: "+fields(actual)+"\n")
                         if scenario == "verify_failure":
                             raise subprocess.CalledProcessError(1, argv)
 
-                passed = scenario in ('pass','with_diagnostics','legacy_summary','all_zero_records','partial_writer_summary','compressed_only','envelopes')
+                passed = scenario in ('pass','with_diagnostics','legacy_summary','all_zero_records','partial_writer_summary','compressed_only','envelopes','unresolved_member')
                 with patch("validate_corpus.subprocess.run", side_effect=run):
                     if passed:
                         validate(args)
@@ -158,6 +199,7 @@ class CorpusPublicationTest(unittest.TestCase):
                     self.assertEqual(status['page_index_sha256'],hashlib.sha256(index.read_bytes()).hexdigest())
                     self.assertEqual(status['selected_pages'],2)
                     self.assertEqual(status['verified_record_counts'],None if scenario=='legacy_summary' else shared)
+                    self.assertEqual(status['unverified_language_data'],dict(blobs=1,records=2) if scenario=='unresolved_member' else None)
                     self.assertEqual(status['compared_writer_counts'],None if scenario=='legacy_summary' else
                                      {'language_records':3} if scenario=='partial_writer_summary' else shared)
                     self.assertEqual(status['pages_with_diagnostics'],{'with_diagnostics':1,'legacy_summary':None}.get(scenario,0))

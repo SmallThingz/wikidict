@@ -7,6 +7,7 @@ verifier passes. Failed/interrupted builds remain in a marked staging directory.
 
 import argparse
 import datetime
+import hashlib
 import json
 import re
 import stat
@@ -67,6 +68,13 @@ def compare_verified_counts(log_path, start, written, root, files):
             pending[str(root / owner)] = 'alias' if kind == 'aliases' else kind
     total = len(pending)
     observed = {}
+    # The native verifier permits a missing code only on this exact heading.
+    # Its presence alone does not establish that the code was actually absent.
+    reserved_path = str(root / 'languages' / (hashlib.sha256(b'Unclassified').hexdigest() + '.wikblb'))
+    has_reserved = reserved_path in pending
+    reserved_records = None
+    unresolved = None
+    unresolved_prefix = b'unverified language data: '
     envelope = b'BLOB_READER_ENVELOPE '
     prefix = b'verified compiled blobs: '
     with log_path.open('rb') as stream:
@@ -82,11 +90,19 @@ def compare_verified_counts(log_path, start, written, root, files):
                 records = metrics.get('records') if isinstance(metrics, dict) else None
                 if type(records) is not int or not 0 <= records < 1 << 64:
                     raise ValueError('Invalid record count in verifier member: ' + name)
+                if name == reserved_path:
+                    reserved_records = records
                 if kind == 'language':
                     observed['language_blobs'] = observed.get('language_blobs', 0) + 1
                 key = kind + '_records' if kind in ('language', 'alias') else kind
                 observed[key] = observed.get(key, 0) + records
-            if line.startswith(prefix):
+            elif line.startswith(unresolved_prefix):
+                if unresolved is not None:
+                    raise ValueError('Verifier reported multiple unresolved-language summaries')
+                unresolved = counters(line[len(unresolved_prefix):], {b'blobs', b'records'})
+                if unresolved.keys() != {'blobs', 'records'}:
+                    raise ValueError('Incomplete unresolved-language summary')
+            elif line.startswith(prefix):
                 if summary is not None:
                     raise ValueError('Verifier reported multiple record summaries')
                 summary = counters(line[len(prefix):], RECORD_COUNTS)
@@ -104,7 +120,18 @@ def compare_verified_counts(log_path, start, written, root, files):
         if (not summary or not observed.keys() <= summary.keys()
                 or any(observed.get(key, 0) != count for key, count in summary.items())):
             raise ValueError('Verifier member record counts differ from its summary')
-    return summary, total if observed else None
+    if unresolved is not None:
+        blobs, records = unresolved['blobs'], unresolved['records']
+        if not summary or not {'language_blobs', 'language_records'} <= summary.keys():
+            raise ValueError('Unresolved-language counts have no language totals')
+        if blobs > 1 or (blobs and not has_reserved) or (not blobs and records):
+            raise ValueError('Unresolved-language counts disagree with the reserved member')
+        if (blobs > summary['language_blobs'] or records > summary['language_records']
+                or (blobs == summary['language_blobs'] and records != summary['language_records'])):
+            raise ValueError('Unresolved-language counts disagree with language totals')
+        if blobs and reserved_records is not None and records != reserved_records:
+            raise ValueError('Unresolved-language count differs from the reserved member envelope')
+    return summary, total if observed else None, unresolved
 
 
 # The deep verifier walks the catalog and these optional fixed owners. It
@@ -202,8 +229,9 @@ def validate(args):
             marker.unlink()
             subprocess.run([str(args.verifier), str(staging)], stdout=log, stderr=subprocess.STDOUT, check=True)
             log.flush()
-            verified, observed = compare_verified_counts(log_path, verifier_start, written, staging, reader_files)
-            status.update(verified_record_counts=verified, compared_writer_counts=written or None)
+            verified, observed, unresolved = compare_verified_counts(log_path, verifier_start, written, staging, reader_files)
+            status.update(verified_record_counts=verified, compared_writer_counts=written or None,
+                          unverified_language_data=unresolved)
             require_original_inputs()
             if file_binding(coverage_path) != coverage_binding:
                 raise ValueError("Encoder page coverage changed during blob verification")
