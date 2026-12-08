@@ -249,6 +249,11 @@ class PublicationPageCoverageTests(unittest.TestCase):
                             with self.assertRaisesRegex(ValueError,'checkpoint XML page ID comparison differs'):
                                 SourceDefinitions('',base,[dump],checkpoint=cp,producer_page_ids=another)
                         for bad in (None,False,1):
+                            cp.put('xml_indexed_availability_rows',bad)
+                            with self.assertRaisesRegex(ValueError,'checkpoint XML source availability comparison differs'):
+                                SourceDefinitions('',base,[dump],checkpoint=cp,producer_page_ids=ids)
+                        cp.put('xml_indexed_availability_rows',0)
+                        for bad in (None,False,1):
                             cp.put('xml_redirect_edges',bad)
                             with self.assertRaisesRegex(ValueError,'checkpoint XML redirect comparison differs'):
                                 SourceDefinitions('',base,[dump],checkpoint=cp,producer_page_ids=ids)
@@ -256,6 +261,40 @@ class PublicationPageCoverageTests(unittest.TestCase):
                         cp.put('xml_page_ids_index_sha256',None)
                         with self.assertRaisesRegex(ValueError,'checkpoint XML page ID comparison differs'):
                             SourceDefinitions('',base,[dump],checkpoint=cp,producer_page_ids=ids)
+
+    def test_xml_source_availability_belongs_to_the_indexed_page_not_just_its_namespace(self):
+        from page_index_audit import PageIdMembership, producer_census
+        from source_definition_audit import SourceDefinitions
+        with tempfile.TemporaryDirectory() as temp:
+            base=Path(temp)
+            (base/'languages.tsv').write_bytes(b'heading\n')
+            dump=base/'testwiktionary-20261001-pages-meta-current.xml.bz2'
+            # Two known, one indeterminate. The namespace has one stored
+            # page and one withheld page in either XML permutation.
+            rows=b''.join(f'0\t0\tT{n}\t\t{n}\t7\tdate\tuser\twikitext\t0\t{flag}\t0\n'.encode()
+                          for n,flag in [(1023,1),(1024,0),(1025,0)])
+            idx=base/'index'; idx.write_bytes(rows)
+            def read(swapped):
+                ids=PageIdMembership()
+                producer_census(idx,dict(page_index_sha256=hashlib.sha256(rows).hexdigest(),pages_seen=3,
+                                page_index_identity={'size':len(rows)}),page_ids=ids)
+                text=['<text bytes="0"/>','<text deleted="deleted"/>']
+                if swapped: text.reverse()
+                pages=[]
+                for n in (1025,1024,1023):
+                    payload=(('<model>wikitext</model><format>text/x-wiki</format>'+text[n-1023])
+                             if n!=1025 else '<model>json</model><text>{}</text>')
+                    pages.append(f'<page><title>T{n}</title><id>{n}</id><ns>0</ns><revision>{payload}</revision></page>')
+                raw=bz2.compress(('<mediawiki>'+''.join(pages)+'</mediawiki>').encode())
+                dump.write_bytes(raw)
+                (base/'complete.json').write_text(json.dumps(dict(edition='testwiktionary',date='20261001',build_inputs={
+                    'files':[['testwiktionary','20261001',dump.name,len(raw),hashlib.sha1(raw).hexdigest()]]})))
+                return SourceDefinitions('',base,[dump],producer_page_ids=ids)
+            with self.assertRaisesRegex(ValueError,'source availability differs.*page ID 1024'), closing(read(True)):
+                pass
+            with closing(read(False)) as review:
+                self.assertEqual(review.source_availability,{'0':[1,1]})
+                self.assertEqual(review.xml_indexed_availability_rows,2)
 
     def test_paired_xml_rejects_redirect_swaps_with_unchanged_ids_and_namespace_counts(self):
         from page_index_audit import PageIdMembership, producer_census
@@ -342,6 +381,7 @@ class PublicationPageCoverageTests(unittest.TestCase):
                         reader.assert_called()
                         self.assertEqual(result['source_xml_page_coverage']['matched_page_ids_index_sha256'],page['page_index_sha256'])
                         self.assertEqual(result['source_xml_page_coverage']['matched_redirect_edges'],int(bool(target)))
+                        self.assertEqual(result['source_xml_page_coverage']['matched_source_availability_rows'],0)
                         self.assertEqual(result['producer_page_index'],dict(page_index_sha256=page['page_index_sha256'],
                             input_pages=1,namespaces_checked=True,namespace_rows={'10':1},rows_without_source={},redirect_rows=({'10':1} if target else {})))
             check()

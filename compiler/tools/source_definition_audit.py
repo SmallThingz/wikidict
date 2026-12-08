@@ -445,6 +445,7 @@ class SourceDefinitions:
         self._producer_page_ids = producer_page_ids
         self.xml_page_ids_index_sha256 = None
         self.xml_redirect_edges = None
+        self.xml_indexed_availability_rows = None
         expected_redirects = len(producer_page_ids.redirects) if producer_page_ids is not None else None
         try:
             if producer_page_ids is not None and producer_page_ids.index_sha256 is None:
@@ -530,6 +531,11 @@ class SourceDefinitions:
                         or any(type(n) is not int or n < 0 for n in pair)
                         or not 0 < sum(pair) <= self.namespace_rows[ns] for ns, pair in self.source_availability.items()):
                     raise ValueError('Invalid source checkpoint XML availability counts')
+                expected_rows = sum(map(sum, self.source_availability.values())) if producer_page_ids is not None else None
+                self.xml_indexed_availability_rows = checkpoint.get('xml_indexed_availability_rows')
+                if (type(self.xml_indexed_availability_rows) is not type(expected_rows)
+                        or self.xml_indexed_availability_rows != expected_rows):
+                    raise ValueError('Source checkpoint XML source availability comparison differs')
                 for title, in self.db.execute('SELECT DISTINCT title FROM sense'):
                     self._source_title_buckets[hash(title) % len(self._source_title_buckets)] = 1
                 self._producer_page_ids = None
@@ -564,6 +570,7 @@ class SourceDefinitions:
             if producer_page_ids is not None:
                 self.xml_page_ids_index_sha256 = producer_page_ids.finish()
                 self.xml_redirect_edges = expected_redirects
+                self.xml_indexed_availability_rows = sum(map(sum, self.source_availability.values()))
                 self._producer_page_ids = None
             if self._exclusions is not None:
                 self._exclusions.finish()
@@ -582,6 +589,7 @@ class SourceDefinitions:
                 checkpoint.put('xml_reviewed_exclusions', self.xml_reviewed_exclusions)
                 checkpoint.put('xml_page_ids_index_sha256', self.xml_page_ids_index_sha256)
                 checkpoint.put('xml_redirect_edges', self.xml_redirect_edges)
+                checkpoint.put('xml_indexed_availability_rows', self.xml_indexed_availability_rows)
                 checkpoint.put('source_index', True)
             self.db.commit()
             self.has_definitions = self.db.execute('SELECT 1 FROM sense LIMIT 1').fetchone() is not None
@@ -668,6 +676,7 @@ class SourceDefinitions:
                 if not fields['redirect'].get('title') or len(page.findall('{*}redirect')) != 1:
                     raise ValueError('Invalid XML page redirect')
                 self.redirect_rows[ns] = self.redirect_rows.get(ns, 0) + 1
+            indexed_source = None
             if self._producer_page_ids is not None:
                 redirect = None
                 if 'redirect' in fields:
@@ -675,7 +684,7 @@ class SourceDefinitions:
                     if title is None or not title.text:
                         raise ValueError('XML redirect lacks a source title')
                     redirect = (title.text.encode('utf-8'), fields['redirect'].get('title').encode('utf-8'))
-                self._producer_page_ids.take(page_id, int(ns), redirect)
+                indexed_source = self._producer_page_ids.take(page_id, int(ns), redirect)
             # Only count unambiguous direct main wikitext. Other models,
             # secondary slots and older incomplete metadata are not evidence
             # for either side of a bound.
@@ -703,6 +712,8 @@ class SourceDefinitions:
                         title = fields['title'].text if 'title' in fields else None
                         raise ValueError(f'Stored revision size differs in selected XML: {title!r}')
                 if standard and (withheld or text.text or size == '0'):
+                    if indexed_source is not None and indexed_source != stored:
+                        raise ValueError(f'XML source availability differs from producer index at page ID {page_id} in namespace {ns}')
                     slot = 1 if withheld else 0
                     pair = self.source_availability.get(ns)
                     if pair is None:

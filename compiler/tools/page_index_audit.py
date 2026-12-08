@@ -58,14 +58,16 @@ class PageIdMembership:
 
     Only occupied 1024-ID bands cost memory; one dense namespace needs one
     bit per ID. Only redirect rows retain their literal title and target,
-    released as their XML pages arrive. No index copy or on-disk XML join.
+    released as their XML pages arrive. Only bands with unavailable source
+    need a second mask. No index copy or on-disk XML join.
     """
     def __init__(self):
         self.bands = {}
         self.redirects = {}
+        self.unavailable = {}
         self.index_sha256 = None
 
-    def add(self, page_id, ns, redirect=None):
+    def add(self, page_id, ns, redirect=None, *, has_source=True):
         if not page_id:
             raise ValueError('Invalid zero page ID in producer index')
         band = page_id >> 10
@@ -77,6 +79,8 @@ class PageIdMembership:
         if mask & bit:
             raise ValueError(f'Duplicate producer page ID {page_id}')
         owners[ns] = mask | bit
+        if not has_source:
+            self.unavailable[band] = self.unavailable.get(band, 0) | bit
         if redirect is not None:
             self.redirects[page_id] = redirect
 
@@ -93,6 +97,7 @@ class PageIdMembership:
         self.index_sha256 = index_sha256
 
     def take(self, page_id, ns, redirect=None):
+        """Consume this exact identity and return the row's producer has_source bit."""
         band = page_id >> 10
         owners = self.bands.get(band)
         mask = owners.get(ns, 0) if owners else 0
@@ -109,6 +114,15 @@ class PageIdMembership:
             del owners[ns]
             if not owners:
                 del self.bands[band]
+
+        unavailable = self.unavailable.get(band, 0)
+        if unavailable & bit:
+            if unavailable == bit:
+                del self.unavailable[band]
+            else:
+                self.unavailable[band] = unavailable ^ bit
+            return False
+        return True
 
     def finish(self):
         if self.bands:
@@ -155,7 +169,7 @@ def producer_census(path, coverage, *, page_ids=None):
                 index_uint(fields.pop(0), 32, ordinal)
             _, _, page_id, _, ns = page_fields(fields, ordinal)
             if page_ids is not None:
-                page_ids.add(page_id, ns, (fields[2], fields[3]) if fields[3] else None)
+                page_ids.add(page_id, ns, (fields[2], fields[3]) if fields[3] else None, has_source=fields[10] == b'1')
             rows[ns] = rows.get(ns, 0) + 1
             if fields[3]:
                 redirects[ns] = redirects.get(ns, 0) + 1
