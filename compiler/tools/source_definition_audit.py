@@ -15,6 +15,28 @@ from edition_publication import language_headings, read_language_catalog, select
 from page_index_audit import mark_page_id
 from raw_export_extents import EXPORT, canonical_slot_size, observe_current_revision, writer_newline
 
+# This revision has nine literal empty span IDs immediately before third-level
+# headings in both retained raw and expanded inputs (hu-klavulansav158). Do
+# not interpret this adjacency as a general wikitext/template grammar.
+HU_SECTION_TITLE = 'klavulánsav'
+HU_SECTION_SOURCE = 'ea973f4c09b17622b52bdccd838a2c782f8a9fea9286b1d33b05766e717cc0bd'
+
+
+def section_destination_mask(sections, pairs):
+    """Which literal IDs belong to their ordered headings in this one export?"""
+    positions, owners = defaultdict(list), defaultdict(set)
+    for i, section in enumerate(sections):
+        if section.get('level') == 3:
+            positions[section.get('title')].append(i)
+        for field in ('anchor', 'anchor_fallback', 'heading_content_destination'):
+            if value := section.get(field):
+                owners[value].add(i)
+    sequence = [positions[label] for _, label in pairs]
+    if any(len(group) != 1 for group in sequence) or sequence != sorted(sequence):
+        return 0
+    return sum(1 << bit for bit, ((fragment, _), [i]) in enumerate(zip(pairs, sequence))
+               if owners[fragment] == {i})
+
 
 HEADING = re.compile(r'==\s*([^=\[\]{}<>|]+?)\s*==')
 LINKED_HEADING = re.compile(r'==[ \t]*\[\[([^\[\]{}<>|#:_&=\'\n]+)\]\][ \t]*==')
@@ -597,6 +619,7 @@ class SourceDefinitions:
                  producer_page_ids=None):
         self.owns_db = checkpoint is None
         self.db = sqlite3.connect(database) if self.owns_db else checkpoint.db
+        self.heading_pairs = ()
         self.matched_example = None
         self.namespace_rows = {}
         self.redirect_rows = {}
@@ -671,6 +694,9 @@ class SourceDefinitions:
                 len(members) == 1 and members.get('gvwiktionary-20261001-pages-meta-current.xml.bz2', (0,None))[1] == MANX_NOUN_XML_SHA1)
             ranges = selected_page_ranges(members)
             if checkpoint is not None and checkpoint.get('source_index'):
+                if manifest['edition'] == 'huwiktionary':
+                    saved = self.db.execute('SELECT pairs FROM heading_case').fetchone()
+                    self.heading_pairs = json.loads(saved[0]) if saved else ()
                 self.xml_page_ids_index_sha256 = checkpoint.get('xml_page_ids_index_sha256')
                 if self.xml_page_ids_index_sha256 != (producer_page_ids.index_sha256 if producer_page_ids is not None else None):
                     raise ValueError('Source checkpoint XML page ID comparison differs')
@@ -766,6 +792,9 @@ class SourceDefinitions:
                 # Only the main redirect subset needs exact target lookup. Reuse
                 # the source-index transaction, without storing ordinary titles or XML.
                 self.db.execute('CREATE TABLE xml_main_redirect(title TEXT PRIMARY KEY,target TEXT) WITHOUT ROWID')
+            if manifest['edition'] == 'huwiktionary':
+                self.db.execute('CREATE TABLE heading_case (id INTEGER PRIMARY KEY CHECK(id=1), pairs TEXT NOT NULL, '
+                                'matched INTEGER NOT NULL DEFAULT 0, mask INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0)')
             self.db.execute('CREATE TABLE sense (title, owner, code, line, list_path, text, links, emphasis, page, revision, noun_organized INTEGER, noun_head_sha TEXT, matched INTEGER DEFAULT 0)')
             self.inputs = {}
             # IDs belong to the wiki, not to a namespace or a dump member.
@@ -1047,6 +1076,12 @@ class SourceDefinitions:
                 eligible = (stored and (not models or (len(models) == 1 and models[0].text == 'wikitext'))
                             and (not formats or (len(formats) == 1 and formats[0].text == 'text/x-wiki')))
                 source = (text.text or '') if eligible else ''
+                if (complete_export and edition == 'huwiktionary' and page_id == 83843 and revision_id == 3513767 and
+                        title == HU_SECTION_TITLE and eligible):
+                    if hashlib.sha256(source.encode()).hexdigest() != HU_SECTION_SOURCE:
+                        raise ValueError('Hungarian reviewed section source differs at page 83843 revision 3513767')
+                    self.heading_pairs = re.findall(r'^<span id="([^"]+)"></span>\n=== (.+) ===$', source, re.M)
+                    self.db.execute('INSERT INTO heading_case(id,pairs) VALUES(1,?)', (json.dumps(self.heading_pairs),))
                 origin = None
                 noun = (manx_noun_senses(source, title, self.trail_rule, case_sensitive_titles)
                         if self.manx_noun_source else None)
@@ -1106,6 +1141,14 @@ class SourceDefinitions:
     def observe(self, entry):
         if entry['kind'] != 'language':
             return
+        if (self.heading_pairs and entry['title'] == HU_SECTION_TITLE and
+                (entry.get('language_code') == 'hu' or (entry.get('language_code'), entry.get('language')) == ('', 'Unclassified'))):
+            mask = section_destination_mask(entry['sections'], self.heading_pairs)
+            # Never union different Reader records. Keep the strongest single
+            # observation, transactionally with the containing scan batch.
+            n = mask.bit_count()
+            self.db.execute('UPDATE heading_case SET mask=?,matched=?,seen=1 WHERE seen=0 OR (matched,mask)<(?,?)',
+                            (mask,n,n,mask))
         if not self._source_title_buckets[hash(entry['title']) % len(self._source_title_buckets)]:
             return
         expected = self.db.execute('SELECT rowid,list_path,text,links,emphasis,noun_organized IS NOT NULL,noun_head_sha FROM sense WHERE title=? AND '
@@ -1189,6 +1232,12 @@ class SourceDefinitions:
                     examples=examples, matched_example=self.matched_example,
                     scope='Compare simple numbered lines in a single stored main revision (wikitext where model/format is declared), under exact plain or unpiped linked language headings on template-free pages, ignoring standalone plain editor comments, to ordered definition blocks at their authored nesting depth. Compare the visible ranges of bold and italic text, including disjoint runs and plain text with one nested run. Require the registered code for a unique primary name or its explicitly listed initial-capital spelling. For the reviewed October 2026 Manx source, also compare complete directly authored noun lists of the recognized shape by declared code, including their exact definition count and the lexical owner, text, links and emphasis of the headword paragraph. Unmatched items need source review; numbered examples and related terms can be intentional.')
 
+        if self.heading_pairs:
+            matched, mask, seen = self.db.execute('SELECT matched,mask,seen FROM heading_case').fetchone()
+            report['reviewed_section_destinations'] = dict(title=HU_SECTION_TITLE, page=83843, revision=3513767,
+                source_sha256=HU_SECTION_SOURCE, eligible=len(self.heading_pairs), matched=matched, direct_record_seen=bool(seen),
+                unmatched_ids=[fragment for i,(fragment,_) in enumerate(self.heading_pairs) if not mask & (1 << i)],
+                scope='Literal section addresses in one direct Hungarian or Unclassified Reader record; not expansion, layout or activation evidence.')
         if self.manx_noun_source:
             report['direct_noun_lists'] = self._noun_lists_report()
         return report

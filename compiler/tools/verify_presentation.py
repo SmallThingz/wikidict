@@ -1876,7 +1876,7 @@ def run_audit(args, report_files):
             main_sources = {} if source_review and 'language_cases' in source_review else None
             records = edition_publication.reviewed_language_records(source_review, sole_owners=sole_owners,
                                                                     main_sources=main_sources, include_source_cohort=True)
-            result = scan(args.root, query, exports, observe_record=review.observe if review and review.has_definitions else None,
+            result = scan(args.root, query, exports, observe_record=review.observe if review and (review.has_definitions or review.heading_pairs) else None,
                           reviewed_records=records, sole_owners=sole_owners, validated_coverage=validated_coverage, main_sources=main_sources,
                           source_namespace_rows=review.namespace_rows if xml_pages is not None and dispositions is not None else None,
                           source_redirect_rows=review.redirect_rows if xml_pages is not None else None,
@@ -1931,7 +1931,8 @@ def run_audit(args, report_files):
                     if source_review and (authority := source_review.get('direct_noun_lists')):
                         require(all(nouns[k] == authority[k] for k in ('xml_sha1','table_sha256','pages','definitions')),
                                 'Source noun list census differs from reviewed generation')
-                if definitions['unmatched'] or (nouns and nouns['organized_pages'] != nouns['pages']):
+                fragments = definitions.get('reviewed_section_destinations')
+                if definitions['unmatched'] or (fragments and fragments['unmatched_ids']) or (nouns and nouns['organized_pages'] != nouns['pages']):
                     result['status'] = 'failed'
                 examples = len(definitions['examples'])
                 if definitions['unmatched'] > examples:
@@ -1993,6 +1994,8 @@ def run_audit(args, report_files):
         if 'issues' in result:
             summary['review_fields'] = len(result['issues'])
         if 'source_definitions' in result:
+            if fragments := result['source_definitions'].get('reviewed_section_destinations'):
+                summary['reviewed_section_destinations'] = fragments
             summary.update({k: result['source_definitions'][k] for k in ('eligible', 'matched', 'unmatched', 'matched_example')})
         print(json.dumps(summary, ensure_ascii=False))
     elif result['status'] == 'error':
@@ -2017,6 +2020,9 @@ def run_audit(args, report_files):
             score = result['source_definitions']
             print(f"SOURCE_DEFINITIONS matched={score['matched']} eligible={score['eligible']} "
                   f"unmatched={score['unmatched']}")
+            if fragments := score.get('reviewed_section_destinations'):
+                print(f"SOURCE_SECTION_DESTINATIONS matched={fragments['matched']} expected={fragments['eligible']} "
+                      f"title={fragments['title']!r}")
         if nouns := result.get('direct_noun_lists'):
             print(f"DIRECT_NOUN_LISTS organized={nouns['organized_pages']} expected={nouns['pages']} "
                   f"definitions={nouns['definitions']}")
