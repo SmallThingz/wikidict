@@ -896,7 +896,7 @@ export function editionCoverage(stat, scan, members, mainSources) {
   // body text at one. Media-only articles do not raise emptyVisibleBody.
   if (scan.nativeScanStatus === 'failed' || stat.categories?.decodedScriptErrorFields > 0 ||
       stat.categories?.emptyVisibleBody > 0 || stat.categories?.missingRepeatedSectionSenses > 0 || stat.categories?.missingSectionSenses > 0 ||
-      stat.categories?.sectionSenseOrder > 0 || stat.categories?.surplusSectionSenses > 0)
+      stat.categories?.sectionSenseOrder > 0 || stat.categories?.surplusSectionSenses > 0 || stat.categories?.sectionLinkMismatches > 0)
     coverage.readerReviewPending = true;
   if (stat.namespaceCoverageTotals?.reviewed_nonlexical_rows > 0)
     coverage.reviewedExclusionSources = scan.nativeXmlStoredExclusions === stat.namespaceCoverageTotals.reviewed_nonlexical_rows

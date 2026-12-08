@@ -138,12 +138,40 @@ function literalSense(block) {
   return normalizeVisibleText(text);
 }
 
+// A plain numbered meaning may show an inflected word but link to its
+// lemma. Keep fragments, special namespaces and rich inline actions out of
+// this narrow comparison; they have their own routing/label contracts.
+function ordinarySenseLinks(block) {
+  const links = block.spans.filter(span => span.kind === 'link');
+  return links.length && links.every(span => typeof span.target === 'string' && span.target &&
+    !/[:#]/u.test(span.target) && normalizeVisibleText(span.text)) ? links : null;
+}
+
+function checkSenseLinks(section, links, body, problems) {
+  const anchors = [...body.querySelectorAll('a[href]')].filter(a =>
+    a.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) &&
+    [...a.getClientRects()].some(r => r.width && r.height));
+  for (let i = 0; i < Math.max(anchors.length, links.length); i++) {
+    const a = anchors[i], span = links[i], href = a?.getAttribute('href');
+    let target = null;
+    if (href?.startsWith('#')) {
+      try { target = decodeURIComponent(href.slice(1)); } catch (error) { if (!(error instanceof URIError)) throw error; }
+    }
+    if (span && a && target === span.target && normalizeVisibleText(a.innerText) === normalizeVisibleText(span.text)) continue;
+    problems.sectionLinkMismatches = (problems.sectionLinkMismatches ?? 0) + 1;
+    if (problems.sectionLinkMismatches <= 4) (problems.sectionLinkExamples ??= []).push({
+      section, ordinal:i+1, expectedTarget:span?.target.slice(0,120) ?? null, visibleHref:href?.slice(0,160) ?? null
+    });
+    break; // one defect per drawn meaning, not one per shifted anchor
+  }
+}
+
 function checkDefinitionOwners(entry, main, problems) {
   const owners = new Map(), shared = new Set();
   const needed = [];
   for (const section of entry.sections || []) {
     if (!section.anchor) continue;
-    const expected = new Map(), order = [];
+    const expected = new Map(), order = [], linked = new Map();
     let simple = true, flatCount = 0;
     for (const block of section.blocks) {
       if (block.kind === 'definition' && flatCount !== null)
@@ -154,13 +182,18 @@ function checkDefinitionOwners(entry, main, problems) {
         continue;
       }
       order.push(text);
+      if (expected.has(text)) linked.delete(text); // same spelling does not identify the owning row
+      else {
+        const links = ordinarySenseLinks(block);
+        if (links) linked.set(text,{links,body:null});
+      }
       expected.set(text, (expected.get(text) ?? 0) + 1);
       if (!owners.has(text)) owners.set(text,section.anchor);
       else if (owners.get(text) !== section.anchor) shared.add(text);
     }
-    if (expected.size || flatCount) needed.push([section.anchor,expected,simple && order.length > 1 ? order : null,flatCount]);
+    if (expected.size || flatCount) needed.push([section.anchor,expected,simple && order.length > 1 ? order : null,flatCount,linked]);
   }
-  for (const [id,expected,order,flatCount] of needed) {
+  for (const [id,expected,order,flatCount,linked] of needed) {
     const fold = main.ownerDocument.getElementById(id), visible = new Map();
     let seenCount = 0, drawnBodies = 0, firstDifference;
     if (main.contains(fold) && fold.tagName === 'DETAILS') for (const body of fold.querySelectorAll(':scope > .compiled-sense-list > li > .definition > .body')) {
@@ -185,11 +218,17 @@ function checkDefinitionOwners(entry, main, problems) {
       if (!drawn.trim()) continue;
       ++drawnBodies;
       if (!recognized || normalizeVisibleText(drawn) !== text) continue;
+      const candidate = linked.get(text);
+      if (candidate) candidate.body = body;
       visible.set(text,(visible.get(text) ?? 0)+1);
       if (order && seenCount < order.length && text !== order[seenCount] && !firstDifference)
         firstDifference = {section:id,ordinal:seenCount+1,expected:order[seenCount].slice(0,120),visible:text.slice(0,120)};
       ++seenCount;
     }
+    // A rich row can display the same words as a literal one. Do not
+    // attribute its links to the literal based on their shared spelling.
+    for (const [text,candidate] of linked)
+      if (visible.get(text) === 1) checkSenseLinks(id,candidate.links,candidate.body,problems);
     // Mixed formatting (including a source error) can rule out literal text
     // comparison without licensing more visible meanings than were encoded.
     // Nested list paths have a different parent and are not a flat count oracle.
