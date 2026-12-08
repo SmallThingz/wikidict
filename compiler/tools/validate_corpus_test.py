@@ -3,6 +3,7 @@ import json
 import os
 import hashlib
 import gzip
+import lzma
 import subprocess
 import sys
 import tempfile
@@ -71,6 +72,10 @@ class CorpusPublicationTest(unittest.TestCase):
         self.run_scenarios(('raw_bytes_envelope', 'catalog_bytes_envelope', 'missing_size_envelope',
                             'xz_bool_envelope', 'xz_catalog_envelope', 'xz_logical_envelope_ok'))
 
+    def test_xz_logical_measurements_must_match_the_selected_stream_indexes(self):
+        self.run_scenarios(('xz_transport_envelope', 'xz_extra_byte_envelope',
+                            'xz_first_stream_envelope', 'xz_broken_index_envelope', 'xz_logical_envelope_ok'))
+
     def test_retained_cediglia_member_and_catalog_sizes_are_not_interchangeable(self):
         # Real file bindings, controlled verifier protocol; not a native run.
         root = Path(__file__).resolve().parents[2]/'desktop/tests/fixtures/it-cediglia-disclosure'
@@ -111,7 +116,7 @@ class CorpusPublicationTest(unittest.TestCase):
             root = Path(tmp)/'root'
             (root/'languages').mkdir(parents=True)
             (root/other).write_bytes(bytes(64))
-            (root/(member+'.xz')).write_bytes(bytes(12))
+            (root/(member+'.xz')).write_bytes(lzma.compress(bytes(64), preset=0))
             (root/'languages.tsv').write_bytes(bytes(17))
             before = b'unverified language data: blobs=1 records=9999\n'
             def run(counts, *, reserved=True, envelopes=True, total=5):
@@ -1105,7 +1110,10 @@ class CorpusPublicationTest(unittest.TestCase):
                 args = argparse.Namespace(builder=Path("builder"), verifier=Path("verifier"), dump=root / "dump",
                                           expander_root=root, output=root / "published", report=root / "report", workers=2)
 
+                list_process = subprocess.run
                 def run(argv, **kwargs):
+                    if argv[:4] == ['xz', '--robot', '--list', '--']:
+                        return list_process(argv, **kwargs)  # metadata only; the native jobs remain controlled
                     calls.append(argv[0])
                     if argv[0] == "builder":
                         self.assertTrue((root / ".published.building" / ".incomplete").exists())
@@ -1133,7 +1141,12 @@ class CorpusPublicationTest(unittest.TestCase):
                         if scenario == 'missing_selected_language': member.unlink()
                         if scenario == 'orphan_language': (member.parent/('a'*64+'.wikblb')).write_bytes(b'orphan')
                         if scenario == 'unseen_fixed': (staging/'other.wikblb').write_bytes(b'unvisited')
-                        if scenario == 'compressed_only' or scenario.startswith('xz_') and 'envelope' in scenario: (staging/'rhymes.wikblb').rename(staging/'rhymes.wikblb.xz')
+                        if scenario == 'compressed_only' or scenario.startswith('xz_') and 'envelope' in scenario:
+                            # An index may describe several streams and padding. No on-disk decoded copy.
+                            raw = staging/'rhymes.wikblb'
+                            packed = lzma.compress(b'WIKBLB08\x05' + bytes(391), preset=0) + bytes(4) + lzma.compress(bytes(600), preset=0)
+                            raw.with_suffix('.wikblb.xz').write_bytes(packed[:-1] if scenario=='xz_broken_index_envelope' else packed)
+                            raw.unlink()
                         if scenario == 'dual_representation': (staging/'rhymes.wikblb.xz').write_bytes(b'unvisited')
                         if scenario == 'unfinished_representation': (staging/'rhymes.wikblb.xz.part').write_bytes(b'partial')
                         reported = int(diagnostics == 1)
@@ -1248,7 +1261,10 @@ class CorpusPublicationTest(unittest.TestCase):
                                     if scenario in ('catalog_bytes_envelope','xz_catalog_envelope'): metrics['catalog_bytes'] += 1
                                     if scenario=='missing_size_envelope': del metrics['logical_bytes']
                                     if scenario=='xz_bool_envelope': metrics['logical_bytes'] = True
-                                    if scenario in ('compressed_only','xz_logical_envelope_ok'): metrics['logical_bytes'] = 1000
+                                    if scenario in ('compressed_only','xz_logical_envelope_ok','xz_broken_index_envelope'): metrics['logical_bytes'] = 1000
+                                    if scenario=='xz_transport_envelope': metrics['logical_bytes'] = (staging/'rhymes.wikblb.xz').stat().st_size
+                                    if scenario=='xz_extra_byte_envelope': metrics['logical_bytes'] = 1001
+                                    if scenario=='xz_first_stream_envelope': metrics['logical_bytes'] = 400
                                 kwargs['stdout'].write('BLOB_READER_ENVELOPE '+json.dumps(dict(
                                     schema='wikidict.verified-blob-reader-envelope.v1',path=name,kind=kind,
                                     measurements=metrics))+'\n')
@@ -1333,7 +1349,7 @@ class CorpusPublicationTest(unittest.TestCase):
                     self.assertIn('main page count' if scenario=='main_count_underclaim' else 'repeated output counter',status['error'])
                     self.assertEqual(calls,['builder'])
                 if scenario in ('raw_bytes_envelope','catalog_bytes_envelope','missing_size_envelope',
-                                'xz_bool_envelope','xz_catalog_envelope'):
+                                'xz_bool_envelope','xz_catalog_envelope','xz_transport_envelope','xz_extra_byte_envelope','xz_first_stream_envelope'):
                     self.assertIn('bytes',status['error'])
                     self.assertEqual(calls,['builder','verifier'])
                     self.assertTrue((coverage.parent/'.incomplete').is_file())

@@ -100,8 +100,21 @@ def compressed_blob_sizes(members):
     """Measure a bounded group in argv order. Native verification checks the contents."""
     if not 1 <= len(members) <= XZ_LIST_BATCH:
         raise ValueError('Invalid XZ listing batch size')
-    paths = [Path(path) for path, kind in members]
-    identities = [_compressed_blob_header(path, kind) for path, (_, kind) in zip(paths, members)]
+    bound = []
+    for path, kind in members:
+        path = Path(path)
+        bound.append((path, _identity(_compressed_blob_header(path, kind))))
+    return indexed_blob_sizes(bound)
+
+
+def indexed_blob_sizes(bound_paths):
+    """List all XZ streams without decoding blocks. Use the caller's pinned file identities."""
+    if not 1 <= len(bound_paths) <= XZ_LIST_BATCH:
+        raise ValueError('Invalid XZ listing batch size')
+    paths = [path for path, _ in bound_paths]
+    for path, identity in bound_paths:
+        if not stat.S_ISREG(identity[2]) or _identity(path.lstat()) != identity:
+            raise ValueError(f'Compressed shard changed: {path}')
     result = subprocess.run(['xz', '--robot', '--list', '--', *map(str, paths)],
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             check=True, timeout=60 * len(paths))
@@ -111,11 +124,11 @@ def compressed_blob_sizes(members):
     if len(rows) != len(paths):
         raise ValueError('Invalid XZ logical size listing')
     sizes = []
-    for path, before, row in zip(paths, identities, rows):
+    for (path, identity), row in zip(bound_paths, rows):
         if len(row) < 5 or not row[3].isdigit() or not row[4].isdigit():
             raise ValueError('Invalid XZ logical size listing')
         logical = _bytes(int(row[4]))
-        if logical < 9 or int(row[3]) != before.st_size or _identity(path.lstat()) != _identity(before):
+        if logical < 9 or int(row[3]) != identity[3] or _identity(path.lstat()) != identity:
             raise ValueError(f'Compressed shard changed: {path}')
         sizes.append(logical)
     return sizes

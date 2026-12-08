@@ -16,6 +16,7 @@ from collections import Counter
 from pathlib import Path
 
 from audit_checkpoint import file_binding
+from build_disk_limits import XZ_LIST_BATCH, indexed_blob_sizes
 from module_source_audit import read_module_inventory
 from template_source_audit import TemplateInputs, optional_binding
 from build_wiktionaries import (index_identity, open_fallback_report, read_namespace_coverage,
@@ -100,6 +101,7 @@ def compare_verified_counts(log_path, start, written, root, files, *, minimum_re
     # a dictionary diagnostic) cannot witness a verifier result.
     summary = None
     pending = {}
+    xz_measurements = []
     member_counts = Counter()
     # file_binding pins the target's dev, ino, mode, size, mtime and ctime.
     # Use the pre-verifier snapshot, not another stat of a path in staging.
@@ -112,7 +114,7 @@ def compare_verified_counts(log_path, start, written, root, files, *, minimum_re
             kind = 'language' if '/' in owner else owner.removesuffix('.wikblb').replace('-', '_')
             if kind == 'aliases':
                 kind = 'alias'
-            pending[str(root / owner)] = (kind, None if name.endswith('.xz') else bound_size(name))
+            pending[str(root / owner)] = (kind, name)
             member_counts[kind] += 1
     total = len(pending)
     observed = {}
@@ -141,11 +143,15 @@ def compare_verified_counts(log_path, start, written, root, files, *, minimum_re
                     raise ValueError('Invalid record count in verifier member: ' + name)
                 # v1 reports logical (decoded) bytes. The pinned physical
                 # length is comparable only for raw members, never for XZ.
-                for field, expected in (('logical_bytes', member[1]), ('catalog_bytes', bound_size('languages.tsv'))):
+                physical = member[1]
+                raw_size = None if physical.endswith('.xz') else bound_size(physical)
+                for field, expected in (('logical_bytes', raw_size), ('catalog_bytes', bound_size('languages.tsv'))):
                     value = metrics.get(field)
                     if type(value) is not int or not 0 < value < 1 << 64 or (expected is not None and value != expected):
                         raise ValueError(f'Invalid verifier {field} for {name}: {value!r}'
                                          + (f' (expected {expected})' if expected is not None else ''))
+                if raw_size is None:
+                    xz_measurements.append((physical, metrics['logical_bytes']))
                 if name == reserved_path:
                     reserved_records = records
                 if kind == 'language':
@@ -215,6 +221,14 @@ def compare_verified_counts(log_path, start, written, root, files, *, minimum_re
     # one must exist. Never use alias or fixed-kind records to fill this gap.
     if summary and 'language_records' in summary and summary['language_records'] < member_counts['language']:
         raise ValueError('Verifier totals imply an empty named language member')
+    # Bind the logical measurement independently for compressed members too.
+    # One metadata listing per bounded batch; no re-decoding and no raw copy.
+    for start in range(0, len(xz_measurements), XZ_LIST_BATCH):
+        batch = xz_measurements[start:start + XZ_LIST_BATCH]
+        sizes = indexed_blob_sizes([(root/name, tuple(files[name][-1])) for name, _ in batch])
+        for (name, reported), size in zip(batch, sizes, strict=True):
+            if reported != size:
+                raise ValueError(f'Invalid verifier logical_bytes for {name}: {reported} (XZ index: {size})')
     return summary, total if observed else None, unresolved
 
 
