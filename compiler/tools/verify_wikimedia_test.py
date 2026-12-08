@@ -802,6 +802,53 @@ class VerifyWikimediaTest(unittest.TestCase):
         self.assertEqual(scan(stamp+b'<content><model>css</model></content>'+model).receipt(),
                          scan(stamp+b'<model>wiki&#116;ext</model>').receipt())
 
+    def test_proven_single_main_wikitext_revision_checks_its_own_digest_before_sampling(self):
+        from page_index_audit import selected_index_census
+        from verify_wikimedia import main
+        checksum = '30bagx6ajo2f5i8bomju4ncebdwta94'  # & + literal CRLF + xyz
+        slot = f' sha1="{checksum}"'
+        good = f'<sha1>{checksum}</sha1>'
+        empty = '<sha1>phoiac9h4m842xq45sp7s6u21eteeq1</sha1>'
+        dump,index=self.root/'dump.xml',self.root/'page-index.tsv'
+        (self.root/'manifest.jsonl').write_bytes(b'')
+        for mode,raw,attr,tag,claim,want in [
+            ('revision-only',b'&amp;\r\nxyz','',good,True,1),
+            ('both',b'&amp;\r\nxyz',slot,good,True,1),
+            ('empty',b'','',empty,True,1),
+            ('withheld-digest',b'&amp;\r\nxyz',slot,'<sha1 deleted="deleted"/>',True,0),
+            ('absent-digest',b'&amp;\r\nxyz',slot,'',True,0),
+            ('secondary-owner',b'&amp;\r\nxyz',slot,'<content><sha1>0</sha1></content><sha1>0</sha1>',False,0),
+            ('slot-agrees-revision-does-not',b'&amp;\r\nxyz',slot,'<sha1>0</sha1>',True,-1),
+            ('wrong-unsampled',b'&amp;\r\nxyZ','',good,True,-1),
+            ('repeated',b'&amp;\r\nxyz',slot,good+good,True,-1),
+            ('nested',b'&amp;\r\nxyz',slot,f'<sha1><x>{checksum}</x></sha1>',True,-1),
+        ]:
+            with self.subTest(mode=mode):
+                xml=bytearray(b'<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11"><siteinfo><dbname>gvwiktionary</dbname></siteinfo>')
+                rows=[]
+                for pid,source,attrs,checksum_tag,proved in [(1,b'x','','',False),(2,raw,attr,tag,claim)]:
+                    size=len(source.replace(b'&amp;',b'&'))
+                    xml.extend(f'<page><title>P{pid}</title><ns>0</ns><id>{pid}</id><revision><id>{pid+8}</id><timestamp>T</timestamp><model>wikitext</model><format>text/x-wiki</format><text bytes="{size}" xml:space="preserve"{attrs}>'.encode())
+                    extra=f'\tmw-export-0.11-single-main-wikitext-v1\t{size}' if proved else ''
+                    rows.append(f"{len(xml)}\t{len(source)}\tP{pid}\t\t{pid}\t{pid+8}\tT\t\twikitext\t0\t1\t{int(b'&' in source)}{extra}\n")
+                    xml.extend(source+b'</text>'+checksum_tag.encode()+b'</revision></page>')
+                dump.write_bytes(xml+b'</mediawiki>');index.write_text(''.join(rows))
+                with dump.open('rb') as stream:
+                    if want>=0:
+                        proof=selected_index_census(index,raw_dump=stream,whole_raw_export=True)['raw_xml_extent_owners']
+                        self.assertEqual(proof.get('matched_single_main_revision_sha1_rows',0),want)
+                        self.assertEqual(proof.get('matched_main_text_sha1_rows',0),int(bool(attr)))
+                    else:
+                        with self.assertRaisesRegex(ValueError,'revision SHA-1'):
+                            selected_index_census(index,raw_dump=stream,whole_raw_export=True)
+                if mode=='wrong-unsampled':
+                    argv=['verify_wikimedia','--corpus-only','--samples','0','--title','P1','--no-render',
+                          '--dump',str(dump),'--root',str(self.root),'--worker',str(dump),'--report',str(self.root/'sample')]
+                    with mock.patch.object(sys,'argv',argv),mock.patch('builtins.print'),mock.patch('verify_wikimedia.API') as api, \
+                            mock.patch('verify_wikimedia.NativeWorker') as worker:
+                        with self.assertRaisesRegex(ValueError,'revision SHA-1'):main()
+                        api.assert_not_called();worker.assert_not_called()
+
     def test_unsampled_size_claim_requires_its_own_export_main_slot(self):
         from page_index_audit import selected_index_census
         from verify_wikimedia import main

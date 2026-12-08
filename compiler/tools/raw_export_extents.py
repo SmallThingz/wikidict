@@ -45,11 +45,16 @@ def decode_extent(stream, length, consume, label):
         raise ValueError(f'Indexed decode flag disagrees with {label}')
 
 
+def require_text_digest(claim, actual, label, page_id):
+    if not re.fullmatch('[0-9a-z]{1,31}', claim) or int(claim, 36) != actual:
+        raise ValueError(f'Stored {label} SHA-1 differs in raw XML at page ID {page_id}')
+
+
 class ExtentOwners:
     """Order-independent fingerprint; no second page table or copy of the dump."""
     def __init__(self):
         self.count = self.total = self.empty_count = self.empty_total = 0
-        self.main_text_digests = 0
+        self.main_text_digests = self.single_main_digests = 0
         self.routes = self.redirects = self.route_sum = 0
         self.absent_count = self.absent_total = 0
         self.contexts = self.context_sum = self.contributor_sum = 0
@@ -137,6 +142,8 @@ class ExtentOwners:
                        zero_length_rows=self.empty_count, zero_length_sha256_sum_be_u64x2=f'{self.empty_total:064x}',
                        stored_empty_rows=self.empty_count-self.absent_count, unavailable_rows=self.absent_count,
                        unavailable_sha256_sum_be_u64x2=f'{self.absent_total:064x}')
+        if self.single_main_digests:
+            receipt['matched_single_main_revision_sha1_rows'] = self.single_main_digests
         if self.main_text_digests:
             receipt['matched_main_text_sha1_rows'] = self.main_text_digests
         if self.routes:
@@ -160,7 +167,8 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
     selects index rows that additionally claim a declared main wikitext size;
     read the direct XML fields for those rows, not every page with a size.
     Check any nonempty direct text/@sha1 on stored source in that same XML
-    pass. A revision-wide or auxiliary-slot digest cannot vouch for main text.
+    pass. Only an independently matched single-main wikitext size declaration
+    also lets a direct revision digest vouch for that text.
     The index scan checks decoded payload lengths separately.
     """
     if size_pages and not page_routes:
@@ -180,6 +188,7 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
     actor_tags = {'username':name_path[-1], 'ip':ip_path[-1]}
     model_path = rev_path + [prefix + 'model']
     format_path = rev_path + [prefix + 'format']
+    sha1_path = rev_path + [prefix + 'sha1']
     content_tag = prefix + 'content'
     space_attr = 'http://www.w3.org/XML/1998/namespace}space'
     check_size = eligible_size = seen_format = False
@@ -200,7 +209,7 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
     materialized = False
     empty_size = None
     seen_revision = seen_text = False
-    main_digest = declared_sha1 = None
+    main_digest = declared_sha1 = stored_digest = revision_sha1 = None
     feed_start = 0
     field_parts = None
     seen_site = seen_db = False
@@ -240,11 +249,18 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
     def digest_markup(*_):
         raise ValueError('Unexpected markup in raw XML main text SHA-1 input')
 
+    def revision_chars(chars):
+        nonlocal revision_sha1
+        if len(revision_sha1) + len(chars) > 31:
+            raise ValueError('Oversized raw XML revision SHA-1')
+        revision_sha1 += chars
+
     def opening(tag, attrs):
         nonlocal page_id, revision, start_byte, field_parts, seen_revision, seen_text, materialized
         nonlocal seen_site, seen_db, title, namespace, target, empty_size, model, timestamp
         nonlocal name, ip, seen_contributor, withheld_contributor
         nonlocal eligible_size, seen_format, declared_size, check_size, main_digest, declared_sha1
+        nonlocal stored_digest, revision_sha1
         if expected_database is not None:
             if path == root_path and not seen_site and tag != site_path[-1]:
                 raise ValueError('Missing initial raw XML site database')
@@ -259,6 +275,8 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
                 parser.CharacterDataHandler = database_chars
             elif path == db_path:
                 raise ValueError('Nested element in raw XML database')
+        if check_size and path == sha1_path:
+            raise ValueError('Nested raw XML revision SHA-1')
         if field_parts is not None:
             raise ValueError('Nested raw XML page or revision field')
         if page_routes and path == page_path and tag != route_tags.get(tag.rpartition('}')[2], tag):
@@ -284,7 +302,7 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
             page_id = revision = model = timestamp = title = namespace = target = None
             seen_revision = seen_text = materialized = seen_contributor = withheld_contributor = False
             name = ip = None
-            empty_size = declared_size = None
+            empty_size = declared_size = stored_digest = revision_sha1 = None
             check_size = seen_format = False
             eligible_size = True
         elif path == rev_path:
@@ -316,6 +334,11 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
                 raise ValueError('Duplicate raw XML revision context')
             field_parts = []
             parser.CharacterDataHandler = field_parts.append
+        elif check_size and path == sha1_path:
+            if revision_sha1 is not None:
+                raise ValueError('Duplicate raw XML revision SHA-1')
+            revision_sha1 = ''
+            parser.CharacterDataHandler = None if 'deleted' in attrs else revision_chars
         elif check_size and path == format_path:
             eligible_size = eligible_size and not seen_format
             seen_format = True
@@ -338,7 +361,7 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
                         declared_size = int(value)
                 empty_size = attrs.get('bytes', '0')
                 declared_sha1 = attrs.get('sha1') if page_routes else None
-                if declared_sha1:
+                if declared_sha1 or declared_size is not None:
                     main_digest = hashlib.sha1()
                     parser.CharacterDataHandler = digest_chars
                     parser.DefaultHandler = digest_markup
@@ -347,7 +370,7 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
 
     def closing(tag):
         nonlocal start_byte, page_id, revision, field_parts, materialized, title, namespace, model, timestamp
-        nonlocal name, ip, eligible_size, check_size, main_digest
+        nonlocal name, ip, eligible_size, check_size, main_digest, stored_digest
         if expected_database is not None:
             if path == db_path:
                 parser.CharacterDataHandler = None
@@ -361,10 +384,10 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
                 # A no-inline-bytes placeholder with positive declared size is
                 # unavailable, not an authenticated empty article.
                 if start_byte is not None or not empty_size.strip('0'):
-                    if (not re.fullmatch('[0-9a-z]{1,31}', declared_sha1)
-                            or int(declared_sha1, 36) != int.from_bytes(main_digest.digest(), 'big')):
-                        raise ValueError(f'Stored main text SHA-1 differs in raw XML at page ID {page_id}')
-                    owners.main_text_digests += 1
+                    stored_digest = int.from_bytes(main_digest.digest(), 'big')
+                    if declared_sha1:
+                        require_text_digest(declared_sha1, stored_digest, 'main text', page_id)
+                        owners.main_text_digests += 1
                 main_digest = None
             if start_byte is not None:
                 if page_id is None or revision is None:
@@ -394,6 +417,11 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
                 owners.add_context(page_id, revision, model, timestamp, name if name is not None else ip or b'')
                 if check_size and eligible_size and seen_format and model == b'wikitext' and declared_size is not None:
                     owners.add_size(page_id, revision, declared_size)
+                    if revision_sha1 and stored_digest is not None:
+                        require_text_digest(revision_sha1, stored_digest, 'revision', page_id)
+                        owners.single_main_digests += 1
+        elif check_size and path == sha1_path:
+            parser.CharacterDataHandler = None
         elif field_parts is not None:
             parser.CharacterDataHandler = None
             text = ''.join(field_parts)
