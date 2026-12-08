@@ -179,6 +179,8 @@ class PublicationPageCoverageTests(unittest.TestCase):
                      (dict(original,title='A & B'),page,'identity'),(dict(original,page_id=19,title='Absent'),page,'absent'),
                      (original,page.replace('<ns>0','<ns>10'),'identity'),(original,page+page,'Duplicate'),
                      (dict(original,decoded_source_sha256=sha('甲&乙\n')),page,'digest'),
+                     (original,page.replace('<text>', '<text location="tt:18">'),'revision text'),
+                     (dict(original,decoded_source_sha256=sha('')),page.replace('<text>甲&amp;amp;乙\n</text>','<text bytes="9"/>'),'revision text'),
                      (original,page.replace('<text>', '<text deleted="deleted">'),'revision text'),
                      (original,page.replace('<text>','<content><text>').replace('</text>','</text></content>'),'revision text')]
             for row, xml, problem in cases:
@@ -201,7 +203,7 @@ class PublicationPageCoverageTests(unittest.TestCase):
                     side_effect=lambda _binary,_root,*parts:reader.query(*parts)):
                 self.assertEqual(audit.main(),0)
             self.assertEqual(json.loads(summary.getvalue())['source_xml_reviewed_exclusions'],
-                             dict(pages=1,review_sha256=digest))
+                             dict(pages=1,review_sha256=digest,stored_main_source_pages=1))
             for resume in (False,True):
                 with ExitStack() as stack:
                     rows = []
@@ -211,7 +213,11 @@ class PublicationPageCoverageTests(unittest.TestCase):
                     if resume:
                         stack.enter_context(mock.patch.object(SourceDefinitions,'_read_pages',side_effect=AssertionError('replayed XML')))
                     with closing(SourceDefinitions('',root,[dump],checkpoint=cp,reviewed_exclusions=rows)) as checked:
-                        self.assertEqual(checked.xml_reviewed_exclusions,dict(pages=1,review_sha256=digest))
+                        self.assertEqual(checked.xml_reviewed_exclusions,dict(pages=1,review_sha256=digest,stored_main_source_pages=1))
+            empty = dict(original,decoded_source_sha256=sha(''))
+            empty_digest = seal(empty,page.replace('<text>甲&amp;amp;乙\n</text>','<text bytes="0"/>'))
+            with closing(SourceDefinitions('',root,[dump],reviewed_exclusions=[empty])) as checked:
+                self.assertEqual(checked.xml_reviewed_exclusions,dict(pages=1,stored_main_source_pages=1,review_sha256=empty_digest))
             seal(dict(original,revision_id=24),page)
             with ExitStack() as stack:
                 rows = []
