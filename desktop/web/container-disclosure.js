@@ -149,7 +149,8 @@ export function installContainerDisclosure(host,content,owner){
     collapsed=next;const label=next?p.expand_label:p.collapse_label,run=next?p.expand_run:p.collapse_run;
     button.replaceChildren();labelStyle.textContent='';
     if(run){
-      const bytes=new TextEncoder().encode(label),decoder=new TextDecoder('utf-8',{fatal:true});
+      // These are slices of one compiled string, not BOM-prefixed documents.
+      const bytes=new TextEncoder().encode(label),decoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
       const middle=document.createElement('span');middle.className='compiled-disclosure-run';middle.textContent=decoder.decode(bytes.subarray(run.start,run.end));
       button.append(decoder.decode(bytes.subarray(0,run.start)),middle,decoder.decode(bytes.subarray(run.end)));
       labelStyle.textContent=labelCSS(selector+' > .compiled-disclosure-run',run.paint,run.pointer_on_run===true);
