@@ -568,11 +568,21 @@ def _alternate(name):
     return None
 
 
-def language_headings(data):
+def language_headings(data, *, published=False):
     # blob_catalog.Iterator splits only at LF. CR, U+2028, BOM and spaces
     # inside a heading are part of the key that selects its hashed filename.
     header, *headings = data.removesuffix(b'\n').decode('utf-8').split('\n')
-    if header != 'heading' or not all(headings) or len(set(headings)) != len(headings):
+    # dict-blob-verify consumes a strictly increasing UTF-8 catalogue. For
+    # validated UTF-8, Python scalar order is also the bytewise order.
+    if header != 'heading':
+        raise ValueError('Invalid authenticated language inventory')
+    if published:
+        previous = ''
+        for heading in headings:
+            if heading <= previous:
+                raise ValueError('Invalid authenticated language inventory: headings not in strict UTF-8 order')
+            previous = heading
+    elif not all(headings) or len(set(headings)) != len(headings):
         raise ValueError('Invalid authenticated language inventory')
     return headings
 
@@ -590,7 +600,7 @@ def check_language_members(root, files):
             or hashlib.sha256(data).hexdigest() != expected.get('sha256')):
         raise ValueError('Language inventory changed while reading')
     selected = {'languages/' + hashlib.sha256(heading.encode()).hexdigest() + '.wikblb'
-                for heading in language_headings(data)}
+                for heading in language_headings(data, published=True)}
     declared = {name.removesuffix('.xz') for name in files
                 if name.startswith('languages/') and name.endswith(('.wikblb', '.wikblb.xz'))}
     if selected != declared:

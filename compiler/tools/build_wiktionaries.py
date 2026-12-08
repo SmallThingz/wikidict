@@ -10781,7 +10781,7 @@ def seal_verified_publication_inventory(staging, *, fresh_compressed=False):
         if len(manifest)>16*1024*1024 or hashlib.sha256(manifest).hexdigest()!=files['languages.tsv']['sha256']:
             raise ValueError('Invalid fresh compressed language manifest')
         try:
-            headings = language_headings(manifest)
+            headings = language_headings(manifest, published=True)
         except ValueError as error:
             raise ValueError('Invalid fresh compressed language manifest') from error
         expected={'languages/'+hashlib.sha256(heading.encode()).hexdigest()+'.wikblb':1 for heading in headings}

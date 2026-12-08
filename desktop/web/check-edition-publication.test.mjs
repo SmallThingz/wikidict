@@ -1256,6 +1256,15 @@ test('Web publication checks exact catalogue-to-member identity in both directio
   }
 });
 
+test('publication rejects reordered heading bytes with unchanged member identities', () => {
+  const headings=['A','\ue000','\u{10000}'];
+  const members=headings.map(h=>['languages/'+sha(h)+'.wikblb',{}]);
+  const check=values=>checkLanguageMembers(Buffer.from('heading\n'+values.join('\n')), members);
+  check(headings);
+  assert.throws(()=>check([...headings].sort()),/strict UTF-8 order/); // UTF-16 is not the writer's order.
+  assert.throws(()=>check([...headings].reverse()),/strict UTF-8 order/);
+});
+
 test('Web edition index opens the retained Pol member selected by its catalogue and native lookup', async () => {
   const base = new URL('../tests/fixtures/', import.meta.url);
   const contract = JSON.parse(await readFile(new URL('bew-pisany-contract01.json', base)));
