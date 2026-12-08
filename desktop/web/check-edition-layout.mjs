@@ -11,7 +11,7 @@ import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {build} from 'esbuild';
 import {decode, decodeAlias} from './blob.js';
-import {openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
+import {openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, editionCoverage} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(web, '../..');
@@ -627,7 +627,7 @@ try {
     const [edition,selectedStatus,relative,completeHash]=selected[editionIndex];
     const previous=saved?.editionIndex===editionIndex ? saved : null;
     const started = performance.now();
-    const stat = previous?.stat ?? {edition, selectedStatus, completeHash, indexed: 0, decoded: 0, views: [0,0], members: 0, completedMembers: 0, byKind: {}, issues: 0, categories: {}, samples: [], indexFailures: 0};
+    const stat = previous?.stat ?? {edition, selectedStatus, completeHash, indexed: 0, decoded: 0, views: [0,0], members: 0, completedMembers: 0, byKind: {}, decodedAliasSources: {}, issues: 0, categories: {}, samples: [], indexFailures: 0};
     async function issue(identity, problems) {
       ++stat.issues; ++issueCount;
       for (const k of Object.keys(problems)) stat.categories[k] = (stat.categories[k] || 0) + 1;
@@ -756,8 +756,9 @@ try {
           if (batch.length && (batch.length >= 24 || batchBytes + row.length > 256*1024)) await flush();
           try {
             const readStarted=performance.now();
-          const payload = await source.read(row.offset,row.length);
+            const payload = await source.read(row.offset,row.length);
             const alias = index.metadata.kind === 'alias' ? decodeAlias(payload, row.raw_key ?? row.title) : null;
+            if (alias) countAliasSource(stat.decodedAliasSources, alias.alias.source_namespace, alias.alias.source_kind);
             const entry = alias ? alias.entry : decode(payload, {...index.metadata, title:row.title});
             // A raw alias presentation and its destination have distinct stored bodies.
             entry.source_edition = edition;
@@ -796,8 +797,10 @@ try {
     Object.assign(stat, editionCoverage(stat, scans.get(edition), members));
     if (stat.namespaceRecordMismatches?.length)
       await issue({completeHash}, {namespaceRecordCounts:stat.namespaceRecordMismatches});
+    if (stat.namespaceAliasMismatches?.length)
+      await issue({completeHash}, {namespaceAliasCounts:stat.namespaceAliasMismatches});
     if (!(stat.fullLayoutAtBothWidths || stat.emptyCatalog) || stat.categories.missingHeading ||
-        stat.namespaceRecordMismatches?.length) ++incompleteEditions;
+        stat.namespaceRecordMismatches?.length || stat.namespaceAliasMismatches?.length) ++incompleteEditions;
     stat.elapsedSeconds = priorSeconds+(performance.now()-started)/1000;
     await summary.writeFile(JSON.stringify(stat)+'\n'); await summary.sync(); await failures.sync();
     await commit(editionIndex+1,0,null,null);
