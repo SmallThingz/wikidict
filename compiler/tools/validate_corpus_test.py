@@ -19,7 +19,9 @@ class CorpusPublicationTest(unittest.TestCase):
         scratch.mkdir(exist_ok=True)
         for scenario in ("pass", "encode_failure", "short_corpus", "missing_count", "repeated_count", "verify_failure",
                          "missing_coverage", "foreign_index", "offset", "limited", "changed_index", "changed_dump", "changed_coverage",
-                         "with_diagnostics", "invalid_diagnostics", "legacy_summary"):
+                         "with_diagnostics", "invalid_diagnostics", "legacy_summary", "lost_language_record", "lost_alias",
+                         "no_verifier_summary", "repeated_verifier_summary", "encoder_only_spoof", "missing_verified_field",
+                         "malformed_verified", "duplicates_in_writer", "partial_writer_summary", "all_zero_records"):
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory(dir=scratch) as directory:
                 root = Path(directory)
                 index = root / "page-index.tsv"
@@ -30,6 +32,12 @@ class CorpusPublicationTest(unittest.TestCase):
                                 inode=stamp.st_ino,size=stamp.st_size,mtime_ns=stamp.st_mtime_ns)
                 coverage = root / ".published.building" / "page-coverage.json"
                 calls = []
+                shared = dict(language_records=3,language_blobs=2,thesaurus=0,citations=0,reconstruction=0,rhymes=1,
+                              sign_gloss=0,supplemental=0,alias_records=1)
+                if scenario == 'all_zero_records':
+                    shared = dict.fromkeys(shared,0)
+                def fields(mapping):
+                    return ' '.join(f'{k}={v}' for k,v in mapping.items())
                 args = argparse.Namespace(builder=Path("builder"), verifier=Path("verifier"), dump=root / "dump",
                                           expander_root=root, output=root / "published", report=root / "report", workers=2)
 
@@ -57,7 +65,12 @@ class CorpusPublicationTest(unittest.TestCase):
                             selected = 1 if scenario == 'short_corpus' else 2
                             extra = '' if scenario == 'legacy_summary' else ' pages_with_diagnostics=' + {
                                 'with_diagnostics':'1','invalid_diagnostics':'3'}.get(scenario,'0')
-                            log.write(f"pages={selected} main_pages={selected}{extra}\n")
+                            modern = '' if scenario=='legacy_summary' else ' '+fields(shared)
+                            if scenario=='partial_writer_summary': modern = ' language_records=3'
+                            if scenario=='duplicates_in_writer': modern += ' rhymes=1'
+                            if scenario=='encoder_only_spoof': log.write("verified compiled blobs: "+fields(shared)+"\n")
+                            main_count = 0 if scenario == 'all_zero_records' else selected
+                            log.write(f"pages={selected} main_pages={main_count}{extra}{modern}\n")
                         if scenario == "repeated_count":
                             log.write("pages=1 main_pages=1\n")
                     else:
@@ -68,10 +81,21 @@ class CorpusPublicationTest(unittest.TestCase):
                             record['pages_seen'] = 1
                             coverage.write_text(json.dumps(record))
                         if scenario == 'changed_dump': (root/'dump').write_bytes(b"yx")
+                        actual = shared.copy()
+                        if scenario=='lost_language_record': actual['language_records'] -= 1
+                        if scenario=='lost_alias':
+                            actual['alias_records'] -= 1
+                            actual['rhymes'] += 1  # same total; different stored kinds
+                        if scenario=='missing_verified_field': del actual['language_records']
+                        if scenario=='malformed_verified': actual['language_records'] = '3.0'
+                        if scenario not in ('legacy_summary','encoder_only_spoof','no_verifier_summary'):
+                            kwargs["stdout"].write("verified compiled blobs: "+fields(actual)+"\n")
+                            if scenario=='repeated_verifier_summary':
+                                kwargs["stdout"].write("verified compiled blobs: "+fields(actual)+"\n")
                         if scenario == "verify_failure":
                             raise subprocess.CalledProcessError(1, argv)
 
-                passed = scenario in ('pass','with_diagnostics','legacy_summary')
+                passed = scenario in ('pass','with_diagnostics','legacy_summary','all_zero_records','partial_writer_summary')
                 with patch("validate_corpus.subprocess.run", side_effect=run):
                     if passed:
                         validate(args)
@@ -84,6 +108,9 @@ class CorpusPublicationTest(unittest.TestCase):
                 if passed:
                     self.assertEqual(status['page_index_sha256'],hashlib.sha256(index.read_bytes()).hexdigest())
                     self.assertEqual(status['selected_pages'],2)
+                    self.assertEqual(status['verified_record_counts'],None if scenario=='legacy_summary' else shared)
+                    self.assertEqual(status['compared_writer_counts'],None if scenario=='legacy_summary' else
+                                     {'language_records':3} if scenario=='partial_writer_summary' else shared)
                     self.assertEqual(status['pages_with_diagnostics'],{'with_diagnostics':1,'legacy_summary':None}.get(scenario,0))
                 if scenario in ('missing_coverage','foreign_index','offset','limited','changed_index'):
                     self.assertEqual(calls,['builder'])
