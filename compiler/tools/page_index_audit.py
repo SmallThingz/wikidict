@@ -75,15 +75,25 @@ class PageIdMembership:
     Only occupied 1024-ID bands cost memory; one dense namespace needs one
     bit per ID. Only redirect rows retain their literal title and target,
     released as their XML pages arrive. Only bands with unavailable source
-    need a second mask. No index copy or on-disk XML join.
+    need a second mask. For ordinary titles, compare the same authenticated
+    population in any traversal order, without retaining every title.
+    This fingerprint supplements (does not replace) exact ID membership.
     """
     def __init__(self):
         self.bands = {}
         self.redirects = {}
         self.unavailable = {}
         self.index_sha256 = None
+        self._ordinary_titles = 0
 
-    def add(self, page_id, ns, redirect=None, *, has_source=True):
+    def _observe_title(self, page_id, title):
+        # Each side supplies each wiki-wide ID exactly once. Bind the literal
+        # UTF-8 to its fixed-width ID so exchanging two titles changes the
+        # fingerprint even if the complete bag of spellings is unchanged.
+        value = hashlib.sha256(page_id.to_bytes(8, 'big') + title).digest()
+        self._ordinary_titles ^= int.from_bytes(value, 'big')
+
+    def add(self, page_id, ns, title, target=None, *, has_source=True):
         band = page_id >> 10
         owners = self.bands.get(band)
         if owners is None:
@@ -91,8 +101,10 @@ class PageIdMembership:
         bit = mark_page_id(owners, ns, page_id)
         if not has_source:
             self.unavailable[band] = self.unavailable.get(band, 0) | bit
-        if redirect is not None:
-            self.redirects[page_id] = redirect
+        if target is None:
+            self._observe_title(page_id, title)
+        else:
+            self.redirects[page_id] = (title, target)
 
     def seal(self, index_sha256):
         # IDs are wiki-wide, not namespace-local. Check disjointness once per
@@ -106,7 +118,7 @@ class PageIdMembership:
                 used |= mask
         self.index_sha256 = index_sha256
 
-    def take(self, page_id, ns, redirect=None):
+    def take(self, page_id, ns, title, target=None):
         """Consume this exact identity and return the row's producer has_source bit."""
         band = page_id >> 10
         owners = self.bands.get(band)
@@ -114,9 +126,11 @@ class PageIdMembership:
         bit = 1 << (page_id & 1023)
         if not mask & bit:
             raise ValueError(f'XML page ID {page_id} in namespace {ns} absent or already consumed in producer index')
-        if self.redirects.get(page_id) != redirect:
+        if self.redirects.get(page_id) != ((title, target) if target is not None else None):
             raise ValueError(f'XML redirect differs from producer index at page ID {page_id} in namespace {ns}')
-        if redirect is not None:
+        if target is None:
+            self._observe_title(page_id, title)
+        else:
             del self.redirects[page_id]
         if mask != bit:
             owners[ns] = mask ^ bit
@@ -139,6 +153,8 @@ class PageIdMembership:
             band, owners = next(iter(self.bands.items()))
             ns, mask = next(iter(owners.items()))
             raise ValueError(f'Producer page ID {(band << 10) + mask.bit_length() - 1} in namespace {ns} absent from XML')
+        if self._ordinary_titles:
+            raise ValueError('XML page titles differ from producer index for the matched ordinary page IDs')
         return self.index_sha256
 
 
@@ -210,7 +226,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                 index_uint(fields.pop(0), 32, ordinal)
             _, _, page_id, _, ns = page_fields(fields, ordinal, None if streamed else dump_size)
             if page_ids is not None:
-                page_ids.add(page_id, ns, (fields[2], fields[3]) if fields[3] else None, has_source=fields[10] == b'1')
+                page_ids.add(page_id, ns, fields[2], fields[3] or None, has_source=fields[10] == b'1')
             else:
                 mark_page_id(seen_bands, page_id >> 10, page_id)
             if remaining and fields[10] == b'1':

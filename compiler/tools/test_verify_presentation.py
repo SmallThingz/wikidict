@@ -206,11 +206,11 @@ class PublicationPageCoverageTests(unittest.TestCase):
                     if line.startswith(b'#'):
                         continue
                     fields = line.split(b'\t')
-                    pairs.append((int(fields[4+skip]), int(fields[9+skip]), (fields[2+skip],fields[3+skip]) if fields[3+skip] else None))
+                    pairs.append((int(fields[4+skip]), int(fields[9+skip]), fields[2+skip], fields[3+skip] or None))
             self.assertTrue(any(pair[:2] == witness for pair in pairs))
-            self.assertEqual(len({p for p,_,_ in pairs}),count)
+            self.assertEqual(len({pair[0] for pair in pairs}),count)
             with self.assertRaisesRegex(ValueError,'absent or already consumed'):
-                ids.take(witness[0], witness[1]+1)
+                ids.take(witness[0], witness[1]+1, b'unrelated')
             for identity in reversed(pairs):
                 ids.take(*identity)
             self.assertEqual(ids.finish(),pin)
@@ -313,16 +313,16 @@ class PublicationPageCoverageTests(unittest.TestCase):
                 self.assertEqual(review.source_availability,{'0':[1,1]})
                 self.assertEqual(review.xml_indexed_availability_rows,2)
 
-    def test_paired_xml_rejects_redirect_swaps_with_unchanged_ids_and_namespace_counts(self):
+    def test_paired_xml_rejects_swapped_ordinary_titles_and_redirects_with_unchanged_counts(self):
         from page_index_audit import PageIdMembership, producer_census
         from source_definition_audit import SourceDefinitions
         import xml.etree.ElementTree as ET
         index = Path(__file__).with_name('testdata')/'gv-regional-proper-nouns/dated-page-index.tsv'
         # Three authentic redirect rows (two in the same namespace), plus a
-        # nonredirect. The small XML below is a controlled comparison, not a dump.
-        keep = {1952, 1958, 2251, 2373}
+        # pair of nonredirects in the same namespace. The XML is controlled.
+        keep = {17, 1952, 1958, 2251, 2373}
         rows = [line.split(b'\t') for line in index.read_bytes().splitlines() if int(line.split(b'\t',5)[4]) in keep]
-        self.assertEqual(len(rows),4)
+        self.assertEqual(len(rows),5)
         with tempfile.TemporaryDirectory() as td:
             root = Path(td); (root/'languages.tsv').write_bytes(b'heading\n')
             raw = b''.join(b'\t'.join(row)+b'\n' for row in rows)
@@ -330,10 +330,13 @@ class PublicationPageCoverageTests(unittest.TestCase):
             pin = hashlib.sha256(raw).hexdigest()
             def selected(change=None):
                 ids = PageIdMembership()
-                producer_census(sub,dict(page_index_sha256=pin,pages_seen=4,page_index_identity={'size':len(raw)}),page_ids=ids)
+                producer_census(sub,dict(page_index_sha256=pin,pages_seen=5,page_index_identity={'size':len(raw)}),page_ids=ids)
                 xml = ET.Element('mediawiki')
                 for row in reversed(rows):
                     title, target, pid, ns = [row[k].decode() for k in (2,3,4,9)]
+                    if change=='ordinary' and pid in ('17','1958'):
+                        # Same ID set, same title multiset, and no change to any redirect.
+                        title = 'Clowan:f' if pid=='17' else 'Clowan:Sitesupportpage'
                     if change=='targets' and pid in ('1952','2251'):
                         target = {'1952':'Clowan:ennym 1','2251':'Clowan:Çhengaghyn'}[pid]
                     if change=='role' and pid in ('1952','1958'):
@@ -351,6 +354,8 @@ class PublicationPageCoverageTests(unittest.TestCase):
             for change in ('targets','role','title'):
                 with self.subTest(change=change), self.assertRaisesRegex(ValueError,'XML redirect differs'), closing(selected(change)):
                     pass
+            with self.assertRaisesRegex(ValueError,'XML page titles differ'), closing(selected('ordinary')):
+                pass
             with closing(selected()) as review:
                 self.assertEqual(review.xml_redirect_edges,3)
                 self.assertEqual(review.redirect_rows,{'10':2,'0':1})
@@ -463,9 +468,11 @@ class PublicationPageCoverageTests(unittest.TestCase):
                         reader.assert_called()
                         self.assertEqual(result['source_xml_page_coverage']['matched_page_ids_index_sha256'],page['page_index_sha256'])
                         self.assertEqual(result['source_xml_page_coverage']['matched_redirect_edges'],int(bool(target)))
+                        self.assertEqual(result['source_xml_page_coverage']['ordinary_title_fingerprint_rows'],int(not target))
                         self.assertEqual(result['source_xml_page_coverage']['matched_source_availability_rows'],0)
                         self.assertEqual(result['producer_page_index'],dict(page_index_sha256=page['page_index_sha256'],
-                            input_pages=1,namespaces_checked=True,namespace_rows={'10':1},rows_without_source={},redirect_rows=({'10':1} if target else {})))
+                            input_pages=1,namespaces_checked=True,namespace_rows={'10':1},rows_without_source={},
+                            redirect_rows_without_source={},redirect_rows=({'10':1} if target else {})))
             check()
             check('no sealed producer',index_digest=False)
             check('differs from sealed',body=observed.replace(b'Template:A',b'Template:B'))
@@ -479,6 +486,9 @@ class PublicationPageCoverageTests(unittest.TestCase):
                 check('misowned XML page id',identity=identity)
             check('misowned XML page ns',target='<ns>10</ns>')
             check('XML redirect differs',target='<redirect title="B"/>')
+            renamed = observed.replace(b'Template:A',b'Template:B')
+            index.write_bytes(renamed)
+            check('XML page titles differ',body=renamed)
             with_edge = observed.replace(b'Template:A\t\t',b'Template:A\tB\t')
             index.write_bytes(with_edge)
             check(body=with_edge,target='<redirect title="B"/>')

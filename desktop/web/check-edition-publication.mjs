@@ -664,6 +664,13 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
         'Native XML redirect edges not matched to the sealed producer index');
       scan.nativeXmlIndexedRedirectEdges = count;
     }
+    if (Object.hasOwn(census,'ordinary_title_fingerprint_rows')) {
+      const count = census.ordinary_title_fingerprint_rows;
+      assert.ok(Object.hasOwn(census,'matched_redirect_edges') && Number.isSafeInteger(count) &&
+        count === census.input_pages - census.matched_redirect_edges,
+        'Native XML ordinary title comparison does not cover the matched nonredirect pages');
+      scan.nativeXmlOrdinaryTitleFingerprintRows = count;
+    }
     if (Object.hasOwn(census,'source_availability')) {
       const counts = census.source_availability;
       assert.ok(counts && typeof counts === 'object' && !Array.isArray(counts) && Object.entries(counts).every(([ns,pair]) =>
