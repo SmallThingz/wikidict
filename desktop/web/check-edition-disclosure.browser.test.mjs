@@ -2570,13 +2570,15 @@ test('Serbian America review counts rendered senses even alongside two genuine s
   assert.equal(coverage.readerReviewPending,true);
 });
 
-async function openGreekMember() {
+async function verifiedGreekMember() {
   const name='25d77ab928cd7341e3cc64455f93db51c365aeffb6b6558975b28dfac2010667.wikblb';
   const root=fileURLToPath(new URL('../../android/app/src/test/resources/el-p866/',import.meta.url));
   const {source,index}=await openPublicationIndex(root,name,{size:136161,sha256:'0eb5dfd7d1f615bf1ff542402d913eb9a463616e999718fae64a24deda3433d9'});
-  const member={source,...index,id:name,name};
-  const views=collections([member]);
-  return title=>readEntry([member],exact(views,{title,context:name}),(owner,row)=>owner.source.read(row.offset,row.length));
+  return {source,...index,id:name,name};
+}
+async function openGreekMember() {
+  const member=await verifiedGreekMember(), views=collections([member]);
+  return title=>readEntry([member],exact(views,{title,context:member.id}),(owner,row)=>owner.source.read(row.offset,row.length));
 }
 
 test('Greek numbered meaning retains each native lemma destination, not just its inflected text', async t => {
@@ -4845,4 +4847,30 @@ test('source sense reviews distinguish recorded etymologies from visible homogra
     assert.equal((await sr.check(section,text,anchor)).etymology,anchor);
     await assert.rejects(sr.check(section,text,anchor==='Etymology_3_2'?'Etymology_1_2':'Etymology_3_2'),/Recorded source sense etymology differs/);
   }
+});
+
+
+test('Greek sigma variants find original record keys without changing the opened article',async t=>{
+  const member=await verifiedGreekMember(), views=collections([member]), page=await readerPage(t);
+  for(const [queries,title] of [[['γένοσ','ΓΈΝΟΣ'],'γένος'],[['ςυ','ΣΥ'],'συντομογραφία']]){
+    for(const query of queries){
+      const hits=search(views,query,1);
+      assert.deepEqual(hits.map(h=>[h.title,h.raw_key,h.context,h.dictionary]),[[title,title,member.id,member.id]],query);
+      assert.equal(exact(views,{title:query,context:member.id}),null,'internal link lookup stays literal');
+      const entry=await readEntry([member],hits[0],(owner,row)=>owner.source.read(row.offset,row.length));
+      await page.evaluate(async entry=>{
+        const {renderEntry}=await import('/renderer.js');
+        document.querySelector('main').replaceChildren(renderEntry(entry,()=>{}));
+      },entry);
+      const h=page.getByRole('heading',{level:1,name:title,exact:true});
+      assert.equal(await h.innerText(),title);
+      assert.ok(await h.isVisible());
+      const noun=page.locator('main details[id="Ουσιαστικό"]');
+      if(!await noun.evaluate(d=>d.open))await noun.locator(':scope > summary').press('Enter');
+      // The second original record stores the meaning as a bullet, not a numbered definition.
+      const gloss=title==='γένος'?'ένα σύνολο ανθρώπων':'σύντμηση μιας λέξης';
+      assert.ok((await noun.innerText()).includes(gloss));
+    }
+  }
+  assert.deepEqual(search(views,'γενοσ'),[],'preserve the source accent');
 });

@@ -23,6 +23,10 @@ export function validatePublicationName(name,metadata) {
   if(publicationName.exec(name)[3]!==publicationMemberStem(metadata))throw Error('Dictionary filename does not match its compiled header');
 }
 const rawKey=row=>row.raw_key??row.title;
+// Lowercasing can produce final sigma at the end of the user's prefix but
+// medial sigma at the same position in the full title. Fold both for search
+// only; raw record keys, rendered spelling and case-exact ranking stay literal.
+const searchKey=value=>value.toLowerCase().replaceAll('ς','σ');
 // buildIndex verifies bytewise UTF-8 order before persisting the rows. JavaScript
 // strings use UTF-16, whose default order differs for supplementary characters.
 function compareRecordKeys(left, right) {
@@ -91,7 +95,7 @@ export function collections(dictionaries) {
     const sourceEdition=group(view.context)?.split('/')[0]||null;
     view.hits=view.entries.map(({owner,row})=>{
       const hit=makeHit(owner,row,view.context,sourceEdition);
-      hit.normalized=row.title.toLowerCase();
+      hit.normalized=searchKey(row.title);
       return hit;
     });
     view.hits.sort((a,b)=>a.normalized<b.normalized?-1:a.normalized>b.normalized?1:0);
@@ -99,7 +103,7 @@ export function collections(dictionaries) {
   return views;
 }
 export function search(views,query,limit=80) {
-  const q = query.toLowerCase(), result = [], peers = [], prefixes = [];
+  const q = searchKey(query), result = [], peers = [], prefixes = [];
   if (limit <= 0) return result;
   for (const {hits} of views) {
     let lo = 0, hi = hits.length;
