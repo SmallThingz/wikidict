@@ -975,3 +975,69 @@ test('both Manx karr articles render the sense links of their own source section
     assert.deepEqual(await page.evaluate(()=>window.followed),expected);
   }
 });
+
+test('Vietnamese barracuda preserves the numbered senses and link destinations of three retained Reader selections', async t => {
+  const root = new URL('../../compiler/tools/testdata/vi-context347/01/',import.meta.url);
+  const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+  const raw = await readFile(new URL('raw.wikitext',root));
+  const expanded = await readFile(new URL('expanded.wikitext',root));
+  assert.equal(sha(raw),'4f24804b31426e2c1dfc1d5d4d5e3b215e1b2c3d8cdbb3c1f160042bf71127d1');
+  assert.equal(sha(expanded),'bc564dd2e885235ae21108420b20526fb2380834065b7809e907c0ca02dd6ac0');
+  const source = raw.toString('utf8').split(/^==\{\{langname\|([^}]+)\}\}==$/gm);
+  assert.deepEqual(source.filter((_,i)=>i%2),['en','pt','ca','nl','fr','es','it']);
+  const sections = expanded.toString('utf8').split(/^==([^=\n]+)==$/gm);
+  const page = await readerPage(t);
+  for (const [code,heading,pin] of [
+    ['en','Tiếng Anh','4b175cf8211c007c7ca94356afbc74838946aa9182ded3c4af674227c8175cf3'],
+    ['pt','Tiếng Bồ Đào Nha','a58963dda8a22d4930aefed03b4f618630421e56b52a2114f0abd55511634c88'],
+    ['es','Tiếng Tây Ban Nha','bb443bf2c091ca3f40e1eace775f565ce4d476d4a26199a97f00d9f21a581608'],
+  ]) {
+    assert.ok(sections.includes(heading));
+    const lines = sections[sections.indexOf(heading)+1].split('\n').filter(line=>line.startsWith('# '));
+    assert.equal(lines.length,source[source.indexOf(code)+1].split('\n').filter(line=>line.startsWith('# ')).length);
+    assert.ok(lines.length);
+    const bytes = await readFile(new URL('../tests/fixtures/vi-barracuda-'+code+'-installed-decoder.json',import.meta.url));
+    assert.equal(sha(bytes),pin);
+    const reply = JSON.parse(bytes);
+    assert.deepEqual([reply.query,reply.match_mode,reply.language,reply.entries.length,reply.entries[0].language_code],
+      ['barracuda','exact-utf8',heading,1,code]);
+    await page.evaluate(async reply=>{
+      const {validate} = await import('/validate.js');
+      const {renderEntry} = await import('/renderer.js');
+      window.followed = [];
+      document.querySelector('main').replaceChildren(renderEntry(validate(reply).entries[0],(...args)=>window.followed.push(args),
+        {allowImages:false,allowAudio:false,collapseOtherSections:true}));
+    },reply);
+    assert.equal(await page.locator('.entry-language').textContent(),heading);
+    assert.equal(await page.getByRole('heading',{level:1}).textContent(),'barracuda');
+    const definitions = page.locator('.definition > .body');
+    assert.equal(await definitions.count(),lines.length);
+    const actions = [];
+    for (const [i,line] of lines.entries()) {
+      // The retained expansion spells out the labels and their actions. Its
+      // category membership is metadata, outside the visible numbered sense.
+      const marked = line.slice(2).replace(/<[^>]+>/gu,'').replace(/\[\[Category:[^\]]+\]\]/gu,'');
+      const links = [];
+      const expected = marked.replace(/\[\[([^|\]]+)(?:\|([^\]]+))?\]\]/gu,(_,target,label)=>{
+        links.push([target,label ?? target]);
+        return label ?? target;
+      });
+      const sense = definitions.nth(i);
+      assert.ok(await sense.isVisible());
+      assert.deepEqual(await sense.evaluate(el=>{
+        const item=el.closest('li');
+        return [item.parentElement.tagName,item.value,getComputedStyle(item).listStyleType];
+      }),['OL',i+1,'decimal']);
+      assert.equal(await sense.innerText(),expected);
+      assert.equal(await sense.locator('a').count(),links.length);
+      for (const [target,label] of links) {
+        const link = sense.getByRole('link',{name:label,exact:true});
+        assert.equal(await link.evaluate(a=>decodeURIComponent(a.hash.slice(1))),target);
+        await link.focus();
+        await page.keyboard.press('Enter');
+        actions.push([target]);
+      }
+    }
+    assert.deepEqual(await page.evaluate(()=>window.followed),actions);
+  }
+});
