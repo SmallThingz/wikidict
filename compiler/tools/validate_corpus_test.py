@@ -772,6 +772,77 @@ class CorpusPublicationTest(unittest.TestCase):
                         spawn.assert_not_called()
                     self.assertFalse(args.output.exists())
 
+    def test_raw_writer_and_sample_require_declared_main_text_digest_even_on_unselected_pages(self):
+        from verify_wikimedia import main as compare
+        # Put a literal CR at the last byte of the first parser feed. The
+        # Writer preserves CRLF, decodes XML references once,
+        # and preserves the ampersand in the literal five characters "&amp;".
+        class WriterReached(Exception):
+            pass
+
+        for mode in ('match', 'changed-tail', 'invalid-digest', 'empty', 'wrong-empty',
+                     'no-slot-digest', 'withheld', 'external', 'empty-external', 'comment'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                xml = bytearray(b'<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11">'
+                                b'<siteinfo><dbname>gvwiktionary</dbname></siteinfo>')
+                rows = []
+                def page(pid, model, attrs, raw, *, pad=False, stored=True):
+                    xml.extend(f'<page><title>P{pid}</title><ns>0</ns><id>{pid}</id><revision><id>{100+pid}</id>'
+                               f'<timestamp>T</timestamp><model>{model}</model><text'.encode()+attrs+b'>')
+                    if pad:
+                        raw = b'a'*(65535-len(xml))+raw
+                    rows.append(f"{len(xml)}\t{len(raw)}\tP{pid}\t\t{pid}\t{100+pid}\tT\t\t{model}\t0\t{int(stored)}\t{int(b'&' in raw)}\n")
+                    xml.extend(raw+b'</text><content><role>aux</role><text sha1="invalid">other</text></content>'
+                               b'<sha1>not-a-slot-digest</sha1></revision></page>')
+                    return len(raw)
+                page(1, 'wikitext', b'', b'abc')
+                attrs = b' sha1="' + b'0'*31 + b'"'
+                raw = b'\r\n&amp;amp;&#13;&#10;'+'ł'.encode()+b'z'
+                if mode in ('empty','wrong-empty','withheld','external','empty-external'):
+                    raw = b''
+                if mode == 'comment': raw = b'a<!--cut-->b'
+                stored = mode not in ('withheld','external','empty-external')
+                if mode == 'withheld': attrs += b' deleted="deleted"'
+                elif mode == 'external': attrs += b' location="elsewhere"'
+                elif mode == 'empty-external': attrs += b' bytes="34"'
+                elif mode == 'no-slot-digest': attrs = b''
+                padded = bool(raw) and mode != 'comment'
+                length = page(2, 'Scribunto', attrs, raw, pad=padded, stored=stored)
+                xml.extend(b'</mediawiki>')
+                logical = b'a'*(length-len(raw))+b'\r\n&amp;\r\n'+'ł'.encode()+b'z' if padded else b'ab' if raw else b''
+                from string import digits, ascii_lowercase
+                value = int.from_bytes(hashlib.sha1(logical).digest(), 'big')
+                checksum = ''
+                while value:
+                    value, rem = divmod(value, 36)
+                    checksum = (digits+ascii_lowercase)[rem]+checksum
+                replacement = (b'G'*31 if mode=='invalid-digest' else
+                               b'0' if mode=='wrong-empty' or not stored else checksum.encode())
+                xml = xml.replace(b'0'*31, replacement.rjust(31,b'0'), 1)
+                if mode == 'changed-tail': xml = xml.replace('łz'.encode(), 'ły'.encode())
+                dump = root/'source.xml'; dump.write_bytes(xml)
+                (root/'page-index.tsv').write_text(''.join(rows))
+                (root/'manifest.jsonl').write_text('')
+                args = argparse.Namespace(builder='writer',verifier='verifier',dump=dump,expander_root=root,
+                    output=root/'edition',report=root/'report',workers=1,whole_raw_export=True)
+                bad = mode in ('changed-tail','invalid-digest','wrong-empty','comment')
+                with patch('validate_corpus.subprocess.run',side_effect=WriterReached()) as writer:
+                    if bad:
+                        with self.assertRaisesRegex(ValueError,'main text SHA-1'):validate(args)
+                        writer.assert_not_called()
+                    else:
+                        with self.assertRaises(WriterReached):validate(args)
+                        evidence=json.loads((args.report/'status.json').read_bytes())['raw_xml_extent_owners']
+                        self.assertEqual(evidence.get('matched_main_text_sha1_rows',0), int(mode in ('match','empty')))
+                if mode == 'changed-tail':
+                    argv=['verify_wikimedia','--corpus-only','--samples','0','--title','P1','--no-render',
+                          '--dump',str(dump),'--root',str(root),'--worker',str(dump),'--report',str(root/'sample')]
+                    with patch.object(sys,'argv',argv), patch('builtins.print'), patch('verify_wikimedia.API') as api, \
+                            patch('verify_wikimedia.NativeWorker') as worker:
+                        with self.assertRaisesRegex(ValueError,'main text SHA-1'): compare()
+                        api.assert_not_called(); worker.assert_not_called()
+
     def test_whole_raw_xml_claim_checks_every_extent_before_writer(self):
         # Use a controlled single raw 0.11 source. Swapping the unused row
         # with a selected row preserves all counts and both byte lengths.
