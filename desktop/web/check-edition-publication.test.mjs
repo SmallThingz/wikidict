@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {execFile} from 'node:child_process';
+import {mkdir, mkdtemp, readFile, readdir, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import {fileURLToPath} from 'node:url';
+import {promisify} from 'node:util';
 import {publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -72,4 +75,44 @@ test('only a complete Web index can compare stored rows with distinct native des
     decoded:0, views:[0,0]}, {nativeComparison:'no-reader-row'});
   assert.equal(empty.emptyCatalog, true);
   assert.equal(empty.fullLayoutAtBothWidths, false);
+});
+
+test('layout resume rejects switched publication inputs and preserves missing journals', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'edition-resume-'));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  const root = path.join(dir, 'edition'), out = path.join(dir, 'audit');
+  await mkdir(root);
+  await mkdir(out);
+  const publication = JSON.stringify({...manifest, status:'empty', blobs:0, publication_files:{}});
+  await writeFile(path.join(root, 'complete.json'), publication);
+  const row = [edition, 'empty', root, sha(publication)];
+  const inventory = 'edition\tstatus\toutput_directory\tcomplete_sha256\n' + row.join('\t') + '\n';
+  const reader = 'edition\tselected_complete_sha256\trecords\n' + [edition, row[3], '0'].join('\t') + '\n';
+  const list = path.join(dir, 'editions.tsv');
+  await writeFile(list, inventory);
+  await writeFile(path.join(dir, 'local-edition-reader-checks.tsv'), reader);
+  const binding = {selected:[row], inventory:sha(inventory), reader:sha(reader)};
+  const checkpoint = path.join(out, 'checkpoint.json');
+  const prefix = 'previous edition\n';
+  // The first empty journal is missing and the next journal lost a byte. Neither
+  // can be repaired by starting a new run. No renderer or archive is required.
+  const retained = prefix.slice(0,-1);
+  await writeFile(path.join(out, 'editions.jsonl'), retained);
+  const logs = {issues:{bytes:0, sha256:sha('')}, editions:{bytes:prefix.length, sha256:sha(prefix)}};
+  const script = fileURLToPath(new URL('./check-edition-layout.mjs', import.meta.url));
+  for (const [change, reason] of [
+    [{selected:[[edition, 'empty', root, sha('older publication')]]}, /Resume edition input changed: selected/],
+    [{inventory:sha(inventory + 'otherwiktionary\tunavailable\t-\t-\n')}, /Resume edition input changed: inventory/],
+    [{reader:sha('older Reader table')}, /Resume edition input changed: reader/],
+    [{}, /ENOENT.*issues\.jsonl/]
+  ]) {
+    const state = {binding:{...binding, ...change}, logs};
+    const bytes = JSON.stringify({state, sha256:sha(JSON.stringify(state))});
+    await writeFile(checkpoint, bytes);
+    await assert.rejects(promisify(execFile)(process.execPath, [script, list, out, edition, '--resume']),
+      error => error.code === 1 && reason.test(error.stderr));
+    assert.equal(await readFile(checkpoint,'utf8'), bytes);
+    assert.equal(await readFile(path.join(out, 'editions.jsonl'),'utf8'), retained);
+    assert.deepEqual((await readdir(out)).sort(), ['checkpoint.json','editions.jsonl']);
+  }
 });
