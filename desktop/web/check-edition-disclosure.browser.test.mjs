@@ -3386,3 +3386,64 @@ test('the native article paints the current lookup heading while its body is sti
     t.diagnostic(width+'px pending and refused headword: '+createHash('sha256').update(reference).digest('hex'));
   }
 });
+
+test('Manx German noun forms keep their painted text and separate keyboard destinations after Writer organization',async t=>{
+  // Original and expected payloads from the same retained Writer cases. They
+  // are article frames, not freshly built members or a complete generation.
+  const page=await readerPage(t);
+  const mount=entry=>page.evaluate(async e=>{
+    const {renderEntry}=await import('/renderer.js');
+    window.followed=[];
+    document.querySelector('main').replaceChildren(renderEntry(e,(...args)=>followed.push(args)));
+    await document.fonts.ready;
+  },entry);
+  let pages=0,actions=0;
+  for(const [file,pin] of [
+    ['cases','f85a910c6e4369c2837c1a241a37079284b918e394b021078e4fac3631194f24'],
+    ['genitive','fb1218395a644ce3d683b2f3a44dac89853ec04da604b6ae0bb287404792b379'],
+    ['linked-genitive','cd4843f24f41632ce4cc5cb0bbbb2975e776d3bc0bbc18ce4a1cb6cd4da8f6d6'],
+  ]){
+    const raw=await readFile(new URL('../../compiler/tools/testdata/gv-german-plural/'+file+'.json',import.meta.url));
+    assert.equal(createHash('sha256').update(raw).digest('hex'),pin);
+    for(const c of JSON.parse(raw)){
+      const links=line=>Array.from(line.matchAll(/\[\[([^\[\]|]+)\]\]/gu),m=>m[1]);
+      const formLinks=links(c.raw.split('\n')[2]),senseLinks=links(c.raw.split('\n')[3]);
+      assert.equal(formLinks.at(-1),c.plural);assert.deepEqual(senseLinks,c.targets);
+      const head=c.reply.split('===Ennymockle===\n')[1].split('\n')[0].replace(/'''+|''|\[\[|\]\]/gu,'');
+      const meta={kind:'language',language:'German',language_code:'de',title:c.title};
+      const prior=decode(Buffer.from(c.sealed_hex,'hex'),meta),after=decode(Buffer.from(c.expected_hex,'hex'),meta);
+      assert.deepEqual(prior.organization.lexemes,[]);
+      const [noun]=after.organization.lexemes;
+      assert.deepEqual([noun.language,noun.kind,noun.introduction,noun.definitions.map(d=>d.block)],['German','Noun',[0],[1]]);
+      assert.equal(after.sections[noun.section].title,'Ennymockle');
+      assert.deepEqual(after.sections,prior.sections); // same authored content, new noun ownership
+      const fold=page.locator('details').filter({has:page.getByText('Ennymockle',{exact:true})});
+      const introduction=fold.locator('.block.paragraph');
+      for (const width of [360,900]){
+        await page.setViewportSize({width,height:720});
+        await mount(prior);
+        assert.equal(await introduction.count(),1,c.title);
+        assert.equal(await introduction.innerText(),head);
+        const reference=await introduction.screenshot({animations:'disabled'});
+        await mount(after);
+        assert.equal(await introduction.innerText(),head);
+        assert.ok(reference.equals(await introduction.screenshot({animations:'disabled'})),c.title+' '+width+'px');
+        assert.deepEqual(await introduction.getByRole('link').allTextContents(),formLinks);
+        const all=[...formLinks,...senseLinks];
+        assert.deepEqual(await fold.getByRole('link').allTextContents(),all);
+        await fold.locator('summary').first().focus();
+        for(const target of all){
+          await page.keyboard.press('Tab');
+          const link=page.locator(':focus');
+          assert.equal(await link.getAttribute('href'),'#'+encodeURIComponent(target));
+          await page.keyboard.press('Enter');
+        }
+        assert.deepEqual(await page.evaluate(()=>followed),all.map(s=>[s]));
+        actions+=all.length;
+      }
+      pages++;
+    }
+  }
+  assert.equal(pages,20);
+  t.diagnostic(pages+' paired original/expected frames at 360 and 900px; '+actions+' dispatched source link actions');
+});
