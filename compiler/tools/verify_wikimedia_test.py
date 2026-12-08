@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+from contextlib import nullcontext
 from pathlib import Path
 import struct
 import sys
@@ -351,6 +352,62 @@ class VerifyWikimediaTest(unittest.TestCase):
                 self.assertEqual([case['page']['title'] for case in result['results']], [title] * expected_count)
                 self.assertTrue(result['corpus_only'])
                 self.assertEqual(result['api_language'], 'fy')
+
+    def test_unavailable_or_nonwikitext_targets_cannot_pass_a_corpus_sample(self):
+        from verify_wikimedia import main
+        # This actual Manx page belongs to the dated source, but a wikitext
+        # expansion comparison cannot qualify a stored JSON configuration.
+        dated = (Path(__file__).parent / 'testdata/gv-regional-proper-nouns/dated-page-index.tsv').read_bytes()
+        self.assertEqual(hashlib.sha256(dated).hexdigest(), 'fe90eb7d04e2d2f2f0caaead9c595ccf5e56eb74915ba43de3dfd2d6a6d4a540')
+        config = 'MediaWiki:BabelConfig.json'
+        row, = (line for line in dated.splitlines() if line.split(b'\t')[2:3] == [config.encode()])
+        fields = row.split(b'\t')
+        self.assertEqual((fields[5], fields[8], fields[10]), (b'14143', b'json', b'1'))
+        # Controlled adjacent rows: an actual empty wikitext page and a
+        # suppressed revision can share identical physical length/offset.
+        index = self.root / 'page-index.tsv'
+        index.write_bytes(row + b'\n0\t0\tEmpty\t\t1\t10\tT\tu\twikitext\t0\t1\t0\n'
+                          b'0\t0\tWithheld\t\t2\t20\tT\tu\twikitext\t0\t0\t0\n')
+        dump = self.root / 'dump.xml'
+        dump.write_bytes(b'')
+        (self.root / 'manifest.jsonl').write_text('')
+        report = self.root / 'report'
+        requested = [config, 'Withheld', 'Empty']
+        argv = ['verify_wikimedia', '--corpus-only', '--root', str(self.root), '--dump', str(dump),
+                '--worker', str(dump), '--report', str(report), '--samples', '1', '--no-render']
+        for title in requested:
+            argv.extend(['--title', title])
+        with mock.patch.object(sys, 'argv', argv), mock.patch('verify_wikimedia.API') as api, \
+                mock.patch('verify_wikimedia.NativeWorker') as worker, mock.patch('builtins.print'), \
+                mock.patch('verify_wikimedia.source_at', wraps=source_at) as read:
+            api.return_value.call.return_value = {'expandtemplates': {'wikitext': ''}}
+            worker.return_value.expand.return_value = ('', '')
+            self.assertEqual(main(), 1)
+            self.assertEqual([c.args[1]['title'] for c in read.call_args_list], ['Empty'])
+            self.assertEqual(worker.return_value.expand.call_count, 1)
+            self.assertEqual(api.return_value.call.call_count, 1)
+        result = json.loads((report / 'report.json').read_text())
+        self.assertEqual(result['state'], 'not_verified')
+        self.assertEqual(result['missing_targets'], [])
+        self.assertEqual([(t['title'], t['revision'], t['reason']) for t in result['ineligible_targets']],
+                         [(config, 14143, 'not_wikitext'), ('Withheld', 20, 'source_unavailable')])
+        self.assertEqual([r['page']['title'] for r in result['results']], ['Empty'])
+
+    def test_selected_raw_source_extent_must_fit_the_open_dump_before_reading(self):
+        dump = self.root / 'dump.xml'
+        dump.write_bytes(b'abc')
+        # Zero bytes at EOF is legitimate, but zero bytes beyond EOF cannot
+        # witness a real empty source. Refuse even a gigantic span before read().
+        for offset, length in ((4, 0), (0, -1), (-1, 1), (1, 3), (0, 1 << 63)):
+            with self.subTest(offset=offset, length=length), dump.open('rb') as stream:
+                wrapped = mock.Mock(wraps=stream)
+                source = mock.Mock(spec=Path)
+                source.open.return_value = nullcontext(wrapped)
+                with self.assertRaisesRegex(ValueError, 'source extent'):
+                    source_at(source, dict(offset=offset, length=length, decode=False))
+                wrapped.read.assert_not_called()
+        self.assertEqual(source_at(dump, dict(offset=3, length=0, decode=False)), '')
+        self.assertEqual(source_at(dump, dict(offset=1, length=2, decode=False)), 'bc')
 
     def test_positive_proved_revision_cannot_come_from_a_zero_length_source_extent(self):
         data = Path(__file__).with_name('testdata') / 'rw-current-figure'

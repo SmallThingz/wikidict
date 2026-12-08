@@ -78,7 +78,8 @@ def unescape(value):
 def row(fields, ordinal, index_offset, title):
     return dict(index_offset=index_offset, offset=int(fields[0]), length=int(fields[1]), title=title,
                 page_id=int(fields[4]), revision=int(fields[5]), timestamp=fields[6].decode(),
-                namespace=int(fields[9]), ordinal=ordinal, decode=fields[11] == b'1')
+                namespace=int(fields[9]), ordinal=ordinal, decode=fields[11] == b'1',
+                has_source=fields[10] == b'1', content_model=fields[8].decode())
 
 
 def select_pages(index, count, seed, titles):
@@ -129,10 +130,14 @@ def select_pages(index, count, seed, titles):
 
 
 def source_at(dump, page):
+    offset, length = page['offset'], page['length']
     with dump.open('rb') as f:
-        f.seek(page['offset'])
-        raw = f.read(page['length'])
-    if len(raw) != page['length']:
+        size = os.fstat(f.fileno()).st_size
+        if offset < 0 or offset > size or length < 0 or length > size - offset:
+            raise ValueError('Selected source extent is outside the dump')
+        f.seek(offset)
+        raw = f.read(length)
+    if len(raw) != length:
         raise ValueError('Truncated dump source')
     return (ET.fromstring(b'<text>' + raw + b'</text>').text or '') if page['decode'] else raw.decode()
 
@@ -499,10 +504,20 @@ def run(args):
     titles = list(dict.fromkeys(args.title if args.corpus_only else DEFAULT_TITLES + args.title))
     print('Selecting reproducible corpus sample...', flush=True)
     random_pages, targets, revisions, population = select_pages(args.root / 'page-index.tsv', args.samples, args.seed, titles)
+    ineligible = {}
+    for title in titles:
+        page = targets.get(title)
+        if page is None:
+            continue
+        # Targeted checks may include redirects and other namespaces, but an
+        # expandtemplates result only verifies stored wikitext, not any model.
+        if not page['has_source'] or page['content_model'] != 'wikitext':
+            reason = 'source_unavailable' if not page['has_source'] else 'not_wikitext'
+            ineligible[title] = {**page, 'reason': reason}
     cases = []
     if not args.corpus_only:
-        if 'cat' not in targets:
-            raise ValueError('The corpus must contain cat for contextual edge probes')
+        if 'cat' not in targets or 'cat' in ineligible:
+            raise ValueError('The corpus must contain stored cat wikitext for contextual edge probes')
         for name, source, independent, expected_error in PROBES:
             cases.append(dict(name='probe-' + name, kind='edge-probe', page=targets['cat'], source=source,
                               independent=independent, expected_error=expected_error))
@@ -511,17 +526,18 @@ def run(args):
                           source=source_at(args.dump, page), independent=False, expected_error=False))
     sampled_ordinals = {page['ordinal'] for page in random_pages} if args.corpus_only else set()
     for title in titles:
-        if title in targets and targets[title]['ordinal'] not in sampled_ordinals:
+        if title in targets and title not in ineligible and targets[title]['ordinal'] not in sampled_ordinals:
             page = targets[title]
             cases.append(dict(name=f"target-{page['ordinal']}", kind='targeted-page', page=page,
                               source=source_at(args.dump, page), independent=False, expected_error=False))
     language = args.uselang if args.corpus_only else args.uselang or 'en'
     now = int(time.time())
-    provenance = dict(methodology_version=2, started_at=utc(), endpoint=args.endpoint, seed=args.seed, population=population,
+    provenance = dict(methodology_version=3, started_at=utc(), endpoint=args.endpoint, seed=args.seed, population=population,
                       corpus_only=args.corpus_only, requested_titles=titles, api_language=language,
                       sampling='uniform reservoir: main namespace, wikitext, nonredirect, has source',
                       samples_requested=args.samples, samples_selected=len(random_pages), cases=len(cases),
-                      missing_targets=[t for t in titles if t not in targets], pinned_local_time=now,
+                      missing_targets=[t for t in titles if t not in targets], ineligible_targets=list(ineligible.values()),
+                      pinned_local_time=now,
                       executable=str(args.worker), executable_sha256=file_sha(args.worker),
                       manifest_sha256=file_sha(args.root / 'manifest.jsonl'), dump=str(args.dump),
                       dump_size=args.dump.stat().st_size, index_sha256=file_sha(args.root / 'page-index.tsv'),
@@ -551,10 +567,12 @@ def run(args):
         dependency_error = f'{type(error).__name__}: {error}'
     counts = collections.Counter(r['status'] for r in results)
     passed = sum(counts[k] for k in ('exact_match', 'render_equivalent'))
-    state = 'passed_sample' if cases and passed == len(cases) and not provenance['missing_targets'] and not dependency_error else 'not_verified'
+    complete = cases and passed == len(cases) and not provenance['missing_targets'] and not ineligible and not dependency_error
+    state = 'passed_sample' if complete else 'not_verified'
     summary = dict(**provenance, finished_at=utc(), state=state, counts=counts, dependency_error=dependency_error, results=results)
     write_json(args.report / 'report.json', summary)
     rows = ['# Wikimedia differential verification', '', f"Result: **{state}**. Seed: `{args.seed}`. Random sampling population: {population:,}.", '',
+            f"Requested targets: {len(titles)}; absent: {len(provenance['missing_targets'])}; ineligible: {len(ineligible)}.", '',
             '| Classification | Cases |', '| --- | ---: |']
     rows.extend(f'| {name} | {count} |' for name, count in sorted(counts.items()))
     rows += ['', 'This checks native expansion, not whole-corpus or blob-reader correctness. Dependency drift is unresolved evidence, not a pass.', '',
