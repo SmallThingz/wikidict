@@ -24,7 +24,8 @@ async function action(type,args){switch(type){
  case 'list':return (await library()).map(({id,name,file,metadata,rows})=>({id,name,bytes:file.size,count:rows.length,...metadata,source_edition:publicationGroup(name)?.split('/')[0]||null}));
  case 'import':{
   if(args.sha256){const hash=sha256.create(),reader=args.file.stream().getReader();while(true){const {value,done}=await reader.read();if(done)break;hash.update(value);}const actual=Array.from(hash.digest(),x=>x.toString(16).padStart(2,'0')).join('');if(actual!==args.sha256.toLowerCase())throw Error('Dictionary checksum mismatch');}
- const src=await openSource(args.file),index=await buildIndex(src),name=args.file.name||args.name||'Dictionary';
+  const name=args.file.name||args.name||'Dictionary',src=await openSource(args.file);
+  const index=await buildIndex(src,{publication:!!publicationGroup(name)});
   validatePublicationName(name,index.metadata);
   // Validate blocks skipped by record framing before committing the immutable file.
   if(src.verifyAllBlocks)await src.verifyAllBlocks();

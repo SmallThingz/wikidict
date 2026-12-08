@@ -1010,7 +1010,7 @@ export function decodeAlias(bytes, rawKey) {
   return {alias,entry};
 }
 
-export async function buildIndex(source) {
+export async function buildIndex(source, {publication = false} = {}) {
   let p=0, buffer=new Uint8Array(), start=-1;
   async function refill() {
     require(p < source.size, 'Truncated dictionary');
@@ -1051,7 +1051,15 @@ export async function buildIndex(source) {
   const magic=await source.read(0,9);require(utf8.decode(magic.subarray(0,8))==='WIKBLB08','Choose a WIKBLB08 dictionary');
   const kind=kinds[magic[8]-1];require(kind);p=9;
   const metadata={kind,language_code:'',language:null};
-  if(kind==='language'){metadata.language_code=(await nul()).text;metadata.language=(await nul()).text;require(metadata.language.length>0);}
+  if(kind==='language'){
+    metadata.language_code=(await nul()).text;
+    metadata.language=(await nul()).text;
+    require(metadata.language.length>0);
+    // dict-blob-verify admits one unresolved language bucket. Loose Reader
+    // files need not be compiler publications; preserve their metadata as-is.
+    if(publication && !metadata.language_code)
+      require(metadata.language==='Unclassified','Only the Unclassified publication heading may lack a language code');
+  }
   const rows=[];let previous=null;
   while(p<source.size){
     const {text:title,raw}=await nul();require(title.length>0);

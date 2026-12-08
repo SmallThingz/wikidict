@@ -1379,6 +1379,39 @@ test('three Chinese Writer members keep their native owners through collection s
   }
 });
 
+test('publication indexing keeps an absent language code exclusive to the native Unclassified owner', async t => {
+  // This original Writer24 output has an intentionally unverified owner.
+  const retained=fileURLToPath(new URL('./testdata/or-audio/',import.meta.url));
+  const {index}=await openPublicationIndex(retained,'3667.wikblb',{
+    size:2021,sha256:'fa5327f158ffb72ba90b48b8233f693600c6351ed571726d6d425fc68b450057'});
+  assert.deepEqual(index.metadata,{kind:'language',language:'Unclassified',language_code:''});
+  assert.equal(index.rows.length,1);
+
+  const dir=await mkdtemp(path.join(tmpdir(),'edition-unverified-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));await mkdir(path.join(dir,'languages'));
+  for(const [heading,code,valid] of [
+    ['Pol','pl',true],['Pol','',false],['unclassified','',false],['Unclassified ','',false],
+    ['Multiple languages','mul',true],['Unclassified','',true],
+  ]) {
+    const bytes=dictionaryBlob(1,[['term',presentation()]],{language:heading,code});
+    const member='languages/'+sha(heading)+'.wikblb';
+    await writeFile(path.join(dir,member),bytes);
+    const expected={size:bytes.length,sha256:sha(bytes)},stamps=new Map();
+    // A correct file hash and the exact digest of the heading still don't
+    // establish that the compiler's language assignment is a valid one.
+    const result=openPublicationIndex(dir,member,expected,stamps);
+    if(valid) {
+      assert.equal((await result).index.metadata.language_code,code);
+      assert.ok(stamps.has(member));
+    } else {
+      await assert.rejects(result,/Unclassified/);
+      assert.equal(stamps.size,0);
+      const loose=await buildIndex(new RawSource(new Blob([bytes])));
+      assert.equal(loose.metadata.language,heading); // unbound format compatibility
+    }
+  }
+});
+
 test('Web edition index refuses an authenticated member with a different compiled owner', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'edition-header-'));
   t.after(() => rm(root, {recursive:true, force:true}));
