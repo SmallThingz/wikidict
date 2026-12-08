@@ -299,6 +299,29 @@ def selected_language_input(path, expected_language):
                 sha256=hashlib.sha256(raw).hexdigest())
 
 
+def selected_stream_completion(path, streams, pages):
+    """Compare producer consumption (including the page-less footer) to the entire census."""
+    def unique(pairs):
+        record = dict(pairs)
+        if len(record) != len(pairs):
+            raise ValueError('Duplicate stream completion field')
+        return record
+
+    with path.open('rb') as source:
+        raw = source.read(4097)  # Same receipt bound as the extraction cache.
+    if len(raw) > 4096:
+        raise ValueError('Oversized stream completion receipt')
+    try:
+        proof = json.loads(raw, object_pairs_hook=unique)
+    except (ValueError, RecursionError) as error:
+        raise ValueError('Invalid stream completion receipt') from error
+    expected = dict(schema='wikidict.extraction-completion.v1', version=1,
+                    expected_stream_count=streams, consumed_stream_count=streams, pages=pages)
+    if proof != expected or any(type(proof[key]) is not int for key in expected if key != 'schema'):
+        raise ValueError('Selected stream completion differs from the dump table or indexed page count')
+    return dict(streams=streams, pages=pages, sha256=hashlib.sha256(raw).hexdigest())
+
+
 def validate(args):
     staging = args.output.with_name("." + args.output.name + ".building")
     if args.output.exists() or staging.exists():
@@ -328,7 +351,8 @@ def validate(args):
             registry, site_info, language_registry = (p if binding is not None else None for p,binding in zip(routing,routing_bindings))
 
             stream_table = args.expander_root / "dump-streams.tsv"
-            stream_binding = None
+            stream_completion = args.expander_root / "extraction-completion.json"
+            stream_binding = completion_binding = None
             template_inputs = TemplateInputs(args.expander_root)
 
             def require_original_inputs():
@@ -338,6 +362,8 @@ def validate(args):
                     raise ValueError("Dump or page index changed during whole-corpus validation")
                 if stream_binding is not None and optional_binding(stream_table) != stream_binding:
                     raise ValueError("Selected dump stream table changed during whole-corpus validation")
+                if stream_binding is not None and optional_binding(stream_completion) != completion_binding:
+                    raise ValueError("Selected stream completion changed during whole-corpus validation")
                 if [optional_binding(p) for p in routing] != routing_bindings:
                     raise ValueError("Namespace routing input changed during whole-corpus validation")
 
@@ -378,7 +404,12 @@ def validate(args):
                 stream_binding = optional_binding(stream_table)
                 if stream_binding is None:
                     raise ValueError('Missing selected dump stream table')
-                status['selected_stream_table'] = check_stream_table(stream_table, args.dump.stat().st_size, census['highest_stream_id'])
+                table = check_stream_table(stream_table, args.dump.stat().st_size, census['highest_stream_id'])
+                status['selected_stream_table'] = table
+                completion_binding = optional_binding(stream_completion)
+                if completion_binding is not None:
+                    status['selected_stream_completion'] = selected_stream_completion(
+                        stream_completion, table['streams'], census['input_pages'])
             index = dict(rows=census['input_pages'], sha256=census['page_index_sha256'],
                          identity=index_identity(index_path.stat()))
             require_original_inputs()
