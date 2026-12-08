@@ -637,7 +637,12 @@ python3 compiler/tools/verify_presentation.py --root "$EDITION_DIR" --binary "$R
 ```
 
 New discovery manifests record a `source_inventory_sha256` value for each
-edition. Resume checks this value against the selected dump files. To bind an
+edition. Resume checks this value against the selected dump files. An older
+saved plan can be checked offline with `--resume --plan --wikis EDITION
+--check-dumpstatus FILE SHA256`. Supply the original dated dumpstatus JSON
+(plain or gzipped) and the SHA-256 of its uncompressed bytes. Use `--xml-only`
+when the original selection omitted SQL. This prints the edition's source
+digest and preserves the saved plan. To bind an
 audit to those same inputs, pass the edition's value to the native scanner
 with `--source-inventory-sha256`. For the Web audit, append a
 `source_inventory_sha256` column to the edition TSV and supply the value for
