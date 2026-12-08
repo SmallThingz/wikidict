@@ -89,6 +89,41 @@ class SourceDefinitionTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError,'XML site database'), closing(SourceDefinitions('',root,dumps)):
                             pass
 
+    def test_xml_only_current_pages_cannot_borrow_a_revision_owner_or_skip_its_identity(self):
+        header = (Path(__file__).with_name('testdata')/'category-tree-siteinfo-element/dump-siteinfo.xml').read_bytes()
+        self.assertEqual(hashlib.sha256(header).hexdigest(),'c1d4919428f2172ce5d497c56bfd767691954e2a436766efac73ebe93c40bf07')
+        # Reuse the actual dated Chinese page/revision coordinates. Mutations
+        # are private parser controls, not the original article or its output.
+        fields = (Path(__file__).with_name('testdata')/'zh-kanakan159/page.index-row.tsv').read_text().split('\t')
+        title,pid,rid = fields[3],fields[5],fields[6]
+        self.assertEqual((title,pid,rid),('kanakan','1500005','9816799'))
+        identity = f'<id>{rid}</id>'
+        def rev(body):
+            return '<revision>'+body+'</revision>'
+        slot = '<model>wikitext</model><format>text/x-wiki</format><text deleted="deleted"/>'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/'languages.tsv').write_text('heading\n')
+            dump = root/'zhwiktionary-20261001-pages-meta-current.xml.bz2'
+            def check(body,ns=0):
+                page = f'<page xmlns:x="urn:extension"><title>{title}</title><ns>{ns}</ns><id>{pid}</id>{body}</page>'
+                payload = bz2.compress(header.replace(b'</mediawiki>',page.encode()+b'</mediawiki>'))
+                dump.write_bytes(payload)
+                member = ['zhwiktionary','20261001',dump.name,len(payload),hashlib.sha1(payload).hexdigest()]
+                (root/'complete.json').write_text(json.dumps(dict(edition=member[0],date=member[1],build_inputs=dict(files=[member]))))
+                with closing(SourceDefinitions(':memory:',root,[dump])) as result:
+                    return result.source_availability,result.xml_indexed_revision_rows
+            for body in [rev(identity+slot)*2, '<x:revision>'+identity+'</x:revision>'+rev(identity+slot),
+                         rev('<contributor>'+identity+'</contributor>'+slot), rev('<x:id>'+rid+'</x:id>'+slot),
+                         rev(identity+identity+slot), rev('<id>0</id>'+slot), rev('<id>18446744073709551616</id>'+slot)]:
+                with self.subTest(body=body), self.assertRaisesRegex(ValueError,'XML revision ID'):
+                    check(body)
+            with self.assertRaisesRegex(ValueError,'XML revision ID'):
+                check('',10)
+            # A valid withheld revision is still a page; its source is not
+            # stored, and unpaired IDs are not reported as producer matches.
+            self.assertEqual(check(rev(identity+'<contributor><id>42</id></contributor>'+slot)),({'0':[0,1]},None))
+
     def test_current_export_requires_an_owned_database_before_crediting_even_an_empty_member(self):
         data = Path(__file__).with_name('testdata')/'category-tree-siteinfo-element'
         header = (data/'dump-siteinfo.xml').read_bytes()
