@@ -16,6 +16,7 @@ from collections import Counter
 from pathlib import Path
 
 from audit_checkpoint import file_binding
+from module_source_audit import read_module_inventory
 from template_source_audit import TemplateInputs, optional_binding
 from build_wiktionaries import (index_identity, open_fallback_report, read_namespace_coverage,
                                 read_namespace_routes, shard_blob_paths, validate_namespace_coverage_routes, validate_page_coverage)
@@ -354,8 +355,13 @@ def validate(args):
             stream_completion = args.expander_root / "extraction-completion.json"
             stream_binding = completion_binding = None
             template_inputs = TemplateInputs(args.expander_root)
+            manifest_path = args.expander_root / 'manifest.jsonl'
+            manifest_binding = optional_binding(manifest_path)
+            modules, manifest_sha = read_module_inventory(manifest_path) if manifest_binding is not None else (None, None)
 
             def require_original_inputs():
+                if optional_binding(manifest_path) != manifest_binding:
+                    raise ValueError('Selected module manifest changed during whole-corpus validation')
                 if template_inputs.changed():
                     raise ValueError('Selected template source changed during whole-corpus validation')
                 if [file_binding(p) for p in inputs] != original:
@@ -383,7 +389,9 @@ def validate(args):
             with args.dump.open('rb') as raw_dump, template_inputs.open() as templates:
                 census = selected_index_census(index_path.resolve(strict=True), dump_size=args.dump.stat().st_size,
                                                raw_dump=raw_dump, whole_raw_export=whole_raw,
-                                               expected_database=authority.wiki if whole_raw and authority else None, templates=templates)
+                                               expected_database=authority.wiki if whole_raw and authority else None, templates=templates, modules=modules)
+            if 'module_source' in census:
+                status['selected_module_manifest'] = dict(**census['module_source'], sha256=manifest_sha)
             if 'template_source' in census:
                 status['selected_template_source'] = census['template_source']
             if 'raw_xml_database' in census:
