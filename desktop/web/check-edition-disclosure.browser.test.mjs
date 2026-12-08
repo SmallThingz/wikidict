@@ -205,6 +205,57 @@ test('Greek edition lookup keeps all three Wiktionary language sections with the
   assert.equal(checked.size, topics.length);
 });
 
+test('French eso renders all five named Reader results with their own senses and word links', async t => {
+  const root = new URL('../../compiler/src/encoder/testdata/fr-eso-organization/', import.meta.url);
+  const hash = value => createHash('sha256').update(value).digest('hex');
+  const raw = await readFile(new URL('raw.wikitext', root));
+  assert.equal(hash(raw),'805e2b6ba01b13442a4c27e7e958a56b8a83cd25daad9ea37729a8f66906c2dd');
+  const sections = raw.toString().split(/^== \{\{langue\|([^}]+)\}\} == *$/gm);
+  assert.deepEqual(sections.filter((_,i) => i%2), ['conv','es','avk','pln','cs']);
+  const page = await readerPage(t);
+  for (const [code,owner,pin,needles,actions] of [
+    ['conv','Conventions internationales','0652aa2c3bfbb717629a917af141a22b9f8504561ab3d091c8d79638c96c26e2',['Code ISO 639-3 de la langue des signes estonienne.'],['langue des signes estonienne']],
+    ['es','espagnol','75cb62b610c3d47bd523b7b4bbeec8e398fb30ddebc4e7a79a45ca3390cf4d54',['Neutre de ése: Ça.'],['ése','ça']],
+    ['avk','kotava','9f7f6c52d1c67b0eddb4f1812ebb9665270a44a535dfb21dfa0e0a6012bf3e7a',['Forme du participe actif es'],['es#avk']],
+    ['pln','Palenquero','023356d1137ddda215d032b734e3d0a1f1994694a40a4cd92d80e7625a8b6909',['Ça.'],['ça']],
+    ['cs','tchèque','891349083be6b2ef9fb6ba67430eb749342cfbd0120438d3d97c6392d287bed1',['As d’un jeu de carte.','Ace.'],['as','ace']]
+  ]) {
+    const sourceSection = sections[sections.indexOf(code)+1];
+    for (const target of actions)
+      assert.ok(sourceSection.includes('[[' + target + ']]') || sourceSection.includes('[[' + target + '|'));
+    const bytes = await readFile(new URL(code + '.json',root));
+    assert.equal(hash(bytes),pin);
+    const captured = JSON.parse(bytes);
+    assert.deepEqual([captured.schema,captured.query,captured.language,captured.entries.length],
+      ['dict.results.v1','eso',owner,1]);
+    await page.evaluate(async captured => {
+      const {validate} = await import('/validate.js');
+      const {renderEntry} = await import('/renderer.js');
+      const {expandArticleForInspection} = await import('/check-edition-text.js');
+      const main = document.querySelector('main');
+      window.actions = [];
+      main.replaceChildren(renderEntry(validate(captured).entries[0],target=>window.actions.push(target),
+        {allowImages:false,allowAudio:false,collapseOtherSections:false}));
+      expandArticleForInspection(main);
+    }, captured);
+    const senses = page.locator('main .definition > .body');
+    assert.equal(await senses.count(),needles.length,owner);
+    for (const [i,needle] of needles.entries()) {
+      const body = senses.nth(i);
+      assert.ok(await body.isVisible() && (await body.innerText()).includes(needle), owner + ' ' + needle);
+    }
+    const links = page.locator('main .definition > .body a[href^="#"]');
+    assert.deepEqual(await links.evaluateAll(nodes => nodes.map(a=>decodeURIComponent(a.hash.slice(1)))), actions);
+    for (const link of await links.all()) {
+      await link.focus();
+      assert.ok(await link.evaluate(a=>a===document.activeElement));
+      await page.keyboard.press('Enter');
+    }
+    assert.deepEqual(await page.evaluate(()=>window.actions),actions);
+  }
+  // The separate Unclassified banner needs container capabilities from its binary header.
+});
+
 test('Chinese Wiktionary paints and separately focuses the reading and base of たびぢ', async t => {
   const root = fileURLToPath(new URL('../../android/app/src/test/resources/', import.meta.url));
   const name = 'zh-tabiji-typed-ruby.wikblb';
