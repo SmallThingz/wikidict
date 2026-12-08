@@ -7,6 +7,7 @@ EXPORT = 'http://www.mediawiki.org/xml/export-0.11/'
 _ROW = struct.Struct('>QQQQ')
 _IDENTITY = struct.Struct('>QQ')
 _CONTEXT = struct.Struct('>QQQ')  # page, revision, byte length of the following model
+_SIZE = struct.Struct('>QQQ')  # page, revision, claimed decoded size
 _ROUTE = struct.Struct('>QIQ')  # page, namespace, byte length of the following title
 _MASK = (1 << 256) - 1
 
@@ -51,7 +52,21 @@ class ExtentOwners:
         self.absent_count = self.absent_total = 0
         self.contexts = self.context_sum = self.contributor_sum = 0
 
-    def add(self, page_id, revision, start, length, *, has_source=True):
+        # Only proof-bearing index rows need a size comparison. One bit per
+        # such ID in each occupied band; never keep a second page/size table.
+        self.size_pages = {}
+        self.sizes = self.size_sum = 0
+
+    def add_size(self, page_id, revision, size):
+        digest = hashlib.sha256(_SIZE.pack(page_id, revision, size)).digest()
+        self.size_sum = (self.size_sum + int.from_bytes(digest, 'big')) & _MASK
+        self.sizes += 1
+
+    def add(self, page_id, revision, start, length, *, has_source=True, proved_size=None):
+        if proved_size is not None:
+            band = page_id >> 10
+            self.size_pages[band] = self.size_pages.get(band, 0) | (1 << (page_id & 1023))
+            self.add_size(page_id, revision, proved_size)
         if length:
             value = hashlib.sha256(_ROW.pack(page_id, revision, start, length)).digest()
             self.total = (self.total + int.from_bytes(value, 'big')) & _MASK
@@ -105,7 +120,15 @@ class ExtentOwners:
                              f'(XML {self.contexts}, index {index.contexts} rows)')
         if self.contributor_sum != index.contributor_sum:
             raise ValueError('Producer index differs from raw XML revision contributor')
+        if (self.sizes, self.size_sum) != (index.sizes, index.size_sum):
+            raise ValueError('Producer index differs from raw XML revision size declarations')
         return self.count
+
+    def compare_export(self, stream, expected_database):
+        physical = export_extents(stream, expected_database=expected_database, page_routes=True,
+                                  size_pages=self.size_pages)
+        physical.match(self)
+        return physical.receipt()
 
     def receipt(self):
         receipt = dict(nonempty=self.count, sha256_sum_be_u64x4=f'{self.total:064x}',
@@ -117,18 +140,25 @@ class ExtentOwners:
         if self.contexts:
             receipt.update(matched_revision_contexts=self.contexts, revision_context_sha256_sum=f'{self.context_sum:064x}',
                            revision_contributor_sha256_sum=f'{self.contributor_sum:064x}')
+        if self.sizes:
+            receipt.update(matched_size_declarations=self.sizes, size_declaration_sha256_sum=f'{self.size_sum:064x}')
         return receipt
 
 
-def export_extents(stream, *, expected_database=None, page_routes=False):
+def export_extents(stream, *, expected_database=None, page_routes=False, size_pages=None):
     """Measure byte indices in the parser input, not decoded UTF-8 lengths.
 
     Only direct main revision text is indexed. A self-closing or empty tag
     supplies no physical payload; a side slot or external location cannot
     supply one on behalf of the main slot. With page_routes, bind each
     page ID to its own decoded title, namespace and redirect target, and
-    its current revision to the direct model and timestamp used in expansion.
+    its current revision to the model, timestamp and contributor. size_pages
+    selects index rows that additionally claim a declared main wikitext size;
+    read the direct XML fields for those rows, not every page with a size.
+    The index scan checks decoded payload lengths separately.
     """
+    if size_pages and not page_routes:
+        raise ValueError('Raw XML size declarations require revision context')
     prefix = EXPORT + '}'
     root_path = [prefix + 'mediawiki']
     site_path = root_path + [prefix + 'siteinfo']
@@ -143,6 +173,11 @@ def export_extents(stream, *, expected_database=None, page_routes=False):
     ip_path = contributor_path + [prefix + 'ip']
     actor_tags = {'username':name_path[-1], 'ip':ip_path[-1]}
     model_path = rev_path + [prefix + 'model']
+    format_path = rev_path + [prefix + 'format']
+    content_tag = prefix + 'content'
+    space_attr = 'http://www.w3.org/XML/1998/namespace}space'
+    check_size = eligible_size = seen_format = False
+    declared_size = None
     stamp_path = rev_path + [prefix + 'timestamp']
     title_path = page_path + [prefix + 'title']
     ns_path = page_path + [prefix + 'ns']
@@ -179,6 +214,7 @@ def export_extents(stream, *, expected_database=None, page_routes=False):
         nonlocal page_id, revision, start_byte, field_parts, seen_revision, seen_text, materialized
         nonlocal seen_site, seen_db, title, namespace, target, empty_size, model, timestamp
         nonlocal name, ip, seen_contributor, withheld_contributor
+        nonlocal eligible_size, seen_format, declared_size, check_size
         if expected_database is not None:
             if path == root_path and not seen_site and tag != site_path[-1]:
                 raise ValueError('Missing initial raw XML site database')
@@ -205,6 +241,11 @@ def export_extents(stream, *, expected_database=None, page_routes=False):
             raise ValueError('Nested raw XML page redirect')
         if path == text_path:
             raise ValueError('Unexpected nested element in raw XML main text')
+        if check_size and len(path) >= len(rev_path) and path[len(rev_path)-1] == rev_path[-1]:
+            # The optional producer proof is for a single main slot, never a
+            # side content element or fields supplied by a nested slot.
+            if tag == content_tag or (tag in (text_path[-1], format_path[-1], model_path[-1]) and path != rev_path):
+                eligible_size = False
         path.append(tag)
         if len(path) == 1:
             if path != root_path or attrs.get('version') != '0.11':
@@ -213,7 +254,9 @@ def export_extents(stream, *, expected_database=None, page_routes=False):
             page_id = revision = model = timestamp = title = namespace = target = None
             seen_revision = seen_text = materialized = seen_contributor = withheld_contributor = False
             name = ip = None
-            empty_size = None
+            empty_size = declared_size = None
+            check_size = seen_format = False
+            eligible_size = True
         elif path == rev_path:
             if seen_revision:
                 raise ValueError('Multiple raw XML revisions in a current page')
@@ -243,6 +286,11 @@ def export_extents(stream, *, expected_database=None, page_routes=False):
                 raise ValueError('Duplicate raw XML revision context')
             field_parts = []
             parser.CharacterDataHandler = field_parts.append
+        elif check_size and path == format_path:
+            eligible_size = eligible_size and not seen_format
+            seen_format = True
+            field_parts = []
+            parser.CharacterDataHandler = field_parts.append
         elif page_routes and path == redirect_path:
             if target is not None or not attrs.get('title'):
                 raise ValueError('Invalid raw XML page redirect target')
@@ -253,12 +301,17 @@ def export_extents(stream, *, expected_database=None, page_routes=False):
             seen_text = True
             start_byte = None
             if 'deleted' not in attrs and 'location' not in attrs:
+                if check_size and attrs.get(space_attr) == 'preserve':
+                    value = attrs.get('bytes', '')
+                    if (0 < len(value) <= 20 and value.isascii() and value.isdigit()
+                            and (len(value) == 1 or value[0] != '0') and int(value) < 1 << 64):
+                        declared_size = int(value)
                 empty_size = attrs.get('bytes', '0')
                 parser.CharacterDataHandler = parser.DefaultHandler = first
 
     def closing(tag):
         nonlocal start_byte, page_id, revision, field_parts, materialized, title, namespace, model, timestamp
-        nonlocal name, ip
+        nonlocal name, ip, eligible_size, check_size
         if expected_database is not None:
             if path == db_path:
                 parser.CharacterDataHandler = None
@@ -294,6 +347,8 @@ def export_extents(stream, *, expected_database=None, page_routes=False):
                 # parsePageCapture selects username (including a present
                 # empty one), then IP, then the empty string; not the ID.
                 owners.add_context(page_id, revision, model, timestamp, name if name is not None else ip or b'')
+                if check_size and eligible_size and seen_format and model == b'wikitext' and declared_size is not None:
+                    owners.add_size(page_id, revision, declared_size)
         elif field_parts is not None:
             parser.CharacterDataHandler = None
             text = ''.join(field_parts)
@@ -304,6 +359,8 @@ def export_extents(stream, *, expected_database=None, page_routes=False):
                     raise ValueError('Contradictory withheld raw XML revision contributor')
                 if path == name_path: name = text.encode()
                 else: ip = text.encode()
+            elif path == format_path:
+                eligible_size = eligible_size and text == 'text/x-wiki'
             elif path == model_path:
                 model = text.encode('utf-8')
             elif path == stamp_path:
@@ -318,7 +375,9 @@ def export_extents(stream, *, expected_database=None, page_routes=False):
                 digits = text.strip(' \t\r\n').lstrip('0')
                 if not digits.isascii() or not digits.isdigit() or len(digits) > 20 or int(digits) >= 1 << 64:
                     raise ValueError('Invalid raw XML page or revision ID')
-                if path == pid_path: page_id = int(digits)
+                if path == pid_path:
+                    page_id = int(digits)
+                    check_size = bool(size_pages and size_pages.get(page_id >> 10, 0) & (1 << (page_id & 1023)))
                 else: revision = int(digits)
             field_parts = None
         path.pop()

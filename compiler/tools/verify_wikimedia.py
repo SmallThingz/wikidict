@@ -30,7 +30,7 @@ from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 
 from page_index_audit import check_raw_extent, mark_page_id, page_fields
-from raw_export_extents import EXPORT, ExtentOwners, decode_extent, export_extents, read_extent_chunks
+from raw_export_extents import EXPORT, ExtentOwners, decode_extent, read_extent_chunks
 
 DEFAULT_TITLES = ['cat', 'water', 'run', 'école', 'كتاب', '日本', '兇', 'აღმოაჩენს']
 # name, source, independent of live templates/modules, intentional error
@@ -188,7 +188,8 @@ def select_pages(index, count, seed, titles, *, digest=None, pending_modules=Non
             if module_stream is not None and len(fields) == 14:
                 check_raw_extent(module_stream, offset, length, fields, ordinal, page_id)
             if extent_owners is not None:
-                extent_owners.add(page_id, revision, offset, length, has_source=fields[10] == b'1')
+                extent_owners.add(page_id, revision, offset, length, has_source=fields[10] == b'1',
+                                  proved_size=int(fields[13]) if len(fields) == 14 else None)
                 extent_owners.add_route(page_id, namespace, fields[2], fields[3])
                 extent_owners.add_context(page_id, revision, fields[8], fields[6], fields[7])
             decoded_title = fields[2].decode()  # page-index titles are literal UTF-8, not escaped TSV
@@ -647,7 +648,8 @@ def run(args):
             dump_size=before['dump'][2], module_stream=module_stream, extent_owners=extent_owners)
         if extent_owners is not None:
             module_stream.seek(0)
-            export_extents(module_stream, expected_database=database, page_routes=True).match(extent_owners)
+            extent_receipt = extent_owners.compare_export(module_stream, database)
+            del extent_owners  # release the proof-bearing ID bands before the comparison engines
     ineligible = {}
     for title in titles:
         page = targets.get(title)
@@ -677,7 +679,7 @@ def run(args):
     language = args.uselang if args.corpus_only else args.uselang or 'en'
     now = int(time.time())
     provenance = dict(methodology_version=9,
-                      **({'raw_xml_extent_owners':extent_owners.receipt()} if extent_owners is not None else {}), index_page_ids_checked="unique and nonzero across all namespaces",
+                      **({'raw_xml_extent_owners':extent_receipt} if current_export else {}), index_page_ids_checked="unique and nonzero across all namespaces",
                       index_extents_checked='all raw rows against dump size', dump_database=database, started_at=utc(), endpoint=args.endpoint, seed=args.seed, population=population,
                       corpus_only=args.corpus_only, requested_titles=titles, api_language=language,
                       sampling='uniform reservoir: main namespace, wikitext, nonredirect, has source',

@@ -5,7 +5,7 @@ import os
 import re
 import stat
 
-from raw_export_extents import ExtentOwners, decode_extent, export_extents, read_extent_chunks
+from raw_export_extents import ExtentOwners, decode_extent, read_extent_chunks
 
 HEADERS = {b'# dict-page-index-v2\tmultistream-bz2', b'# dict-page-index-v3\tmultistream-zstd'}
 MAX_LINE_BYTES = 1024 * 1024  # Same limit, including LF, as the compiler shard index.
@@ -297,10 +297,9 @@ def selected_index_census(path, *, dump_size=None, raw_dump=None, whole_raw_expo
     result = _scan_producer_index(path, None, None, None, dump_size, raw_dump, owners)
     if owners is not None:
         raw_dump.seek(0)
-        export_extents(raw_dump, expected_database=expected_database, page_routes=True).match(owners)
+        result['raw_xml_extent_owners'] = owners.compare_export(raw_dump, expected_database)
         if expected_database is not None:
             result['raw_xml_database'] = expected_database
-        result['raw_xml_extent_owners'] = owners.receipt()
     return result
 
 
@@ -408,7 +407,8 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                     highest_stream_id = stream_id
             offset, length, page_id, revision, ns = page_fields(fields, ordinal, None if streamed else dump_size)
             if extent_owners is not None:
-                extent_owners.add(page_id, revision, offset, length, has_source=fields[10] == b'1')
+                extent_owners.add(page_id, revision, offset, length, has_source=fields[10] == b'1',
+                                  proved_size=int(fields[13]) if len(fields) == 14 else None)
                 extent_owners.add_route(page_id, ns, fields[2], fields[3])
                 extent_owners.add_context(page_id, revision, fields[8], fields[6], fields[7])
             if raw_dump is not None and not streamed and length:
