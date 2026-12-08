@@ -1895,6 +1895,34 @@ class ContentReviewTests(unittest.TestCase):
             accepted = controller.accept(cfg, row['edition'], attempt, {'status':'success'}, None)
             self.assertTrue(controller.publication_present(accepted))
 
+    def test_initial_acceptance_requires_all_declared_file_sizes_before_writing_receipts(self):
+        row, root, _, cfg, items = self.acceptance_inputs()
+        member = root / 'test.wikblb.xz'
+        payload = member.read_bytes()
+        member.unlink()
+        with mock.patch('build_wiktionaries.select_manifest_files', return_value=items):
+            for condition in ('missing', 'short', 'complete'):
+                with self.subTest(condition=condition):
+                    attempt = self.top / condition
+                    attempt.mkdir()
+                    if condition == 'complete':
+                        member.write_bytes(payload)
+                        accepted = controller.accept(cfg, row['edition'], attempt, {'status':'success'}, None)
+                        self.assertTrue(controller.publication_present(accepted))
+                    else:
+                        if condition == 'short':
+                            member.write_bytes(payload[:-1])
+                        with self.assertRaisesRegex(ValueError, 'Missing or resized publication: test.wikblb.xz'):
+                            controller.accept(cfg, row['edition'], attempt, {'status':'success'}, None)
+                        self.assertEqual(list(attempt.iterdir()), [])
+
+    def test_review_of_retained_completion_requires_the_declared_payload(self):
+        data = self.fixture()
+        member = Path(data[1][0]['accepted']['root']) / 'test.wikblb.xz'
+        member.unlink()
+        with self.assertRaisesRegex(ValueError, 'Missing or resized publication: test.wikblb.xz'):
+            self.check(data)
+
     def test_built_intake_refuses_a_distinct_unlisted_reader_member(self):
         row, root, _, cfg, items = self.acceptance_inputs()
         attempt = self.top / 'attempt'
