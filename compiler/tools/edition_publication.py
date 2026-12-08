@@ -599,6 +599,10 @@ def check_language_members(root, files):
     if (not isinstance(expected, dict) or len(data) != info.st_size or expected.get('size') != len(data)
             or hashlib.sha256(data).hexdigest() != expected.get('sha256')):
         raise ValueError('Language inventory changed while reading')
+    check_language_member_names(data, files)
+
+
+def check_language_member_names(data, files):
     selected = {'languages/' + hashlib.sha256(heading.encode()).hexdigest() + '.wikblb'
                 for heading in language_headings(data, published=True)}
     declared = {name.removesuffix('.xz') for name in files
