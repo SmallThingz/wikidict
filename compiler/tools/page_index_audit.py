@@ -79,15 +79,25 @@ def mark_page_id(masks, key, page_id, source='producer'):
     return bit
 
 
+# Only the spelling, not calendar/timezone equivalence, is part of the
+# producer input. The 14 fixed-width digits fit in a uint64 losslessly.
+_STAMP = re.compile(rb'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z')
+
+
+def _stamp(timestamp):
+    return int(timestamp.translate(None, b'-T:Z')) if _STAMP.fullmatch(timestamp) else None
+
+
 class _PageBand:
     """Revisions packed by ascending page ID, not by the maximum ID in the wiki."""
-    __slots__ = ('ids', 'owners', 'models', 'revisions', 'size_ids', 'sizes')
+    __slots__ = ('ids', 'owners', 'models', 'revisions', 'timestamps', 'size_ids', 'sizes')
 
     def __init__(self):
         self.ids = 0
         self.owners = {}
         self.models = {}
         self.revisions = array('Q')
+        self.timestamps = array('Q')
         self.size_ids = 0
         self.sizes = None
 
@@ -105,8 +115,8 @@ class _PageBand:
 class PageIdMembership:
     """Transient exact (page ID, namespace) membership for a paired XML audit.
 
-    Only occupied 1024-ID bands cost memory. One packed uint64 per row
-    preserves the actual revision without a second index or disk join. Size
+    Only occupied 1024-ID bands cost memory. Two packed uint64s per row
+    preserve the revision ID and literal timestamp without a second index or disk join. Size
     claims occupy only their packed ranks. One mask per model in each band binds
     the Writer's interpretation to the page. Only redirect rows retain titles and targets,
     released as their XML pages arrive. Only bands with unavailable source
@@ -120,6 +130,8 @@ class PageIdMembership:
         self.unavailable = {}
         self.index_sha256 = None
         self._ordinary_titles = 0
+        self._other_stamps = {}
+        self.matched_timestamps = 0
         self.matched_models = self.matched_revisions = self.matched_sizes = self.size_proof_rows = 0
 
     def _observe_title(self, page_id, title):
@@ -129,7 +141,7 @@ class PageIdMembership:
         value = hashlib.sha256(page_id.to_bytes(8, 'big') + title).digest()
         self._ordinary_titles ^= int.from_bytes(value, 'big')
 
-    def add(self, page_id, ns, title, target=None, *, revision, content_model, has_source=True, revision_size=None):
+    def add(self, page_id, ns, title, target=None, *, revision, content_model, timestamp, has_source=True, revision_size=None):
         if not page_id:
             raise ValueError('Invalid zero page ID in producer index')
         band = page_id >> 10
@@ -141,7 +153,14 @@ class PageIdMembership:
             raise ValueError(f'Duplicate producer page ID {page_id}')
         # In source order this is usually an append; a disordered row shifts
         # at most one band. The stable mask gives exact ranks in either pass.
-        part.revisions.insert((part.ids & (bit - 1)).bit_count(), revision)
+        rank = (part.ids & (bit - 1)).bit_count()
+        part.revisions.insert(rank, revision)
+        stamp = _stamp(timestamp)
+        if stamp is None:
+            # Noncanonical literals (including legacy fixture values) do not
+            # alias canonical stamps or one another. Intern only those outliers.
+            stamp = self._other_stamps.setdefault(timestamp, 10**14 + len(self._other_stamps))
+        part.timestamps.insert(rank, stamp)
         if revision_size is not None:
             part.add_size(bit, revision_size)
             self.size_proof_rows += 1
@@ -158,7 +177,7 @@ class PageIdMembership:
     def seal(self, index_sha256):
         self.index_sha256 = index_sha256
 
-    def take(self, page_id, ns, title, target=None, *, revision=None, content_model=None, verify_size=False, revision_size=None):
+    def take(self, page_id, ns, title, target=None, *, revision=None, content_model=None, timestamp=None, verify_size=False, revision_size=None):
         """Consume this exact identity and return the row's producer has_source bit."""
         band = page_id >> 10
         part = self.bands.get(band)
@@ -168,10 +187,17 @@ class PageIdMembership:
             raise ValueError(f'XML page ID {page_id} in namespace {ns} absent or already consumed in producer index')
         if self.redirects.get(page_id) != ((title, target) if target is not None else None):
             raise ValueError(f'XML redirect differs from producer index at page ID {page_id} in namespace {ns}')
+        rank = (part.ids & (bit - 1)).bit_count()
         if revision is not None:
-            expected = part.revisions[(part.ids & (bit - 1)).bit_count()]
+            expected = part.revisions[rank]
             if revision != expected:
                 raise ValueError(f'XML revision ID differs from producer index at page ID {page_id}: {revision} != {expected}')
+        if timestamp is not None:
+            stamp = _stamp(timestamp)
+            if stamp is None:
+                stamp = self._other_stamps.get(timestamp)
+            if stamp != part.timestamps[rank]:
+                raise ValueError(f'XML revision timestamp differs from producer index at page ID {page_id}')
         if verify_size and part.size_ids & bit:
             expected = part.sizes[(part.size_ids & (bit - 1)).bit_count()]
             if revision_size != expected:
@@ -181,6 +207,8 @@ class PageIdMembership:
             if not part.models.get(content_model, 0) & bit:
                 raise ValueError(f'XML content model differs from producer index at page ID {page_id}: {content_model!r}')
             self.matched_models += 1
+        if timestamp is not None:
+            self.matched_timestamps += 1
         if revision is not None:
             self.matched_revisions += 1
         if target is None:
@@ -281,8 +309,8 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                 index_uint(fields.pop(0), 32, ordinal)
             _, _, page_id, revision, ns = page_fields(fields, ordinal, None if streamed else dump_size)
             if page_ids is not None:
-                page_ids.add(page_id, ns, fields[2], fields[3] or None, revision=revision, content_model=fields[8], has_source=fields[10] == b'1',
-                             revision_size=int(fields[13]) if len(fields) == 14 else None)
+                page_ids.add(page_id, ns, fields[2], fields[3] or None, revision=revision, content_model=fields[8],
+                             timestamp=fields[6], has_source=fields[10] == b'1', revision_size=int(fields[13]) if len(fields) == 14 else None)
             else:
                 mark_page_id(seen_bands, page_id >> 10, page_id)
             if remaining and fields[10] == b'1':
