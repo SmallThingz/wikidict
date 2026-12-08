@@ -30,8 +30,9 @@ from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 
 from template_source_audit import TemplateInputs
+from module_source_audit import match_indexed_module, read_module_inventory, verify_module_extent
 from page_index_audit import check_raw_extent, mark_page_id, page_fields
-from raw_export_extents import EXPORT, ExtentOwners, decode_extent, read_extent_chunks
+from raw_export_extents import EXPORT, ExtentOwners, decode_extent
 
 DEFAULT_TITLES = ['cat', 'water', 'run', 'école', 'كتاب', '日本', '兇', 'აღმოაჩენს']
 # name, source, independent of live templates/modules, intentional error
@@ -100,68 +101,6 @@ def row(fields, ordinal, index_offset, title, offset, length, page_id, revision,
     if len(fields) == 14:
         page['revision_size'] = int(fields[13])
     return page
-
-
-def read_module_inventory(path):
-    """Keep page identities and available producer byte proofs for the index join."""
-    digest = hashlib.sha256()
-    pending = {}
-    with path.open('rb') as manifest:
-        for line_number, line in enumerate(manifest, 1):
-            digest.update(line)
-            record = json.loads(line)
-            if not isinstance(record, dict):
-                raise ValueError(f'Invalid module manifest row {line_number}')
-            page, revision, title = (record.get(k) for k in ('page_id','revision_id','title'))
-            if (type(page) is not int or not 0 <= page < 1 << 64 or
-                    type(revision) is not int or not 0 <= revision < 1 << 64 or
-                    not isinstance(title, str) or not title or record.get('model') != 'Scribunto' or
-                    record.get('path') != f'modules/{page}.lua' or page in pending):
-                raise ValueError(f'Invalid or duplicate module identity in manifest row {line_number}')
-            proof = None
-            if 'bytes' in record or 'sha256' in record:
-                size, checksum = record.get('bytes'), record.get('sha256')
-                if (type(size) is not int or not 0 <= size < 1 << 64 or
-                        not isinstance(checksum, str) or not re.fullmatch('[0-9a-f]{64}', checksum)):
-                    raise ValueError(f'Invalid module source proof in manifest row {line_number}')
-                proof = (size, bytes.fromhex(checksum))
-            pending[page] = (revision, title, proof)
-    return pending, digest.hexdigest()
-
-
-def match_indexed_module(pending, page_id, revision, title):
-    item = pending.pop(page_id, None)
-    if item is None or (revision, title) != item[:2]:
-        raise ValueError(f'Module manifest does not match indexed page {page_id}, revision {revision}: {title!r}')
-    return item[2]
-
-
-def verify_module_extent(stream, page_id, offset, length, decode, proof):
-    """Hash the indexed module in place after one XML decode, not its markup or executable."""
-    expected_size, checksum = proof
-    if expected_size > length or (not decode and expected_size != length):
-        raise ValueError(f'Module source size differs at page ID {page_id}')
-    size = 0
-    digest = hashlib.sha256()
-
-    def consume(data):
-        nonlocal size
-        size += len(data)
-        if size > expected_size:
-            raise ValueError(f'Module source exceeds manifest size at page ID {page_id}')
-        digest.update(data)
-
-    stream.seek(offset)
-    label = f'module source at page ID {page_id}'
-    if decode:
-        decode_extent(stream, length, consume, label)
-    else:
-        for data in read_extent_chunks(stream, length, label):
-            if b'&' in data:
-                raise ValueError(f'Indexed decode flag disagrees with {label}')
-            consume(data)
-    if size != expected_size or digest.digest() != checksum:
-        raise ValueError(f'Module source differs from producer manifest at page ID {page_id}')
 
 
 def select_pages(index, count, seed, titles, *, digest=None, pending_modules=None, dump_size=None, module_stream=None, extent_owners=None, templates=None):

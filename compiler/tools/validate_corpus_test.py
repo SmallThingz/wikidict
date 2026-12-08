@@ -335,6 +335,59 @@ class CorpusPublicationTest(unittest.TestCase):
                         self.assertTrue((args.output/'supplemental.wikblb').is_file())
                         self.assertEqual(run_log,['builder','verifier'])
 
+    def test_selected_compiler_module_manifest_must_cover_its_own_raw_source(self):
+        # Retained Upper Sorbian module and its producer row in a controlled
+        # raw layout. Encode just the first byte as XML to check one decode.
+        data=Path(__file__).with_name('testdata')/'hsb-figure242'
+        record=next(r for r in map(json.loads,(data/'manifest.jsonl').read_bytes().splitlines()) if r['page_id']==6459)
+        source=(data/record['path']).read_bytes()
+        self.assertEqual(hashlib.sha256(source).hexdigest(),'71e384b745c21b694b91f51ea42ba7aa4c4ecc9b2d2f12094bdf92364d7dd414')
+        raw=f'&#{source[0]};'.encode()+source[1:]
+        original=next(line.split(b'\t')[1:] for line in (data/'page-index.tsv').read_bytes().splitlines()[1:]
+                      if line.split(b'\t')[5]==b'6459')
+        class ReachedWriter(Exception):pass
+        for mode in ('wrong-body','empty','extra','other-revision','legacy-proofless','changed','valid'):
+            with self.subTest(mode=mode),tempfile.TemporaryDirectory() as td:
+                root=Path(td); dump=root/'dump';manifest=root/'manifest.jsonl'
+                dump.write_bytes(raw[:-1]+bytes([raw[-1]^1]) if mode=='wrong-body' else raw)
+                row=original[:];row[0]=b'0';row[1]=str(len(raw)).encode();row[11]=b'1'
+                (root/'page-index.tsv').write_bytes(b'\t'.join(row)+b'\n')
+                claimed=dict(record); rows=[claimed]
+                if mode=='empty':rows.clear()
+                if mode=='extra':rows.append(dict(claimed,page_id=99999,path='modules/99999.lua'))
+                if mode=='other-revision':claimed['revision_id']+=1
+                if mode=='legacy-proofless':del claimed['sha256'],claimed['bytes']
+                manifest.write_text(''.join(json.dumps(r)+'\n' for r in rows))
+                args=argparse.Namespace(builder='writer',verifier='verifier',dump=dump,expander_root=root,
+                                        output=root/'edition',report=root/'report',workers=1)
+                def at_writer(*_,**options):
+                    if mode!='changed':raise ReachedWriter()
+                    options['stdout'].write('pages=1 main_pages=0\n')
+                    manifest.unlink()
+                with patch('validate_corpus.subprocess.run',side_effect=at_writer) as writer:
+                    if mode in ('valid','legacy-proofless'):
+                        with self.assertRaises(ReachedWriter):validate(args)
+                        actual=json.loads((args.report/'status.json').read_bytes())['selected_module_manifest']
+                        self.assertEqual(actual,dict(matched_rows=1,declared_digests=int(mode=='valid'),
+                            raw_dump_digests_checked=int(mode=='valid'),sha256=hashlib.sha256(manifest.read_bytes()).hexdigest()))
+                    else:
+                        with self.assertRaisesRegex(ValueError,'(?i)module'):validate(args)
+                    self.assertEqual(writer.call_count,int(mode in ('valid','legacy-proofless','changed')))
+                    self.assertFalse(args.output.exists())
+
+    def test_compressed_template_and_module_inputs_join_one_upper_sorbian_census(self):
+        from module_source_audit import read_module_inventory
+        from page_index_audit import selected_index_census
+        from template_source_audit import TemplateInputs
+        root=Path(__file__).with_name('testdata')/'hsb-figure242'
+        pending,sha=read_module_inventory(root/'manifest.jsonl')
+        self.assertEqual(sha,'6a965cb71cfeb643488f4e35af830d689160848cb0e0659cc2542a77ce5c8cba')
+        with TemplateInputs(root).open() as templates:
+            seen=selected_index_census(root/'page-index.tsv',templates=templates,modules=pending)
+        self.assertEqual(seen['input_pages'],7016)
+        self.assertEqual(seen['template_source']['rows'],760)
+        self.assertEqual(seen['module_source'],dict(matched_rows=1212,declared_digests=1212,raw_dump_digests_checked=0))
+
     def test_truncated_page_selection_does_not_override_the_selected_stream_completion(self):
         # All rows, offsets and the final empty footer are legal. The
         # extractor's own page total can still contradict the shorter index.
