@@ -289,7 +289,11 @@ export async function verifySourceSense(page, entry, witness) {
   assert.ok(typeof witness.code==='string','Invalid source sense code');
   assert.ok(entry.kind==='language' && entry.language===witness.heading && entry.language_code===witness.code,
     'Source sense belongs to a different language member');
-  const seen=await page.evaluate(({section,text})=>Product.observeSourceSense(document.querySelector('main'),section,text),witness);
+  const {hasTitle,seen}=await page.evaluate(({title,display_title,section,text})=>{
+    const main=document.querySelector('main');
+    return {hasTitle:Product.hasRenderedHeading(main,{title,display_title},true),seen:Product.observeSourceSense(main,section,text)};
+  },{title:entry.title,display_title:entry.display_title,section:witness.section,text:witness.text});
+  assert.ok(hasTitle,'Rendered source sense title differs or cannot be verified');
   assert.equal(seen.owner,witness.heading,'Rendered source sense language differs');
   assert.ok(seen.sectionFound && seen.matches===1,'Expected one visible source definition in '+witness.section);
   return seen;

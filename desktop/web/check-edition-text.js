@@ -34,12 +34,12 @@ function literalRunText(spans, fields) {
   return result.trim() || null; // whitespace-only edge runs can be compacted
 }
 
-export function hasRenderedHeading(main, entry) {
+export function hasRenderedHeading(main, entry, requireSpelling = false) {
   const h = main.querySelector('h1');
   if (!h?.getBoundingClientRect().height || !h.checkVisibility({checkOpacity:true})) return false;
   const authored = !!entry.display_title?.length;
   const expected = authored ? literalRunText(entry.display_title, titleTextFields) : entry.title;
-  if (!expected?.trim()) return true;
+  if (!expected?.trim()) return !requireSpelling;
   const walker = main.ownerDocument.createTreeWalker(h, NodeFilter.SHOW_TEXT);
   const range = main.ownerDocument.createRange();
   let text = '', node;
