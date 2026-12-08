@@ -1859,7 +1859,7 @@ test('Malagasy lunsj audit identifies localized module errors alongside English 
   assert.equal(found.examples.filter(text=>text===localized).length,2);
 });
 
-test('Serbian 日 renders the empty Japanese pitch edge between the kana and its two separate actions', async t => {
+async function openSerbianJapaneseDay() {
   const root = fileURLToPath(new URL('../../android/app/src/androidTest/assets/sr-empty/',import.meta.url));
   const name = 'original-ja.wikblb.xz';
   const {index,source} = await openPublicationIndex(root,name,{size:9988,
@@ -1867,12 +1867,16 @@ test('Serbian 日 renders the empty Japanese pitch edge between the kana and its
   const member = {source,...index,id:name,name};
   const hits = search(collections([member]),'日');
   assert.deepEqual(hits.map(h=>[h.title,h.language]),[['日','Јапански']]);
-  const entry = await readEntry([member],hits[0],async (owner,row)=>{
+  return readEntry([member],hits[0],async (owner,row)=>{
     assert.deepEqual([row.offset,row.length],[36,275945]);
     const bytes = await owner.source.read(row.offset,row.length);
     assert.equal(createHash('sha256').update(bytes).digest('hex'),'b0523e821b9a6fb1410fc5f1971b288ef98e4d03738abbab62dd12a07f0cd721');
     return bytes;
   });
+}
+
+test('Serbian 日 renders the empty Japanese pitch edge between the kana and its two separate actions', async t => {
+  const entry=await openSerbianJapaneseDay();
   const expansion = await readFile(new URL('../../compiler/src/encoder/testdata/sr-ji-affix210/page.expanded.wikitext',import.meta.url));
   assert.equal(createHash('sha256').update(expansion).digest('hex'),'c042ac0556b81424befbc42f554eee90b2b549dfc59db9bf4116563b0a83bea0');
   assert.match(expansion.toString(),/ひ<span style="border-top:1px solid"><\/span><\/span> <span class="Latn"><samp>\[hì\]<\/samp><\/span> \(\[\[平板型\|Heiban\]\] – \[0\]\)<ref name="DJR">/u);
@@ -4873,4 +4877,42 @@ test('Greek sigma variants find original record keys without changing the opened
     }
   }
   assert.deepEqual(search(views,'γενοσ'),[],'preserve the source accent');
+});
+
+test('all seven Japanese affix senses in Serbian 日 retain their particular source origin',async t=>{
+  const {verifySourceSense}=await import('./check-edition-record-owners.mjs'), page=await readerPage(t);
+  const data=new URL('../../compiler/src/encoder/testdata/sr-ji-affix210/',import.meta.url);
+  const pinned=async(name,sha)=>{
+    const bytes=await readFile(new URL(name,data));assert.equal(createHash('sha256').update(bytes).digest('hex'),sha);
+    return bytes.toString();
+  };
+  const japanese=(await pinned('page.raw.wikitext','1634115535e388cc353290f2e56f638a0cb38d2910485b11f54d4fd459e62c61')).split('{{-ja-}}')[1].split(/^----$/m)[0];
+  const expected=[
+    [['[[sun]]','sun'],['[[daytime]], [[daylight]]','daytime, daylight'],['[[day]]','day'],
+      ['{{short for|ja|日本|tr=Nihon, Nippon|dot=:|sort=にち}} [[Japan]], [[Japanese]], [[Nippo-]]','Short for 日本 (Nihon, Nippon): Japan, Japanese, Nippo-'],
+      ['{{short for|ja|日向国|tr=Hyūga-no-kuni|dot=:}} [[w:Hyūga Province|Hyūga Province]]','Short for 日向国 (Hyūga-no-kuni): Hyūga Province']],
+    [['[[sun]]','sun'],['[[day]]','day']],
+  ];
+  const saved=JSON.parse(await pinned('reader.json','edc6a9c827c0e53c3bb27a749dd9571609a1e5ffeba34687704776cf426e09be')).entries[0];
+  for(const [i,senses] of expected.entries()){
+    const raw=japanese.split('===Etymology '+(i+1)+'===')[1].split(/^===[^=\n]+===$/m)[0].split('====Affix====')[1].split(/^=====/m)[0];
+    assert.deepEqual(raw.split('\n').filter(s=>s.startsWith('# ')),senses.map(([w])=>'# '+w));
+  }
+  for(const entry of [saved,await openSerbianJapaneseDay()]){
+    await page.evaluate(async entry=>{
+      const {renderEntry}=await import('/renderer.js');window.Product=await import('/check-edition-text.js');
+      const main=document.querySelector('main');main.replaceChildren(renderEntry(entry,()=>{}));Product.expandArticleForInspection(main);
+    },entry);
+    for(const [i,senses] of expected.entries())for(const [,text] of senses){
+      const witness={heading:'Јапански',code:'ja',section:i===0?'Affix':'Affix_2',text,etymology:'Etymology_'+(i+1)+'_2'};
+      // Both retained outputs paint the gloss, including "sun" and "day" twice. The older
+      // JSON lacks both lexical owners; matching pixels or page titles cannot replace them.
+      const checked=verifySourceSense(page,entry,witness);
+      if(entry===saved)await assert.rejects(checked,/Missing or ambiguous source sense owner/);
+      else{
+        assert.equal((await checked).etymology,witness.etymology);
+        await assert.rejects(verifySourceSense(page,entry,{...witness,etymology:'Etymology_'+(2-i)+'_2'}),/Recorded source sense etymology differs/);
+      }
+    }
+  }
 });
