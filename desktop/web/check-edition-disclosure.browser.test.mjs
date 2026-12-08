@@ -3729,3 +3729,61 @@ test('Slovak case labels stay with their Czech inflections at both Reader widths
     assert.equal(result.readerReviewPending,review);
   }
 });
+
+test('a history write failure cannot hide why the open dictionary entry was refused',async t=>{
+  const cases=[];
+  for(const [path,pin,reason] of [
+    ['../../compiler/src/encoder/testdata/sr-fuhe-senses/reader.json','4379aa83d54f857cdd571419dd38d698296476921b584c91c3779882b43697e6','Invalid compiled rich content'],
+    ['../tests/fixtures/zh-408-noun-radius-reader.json','ea58bf806097d1fa8b6774cfcf3b5e6d8021ecac6ef2a3250adc5f3a3b6fafe7','Invalid compiled inline box group'],
+  ]){
+    const bytes=await readFile(new URL(path,import.meta.url));
+    assert.equal(createHash('sha256').update(bytes).digest('hex'),pin);
+    const [entry]=JSON.parse(bytes).entries;
+    cases.push({entry,reason,hit:{title:entry.title,language:entry.language,kind:entry.kind,dictionary:pin,context:pin}});
+  }
+  const page=await readerPage(t),reads=[],writes=[];
+  const failure='History was not saved: storage unavailable';
+  // Only the storage port is controlled. Keep both retained Reader payloads
+  // unchanged; let the real app and renderer decide whether they are usable.
+  await page.exposeFunction('retainedReader',({type,args})=>{
+    if(type==='state')return {settings:{historyLimit:10}};
+    if(type==='list')return cases.map(({hit})=>({id:hit.dictionary,kind:'language',name:hit.language,count:1}));
+    if(type==='search')return {hits:cases.map(c=>c.hit),hasDictionaries:true};
+    if(type==='read'){
+      reads.push(args.dictionary);
+      return cases.find(c=>c.hit.dictionary===args.dictionary).entry;
+    }
+    assert.equal(type,'saveState');writes.push(args.history[0].dictionary);throw Error(failure);
+  });
+  await page.addInitScript(()=>{window.Worker=class{
+    async postMessage({id,type,args}){
+      try{this.onmessage({data:{id,value:await window.retainedReader({type,args})}});}
+      catch(error){this.onmessage({data:{id,error:error.message}});}
+    }
+  };});
+  await page.route('https://reader.test/app',async route=>route.fulfill({contentType:'text/html',
+    body:await readFile(new URL('./index.html',import.meta.url))}));
+  await page.goto('https://reader.test/app');
+  const article=page.getByRole('article',{name:'Dictionary entry'}),edit=page.getByRole('searchbox');
+  const session=await page.context().newCDPSession(page);
+  for(const {entry,hit,reason} of cases){
+    await page.getByRole('button',{name:'Open '+hit.title,exact:true}).press('Enter');
+    await article.getByRole('heading',{level:1,name:entry.title,exact:true}).waitFor();
+    assert.equal(await article.locator('.entry-language').textContent(),entry.language);
+    assert.equal(await page.locator('#status.error').innerText(),failure);
+    assert.ok((await article.innerText()).includes(reason),'missing persistent render refusal: '+reason);
+    assert.equal(await article.locator('[aria-live],[role="alert"],[role="status"],.block,table').count(),0);
+    const leave=article.getByRole('button',{name:'Find a word',exact:true});
+    const {nodes}=await session.send('Accessibility.getFullAXTree');
+    const exposed=nodes.filter(n=>!n.ignored);
+    assert.ok(exposed.some(n=>n.role.value==='StaticText'&&n.name.value.includes(reason)));
+    assert.ok(exposed.some(n=>n.role.value==='StaticText'&&n.name.value===failure));
+    assert.ok(await article.evaluate(a=>a===document.activeElement));
+    await page.keyboard.press('Tab');assert.ok(await leave.evaluate(b=>b===document.activeElement));
+    await page.keyboard.press('Enter');await edit.waitFor();
+    assert.ok(await edit.evaluate(e=>document.activeElement===e));
+    assert.equal(await article.getByText(reason,{exact:false}).count(),0);
+  }
+  assert.deepEqual(reads,cases.map(c=>c.hit.dictionary));
+  assert.deepEqual(writes,reads); // One attempted save per open; no retry on recovery.
+});
