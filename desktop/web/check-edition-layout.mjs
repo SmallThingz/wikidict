@@ -98,6 +98,12 @@ const selected = editions.map(id => {
   return row;
 });
 const scans = new Map();
+const memberStamps = new Map(selected.map(([edition]) => [edition,new Map()]));
+function finishPublication(edition) {
+  const [,status,relative,sha] = selections.get(edition);
+  return verifyPublicationEvidence(path.resolve(repo,relative), edition, status, sha,
+    selectedSourceHash(edition), {memberStamps:memberStamps.get(edition)});
+}
 for (const [edition, status, relative, sha] of selected) {
   const root = path.resolve(repo, relative);
   const sourceHash = selectedSourceHash(edition);
@@ -116,6 +122,7 @@ async function bindReview(edition, sha, names) {
     if (!scans.has(edition)) await verifyPublicationMetadata(root, edition, row[1], sha, selectedSourceHash(edition));
     const members = new Map(publicationMembers(await readPublicationManifest(root), edition, row[1], sha));
     reviewPublications.set(edition, {root, members, sha});
+    if (!memberStamps.has(edition)) memberStamps.set(edition,new Map());
   }
   const publication = reviewPublications.get(edition);
   for (const name of names) assert.ok(publication.members.has(name), `Review member missing from ${edition}: ${name}`);
@@ -178,7 +185,7 @@ if (resume) {
   }
   for (const [edition, names] of reviewed) {
     const {root, members} = reviewPublications.get(edition);
-    for (const name of names) await verifiedPublicationBlob(root, name, members.get(name));
+    for (const name of names) await verifiedPublicationBlob(root, name, members.get(name), memberStamps.get(edition));
   }
   saved=state;
 }
@@ -237,7 +244,7 @@ if (saved) {
     const names = creditedNames.get(edition) ?? new Set();
     assert.equal(row.completedMembers + row.indexFailures, nextMember, 'Committed member count differs');
     assert.equal(names.size, row.completedMembers + (activeMember ? 1 : 0), 'Committed progress count differs');
-    await verifyCreditedMembers(root, members, names, nextMember, activeMember);
+    await verifyCreditedMembers(root, members, names, nextMember, activeMember, memberStamps.get(edition));
     creditedNames.delete(edition);
   }
   assert.equal(creditedNames.size, 0, 'Progress names an uncommitted edition');
@@ -511,7 +518,7 @@ try {
     for (const group of scrollCases) {
       const {root, members} = reviewPublications.get(group.edition);
       for (const [member,items] of Object.entries(group.members)) {
-        const {source, index} = await openPublicationIndex(root, member, members.get(member));
+        const {source, index} = await openPublicationIndex(root, member, members.get(member), memberStamps.get(group.edition));
         for (const j of items) {
           const row=index.rows[j.ordinal]; assert.equal(row.title,j.title); assert.equal(row.offset,j.offset); assert.equal(row.length,j.length);
           const payload=await source.read(row.offset,row.length);
@@ -603,7 +610,7 @@ try {
   if (figureWitness && !witnessDigest) {
     const w = figureWitness;
     const {root, members} = reviewPublications.get(w.edition);
-    const {source, index} = await openPublicationIndex(root, w.member, members.get(w.member));
+    const {source, index} = await openPublicationIndex(root, w.member, members.get(w.member), memberStamps.get(w.edition));
     const row = index.rows.find(r=>r.title===w.title); assert(row && index.metadata.kind==='language');
     const entry = decode(await source.read(row.offset,row.length),{...index.metadata,title:row.title});
     entry.source_edition=w.edition; entry.source_title=row.title;
@@ -659,7 +666,7 @@ try {
       let source, index;
       const memberStarted=performance.now();
       try {
-        ({source, index} = await openPublicationIndex(root, member, authority));
+        ({source, index} = await openPublicationIndex(root, member, authority, memberStamps.get(edition)));
       } catch(e) {
         if (active) throw e; // Never replace credited rows with a new index-failure result.
         ++stat.indexFailures; await issue({member}, {archiveOrIndex: String(e.message||e)});
@@ -808,7 +815,7 @@ try {
       }
     }
     if (process.exitCode === 75) break;
-    Object.assign(stat, await verifyPublicationEvidence(root, edition, selectedStatus, completeHash, sourceHash));
+    Object.assign(stat, await finishPublication(edition));
     if (sourceHash !== undefined) stat.sourceInventorySha256 = sourceHash;
     Object.assign(stat, editionCoverage(stat, scan, members));
     if (reviewed) {
@@ -845,6 +852,11 @@ try {
     await commit(editionIndex+1,0,null,null);
     console.log(JSON.stringify({edition,indexed:stat.indexed,views:stat.views,issues:stat.issues,elapsedSeconds:stat.elapsedSeconds}));
   }
-  if (process.exitCode !== 75) await writeFile(path.join(out,'run.json'),JSON.stringify({editions,widths,inventorySha256:digest(inventoryBytes),readerTableSha256:digest(readerTable),productBundleSha256:digest(js),cssSha256:digest(css),fontSha256:digest(font),browser:browser.version(),issues:issueCount,incompleteEditions})+'\n');
+  if (process.exitCode !== 75) {
+    // Earlier editions (including fully resumed ones) and separate review
+    // witnesses may have changed while later editions were being rendered.
+    for (const edition of memberStamps.keys()) await finishPublication(edition);
+    await writeFile(path.join(out,'run.json'),JSON.stringify({editions,widths,inventorySha256:digest(inventoryBytes),readerTableSha256:digest(readerTable),productBundleSha256:digest(js),cssSha256:digest(css),fontSha256:digest(font),browser:browser.version(),issues:issueCount,incompleteEditions})+'\n');
+  }
   if (process.exitCode !== 75 && incompleteEditions) process.exitCode = 2;
 } finally {await browser.close(); await summary.close(); await failures.close(); await progress.close(); await directory.close();}

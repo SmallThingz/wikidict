@@ -156,10 +156,29 @@ async function memberFilename(root, name) {
   return filename;
 }
 
-// Hash the same file-backed Blob that the index and range reader will use.
-export async function verifiedPublicationBlob(root, name, expected) {
+// File stamps are local to one invocation. A checkpoint is never a source
+// of these identities: its credited members must first pass their SHA checks.
+async function memberStamp(filename) {
+  const st = await lstat(filename, {bigint:true});
+  assert.ok(st.isFile(), `Expected regular publication file: ${filename}`);
+  return [st.dev,st.ino,st.size,st.mtimeNs,st.ctimeNs].join(':');
+}
+
+async function observeMember(root, name, stamps, read) {
   const filename = await memberFilename(root, name);
-  assert.ok((await lstat(filename)).isFile(), `Expected regular publication file: ${name}`);
+  const before = await memberStamp(filename);
+  if (stamps?.has(name)) assert.equal(stamps.get(name), before, `Credited publication member changed: ${name}`);
+  const result = await read(filename);
+  if (stamps) {
+    // Resolve the named path again, not just the file that was already open.
+    assert.equal(await memberStamp(await memberFilename(root, name)), before, `Credited publication member changed: ${name}`);
+    stamps.set(name, before);
+  }
+  return result;
+}
+
+// Hash the same file-backed Blob that the index and range reader will use.
+async function verifiedBlob(filename, name, expected) {
   const blob = await openAsBlob(filename);
   assert.equal(blob.size, expected?.size, `Publication member size differs: ${name}`);
   const hash = createHash('sha256');
@@ -168,16 +187,22 @@ export async function verifiedPublicationBlob(root, name, expected) {
   return blob;
 }
 
-export async function openPublicationIndex(root, name, expected) {
-  const source = await openSource(await verifiedPublicationBlob(root, name, expected));
-  const index = await buildIndex(source);
-  const logical = name.replace(/\.xz$/, '');
-  if (logical.startsWith('languages/') || fixedMember.test(logical)) {
-    const prefix = index.metadata.kind === 'language' ? 'languages/' : '';
-    assert.equal(logical, prefix + publicationMemberStem(index.metadata) + '.wikblb',
-      `Publication member does not match its compiled header: ${name}`);
-  }
-  return {source, index};
+export async function verifiedPublicationBlob(root, name, expected, stamps) {
+  return observeMember(root, name, stamps, filename => verifiedBlob(filename, name, expected));
+}
+
+export async function openPublicationIndex(root, name, expected, stamps) {
+  return observeMember(root, name, stamps, async filename => {
+    const source = await openSource(await verifiedBlob(filename, name, expected));
+    const index = await buildIndex(source);
+    const logical = name.replace(/\.xz$/, '');
+    if (logical.startsWith('languages/') || fixedMember.test(logical)) {
+      const prefix = index.metadata.kind === 'language' ? 'languages/' : '';
+      assert.equal(logical, prefix + publicationMemberStem(index.metadata) + '.wikblb',
+        `Publication member does not match its compiled header: ${name}`);
+    }
+    return {source, index};
+  });
 }
 
 // Older layout selections may inventory only blobs. Authenticate each declared
@@ -187,7 +212,9 @@ export async function verifyPublicationMetadata(root, edition, status, sha, sour
   return evidence.verifiedMetadata;
 }
 
-export async function verifyPublicationEvidence(root, edition, status, sha, sourceHash, includePageCounts = false) {
+export async function verifyPublicationEvidence(root, edition, status, sha, sourceHash, options = {}) {
+  // Preserve callers requesting the source-page counts with the original boolean.
+  const {includePageCounts, memberStamps} = typeof options === 'boolean' ? {includePageCounts:options} : options;
   await requireAbsent(path.join(root, '.incomplete'), 'Unfinished publication');
   const bytes = await readPublicationManifest(root);
   const {manifest, files, members, sourceReview} = publicationInventory(bytes, edition, status, sha, sourceHash);
@@ -278,6 +305,10 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
         if (error.code !== 'ENOENT') throw error; // Missing payloads are reported by the member scan.
       }
     }
+  }
+  if (memberStamps) for (const [name, stamp] of memberStamps) {
+    assert.ok(Object.hasOwn(files, name), `Credited member outside selected generation: ${name}`);
+    assert.equal(await memberStamp(await memberFilename(root, name)), stamp, `Credited publication member changed: ${name}`);
   }
   await requireAbsent(path.join(root, '.incomplete'), 'Unfinished publication');
   if (sourceReview && claimsPageCount)
@@ -416,7 +447,7 @@ async function verifyPublishedFile(filename, expected, diagnostic, retainLimit =
   }
 }
 
-export async function verifyCreditedMembers(root, members, names, nextMember, activeMember) {
+export async function verifyCreditedMembers(root, members, names, nextMember, activeMember, stamps) {
   assert.ok(Number.isSafeInteger(nextMember) && nextMember >= 0 && nextMember <= members.length,
     'Invalid resume member position');
   if (activeMember) {
@@ -428,7 +459,7 @@ export async function verifyCreditedMembers(root, members, names, nextMember, ac
   for (let i = 0; i < end; ++i) {
     const [name, expected] = members[i];
     if (!names.has(name)) continue; // An index failure produced no row credit.
-    await verifyPublishedFile(await memberFilename(root, name), expected, 'Credited publication member differs');
+    await observeMember(root, name, stamps, filename => verifyPublishedFile(filename, expected, 'Credited publication member differs'));
     ++verified;
   }
   assert.equal(verified, names.size, 'Progress names a member outside the committed inventory prefix');
