@@ -4946,12 +4946,16 @@ test('all seven Japanese affix senses in Serbian 日 retain their particular sou
   }
 });
 
-test('the Hungarian Reader keeps the addressed heading on screen, not the middle of its definition list',async t=>{
+async function hungarianExteriorEntry() {
   const dir=fileURLToPath(new URL('../../android/app/src/androidTest/assets/hu-klavulansav/',import.meta.url));
   const name='article-exterior.wikblb.xz', {source,index}=await openPublicationIndex(dir,name,{size:6664,
     sha256:'9430388199d6cc1c9ea8a48fba5123aaf5021fc1a3c4482416357b6aa87ac67c'});
   const m={source,...index,id:name,name},title='klavulánsav';
-  const entry=await readEntry([m],exact(collections([m]),{title,context:name}),(owner,row)=>owner.source.read(row.offset,row.length));
+  return readEntry([m],exact(collections([m]),{title,context:name}),(owner,row)=>owner.source.read(row.offset,row.length));
+}
+
+test('the Hungarian Reader keeps the addressed heading on screen, not the middle of its definition list',async t=>{
+  const entry=await hungarianExteriorEntry();
   const section=entry.sections.find(s=>s.title==='Alkalmazási területek');
   assert.equal(section.anchor,'Alkalmazási_területek');
   const page=await readerPage(t);
@@ -4971,5 +4975,40 @@ test('the Hungarian Reader keeps the addressed heading on screen, not the middle
     assert.ok(result.closed && result.found && result.opened && result.focused,JSON.stringify(result));
     if(width===360)assert.ok(result.sectionHeight>result.viewport);
     assert.ok(result.top>=-1 && result.bottom<=result.viewport+1,JSON.stringify({width,...result}));
+  }
+});
+
+test('Hungarian source fragment review distinguishes all nine explicit IDs from generated headings',async t=>{
+  const entry=await hungarianExteriorEntry();
+  const {verifySourceHeadingFragment}=await import('./check-edition-record-owners.mjs');
+  const source=new URL('../../compiler/tools/testdata/hu-klavulansav158/',import.meta.url);
+  const pairs=[];
+  for(const [name,sha] of [
+    ['raw.wikitext','ea973f4c09b17622b52bdccd838a2c782f8a9fea9286b1d33b05766e717cc0bd'],
+    ['expanded.wikitext','50a9f702730d1c36a72a4736383c782c55dd2cfd71a953b28055cdeaa800a824']]){
+    const bytes=await readFile(new URL(name,source));
+    assert.equal(createHash('sha256').update(bytes).digest('hex'),sha);
+    pairs.push([...bytes.toString().matchAll(/^<span id="([^"]+)"><\/span>\n=== (.+) ===$/gmu)].map(m=>[m[1],m[2]]));
+  }
+  assert.equal(pairs[0].length,9);
+  assert.deepEqual(pairs[1],pairs[0]);
+  const page=await readerPage(t);
+  await page.evaluate(async entry=>{
+    window.Product=Object.assign({},await import('/renderer.js'),await import('/check-edition-text.js'));
+    document.querySelector('main').replaceChildren(Product.renderEntry(entry,()=>{},{}));
+    await document.fonts.ready;
+  },entry);
+  for(const width of [360,900]){
+    await page.setViewportSize({width,height:500});
+    for(const [fragment,label] of pairs[0]){
+      const section=label.replaceAll(' ','_'), w={heading:'Unclassified',code:'',section,label,fragment};
+      // On the retained Writer member the generated section destination works,
+      // but it is not the independent, hyphenated/lowercase authored address.
+      const ok=await verifySourceHeadingFragment(page,entry,{...w,fragment:section});
+      assert.ok(ok.reached && ok.focused && ok.visible);
+      await assert.rejects(verifySourceHeadingFragment(page,entry,w),/Missing or ambiguous source fragment/);
+    }
+    const w={heading:'Unclassified',code:'',section:'Rezisztencia',label:'Rezisztencia',fragment:'Összegzés'};
+    await assert.rejects(verifySourceHeadingFragment(page,entry,w),/did not focus the visible heading/);
   }
 });
