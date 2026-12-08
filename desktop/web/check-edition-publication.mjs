@@ -424,7 +424,50 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
   assert.equal(row.count, String(report.records), 'Reader count differs from scan');
   if (Object.hasOwn(report, 'namespace_coverage_totals'))
     assert.deepEqual(report.namespace_coverage_totals, namespaceTotals, 'Native namespace totals differ from publication');
-  return {nativeComparison: 'matched', nativeScanStatus: report.status, nativeDistinctDestinations: report.records};
+  const scan = {nativeComparison:'matched', nativeScanStatus:report.status, nativeDistinctDestinations:report.records};
+  if (Object.hasOwn(report,'search_keys_sha256')) {
+    assert.ok(validDigest(report.search_keys_sha256),'Invalid native search key fingerprint');
+    scan.nativeSearchKeysSha256 = report.search_keys_sha256;
+  }
+  return scan;
+}
+
+const emptyKeys = Buffer.alloc(32);
+const extendKeys = (previous,title) => createHash('sha256').update(previous).update(title,'utf8').digest();
+
+// Mirror the native auditor's two ordered sequences per Reader view. A
+// checkpoint stores only finished member digests, never the list of titles.
+export function recordIndexSearchKeys(inventory, index) {
+  const {kind,language} = index.metadata;
+  if (kind === 'alias') {
+    const groups = new Map();
+    for (const row of index.rows)
+      groups.set(row.source_kind,extendKeys(groups.get(row.source_kind) ?? emptyKeys,row.title));
+    for (const [sourceKind,hash] of groups) inventory.redirects[sourceKind] = hash.toString('hex');
+  } else {
+    let hash = emptyKeys;
+    for (const row of index.rows) hash = extendKeys(hash,row.title);
+    inventory.ordinary.push([kind,language ?? '',hash.toString('hex')]);
+  }
+}
+
+function compareSearchKeys(inventory, nativeDigest) {
+  if (nativeDigest === undefined) return {nativeSearchKeyComparison:'unreported'};
+  const views = [...inventory.ordinary], kinds = new Set(views.map(([kind])=>kind));
+  for (const kind of Object.keys(inventory.redirects)) {
+    if (kinds.has(kind)) continue;
+    if (kind !== 'language') return {nativeSearchKeyComparison:'unselectable-redirect-kind',nativeUnselectableKind:kind};
+    // A header-only language catalog selects the neutral main redirect store.
+    views.push([kind,'',emptyKeys.toString('hex')]);
+  }
+  const descriptors = views.map(([kind,heading,ordinary]) => Buffer.concat([
+    Buffer.from(kind+'\0'+heading+'\0'), Buffer.from(ordinary,'hex'),
+    inventory.redirects[kind] ? Buffer.from(inventory.redirects[kind],'hex') : emptyKeys
+  ]));
+  const digest = createHash('sha256');
+  for (const descriptor of descriptors.sort(Buffer.compare)) digest.update(descriptor);
+  const webSearchKeysSha256 = digest.digest('hex');
+  return {webSearchKeysSha256,nativeSearchKeyComparison:webSearchKeysSha256 === nativeDigest ? 'matched' : 'different'};
 }
 
 export function countAliasSource(counts, namespace, kind, amount = 1) {
@@ -501,6 +544,7 @@ export function editionCoverage(stat, scan, members) {
         }
       }
       coverage.storedRecordsMinusNativeDestinations = stat.indexed - scan.nativeDistinctDestinations;
+      Object.assign(coverage,compareSearchKeys(stat.searchKeyIndexes, scan.nativeSearchKeysSha256));
     }
   }
   return coverage;

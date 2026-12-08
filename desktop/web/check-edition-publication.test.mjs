@@ -12,7 +12,7 @@ import {promisify} from 'node:util';
 import {dictionaryBlob, presentation} from './alias-fixtures.mjs';
 import {RawSource, buildIndex, decodeAlias} from './blob.js';
 import {collections, exact, publicationGroup, readEntry, search} from './library.js';
-import {openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, editionCoverage} from './check-edition-publication.mjs';
+import {openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, editionCoverage} from './check-edition-publication.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const edition = 'testwiktionary';
@@ -422,6 +422,74 @@ test('only a complete Web index can compare stored rows with distinct native des
     decoded:0, views:[0,0]}, {nativeComparison:'no-reader-row'}, []);
   assert.equal(empty.emptyCatalog, true);
   assert.equal(empty.fullLayoutAtBothWidths, false);
+});
+
+test('native search keys join retained indexes by collection, heading and ordinary or redirect role', async t => {
+  const root = fileURLToPath(new URL('../tests/fixtures/', import.meta.url));
+  const dir = await mkdtemp(path.join(tmpdir(),'edition-search-keys-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const fingerprint = '86116424f1c0374ede0964b0ea891c65f4ba714db7354323c26791e74aae1d74';
+  // Controlled selection for the original compiled English, supplemental and
+  // alias fixtures. The native auditor exercises the same keys via its CLI boundary.
+  const selected = sha('fixture selection');
+  async function native(extra) {
+    const body = JSON.stringify({status:'passed',scan_complete:true,records:184,publication_manifest_sha256:selected,...extra});
+    await writeFile(path.join(dir,'summary.json'),body);
+    return nativeScan({sha:selected,count:'184',summary:'summary.json',summarySha:sha(body)},selected,dir);
+  }
+  const scan = await native({search_keys_sha256:fingerprint});
+  assert.equal(scan.nativeSearchKeysSha256,fingerprint);
+  const inventory = [
+    ['alias-cases','aliases.wikblb',916,'6a612c395d676f87e66a3f7bfe1f71156f081cef4440607e9add1a875a9af6f6'],
+    ['','supplemental.wikblb',263,'65b85eeaa867d0f2f6a55be2350ea1d0cbc8d8cbe58a11ef192a8bbf06dc2b9c'],
+    ['','languages/'+sha('English')+'.wikblb',262092,'db3c875bf3f4415ccd2df7bf174bddbd8df188071f4e4c38df2aa28ddbb49fd4'],
+  ];
+  const members = inventory.map(([,name])=>[name]);
+  const indexes = [];
+  for (const [folder,name,size,sha256] of inventory)
+    indexes.push((await openPublicationIndex(path.join(root,folder),name,{size,sha256})).index);
+  assert.deepEqual(indexes.map(index=>index.rows.length),[6,2,182]);
+  function summary(inputs, nativeReport = scan, changes = {}) {
+    const searchKeyIndexes = {ordinary:[],redirects:{}};
+    for (const index of inputs) recordIndexSearchKeys(searchKeyIndexes,index);
+    const stat = {members:3,completedMembers:3,indexFailures:0,indexed:190,decoded:190,views:[190,190],searchKeyIndexes};
+    return editionCoverage({...stat,...changes},nativeReport,members);
+  }
+  assert.equal(summary(indexes).nativeSearchKeyComparison,'matched');
+  assert.equal(summary(indexes.toReversed()).webSearchKeysSha256,fingerprint);
+  const [aliases,supplemental,english] = indexes;
+  const replace = (index, i, title) => ({...index,rows:index.rows.with(i,{...index.rows[i],title})});
+  for (const inputs of [[aliases,supplemental,replace(english,-1,'page180\uFEFF')],
+      [replace(aliases,5,'Annexe:E\u0301cole'),supplemental,english],
+      [replace(aliases,5,'Annexe:école'),replace(supplemental,0,'Annexe:École'),english],
+      [aliases,supplemental,{...english,metadata:{...english.metadata,language:'English '}}]]) {
+    const result = summary(inputs);
+    assert.equal(result.storedRecordsMinusNativeDestinations,6);
+    assert.equal(result.nativeSearchKeyComparison,'different');
+  }
+  assert.equal(summary(indexes,await native({})).nativeSearchKeyComparison,'unreported');
+  await assert.rejects(native({search_keys_sha256:'bad'}),/Invalid native search key/);
+  assert.equal(summary(indexes,scan,{indexFailures:1,completedMembers:2}).webSearchKeysSha256,undefined);
+});
+
+test('native neutral and multilingual key comparisons use the selected redirect directory', () => {
+  const inventory = {ordinary:[],redirects:{}};
+  const members = [['aliases.wikblb']];
+  recordIndexSearchKeys(inventory,{metadata:{kind:'alias'},rows:['A','a'].map(title=>({title,source_kind:'language'}))});
+  function compare(hash) {
+    return editionCoverage({searchKeyIndexes:inventory,members:members.length,completedMembers:members.length,indexFailures:0,
+      indexed:members.length+1,decoded:0,views:[0,0]}, {nativeComparison:'matched',nativeDistinctDestinations:2,
+      nativeSearchKeysSha256:hash},members);
+  }
+  assert.equal(compare('2eec5f1400e88ca6189368acf250f8203d34d814c2a937a5385cf22b8c35a824').nativeSearchKeyComparison,'matched');
+  for (const [language,title] of [['\u{10000}','c'],['\uf900','k']]) {
+    members.push(['languages/'+sha(language)+'.wikblb']);
+    recordIndexSearchKeys(inventory,{metadata:{kind:'language',language},rows:[{title}]});
+  }
+  const hash = '5ea9bd948440c62bc91ac701ca8834b1b0b83d7faa4a1124812b154497ef12cc';
+  assert.equal(compare(hash).nativeSearchKeyComparison,'matched');
+  inventory.redirects.supplemental = inventory.redirects.language;
+  assert.equal(compare(hash).nativeSearchKeyComparison,'unselectable-redirect-kind');
 });
 
 test('a completed Web scan with an unselectable file cannot corroborate a native edition count', () => {

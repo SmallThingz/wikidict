@@ -1511,6 +1511,55 @@ class PresentationDiagnosticTests(unittest.TestCase):
 
 
 class ResumeAuditTests(unittest.TestCase):
+    def test_search_key_fingerprint_survives_resume_and_detects_equal_count_substitution(self):
+        # Keys from desktop/tests/generate_fixture.zig. The CLI responses are
+        # supplied; the Web control indexes the retained compiled members.
+        expected = '86116424f1c0374ede0964b0ea891c65f4ba714db7354323c26791e74aae1d74'
+        with Fixture() as f, ExitStack() as resources:
+            titles = ['cat', 'dog', *(f'page{i:03}' for i in range(1, 181))]
+            definitions = [f.entry(title, 'word', language='English') for title in titles]
+            redirects = {key:dict(definitions[0], redirect=dict(source_title=key, target_title='cat', followed=True))
+                         for key in ('Cats', 'History of cat', 'Loop A', 'Loop B', 'Missing')}
+            f.language('English', definitions, redirects)
+            supplement = [f.entry(key, 'word', kind='supplemental') for key in ('Annexe:école', 'Appendix:école')]
+            f.feature('supplemental', supplement)
+            f.tables['supplemental', None]['Annexe:École'] = dict(supplement[0],
+                redirect=dict(source_title='Annexe:École', target_title='Annexe:école', followed=True))
+            f.page_size = 9
+            checkpoint = audit.AuditCheckpoint(resources, f.root / 'audit.db', {'test':'search-keys'})
+            offsets = []
+            def query(cmd, *args):
+                if cmd == 'search' and '--language' in args:
+                    offset = int(args[args.index('--offset') + 1])
+                    offsets.append(offset)
+                    if offsets == [0, 9]:
+                        raise RuntimeError('interrupt after committed keys')
+                return f.query(cmd, *args)
+            with self.assertRaisesRegex(RuntimeError, 'interrupt after committed keys'):
+                audit.scan(f.root, query, checkpoint=checkpoint, checkpoint_guard=lambda:None)
+            result = audit.scan(f.root, query, checkpoint=checkpoint, checkpoint_guard=lambda:None)
+            self.assertEqual(offsets[:3], [0, 9, 9])
+            self.assertEqual(result['search_keys_sha256'], expected)
+            table = f.tables['language', 'English']
+            table['page177\ufeff'] = dict(table.pop('page177'), title='page177\ufeff')
+            changed = audit.scan(f.root, f.query)
+            self.assertEqual((changed['status'], changed['records']), ('passed', result['records']))
+            self.assertNotEqual(changed['search_keys_sha256'], expected)
+
+    def test_shared_redirects_and_titles_are_bound_to_their_exact_language_heading(self):
+        expected = '5ea9bd948440c62bc91ac701ca8834b1b0b83d7faa4a1124812b154497ef12cc'
+        for swap in (False, True):
+            with self.subTest(swap=swap), Fixture() as f:
+                # UTF-16 sort and UTF-8 sort put these headings in opposite orders.
+                for owner, title in zip(('\U00010000','\uf900'), ('k','c') if swap else ('c','k')):
+                    entry = f.entry(title, 'word', language=owner)
+                    aliases = {key:dict(entry,redirect=dict(source_title=key,target_title=title,followed=True))
+                               for key in ('A','a')}
+                    f.language(owner,[entry],aliases)
+                result = audit.scan(f.root,f.query)
+                self.assertEqual((result['records'],result['search_matches'],result['status']),(2,6,'passed'))
+                self.assertEqual(result['search_keys_sha256'] == expected, not swap)
+
     def test_pinned_scan_resumes_only_the_unread_page_of_its_generation(self):
         with Fixture() as f, tempfile.TemporaryDirectory() as out:
             f.page_size = 1
