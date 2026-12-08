@@ -75,11 +75,25 @@ def diagnostic_categories(text):
     return found
 
 
+# A localized missing-module message can have no recognizable English prose.
+# This is evidence from the decoded span, not proof of the source of the error.
+_SCRIPT_ERROR = object()
+_SCRIPT_CLASS = re.compile(r'(?:^|[ \t\n\f\r])scribunto-error(?:$|[ \t\n\f\r])')
+
+
+def script_error_span(span):
+    classes = span.get('classes')
+    return (isinstance(classes, str) and 'scribunto-error' in classes
+            and span.get('kind') in ('text', 'link', 'external_link') and _SCRIPT_CLASS.search(classes) is not None)
+
+
 def inline_text_parts(spans, path, start=0):
-    """Yield inline prose in authored order, or a separate Ruby reading context."""
+    """Yield inline text, a semantic error marker, or a separate Ruby context."""
     for index, span in enumerate(spans, start):
         text = span['text']
         trail = span.get('trail', '')
+        if script_error_span(span):
+            yield _SCRIPT_ERROR
         if span['kind'] == 'line_break':
             yield '\n' + text + trail + '\n'
             continue
@@ -108,35 +122,43 @@ def inline_text_parts(spans, path, start=0):
         yield trail
 
 
-def text_fields(value, path='entry'):
+def decoded_text_fields(value, path='entry'):
+    """Yield (Reader path, authored text, contains a semantic error span)."""
     if isinstance(value, dict):
         for key, child in value.items():
             if key in ('text', 'caption', 'title', 'trail') and isinstance(child, str):
-                yield path + '.' + key, child
+                yield path + '.' + key, child, key == 'text' and script_error_span(value)
             elif child and isinstance(child, (dict, list)):
-                yield from text_fields(child, path + '.' + key)
+                yield from decoded_text_fields(child, path + '.' + key)
     elif isinstance(value, list):
         if value and all(isinstance(span, dict) and 'text' in span and 'kind' in span for span in value):
             # Annotations and fallbacks are read separately from neighboring prose.
             parts = []
-            saw_ruby = False
+            saw_ruby = marked = False
             for part in inline_text_parts(value, path):
-                if isinstance(part, str):
+                if part is _SCRIPT_ERROR:
+                    marked = True
+                elif isinstance(part, str):
                     parts.append(part)
                 else:
-                    if any(parts):
-                        yield path, ''.join(parts)
+                    if marked or any(parts):
+                        yield path, ''.join(parts), marked
                     parts.clear()
+                    marked = False
                     ruby_path, ruby = part
-                    yield from text_fields(ruby, ruby_path)
+                    yield from decoded_text_fields(ruby, ruby_path)
                     saw_ruby = True
-            if not saw_ruby or any(parts):
-                yield path, ''.join(parts)
+            if marked or not saw_ruby or any(parts):
+                yield path, ''.join(parts), marked
             return
         for index, child in enumerate(value):
             if child and isinstance(child, (dict, list)):
-                yield from text_fields(child, f'{path}[{index}]')
+                yield from decoded_text_fields(child, f'{path}[{index}]')
 
+
+def text_fields(value, path='entry'):
+    for field, text, _ in decoded_text_fields(value, path):
+        yield field, text
 
 
 def destination_fields(action, path, internal_kind, external_kind):
@@ -164,8 +186,8 @@ def attribute_fields(value, path='entry'):
             if isinstance(clipped, dict):
                 # The native Reader omits these children from paint but exposes
                 # their text and actions to accessibility. Keep the runs separate.
-                for child_path, text in text_fields(clipped['children'], path + '.clipped_absolute.children'):
-                    yield 'clipped_text', child_path, text
+                for child_path, text, marked in decoded_text_fields(clipped['children'], path + '.clipped_absolute.children'):
+                    yield 'clipped_script_error' if marked else 'clipped_text', child_path, text
             # Match the native Reader's effectiveAdvisory. An explicit empty
             # image title suppresses advice inherited from the surrounding span.
             image = value.get('image')
@@ -643,24 +665,29 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                             member=member, reader_reference=reference, redirect=redirect,
                             path='entry', categories=['qt-reader-layout'],
                             layout=layout, decoded_content_sha256=digest.hex()))
-                for path, text in text_fields(content):
+                for path, text, marked in decoded_text_fields(content):
                     categories = diagnostic_categories(text)
+                    if marked:
+                        categories.append('scribunto-error')
                     if categories:
                         result['issues'].append(dict(kind=actual_kind, language=owner, title=actual_title,
                             view_kind=view['kind'], view_language=view['language'], query_title=title,
                             source_title=redirect['source_title'] if redirect else title,
                             redirect=redirect, path=path, text=text[:500], categories=categories))
                 for field, path, text in attribute_fields(content):
-                    if field in ('image_alt', 'clipped_text', 'image_map_label', 'static_poster_label'):
+                    if field in ('image_alt', 'clipped_text', 'clipped_script_error', 'image_map_label', 'static_poster_label'):
                         if field == 'image_alt':
                             result['image_alternatives'] += 1
                         categories = diagnostic_categories(text)
+                        if field == 'clipped_script_error':
+                            categories.append('scribunto-error')
                         if categories:
                             result['issues'].append(dict(kind=actual_kind, language=owner, title=actual_title,
                                 view_kind=view['kind'], view_language=view['language'], query_title=title,
                                 source_title=redirect['source_title'] if redirect else title,
                                 redirect=redirect, path=path, text=text[:500], categories=categories,
                                 interpretation={'image_alt': 'image-alternative', 'clipped_text': 'clipped-semantic-text',
+                                                'clipped_script_error': 'clipped-semantic-text',
                                                 'image_map_label': 'image-map-label',
                                                 'static_poster_label': 'static-poster-label'}[field]))
                     elif field in ('explanation', 'tooltip'):

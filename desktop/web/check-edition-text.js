@@ -9,7 +9,10 @@ export function expectedTextFragments(...roots) {
   return collectTextFragments(roots, 3);
 }
 
-function collectTextFragments(roots, minimumLength) {
+const scriptError = span => typeof span?.text === 'string' && typeof span.classes === 'string' && span.classes.includes('scribunto-error') &&
+  ['text','link','external_link'].includes(span.kind) && /(?:^|[ \t\r\n\f])scribunto-error(?:$|[ \t\r\n\f])/u.test(span.classes);
+
+function collectTextFragments(roots, minimumLength, onScriptError) {
   const expected = new Set();
   function add(text) {
     if (!text) return;
@@ -20,13 +23,17 @@ function collectTextFragments(roots, minimumLength) {
     if (!value || typeof value !== 'object') return;
     if (!Array.isArray(value)) {
       for (const child of Object.values(value)) {
+        if (onScriptError && scriptError(child)) onScriptError(child.text);
         if (visibleText(child)) add(child.text + (child.trail || ''));
         visit(child);
       }
       return;
     }
-    let pending = '';
+    let pending = '', marked = false;
     for (const child of value) {
+      // Formatting and link boundaries can split a single error. Report the
+      // marked field once, not one failure per span or per disclosure state.
+      if (onScriptError && !marked && scriptError(child)) { onScriptError(child.text); marked = true; }
       const text = visibleText(child) ? child.text + (child.trail || '') : '';
       // A combining mark may be stored separately from its base. The browser
       // presents them together, even across a formatting or link boundary.
@@ -100,8 +107,10 @@ export function entryTextProblems(entry, renderedText, bodyNodes, alternateText 
   }
   // Heading companions remain in the overall text oracle even though they
   // are excluded from the body oracle, just as summary nodes are in the DOM.
-  const expected = expectedTextFragments(entry.sections, entry.references,
-    entry.display_title, entry.preamble_spans);
+  const expected = collectTextFragments([entry.sections, entry.references, entry.display_title, entry.preamble_spans], 3, text => {
+    problems.decodedScriptErrorFields = (problems.decodedScriptErrorFields ?? 0) + 1;
+    if (problems.decodedScriptErrorFields <= 4) (problems.decodedScriptErrorExamples ??= []).push(text.slice(0,160));
+  });
   let missing = 0;
   for (const fragment of expected) if (!texts.some(text => text.includes(fragment))) {
     if (++missing <= 4) (problems.missingTextExamples ??= []).push(fragment.slice(0, 120));

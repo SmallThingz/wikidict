@@ -599,6 +599,39 @@ class PresentationDiagnosticTests(unittest.TestCase):
                              [(['empty-language-body'], 'czytać')])
             self.assertEqual(report['duplicate_destinations'], 1)
 
+    def test_malagasy_reader_reports_both_localized_missing_module_fields(self):
+        path = Path(__file__).resolve().parents[1] / 'src/encoder/testdata/mg-affix-form-organization/lunsj-nb.json'
+        raw = path.read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),'79272c904168e80f07d9e4b4e7f6937bde65d0d4b18517da7c968849ebf367ee')
+        result = json.loads(raw)
+        message = 'Erreur de script : le module « R:nb:NAOB » n’existe pas.'
+        with Fixture() as f:
+            f.language(result['language'], result['entries'])
+            report = audit.scan(f.root, f.query)
+            marked = [row for row in report['issues'] if 'scribunto-error' in row['categories']]
+            self.assertEqual([(row['path'],row['text']) for row in marked if 'error-prose' not in row['categories']],
+                [(f'entry.sections[{index}].blocks[2].spans',message) for index in (3,8)])
+            self.assertEqual(len(marked),4)
+            # No extra row for one field when both spelling and semantic flags match.
+            self.assertEqual(sum('error-prose' in row['categories'] for row in marked),2)
+
+    def test_marked_script_prose_does_not_require_english_or_confuse_tokens_and_tooltips(self):
+        marker = 'scribunto-error'
+        message = 'Erreur de script : le module « R:nb:NAOB » n’existe pas.'
+        text = dict(kind='text', text=message)
+        with Fixture() as f:
+            entry = f.entry('candidates', '', language='English')
+            entry['preamble_spans'] = [dict(text, classes='not-'+marker), dict(text, tooltip=marker)]
+            entry['sections'] = [dict(blocks=[dict(spans=[dict(kind='text', text='',
+                clipped_absolute=dict(children=[dict(text, classes='error\t'+marker)]))])])]
+            f.language('English', [entry])
+            result = audit.scan(f.root, f.query)
+            issues = [(row['categories'],row.get('interpretation'),row['text']) for row in result['issues']]
+            self.assertEqual(issues,[(['scribunto-error'],'clipped-semantic-text',message)])
+            self.assertEqual(result['status'],'failed')
+            entry['sections'].clear()
+            self.assertEqual(audit.scan(f.root,f.query)['status'],'passed')
+
     def test_category_prescreen_preserves_multiple_matches_and_unicode(self):
         self.assertEqual(audit.diagnostic_categories('ſcript ERROR: [[猫]] __NOTOC__ [MISSING TEMPLATE]'),
                          ['source-markup', 'behavior-switch', 'error-prose', 'unavailable-template'])
@@ -1498,7 +1531,9 @@ class PresentationDiagnosticTests(unittest.TestCase):
             self.assertEqual(raw, (json.dumps(result, ensure_ascii=False, indent=2) + '\n').encode())
             stdout = printed.call_args.args[0]
             if summary_json:
-                expected = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'error', 'records', 'empty_language_records') if k in result}
+                expected = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'error',
+                    'records', 'empty_language_records', 'search_keys_sha256', 'redirect_edges_sha256',
+                    'language_record_count_mismatches', 'language_destination_mismatches') if k in result}
                 if 'issues' in result:
                     expected['review_fields'] = len(result['issues'])
                 self.assertEqual(json.loads(stdout), expected)
