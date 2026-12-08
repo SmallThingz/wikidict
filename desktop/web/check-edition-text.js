@@ -283,13 +283,21 @@ function sourceSection(main, section) {
   return {owner,details};
 }
 
-export function observeSourceLookup(main, section, target) {
+export function observeSourceLookup(main, section, target, tableCell) {
   const {owner,details}=sourceSection(main,section);
   const href='#'+encodeURIComponent(target);
   const links=main.querySelectorAll('a');
+  let cell;
+  if(details && tableCell) {
+    const [tableNo,rowNo,cellNo]=tableCell;
+    const tables=Array.from(details.querySelectorAll('table')).filter(t=>
+      t.closest('details')===details && !details.contains(t.parentElement?.closest('table')));
+    cell=tables[tableNo-1]?.rows[rowNo-1]?.cells[cellNo-1];
+  }
   let targets=0,index=-1,name=null;
   if(details) for(const [i,a] of links.entries()) {
-    if(a.closest('details')!==details || a.getAttribute('href')!==href) continue;
+    if(a.closest('details')!==details || a.getAttribute('href')!==href ||
+        (tableCell && (!cell || a.closest('td,th')!==cell))) continue;
     ++targets;
     index=i;
     name=drawnBodyText(a);

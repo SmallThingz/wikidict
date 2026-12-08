@@ -302,16 +302,18 @@ export async function verifySourceSense(page, entry, witness) {
 // A witness for exactly one ordinary dictionary lookup in a named source
 // section. A repeated href is not proof of one action (nor may we merge it).
 export async function verifySourceLookup(page,entry,witness) {
-  const {heading,code,section,target,name}=witness ?? {};
+  const {heading,code,section,target,name,tableCell}=witness ?? {};
   assert.ok([heading,section,target,name].every(s=>typeof s==='string' && s.trim()) &&
     typeof code==='string' && !target.includes('#'),'Invalid source lookup witness');
+  assert.ok(tableCell===undefined || (Array.isArray(tableCell) && tableCell.length===3 &&
+    Array.from(tableCell).every(n=>Number.isSafeInteger(n) && n>0)),'Invalid source lookup table cell');
   assert.ok(entry.kind==='language' && entry.language===heading && entry.language_code===code,
     'Source lookup belongs to a different language member');
-  const seen=await page.evaluate(({section,target,name,title,display_title})=>{
-    const main=document.querySelector('main'),observed=Product.observeSourceLookup(main,section,target);
+  const seen=await page.evaluate(({section,target,name,tableCell,title,display_title})=>{
+    const main=document.querySelector('main'),observed=Product.observeSourceLookup(main,section,target,tableCell);
     return {...observed,hasTitle:Product.hasRenderedHeading(main,{title,display_title},true),
       nameMatches:observed.name!==null && Product.normalizeVisibleText(observed.name)===Product.normalizeVisibleText(name)};
-  },{section,target,name,title:entry.title,display_title:entry.display_title});
+  },{section,target,name,tableCell,title:entry.title,display_title:entry.display_title});
   assert.ok(seen.hasTitle && seen.owner===heading,'Rendered source lookup title or language differs');
   assert.equal(seen.targets,1,'Expected one lookup target in '+section+'; observed '+seen.targets);
   assert.ok(seen.nameMatches,'Visible source lookup name differs');
