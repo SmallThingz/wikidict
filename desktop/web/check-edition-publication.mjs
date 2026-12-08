@@ -244,7 +244,7 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
   const declared = ['languages.tsv', 'page-coverage.json', 'namespace-coverage.json'].filter(name => Object.hasOwn(files, name));
   const evidence = {verifiedMetadata:[...declared]};
   if (includePageCounts && claimsPageCount) evidence.pageCounts = {inputPages:manifest.input_pages};
-  let namespaces;
+  let namespaces, excludedTitles;
   for (const name of declared) {
     const filename = path.join(root, name);
     const catalog = name === 'languages.tsv' && status === 'built';
@@ -289,7 +289,7 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
         const raw = await verifyPublishedFile(path.join(root, reviewFile), files[reviewFile],
           'Review metadata differs from publication', 8 * 1024 * 1024);
         const execution = JSON.parse(raw);
-        checkExecutionReview(execution, report, manifest);
+        excludedTitles = checkExecutionReview(execution, report, manifest);
         if (includePageCounts) evidence.pageCounts.reviewedExclusions = {
           pages:execution.rows.length,review_sha256:files[reviewFile].sha256};
         evidence.verifiedMetadata.push(reviewFile);
@@ -301,7 +301,7 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
       }
     }
   }
-  const fallback = await verifyFallbackReport(root, manifest, names, namespaces, sha, memberStamps, sourceReview);
+  const fallback = await verifyFallbackReport(root, manifest, names, namespaces, sha, memberStamps, sourceReview, excludedTitles);
   if (fallback) {
     evidence.verifiedMetadata.push(fallback);
     if (includePageCounts) {
@@ -362,6 +362,7 @@ function checkExecutionReview(record, report, manifest) {
     assert.ok(remaining.delete(row.page_id), 'Reviewed coverage IDs differ from execution');
   }
   assert.equal(remaining.size, 0, 'Reviewed coverage IDs differ from execution');
+  return titles;
 }
 
 function checkNamespaceInputs(report, totals, manifest) {

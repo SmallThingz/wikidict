@@ -10588,11 +10588,11 @@ def compress_publication_fallback(root, expected):
             unlink_artifact(part, missing_ok=True)
 
 
-def validate_fallback_report(path, namespace_counts=None, reason_counts=None):
+def validate_fallback_report(path, namespace_counts=None, reason_counts=None, *, excluded=()):
     if not path.is_file():
         raise ValueError(f'Missing fallback report: {path}')
     with open_fallback_report(path, 'rt') as lines:
-        counts, reasons_seen = fallback_record_counts(lines, path)
+        counts, reasons_seen = fallback_record_counts(lines, path, excluded=excluded)
     if namespace_counts is not None:
         # Commit the output only after the complete report is valid.
         namespace_counts.clear()
@@ -11037,9 +11037,9 @@ def _publish_verified_staging(staging, target, edition, date, compression_worker
     authenticated = checked_inventory() if fallback_path == fallback_gzip else None
     fallback_counts = {}
     fallback_reasons = {}
-    fallback_pages = validate_fallback_report(fallback_path, fallback_counts, fallback_reasons)
+    excluded = nonlexical.check_coverage(staging,build_identity)
+    fallback_pages = validate_fallback_report(fallback_path, fallback_counts, fallback_reasons, excluded=excluded)
     namespace_totals=validate_namespace_coverage(staging,coverage['pages_seen'],namespace_snapshot,fallback_counts,site_info_snapshot)
-    nonlexical.check_coverage(staging,build_identity)
     if namespace_snapshot is not None and namespace_totals['fallback_pages']!=fallback_pages:raise ValueError('Namespace fallback totals differ from fallback report')
     sealed,checked_compressed=authenticated if authenticated is not None else checked_inventory()
     if _staged_input_guard is not None:_staged_input_guard()
@@ -11263,9 +11263,9 @@ def _build_locked(items, downloads, output, zig, compression_workers=None, expan
         fallback_name,fallback_decoded=published_fallback_report(metadata)
         if fallback_decoded is not None:
             require_decoded_fallback_report(target/fallback_name, fallback_decoded)
-        fallback_pages=validate_fallback_report(target/fallback_name, fallback_counts, fallback_reasons)
+        excluded = nonlexical.check_coverage(target,build_identity)
+        fallback_pages=validate_fallback_report(target/fallback_name, fallback_counts, fallback_reasons, excluded=excluded)
         namespace_totals=validate_namespace_coverage(target,metadata['input_pages'],namespace,fallback_counts,auxiliary_snapshots.get('site-info'))
-        nonlexical.check_coverage(target,build_identity)
         if (type(metadata.get('fallback_pages')) is not int or metadata['fallback_pages']!=fallback_pages or
                 namespace_totals['fallback_pages']!=fallback_pages or
                 metadata.get('namespace_coverage_totals')!=namespace_totals):

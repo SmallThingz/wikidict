@@ -135,9 +135,10 @@ def check_coverage(root, identity):
     expected = identity.get('reviewed_nonlexical_sha256') if identity else None
     if expected is None:
         check_unreviewed(root, coverage, identity)
-        return
+        return ()
     raw, record = read(Path(root) / NAME)
     check_execution_coverage(coverage, identity, hashlib.sha256(raw).hexdigest(), record)
+    return record['rows']
 
 
 def check_execution_coverage(coverage, identity, execution_hash, record):
