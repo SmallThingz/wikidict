@@ -1,4 +1,4 @@
-"""Validate the dictionary member names in a finished edition."""
+"""Verify dictionary member selection and source-page accounting for a finished edition."""
 import hashlib
 import json
 import os
@@ -7,6 +7,7 @@ import stat
 
 
 MAX_PAGE_COVERAGE_BYTES = 64 * 1024
+MAX_NAMESPACE_COVERAGE_BYTES = 8 * 1024 * 1024
 
 
 def validate_page_coverage_record(record, root, *, start=0, limit=None, expected=None, offset=0,
@@ -68,15 +69,112 @@ def verify_whole_page_coverage(root, manifest):
     if (manifest.get('page_coverage_report', name) != name or type(total) is not int
             or total < 0 or not isinstance(entry, dict)):
         raise ValueError('Publication has no matching whole-edition page coverage')
-    with os.fdopen(os.open(root / name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), 'rb') as stream:
+    report = read_sealed_report(root / name, entry, MAX_PAGE_COVERAGE_BYTES)
+    validate_page_coverage_record(report, root, source_pages=total, require_total=True)
+
+
+def read_sealed_report(path, entry, limit):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), 'rb') as stream:
         info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_PAGE_COVERAGE_BYTES:
-            raise ValueError('Invalid publication page coverage size or file type')
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise ValueError(f'Invalid publication report size or file type: {path.name}')
         data = stream.read(info.st_size + 1)
     if (len(data) != info.st_size or type(entry.get('size')) is not int or entry['size'] != len(data)
             or hashlib.sha256(data).hexdigest() != entry.get('sha256')):
-        raise ValueError('Page coverage differs from publication inventory')
-    validate_page_coverage_record(json.loads(data), root, source_pages=total, require_total=True)
+        raise ValueError(f'Coverage report differs from publication inventory: {path.name}')
+    return json.loads(data)
+
+
+def namespace_totals(report, expected_rows, *, expected_routes=None, fallback_counts=None):
+    if type(expected_rows) is not int or expected_rows < 0:
+        raise ValueError('Missing expected namespace row count')
+    if (not isinstance(report, dict) or type(report.get('version')) is not int
+            or report['version'] not in (1, 2) or not isinstance(report.get('namespaces'), list)):
+        raise ValueError('Invalid namespace coverage')
+    rows = report['namespaces']
+    if any(not isinstance(row, dict) for row in rows):
+        raise ValueError('Invalid namespace coverage row')
+    counters = ['input_rows', 'compile_only_rows', 'source_unavailable_rows', 'dispatched_rows',
+                'expanded_pages', 'fallback_pages', 'duplicate_rows']
+    if report['version'] == 2:
+        counters.append('reviewed_nonlexical_rows')
+    elif any('reviewed_nonlexical_rows' in row for row in rows):
+        raise ValueError('Unexpected reviewed coverage')
+    for key, schema in [('alias_pages', 'alias'), ('site_metadata_rows', 'site metadata')]:
+        if any(key in row for row in rows):
+            if not all(key in row for row in rows):
+                raise ValueError(f'Mixed {schema} coverage schema')
+            counters.append(key)
+    totals = dict.fromkeys(counters, 0)
+    seen = set()
+    for row in rows:
+        ns, name, kind = row.get('id'), row.get('name'), row.get('kind')
+        if type(ns) is not int or not 0 <= ns < 2**32 or ns in seen or not isinstance(name, str):
+            raise ValueError('Invalid namespace coverage identity')
+        if 'kind' not in row or kind not in (None, 'language', 'thesaurus', 'citations', 'reconstruction', 'rhymes', 'sign_gloss', 'supplemental'):
+            raise ValueError('Invalid namespace coverage routing')
+        if expected_routes is not None and expected_routes.get(ns) != (name, kind):
+            raise ValueError('Namespace coverage routing differs from registry')
+        seen.add(ns)
+        for key in counters:
+            value = row.get(key)
+            if type(value) is not int or not 0 <= value < 2**64:
+                raise ValueError('Invalid namespace coverage counter')
+            totals[key] += value
+        classified = (row['compile_only_rows'] + row['source_unavailable_rows'] + row.get('site_metadata_rows', 0)
+                      + row.get('reviewed_nonlexical_rows', 0) + row['dispatched_rows'])
+        completed = row['expanded_pages'] + row['fallback_pages']
+        if row['input_rows'] != classified or row['dispatched_rows'] != completed + row['duplicate_rows']:
+            raise ValueError('Incomplete namespace coverage')
+        if row.get('site_metadata_rows', 0) and (ns != 0 or kind != 'language'):
+            raise ValueError('Invalid site metadata coverage disposition')
+        if row.get('reviewed_nonlexical_rows', 0) and (ns != 0 or kind != 'language'):
+            raise ValueError('Invalid reviewed coverage count')
+        if row.get('alias_pages', 0) > completed or (kind is None and row.get('alias_pages', 0)):
+            raise ValueError('Invalid alias coverage subset')
+        if row['compile_only_rows'] != (row['input_rows'] if kind is None else 0):
+            raise ValueError('Invalid namespace coverage disposition')
+        if (kind == 'language') != (ns == 0) or (ns == 0) != (name == ''):
+            raise ValueError('Invalid main namespace coverage')
+        if fallback_counts is not None and row['fallback_pages'] != fallback_counts.get(ns, 0):
+            raise ValueError(f'Namespace fallback counts differ from fallback report: {ns}')
+    if fallback_counts is not None and set(fallback_counts) - seen:
+        raise ValueError('Fallback report names namespace absent from coverage')
+    if totals['input_rows'] != expected_rows:
+        raise ValueError('Namespace coverage does not match selected rows')
+    return totals
+
+
+def verify_namespace_dispositions(root, manifest):
+    if 'namespace_coverage_totals' not in manifest and 'namespace_coverage_report' not in manifest:
+        return None
+    name = 'namespace-coverage.json'
+    entry = manifest['publication_files'].get(name)
+    claimed = manifest.get('namespace_coverage_totals')
+    if (manifest.get('namespace_coverage_report') != name or not isinstance(entry, dict)
+            or not isinstance(claimed, dict)):
+        raise ValueError('Missing publication namespace coverage')
+    report = read_sealed_report(root / name, entry, MAX_NAMESPACE_COVERAGE_BYTES)
+    totals = namespace_totals(report, manifest.get('input_pages'))
+    if report['version'] == 2:
+        review_hash = report.get('reviewed_nonlexical_sha256')
+        identity = manifest.get('build_inputs')
+        member = manifest['publication_files'].get('reviewed-nonlexical.json')
+        if (not isinstance(review_hash, str) or not re.fullmatch('[0-9a-f]{64}', review_hash)
+                or not isinstance(identity, dict) or identity.get('reviewed_nonlexical_sha256') != review_hash
+                or not isinstance(member, dict) or member.get('sha256') != review_hash):
+            raise ValueError('Reviewed namespace coverage identity differs')
+        ids = report.get('reviewed_nonlexical_page_ids')
+        if (not isinstance(ids, list) or len(ids) != totals['reviewed_nonlexical_rows']
+                or any(type(page) is not int or not 0 < page < 2**64 for page in ids)
+                or any(ids[i - 1] >= ids[i] for i in range(1, len(ids)))):
+            raise ValueError('Reviewed namespace coverage page IDs differ')
+    if any(type(count) is not int for count in claimed.values()) or claimed != totals:
+        raise ValueError('Namespace totals differ from publication')
+    if 'fallback_pages' in manifest and (type(manifest['fallback_pages']) is not int
+                                         or manifest['fallback_pages'] != totals['fallback_pages']):
+        raise ValueError('Namespace fallback total differs from publication')
+    return totals
 
 
 def _alternate(name):

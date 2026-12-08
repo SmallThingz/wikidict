@@ -1266,6 +1266,7 @@ def run_audit(args, report_files):
         exports = None
         checkpoint = None
         disposable = None
+        dispositions = None
         verify_publication = bool(args.checkpoint or bound_publication)
         if verify_publication:
             require('.incomplete' not in os.listdir(args.root), 'Unfinished publication')
@@ -1288,6 +1289,7 @@ def run_audit(args, report_files):
                 edition_publication.validate_publication_inventory(
                     args.root, publication, require_count=bound_publication)
                 edition_publication.verify_whole_page_coverage(args.root, publication)
+                dispositions = edition_publication.verify_namespace_dispositions(args.root, publication)
                 require_reader_member_paths(publication['publication_files'])
             binary_before = dictionary_snapshot(args.binary)
             def unchanged():
@@ -1419,6 +1421,8 @@ def run_audit(args, report_files):
             checkpoint.guard()
         if verify_publication:
             require('.incomplete' not in os.listdir(args.root), 'Unfinished publication')
+        if dispositions is not None and result['scan_complete']:
+            result['namespace_coverage_totals'] = dispositions
         if bound_publication and result['scan_complete']:
             result['publication_manifest_sha256'] = manifest_digest
             if args.source_inventory_sha256:
@@ -1444,7 +1448,8 @@ def run_audit(args, report_files):
             cleanup_failed = True
     if args.summary_json:
         summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'error', 'records', 'empty_language_records',
-                                          'main_title_counts', 'main_title_count_mismatch', 'publication_manifest_sha256', 'source_inventory_sha256') if k in result}
+                                          'main_title_counts', 'main_title_count_mismatch', 'publication_manifest_sha256',
+                                          'source_inventory_sha256', 'namespace_coverage_totals') if k in result}
         if 'issues' in result:
             summary['review_fields'] = len(result['issues'])
         if 'source_definitions' in result:

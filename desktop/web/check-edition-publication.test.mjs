@@ -12,7 +12,7 @@ import {promisify} from 'node:util';
 import {dictionaryBlob, presentation} from './alias-fixtures.mjs';
 import {RawSource, buildIndex} from './blob.js';
 import {collections, exact, publicationGroup, readEntry, search} from './library.js';
-import {openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
+import {openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const edition = 'testwiktionary';
@@ -119,6 +119,48 @@ test('whole-edition page counts reject resealed shards, short reads and inconsis
     await assert.rejects(select(full, changes), /no matching whole-edition page coverage/);
   await assert.rejects(select({...full, page_index_identity:{}}), /Invalid page index identity/);
   await assert.rejects(select({...full, padding:'x'.repeat(65536)}), /metadata exceeds size limit/);
+});
+
+test('edition evidence reconciles unavailable, fallback and reviewed source rows before scanning', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'edition-dispositions-'));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  const primary = {input_rows:5, compile_only_rows:0, source_unavailable_rows:1, reviewed_nonlexical_rows:2,
+    dispatched_rows:2, expanded_pages:1, fallback_pages:1, duplicate_rows:0, alias_pages:1, site_metadata_rows:0};
+  const template = Object.fromEntries(Object.keys(primary).map(key => [key, 0]));
+  Object.assign(template, {input_rows:2, compile_only_rows:2});
+  const rows = [{...primary,id:0,name:'',kind:'language'}, {...template,id:10,name:'Template',kind:null}];
+  const totals = {...primary, input_rows:7, compile_only_rows:2};
+  const page = {version:1,start_page:0,requested_limit:null,index_byte_offset:0,pages_seen:7,expected_input_pages:7,
+    page_index_identity:{device_major:1,device_minor:1,inode:2,size:80,mtime_ns:1}};
+  const review = JSON.stringify({rows:[{page_id:12},{page_id:18}]});
+  const hash = sha(review);
+  async function check(reportRows, changes = {}, version = 2, ids = [12,18]) {
+    const inventory = {};
+    for (const [name, value] of Object.entries({'page-coverage.json':page,'namespace-coverage.json':{version,namespaces:reportRows,reviewed_nonlexical_sha256:hash,reviewed_nonlexical_page_ids:ids}})) {
+      const data = JSON.stringify(value);
+      inventory[name] = {size:Buffer.byteLength(data),sha256:sha(data)};
+      await writeFile(path.join(root,name), data);
+    }
+    inventory['reviewed-nonlexical.json'] = {size:Buffer.byteLength(review),sha256:hash};
+    await writeFile(path.join(root,'reviewed-nonlexical.json'),review);
+    const data = JSON.stringify({...manifest,status:'empty',blobs:0,publication_files:inventory,input_pages:7,
+      build_inputs:{reviewed_nonlexical_sha256:hash},
+      fallback_pages:1,namespace_coverage_report:'namespace-coverage.json',namespace_coverage_totals:totals,...changes});
+    await writeFile(path.join(root,'complete.json'),data);
+    return verifyPublicationEvidence(root,edition,'empty',sha(data));
+  }
+  assert.deepEqual(await check(rows), {verifiedMetadata:['page-coverage.json','namespace-coverage.json'],namespaceCoverageTotals:totals});
+  const wrong = {...totals,source_unavailable_rows:0,expanded_pages:2,dispatched_rows:3};
+  await assert.rejects(check(rows, {namespace_coverage_totals:wrong}), /Namespace totals differ/);
+  await assert.rejects(check(rows, {namespace_coverage_totals:{...totals,fallback_pages:true}}), /Namespace totals differ/);
+  await assert.rejects(check(rows, {fallback_pages:0}), /Namespace fallback total differs/);
+  await assert.rejects(check([{...rows[0],input_rows:4},{...rows[1],input_rows:3}]), /Incomplete namespace coverage/);
+  await assert.rejects(check(rows, {namespace_coverage_report:'other.json'}), /Missing publication namespace coverage/);
+  await assert.rejects(check(rows, {}, 1), /Unexpected reviewed coverage/);
+  await assert.rejects(check(rows, {build_inputs:{}}), /Reviewed namespace coverage identity differs/);
+  await assert.rejects(check(rows, {}, 2, [12,12]), /Reviewed namespace coverage page IDs differ/);
+  const legacy = await check(rows, {namespace_coverage_report:undefined,namespace_coverage_totals:undefined});
+  assert.equal(Object.hasOwn(legacy,'namespaceCoverageTotals'),false);
 });
 
 test('selected manifest dates agree with the generations used to group Reader members', () => {

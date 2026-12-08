@@ -93,6 +93,88 @@ class PublicationPageCoverageTests(unittest.TestCase):
                     self.assertIn(error, report['error'])
 
 
+class PublicationNamespaceTests(unittest.TestCase):
+    def test_namespace_dispositions_are_bound_before_invoking_reader(self):
+        main = dict(input_rows=2, compile_only_rows=0, source_unavailable_rows=1, dispatched_rows=1,
+                    expanded_pages=0, fallback_pages=1, duplicate_rows=0, alias_pages=1, site_metadata_rows=0)
+        template = dict.fromkeys(main, 0)
+        template.update(input_rows=3, compile_only_rows=3)
+        rows = [dict(main, id=0, name='', kind='language'), dict(template, id=10, name='Template', kind=None)]
+        totals = {key: count + template[key] for key, count in main.items()}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'edition'
+            root.mkdir()
+            name = 'namespace-coverage.json'
+            page = root / 'page-coverage.json'
+            page.write_text(json.dumps(dict(version=1, start_page=0, requested_limit=None, index_byte_offset=0,
+                pages_seen=5, expected_input_pages=5, page_index_identity=dict(device_major=0, device_minor=1,
+                                                                              inode=1, size=50, mtime_ns=2))))
+            def seal(report_rows, version=1, **changes):
+                report = root / name
+                report.write_text(json.dumps(dict(version=version, namespaces=report_rows)))
+                inventory = {f.name:dict(size=f.stat().st_size, sha256=audit.file_sha256(f)) for f in (report,page)}
+                manifest = dict(edition='testwiktionary',date='20261001',status='empty',blobs=0,input_pages=5,
+                                namespace_coverage_report=name,namespace_coverage_totals=totals,fallback_pages=1,
+                                publication_files=inventory)
+                manifest.update(changes)
+                (root/'complete.json').write_text(json.dumps(manifest))
+                return manifest
+            self.assertEqual(audit.edition_publication.verify_namespace_dispositions(root, seal(rows)), totals)
+            changed = dict(totals, source_unavailable_rows=0, dispatched_rows=2, expanded_pages=1)
+            # Both summaries add up to five, but only one describes the sealed namespace rows.
+            for report_rows, changes, error in [
+                    (rows, dict(namespace_coverage_totals=changed), 'Namespace totals differ'),
+                    (rows, dict(namespace_coverage_totals=dict(totals, source_unavailable_rows=True)), 'Namespace totals differ'),
+                    (rows, dict(fallback_pages=0), 'Namespace fallback total differs'),
+                    ([dict(rows[0], input_rows=3), dict(rows[1], input_rows=2)], {}, 'Incomplete namespace coverage'),
+                    (rows, dict(namespace_coverage_report='another.json'), 'Missing publication namespace coverage')]:
+                with self.subTest(error=error, changes=changes):
+                    seal(report_rows, **changes)
+                    report = Path(tmp)/'result.json'
+                    argv = ['audit','--root',str(root),'--binary',str(Path(tmp)/'unused-reader'),'--report',str(report),
+                            '--publication-sha256',audit.file_sha256(root/'complete.json')]
+                    with mock.patch('sys.argv',argv), mock.patch.object(audit,'cli_query') as query:
+                        self.assertEqual(audit.main(), 2)
+                        query.assert_not_called()
+                    result = json.loads(report.read_bytes())
+                    self.assertFalse(result['scan_complete'])
+                    self.assertIn(error,result['error'])
+            manifest = seal(rows)
+            (root/name).write_bytes((root/name).read_bytes().replace(b'Template',b'template'))
+            with self.assertRaisesRegex(ValueError,'differs from publication inventory'):
+                audit.edition_publication.verify_namespace_dispositions(root,manifest)
+            self.assertIsNone(audit.edition_publication.verify_namespace_dispositions(root,{}))
+
+    def test_reviewed_rows_are_counted_separately_from_unavailable_source(self):
+        counts = dict(input_rows=4, compile_only_rows=0, source_unavailable_rows=1, dispatched_rows=1,
+                      expanded_pages=1, fallback_pages=0, duplicate_rows=0, reviewed_nonlexical_rows=2)
+        rows = [dict(counts, id=0, name='', kind='language')]
+        self.assertEqual(audit.edition_publication.namespace_totals(dict(version=2,namespaces=rows),4),counts)
+        with self.assertRaisesRegex(ValueError,'Unexpected reviewed coverage'):
+            audit.edition_publication.namespace_totals(dict(version=1,namespaces=rows),4)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            name = 'namespace-coverage.json'
+            reviewed_hash = hashlib.sha256(b'test review').hexdigest()
+            manifest = dict(input_pages=4, namespace_coverage_totals=counts, namespace_coverage_report=name,
+                            build_inputs={'reviewed_nonlexical_sha256':reviewed_hash},
+                            publication_files={'reviewed-nonlexical.json':dict(sha256=reviewed_hash)})
+            def verify(ids):
+                data = json.dumps(dict(version=2,namespaces=rows,reviewed_nonlexical_page_ids=ids,
+                                       reviewed_nonlexical_sha256=reviewed_hash)).encode()
+                (root/name).write_bytes(data)
+                manifest['publication_files'][name] = dict(size=len(data),sha256=hashlib.sha256(data).hexdigest())
+                return audit.edition_publication.verify_namespace_dispositions(root, manifest)
+            self.assertEqual(verify([12,18]),counts)
+            for ids in ([12], [12,12], [18,12], [True,18]):
+                with self.subTest(ids=ids), self.assertRaisesRegex(ValueError,'page IDs differ'):
+                    verify(ids)
+            manifest['build_inputs'].clear()
+            with self.assertRaisesRegex(ValueError,'identity differs'):
+                verify([12,18])
+
+
 class PagedCatalogTests(unittest.TestCase):
     def test_joins_empty_exact_and_partial_pages(self):
         owners = [('Afrikaans', 'af', 'language'), ('Translingual', 'mul', 'translingual'),

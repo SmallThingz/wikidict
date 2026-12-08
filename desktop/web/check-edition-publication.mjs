@@ -171,6 +171,11 @@ export async function openPublicationIndex(root, name, expected) {
 // Older layout selections may inventory only blobs. Authenticate each declared
 // catalogue and coverage report alongside the independently checked payloads.
 export async function verifyPublicationMetadata(root, edition, status, sha, sourceHash) {
+  const evidence = await verifyPublicationEvidence(root, edition, status, sha, sourceHash);
+  return evidence.verifiedMetadata;
+}
+
+export async function verifyPublicationEvidence(root, edition, status, sha, sourceHash) {
   await requireAbsent(path.join(root, '.incomplete'), 'Unfinished publication');
   const bytes = await readPublicationManifest(root);
   const {manifest, files, members} = publicationInventory(bytes, edition, status, sha, sourceHash);
@@ -181,6 +186,13 @@ export async function verifyPublicationMetadata(root, edition, status, sha, sour
       (!Object.hasOwn(manifest, 'page_coverage_report') || manifest.page_coverage_report === pageReport),
       'Publication has no matching whole-edition page coverage');
   }
+  const namespaceReport = 'namespace-coverage.json';
+  const claimsDispositions = Object.hasOwn(manifest, 'namespace_coverage_report') || Object.hasOwn(manifest, 'namespace_coverage_totals');
+  if (claimsDispositions) {
+    assert.ok(manifest.namespace_coverage_report === namespaceReport && Object.hasOwn(files, namespaceReport) &&
+      manifest.namespace_coverage_totals && typeof manifest.namespace_coverage_totals === 'object' &&
+      !Array.isArray(manifest.namespace_coverage_totals), 'Missing publication namespace coverage');
+  }
   const names = await checkReaderDirectory(root, '', files, status);
   if (names.includes('languages')) {
     const directory = path.join(root, 'languages');
@@ -189,14 +201,17 @@ export async function verifyPublicationMetadata(root, edition, status, sha, sour
   }
   if (status === 'empty') checkEmptyCatalog(names, files);
   const declared = ['languages.tsv', 'page-coverage.json', 'namespace-coverage.json'].filter(name => Object.hasOwn(files, name));
+  const evidence = {verifiedMetadata:declared};
   for (const name of declared) {
     const filename = path.join(root, name);
     const catalog = name === 'languages.tsv' && status === 'built';
     const coverage = name === pageReport && claimsPageCount;
-    const limit = catalog ? 16 * 1024 * 1024 : coverage ? 64 * 1024 : 0;
+    const dispositions = name === namespaceReport && claimsDispositions;
+    const limit = catalog ? 16 * 1024 * 1024 : coverage ? 64 * 1024 : dispositions ? 8 * 1024 * 1024 : 0;
     const bytes = await verifyPublishedFile(filename, files[name], 'Publication metadata differs', limit);
     if (catalog) checkLanguageMembers(bytes, members);
     if (coverage) checkWholePageCoverage(JSON.parse(bytes), manifest.input_pages);
+    if (dispositions) evidence.namespaceCoverageTotals = checkNamespaceDispositions(JSON.parse(bytes), manifest);
   }
   for (const [name] of members) {
     const parent = path.posix.dirname(name);
@@ -211,7 +226,7 @@ export async function verifyPublicationMetadata(root, edition, status, sha, sour
     }
   }
   await requireAbsent(path.join(root, '.incomplete'), 'Unfinished publication');
-  return declared;
+  return evidence;
 }
 
 function checkWholePageCoverage(report, inputPages) {
@@ -222,6 +237,55 @@ function checkWholePageCoverage(report, inputPages) {
     'Incomplete whole-edition page coverage');
   assert.ok(['device_major','device_minor','inode','size','mtime_ns'].every(
     key => Number.isInteger(report.page_index_identity?.[key])), 'Invalid page index identity');
+}
+
+function checkNamespaceDispositions(report, manifest) {
+  const natural = value => Number.isSafeInteger(value) && value >= 0;
+  assert.ok([1, 2].includes(report?.version) && Array.isArray(report.namespaces), 'Invalid namespace coverage');
+  const rows = report.namespaces;
+  assert.ok(rows.every(row => row && typeof row === 'object' && !Array.isArray(row)), 'Invalid namespace coverage row');
+  const counters = ['input_rows','compile_only_rows','source_unavailable_rows','dispatched_rows','expanded_pages','fallback_pages','duplicate_rows'];
+  if (report.version === 2) counters.push('reviewed_nonlexical_rows');
+  else assert.ok(rows.every(row => !Object.hasOwn(row, 'reviewed_nonlexical_rows')), 'Unexpected reviewed coverage');
+  for (const key of ['alias_pages','site_metadata_rows']) {
+    if (rows.some(row => Object.hasOwn(row, key))) {
+      assert.ok(rows.every(row => Object.hasOwn(row, key)), 'Mixed namespace coverage schema');
+      counters.push(key);
+    }
+  }
+  const totals = Object.fromEntries(counters.map(key => [key, 0]));
+  const ids = new Set();
+  for (const row of rows) {
+    const {id, name, kind} = row;
+    assert.ok(natural(id) && id < 2**32 && !ids.has(id) && typeof name === 'string', 'Invalid namespace coverage identity');
+    ids.add(id);
+    assert.ok([null,'language','supplemental','citations','rhymes','sign_gloss','thesaurus','reconstruction'].includes(kind) &&
+      (kind === 'language') === (id === 0) && (id === 0) === (name === ''), 'Invalid namespace coverage routing');
+    for (const key of counters) {
+      assert.ok(natural(row[key]) && natural(totals[key] + row[key]), 'Invalid namespace coverage counter');
+      totals[key] += row[key];
+    }
+    const completed = row.expanded_pages + row.fallback_pages;
+    const excluded = (row.site_metadata_rows ?? 0) + (row.reviewed_nonlexical_rows ?? 0);
+    assert.ok(row.input_rows === row.compile_only_rows + row.source_unavailable_rows + excluded + row.dispatched_rows &&
+      row.dispatched_rows === completed + row.duplicate_rows, 'Incomplete namespace coverage');
+    assert.ok(row.compile_only_rows === (kind === null ? row.input_rows : 0) && (!excluded || id === 0) &&
+      (row.alias_pages ?? 0) <= completed, 'Invalid namespace coverage disposition');
+  }
+  assert.equal(totals.input_rows, manifest.input_pages, 'Namespace coverage does not match selected rows');
+  if (report.version === 2) {
+    const hash = report.reviewed_nonlexical_sha256;
+    assert.ok(typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash) &&
+      hash === manifest.build_inputs?.reviewed_nonlexical_sha256 &&
+      hash === manifest.publication_files['reviewed-nonlexical.json']?.sha256, 'Reviewed namespace coverage identity differs');
+    const ids = report.reviewed_nonlexical_page_ids;
+    assert.ok(Array.isArray(ids) && ids.length === totals.reviewed_nonlexical_rows &&
+      ids.every((id, i) => natural(id) && id > 0 && (!i || ids[i-1] < id)), 'Reviewed namespace coverage page IDs differ');
+  }
+  assert.deepEqual(totals, manifest.namespace_coverage_totals, 'Namespace totals differ from publication');
+  if (Object.hasOwn(manifest, 'fallback_pages'))
+    assert.equal(totals.fallback_pages, manifest.fallback_pages, 'Namespace fallback total differs from publication');
+  return totals;
 }
 
 async function verifyPublishedFile(filename, expected, diagnostic, retainLimit = 0) {

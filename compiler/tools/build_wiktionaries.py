@@ -732,7 +732,8 @@ from compress_blobs import SHARD_BATCH_BYTES, SHARD_BATCH_FILES, compress, compr
 from build_disk_limits import FEATURE_MEMBER_KINDS, BUILD_DISK_RESERVE_BYTES, XZ_LIST_BATCH, require_merge_disk_space, compressed_blob_sizes
 from build_artifact_root import configure_artifact_root, artifact_path, remove_artifact_tree, unlink_artifact, execution_paths, refuse_execution_destinations, PRODUCER_SOURCE_FILES, PRODUCER_SOURCE_DIRECTORIES, producer_source_inputs, producer_source_path, producer_relative_path, source_inventory_key
 from download_wiktionaries import digest, language_registry_snapshot, validate_item, write_language_registry, select_manifest_files, derived_registry_paths, load_input_manifest
-from edition_publication import MAX_PAGE_COVERAGE_BYTES, check_language_members, language_headings, validate_page_coverage_record
+from edition_publication import (MAX_NAMESPACE_COVERAGE_BYTES, MAX_PAGE_COVERAGE_BYTES, check_language_members,
+                                 language_headings, namespace_totals, validate_page_coverage_record)
 import reviewed_nonlexical as nonlexical
 
 PROJECT = _PYTHON_TOOLING.source_root if _PYTHON_TOOLING is not None else _script_source_root()
@@ -10995,7 +10996,7 @@ def _verified_publication_inventories(staging, verified_compressed, *, allow_raw
 def validate_namespace_coverage(root, expected_rows, namespace_snapshot=None, fallback_counts=None, site_info_snapshot=None):
     if type(expected_rows) is not int or expected_rows<0:raise ValueError('Missing expected namespace row count')
     path=root/'namespace-coverage.json'
-    try:report=read_small_json(path,8*1024*1024)
+    try:report=read_small_json(path,MAX_NAMESPACE_COVERAGE_BYTES)
     except (OSError,ValueError,json.JSONDecodeError) as error:raise ValueError('Missing or invalid namespace coverage') from error
     if not isinstance(report,dict) or report.get('version') not in (1,2) or not isinstance(report.get('namespaces'),list):raise ValueError('Invalid namespace coverage')
     expected_routes=None
@@ -11011,16 +11012,8 @@ def validate_namespace_coverage(root, expected_rows, namespace_snapshot=None, fa
             kind={'main':'language','compile_only':None,'supplemental':'supplemental','rhymes':'rhymes','thesaurus':'thesaurus','citations':'citations','sign_gloss':'sign_gloss','reconstruction':'reconstruction'}.get(role,'INVALID')
             if ns in expected_routes or kind=='INVALID':raise ValueError('Invalid namespace registry routing')
             expected_routes[ns]=(columns[1],kind)
-    counters=('input_rows','compile_only_rows','source_unavailable_rows','dispatched_rows','expanded_pages','fallback_pages','duplicate_rows')
-    if report['version']==2:counters+=('reviewed_nonlexical_rows',)
-    alias_fields=['alias_pages' in row for row in report['namespaces'] if isinstance(row,dict)]
-    if alias_fields and any(alias_fields)!=all(alias_fields):raise ValueError('Mixed alias coverage schema')
-    if alias_fields and all(alias_fields):counters+=('alias_pages',)
-    metadata_fields=['site_metadata_rows' in row for row in report['namespaces'] if isinstance(row,dict)]
-    if metadata_fields and any(metadata_fields)!=all(metadata_fields):raise ValueError('Mixed site metadata coverage schema')
-    if metadata_fields and all(metadata_fields):counters+=('site_metadata_rows',)
-    metadata_rows=sum(row.get('site_metadata_rows',0) for row in report['namespaces'] if isinstance(row,dict) and type(row.get('site_metadata_rows',0)) is int)
-    if metadata_rows:
+    totals = namespace_totals(report, expected_rows, expected_routes=expected_routes, fallback_counts=fallback_counts)
+    if totals.get('site_metadata_rows', 0):
         if site_info_snapshot is None:raise ValueError('Site metadata coverage requires pinned site info')
         site=read_small_json(Path(site_info_snapshot),1024*1024)
         general=site.get('query',{}).get('general',{})
@@ -11031,28 +11024,6 @@ def validate_namespace_coverage(root, expected_rows, namespace_snapshot=None, fa
                 sha256_file(Path(site_info_snapshot))!=report.get('site_info_sha256')):
             raise ValueError('Site metadata coverage authority differs')
     elif report.get('site_info_sha256') is not None:raise ValueError('Unused site metadata authority')
-    totals={key:0 for key in counters};seen=set()
-    for row in report['namespaces']:
-        if not isinstance(row,dict):raise ValueError('Invalid namespace coverage row')
-        ns=row.get('id');name=row.get('name');kind=row.get('kind')
-        if type(ns) is not int or not 0<=ns<2**32 or ns in seen or not isinstance(name,str):raise ValueError('Invalid namespace coverage identity')
-        if kind not in (None,'language','thesaurus','citations','reconstruction','rhymes','sign_gloss','supplemental'):raise ValueError('Invalid namespace coverage routing')
-        if expected_routes is not None and expected_routes.get(ns)!=(name,kind):raise ValueError('Namespace coverage routing differs from registry')
-        seen.add(ns)
-        for key in counters:
-            value=row.get(key)
-            if type(value) is not int or not 0<=value<2**64:raise ValueError('Invalid namespace coverage counter')
-            totals[key]+=value
-        if row['input_rows']!=row['compile_only_rows']+row['source_unavailable_rows']+row.get('site_metadata_rows',0)+row.get('reviewed_nonlexical_rows',0)+row['dispatched_rows'] or row['dispatched_rows']!=row['expanded_pages']+row['fallback_pages']+row['duplicate_rows']:raise ValueError('Incomplete namespace coverage')
-        if row.get('site_metadata_rows',0) and (ns!=0 or kind!='language'):raise ValueError('Invalid site metadata coverage disposition')
-        if row.get('alias_pages',0)>row['expanded_pages']+row['fallback_pages'] or (kind is None and row.get('alias_pages',0)):raise ValueError('Invalid alias coverage subset')
-        if (kind is None and row['input_rows']!=row['compile_only_rows']) or (kind is not None and row['compile_only_rows']!=0):raise ValueError('Invalid namespace coverage disposition')
-        if (kind=='language')!=(ns==0) or (ns==0)!=(name==''):raise ValueError('Invalid main namespace coverage')
-        if fallback_counts is not None and row['fallback_pages']!=fallback_counts.get(ns,0):
-            raise ValueError(f'Namespace fallback counts differ from fallback report: {ns}')
-    if fallback_counts is not None and set(fallback_counts)-seen:
-        raise ValueError('Fallback report names namespace absent from coverage')
-    if totals['input_rows']!=expected_rows:raise ValueError('Namespace coverage does not match selected rows')
     return totals
 
 
