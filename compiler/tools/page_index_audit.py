@@ -1,4 +1,5 @@
 """Read the compiler's existing raw/bz2/zstd page index without copying its rows or opening the dump."""
+from array import array
 import hashlib
 import os
 import re
@@ -69,11 +70,21 @@ def mark_page_id(masks, key, page_id):
     return bit
 
 
+class _PageBand:
+    """Revisions packed by ascending page ID, not by the maximum ID in the wiki."""
+    __slots__ = ('ids', 'owners', 'revisions')
+
+    def __init__(self):
+        self.ids = 0
+        self.owners = {}
+        self.revisions = array('Q')
+
+
 class PageIdMembership:
     """Transient exact (page ID, namespace) membership for a paired XML audit.
 
-    Only occupied 1024-ID bands cost memory; one dense namespace needs one
-    bit per ID. Only redirect rows retain their literal title and target,
+    Only occupied 1024-ID bands cost memory. One packed uint64 per row
+    preserves the actual revision without a second index or disk join. Only redirect rows retain their literal title and target,
     released as their XML pages arrive. Only bands with unavailable source
     need a second mask. For ordinary titles, compare the same authenticated
     population in any traversal order, without retaining every title.
@@ -85,6 +96,7 @@ class PageIdMembership:
         self.unavailable = {}
         self.index_sha256 = None
         self._ordinary_titles = 0
+        self.matched_revisions = 0
 
     def _observe_title(self, page_id, title):
         # Each side supplies each wiki-wide ID exactly once. Bind the literal
@@ -93,12 +105,21 @@ class PageIdMembership:
         value = hashlib.sha256(page_id.to_bytes(8, 'big') + title).digest()
         self._ordinary_titles ^= int.from_bytes(value, 'big')
 
-    def add(self, page_id, ns, title, target=None, *, has_source=True):
+    def add(self, page_id, ns, title, target=None, *, revision, has_source=True):
+        if not page_id:
+            raise ValueError('Invalid zero page ID in producer index')
         band = page_id >> 10
-        owners = self.bands.get(band)
-        if owners is None:
-            owners = self.bands[band] = {}
-        bit = mark_page_id(owners, ns, page_id)
+        part = self.bands.get(band)
+        if part is None:
+            part = self.bands[band] = _PageBand()
+        bit = 1 << (page_id & 1023)
+        if part.ids & bit:
+            raise ValueError(f'Duplicate producer page ID {page_id}')
+        # In source order this is usually an append; a disordered row shifts
+        # at most one band. The stable mask gives exact ranks in either pass.
+        part.revisions.insert((part.ids & (bit - 1)).bit_count(), revision)
+        part.ids |= bit
+        part.owners[ns] = part.owners.get(ns, 0) | bit
         if not has_source:
             self.unavailable[band] = self.unavailable.get(band, 0) | bit
         if target is None:
@@ -107,36 +128,32 @@ class PageIdMembership:
             self.redirects[page_id] = (title, target)
 
     def seal(self, index_sha256):
-        # IDs are wiki-wide, not namespace-local. Check disjointness once per
-        # band rather than maintaining another full membership on every insert.
-        for band, owners in self.bands.items():
-            used = 0
-            for mask in owners.values():
-                overlap = used & mask
-                if overlap:
-                    raise ValueError(f'Duplicate producer page ID {(band << 10) + overlap.bit_length() - 1}')
-                used |= mask
         self.index_sha256 = index_sha256
 
-    def take(self, page_id, ns, title, target=None):
+    def take(self, page_id, ns, title, target=None, *, revision=None):
         """Consume this exact identity and return the row's producer has_source bit."""
         band = page_id >> 10
-        owners = self.bands.get(band)
-        mask = owners.get(ns, 0) if owners else 0
+        part = self.bands.get(band)
+        mask = part.owners.get(ns, 0) if part is not None else 0
         bit = 1 << (page_id & 1023)
         if not mask & bit:
             raise ValueError(f'XML page ID {page_id} in namespace {ns} absent or already consumed in producer index')
         if self.redirects.get(page_id) != ((title, target) if target is not None else None):
             raise ValueError(f'XML redirect differs from producer index at page ID {page_id} in namespace {ns}')
+        if revision is not None:
+            expected = part.revisions[(part.ids & (bit - 1)).bit_count()]
+            if revision != expected:
+                raise ValueError(f'XML revision ID differs from producer index at page ID {page_id}: {revision} != {expected}')
+            self.matched_revisions += 1
         if target is None:
             self._observe_title(page_id, title)
         else:
             del self.redirects[page_id]
         if mask != bit:
-            owners[ns] = mask ^ bit
+            part.owners[ns] = mask ^ bit
         else:
-            del owners[ns]
-            if not owners:
+            del part.owners[ns]
+            if not part.owners:
                 del self.bands[band]
 
         unavailable = self.unavailable.get(band, 0)
@@ -150,8 +167,8 @@ class PageIdMembership:
 
     def finish(self):
         if self.bands:
-            band, owners = next(iter(self.bands.items()))
-            ns, mask = next(iter(owners.items()))
+            band, part = next(iter(self.bands.items()))
+            ns, mask = next(iter(part.owners.items()))
             raise ValueError(f'Producer page ID {(band << 10) + mask.bit_length() - 1} in namespace {ns} absent from XML')
         if self._ordinary_titles:
             raise ValueError('XML page titles differ from producer index for the matched ordinary page IDs')
@@ -224,9 +241,9 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
             fields = raw.split(b'\t', 15)
             if streamed:
                 index_uint(fields.pop(0), 32, ordinal)
-            _, _, page_id, _, ns = page_fields(fields, ordinal, None if streamed else dump_size)
+            _, _, page_id, revision, ns = page_fields(fields, ordinal, None if streamed else dump_size)
             if page_ids is not None:
-                page_ids.add(page_id, ns, fields[2], fields[3] or None, has_source=fields[10] == b'1')
+                page_ids.add(page_id, ns, fields[2], fields[3] or None, revision=revision, has_source=fields[10] == b'1')
             else:
                 mark_page_id(seen_bands, page_id >> 10, page_id)
             if remaining and fields[10] == b'1':
