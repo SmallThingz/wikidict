@@ -12,6 +12,7 @@ import json
 import re
 import stat
 import subprocess
+from collections import Counter
 from pathlib import Path
 
 from audit_checkpoint import file_binding
@@ -69,6 +70,7 @@ def compare_verified_counts(log_path, start, written, root, files):
             kind = 'language' if '/' in owner else owner.removesuffix('.wikblb').replace('-', '_')
             pending[str(root / owner)] = 'alias' if kind == 'aliases' else kind
     total = len(pending)
+    member_counts = Counter(pending.values())
     observed = {}
     # The native verifier permits a missing code only on this exact heading.
     # Its presence alone does not establish that the code was actually absent.
@@ -116,6 +118,15 @@ def compare_verified_counts(log_path, start, written, root, files):
         for key, expected in written.items():
             if summary.get(key) != expected:
                 raise ValueError(f'Verified {key} differs from encoder: expected {expected}, got {summary.get(key)}')
+    if summary:
+        # Older verifiers emit totals without per-member envelopes. There
+        # may be zero records in an existing member, but there cannot be
+        # records in a kind that the selected physical catalog doesn't own.
+        if 'language_blobs' in summary and summary['language_blobs'] != member_counts['language']:
+            raise ValueError('Verifier language blob count differs from the published catalog')
+        for key, count in summary.items():
+            if key != 'language_blobs' and count and not member_counts[key.removesuffix('_records')]:
+                raise ValueError('Verifier counted records without a published member: ' + key)
     if observed:
         if pending:
             raise ValueError('Missing verifier member: ' + min(pending))
