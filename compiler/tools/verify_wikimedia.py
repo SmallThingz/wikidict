@@ -27,6 +27,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
+from xml.parsers import expat
 
 from page_index_audit import mark_page_id, page_fields
 
@@ -98,7 +99,7 @@ def row(fields, ordinal, index_offset, title, offset, length, page_id, revision,
 
 
 def read_module_inventory(path):
-    """Read the producer's manifest once; only keep identities for the index join."""
+    """Keep page identities and available producer byte proofs for the index join."""
     digest = hashlib.sha256()
     pending = {}
     with path.open('rb') as manifest:
@@ -113,16 +114,76 @@ def read_module_inventory(path):
                     not isinstance(title, str) or not title or record.get('model') != 'Scribunto' or
                     record.get('path') != f'modules/{page}.lua' or page in pending):
                 raise ValueError(f'Invalid or duplicate module identity in manifest row {line_number}')
-            pending[page] = (revision, title)
+            proof = None
+            if 'bytes' in record or 'sha256' in record:
+                size, checksum = record.get('bytes'), record.get('sha256')
+                if (type(size) is not int or not 0 <= size < 1 << 64 or
+                        not isinstance(checksum, str) or not re.fullmatch('[0-9a-f]{64}', checksum)):
+                    raise ValueError(f'Invalid module source proof in manifest row {line_number}')
+                proof = (size, bytes.fromhex(checksum))
+            pending[page] = (revision, title, proof)
     return pending, digest.hexdigest()
 
 
 def match_indexed_module(pending, page_id, revision, title):
-    if pending.pop(page_id, None) != (revision, title):
+    item = pending.pop(page_id, None)
+    if item is None or (revision, title) != item[:2]:
         raise ValueError(f'Module manifest does not match indexed page {page_id}, revision {revision}: {title!r}')
+    return item[2]
 
 
-def select_pages(index, count, seed, titles, *, digest=None, pending_modules=None, dump_size=None):
+def verify_module_extent(stream, page_id, offset, length, decode, proof):
+    """Hash the indexed module in place after one XML decode, not its markup or executable."""
+    expected_size, checksum = proof
+    if expected_size > length or (not decode and expected_size != length):
+        raise ValueError(f'Module source size differs at page ID {page_id}')
+    size = 0
+    digest = hashlib.sha256()
+
+    def consume(data):
+        nonlocal size
+        size += len(data)
+        if size > expected_size:
+            raise ValueError(f'Module source exceeds manifest size at page ID {page_id}')
+        digest.update(data)
+
+    if decode:
+        parser = expat.ParserCreate('UTF-8')
+        parser.Parse(b'<text>', False)
+
+        def markup(*_):
+            raise ValueError(f'Unexpected XML markup inside module source at page ID {page_id}')
+        parser.StartElementHandler = parser.EndElementHandler = parser.CommentHandler = markup
+        parser.ProcessingInstructionHandler = parser.StartCdataSectionHandler = markup
+        parser.CharacterDataHandler = lambda text: consume(text.encode())
+    stream.seek(offset)
+    escaped = False
+    while length:
+        data = stream.read(min(length, 65536))
+        if not data:
+            raise ValueError(f'Truncated module source at page ID {page_id}')
+        length -= len(data)
+        escaped = escaped or b'&' in data
+        if decode:
+            # The producer decodes character references, but copies literal CR
+            # bytes. A generic XML document parse would normalize those to LF.
+            try:
+                parser.Parse(data.replace(b'\r', b'&#13;'), False)
+            except expat.ExpatError as e:
+                raise ValueError(f'Invalid module XML at page ID {page_id}') from e
+        else:
+            consume(data)
+    if decode:
+        parser.EndElementHandler = None
+        try:
+            parser.Parse(b'</text>', True)
+        except expat.ExpatError as e:
+            raise ValueError(f'Invalid module XML at page ID {page_id}') from e
+    if escaped != decode or size != expected_size or digest.digest() != checksum:
+        raise ValueError(f'Module source differs from producer manifest at page ID {page_id}')
+
+
+def select_pages(index, count, seed, titles, *, digest=None, pending_modules=None, dump_size=None, module_stream=None):
     """Uniform reservoir over nonredirect main-namespace wikitext with source."""
     rng = random.Random(seed)
     selected, targets, revisions = [], {}, {}
@@ -148,7 +209,9 @@ def select_pages(index, count, seed, titles, *, digest=None, pending_modules=Non
             mark_page_id(seen_ids, page_id >> 10, page_id)
             decoded_title = fields[2].decode()  # page-index titles are literal UTF-8, not escaped TSV
             if pending_modules is not None and namespace == 828 and fields[8] == b'Scribunto' and fields[10] == b'1':
-                match_indexed_module(pending_modules, page_id, revision, decoded_title)
+                proof = match_indexed_module(pending_modules, page_id, revision, decoded_title)
+                if module_stream is not None and proof is not None:
+                    verify_module_extent(module_stream, page_id, offset, length, fields[11] == b'1', proof)
             if namespace in (10, 828):
                 revisions[decoded_title] = revision
             if decoded_title in wanted:
@@ -591,9 +654,13 @@ def run(args):
     digest = hashlib.sha256()
     modules, manifest_digest = read_module_inventory(paths['manifest'])
     module_count = len(modules)
-    random_pages, targets, revisions, population = select_pages(paths['index'], args.samples, args.seed, titles,
-                                                                digest=digest, pending_modules=modules,
-                                                                dump_size=before['dump'][2])
+    proved_modules = sum(proof is not None for _, _, proof in modules.values())
+    with args.dump.open('rb') as module_stream:
+        if _stamp(os.fstat(module_stream.fileno())) != before['dump']:
+            raise ValueError('Input changed before module comparison: dump')
+        random_pages, targets, revisions, population = select_pages(
+            paths['index'], args.samples, args.seed, titles, digest=digest, pending_modules=modules,
+            dump_size=before['dump'][2], module_stream=module_stream)
     ineligible = {}
     for title in titles:
         page = targets.get(title)
@@ -622,7 +689,7 @@ def run(args):
                               source=source_at(args.dump, page, expected_stamp=before['dump']), independent=False, expected_error=False))
     language = args.uselang if args.corpus_only else args.uselang or 'en'
     now = int(time.time())
-    provenance = dict(methodology_version=7, index_page_ids_checked="unique and nonzero across all namespaces",
+    provenance = dict(methodology_version=8, index_page_ids_checked="unique and nonzero across all namespaces",
                       index_extents_checked='all raw rows against dump size', dump_database=database, started_at=utc(), endpoint=args.endpoint, seed=args.seed, population=population,
                       corpus_only=args.corpus_only, requested_titles=titles, api_language=language,
                       sampling='uniform reservoir: main namespace, wikitext, nonredirect, has source',
@@ -630,11 +697,12 @@ def run(args):
                       missing_targets=[t for t in titles if t not in targets], ineligible_targets=list(ineligible.values()),
                       pinned_local_time=now,
                       executable=str(args.worker), executable_sha256=file_sha(args.worker),
-                      manifest_sha256=manifest_digest, matched_module_index_records=module_count, dump=str(args.dump),
+                      manifest_sha256=manifest_digest, matched_module_index_records=module_count,
+                      matched_module_source_digests=proved_modules, dump=str(args.dump),
                       dump_size=before['dump'][2], index_sha256=digest.hexdigest(),
                       limits=['Sample evidence is not proof for the whole corpus.',
                               'Input file identity and metadata are checked locally; dump size is not a whole-dump digest.',
-                              'Indexed module identities match the manifest; this does not attest to executable module contents.',
+                              'Module source checks bind only proof-bearing manifest rows to the raw dump, not the contents of the executable.',
                               'Live templates, modules, site configuration, extension versions and external data are not pinned.',
                               'Rendered comparison uses Wikimedia, not the shipped blob reader.',
                               'Current dependency revisions are checked after expansion; edits during the run remain possible.'])
