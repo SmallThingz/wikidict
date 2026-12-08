@@ -1340,6 +1340,28 @@ test('whole-page and namespace claims agree with the independent Manx index even
 
 });
 
+test('a bound XML availability interval rejects both false empty output and suppressed source credit',async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),'main-source-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const chosen=sha('one edition'), sourceHash=sha('its sources');
+  async function check(count,source_availability) {
+    const report={records:0,status:'passed',scan_complete:true,publication_manifest_sha256:chosen,source_inventory_sha256:sourceHash,
+      source_xml_page_coverage:{input_pages:9,namespaces_checked:true,namespace_rows:{0:8,10:1},source_availability}};
+    const bytes=JSON.stringify(report);
+    await writeFile(path.join(root,'scan.json'),bytes);
+    const counts={inputPages:9,namespaceRows:{0:8,10:1},dispositions:[
+      {id:0,kind:'language',input_rows:8,source_unavailable_rows:count},
+      {id:10,kind:null,input_rows:1,source_unavailable_rows:0}]};
+    return nativeScan({sha:chosen,count:'0',summary:'scan.json',summarySha:sha(bytes)},chosen,root,sourceHash,{},counts);
+  }
+  const known={0:[2,2],10:[0,1]};
+  for(const n of [2,6]) assert.deepEqual((await check(n,known)).nativeXmlSourceAvailability,known);
+  for(const n of [0,8]) await assert.rejects(check(n,known),/Namespace 0 source availability.*2\.\.6/);
+  for(const bad of [{0:[2,7]},{0:[true,1]},{1:[0,1]},{0:[0,0]},null])
+    await assert.rejects(check(2,bad),/Invalid native XML source availability/);
+  assert.equal((await check(8,undefined)).nativeXmlSourceAvailability,undefined); // no retroactive qualification
+});
+
 test('bound XML redirect limits apply to legacy DAL1 counts without presuming skipped roles',async t=>{
   const root = await mkdtemp(path.join(tmpdir(),'xml-alias-bounds-'));
   t.after(()=>rm(root,{recursive:true,force:true}));

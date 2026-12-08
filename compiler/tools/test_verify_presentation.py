@@ -402,6 +402,50 @@ class PublicationPageCoverageTests(unittest.TestCase):
                 self.assertIsNone(cp.get('source_index'))
                 self.assertIsNone(cp.get('xml_fallback_pages'))
 
+    def test_xml_main_slot_availability_bounds_are_bound_and_resumable(self):
+        from source_definition_audit import SourceDefinitions
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root/'languages.tsv').write_text('heading\nEnglish\n')
+            model = '<model>wikitext</model><format>text/x-wiki</format>'
+            extra = '<content><role>aux</role>'+model+'<text>side slot</text></content>'
+            revisions = [model+'<text>==English==\n===Noun===\n# A green tree.</text>', model+'<text bytes="0"/>',
+                model+'<text deleted="deleted">==English==\n===Noun===\n# Hidden text.</text>', model+'<text location="tt:7"/>',
+                model+'<text bytes="3"/>', model+extra,
+                '<model>json</model><format>application/json</format><text>{}</text>',
+                model+'<text>a</text><text>b</text>']
+            xml = ''.join(f'<page><ns>0</ns><title>T{i}</title><revision>{rev}</revision></page>'
+                          for i,rev in enumerate(revisions))
+            data = bz2.compress(('<mediawiki xmlns="urn:mw">'+xml+'</mediawiki>').encode())
+            dump = root/'testwiktionary-20261001-pages-meta-current.xml.bz2'
+            dump.write_bytes(data)
+            files = [['testwiktionary','20261001',dump.name,len(data),hashlib.sha1(data).hexdigest()]]
+            (root/'complete.json').write_text(json.dumps(dict(edition='testwiktionary',date='20261001',build_inputs={'files':files})))
+            for resume in (False,True):
+                with ExitStack() as resources:
+                    cp = audit.AuditCheckpoint(resources,root/'state.db',{'test':'stored main source'})
+                    cp.guard = lambda: None
+                    if resume:
+                        resources.enter_context(mock.patch.object(SourceDefinitions,'_read_pages',side_effect=AssertionError('XML replay')))
+                    source = resources.enter_context(closing(SourceDefinitions('',root,[dump],checkpoint=cp)))
+                    self.assertEqual(source.source_availability,{'0':[2,2]})
+                    self.assertEqual(list(source.db.execute('SELECT title FROM sense')), [('T0',)])
+                    def check(kind,count):
+                        row = dict(id=0,kind=kind,input_rows=8,source_unavailable_rows=count)
+                        audit.edition_publication.verify_namespace_input_rows([row],source.namespace_rows,'selected XML dumps',
+                            availability=source.source_availability)
+                    for n in (2,6): check('language',n)
+                    for n in (0,7):
+                        with self.assertRaisesRegex(ValueError,'Namespace 0 source availability.*2..6'):
+                            check('language',n)
+                    reader = mock.Mock(side_effect=AssertionError('Reader called for false empty edition'))
+                    row = dict(kind='language',id=0,input_rows=8,source_unavailable_rows=8)
+                    with self.assertRaisesRegex(ValueError,'source availability differs from selected XML dumps'):
+                        audit.scan(root,reader,validated_coverage=([row],[]),source_namespace_rows=source.namespace_rows,
+                                   source_availability=source.source_availability)
+                    reader.assert_not_called()
+                    check(None,0)  # compile-only pages are not counted as missing by the writer
+
     def test_xml_redirect_census_bounds_outputs_in_each_namespace_after_resume(self):
         from source_definition_audit import SourceDefinitions
         with tempfile.TemporaryDirectory() as td:

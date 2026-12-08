@@ -432,6 +432,7 @@ class SourceDefinitions:
         self.matched_example = None
         self.namespace_rows = {}
         self.redirect_rows = {}
+        self.source_availability = {}
         # Most Reader titles can have no source witness (e.g. template-only
         # pages). A fixed occupancy table avoids SQLite calls for definite
         # misses. Collisions still go through the exact title/owner query.
@@ -499,6 +500,12 @@ class SourceDefinitions:
                 if (not isinstance(self.redirect_rows, dict) or any(ns not in self.namespace_rows or
                         type(n) is not int or not 0 < n <= self.namespace_rows[ns] for ns, n in self.redirect_rows.items())):
                     raise ValueError('Invalid source checkpoint XML redirect counts')
+                self.source_availability = checkpoint.get('source_availability')
+                if not isinstance(self.source_availability, dict) or any(
+                        ns not in self.namespace_rows or not isinstance(pair, list) or len(pair) != 2
+                        or any(type(n) is not int or n < 0 for n in pair)
+                        or not 0 < sum(pair) <= self.namespace_rows[ns] for ns, pair in self.source_availability.items()):
+                    raise ValueError('Invalid source checkpoint XML availability counts')
                 for title, in self.db.execute('SELECT DISTINCT title FROM sense'):
                     self._source_title_buckets[hash(title) % len(self._source_title_buckets)] = 1
                 self.has_definitions = self.db.execute('SELECT 1 FROM sense LIMIT 1').fetchone() is not None
@@ -536,6 +543,7 @@ class SourceDefinitions:
                 checkpoint.guard()
                 checkpoint.put('source_namespace_rows', self.namespace_rows)
                 checkpoint.put('source_redirect_rows', self.redirect_rows)
+                checkpoint.put('source_availability', self.source_availability)
                 checkpoint.put('xml_fallback_pages', self.xml_fallback_pages)
                 checkpoint.put('xml_reviewed_exclusions', self.xml_reviewed_exclusions)
                 checkpoint.put('source_index', True)
@@ -551,6 +559,9 @@ class SourceDefinitions:
     def _read_pages(self, xml, headings):
         events = ET.iterparse(xml, events=('start', 'end'))
         _, root = next(events)
+        namespace = root.tag.rpartition('}')[0]
+        prefix = namespace + '}' if namespace else ''
+        rev_tag, model_tag, format_tag, text_tag = (prefix + name for name in ('revision', 'model', 'format', 'text'))
         insert = 'INSERT INTO sense (title,owner,code,line,list_path,text,links,emphasis,page,revision) VALUES (?,?,?,?,?,?,?,?,?,?)'
         rows = []
         characters = 0
@@ -579,6 +590,25 @@ class SourceDefinitions:
                 if not fields['redirect'].get('title') or len(page.findall('{*}redirect')) != 1:
                     raise ValueError('Invalid XML page redirect')
                 self.redirect_rows[ns] = self.redirect_rows.get(ns, 0) + 1
+            # Only count unambiguous direct main wikitext. Other models,
+            # secondary slots and older incomplete metadata are not evidence
+            # for either side of a bound.
+            rev = fields.get('revision')
+            if rev is not None and rev.tag == rev_tag and len(page.findall(rev_tag)) == 1:
+                texts, models, formats = rev.findall(text_tag), rev.findall(model_tag), rev.findall(format_tag)
+                if (len(texts) == len(models) == len(formats) == 1 and len(texts[0]) == 0
+                        and models[0].text == 'wikitext' and formats[0].text == 'text/x-wiki'):
+                    text = texts[0]
+                    size = text.get('bytes')
+                    withheld = 'deleted' in text.attrib or 'location' in text.attrib
+                    # A size-only tag need not bind the bytes of a full revision.
+                    # Do not infer a disposition from an unverified positive size.
+                    if withheld or text.text or size == '0':
+                        slot = 1 if withheld else 0
+                        pair = self.source_availability.get(ns)
+                        if pair is None:
+                            pair = self.source_availability[ns] = [0, 0]
+                        pair[slot] += 1
             if self._exclusions is not None:
                 self._exclusions.observe(page, fields, ns)
             if self._pending_fallback and ns in self._pending_fallback:
@@ -592,9 +622,13 @@ class SourceDefinitions:
                 revision = fields.get('revision')
                 if revision is None or not title:
                     raise ValueError('Main-namespace source page lacks a title or revision')
+                element = revision.find('{*}text')
+                # Do not turn redacted or external main text into a definition
+                # witness, even if an anomalous export includes inline characters.
+                source = (element.text or '') if element is not None and 'deleted' not in element.attrib and 'location' not in element.attrib else ''
                 origin = None
                 for owner, n, list_path, text, links, emphasis in definitions(
-                        revision.findtext('{*}text', ''), title, headings, self.trail_rule,
+                        source, title, headings, self.trail_rule,
                         case_sensitive_titles=case_sensitive_titles):
                     if origin is None:
                         origin = page.findtext('{*}id'), revision.findtext('{*}id')
