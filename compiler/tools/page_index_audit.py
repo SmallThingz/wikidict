@@ -6,7 +6,7 @@ import re
 import stat
 
 from module_source_audit import match_indexed_module, verify_module_extent
-from raw_export_extents import ExtentOwners, decode_extent, read_extent_chunks
+from raw_export_extents import ExtentOwners, decode_extent, observe_current_revision, read_extent_chunks
 
 HEADERS = {b'# dict-page-index-v2\tmultistream-bz2', b'# dict-page-index-v3\tmultistream-zstd'}
 MAX_LINE_BYTES = 1024 * 1024  # Same limit, including LF, as the compiler shard index.
@@ -436,9 +436,6 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                 if stream_id > highest_stream_id:
                     highest_stream_id = stream_id
             offset, length, page_id, revision, ns = page_fields(fields, ordinal, None if streamed else dump_size)
-            if revision_bands is not None and revision:
-                band = revision >> 10
-                revision_bands[band] = revision_bands.get(band, 0) | (1 << (revision & 1023))
             if extent_owners is not None:
                 extent_owners.add(page_id, revision, offset, length, has_source=fields[10] == b'1',
                                   proved_size=int(fields[13]) if len(fields) == 14 else None)
@@ -468,6 +465,8 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                              timestamp=fields[6], contributor=fields[7], has_source=fields[10] == b'1', revision_size=int(fields[13]) if len(fields) == 14 else None)
             else:
                 mark_page_id(seen_bands, page_id >> 10, page_id)
+            if revision_bands is not None and revision:
+                observe_current_revision(revision_bands, revision, source='producer', require_unique=page_ids is not None)
             if remaining and fields[10] == b'1':
                 remaining -= consume_fallback_title(fallback_titles, ns, fields[2])
             rows[ns] = rows.get(ns, 0) + 1

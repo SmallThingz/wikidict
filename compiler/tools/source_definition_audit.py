@@ -13,7 +13,7 @@ from xml.parsers import expat
 
 from edition_publication import language_headings, read_language_catalog, selected_page_ranges
 from page_index_audit import mark_page_id
-from raw_export_extents import EXPORT, canonical_slot_size, writer_newline
+from raw_export_extents import EXPORT, canonical_slot_size, observe_current_revision, writer_newline
 
 
 HEADING = re.compile(r'==\s*([^=\[\]{}<>|]+?)\s*==')
@@ -771,6 +771,7 @@ class SourceDefinitions:
             # IDs belong to the wiki, not to a namespace or a dump member.
             # The paired path already consumes each ID exactly once.
             id_masks = {} if producer_page_ids is None else None
+            revision_bands = {} if producer_page_ids is None else None
             for path in dumps:
                 with path.open('rb') as raw:
                     size, expected = members[path.name]
@@ -785,13 +786,13 @@ class SourceDefinitions:
                             return data
 
                     with bz2.BZ2File(CompressedInput()) as xml:
-                        self._read_pages(xml, headings, manifest['edition'], ranges.get(path.name), id_masks)
+                        self._read_pages(xml, headings, manifest['edition'], ranges.get(path.name), id_masks, revision_bands)
                     if digest.hexdigest() != expected:
                         raise ValueError(f'Dump SHA-1 differs: {path.name}')
                     self.inputs[path.name] = expected
             if id_masks is not None:
                 self.xml_distinct_page_id_rows = sum(mask.bit_count() for mask in id_masks.values())
-            del id_masks
+            del id_masks, revision_bands
             # Report a known missing title before the population-wide fingerprint.
             if self._exclusions is not None:
                 self._exclusions.finish()
@@ -841,7 +842,7 @@ class SourceDefinitions:
             self.close()
             raise
 
-    def _read_pages(self, xml, headings, edition, bounds, id_masks):
+    def _read_pages(self, xml, headings, edition, bounds, id_masks, revision_bands):
         events = source_page_events(xml)
         _, root = next(events)
         if root.tag.rpartition('}')[2] != 'mediawiki':
@@ -931,6 +932,8 @@ class SourceDefinitions:
             # its own identity even for suppressed/non-main rows without an index.
             if check_owners:
                 revision_id = _export_revision_id(rev, id_tag, page_id, complete_export)
+                if revision_bands is not None and revision_id is not None:
+                    observe_current_revision(revision_bands, revision_id, source='XML')
             texts = rev.findall(text_tag) if rev is not None and rev.tag == rev_tag and (check_owners or len(page.findall(rev_tag)) == 1) else ()
             text = texts[0] if len(texts) == 1 and len(texts[0]) == 0 else None
             # The Writer routes by the decoded model of the direct main slot.
