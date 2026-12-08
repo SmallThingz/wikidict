@@ -204,6 +204,37 @@ class PublicationSourceInventoryTests(unittest.TestCase):
 
 
 class PublicationPageCoverageTests(unittest.TestCase):
+    def test_unsampled_producer_metadata_must_be_lossless_text(self):
+        from page_index_audit import producer_census, selected_index_census
+        from verify_wikimedia import select_pages
+        path=Path(__file__).parent/'testdata/gv-regional-proper-nouns/dated-page-index.tsv'
+        data=path.read_bytes()
+        self.assertEqual(hashlib.sha256(data).hexdigest(),'fe90eb7d04e2d2f2f0caaead9c595ccf5e56eb74915ba43de3dfd2d6a6d4a540')
+        selected=[line.split(b'\t') for line in data.splitlines() if line.split(b'\t')[2] in (b'an tSicil',b'An tSicil')]
+        self.assertEqual([(row[2],row[3],row[4]) for row in selected],
+                         [(b'an tSicil',b'',b'2121'),(b'An tSicil',b'an tSicil',b'2373')])
+        with tempfile.TemporaryDirectory() as tmp:
+            index=Path(tmp)/'page-index.tsv'
+            def write(field,bad):
+                other=selected[1].copy()
+                if field is not None: other[field]=bad
+                raw=b'\t'.join(selected[0])+b'\n'+b'\t'.join(other)+b'\n'
+                index.write_bytes(raw)
+                return dict(pages_seen=2,page_index_sha256=hashlib.sha256(raw).hexdigest(),
+                            page_index_identity={'size':len(raw)})
+            for field,value in [(None,None),(7,'\ufeffe\u0301\ufffd'.encode())]:
+                seal=write(field,value)
+                self.assertEqual(producer_census(index,seal)['input_pages'],2)
+                self.assertEqual(selected_index_census(index)['redirect_rows'],{'0':1})
+                self.assertEqual(select_pages(index,0,0,['an tSicil'])[1]['an tSicil']['page_id'],2121)
+            for field,bad in [(2,b'An\0tSicil'),(3,b'an \xffSicil'),(6,b'2009\0'),(7,b'\xed\xa0\x80'),
+                              (8,b'wikitext\0')]:
+                seal=write(field,bad)
+                for verify in (lambda: producer_census(index,seal),lambda: selected_index_census(index),
+                               lambda: select_pages(index,0,0,['an tSicil'])):
+                    with self.subTest(field=field), self.assertRaisesRegex(ValueError,'index text at ordinal 1'):
+                        verify()
+
     def test_sealed_index_cannot_count_reused_page_ids_without_an_xml_join(self):
         from page_index_audit import producer_census
         with tempfile.TemporaryDirectory() as tmp:

@@ -37,6 +37,19 @@ def index_uint(raw, bits, ordinal):
     return n
 
 
+def split_index_row(raw, ordinal):
+    # Metadata comes from XML. In particular, NUL cannot be part of a title:
+    # compiled lookup keys are NUL-terminated. Check before sampling any rows.
+    if b'\0' in raw:
+        raise ValueError(f'NUL in index text at ordinal {ordinal}')
+    if not raw.isascii():
+        try:
+            raw.decode('utf-8')
+        except UnicodeDecodeError as exc:
+            raise ValueError(f'Invalid UTF-8 index text at ordinal {ordinal}') from exc
+    return raw.split(b'\t', 15)
+
+
 def page_fields(fields, ordinal, dump_size=None):
     if len(fields) not in (12, 14):
         raise ValueError(f'Invalid index at ordinal {ordinal}')
@@ -430,7 +443,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                 continue
             if ordinal == expected:
                 raise ValueError('Producer page index exceeds sealed row count')
-            fields = raw.split(b'\t', 15)
+            fields = split_index_row(raw, ordinal)
             if streamed:
                 stream_id = index_uint(fields.pop(0), 32, ordinal)
                 if stream_id > highest_stream_id:

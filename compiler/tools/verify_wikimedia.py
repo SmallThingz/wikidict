@@ -31,7 +31,7 @@ from html.parser import HTMLParser
 
 from template_source_audit import TemplateInputs
 from module_source_audit import match_indexed_module, read_module_inventory, verify_module_extent
-from page_index_audit import MAX_LINE_BYTES, check_raw_extent, mark_page_id, page_fields, stream_declaration
+from page_index_audit import MAX_LINE_BYTES, check_raw_extent, mark_page_id, page_fields, split_index_row, stream_declaration
 from raw_export_extents import EXPORT, ExtentOwners, decode_extent
 
 DEFAULT_TITLES = ['cat', 'water', 'run', 'école', 'كتاب', '日本', '兇', 'აღმოაჩენს']
@@ -124,7 +124,7 @@ def select_pages(index, count, seed, titles, *, digest=None, pending_modules=Non
                 if stream_declaration(raw, index_offset):
                     raise ValueError('Compressed page index unsupported; use raw XML and its index')
                 continue
-            fields = raw.split(b'\t', 14)
+            fields = split_index_row(raw, ordinal)
             offset, length, page_id, revision, namespace = page_fields(fields, ordinal, dump_size)
             mark_page_id(seen_ids, page_id >> 10, page_id)
             via_template = templates is not None and templates.check(
