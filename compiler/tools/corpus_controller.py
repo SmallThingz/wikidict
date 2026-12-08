@@ -612,6 +612,11 @@ def watchdog_closed(watchdog):
     return True
 
 
+def require_finished_publication(root):
+    # The marker is a directory entry. A dangling link also marks the root.
+    require('.incomplete' not in os.listdir(root), f'Unfinished publication: {root}')
+
+
 def publication_present(accepted):
     """Cheap resume guard; the builder/release performs complete byte hashes."""
     try:
@@ -621,6 +626,7 @@ def publication_present(accepted):
         require(descriptor(accepted['complete']['path']) == accepted['complete'], 'Completion changed')
         require(all(accepted['complete'][k] == accepted['complete_snapshot'][k] for k in ('bytes', 'sha256')), 'Completion snapshot differs')
         complete = read_ref(accepted['complete_snapshot'])
+        require_finished_publication(root)
         for name, recorded in complete['publication_files'].items():
             relative = Path(name)
             require(not relative.is_absolute() and '..' not in relative.parts, 'Escaped publication path')
@@ -2503,6 +2509,7 @@ def accept(cfg, edition, folder, phase, log_ref):
     root = Path(cfg['output']) / edition / cfg['date']
     import build_wiktionaries as builder
     path = (root / 'complete.json').absolute()
+    require_finished_publication(root)
     before = _receipt_stat(path)
     raw, live = _read_receipt_bytes(path, before)
     metadata = json.loads(raw)
@@ -2536,6 +2543,10 @@ def accept(cfg, edition, folder, phase, log_ref):
                for name, value in complete['publication_files'].items()
                if name in report_names}
     require(len(reports) == 3, 'Required publication reports absent')
+    namespace_ref = reports['namespace-coverage.json']
+    namespace_path = Path(namespace_ref['path'])
+    observed = _read_receipt_bytes(namespace_path, _receipt_stat(namespace_path))[1]
+    require(observed == namespace_ref, 'Namespace coverage differs from completion inventory')
     coverage_ref = reports['page-coverage.json']
     coverage_path = Path(coverage_ref['path'])
     coverage_stat = _receipt_stat(coverage_path)
@@ -2545,6 +2556,7 @@ def accept(cfg, edition, folder, phase, log_ref):
     builder.validate_page_coverage_record(json.loads(coverage_bytes), root,
                                           source_pages=complete['input_pages'], require_total=True)
     _checked_descriptor(path, before, live['sha256'])
+    require_finished_publication(root)
     snapshot = folder / 'complete.json'
     with snapshot.open('xb') as f:
         f.write(raw)

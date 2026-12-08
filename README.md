@@ -642,6 +642,9 @@ only when the native scan completed against the selected generation and every
 Web member was indexed. A native scan can complete with findings. The summary
 retains that status. The Web count covers stored rows, including redirect
 records, while the native count covers distinct resolved destinations.
+Each Web edition summary lists the catalogue and coverage files it authenticated
+in `verifiedMetadata`. Older manifests may declare only payloads and yield an
+empty list. A root `.incomplete` marker blocks whole-edition verification.
 
 [Local edition build times](data/corpus-campaign-current01/local-edition-build-times.tsv)
 lists the elapsed build time, input XML pages, and pages per second for each

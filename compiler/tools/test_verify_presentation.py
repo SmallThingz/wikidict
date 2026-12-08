@@ -792,6 +792,28 @@ class PresentationDiagnosticTests(unittest.TestCase):
                 with self.assertRaises(audit.ScanError):
                     audit.scan(f.root, query)
 
+    def test_unfinished_root_emits_no_native_count_or_generation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'edition'
+            root.mkdir()
+            # An empty directory at the marker path has no regular-file row.
+            (root / '.incomplete').mkdir()
+            manifest = root / 'complete.json'
+            manifest.write_text(json.dumps(dict(status='empty', blobs=0, publication_files={})))
+            report = Path(tmp) / 'audit.json'
+            argv = ['verify_presentation.py', '--root', str(root), '--report', str(report),
+                    '--publication-sha256', audit.file_sha256(manifest)]
+            with mock.patch('sys.argv', argv), mock.patch.object(audit, 'cli_query') as reader:
+                self.assertNotEqual(audit.main(), 0)
+                reader.assert_not_called()
+            result = json.loads(report.read_bytes())
+            self.assertEqual(result['status'], 'error')
+            self.assertIn('Unfinished publication', result['error'])
+            self.assertFalse(result['scan_complete'])
+            self.assertNotIn('records', result)
+            self.assertNotIn('publication_manifest_sha256', result)
+            self.assertEqual(sorted(p.name for p in root.iterdir()), ['.incomplete', 'complete.json'])
+
     def test_report_counts_are_bound_to_the_completed_publication_scan(self):
         with Fixture() as f, tempfile.TemporaryDirectory() as out:
             f.language('Test', [f.entry('one', 'body', language='Test')])
