@@ -121,6 +121,27 @@ test('whole-edition page counts reject resealed shards, short reads and inconsis
   await assert.rejects(select({...full, padding:'x'.repeat(65536)}), /metadata exceeds size limit/);
 });
 
+test('compiled members cannot reintroduce reviewed main source keys', async () => {
+  const root = fileURLToPath(new URL('../tests/fixtures/',import.meta.url));
+  const aliases = {size:916,sha256:'6a612c395d676f87e66a3f7bfe1f71156f081cef4440607e9add1a875a9af6f6'};
+  const english = {size:262092,sha256:'db3c875bf3f4415ccd2df7bf174bddbd8df188071f4e4c38df2aa28ddbb49fd4'};
+  // The review operand is supplied; the Writer output, headers and DAL1 sources are real.
+  for (const [dir,name,authority,title] of [
+    [root,'languages/'+sha('English')+'.wikblb',english,'cat'],
+    [path.join(root,'alias-cases'),'aliases.wikblb',aliases,'Loop A']
+  ]) {
+    const stamps = new Map();
+    await assert.rejects(openPublicationIndex(dir,name,authority,stamps,new Set([title])),
+      new RegExp('Reviewed exclusion.*search source.*'+title));
+    assert.equal(stamps.size,0,'do not credit a contradictory index');
+    // cat is a DAL1 destination; the Unicode Annexe source is not namespace zero.
+    const allowed = new Set(name==='aliases.wikblb' ? ['loop A','cat','Annexe:École'] : ['Cat']);
+    const {index} = await openPublicationIndex(dir,name,authority,stamps,allowed);
+    assert.ok(stamps.has(name));
+    assert.equal(index.rows.length,name==='aliases.wikblb' ? 6 : 182);
+  }
+});
+
 test('edition evidence reconciles unavailable, fallback and reviewed source rows before scanning', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'edition-dispositions-'));
   t.after(() => rm(root, {recursive:true, force:true}));
@@ -140,7 +161,7 @@ test('edition evidence reconciles unavailable, fallback and reviewed source rows
     namespace_registry_sha256:registry, source_review_sha256:sourceReview,
     rows:[18,12].map(page_id => ({page_id, namespace:0, revision_id:page_id+1,
       title:'Test ' + page_id, decoded_source_sha256:sha(String(page_id))}))};
-  async function check(reportRows, changes = {}, version = 2, ids = [12,18], record = execution, physical) {
+  async function check(reportRows, changes = {}, version = 2, ids = [12,18], record = execution, physical, options) {
     const review = JSON.stringify(record);
     const hash = sha(review);
     const inventory = {};
@@ -156,8 +177,10 @@ test('edition evidence reconciles unavailable, fallback and reviewed source rows
         files:[[edition,'20261001','test.xml',1,'a'.repeat(40)]]},
       fallback_pages:1,namespace_coverage_report:'namespace-coverage.json',namespace_coverage_totals:totals,...changes});
     await writeFile(path.join(root,'complete.json'),data);
-    return verifyPublicationEvidence(root,edition,'empty',sha(data));
+    return verifyPublicationEvidence(root,edition,'empty',sha(data),undefined,options);
   }
+  const admitted = await check(rows, {}, 2, [12,18], execution, undefined, {includeExcludedTitles:true});
+  assert.deepEqual(admitted.excludedTitles, new Set(execution.rows.map(row=>row.title)));
   await assert.rejects(check(rows, {}, 2, [12,19]), /Reviewed coverage IDs differ from execution/);
   await assert.rejects(check(rows, {}, 2, [12,18], execution, '{}'), /metadata differs/);
   for (const change of [{wiki:'otherwiktionary'}, {date:'20261101'}, {namespace_registry_sha256:sha('other')},
@@ -209,7 +232,19 @@ test('edition evidence reconciles unavailable, fallback and reviewed source rows
   await assert.rejects(check(rows, {}, 1), /Unexpected reviewed coverage/);
   await assert.rejects(check(rows, {build_inputs:{}}), /Reviewed namespace coverage identity differs/);
   await assert.rejects(check(rows, {}, 2, [12,12]), /Reviewed namespace coverage page IDs differ/);
-  const legacy = await check(rows, {namespace_coverage_report:undefined,namespace_coverage_totals:undefined});
+  await assert.rejects(check(rows,{namespace_coverage_report:undefined,namespace_coverage_totals:undefined}),
+    /Reviewed publication requires namespace coverage/);
+  // Only a generation with no review claim can take the legacy path.
+  const old = JSON.parse(await readFile(path.join(root,'complete.json')));
+  delete old.build_inputs.reviewed_nonlexical_sha256;
+  delete old.build_inputs.reviewed_nonlexical_source_review_sha256;
+  for (const name of [reviewName,'namespace-coverage.json']) {
+    delete old.publication_files[name];
+    await rm(path.join(root,name));
+  }
+  const oldBytes = JSON.stringify(old);
+  await writeFile(path.join(root,'complete.json'),oldBytes);
+  const legacy = await verifyPublicationEvidence(root,edition,'empty',sha(oldBytes));
   assert.equal(Object.hasOwn(legacy,'namespaceCoverageTotals'),false);
   await check(rows);
   const base=JSON.parse(await readFile(path.join(root,'complete.json')));

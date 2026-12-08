@@ -193,7 +193,7 @@ export async function verifiedPublicationBlob(root, name, expected, stamps) {
   return observeMember(root, name, stamps, filename => verifiedBlob(filename, name, expected));
 }
 
-export async function openPublicationIndex(root, name, expected, stamps) {
+export async function openPublicationIndex(root, name, expected, stamps, excludedTitles) {
   return observeMember(root, name, stamps, async filename => {
     const source = await openSource(await verifiedBlob(filename, name, expected));
     const index = await buildIndex(source);
@@ -202,6 +202,15 @@ export async function openPublicationIndex(root, name, expected, stamps) {
       const prefix = index.metadata.kind === 'language' ? 'languages/' : '';
       assert.equal(logical, prefix + publicationMemberStem(index.metadata) + '.wikblb',
         `Publication member does not match its compiled header: ${name}`);
+    }
+    // Reviewed exclusions are ns0 source identities, never destinations or feature keys.
+    const kind = index.metadata.kind;
+    if (excludedTitles?.size && (kind === 'language' || kind === 'alias')) {
+      for (const row of index.rows) {
+        if (kind === 'alias' && row.source_kind !== 'language') continue;
+        const title = kind === 'alias' ? row.source_title : row.title;
+        if (excludedTitles.has(title)) throw Error(`Reviewed exclusion is a main search source in ${name}: ${JSON.stringify(title)}`);
+      }
     }
     return {source, index};
   });
@@ -216,7 +225,7 @@ export async function verifyPublicationMetadata(root, edition, status, sha, sour
 
 export async function verifyPublicationEvidence(root, edition, status, sha, sourceHash, options = {}) {
   // Preserve callers requesting the source-page counts with the original boolean.
-  const {includePageCounts, memberStamps} = typeof options === 'boolean' ? {includePageCounts:options} : options;
+  const {includePageCounts, includeExcludedTitles, memberStamps} = typeof options === 'boolean' ? {includePageCounts:options} : options;
   await requireAbsent(path.join(root, '.incomplete'), 'Unfinished publication');
   const bytes = await readPublicationManifest(root);
   const {manifest, files, members, sourceReview} = publicationInventory(bytes, edition, status, sha, sourceHash);
@@ -235,6 +244,10 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
       !Array.isArray(manifest.namespace_coverage_totals), 'Missing publication namespace coverage');
   }
   const names = await checkReaderDirectory(root, '', files, status);
+  if (!claimsDispositions)
+    assert.ok(!names.includes(reviewFile) && !Object.hasOwn(files, reviewFile) &&
+      manifest.build_inputs?.reviewed_nonlexical_sha256 == null && manifest.build_inputs?.reviewed_nonlexical_source_review_sha256 == null,
+      'Reviewed publication requires namespace coverage');
   if (names.includes('languages')) {
     const directory = path.join(root, 'languages');
     assert.ok((await lstat(directory)).isDirectory(), `Invalid language directory: ${directory}`);
@@ -290,6 +303,7 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
           'Review metadata differs from publication', 8 * 1024 * 1024);
         const execution = JSON.parse(raw);
         excludedTitles = checkExecutionReview(execution, report, manifest);
+        if (includeExcludedTitles) evidence.excludedTitles = excludedTitles;
         if (includePageCounts) evidence.pageCounts.reviewedExclusions = {
           pages:execution.rows.length,review_sha256:files[reviewFile].sha256};
         evidence.verifiedMetadata.push(reviewFile);

@@ -269,6 +269,7 @@ def source_lookup_key(kind, full_title):
 def coverage_rows(root, *, collect_reviewed=None):
     path = root / 'namespace-coverage.json'
     if not path.exists():
+        require(not os.path.lexists(root / nonlexical.NAME), 'Reviewed publication requires namespace coverage')
         return None
     coverage = json.loads(path.read_text())
     require(coverage.get('version') in (1, 2) and isinstance(coverage.get('namespaces'), list),
@@ -286,6 +287,12 @@ def coverage_rows(root, *, collect_reviewed=None):
                     'namespace aliases exceed completed pages')
         ids.add(row['id'])
     return rows
+
+
+def scan_coverage(root):
+    reviewed = []
+    rows = coverage_rows(root, collect_reviewed=reviewed)
+    return rows, reviewed
 
 
 def language_catalog(query, page_size):
@@ -448,7 +455,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
 
     destinations = {} if checkpoint is None else checkpoint.mapping('destinations')
     destination_references = {} if checkpoint is None else checkpoint.mapping('references')
-    rows = coverage_rows(root) if validated_coverage is None else validated_coverage
+    rows, reviewed = scan_coverage(root) if validated_coverage is None else validated_coverage
+    excluded_titles = {row['title'] for row in reviewed}
     if source_namespace_rows is not None:
         require(rows is not None, 'Missing declared namespace coverage')
         edition_publication.verify_namespace_input_rows(rows, source_namespace_rows, 'selected XML dumps')
@@ -492,6 +500,7 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
             selection += ['--language', language_arg]
         offset, expected_total, previous = cursor[1:] if index == cursor[0] else (0, None, None)
         expected_records = reviewed_records.get(view['language']) if reviewed_records and view['kind'] == 'language' else None
+        excluded_keys = excluded_titles if view['kind'] == 'language' else None
         while True:
             if checkpoint is not None:
                 checkpoint_guard()
@@ -524,6 +533,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                 title = match['title']
                 require(isinstance(title, str) and title and (previous is None or title > previous),
                         'duplicate or nonprogressing owner/title')
+                if excluded_keys and title in excluded_keys:
+                    raise ScanError(f'Reviewed exclusion is a main search source: {title!r}')
                 previous = title
                 if shared_keys is not None and view['kind'] == 'language':
                     shared_keys[title] = 1
@@ -1587,13 +1598,12 @@ def run_audit(args, report_files):
                     checkpoint.put('qt_runtime', layout_profile)
             review = None
             xml_pages = None
-            validated_coverage = None
+            validated_coverage = scan_coverage(args.root)
             if args.definition_dump:
                 from source_definition_audit import SourceDefinitions
                 exclusions = None
                 if verify_publication and nonlexical.NAME in publication['publication_files']:
-                    exclusions = []
-                    validated_coverage = coverage_rows(args.root, collect_reviewed=exclusions)
+                    exclusions = validated_coverage[1]
                     require(exclusions, 'No authenticated namespace coverage for reviewed exclusions')
                 review = SourceDefinitions('', args.root, args.definition_dump, args.definition_registry, checkpoint=checkpoint,
                                            fallback_titles=fallback_titles, reviewed_exclusions=exclusions)

@@ -213,6 +213,48 @@ class PublicationPageCoverageTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'checkpoint XML exclusion evidence differs'):
                     SourceDefinitions('',root,[dump],checkpoint=cp,reviewed_exclusions=rows)
 
+    def test_bound_exclusion_cannot_be_a_reader_search_source(self):
+        from reviewed_nonlexical import NAME, SCHEMA
+        pin = 'a'*64
+        def disposition(f, title, neutral):
+            record = dict(schema=SCHEMA, wiki='testwiktionary', date='20261001', dump_sha256=pin,
+                page_index_sha256=pin, namespace_registry_sha256=pin, source_review_sha256=pin,
+                rows=[dict(namespace=0,page_id=42,revision_id=73,title=title,decoded_source_sha256=pin)])
+            (f.root/NAME).write_text(json.dumps(record))
+            digest = audit.file_sha256(f.root/NAME)
+            (f.root/'.build-inputs.json').write_text(json.dumps(dict(
+                files=[['testwiktionary','20261001','selected.xml',1,'0'*40]],
+                reviewed_nonlexical_sha256=digest, reviewed_nonlexical_source_review_sha256=pin)))
+            counts = dict(input_rows=2,compile_only_rows=0,source_unavailable_rows=0,site_metadata_rows=0,
+                reviewed_nonlexical_rows=1,dispatched_rows=1,expanded_pages=1,fallback_pages=0,duplicate_rows=0)
+            (f.root/'namespace-coverage.json').write_text(json.dumps(dict(version=2,registry_sha256=pin,
+                reviewed_nonlexical_page_ids=[42],reviewed_nonlexical_sha256=digest,
+                namespaces=[dict(counts,id=0,kind='language',alias_pages=int(neutral))])))
+        for neutral in (False,True):
+            with self.subTest(neutral=neutral), Fixture() as f:
+                if neutral:
+                    edge = dict(source_title='É',target_title='Elsewhere',fragment='',followed=False)
+                    f.neutral([dict(f.entry('É','redirect',kind='alias'),redirect=edge)])
+                else:
+                    f.language('English',[f.entry('É','Elsewhere',language='English')])
+                for valid in ('E\u0301','Elsewhere'):
+                    disposition(f,valid,neutral)
+                    self.assertEqual(audit.scan(f.root,f.query)['status'],'passed')
+                disposition(f,'É',neutral)
+                with self.assertRaisesRegex(audit.ScanError,'Reviewed exclusion.*search source.*É'):
+                    audit.scan(f.root,f.query)
+
+    def test_generation_cannot_drop_the_report_which_binds_its_exclusions(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for claims in (dict(publication_files={'reviewed-nonlexical.json':{}}),
+                           dict(build_inputs={'reviewed_nonlexical_sha256':'a'*64}),
+                           dict(build_inputs={'reviewed_nonlexical_source_review_sha256':'b'*64})):
+                with self.subTest(claims=claims), self.assertRaisesRegex(ValueError,'Reviewed publication requires namespace coverage'):
+                    audit.edition_publication.verify_namespace_dispositions(root,claims)
+            # Original inventories without review claims still do not need a namespace report.
+            self.assertIsNone(audit.edition_publication.verify_namespace_dispositions(root,{}))
+
     def test_reviewed_exclusion_cannot_also_be_a_declared_fallback(self):
         from reviewed_nonlexical import NAME, SCHEMA
         with tempfile.TemporaryDirectory() as temp:
