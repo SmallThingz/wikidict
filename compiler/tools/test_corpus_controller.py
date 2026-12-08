@@ -1843,6 +1843,37 @@ class ContentReviewTests(unittest.TestCase):
             receipt = controller.accept(cfg, row['edition'], attempt, {'status': 'success'}, None)
         self.assertEqual(receipt['reports'][coverage.name], controller.descriptor(coverage))
 
+    def test_accept_uses_sealed_namespace_dispositions_before_residual_review(self):
+        row, root, complete, cfg, items = self.acceptance_inputs()
+        path = root / 'namespace-coverage.json'
+        report = json.loads(path.read_bytes())
+        counts = dict(complete['namespace_coverage_totals'], source_unavailable_rows=1,
+                      dispatched_rows=80, expanded_pages=79)
+        report['namespaces'][0].update(counts)
+        write_json(path, report)
+        complete['publication_files'][path.name] = dict(size=path.stat().st_size, sha256=controller.digest(path))
+        for case, changes, error in [
+                ('wrong-dispositions', {}, 'Namespace totals differ'),
+                ('wrong-report', dict(namespace_coverage_report='other.json', namespace_coverage_totals=counts),
+                 'Namespace coverage report differs'),
+                ('wrong-fallback', dict(namespace_coverage_totals=counts, fallback_pages=0), 'Namespace fallback total differs'),
+                ('matched', dict(namespace_coverage_totals=counts), None)]:
+            with self.subTest(case=case):
+                write_json(root / 'complete.json', complete | changes)
+                attempt = self.top / case
+                attempt.mkdir()
+                with mock.patch('build_wiktionaries.select_manifest_files', return_value=items):
+                    if error:
+                        with self.assertRaisesRegex(ValueError, error):
+                            controller.accept(cfg, row['edition'], attempt, {'status':'success'}, None)
+                        self.assertEqual(list(attempt.iterdir()), [])
+                    else:
+                        accepted = controller.accept(cfg, row['edition'], attempt, {'status':'success'}, None)
+                        review = json.loads((attempt / 'residual-review.json').read_bytes())
+                        self.assertEqual(review['namespace_coverage_totals'], counts)
+                        self.assertEqual(accepted['reports'][path.name], controller.descriptor(path))
+                        self.assertIsNone(review['verdict'])
+
     def test_intake_distinguishes_a_published_blob_from_its_unlisted_raw_twin(self):
         row, root, complete, cfg, items = self.acceptance_inputs()
         wiki = row['edition']
