@@ -125,7 +125,7 @@ export function* unnamedLinksForInspection(main) {
 // do not infer text from ruby, media, styled boxes or nested list items.
 const literalFields = new Set(['kind','text','target','trail','bold','italic','role']);
 function literalSense(block) {
-  if (block.kind !== 'definition' || block.list_path !== '#' || block.style || block.table ||
+  if (block.kind !== 'definition' || (block.list_path ?? block.path) !== '#' || block.style || block.table ||
       block.description_body || block.container || block.figure || block.flow || !block.spans?.length) return '';
   let text = '';
   for (const span of block.spans) {
@@ -143,18 +143,24 @@ function checkDefinitionOwners(entry, main, problems) {
   const needed = [];
   for (const section of entry.sections || []) {
     if (!section.anchor) continue;
-    const expected = new Map();
+    const expected = new Map(), order = [];
+    let simple = true;
     for (const block of section.blocks) {
       const text = literalSense(block);
-      if (!text) continue;
+      if (!text) {
+        if (block.kind === 'definition') simple = false;
+        continue;
+      }
+      order.push(text);
       expected.set(text, (expected.get(text) ?? 0) + 1);
       if (!owners.has(text)) owners.set(text,section.anchor);
       else if (owners.get(text) !== section.anchor) shared.add(text);
     }
-    if (expected.size) needed.push([section.anchor,expected]);
+    if (expected.size) needed.push([section.anchor,expected,simple && order.length > 1 ? order : null]);
   }
-  for (const [id,expected] of needed) {
+  for (const [id,expected,order] of needed) {
     const fold = main.ownerDocument.getElementById(id), visible = new Map();
+    let seenCount = 0, firstDifference;
     if (main.contains(fold) && fold.tagName === 'DETAILS') for (const body of fold.querySelectorAll(':scope > .compiled-sense-list > li > .definition > .body')) {
       if (body.closest('details') !== fold || !body.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) continue;
       const text = normalizeVisibleText(body.innerText);
@@ -170,15 +176,26 @@ function checkDefinitionOwners(entry, main, problems) {
         range.selectNodeContents(node);
         if ([...range.getClientRects()].some(r => r.width && r.height)) drawn += node.data;
       }
-      if (normalizeVisibleText(drawn) === text) visible.set(text,(visible.get(text) ?? 0)+1);
+      if (normalizeVisibleText(drawn) !== text) continue;
+      visible.set(text,(visible.get(text) ?? 0)+1);
+      if (order && seenCount < order.length && text !== order[seenCount] && !firstDifference)
+        firstDifference = {section:id,ordinal:seenCount+1,expected:order[seenCount].slice(0,120),visible:text.slice(0,120)};
+      ++seenCount;
     }
+    let allPresent = true;
     for (const [text,count] of expected) {
       const seen = visible.get(text) ?? 0;
       if (seen >= count) continue;
+      allPresent = false;
       const key = shared.has(text) ? 'missingRepeatedSectionSenses' : 'missingSectionSenses';
       const examples = shared.has(text) ? 'missingRepeatedDefinitionExamples' : 'missingDefinitionExamples';
       problems[key] = (problems[key] ?? 0) + 1;
       if (problems[key] <= 4) (problems[examples] ??= []).push({section:id,text:text.slice(0,120),expected:count,visible:seen});
+    }
+    // A missing or extra recognized sense is not evidence of a permutation.
+    if (allPresent && firstDifference && seenCount === order.length) {
+      problems.sectionSenseOrder = (problems.sectionSenseOrder ?? 0) + 1;
+      if (problems.sectionSenseOrder <= 4) (problems.sectionSenseOrderExamples ??= []).push(firstDifference);
     }
   }
 }
