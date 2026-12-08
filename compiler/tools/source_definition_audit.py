@@ -165,6 +165,10 @@ def compiled_line(spans):
                 'inline_action_group', 'inline_padding_group', 'inline_box_group', 'clipped_absolute', 'ruby', 'image')):
             return None
         text = span['text'] + span.get('trail', '')
+        # A literal match against source prose is not a visible definition
+        # when some of that text was compiled at zero size, in any font basis.
+        if text and span.get('font_scale') == 0:
+            return None
         if span['kind'] == 'link':
             if span.get('trail'):
                 return None

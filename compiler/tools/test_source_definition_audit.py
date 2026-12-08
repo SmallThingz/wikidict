@@ -431,6 +431,28 @@ class SourceDefinitionTests(unittest.TestCase):
         for unsupported in ('[[#Kernewek|haf]]', '[[haf#|haf]]', '[[haf#a#b|haf]]', '[[haf|haf]]'):
             self.assertIsNone(simple_line(unsupported, 'haf'))
 
+    def test_an_exact_urdu_definition_is_not_a_visible_witness_at_zero_font_size(self):
+        # Compare the real authored line with its independent retained Reader
+        # record, not the template-bearing page as a whole source-audit case.
+        data = Path(__file__).resolve().parents[1]/'src/encoder/testdata/ur-lexical66'
+        raw, response = ((data/name).read_bytes() for name in ('page.raw.wikitext', 'reader.json'))
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),'95833d1d5018cd4f9e1de02a60134ad99f275788d6b755906eea2f155bf0dd22')
+        self.assertEqual(hashlib.sha256(response).hexdigest(),'a99ee2d1c43f04f545fac689c32efc86b78e1dd1dddc783f152739c4def7cb85')
+        entry, = json.loads(response)['entries']
+        line, = [s[2:] for s in raw.decode().split('\n') if s.startswith('# ')]
+        block, = [b for s in entry['sections'] for b in s['blocks'] if b['kind']=='definition']
+        span, = block['spans']
+        witness = simple_line(line,entry['title'])
+        self.assertEqual(witness,(line,()))
+        self.assertEqual(compiled_line([span]),witness)
+        for basis in ('context','normal_body','css_px'):
+            with self.subTest(basis=basis):
+                self.assertIsNone(compiled_line([dict(span,font_scale=0,font_scale_basis=basis)]))
+        # One invisible word is enough: an adjacent visible run can't witness it.
+        first, space, rest = span['text'].partition(' ')
+        self.assertIsNone(compiled_line([dict(span,text=first,font_scale=0),dict(span,text=space+rest)]))
+        self.assertEqual(compiled_line([dict(span,text='',font_scale=0),span]),witness)
+
     def test_clipped_semantics_are_not_simple_definition_witnesses(self):
         plain = dict(kind='text', text='meaning')
         self.assertEqual(compiled_line([plain]), simple_line('meaning', 'word'))
