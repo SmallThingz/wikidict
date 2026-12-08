@@ -2848,6 +2848,35 @@ async function italianCediglia() {
   return readEntry([member],hit,(d,r)=>d.source.read(r.offset,r.length));
 }
 
+test('a styled translation toggle keeps literal U+FEFF at each compiled label run boundary',async t=>{
+  const entry=await italianCediglia();
+  const policy=entry.sections.find(s=>s.anchor==='Traduzione').blocks[1].container.disclosure;
+  assert.deepEqual([policy.expand_label,policy.collapse_label],['Mostra','Nascondi']);
+  // Derived boundary case, not a claim that the original Italian labels contain U+FEFF.
+  const parts=(word)=>['\uFEFF«','\uFEFF'+word,'\uFEFF»'];
+  for(const [field,word] of [['expand','Mostra'],['collapse','Nascondi']]){
+    const [before,run,after]=parts(word);
+    policy[field+'_label']=before+run+after;
+    Object.assign(policy[field+'_run'],{start:Buffer.byteLength(before),end:Buffer.byteLength(before+run)});
+  }
+  const page=await readerPage(t);
+  await page.evaluate(async entry=>{
+    const {renderEntry}=await import('/renderer.js');
+    document.querySelector('main').append(renderEntry(entry,()=>{}, {collapseOtherSections:false}));
+  },entry);
+  const toggle=page.locator('#Traduzione button.compiled-container-disclosure');
+  await toggle.focus();
+  for(const [key,word,expanded] of [[null,'Mostra',false],['Enter','Nascondi',true],['Space','Mostra',false]]){
+    if(key)await page.keyboard.press(key);
+    const actual=await toggle.evaluate(button=>({text:button.textContent,
+      parts:[...button.childNodes].map(n=>n.textContent),run:button.querySelector('.compiled-disclosure-run').textContent,
+      focused:document.activeElement===button,shown:!button.ariaControlsElements[0].hasAttribute('hidden')}));
+    const expected=parts(word);
+    assert.deepEqual(actual,{text:expected.join(''),parts:expected,run:expected[1],focused:true,shown:expanded});
+    assert.equal(await toggle.getAttribute('aria-expanded'),String(expanded));
+  }
+});
+
 test('Italian Pronuncia obeys the pronunciation preference without folding the noun or syllabification with it',async t=>{
   const entry=await italianCediglia();
   const ipa='/t͡ʃeˈdiʎʎa/';
