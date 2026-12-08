@@ -1,4 +1,5 @@
 import {sectionHeadingCompanion} from './renderer.js';
+import {linkNameCandidate} from './check-edition-link-name.js';
 
 const visibleText = span => span && typeof span === 'object' && ['text', 'link', 'external_link'].includes(span.kind) &&
   typeof span.text === 'string' && span.font_scale !== 0;
@@ -59,7 +60,7 @@ export function expectedBodyTextFragments(entry) {
 
 // Leave the article expanded for geometry checks. Capture visible text from
 // any rows the reader can reach only by collapsing their own table.
-export function expandArticleForInspection(main, inspectAlternateRow) {
+function* alternateRowsForInspection(main) {
   const controls = main.querySelectorAll('button.compiled-container-disclosure, .table-disclosure > button');
   for (const detail of main.querySelectorAll('details')) detail.open = true;
   const tables = new Map();
@@ -69,7 +70,6 @@ export function expandArticleForInspection(main, inspectAlternateRow) {
       tables.set(button.closest('table'), button);
   }
 
-  const alternateText = [];
   for (const [table, button] of tables) {
     // Some rows occur only in the collapsed presentation. Reveal their
     // owning tables from the outside in, then restore the expanded layout.
@@ -85,15 +85,39 @@ export function expandArticleForInspection(main, inspectAlternateRow) {
     try {
       for (const row of onlyCollapsed) {
         if (!row.getClientRects().length || getComputedStyle(row).visibility !== 'visible') continue;
-        alternateText.push(row.innerText);
-        inspectAlternateRow?.(row);
+        yield row;
       }
     } finally {
       button.click();
       for (const control of ancestors) control.click();
     }
   }
+}
+
+export function expandArticleForInspection(main, inspectAlternateRow) {
+  const alternateText = [];
+  for (const row of alternateRowsForInspection(main)) {
+    alternateText.push(row.innerText);
+    inspectAlternateRow?.(row);
+  }
   return alternateText;
+}
+
+// Only the requested detail review retains link indexes. Suspend in the real
+// presentation state so the caller can read geometry/AX and exercise focus.
+// Closing the iterator restores enclosing disclosure states via finally.
+export function* unnamedLinksForInspection(main) {
+  const indexes = new Map(Array.from(main.querySelectorAll('a'),(a,i)=>[a,i]));
+  function* candidates(root) {
+    for (const a of root.querySelectorAll('a')) {
+      if (!indexes.has(a) || !a.getClientRects().length || linkNameCandidate(a)) continue;
+      const ordinal = indexes.get(a);
+      indexes.delete(a); // Some cells remain visible in both states.
+      yield ordinal;
+    }
+  }
+  for (const row of alternateRowsForInspection(main)) yield* candidates(row);
+  yield* candidates(main);
 }
 
 export function entryTextProblems(entry, renderedText, bodyNodes, alternateText = []) {
