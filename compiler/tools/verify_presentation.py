@@ -361,6 +361,19 @@ def extend_redirect_edges(previous, edge, kind, title):
     return hashlib.sha256(previous + '\0'.join((source, target, fragment)).encode()).digest()
 
 
+def check_source_redirect(entry, redirect, target, origin, reused):
+    # The compiler validates the SQL DB key but routes to the literal XML title;
+    # a fragment is a separate field. Never compare a second alias's outgoing
+    # edge with the first hop. Reused exports carry identity, not a full body.
+    title = redirect['source_title']
+    require(redirect['target_title'] == target,
+            f'Reader redirect destination differs from {origin}: {title!r}')
+    if not redirect['followed'] and reused is None:
+        body = entry.get('alias')
+        require(isinstance(body, dict) and body.get('xml_target') == target,
+                f'Exported alias XML target differs from selected source ({origin}): {title!r}')
+
+
 def extend_section_destinations(previous, entry):
     # Only explicit section destinations. A shared omission in the compiled
     # data is not detected here; source/DOM checks have a separate contract.
@@ -622,23 +635,15 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                             source_lookup_key(view['kind'], redirect.get('source_title')) == title,
                             'alias source/query mismatch')
                     redirect_edges = extend_redirect_edges(redirect_edges, redirect, actual_kind, actual_title)
+                    if main_sources is not None and view['kind'] == 'language':
+                        check_source_redirect(entry, redirect, target, 'dated page index', reused)
                     if index == xml_view:
                         raw_target = xml_redirect_target(title)
                         if raw_target is None:
                             summary['ambiguous_xml_targets'] = summary.get('ambiguous_xml_targets', 0) + 1
                         else:
-                            # page_redirects.Snapshot.lookup verifies the SQL
-                            # namespace/DB key and returns the literal XML title;
-                            # its fragment is a separate SQL field.
-                            require(redirect['target_title'] == raw_target,
-                                    f'Reader redirect destination differs from selected XML: {title!r}')
-                            # A followed export may display a different alias
-                            # (the next hop). Only an unfollowed full body
-                            # exposes this source's DAL1 xml_target.
+                            check_source_redirect(entry, redirect, raw_target, 'selected XML', reused)
                             if not redirect['followed'] and reused is None:
-                                body = entry.get('alias')
-                                require(isinstance(body, dict) and body.get('xml_target') == raw_target,
-                                        f'Exported alias XML target differs from selected source: {title!r}')
                                 summary['unfollowed_xml_targets'] = summary.get('unfollowed_xml_targets', 0) + 1
                             xml_chain = hashlib.sha256(xml_chain + title.encode() + b'\0' + raw_target.encode()).digest()
                     result['alias_views'] += 1

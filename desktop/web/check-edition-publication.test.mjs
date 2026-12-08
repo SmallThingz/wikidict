@@ -1993,3 +1993,38 @@ test('an old Dimli member beside every required Zaza key remains a physical owne
   assert.equal(nativeOwnerReviewIssue(all,present),null);
   assert.equal(nativeOwnerReviewIssue(all,{...present,unexpectedOwnerCount:7}).nativeReviewedLanguageRecords.unexpectedOwnerCount,7);
 });
+
+test('dated Manx source rejects a decodable alias that routes to itself instead of the literal target', async () => {
+  const {reviewedLanguageRecords,checkMainRedirect} = await import('./check-edition-record-owners.mjs');
+  const main = new Map();
+  await reviewedLanguageRecords('gvwiktionary','e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0',
+    {mainSources:main});
+  const root = fileURLToPath(new URL('../../renderer/src/frontend/testdata/manx-plain-links/',import.meta.url));
+  const {source,index} = await openPublicationIndex(root,'aliases.wikblb',
+    {size:309,sha256:'6bb031ea0f2799c2a64ffdd4bc1d4a16b949d0b4eaca7ca197f54dc5529ede4c'});
+  const dict = {...index,id:'retained-aliases'};
+  const hit = exact(collections([dict]),{title:'Yn Rank'});
+  assert.equal(hit.raw_key,'1\tYn Rank');
+  const read = (_,r) => source.read(r.offset,r.length);
+  const original = await readEntry([dict],hit,read);
+  assert.deepEqual(original.redirect,{source_title:'Yn Rank',target_title:'yn Rank',fragment:'',followed:false});
+  const row = index.rows.find(r=>r.raw_key===hit.raw_key);
+  const changed = Buffer.from(await read(dict,row));
+  const stored = decodeAlias(changed,row.raw_key).alias;
+  checkMainRedirect(main,stored);
+  // This retained DAL1 row has five consecutive short, length-prefixed fields.
+  // Keep both source fields and XML unmodified. Change only target title/key.
+  let pos=15;
+  for (const [i,field] of ['source_title','source_key','xml_target','target_title','target_key'].entries()) {
+    const len=changed[pos++];
+    assert.ok(len<128);
+    assert.equal(changed.toString('utf8',pos,pos+len),stored[field]);
+    if (i>=3) { assert.equal(stored[field],'yn Rank'); changed[pos]=0x59; }
+    pos+=len;
+  }
+  const altered = decodeAlias(changed,row.raw_key).alias;
+  assert.deepEqual(altered,{...stored,target_title:'Yn Rank',target_key:'Yn Rank'});
+  const misrouted = await readEntry([dict],hit,(d,r)=>r.raw_key===row.raw_key?changed:read(d,r));
+  assert.deepEqual(misrouted.redirect,{source_title:'Yn Rank',target_title:'Yn Rank',fragment:'',followed:true});
+  assert.throws(()=>checkMainRedirect(main,altered),/Reviewed redirect destination differs/);
+});
