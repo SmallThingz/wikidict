@@ -328,8 +328,14 @@ def response_records(raw, ids, mode, *, retain=None):
                         {'Q': 'item', 'P': 'property', 'L': 'lexeme'}[canonical[0]])
             if entity.get('type') != expected:
                 raise ValueError('Entity type does not match ID')
-            for field in ('claims', 'labels', 'descriptions', 'aliases', 'sitelinks'):
+            for field in ('claims', 'labels', 'descriptions', 'aliases'):
                 map_field(entity, field)
+            # Both runtime getSitelink paths index by site and return the title.
+            # Do not let a crossed record silently supply a different site's title.
+            for site, link in map_field(entity, 'sitelinks').items():
+                if (not site or not isinstance(link, dict) or link.get('site', site) != site
+                        or not isinstance(link.get('title'), str) or not link['title']):
+                    raise ValueError(f'Invalid entity sitelink for {canonical}: {site!r}')
             if expected == 'lexeme':
                 map_field(entity, 'lemmas')
                 if not isinstance(entity.get('forms', []), list) or not isinstance(entity.get('senses', []), list):
