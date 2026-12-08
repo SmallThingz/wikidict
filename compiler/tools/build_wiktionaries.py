@@ -4426,7 +4426,8 @@ def inspect_page_index(path, shard_pages=None):
     offsets = {}
     digest = hashlib.sha256()
     with path.open('rb') as source:
-        identity = index_identity(os.fstat(source.fileno()))
+        initial = os.fstat(source.fileno())
+        identity = index_identity(initial)
         while block := source.read(MAX_PAGE_INDEX_LINE_BYTES):
             # Complete the last row, keeping the same byte limit including LF.
             if not block.endswith(b'\n'):
@@ -4453,11 +4454,15 @@ def inspect_page_index(path, shard_pages=None):
                         count += 1
                     position += len(line) + 1
             offset += len(block)
-        if index_identity(os.fstat(source.fileno())) != identity:
+        final = os.fstat(source.fileno())
+        if index_identity(final) != identity or final.st_ctime_ns != initial.st_ctime_ns:
             raise ValueError('Page index changed during inspection')
-    if index_identity(path.stat()) != identity:
+    named = path.stat()
+    if index_identity(named) != identity or named.st_ctime_ns != initial.st_ctime_ns:
         raise ValueError('Page index replaced during inspection')
-    return dict(rows=count, sha256=digest.hexdigest(), identity=identity, offsets=offsets)
+    # Keep this local guard outside the native coverage receipt's identity.
+    # An in-place rewrite can restore mtime without restoring inode ctime.
+    return dict(rows=count, sha256=digest.hexdigest(), identity=identity, ctime_ns=initial.st_ctime_ns, offsets=offsets)
 
 
 def validate_page_coverage(root, start=0, limit=None, expected=None, offset=0, source_pages=None, require_total=False):
@@ -4474,7 +4479,8 @@ def validate_page_coverage(root, start=0, limit=None, expected=None, offset=0, s
 
 
 def require_index_identity(path, expected):
-    if index_identity(path.stat())!=expected['identity']:
+    current = path.stat()
+    if index_identity(current) != expected['identity'] or current.st_ctime_ns != expected['ctime_ns']:
         raise ValueError('Page index changed between shards')
 
 
