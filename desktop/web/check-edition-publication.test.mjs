@@ -2248,3 +2248,30 @@ test('dated Manx source rejects a decodable alias that routes to itself instead 
   assert.equal(bad.coverage.readerReviewPending,true);
   assert.equal(compare(changedRecords,{decoded:1}).coverage.mainRedirectTargetComparison,'incomplete-decode');
 });
+
+test('Web compares completed aliases to the source-present part of the native producer census',async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),'alias-population-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const selected=sha('selected generation'), producerIndexSha256=sha('selected index');
+  async function compare(overlap,alias_pages,redirects=1,unavailable=1){
+    const census={input_pages:2,page_index_sha256:producerIndexSha256,namespaces_checked:true,
+      namespace_rows:{0:2},redirect_rows:{0:redirects},rows_without_source:{0:unavailable}};
+    if(overlap!==undefined) census.redirect_rows_without_source=overlap;
+    const bytes=JSON.stringify({status:'passed',scan_complete:true,records:1,publication_manifest_sha256:selected,producer_page_index:census});
+    await writeFile(path.join(root,'reader.json'),bytes);
+    const row={sha:selected,count:'1',summary:'reader.json',summarySha:sha(bytes)};
+    return nativeScan(row,selected,root,undefined,undefined,{inputPages:2,producerIndexSha256,namespaceRows:{0:2},
+      dispositions:[{id:0,kind:'language',input_rows:2,source_unavailable_rows:unavailable,expanded_pages:1,
+        fallback_pages:0,alias_pages}]});
+  }
+  assert.equal((await compare({0:1},0)).nativeProducerPageComparison,'matched-by-namespace');
+  assert.equal((await compare({},1)).nativeProducerPageComparison,'matched-by-namespace');
+  await assert.rejects(compare({0:1},1),/redirect count differs/);
+  await assert.rejects(compare({},0),/redirect count differs/);
+  // Legacy summaries do not report the overlap; neither zero nor one is known.
+  assert.equal((await compare(undefined,0)).nativeProducerPageComparison,'matched-by-namespace');
+  assert.equal((await compare(undefined,1)).nativeProducerPageComparison,'matched-by-namespace');
+  for (const overlap of [null,[],{42:1},{0:2},{0:0}])
+    await assert.rejects(compare(overlap,0),/producer redirect availability/);
+  await assert.rejects(compare({},1,2,1),/producer redirect availability/); // disjoint sets cannot contain three of two rows
+});
