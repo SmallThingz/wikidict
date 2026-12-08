@@ -2784,3 +2784,37 @@ test('a completed ordinary-only native scan must account for both literal lookup
     assert.equal(finish(native,{members:2,completedMembers:2},[[name],['aliases.wikblb.xz']]).nativeDirectRecordMismatch,undefined);
   }
 });
+
+test('selected storage agrees with the raw Betawi and packed Cherokee members', async () => {
+  const {openSource} = await import('./xz.js');
+  for (const [url,name,digest,kind] of [
+    ['../tests/fixtures/bew-pisany/','languages/8370565179f520e7911be82a20f5e9817c307a83d330332c53b040f077991f94.wikblb',
+      'f837afb12a46307490464f8604acd56b68f8c81b6bb35c9e67c18de7a517f2e7','language'],
+    ['./testdata/chr-redirect/','aliases.wikblb.xz',
+      'bcb8c77ae938fe9c95c4a43f22d259662bdac9ee6263bf89e7b7e3fd35a133e3','alias'],
+  ]) {
+    const root=fileURLToPath(new URL(url,import.meta.url));
+    const blob=await openAsBlob(path.join(root,name)), expected={size:blob.size,sha256:digest};
+    const {source,index}=await openPublicationIndex(root,name,expected);
+    assert.equal(index.metadata.kind,kind);
+    assert.equal(source.size,(await openSource(blob)).size); // loose-file sniffing remains supported
+    const wrong=name.endsWith('.xz')?name.slice(0,-3):name+'.xz';
+    await assert.rejects(openSource(blob,wrong),/storage representation/);
+  }
+});
+
+test('a matching manifest digest cannot credit a raw member named as XZ at scan or resume',async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),'storage-mismatch-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const bytes=dictionaryBlob(5,[['term',presentation()]]), expected={size:bytes.length,sha256:sha(bytes)};
+  const name='rhymes.wikblb.xz';
+  await writeFile(path.join(root,name),bytes);
+  const stamps=new Map();
+  for(const check of [()=>openPublicationIndex(root,name,expected,stamps),
+    ()=>verifiedPublicationBlob(root,name,expected,stamps),
+    ()=>verifyCreditedMembers(root,[[name,expected]],new Set([name]),1,null,stamps),
+    ()=>verifyCreditedMembers(root,[[name,expected]],new Set([name]),0,{member:name},stamps)]){
+    await assert.rejects(check,/storage representation/);
+    assert.equal(stamps.size,0);
+  }
+});

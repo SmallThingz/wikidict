@@ -7,7 +7,7 @@ import {lstat, open, readdir, readFile, realpath} from 'node:fs/promises';
 import path from 'node:path';
 import {buildIndex} from './blob.js';
 import {publicationMemberStem, validPublicationDate} from './library.js';
-import {openSource} from './xz.js';
+import {openSource, storageIsXz} from './xz.js';
 import {mainSourceCoverage, reviewedLanguageRecords} from './check-edition-record-owners.mjs';
 import {verifyFallbackReport} from './check-edition-fallback.mjs';
 
@@ -213,12 +213,16 @@ async function verifiedBlob(filename, name, expected) {
 }
 
 export async function verifiedPublicationBlob(root, name, expected, stamps) {
-  return observeMember(root, name, stamps, filename => verifiedBlob(filename, name, expected));
+  return observeMember(root, name, stamps, async filename => {
+    const blob = await verifiedBlob(filename, name, expected);
+    storageIsXz(new Uint8Array(await blob.slice(0,8).arrayBuffer()), name);
+    return blob;
+  });
 }
 
 export async function openPublicationIndex(root, name, expected, stamps, excludedTitles) {
   return observeMember(root, name, stamps, async filename => {
-    const source = await openSource(await verifiedBlob(filename, name, expected));
+    const source = await openSource(await verifiedBlob(filename, name, expected), name);
     const index = await buildIndex(source, {publication:true});
     const logical = name.replace(/\.xz$/, '');
     if (logical.startsWith('languages/') || fixedMember.test(logical)) {
@@ -513,27 +517,27 @@ function checkNamespaceDispositions(report, manifest) {
   return totals;
 }
 
-async function verifyPublishedFile(filename, expected, diagnostic, retainLimit = 0) {
+async function verifyPublishedFile(filename, expected, diagnostic, retainLimit = 0, member) {
   const file = await open(filename, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
   try {
     const info = await file.stat();
     assert.ok(info.isFile() && info.size === expected?.size, `${diagnostic}: ${filename}`);
     if (retainLimit) assert.ok(info.size <= retainLimit, `Publication metadata exceeds size limit: ${filename}`);
-    const bytes = retainLimit ? Buffer.allocUnsafe(info.size) : null;
+    // A resumed reader must not credit an older index that sniffed a different
+    // representation. Retain only the fixed header from the same hashed stream.
+    const bytes = retainLimit ? Buffer.allocUnsafe(info.size) : member ? Buffer.alloc(Math.min(info.size,8)) : null;
     let offset = 0;
     const hash = createHash('sha256');
     for await (const chunk of file.createReadStream()) {
+      assert.ok(chunk.length <= info.size - offset, `${diagnostic}: ${filename}`);
       hash.update(chunk);
-      if (bytes) {
-        assert.ok(offset + chunk.length <= bytes.length, `${diagnostic}: ${filename}`);
-        offset += chunk.copy(bytes, offset);
-      }
+      if (bytes && offset < bytes.length) chunk.copy(bytes, offset);
+      offset += chunk.length;
     }
     assert.equal(hash.digest('hex'), expected.sha256, `${diagnostic}: ${filename}`);
-    if (bytes) {
-      assert.equal(offset, bytes.length, `${diagnostic}: ${filename}`);
-      return bytes;
-    }
+    assert.equal(offset, info.size, `${diagnostic}: ${filename}`);
+    if (member) storageIsXz(bytes, member);
+    if (retainLimit) return bytes;
   } finally {
     await file.close();
   }
@@ -551,7 +555,7 @@ export async function verifyCreditedMembers(root, members, names, nextMember, ac
   for (let i = 0; i < end; ++i) {
     const [name, expected] = members[i];
     if (!names.has(name)) continue; // An index failure produced no row credit.
-    await observeMember(root, name, stamps, filename => verifyPublishedFile(filename, expected, 'Credited publication member differs'));
+    await observeMember(root, name, stamps, filename => verifyPublishedFile(filename, expected, 'Credited publication member differs', 0, name));
     ++verified;
   }
   assert.equal(verified, names.size, 'Progress names a member outside the committed inventory prefix');
