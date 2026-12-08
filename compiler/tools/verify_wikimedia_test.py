@@ -589,6 +589,44 @@ class VerifyWikimediaTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'ordinal 0'):
                         select_pages(index, 0, 42, [])
 
+    def test_complete_manx_index_population_depends_on_numeric_namespace_not_its_spelling(self):
+        dated = Path(__file__).with_name('testdata')/'gv-regional-proper-nouns/dated-page-index.tsv'
+        raw = dated.read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),
+                         'fe90eb7d04e2d2f2f0caaead9c595ccf5e56eb74915ba43de3dfd2d6a6d4a540')
+        sample, targets, revisions, population = select_pages(dated, 6, 42, ['kutuk'])
+        self.assertEqual((len(raw.splitlines()), population, targets['kutuk']['namespace']), (1560,609,0))
+        # The same unsigned values, no change of ordinal, title or sampling
+        # distribution. Physical row offsets following a longer spelling do change.
+        data = bytearray()
+        for line in raw.splitlines():
+            fields = line.split(b'\t')
+            if fields[9] in (b'0',b'10',b'828'):
+                fields[9] = b'0'+fields[9]
+            data.extend(b'\t'.join(fields)+b'\n')
+        index = self.root/'index'
+        index.write_bytes(data)
+        changed, selected, dependencies, total = select_pages(index, 6, 42, ['kutuk'])
+        self.assertEqual(total,population)
+        self.assertEqual(dependencies,revisions)
+        self.assertEqual([(p['title'],p['ordinal']) for p in changed], [(p['title'],p['ordinal']) for p in sample])
+        self.assertEqual(selected['kutuk']['page_id'],targets['kutuk']['page_id'])
+        with index.open('rb') as f:
+            f.seek(selected['kutuk']['index_offset'])
+            self.assertEqual(f.readline().split(b'\t')[2], b'kutuk')
+
+    def test_invalid_coordinates_in_unsampled_rows_do_not_qualify_an_index(self):
+        index = self.root/'index'
+        prefix = b'0\t5\tentry\t\t1\t2\ttime\tuser\twikitext\t0\t1\t0\n'
+        row = b'5\t0\tTalk:entry\t\t3\t4\ttime\tuser\twikitext\t1\t0\t0'.split(b'\t')
+        for field,bad in [(0,b'-1'),(1,b'?'),(4,b'18446744073709551616'),(5,b''),(9,b'4294967296')]:
+            with self.subTest(field=field):
+                fields = row.copy()
+                fields[field] = bad
+                index.write_bytes(prefix+b'\t'.join(fields))
+                with self.assertRaisesRegex(ValueError, 'ordinal 1'):
+                    select_pages(index, 0, 42, [])
+
     def test_raw_source_decode_flag_must_agree_with_the_actual_selected_extent(self):
         from verify_wikimedia import main
         data = Path(__file__).with_name('testdata') / 'rw-current-figure'
