@@ -2822,3 +2822,44 @@ test('same-title Greek search, history and saved buttons expose the owner that t
   assert.ok(await panel.getByRole('heading',{name:'Saved'}).evaluate(el=>el===document.activeElement));
   assert.deepEqual(await descriptions(removeName),[]);
 });
+
+test('Italian Pronuncia obeys the pronunciation preference without folding the noun or syllabification with it',async t=>{
+  const root=new URL('../tests/fixtures/it-cediglia-disclosure/',import.meta.url);
+  const name='languages/2cb4c2ac5779606a1fc2ff523ddacb4fd3a31294935a676b44c8e5a966586c5a.wikblb';
+  const {source,index}=await openPublicationIndex(fileURLToPath(root),name,{
+    size:8368,sha256:'43cd39cdfbd3cf14a1dee5e925a872e5b718184d27446690d8e3c6007ff80ee0'});
+  const member={...index,source,name,id:name};
+  const hit=exact(collections([member]),{context:name,title:'cediglia'});
+  const entry=await readEntry([member],hit,(d,r)=>d.source.read(r.offset,r.length));
+  const ipa='/t͡ʃeˈdiʎʎa/';
+  const section=entry.sections.find(s=>s.anchor==='Pronuncia');
+  assert.equal(section.title,'Pronuncia');
+  assert.ok(section.blocks.some(b=>b.spans.some(s=>s.text===ipa && s.role==='pronunciation')));
+  const page=await readerPage(t),fold=page.locator('details#Pronuncia'),summary=fold.locator(':scope > summary');
+  const spoken=fold.getByText(ipa,{exact:true}),other=page.locator('details#Sillabazione');
+  for(const width of [360,900]) {
+    await page.setViewportSize({width,height:780});
+    for(const collapse of [true,false]) {
+      await page.evaluate(async ({entry,collapse})=>{
+        const {renderEntry}=await import('/renderer.js');
+        document.querySelector('main').replaceChildren(renderEntry(entry,()=>{},{
+          collapsePronunciation:collapse,collapseOtherSections:!collapse,allowImages:false,allowAudio:false}));
+        await document.fonts.ready;
+      },{entry,collapse});
+      assert.equal(await fold.evaluate(d=>d.open),!collapse,'pronunciation setting at '+width);
+      assert.equal(await spoken.isVisible(),!collapse);
+      assert.equal(await other.evaluate(d=>d.open),collapse);
+      assert.equal(await page.locator('details#Sostantivo').evaluate(d=>d.open),true);
+      await summary.focus();
+      await page.keyboard.press('Enter');
+      assert.ok(await summary.evaluate(s=>document.activeElement===s));
+      assert.equal(await spoken.isVisible(),collapse);
+      assert.equal(await other.evaluate(d=>d.open),collapse,'independent of the manual toggle');
+      if(collapse) {
+        const r=await spoken.boundingBox();
+        assert.ok(r && r.width>0 && r.height>0 && r.x>=0 && r.x+r.width<=width+1);
+        assert.match(await fold.ariaSnapshot(),/t͡ʃeˈdiʎʎa/u);
+      }
+    }
+  }
+});
