@@ -502,7 +502,7 @@ test('dated Manx redirect sources bind decoded first hops independently of the t
     return nativeScan({sha:selected,count:'2',summary:'scan.json',summarySha:sha(body)},selected,dir);
   }
   const digest = 'e5e66fae508a86b63fb15cf3f6d2b7406e82afb6fb5317ce354b5149eb262f7f';
-  const scan = await native({redirect_edges_sha256:digest});
+  const scan = await native({redirect_edges_sha256:digest,search_keys_sha256:'d526a0f2ca775e9b162742b622059ddc9d3990dabfa2e10ae124d0c6fb135c99'});
   assert.equal(scan.nativeRedirectEdgesSha256,digest);
   const searchKeyIndexes = {ordinary:[],redirects:{}};
   recordIndexSearchKeys(searchKeyIndexes,index);
@@ -529,7 +529,9 @@ test('dated Manx redirect sources bind decoded first hops independently of the t
   assert.equal(compare(stored,await native({})).nativeRedirectEdgeComparison,'unreported');
   await assert.rejects(native({redirect_edges_sha256:'wrong'}),/Invalid native redirect edge/);
   for (const delta of [{target_title:'an TSicil'},{fragment:'First section'},{target_title:stored[1].target_title}]) {
-    assert.equal(compare([{...stored[0],...delta},stored[1]]).nativeRedirectEdgeComparison,'different');
+    const result = compare([{...stored[0],...delta},stored[1]]);
+    assert.equal(result.nativeSearchKeyComparison,'matched');
+    assert.equal(result.nativeRedirectEdgeComparison,'different');
   }
 });
 

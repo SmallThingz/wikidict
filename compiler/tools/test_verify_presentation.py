@@ -1525,6 +1525,23 @@ class RedirectAuditTests(unittest.TestCase):
                 with self.subTest(change=change), self.assertRaisesRegex(audit.ScanError, 'redirect'):
                     audit.scan(f.root, f.query)
 
+    def test_shared_main_redirect_can_resolve_differently_but_cannot_change_its_fragment(self):
+        with Fixture() as f:
+            edge = dict(source_title='Abandon', target_title='abandon', fragment='', followed=True)
+            english = f.entry('abandon', 'word', language='English')
+            unresolved = dict(f.entry('Abandon', 'link', kind='alias'), redirect=dict(edge, followed=False))
+            f.language('English', [english], {'Abandon':dict(english, redirect=edge)})
+            f.language('Unclassified', [], {'Abandon':unresolved})
+            valid = audit.scan(f.root,f.query)
+            self.assertEqual(valid['status'], 'passed')
+            unresolved['redirect']['fragment'] = 'Sense'
+            changed = audit.scan(f.root,f.query)
+            self.assertEqual(changed['search_keys_sha256'], valid['search_keys_sha256'])
+            self.assertEqual(changed['records'],valid['records'])
+            self.assertEqual(changed['status'], 'failed')
+            self.assertEqual([(v['example_heading'],v['headings'],v['redirects']) for v in changed['shared_redirect_edge_variants']],
+                             [('English',1,1),('Unclassified',1,1)])
+
     def test_redirect_destinations_survive_disk_resume_and_detect_equal_key_substitution(self):
         # Read only these two source pages, independently of the DAL1 decoder.
         index = Path(__file__).parent / 'testdata/gv-regional-proper-nouns/dated-page-index.tsv'
@@ -1612,11 +1629,13 @@ class ResumeAuditTests(unittest.TestCase):
                 # UTF-16 sort and UTF-8 sort put these headings in opposite orders.
                 for owner, title in zip(('\U00010000','\uf900'), ('k','c') if swap else ('c','k')):
                     entry = f.entry(title, 'word', language=owner)
-                    aliases = {key:dict(entry,redirect=dict(source_title=key,target_title=title,fragment='', followed=True))
-                               for key in ('A','a')}
+                    aliases = {}
+                    for key in ('A','a'):
+                        displayed = entry if title == 'c' else f.entry(key,'redirect',kind='alias')
+                        aliases[key] = dict(displayed,redirect=dict(source_title=key,target_title='c',fragment='',followed=title == 'c'))
                     f.language(owner,[entry],aliases)
                 result = audit.scan(f.root,f.query)
-                self.assertEqual((result['records'],result['search_matches'],result['status']),(2,6,'passed'))
+                self.assertEqual((result['records'],result['search_matches'],result['status']),(4,6,'passed'))
                 self.assertEqual(result['search_keys_sha256'] == expected, not swap)
 
     def test_pinned_scan_resumes_only_the_unread_page_of_its_generation(self):
