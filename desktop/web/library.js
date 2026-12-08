@@ -216,6 +216,9 @@ export async function readEntry(dictionaries,hit,load) {
   if(!owner)throw Error('Dictionary was removed');
   const context=dictionaries.find(d=>d.id===(hit.context||hit.dictionary));
   if(!context)throw Error('Selected dictionary was removed');
+  // Only an alias overlay can use another member as its selection context.
+  // Check saved/history hits before reading a body or following its links.
+  if(owner!==context && owner.metadata.kind!=='alias')throw Error('Selected result belongs to a different dictionary');
   const row=findRecord(owner.rows,hit.raw_key??hit.title);
   if(!row)throw Error('Word not found');
   const read=async(d,r)=>{
