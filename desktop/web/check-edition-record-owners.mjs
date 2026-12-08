@@ -31,7 +31,7 @@ export async function verifyFallbackSources(review, pending) {
 }
 
 // The verified discovery digest includes the edition and date in every row.
-export async function reviewedLanguageRecords(edition, sourceHash, {includeSingleOwner=true,includeSourceCohort=false,mainSources}={}) {
+export async function reviewedLanguageRecords(edition, sourceHash, {includeSingleOwner=true,includeSourceCohort=false,mainSources,directNouns}={}) {
   if (edition !== review.edition || sourceHash !== sourceInventory) return null;
   const groups = [review];
   if (includeSingleOwner && review.single_owner_cases) groups.push(review.single_owner_cases);
@@ -45,6 +45,23 @@ export async function reviewedLanguageRecords(edition, sourceHash, {includeSingl
       mainSources.set(row[2], {ordinal:mainSources.size, xmlTarget:row[3]});
     }
     if (!row[3]) pages.set(row[2], row);
+  }
+  if (directNouns && review.direct_noun_lists) {
+    const scope = review.direct_noun_lists;
+    const byId = new Map([...pages.values()].map(row=>[row[4],row]));
+    const raw = await reviewedInput(scope.table,scope.table_sha256);
+    let definitions = 0;
+    for (const line of raw.trimEnd().split('\n')) {
+      const [id,code,count,sha,...extra] = line.split('\t');
+      const row = byId.get(id);
+      assert.ok(!extra.length && row && !directNouns.has(row[2]) && /^[a-z]+$/.test(code) &&
+        /^[1-9][0-9]*$/.test(count) && Number.isSafeInteger(+count) && /^[0-9a-f]{64}$/.test(sha),
+        'Invalid reviewed direct noun list');
+      directNouns.set(row[2], {page:+id,revision:+row[5],code,count:+count,sha});
+      definitions += +count;
+    }
+    assert.equal(directNouns.size,scope.pages);
+    assert.equal(definitions,scope.definitions);
   }
   const records = [];
   const seen = new Set();
@@ -190,4 +207,64 @@ export function nativeOwnerReviewIssue(records, native) {
   if (!shortfall && !unchecked && native?.matched === native?.expected && !native?.unexpectedOwnerCount) return null;
   return {nativeReviewedLanguageRecords:native ?? null, ...(shortfall > 0 && {additionalRecordsNotReviewed:shortfall}),
     ...(unchecked && {singleOwnersNotChecked:true})};
+}
+
+// Compare meaning from the Web decoder, not copied native JSON or rendered labels.
+// The reviewed list hashes bind page, revision, title, code, ordered list paths,
+// literal text, link targets/ranges and contiguous emphasis in Unicode code points.
+export function observeDirectNoun(required, seen, entry) {
+  if (entry.kind !== 'language') return;
+  const want = required.get(entry.title);
+  if (!want) return;
+  const {page,revision,code,count,sha} = want;
+  if (Object.hasOwn(seen,page)) { seen[page]='multiple-language-records'; return; }
+  if (entry.language_code !== code) { seen[page]='language-code'; return; }
+  const senses=[];
+  for (const section of entry.sections) for (const block of section.blocks) {
+    if (block.kind !== 'definition') continue;
+    if (senses.length >= count) { seen[page]='definition-count'; return; }
+    let text='', at=0;
+    const links=[], styles=[];
+    for (const span of block.spans) {
+      if (!['text','link'].includes(span.kind) || span.image || span.ruby || span.inline_action_group ||
+          span.inline_box_group || span.inline_padding_group || span.clipped_absolute || span.target_fragment != null ||
+          span.font_scale === 0) { seen[page]='definition-run'; return; }
+      const run=span.text+(span.trail || ''), end=at+[...run].length;
+      if (span.kind==='link') links.push([at,end,span.target]);
+      if (end!==at && (span.bold || span.italic)) {
+        const style=span.bold ? span.italic ? 'bold-italic' : 'bold' : 'italic';
+        const last=styles.at(-1);
+        if (last && last[1]===at && last[2]===style) last[1]=end;
+        else styles.push([at,end,style]);
+      }
+      text+=run; at=end;
+    }
+    senses.push([block.path,text,links,styles]);
+  }
+  const body=JSON.stringify([page,revision,entry.title,code,senses]);
+  if (senses.length!==count) { seen[page]='definition-count'; return; }
+  if (createHash('sha256').update(body).digest('hex')!==sha) { seen[page]='definition-content'; return; }
+  // Good glosses can still be parked in other_sections with no noun at all.
+  // Require each compiled sense to point back to the actual flat noun block.
+  const org=entry.organization, lex=org?.lexemes?.length===1 ? org.lexemes[0] : null;
+  const section=lex && entry.sections[lex.section];
+  const refs=lex?.definitions;
+  const blocks=section?.blocks.flatMap((b,i)=>b.kind==='definition' ? [i] : []);
+  const owned=lex?.kind==='Noun' && !!entry.language && lex.language===entry.language &&
+    section?.level===3 && section.title==='Ennymockle' && !org.other_sections.includes(lex.section) &&
+    blocks.length===count && refs?.length===count && refs.every((r,i)=>r.block===blocks[i] && r.parent==null && !r.block_path?.length);
+  seen[page]=owned ? 'matched' : 'noun-organization';
+}
+
+export function directNounCoverage(required, seen) {
+  const missing=[];
+  let matchedDefinitions=0, expectedDefinitions=0;
+  for (const [title,{page,revision,code,count}] of required) {
+    expectedDefinitions+=count;
+    const status=seen[page] ?? 'no-language-record';
+    if (status==='matched' || status==='noun-organization') matchedDefinitions+=count;
+    if (status!=='matched') missing.push({title,page,revision,code,reason:status});
+  }
+  return {expectedTitles:required.size,matchedTitles:required.size-missing.length,
+    expectedDefinitions,matchedDefinitions,missing};
 }

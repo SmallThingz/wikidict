@@ -2437,3 +2437,107 @@ test('the full Manx Welsh source-marker cohort cannot be satisfied by the retain
   await assert.rejects(compare(155,review.source_marker_cohort),/reviewed language record coverage/);
   await assert.rejects(compare(210,{...review.source_marker_cohort,page_ids:review.source_marker_cohort.page_ids.slice(1)}),/review differs/);
 });
+
+test('source-owned Manx noun lists require a full ordered decoded definition under the right code',async()=>{
+  const {reviewedLanguageRecords,observeDirectNoun,directNounCoverage}=await import('./check-edition-record-owners.mjs');
+  const required=new Map(), pin='e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0';
+  assert.equal(await reviewedLanguageRecords('gvwiktionary',sha('other generation'),{directNouns:required}),null);
+  assert.equal(required.size,0);
+  await reviewedLanguageRecords('gvwiktionary',pin,{directNouns:required});
+  let seen={};
+  const root=fileURLToPath(new URL('../../renderer/src/frontend/testdata/manx-plain-links/',import.meta.url));
+  let water;
+  for(const [name,size,sha256] of [
+    ['vietnamese.wikblb',3114,'dfd5ab1337218111936d98bd38a737be2635374fe66c964940a322d6e4995446'],
+    ['welsh.wikblb.xz',2984,'2d3da53de557484de90d1ac65ee99b1de4c563be8e69d5483111d5fbdc937cae']]) {
+    const {source,index}=await openPublicationIndex(root,name,{size,sha256});
+    const member={...index,source,id:name,name}, views=collections([member]);
+    for(const row of member.rows){
+      const e=await readEntry([member],exact(views,{context:name,title:row.title}),(_,r)=>source.read(r.offset,r.length));
+      if(e.title==='nước') water=e;
+      observeDirectNoun(required,seen,e);
+    }
+    seen=JSON.parse(JSON.stringify(seen)); // persisted member/row cursor state
+  }
+  const all=directNounCoverage(required,seen);
+  assert.deepEqual([all.expectedTitles,all.matchedTitles,all.expectedDefinitions,all.matchedDefinitions],[189,0,195,53]);
+  assert.equal(all.missing.filter(x=>x.reason==='noun-organization').length,51);
+  assert.equal(all.missing.filter(x=>x.reason==='no-language-record').length,138);
+  assert.ok(all.missing.some(x=>x.title==='гліна' && x.revision===14164 && x.code==='be'));
+  assert.equal(all.missing.find(x=>x.title==='nước').reason,'noun-organization');
+  const id=required.get('nước').page;
+  const defects=[
+    [e=>{e.language_code='en';},'language-code'],
+    [(_,b)=>{b.reverse();},'definition-content'],
+    [(_,b)=>{b[0].path='##';},'definition-content'],
+    [(_,b)=>{b[0].spans[0].target='soo';},'definition-content'],
+    [(_,b)=>{b[1].spans.at(-1).italic=false;},'definition-content'],
+    [(_,b)=>{b[1].spans[0].font_scale=0;},'definition-run'],
+    [(_,b)=>{b.push(b[0]);},'definition-count']
+  ];
+  for(const [mutate,reason] of defects) {
+    const e=structuredClone(water), b=e.sections.flatMap(s=>s.blocks).filter(v=>v.kind==='definition');
+    const rows={}; mutate(e,b);
+    e.sections=[{blocks:b}];
+    observeDirectNoun(required,rows,e);
+    assert.equal(rows[id],reason);
+  }
+  observeDirectNoun(required,seen,water);
+  assert.equal(seen[id],'multiple-language-records');
+});
+
+
+test('reviewed native Writer frames distinguish correct noun bodies from missing or misdirected lexemes',async()=>{
+  const {reviewedLanguageRecords,observeDirectNoun,directNounCoverage}=await import('./check-edition-record-owners.mjs');
+  const required=new Map(), pin='e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0';
+  await reviewedLanguageRecords('gvwiktionary',pin,{directNouns:required});
+  const raw=await readFile(new URL('../../compiler/tools/testdata/gv-multilingual-linked-nouns/cases.json',import.meta.url));
+  assert.equal(sha(raw),'366835afbbd1c30cfcdcecb2605f06e6c90aa37d0b7b1ba6d5c11977ef4d582e');
+  const prior={}, accepted={};
+  for(const c of JSON.parse(raw)){
+    // The original Writer case provides the member context; standalone DPR
+    // frames do not prove inclusion in a published language member.
+    const meta={kind:'language',language:c.owner,language_code:c.code,title:c.title};
+    observeDirectNoun(required,prior,decode(Buffer.from(c.original,'hex'),meta));
+    const updated=decode(Buffer.from(c.expected,'hex'),meta);
+    observeDirectNoun(required,accepted,updated);
+    if(c.title==='gobhar'){
+      const id=required.get(c.title).page;
+      for(const change of [e=>e.organization.lexemes[0].definitions[0].block=0,
+                           e=>e.organization.lexemes[0].kind='Verb',e=>e.organization.lexemes[0].section=0,
+                           e=>e.organization.other_sections.push(1),e=>e.organization.lexemes[0].definitions[0].block_path=[0]]){
+        const e=structuredClone(updated);change(e);const seen={};
+        observeDirectNoun(required,seen,e);assert.equal(seen[id],'noun-organization');
+      }
+    }
+  }
+  const before=directNounCoverage(required,prior), after=directNounCoverage(required,accepted);
+  assert.deepEqual([before.matchedDefinitions,before.matchedTitles,after.matchedDefinitions],[39,0,39]);
+  assert.equal(after.matchedTitles,39);
+  assert.equal(Object.keys(accepted).length,39);
+});
+
+test('Reader noun organization is distinct from a matching gloss count and cannot cross source generations',async t=>{
+  const dir=await mkdtemp(path.join(tmpdir(),'native-direct-nouns-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const selected=sha('complete manifest'), source='e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0';
+  const scope={xml_sha1:'f624470195b8747f3bd499deed8eb619bafc277c',pages:189,definitions:195,organized_pages:189,
+    table_sha256:'13ba2500aaa0c981b5b70aca00eac80f568c75c71acbe3c61102e18041505ff2'};
+  async function read(nouns,status='passed',sourceHash=source,counts={eligible:195,matched:195,unmatched:0},records=189){
+    const body=JSON.stringify({records,scan_complete:true,status,publication_manifest_sha256:selected,
+      source_inventory_sha256:sourceHash,...counts,direct_noun_lists:nouns});
+    await writeFile(path.join(dir,'reader.json'),body);
+    return nativeScan({sha:selected,count:String(records),summary:'reader.json',summarySha:sha(body)},selected,dir,sourceHash);
+  }
+  assert.deepEqual((await read(scope)).nativeDirectNounLists,scope);
+  assert.equal((await read(undefined)).nativeDirectNounLists,undefined);
+  const partial={...scope,organized_pages:0};
+  assert.deepEqual((await read(partial,'failed')).nativeDirectNounLists,partial);
+  await assert.rejects(read(partial),/source noun list/);
+  await assert.rejects(read(scope,'passed',source,undefined,188),/source noun list/);
+  await assert.rejects(read({...scope,table_sha256:sha('swapped IDs')}),/source noun list/);
+  await assert.rejects(read({...scope,definitions:194}),/source noun list/);
+  await assert.rejects(read({...scope,xml_sha1:'0'.repeat(40)}),/source noun list/);
+  await assert.rejects(read(scope,'passed',sha('different dump')),/source noun list/);
+  await assert.rejects(read(scope,'failed',source,{eligible:195,matched:194,unmatched:1}),/source noun list/);
+});

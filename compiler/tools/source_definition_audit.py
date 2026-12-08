@@ -3,6 +3,7 @@ import bz2
 from bisect import bisect_left
 from collections import defaultdict
 import hashlib
+from itertools import groupby
 import json
 import re
 import sqlite3
@@ -618,7 +619,7 @@ class SourceDefinitions:
                 # Only the main redirect subset needs exact target lookup. Reuse
                 # the source-index transaction, without storing ordinary titles or XML.
                 self.db.execute('CREATE TABLE xml_main_redirect(title TEXT PRIMARY KEY,target TEXT) WITHOUT ROWID')
-            self.db.execute('CREATE TABLE sense (title, owner, code, line, list_path, text, links, emphasis, page, revision, whole_list INTEGER, matched INTEGER DEFAULT 0)')
+            self.db.execute('CREATE TABLE sense (title, owner, code, line, list_path, text, links, emphasis, page, revision, noun_organized INTEGER, matched INTEGER DEFAULT 0)')
             self.inputs = {}
             # IDs belong to the wiki, not to a namespace or a dump member.
             # The paired path already consumes each ID exactly once.
@@ -700,7 +701,7 @@ class SourceDefinitions:
         # Never let the first local-name match decide a title, namespace or edge.
         check_owners = complete_export or self._producer_page_ids is not None
         identity_tags = {name:prefix + name for name in ('title','ns','id','redirect')} if check_owners else {}
-        insert = 'INSERT INTO sense (title,owner,code,line,list_path,text,links,emphasis,page,revision,whole_list) VALUES (?,?,?,?,?,?,?,?,?,?,?)'
+        insert = 'INSERT INTO sense (title,owner,code,line,list_path,text,links,emphasis,page,revision,noun_organized) VALUES (?,?,?,?,?,?,?,?,?,?,?)'
         rows = []
         characters = 0
         case_sensitive_titles = None
@@ -867,7 +868,7 @@ class SourceDefinitions:
                         self._source_title_buckets[hash(title) % len(self._source_title_buckets)] = 1
                     actions = json.dumps(links, ensure_ascii=False)
                     rows.append((title, owner, noun[0] if noun else self.codes.get(owner), n, list_path, text, actions,
-                                 json.dumps(emphasis) if emphasis else None, *origin, noun is not None))
+                                 json.dumps(emphasis) if emphasis else None, *origin, 0 if noun else None))
                     characters += len(title) + len(owner) + len(list_path) + len(text) + len(actions)
                     if len(rows) == 256 or characters >= 128 * 1024:
                         self.db.executemany(insert, rows)
@@ -883,12 +884,31 @@ class SourceDefinitions:
             raise ValueError(f'Reader main redirect absent from selected XML or lacks a stored main revision: {title!r}')
         return row[0]  # None means the source itself provides competing targets.
 
+    @staticmethod
+    def _owned_noun(entry, count):
+        org = entry.get('organization') or {}
+        lexemes = org.get('lexemes', [])
+        if len(lexemes) != 1:
+            return False
+        noun = lexemes[0]
+        i = noun.get('section')
+        if (noun.get('kind') != 'Noun' or not entry.get('language') or noun.get('language') != entry['language']
+                or type(i) is not int or not 0 <= i < len(entry['sections']) or i in org.get('other_sections', [])):
+            return False
+        section = entry['sections'][i]
+        if section.get('level') != 3 or section.get('title') != 'Ennymockle':
+            return False
+        blocks = [n for n,b in enumerate(section['blocks']) if b['kind'] == 'definition']
+        refs = noun.get('definitions', [])
+        return len(blocks) == count == len(refs) and all(type(r.get('block')) is int and r['block'] == n and
+            r.get('parent') is None and not r.get('block_path') for r,n in zip(refs,blocks))
+
     def observe(self, entry):
         if entry['kind'] != 'language':
             return
         if not self._source_title_buckets[hash(entry['title']) % len(self._source_title_buckets)]:
             return
-        expected = self.db.execute('SELECT rowid,list_path,text,links,emphasis,whole_list FROM sense WHERE title=? AND '
+        expected = self.db.execute('SELECT rowid,list_path,text,links,emphasis,noun_organized IS NOT NULL FROM sense WHERE title=? AND '
                                    '(code=? OR (code IS NULL AND owner=?)) ORDER BY line',
                                    (entry['title'], entry.get('language_code'), entry['language'])).fetchall()
         if not expected:
@@ -937,7 +957,9 @@ class SourceDefinitions:
                 matches.append((rowid,))
                 cursor = next_position + 1
         if matches:
-            self.db.executemany('UPDATE sense SET matched=1 WHERE rowid=?', matches)
+            organized = whole_list and self._owned_noun(entry, len(expected))
+            self.db.executemany('UPDATE sense SET matched=1,noun_organized=1 WHERE rowid=?' if organized else
+                                'UPDATE sense SET matched=1 WHERE rowid=?', matches)
             if self.matched_example is None:
                 page, revision, line, text = self.db.execute('SELECT page,revision,line,text FROM sense WHERE rowid=?', matches[0]).fetchone()
                 self.matched_example = dict(exact_title=entry['title'], owner_heading=entry['language'],
@@ -954,12 +976,40 @@ class SourceDefinitions:
             # an internal comparison detail, not a fourth action type.
             public_actions = [action[:3] if isinstance(action[-1], int) else action for action in actions]
             examples.append(dict(title=title, owner=owner, line=line, list_path=list_path, text=text, links=public_actions, emphasis=json.loads(emphasis) if emphasis else None, target=target, page=page, revision=revision))
-        return dict(eligible=count, matched=matched, unmatched=count-matched, dump_sha1=self.inputs,
+        report = dict(eligible=count, matched=matched, unmatched=count-matched, dump_sha1=self.inputs,
                     namespace_rows=self.namespace_rows,
                     language_registry_sha256=self.registry_sha256,
                     has_source_evidence=count > 0,
                     examples=examples, matched_example=self.matched_example,
                     scope='Compare simple numbered lines in a single stored main revision (wikitext where model/format is declared), under exact plain or unpiped linked language headings on template-free pages, ignoring standalone plain editor comments, to ordered definition blocks at their authored nesting depth. Compare the visible ranges of bold and italic text, including disjoint runs and plain text with one nested run. Require the registered code for a unique primary name or its explicitly listed initial-capital spelling. For the reviewed October 2026 Manx source, also compare complete directly authored noun lists of the recognized shape by declared code, including their exact definition count. Unmatched items need source review; numbered examples and related terms can be intentional.')
+
+        if self.manx_noun_source:
+            report['direct_noun_lists'] = self._noun_lists_report()
+        return report
+
+    def _noun_lists_report(self):
+        # Reproduce the independent Web source review, including title and
+        # revision. Only the current page's glosses need to be materialized.
+        rows = self.db.execute('SELECT CAST(page AS INTEGER),CAST(revision AS INTEGER),title,code,list_path,text,links,emphasis,'
+                               'noun_organized FROM sense WHERE noun_organized IS NOT NULL ORDER BY CAST(page AS INTEGER),line')
+        table = hashlib.sha256()
+        pages = definitions = organized = 0
+        for (pid,rid,title,code), group in groupby(rows, lambda row: row[:4]):
+            senses = []
+            owned = True
+            for *_, path,text,links,style,checked in group:
+                emphasis = json.loads(style) if style else []
+                if emphasis and not isinstance(emphasis[0],list):
+                    emphasis = [emphasis]
+                senses.append((path,text,json.loads(links),emphasis))
+                owned = owned and checked
+            raw = json.dumps([pid,rid,title,code,senses],ensure_ascii=False,separators=(',',':')).encode()
+            table.update(f'{pid}\t{code}\t{len(senses)}\t{hashlib.sha256(raw).hexdigest()}\n'.encode())
+            pages += 1
+            definitions += len(senses)
+            organized += owned
+        return dict(xml_sha1=MANX_NOUN_XML_SHA1, table_sha256=table.hexdigest(), pages=pages, definitions=definitions,
+                    organized_pages=organized)
 
     def unmatched_locations(self, *, after_examples):
         rows = self.db.execute('SELECT title,owner,page,revision,line FROM sense WHERE matched=0 '

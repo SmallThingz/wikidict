@@ -103,10 +103,11 @@ def verify_source_inventory(manifest, expected):
         raise ValueError('Publication source inventory differs from discovery')
     selected_page_ranges(names)
     review = reviewed_page_index(manifest, expected)
-    if review and (cohort := review.get('source_marker_cohort')):
-        current = f"{manifest['edition']}-{manifest['date']}-pages-meta-current.xml.bz2"
-        if not any(name == current and sha1 == cohort['xml_sha1'] for _, _, name, _, sha1 in rows):
-            raise ValueError('Reviewed source marker cohort differs from selected XML')
+    for key, label in [('source_marker_cohort','source marker cohort'), ('direct_noun_lists','direct noun lists')]:
+        if review and (scope := review.get(key)):
+            current = f"{manifest['edition']}-{manifest['date']}-pages-meta-current.xml.bz2"
+            if not any(name == current and sha1 == scope['xml_sha1'] for _, _, name, _, sha1 in rows):
+                raise ValueError(f'Reviewed {label} differs from selected XML')
     return review
 
 
