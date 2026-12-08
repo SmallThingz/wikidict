@@ -3336,3 +3336,53 @@ test('German Reader citations reopen the right Swedish note with a visible separ
     assert.deepEqual(await page.evaluate(()=>followed),[]);
   }
 });
+
+test('the native article paints the current lookup heading while its body is still loading',async t=>{
+  const name='vietnamese.wikblb', root=fileURLToPath(new URL('../../renderer/src/frontend/testdata/manx-plain-links/',import.meta.url));
+  const {index,source}=await openPublicationIndex(root,name,{size:3114,sha256:'dfd5ab1337218111936d98bd38a737be2635374fe66c964940a322d6e4995446'});
+  const member={...index,id:name,name},views=collections([member]);
+  const read=title=>readEntry([member],exact(views,{context:name,title}),(_,r)=>source.read(r.offset,r.length));
+  const first=await read('chim'), current=await read('nước');
+  assert.deepEqual(current.display_title,[]);
+  const page=await readerPage(t);
+  for (const file of ['article-route.mjs','entry.mjs','bindings.mjs'])
+    await page.route('https://reader.test/native-ui/'+file,route=>readFile(new URL('./native-ui/'+file,import.meta.url))
+      .then(body=>route.fulfill({contentType:'text/javascript',body})));
+  const cdp=await page.context().newCDPSession(page);
+  for(const width of [360,900]){
+    await page.setViewportSize({width,height:700});await page.reload();
+    await page.evaluate(async entry=>{
+      const {renderEntry}=await import('/renderer.js');
+      const input=document.createElement('input');input.setAttribute('aria-label','Retained search');document.body.prepend(input);
+      input.value='nước';input.focus();input.setSelectionRange(1,3);
+      document.querySelector('main').append(renderEntry(entry,()=>{}));
+      await document.fonts.load('16px Reader');await document.fonts.ready;
+    },current);
+    const heading=page.getByRole('heading',{name:'nước',level:1,exact:true});
+    const reference=await heading.screenshot({animations:'disabled'});
+    const blank=await heading.screenshot({animations:'disabled',style:'main h1{color:transparent!important;text-shadow:none!important}'});
+    assert.ok(!reference.equals(blank),'reference crop must actually contain headword ink');
+    await page.evaluate(async({first,current})=>{
+      const {createArticleRoute}=await import('/native-ui/article-route.mjs'), view=document.querySelector('main');
+      view.replaceChildren();
+      // Hold the asynchronous load only: do not install a substitute renderer.
+      const rejects=[], route=createArticleRoute(()=>new Promise((_,reject)=>rejects.push(reject)));
+      const show=entry=>route.mount({entryView:view,entry,actions:document.createElement('div')});
+      const old=show(first);window.pendingCurrent=show(current);
+      rejects.shift()(Error('superseded'));await old;
+      window.refuseCurrent=()=>rejects.shift()(Error('current bindings unavailable'));
+    },{first,current});
+    assert.equal(await page.locator('main').getAttribute('data-native-article'),'pending');
+    assert.equal(await page.getByRole('status').innerText(),'Opening native article…');
+    assert.equal(await heading.evaluate(h=>getComputedStyle(h).clipPath),'none','unpainted native rows must not hide the only visible title');
+    assert.ok((await heading.screenshot({animations:'disabled'})).equals(reference),'pending title differs from the stock crop at '+width);
+    const {nodes}=await cdp.send('Accessibility.getFullAXTree');
+    assert.deepEqual(nodes.filter(n=>!n.ignored && n.role?.value==='heading').map(n=>n.name.value),['nước']);
+    await page.evaluate(async()=>{window.refuseCurrent();await window.pendingCurrent;});
+    assert.equal(await page.locator('main').getAttribute('data-native-article'),'error');
+    assert.ok((await heading.screenshot({animations:'disabled'})).equals(reference));
+    assert.deepEqual(await page.getByRole('textbox',{name:'Retained search'}).evaluate(el=>
+      [el===document.activeElement,el.value,el.selectionStart,el.selectionEnd]),[true,'nước',1,3]);
+    t.diagnostic(width+'px pending and refused headword: '+createHash('sha256').update(reference).digest('hex'));
+  }
+});
