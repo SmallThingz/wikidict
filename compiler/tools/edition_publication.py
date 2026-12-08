@@ -381,11 +381,15 @@ def verify_declared_fallback(root, manifest):
             raise ValueError('Fallback report changed during verification')
     if sum(counts.values()) != pages:
         raise ValueError('Fallback page count differs from publication')
+    verify_fallback_reason_counts(manifest, reasons)
+    return counts
+
+
+def verify_fallback_reason_counts(manifest, reasons):
     if 'fallback_reason_counts' in manifest:
         claimed = manifest['fallback_reason_counts']
         if not isinstance(claimed, dict) or any(type(n) is not int for n in claimed.values()) or claimed != reasons:
             raise ValueError('Fallback reason counts differ from publication')
-    return counts
 
 
 def verify_namespace_dispositions(root, manifest, *, verify_execution_review=False, source_review=None):
