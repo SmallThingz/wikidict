@@ -75,7 +75,21 @@ class ReviewedNonlexicalTests(unittest.TestCase):
                         reviewed_nonlexical_page_ids=[7], namespaces=[coverage_row()])
         path = self.root / 'namespace-coverage.json'
         path.write_text(json.dumps(coverage))
-        review.check_coverage(self.root, identity)
+        excluded = review.check_coverage(self.root, identity)
+        self.assertEqual(excluded, value['rows'])
+        # Publication and reuse both pass these authenticated rows to the
+        # normal staging report reader. A failed check commits no counters.
+        from build_wiktionaries import validate_fallback_report
+        fallback = self.root/'fallback-pages.jsonl'
+        namespaces, reasons = {1:2}, {'old':1}
+        def read_fallback(title):
+            fallback.write_text(json.dumps(dict(namespace=0,title=title,reasons=['notice']))+'\n')
+            return validate_fallback_report(fallback,namespaces,reasons,excluded=excluded)
+        with self.assertRaisesRegex(ValueError,'Reviewed exclusion also appears in fallback'):
+            read_fallback('Home')
+        self.assertEqual((namespaces,reasons),({1:2},{'old':1}))
+        self.assertEqual(read_fallback('home'),1)
+        self.assertEqual((namespaces,reasons),({0:1},{'notice':1}))
         coverage['reviewed_nonlexical_page_ids'] = [8]
         path.write_text(json.dumps(coverage))
         with self.assertRaisesRegex(ValueError, 'coverage identity'):

@@ -213,6 +213,46 @@ class PublicationPageCoverageTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'checkpoint XML exclusion evidence differs'):
                     SourceDefinitions('',root,[dump],checkpoint=cp,reviewed_exclusions=rows)
 
+    def test_reviewed_exclusion_cannot_also_be_a_declared_fallback(self):
+        from reviewed_nonlexical import NAME, SCHEMA
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            def write(name, data):
+                (root/name).write_bytes(data)
+                return dict(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+            pin = 'a'*64
+            wiki, date = 'testwiktionary', '20261001'
+            excluded = dict(page_id=3, revision_id=9, namespace=0, title='É', decoded_source_sha256=pin)
+            review = dict(schema=SCHEMA, wiki=wiki, date=date, dump_sha256=pin, page_index_sha256=pin,
+                          namespace_registry_sha256=pin, source_review_sha256=pin, rows=[excluded])
+            member = write(NAME, json.dumps(review).encode())
+            counts = dict(input_rows=2, compile_only_rows=0, source_unavailable_rows=0, site_metadata_rows=0,
+                          reviewed_nonlexical_rows=1, dispatched_rows=1, fallback_pages=1, expanded_pages=0, duplicate_rows=0)
+            ns = 'namespace-coverage.json'
+            coverage = write(ns,json.dumps(dict(version=2, registry_sha256=pin,
+                reviewed_nonlexical_page_ids=[3], reviewed_nonlexical_sha256=member['sha256'],
+                namespaces=[dict(counts, id=0, name='', kind='language')])).encode())
+            def check(title, compressed):
+                logical = (json.dumps(dict(namespace=0,title=title,reasons=['notice']))+'\n').encode()
+                name = 'fallback-pages.jsonl'
+                data = gzip.compress(logical) if compressed else logical
+                (root/(name if compressed else name+'.gz')).unlink(missing_ok=True)
+                if compressed:
+                    name += '.gz'
+                manifest = dict(edition=wiki,date=date,input_pages=2,fallback_pages=1,fallback_report=name,
+                    namespace_coverage_report=ns,namespace_coverage_totals=counts,
+                    build_inputs=dict(files=[[wiki,date,'chosen.xml',1,'0'*40]],reviewed_nonlexical_sha256=member['sha256'],
+                                      reviewed_nonlexical_source_review_sha256=pin),
+                    publication_files={NAME:member,ns:coverage,name:write(name,data)})
+                if compressed:
+                    manifest['fallback_report_decoded'] = dict(size=len(logical),sha256=hashlib.sha256(logical).hexdigest())
+                return audit.edition_publication.verify_namespace_dispositions(root,manifest)
+            for compressed in (False,True):
+                # Exact page keys, not normalized display names.
+                self.assertEqual(check('E\u0301',compressed),counts)
+                with self.assertRaisesRegex(ValueError,'Reviewed exclusion also appears in fallback'):
+                    check('É',compressed)
+
     def test_selected_xml_rejects_fallback_page_substitution_before_reader(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

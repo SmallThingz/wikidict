@@ -19,6 +19,19 @@ const rowLimit = 8 * 1024 * 1024; // Same record bound as the corpus content rev
 const descriptor = d => d && Number.isSafeInteger(d.size) && d.size >= 0 &&
   typeof d.sha256 === 'string' && /^[0-9a-f]{64}$/.test(d.sha256);
 
+// Match the compiler intake's operational failure policy. Ordinary content
+// diagnostics stay reportable; a failed worker or missing snapshot does not.
+const missingInputs = new Set(['FileMetadataSnapshotMissing','FileMetadataMediaTypeMissing','FileMetadataCanonicalTitleMissing',
+  'InterfaceMessageSnapshotMissing','LanguageNameSnapshotMissing','CommonsDataSnapshotMissing']);
+function checkExpansion(reason, title) {
+  if (!reason.startsWith('expansion_error:')) return;
+  const parts = reason.split(':');
+  if (parts.length !== 2 && parts.length !== 3) return;
+  const error = parts.at(-1);
+  assert.ok(error !== 'Timeout' && error !== 'OutOfMemory' && (parts.length !== 3 || parts[1] === 'expand') &&
+    !missingInputs.has(error), 'Unusable expansion fallback for '+JSON.stringify(title)+': '+reason);
+}
+
 async function* checked(chunks, expected, label) {
   const hash = createHash('sha256');
   let size = 0;
@@ -52,7 +65,7 @@ async function* records(chunks) {
   if (length) yield parse(Buffer.alloc(0));
 }
 
-export async function verifyFallbackReport(root, manifest, names, namespaces, generation, run, sourceReview) {
+export async function verifyFallbackReport(root, manifest, names, namespaces, generation, run, sourceReview, excludedTitles) {
   const name = manifest.fallback_report;
   if (!Object.hasOwn(manifest,'fallback_report') && !Object.hasOwn(manifest,'fallback_report_decoded') &&
       !Object.hasOwn(manifest,'fallback_reason_counts')) return; // Legacy inventories make no such declaration.
@@ -86,7 +99,11 @@ export async function verifyFallbackReport(root, manifest, names, namespaces, ge
         assert.ok(!titles.has(title),'Duplicate fallback page');
         titles.add(title); seen.set(namespace,titles);
         assert.ok(++count <= manifest.fallback_pages,'Fallback page count exceeds publication');
-        for (const reason of items) reasons.set(reason,(reasons.get(reason) ?? 0)+1);
+        for (const reason of items) {
+          const previous = reasons.get(reason) ?? 0;
+          if (!previous) checkExpansion(reason,title);
+          reasons.set(reason,previous+1);
+        }
       }
     });
     const after = await lstat(filename,{bigint:true});
@@ -104,6 +121,9 @@ export async function verifyFallbackReport(root, manifest, names, namespaces, ge
   }
   if (Object.hasOwn(manifest,'fallback_reason_counts'))
     assert.deepEqual(Object.fromEntries(reasons),manifest.fallback_reason_counts,'Fallback reason counts differ from publication');
+  const main = seen.get(0);
+  if (main && excludedTitles) for (const title of excludedTitles)
+    assert.ok(!main.has(title), 'Reviewed exclusion also appears in fallback report: '+title);
   await verifyFallbackSources(sourceReview,seen);
   if (run) verified.set(run,{generation,filename,info,source:sourceReview?.page_index_sha256});
   return name;

@@ -229,13 +229,22 @@ def namespace_totals(report, expected_rows, *, expected_routes=None, fallback_co
             raise ValueError('Invalid namespace coverage disposition')
         if (kind == 'language') != (ns == 0) or (ns == 0) != (name == ''):
             raise ValueError('Invalid main namespace coverage')
-        if fallback_counts is not None and row['fallback_pages'] != fallback_counts.get(ns, 0):
-            raise ValueError(f'Namespace fallback counts differ from fallback report: {ns}')
-    if fallback_counts is not None and set(fallback_counts) - seen:
-        raise ValueError('Fallback report names namespace absent from coverage')
+    if fallback_counts is not None:
+        verify_namespace_fallback_counts(rows, fallback_counts)
     if totals['input_rows'] != expected_rows:
         raise ValueError('Namespace coverage does not match selected rows')
     return totals
+
+
+def verify_namespace_fallback_counts(rows, counts):
+    accounted = 0
+    for row in rows:
+        ns = row['id']
+        if row['fallback_pages'] != counts.get(ns, 0):
+            raise ValueError(f'Namespace fallback counts differ from fallback report: {ns}')
+        accounted += ns in counts
+    if accounted != len(counts):
+        raise ValueError('Fallback report names namespace absent from coverage')
 
 
 def verify_namespace_inputs(report, totals, manifest):
@@ -349,14 +358,24 @@ def _fallback_record_titles(lines, path, *, max_pages=None):
     return titles_by_namespace, reasons_seen
 
 
-def fallback_record_counts(lines, path, *, max_pages=None, source_review=None):
+def verify_excluded_fallbacks(titles, excluded):
+    # An excluded main page returns before the compiler's expansion dispatch.
+    # Check both authenticated title lists, not only their additive counters.
+    main = titles.get(0, ())
+    for row in excluded:
+        if row['title'] in main:
+            raise ValueError(f'Reviewed exclusion also appears in fallback report: {row["title"]!r}')
+
+
+def fallback_record_counts(lines, path, *, max_pages=None, source_review=None, excluded=()):
     titles, reasons = _fallback_record_titles(lines, path, max_pages=max_pages)
     counts = {ns: len(names) for ns, names in titles.items()}
+    verify_excluded_fallbacks(titles, excluded)
     verify_fallback_sources(source_review, titles)
     return counts, reasons
 
 
-def verify_declared_fallback(root, manifest, source_review, *, xml_titles=None):
+def verify_declared_fallback(root, manifest, source_review, *, xml_titles=None, excluded=()):
     if not any(k in manifest for k in ('fallback_report', 'fallback_report_decoded', 'fallback_reason_counts')):
         return None  # Older inventories do not declare a fallback report.
     name, decoded = published_fallback_report(manifest)
@@ -421,6 +440,7 @@ def verify_declared_fallback(root, manifest, source_review, *, xml_titles=None):
     if sum(counts.values()) != pages:
         raise ValueError('Fallback page count differs from publication')
     verify_fallback_reason_counts(manifest, reasons)
+    verify_excluded_fallbacks(titles, excluded)
     if source_review and 'page_index' in source_review:
         verify_fallback_sources(source_review, titles if xml_titles is None else
                                 {ns: names.copy() for ns, names in titles.items()})
@@ -445,12 +465,15 @@ def verify_namespace_dispositions(root, manifest, *, verify_execution_review=Fal
     if manifest.get('namespace_coverage_report') != name or not isinstance(entry, dict):
         raise ValueError('Missing publication namespace coverage')
     report = read_sealed_report(root / name, entry, MAX_NAMESPACE_COVERAGE_BYTES)
-    fallback_counts = verify_declared_fallback(root, manifest, source_review, xml_titles=xml_titles)
-    totals = validate_namespace_dispositions(report, manifest, fallback_counts=fallback_counts)
+    totals = validate_namespace_dispositions(report, manifest)
     verify_reviewed_namespaces(report, source_review)
-    if verify_execution_review:
+    excluded = [] if report['version'] == 2 and 'fallback_report' in manifest else None
+    if verify_execution_review or excluded is not None:
         import reviewed_nonlexical
-        reviewed_nonlexical.check_publication(root, coverage=report, complete=manifest)
+        reviewed_nonlexical.check_publication(root, coverage=report, complete=manifest, collect_rows=excluded)
+    fallback_counts = verify_declared_fallback(root, manifest, source_review, xml_titles=xml_titles, excluded=excluded or ())
+    if fallback_counts is not None:
+        verify_namespace_fallback_counts(report['namespaces'], fallback_counts)
     return totals
 
 

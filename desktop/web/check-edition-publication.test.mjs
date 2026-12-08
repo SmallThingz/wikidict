@@ -211,6 +211,19 @@ test('edition evidence reconciles unavailable, fallback and reviewed source rows
   await assert.rejects(check(rows, {}, 2, [12,12]), /Reviewed namespace coverage page IDs differ/);
   const legacy = await check(rows, {namespace_coverage_report:undefined,namespace_coverage_totals:undefined});
   assert.equal(Object.hasOwn(legacy,'namespaceCoverageTotals'),false);
+  await check(rows);
+  const base=JSON.parse(await readFile(path.join(root,'complete.json')));
+  const fallback='fallback-pages.jsonl';
+  async function bindFallback(title) {
+    const bytes=Buffer.from(JSON.stringify({namespace:0,title,reasons:['notice']})+'\n');
+    await writeFile(path.join(root,fallback),bytes);
+    const seal=JSON.stringify({...base,fallback_report:fallback,publication_files:{...base.publication_files,
+      [fallback]:{size:bytes.length,sha256:sha(bytes)}}});
+    await writeFile(path.join(root,'complete.json'),seal);
+    return verifyPublicationEvidence(root,edition,'empty',sha(seal));
+  }
+  assert.ok((await bindFallback('test 18')).verifiedMetadata.includes(fallback));
+  await assert.rejects(bindFallback('Test 18'),/Reviewed exclusion also appears in fallback/);
 });
 
 test('namespace registry and used site metadata agree with the selected routing inputs', async t => {
@@ -1453,6 +1466,21 @@ test('Web intake reconciles declared fallback rows, namespaces and reasons with 
     await assert.rejects(verify([fallback[0],fallback[0]],gzip),/duplicate fallback page/i);
     await assert.rejects(verify(fallback,gzip,{fallback_reason_counts:{another:2,missing_template:1}}),/fallback reason/i);
     await assert.rejects(verify([fallback[0]],gzip),/fallback.*count|fallback.*total/i);
+  }
+  // An internally consistent failure histogram is not evidence of a usable
+  // compilation if the worker timed out or a required input was missing.
+  async function withReason(reason,packed) {
+    return verify([fallback[0],{...fallback[1],reasons:[reason]}],packed,
+      {fallback_reason_counts:{rendered_lua_error:1,another:1,[reason]:1}});
+  }
+  for (const packed of [false,true]) {
+    for (const reason of ['expansion_error:Timeout','expansion_error:expand:OutOfMemory','expansion_error:assets:Crash',
+      'expansion_error:FileMetadataSnapshotMissing','expansion_error:expand:FileMetadataMediaTypeMissing',
+      'expansion_error:FileMetadataCanonicalTitleMissing','expansion_error:expand:LanguageNameSnapshotMissing',
+      'expansion_error:InterfaceMessageSnapshotMissing','expansion_error:CommonsDataSnapshotMissing'])
+      await assert.rejects(withReason(reason,packed),/Unusable expansion fallback/);
+    for (const reason of ['expansion_error:expand:UnsupportedScriptTimeoutMessage','expansion_error:ExpansionFailed'])
+      assert.ok((await withReason(reason,packed)).verifiedMetadata.includes(packed?name+'.gz':name));
   }
   await assert.rejects(verify(fallback,true,{fallback_report_decoded:desc(Buffer.alloc(wire(fallback).length))}),/decoded fallback/i);
   await assert.rejects(verify(fallback,true,{fallback_report_decoded:{size:1,sha256:sha('x')}}),/decoded fallback/i);

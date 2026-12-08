@@ -2257,6 +2257,18 @@ class ContentReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Duplicate fallback page'):
             check([row,dict(row,reasons=['another_warning'])])
 
+    def test_residual_review_cannot_waive_a_fallback_on_an_excluded_page(self):
+        path = self.top/'fallback-pages.jsonl'
+        counts = {}
+        def check(title):
+            path.write_text(json.dumps(dict(namespace=0,title=title,reasons=['unclosed_formatting']))+'\n')
+            return controller._review_fallbacks(path,1,counts,excluded=[dict(title='Home')])
+        with self.assertRaisesRegex(ValueError,'Reviewed exclusion also appears in fallback'):
+            check('Home')
+        self.assertEqual(counts,{})
+        self.assertEqual(check('home'),{'unclosed_formatting':1})
+        self.assertEqual(counts,{0:1})
+
     def test_manx_content_review_cannot_credit_a_fallback_for_another_namespace(self):
         from edition_publication import reviewed_page_index
         review = reviewed_page_index(dict(edition='gvwiktionary',date='20261001'),
