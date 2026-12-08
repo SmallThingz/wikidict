@@ -675,6 +675,10 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     assert.ok(validDigest(report.search_keys_sha256),'Invalid native search key fingerprint');
     scan.nativeSearchKeysSha256 = report.search_keys_sha256;
   }
+  if (Object.hasOwn(report,'section_destinations_sha256')) {
+    assert.ok(validDigest(report.section_destinations_sha256),'Invalid native section destination fingerprint');
+    scan.nativeSectionDestinationsSha256 = report.section_destinations_sha256;
+  }
   if (Object.hasOwn(report,'redirect_edges_sha256')) {
     assert.ok(validDigest(report.redirect_edges_sha256),'Invalid native redirect edge fingerprint');
     scan.nativeRedirectEdgesSha256 = report.redirect_edges_sha256;
@@ -687,7 +691,7 @@ const extendKeys = (previous,title) => createHash('sha256').update(previous).upd
 
 // Mirror the native auditor's two ordered sequences per Reader view. A
 // checkpoint stores only finished member digests, never the list of titles.
-export function recordIndexSearchKeys(inventory, index) {
+export function recordIndexSearchKeys(inventory, index, includeSections = false) {
   const {kind,language} = index.metadata;
   if (kind === 'alias') {
     const groups = new Map();
@@ -697,8 +701,22 @@ export function recordIndexSearchKeys(inventory, index) {
   } else {
     let hash = emptyKeys;
     for (const row of index.rows) hash = extendKeys(hash,row.title);
-    inventory.ordinary.push([kind,language ?? '',hash.toString('hex')]);
+    const view = [kind,language ?? '',hash.toString('hex')];
+    if (includeSections) view.push(emptyKeys.toString('hex'));
+    inventory.ordinary.push(view);
   }
+}
+
+// Mirrors verify_presentation.extend_section_destinations, once per ordinary
+// record in index order, never per alias destination or rendered viewport.
+export function extendSectionDestinations(previous, entry) {
+  const rows = [];
+  for (const [i,s] of entry.sections.entries()) {
+    const canonical=s.anchor, fallback=s.anchor_fallback, content=s.heading_content_destination ?? '';
+    if (canonical || fallback || content) rows.push([i,s.title,canonical,fallback,content]);
+  }
+  if (!rows.length) return previous;
+  return createHash('sha256').update(previous,'hex').update(JSON.stringify([entry.title,rows])).digest('hex');
 }
 
 // Source, target and fragment are validated, NUL-free DAL1 strings. Store
@@ -718,21 +736,22 @@ export function extendXmlMainTargets(previous, alias) {
   return createHash('sha256').update(previous,'hex').update(alias.source_title+'\0'+alias.xml_target,'utf8').digest('hex');
 }
 
-function compareReaderViews(inventory, scan, edges) {
-  const result = {nativeSearchKeyComparison:'unreported', nativeRedirectEdgeComparison:'unreported'};
-  if (!scan.nativeSearchKeysSha256 && !scan.nativeRedirectEdgesSha256) return result;
+function compareReaderViews(inventory, scan, edges, decoded) {
+  const result = {nativeSearchKeyComparison:'unreported', nativeRedirectEdgeComparison:'unreported', nativeSectionDestinationComparison:'unreported'};
+  if (!scan.nativeSearchKeysSha256 && !scan.nativeRedirectEdgesSha256 && !scan.nativeSectionDestinationsSha256) return result;
   const views = [...inventory.ordinary], kinds = new Set(views.map(([kind])=>kind));
   for (const kind of Object.keys(inventory.redirects)) {
     if (kinds.has(kind)) continue;
     if (kind !== 'language') {
       if (scan.nativeSearchKeysSha256) result.nativeSearchKeyComparison = 'unselectable-redirect-kind';
       if (scan.nativeRedirectEdgesSha256) result.nativeRedirectEdgeComparison = 'unselectable-redirect-kind';
+      if (scan.nativeSectionDestinationsSha256) result.nativeSectionDestinationComparison = 'unselectable-redirect-kind';
       return {...result,nativeUnselectableKind:kind};
     }
-    views.push([kind,'',emptyKeys.toString('hex')]);
+    views.push([kind,'',emptyKeys.toString('hex'),emptyKeys.toString('hex')]);
   }
-  const descriptors = views.map(([kind,heading,ordinary]) => ({
-    kind, ordinary, owner:Buffer.from(kind + '\0' + heading + '\0')
+  const descriptors = views.map(([kind,heading,ordinary,sections]) => ({
+    kind, ordinary, sections, owner:Buffer.from(kind + '\0' + heading + '\0')
   })).sort((a,b)=>Buffer.compare(a.owner,b.owner));
   if (scan.nativeSearchKeysSha256) {
     const keys = createHash('sha256');
@@ -741,6 +760,15 @@ function compareReaderViews(inventory, scan, edges) {
     }
     result.webSearchKeysSha256 = keys.digest('hex');
     result.nativeSearchKeyComparison = result.webSearchKeysSha256 === scan.nativeSearchKeysSha256 ? 'matched' : 'different';
+  }
+  if (scan.nativeSectionDestinationsSha256) {
+    if (!decoded || descriptors.some(view=>!validDigest(view.sections))) result.nativeSectionDestinationComparison = 'incomplete-web-decode';
+    else {
+      const hash = createHash('sha256');
+      for (const {owner,sections} of descriptors) hash.update(owner).update(sections,'hex');
+      result.webSectionDestinationsSha256 = hash.digest('hex');
+      result.nativeSectionDestinationComparison = result.webSectionDestinationsSha256 === scan.nativeSectionDestinationsSha256 ? 'matched' : 'different';
+    }
   }
   if (scan.nativeRedirectEdgesSha256) {
     if (!edges) return {...result,nativeRedirectEdgeComparison:'incomplete-web-decode'};
@@ -868,13 +896,14 @@ export function editionCoverage(stat, scan, members, mainSources) {
           coverage.nativeUnselectableMember = name;
           if (scan.nativeSearchKeysSha256) coverage.nativeSearchKeyComparison = 'unselectable-native-member';
           if (scan.nativeRedirectEdgesSha256) coverage.nativeRedirectEdgeComparison = 'unselectable-native-member';
+          if (scan.nativeSectionDestinationsSha256) coverage.nativeSectionDestinationComparison = 'unselectable-native-member';
           break;
         }
       }
       if (coverage.nativeComparison === 'matched') {
         coverage.storedRecordsMinusNativeDestinations = stat.indexed - scan.nativeDistinctDestinations;
         Object.assign(coverage,compareReaderViews(stat.searchKeyIndexes, scan,
-          stat.decoded === stat.indexed ? stat.redirectEdges : undefined));
+          stat.decoded === stat.indexed ? stat.redirectEdges : undefined, stat.decoded === stat.indexed));
       }
     }
   }

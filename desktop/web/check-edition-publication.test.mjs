@@ -10,9 +10,9 @@ import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {dictionaryBlob, presentation} from './alias-fixtures.mjs';
-import {RawSource, buildIndex, decodeAlias} from './blob.js';
+import {RawSource, buildIndex, decode, decodeAlias} from './blob.js';
 import {collections, exact, publicationGroup, readEntry, search} from './library.js';
-import {openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, recordRedirectEdge, extendXmlMainTargets, editionCoverage} from './check-edition-publication.mjs';
+import {openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, recordRedirectEdge, extendXmlMainTargets, editionCoverage} from './check-edition-publication.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const edition = 'testwiktionary';
@@ -686,6 +686,48 @@ test('dated Manx redirect sources bind decoded first hops independently of the t
     assert.equal(result.nativeSearchKeyComparison,'matched');
     assert.equal(result.nativeRedirectEdgeComparison,'different');
   }
+});
+
+test('ordinary section destinations compare a retained native export with the original decoded payload', async t => {
+  const root = new URL('./testdata/ruby/',import.meta.url);
+  const [payload,meta] = await Promise.all([readFile(new URL('payload01.bin',root)),
+    readFile(new URL('WITNESS_RESULT01.json',root),'utf8').then(JSON.parse)]);
+  assert.equal(sha(payload),'2a96d866d3398b5fd3c9ad3a7e4856eeef73e61b23719d50e0693d98c1fc86dd');
+  const entry=decode(payload,meta.metadata), heading=entry.language;
+  const dir=await mkdtemp(path.join(tmpdir(),'edition-section-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  // Paired Python scan reads the authenticated native response. The manifest
+  // here is a test selection, not the original 135-record language member.
+  const selected=sha('section selection'), expected='07b28ea46a6c663f5b1bc70ab1e892d4f8ca761e9faa689cc882db727a0b915b';
+  async function scan(extra) {
+    const body=JSON.stringify({status:'passed',scan_complete:true,records:1,publication_manifest_sha256:selected,...extra});
+    await writeFile(path.join(dir,'scan.json'),body);
+    return nativeScan({sha:selected,count:'1',summary:'scan.json',summarySha:sha(body)},selected,dir);
+  }
+  const reader=await scan({section_destinations_sha256:expected});
+  function compare(e,report=reader,owner=heading,decoded=1) {
+    const inventory={ordinary:[],redirects:{}};
+    recordIndexSearchKeys(inventory,{metadata:{kind:'language',language:owner},rows:[{title:e.title}]},true);
+    const row=inventory.ordinary[0];
+    row[3]=extendSectionDestinations(row[3],e);
+    return editionCoverage({members:1,completedMembers:1,indexFailures:0,indexed:1,decoded,views:[0,0],
+      searchKeyIndexes:inventory},report,[['languages/'+sha(owner)+'.wikblb']]);
+  }
+  const full=compare(entry);
+  assert.equal(full.nativeSectionDestinationComparison,'matched');
+  assert.equal(full.webSectionDestinationsSha256,expected);
+  assert.equal(full.fullLayoutAtBothWidths,false); // decode parity is not a viewport result
+  for(const mutate of [e=>e.sections[2].anchor='', e=>e.sections[2].anchor_fallback='',
+      e=>e.sections[1].heading_content_destination='added', e=>e.title+=' ',
+      e=>e.sections[1].title=e.sections[2].title,
+      e=>{const [a,b]=e.sections.slice(1,3); [a.anchor,b.anchor]=[b.anchor,a.anchor];}]) {
+    const changed=structuredClone(entry);mutate(changed);
+    assert.equal(compare(changed).nativeSectionDestinationComparison,'different');
+  }
+  assert.equal(compare(entry,reader,heading+' ').nativeSectionDestinationComparison,'different');
+  assert.equal(compare(entry,reader,heading,0).nativeSectionDestinationComparison,'incomplete-web-decode');
+  assert.equal(compare(entry,await scan({})).nativeSectionDestinationComparison,'unreported');
+  await assert.rejects(scan({section_destinations_sha256:'bad'}),/Invalid native section destination/);
 });
 
 test('native neutral and multilingual key comparisons use the selected redirect directory', () => {
