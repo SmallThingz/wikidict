@@ -1735,6 +1735,10 @@ export function sectionHeadingCompanion(section){
   const trimmed=label.replace(/^[ \t\r\n\u00a0]+|[ \t\r\n\u00a0]+$/g,'');
   return (navigable||explained||styledText||visual||first.depth>0)&&trimmed===section.title?first:null;
 }
+// The presentation model can identify an owned etymology but has no general
+// pronunciation-section tag. Match observed localized headings as whole labels.
+const pronunciationHeadings = new Set(['prononciacion', 'pronuncia']);
+
 export function renderEntry(entry, onLink, settings = {}, mediaView = () => null, inlineImage = () => {}, imageActionURL = () => null) {
   const legacy=legacyDestinations(entry);
   const headingContentDestinations=validateHeadingContentDestinations(entry,legacy.values());
@@ -1831,7 +1835,7 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
     const containsDefinition=block=>previewBlocks([block]).some(value=>value.kind==='definition');
     const meaning=section.blocks.some(containsDefinition);
     const foldSetting = etymologySections.has(index) || section.title.startsWith('Etymology') ? 'collapseEtymology'
-      : (section.title.startsWith('Pronunciation') || section.title.toLowerCase() === 'prononciacion')
+      : (section.title.startsWith('Pronunciation') || pronunciationHeadings.has(section.title.toLowerCase()))
         ? 'collapsePronunciation' : 'collapseOtherSections';
     const expanded = meaning || !settings[foldSetting];
     const companion=sectionHeadingCompanion(section);
