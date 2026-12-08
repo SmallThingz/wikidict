@@ -158,9 +158,10 @@ export function installContainerDisclosure(host,content,owner){
     if(next)content.setAttribute('hidden','until-found');else content.removeAttribute('hidden');
   };
   button.addEventListener('click',()=>show(!collapsed)); // Native button handles Enter/Space and keyboard focus.
-  content.addEventListener('beforematch',()=>show(false));
+  const reveal=()=>show(false);
+  content.addEventListener('beforematch',reveal);
   // Element-reference ARIA avoids assigning an authored fragment destination.
   button.ariaControlsElements=[content];
   host.prepend(style,labelStyle,button);show(collapsed);
-  return {button,content};
+  return {button,content,reveal};
 }

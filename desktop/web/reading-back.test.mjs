@@ -108,10 +108,10 @@ bounded('real local-fragment intent owns focus during pending Back restoration',
   const run=fixture(),classes=new Set(),labels=[],owners=new WeakMap();
   const statusNode={textContent:'',classList:{toggle(n,v){if(v)classes.add(n);else classes.delete(n);},contains:n=>classes.has(n)}};
   const root={firstElementChild:null,querySelectorAll:s=>s==='[id]'?nodes:s==='.heading-label'?labels:[]};
-  const target={id:'New_target',tagName:'DIV',parentElement:root,hasAttribute:()=>false,closest:()=>null,
+  const target={id:'New_target',tagName:'DIV',parentElement:root,hasAttribute:()=>false,matches:()=>false,closest:()=>null,
    scrollIntoView:()=>run.calls.push(['local-scroll']),focus:()=>run.calls.push(['local-focus'])},nodes=[target];
   Object.assign(run.context,{entryView:root,$:id=>{assert.equal(id,'status');return statusNode;},
-   inlineDestinationOwners:owners,revealTableRow:new WeakMap(),exteriorBoxes:new WeakMap(),
+   inlineDestinationOwners:owners,fallbackOwners:new WeakMap(),revealReadingPart:new WeakMap(),exteriorBoxes:new WeakMap(),
    getComputedStyle:()=>({direction:'rtl'}),isSourceSpecialPageTitle:()=>false});
   let actual=localSource;
   if(kind==='predecessor'){const branch='else if(anchor){++renderVersion;';assert.equal(actual.split(branch).length,2);actual=actual.replace(branch,'else if(anchor){');}

@@ -9,7 +9,7 @@ import {buildIndex, decode, RawSource} from '../../blob.js';
 import {collections, search, readingLink, readEntry} from '../../library.js';
 import {entryClue as clue, hitKey as key, refreshSavedClue} from '../../preview.js';
 import {linkTargetParts, sourceSpecialPageURL, isSourceSpecialPageTitle, safeURL} from '../../validate.js';
-import {renderEntry, revealFragment, validateInlineDestinationLayout} from '../../renderer.js';
+import {renderEntry, revealFragment, revealReadingAncestors, validateInlineDestinationLayout} from '../../renderer.js';
 import {declensionRows, checkCrepansRows} from '../../table-float-body-cases.mjs';
 import {createArticleRoute} from '../article-route.mjs';
 import {bindSearch} from '../results-adapter.mjs';
@@ -204,7 +204,7 @@ function harness({native = true, load = async wasm => wasm, mountError, beforeTu
     trimMedia:mb=>{assert.ok(trimCachedMedia,'Unexpected cache trim');return trimCachedMedia(mb);},
     setTimeout(fn) {const id=++timerId;timers.set(id,fn);return id;},clearTimeout(id) {timers.delete(id);},
     clue, key, refreshSavedClue,
-    linkTargetParts, sourceSpecialPageURL, isSourceSpecialPageTitle, safeURL, revealFragment,
+    linkTargetParts, sourceSpecialPageURL, isSourceSpecialPageTitle, safeURL, revealFragment, revealReadingAncestors,
     validateInlineDestinationLayout, speechSynthesis: {cancel() {}},
     renderEntry(...args) {
       legacy.push(args[0]);
