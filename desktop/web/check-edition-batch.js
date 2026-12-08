@@ -14,7 +14,20 @@ export async function inspectBatch(payload) {
         (m, c) => Product.mediaView(m, settings, edition, c),
         (el, img, occurrence) => Product.loadInlineImage(el, img, settings, edition, occurrence),
         (target, fragment) => Product.inlineImageActionURL(target, edition, fragment)));
-      const alternateText = Product.expandArticleForInspection(main);
+      // A collapsed-only row has no geometry after expansion. Inspect it
+      // while reachable, retaining only defects (once per element across states).
+      const overflowing = new Set(), unnamed = new Set();
+      function inspectCells(cells) {
+        for (const cell of cells) if (cell.scrollWidth > cell.clientWidth + 1) overflowing.add(cell);
+      }
+      function inspectLinks(links) {
+        for (const link of links) if (!Product.linkNameCandidate(link)) unnamed.add(link);
+      }
+      const visibleLinks = root => [...root.querySelectorAll('a')].filter(a => a.getClientRects().length);
+      const alternateText = Product.expandArticleForInspection(main, row => {
+        inspectCells(row.querySelectorAll('th,td'));
+        inspectLinks(visibleLinks(row));
+      });
       // Product figure sizing runs in a queued microtask after DOM attachment.
       await Promise.resolve();
       const problems = {};
@@ -22,11 +35,11 @@ export async function inspectBatch(payload) {
       if (!main.querySelector('h1')?.getBoundingClientRect().height) problems.missingHeading = true;
       if (document.documentElement.scrollWidth > innerWidth + 1) problems.pageOverflow = true;
       const cells = main.querySelectorAll('th,td');
-      const overflowing = [...cells].filter(el => el.scrollWidth > el.clientWidth + 1).length;
-      if (overflowing) problems.cellOverflowCandidates = overflowing;
-      const links = [...main.querySelectorAll('a')].filter(a => a.getClientRects().length);
-      const unnamed = links.filter(a => !Product.linkNameCandidate(a)).length;
-      if (unnamed) problems.unnamedLinkCandidates = unnamed;
+      inspectCells(cells);
+      if (overflowing.size) problems.cellOverflowCandidates = overflowing.size;
+      const links = visibleLinks(main); // ordinary expanded state used for keyboard sampling
+      inspectLinks(links);
+      if (unnamed.size) problems.unnamedLinkCandidates = unnamed.size;
       const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
       let bodyNodes = 0, outside = 0, splitWords = 0, node;
       while ((node = walker.nextNode())) {

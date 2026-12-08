@@ -810,6 +810,52 @@ test('Tagalog table audit includes mutually exclusive rows and preserves genuine
   assert.equal(observed.preference, 'false');
 });
 
+test('whole-edition layout inspects the reachable direct-case cells before expanding the Tagalog table again', async t => {
+  const name = 'disclosure.wikblb.xz', edition = 'tlwiktionary';
+  const root = fileURLToPath(new URL('../../android/app/src/androidTest/assets/tl-society/',import.meta.url));
+  const {source,index} = await openPublicationIndex(root,name,{
+    size:2832,sha256:'e0939f8fe55bb31f92ffa4b5ad2b25d9d593e3d8e83983dfa166bcbf52d89918'
+  });
+  const member = {...index,name,id:name}, hit = exact(collections([member]),{title:'समाज',context:name});
+  const entry = await readEntry([member],hit,(_,r)=>source.read(r.offset,r.length));
+  const page = await readerPage(t);
+  await page.evaluate(async () => {
+    const product = Object.assign({}, ...await Promise.all([
+      import('/renderer.js'), import('/media.js'), import('/check-edition-text.js'), import('/check-edition-link-name.js')
+    ]));
+    globalThis.Product = {...product,renderEntry(...args) {
+      const rendered = product.renderEntry(...args);
+      if (!window.fault) return rendered;
+      // Deliberate layout/name faults on one real cell, never on the member or in the app.
+      const cells = [...rendered.querySelectorAll('th,td')].filter(c=>['directsingular','directplural'].includes(c.textContent.trim()));
+      if (cells.length!==2) throw Error('Missing direct-case owners');
+      const cell = cells[0];
+      cell.classList.add('test-overflow');
+      const blank = document.createElement('a'); blank.href='#'; blank.textContent='\u00a0'; cell.append(blank);
+      return rendered;
+    }};
+    const style = document.createElement('style');
+    style.textContent='.test-overflow{position:relative;overflow:hidden}.test-overflow::after{content:"x";position:absolute;left:400%}';
+    document.head.append(style);
+  });
+  for (const width of [360,900]) {
+    await page.setViewportSize({width,height:780});
+    await page.evaluate(()=>{window.fault=false});
+    const [baseline] = await page.evaluate(inspectBatch,{edition,entries:[entry]});
+    assert.ifError(baseline.error);
+    assert.deepEqual(baseline.problems.visibleCompilerDiagnosticExamples,['Lua error in Module:etymology/templates:']);
+    await page.evaluate(()=>{window.fault=true});
+    const [changed] = await page.evaluate(inspectBatch,{edition,entries:[entry]});
+    assert.ifError(changed.error);
+    assert.equal(changed.problems.cellOverflowCandidates,(baseline.problems.cellOverflowCandidates??0)+1);
+    assert.equal(changed.problems.unnamedLinkCandidates,(baseline.problems.unnamedLinkCandidates??0)+1);
+    assert.deepEqual(await page.evaluate(()=>({
+      states:[...document.querySelectorAll('.table-disclosure-header > .table-disclosure > button')].map(b=>b.ariaExpanded),
+      hidden:!document.querySelector('.test-overflow').getClientRects().length, actions:window.auditActions
+    })),{states:['true','true'],hidden:true,actions:[]});
+  }
+});
+
 test('expanded German and Swedish articles preserve signed layout and accessible image labels', async t => {
   const root = fileURLToPath(new URL('testdata/de-tiff/', import.meta.url));
   const page = await readerPage(t);

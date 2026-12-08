@@ -59,7 +59,7 @@ export function expectedBodyTextFragments(entry) {
 
 // Leave the article expanded for geometry checks. Capture visible text from
 // any rows the reader can reach only by collapsing their own table.
-export function expandArticleForInspection(main) {
+export function expandArticleForInspection(main, inspectAlternateRow) {
   const controls = main.querySelectorAll('button.compiled-container-disclosure, .table-disclosure > button');
   for (const detail of main.querySelectorAll('details')) detail.open = true;
   const tables = new Map();
@@ -82,12 +82,16 @@ export function expandArticleForInspection(main) {
     }
     for (let index = ancestors.length - 1; index >= 0; index--) ancestors[index].click();
     button.click();
-    for (const row of onlyCollapsed) {
-      if (row.getClientRects().length && getComputedStyle(row).visibility === 'visible')
+    try {
+      for (const row of onlyCollapsed) {
+        if (!row.getClientRects().length || getComputedStyle(row).visibility !== 'visible') continue;
         alternateText.push(row.innerText);
+        inspectAlternateRow?.(row);
+      }
+    } finally {
+      button.click();
+      for (const control of ancestors) control.click();
     }
-    button.click();
-    for (const control of ancestors) control.click();
   }
   return alternateText;
 }
