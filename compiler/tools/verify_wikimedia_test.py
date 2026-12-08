@@ -1200,6 +1200,30 @@ class VerifyWikimediaTest(unittest.TestCase):
                             sha256=hashlib.sha256(edge).hexdigest() if has_edges else None))
                         self.assertEqual(result['changed_inputs'], [] if stable else ['module redirects'])
 
+    def test_manx_differential_titles_have_one_index_owner_before_local_or_api_lookup(self):
+        index = Path(__file__).with_name('testdata')/'gv-regional-proper-nouns/dated-page-index.tsv'
+        raw = index.read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), 'fe90eb7d04e2d2f2f0caaead9c595ccf5e56eb74915ba43de3dfd2d6a6d4a540')
+        rows = [line.split(b'\t') for line in raw.splitlines()]
+        requested = [r[2].decode() for r in rows]
+        _, targets, dependencies, _ = select_pages(index,0,0,requested)
+        self.assertEqual((len(targets),len(dependencies)),(1560,443))
+        for fields in rows:
+            title = fields[2].decode()
+            self.assertEqual((targets[title]['page_id'],targets[title]['revision']), tuple(map(int,fields[4:6])))
+            if fields[9] in (b'10',b'828'):
+                self.assertEqual(dependencies[title],int(fields[5]))
+        # A broken sibling row retains its own ID/revision but borrows the
+        # first page's exact lookup key. Neither encounter order can qualify.
+        for ns,wanted,problem in ((b'10',[], 'dependency'),(b'0',['kutuk'], 'target')):
+            pair = [r.copy() for r in rows if r[9] == ns][:2]
+            pair[0][2] = pair[1][2] = b'kutuk' if wanted else pair[0][2]
+            for order in (pair,pair[::-1]):
+                bad = self.root/'bad-index.tsv'
+                bad.write_bytes(b''.join(b'\t'.join(r)+b'\n' for r in order))
+                with self.subTest(ns=ns,first=order[0][4]), self.assertRaisesRegex(ValueError,'Ambiguous '+problem+' title'):
+                    select_pages(bad,0,0,wanted)
+
     def test_complete_manx_index_population_depends_on_numeric_namespace_not_its_spelling(self):
         dated = Path(__file__).with_name('testdata')/'gv-regional-proper-nouns/dated-page-index.tsv'
         raw = dated.read_bytes()
