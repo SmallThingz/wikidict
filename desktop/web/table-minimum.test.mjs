@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {RawSource, buildIndex, decode} from './blob.js';
 import {collections, search, readEntry} from './library.js';
+import {dictionaryBlob} from './alias-fixtures.mjs';
 
 const sha=value=>createHash('sha256').update(value).digest('hex');
 const original=await readFile(new URL('../../android/app/src/test/resources/zh-cheng-khi-minimum229.wikblb',import.meta.url));
@@ -88,11 +89,41 @@ test('table minimum: nested and multiple table minima preserve their independent
  assert.deepEqual(both.style.min_width,{unit:'percent',value:101});assert.deepEqual(both.rows[0].cells[0].nested_table.style.min_width,{unit:'em',value:.5});
 });
 
-test('table minimum: narrow permission does not widen other admitted header families',async()=>{
- for(const [magic,flags,extra]of [['DPRa',0x01000000,[]],['DPRb',0,[1]],['DPRc',0,[2]]]){
+test('table minimum: DPRb and DPRc retain their own inherited masks',async()=>{
+ for(const [magic,flags,extra]of [['DPRb',0,[1]],['DPRc',0,[2]]]){
   const header=cat(Buffer.from(magic),u(flags),extra);
   const indexed=bytes=>buildIndex(new RawSource(new Blob([cat(Buffer.from('WIKBLB08'),[7],Buffer.from('Entry\0'),[bytes.length],bytes)])));
   assert.equal((await indexed(header)).rows.length,1,'header-only indexing baseline');
   const forbidden=Buffer.from(header);forbidden.writeUInt32LE(flags|0x200,4);await assert.rejects(()=>indexed(forbidden));
  }
+});
+
+test('DPRa table minimum: the responsive caption and ordinary sibling keep separate features',async()=>{
+ const fixture=await readFile(new URL('./testdata/hu-caption/containing-ltr-grid-rtl.dpr',import.meta.url));
+ assert.equal(sha(fixture),'3b8854a010b12e796e17861c9daec775ca35cc110485b3b38b9b1ad878c4d135');
+ const captionBit=0x02000000, prefix=cat(Buffer.from('DPRa'),u(captionBit),u(0),u(1),[2],s('body'),s(''),s(''));
+ assert.deepEqual(fixture.subarray(0,prefix.length+4),cat(prefix,u(1)));
+ const baseline=read(fixture),expected=baseline.sections[0].blocks[0];
+ assert.equal(expected.table.caption_viewport.grid_direction,'rtl');
+ assert.equal(expected.table.style.min_width,undefined);
+
+ // The original frame has one section and one block. Insert a synthetic
+ // ordinary sibling; the responsive caption and its pending font byte stay intact.
+ const pair=(flags,sibling)=>cat(prefix.subarray(0,4),u(flags),prefix.subarray(8),
+   u(2),block(sibling),fixture.subarray(prefix.length+4));
+ const both=captionBit|0x200;
+ const mixed=pair(both,table(minimum(0,24)));
+ const index=bytes=>buildIndex(new RawSource(new Blob([dictionaryBlob(7,[['Mixed',bytes]])])));
+ const indexed=await index(mixed);assert.deepEqual(indexed.rows.map(r=>[r.title,r.length]),[['Mixed',mixed.length]]);
+ const entry=read(mixed);
+ assert.deepEqual(entry.sections[0].blocks.shift().table.style.min_width,{unit:'px',value:24});
+ assert.deepEqual(entry,baseline);
+ assert.throws(()=>read(pair(captionBit,table(minimum(0,24)))),/Invalid compiled dictionary/);
+ assert.throws(()=>read(pair(both,table())),/Invalid table minimum width feature census/);
+ // Neither a real minimum nor the header bit can stand in for a wide feature.
+ const narrow=wire(0x200,[block(table(minimum(0,24)))]);
+ const wide=flags=>cat(Buffer.from('DPRa'),u(flags),narrow.subarray(6));
+ await assert.rejects(()=>index(wide(0x200)),/Unsupported responsive presentation features/);
+ assert.throws(()=>read(wide(0x200)),/Unsupported responsive presentation features/);
+ assert.throws(()=>read(wide(both)),/Invalid responsive caption table feature census/);
 });

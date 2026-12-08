@@ -35,7 +35,7 @@ const wideOnlyFeatures=atomicInlineBoxFeature|resolvedBorderFeature|responsiveFl
 const supportedExtendedFeatures=features=>(features&~(0x2184|columnLayoutFeature|tableMinimumWidthFeature|imageOccurrenceFeature|containerOwnerFontFeature))===0&&
   (features&(0x2100|columnLayoutFeature|tableMinimumWidthFeature))!==0&&(!(features&containerOwnerFontFeature)||!!(features&0x100));
 const supportedWideFeatures=features=>(features&wideOnlyFeatures)!==0&&
-  (features&~(0x2184|columnLayoutFeature|imageOccurrenceFeature|containerOwnerFontFeature|wideOnlyFeatures))===0&&
+  (features&~(0x2184|columnLayoutFeature|tableMinimumWidthFeature|imageOccurrenceFeature|containerOwnerFontFeature|wideOnlyFeatures))===0&&
   (!(features&resolvedBorderFeature)||!!(features&0x100))&&
   (!(features&containerOwnerFontFeature)||!!(features&sourceAnchorFeature)&&!!(features&0x100));
 const magicStrings = new Set('23456789ABCDEFGHIJKLMPSVYZabc'.split('').map(version=>'DPR'+version));
@@ -834,7 +834,7 @@ export function decode(bytes, metadata) {
   const headerSize = presentationHeaderSize(magic);
   const features = headerSize > 4 ? presentationFeatures(magic, bytes) : 0;
   advance(headerSize - 4);
-  tableMinimumWidthEnabled=magic==='DPRZ'&&!!(features&tableMinimumWidthFeature);
+  tableMinimumWidthEnabled=(magic==='DPRZ'||magic==='DPRa')&&!!(features&tableMinimumWidthFeature);
   atomicInlineBoxes=magic==='DPRa'&&!!(features&atomicInlineBoxFeature);
   if(magic==='DPRc'){cellBoxHeightsEnabled=!!(bytes[8]&1);principalViewportsEnabled=!!(bytes[8]&2);phonosBoxEnabled=!!(bytes[8]&4);}
   tableCaptionDisclosureEnabled=(magic==='DPRa'||magic==='DPRb')&&!!(features&tableCaptionDisclosureFeature);
