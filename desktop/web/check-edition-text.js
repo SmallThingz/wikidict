@@ -52,6 +52,16 @@ export function expectedBodyTextFragments(entry) {
 
 export function entryTextProblems(entry, renderedText, bodyNodes) {
   const problems = {}, text = normalizeVisibleText(renderedText);
+  // Screen actual visible text. A quotation can contain the same spelling,
+  // so keep these as review candidates even when all expected prose rendered.
+  if (text.includes(' error')) {
+    const diagnostics = /\b(?:Lua error in [^ :]+:[^:]{1,160}:|(?:Expression|Time) error: [A-Z][A-Za-z0-9_]*\b)/gu;
+    for (const match of text.matchAll(diagnostics)) {
+      problems.visibleCompilerDiagnosticCandidates = (problems.visibleCompilerDiagnosticCandidates ?? 0) + 1;
+      if (problems.visibleCompilerDiagnosticCandidates <= 4)
+        (problems.visibleCompilerDiagnosticExamples ??= []).push(match[0].slice(0, 160));
+    }
+  }
   // Heading companions remain in the overall text oracle even though they
   // are excluded from the body oracle, just as summary nodes are in the DOM.
   const expected = expectedTextFragments(entry.sections, entry.references,

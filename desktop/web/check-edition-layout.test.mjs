@@ -11,6 +11,17 @@ function element(text, attributes = {}, images = []) {
   return {textContent:text, getAttribute:name => attributes[name] ?? null, querySelectorAll:() => images};
 }
 
+test('visible compiler failures remain reviewable when the rendered article contains all expected prose', () => {
+  const messages = ['Lua error in Modul:0Italic title: NotCallable', 'Expression error: UnrecognisedPunctuation'];
+  const entry = {sections:[{blocks:[{spans:messages.map(text => ({kind:'text', text}))}]}]};
+  const result = entryTextProblems(entry, messages.join(' '), 2);
+  assert.deepEqual(result, {
+    visibleCompilerDiagnosticCandidates:2,
+    visibleCompilerDiagnosticExamples:['Lua error in Modul:0Italic title:', messages[1]]
+  });
+  assert.deepEqual(entryTextProblems({sections:[]}, 'A time error estimate and an expression error in the proof', 1), {});
+});
+
 test('screening recognizes explicit labels and leaves unlabeled whitespace as a candidate', () => {
   assert.equal(linkNameCandidate(element(' ', {'aria-label':'File:Sugar-485057.jpg'})), 'File:Sugar-485057.jpg');
   assert.equal(linkNameCandidate(element('caption', {'aria-label':'  explicit   label '})), 'explicit label');

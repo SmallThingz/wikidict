@@ -172,6 +172,18 @@ class PresentationDiagnosticTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIn('error-prose', audit.diagnostic_categories(text))
 
+    def test_writer_parser_diagnostics_in_retained_hungarian_expansion(self):
+        root = Path(__file__).parent/'testdata/hu-klavulansav158'
+        original = (root/'raw.wikitext').read_text()
+        expanded = (root/'expanded.wikitext').read_text()
+        diagnostic = 'Expression error: UnrecognisedPunctuation'
+        self.assertNotIn(diagnostic, original)
+        self.assertIn('<strong class="error">' + diagnostic + '</strong>', expanded)
+        for spelling in (diagnostic, 'Time error: InvalidDate'):
+            self.assertIn('error-prose', audit.diagnostic_categories(spelling))
+        for ordinary in ('time error estimate', 'Expression error in the proof', 'Time error:'):
+            self.assertNotIn('error-prose', audit.diagnostic_categories(ordinary))
+
     def test_unavailable_template_is_distinct_from_raw_markup(self):
         self.assertEqual(['unavailable-template'],
                          audit.diagnostic_categories('[unavailable template: Missing]'))
