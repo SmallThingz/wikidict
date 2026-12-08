@@ -165,6 +165,10 @@ test('edition evidence reconciles unavailable, fallback and reviewed source rows
     await assert.rejects(check(rows, {}, 2, [12,18], {...execution, ...change}), /Invalid execution review/);
   for (const change of [{namespace:1}, {revision_id:0}, {decoded_source_sha256:''}, {reason:'extra field'}])
     await assert.rejects(check(rows, {}, 2, [12,18], {...execution, rows:[{...execution.rows[0],...change},execution.rows[1]]}), /Invalid reviewed row/);
+  for (const title of [execution.rows[0].title,'Test\t12','Test\n12','Test\r12']) {
+    const changed={...execution,rows:[execution.rows[0],{...execution.rows[1],title}]};
+    await assert.rejects(check(rows,{},2,[12,18],changed),/Invalid reviewed title/);
+  }
   const noReview = rows.map(({reviewed_nonlexical_rows, ...row}) =>
     ({...row, source_unavailable_rows:row.source_unavailable_rows + reviewed_nonlexical_rows}));
   const {reviewed_nonlexical_rows, ...oldTotals} = totals;
@@ -172,6 +176,30 @@ test('edition evidence reconciles unavailable, fallback and reviewed source rows
   await assert.rejects(check(noReview, {namespace_coverage_totals:oldTotals}, 1), /Unexpected reviewed publication/);
   assert.deepEqual(await check(rows), {verifiedMetadata:['page-coverage.json','namespace-coverage.json',reviewName],
     namespaceCoverageTotals:totals,expectedNamespaceRecords:{alias:1,language:1},expectedAliasSources:{'0/language':1}});
+  // Bind the XML check to the selected execution file, not to a free-standing
+  // count of exclusions. Old scans still allow independent Web enumeration.
+  const seal=sha(await readFile(path.join(root,'complete.json'))), inputs=sha('selected source inventory');
+  const evidence=await verifyPublicationEvidence(root,edition,'empty',seal,undefined,{includePageCounts:true});
+  const proof={pages:2,review_sha256:sha(JSON.stringify(execution))};
+  assert.deepEqual(evidence.pageCounts.reviewedExclusions,proof);
+  const census={input_pages:7,namespace_rows:{0:5,10:2},namespaces_checked:true};
+  async function compare(proof, xml=census, selected=inputs) {
+    const raw=JSON.stringify({publication_manifest_sha256:seal,source_inventory_sha256:selected,status:'passed',
+      records:0,scan_complete:true,source_xml_page_coverage:xml,source_xml_reviewed_exclusions:proof});
+    await writeFile(path.join(root,'native-summary.json'),raw);
+    return nativeScan({sha:seal,count:'0',summary:'native-summary.json',summarySha:sha(raw)},seal,root,inputs,totals,evidence.pageCounts);
+  }
+  const observed=await compare(proof);
+  assert.equal(observed.nativeXmlReviewedExclusions,2);
+  const layout={members:0,completedMembers:0,indexFailures:0,selectedStatus:'empty',indexed:0,decoded:0,views:[0,0],
+    byKind:{},namespaceCoverageTotals:{reviewed_nonlexical_rows:2},expectedNamespaceRecords:{}};
+  assert.equal(editionCoverage(layout,observed,[]).reviewedExclusionSources,'matched');
+  assert.equal(editionCoverage(layout,await compare(undefined),[]).reviewedExclusionSources,'not-verified');
+  assert.equal((await compare(proof,census,sha('other sources'))).nativeXmlReviewedExclusions,undefined);
+  for (const field of [null,{...proof,pages:1},{...proof,pages:true},{...proof,review_sha256:sha('other review')}])
+    await assert.rejects(compare(field),/Native XML exclusion evidence differs/);
+  await assert.rejects(compare(proof,null),/Native XML page count differs/);
+  await rm(path.join(root,'native-summary.json'));
   const wrong = {...totals,source_unavailable_rows:0,expanded_pages:2,dispatched_rows:3};
   await assert.rejects(check(rows, {namespace_coverage_totals:wrong}), /Namespace totals differ/);
   await assert.rejects(check(rows, {namespace_coverage_totals:{...totals,fallback_pages:true}}), /Namespace totals differ/);

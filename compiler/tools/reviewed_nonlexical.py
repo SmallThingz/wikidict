@@ -40,8 +40,9 @@ def read(path):
 
 def rows(record, reasons):
     require(isinstance(record.get('rows'), list) and record['rows'], 'Missing reviewed rows')
+    require(len(record['rows']) <= 4096, 'Too many reviewed rows')
     result = []
-    ids = set()
+    ids, titles = set(), set()
     fields = {'namespace', 'page_id', 'revision_id', 'title', 'decoded_source_sha256'}
     for row in record['rows']:
         require(isinstance(row, dict) and set(row) == fields | ({'reason'} if reasons else set()), 'Invalid reviewed row fields')
@@ -51,6 +52,9 @@ def rows(record, reasons):
         require(row['page_id'] not in ids, 'Duplicate reviewed page')
         ids.add(row['page_id'])
         require(isinstance(row['title'], str) and bool(row['title']) and hex_digest(row['decoded_source_sha256']), 'Invalid reviewed title or source digest')
+        title = row['title']
+        require(title not in titles and not any(c in title for c in '\t\r\n'), 'Invalid or duplicate reviewed title')
+        titles.add(title)
         if reasons:
             require(row['reason'] in ('nonlexical_site_notice', 'nonlexical_site_navigation'), 'Invalid reviewed reason')
         result.append({key: row[key] for key in sorted(fields)})
@@ -155,7 +159,7 @@ def check_execution_coverage(coverage, identity, execution_hash, record):
     require(total == len(ids), 'Reviewed coverage is incomplete')
 
 
-def check_publication(root, *, coverage=None, complete=None):
+def check_publication(root, *, coverage=None, complete=None, collect_rows=None):
     """Scanner binding to a normal builder's publication or sealed staging identity."""
     root = Path(root).absolute()
     if coverage is None:
@@ -189,3 +193,5 @@ def check_publication(root, *, coverage=None, complete=None):
     require(manifest.get('schema') == SCHEMA and manifest.get('namespace_registry_sha256') == coverage.get('registry_sha256'), 'Review publication namespace differs')
     require(hex_digest(manifest.get('dump_sha256')) and hex_digest(manifest.get('page_index_sha256')) and hex_digest(identity.get('reviewed_nonlexical_source_review_sha256')), 'Missing review input authority')
     check_execution_coverage(coverage, identity, execution_hash, manifest)
+    if collect_rows is not None:
+        collect_rows.extend(manifest['rows'])

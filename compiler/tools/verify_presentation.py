@@ -266,14 +266,14 @@ def source_lookup_key(kind, full_title):
     return full_title
 
 
-def coverage_rows(root):
+def coverage_rows(root, *, collect_reviewed=None):
     path = root / 'namespace-coverage.json'
     if not path.exists():
         return None
     coverage = json.loads(path.read_text())
     require(coverage.get('version') in (1, 2) and isinstance(coverage.get('namespaces'), list),
             'invalid namespace coverage')
-    nonlexical.check_publication(root, coverage=coverage)
+    nonlexical.check_publication(root, coverage=coverage, collect_rows=collect_reviewed)
     rows, ids = coverage['namespaces'], set()
     has_alias_counts = any('alias_pages' in row for row in rows)
     for row in rows:
@@ -426,7 +426,7 @@ def emitted_views(root, catalog, query, rows):
 
 def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=None, audit_references=False, row_factory=list,
          catalog_page_size=None, audit_alias_references=False, checkpoint=None, checkpoint_guard=None, browse_page=None,
-         source_namespace_rows=None, reviewed_records=None, sole_owners=None):
+         source_namespace_rows=None, reviewed_records=None, sole_owners=None, validated_coverage=None):
     require(root.is_dir(), 'root does not exist')
     result = dict(records=0, issues=row_factory(), annotations=row_factory(), views=[], search_matches=0,
                   duplicate_destinations=0, alias_views=0, commands=0, image_alternatives=0,
@@ -448,7 +448,7 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
 
     destinations = {} if checkpoint is None else checkpoint.mapping('destinations')
     destination_references = {} if checkpoint is None else checkpoint.mapping('references')
-    rows = coverage_rows(root)
+    rows = coverage_rows(root) if validated_coverage is None else validated_coverage
     if source_namespace_rows is not None:
         require(rows is not None, 'Missing declared namespace coverage')
         edition_publication.verify_namespace_input_rows(rows, source_namespace_rows, 'selected XML dumps')
@@ -1587,10 +1587,16 @@ def run_audit(args, report_files):
                     checkpoint.put('qt_runtime', layout_profile)
             review = None
             xml_pages = None
+            validated_coverage = None
             if args.definition_dump:
                 from source_definition_audit import SourceDefinitions
+                exclusions = None
+                if verify_publication and nonlexical.NAME in publication['publication_files']:
+                    exclusions = []
+                    validated_coverage = coverage_rows(args.root, collect_reviewed=exclusions)
+                    require(exclusions, 'No authenticated namespace coverage for reviewed exclusions')
                 review = SourceDefinitions('', args.root, args.definition_dump, args.definition_registry, checkpoint=checkpoint,
-                                           fallback_titles=fallback_titles)
+                                           fallback_titles=fallback_titles, reviewed_exclusions=exclusions)
                 resources.callback(review.close)
                 if verify_publication and 'input_pages' in publication:
                     xml_pages = sum(review.namespace_rows.values())
@@ -1606,13 +1612,15 @@ def run_audit(args, report_files):
             sole_owners = {}
             records = edition_publication.reviewed_language_records(source_review, sole_owners=sole_owners)
             result = scan(args.root, query, exports, observe_record=review.observe if review and review.has_definitions else None,
-                          reviewed_records=records, sole_owners=sole_owners,
+                          reviewed_records=records, sole_owners=sole_owners, validated_coverage=validated_coverage,
                           source_namespace_rows=review.namespace_rows if xml_pages is not None and dispositions is not None else None,
                           inspect_layout=inspect_layout,
                           audit_references=args.audit_reference_hints, row_factory=row_factory,
                           catalog_page_size=args.catalog_page_size, checkpoint=checkpoint, browse_page=browse_page,
                           checkpoint_guard=checkpoint.guard if checkpoint is not None else None,
                           audit_alias_references=args.audit_alias_references)
+            if review is not None and review.xml_reviewed_exclusions is not None:
+                result['source_xml_reviewed_exclusions'] = review.xml_reviewed_exclusions
             if review is not None and review.xml_fallback_pages is not None:
                 result['source_xml_fallback_pages'] = review.xml_fallback_pages
             if xml_pages is not None:
@@ -1687,7 +1695,7 @@ def run_audit(args, report_files):
                                           'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',
                                           'fixed_source_count_mismatches', 'language_record_count_mismatches', 'language_destination_mismatches',
                                           'publication_manifest_sha256',
-                                          'source_inventory_sha256', 'source_page_coverage', 'source_xml_page_coverage', 'source_xml_fallback_pages', 'namespace_coverage_totals') if k in result}
+                                          'source_inventory_sha256', 'source_page_coverage', 'source_xml_page_coverage', 'source_xml_fallback_pages', 'source_xml_reviewed_exclusions', 'namespace_coverage_totals') if k in result}
         if 'reviewed_language_records' in result:
             summary['reviewed_language_records'] = {k:v for k,v in result['reviewed_language_records'].items() if k not in ('missing', 'unexpected_owner_examples')}
         if 'issues' in result:
