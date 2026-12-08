@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {constants} from 'node:fs';
-import {lstat, open, readdir, readFile} from 'node:fs/promises';
+import {constants, openAsBlob} from 'node:fs';
+import {lstat, open, readdir, readFile, realpath} from 'node:fs/promises';
 import path from 'node:path';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -51,16 +51,21 @@ export function publicationMembers(bytes, edition, status, sha) {
 }
 
 async function checkReaderDirectory(directory, prefix, files, status) {
-  const names = await readdir(directory);
-  for (const name of names) {
+  const entries = await readdir(directory, {withFileTypes:true});
+  for (const entry of entries) {
+    const name = entry.name;
     const member = prefix + name;
+    if (Object.hasOwn(files, member)) {
+      assert.ok(entry.isFile(), `Expected regular publication file: ${member}`);
+      continue;
+    }
     const alternate = alternateRepresentation(member);
-    if (alternate === null || Object.hasOwn(files, member)) continue;
+    if (alternate === null) continue;
     if (Object.hasOwn(files, alternate)) throw Error(`Unlisted dictionary representation: ${path.join(directory, name)}`);
     if (status === 'empty') throw Error(`Empty publication contains a dictionary member: ${path.join(directory, name)}`);
     throw Error(`Unlisted dictionary member: ${member}`);
   }
-  return names;
+  return entries.map(entry => entry.name);
 }
 
 function checkEmptyCatalog(names, files) {
@@ -74,11 +79,43 @@ function checkEmptyCatalog(names, files) {
     'Empty publication requires a header-only language catalog');
 }
 
+export async function readPublicationManifest(root) {
+  const file = await open(path.join(root, 'complete.json'), constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+  try {
+    assert.ok((await file.stat()).isFile(), 'Expected regular publication file: complete.json');
+    return await file.readFile();
+  } finally {
+    await file.close();
+  }
+}
+
+async function memberFilename(root, name) {
+  assert.ok(!name.includes('\0') && !path.isAbsolute(name) && name.split('/').every(part => part && part !== '.' && part !== '..'),
+    'Invalid publication member path');
+  const physicalRoot = await realpath(root);
+  const filename = path.join(physicalRoot, name);
+  const parent = path.dirname(filename);
+  if (parent !== physicalRoot) assert.equal(await realpath(parent), parent, `Linked publication path: ${name}`);
+  return filename;
+}
+
+// Hash the same file-backed Blob that the index and range reader will use.
+export async function verifiedPublicationBlob(root, name, expected) {
+  const filename = await memberFilename(root, name);
+  assert.ok((await lstat(filename)).isFile(), `Expected regular publication file: ${name}`);
+  const blob = await openAsBlob(filename);
+  assert.equal(blob.size, expected?.size, `Publication member size differs: ${name}`);
+  const hash = createHash('sha256');
+  for await (const chunk of blob.stream()) hash.update(chunk);
+  assert.equal(hash.digest('hex'), expected.sha256, `Publication member digest differs: ${name}`);
+  return blob;
+}
+
 // Older layout selections may inventory only blobs. Authenticate each declared
 // catalogue and coverage report alongside the independently checked payloads.
 export async function verifyPublicationMetadata(root, edition, status, sha) {
   await requireAbsent(path.join(root, '.incomplete'), 'Unfinished publication');
-  const bytes = await readFile(path.join(root, 'complete.json'));
+  const bytes = await readPublicationManifest(root);
   const {files, members} = publicationInventory(bytes, edition, status, sha);
   const names = await checkReaderDirectory(root, '', files, status);
   if (names.includes('languages')) {
@@ -90,19 +127,26 @@ export async function verifyPublicationMetadata(root, edition, status, sha) {
   const declared = ['languages.tsv', 'page-coverage.json', 'namespace-coverage.json'].filter(name => Object.hasOwn(files, name));
   for (const name of declared) {
     const filename = path.join(root, name);
-    await verifyPublishedFile(filename, files[name], 'Publication metadata differs', constants.O_NOFOLLOW);
+    await verifyPublishedFile(filename, files[name], 'Publication metadata differs');
   }
   for (const [name] of members) {
     const parent = path.posix.dirname(name);
-    if (parent !== '.' && parent !== 'languages')
-      await requireAbsent(path.join(root, alternateRepresentation(name)), 'Unlisted dictionary representation');
+    if (parent !== '.' && parent !== 'languages') {
+      try {
+        const filename = await memberFilename(root, name);
+        await requireAbsent(alternateRepresentation(filename), 'Unlisted dictionary representation');
+        assert.ok((await lstat(filename)).isFile(), `Expected regular publication file: ${name}`);
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error; // Missing payloads are reported by the member scan.
+      }
+    }
   }
   await requireAbsent(path.join(root, '.incomplete'), 'Unfinished publication');
   return declared;
 }
 
-async function verifyPublishedFile(filename, expected, diagnostic, flags = 0) {
-  const file = await open(filename, constants.O_RDONLY | constants.O_NONBLOCK | flags);
+async function verifyPublishedFile(filename, expected, diagnostic) {
+  const file = await open(filename, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
   try {
     const info = await file.stat();
     assert.ok(info.isFile() && info.size === expected?.size, `${diagnostic}: ${filename}`);
@@ -126,9 +170,7 @@ export async function verifyCreditedMembers(root, members, names, nextMember, ac
   for (let i = 0; i < end; ++i) {
     const [name, expected] = members[i];
     if (!names.has(name)) continue; // An index failure produced no row credit.
-    assert.ok(!path.isAbsolute(name) && name.split('/').every(part => part && part !== '.' && part !== '..'),
-      'Invalid publication member path');
-    await verifyPublishedFile(path.join(root, name), expected, 'Credited publication member differs');
+    await verifyPublishedFile(await memberFilename(root, name), expected, 'Credited publication member differs');
     ++verified;
   }
   assert.equal(verified, names.size, 'Progress names a member outside the committed inventory prefix');

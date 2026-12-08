@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import tempfile
 import time
 from contextlib import ExitStack, closing
@@ -150,7 +151,9 @@ def verify_diagnostic(original, expected, seeds):
 def copy_publication(source, destination, expected_digest=None, *, expected_status='built', seeds=None, reader_stage=False):
     require('.incomplete' not in os.listdir(source), 'Unfinished publication')
     manifest_path = source / 'complete.json'
-    manifest_identity = binary_identity(manifest_path.lstat())
+    manifest_stat = manifest_path.lstat()
+    require(stat.S_ISREG(manifest_stat.st_mode), 'Expected regular publication file: complete.json')
+    manifest_identity = binary_identity(manifest_stat)
     raw = manifest_path.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
     require(expected_digest is None or digest == expected_digest, 'Selected edition manifest has changed')

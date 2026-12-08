@@ -150,6 +150,20 @@ class EditionTerminalTests(unittest.TestCase):
                 stage.assert_called_once()
             self.assertFalse((destination / 'complete.json').exists())
 
+    def test_terminal_requires_a_regular_manifest_before_staging(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'edition'
+            root.mkdir()
+            raw = json.dumps(dict(status='empty', publication_files={})).encode()
+            (root / 'selected-manifest').write_bytes(raw)
+            (root / 'complete.json').symlink_to('selected-manifest')
+            destination = Path(tmp) / 'stage'
+            with patch('verify_edition_terminal.copy_members') as stage:
+                with self.assertRaisesRegex(CheckFailure, 'Expected regular publication file: complete.json'):
+                    copy_publication(root, destination, hashlib.sha256(raw).hexdigest(), expected_status='empty')
+                stage.assert_not_called()
+            self.assertFalse(destination.exists())
+
     def test_legacy_empty_manifest_cannot_stage_a_declared_dictionary_member(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'edition'

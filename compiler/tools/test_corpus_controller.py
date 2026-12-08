@@ -1877,6 +1877,24 @@ class ContentReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Invalid language directory'):
             self.check(data)
 
+    def test_intake_requires_declared_dictionary_files_in_the_selected_tree(self):
+        row, root, _, cfg, items = self.acceptance_inputs()
+        member = root / 'test.wikblb.xz'
+        # Equal bytes and a valid completion digest cannot replace a regular member.
+        target = root / 'source-bytes'
+        member.rename(target)
+        member.symlink_to(target.name)
+        attempt = self.top / 'attempt'
+        attempt.mkdir()
+        with mock.patch('build_wiktionaries.select_manifest_files', return_value=items):
+            with self.assertRaisesRegex(ValueError, 'Expected regular publication file: test.wikblb.xz'):
+                controller.accept(cfg, row['edition'], attempt, {'status':'success'}, None)
+            self.assertEqual(list(attempt.iterdir()), [])
+            member.unlink()
+            target.rename(member)
+            accepted = controller.accept(cfg, row['edition'], attempt, {'status':'success'}, None)
+            self.assertTrue(controller.publication_present(accepted))
+
     def test_built_intake_refuses_a_distinct_unlisted_reader_member(self):
         row, root, _, cfg, items = self.acceptance_inputs()
         attempt = self.top / 'attempt'

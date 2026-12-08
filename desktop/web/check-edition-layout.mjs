@@ -2,7 +2,7 @@
 // Writes a summary per edition and one JSON line per failed/candidate check.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {constants, createReadStream, openAsBlob} from 'node:fs';
+import {constants, createReadStream} from 'node:fs';
 import {mkdir, open, readFile, realpath, rename, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {createInterface} from 'node:readline';
@@ -12,7 +12,7 @@ import {chromium} from 'playwright';
 import {build} from 'esbuild';
 import {buildIndex, decode, decodeAlias} from './blob.js';
 import {openSource} from './xz.js';
-import {verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
+import {readPublicationManifest, verifiedPublicationBlob, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(web, '../..');
@@ -178,7 +178,7 @@ if (saved) {
     const [edition, status, relative, sha] = selections.get(row.edition);
     assert.equal(row.completeHash, sha, 'Committed edition generation differs');
     const root = path.resolve(repo, relative);
-    const members = publicationMembers(await readFile(path.join(root, 'complete.json')), edition, status, sha);
+    const members = publicationMembers(await readPublicationManifest(root), edition, status, sha);
     const partial = row === saved.stat;
     const nextMember = partial ? saved.nextMember : members.length;
     const activeMember = partial ? saved.activeMember : null;
@@ -457,15 +457,13 @@ try {
     const reviewed=await open(target,'w');
     try {
     for (const group of scrollCases) {
-      const [, , relative,sha]=selections.get(group.edition);
+      const [, status, relative,sha]=selections.get(group.edition);
       assert.equal(sha,group.completeHash);
-      const root=path.resolve(repo,relative), manifest=await readFile(path.join(root,'complete.json'));
-      assert.equal(digest(manifest),sha);
-      const members=JSON.parse(manifest).publication_files;
+      const root=path.resolve(repo,relative);
+      const members = new Map(publicationMembers(await readPublicationManifest(root), group.edition, status, sha));
       for (const [member,items] of Object.entries(group.members)) {
-        assert(!path.isAbsolute(member) && member.split('/').every(s=>s && s!=='.' && s!=='..'));
-        const filename=path.join(root,member); assert.equal(await fileDigest(filename),members[member].sha256);
-        const source=await openSource(await openAsBlob(filename)),index=await buildIndex(source);
+        assert.ok(members.has(member), 'Scroll review member missing from publication');
+        const source=await openSource(await verifiedPublicationBlob(root, member, members.get(member))),index=await buildIndex(source);
         for (const j of items) {
           const row=index.rows[j.ordinal]; assert.equal(row.title,j.title); assert.equal(row.offset,j.offset); assert.equal(row.length,j.length);
           const payload=await source.read(row.offset,row.length);
@@ -559,11 +557,10 @@ try {
     const selection = selections.get(w.edition);
     assert(selection && selection[3] === w.completeSha256 && !editions.includes(w.edition));
     const root = path.resolve(repo, selection[2]);
-    const manifest = await readFile(path.join(root,'complete.json')); assert.equal(digest(manifest),w.completeSha256);
-    const member = JSON.parse(manifest).publication_files[w.member];
-    assert(member && !path.isAbsolute(w.member) && w.member.split('/').every(s => s && s !== '.' && s !== '..'));
-    const file = path.join(root,w.member); assert.equal(await fileDigest(file),member.sha256);
-    const source = await openSource(await openAsBlob(file)); const index = await buildIndex(source);
+    const members = new Map(publicationMembers(await readPublicationManifest(root), w.edition, selection[1], w.completeSha256));
+    assert.ok(members.has(w.member), 'Figure witness member missing from publication');
+    const source = await openSource(await verifiedPublicationBlob(root, w.member, members.get(w.member)));
+    const index = await buildIndex(source);
     const row = index.rows.find(r=>r.title===w.title); assert(row && index.metadata.kind==='language');
     const entry = decode(await source.read(row.offset,row.length),{...index.metadata,title:row.title});
     entry.source_edition=w.edition; entry.source_title=row.title;
@@ -593,7 +590,7 @@ try {
       await failures.writeFile(JSON.stringify({...identity, edition, problems})+'\n');
     }
     const root = path.resolve(repo, relative);
-    const manifest = await readFile(path.join(root,'complete.json'));
+    const manifest = await readPublicationManifest(root);
     const members = publicationMembers(manifest,edition,selectedStatus,completeHash);
     stat.members = members.length;
     const screens = widths.map((_,i) => new Set(previous?.screens?.[i]));
@@ -606,13 +603,10 @@ try {
     for (let mi=firstMember; mi<members.length; ++mi) {
       const [member,authority]=members[mi];
       const active = mi === firstMember ? previous?.activeMember : null;
-      assert(!path.isAbsolute(member) && member.split('/').every(s => s && s !== '..' && s !== '.'));
-      const filename = path.join(root,member);
       let source, index;
       const memberStarted=performance.now();
       try {
-        const blob = await openAsBlob(filename);
-        assert.equal(blob.size, authority.size); assert.equal(await fileDigest(filename), authority.sha256);
+        const blob = await verifiedPublicationBlob(root, member, authority);
         source = await openSource(blob); index = await buildIndex(source);
       } catch(e) {
         if (active) throw e; // Never replace credited rows with a new index-failure result.

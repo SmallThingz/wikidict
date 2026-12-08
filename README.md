@@ -652,6 +652,10 @@ Every dictionary file in the publication root or its `languages/` directory
 must appear in the manifest. For an empty edition, a present `languages.tsv`
 must also match the published digest of a header-only catalogue. The Reader
 accepts `heading` with or without a final newline.
+Verification reads regular files inside the selected edition. A symbolic link
+within the edition cannot stand in for a manifest or dictionary member.
+The Web audit streams each member through SHA-256 and indexes that same
+file-backed Blob for layout, scrolling and figure checks.
 On resume, the Web audit streams and hashes each distinct payload named in
 committed progress before reusing its results or truncating a journal tail.
 This also covers editions completed before the pause.
