@@ -14,7 +14,7 @@ pub fn width(cp: u21) usize {
 }
 // Editing clusters can contain spacing marks with positive terminal width.
 // Sum the original width segments so boundary grouping does not change cells.
-fn clusterWidth(text: []const u8, start: usize, end: usize) usize {
+pub fn clusterWidth(text: []const u8, start: usize, end: usize) usize {
     var pos = start;
     var result: usize = 0;
     while (pos < end) {
