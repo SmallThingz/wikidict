@@ -52,6 +52,21 @@ def _inventory_digest(rows):
     return hashlib.sha256(json.dumps(sorted(rows), separators=(',', ':')).encode('ascii')).hexdigest()
 
 
+def selected_page_ranges(names):
+    """Disjoint inclusive ranges, in any manifest order. Holes and unranged XML are legal."""
+    bounds = {}
+    for name in names:
+        match = re.search(r'-pages-meta-current[0-9]*\.xml-p([0-9]+)p([0-9]+)\.bz2\Z', name)
+        if match:
+            bounds[name] = int(match[1]), int(match[2])
+    previous = -1
+    for low, high in sorted(bounds.values()):
+        if low > high or low <= previous:
+            raise ValueError(f'Invalid or overlapping selected XML page ranges: {low}..{high}')
+        previous = high
+    return bounds
+
+
 def verify_source_inventory(manifest, expected):
     inputs = manifest.get('build_inputs') if isinstance(manifest, dict) else None
     rows = inputs.get('files') if isinstance(inputs, dict) else None
@@ -67,6 +82,7 @@ def verify_source_inventory(manifest, expected):
         names.add(row[2])
     if _inventory_digest(rows) != expected:
         raise ValueError('Publication source inventory differs from discovery')
+    selected_page_ranges(names)
     return reviewed_page_index(manifest, expected)
 
 

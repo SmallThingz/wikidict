@@ -46,6 +46,18 @@ function verifySourceInventory(manifest, expected) {
   // The edition and date are constant. Unique ASCII filenames order these rows.
   const ordered = [...rows].sort((a, b) => a[2] < b[2] ? -1 : a[2] > b[2] ? 1 : 0);
   assert.equal(digest(JSON.stringify(ordered)), expected, 'Publication source inventory differs from discovery');
+  // This checks the declared partition, not the contents of the source XML.
+  const ranges = [];
+  for (const name of names) {
+    const match = /-pages-meta-current[0-9]*\.xml-p([0-9]+)p([0-9]+)\.bz2$/.exec(name);
+    if (match) ranges.push([BigInt(match[1]), BigInt(match[2])]);
+  }
+  ranges.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  let previous = -1n;
+  for (const [low, high] of ranges) {
+    assert.ok(low <= high && low > previous, `Invalid or overlapping selected XML page ranges: ${low}..${high}`);
+    previous = high;
+  }
   const review = reviewedPageCounts[expected];
   if (review) {
     assert.ok(review.edition === manifest.edition && review.date === manifest.date,

@@ -9,7 +9,7 @@ import sqlite3
 import unicodedata
 import xml.etree.ElementTree as ET
 
-from edition_publication import language_headings
+from edition_publication import language_headings, selected_page_ranges
 
 
 HEADING = re.compile(r'==\s*([^=\[\]{}<>|]+?)\s*==')
@@ -482,6 +482,7 @@ class SourceDefinitions:
                 members[name] = (size, sha1)
             if not members or len(dumps) != len(members) or {path.name for path in dumps} != members.keys():
                 raise ValueError('Expected every selected XML dump member exactly once')
+            ranges = selected_page_ranges(members)
             if checkpoint is not None and checkpoint.get('source_index'):
                 if bool(checkpoint.get('track_main_redirects')) != track_main_redirects:
                     raise ValueError('Source checkpoint XML redirect target scope differs')
@@ -536,7 +537,7 @@ class SourceDefinitions:
                             return data
 
                     with bz2.BZ2File(CompressedInput()) as xml:
-                        self._read_pages(xml, headings, manifest['edition'])
+                        self._read_pages(xml, headings, manifest['edition'], ranges.get(path.name))
                     if digest.hexdigest() != expected:
                         raise ValueError(f'Dump SHA-1 differs: {path.name}')
                     self.inputs[path.name] = expected
@@ -565,7 +566,7 @@ class SourceDefinitions:
             self.close()
             raise
 
-    def _read_pages(self, xml, headings, edition):
+    def _read_pages(self, xml, headings, edition, bounds):
         events = ET.iterparse(xml, events=('start', 'end'))
         _, root = next(events)
         namespace = root.tag.rpartition('}')[0]
@@ -573,7 +574,7 @@ class SourceDefinitions:
         rev_tag, model_tag, format_tag, text_tag = (prefix + name for name in ('revision', 'model', 'format', 'text'))
         complete_export = (root.tag == '{http://www.mediawiki.org/xml/export-0.11/}mediawiki'
                            and root.get('version') == '0.11')
-        content_tag = prefix + 'content'
+        content_tag, page_tag, id_tag = (prefix + name for name in ('content','page','id'))
         insert = 'INSERT INTO sense (title,owner,code,line,list_path,text,links,emphasis,page,revision) VALUES (?,?,?,?,?,?,?,?,?,?)'
         rows = []
         characters = 0
@@ -591,6 +592,8 @@ class SourceDefinitions:
                 continue
             if event != 'end' or page.tag.rsplit('}', 1)[-1] != 'page':
                 continue
+            if bounds and page.tag != page_tag:
+                raise ValueError(f'XML page ID has no export page owner in selected range {bounds}')
             if case_sensitive_titles is None:
                 # Look up the main namespace once per authenticated dump member.
                 main = root.findall("{*}siteinfo/{*}namespaces/{*}namespace[@key='0']")
@@ -599,7 +602,15 @@ class SourceDefinitions:
             # name just as ElementTree's wildcard find/findtext do.
             fields = {}
             for child in page:
-                fields.setdefault(child.tag.rpartition('}')[2], child)
+                key = child.tag.rpartition('}')[2]
+                if bounds and key == 'id' and (child.tag != id_tag or key in fields):
+                    raise ValueError(f'Ambiguous XML page ID in selected range {bounds}')
+                fields.setdefault(key, child)
+            if bounds:
+                identity = fields.get('id')
+                value = identity.text if identity is not None and len(identity) == 0 else None
+                if not (value and value.isascii() and value.isdecimal() and bounds[0] <= int(value) <= bounds[1]):
+                    raise ValueError(f'Missing, invalid or out-of-range XML page ID (selected range {bounds})')
             ns = fields['ns'].text if 'ns' in fields else None
             # Each page contributes once, even if none of its definitions is
             # eligible. Namespace spelling is shared by many pages.
