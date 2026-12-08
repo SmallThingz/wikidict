@@ -18,8 +18,9 @@ import {recordLanguageMember, openPublicationIndex, readPublicationManifest, ver
 const web = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(web, '../..');
 if (process.argv.slice(2).join(' ') === '--help') {
-  console.log('node desktop/web/check-edition-layout.mjs INVENTORY.tsv NEW_OUTPUT_DIR EDITION... [--resume] [--compare-transport] [--verify-viewport-parity] [--pause-after-members N] [--checkpoint-rows N] [--pause-after-rows N] [--scroll-review CASES.json] [--figure-witness FILE.json]');
+  console.log('node desktop/web/check-edition-layout.mjs INVENTORY.tsv NEW_OUTPUT_DIR EDITION... [--resume] [--require-source-pages] [--compare-transport] [--verify-viewport-parity] [--pause-after-members N] [--checkpoint-rows N] [--pause-after-rows N] [--scroll-review CASES.json] [--figure-witness FILE.json]');
   console.log('Atomic checkpoints retain each completed member and at most 2048 processed rows within a member. --resume requires the same inputs and renderer. --checkpoint-rows N (1..2048) selects a smaller interval; --pause-after-rows N stops at the next checkpoint. Pause options exit 75.');
+  console.log('--require-source-pages requires source-bound selections and a distinct page and revision ID for every selected XML page, matched to the sealed producer index by page and counted by namespace. This does not attest content fidelity.');
   console.log('A --scroll-review row may specify sourceSense:{heading,code,section,text} for one directly owned visible definition. Its group must also match sourceInventorySha256 in the inventory.');
   console.log('Reads an existing local edition inventory and its sibling Reader checks, then writes editions.jsonl, issues.jsonl, progress.jsonl and sampled viewport PNGs. Exit 2 means edition checks remain incomplete, including an absent or mismatched Reader scan for a source-bound inventory, a failed Reader audit, or marked script errors.');
   process.exit(0);
@@ -36,6 +37,7 @@ const scrollFile = option('--scroll-review',true);
 const scrollCases = scrollFile ? JSON.parse(await readFile(scrollFile,'utf8')) : null;
 const compareTransport=option('--compare-transport');
 const resume = option('--resume');
+const requireSourcePages = !!option('--require-source-pages');
 const verifyViewport = !!option('--verify-viewport-parity');
 const pause = option('--pause-after-members', true);
 if (pause !== null) assert(/^[1-9]\d*$/.test(pause) && Number.isSafeInteger(Number(pause)));
@@ -72,6 +74,7 @@ const [header, ...lines] = inventoryBytes.toString('utf8').trimEnd().split('\n')
 const legacyHeader = 'edition\tstatus\toutput_directory\tcomplete_sha256';
 const hasSourceHashes = header === legacyHeader + '\tsource_inventory_sha256';
 assert.ok(hasSourceHashes || header === legacyHeader, 'Invalid edition inventory header');
+assert.ok(!requireSourcePages || hasSourceHashes, '--require-source-pages needs a source-bound edition inventory');
 const selections = new Map(lines.map(line => { const row = line.split('\t'); return [row[0], row]; }));
 assert.equal(selections.size, lines.length, 'Duplicate edition selection');
 function selectedSourceHash(edition) {
@@ -179,6 +182,7 @@ let saved;
 if (resume) {
   const {state, sha256} = JSON.parse(await readFile(checkpointPath,'utf8'));
   assert.equal(digest(JSON.stringify(state)),sha256,'Damaged checkpoint');
+  assert.equal(state.binding.requireSourcePages ?? false,requireSourcePages,'Resume source page requirement changed');
   for (const [key, value] of Object.entries(selectionBinding)) {
     assert.deepEqual(state.binding[key], value, `Resume edition input changed: ${key}`);
   }
@@ -344,7 +348,7 @@ try {
   const inputPaths = ['check-edition-layout.mjs','check-edition-batch.js','check-edition-publication.mjs','check-edition-fallback.mjs','check-edition-record-owners.mjs','../../compiler/tools/reviewed_source_page_counts.json','blob.js','library.js','validate.js','xz.js','package.json','pnpm-lock.yaml'];
   const sources = {};
   for (const file of inputPaths) sources[file] = await fileDigest(path.join(web,file));
-  const binding = {version:1, ...selectionBinding, sources,
+  const binding = {version:1, ...selectionBinding, requireSourcePages, sources,
     bundle:digest(js), css:digest(css), font:digest(font), browser:browser.version(),
     executable:await fileDigest(process.env.CHROMIUM || '/opt/brave-bin/brave'), node:process.version, widths, checkpointRows, verifyViewport, compareTransport:!!compareTransport, scrollCasesSha256:scrollCases ? digest(JSON.stringify(scrollCases)) : null, figureWitness:figureWitness ?? null};
   let parityDigest = saved?.parityDigest ?? null;
@@ -813,7 +817,9 @@ try {
       await issue({completeHash}, {namespaceRecordCounts:stat.namespaceRecordMismatches});
     if (stat.namespaceAliasMismatches?.length)
       await issue({completeHash}, {namespaceAliasCounts:stat.namespaceAliasMismatches});
-    if (!(stat.fullLayoutAtBothWidths || stat.emptyCatalog) || stat.nativeScanEvidenceMissing || stat.readerReviewPending || stat.categories.missingHeading ||
+    const missingSourcePages = requireSourcePages && stat.sourcePageIdentities !== 'matched';
+    if (missingSourcePages) await issue({completeHash},{sourcePageIdentities:stat.sourcePageIdentities});
+    if (missingSourcePages || !(stat.fullLayoutAtBothWidths || stat.emptyCatalog) || stat.nativeScanEvidenceMissing || stat.readerReviewPending || stat.categories.missingHeading ||
         stat.namespaceRecordMismatches?.length || stat.namespaceAliasMismatches?.length || stat.reviewedLanguageRecords?.status === 'missing' ||
         stat.reviewedExclusionSources === 'not-verified' || stat.reviewedLanguageRecords?.unexpectedOwnerCount || nativeMissingRecords || pendingDefinitions || stat.directNounCoverage?.missing.length ||
         (stat.directNounCoverage && stat.nativeNounOrganization!=='matched') || stat.nativeLanguageDestinationMismatches?.length || keyMismatch || edgeMismatch || sectionMismatch) ++incompleteEditions;
@@ -826,7 +832,7 @@ try {
     // Earlier editions (including fully resumed ones) and separate review
     // witnesses may have changed while later editions were being rendered.
     for (const edition of memberStamps.keys()) await finishPublication(edition);
-    await writeFile(path.join(out,'run.json'),JSON.stringify({editions,widths,inventorySha256:digest(inventoryBytes),readerTableSha256:digest(readerTable),productBundleSha256:digest(js),cssSha256:digest(css),fontSha256:digest(font),browser:browser.version(),issues:issueCount,incompleteEditions})+'\n');
+    await writeFile(path.join(out,'run.json'),JSON.stringify({editions,widths,requireSourcePages,inventorySha256:digest(inventoryBytes),readerTableSha256:digest(readerTable),productBundleSha256:digest(js),cssSha256:digest(css),fontSha256:digest(font),browser:browser.version(),issues:issueCount,incompleteEditions})+'\n');
   }
   if (process.exitCode !== 75 && incompleteEditions) process.exitCode = 2;
 } finally {await browser.close(); await summary.close(); await failures.close(); await progress.close(); await directory.close();}

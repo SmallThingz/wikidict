@@ -638,6 +638,11 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     checkCensusRows(rows, census.input_pages, 'producer index');
     for (const counts of [census.redirect_rows, census.rows_without_source])
       assert.ok(validRowSubset(counts, rows), 'Invalid producer index subset counts');
+    if (Object.hasOwn(census,'distinct_revision_id_rows')) {
+      const n = census.distinct_revision_id_rows;
+      assert.ok(Number.isSafeInteger(n) && n >= 0 && n <= census.input_pages, 'Invalid distinct producer revision count');
+      scan.nativeProducerDistinctRevisionIdRows = n;
+    }
     if (Object.hasOwn(census,'revision_size_proof_rows')) {
       const n = census.revision_size_proof_rows;
       const unavailable = Object.values(census.rows_without_source).reduce((a,b)=>a+b,0);
@@ -1110,6 +1115,22 @@ export function validViewportCounts(stat, persisted=false) {
     (layout === undefined || layout[i]?.width === width));
 }
 
+// Distinct destinations (possibly zero) measure output, not source retention.
+// nativeScan has checked the selected input total, namespace distributions and
+// index seal. Keep this verdict independent of rendering and Reader findings.
+function sourcePageIdentities(scan) {
+  if (scan.nativeComparison !== 'matched') return 'no-bound-scan';
+  const pages = scan.nativeXmlInputPages;
+  if (!Number.isSafeInteger(pages) || scan.nativeProducerPageComparison !== 'matched-by-namespace' ||
+      scan.nativeXmlPageComparison !== 'matched-by-namespace') return 'missing-namespace-comparison';
+  if (!scan.nativeProducerIndexSha256 || scan.nativeXmlPageIdsIndexSha256 !== scan.nativeProducerIndexSha256)
+    return 'missing-index-membership';
+  if (scan.nativeXmlDistinctPageIdRows !== pages) return 'missing-distinct-pages';
+  if (scan.nativeXmlIndexedRevisionRows !== pages) return 'missing-page-revisions';
+  if (scan.nativeProducerDistinctRevisionIdRows !== pages) return 'missing-distinct-revisions';
+  return 'matched';
+}
+
 export function editionCoverage(stat, scan, members, mainSources) {
   assert.equal(members.length, stat.members, 'Coverage inventory size differs');
   const enumerated = stat.members === stat.completedMembers && stat.indexFailures === 0;
@@ -1117,6 +1138,7 @@ export function editionCoverage(stat, scan, members, mainSources) {
     stat.views.every(count => count === stat.indexed);
   const coverage = {...scan, enumerated, fullLayoutAtBothWidths,
     emptyCatalog: stat.selectedStatus === 'empty' && stat.members === 0};
+  if (stat.sourceInventorySha256 !== undefined) coverage.sourcePageIdentities = sourcePageIdentities(scan);
   // Rendering every row is coverage, not disposition of a known Reader finding.
   // Don't turn a missing or differently bound Reader summary into a clean scan.
   if (scan.nativeXmlMainRedirectTargets) {
