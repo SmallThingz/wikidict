@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {isUtf8} from 'node:buffer';
+import reviewedPageCounts from '../../compiler/tools/reviewed_source_page_counts.json' with {type:'json'};
 import {createHash} from 'node:crypto';
 import {constants, openAsBlob} from 'node:fs';
 import {lstat, open, readdir, readFile, realpath} from 'node:fs/promises';
@@ -43,6 +44,15 @@ function verifySourceInventory(manifest, expected) {
   // The edition and date are constant. Unique ASCII filenames order these rows.
   const ordered = [...rows].sort((a, b) => a[2] < b[2] ? -1 : a[2] > b[2] ? 1 : 0);
   assert.equal(digest(JSON.stringify(ordered)), expected, 'Publication source inventory differs from discovery');
+  const review = reviewedPageCounts[expected];
+  if (review) {
+    assert.ok(review.edition === manifest.edition && review.date === manifest.date,
+      'Reviewed page index belongs to a different source generation');
+    if (Object.hasOwn(manifest,'input_pages'))
+      assert.equal(manifest.input_pages,Object.values(review.namespace_rows).reduce((sum,n)=>sum+n,0),
+        'Publication input pages differ from reviewed source index');
+  }
+  return review;
 }
 
 function publicationInventory(bytes, edition, status, sha, sourceHash) {
@@ -51,7 +61,7 @@ function publicationInventory(bytes, edition, status, sha, sourceHash) {
   assert.equal(manifest.edition, edition, 'Publication edition differs');
   assert.equal(manifest.status, status, 'Publication status differs');
   assert.ok(validPublicationDate(manifest.date), 'Invalid publication date');
-  if (sourceHash !== undefined) verifySourceInventory(manifest, sourceHash);
+  const sourceReview = sourceHash === undefined ? null : verifySourceInventory(manifest, sourceHash);
   const files = manifest.publication_files;
   assert.ok(files && typeof files === 'object' && !Array.isArray(files), 'Missing publication inventory');
   assert.ok(!Object.hasOwn(files, '.incomplete'), 'Unfinished publication');
@@ -66,7 +76,7 @@ function publicationInventory(bytes, edition, status, sha, sourceHash) {
   }
   assert.equal(manifest.blobs, members.length, 'Publication blob count differs');
   assert.equal(status, members.length ? 'built' : 'empty', 'Publication blob count contradicts status');
-  return {manifest, files, members};
+  return {manifest, files, members, sourceReview};
 }
 
 export function publicationMembers(bytes, edition, status, sha) {
@@ -180,7 +190,7 @@ export async function verifyPublicationMetadata(root, edition, status, sha, sour
 export async function verifyPublicationEvidence(root, edition, status, sha, sourceHash) {
   await requireAbsent(path.join(root, '.incomplete'), 'Unfinished publication');
   const bytes = await readPublicationManifest(root);
-  const {manifest, files, members} = publicationInventory(bytes, edition, status, sha, sourceHash);
+  const {manifest, files, members, sourceReview} = publicationInventory(bytes, edition, status, sha, sourceHash);
   const pageReport = 'page-coverage.json';
   const claimsPageCount = Object.hasOwn(manifest, 'input_pages') || Object.hasOwn(manifest, 'page_coverage_report');
   if (claimsPageCount) {
@@ -216,6 +226,15 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
     if (dispositions) {
       const report = JSON.parse(bytes);
       evidence.namespaceCoverageTotals = checkNamespaceDispositions(report, manifest);
+      if (sourceReview) {
+        const observed = Object.fromEntries(report.namespaces.map(row => [row.id, row.input_rows]));
+        for (const ns of new Set([...Object.keys(sourceReview.namespace_rows), ...Object.keys(observed)]))
+          assert.equal(observed[ns] ?? 0, sourceReview.namespace_rows[ns] ?? 0, `Namespace ${ns} differs from reviewed source index`);
+        for (const row of report.namespaces) {
+          const unavailable = row.kind === null ? 0 : (sourceReview.rows_without_source[row.id] ?? 0);
+          assert.equal(row.source_unavailable_rows, unavailable, `Namespace ${row.id} source availability differs from reviewed source index`);
+        }
+      }
       if (Object.hasOwn(evidence.namespaceCoverageTotals, 'alias_pages')) {
         // Each completed fixed-kind page produces one record. Language pages
         // can produce records for multiple headings. Redirects live in aliases.
@@ -258,6 +277,9 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
     }
   }
   await requireAbsent(path.join(root, '.incomplete'), 'Unfinished publication');
+  if (sourceReview && claimsPageCount)
+    evidence.sourcePageCoverage = {pageIndexSha256:sourceReview.page_index_sha256, inputPages:manifest.input_pages,
+      namespacesChecked:claimsDispositions};
   return evidence;
 }
 

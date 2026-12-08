@@ -4,8 +4,10 @@ import json
 import os
 import re
 import stat
+from pathlib import Path
 
 
+REVIEWED_SOURCE_PAGE_COUNTS = Path(__file__).with_name('reviewed_source_page_counts.json')
 MAX_PAGE_COVERAGE_BYTES = 64 * 1024
 MAX_NAMESPACE_COVERAGE_BYTES = 8 * 1024 * 1024
 
@@ -58,6 +60,16 @@ def verify_source_inventory(manifest, expected):
     encoded = json.dumps(sorted(rows), separators=(',', ':')).encode('ascii')
     if hashlib.sha256(encoded).hexdigest() != expected:
         raise ValueError('Publication source inventory differs from discovery')
+    # Only a generation with a separately retained complete dated index has
+    # this independent count. Older blob-only manifests make no page claim.
+    review = json.loads(REVIEWED_SOURCE_PAGE_COUNTS.read_bytes()).get(expected)
+    if review is not None:
+        if (manifest['edition'], manifest['date']) != (review['edition'], review['date']):
+            raise ValueError('Reviewed page index belongs to a different source generation')
+        total = sum(review['namespace_rows'].values())
+        if 'input_pages' in manifest and manifest['input_pages'] != total:
+            raise ValueError(f'Publication input pages differ from reviewed source index: expected {total}, got {manifest["input_pages"]}')
+    return review
 
 
 def verify_whole_page_coverage(root, manifest):
@@ -168,7 +180,7 @@ def verify_namespace_inputs(report, totals, manifest):
             raise ValueError('Site metadata coverage authority differs')
 
 
-def verify_namespace_dispositions(root, manifest, *, verify_execution_review=False):
+def verify_namespace_dispositions(root, manifest, *, verify_execution_review=False, source_review=None):
     if 'namespace_coverage_totals' not in manifest and 'namespace_coverage_report' not in manifest:
         return None
     name = 'namespace-coverage.json'
@@ -177,6 +189,19 @@ def verify_namespace_dispositions(root, manifest, *, verify_execution_review=Fal
         raise ValueError('Missing publication namespace coverage')
     report = read_sealed_report(root / name, entry, MAX_NAMESPACE_COVERAGE_BYTES)
     totals = validate_namespace_dispositions(report, manifest)
+    if source_review is not None:
+        expected = {int(ns): count for ns, count in source_review['namespace_rows'].items()}
+        observed = {row['id']: row['input_rows'] for row in report['namespaces']}
+        for ns in sorted(expected.keys() | observed.keys()):
+            if expected.get(ns, 0) != observed.get(ns, 0):
+                raise ValueError(f'Namespace {ns} differs from reviewed source index: expected {expected.get(ns, 0)}, got {observed.get(ns, 0)}')
+        # The compiler counts an unavailable source only on a routed row.
+        # Compile-only namespaces consume all their inputs in compile_only_rows.
+        for row in report['namespaces']:
+            ns = row['id']
+            unavailable = source_review['rows_without_source'].get(str(ns), 0) if row['kind'] is not None else 0
+            if row['source_unavailable_rows'] != unavailable:
+                raise ValueError(f'Namespace {ns} source availability differs from reviewed source index: expected {unavailable}, got {row["source_unavailable_rows"]}')
     if verify_execution_review:
         import reviewed_nonlexical
         reviewed_nonlexical.check_publication(root, coverage=report, complete=manifest)

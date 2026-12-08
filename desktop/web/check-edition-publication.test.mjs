@@ -1177,3 +1177,54 @@ test('a generation-matched native direct-headword finding survives an equal phys
   await assert.rejects(compare([finding],{status:'passed'}),/Invalid native language destination findings/);
   await assert.rejects(compare([{...finding,distinct_destinations:1}]),/Invalid native language destination count/);
 });
+
+test('whole-page and namespace claims agree with the independent Manx index even when totals balance', async t => {
+  const data = new URL('../../compiler/tools/testdata/',import.meta.url);
+  const dated = await readFile(new URL('gv-regional-proper-nouns/dated-page-index.tsv',data));
+  const counts = new Map();
+  for (const line of dated.toString('utf8').trimEnd().split('\n')) {
+    const ns = Number(line.split('\t')[9]);
+    counts.set(ns,(counts.get(ns) ?? 0) + 1);
+  }
+  const {jobs} = JSON.parse(gunzipSync(await readFile(new URL('gv-current-figure/dumpstatus.json.gz',data))));
+  const selection = ['metacurrentdump','pagetable','categorytable','categorylinkstable','pagepropstable',
+    'redirecttable','sitestatstable','linktargettable','imagetable','imagelinkstable'];
+  const edition = 'gvwiktionary', date = '20261001';
+  const inputs = selection.flatMap(job => Object.entries(jobs[job].files).map(([name,info]) =>
+    [edition,date,name,info.size,info.sha1]));
+  const pin = 'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0';
+  const root = await mkdtemp(path.join(tmpdir(),'dated-census-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  // This temporary metadata describes no compiled product. Vary the counters
+  // and reseal them together, as a producer accounting defect could do.
+  async function compare(values, namespaces = true, unavailable = 0) {
+    const input_pages = [...values.values()].reduce((sum,n)=>sum+n,0);
+    const manifest = {edition,date,status:'empty',blobs:0,input_pages,publication_files:{},build_inputs:{files:inputs}};
+    async function put(name, value) {
+      const bytes = Buffer.from(JSON.stringify(value));
+      await writeFile(path.join(root,name),bytes);
+      manifest.publication_files[name] = {size:bytes.length,sha256:sha(bytes)};
+    }
+    await put('page-coverage.json',{version:1,start_page:0,requested_limit:null,index_byte_offset:0,pages_seen:input_pages,
+      expected_input_pages:input_pages,page_index_identity:{device_major:0,device_minor:1,inode:1,size:123,mtime_ns:2}});
+    if (namespaces) {
+      const rows = [...values].map(([id,n])=>({id,name:id ? String(id) : '',kind:id ? null : 'language',
+        input_rows:n,compile_only_rows:id ? n : 0,source_unavailable_rows:id ? 0 : unavailable,
+        dispatched_rows:id ? 0 : n-unavailable,expanded_pages:id ? 0 : n-unavailable,fallback_pages:0,duplicate_rows:0}));
+      manifest.namespace_coverage_report = 'namespace-coverage.json';
+      manifest.namespace_coverage_totals = {input_rows:input_pages,compile_only_rows:input_pages-values.get(0),
+        source_unavailable_rows:unavailable,dispatched_rows:values.get(0)-unavailable,expanded_pages:values.get(0)-unavailable,
+        fallback_pages:0,duplicate_rows:0};
+      await put(manifest.namespace_coverage_report,{version:1,namespaces:rows});
+    }
+    const body = JSON.stringify(manifest);
+    await writeFile(path.join(root,'complete.json'),body);
+    return verifyPublicationEvidence(root,edition,'empty',sha(body),pin);
+  }
+  const checked = {pageIndexSha256:sha(dated),inputPages:1560,namespacesChecked:true};
+  assert.deepEqual((await compare(counts,false)).sourcePageCoverage,{...checked,namespacesChecked:false});
+  assert.deepEqual((await compare(counts)).sourcePageCoverage,checked);
+  await assert.rejects(compare(new Map(counts).set(2,334).set(3,98)),/Namespace 2 differs from reviewed source index/);
+  await assert.rejects(compare(new Map(counts).set(2,334)),/Publication input pages differ from reviewed source index/);
+  await assert.rejects(compare(counts,true,1),/Namespace 0 source availability differs from reviewed source index/);
+});
