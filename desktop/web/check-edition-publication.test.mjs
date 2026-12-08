@@ -259,7 +259,7 @@ test('compiled members cannot reintroduce reviewed main source keys', async () =
   }
 });
 
-test('edition evidence reconciles unavailable, fallback and reviewed source rows before scanning', async t => {
+async function dispositionSelection(t) {
   const root = await mkdtemp(path.join(tmpdir(), 'edition-dispositions-'));
   t.after(() => rm(root, {recursive:true, force:true}));
   const primary = {input_rows:5, compile_only_rows:0, source_unavailable_rows:1, reviewed_nonlexical_rows:2,
@@ -279,7 +279,7 @@ test('edition evidence reconciles unavailable, fallback and reviewed source rows
     rows:[18,12].map(page_id => ({page_id, namespace:0, revision_id:page_id+1,
       title:'Test ' + page_id, decoded_source_sha256:sha(String(page_id))}))};
   async function check(reportRows, changes = {}, version = 2, ids = [12,18], record = execution, physical, options) {
-    const review = JSON.stringify(record);
+    const review = Buffer.isBuffer(record) ? record : JSON.stringify(record);
     const hash = sha(review);
     const inventory = {};
     for (const [name, value] of Object.entries({'page-coverage.json':page,'namespace-coverage.json':{version,namespaces:reportRows,registry_sha256:registry,reviewed_nonlexical_sha256:hash,reviewed_nonlexical_page_ids:ids}})) {
@@ -296,6 +296,28 @@ test('edition evidence reconciles unavailable, fallback and reviewed source rows
     await writeFile(path.join(root,'complete.json'),data);
     return verifyPublicationEvidence(root,edition,'empty',sha(data),undefined,options);
   }
+  return {root,rows,totals,page,execution,reviewName,check};
+}
+
+test('edition intake never repairs malformed bytes into an excluded headword', async t => {
+  const {rows,execution,check} = await dispositionSelection(t);
+  const literal = 'A\uFFFDB';
+  const record = {...execution, rows:[{...execution.rows[0], title:literal}, execution.rows[1]]};
+  const valid = Buffer.from(JSON.stringify(record));
+  const select = bytes => check(rows,{},2,[12,18],bytes,undefined,{includeExcludedTitles:true});
+  const good = await select(valid);
+  assert.ok(good.excludedTitles.has(literal));
+  const i = valid.indexOf(Buffer.from(literal)) + 1;
+  assert.deepEqual(valid.subarray(i,i+3), Buffer.from('\uFFFD'));
+  // Same lossy JS string, but different bytes. Reseal the entire selection so
+  // a stale SHA or length cannot account for rejection.
+  const invalid = Buffer.concat([valid.subarray(0,i), Buffer.from([0xff]), valid.subarray(i+3)]);
+  assert.equal(invalid.toString('utf8'), valid.toString('utf8'));
+  await assert.rejects(select(invalid), /Invalid UTF-8.*reviewed-nonlexical/);
+});
+
+test('edition evidence reconciles unavailable, fallback and reviewed source rows before scanning', async t => {
+  const {root,rows,totals,page,execution,reviewName,check} = await dispositionSelection(t);
   page.page_index_sha256 = execution.page_index_sha256;
   await assert.rejects(check(rows,{},2,[12,18],{...execution,page_index_sha256:sha('different index')}), /Reviewed page index differs/);
   for (const invalid of [null, 'A'.repeat(64)]) {
