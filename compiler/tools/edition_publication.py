@@ -62,6 +62,14 @@ def _inventory_digest(rows):
     return hashlib.sha256(json.dumps(sorted(rows), separators=(',', ':')).encode('ascii')).hexdigest()
 
 
+def require_dated_member(wiki, date, name):
+    # Undated legacy names don't declare an identity. A dated name does,
+    # independently of the edition/date columns and their inventory digest.
+    dated = re.match(r'^([a-z0-9_]+wiktionary)-([0-9]{8})-', name)
+    if dated and dated.groups() != (wiki, date):
+        raise ValueError('Dump filename differs from the selected edition or generation')
+
+
 def selected_page_ranges(names):
     """Disjoint inclusive ranges, in any manifest order. Holes and unranged XML are legal."""
     bounds = {}
@@ -89,6 +97,7 @@ def verify_source_inventory(manifest, expected):
                 or type(row[3]) is not int or row[3] <= 0 or not isinstance(row[4], str)
                 or not re.fullmatch(r'[a-f0-9]{40}', row[4]) or row[2] in names):
             raise ValueError('Invalid publication source inventory row')
+        require_dated_member(row[0], row[1], row[2])
         names.add(row[2])
     if _inventory_digest(rows) != expected:
         raise ValueError('Publication source inventory differs from discovery')
