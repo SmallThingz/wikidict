@@ -648,6 +648,10 @@ empty list. A root `.incomplete` marker blocks whole-edition verification.
 Each dictionary member must have one storage representation at its full relative
 path. For example, publishing both `aliases.wikblb` and `aliases.wikblb.xz`
 would give native and Web consumers different inventories.
+For an empty edition, verification checks the publication root and its
+`languages/` directory for leftover dictionary members. If `languages.tsv`
+exists, the manifest must authenticate a header-only catalogue. The Reader
+accepts `heading` with or without a final newline.
 On resume, the Web audit streams and hashes each distinct payload named in
 committed progress before reusing its results or truncating a journal tail.
 This also covers editions completed before the pause.

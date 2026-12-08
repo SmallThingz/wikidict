@@ -1856,6 +1856,27 @@ class ContentReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unlisted dictionary representation'):
             self.check(data)
 
+    def test_empty_intake_rejects_retained_root_or_language_members(self):
+        data = self.fixture(empty=True)
+        accepted = data[1][0]['accepted']
+        root = Path(accepted['root'])
+        languages = root / 'languages'
+        languages.mkdir()
+        self.assertTrue(controller.publication_present(accepted))
+        self.assertIs(self.check(data), data[2])
+        for member in (root / 'aliases.wikblb.xz', languages / ('9' * 64 + '.wikblb')):
+            with self.subTest(member=member.name):
+                member.touch()
+                self.assertFalse(controller.publication_present(accepted))
+                with self.assertRaisesRegex(ValueError, 'Empty publication contains a dictionary member'):
+                    self.check(data)
+                member.unlink()
+        languages.rmdir()
+        languages.symlink_to(self.top)
+        self.assertFalse(controller.publication_present(accepted))
+        with self.assertRaisesRegex(ValueError, 'Invalid language directory'):
+            self.check(data)
+
     def test_accept_records_the_actual_gzip_report_member(self):
         row, root, complete, cfg, items = self.acceptance_inputs()
         wiki = row['edition']

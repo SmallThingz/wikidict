@@ -163,7 +163,7 @@ def copy_publication(source, destination, expected_digest=None, *, expected_stat
     def check_inventory():
         try:
             validate_publication_inventory(source, manifest, require_count=False)
-        except ValueError as error:
+        except (OSError, ValueError) as error:
             raise CheckFailure(str(error)) from error
 
     check_inventory()

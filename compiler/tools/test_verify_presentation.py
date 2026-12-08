@@ -839,6 +839,33 @@ class PresentationDiagnosticTests(unittest.TestCase):
                     self.assertNotIn('records', result)
                     self.assertNotIn('publication_manifest_sha256', result)
 
+    def test_empty_manifest_with_a_language_heading_has_no_reader_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'edition'
+            root.mkdir()
+            catalog = root / 'languages.tsv'
+            manifest = root / 'complete.json'
+            output = Path(tmp) / 'report.json'
+            for header in (b'heading', b'heading\n', 'heading\n\ufeff\n'.encode(), b'heading\r\n', b''):
+                with self.subTest(header=header):
+                    catalog.write_bytes(header)
+                    selected = dict(status='empty', blobs=0, publication_files={
+                        catalog.name: dict(size=len(header), sha256=audit.file_sha256(catalog))})
+                    manifest.write_text(json.dumps(selected))
+                    if header in (b'heading', b'heading\n'):
+                        self.assertEqual(audit.edition_publication.validate_publication_inventory(root, selected), 0)
+                        continue
+                    args = ['verify_presentation.py', '--binary', str(Path(tmp) / 'no-reader-supplied'),
+                            '--root', str(root), '--publication-sha256', audit.file_sha256(manifest),
+                            '--report', str(output)]
+                    with mock.patch('sys.argv', args):
+                        self.assertNotEqual(audit.main(), 0)
+                    report = json.loads(output.read_bytes())
+                    self.assertIn('header-only language catalog', report['error'])
+                    self.assertFalse(report['scan_complete'])
+                    self.assertNotIn('records', report)
+                    self.assertNotIn('publication_manifest_sha256', report)
+
     def test_report_counts_are_bound_to_the_completed_publication_scan(self):
         with Fixture() as f, tempfile.TemporaryDirectory() as out:
             f.language('Test', [f.entry('one', 'body', language='Test')])
