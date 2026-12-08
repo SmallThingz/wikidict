@@ -484,6 +484,38 @@ class CorpusPublicationTest(unittest.TestCase):
                             with self.assertRaisesRegex(ValueError,'raw XML.*zero-length'):
                                 selected_index_census(index,raw_dump=source,whole_raw_export=True)
 
+    def test_stored_empty_source_cannot_trade_places_with_a_missing_main_slot_before_encoding(self):
+        class AtWriter(Exception): pass
+        slots = ('<text bytes="0"/>', '<content><text>side only</text></content>',
+                 '<text location="tt:3">external</text>', '<text deleted="deleted"/>',
+                 '<text></text>', '<text bytes="17" xml:space="preserve"/>')
+        present = [True,False,False,False,True,False]
+        header = '<mediawiki version="0.11" xmlns="http://www.mediawiki.org/xml/export-0.11/">'
+        xml = header+''.join(f'<page><title>p{n}</title><ns>0</ns><id>{n}</id><revision><id>{n+10}</id>'
+                             f'<model>wikitext</model><format>text/x-wiki</format>{slot}</revision></page>'
+                             for n,slot in enumerate(slots,1))+'</mediawiki>'
+        for missing in (1,2,3,5,None):
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as td:
+                root=Path(td); dump=root/'dump.xml'; dump.write_text(xml)
+                flags=present.copy()
+                if missing is not None:
+                    flags[0],flags[missing]=flags[missing],flags[0]
+                (root/'page-index.tsv').write_text(''.join(
+                    f'0\t0\tp{n}\t\t{n}\t{n+10}\tT\tU\twikitext\t0\t{int(flags[n-1])}\t0\n'
+                    for n in range(len(slots),0,-1)))
+                args=argparse.Namespace(builder='builder',verifier='verifier',dump=dump,expander_root=root,
+                                        output=root/'edition',report=root/'report',workers=1,whole_raw_export=True)
+                with patch('validate_corpus.subprocess.run',side_effect=AtWriter()) as spawn:
+                    if missing is None:
+                        with self.assertRaises(AtWriter):validate(args)
+                        status=json.loads((args.report/'status.json').read_bytes())
+                        proof=status['raw_xml_extent_owners']
+                        self.assertEqual((proof['stored_empty_rows'],proof['unavailable_rows']),(2,4))
+                    else:
+                        with self.assertRaisesRegex(ValueError,'raw XML.*availability'):validate(args)
+                        spawn.assert_not_called()
+                    self.assertFalse(args.output.exists())
+
     def test_whole_raw_input_checks_page_names_and_redirect_owners_before_encoding(self):
         # Keep every main text byte and every index extent fixed. Each damaged
         # variant even preserves the sets of names, namespaces and targets.

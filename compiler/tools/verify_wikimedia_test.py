@@ -695,7 +695,7 @@ class VerifyWikimediaTest(unittest.TestCase):
         owners = ExtentOwners()
         owners.add(4,92,len(prefix),len(source))
         for page_id,revision in [(9,2),(6,2),(8,3)]:
-            owners.add(page_id,revision,0,0)
+            owners.add(page_id,revision,0,0,has_source=page_id == 6)
         self.assertEqual(scan(prefix+source+tail+extra).match(owners),1)
         for content in (b'<!--ci-->x',b'<![CDATA[a&b]]>',b'<?pi x?>y'):
             expected=ExtentOwners(); expected.add(4,92,len(prefix),len(content))
@@ -752,6 +752,34 @@ class VerifyWikimediaTest(unittest.TestCase):
                         self.assertEqual(evidence['raw_xml_extent_owners']['nonempty'],2)
                         if label=='right': proof=evidence['raw_xml_extent_owners']
                         else: self.assertEqual(evidence['raw_xml_extent_owners'],proof)
+
+    def test_differential_compares_unsampled_empty_source_owners_not_just_row_counts(self):
+        from verify_wikimedia import main
+        head='<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11"><siteinfo><dbname>gvwiktionary</dbname></siteinfo>'
+        def page(i,slot):
+            return f'<page><title>P{i}</title><ns>0</ns><id>{i}</id><revision><id>{i+10}</id>{slot}</revision></page>'
+        dump=self.root/'dump.xml'
+        xml=head+page(1,'<text>read me</text>')+page(2,'<text/>')+page(3,'<text deleted="deleted"/>')+'</mediawiki>'
+        dump.write_text(xml)
+        (self.root/'manifest.jsonl').write_text('')
+        for swapped in (True,False):
+            rows=[(xml.index('read me'),7,True),(0,0,not swapped),(0,0,swapped)]
+            (self.root/'page-index.tsv').write_text(''.join(f'{off}\t{size}\tP{i}\t\t{i}\t{i+10}\tT\tU\twikitext\t0\t{int(stored)}\t0\n'
+                for i,(off,size,stored) in enumerate(rows,1)))
+            report=self.root/('bad' if swapped else 'good')
+            argv=['verify_wikimedia','--corpus-only','--samples','0','--title','P1','--no-render',
+                  '--dump',str(dump),'--root',str(self.root),'--worker',str(dump),'--report',str(report)]
+            with self.subTest(swapped=swapped), mock.patch.object(sys,'argv',argv), mock.patch('builtins.print'), \
+                    mock.patch('verify_wikimedia.API') as api, mock.patch('verify_wikimedia.NativeWorker') as worker:
+                if swapped:
+                    with self.assertRaisesRegex(ValueError,'raw XML source availability'):main()
+                    api.assert_not_called(); worker.assert_not_called()
+                else:
+                    api.return_value.call.side_effect=sample_oracle('gvwiktionary','read me')
+                    worker.return_value.expand.return_value=('read me','')
+                    self.assertEqual(main(),0)
+                    proof=json.loads((report/'report.json').read_bytes())['raw_xml_extent_owners']
+                    self.assertEqual((proof['stored_empty_rows'],proof['unavailable_rows']),(1,1))
 
     def test_module_source_identity_before_differential_sampling(self):
         from verify_wikimedia import main

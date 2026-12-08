@@ -339,7 +339,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                 index_uint(fields.pop(0), 32, ordinal)
             offset, length, page_id, revision, ns = page_fields(fields, ordinal, None if streamed else dump_size)
             if extent_owners is not None:
-                extent_owners.add(page_id, revision, offset, length)
+                extent_owners.add(page_id, revision, offset, length, has_source=fields[10] == b'1')
                 extent_owners.add_route(page_id, ns, fields[2], fields[3])
             if raw_dump is not None and not streamed and length:
                 escaped = _contains_xml_escape(raw_dump, offset, length)
