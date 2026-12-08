@@ -98,10 +98,20 @@ for (const [edition, status, relative, sha] of selected) {
 // Never create audit files inside an edition, including through a symlink.
 const parent = await realpath(path.dirname(out));
 const outputPath = path.join(parent, path.basename(out));
+const outputAncestors = new Set();
+for (let dir = outputPath; !outputAncestors.has(dir); dir = path.dirname(dir)) outputAncestors.add(dir);
 for (const [, , relative] of selections.values()) {
   if (!relative || relative === '-') continue;
   const root = path.resolve(repo, relative);
-  if (outputPath === root || outputPath.startsWith(root + path.sep)) throw Error('Output inside edition');
+  if (outputAncestors.has(root)) throw Error('Output inside edition');
+  let physicalRoot;
+  try {
+    physicalRoot = await realpath(root);
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') continue;
+    throw error;
+  }
+  if (outputAncestors.has(physicalRoot)) throw Error('Output inside edition');
 }
 if (!resume) await mkdir(out, {mode: 0o700});
 assert.equal(await realpath(out), outputPath, 'Output directory must not be a symlink');

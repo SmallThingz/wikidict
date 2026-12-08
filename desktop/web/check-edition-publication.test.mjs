@@ -238,3 +238,33 @@ test('resume refuses a replaced payload before reusing partial or completed edit
       assert.equal(await readFile(path.join(out, name + '.jsonl'), 'utf8'), prefix + 'uncommitted tail');
   }
 });
+
+test('audit output stays outside physical edition roots reached through inventory aliases', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'edition-output-'));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  const actual = path.join(dir, 'editions'), alias = path.join(dir, 'library');
+  const current = path.join(actual, 'selected'), other = path.join(actual, 'other');
+  const nested = path.join(other, 'languages'), sibling = path.join(actual, 'selected-sibling');
+  await mkdir(current, {recursive:true});
+  await mkdir(nested, {recursive:true});
+  await mkdir(sibling);
+  await symlink(actual, alias);
+  const bytes = JSON.stringify({...manifest, status:'empty', blobs:0, publication_files:{}});
+  for (const root of [current, other]) await writeFile(path.join(root, 'complete.json'), bytes);
+  const rows = [
+    [edition, 'empty', path.join(alias, 'selected'), sha(bytes)],
+    ['otherwiktionary', 'empty', path.join(alias, 'other'), sha(bytes)],
+    ['missingwiktionary', 'empty', path.join(dir, 'absent'), sha(bytes)]
+  ];
+  const list = path.join(dir, 'inventory.tsv');
+  await writeFile(list, 'edition\tstatus\toutput_directory\tcomplete_sha256\n' + rows.map(row => row.join('\t')).join('\n') + '\n');
+  await writeFile(path.join(dir, 'local-edition-reader-checks.tsv'), 'edition\tselected_complete_sha256\trecords\n');
+  const script = fileURLToPath(new URL('./check-edition-layout.mjs', import.meta.url));
+  const run = (out, ...flags) => promisify(execFile)(process.execPath, [script, list, out, edition, ...flags]);
+  await assert.rejects(run(current, '--resume'), error => error.code === 1 && /Output inside edition/.test(error.stderr));
+  await assert.rejects(run(nested), error => error.code === 1 && /Output inside edition/.test(error.stderr));
+  await assert.rejects(run(sibling, '--resume'), error => error.code === 1 && /ENOENT.*checkpoint\.json/.test(error.stderr));
+  assert.deepEqual(await readdir(current), ['complete.json']);
+  assert.deepEqual(await readdir(nested), []);
+  assert.deepEqual(await readdir(sibling), []);
+});
