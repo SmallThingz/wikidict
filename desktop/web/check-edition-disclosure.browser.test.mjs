@@ -3787,3 +3787,54 @@ test('a history write failure cannot hide why the open dictionary entry was refu
   assert.deepEqual(reads,cases.map(c=>c.hit.dictionary));
   assert.deepEqual(writes,reads); // One attempted save per open; no retry on recovery.
 });
+
+test('Back restores the activated Limburgish dictionary link even if focus moved during lookup',{timeout:20000},async t=>{
+  const entries=new Map();
+  for(const [title,pin] of [['ik','792ea793799f03803d437fde8e18728267336455f50a5e55e986d1bde319ade6'],
+                            ['ich','511fece8aa4b011eb67dfcf59dd4d1a9035da2f9569ab9d92d9e404706a6d7df']]){
+    const bytes=await readFile(new URL('../../compiler/src/encoder/li-'+title+'-reader.json',import.meta.url));
+    assert.equal(createHash('sha256').update(bytes).digest('hex'),pin);
+    const [entry]=JSON.parse(bytes).entries;
+    assert.equal(entry.title,title);entries.set(title,entry);
+  }
+  const hit=title=>({title,language:entries.get(title).language,kind:'language',dictionary:'li',context:'li'});
+  const page=await readerPage(t),reads=[],exact=[];
+  let release,signal;
+  const started=new Promise(resolve=>signal=resolve);
+  await page.exposeFunction('liReader',async({type,args})=>{
+    if(type==='state')return {settings:{historyLimit:0,collapseOtherSections:false}};
+    if(type==='list')return [{id:'li',kind:'language',name:'Limburgish',count:2}];
+    if(type==='search')return {hits:[hit('ik')],hasDictionaries:true};
+    if(type==='exact'){
+      exact.push(args.title);
+      return new Promise(resolve=>{release=()=>resolve(hit(args.title));signal();});
+    }
+    assert.equal(type,'read');reads.push(args.title);return entries.get(args.title);
+  });
+  await page.addInitScript(()=>{window.Worker=class{
+    async postMessage({id,type,args}){
+      try{this.onmessage({data:{id,value:await window.liReader({type,args})}});}
+      catch(error){this.onmessage({data:{id,error:error.message}});}
+    }
+  };});
+  await page.route('https://reader.test/app',async route=>route.fulfill({contentType:'text/html',
+    body:await readFile(new URL('./index.html',import.meta.url))}));
+  await page.goto('https://reader.test/app');
+  await page.getByRole('button',{name:'Open ik',exact:true}).press('Enter');
+  const article=page.getByRole('article',{name:'Dictionary entry'});
+  const origin=article.getByRole('link',{name:'ich',exact:true});
+  await origin.press('Enter');await started;
+  // The user is free to move while the original lookup remains pending.
+  try{
+    await page.keyboard.press('Shift+Tab');
+    assert.equal(await page.evaluate(()=>document.activeElement.textContent),'mij');
+    assert.deepEqual(reads,['ik']);
+  }finally{release();}
+  await article.getByRole('heading',{name:'ich',level:1,exact:true}).waitFor();
+  await article.getByRole('button',{name:'Back',exact:true}).press('Enter');
+  await article.getByRole('heading',{name:'ik',level:1,exact:true}).waitFor();
+  // Back restores on the next frame; wait for restoration, not a timer.
+  await page.waitForFunction(()=>document.activeElement.tagName==='A');
+  assert.ok(await origin.evaluate(a=>a===document.activeElement),'focus did not return to the activated ich link');
+  assert.deepEqual(exact,['ich']);assert.deepEqual(reads,['ik','ich','ik']);
+});

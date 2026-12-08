@@ -119,19 +119,16 @@ async function openLink(target,targetFragment){
   return;
  }
  if(name){
-  const nativeOrigin=typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__?readingPosition():null;
+  // Preserve the activated link and its view before an asynchronous lookup
+  // or chooser gives the user time to move focus elsewhere.
+  const originPosition=readingPosition();
   const version=++renderVersion,isCurrent=()=>page==='reading'&&version===renderVersion;
   const result=await readForView('exact',{title:targetFragment==null?name.replaceAll('_',' '):name,
    fragment:anchor,context:current?.navigation_context||currentHit?.context||currentHit?.dictionary,offerLanguages:true},isCurrent);
   if(!isCurrent())return;
   if(!result){status('Word is not installed in this dictionary.');return;}
-  if(nativeOrigin){
-   if(result.choices)chooseLinkLanguage(name,result.choices,isCurrent,nativeOrigin);
-   else await open(result,anchor,{fromLink:true,originPosition:nativeOrigin});
-   return;
-  }
-  if(result.choices){chooseLinkLanguage(name,result.choices,isCurrent);return;}
-  await open(result,anchor,{fromLink:true});
+  if(result.choices)chooseLinkLanguage(name,result.choices,isCurrent,originPosition);
+  else await open(result,anchor,{fromLink:true,originPosition});
  }else if(anchor){++renderVersion;
   if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)status('Section navigation is unsupported in the native article view.');
   else{
@@ -141,8 +138,7 @@ async function openLink(target,targetFragment){
   }
  }
 }
-function chooseLinkLanguage(title,choices,isCurrent){
- const originPosition=typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__?arguments[3]:readingPosition();
+function chooseLinkLanguage(title,choices,isCurrent,originPosition){
  const dialog=node('dialog',undefined,'link-languages');
  const heading=node('h2',`Choose a language for ${title}`);
  heading.id='link-language-title';
