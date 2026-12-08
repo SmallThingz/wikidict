@@ -4385,17 +4385,10 @@ test('a translated French quotation retains its verse breaks and Spanish sense o
   }
 });
 
-test('Turkish and Malagasy pronunciations keep their own folding preference and link targets',async t=>{
+async function localizedPronunciations(t,cases){
   const page=await readerPage(t);
-  for(const c of [
-    {file:'tr-sadaka-reader151/reader.tr.json',sha:'c8bacaa5971d7c01ddf3087e768cca25ca5e3fe9e9acf6ffc031294989c10c11',
-      title:'sadaka-i cariye',ids:['Söyleniş'],other:'Kaynakça',meaning:'Ad',forms:['/sa.da.ˈka.ʔi d͡ʒaː.ɾi.ˈje/','/sa.da.ka.ˈʔi d͡ʒaː.ɾi.ˈje/'],
-      target:'Vikisözlük:Uluslararası Fonetik Alfabesi'},
-    {file:'mg-karbord-etymology210/reader.json',sha:'0f408c810ad6f1a1fbb1be9dfeff674eead240d2d7d4d65fc461fc11fdfc22da',
-      title:'کاربرد',ids:['Fanononana','Fanononana_2'],other:'Tsiahy_2',meaning:'Anarana_iombonana_2',forms:['[kʰɑːɾ.bʊ́ɹd̪]'],
-      target:'Wiktionary:International Phonetic Alphabet'},
-  ]) await t.test(c.title,async()=>{
-    const bytes=await readFile(new URL('../../compiler/src/encoder/testdata/'+c.file,import.meta.url));
+  for(const c of cases) await t.test(c.title,async()=>{
+    const bytes=await readFile(new URL('../../compiler/'+c.file,import.meta.url));
     assert.equal(createHash('sha256').update(bytes).digest('hex'),c.sha);
     const [entry]=JSON.parse(bytes).entries;
     assert.equal(entry.title,c.title);
@@ -4412,7 +4405,7 @@ test('Turkish and Malagasy pronunciations keep their own folding preference and 
       const groups=c.ids.map(id=>page.locator('details[id="'+id+'"]'));
       for(const group of groups)assert.equal(await group.evaluate(d=>d.open),!collapse);
       assert.equal(await page.locator('details[id="'+c.other+'"]').evaluate(d=>d.open),collapse);
-      assert.ok(await page.locator('details[id="'+c.meaning+'"]').evaluate(d=>d.open));
+      if(c.meaning)assert.ok(await page.locator('details[id="'+c.meaning+'"]').evaluate(d=>d.open));
       const chosen=groups.at(-1);
       if(collapse){
         assert.ok(await page.evaluate(id=>window.go(id),c.ids.at(-1)));
@@ -4421,9 +4414,33 @@ test('Turkish and Malagasy pronunciations keep their own folding preference and 
       }
       const text=await chosen.innerText();
       for(const form of c.forms)assert.ok(text.includes(form),form);
-      const ipa=chosen.getByRole('link',{name:'IPA',exact:true}).first();
-      await ipa.press('Enter');
-      assert.deepEqual(await page.evaluate(()=>window.followed),[[c.target]]);
+      const ipa=chosen.getByRole('link',{name:c.label??'IPA',exact:true}).first();
+      if(c.external){
+        await ipa.focus();
+        assert.ok(await ipa.evaluate(a=>document.activeElement===a));
+        assert.equal(decodeURI(await ipa.getAttribute('href')),c.external);
+      }else{
+        await ipa.press('Enter');
+        assert.deepEqual(await page.evaluate(()=>window.followed),[[c.target]]);
+      }
     }
   });
-});
+}
+
+test('Turkish and Malagasy pronunciations keep their own folding preference and link targets',t=>localizedPronunciations(t,[
+    {file:'src/encoder/testdata/tr-sadaka-reader151/reader.tr.json',sha:'c8bacaa5971d7c01ddf3087e768cca25ca5e3fe9e9acf6ffc031294989c10c11',
+      title:'sadaka-i cariye',ids:['Söyleniş'],other:'Kaynakça',meaning:'Ad',forms:['/sa.da.ˈka.ʔi d͡ʒaː.ɾi.ˈje/','/sa.da.ka.ˈʔi d͡ʒaː.ɾi.ˈje/'],
+      target:'Vikisözlük:Uluslararası Fonetik Alfabesi'},
+    {file:'src/encoder/testdata/mg-karbord-etymology210/reader.json',sha:'0f408c810ad6f1a1fbb1be9dfeff674eead240d2d7d4d65fc461fc11fdfc22da',
+      title:'کاربرد',ids:['Fanononana','Fanononana_2'],other:'Tsiahy_2',meaning:'Anarana_iombonana_2',forms:['[kʰɑːɾ.bʊ́ɹd̪]'],
+      target:'Wiktionary:International Phonetic Alphabet'},
+]));
+
+test('Russian and Thai pronunciation stays independent of other section settings',t=>localizedPronunciations(t,[
+    {file:'tools/testdata/ru-current5573/prior-reader.json',sha:'cf45f50b089a3c9fef5394153601beb52f3f882168cbc2de3785c8b36b16a03c',
+      title:'𛀁',ids:['Произношение'],other:'Использование',forms:['[je]'],label:'МФА',
+      external:'https://ru.wikipedia.org/wiki/Международный_фонетический_алфавит'},
+    {file:'src/encoder/testdata/th-image-pos/reader.json',sha:'a0159bf47e6af6d973323db1eecefca4595383ffa78eadd99d8056dcefda0afa',
+      title:'image',ids:['การออกเสียง'],other:'อ้างอิง',meaning:'คำนาม',forms:['/ˈɪmɪd͡ʒ/'],label:'ไอพีเอ',
+      target:'วิกิพจนานุกรม:สัทอักษรสากล'},
+]));
