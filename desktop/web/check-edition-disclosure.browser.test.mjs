@@ -4444,3 +4444,12 @@ test('Russian and Thai pronunciation stays independent of other section settings
       title:'image',ids:['การออกเสียง'],other:'อ้างอิง',meaning:'คำนาม',forms:['/ˈɪmɪd͡ʒ/'],label:'ไอพีเอ',
       target:'วิกิพจนานุกรม:สัทอักษรสากล'},
 ]));
+
+test('Vietnamese acceleration keeps its inline pronunciation table and separate media action',async t=>{
+  const {checkPronunciationTable}=await import('./pronunciation-table.browser-case.mjs');
+  await checkPronunciationTable(await readerPage(t));
+});
+test('Inline pronunciation table media require the correct version and exact catalog owner',async t=>{
+  const {checkPronunciationTableOwners}=await import('./pronunciation-table.browser-case.mjs');
+  await checkPronunciationTableOwners(await readerPage(t));
+});
