@@ -20,7 +20,8 @@ export async function checkEtymologyFolding(page) {
           const disclosure = section => view.querySelector('details#' + CSS.escape(section.anchor));
           return [origin, other, noun].map(section => disclosure(section).open);
         }, {entry, assigned, collapseEtymology});
-        assert.deepEqual(states, [assigned ? !collapseEtymology : collapseEtymology, collapseEtymology, true],
+        // Even without a lexeme pointer, Étymologie is a recognized literal source heading.
+        assert.deepEqual(states, [!collapseEtymology, collapseEtymology, true],
           name + ' assigned=' + assigned + ' collapseEtymology=' + collapseEtymology);
       }
     }

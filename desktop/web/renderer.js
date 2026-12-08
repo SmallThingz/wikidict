@@ -1765,7 +1765,7 @@ export function sectionHeadingCompanion(section){
 // pronunciation-section tag. Match observed localized headings as whole labels.
 // Older compiled entries may have the original heading but no lexeme pointing to it.
 // These are literal source headings recognized by the Writer, not translated UI labels.
-const etymologyHeadings = new Set(['Etimôlôjia','Étymologie','Etimologie','Etimologia','Etimología','ရင်းမြစ်','Gerdarzh','Ετυμολογία']);
+const etymologyHeadings = new Set(['Etimôlôjia','Étymologie','Etimologie','Etimologia','Etimologia / Derivazione','Etimología','ရင်းမြစ်','Gerdarzh','Ετυμολογία']);
 function isEtymologyHeading(title) {
   return title.startsWith('Etymology') || etymologyHeadings.has(title) ||
     /^(?:词源(?:[1-9][0-9]*)?|Etimolohiya(?: [1-9][0-9]*)?)$/u.test(title);
