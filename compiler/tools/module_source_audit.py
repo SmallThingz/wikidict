@@ -11,7 +11,7 @@ from raw_export_extents import decode_extent, read_extent_chunks
 def read_module_inventory(path):
     """Keep page identities and available producer byte proofs for the index join."""
     digest = hashlib.sha256()
-    pending = {}
+    pending, titles = {}, set()
     with path.open('rb') as manifest:
         for line_number, line in enumerate(manifest, 1):
             digest.update(line)
@@ -24,6 +24,12 @@ def read_module_inventory(path):
                     not isinstance(title, str) or not title or record.get('model') != 'Scribunto' or
                     record.get('path') != f'modules/{page}.lua' or page in pending):
                 raise ValueError(f'Invalid or duplicate module identity in manifest row {line_number}')
+            # The native module map cannot route two IDs to one name. Check
+            # literal collisions even without the edition's namespace/case
+            # registry; normalized alias collisions still belong to that map.
+            if title in titles:
+                raise ValueError(f'Duplicate module title at page ID {page}: {title!r}')
+            titles.add(title)
             proof = None
             if 'bytes' in record or 'sha256' in record:
                 size, checksum = record.get('bytes'), record.get('sha256')
