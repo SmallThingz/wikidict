@@ -1158,6 +1158,48 @@ class VerifyWikimediaTest(unittest.TestCase):
                         api.assert_not_called()
                         worker.assert_not_called()
 
+    def test_raw_sample_binds_module_redirects_including_unsampled_routes_and_late_replacement(self):
+        from verify_wikimedia import main
+        offset, blob = sample_dump('hsbwiktionary', b'one')
+        dump, index, redirects = (self.root / name for name in ('dump.xml', 'page-index.tsv', 'module-redirects.tsv'))
+        dump.write_bytes(blob)
+        (self.root/'manifest.jsonl').write_bytes(b'')
+        main_row = f'{offset}\t3\tone\t\t1\t2\tT\tu\twikitext\t0\t1\t0\n'
+        edge_row = f'{offset}\t3\tModul:A\tModul:B\t17\t18\tT\tu\twikitext\t828\t1\t0\n'
+        edge = b'M\tModul:A\tModul:B\n'
+        for event in ('wrong', 'missing', 'unexpected', 'replaced', 'appeared', 'ok', 'no-edges'):
+            with self.subTest(event=event):
+                redirects.unlink(missing_ok=True)
+                has_edges = event not in ('unexpected', 'appeared', 'no-edges')
+                index.write_text(main_row + (edge_row if has_edges else ''))
+                if event not in ('missing', 'appeared', 'no-edges'):
+                    redirects.write_bytes(edge.replace(b'Modul:B', b'Modul:C') if event == 'wrong' else edge)
+                report = self.root/event
+                argv = ['verify_wikimedia','--corpus-only','--samples','1','--no-render','--root',str(self.root),
+                        '--dump',str(dump),'--worker',str(dump),'--report',str(report)]
+                def expand(page, source):
+                    if event in ('replaced', 'appeared'):
+                        tmp = self.root/'new-routes'
+                        tmp.write_bytes(edge)
+                        tmp.replace(redirects)
+                    return source, ''
+                with mock.patch.object(sys,'argv',argv), mock.patch('builtins.print'), \
+                        mock.patch('verify_wikimedia.API') as api, mock.patch('verify_wikimedia.NativeWorker') as worker:
+                    api.return_value.call.side_effect = sample_oracle('hsbwiktionary','one')
+                    worker.return_value.expand.side_effect = expand
+                    if event in ('wrong', 'missing', 'unexpected'):
+                        with self.assertRaisesRegex(ValueError, '(?i)module redirect'):
+                            main()
+                        api.assert_not_called()
+                        worker.assert_not_called()
+                    else:
+                        stable = event in ('ok', 'no-edges')
+                        self.assertEqual(main(), 0 if stable else 1)
+                        result = json.loads((report/'report.json').read_bytes())
+                        self.assertEqual(result['selected_module_redirects'], dict(matched_rows=int(has_edges),
+                            sha256=hashlib.sha256(edge).hexdigest() if has_edges else None))
+                        self.assertEqual(result['changed_inputs'], [] if stable else ['module redirects'])
+
     def test_complete_manx_index_population_depends_on_numeric_namespace_not_its_spelling(self):
         dated = Path(__file__).with_name('testdata')/'gv-regional-proper-nouns/dated-page-index.tsv'
         raw = dated.read_bytes()
