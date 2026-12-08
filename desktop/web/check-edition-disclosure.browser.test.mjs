@@ -5,7 +5,7 @@ import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {gunzipSync,inflateSync,zstdDecompressSync} from 'node:zlib';
 import {chromium} from 'playwright';
-import {openPublicationIndex} from './check-edition-publication.mjs';
+import {editionCoverage, openPublicationIndex} from './check-edition-publication.mjs';
 import {collections, exact, readingLink, readEntry, search} from './library.js';
 import {decode,decodeAlias} from './blob.js';
 import {inspectBatch} from './check-edition-batch.js';
@@ -343,6 +343,47 @@ test('the genuine Urdu definition paints the authored words that a zero-size cop
     },{entry,expected});
     assert.ok(seen[0].definition && seen[0].size>0 && seen[0].paintedExtent);
     assert.deepEqual(seen[1],{definition:true,size:0,paintedExtent:false});
+  }
+});
+
+test('completed viewport renders do not qualify a dictionary with no visible expected body', async t => {
+  const root=fileURLToPath(new URL('../tests/fixtures/',import.meta.url)), name='el-wiktionary-p855-dutch.wikblb';
+  const {source,index}=await openPublicationIndex(root,name,{
+    size:3371,sha256:'919e1c01698ceadf0e74eb930c22c0d997dfb568ed39dc73c89b42707e390736'
+  });
+  const member={source,...index,id:name,name};
+  assert.deepEqual(index.rows.map(row=>row.title),['Wiktionary']);
+  const hit=exact(collections([member]),{title:'Wiktionary',context:name});
+  const entry=await readEntry([member],hit,(owner,row)=>owner.source.read(row.offset,row.length));
+  const page=await readerPage(t);
+  await page.evaluate(async()=>{
+    window.Product=Object.assign({},...await Promise.all([
+      import('/renderer.js'),import('/media.js'),import('/check-edition-text.js'),import('/check-edition-link-name.js')
+    ]));
+  });
+  for(const narrowBodyLost of [false,true]) {
+    if(narrowBodyLost) await page.addStyleTag({content:
+      '@media(max-width:640px){main :not(h1,h1 *){font-size:0!important} main h1{font-size:24px!important}}'
+    });
+    const views=[],categories={};
+    for(const width of [1000,640]) {
+      await page.setViewportSize({width,height:780});
+      const [seen]=await page.evaluate(inspectBatch,{edition:'elwiktionary',entries:[entry]});
+      assert.ifError(seen.error);
+      assert.equal(await page.locator('main h1').innerText(),'Wiktionary');
+      assert.equal(seen.problems.missingHeading,undefined);
+      const blank=narrowBodyLost && width===640;
+      assert.equal(seen.bodyNodes===0,blank);
+      assert.equal(!!seen.problems.emptyVisibleBody,blank);
+      views.push(1);
+      for(const reason of Object.keys(seen.problems)) categories[reason]=(categories[reason]??0)+1;
+    }
+    // The stored record and both actual renders exist in both cases. No
+    // native scan or whole Greek publication is supplied by this control.
+    const result=editionCoverage({selectedStatus:'built',indexed:index.rows.length,decoded:1,views,
+      members:1,completedMembers:1,indexFailures:0,categories},{nativeComparison:'no-reader-row'},[[name,{}]]);
+    assert.equal(result.fullLayoutAtBothWidths,true);
+    assert.equal(!!result.readerReviewPending,narrowBodyLost);
   }
 });
 
