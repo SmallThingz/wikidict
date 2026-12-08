@@ -2245,6 +2245,34 @@ class ContentReviewTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'late'):
                 controller._review_fallbacks(path,len(rows))
 
+    def test_repeated_ordinary_fallback_cannot_stand_in_for_two_pages(self):
+        path = self.top / 'fallback-pages.jsonl.gz'
+        def check(rows):
+            path.write_bytes(gzip.compress(b''.join((json.dumps(row)+'\n').encode() for row in rows)))
+            counts = {}
+            reasons = controller._review_fallbacks(path,len(rows),counts)
+            return counts,reasons
+        row = dict(namespace=0,title='same',reasons=['unclosed_formatting'])
+        self.assertEqual(check([row,dict(row,namespace=100)]),({0:1,100:1},{'unclosed_formatting':2}))
+        with self.assertRaisesRegex(ValueError,'Duplicate fallback page'):
+            check([row,dict(row,reasons=['another_warning'])])
+
+    def test_review_requires_generation_reason_counts_to_match_observed_report(self):
+        data = self.fixture(fallback_reasons=['unclosed_formatting'], gzip_fallback=True)
+        root = Path(data[1][0]['accepted']['root'])
+        def recorded(counts):
+            complete = controller.read_ref(data[1][0]['accepted']['complete'])
+            write_json(root/'complete.json',dict(complete,fallback_reason_counts=counts))
+            # Refresh all the actual completion/review digests; this is a
+            # contradiction in the generation, not a stale hash rejection.
+            name = 'namespace-coverage.json'
+            self.rewrite_report(data,name,json.loads((root/name).read_bytes()))
+            return self.check(data)
+        self.assertIs(recorded({'unclosed_formatting':1}),data[2])
+        for incorrect in ({'missing_template':1},{'unclosed_formatting':True}):
+            with self.subTest(counts=incorrect), self.assertRaisesRegex(ValueError,'Fallback reason counts'):
+                recorded(incorrect)
+
     def test_stream_count_and_oversized_row_refused(self):
         path=self.top/'fallback.jsonl'; path.write_text(json.dumps(dict(namespace=0,title='x',reasons=['warning']))+'\n')
         with self.assertRaises(ValueError):controller._review_fallbacks(path,0)
