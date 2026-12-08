@@ -1679,6 +1679,15 @@ test('reviewed main sources count literal distinct keys and check the stored XML
   assert.throws(()=>mainSourceCoverage(main,padding.toString('base64'),stats),/Invalid main source checkpoint/);
   assert.equal(missed.expectedCompleted,610);
   assert.equal(missed.status,'count-mismatch'); // The three archives are deliberately NOT a whole edition.
+  // Layout counts alone accept another heading containing a repeated direct
+  // key. The edition decision must use distinct main sources, not just log it.
+  const expanded = {members:4,completedMembers:4,indexFailures:0,indexed:77,decoded:77,views:[77,77],
+    byKind:{language:75,alias:2},namespaceCoverageTotals:{expanded_pages:77},
+    expectedNamespaceRecords:{language:75,alias:2},expectedAliasSources:{'0/language':2},
+    decodedAliasSources:{'0/language':2},mainSourceMask:mask};
+  const result = editionCoverage(expanded,{},Array(4).fill(['member']),main);
+  assert.equal(result.fullLayoutAtBothWidths,true);
+  assert.deepEqual(result.namespaceRecordMismatches,[{kind:'language',relation:'exact',expected:77,distinctMainSourceKeys:76}]);
   assert.equal(mainSourceCoverage(main,mask,{...stats,enumerated:false}).status,'incomplete-index');
   assert.equal(mainSourceCoverage(main,mask,{enumerated:true}).status,'source-membership-only');
   const direct = title=>({metadata:{kind:'language'},rows:[{title}]});
