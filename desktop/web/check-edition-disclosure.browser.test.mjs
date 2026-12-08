@@ -4572,3 +4572,48 @@ test('Serbian BookSources keeps its authored name and names a blank special-page
   }
   assert.deepEqual(visits,[dest,dest]);
 });
+
+test('the Greek etymology preference keeps the retained Ancient Greek source link usable', async t=>{
+  const page=await readerPage(t);
+  const dir=new URL('../../compiler/src/encoder/testdata/el-remaining-organization/diafanis/',import.meta.url);
+  const bytes=await readFile(new URL('reader.json',dir)),raw=await readFile(new URL('raw.wikitext',dir));
+  const sha=data=>createHash('sha256').update(data).digest('hex');
+  assert.equal(sha(bytes),'db51c76cfa323165c1c2d9fbbb04ef793803d737a7a67432f0f27572875853b8');
+  const [entry]=JSON.parse(bytes).entries;
+  const capture=JSON.parse(await readFile(new URL('../../compiler/tools/testdata/el-relation-style-conjunction/candidate-source.json',import.meta.url)));
+  const row=capture.pages.find(p=>p.page_id===59754 && p.revision_id===7300972);
+  assert.deepEqual([capture.wiki,capture.date,row.title,row.raw_sha256],
+    ['elwiktionary','20261001',entry.title,'248b1145415d6cc71105400d8eac512dca30222b74709ecf54ec415d4dc4f70c']);
+  const parsed=JSON.parse(row.response).parse;
+  assert.equal(parsed.pageid,row.page_id);
+  const section='Ετυμολογία', target='διαφανής#Αρχαία ελληνικά (grc)';
+  assert.equal(sha(raw),row.raw_sha256);
+  assert.equal(sha(row.response),'a89df12deaf0fee417682674fac9e8c2c033c947fd92cd531663ebca16744735');
+  assert.ok(raw.toString().includes('==={{ετυμολογία}}==='));
+  const source=await page.evaluate(({html,section})=>{
+    const doc=new DOMParser().parseFromString(html,'text/html');
+    const h=doc.getElementById(section).closest('h2,h3,h4');
+    let owner=h.closest('.mw-heading')??h;
+    const links=[];
+    for(let block=owner.nextElementSibling;block&&!block.matches('.mw-heading,h2,h3,h4');block=block.nextElementSibling)
+      for(const a of block.querySelectorAll('a[href]')) links.push([a.textContent,decodeURIComponent(a.getAttribute('href')).replaceAll('_',' ')]);
+    return links;
+  },{html:parsed.text,section});
+  assert.deepEqual(source.filter(([text])=>text===entry.title),[[entry.title,'#Αρχαία ελληνικά (grc)']]);
+  for(const [width,collapse] of [[390,false],[960,true]]) {
+    await page.setViewportSize({width,height:780});
+    await page.evaluate(async({entry,collapse})=>{
+      const {renderEntry}=await import('/renderer.js');
+      window.followed=[];
+      document.querySelector('main').replaceChildren(renderEntry(entry,(...args)=>window.followed.push(args),
+        {collapseEtymology:collapse,collapsePronunciation:!collapse,collapseOtherSections:!collapse}));
+    },{entry,collapse});
+    const origin=page.locator('details[id="'+section+'"]');
+    assert.equal(await origin.evaluate(d=>d.open),!collapse);
+    for(const other of ['Προφορά','Αντώνυμα']) assert.equal(await page.locator('details[id="'+other+'"]').evaluate(d=>d.open),collapse);
+    assert.ok(await page.locator('details[id="Επίθετο"]').evaluate(d=>d.open));
+    if(collapse)await origin.locator('summary').press('Enter');
+    await origin.getByRole('link',{name:entry.title,exact:true}).press('Enter');
+    assert.deepEqual(await page.evaluate(()=>window.followed),[[target]]);
+  }
+});
