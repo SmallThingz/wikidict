@@ -2554,3 +2554,66 @@ test('Serbian America review counts rendered senses even alongside two genuine s
     decoded:1,views:[1,1],categories:{surplusSectionSenses:extra.surplusSectionSenses}},{nativeComparison:'no-reader-row'},[['America']]);
   assert.equal(coverage.readerReviewPending,true);
 });
+
+test('Greek numbered meaning retains each native lemma destination, not just its inflected text', async t => {
+  const name='25d77ab928cd7341e3cc64455f93db51c365aeffb6b6558975b28dfac2010667.wikblb';
+  const root=fileURLToPath(new URL('../../android/app/src/test/resources/el-p866/',import.meta.url));
+  const {source,index}=await openPublicationIndex(root,name,{size:136161,sha256:'0eb5dfd7d1f615bf1ff542402d913eb9a463616e999718fae64a24deda3433d9'});
+  const member={source,...index,id:name,name}, title='λέξη', section='Ουσιαστικό';
+  const hit=exact(collections([member]),{title,context:name});
+  const entry=await readEntry([member],hit,(owner,row)=>owner.source.read(row.offset,row.length));
+  const bytes=await readFile(new URL('../tests/fixtures/el-wiktionary-p866-greek.qz',import.meta.url));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),'ce2a5a82f4daff5269b48640d9b5d562b9330c25f9bdc7e1182eaaecb7cc9939');
+  const raw=inflateSync(bytes.subarray(4)); assert.equal(raw.length,bytes.readUInt32BE(0));
+  const ref=JSON.parse(raw);
+  assert.deepEqual([ref.schema,ref.operation,ref.query,ref.language,ref.record_count,ref.entries.length],
+    ['dict.results.v1','lookup',title,'Ελληνικά',3,1]);
+  const meaning=e=>e.sections.find(s=>s.anchor===section).blocks.find(b=>b.kind==='definition');
+  const edges=b=>b.spans.filter(s=>s.kind==='link').map(s=>[s.text,s.target]);
+  const expected=edges(meaning(ref.entries[0]));
+  assert.equal(expected.length,7); assert.deepEqual(expected[0],['γλώσσας','γλώσσα']);
+  assert.deepEqual(edges(meaning(entry)),expected);
+
+  const page=await readerPage(t);
+  await page.evaluate(async()=>{window.Product=Object.assign({},...await Promise.all([
+    import('/renderer.js'),import('/media.js'),import('/check-edition-text.js'),import('/check-edition-link-name.js')]));});
+  for (const width of [1000,390]) {
+    await page.setViewportSize({width,height:780});
+    const [seen]=await page.evaluate(inspectBatch,{edition:'elwiktionary',entries:[entry]});
+    assert.ifError(seen.error); assert.equal(seen.problems.sectionLinkMismatches,undefined);
+    const body=page.locator('#'+section+' > .compiled-sense-list > li > .definition > .body').first();
+    const links=body.getByRole('link'); assert.equal(await links.count(),expected.length);
+    await links.first().focus();
+    for (const [i,[label,target]] of expected.entries()) {
+      const link=links.nth(i);
+      if (i) await page.keyboard.press('Tab');
+      assert.ok(await link.evaluate(el=>document.activeElement===el));
+      assert.equal(await link.innerText(),label);
+      assert.equal(decodeURIComponent((await link.getAttribute('href')).slice(1)),target);
+      await page.keyboard.press('Enter');
+    }
+    assert.deepEqual(await page.evaluate(()=>window.auditActions),expected.map(([,target])=>[target]));
+  }
+  // Keep every drawn glyph, section and number while independently breaking
+  // either the displayed URL or the presence of the first anchor.
+  for (const mode of ['inflection','unwrap','encoding']) {
+    const problems=await page.evaluate(({entry,section,mode})=>{
+      const main=document.querySelector('main');
+      const a=document.getElementById(section).querySelector('.compiled-sense-list .definition .body a');
+      const href=a.getAttribute('href'),parent=a.parentNode,children=[...a.childNodes],after=a.nextSibling;
+      if (mode==='unwrap') a.replaceWith(...children);
+      else a.setAttribute('href',mode==='encoding'?'#%':'#'+encodeURIComponent(a.innerText));
+      try {return Product.entryTextProblems(entry,main.innerText,1,[],main);}
+      finally {
+        if (mode==='unwrap') {a.append(...children);parent.insertBefore(a,after);}
+        else a.setAttribute('href',href);
+      }
+    },{entry,section,mode});
+    assert.equal(problems.missingSectionSenses,undefined);
+    assert.equal(problems.sectionLinkMismatches,1,mode);
+    assert.equal(problems.sectionLinkExamples[0].section,section);
+    assert.equal(problems.sectionLinkExamples[0].expectedTarget,'γλώσσα');
+    assert.equal(editionCoverage({selectedStatus:'built',members:1,completedMembers:1,indexFailures:0,indexed:1,
+      decoded:1,views:[1,1],categories:{sectionLinkMismatches:1}},{nativeComparison:'no-reader-row'},[[title]]).readerReviewPending,true);
+  }
+});
