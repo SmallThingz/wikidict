@@ -171,3 +171,28 @@ test('reading links offer distinct same-edition language owners independently of
     assert.equal(await lookup('za', 'missing'), null);
   }
 });
+
+test('fragment lookup falls back to the first nested owner without displacing an existing section owner', async () => {
+  const members = ['local','body','section','last'].map(language =>
+    member(language,[{title:'shared'}],{language}));
+  const views = collections(members), args = {context:'local',title:'shared'};
+  const reads = [];
+  const entries = {
+    local:{sections:[]},
+    body:{sections:[],references:[{blocks:[{anchor:'both'}, {anchor:'body_only'},
+      {kind:'heading', inline_destinations:[{id:'inline_only'}]}]}]},
+    section:{sections:[{anchor:'both'}]},
+    last:{sections:[{blocks:[{anchor:'body_only'}]}]}
+  };
+  const follow = fragment => readingLink(views,{...args,fragment},hit => {
+    reads.push(hit.dictionary); return entries[hit.dictionary];
+  });
+  assert.equal((await follow('body only')).dictionary,'body');
+  assert.deepEqual(reads.splice(0),['local','body','section','last']);
+  assert.equal((await follow('both')).dictionary,'section');
+  assert.deepEqual(reads.splice(0),['local','body','section']);
+  assert.equal((await follow('inline_only')).dictionary,'body');
+  // The DOM reader's space-to-underscore fallback applies to element IDs,
+  // not a virtual destination inside a heading text run.
+  assert.equal((await follow('inline only')).dictionary,'local');
+});
