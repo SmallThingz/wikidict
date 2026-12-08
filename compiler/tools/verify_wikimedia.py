@@ -29,6 +29,7 @@ import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 
+from template_source_audit import TemplateInputs
 from page_index_audit import check_raw_extent, mark_page_id, page_fields
 from raw_export_extents import EXPORT, ExtentOwners, decode_extent, read_extent_chunks
 
@@ -77,7 +78,7 @@ def _stamp(st):
     return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
-def _changed_inputs(paths, before):
+def _changed_inputs(paths, before, templates):
     changed = []
     for name, path in paths.items():
         try:
@@ -86,6 +87,8 @@ def _changed_inputs(paths, before):
         except OSError:
             pass  # A missing or now-inaccessible input cannot attest this comparison.
         changed.append(name)
+    if templates.changed():
+        changed.append('template source')
     return changed
 
 
@@ -161,7 +164,7 @@ def verify_module_extent(stream, page_id, offset, length, decode, proof):
         raise ValueError(f'Module source differs from producer manifest at page ID {page_id}')
 
 
-def select_pages(index, count, seed, titles, *, digest=None, pending_modules=None, dump_size=None, module_stream=None, extent_owners=None):
+def select_pages(index, count, seed, titles, *, digest=None, pending_modules=None, dump_size=None, module_stream=None, extent_owners=None, templates=None):
     """Uniform reservoir over nonredirect main-namespace wikitext with source."""
     rng = random.Random(seed)
     selected, targets, revisions = [], {}, {}
@@ -185,7 +188,9 @@ def select_pages(index, count, seed, titles, *, digest=None, pending_modules=Non
             fields = line.rstrip(b'\n').split(b'\t')
             offset, length, page_id, revision, namespace = page_fields(fields, ordinal, dump_size)
             mark_page_id(seen_ids, page_id >> 10, page_id)
-            if module_stream is not None and len(fields) == 14:
+            via_template = templates is not None and templates.check(
+                ordinal, fields, page_id, revision, namespace, offset, length, module_stream)
+            if module_stream is not None and len(fields) == 14 and not via_template:
                 check_raw_extent(module_stream, offset, length, fields, ordinal, page_id)
             if extent_owners is not None:
                 extent_owners.add(page_id, revision, offset, length, has_source=fields[10] == b'1',
@@ -640,12 +645,14 @@ def run(args):
     modules, manifest_digest = read_module_inventory(paths['manifest'])
     module_count = len(modules)
     proved_modules = sum(proof is not None for _, _, proof in modules.values())
-    with args.dump.open('rb') as module_stream:
+    template_inputs = TemplateInputs(args.root)
+    with args.dump.open('rb') as module_stream, template_inputs.open() as templates:
         if _stamp(os.fstat(module_stream.fileno())) != before['dump']:
             raise ValueError('Input changed before module comparison: dump')
         random_pages, targets, revisions, population = select_pages(
             paths['index'], args.samples, args.seed, titles, digest=digest, pending_modules=modules,
-            dump_size=before['dump'][2], module_stream=module_stream, extent_owners=extent_owners)
+            dump_size=before['dump'][2], module_stream=module_stream, extent_owners=extent_owners, templates=templates)
+        template_receipt = templates.finish(before['index'][2], digest.digest()) if templates is not None else None
         if extent_owners is not None:
             module_stream.seek(0)
             extent_receipt = extent_owners.compare_export(module_stream, database)
@@ -679,6 +686,7 @@ def run(args):
     language = args.uselang if args.corpus_only else args.uselang or 'en'
     now = int(time.time())
     provenance = dict(methodology_version=9,
+                      **({'selected_template_source':template_receipt} if template_receipt is not None else {}),
                       **({'raw_xml_extent_owners':extent_receipt} if current_export else {}), index_page_ids_checked="unique and nonzero across all namespaces",
                       index_extents_checked='all raw rows against dump size', dump_database=database, started_at=utc(), endpoint=args.endpoint, seed=args.seed, population=population,
                       corpus_only=args.corpus_only, requested_titles=titles, api_language=language,
@@ -696,7 +704,7 @@ def run(args):
                               'Live templates, modules, site configuration, extension versions and external data are not pinned.',
                               'Rendered comparison uses Wikimedia, not the shipped blob reader.',
                               'Current dependency revisions are checked after expansion; edits during the run remain possible.'])
-    changed = _changed_inputs(paths, before)
+    changed = _changed_inputs(paths, before, template_inputs)
     if changed:
         raise ValueError('Inputs changed before comparison: ' + ', '.join(changed))
     api = API(args.endpoint, args.cache or args.report / 'api-cache', args.interval, args.api_timeout, args.user_agent, language)
@@ -736,7 +744,7 @@ def run(args):
     counts = collections.Counter(r['status'] for r in results)
     passed = sum(counts[k] for k in ('exact_match', 'render_equivalent'))
     complete = cases and passed == len(cases) and not provenance['missing_targets'] and not ineligible and not dependency_error
-    changed = _changed_inputs(paths, before)
+    changed = _changed_inputs(paths, before, template_inputs)
     state = 'passed_sample' if complete and not changed else 'not_verified'
     summary = dict(**provenance, finished_at=utc(), state=state, counts=counts, changed_inputs=changed, dependency_error=dependency_error, results=results)
     write_json(args.report / 'report.json', summary)
