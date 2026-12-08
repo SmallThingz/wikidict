@@ -12,7 +12,7 @@ import {promisify} from 'node:util';
 import {dictionaryBlob, presentation} from './alias-fixtures.mjs';
 import {RawSource, buildIndex, decode, decodeAlias} from './blob.js';
 import {collections, exact, publicationGroup, readEntry, search} from './library.js';
-import {recordLanguageMember, openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDefinitionRuns, recordRedirectEdge, extendXmlMainTargets, editionCoverage} from './check-edition-publication.mjs';
+import {recordLanguageMember, openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDefinitionRuns, recordRedirectEdge, extendXmlMainTargets, editionCoverage, validViewportCounts} from './check-edition-publication.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const edition = 'testwiktionary';
@@ -507,6 +507,23 @@ test('native counts need a completed scan of the selected bytes even when two ge
   await assert.rejects(scan(complete, {summarySha:other}), /summary changed/);
   await assert.rejects(scan(complete, {count:'3'}), /count differs/);
   await assert.rejects(scan({...complete, records:-1}), /Invalid native destination count/);
+});
+
+test('missing, duplicated or malformed viewport evidence cannot qualify an entire edition',()=>{
+  const base={selectedStatus:'built',members:1,completedMembers:1,indexFailures:0,indexed:4,decoded:4,views:[4,4],
+    layout:[{width:1000},{width:640}]};
+  const full=change=>editionCoverage({...base,...change},{},[['rhymes.wikblb']]).fullLayoutAtBothWidths;
+  assert.equal(full({}),true);
+  assert.equal(validViewportCounts({...base,views:[4,1]},true),true); // valid partial cursor
+  assert.equal(validViewportCounts({...base,layout:undefined},true),false);
+  assert.equal(validViewportCounts({...base,views:[4,5]},true),false);
+  // A missing viewport is not a successful zero-work viewport, even at the
+  // last checkpoint. Sparse JS arrays also skip their holes under every().
+  for(const views of [[],[4],[4,4,4],Array(2),[4,3],null,['4',4]])
+    assert.equal(full({views}),false);
+  for(const layout of [[],[{width:1000}],[{width:1000},{width:1000}],[{width:640},{width:1000}]])
+    assert.equal(full({layout}),false);
+  assert.equal(full({decoded:0.5,indexed:0.5,views:[0.5,0.5]}),false);
 });
 
 test('only a complete Web index can compare stored rows with distinct native destinations', () => {

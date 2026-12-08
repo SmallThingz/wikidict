@@ -1029,10 +1029,23 @@ export function countAliasSource(counts, namespace, kind, amount = 1) {
   counts[key] = (counts[key] ?? 0) + amount;
 }
 
+export const editionViewportWidths = Object.freeze([1000, 640]);
+
+export function validViewportCounts(stat, persisted=false) {
+  const {indexed,decoded,views,layout}=stat;
+  if (!Number.isSafeInteger(indexed) || !Number.isSafeInteger(decoded) || decoded < 0 || decoded > indexed ||
+      !Array.isArray(views) || views.length !== editionViewportWidths.length) return false;
+  if ((persisted || layout !== undefined) && (!Array.isArray(layout) || layout.length !== views.length)) return false;
+  // Iterate the declared widths, not the supplied array: every([]) and holes
+  // otherwise silently turn absent evidence into a completed layout pass.
+  return editionViewportWidths.every((width,i)=>Number.isSafeInteger(views[i]) && views[i] >= 0 && views[i] <= decoded &&
+    (layout === undefined || layout[i]?.width === width));
+}
+
 export function editionCoverage(stat, scan, members, mainSources) {
   assert.equal(members.length, stat.members, 'Coverage inventory size differs');
   const enumerated = stat.members === stat.completedMembers && stat.indexFailures === 0;
-  const fullLayoutAtBothWidths = enumerated && stat.indexed > 0 && stat.decoded === stat.indexed &&
+  const fullLayoutAtBothWidths = enumerated && members.length > 0 && validViewportCounts(stat) && stat.indexed > 0 && stat.decoded === stat.indexed &&
     stat.views.every(count => count === stat.indexed);
   const coverage = {...scan, enumerated, fullLayoutAtBothWidths,
     emptyCatalog: stat.selectedStatus === 'empty' && stat.members === 0};
