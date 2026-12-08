@@ -243,22 +243,33 @@ function checkSenseLinks(section, links, body, problems) {
 function drawnBodyText(body, firstOnly = false, hardBreaks = false) {
   const walk = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT | (hardBreaks ? NodeFilter.SHOW_ELEMENT : 0));
   const range = body.ownerDocument.createRange();
-  let drawn = '', node;
+  let drawn = '', node, lastInk, pendingSpace = false;
   while ((node = walk.nextNode())) {
     if (node.nodeType === Node.ELEMENT_NODE) {
       if (node.tagName === 'BR' && node.getClientRects().length && textCanPaint(node)) drawn += '\n';
       continue;
     }
     const parent = node.parentElement;
-    if (!textCanPaint(parent)) continue;
+    if (!node.data || !textCanPaint(parent)) continue;
+    if (hardBreaks && !node.data.trim()) { drawn += node.data; continue; }
     range.selectNodeContents(node);
-    // A collapsed or soft-wrapped whitespace node can have no range rect.
-    // Keep its logical separator, never a hard break or a missing word.
-    const separator = hardBreaks && !node.data.trim();
-    if (separator || [...range.getClientRects()].some(r => r.width && r.height)) {
-      drawn += node.data;
-      if (firstOnly && node.data.trim()) break;
+    let first, last;
+    for (const rect of range.getClientRects()) if (rect.width && rect.height) { first ??= rect; last = rect; }
+    if (!first) {
+      // CSS can discard the entire space between links at a line wrap.
+      // It separates words only if painted runs actually resume on another line.
+      if (lastInk && /^[ \t\r\n\f]+$/u.test(node.data)) pendingSpace = true;
+      continue;
     }
+    if (pendingSpace) {
+      const vertical = getComputedStyle(parent).writingMode !== 'horizontal-tb';
+      if (vertical ? lastInk.right <= first.left || first.right <= lastInk.left
+                   : lastInk.bottom <= first.top || first.bottom <= lastInk.top) drawn += ' ';
+      pendingSpace = false;
+    }
+    drawn += node.data;
+    if (firstOnly && node.data.trim()) break;
+    lastInk = last;
   }
   return drawn;
 }
