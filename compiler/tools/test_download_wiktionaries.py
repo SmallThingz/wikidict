@@ -587,6 +587,36 @@ class SavedDiscoveryTests(unittest.TestCase):
                         d.main()
             self.assertEqual(d.select_manifest_files(dict(original, files=rows[::-1])), rows[::-1])
 
+    def test_saved_edition_hash_cannot_join_two_dates_into_one_snapshot(self):
+        # Actual dumpstatus rows, not another download. A companion relabeled
+        # for a second date is an explicit negative, not a September artifact.
+        wiki,date='gvwiktionary','20261001'
+        folder=Path(__file__).with_name('testdata')
+        def load(wiki,fixture):
+            jobs=json.loads(gzip.decompress((folder/fixture/'dumpstatus.json.gz').read_bytes()))['jobs']
+            return d.files_from_status(wiki,date,d.JOBS,jobs)
+        rows=load(wiki,'gv-current-figure')
+        other=load('igwiktionary','ig-selected-figure-png')
+        self.assertEqual(d.source_inventory_sha256(rows),'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0')
+        companion,=(item for item in rows if item['name'].endswith('-page.sql.gz'))
+        def redated(item):
+            return dict(item,date='20260901',name=item['name'].replace(date,'20260901'),
+                        url=item['url'].replace(date,'20260901'))
+        for crossed in ([redated(companion) if item is companion else item for item in rows],
+                        [*rows,*map(redated,rows)]):
+            hashes={wiki:d.source_inventory_sha256(crossed),'igwiktionary':d.source_inventory_sha256(other)}
+            saved=dict(files=[*crossed,*other],requested_editions=list(hashes),source_inventory_sha256=hashes)
+            for wanted in (None,[wiki]):
+                with self.assertRaisesRegex(ValueError,'Mixed snapshot dates for gvwiktionary'):
+                    d.select_manifest_files(saved,wanted)
+            self.assertEqual(d.select_manifest_files(saved,['igwiktionary']),other)
+            # File-only historical input remains a list of generations, not a
+            # claim that the two dates are a single discovered edition snapshot.
+            self.assertEqual(d.select_manifest_files(dict(files=crossed)),crossed)
+        separate=[*rows,*map(redated,other)]
+        self.assertEqual(d.select_manifest_files(dict(files=separate,source_inventory_sha256={
+            wiki:d.source_inventory_sha256(rows),'igwiktionary':d.source_inventory_sha256(separate[len(rows):])})),separate)
+
     def test_one_damaged_edition_allows_an_independent_verified_subset(self):
         with tempfile.TemporaryDirectory() as tmp:
             ig = self.plan(Path(tmp) / 'ig')
