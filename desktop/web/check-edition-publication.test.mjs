@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {openAsBlob} from 'node:fs';
+import {inflateSync} from 'node:zlib';
 import {execFile} from 'node:child_process';
 import {mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -8,6 +10,8 @@ import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {dictionaryBlob, presentation} from './alias-fixtures.mjs';
+import {RawSource, buildIndex} from './blob.js';
+import {collections, exact, readEntry, search} from './library.js';
 import {openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -551,6 +555,46 @@ test('Web edition index opens the retained Pol member selected by its catalogue 
   const lookup = JSON.parse(expected);
   assert.equal(index.metadata.language, lookup.language);
   assert.deepEqual(index.rows.map(row => row.title), [lookup.query]);
+});
+
+test('three Chinese Writer members keep their native owners through collection search and reading', async () => {
+  const data = new URL('../../android/app/src/test/resources/', import.meta.url);
+  const members = [];
+  const cases = [
+    ['zh-tabiji-typed-ruby.wikblb', '5a674511ec65701532d90c002e9285d76dcbe806c050a488c463b79a24bfcce4', '日語', 'たびぢ'],
+    ['zh-geoyigsimjo-c06.wikblb', 'd52e17c8ce2d72029d3eedd6f77ac0d09f665f4906bcd8a2405ecdb6d85f5291', '朝鮮語', '거익심조'],
+    ['zh-cheng-khi-minimum229.wikblb', '8ace2c6c99c42a29e1fd49e78616873a9f107c58bd3782a58c2adea42dcea8e6', '泉漳話', 'chèng-khì']
+  ];
+  for (const [id, digest, heading] of cases) {
+    const blob = await openAsBlob(new URL(id, data));
+    assert.equal(sha(Buffer.from(await blob.arrayBuffer())), digest);
+    const source = new RawSource(blob);
+    members.push({id, source, name:'zhwiktionary-20261001-' + sha(heading) + '.wikblb', ...await buildIndex(source)});
+  }
+  // Swapping two names preserves the entire catalogue and its record count.
+  const [first, second, third] = members;
+  assert.throws(() => collections([{...first, name:second.name}, {...second, name:first.name}, third]), /compiled header/);
+  const views = collections(members);
+  const packed = await readFile(new URL('../tests/fixtures/zh-geoyigsimjo-reader.qz', import.meta.url));
+  const exported = inflateSync(packed.subarray(4), {maxOutputLength:11926});
+  assert.equal(exported.length, packed.readUInt32BE());
+  assert.equal(sha(exported), '3632474a63b5c0969e3f8ea2535d68c73666a06f9aa7b9f03927790d8f64f577');
+  const [native] = JSON.parse(exported).entries;
+  assert.equal(native.title, '거익심조');
+  for (const [id, , heading, title] of cases) {
+    const hit = exact(views, {context:id, title});
+    assert.deepEqual(search(views, title), [hit]);
+    assert.deepEqual([hit.dictionary, hit.context, hit.title, hit.language], [id, id, title, heading]);
+    const entry = await readEntry(members, hit, (owner, row) => owner.source.read(row.offset, row.length));
+    assert.deepEqual([entry.title, entry.language, entry.navigation_context], [title, heading, id]);
+    if (title === native.title) {
+      assert.deepEqual([entry.kind, entry.language_code, entry.language], [native.kind, native.language_code, native.language]);
+      assert.deepEqual(entry.sections.map(s => s.title), native.sections.map(s => s.title));
+      const child = record => record.sections[1].blocks[0].spans[6].inline_box_group.spans[0];
+      const action = span => [span.kind, span.text, span.target, span.language, span.tooltip];
+      assert.deepEqual(action(child(entry)), action(child(native)));
+    }
+  }
 });
 
 test('Web edition index refuses an authenticated member with a different compiled owner', async t => {

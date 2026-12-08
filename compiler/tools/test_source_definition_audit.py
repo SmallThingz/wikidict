@@ -166,6 +166,37 @@ class SourceDefinitionTests(unittest.TestCase):
                '# local-heading\txh\tReviewed only\n').encode()
         self.assertEqual(localized_language_codes(raw), {'ዞሳኛ': 'xh', 'ኮሪያኛ': 'ko', 'Xhosa': 'xh'})
 
+    def test_definition_audit_uses_the_same_literal_catalogue_and_lines_as_the_compiler(self):
+        owner = 'Pol\u2028Other'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dump = root/'wiki-date-pages-meta-current.xml.bz2'
+            xml = ET.fromstring('<mediawiki><page><title>word</title><ns>0</ns><id>1</id>'
+                                '<revision><id>2</id><text/></revision></page></mediawiki>')
+            xml.find('.//text').text = (
+                '==Pol==\n# Wrong owner\n==' + owner + '==\n# Actual sense\n'
+                'paragraph\u0085# Not a numbered line\n# Last sense')
+            raw = bz2.compress(ET.tostring(xml))
+            dump.write_bytes(raw)
+            member = ['wiki', 'date', dump.name, len(raw), hashlib.sha1(raw).hexdigest()]
+            (root/'complete.json').write_text(json.dumps(dict(edition='wiki', date='date', build_inputs=dict(files=[member]))))
+            catalog = root/'languages.tsv'
+            catalog.write_bytes(('heading\n' + owner + '\n').encode())
+            with closing(SourceDefinitions('', root, [dump])) as audit:
+                rows = audit.db.execute('SELECT owner,line,text FROM sense ORDER BY line').fetchall()
+                self.assertEqual(rows, [(owner, 4, 'Actual sense'), (owner, 6, 'Last sense')])
+                blocks = [dict(kind='definition', list_path='#', spans=[dict(kind='text', text=text)])
+                          for text in ('Actual sense', 'Last sense')]
+                entry = dict(kind='language', title='word', sections=[dict(blocks=blocks)])
+                audit.observe(dict(entry, language='Pol'))
+                self.assertEqual(audit.report()['matched'], 0)
+                audit.observe(dict(entry, language=owner))
+                self.assertEqual(audit.report()['matched'], 2)
+            for malformed in (b'heading\r\nPol\n', b'heading\nPol\nPol\n', b'heading\n\xff\n'):
+                catalog.write_bytes(malformed)
+                with self.subTest(malformed=malformed), self.assertRaises(ValueError):
+                    SourceDefinitions('', root, [dump])
+
     def test_source_index_keeps_order_and_origin_across_insert_batches(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -388,6 +419,18 @@ class SourceDefinitionTests(unittest.TestCase):
             (root / 'languages.tsv').write_text('heading\nFrench\n')
             with self.assertRaisesRegex(ValueError, 'exactly once'):
                 SourceDefinitions('', root, [dump, dump])
+
+            # The caller supplies the matching part once. A contradictory
+            # descriptor must not be discarded while indexing this generation.
+            for extra in (member, [*member[:4], '0' * 40], ['other', *member[1:]],
+                          [member[0], 'another-date', *member[2:]]):
+                with self.subTest(extra=extra):
+                    manifest['build_inputs']['files'] = [extra, member]
+                    (root/'complete.json').write_text(json.dumps(manifest))
+                    with self.assertRaisesRegex(ValueError, 'XML dump member'):
+                        SourceDefinitions('', root, [dump])
+            manifest['build_inputs']['files'] = [member]
+            (root/'complete.json').write_text(json.dumps(manifest))
 
             def block(kind, display, span_kind='text', **fields):
                 return dict(kind=kind, list_path='#', spans=[dict(kind=span_kind, text=display, **fields)])
