@@ -115,6 +115,22 @@ test('image alt and tooltip retain their names and sizing without a URL override
     assert.equal(image.attributes.title, description.tooltip);
   }
 });
+test('word-linked images use the destination only when authored names are blank', () => {
+  for (const [image, tooltip, expected] of [
+    [{alt:'  '}, undefined, 'Entry#sense'], [{alt:' Solar symbol '}, undefined, undefined],
+    [{tooltip:' Source image title '},undefined,undefined], [{},' Link tooltip ',undefined]
+  ]) {
+    const span = {kind:'link',text:'',target:'Entry',target_fragment:'sense',image:{file:'Sun.svg',...image},tooltip};
+    const anchor = descendants(render(span)).find(el => el.tagName === 'A');
+    assert.equal(anchor.attributes['aria-label'],expected);
+    assert.equal(anchor.href,'#Entry#sense');
+    assert.equal(anchor.title,tooltip);
+    const img = descendants(anchor).find(el => el.tagName === 'IMG');
+    assert.equal(img.attributes.alt,image.alt);
+    assert.equal(img.attributes.title,image.tooltip);
+  }
+});
+
 for (const groupKind of ['inline_action_group', 'inline_box_group']) {
   test(`${groupKind} keeps existing blank and visible naming behavior`, () => {
     for (const text of ['\u00a0', 'group label']) {

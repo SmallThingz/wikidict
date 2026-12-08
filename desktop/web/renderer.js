@@ -539,8 +539,9 @@ export function spans(values = [], onLink = () => {}, preserve = false, explanat
       } else {
         link.href = '#' + (span.target ? encodeURIComponent(span.target) + '#' : '') + encodeURIComponent(span.target_fragment);
       }
-      // Some table and thumbnail links contain only a space. Keep its layout and name the action.
-      if (!span.image && !span.ruby && !span.clipped_absolute && !el.textContent.trim() && !span.tooltip?.trim()) {
+      // A symbol can be an image-only word link. Keep its destination identifiable even with images off.
+      if (!span.image?.alt?.trim() && !span.image?.tooltip?.trim() && !span.ruby && !span.clipped_absolute &&
+          !el.textContent.trim() && !span.tooltip?.trim()) {
         link.setAttribute('aria-label', span.explanation?.trim() || (span.target_fragment ? `${span.target}#${span.target_fragment}` : span.target));
       }
       link.addEventListener('click', event => { event.preventDefault(); if(withinSummary)event.stopPropagation(); if(span.target_fragment==null)onLink(span.target);else onLink(span.target,span.target_fragment); }); link.append(el); el = link;
