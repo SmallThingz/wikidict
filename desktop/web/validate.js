@@ -210,6 +210,7 @@ const containerRGB=value=>{if(typeof value!=='string'||!/^#[0-9a-f]{6}$/.test(va
 const containerColor=value=>containerUnion(value,{transparent:emptyContainerTag,rgb:containerRGB,light_dark:v=>{containerObject(v,['light','dark'],['light','dark']);containerRGB(v.light);containerRGB(v.dark);}});
 const containerEnum=(value,values)=>{if(!values.includes(value))containerError();};
 export function validateCellMetrics(style){
+  if(style.opacity!=null&&(!Number.isFinite(style.opacity)||style.opacity<0||style.opacity>1))throw Error('Invalid cell opacity');
   if(style.width!=null)containerLength(style.width,['px','em','percent']);
   if(style.min_width!=null)containerLength(style.min_width);
   if(style.vertical_align!=null)containerEnum(style.vertical_align,['top','middle']);

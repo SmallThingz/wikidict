@@ -534,7 +534,7 @@ export function decode(bytes, metadata) {
   };
   const typedStyle=table=>{
     if(!presence())return null;
-    const flags=byte(),extension=table&&inlineTableStyles?byte():0;require((extension&~(tableMinimumWidthEnabled?0x47:7))===0&&(flags!==0||extension!==0)&&(flags&~(table?(rich?255:aligned?31:15):containerFonts?239:7))===0);
+    const flags=byte(),extension=table&&inlineTableStyles?byte():0;require((extension&~(tableMinimumWidthEnabled?0x47:7))===0&&(flags!==0||extension!==0)&&(flags&~(table?(rich?255:aligned?31:15):containerFonts?255:7))===0);
     const style={};
     if(table){
       if(flags&1){style.background=string();require(/^#[0-9a-f]{6}$/.test(style.background));}
@@ -564,6 +564,7 @@ export function decode(bytes, metadata) {
         const height={[kind]:kind==='normal'?{}:kind==='multiplier'?f32():{value:f32(),font_scale_basis:tag(['invalid','normal_body','css_px'])}};
         style.line_height={...(strut?{strut}:{}),height};
       }
+      if(flags&16)style.opacity=f32();
       validateCellMetrics(style);
     }
     return style;

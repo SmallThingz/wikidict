@@ -1085,8 +1085,9 @@ function applyTableStyle(el,value){
 }
 function applyCellStyle(el,value){
   const s=styleObject(value);if(!s)return;
-  for(const key of Object.keys(s))if(!['border','padding','text_align','width','min_width','vertical_align','line_height','background_alternates'].includes(key))throw Error('Invalid cell style field');
+  for(const key of Object.keys(s))if(!['border','padding','text_align','width','min_width','vertical_align','line_height','opacity','background_alternates'].includes(key))throw Error('Invalid cell style field');
   validateCellMetrics(s);
+  if(s.opacity!=null)el.style.opacity=String(s.opacity);
   if(s.border!=null)applyStyleBorder(el,s.border);
   if(s.padding!=null)styleEdges(el,'padding',s.padding);
   if(s.text_align!=null){if(!['left','center','right'].includes(s.text_align))throw Error('Invalid cell text alignment');el.style.textAlign=s.text_align;}

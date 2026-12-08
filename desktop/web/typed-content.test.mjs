@@ -165,6 +165,16 @@ test('M preserves owner font and cell strut metrics without shifting nested cont
  assert.equal(result.sections[0].blocks[1].container.style.owner_font_scale,Math.fround(.9));
  for(let end=0;end<bytes.length;end++)assert.throws(()=>decode(bytes.subarray(0,end),{}));
 });
+test('cell opacity is a bounded scalar after line height in M and later',()=>{
+ function read(version, value) {
+  const style=cat([1,0x18,0,1],f(1.25),f(value));
+  const cell=cat([0,1,0,1,0,0],u(0),[0,0],style);
+  return decode(wire(version,[block(version,{table:table(version,{cells:[cell]})})]),{}).sections[0].blocks[0].table.rows[0].cells[0].style;
+ }
+ for(const value of [0,.2,1])assert.deepEqual(read('M',value),{line_height:{height:{multiplier:1.25}},opacity:Math.fround(value)});
+ for(const value of [-.01,1.01,NaN,Infinity])assert.throws(()=>read('M',value),/Invalid cell opacity/);
+ assert.throws(()=>read('L',.2));
+});
 test('M admits authored flow margins while L still rejects them and unknown policies fail closed',()=>{
  const margin=cat(length(1),length(0),length(1),length(0));
  const m=wire('M',[block('M',{container:cat(u(1),margin,u(0))})]);
