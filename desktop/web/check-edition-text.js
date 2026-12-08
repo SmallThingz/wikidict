@@ -398,6 +398,45 @@ function checkSenseDetails(entry, main, problems) {
   }
 }
 
+// A translation column can have dozens of ordinary lookup links separated
+// by authored breaks in one TD. Compare them per bullet, not as one cell-wide
+// inventory: moving a link across a break need not change their overall order.
+function bulletLinkMismatch(cell, element) {
+  const spans = cell.spans;
+  if (cell.header || cell.blocks || cell.nested_table || spans?.[0]?.text !== '• ' ||
+      !spans.some(s => s.kind === 'line_break')) return;
+  const lines = [[]];
+  let first = true;
+  for (const s of spans) {
+    if (s.role && s.role !== 'normal' || Object.keys(s).some(k => !literalFields.has(k) &&
+        !(k === 'classes' && s.kind === 'text' && s[k] === 'mw-selflink selflink') &&
+        s[k] != null && s[k] !== false && s[k] !== '')) return;
+    if (first && (s.kind !== 'text' || s.text !== '• ')) return;
+    if (s.kind === 'line_break') {
+      if (s.text !== '\n' || s.trail) return;
+      lines.push([]); first = true; continue;
+    }
+    first = false;
+    if (s.kind === 'link') {
+      if (!s.target || /[:#]/u.test(s.target) || !s.text || s.trail) return;
+      lines.at(-1).push(s);
+    } else if (s.kind !== 'text') return;
+  }
+  if (first || !lines.some(line => line.length)) return;
+  let row = 0, n = 0;
+  for (const el of element.querySelectorAll('br,a')) {
+    if (el.tagName === 'BR') {
+      if (!textCanPaint(el) || row+1 >= lines.length || n !== lines[row].length) return row+1;
+      ++row; n = 0; continue;
+    }
+    const s = lines[row][n++];
+    if (!s || el.getAttribute('href') !== '#'+encodeURIComponent(s.target) ||
+        !textCanPaint(el) || el.tabIndex < 0 || el.closest('[inert],[aria-hidden="true" i]') ||
+        normalizeVisibleText(drawnBodyText(el)) !== normalizeVisibleText(s.text)) return row+1;
+  }
+  if (row+1 !== lines.length || n !== lines[row].length) return row+1;
+}
+
 // In an anchored section with just one ordinary table, its owner and cell
 // positions are unambiguous. Text elsewhere (even in an identically titled
 // section) cannot witness a grid. HTMLTableElement.rows excludes nested rows.
@@ -424,6 +463,8 @@ function checkTableGrids(entry, main, problems) {
         if (label && normalizeVisibleText(a.textContent) !== normalizeVisibleText(label)) {
           at = {row:i+1,cell:j+1,reason:'cell-text'}; break;
         }
+        const line = !value.disclosure && !value.caption_disclosure && bulletLinkMismatch(e,a);
+        if (line) { at = {row:i+1,cell:j+1,reason:'bullet-line-links',line}; break; }
         const href = soleCellHref(e);
         if (href !== null) {
           const links = a.querySelectorAll('a[href]');

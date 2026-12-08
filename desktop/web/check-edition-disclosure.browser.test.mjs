@@ -3967,3 +3967,36 @@ test('the two Persian quotations in Malagasy paint the emphasis of their own sou
     }
   }
 });
+
+test('Manx translation columns retain every dated source line and lookup destination',async t=>{
+  const {checkManxTranslations}=await import('./manx-translations.browser-case.mjs');
+  await checkManxTranslations(await readerPage(t));
+});
+
+test('an edition scan flags an intact translation sent to the next language in its column',async t=>{
+  const wire=await readFile(new URL('../../renderer/src/frontend/testdata/gv-quotation-list/Corinthianee.dpr',import.meta.url));
+  const entry=decode(wire,{kind:'language',title:'Corinthianee',language:'Gaelg',language_code:'gv'});
+  const page=await readerPage(t);
+  const result=await page.evaluate(async entry=>{
+    const {renderEntry}=await import('/renderer.js');
+    const {entryTextProblems,expandArticleForInspection}=await import('/check-edition-text.js');
+    const main=document.querySelector('main');main.append(renderEntry(entry,()=>{}));
+    const alternate=expandArticleForInspection(main);
+    const check=()=>entryTextProblems(entry,main.innerText,main.querySelectorAll('.block').length,alternate,main);
+    const cell=main.querySelector('#Çhyndaaghyn td');
+    const [a,b]=cell.querySelectorAll('a'); const before=check();
+    const original=a.getAttribute('href');a.setAttribute('href',b.getAttribute('href'));b.setAttribute('href',original);
+    const crossed=check();
+    // Keep both actual links and all their glyphs in order. A column-wide
+    // array of hrefs cannot notice both translations now belong to row two.
+    b.setAttribute('href',a.getAttribute('href')); a.setAttribute('href',original); b.before(a);
+    return {before:before.tableGridMismatches,crossed:crossed.tableGridExamples,shifted:check().tableGridExamples};
+  },entry);
+  assert.equal(result.before,undefined);
+  for(const mismatch of [result.crossed,result.shifted])
+    assert.deepEqual(mismatch,[{section:'Çhyndaaghyn',row:1,cell:1,reason:'bullet-line-links',line:1}]);
+  const coverage=editionCoverage({members:1,completedMembers:1,indexFailures:0,indexed:1,decoded:1,
+    views:[1,1],categories:{tableGridMismatches:1}},{nativeScanStatus:'passed'},[['record',{}]]);
+  assert.equal(coverage.fullLayoutAtBothWidths,true);
+  assert.equal(coverage.readerReviewPending,true);
+});
