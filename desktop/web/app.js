@@ -92,7 +92,10 @@ async function open(hit,fragment,{fromLink=false,restore=null,originPosition=nul
  else readingTrail=[];
  current=value;currentHit=hit;
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__){
-  const opening=navigate('reading',{fragment:fragment===undefined?(value.redirect?.followed?value.redirect.fragment:''):fragment,restore:restore?.nativeRow});
+  // Back restores an actual presented row (including zero), not the alias's
+  // default destination. A fresh visit still honors that stored fragment.
+  const row=restore?.nativeRow,defaultFragment=row===undefined&&value.redirect?.followed?value.redirect.fragment:'';
+  const opening=navigate('reading',{fragment:fragment===undefined?defaultFragment:fragment,restore:row});
   const owner=renderVersion;
   if(historyError)status(historyError,true);
   entryView.focus({preventScroll:true});

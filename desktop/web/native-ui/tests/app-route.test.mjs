@@ -2220,6 +2220,34 @@ async function linkedBackFixtures(){
    {id:'back-aliases',name:'enwiktionary-20261001-aliases.wikblb',source,...index}];
  })();
 }
+for(const row of [0,4])bounded('native Back to a viewed alias row overrides its default incoming fragment: '+row,async()=>{
+ const members=await linkedBackFixtures(),h=harness({dictionaryInputs:members});
+ await h.openHit('cat');
+ // The controlled native action supplies an explicit empty component. Read and
+ // redirect resolution use the original alias and ordinary member bytes.
+ const follow=async(title,fragment)=>{
+  const arrived=h.reported('native');
+  assert.ok(click(h.handles.at(-1).host,'internal',title,fragment));await arrived;
+ };
+ await follow('History of cat','');
+ const alias=h.replies.at(-1);
+ assert.deepEqual([alias.title,alias.redirect.source_title,alias.redirect.fragment,alias.redirect.target_title],
+  ['cat','History of cat','Etymology','cat']);
+ if(row)control(h.entry,'Next page').onclick();
+ assert.equal(h.handles.at(-1).firstRow,row);
+ await follow(alias.redirect.target_title,'');
+ assert.equal(h.entry.querySelector('h1').textContent,'cat');
+ const saves=h.requests.filter(r=>r.type==='saveState').length;
+ await control(h.entry,'Back').onclick();
+ assert.equal(h.entry.dataset.nativeArticle,'native');
+ const restored=h.attempts.at(-1);
+ assert.deepEqual([restored.entry.title,restored.entry.redirect.source_title,restored.row],['cat','History of cat',row]);
+ assert.deepEqual(h.requests.filter(r=>r.type==='read').map(r=>r.args.raw_key),['cat','1\tHistory of cat','cat','1\tHistory of cat']);
+ assert.equal(h.requests.filter(r=>r.type==='saveState').length,saves);
+ // A new search visit has no saved row. It must not silently ignore Etymology.
+ await h.openHit('History of cat');assert.equal(h.entry.dataset.nativeArticle,'unsupported');
+ assert.match(h.entry.textContent,/Section navigation is unsupported/);
+});
 function backCatLink(h){
  const links=h.entry.querySelectorAll('a').filter(link=>link.href==='#cat');assert.equal(links.length,1);
  assert.equal(links[0].textContent,'cat');return links[0];
