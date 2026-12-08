@@ -1262,3 +1262,31 @@ test('native reviewed headword counts require the same dated language case input
   await assert.rejects(compare({...review,matched:148},'passed'),/Invalid native reviewed language record coverage/);
   await assert.rejects(compare({...review,page_index_sha256:sha('earlier index')},'failed'),/differs from selected source/);
 });
+
+test('Web coverage preserves source-bound native definition findings even with every layout completed', async t => {
+  const root = await mkdtemp(path.join(tmpdir(),'edition-source-definitions-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const selected = sha('selected generation'), source = sha('selected XML inventory');
+  const name = 'native-summary.json';
+  async function scan(counts,status='failed',expectedSource=source) {
+    const bytes = JSON.stringify({status,scan_complete:true,records:1,publication_manifest_sha256:selected,
+      source_inventory_sha256:source,...counts});
+    await writeFile(path.join(root,name),bytes);
+    return nativeScan({sha:selected,count:'1',summary:name,summarySha:sha(bytes)},selected,root,expectedSource);
+  }
+  const counts = {eligible:3,matched:2,unmatched:1};
+  const observed = await scan(counts);
+  const coverage = editionCoverage({members:1,completedMembers:1,indexFailures:0,indexed:1,decoded:1,
+    views:[1,1],selectedStatus:'built'},observed,[['aliases.wikblb',{}]]);
+  assert.equal(coverage.fullLayoutAtBothWidths,true);
+  assert.deepEqual(coverage.nativeSourceDefinitions,counts);
+  for (const [counts,status] of [[{eligible:0,matched:0,unmatched:0},'passed'],
+    [{eligible:3,matched:3,unmatched:0},'failed']]) {
+    assert.deepEqual((await scan(counts,status)).nativeSourceDefinitions,counts);
+  }
+  assert.equal((await scan({})).nativeSourceDefinitions,undefined);
+  assert.equal((await scan(counts,'failed',sha('other edition sources'))).nativeSourceDefinitions,undefined);
+  await assert.rejects(scan(counts,'passed'),/Invalid native source definition counts/);
+  for (const changed of [{eligible:3,matched:1}, {...counts, matched:4}, {...counts,unmatched:0}, {...counts,eligible:'3'}])
+    await assert.rejects(scan(changed),/Invalid native source definition counts/);
+});

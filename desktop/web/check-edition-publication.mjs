@@ -455,6 +455,13 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
   if (Object.hasOwn(report, 'namespace_coverage_totals'))
     assert.deepEqual(report.namespace_coverage_totals, namespaceTotals, 'Native namespace totals differ from publication');
   const scan = {nativeComparison:'matched', nativeScanStatus:report.status, nativeDistinctDestinations:report.records};
+  if (sourceHash !== undefined && ['eligible','matched','unmatched'].some(key=>Object.hasOwn(report,key))) {
+    const {eligible,matched,unmatched} = report;
+    assert.ok([eligible,matched,unmatched].every(count=>Number.isSafeInteger(count) && count >= 0) &&
+      matched <= eligible && unmatched === eligible - matched && (unmatched === 0 || report.status === 'failed'),
+      'Invalid native source definition counts');
+    scan.nativeSourceDefinitions = {eligible,matched,unmatched};
+  }
   if (sourceHash !== undefined && Object.hasOwn(report, 'source_xml_page_coverage')) {
     const census = report.source_xml_page_coverage;
     assert.ok(pageCounts && census && Number.isSafeInteger(census.input_pages) && census.input_pages >= 0 &&
