@@ -274,8 +274,8 @@ test('rendering every stored row cannot cover a missing compiled namespace recor
     expanded_pages:1, fallback_pages:1, duplicate_rows:0, alias_pages:1};
   const rows = [{id:0,name:'',kind:'language',...body}, {id:100,name:'Appendix',kind:'supplemental',...body}];
   const totals = Object.fromEntries(Object.entries(body).map(([k,v]) => [k,2*v]));
-  async function evidence(legacy) {
-    const selected = rows.map(row => ({...row})), counts = {...totals};
+  async function evidence(legacy, namespaceRows = rows) {
+    const selected = namespaceRows.map(row => ({...row})), counts = {...totals};
     if (legacy) { delete counts.alias_pages; for (const row of selected) delete row.alias_pages; }
     const inventory = {};
     for (const [name,value] of [['page-coverage.json',page],['namespace-coverage.json',{version:1,namespaces:selected}]]) {
@@ -290,12 +290,12 @@ test('rendering every stored row cannot cover a missing compiled namespace recor
   }
   const selected = await evidence(false);
   assert.deepEqual(selected.expectedAliasSources,{'0/language':1,'100/supplemental':1});
-  function report(byKind, publication = selected, indexFailures = 0) {
+  function report(byKind, publication = selected, indexFailures = 0, decodedAliasSources = {'0/language':byKind.alias ?? 0}) {
     const indexed = Object.values(byKind).reduce((a,b) => a+b,0);
     const members = Object.keys(byKind).map(kind => [kind + '.wikblb']);
     const stat = {...publication,selectedStatus:members.length ? 'built':'empty',members:members.length,
       completedMembers:members.length-indexFailures,indexFailures,indexed,decoded:indexed,views:[indexed,indexed],byKind,
-      decodedAliasSources:{'0/language':byKind.alias ?? 0}};
+      decodedAliasSources};
     return editionCoverage(stat, {nativeComparison:'no-reader-row'}, members);
   }
   assert.equal(report({}).emptyCatalog,true);
@@ -311,9 +311,30 @@ test('rendering every stored row cannot cover a missing compiled namespace recor
   assert.equal(report({language:2},selected,1).namespaceRecordMismatches,undefined);
   const old = await evidence(true);
   assert.equal(Object.hasOwn(old,'expectedAliasSources'),false);
-  assert.deepEqual(report({language:1,supplemental:1},old).namespaceRecordMismatches,
-    [{kind:'all',relation:'minimum',expected:4,indexed:2}]);
-  assert.deepEqual(report({language:4},old).namespaceRecordMismatches,[]);
+  assert.deepEqual(report({language:1,supplemental:1},old).namespaceRecordMismatches,[
+    {kind:'language',relation:'minimum',expected:2,sourceRecords:1},
+    {kind:'supplemental',relation:'exact',expected:2,sourceRecords:1}]);
+  assert.deepEqual(report({language:4},old).namespaceRecordMismatches,
+    [{kind:'supplemental',relation:'exact',expected:2,sourceRecords:0}]);
+  // A legacy inventory supplies no redirect subtotal. A genuine decoded
+  // redirect still accounts for exactly one source page in its source kind.
+  const mixed = {language:3,supplemental:1,alias:1};
+  assert.deepEqual(report(mixed,old,0,{'100/supplemental':1}).namespaceRecordMismatches,[]);
+  const wrongKind = report(mixed,old,0,{'100/rhymes':1});
+  assert.deepEqual(wrongKind.namespaceAliasMismatches,
+    [{sourceNamespace:100,sourceKind:'rhymes',maximum:0,decoded:1}]);
+  assert.deepEqual(wrongKind.namespaceRecordMismatches,
+    [{kind:'supplemental',relation:'exact',expected:2,sourceRecords:1},
+      {kind:'rhymes',relation:'exact',expected:0,sourceRecords:1}]);
+  const excess = report({language:3,alias:3},old,0,{'100/supplemental':3});
+  assert.deepEqual(excess.namespaceAliasMismatches,
+    [{sourceNamespace:100,sourceKind:'supplemental',maximum:2,decoded:3}]);
+  const split = await evidence(true,[rows[0],{...rows[1],input_rows:1,dispatched_rows:1,fallback_pages:0},
+    {...rows[1],id:102,name:'Supplement',input_rows:1,dispatched_rows:1,expanded_pages:0}]);
+  const swapped = report({language:2,alias:2},split,0,{'100/supplemental':2});
+  assert.deepEqual(swapped.namespaceRecordMismatches,[]);
+  assert.deepEqual(swapped.namespaceAliasMismatches,
+    [{sourceNamespace:100,sourceKind:'supplemental',maximum:1,decoded:2}]);
 });
 
 test('source namespace counts distinguish two intact Manx redirects from a misclassified pair', async () => {
