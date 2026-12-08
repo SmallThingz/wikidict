@@ -273,10 +273,15 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
       namespaces = report.namespaces;
       if (includePageCounts || sourceReview) {
         const observed = Object.fromEntries(report.namespaces.map(row => [row.id, row.input_rows]));
-        if (includePageCounts) evidence.pageCounts.namespaceRows = observed;
+        if (includePageCounts) {
+          evidence.pageCounts.namespaceRows = observed;
+          evidence.pageCounts.dispositions = report.namespaces; // in-process input to the source-bound native summary check
+        }
         if (sourceReview) compareNamespaceRows(observed, sourceReview.namespace_rows, 'reviewed source index');
       }
       if (sourceReview) {
+        if (sourceReview.redirect_rows)
+          evidence.reviewedSourceRedirectBounds = sourceRedirectBounds(report.namespaces,sourceReview.redirect_rows,'reviewed source index');
         for (const row of report.namespaces) {
           const unavailable = row.kind === null ? 0 : (sourceReview.rows_without_source[row.id] ?? 0);
           assert.equal(row.source_unavailable_rows, unavailable, `Namespace ${row.id} source availability differs from reviewed source index`);
@@ -396,6 +401,20 @@ function checkNamespaceInputs(report, totals, manifest) {
     if (usesSite && Object.hasOwn(pins, 'site-info'))
       assert.equal(pins['site-info'], site, 'Site metadata coverage authority differs');
   }
+}
+
+function sourceRedirectBounds(rows, redirects, source) {
+  const bounds = {};
+  for (const row of rows) {
+    if (row.kind === null) continue;
+    const n = redirects[row.id] ?? 0, done = row.expanded_pages + row.fallback_pages;
+    const lo = Math.max(0, done - (row.input_rows - n)), hi = Math.min(done,n);
+    if (row.alias_pages !== undefined)
+      assert.ok(row.alias_pages >= lo && row.alias_pages <= hi,
+        `Namespace ${row.id} redirect count differs from ${source}: expected ${lo}..${hi}, got ${row.alias_pages}`);
+    bounds[row.id+'/'+row.kind] = [lo,hi];
+  }
+  return bounds;
 }
 
 function compareNamespaceRows(observed, expected, source) {
@@ -540,6 +559,16 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
       Object.values(rows).reduce((sum,n)=>sum+n,0) === census.input_pages, 'Invalid native XML namespace counts');
     assert.equal(census.namespaces_checked, !!pageCounts.namespaceRows, 'Native XML namespace coverage scope differs');
     if (pageCounts.namespaceRows) compareNamespaceRows(pageCounts.namespaceRows, rows, 'selected XML dumps');
+    if (Object.hasOwn(census,'redirect_rows')) {
+      const redirects = census.redirect_rows;
+      assert.ok(redirects && typeof redirects === 'object' && !Array.isArray(redirects) &&
+        Object.entries(redirects).every(([ns,n]) => Object.hasOwn(rows,ns) &&
+          Number.isSafeInteger(n) && n > 0 && n <= rows[ns]), 'Invalid native XML redirect counts');
+      const expected = reviewedPageCounts[sourceHash]?.redirect_rows;
+      if (expected) assert.deepEqual(redirects,expected,'Selected XML redirect census differs from reviewed source index');
+      if (pageCounts.dispositions)
+        scan.nativeXmlRedirectBounds = sourceRedirectBounds(pageCounts.dispositions,redirects,'selected XML dumps');
+    }
     scan.nativeXmlInputPages = census.input_pages;
     scan.nativeXmlPageComparison = pageCounts.namespaceRows ? 'matched-by-namespace' : 'matched-total';
   }
@@ -733,6 +762,19 @@ export function editionCoverage(stat, scan, members, mainSources) {
           coverage.namespaceAliasMismatches.push({sourceNamespace:Number(namespace),sourceKind:kind,
             [stat.expectedAliasSources ? 'expected' : 'maximum']:limit,decoded:records});
         }
+      }
+    }
+  }
+  const bounds = stat.reviewedSourceRedirectBounds ?? scan.nativeXmlRedirectBounds;
+  if (bounds && stat.legacyNamespacePages && enumerated && stat.decoded === stat.indexed) {
+    // A legacy report has no alias split. Compare the actual DAL1 sources to
+    // the independent source census, not to an alias count invented from hits.
+    for (const [key,[minimum,maximum]] of Object.entries(bounds)) {
+      const count = stat.decodedAliasSources[key] ?? 0;
+      if (count < minimum || count > maximum) {
+        const [ns,kind] = key.split('/');
+        coverage.namespaceAliasMismatches.push({sourceNamespace:Number(ns),sourceKind:kind,minimum,maximum,decoded:count,
+          basis:stat.reviewedSourceRedirectBounds ? 'reviewed-source-index' : 'selected-xml'});
       }
     }
   }

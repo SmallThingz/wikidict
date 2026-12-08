@@ -275,19 +275,32 @@ def verify_namespace_inputs(report, totals, manifest):
             raise ValueError('Site metadata coverage authority differs')
 
 
-def verify_namespace_input_rows(rows, counts, source):
+def verify_namespace_input_rows(rows, counts, source, *, redirect_rows=None):
     expected = {int(ns): count for ns, count in counts.items()}
     observed = {row['id']: row['input_rows'] for row in rows}
     for ns in sorted(expected.keys() | observed.keys()):
         want, got = expected.get(ns, 0), observed.get(ns, 0)
         if want != got:
             raise ValueError(f'Namespace {ns} differs from {source}: expected {want}, got {got}')
+    if redirect_rows is not None:
+        for row in rows:
+            if 'alias_pages' not in row:
+                continue  # Older coverage does not split completed pages by role.
+            ns = row['id']
+            redirects = redirect_rows.get(str(ns), 0)
+            done = row['expanded_pages'] + row['fallback_pages']
+            # Skips/duplicates can come from either class. When every page
+            # completes the interval collapses to the exact source redirect count.
+            lo, hi = max(0, done - (row['input_rows'] - redirects)), min(done, redirects)
+            if not lo <= row['alias_pages'] <= hi:
+                raise ValueError(f"Namespace {ns} redirect count differs from {source}: expected {lo}..{hi}, got {row['alias_pages']}")
 
 
 def verify_reviewed_namespaces(report, source_review):
     if source_review is None:
         return
-    verify_namespace_input_rows(report['namespaces'], source_review['namespace_rows'], 'reviewed source index')
+    verify_namespace_input_rows(report['namespaces'], source_review['namespace_rows'], 'reviewed source index',
+                                redirect_rows=source_review.get('redirect_rows'))
     # The compiler counts an unavailable source only on a routed row.
     for row in report['namespaces']:
         ns = row['id']

@@ -431,6 +431,7 @@ class SourceDefinitions:
         self.db = sqlite3.connect(database) if self.owns_db else checkpoint.db
         self.matched_example = None
         self.namespace_rows = {}
+        self.redirect_rows = {}
         # Most Reader titles can have no source witness (e.g. template-only
         # pages). A fixed occupancy table avoids SQLite calls for definite
         # misses. Collisions still go through the exact title/owner query.
@@ -492,8 +493,12 @@ class SourceDefinitions:
                 self.inputs = {p.name: members[p.name][1] for p in dumps}
                 self.matched_example = checkpoint.get('matched_example')
                 self.namespace_rows = checkpoint.get('source_namespace_rows')
+                self.redirect_rows = checkpoint.get('source_redirect_rows')
                 if self.namespace_rows is None:
                     raise ValueError('Source checkpoint lacks XML namespace counts')
+                if (not isinstance(self.redirect_rows, dict) or any(ns not in self.namespace_rows or
+                        type(n) is not int or not 0 < n <= self.namespace_rows[ns] for ns, n in self.redirect_rows.items())):
+                    raise ValueError('Invalid source checkpoint XML redirect counts')
                 for title, in self.db.execute('SELECT DISTINCT title FROM sense'):
                     self._source_title_buckets[hash(title) % len(self._source_title_buckets)] = 1
                 self.has_definitions = self.db.execute('SELECT 1 FROM sense LIMIT 1').fetchone() is not None
@@ -530,6 +535,7 @@ class SourceDefinitions:
             if checkpoint is not None:
                 checkpoint.guard()
                 checkpoint.put('source_namespace_rows', self.namespace_rows)
+                checkpoint.put('source_redirect_rows', self.redirect_rows)
                 checkpoint.put('xml_fallback_pages', self.xml_fallback_pages)
                 checkpoint.put('xml_reviewed_exclusions', self.xml_reviewed_exclusions)
                 checkpoint.put('source_index', True)
@@ -569,6 +575,10 @@ class SourceDefinitions:
                     raise ValueError('Invalid source page namespace')
                 self.namespace_rows[ns] = 0
             self.namespace_rows[ns] += 1
+            if 'redirect' in fields:
+                if not fields['redirect'].get('title') or len(page.findall('{*}redirect')) != 1:
+                    raise ValueError('Invalid XML page redirect')
+                self.redirect_rows[ns] = self.redirect_rows.get(ns, 0) + 1
             if self._exclusions is not None:
                 self._exclusions.observe(page, fields, ns)
             if self._pending_fallback and ns in self._pending_fallback:

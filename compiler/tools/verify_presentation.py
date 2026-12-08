@@ -433,7 +433,7 @@ def emitted_views(root, catalog, query, rows):
 
 def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=None, audit_references=False, row_factory=list,
          catalog_page_size=None, audit_alias_references=False, checkpoint=None, checkpoint_guard=None, browse_page=None,
-         source_namespace_rows=None, reviewed_records=None, sole_owners=None, validated_coverage=None, main_sources=None):
+         source_namespace_rows=None, source_redirect_rows=None, reviewed_records=None, sole_owners=None, validated_coverage=None, main_sources=None):
     require(root.is_dir(), 'root does not exist')
     result = dict(records=0, issues=row_factory(), annotations=row_factory(), views=[], search_matches=0,
                   duplicate_destinations=0, alias_views=0, commands=0, image_alternatives=0,
@@ -459,7 +459,7 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
     excluded_titles = {row['title'] for row in reviewed}
     if source_namespace_rows is not None:
         require(rows is not None, 'Missing declared namespace coverage')
-        edition_publication.verify_namespace_input_rows(rows, source_namespace_rows, 'selected XML dumps')
+        edition_publication.verify_namespace_input_rows(rows, source_namespace_rows, 'selected XML dumps', redirect_rows=source_redirect_rows)
     cursor = [0, 0, None, None]
     views = None if checkpoint is None else checkpoint.get('inventory')
     if views is None:
@@ -1616,6 +1616,8 @@ def run_audit(args, report_files):
                 resources.callback(review.close)
                 if verify_publication and 'input_pages' in publication:
                     xml_pages = sum(review.namespace_rows.values())
+                    if source_review is not None and 'redirect_rows' in source_review:
+                        require(review.redirect_rows == source_review['redirect_rows'], 'Selected XML redirect census differs from reviewed source index')
                     require(publication['input_pages'] == xml_pages,
                             f"Publication input pages differ from selected XML dumps: expected {xml_pages}, got {publication['input_pages']}")
                 if checkpoint is not None:
@@ -1632,6 +1634,7 @@ def run_audit(args, report_files):
             result = scan(args.root, query, exports, observe_record=review.observe if review and review.has_definitions else None,
                           reviewed_records=records, sole_owners=sole_owners, validated_coverage=validated_coverage, main_sources=main_sources,
                           source_namespace_rows=review.namespace_rows if xml_pages is not None and dispositions is not None else None,
+                          source_redirect_rows=review.redirect_rows if xml_pages is not None else None,
                           inspect_layout=inspect_layout,
                           audit_references=args.audit_reference_hints, row_factory=row_factory,
                           catalog_page_size=args.catalog_page_size, checkpoint=checkpoint, browse_page=browse_page,
@@ -1643,7 +1646,7 @@ def run_audit(args, report_files):
                 result['source_xml_fallback_pages'] = review.xml_fallback_pages
             if xml_pages is not None:
                 result['source_xml_page_coverage'] = dict(input_pages=xml_pages, namespaces_checked=dispositions is not None,
-                                                         namespace_rows=review.namespace_rows)
+                                                         namespace_rows=review.namespace_rows, redirect_rows=review.redirect_rows)
             if qt_test:
                 counts = [view['qt_layout'] for view in result['views'] if 'qt_layout' in view]
                 result['qt_layout'] = dict(layout_profile, **{

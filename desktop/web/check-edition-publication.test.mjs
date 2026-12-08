@@ -1268,9 +1268,10 @@ async function manxSelection(data) {
 test('whole-page and namespace claims agree with the independent Manx index even when totals balance', async t => {
   const data = new URL('../../compiler/tools/testdata/',import.meta.url);
   const dated = await readFile(new URL('gv-regional-proper-nouns/dated-page-index.tsv',data));
-  const counts = new Map();
+  const counts = new Map(), redirectRows = {};
   for (const line of dated.toString('utf8').trimEnd().split('\n')) {
-    const ns = Number(line.split('\t')[9]);
+    const fields = line.split('\t'), ns = Number(fields[9]);
+    if (fields[3]) redirectRows[ns] = (redirectRows[ns] ?? 0) + 1;
     counts.set(ns,(counts.get(ns) ?? 0) + 1);
   }
   const {edition,date,inputs,pin} = await manxSelection(data);
@@ -1278,7 +1279,7 @@ test('whole-page and namespace claims agree with the independent Manx index even
   t.after(()=>rm(root,{recursive:true,force:true}));
   // This temporary metadata describes no compiled product. Vary the counters
   // and reseal them together, as a producer accounting defect could do.
-  async function compare(values, namespaces = true, unavailable = 0) {
+  async function compare(values, namespaces = true, unavailable = 0, aliases) {
     const input_pages = [...values.values()].reduce((sum,n)=>sum+n,0);
     const manifest = {edition,date,status:'empty',blobs:0,input_pages,publication_files:{},build_inputs:{files:inputs}};
     async function put(name, value) {
@@ -1296,6 +1297,10 @@ test('whole-page and namespace claims agree with the independent Manx index even
       manifest.namespace_coverage_totals = {input_rows:input_pages,compile_only_rows:input_pages-values.get(0),
         source_unavailable_rows:unavailable,dispatched_rows:values.get(0)-unavailable,expanded_pages:values.get(0)-unavailable,
         fallback_pages:0,duplicate_rows:0};
+      if (aliases !== undefined) {
+        for (const row of rows) row.alias_pages = row.id === 0 ? aliases : 0;
+        manifest.namespace_coverage_totals.alias_pages = aliases;
+      }
       await put(manifest.namespace_coverage_report,{version:1,namespaces:rows});
     }
     const body = JSON.stringify(manifest);
@@ -1316,6 +1321,13 @@ test('whole-page and namespace claims agree with the independent Manx index even
       selected,root,pin,evidence.namespaceCoverageTotals,evidence.pageCounts);
   }
   const rows = Object.fromEntries(counts);
+  const exact = {'0/language':[4,4]};
+  assert.deepEqual(evidence.reviewedSourceRedirectBounds,exact);
+  assert.deepEqual((await compareXml(rows,{redirect_rows:redirectRows})).nativeXmlRedirectBounds,exact);
+  assert.equal((await compareXml(rows)).nativeXmlRedirectBounds,undefined); // Old receipt has no redirect census.
+  await assert.rejects(compareXml(rows,{redirect_rows:{...redirectRows,0:3,10:78}}),/differs from reviewed source index/);
+  for (const bad of [null, [], {0:true},{0:0},{0:614},{999:1}])
+    await assert.rejects(compareXml(rows,{redirect_rows:bad}),/Invalid native XML redirect counts/);
   assert.equal((await compareXml(rows)).nativeXmlPageComparison,'matched-by-namespace');
   await assert.rejects(compareXml({...rows,2:334,3:98}),/Namespace 2 differs from selected XML dumps/);
   await assert.rejects(compareXml({...rows,2:334}),/Invalid native XML namespace counts/);
@@ -1323,6 +1335,40 @@ test('whole-page and namespace claims agree with the independent Manx index even
   await assert.rejects(compare(new Map(counts).set(2,334).set(3,98)),/Namespace 2 differs from reviewed source index/);
   await assert.rejects(compare(new Map(counts).set(2,334)),/Publication input pages differ from reviewed source index/);
   await assert.rejects(compare(counts,true,1),/Namespace 0 source availability differs from reviewed source index/);
+  assert.deepEqual((await compare(counts,true,0,4)).reviewedSourceRedirectBounds,exact);
+  for (const aliases of [3,5]) await assert.rejects(compare(counts,true,0,aliases),/redirect count differs from reviewed source index/);
+
+});
+
+test('bound XML redirect limits apply to legacy DAL1 counts without presuming skipped roles',async t=>{
+  const root = await mkdtemp(path.join(tmpdir(),'xml-alias-bounds-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const chosen=sha('generation'), sourceHash=sha('source list');
+  const rows={0:3,100:2};
+  const dispositions=[{id:0,kind:'language',input_rows:3,expanded_pages:1,fallback_pages:1},
+    {id:100,kind:'supplemental',input_rows:2,expanded_pages:2,fallback_pages:0}];
+  async function check(redirect_rows,split) {
+    const report = {records:0,status:'passed',scan_complete:true,publication_manifest_sha256:chosen,
+      source_inventory_sha256:sourceHash,source_xml_page_coverage:{input_pages:5,namespaces_checked:true,namespace_rows:rows,redirect_rows}};
+    const bytes=JSON.stringify(report);
+    await writeFile(path.join(root,'scan.json'),bytes);
+    const counts = {inputPages:5,namespaceRows:rows,dispositions:dispositions.map((r,i)=>
+      split ? {...r,alias_pages:split[i]} : r)};
+    return nativeScan({sha:chosen,count:'0',summary:'scan.json',summarySha:sha(bytes)},chosen,root,sourceHash,{},counts);
+  }
+  const scan=await check({0:1,100:2});
+  assert.deepEqual(scan.nativeXmlRedirectBounds,{'0/language':[0,1],'100/supplemental':[2,2]});
+  await assert.rejects(check({0:1,100:2},[2,1]),/redirect count differs from selected XML dumps/);
+  // Mixed-up ordinary/redirect sources can balance the legacy namespace and member counts.
+  const stat={members:1,completedMembers:1,indexFailures:0,indexed:4,decoded:4,views:[4,4],byKind:{language:0,supplemental:1,alias:3},
+    namespaceCoverageTotals:{input_rows:5},legacyNamespacePages:{'0/language':2,'100/supplemental':2},
+    decodedAliasSources:{'0/language':2,'100/supplemental':1}};
+  const result=editionCoverage(stat,scan,[['aliases.wikblb']]);
+  assert.deepEqual(result.namespaceRecordMismatches,[]);
+  assert.deepEqual(result.namespaceAliasMismatches,[
+    {sourceNamespace:0,sourceKind:'language',minimum:0,maximum:1,decoded:2,basis:'selected-xml'},
+    {sourceNamespace:100,sourceKind:'supplemental',minimum:2,maximum:2,decoded:1,basis:'selected-xml'}]);
+  assert.deepEqual(editionCoverage(stat,await check(undefined),[['aliases.wikblb']]).namespaceAliasMismatches,[]);
 });
 
 test('native reviewed headword counts require the same dated language case inputs', async t => {
