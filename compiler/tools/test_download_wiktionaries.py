@@ -460,5 +460,28 @@ class ManifestSelectionTest(unittest.TestCase):
         with self.assertRaises(ValueError):d.select_manifest_files(dict(files=[]))
         with self.assertRaisesRegex(ValueError,'undeclared'):
             d.select_manifest_files(dict(files=[self.file('enwiktionary')],requested_editions=['frwiktionary']))
+    def test_selected_generation_and_member_identity_before_work(self):
+        entry = self.file('itwiktionary')
+        def select(entries, wanted=None):
+            return d.select_manifest_files(dict(files=entries), wanted)
+        for date in ('20260229', '20261301', '00000229'):
+            invalid = {key:value.replace('20261001', date) if isinstance(value, str) else value
+                       for key, value in entry.items()}
+            with self.subTest(date=date), self.assertRaisesRegex(ValueError, 'snapshot identity'):
+                select([invalid])
+        for before, after in [('itwiktionary','frwiktionary'), ('20261001','20260901')]:
+            name = entry['name'].replace(before, after)
+            wrong = dict(entry, name=name, url=entry['url'].rsplit('/', 1)[0] + '/' + name)
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'filename.*generation'):
+                select([wrong])
+        for second in (entry, dict(entry, sha1='b' * 40)):
+            with self.assertRaisesRegex(ValueError, 'Duplicate selected dump member'):
+                select([entry, second])
+        other = self.file('frwiktionary')
+        self.assertEqual(select([other, other, entry], ['itwiktionary']), [entry])
+        leap = {key:value.replace('20261001','20240229') if isinstance(value, str) else value
+                for key, value in entry.items()}
+        self.assertEqual(select([leap, other]), [leap, other])
+
     def test_required_jobs_include_page_table_for_category_tree(self):
         self.assertIn('pagetable',d.JOBS)

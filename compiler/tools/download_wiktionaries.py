@@ -544,8 +544,18 @@ def write_language_registry(root, wiki, date, text, content_language):
         sha256=sha256_digest(path),
     )
 
+def valid_dump_date(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[0-9]{8}', value):
+        return False
+    try:
+        datetime.date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
 def validate_registry_item(item):
-    if not re.fullmatch(r"[a-z0-9_]+wiktionary", item.get("wiki", "")) or not re.fullmatch(r"[0-9]{8}", item.get("date", "")):
+    if not re.fullmatch(r"[a-z0-9_]+wiktionary", item.get("wiki", "")) or not valid_dump_date(item.get("date")):
         raise ValueError("Invalid language registry identity")
     if item.get("name") != "language-registry.tsv":
         raise ValueError("Invalid language registry filename")
@@ -798,10 +808,13 @@ def digest(path):
         return hashlib.file_digest(source, "sha1").hexdigest()
 
 def validate_item(item):
-    if not re.fullmatch(r"[a-z0-9_]+wiktionary", item["wiki"]) or not re.fullmatch(r"[0-9]{8}", item["date"]):
+    if not re.fullmatch(r"[a-z0-9_]+wiktionary", item["wiki"]) or not valid_dump_date(item["date"]):
         raise ValueError("Invalid snapshot identity")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", item["name"]) or item["name"] in (".", ".."):
         raise ValueError("Invalid filename")
+    dated = re.match(r'^([a-z0-9_]+wiktionary)-([0-9]{8})-', item["name"])
+    if dated and dated.groups() != (item["wiki"], item["date"]):
+        raise ValueError("Dump filename differs from the selected edition or generation")
     if item["url"] != f"{BASE}/{item['wiki']}/{item['date']}/{item['name']}":
         raise ValueError("Unexpected dump URL")
     if not re.fullmatch(r"[a-f0-9]{40}", item["sha1"]) or not isinstance(item["size"], int) or item["size"] <= 0:
@@ -963,7 +976,14 @@ def select_manifest_files(manifest, requested=None):
     missing = wanted - available
     if missing:
         raise ValueError('Unknown editions: ' + ', '.join(sorted(missing)))
-    return [item for item in files if item['wiki'] in wanted]
+    selected = [item for item in files if item['wiki'] in wanted]
+    seen = set()
+    for item in selected:
+        key = item['wiki'], item['date'], item['name']
+        if key in seen:
+            raise ValueError('Duplicate selected dump member: ' + '/'.join(key))
+        seen.add(key)
+    return selected
 
 
 def main():

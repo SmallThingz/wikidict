@@ -5,7 +5,7 @@ import {constants, openAsBlob} from 'node:fs';
 import {lstat, open, readdir, readFile, realpath} from 'node:fs/promises';
 import path from 'node:path';
 import {buildIndex} from './blob.js';
-import {publicationMemberStem} from './library.js';
+import {publicationMemberStem, validPublicationDate} from './library.js';
 import {openSource} from './xz.js';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -32,8 +32,7 @@ function publicationInventory(bytes, edition, status, sha) {
   const manifest = JSON.parse(bytes);
   assert.equal(manifest.edition, edition, 'Publication edition differs');
   assert.equal(manifest.status, status, 'Publication status differs');
-  assert.equal(typeof manifest.date, 'string');
-  assert.match(manifest.date, /^\d{8}$/, 'Invalid publication date');
+  assert.ok(validPublicationDate(manifest.date), 'Invalid publication date');
   const files = manifest.publication_files;
   assert.ok(files && typeof files === 'object' && !Array.isArray(files), 'Missing publication inventory');
   assert.ok(!Object.hasOwn(files, '.incomplete'), 'Unfinished publication');
