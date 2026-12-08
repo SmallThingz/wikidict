@@ -6,6 +6,36 @@ const visibleText = span => span && typeof span === 'object' && ['text', 'link',
 
 export const normalizeVisibleText = text => text.normalize('NFC').replace(/\s+/gu, ' ').trim();
 
+// A text Range has geometry even inside a fully transparent ancestor. A
+// display:contents text parent has no box of its own: use its inherited text
+// style, and check ancestor opacity on the nearest actual box.
+function textCanPaint(owner, style = getComputedStyle(owner)) {
+  if (style.visibility !== 'visible' || parseFloat(style.fontSize) === 0) return false;
+  while (style.display === 'contents') {
+    owner = owner.parentElement;
+    if (!owner) return false;
+    style = getComputedStyle(owner);
+  }
+  return owner.checkVisibility({checkOpacity:true});
+}
+
+export function hasRenderedHeading(main, entry) {
+  const h = main.querySelector('h1');
+  if (!h?.getBoundingClientRect().height || !h.checkVisibility({checkOpacity:true})) return false;
+  // A rich DISPLAYTITLE may be images or styled runs unlike the lookup key.
+  // Only the plain-title path promises that the literal key itself is shown.
+  if (entry.display_title?.length || !entry.title.trim()) return true;
+  const walker = main.ownerDocument.createTreeWalker(h, NodeFilter.SHOW_TEXT);
+  const range = main.ownerDocument.createRange();
+  let text = '', node;
+  while ((node = walker.nextNode())) {
+    if (!textCanPaint(node.parentElement)) continue;
+    range.selectNodeContents(node);
+    if ([...range.getClientRects()].some(r => r.width && r.height)) text += node.data;
+  }
+  return text === entry.title;
+}
+
 // Range rectangles describe the scrollable text even when clip-path removes
 // every painted pixel. Keep the Reader's live message in the accessibility
 // tree; only exclude it from article geometry while its actual clip applies.
@@ -16,7 +46,7 @@ export function* articleGeometryText(main) {
     const owner = node.parentElement;
     if (!node.data.trim() || owner.closest('h1,.entry-language,summary,footer,script,style')) continue;
     const style = getComputedStyle(owner);
-    if (parseFloat(style.fontSize) === 0 ||
+    if (!textCanPaint(owner, style) ||
         (style.clipPath === 'inset(50%)' && owner.matches(':is(.inline-audio-control,.phonos-control) > .audio-control-status[role="status"]'))) continue;
     yield node;
   }
@@ -100,7 +130,7 @@ function* alternateRowsForInspection(main) {
     button.click();
     try {
       for (const row of onlyCollapsed) {
-        if (!row.getClientRects().length || getComputedStyle(row).visibility !== 'visible') continue;
+        if (!row.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) continue;
         yield row;
       }
     } finally {
@@ -224,7 +254,7 @@ function checkDefinitionOwners(entry, main, problems) {
       let drawn = '', node;
       while ((node = walk.nextNode())) {
         const parent = node.parentElement;
-        if (!parent.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) || parseFloat(getComputedStyle(parent).fontSize) === 0) continue;
+        if (!textCanPaint(parent)) continue;
         range.selectNodeContents(node);
         if ([...range.getClientRects()].some(r => r.width && r.height)) {
           drawn += node.data;

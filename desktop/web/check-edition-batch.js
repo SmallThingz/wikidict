@@ -34,7 +34,7 @@ export async function inspectBatch(payload) {
       await Promise.resolve();
       const problems = {};
       const text = normalize(main.innerText); // forces style/layout on this record
-      if (!main.querySelector('h1')?.getBoundingClientRect().height) problems.missingHeading = true;
+      if (!Product.hasRenderedHeading(main,entry)) problems.missingHeading = true;
       if (document.documentElement.scrollWidth > innerWidth + 1) problems.pageOverflow = true;
       const cells = main.querySelectorAll('th,td');
       inspectCells(cells);
