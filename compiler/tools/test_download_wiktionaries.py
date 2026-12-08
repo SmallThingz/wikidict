@@ -627,6 +627,33 @@ class SavedDiscoveryTests(unittest.TestCase):
 
 
 class ManifestSelectionTest(unittest.TestCase):
+    def test_xml_parts_cannot_share_a_page_before_transfer_or_from_a_saved_selection(self):
+        source = json.loads((Path(__file__).parent/'testdata/category-tree-siteinfo-element/capture.complete.json').read_bytes())['source_xml']
+        wiki,date = source['wiki'],source['date']
+        def part(span, owner=wiki):
+            name = source['name'].replace(wiki,owner).replace('p3000001p3541108',span)
+            return dict(source,wiki=owner,name=name,url=f'{d.BASE}/{owner}/{date}/{name}')
+        def fresh(items):
+            status={'metacurrentdump':{'status':'done','files':{x['name']: x for x in items}}}
+            return d.files_from_status(wiki,date,('metacurrentdump',),status)
+        def saved(items, wanted=None):
+            by_owner={x['wiki'] for x in items}
+            pins={owner:d.source_inventory_sha256([x for x in items if x['wiki']==owner]) for owner in by_owner}
+            return d.select_manifest_files(dict(files=items,requested_editions=sorted(by_owner),source_inventory_sha256=pins),wanted)
+        before = part('p10p3000000')
+        for read in (fresh,saved):
+            with self.subTest(read=read.__name__):
+                self.assertEqual({r['name'] for r in read([source,before])},{source['name'],before['name']})
+                for span in ('p10p3000001','p3200000p3200000','p4000000p3900000'):
+                    with self.subTest(span=span), self.assertRaisesRegex(ValueError,'XML page ranges'):
+                        read([source,part(span)])
+        # Page IDs belong to a wiki. A second edition may use the same range;
+        # an explicitly unselected damaged edition does not poison this one.
+        other = part('p3000001p3541108','itwiktionary')
+        self.assertEqual(saved([source,other]),[source,other])
+        self.assertEqual(saved([other,source,part('p3000000p3000001')],['itwiktionary']),[other])
+
+
     @staticmethod
     def file(wiki):
         return dict(wiki=wiki,date='20261001',name=wiki+'-20261001-pages-meta-current.xml.bz2',url='https://dumps.wikimedia.org/'+wiki+'/20261001/'+wiki+'-20261001-pages-meta-current.xml.bz2',size=4,sha1='a'*40)

@@ -48,9 +48,10 @@ class PublicationSourceInventoryTests(unittest.TestCase):
         fixture = Path(__file__).parent/'testdata/category-tree-siteinfo-element/capture.complete.json'
         source = json.loads(fixture.read_bytes())['source_xml']
         original = [source[k] for k in ('wiki','date','name','size','sha1')]
-        def check(span):
+        def check(span, rename=lambda name:name):
             extra = original.copy()
             extra[2] = extra[2].split('.xml-')[0]+'.xml-'+span+'.bz2'
+            extra[2] = rename(extra[2])
             rows = [original,extra]  # reverse numeric order for the valid preceding range
             return p.verify_source_inventory(dict(edition=original[0],date=original[1],build_inputs=dict(files=rows)),
                                              p._inventory_digest(rows))
@@ -59,6 +60,9 @@ class PublicationSourceInventoryTests(unittest.TestCase):
         for span in ('p1p3000001','p3000002p3000002','p4000001p4000000'):
             with self.subTest(span=span), self.assertRaisesRegex(ValueError,'XML page ranges'):
                 check(span)
+        for old,new in [(original[0],'itwiktionary'),(original[1],'20260901')]:
+            with self.subTest(old=old), self.assertRaisesRegex(ValueError,'filename differs.*generation'):
+                check('p1p2999999',lambda name:name.replace(old,new))
 
     def test_complete_digest_cannot_replace_a_pinned_source_generation(self):
         import download_wiktionaries as discovery

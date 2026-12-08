@@ -37,8 +37,8 @@ test('Web source intake rejects overlapping and reversed declared XML page range
   const {source_xml:s} = JSON.parse(await readFile(file));
   const root = await mkdtemp(path.join(tmpdir(),'edition-ranges-'));
   t.after(() => rm(root,{recursive:true,force:true}));
-  async function verify(span) {
-    const other = s.name.replace('p3000001p3541108',span);
+  async function verify(span,rename=name=>name) {
+    const other = rename(s.name.replace('p3000001p3541108',span));
     const rows = [s.name,other].sort().map(name => [s.wiki,s.date,name,s.size,s.sha1]);
     const raw = JSON.stringify({edition:s.wiki,date:s.date,status:'empty',blobs:0,publication_files:{},
       build_inputs:{files:[...rows].reverse()}});
@@ -49,6 +49,9 @@ test('Web source intake rejects overlapping and reversed declared XML page range
   assert.deepEqual(await verify('p3541109p3541109'),[]);
   for (const span of ['p1p3000001','p3000002p3000002','p4000001p4000000'])
     await assert.rejects(verify(span),/XML page ranges/);
+  for (const [from,to] of [[s.wiki,'itwiktionary'],[s.date,'20260901']])
+    await assert.rejects(verify('p1p2999999',name=>name.replace(from,to)),/filename differs.*generation/);
+
 });
 
 test('Web intake compares the published inputs with the independent Manx discovery digest', async t => {

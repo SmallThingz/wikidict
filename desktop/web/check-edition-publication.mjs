@@ -41,6 +41,9 @@ function verifySourceInventory(manifest, expected) {
       typeof row[2] === 'string' && /^[A-Za-z0-9_.-]+$/.test(row[2]) && !['.', '..'].includes(row[2]) &&
       Number.isSafeInteger(row[3]) && row[3] > 0 && typeof row[4] === 'string' && /^[0-9a-f]{40}$/.test(row[4]) &&
       !names.has(row[2]), 'Invalid publication source inventory row');
+    const dated = /^([a-z0-9_]+wiktionary)-([0-9]{8})-/.exec(row[2]);
+    assert.ok(!dated || (dated[1] === row[0] && dated[2] === row[1]),
+      'Dump filename differs from the selected edition or generation');
     names.add(row[2]);
   }
   // The edition and date are constant. Unique ASCII filenames order these rows.

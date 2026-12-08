@@ -6,6 +6,7 @@ publication and at most three connections keep reruns safe and predictable.
 """
 import argparse
 import concurrent.futures
+from collections import defaultdict
 import datetime
 import gzip
 import hashlib
@@ -23,6 +24,8 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from edition_publication import require_dated_member, selected_page_ranges
 
 BASE = "https://dumps.wikimedia.org"
 AGENT = "Wikidict/1.0 (https://github.com/SmallThingz/wikidict)"
@@ -83,6 +86,7 @@ def files_from_status(wiki, date, jobs, status):
                         size=info["size"], sha1=info["sha1"])
             validate_item(item)
             files[name] = item
+    selected_page_ranges(files)
     return list(files.values())
 
 
@@ -839,9 +843,7 @@ def validate_item(item):
         raise ValueError("Invalid snapshot identity")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", item["name"]) or item["name"] in (".", ".."):
         raise ValueError("Invalid filename")
-    dated = re.match(r'^([a-z0-9_]+wiktionary)-([0-9]{8})-', item["name"])
-    if dated and dated.groups() != (item["wiki"], item["date"]):
-        raise ValueError("Dump filename differs from the selected edition or generation")
+    require_dated_member(item["wiki"], item["date"], item["name"])
     if item["url"] != f"{BASE}/{item['wiki']}/{item['date']}/{item['name']}":
         raise ValueError("Unexpected dump URL")
     if not re.fullmatch(r"[a-f0-9]{40}", item["sha1"]) or type(item["size"]) is not int or item["size"] <= 0:
@@ -1031,12 +1033,15 @@ def select_manifest_files(manifest, requested=None):
     if missing:
         raise ValueError('Unknown editions: ' + ', '.join(sorted(missing)))
     selected = [item for item in files if item['wiki'] in wanted]
-    seen = set()
+    generation_names = defaultdict(set)
     for item in selected:
-        key = item['wiki'], item['date'], item['name']
-        if key in seen:
-            raise ValueError('Duplicate selected dump member: ' + '/'.join(key))
-        seen.add(key)
+        wiki, date, name = item['wiki'], item['date'], item['name']
+        names = generation_names[wiki, date]
+        if name in names:
+            raise ValueError(f'Duplicate selected dump member: {wiki}/{date}/{name}')
+        names.add(name)
+    for names in generation_names.values():
+        selected_page_ranges(names)
     if 'source_inventory_sha256' in manifest:
         hashes = manifest['source_inventory_sha256']
         if not isinstance(hashes, dict) or (requested is None and set(hashes) != wanted):
