@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {gunzipSync} from 'node:zlib';
+import {gunzipSync,zstdDecompressSync} from 'node:zlib';
 import {chromium} from 'playwright';
 import {openPublicationIndex} from './check-edition-publication.mjs';
 import {collections, exact, readEntry, search} from './library.js';
@@ -203,6 +203,89 @@ test('Greek edition lookup keeps all three Wiktionary language sections with the
     t.diagnostic(JSON.stringify({owner:entry.language, headings:topic.headings.length, sourceListItems:topic.senses.length}));
   }
   assert.equal(checked.size, topics.length);
+});
+
+test('Serbian green paints the authored palette and retains its word links', async t => {
+  const source = zstdDecompressSync(await readFile(new URL('../../compiler/src/encoder/testdata/sr-green-3521/expanded.wikitext.zst',import.meta.url)),
+    {maxOutputLength:133304});
+  assert.equal(createHash('sha256').update(source).digest('hex'),'11f2d3fafe006167ea8089506ea3dd787cc93d12b49f89887b17ebd8a8acf865');
+  const tables = source.toString().split('{|').filter(text => text.split('\n')[1]?.includes('[[Додатак:Боје|Боје]] in Енглески'));
+  assert.equal(tables.length,1);
+  const cells = [...tables[0].split('\n|}')[0].matchAll(/^\| style="([^"]*)" title="[^"]+" *\| (.*)$/gm)].map(([,style,line]) => ({
+    opacity:style === '' ? 1 : Number(style.split(':')[1]),
+    colors:[...line.matchAll(/background-color:rgb\((\d+),(\d+),(\d+)\)/g)].map(match => match.slice(1).map(Number)),
+    links:[...line.matchAll(/\[\[([^|\]]+)\|([^\]]+)\]\]/g)].map(([,target,label]) => [target,label])
+  }));
+  assert.equal(cells.length,16);
+  assert.equal(cells.flatMap(cell => cell.colors).length,40);
+  const links = cells.flatMap(cell => cell.links);
+  assert.equal(links.length,22);
+  const name = 'original-en.wikblb.xz';
+  const root = fileURLToPath(new URL('../../android/app/src/androidTest/assets/green/',import.meta.url));
+  const member = await openPublicationIndex(root,name,{size:16532,sha256:'0ee4869def9a2a7305592584e32c86a6eeb0e10693ce22590a3f11295efec9ca'});
+  const owner = {...member.index,source:member.source,name,id:name};
+  const hit = exact(collections([owner]),{title:'green',context:name});
+  assert.equal(hit.language,'Енглески');
+  const entry = await readEntry([owner],hit,(view,row) => view.source.read(row.offset,row.length));
+  const page = await readerPage(t);
+  await page.evaluate(async entry => {
+    const {renderEntry} = await import('/renderer.js');
+    window.actions = [];
+    const main = document.querySelector('main');
+    main.replaceChildren(renderEntry(entry,target => window.actions.push(target),{allowImages:false}));
+    for (const details of main.querySelectorAll('details')) details.open = true;
+    await document.fonts.ready;
+  },entry);
+  const table = page.locator('table').filter({has:page.getByRole('link',{name:'lime',exact:true})})
+    .filter({has:page.getByRole('link',{name:'sky blue',exact:true})});
+  assert.equal(await table.count(),1);
+  const body = table.locator('td');
+  const actual = await body.evaluateAll(cells => cells.map(cell => ({
+    opacity:Number(getComputedStyle(cell).opacity),
+    colors:[...cell.querySelectorAll('.compiled-inline-box')].map(el => getComputedStyle(el).backgroundColor.match(/\d+/g).map(Number)),
+    links:[...cell.querySelectorAll('a')].map(a => [decodeURIComponent(a.hash.slice(1)),a.textContent])
+  })));
+  assert.deepEqual(actual,cells);
+
+  async function centerPixel(chip) {
+    const png = await chip.screenshot();
+    return page.evaluate(async base64 => {
+      const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+      const image = await createImageBitmap(new Blob([bytes],{type:'image/png'}));
+      const canvas = document.createElement('canvas');
+      canvas.width=image.width; canvas.height=image.height;
+      const ctx=canvas.getContext('2d');
+      ctx.drawImage(image,0,0);
+      image.close();
+      return [...ctx.getImageData(canvas.width>>1,canvas.height>>1,1,1).data].slice(0,3);
+    },png.toString('base64'));
+  }
+  // Differences between adjacent swatches cancel the page backdrop under the faded cell.
+  for (const width of [390,1000]) {
+    await page.setViewportSize({width,height:780});
+    for (const index of [cells.findIndex(cell => cell.links.some(([target]) => target==='green#Енглески')),
+                         cells.findIndex(cell => cell.opacity===.2)]) {
+      const {colors,opacity} = cells[index];
+      assert.equal(colors.length,3);
+      const chips = body.nth(index).locator('.compiled-inline-box');
+      const pixels = [];
+      for (let i=0;i<3;i++) pixels.push(await centerPixel(chips.nth(i)));
+      for (let i=0;i<3;i++) for (let ch=0;ch<3;ch++) {
+        const actual = opacity===1 ? pixels[i][ch] : pixels[i][ch]-pixels[0][ch];
+        const expected = opacity===1 ? colors[i][ch] : opacity*(colors[i][ch]-colors[0][ch]);
+        assert.ok(Math.abs(actual-expected)<=1,`width ${width}, cell ${index}, swatch ${i}, channel ${ch}: ${actual} vs ${expected}`);
+      }
+    }
+  }
+  const actions = body.locator('a');
+  await actions.first().focus();
+  for (const [i,[,label]] of links.entries()) {
+    if (i) await page.keyboard.press('Tab');
+    assert.ok(await table.getByRole('link',{name:label,exact:true}).evaluate(a => a===document.activeElement));
+    await page.keyboard.press('Enter');
+  }
+  assert.deepEqual(await page.evaluate(() => window.actions), links.map(([target]) => target));
+  t.diagnostic(JSON.stringify({title:hit.title,language:hit.language,swatches:40,sampledWidths:[390,1000],keyboardActions:links.length}));
 });
 
 test('Tigrinya Sun table image links retain their source names and keyboard destinations offline', async t => {
