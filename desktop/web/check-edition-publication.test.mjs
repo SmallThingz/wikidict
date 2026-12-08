@@ -1892,6 +1892,7 @@ test('completed layouts do not clear marked script errors or a bound failed Read
   const clean=await scan('passed',{review_fields:0});
   assert.equal(finish(clean).readerReviewPending,undefined);
   assert.equal(finish(clean,{decodedScriptErrorFields:2}).readerReviewPending,true);
+  assert.equal(finish(clean,{visibleCitationMarkupCandidates:1}).readerReviewPending,true);
   const unbound=finish(await scan('failed',{review_fields:4},sha('other source')));
   assert.equal(unbound.nativeComparison,'unbound-native-sources');
   assert.equal(unbound.nativeReviewFields,undefined);

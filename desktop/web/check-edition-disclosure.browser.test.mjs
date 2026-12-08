@@ -3462,3 +3462,40 @@ test('Manx German noun forms keep their painted text and separate keyboard desti
   assert.equal(pages,20);
   t.diagnostic(pages+' paired original/expected frames at 360 and 900px; '+actions+' dispatched source link actions');
 });
+
+test('Malagasy Czech references navigate to their notes without masking visible citation markup', async t=>{
+  const bytes=await readFile(new URL('../../compiler/src/encoder/mg-liska-reader80.json',import.meta.url));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),'de0fa05ac8b266ef12e6f57155292e2e59b9457c533a451bd22c4be60c65e8a5');
+  const reply=JSON.parse(bytes), [entry]=reply.entries;
+  assert.deepEqual([entry.title,entry.language_code,entry.references.length],['liška podšitá','cs',2]);
+  const section=entry.sections.find(s=>s.title==='Tsiahy');
+  assert.deepEqual(section.blocks[3].spans.map(s=>s.text),['<','/references>']);
+  const page=await readerPage(t), cdp=await page.context().newCDPSession(page);
+  for (const width of [360,900]) {
+    await page.setViewportSize({width,height:780});
+    const seen=await page.evaluate(async reply=>{
+      const {renderEntry}=await import('/renderer.js'),{validate}=await import('/validate.js');
+      const {expandArticleForInspection,entryTextProblems}=await import('/check-edition-text.js');
+      const [entry]=validate(reply).entries, main=document.querySelector('main');
+      window.outbound=[];
+      main.replaceChildren(renderEntry(entry,(...target)=>window.outbound.push(target)));
+      const alternatives=expandArticleForInspection(main);
+      await document.fonts.ready;
+      return entryTextProblems(entry,main.innerText,main.querySelectorAll('p,td').length,alternatives);
+    },reply);
+    // These are generated in-article destinations. No navigation outside the
+    // entry is needed; a surviving link alone doesn't prove the note is reachable.
+    for(const number of [1,2]) {
+      const marker=page.locator('main a').filter({hasText:new RegExp('^\\['+number+'\\]$')});
+      assert.equal(await marker.count(),1);
+      await marker.focus();
+      await page.keyboard.press('Enter');
+      assert.equal(await page.evaluate(()=>document.activeElement?.id),'reference-'+number);
+    }
+    assert.deepEqual(await page.evaluate(()=>window.outbound),[]);
+    const {nodes}=await cdp.send('Accessibility.getFullAXTree');
+    assert.ok(nodes.some(n=>!n.ignored && n.role?.value==='StaticText' && n.name?.value?.includes('/references>')));
+    assert.equal(seen.visibleCitationMarkupCandidates,1,'both real citations worked, but a closing tag was printed as text');
+    assert.deepEqual(seen.visibleCitationMarkupExamples,['</references>']);
+  }
+});
