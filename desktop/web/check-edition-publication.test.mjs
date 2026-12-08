@@ -170,7 +170,8 @@ test('edition evidence reconciles unavailable, fallback and reviewed source rows
   const {reviewed_nonlexical_rows, ...oldTotals} = totals;
   oldTotals.source_unavailable_rows += reviewed_nonlexical_rows;
   await assert.rejects(check(noReview, {namespace_coverage_totals:oldTotals}, 1), /Unexpected reviewed publication/);
-  assert.deepEqual(await check(rows), {verifiedMetadata:['page-coverage.json','namespace-coverage.json',reviewName],namespaceCoverageTotals:totals});
+  assert.deepEqual(await check(rows), {verifiedMetadata:['page-coverage.json','namespace-coverage.json',reviewName],
+    namespaceCoverageTotals:totals,expectedNamespaceRecords:{alias:1,language:1}});
   const wrong = {...totals,source_unavailable_rows:0,expanded_pages:2,dispatched_rows:3};
   await assert.rejects(check(rows, {namespace_coverage_totals:wrong}), /Namespace totals differ/);
   await assert.rejects(check(rows, {namespace_coverage_totals:{...totals,fallback_pages:true}}), /Namespace totals differ/);
@@ -262,6 +263,54 @@ test('layout preflight reconciles native dispositions with the sealed edition re
       cause => cause.code === 1 && error.test(cause.stderr));
     assert.deepEqual(await readdir(out), []);
   }
+});
+
+test('rendering every stored row cannot cover a missing compiled namespace record', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'edition-record-count-'));
+  t.after(() => rm(root, {recursive:true,force:true}));
+  const page = {version:1,start_page:0,requested_limit:null,index_byte_offset:0,pages_seen:4,expected_input_pages:4,
+    page_index_identity:{device_major:0,device_minor:1,inode:2,size:1,mtime_ns:1}};
+  const body = {input_rows:2, compile_only_rows:0, source_unavailable_rows:0, dispatched_rows:2,
+    expanded_pages:1, fallback_pages:1, duplicate_rows:0, alias_pages:1};
+  const rows = [{id:0,name:'',kind:'language',...body}, {id:100,name:'Appendix',kind:'supplemental',...body}];
+  const totals = Object.fromEntries(Object.entries(body).map(([k,v]) => [k,2*v]));
+  async function evidence(legacy) {
+    const selected = rows.map(row => ({...row})), counts = {...totals};
+    if (legacy) { delete counts.alias_pages; for (const row of selected) delete row.alias_pages; }
+    const inventory = {};
+    for (const [name,value] of [['page-coverage.json',page],['namespace-coverage.json',{version:1,namespaces:selected}]]) {
+      const bytes = Buffer.from(JSON.stringify(value));
+      await writeFile(path.join(root,name),bytes);
+      inventory[name] = {size:bytes.length,sha256:sha(bytes)};
+    }
+    const seal = JSON.stringify({edition,date:'20261001',status:'empty',blobs:0,publication_files:inventory,
+      input_pages:4,namespace_coverage_report:'namespace-coverage.json',namespace_coverage_totals:counts});
+    await writeFile(path.join(root,'complete.json'),seal);
+    return verifyPublicationEvidence(root,edition,'empty',sha(seal));
+  }
+  const selected = await evidence(false);
+  function report(byKind, publication = selected, indexFailures = 0) {
+    const indexed = Object.values(byKind).reduce((a,b) => a+b,0);
+    const members = Object.keys(byKind).map(kind => [kind + '.wikblb']);
+    const stat = {...publication,selectedStatus:members.length ? 'built':'empty',members:members.length,
+      completedMembers:members.length-indexFailures,indexFailures,indexed,decoded:indexed,views:[indexed,indexed],byKind};
+    return editionCoverage(stat, {nativeComparison:'no-reader-row'}, members);
+  }
+  assert.equal(report({}).emptyCatalog,true);
+  assert.equal(report({}).namespaceRecordMismatches.length,3);
+  // Surplus language records from multilingual source pages cannot replace a missing alias.
+  assert.deepEqual(report({language:4, supplemental:1, alias:1}).namespaceRecordMismatches,
+    [{kind:'alias',relation:'exact',expected:2,indexed:1}]);
+  assert.deepEqual(report({language:2, supplemental:1, alias:2}).namespaceRecordMismatches,[]);
+  assert.deepEqual(report({language:0, supplemental:1, alias:3, rhymes:1}).namespaceRecordMismatches.map(m=>m.kind).sort(),
+    ['alias','language','rhymes']);
+  assert.deepEqual(report({language:2, supplemental:2, alias:2}).namespaceRecordMismatches,
+    [{kind:'supplemental',relation:'exact',expected:1,indexed:2}]);
+  assert.equal(report({language:2},selected,1).namespaceRecordMismatches,undefined);
+  const old = await evidence(true);
+  assert.deepEqual(report({language:1,supplemental:1},old).namespaceRecordMismatches,
+    [{kind:'all',relation:'minimum',expected:4,indexed:2}]);
+  assert.deepEqual(report({language:4},old).namespaceRecordMismatches,[]);
 });
 
 test('selected manifest dates agree with the generations used to group Reader members', () => {

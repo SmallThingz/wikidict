@@ -216,6 +216,16 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
     if (dispositions) {
       const report = JSON.parse(bytes);
       evidence.namespaceCoverageTotals = checkNamespaceDispositions(report, manifest);
+      if (Object.hasOwn(evidence.namespaceCoverageTotals, 'alias_pages')) {
+        // Each completed fixed-kind page produces one record. Language pages
+        // can produce records for multiple headings. Redirects live in aliases.
+        const expected = {alias:evidence.namespaceCoverageTotals.alias_pages};
+        for (const row of report.namespaces) {
+          if (row.kind !== null)
+            expected[row.kind] = (expected[row.kind] ?? 0) + row.expanded_pages + row.fallback_pages - row.alias_pages;
+        }
+        evidence.expectedNamespaceRecords = expected;
+      }
       if (report.version === 2) {
         const raw = await verifyPublishedFile(path.join(root, reviewFile), files[reviewFile],
           'Review metadata differs from publication', 8 * 1024 * 1024);
@@ -418,6 +428,22 @@ export function editionCoverage(stat, scan, members) {
     stat.views.every(count => count === stat.indexed);
   const coverage = {...scan, enumerated, fullLayoutAtBothWidths,
     emptyCatalog: stat.selectedStatus === 'empty' && stat.members === 0};
+  if (enumerated && stat.namespaceCoverageTotals) {
+    const mismatches = [];
+    const expected = stat.expectedNamespaceRecords;
+    if (expected) {
+      for (const kind of new Set([...Object.keys(expected), ...Object.keys(stat.byKind)])) {
+        const count = expected[kind] ?? 0, indexed = stat.byKind[kind] ?? 0;
+        if (kind === 'language' ? indexed < count : indexed !== count)
+          mismatches.push({kind,relation:kind === 'language' ? 'minimum' : 'exact',expected:count,indexed});
+      }
+    } else {
+      const count = stat.namespaceCoverageTotals.expanded_pages + stat.namespaceCoverageTotals.fallback_pages;
+      if (stat.indexed < count)
+        mismatches.push({kind:'all',relation:'minimum',expected:count,indexed:stat.indexed});
+    }
+    coverage.namespaceRecordMismatches = mismatches;
+  }
   if (scan.nativeComparison === 'matched') {
     if (!enumerated) coverage.nativeComparison = 'incomplete-web-index';
     else {
