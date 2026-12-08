@@ -891,7 +891,9 @@ function scrambledTitle(title){
  return Array.from(new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(title),part=>part.segment).reverse().join('');
 }
 function matchesScramble(answer,title){
- return answer.trim().normalize('NFC').toLocaleLowerCase()===title.normalize('NFC').toLocaleLowerCase();
+ // Ignore incidental padding only when the compiled spelling has none of its own.
+ if(title.trim()===title)answer=answer.trim();
+ return answer.normalize('NFC').toLocaleLowerCase()===title.normalize('NFC').toLocaleLowerCase();
 }
 function quizOptions(pool,hit){
  const visibleText=text=>text.normalize('NFC').replace(/\s+/gu,' ').trim();
