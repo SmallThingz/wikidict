@@ -1216,3 +1216,58 @@ test('Malagasy lunsj audit identifies localized module errors alongside English 
   assert.equal(found.count,4);
   assert.equal(found.examples.filter(text=>text===localized).length,2);
 });
+
+test('Serbian 日 renders the empty Japanese pitch edge between the kana and its two separate actions', async t => {
+  const root = fileURLToPath(new URL('../../android/app/src/androidTest/assets/sr-empty/',import.meta.url));
+  const name = 'original-ja.wikblb.xz';
+  const {index,source} = await openPublicationIndex(root,name,{size:9988,
+    sha256:'87f98c982729ab8d8b58e563ec2dd1895984119bacb740eca721e4084865a617'});
+  const member = {source,...index,id:name,name};
+  const hits = search(collections([member]),'日');
+  assert.deepEqual(hits.map(h=>[h.title,h.language]),[['日','Јапански']]);
+  const entry = await readEntry([member],hits[0],async (owner,row)=>{
+    assert.deepEqual([row.offset,row.length],[36,275945]);
+    const bytes = await owner.source.read(row.offset,row.length);
+    assert.equal(createHash('sha256').update(bytes).digest('hex'),'b0523e821b9a6fb1410fc5f1971b288ef98e4d03738abbab62dd12a07f0cd721');
+    return bytes;
+  });
+  const expansion = await readFile(new URL('../../compiler/src/encoder/testdata/sr-ji-affix210/page.expanded.wikitext',import.meta.url));
+  assert.equal(createHash('sha256').update(expansion).digest('hex'),'c042ac0556b81424befbc42f554eee90b2b549dfc59db9bf4116563b0a83bea0');
+  assert.match(expansion.toString(),/ひ<span style="border-top:1px solid"><\/span><\/span> <span class="Latn"><samp>\[hì\]<\/samp><\/span> \(\[\[平板型\|Heiban\]\] – \[0\]\)<ref name="DJR">/u);
+  assert.deepEqual([entry.sections[19].title,entry.sections[19].anchor,entry.references[0].name],
+    ['Pronunciation','Pronunciation_6','DJR']);
+  const page = await readerPage(t);
+  await page.evaluate(async entry=>{
+    const {renderEntry} = await import('/renderer.js');
+    window.followed = [];
+    document.querySelector('main').replaceChildren(renderEntry(entry,target=>window.followed.push(target),
+      {collapsePronunciation:true,collapseOtherSections:true,allowAudio:false,allowImages:false}));
+  },entry);
+  const group = page.locator('details#Pronunciation_6');
+  const summary = group.locator(':scope > summary');
+  await summary.focus();
+  await page.keyboard.press('Enter');
+  const word = group.getByRole('link',{name:'Heiban',exact:true}), note = group.getByRole('link',{name:'[1]',exact:true}).first();
+  const line = word.locator('xpath=ancestor::*[contains(concat(" ",normalize-space(@class)," ")," body ")][1]');
+  assert.match(await line.innerText(),/ひ \[hì\] \(Heiban – \[0\]\)\[1\]/u);
+  assert.deepEqual(await line.getByRole('link').allInnerTexts(),['Heiban','[1]']);
+  const edge = line.locator('.compiled-inline-box');
+  assert.equal(await edge.count(),1);
+  for (const width of [1000,640]) {
+    await page.setViewportSize({width,height:780});
+    const mark = await edge.evaluate(el=>{
+      const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+      return [el.textContent,r.width,r.height>0,s.borderTopStyle,s.borderTopWidth,s.borderTopColor===s.color,
+        !!el.closest('a,button,[tabindex]')];
+    });
+    assert.deepEqual(mark,['',0,true,'solid','1px',true,false]);
+  }
+  await word.focus();
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await page.evaluate(()=>window.followed),['平板型']);
+  await page.keyboard.press('Tab');
+  assert.ok(await note.evaluate(el=>el===document.activeElement));
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await page.evaluate(()=>[document.activeElement.id,document.activeElement.closest('details')?.open,
+    window.followed]),['reference-1',true,['平板型']]);
+});
