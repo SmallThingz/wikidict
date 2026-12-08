@@ -10998,6 +10998,10 @@ def validate_namespace_coverage(root, expected_rows, namespace_snapshot=None, fa
     path=root/'namespace-coverage.json'
     try:report=read_small_json(path,MAX_NAMESPACE_COVERAGE_BYTES)
     except (OSError,ValueError,json.JSONDecodeError) as error:raise ValueError('Missing or invalid namespace coverage') from error
+    return validate_namespace_coverage_record(report, expected_rows, namespace_snapshot, fallback_counts, site_info_snapshot)
+
+
+def validate_namespace_coverage_record(report, expected_rows, namespace_snapshot=None, fallback_counts=None, site_info_snapshot=None):
     if not isinstance(report,dict) or report.get('version') not in (1,2) or not isinstance(report.get('namespaces'),list):raise ValueError('Invalid namespace coverage')
     expected_routes=None
     if namespace_snapshot is not None:

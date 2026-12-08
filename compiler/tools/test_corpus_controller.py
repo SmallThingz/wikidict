@@ -2206,6 +2206,27 @@ class ContentReviewTests(unittest.TestCase):
     def test_site_metadata_review_forwards_original_captured_authority(self):
         self.check(self.site_metadata_fixture())
 
+    def test_archived_content_review_uses_the_registry_selected_at_compilation(self):
+        data = self.fixture(empty=True)
+        accepted = data[1][0]['accepted']
+        root = Path(accepted['root'])
+        name = 'namespace-coverage.json'
+        report = json.loads((root / name).read_bytes())
+        complete = json.loads((root / 'complete.json').read_bytes())
+        inputs = Path(__file__).parent / 'testdata'
+        selected = controller.digest(inputs / 'ti-heading-owners' / 'namespace-registry.tsv')
+        other = controller.digest(inputs / 'rw-current-figure-source' / 'namespace-registry.tsv')
+        self.assertNotEqual(selected, other)
+        accepted['build_inputs']['auxiliary_snapshot_sha256'] = {'namespace-registry':selected}
+        complete['build_inputs'] = accepted['build_inputs']
+        write_json(root / 'complete.json', complete)
+        self.rewrite_report(data, name, dict(report, registry_sha256=selected))
+        self.assertIs(self.check(data), data[2])
+        for wrong in [report, dict(report, registry_sha256=other)]:
+            self.rewrite_report(data, name, wrong)
+            with self.assertRaisesRegex(ValueError, 'registry mismatch'):
+                self.check(data)
+
     def test_site_metadata_review_missing_authority_stays_strict(self):
         data=self.site_metadata_fixture();del data[2]['editions'][0]['site_info_snapshot']
         with self.assertRaisesRegex(ValueError,'requires pinned site info'):self.check(data)
