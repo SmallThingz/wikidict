@@ -108,7 +108,7 @@ export function createArticleRoute(load = loadBindings) {
         throw Error('The native article needs a visible, nonempty page area.');
       return [w, h];
     }
-    function publish(w, h, requested, formerAction) {
+    function publish(w, h, requested, formerAction, notice) {
       const start = article.firstRow, limit = article.endRow, total = article.rowCount;
       if (start !== requested || !Number.isInteger(limit) || !Number.isInteger(total) ||
           limit <= start || limit > total || total > 0xffffffff)
@@ -147,7 +147,8 @@ export function createArticleRoute(load = loadBindings) {
       previous.disabled = first === 0;
       next.disabled = end === count;
       pager.hidden = complete;
-      report('native', complete ? '' : `Rows ${first + 1}–${end} of ${count}.`);
+      const range = complete ? '' : `Rows ${first + 1}–${end} of ${count}.`;
+      report('native', notice && range ? notice + ' ' + range : notice || range);
     }
     function show(w, h, row, turn = false) {
       const owner = article, revision = publication, focused = doc.activeElement;
@@ -212,10 +213,6 @@ export function createArticleRoute(load = loadBindings) {
     entryView.append(root);
     report('pending', 'Opening native article…');
     try {
-      if (fragment) {
-        stop('unsupported', 'Section navigation is unsupported in the native article view.');
-        return;
-      }
       if (!win?.ResizeObserver) {
         stop('unsupported', 'Native article sizing requires ResizeObserver.');
         return;
@@ -236,7 +233,11 @@ export function createArticleRoute(load = loadBindings) {
       observer.observe(host);
       doc.fonts?.addEventListener('loadingdone', fontsChanged);
       doc.fonts?.addEventListener('loadingerror', fontsChanged);
-      publish(w, h, row);
+      // A named destination and its article are separate outcomes. The
+      // existing bindings can still display an accepted article from the top;
+      // never infer a row from a label or announce a successful section jump.
+      publish(w, h, row, null, fragment && restore === undefined ?
+        'The requested section could not be opened. Showing the beginning of the entry.' : '');
     } catch (error) { failed(error); }
   }
 

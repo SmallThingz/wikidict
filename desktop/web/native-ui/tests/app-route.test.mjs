@@ -310,13 +310,16 @@ bounded('native clicks use normal link lookup once; Back restores the row and de
   assert.ok(click(host, 'external', url));
   assert.deepEqual(h.opened, [[url, '_blank', 'noopener,noreferrer']]);
 
-  // A named fragment is deliberately unsupported by native paging. It must
-  // still read the linked word and keep Back, not silently open row zero.
-  const arrived = h.reported('unsupported');
+  // Matching the word does not mean its section opened. Keep the accepted
+  // native body readable and announce the fallback rather than hiding it.
+  const arrived = h.reported('native');
   assert.ok(click(host, 'internal', target, 'Supplemental'));
   await arrived;
   assert.equal(h.entry.querySelector('h1').textContent, target);
-  assert.match(h.entry.textContent, /section navigation/i);
+  assert.match(h.entry.textContent, /requested section could not be opened/i);
+  assert.equal(h.handles.at(-1).firstRow,0);
+  assert.ok(h.handles.at(-1).host.firstChild);
+  assert.equal(h.attempts.at(-1).entry.title,target);
   assert.equal(h.handles[0].freed, 1);
   const saves = h.requests.filter(r => r.type === 'saveState').length;
   await bookmark.onclick();
@@ -325,9 +328,9 @@ bounded('native clicks use normal link lookup once; Back restores the row and de
   assert.equal(click(host, 'internal', target), false);
   await control(h.entry, 'Back').onclick();
   assert.equal(h.entry.dataset.nativeArticle, 'native');
-  assert.deepEqual(h.attempts.map(m => [m.entry.title, m.row]), [[origin, 0], [origin, 4]]);
+  assert.deepEqual(h.attempts.map(m => [m.entry.title, m.row]), [[origin, 0], [target, 0], [origin, 4]]);
   await h.requestSearch();
-  assert.deepEqual(h.handles.map(handle => handle.freed), [1, 1]);
+  assert.deepEqual(h.handles.map(handle => handle.freed), [1, 1, 1]);
   assert.deepEqual(h.requests.filter(r => r.type === 'exact').map(({args}) => [args.title, args.fragment, args.context]),
     [[target, 'Supplemental', dict.id]]);
   assert.deepEqual(h.requests.filter(r => r.type === 'read').map(r => r.args.title), [origin, target, origin]);
@@ -346,7 +349,7 @@ bounded('Previous on a restored short tail makes one atomic turn; failure preser
   await h.openHit();
   const next = control(h.entry, 'Next page');
   next.onclick(); next.onclick(); // [8,10) in a four-row viewport.
-  const arrived = h.reported('unsupported');
+  const arrived = h.reported('native');
   assert.ok(click(h.handles[0].host, 'internal', target, 'Supplemental'));
   await arrived;
   await control(h.entry, 'Back').onclick(); // Fresh handle, no known full stride.
@@ -2268,8 +2271,10 @@ for(const row of [0,4])bounded('native Back to a viewed alias row overrides its 
  assert.deepEqual(h.requests.filter(r=>r.type==='read').map(r=>r.args.raw_key),['cat','1\tHistory of cat','cat','1\tHistory of cat']);
  assert.equal(h.requests.filter(r=>r.type==='saveState').length,saves);
  // A new search visit has no saved row. It must not silently ignore Etymology.
- await h.openHit('History of cat');assert.equal(h.entry.dataset.nativeArticle,'unsupported');
- assert.match(h.entry.textContent,/Section navigation is unsupported/);
+ assert.doesNotMatch(h.entry.textContent,/requested section could not be opened/i);
+ await h.openHit('History of cat');assert.equal(h.entry.dataset.nativeArticle,'native');
+ assert.match(h.entry.textContent,/requested section could not be opened/i);
+ assert.equal(h.handles.at(-1).firstRow,0);
 });
 function backCatLink(h){
  const links=h.entry.querySelectorAll('a').filter(link=>link.href==='#cat');assert.equal(links.length,1);
