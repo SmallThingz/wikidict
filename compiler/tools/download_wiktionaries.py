@@ -26,7 +26,18 @@ import urllib.request
 
 BASE = "https://dumps.wikimedia.org"
 AGENT = "Wikidict/1.0 (https://github.com/SmallThingz/wikidict)"
-JOBS = ("metacurrentdump", "pagetable", "categorytable", "categorylinkstable", "pagepropstable", "redirecttable", "sitestatstable", "linktargettable", "imagetable", "imagelinkstable")
+SQL_TABLES = {
+    "pagetable": "page",
+    "categorytable": "category",
+    "categorylinkstable": "categorylinks",
+    "pagepropstable": "page_props",
+    "redirecttable": "redirect",
+    "sitestatstable": "site_stats",
+    "linktargettable": "linktarget",
+    "imagetable": "image",
+    "imagelinkstable": "imagelinks",
+}
+JOBS = ("metacurrentdump", *SQL_TABLES)
 ISO_639_3_PATHS = (
     Path("/usr/share/iso-codes/json/iso_639-3.json"),
     Path("/usr/local/share/iso-codes/json/iso_639-3.json"),
@@ -52,16 +63,22 @@ def editions():
     return sorted(set(re.findall(r'href=["\'](?:https://dumps.wikimedia.org/)?/?([a-z0-9_]+wiktionary)/', fetch(BASE + "/backup-index.html"))))
 
 def files_from_status(wiki, date, jobs, status):
-    required = [status.get(job, {}) for job in jobs]
-    if not all(job.get("status") == "done" and job.get("files") for job in required):
+    required = [(role, status.get(role, {})) for role in jobs]
+    if not all(job.get("status") == "done" and job.get("files") for _, job in required):
         return []
     files = {}
-    for job in required:
+    prefix = f"{wiki}-{date}-"
+    for role, job in required:
         for name, info in sorted(job["files"].items()):
-            if not name.startswith(f"{wiki}-{date}-"):
+            if not name.startswith(prefix):
                 raise ValueError("Invalid dump filename")
             if name in files:
                 raise ValueError(f"Duplicate selected dump member: {name}")
+            member = name[len(prefix):]
+            if role == "metacurrentdump" and not re.fullmatch(r"pages-meta-current[0-9]*\.xml(?:-p[0-9]+p[0-9]+)?\.bz2", member):
+                raise ValueError(f"Unexpected member for {role}: {name}")
+            if role in SQL_TABLES and member != SQL_TABLES[role] + ".sql.gz":
+                raise ValueError(f"Unexpected member for {role}: {name}")
             item = dict(wiki=wiki, date=date, name=name, url=urllib.parse.urljoin(BASE, info["url"]),
                         size=info["size"], sha1=info["sha1"])
             validate_item(item)
