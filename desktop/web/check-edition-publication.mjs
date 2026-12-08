@@ -455,6 +455,11 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
   if (Object.hasOwn(report, 'namespace_coverage_totals'))
     assert.deepEqual(report.namespace_coverage_totals, namespaceTotals, 'Native namespace totals differ from publication');
   const scan = {nativeComparison:'matched', nativeScanStatus:report.status, nativeDistinctDestinations:report.records};
+  if (Object.hasOwn(report,'review_fields')) {
+    assert.ok(Number.isSafeInteger(report.review_fields) && report.review_fields >= 0 &&
+      (report.review_fields === 0 || report.status === 'failed'), 'Invalid native review field count');
+    scan.nativeReviewFields = report.review_fields;
+  }
   if (sourceHash !== undefined && ['eligible','matched','unmatched'].some(key=>Object.hasOwn(report,key))) {
     const {eligible,matched,unmatched} = report;
     assert.ok([eligible,matched,unmatched].every(count=>Number.isSafeInteger(count) && count >= 0) &&
@@ -582,6 +587,10 @@ export function editionCoverage(stat, scan, members) {
     stat.views.every(count => count === stat.indexed);
   const coverage = {...scan, enumerated, fullLayoutAtBothWidths,
     emptyCatalog: stat.selectedStatus === 'empty' && stat.members === 0};
+  // Rendering every row is coverage, not disposition of a known Reader finding.
+  // Don't turn a missing or differently bound Reader summary into a clean scan.
+  if (scan.nativeScanStatus === 'failed' || stat.categories?.decodedScriptErrorFields > 0)
+    coverage.readerReviewPending = true;
   if (enumerated && stat.namespaceCoverageTotals) {
     const mismatches = [];
     let expected = stat.expectedNamespaceRecords, observed = stat.byKind, field = 'indexed';
