@@ -19,12 +19,27 @@ function textCanPaint(owner, style = getComputedStyle(owner)) {
   return owner.checkVisibility({checkOpacity:true});
 }
 
+// Rich titles can contain ruby, images or generated controls with no literal
+// text equivalent. Only compare runs whose fields preserve their spelling.
+const titleTextFields = new Set(['kind','text','trail','language','direction','role','classes','bold','italic',
+  'code','small','superscript','subscript','strike','underline','explanation','tooltip','foreground','background']);
+function authoredTitleText(spans) {
+  let result = '';
+  for (const span of spans) {
+    if (span?.kind !== 'text' || typeof span.text !== 'string' ||
+        Object.keys(span).some(k => !titleTextFields.has(k) && span[k] != null && span[k] !== false && span[k] !== ''))
+      return null;
+    result += span.text + (span.trail || '');
+  }
+  return result.trim() || null; // whitespace-only edge runs can be compacted
+}
+
 export function hasRenderedHeading(main, entry) {
   const h = main.querySelector('h1');
   if (!h?.getBoundingClientRect().height || !h.checkVisibility({checkOpacity:true})) return false;
-  // A rich DISPLAYTITLE may be images or styled runs unlike the lookup key.
-  // Only the plain-title path promises that the literal key itself is shown.
-  if (entry.display_title?.length || !entry.title.trim()) return true;
+  const authored = !!entry.display_title?.length;
+  const expected = authored ? authoredTitleText(entry.display_title) : entry.title;
+  if (!expected?.trim()) return true;
   const walker = main.ownerDocument.createTreeWalker(h, NodeFilter.SHOW_TEXT);
   const range = main.ownerDocument.createRange();
   let text = '', node;
@@ -33,7 +48,7 @@ export function hasRenderedHeading(main, entry) {
     range.selectNodeContents(node);
     if ([...range.getClientRects()].some(r => r.width && r.height)) text += node.data;
   }
-  return text === entry.title;
+  return (authored ? text.trim() : text) === expected;
 }
 
 // Range rectangles describe the scrollable text even when clip-path removes
