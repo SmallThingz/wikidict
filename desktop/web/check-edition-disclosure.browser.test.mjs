@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
+import {gunzipSync} from 'node:zlib';
 import {chromium} from 'playwright';
 import {openPublicationIndex} from './check-edition-publication.mjs';
 import {collections, exact, readEntry} from './library.js';
@@ -17,6 +18,8 @@ async function readerPage(t) {
     if (url.origin !== origin) return route.abort();
     if (url.pathname === '/') return route.fulfill({contentType:'text/html',
       body:'<!doctype html><meta charset=utf-8><link rel=stylesheet href=/style.css><main class="entry"></main>'});
+    if (url.pathname === '/assets/phonos/volumeUp.svg') return route.fulfill({contentType:'image/svg+xml',
+      body:await readFile(new URL('../../renderer/assets/phonos/volumeUp.svg', import.meta.url))});
     const file = url.pathname.slice(1);
     if (!/^[\w-]+\.js$/.test(file) && !['style.css','reader.ttf'].includes(file)) return route.abort();
     const contentType = file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : 'font/ttf';
@@ -25,6 +28,119 @@ async function readerPage(t) {
   await page.goto(origin);
   return page;
 }
+
+test('Greek Wiktionary keeps its recording credit reachable and paints the observed control frame', async t => {
+  const sourceBytes = gunzipSync(await readFile(new URL('../../compiler/tools/testdata/el-wiktionary855/paired-phonos-source.json.gz', import.meta.url)));
+  assert.equal(createHash('sha256').update(sourceBytes).digest('hex'), 'd1652f0848fcb9b7303157d4eb5521cab2e890eaaa4f5b8c9f2d8e1042f97538');
+  const captured = JSON.parse(sourceBytes);
+  const page = await readerPage(t);
+  const reference = await page.context().browser().newPage({javaScriptEnabled:false});
+  const revisionURL = 'https://el.wiktionary.org/w/index.php?title=Wiktionary&oldid=5601861&useskin=vector-2022';
+  const styles = new Map(captured.css.map(item => [item.url,item.css]));
+  const loaded = new Set();
+  await reference.route('**/*', route => {
+    const url = route.request().url();
+    if (url === revisionURL) return route.fulfill({contentType:'text/html',body:captured.html});
+    if (styles.has(url)) {
+      loaded.add(url);
+      return route.fulfill({contentType:'text/css',body:styles.get(url)});
+    }
+    return route.abort();
+  });
+  await reference.goto(revisionURL);
+  assert.deepEqual(loaded, new Set(styles.keys()));
+  const original = reference.locator('span[style]:has(> .ext-phonos .ext-phonos-attribution a[title="Αρχείο:Nl-Wiktionary.ogg"])');
+  assert.equal(await original.count(), 1);
+  const originalCredit = original.getByRole('link', {name:'ⓘ',exact:true});
+  const destination = await originalCredit.evaluate(a => a.href);
+  assert.equal(await original.getByRole('button',{name:'Play audio',exact:true}).count(), 1);
+
+  const root = fileURLToPath(new URL('../tests/fixtures/', import.meta.url));
+  const name = 'el-wiktionary-p855-dutch.wikblb';
+  const {source,index} = await openPublicationIndex(root, name, {
+    size:3371,sha256:'919e1c01698ceadf0e74eb930c22c0d997dfb568ed39dc73c89b42707e390736'
+  });
+  const member = {source,...index,id:name,name};
+  const hit = exact(collections([member]), {title:'Wiktionary',context:name});
+  const entry = await readEntry([member], hit, (owner,row) => owner.source.read(row.offset,row.length));
+  assert.equal(entry.language, 'Ολλανδικά');
+  await page.evaluate(async entry => {
+    const {renderEntry} = await import('/renderer.js');
+    const {expandArticleForInspection} = await import('/check-edition-text.js');
+    const main = document.querySelector('main');
+    main.append(renderEntry(entry, () => {}, {allowAudio:false,allowImages:false}));
+    expandArticleForInspection(main);
+    await document.fonts.ready;
+  }, entry);
+  const frame = page.locator('.compiled-inline-box:has(.phonos-control)');
+  const play = frame.getByRole('button', {name:'Play audio',exact:true});
+  const credit = frame.getByRole('link', {name:'ⓘ',exact:true});
+  assert.ok(await play.isDisabled());
+  await play.locator('img').evaluate(icon => icon.decode());
+  assert.equal(await credit.getAttribute('title'), await originalCredit.getAttribute('title'));
+  assert.equal(await credit.getAttribute('href'), destination);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Accessibility.enable');
+  const {nodes} = await cdp.send('Accessibility.getFullAXTree');
+  assert.ok(nodes.some(n => !n.ignored && n.role?.value === 'button' && n.name?.value === 'Play audio' &&
+    n.properties?.some(p => p.name === 'disabled' && p.value.value === true)));
+  assert.ok(nodes.some(n => !n.ignored && n.role?.value === 'link' && n.name?.value === 'ⓘ' &&
+    n.properties?.some(p => p.name === 'url' && p.value.value === destination)));
+
+  async function frameSample(box) {
+    const metrics = await box.evaluate(el => {
+      const style = getComputedStyle(el), link = el.querySelector('a[title="Αρχείο:Nl-Wiktionary.ogg"]');
+      const credit = getComputedStyle(link);
+      return {superscriptOwnsLink:!!link.closest('sup'), creditLineHeight:parseFloat(credit.lineHeight),
+        creditFontSize:parseFloat(credit.fontSize), frameHeight:el.getBoundingClientRect().height,
+        frameLineHeight:parseFloat(style.lineHeight), padding:style.padding, radius:style.borderRadius, shadow:style.boxShadow};
+    });
+    const png = await box.screenshot();
+    // Sample the middle of the left padding, clear of glyphs and rounded corners.
+    const sample = await page.evaluate(async base64 => {
+      const data = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+      const bitmap = await createImageBitmap(new Blob([data],{type:'image/png'}));
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bitmap,0,0);
+      bitmap.close();
+      return {width:canvas.width,height:canvas.height,
+        paddingPixel:[...ctx.getImageData(4, Math.floor(canvas.height/2),1,1).data]};
+    }, png.toString('base64'));
+    return {...sample,...metrics};
+  }
+  for (const width of [390,900]) {
+    for (const surface of [page,reference]) await surface.setViewportSize({width,height:780});
+    const ref = await frameSample(original), actual = await frameSample(frame);
+    assert.deepEqual(ref.paddingPixel, [232,244,248,255]);
+    assert.deepEqual(actual.paddingPixel, ref.paddingPixel);
+    for (const metric of ['padding','radius','shadow']) assert.equal(actual[metric],ref[metric]);
+    for (const sample of [ref,actual]) {
+      assert.ok(sample.superscriptOwnsLink);
+      assert.equal(sample.creditLineHeight, sample.creditFontSize);
+      // The authored frame adds 4px padding and a 1px border at each edge.
+      assert.ok(Math.abs(sample.frameHeight - sample.frameLineHeight - 10) < 0.02);
+    }
+    t.diagnostic(JSON.stringify({width,reference:ref,reader:actual}));
+  }
+
+  const context = page.context();
+  const attempts = [];
+  await context.route('**/*', route => {
+    attempts.push(route.request().url());
+    return route.fulfill({contentType:'text/plain',body:''});
+  });
+  await credit.focus();
+  assert.ok(await credit.evaluate(a => a === document.activeElement));
+  const opened = page.waitForEvent('popup', {timeout:5000});
+  await page.keyboard.press('Enter');
+  const popup = await opened;
+  await popup.waitForLoadState();
+  assert.equal(popup.url(), destination);
+  assert.deepEqual(attempts, [destination]);
+});
 
 test('Italian translations are keyboard reachable and included in the expanded edition scan', async t => {
   const fixture = new URL('../tests/fixtures/it-cediglia-disclosure/', import.meta.url);

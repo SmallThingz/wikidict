@@ -492,7 +492,9 @@ export function spans(values = [], onLink = () => {}, preserve = false, explanat
       el.append(spans(span.inline_box_group.spans,onLink,true,explanations,withinSummary,cellBackground,span,darkReadingSurface));
       applyInlineBox(el,span.inline_box_group);
     }
-    const creditSup=explanations?.audioCredit===span?node('sup'):null;
+    const group=rubyFontContext?.inline_box_group;
+    const atomicCredit=group?.atomic && group.spans[1]===span;
+    const creditSup=explanations?.audioCredit===span||atomicCredit?node('sup'):null;
     const atom=span.inline_box_group?.atomic_layout;
     applyInlineTextStyle(el,atom?{...span,inline_style:{...span.inline_style,line_height:
       atom.line_height?.computed?atom.line_height:null}}:span,creditSup??el);
@@ -561,7 +563,17 @@ export function spans(values = [], onLink = () => {}, preserve = false, explanat
     }
     if(described.has(i) && el.tagName==='A')el.setAttribute('aria-describedby',described.get(i));
     if(span.tooltip!=null){if(typeof span.tooltip!=='string')throw Error('Invalid compiled tooltip');el.title=span.tooltip;}
-    if(creditSup){if(span.inline_style.font_normalized)creditSup.style.fontSize='inherit';creditSup.append(el);el=creditSup;}
+    if(creditSup){
+      if(span.inline_style?.font_normalized)creditSup.style.fontSize='inherit';
+      const relative=span.inline_style?.line_height?.font_relative;
+      if(atomicCredit && relative?.font.superscript && relative.font.font_scale===span.font_scale &&
+          relative.font.font_scale_basis===span.font_scale_basis && !!relative.font.font_normalized===!!span.inline_style.font_normalized &&
+          !!relative.font.small===!!span.small){
+        // The attribution's own superscript font supplies this line height.
+        creditSup.style.lineHeight=String(relative.factor);
+      }
+      creditSup.append(el);el=creditSup;
+    }
     if(span.image?.occurrence_layout){
       validateImageOccurrence(span.image);
       const layout=span.image.occurrence_layout;
