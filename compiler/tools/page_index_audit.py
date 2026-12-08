@@ -53,6 +53,17 @@ def page_fields(fields, ordinal, dump_size=None):
     return offset, length, page_id, revision, namespace
 
 
+def mark_page_id(masks, key, page_id):
+    if not page_id:
+        raise ValueError('Invalid zero page ID in producer index')
+    mask = masks.get(key, 0)
+    bit = 1 << (page_id & 1023)
+    if mask & bit:
+        raise ValueError(f'Duplicate producer page ID {page_id}')
+    masks[key] = mask | bit
+    return bit
+
+
 class PageIdMembership:
     """Transient exact (page ID, namespace) membership for a paired XML audit.
 
@@ -68,17 +79,11 @@ class PageIdMembership:
         self.index_sha256 = None
 
     def add(self, page_id, ns, redirect=None, *, has_source=True):
-        if not page_id:
-            raise ValueError('Invalid zero page ID in producer index')
         band = page_id >> 10
         owners = self.bands.get(band)
         if owners is None:
             owners = self.bands[band] = {}
-        mask = owners.get(ns, 0)
-        bit = 1 << (page_id & 1023)
-        if mask & bit:
-            raise ValueError(f'Duplicate producer page ID {page_id}')
-        owners[ns] = mask | bit
+        bit = mark_page_id(owners, ns, page_id)
         if not has_source:
             self.unavailable[band] = self.unavailable.get(band, 0) | bit
         if redirect is not None:
@@ -161,15 +166,18 @@ def producer_census(path, coverage, *, page_ids=None, fallback_titles=None):
     return _scan_producer_index(path, coverage, page_ids, fallback_titles)
 
 
-def selected_index_census(path):
+def selected_index_census(path, *, dump_size=None):
     """Observe a pre-encode selection; no sealed generation or independent XML is implied."""
-    return _scan_producer_index(path, None, None, None)
+    return _scan_producer_index(path, None, None, None, dump_size)
 
 
-def _scan_producer_index(path, coverage, page_ids, fallback_titles):
+def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=None):
     expected = coverage['pages_seen'] if coverage is not None else None
     digest = hashlib.sha256()
     rows, redirects, absent, absent_redirects = {}, {}, {}, {}
+    # Without an XML join we only need wiki-wide uniqueness, not a title or
+    # namespace per page. Allocate one integer per occupied 1024-ID band.
+    seen_bands = {} if page_ids is None else None
     remaining = sum(map(len, fallback_titles.values())) if fallback_titles else 0
     ordinal = consumed = 0
     streamed = False
@@ -195,9 +203,11 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles):
             fields = raw.split(b'\t', 15)
             if streamed:
                 index_uint(fields.pop(0), 32, ordinal)
-            _, _, page_id, _, ns = page_fields(fields, ordinal)
+            _, _, page_id, _, ns = page_fields(fields, ordinal, None if streamed else dump_size)
             if page_ids is not None:
                 page_ids.add(page_id, ns, (fields[2], fields[3]) if fields[3] else None, has_source=fields[10] == b'1')
+            else:
+                mark_page_id(seen_bands, page_id >> 10, page_id)
             if remaining and fields[10] == b'1':
                 remaining -= consume_fallback_title(fallback_titles, ns, fields[2])
             rows[ns] = rows.get(ns, 0) + 1

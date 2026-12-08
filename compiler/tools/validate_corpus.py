@@ -300,7 +300,7 @@ def validate(args):
 
             # Gather namespace and redirect populations in the same pass that
             # counts and hashes the selection, without retaining any page rows.
-            census = selected_index_census(index_path.resolve(strict=True))
+            census = selected_index_census(index_path.resolve(strict=True), dump_size=args.dump.stat().st_size)
             index = dict(rows=census['input_pages'], sha256=census['page_index_sha256'],
                          identity=index_identity(index_path.stat()))
             require_original_inputs()
