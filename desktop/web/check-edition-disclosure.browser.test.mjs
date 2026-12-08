@@ -8,6 +8,7 @@ import {chromium} from 'playwright';
 import {openPublicationIndex} from './check-edition-publication.mjs';
 import {collections, exact, readEntry, search} from './library.js';
 import {decode,decodeAlias} from './blob.js';
+import {inspectBatch} from './check-edition-batch.js';
 
 async function readerPage(t) {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || '/opt/brave-bin/brave', headless:true});
@@ -820,6 +821,61 @@ test('every Afrikaans redirect in the retained sidecar renders its literal desti
   assert.equal(leadingBOM,1);
   assert.equal(additionalLinks,17);
   t.diagnostic('88 redirects and 17 additional authored links checked in the Chromium accessibility tree and activated with Enter');
+});
+
+test('every stored key in three retained Cherokee members opens and lays out at both widths', async t => {
+  const edition = 'chrwiktionary';
+  const root = fileURLToPath(new URL('./testdata/chr-redirect/', import.meta.url));
+  const page = await readerPage(t);
+  await page.evaluate(async () => {
+    globalThis.Product = Object.assign({}, ...await Promise.all([
+      import('/renderer.js'), import('/media.js'), import('/check-edition-text.js'), import('/check-edition-link-name.js')
+    ]));
+    if (!(await document.fonts.load('16px Reader')).length) throw Error('Reader font unavailable');
+    await document.fonts.ready;
+  });
+  const problems = [];
+  for (const [owner, stem, size, sha256, count] of [
+    ['unclassified', '1372a3810da5224a8d1007de41ff5f9bc16030f824f09ed65e954e00a1ade1a6', 8928,
+      'ce11146ae96dc59d247d4dbd36b9162eba77d40eb6bba52e936072f75ee3911a', 144],
+    ['english', 'a63b467cfe34b2b81bf4eda43f46823b638c6a991826756b803c86bb22eea3cf', 4100,
+      '02bf63c6f22891dd26b69fc71cfec79c8d5bd9dad7c805123d421dd72ddc0171', 69],
+    ['aliases', 'aliases', 1088, 'bcb8c77ae938fe9c95c4a43f22d259662bdac9ee6263bf89e7b7e3fd35a133e3', 51]
+  ]) {
+    const name = stem + '.wikblb.xz';
+    const {source,index} = await openPublicationIndex(root, name, {size,sha256});
+    const member = {id:owner, name:edition+'-20261001-'+name, source, ...index};
+    // Isolated views address the stored body. Following an alias into a
+    // language sibling would count the destination twice and miss the alias.
+    const views = collections([member]);
+    assert.equal(index.rows.length, count);
+    for (let start=0; start<count; start+=16) {
+      const entries = [];
+      for (const row of index.rows.slice(start,start+16)) {
+        const hit = exact(views, {context:owner, title:row.title});
+        assert.equal(hit?.raw_key, row.raw_key ?? row.title);
+        const entry = await readEntry([member],hit,(d,r) => {
+          assert.equal(d,member);
+          assert.equal(r,row);
+          return d.source.read(r.offset,r.length);
+        });
+        assert.equal(entry.source_edition,edition);
+        assert.equal(entry.title,row.title);
+        if (owner === 'aliases') assert.equal(entry.redirect.followed,false);
+        entries.push(entry);
+      }
+      for (const width of [360,900]) {
+        await page.setViewportSize({width,height:780});
+        const rows = await page.evaluate(inspectBatch,{edition,entries});
+        assert.equal(rows.length,entries.length);
+        for (const [i,result] of rows.entries())
+          if (result.error || Object.keys(result.problems).length)
+            problems.push({width,owner,title:entries[i].title,issue:result.error ?? result.problems});
+      }
+    }
+    t.diagnostic(owner+': '+count+' complete stored records inspected at both widths');
+  }
+  assert.deepEqual(problems,[]);
 });
 
 test('a refused native section retains the exact Cherokee redirect shown by the reference reader',async t=>{
