@@ -253,12 +253,15 @@ def coverage_rows(root):
             'invalid namespace coverage')
     nonlexical.check_publication(root)
     rows, ids = coverage['namespaces'], set()
+    has_alias_counts = any('alias_pages' in row for row in rows)
     for row in rows:
         require(natural(row['id']) and row['id'] not in ids and
-                all(natural(row[field]) for field in ('expanded_pages', 'fallback_pages', 'alias_pages')),
+                all(natural(row.get(field)) for field in ('expanded_pages', 'fallback_pages')),
                 'invalid namespace alias accounting')
-        require(row['alias_pages'] <= row['expanded_pages'] + row['fallback_pages'],
-                'namespace aliases exceed completed pages')
+        if has_alias_counts:
+            require(natural(row.get('alias_pages')), 'invalid namespace alias accounting')
+            require(row['alias_pages'] <= row['expanded_pages'] + row['fallback_pages'],
+                    'namespace aliases exceed completed pages')
         ids.add(row['id'])
     return rows
 
@@ -325,10 +328,10 @@ def emitted_views(root, catalog, query, rows):
     if not headings and present(root, 'aliases.wikblb'):
         # The neutral store is valid only for main-namespace aliases. Feature
         # alias-only stores have their own emitted empty fixed-kind blob.
-        if rows is None:
-            # Synthetic Reader roots need not have producer coverage. The
-            # existing neutral stats view authenticates main aliases directly;
-            # command errors remain errors, never an inferred empty selection.
+        main = [row for row in rows or [] if row['kind'] == 'language']
+        if rows is None or any('alias_pages' not in row and row['expanded_pages'] + row['fallback_pages'] for row in main):
+            # Older reports have no alias subset. A successful neutral selection
+            # identifies the main aliases. Preserve errors from that selection.
             stats = query('stats', '--kind', 'language', '--language', 'neutral-alias-view')
             count = stats.get('record_count')
             require(stats.get('operation') == 'stats' and stats.get('kind') == 'language' and
@@ -337,7 +340,7 @@ def emitted_views(root, catalog, query, rows):
                     'invalid neutral alias stats')
             main_aliases = count
         else:
-            main_aliases = sum(row['alias_pages'] for row in rows if row['kind'] == 'language')
+            main_aliases = sum(row.get('alias_pages', 0) for row in main)
         if main_aliases:
             views.insert(0, dict(kind='language', language=None,
                                  minimum_records=main_aliases, neutral=True))
@@ -381,6 +384,13 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
         result.update(checkpoint.get('counts'))
         result['views'] = checkpoint.view_summaries()
         cursor = checkpoint.get('cursor', cursor)
+    main_rows = [row for row in rows or [] if row['kind'] == 'language']
+    count_source_keys = any('alias_pages' not in row for row in main_rows)
+    # Titles are already unique inside each view. Only a legacy multi-owner
+    # publication needs an additional set spanning views and committed pages.
+    shared_keys = None
+    if count_source_keys and sum(view['kind'] == 'language' for view in views) > 1:
+        shared_keys = {} if checkpoint is None else checkpoint.mapping('main_source_keys')
     for index, view in enumerate(views):
         if index < cursor[0]:
             continue
@@ -429,6 +439,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                 require(isinstance(title, str) and title and (previous is None or title > previous),
                         'duplicate or nonprogressing owner/title')
                 previous = title
+                if shared_keys is not None and view['kind'] == 'language':
+                    shared_keys[title] = 1
                 summary['matches'] += 1
                 result['search_matches'] += 1
                 if inspect_layout is not None:
@@ -605,18 +617,26 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
     result['scan_complete'] = True
     result['status'] = 'failed' if result['issues'] else 'passed'
     if rows is not None:
-        expected = sum(row['expanded_pages'] + row['fallback_pages'] - row['alias_pages']
-                       for row in rows if row['kind'] == 'language')
-        # A multilingual page contributes once across all owners. The destination
-        # identity also excludes alias queries that followed an ordinary entry.
-        if checkpoint is None:
+        expected = sum(row['expanded_pages'] + row['fallback_pages'] for row in main_rows)
+        if count_source_keys:
+            if shared_keys is None:
+                distinct = sum(view['matches'] for view in result['views'] if view['kind'] == 'language')
+            elif checkpoint is None:
+                distinct = len(shared_keys)
+            else:
+                distinct, = checkpoint.db.execute("SELECT count(*) FROM maps WHERE kind='main_source_keys'").fetchone()
+        elif checkpoint is None:
             distinct = len({title for kind, owner, title in destinations if kind == 'language'})
         else:
             distinct, = checkpoint.db.execute(
                 "SELECT count(DISTINCT json_extract(key,'$[2]') COLLATE BINARY) FROM maps "
                 "WHERE kind='destinations' AND json_extract(key,'$[0]')='language'"
             ).fetchone()
+        if not count_source_keys:
+            expected -= sum(row['alias_pages'] for row in main_rows)
         result['main_title_counts'] = dict(expected_distinct=expected, observed_distinct=distinct)
+        if count_source_keys:
+            result['main_title_counts']['basis'] = 'source_keys_including_aliases'
         result['main_title_count_mismatch'] = distinct != expected
         if result['main_title_count_mismatch']:
             result['status'] = 'failed'
@@ -1462,8 +1482,9 @@ def run_audit(args, report_files):
               f"issues={len(result['issues'])} views={result['view_count']} commands={result['commands']}")
         if 'main_title_counts' in result:
             counts = result['main_title_counts']
+            basis = ' basis=' + counts['basis'] if 'basis' in counts else ''
             print(f"MAIN_TITLE_COUNTS expected={counts['expected_distinct']} observed={counts['observed_distinct']} "
-                  f"main_title_count_mismatch={str(result['main_title_count_mismatch']).lower()}")
+                  f"main_title_count_mismatch={str(result['main_title_count_mismatch']).lower()}{basis}")
         if 'source_definitions' in result:
             score = result['source_definitions']
             print(f"SOURCE_DEFINITIONS matched={score['matched']} eligible={score['eligible']} "
