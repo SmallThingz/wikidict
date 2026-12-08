@@ -1530,6 +1530,37 @@ async function manxSelection(data) {
   return {edition,date,inputs,pin};
 }
 
+test('distinct XML IDs need not come from a producer index and cannot exceed its population', async t => {
+  const root = await mkdtemp(path.join(tmpdir(),'xml-identity-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const source = sha('XML selection'), seal = sha('edition selection'), pin = sha('index selection');
+  const counts = {inputPages:3,producerIndexSha256:pin};
+  const census = {input_pages:3,namespace_rows:{0:2,10:1},namespaces_checked:false};
+  async function compare(fields, paired=false, sourceHash=source) {
+    const xml = {...census,...fields};
+    const report = {publication_manifest_sha256:seal,source_inventory_sha256:source,status:'passed',
+      records:0,scan_complete:true,source_xml_page_coverage:xml};
+    if (paired) {
+      report.producer_page_index = {...census,page_index_sha256:pin,redirect_rows:{},rows_without_source:{}};
+      xml.matched_page_ids_index_sha256 = pin;
+    }
+    const bytes = JSON.stringify(report);
+    await writeFile(path.join(root,'scan.json'),bytes);
+    return nativeScan({sha:seal,count:'0',summary:'scan.json',summarySha:sha(bytes)},seal,root,sourceHash,undefined,counts);
+  }
+  for (const n of [0,2,3]) {
+    const scan = await compare({distinct_page_id_rows:n});
+    assert.equal(scan.nativeXmlDistinctPageIdRows,n);
+    assert.equal(scan.nativeXmlPageIdsIndexSha256,undefined);
+  }
+  assert.equal((await compare({},true)).nativeXmlDistinctPageIdRows,undefined); // older report
+  assert.equal((await compare({distinct_page_id_rows:3},true)).nativeXmlPageIdsIndexSha256,pin);
+  for (const n of [true,null,-1,4,1.5])
+    await assert.rejects(compare({distinct_page_id_rows:n}),/distinct page ID/);
+  await assert.rejects(compare({distinct_page_id_rows:2},true),/distinct page ID/);
+  assert.equal((await compare({distinct_page_id_rows:3},false,sha('other generation'))).nativeXmlDistinctPageIdRows,undefined);
+});
+
 test('whole-page and namespace claims agree with the independent Manx index even when totals balance', async t => {
   const data = new URL('../../compiler/tools/testdata/',import.meta.url);
   const dated = await readFile(new URL('gv-regional-proper-nouns/dated-page-index.tsv',data));

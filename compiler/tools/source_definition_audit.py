@@ -10,6 +10,7 @@ import unicodedata
 import xml.etree.ElementTree as ET
 
 from edition_publication import language_headings, selected_page_ranges
+from page_index_audit import mark_page_id
 
 
 HEADING = re.compile(r'==\s*([^=\[\]{}<>|]+?)\s*==')
@@ -540,6 +541,11 @@ class SourceDefinitions:
                 if (not isinstance(self.redirect_rows, dict) or any(ns not in self.namespace_rows or
                         type(n) is not int or not 0 < n <= self.namespace_rows[ns] for ns, n in self.redirect_rows.items())):
                     raise ValueError('Invalid source checkpoint XML redirect counts')
+                self.xml_distinct_page_id_rows = checkpoint.get('xml_distinct_page_id_rows')
+                count = self.xml_distinct_page_id_rows
+                total = sum(self.namespace_rows.values())
+                if type(count) is not int or not 0 <= count <= total or (producer_page_ids is not None and count != total):
+                    raise ValueError('Invalid source checkpoint XML distinct page ID count')
                 self.xml_redirect_edges = checkpoint.get('xml_redirect_edges')
                 if (type(self.xml_redirect_edges) is not type(expected_redirects)
                         or self.xml_redirect_edges != expected_redirects
@@ -584,6 +590,9 @@ class SourceDefinitions:
                 self.db.execute('CREATE TABLE xml_main_redirect(title TEXT PRIMARY KEY,target TEXT) WITHOUT ROWID')
             self.db.execute('CREATE TABLE sense (title, owner, code, line, list_path, text, links, emphasis, page, revision, matched INTEGER DEFAULT 0)')
             self.inputs = {}
+            # IDs belong to the wiki, not to a namespace or a dump member.
+            # The paired path already consumes each ID exactly once.
+            id_masks = {} if producer_page_ids is None else None
             for path in dumps:
                 with path.open('rb') as raw:
                     size, expected = members[path.name]
@@ -598,10 +607,13 @@ class SourceDefinitions:
                             return data
 
                     with bz2.BZ2File(CompressedInput()) as xml:
-                        self._read_pages(xml, headings, manifest['edition'], ranges.get(path.name))
+                        self._read_pages(xml, headings, manifest['edition'], ranges.get(path.name), id_masks)
                     if digest.hexdigest() != expected:
                         raise ValueError(f'Dump SHA-1 differs: {path.name}')
                     self.inputs[path.name] = expected
+            if id_masks is not None:
+                self.xml_distinct_page_id_rows = sum(mask.bit_count() for mask in id_masks.values())
+            del id_masks
             # Report a known missing title before the population-wide fingerprint.
             if self._exclusions is not None:
                 self._exclusions.finish()
@@ -611,6 +623,7 @@ class SourceDefinitions:
                 raise ValueError(f'Fallback page absent from selected XML dumps or lacks a stored main revision: {ns}:{min(titles)!r}')
             if producer_page_ids is not None:
                 self.xml_page_ids_index_sha256 = producer_page_ids.finish()
+                self.xml_distinct_page_id_rows = sum(self.namespace_rows.values())
                 self.xml_redirect_edges = expected_redirects
                 self.xml_indexed_revision_rows = producer_page_ids.matched_revisions
                 self.xml_indexed_size_rows = producer_page_ids.matched_sizes
@@ -627,6 +640,7 @@ class SourceDefinitions:
                 checkpoint.put('xml_fallback_pages', self.xml_fallback_pages)
                 checkpoint.put('xml_reviewed_exclusions', self.xml_reviewed_exclusions)
                 checkpoint.put('xml_page_ids_index_sha256', self.xml_page_ids_index_sha256)
+                checkpoint.put('xml_distinct_page_id_rows', self.xml_distinct_page_id_rows)
                 checkpoint.put('xml_redirect_edges', self.xml_redirect_edges)
                 checkpoint.put('xml_indexed_revision_rows', self.xml_indexed_revision_rows)
                 checkpoint.put('xml_indexed_size_rows', self.xml_indexed_size_rows)
@@ -641,7 +655,7 @@ class SourceDefinitions:
             self.close()
             raise
 
-    def _read_pages(self, xml, headings, edition, bounds):
+    def _read_pages(self, xml, headings, edition, bounds, id_masks):
         events = ET.iterparse(xml, events=('start', 'end'))
         _, root = next(events)
         if root.tag.rpartition('}')[2] != 'mediawiki':
@@ -700,12 +714,14 @@ class SourceDefinitions:
                 if key == 'revision' and self._producer_page_ids is not None and (child.tag != rev_tag or key in fields):
                     raise ValueError('Ambiguous or misowned XML revision ID owner')
                 fields.setdefault(key, child)
-            if bounds or self._producer_page_ids is not None:
+            if complete_export or bounds or self._producer_page_ids is not None:
                 identity = fields.get('id')
                 value = identity.text if identity is not None else None
                 page_id = _xml_id(value)
                 if not page_id or (bounds and not bounds[0] <= page_id <= bounds[1]):
                     raise ValueError('Missing, invalid or out-of-range XML page ID' + (f' (selected range {bounds})' if bounds else ''))
+                if id_masks is not None:
+                    mark_page_id(id_masks, page_id >> 10, page_id, 'XML')
             ns = fields['ns'].text if 'ns' in fields else None
             # Each page contributes once, even if none of its definitions is
             # eligible. Namespace spelling is shared by many pages.

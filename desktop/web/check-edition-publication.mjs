@@ -655,6 +655,12 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
         'Native XML page IDs not matched to the sealed producer index');
       scan.nativeXmlPageIdsIndexSha256 = pin;
     }
+    if (Object.hasOwn(census,'distinct_page_id_rows')) {
+      const n = census.distinct_page_id_rows;
+      assert.ok(Number.isSafeInteger(n) && n >= 0 && n <= census.input_pages &&
+        (!scan.nativeXmlPageIdsIndexSha256 || n === census.input_pages), 'Invalid native XML distinct page ID count');
+      scan.nativeXmlDistinctPageIdRows = n;
+    }
     if (index) assert.deepEqual(rows, index.namespace_rows, 'Producer namespace census differs from selected XML');
     assert.equal(census.namespaces_checked, !!pageCounts.namespaceRows, 'Native XML namespace coverage scope differs');
     if (pageCounts.namespaceRows) compareNamespaceRows(pageCounts.namespaceRows, rows, 'selected XML dumps');
