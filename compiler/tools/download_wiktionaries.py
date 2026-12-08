@@ -1078,7 +1078,13 @@ def select_manifest_files(manifest, requested=None):
             raise ValueError('Invalid saved source inventory')
         groups = {wiki: [] for wiki in wanted}
         for item in selected:
-            groups[item['wiki']].append(item)
+            wiki = item['wiki']
+            group = groups[wiki]
+            # Discovery seals one snapshot per wiki, not one per calendar
+            # date across the corpus. A digest of a crossed list is no proof.
+            if group and group[0]['date'] != item['date']:
+                raise ValueError(f'Mixed snapshot dates for {wiki}')
+            group.append(item)
         for wiki, items in groups.items():
             if hashes.get(wiki) != source_inventory_sha256(items):
                 raise ValueError(f'Saved source inventory differs for {wiki}')
