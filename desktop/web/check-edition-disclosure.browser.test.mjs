@@ -7,6 +7,7 @@ import {gunzipSync} from 'node:zlib';
 import {chromium} from 'playwright';
 import {openPublicationIndex} from './check-edition-publication.mjs';
 import {collections, exact, readEntry, search} from './library.js';
+import {decode} from './blob.js';
 
 async function readerPage(t) {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || '/opt/brave-bin/brave', headless:true});
@@ -202,6 +203,78 @@ test('Greek edition lookup keeps all three Wiktionary language sections with the
     t.diagnostic(JSON.stringify({owner:entry.language, headings:topic.headings.length, sourceListItems:topic.senses.length}));
   }
   assert.equal(checked.size, topics.length);
+});
+
+test('Tigrinya Sun table image links retain their source names and keyboard destinations offline', async t => {
+  const page = await readerPage(t);
+  const captured = gunzipSync(await readFile(new URL('../../compiler/tools/testdata/ti-planet-table/sun-observations.json.gz', import.meta.url)));
+  const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+  assert.equal(digest(captured), 'ca5a59c6baec630ffe79e2382d77c2be6ebb298e87d2c3b1f681f3805b7e6d70');
+  const source = JSON.parse(captured);
+  const [root] = source.table_roots;
+  assert.deepEqual([source.wiki,source.date,root.page_id,root.revision_id,root.title], ['tiwiktionary','20261001',3311,9248,'☉']);
+  const [response] = JSON.parse(root.receipt).sources;
+  assert.equal(digest(root.response),response.sha256);
+  const reference = await page.context().browser().newPage({javaScriptEnabled:false});
+  await reference.route('**/*', route => route.request().url() === response.url
+    ? route.fulfill({contentType:'text/html',body:root.response}) : route.abort());
+  await reference.goto(response.url);
+  const heading = 'ፕላነትትን: ትእምርቲትን';
+  const original = reference.locator('table').filter({has:reference.getByRole('columnheader',{name:heading,exact:true})});
+  const destinations = await original.locator('td a').evaluateAll(links => links.map(link => link.href));
+  const targets = destinations.map(href => {
+    const url = new URL(href);
+    assert.equal(url.origin, new URL(response.url).origin);
+    assert.ok(url.pathname.startsWith('/wiki/'));
+    return decodeURIComponent(url.pathname.slice('/wiki/'.length));
+  });
+  assert.equal(new Set(targets).size,29);
+  assert.equal(targets.length,29);
+  for (const target of targets) assert.equal(await original.getByRole('link',{name:target,exact:true}).count(),1);
+
+  const dpr = await readFile(new URL('./testdata/ti-sun-cell-paint.dpr', import.meta.url));
+  assert.equal(digest(dpr), 'f2e3ab18a4d6ee52ed43f6433d6b8ffaf792c465e78fcdcb95d89df980324920');
+  const entry = decode(dpr,{title:root.title});
+  await page.evaluate(async ({entry,edition}) => {
+    const {renderEntry} = await import('/renderer.js');
+    const {mediaView,loadInlineImage,inlineImageActionURL} = await import('/media.js');
+    const settings = {allowImages:false,collapseOtherSections:false};
+    window.actions = [];
+    const main = document.querySelector('main');
+    main.replaceChildren(renderEntry({...entry,source_edition:edition},target => window.actions.push(target),settings,
+      (media,identity) => mediaView(media,settings,edition,identity),
+      (el,image,occurrence) => loadInlineImage(el,image,settings,edition,occurrence),
+      (target,fragment) => inlineImageActionURL(target,edition,fragment)));
+    for (const detail of main.querySelectorAll('details')) detail.open = true;
+  }, {entry,edition:source.wiki});
+  const table = page.locator('main table').filter({has:page.getByRole('columnheader',{name:heading,exact:true})});
+  const links = table.getByRole('link');
+  assert.equal(await links.count(),targets.length);
+  assert.equal(await table.locator('img[data-media-state="disabled"]').count(), targets.length);
+  async function browserLinkNames(surface, ownerTable) {
+    const index = await ownerTable.evaluate(el => Array.from(document.querySelectorAll('table')).indexOf(el));
+    const session = await surface.context().newCDPSession(surface);
+    try {
+      const {root} = await session.send('DOM.getDocument');
+      const {nodeIds} = await session.send('DOM.querySelectorAll',{nodeId:root.nodeId,selector:'table'});
+      const {nodes} = await session.send('Accessibility.queryAXTree',{nodeId:nodeIds[index],role:'link'});
+      return nodes.filter(node => !node.ignored).map(node => node.name.value);
+    } finally {
+      await session.detach();
+    }
+  }
+  assert.deepEqual(await browserLinkNames(reference,original),targets);
+  assert.deepEqual(await browserLinkNames(page,table),targets);
+  await links.first().focus();
+  for (const [i,target] of targets.entries()) {
+    if (i) await page.keyboard.press('Tab');
+    const named = table.getByRole('link',{name:target,exact:true});
+    assert.equal(await named.count(),1, 'accessible link name for ' + target);
+    assert.ok(await named.evaluate(link => link === document.activeElement), 'tab order for ' + target);
+    await page.keyboard.press('Enter');
+  }
+  assert.deepEqual(await page.evaluate(() => window.actions), targets);
+  t.diagnostic(JSON.stringify({page:root.page_id,revision:root.revision_id,namedLinks:targets.length,keyboardActions:targets.length}));
 });
 
 test('Italian translations are keyboard reachable and included in the expanded edition scan', async t => {
