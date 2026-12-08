@@ -7,7 +7,7 @@ use native_ui::{
     dsl::{ActionId, vertical_scroll::ScrollCommand},
 };
 use wikidict_native_reader::SearchPage;
-use wikidict_native_ui::{Article, Link, ViewOptions};
+use wikidict_native_ui::{Article, Link, SectionResolution, ViewOptions};
 use worker::{Answer, Job, Worker};
 
 #[cfg(any(all(target_os = "android", feature = "android-activity-wake"),
@@ -666,14 +666,27 @@ impl WikiDict {
             _ => {}
         }
         if id.0 >= ARTICLE_BASE {
-            if self.route == Route::Entry && let Some(link) = self.visit.as_ref().and_then(|v|
-                v.article.visible_action(id, scene::body_bounds(self.metrics), Self::options(v.location.first_row))
-            ) {
+            let body = scene::body_bounds(self.metrics);
+            if self.route == Route::Entry && let Some(visit) = self.visit.as_mut()
+                && let Some(link) = visit.article.visible_action(id, body, Self::options(visit.location.first_row))
+            {
+                // Like the stock reader's local jump, reposition this visit; do not
+                // look up the title again or append an entry to navigation history.
+                if let Some(SectionResolution::Found(heading)) = visit.article.local_section_destination(link) {
+                    let start = heading.first_row();
+                    if visit.article.visible_rows(body, Self::options(start)).end >= heading.end_row() {
+                        if visit.location.first_row == start { return AppChanges::NONE }
+                        visit.location.first_row = start;
+                        self.invalidate_items();
+                        return AppChanges::ALL;
+                    }
+                }
                 match link {
                     Link::Internal { target, fragment } => {
                         let (title, anchor) = destination(target, fragment);
                         if !title.is_empty() && anchor.is_empty() {
-                            return self.begin(Request::Lookup(title.into_owned()));
+                            let request = Request::Lookup(title.into_owned());
+                            return self.begin(request);
                         }
                         self.error = Some(format!("Cannot open section in this view: {title}#{anchor}"));
                     }
