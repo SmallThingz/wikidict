@@ -100,8 +100,9 @@ const scans = new Map();
 for (const [edition, status, relative, sha] of selected) {
   const root = path.resolve(repo, relative);
   const sourceHash = selectedSourceHash(edition);
-  await verifyPublicationMetadata(root, edition, status, sha, sourceHash);
-  scans.set(edition, await nativeScan(readerRows.get(edition), sha, path.dirname(inventory), sourceHash));
+  const evidence = await verifyPublicationEvidence(root, edition, status, sha, sourceHash);
+  scans.set(edition, await nativeScan(readerRows.get(edition), sha, path.dirname(inventory), sourceHash,
+    evidence.namespaceCoverageTotals));
 }
 
 // Optional reviews can cover an edition outside the whole-edition selection.
