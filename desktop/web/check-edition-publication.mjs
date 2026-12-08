@@ -278,7 +278,10 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
     const limit = catalog ? 16 * 1024 * 1024 : coverage ? 64 * 1024 : dispositions ? 8 * 1024 * 1024 : 0;
     const bytes = await verifyPublishedFile(filename, files[name], 'Publication metadata differs', limit);
     if (catalog) checkLanguageMembers(bytes, members);
-    if (coverage) coverageIndexSha = checkWholePageCoverage(JSON.parse(bytes), manifest.input_pages);
+    if (coverage) {
+      coverageIndexSha = checkWholePageCoverage(JSON.parse(bytes), manifest.input_pages);
+      if (includePageCounts && coverageIndexSha) evidence.pageCounts.producerIndexSha256 = coverageIndexSha;
+    }
     if (dispositions) {
       const report = JSON.parse(bytes);
       evidence.namespaceCoverageTotals = checkNamespaceDispositions(report, manifest);
@@ -534,6 +537,17 @@ export async function verifyCreditedMembers(root, members, names, nextMember, ac
   assert.equal(verified, names.size, 'Progress names a member outside the committed inventory prefix');
 }
 
+function checkCensusRows(rows, total, source) {
+  assert.ok(rows && typeof rows === 'object' && !Array.isArray(rows) && Object.entries(rows).every(([ns,n]) =>
+    /^(0|[1-9][0-9]*)$/.test(ns) && Number(ns) < 2**32 && Number.isSafeInteger(n) && n > 0) &&
+    Object.values(rows).reduce((sum,n)=>sum+n,0) === total, `Invalid native ${source} namespace counts`);
+}
+
+function validRowSubset(counts, rows) {
+  return counts && typeof counts === 'object' && !Array.isArray(counts) && Object.entries(counts).every(([ns,n]) =>
+    Object.hasOwn(rows,ns) && Number.isSafeInteger(n) && n > 0 && n <= rows[ns]);
+}
+
 // The inventory selects a generation. Only the Reader itself can attest which
 // generation it scanned. Older tables may contain a count without that evidence.
 export async function nativeScan(row, selectedSha, directory, sourceHash, namespaceTotals, pageCounts) {
@@ -567,21 +581,43 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
       'Invalid native source definition counts');
     scan.nativeSourceDefinitions = {eligible,matched,unmatched};
   }
+  if (Object.hasOwn(report, 'producer_page_index')) {
+    const census = report.producer_page_index;
+    assert.ok(validDigest(pageCounts?.producerIndexSha256) && census?.page_index_sha256 === pageCounts.producerIndexSha256 &&
+      census.input_pages === pageCounts.inputPages && census.namespaces_checked === !!pageCounts.namespaceRows,
+      'Native producer page index differs from selected publication');
+    const rows = census.namespace_rows;
+    checkCensusRows(rows, census.input_pages, 'producer index');
+    for (const counts of [census.redirect_rows, census.rows_without_source])
+      assert.ok(validRowSubset(counts, rows), 'Invalid producer index subset counts');
+    const source = 'sealed producer page index';
+    if (pageCounts.namespaceRows) compareNamespaceRows(pageCounts.namespaceRows, rows, source);
+    if (pageCounts.dispositions) {
+      sourceRedirectBounds(pageCounts.dispositions,census.redirect_rows,source);
+      for (const row of pageCounts.dispositions)
+        assert.equal(row.source_unavailable_rows, row.kind === null ? 0 : census.rows_without_source[row.id] ?? 0,
+          `Namespace ${row.id} source availability differs from ${source}`);
+    }
+    const review = reviewedPageCounts[sourceHash];
+    if (review) for (const key of ['namespace_rows','redirect_rows','rows_without_source'])
+      if (review[key]) assert.deepEqual(census[key], review[key], `Producer ${key} differs from reviewed source index`);
+    scan.nativeProducerPageComparison = census.namespaces_checked ? 'matched-by-namespace' : 'matched-total';
+    scan.nativeProducerIndexSha256 = census.page_index_sha256;
+  }
   if (sourceHash !== undefined && Object.hasOwn(report, 'source_xml_page_coverage')) {
     const census = report.source_xml_page_coverage;
     assert.ok(pageCounts && census && Number.isSafeInteger(census.input_pages) && census.input_pages >= 0 &&
       census.input_pages === pageCounts.inputPages, 'Native XML page count differs from publication');
     const rows = census.namespace_rows;
-    assert.ok(rows && typeof rows === 'object' && !Array.isArray(rows) && Object.entries(rows).every(([ns,n]) =>
-      /^(0|[1-9][0-9]*)$/.test(ns) && Number(ns) < 2**32 && Number.isSafeInteger(n) && n > 0) &&
-      Object.values(rows).reduce((sum,n)=>sum+n,0) === census.input_pages, 'Invalid native XML namespace counts');
+    checkCensusRows(rows, census.input_pages, 'XML');
+    const index = report.producer_page_index;
+    if (index) assert.deepEqual(rows, index.namespace_rows, 'Producer namespace census differs from selected XML');
     assert.equal(census.namespaces_checked, !!pageCounts.namespaceRows, 'Native XML namespace coverage scope differs');
     if (pageCounts.namespaceRows) compareNamespaceRows(pageCounts.namespaceRows, rows, 'selected XML dumps');
     if (Object.hasOwn(census,'redirect_rows')) {
       const redirects = census.redirect_rows;
-      assert.ok(redirects && typeof redirects === 'object' && !Array.isArray(redirects) &&
-        Object.entries(redirects).every(([ns,n]) => Object.hasOwn(rows,ns) &&
-          Number.isSafeInteger(n) && n > 0 && n <= rows[ns]), 'Invalid native XML redirect counts');
+      assert.ok(validRowSubset(redirects,rows), 'Invalid native XML redirect counts');
+      if (index) assert.deepEqual(redirects,index.redirect_rows, 'Producer redirect census differs from selected XML');
       const expected = reviewedPageCounts[sourceHash]?.redirect_rows;
       if (expected) assert.deepEqual(redirects,expected,'Selected XML redirect census differs from reviewed source index');
       if (pageCounts.dispositions)
@@ -592,6 +628,10 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
       assert.ok(counts && typeof counts === 'object' && !Array.isArray(counts) && Object.entries(counts).every(([ns,pair]) =>
         Object.hasOwn(rows,ns) && Array.isArray(pair) && pair.length === 2 && pair.every(n => Number.isSafeInteger(n) && n >= 0) &&
         pair[0]+pair[1] > 0 && pair[0]+pair[1] <= rows[ns]), 'Invalid native XML source availability counts');
+      if (index) for (const [ns,[stored,absent]] of Object.entries(counts)) {
+        const unavailable = index.rows_without_source[ns] ?? 0;
+        assert.ok(absent <= unavailable && unavailable <= rows[ns]-stored, `Producer source availability differs from selected XML in namespace ${ns}`);
+      }
       if (pageCounts.dispositions) {
         for (const row of pageCounts.dispositions) {
           if (row.kind === null) continue;

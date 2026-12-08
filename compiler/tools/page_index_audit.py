@@ -1,0 +1,107 @@
+"""Read the compiler's existing raw/bz2/zstd page index without copying its rows or opening the dump."""
+import hashlib
+import os
+import re
+import stat
+
+HEADERS = {b'# dict-page-index-v2\tmultistream-bz2', b'# dict-page-index-v3\tmultistream-zstd'}
+MAX_LINE_BYTES = 1024 * 1024  # Same limit, including LF, as the compiler shard index.
+
+
+def index_uint(raw, bits, ordinal):
+    # Native page coordinates and identities are unsigned. Do not let an
+    # unsampled or non-main row escape validation when building the census.
+    if not raw.isdigit():
+        if not re.fullmatch(rb'\+?[0-9]+(?:_[0-9]+)*', raw):
+            raise ValueError(f'Invalid unsigned index field at ordinal {ordinal}')
+        raw = raw.removeprefix(b'+').replace(b'_', b'')
+    if len(raw) > (10 if bits == 32 else 20):
+        raw = raw.lstrip(b'0') or b'0'
+        if len(raw) > (10 if bits == 32 else 20):
+            raise ValueError(f'Index field out of range at ordinal {ordinal}')
+    n = int(raw)
+    if n.bit_length() > bits:
+        raise ValueError(f'Index field out of range at ordinal {ordinal}')
+    return n
+
+
+def page_fields(fields, ordinal, dump_size=None):
+    if len(fields) not in (12, 14):
+        raise ValueError(f'Invalid index at ordinal {ordinal}')
+    offset = index_uint(fields[0], 64, ordinal)
+    length = index_uint(fields[1], 64, ordinal)
+    # The index is already being streamed. Check every extent against
+    # the bound raw dump, even when neither engine will read that row.
+    if dump_size is not None and (offset > dump_size or length > dump_size - offset):
+        raise ValueError(f'Raw source extent outside dump at ordinal {ordinal}')
+    page_id = index_uint(fields[4], 64, ordinal)
+    revision = index_uint(fields[5], 64, ordinal)
+    namespace = index_uint(fields[9], 32, ordinal)
+    if len(fields) == 14:
+        proof, size = fields[12:]
+        if (proof != b'mw-export-0.11-single-main-wikitext-v1'
+                or fields[8] != b'wikitext' or fields[10] != b'1'
+                or len(size) > 20 or not size.isdigit()
+                or (len(size) > 1 and size.startswith(b'0')) or int(size) >= 1 << 64
+                or (size != b'0' and length == 0)):
+            raise ValueError(f'Invalid revision size proof at ordinal {ordinal}')
+    # These fields are mandatory even on unsampled rows. Filtering
+    # first can silently remove a damaged entry from the population.
+    if (not fields[2] or not fields[6] or not fields[8]
+            or fields[10] not in (b'0', b'1') or fields[11] not in (b'0', b'1')):
+        raise ValueError(f'Invalid page metadata at ordinal {ordinal}')
+    return offset, length, page_id, revision, namespace
+
+
+def producer_census(path, coverage):
+    """Compare the retained physical index with *this* generation's sealed whole-page report.
+
+    Stream coordinates are parsed, not dereferenced. This attests the input to
+    the compiler; it is not an independent XML census or a Reader result.
+    """
+    if not coverage or not coverage.get('page_index_sha256'):
+        raise ValueError('Publication has no sealed producer page index digest')
+    expected = coverage['pages_seen']
+    size = coverage['page_index_identity']['size']
+    digest = hashlib.sha256()
+    rows, redirects, absent = {}, {}, {}
+    ordinal = consumed = 0
+    streamed = False
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size != size:
+            raise ValueError('Producer page index differs in size or type')
+        while line := stream.readline(MAX_LINE_BYTES + 1):
+            if len(line) > MAX_LINE_BYTES or len(line) > size - consumed:
+                raise ValueError('Producer page index exceeds sealed size or row limit')
+            digest.update(line)
+            raw = line.removesuffix(b'\n')
+            if consumed == 0:
+                streamed = raw in HEADERS
+            consumed += len(line)
+            if not raw or raw.startswith(b'#'):
+                if raw.startswith(b'# dict-page-index-') and not (consumed == len(line) and streamed):
+                    raise ValueError('Unexpected producer page index header')
+                continue
+            if ordinal == expected:
+                raise ValueError('Producer page index exceeds sealed row count')
+            fields = raw.split(b'\t', 15)
+            if streamed:
+                index_uint(fields.pop(0), 32, ordinal)
+            *_, ns = page_fields(fields, ordinal)
+            rows[ns] = rows.get(ns, 0) + 1
+            if fields[3]:
+                redirects[ns] = redirects.get(ns, 0) + 1
+            if fields[10] == b'0':
+                absent[ns] = absent.get(ns, 0) + 1
+            ordinal += 1
+        current = path.lstat()
+        if not os.path.samestat(info, current) or (info.st_size, info.st_ctime_ns, info.st_mtime_ns) != (
+                current.st_size, current.st_ctime_ns, current.st_mtime_ns):
+            raise ValueError('Producer page index changed during inspection')
+    if consumed != size or ordinal != expected or digest.hexdigest() != coverage['page_index_sha256']:
+        raise ValueError('Producer page index differs from sealed whole-edition coverage')
+    return dict(page_index_sha256=digest.hexdigest(), input_pages=ordinal,
+                namespace_rows={str(k):v for k,v in rows.items()},
+                redirect_rows={str(k):v for k,v in redirects.items()},
+                rows_without_source={str(k):v for k,v in absent.items()})

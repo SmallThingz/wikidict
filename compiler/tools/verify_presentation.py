@@ -31,6 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import edition_publication
+import page_index_audit
 import reviewed_nonlexical as nonlexical
 from audit_checkpoint import AuditCheckpoint, CheckpointRows, file_binding
 
@@ -1498,6 +1499,8 @@ def main():
     parser.add_argument('--root', type=Path, required=True)
     parser.add_argument('--report', type=Path, required=True, help='JSON report path. A .gz suffix writes gzip-compressed JSON.')
     parser.add_argument('--publication-sha256', help='Require this complete.json digest and verify all published members before scanning.')
+    parser.add_argument('--producer-page-index', type=Path,
+                        help='Read the existing page index in place and reconcile its sealed bytes and every namespace with the selected publication (requires --publication-sha256).')
     parser.add_argument('--source-inventory-sha256', help='Match the discovery digest for this edition against the published build inputs.')
     parser.add_argument('--summary-json', action='store_true', help='Print counts and status as JSON after writing the full report.')
     parser.add_argument('--qt-layout-test', type=Path,
@@ -1541,11 +1544,15 @@ def main():
         parser.error('--publication-sha256 requires a lowercase SHA-256 digest')
     if args.source_inventory_sha256 is not None and not re.fullmatch('[0-9a-f]{64}', args.source_inventory_sha256):
         parser.error('--source-inventory-sha256 requires a lowercase SHA-256 digest')
+    if args.producer_page_index and not args.publication_sha256:
+        parser.error('--producer-page-index requires --publication-sha256')
     if args.checkpoint or args.discard_new_indexes or args.publication_sha256 or args.source_inventory_sha256:
         stage = args.root.resolve()
         checkpoint_path = args.checkpoint.resolve() if args.checkpoint else None
         report_path = args.report.resolve()
         inputs = [args.binary, *(args.definition_dump or []), *([args.definition_registry] if args.definition_registry else [])]
+        if args.producer_page_index:
+            inputs.append(args.producer_page_index)
         reserved = ({checkpoint_path, *(Path(str(checkpoint_path) + suffix) for suffix in ('-journal', '-wal', '-shm'))}
                     if checkpoint_path is not None else set())
         if ((checkpoint_path is not None and checkpoint_path.is_relative_to(stage)) or report_path.is_relative_to(stage)
@@ -1570,6 +1577,8 @@ def run_audit(args, report_files):
         dispositions = None
         fallback_titles = None
         source_review = None
+        producer_index = None
+        index_path = getattr(args, 'producer_page_index', None)
         verify_publication = bool(args.checkpoint or bound_publication)
         if verify_publication:
             require('.incomplete' not in os.listdir(args.root), 'Unfinished publication')
@@ -1591,11 +1600,17 @@ def run_audit(args, report_files):
                     source_review = edition_publication.verify_source_inventory(publication, args.source_inventory_sha256)
                 edition_publication.validate_publication_inventory(
                     args.root, publication, require_count=bound_publication)
-                edition_publication.verify_whole_page_coverage(args.root, publication)
+                coverage = edition_publication.verify_whole_page_coverage(args.root, publication)
+                if index_path is not None:
+                    producer_index = page_index_audit.producer_census(index_path, coverage)
+                    if source_review is not None:
+                        for key in ('namespace_rows', 'redirect_rows', 'rows_without_source'):
+                            require(key not in source_review or producer_index[key] == source_review[key],
+                                    f'Producer {key} differs from reviewed source index')
                 if args.definition_dump and 'fallback_report' in publication:
                     fallback_titles = {}
                 dispositions = edition_publication.verify_namespace_dispositions(
-                    args.root, publication, source_review=source_review, xml_titles=fallback_titles)
+                    args.root, publication, source_review=source_review, xml_titles=fallback_titles, producer_index=producer_index)
                 require_reader_member_paths(publication['publication_files'])
             binary_before = dictionary_snapshot(args.binary)
             def unchanged():
@@ -1609,6 +1624,9 @@ def run_audit(args, report_files):
                 if args.source_inventory_sha256:
                     tooling.append(edition_publication.REVIEWED_SOURCE_PAGE_COUNTS)
                 inputs = [*(args.definition_dump or []), *([args.definition_registry] if args.definition_registry else []), *tooling]
+                if index_path is not None:
+                    inputs.extend((index_path, Path(page_index_audit.__file__)))
+                    tooling.append(Path(page_index_audit.__file__))
                 file_inputs = [file_binding(path) for path in inputs]
                 def checkpoint_guard():
                     unchanged()
@@ -1696,6 +1714,15 @@ def run_audit(args, report_files):
                 resources.callback(review.close)
                 if verify_publication and 'input_pages' in publication:
                     xml_pages = sum(review.namespace_rows.values())
+                    if producer_index is not None:
+                        require(review.namespace_rows == producer_index['namespace_rows'],
+                                'Producer namespace census differs from selected XML')
+                        require(review.redirect_rows == producer_index['redirect_rows'],
+                                'Producer redirect census differs from selected XML')
+                        for ns,(stored,absent) in review.source_availability.items():
+                            unavailable = producer_index['rows_without_source'].get(ns, 0)
+                            require(absent <= unavailable <= review.namespace_rows[ns] - stored,
+                                    f'Producer source availability differs from selected XML in namespace {ns}')
                     if source_review is not None and 'redirect_rows' in source_review:
                         require(review.redirect_rows == source_review['redirect_rows'], 'Selected XML redirect census differs from reviewed source index')
                     require(publication['input_pages'] == xml_pages,
@@ -1764,6 +1791,8 @@ def run_audit(args, report_files):
             result['namespace_coverage_totals'] = dispositions
         if bound_publication and result['scan_complete']:
             result['publication_manifest_sha256'] = manifest_digest
+            if producer_index is not None:
+                result['producer_page_index'] = dict(producer_index, namespaces_checked=dispositions is not None)
             if args.source_inventory_sha256:
                 result['source_inventory_sha256'] = args.source_inventory_sha256
             if 'reviewed_language_records' in result:
@@ -1799,7 +1828,7 @@ def run_audit(args, report_files):
                                           'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',
                                           'fixed_source_count_mismatches', 'language_record_count_mismatches', 'language_destination_mismatches',
                                           'publication_manifest_sha256',
-                                          'source_inventory_sha256', 'source_page_coverage', 'source_xml_page_coverage', 'source_xml_main_redirect_targets', 'source_xml_fallback_pages', 'source_xml_reviewed_exclusions', 'namespace_coverage_totals') if k in result}
+                                          'source_inventory_sha256', 'producer_page_index', 'source_page_coverage', 'source_xml_page_coverage', 'source_xml_main_redirect_targets', 'source_xml_fallback_pages', 'source_xml_reviewed_exclusions', 'namespace_coverage_totals') if k in result}
         if 'reviewed_language_records' in result:
             summary['reviewed_language_records'] = {k:v for k,v in result['reviewed_language_records'].items() if k not in ('missing', 'unexpected_owner_examples')}
         if 'issues' in result:

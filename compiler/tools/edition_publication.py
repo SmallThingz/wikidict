@@ -327,17 +327,17 @@ def verify_namespace_input_rows(rows, counts, source, *, redirect_rows=None, ava
                 raise ValueError(f"Namespace {ns} redirect count differs from {source}: expected {lo}..{hi}, got {row['alias_pages']}")
 
 
-def verify_reviewed_namespaces(report, source_review):
+def verify_reviewed_namespaces(report, source_review, source='reviewed source index'):
     if source_review is None:
         return
-    verify_namespace_input_rows(report['namespaces'], source_review['namespace_rows'], 'reviewed source index',
+    verify_namespace_input_rows(report['namespaces'], source_review['namespace_rows'], source,
                                 redirect_rows=source_review.get('redirect_rows'))
     # The compiler counts an unavailable source only on a routed row.
     for row in report['namespaces']:
         ns = row['id']
         unavailable = source_review['rows_without_source'].get(str(ns), 0) if row['kind'] is not None else 0
         if row['source_unavailable_rows'] != unavailable:
-            raise ValueError(f'Namespace {ns} source availability differs from reviewed source index: expected {unavailable}, got {row["source_unavailable_rows"]}')
+            raise ValueError(f'Namespace {ns} source availability differs from {source}: expected {unavailable}, got {row["source_unavailable_rows"]}')
 
 
 FALLBACK_REPORT_NAME = 'fallback-pages.jsonl'
@@ -505,7 +505,7 @@ def verify_fallback_reason_counts(manifest, reasons):
             raise ValueError('Fallback reason counts differ from publication')
 
 
-def verify_namespace_dispositions(root, manifest, *, verify_execution_review=False, source_review=None, xml_titles=None):
+def verify_namespace_dispositions(root, manifest, *, verify_execution_review=False, source_review=None, xml_titles=None, producer_index=None):
     if 'namespace_coverage_totals' not in manifest and 'namespace_coverage_report' not in manifest:
         inputs = manifest.get('build_inputs') or {}
         if ('reviewed-nonlexical.json' in manifest.get('publication_files', {}) or
@@ -521,6 +521,7 @@ def verify_namespace_dispositions(root, manifest, *, verify_execution_review=Fal
     report = read_sealed_report(root / name, entry, MAX_NAMESPACE_COVERAGE_BYTES)
     totals = validate_namespace_dispositions(report, manifest)
     verify_reviewed_namespaces(report, source_review)
+    verify_reviewed_namespaces(report, producer_index, 'sealed producer page index')
     excluded = [] if report['version'] == 2 and 'fallback_report' in manifest else None
     if verify_execution_review or excluded is not None:
         import reviewed_nonlexical
