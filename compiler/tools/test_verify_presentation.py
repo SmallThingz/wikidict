@@ -43,6 +43,23 @@ class PublicationSourceInventoryTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError,'Fallback page absent from reviewed source'):
                         check(title,ns,review)
 
+    def test_selected_source_inventory_has_disjoint_inclusive_page_ranges(self):
+        p = audit.edition_publication
+        fixture = Path(__file__).parent/'testdata/category-tree-siteinfo-element/capture.complete.json'
+        source = json.loads(fixture.read_bytes())['source_xml']
+        original = [source[k] for k in ('wiki','date','name','size','sha1')]
+        def check(span):
+            extra = original.copy()
+            extra[2] = extra[2].split('.xml-')[0]+'.xml-'+span+'.bz2'
+            rows = [original,extra]  # reverse numeric order for the valid preceding range
+            return p.verify_source_inventory(dict(edition=original[0],date=original[1],build_inputs=dict(files=rows)),
+                                             p._inventory_digest(rows))
+        self.assertIsNone(check('p1p2999999'))
+        self.assertIsNone(check('p3541109p3541109'))
+        for span in ('p1p3000001','p3000002p3000002','p4000001p4000000'):
+            with self.subTest(span=span), self.assertRaisesRegex(ValueError,'XML page ranges'):
+                check(span)
+
     def test_complete_digest_cannot_replace_a_pinned_source_generation(self):
         import download_wiktionaries as discovery
         archive = Path(__file__).parent / 'testdata/gv-current-figure/dumpstatus.json.gz'
@@ -319,7 +336,7 @@ class PublicationPageCoverageTests(unittest.TestCase):
             # Deliberately overlap the literal title between namespaces. Moving
             # a row must not be masked by a title-only membership test.
             for n,(ns,names) in enumerate([(0,['A','Same']), (100,['Same','B'])],1):
-                xml = '<mediawiki>'+''.join(f'<page><ns>{ns}</ns><title>{title}</title><revision><text>x</text></revision></page>' for title in names)+'</mediawiki>'
+                xml = '<mediawiki>'+''.join(f'<page><ns>{ns}</ns><id>{i}</id><title>{title}</title><revision><text>x</text></revision></page>' for i,title in enumerate(names,2*n-1))+'</mediawiki>'
                 data = bz2.compress(xml.encode())
                 dump = base / f'{wiki}-{date}-pages-meta-current.xml-p{2*n-1}p{2*n}.bz2'
                 dump.write_bytes(data)

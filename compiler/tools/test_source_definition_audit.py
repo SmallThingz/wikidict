@@ -39,6 +39,50 @@ class SourceDefinitionTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError,'XML site database'), closing(SourceDefinitions('',root,dumps)):
                             pass
 
+    def test_selected_xml_shard_owns_its_export_page_ids(self):
+        # Actual Chinese index identity and selected member name; XML envelopes
+        # and compressed hashes here belong to the test, not the original dump.
+        data = Path(__file__).with_name('testdata')
+        capture = data/'category-tree-siteinfo-element'
+        member = json.loads((capture/'capture.complete.json').read_bytes())['source_xml']
+        index = (data/'zh-kanakan159/page.index-row.tsv').read_text().split('\t')
+        title, page_id, revision_id = index[3], index[5], index[6]
+        self.assertEqual((title,page_id,revision_id), ('kanakan','1500005','9816799'))
+        low, high = 3000001, 3541108
+        self.assertTrue(member['name'].endswith(f'.xml-p{low}p{high}.bz2'))
+        def page(ids):
+            return (f'<page><ns>0</ns><title>{title}</title>{ids}<revision>'
+                    f'<id>{revision_id}</id><text/></revision></page>').encode()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root/'languages.tsv').write_text('heading\n')
+            def select(first, second):
+                paths, rows = [], []
+                for name, pages in [(member['name'].replace(f'p{low}p{high}',f'p{page_id}p{page_id}'), first),
+                                    (member['name'], second)]:
+                    template = (capture/'dump-siteinfo.xml').read_bytes()
+                    xml = template.replace(b'</mediawiki>', pages+b'</mediawiki>')
+                    raw = bz2.compress(xml)
+                    path = root/name
+                    path.write_bytes(raw)
+                    paths.append(path)
+                    rows.append([member['wiki'],member['date'],name,len(raw),hashlib.sha1(raw).hexdigest()])
+                (root/'complete.json').write_text(json.dumps(dict(edition=member['wiki'],date=member['date'],
+                                                                  build_inputs=dict(files=rows))))
+                with closing(SourceDefinitions('',root,paths)) as selected:
+                    return selected.namespace_rows
+            real_id = page(f'<id>{page_id}</id>')
+            self.assertEqual(select(real_id,b''),{'0':1})
+            self.assertEqual(select(b'',page(f'<id>{low}</id>')+page(f'<id>{high}</id>')),{'0':2})
+            for ids in [f'<id>{page_id}</id>', '', f'<id>{high+1}</id>', f'<id>{low-1}</id>',
+                        f'<id>{low}</id><id>{high}</id>', f'<id xmlns="urn:other">{low}</id>',
+                        f'<id>{low}<extra/></id>', f'<id xmlns="urn:other">{high}</id><id>{low}</id>',
+                        f'<contributor><id>{low}</id></contributor>']:
+                with self.subTest(ids=ids), self.assertRaisesRegex(ValueError,'XML page ID'):
+                    select(b'',page(ids))
+            with self.assertRaisesRegex(ValueError,'XML page ID'):
+                select(b'',page(f'<id>{low}</id>').replace(b'<page>',b'<f:page xmlns:f="urn:other">').replace(b'</page>',b'</f:page>'))
+
     def test_complete_export_size_is_checked_before_crediting_a_stored_definition(self):
         root_tag = '<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11">'
         source = '==English==\n# A small tree.\nCafé & tea.'
