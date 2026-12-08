@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {gunzipSync} from 'node:zlib';
 import {chromium} from 'playwright';
 import {openPublicationIndex} from './check-edition-publication.mjs';
-import {collections, exact, readEntry} from './library.js';
+import {collections, exact, readEntry, search} from './library.js';
 
 async function readerPage(t) {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || '/opt/brave-bin/brave', headless:true});
@@ -29,11 +29,10 @@ async function readerPage(t) {
   return page;
 }
 
-test('Greek Wiktionary keeps its recording credit reachable and paints the observed control frame', async t => {
+async function greekReference(page) {
   const sourceBytes = gunzipSync(await readFile(new URL('../../compiler/tools/testdata/el-wiktionary855/paired-phonos-source.json.gz', import.meta.url)));
   assert.equal(createHash('sha256').update(sourceBytes).digest('hex'), 'd1652f0848fcb9b7303157d4eb5521cab2e890eaaa4f5b8c9f2d8e1042f97538');
   const captured = JSON.parse(sourceBytes);
-  const page = await readerPage(t);
   const reference = await page.context().browser().newPage({javaScriptEnabled:false});
   const revisionURL = 'https://el.wiktionary.org/w/index.php?title=Wiktionary&oldid=5601861&useskin=vector-2022';
   const styles = new Map(captured.css.map(item => [item.url,item.css]));
@@ -49,6 +48,12 @@ test('Greek Wiktionary keeps its recording credit reachable and paints the obser
   });
   await reference.goto(revisionURL);
   assert.deepEqual(loaded, new Set(styles.keys()));
+  return reference;
+}
+
+test('Greek Wiktionary keeps its recording credit reachable and paints the observed control frame', async t => {
+  const page = await readerPage(t);
+  const reference = await greekReference(page);
   const original = reference.locator('span[style]:has(> .ext-phonos .ext-phonos-attribution a[title="Αρχείο:Nl-Wiktionary.ogg"])');
   assert.equal(await original.count(), 1);
   const originalCredit = original.getByRole('link', {name:'ⓘ',exact:true});
@@ -140,6 +145,63 @@ test('Greek Wiktionary keeps its recording credit reachable and paints the obser
   await popup.waitForLoadState();
   assert.equal(popup.url(), destination);
   assert.deepEqual(attempts, [destination]);
+});
+
+test('Greek edition lookup keeps all three Wiktionary language sections with their original senses', async t => {
+  const page = await readerPage(t);
+  const reference = await greekReference(page);
+  const topics = await reference.locator('.mw-parser-output section:has(> .mw-heading > h2)').evaluateAll(owners =>
+    owners.map(section => ({
+      headings:[...section.querySelectorAll('h2,h3,h4')].map(node => node.textContent.trim()),
+      senses:[...section.querySelectorAll('li')].map(node => node.innerText.trim()),
+      definitions:[...section.querySelectorAll('li a[title="Βικιλεξικό"]')].map(link => decodeURIComponent(new URL(link.href).pathname))
+    })));
+  assert.equal(topics.length, 3);
+  const root = fileURLToPath(new URL('../../android/app/src/test/resources/el-p855/', import.meta.url));
+  const members = [];
+  for (const [stem,size,sha256] of [
+    ['2f060365486489c84ad015bb93fa55f98971f746400ae85a6dbbdd54385b7e28',3371,'919e1c01698ceadf0e74eb930c22c0d997dfb568ed39dc73c89b42707e390736'],
+    ['3b81a88bf526758f0074132bdedb756657b23301a626b0dfdf6258a154913ee8',3041,'def554892d541c98b58f51e6c64de548a0da00ff49b70649d7849311e708f266'],
+    ['52f8216fe10899751d449506a7789ca765511b2758e293ca699106844a6b786e',2616,'9fb88cc9a50ab5e9ef3de92e861222a8e8cecf24d0108ae5df05e816811e4bb2']
+  ]) {
+    const {source,index} = await openPublicationIndex(root, stem + '.wikblb', {size,sha256});
+    assert.equal(createHash('sha256').update(index.metadata.language).digest('hex'), stem);
+    members.push({...index,source,id:stem,name:'elwiktionary-20261001-' + stem + '.wikblb'});
+  }
+  const views = collections(members);
+  const hits = search(views,'Wiktionary');
+  assert.equal(hits.length, 3);
+  const checked = new Set();
+  for (const hit of hits) {
+    assert.equal(hit.title,'Wiktionary');
+    assert.deepEqual(exact(views, {title:hit.title,context:hit.context}), hit);
+    const entry = await readEntry(members, hit, (owner,row) => owner.source.read(row.offset,row.length));
+    const topic = topics.find(row => row.headings[0] === entry.language + ' (' + entry.language_code + ')');
+    assert.ok(topic, entry.language);
+    assert.deepEqual(entry.sections.map(section => section.title), topic.headings);
+    assert.ok(topic.senses.includes('Βικιλεξικό'));
+    assert.deepEqual(topic.definitions, ['/wiki/Βικιλεξικό']);
+    checked.add(topic);
+    const shown = await page.evaluate(async entry => {
+      const {renderEntry} = await import('/renderer.js');
+      const {expandArticleForInspection} = await import('/check-edition-text.js');
+      const main = document.querySelector('main');
+      window.actions = [];
+      main.replaceChildren(renderEntry(entry, target => window.actions.push(target)));
+      expandArticleForInspection(main);
+      return main.innerText;
+    }, entry);
+    for (const text of [...topic.headings,...topic.senses]) assert.ok(shown.includes(text), entry.language + ' / ' + text);
+    for (const other of topics) if (other !== topic) assert.ok(!shown.includes(other.headings[0]));
+    const definition = page.getByRole('link', {name:'Βικιλεξικό',exact:true});
+    assert.equal(await definition.count(),1);
+    await definition.focus();
+    assert.deepEqual(await page.evaluate(() => window.actions), []);
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await page.evaluate(() => window.actions), [topic.definitions[0].slice('/wiki/'.length)]);
+    t.diagnostic(JSON.stringify({owner:entry.language, headings:topic.headings.length, sourceListItems:topic.senses.length}));
+  }
+  assert.equal(checked.size, topics.length);
 });
 
 test('Italian translations are keyboard reachable and included in the expanded edition scan', async t => {
