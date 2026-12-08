@@ -3610,3 +3610,35 @@ test('a refused Ancient Greek article keeps its identity and a keyboard way back
   assert.equal(await edit.count(),0);
   assert.deepEqual(reads,[refused.title,'Origin',refused.title,'Origin']);
 });
+
+test('visible Writer diagnostics keep a fully measured Reader record under review', async t => {
+  const bytes = await readFile(new URL('../../compiler/src/encoder/testdata/sr-ji-affix210/reader.json',import.meta.url));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),'edc6a9c827c0e53c3bb27a749dd9571609a1e5ffeba34687704776cf426e09be');
+  const page = await readerPage(t);
+  const entry = await page.evaluate(async reply => {
+    globalThis.Product = Object.assign({},...await Promise.all([import('/renderer.js'),import('/media.js'),
+      import('/check-edition-text.js'),import('/check-edition-link-name.js')]));
+    const {validate} = await import('/validate.js');
+    return validate(reply).entries[0];
+  },JSON.parse(bytes));
+  assert.deepEqual([entry.title,entry.language],['日','Јапански']);
+  const views=[],categories={};
+  for (const width of [1000,640]) {
+    await page.setViewportSize({width,height:780});
+    const [observed] = await page.evaluate(inspectBatch,{edition:'srwiktionary',entries:[entry]});
+    assert.ifError(observed.error);
+    assert.ok(observed.bodyNodes > 0);
+    assert.ok(observed.problems.visibleCompilerDiagnosticCandidates > 0);
+    assert.ok((await page.locator('main').innerText()).includes('[malformed link]'));
+    t.diagnostic(width+'px: '+observed.problems.visibleCompilerDiagnosticCandidates+' visible diagnostic candidates');
+    views.push(1);
+    categories.visibleCompilerDiagnosticCandidates=(categories.visibleCompilerDiagnosticCandidates ?? 0)+1;
+  }
+  // Isolate the measured category: other findings must not be needed to keep
+  // review open. One historical Reader record is not a complete publication.
+  const measured={members:1,completedMembers:1,indexFailures:0,indexed:1,decoded:1,views};
+  const finish=categories=>editionCoverage({...measured,categories},{nativeScanStatus:'passed'},[['test-member',{}]]);
+  assert.equal(finish(categories).fullLayoutAtBothWidths,true);
+  assert.equal(finish(categories).readerReviewPending,true);
+  assert.equal(finish({visibleCompilerDiagnosticCandidates:0}).readerReviewPending,undefined);
+});
