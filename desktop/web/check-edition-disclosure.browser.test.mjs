@@ -8,7 +8,7 @@ import {chromium} from 'playwright';
 import {editionCoverage, openPublicationIndex} from './check-edition-publication.mjs';
 import {collections, exact, readingLink, readEntry, search} from './library.js';
 import {decode,decodeAlias} from './blob.js';
-import {inspectBatch} from './check-edition-batch.js';
+import {inspectBatch,inspectScroll} from './check-edition-batch.js';
 
 async function readerPage(t) {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM || '/opt/brave-bin/brave', headless:true});
@@ -2555,13 +2555,17 @@ test('Serbian America review counts rendered senses even alongside two genuine s
   assert.equal(coverage.readerReviewPending,true);
 });
 
-test('Greek numbered meaning retains each native lemma destination, not just its inflected text', async t => {
+async function openGreekMember() {
   const name='25d77ab928cd7341e3cc64455f93db51c365aeffb6b6558975b28dfac2010667.wikblb';
   const root=fileURLToPath(new URL('../../android/app/src/test/resources/el-p866/',import.meta.url));
   const {source,index}=await openPublicationIndex(root,name,{size:136161,sha256:'0eb5dfd7d1f615bf1ff542402d913eb9a463616e999718fae64a24deda3433d9'});
-  const member={source,...index,id:name,name}, title='λέξη', section='Ουσιαστικό';
-  const hit=exact(collections([member]),{title,context:name});
-  const entry=await readEntry([member],hit,(owner,row)=>owner.source.read(row.offset,row.length));
+  const member={source,...index,id:name,name};
+  const views=collections([member]);
+  return title=>readEntry([member],exact(views,{title,context:name}),(owner,row)=>owner.source.read(row.offset,row.length));
+}
+
+test('Greek numbered meaning retains each native lemma destination, not just its inflected text', async t => {
+  const title='λέξη', section='Ουσιαστικό', read=await openGreekMember(), entry=await read(title);
   const bytes=await readFile(new URL('../tests/fixtures/el-wiktionary-p866-greek.qz',import.meta.url));
   assert.equal(createHash('sha256').update(bytes).digest('hex'),'ce2a5a82f4daff5269b48640d9b5d562b9330c25f9bdc7e1182eaaecb7cc9939');
   const raw=inflateSync(bytes.subarray(4)); assert.equal(raw.length,bytes.readUInt32BE(0));
@@ -2616,4 +2620,38 @@ test('Greek numbered meaning retains each native lemma destination, not just its
     assert.equal(editionCoverage({selectedStatus:'built',members:1,completedMembers:1,indexFailures:0,indexed:1,
       decoded:1,views:[1,1],categories:{sectionLinkMismatches:1}},{nativeComparison:'no-reader-row'},[[title]]).readerReviewPending,true);
   }
+});
+
+test('Greek audio status stays accessible without being counted as offscreen dictionary prose',async t=>{
+  const page=await readerPage(t), read=await openGreekMember(), width=390;
+  await page.setViewportSize({width,height:780});
+  await page.evaluate(async()=>{window.Product=Object.assign({},...await Promise.all([
+    import('/renderer.js'),import('/media.js'),import('/check-edition-text.js'),import('/check-edition-link-name.js')]));});
+  const entry=await read('γένος');
+  const batch=async e=>{
+    const [result]=await page.evaluate(inspectBatch,{edition:'elwiktionary',entries:[e]});
+    assert.ifError(result.error); return result;
+  };
+  const clipped=await batch(entry), status=page.locator('#Προφορά').getByRole('status');
+  assert.equal(await status.textContent(),'Enable online audio in Settings.');
+  assert.match(await status.ariaSnapshot(),/Enable online audio in Settings/);
+  assert.equal(await status.evaluate(el=>getComputedStyle(el).clipPath),'inset(50%)');
+  assert.equal(clipped.problems.outsideViewportCandidates,undefined);
+  assert.equal((await page.evaluate(inspectScroll)).outsideNodes,0);
+  // Losing the actual clip must bring the status back under visual inspection.
+  // A class-based exemption would hide a genuine out-of-viewport string.
+  const style=await page.addStyleTag({content:'.audio-control-status{clip-path:none;overflow:visible;left:100vw}'});
+  const unclipped=await batch(entry);
+  assert.ok(unclipped.problems.outsideViewportCandidates>0);
+  assert.equal(unclipped.bodyNodes,clipped.bodyNodes+1);
+  assert.equal((await page.evaluate(inspectScroll)).outsideNodes,unclipped.problems.outsideViewportCandidates);
+  await style.evaluate(el=>el.remove());
+
+  // The other genuine member record really has wide table data: both
+  // counters keep it, and both ends of every affected run remain reachable.
+  const table=await batch(await read('συντομογραφία')), scroll=await page.evaluate(inspectScroll);
+  assert.ok(table.problems.outsideViewportCandidates>0);
+  assert.equal(scroll.outsideNodes,table.problems.outsideViewportCandidates);
+  assert.equal(scroll.reachableNodes,scroll.outsideNodes);
+  assert.deepEqual(scroll.unreachableExamples,[]);
 });
