@@ -2886,3 +2886,26 @@ bounded('Italian crepans table preserves case rows and number groups in the read
 
   checkCrepansRows(declensionRows(table));
 });
+
+
+bounded('delayed native Saved remount restores lost focus but leaves newly claimed navigation focus alone',async()=>{
+ for(const claimed of [false,true]){
+  const entered=latch(),release=latch();let hold=false;
+  const lists=savedListPort(async()=>{if(hold){entered.resolve();await release.promise;}},true);
+  const h=harness({wordLists:lists.api,focusPort(el){h.document.activeElement=el;}});
+  await h.openHit();await control(h.entry,'Bookmark').onclick();await h.requestRoute('saved');
+  const old=lists.mounted.at(-1),[remove]=old.removals;assert.equal(old.hits.length,1);
+  remove.focus();hold=true;
+  h.panel.dispatchEvent(Object.assign(new Event('click'),{leaf:remove}));
+  const pending=lists.actions.at(-1);
+  try{
+   await entered.promise;
+   const nav=h.document.createElement('button');h.document.getElementById('dock').append(nav);
+   // Model focus dropping to body after removal, or an intervening Tab on the same route.
+   (claimed?nav:h.document.body).focus();
+   release.resolve();await pending;
+   assert.equal(lists.mounted.at(-1).hits.length,0);assert.equal(old.freed,1);
+   assert.ok(h.document.activeElement===(claimed?nav:h.panel.querySelector('h1')));
+  }finally{release.resolve();}
+ }
+});
