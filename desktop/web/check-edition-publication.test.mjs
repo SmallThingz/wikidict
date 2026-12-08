@@ -58,24 +58,45 @@ test('native counts need a completed scan of the selected bytes even when two ge
 test('only a complete Web index can compare stored rows with distinct native destinations', () => {
   const native = {nativeComparison:'matched', nativeScanStatus:'passed', nativeDistinctDestinations:2};
   const web = {selectedStatus:'built', members:2, completedMembers:2, indexFailures:0, indexed:3, decoded:3, views:[3,3]};
-  const partial = editionCoverage({...web, indexFailures:1, completedMembers:1}, native);
+  const members = [['aliases.wikblb'], ['rhymes.wikblb.xz']];
+  const partial = editionCoverage({...web, indexFailures:1, completedMembers:1}, native, members);
   assert.equal(partial.nativeComparison, 'incomplete-web-index');
   assert.equal(partial.nativeDistinctDestinations, 2);
   assert.equal(Object.hasOwn(partial, 'storedRecordsMinusNativeDestinations'), false);
   assert.equal(partial.fullLayoutAtBothWidths, false);
-  const full = editionCoverage(web, native);
+  const full = editionCoverage(web, native, members);
   assert.equal(full.storedRecordsMinusNativeDestinations, 1);
   assert.equal(full.fullLayoutAtBothWidths, true);
   for (const incomplete of [{decoded:2}, {views:[3,2]}, {indexed:0, decoded:0, views:[0,0]}]) {
-    assert.equal(editionCoverage({...web, ...incomplete}, native).fullLayoutAtBothWidths, false);
+    assert.equal(editionCoverage({...web, ...incomplete}, native, members).fullLayoutAtBothWidths, false);
   }
-  const unbound = editionCoverage(web, {nativeComparison:'unbound-native-generation'});
+  const unbound = editionCoverage(web, {nativeComparison:'unbound-native-generation'}, members);
   assert.equal(unbound.fullLayoutAtBothWidths, true);
   assert.equal(Object.hasOwn(unbound, 'storedRecordsMinusNativeDestinations'), false);
   const empty = editionCoverage({...web, selectedStatus:'empty', members:0, completedMembers:0, indexed:0,
-    decoded:0, views:[0,0]}, {nativeComparison:'no-reader-row'});
+    decoded:0, views:[0,0]}, {nativeComparison:'no-reader-row'}, []);
   assert.equal(empty.emptyCatalog, true);
   assert.equal(empty.fullLayoutAtBothWidths, false);
+});
+
+test('a completed Web scan with an unselectable file cannot corroborate a native edition count', () => {
+  const native = {nativeComparison:'matched', nativeScanStatus:'passed', nativeDistinctDestinations:2};
+  const stat = {selectedStatus:'built', members:2, completedMembers:2, indexFailures:0, indexed:2, decoded:2, views:[2,2]};
+  const hash = sha('Pol');
+  for (const name of [`languages/${hash}.wikblb.xz`, 'sign-gloss.wikblb', 'legacy/aliases.wikblb',
+      'custom.wikblb.xz', `languages/${hash.toUpperCase()}.wikblb`]) {
+    const members = [['aliases.wikblb'], [name]];
+    const result = editionCoverage(stat, native, members);
+    assert.equal(result.fullLayoutAtBothWidths, true);
+    if (name === `languages/${hash}.wikblb.xz` || name === 'sign-gloss.wikblb') {
+      assert.equal(result.nativeComparison, 'matched');
+      assert.equal(result.storedRecordsMinusNativeDestinations, 0);
+    } else {
+      assert.equal(result.nativeComparison, 'unselectable-native-member');
+      assert.equal(result.nativeUnselectableMember, name);
+      assert.equal(Object.hasOwn(result, 'storedRecordsMinusNativeDestinations'), false);
+    }
+  }
 });
 
 test('layout resume rejects switched publication inputs and preserves missing journals', async t => {

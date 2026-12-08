@@ -781,7 +781,7 @@ try {
     }
     if (process.exitCode === 75) break;
     stat.verifiedMetadata = await verifyPublicationMetadata(root, edition, selectedStatus, completeHash);
-    Object.assign(stat, editionCoverage(stat, scans.get(edition)));
+    Object.assign(stat, editionCoverage(stat, scans.get(edition), members));
     if (!(stat.fullLayoutAtBothWidths || stat.emptyCatalog) || stat.categories.missingHeading) ++incompleteEditions;
     stat.elapsedSeconds = priorSeconds+(performance.now()-started)/1000;
     await summary.writeFile(JSON.stringify(stat)+'\n'); await summary.sync(); await failures.sync();
