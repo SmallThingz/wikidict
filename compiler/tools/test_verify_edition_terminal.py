@@ -95,6 +95,51 @@ class EditionTerminalTests(unittest.TestCase):
             with self.assertRaisesRegex(CheckFailure, 'Invalid file'):
                 copy_indexed_page(case, parent / 'bad-member')
 
+    def test_terminal_reader_checks_claimed_edition_coverage_before_staging(self):
+        class ReachedStaging(Exception):
+            pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source, destination = Path(tmp) / 'edition', Path(tmp) / 'stage'
+            source.mkdir()
+            catalog = b'heading\n'
+            (source / 'languages.tsv').write_bytes(catalog)
+            page = dict(version=1, start_page=0, requested_limit=None, index_byte_offset=0,
+                        expected_input_pages=2, pages_seen=2,
+                        page_index_identity=dict(device_major=0, device_minor=1, inode=2, size=40, mtime_ns=1))
+            counts = dict(input_rows=2, compile_only_rows=2, source_unavailable_rows=0, dispatched_rows=0,
+                          expanded_pages=0, fallback_pages=0, duplicate_rows=0)
+            template = dict(id=10, name='Template', kind=None, **counts)
+            def admit(pages, rows, totals, extra=None):
+                files = {'languages.tsv':dict(size=len(catalog),sha256=hashlib.sha256(catalog).hexdigest())}
+                for name, obj in {'page-coverage.json':pages, 'namespace-coverage.json':dict(version=1,namespaces=rows),
+                                  **(extra or {})}.items():
+                    raw = json.dumps(obj).encode()
+                    (source / name).write_bytes(raw)
+                    files[name] = dict(size=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+                manifest = json.dumps(dict(status='empty', blobs=0, edition='testwiktionary', date='20261001',
+                    input_pages=2, page_coverage_report='page-coverage.json', namespace_coverage_report='namespace-coverage.json',
+                    namespace_coverage_totals=totals, publication_files=files)).encode()
+                (source / 'complete.json').write_bytes(manifest)
+                copy_publication(source, destination, hashlib.sha256(manifest).hexdigest(), expected_status='empty', reader_stage=True)
+
+            with patch('verify_edition_terminal.copy_members', side_effect=ReachedStaging) as stage:
+                with self.assertRaises(ReachedStaging):
+                    admit(page, [template], counts)
+                stage.assert_called_once()
+                stage.reset_mock()
+                for pages, rows, totals, extra, error in [
+                    (dict(page, start_page=1, requested_limit=1), [template], counts, None, 'Page selection mismatch'),
+                    (dict(page, pages_seen=1), [template], counts, None, 'Incomplete page coverage'),
+                    (page, [dict(template, compile_only_rows=1)], counts, None, 'Incomplete namespace coverage'),
+                    (page, [template], dict(counts, input_rows=3), None, 'Namespace totals differ'),
+                    (page, [template], counts, {'reviewed-nonlexical.json':{}}, 'Unexpected reviewed publication'),
+                ]:
+                    with self.subTest(error=error), self.assertRaisesRegex(CheckFailure, error):
+                        admit(pages, rows, totals, extra)
+                stage.assert_not_called()
+            self.assertFalse(destination.exists())
+
     def test_marked_terminal_publication_is_rejected_before_staging(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / 'edition'

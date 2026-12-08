@@ -19,7 +19,8 @@ from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from typing import BinaryIO
 
-from edition_publication import language_headings, validate_publication_inventory
+from edition_publication import (language_headings, validate_publication_inventory, verify_namespace_dispositions,
+                                 verify_whole_page_coverage)
 from verify_reader_ux import CheckFailure, DOWN, ENTER, ReaderPty, normalized, require
 
 
@@ -170,6 +171,12 @@ def copy_publication(source, destination, expected_digest=None, *, expected_stat
             raise CheckFailure(str(error)) from error
 
     check_inventory()
+    if reader_stage:
+        try:
+            verify_whole_page_coverage(source, manifest)
+            verify_namespace_dispositions(source, manifest, verify_execution_review=True)
+        except (OSError, ValueError) as error:
+            raise CheckFailure(str(error)) from error
     if seeds is not None and seeds.root != source:
         seeds.close()
         seeds.root = source
