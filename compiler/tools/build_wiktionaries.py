@@ -4438,6 +4438,12 @@ def validate_page_coverage(root, start=0, limit=None, expected=None, offset=0, s
         record=json.loads(data)
     except (OSError,ValueError) as error:
         raise ValueError(f'Missing or invalid page coverage: {root}') from error
+    return validate_page_coverage_record(record, root, start=start, limit=limit, expected=expected,
+                                         offset=offset, source_pages=source_pages, require_total=require_total)
+
+
+def validate_page_coverage_record(record, root, *, start=0, limit=None, expected=None, offset=0,
+                                  source_pages=None, require_total=False):
     if not isinstance(record,dict) or type(record.get('version')) is not int or record['version']!=1:
         raise ValueError(f'Invalid page coverage version: {root}')
     required={'version','start_page','requested_limit','pages_seen','index_byte_offset','page_index_identity'}

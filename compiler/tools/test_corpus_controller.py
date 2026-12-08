@@ -1702,7 +1702,7 @@ class ContentReviewTests(unittest.TestCase):
         self.assertIn('fallback-pages.jsonl',data[1][1]['accepted']['reports'])
         self.assertIs(data[2],self.check(data))
 
-    def test_accept_records_the_actual_gzip_report_member(self):
+    def acceptance_inputs(self):
         source, rows, _ = self.fixture(fallback_reasons=['unclosed_formatting'], gzip_fallback=True)
         row = rows[0]
         root = Path(row['accepted']['root'])
@@ -1716,6 +1716,61 @@ class ContentReviewTests(unittest.TestCase):
                    expansion_timeout_ms=60000, source=source, compiler={'sha256': 'test-zig'})
         wiki, date, name, size, sha1 = complete['build_inputs']['files'][0]
         items = [dict(wiki=wiki, date=date, name=name, size=size, sha1=sha1)]
+        return row, root, complete, cfg, items
+
+    def test_accept_requires_sealed_whole_page_coverage_before_snapshot(self):
+        row, root, complete, cfg, items = self.acceptance_inputs()
+        report = root / 'page-coverage.json'
+        original = json.loads(report.read_bytes())
+        for name, changes, seal_report in (
+                ('changed-member', {'page_index_identity': original['page_index_identity'] | {'inode': 2}}, False),
+                ('partial', {'pages_seen': 80}, True),
+                ('wrong-generation-total', {'pages_seen': 82, 'expected_input_pages': 82, 'page_index_rows': 82}, True),
+                ('bounded', {'requested_limit': 81}, True),
+                ('boolean', {'expected_input_pages': True}, True)):
+            with self.subTest(name=name):
+                write_json(report, original | changes)
+                if seal_report:
+                    complete['publication_files'][report.name] = dict(size=report.stat().st_size, sha256=controller.digest(report))
+                write_json(root / 'complete.json', complete)
+                folder = self.top / name
+                folder.mkdir()
+                error = 'Page coverage differs from completion inventory' if name == 'changed-member' else 'coverage|limit|selection'
+                with mock.patch('build_wiktionaries.select_manifest_files', return_value=items), self.assertRaisesRegex(ValueError, error):
+                    controller.accept(cfg, row['edition'], folder, {'status': 'success'}, None)
+                self.assertEqual(list(folder.iterdir()), [])
+
+    def test_accept_reconciles_the_selected_stage_with_publication_and_coverage(self):
+        import build_wiktionaries as builder
+        row, root, complete, cfg, items = self.acceptance_inputs()
+        edition = row['edition']
+        name = f'{edition}-{cfg["date"]}-pages-meta-current.xml.bz2'
+        items[0]['name'] = complete['build_inputs']['files'][0][2] = name
+        write_json(root / 'complete.json', complete)
+        stage = self.top / 'stage'
+        stage.mkdir()
+        record = dict(version=builder.DUMP_STAGING_VERSION, input_sha256=builder.dump_input_fingerprint(items),
+                      source_pages=complete['input_pages'])
+        for mode, changed, message in [('ok', {}, None), ('partial', {'source_pages':82}, 'stage page count'),
+                ('other-input', {'input_sha256':'0' * 64}, 'stage dump identity')]:
+            with self.subTest(mode=mode):
+                marker = stage / '.complete.json'
+                write_json(marker, record | changed)
+                cfg['edition_options'] = {edition:dict(staged_input_root=dict(path=str(stage),
+                    completion=controller.descriptor(marker)))}
+                attempt = self.top / mode
+                attempt.mkdir()
+                with mock.patch('build_wiktionaries.select_manifest_files', return_value=items):
+                    if message is None:
+                        self.assertEqual(controller.accept(cfg, edition, attempt, {'status':'success'}, None)['input_pages'], 81)
+                    else:
+                        with self.assertRaisesRegex(ValueError, message):
+                            controller.accept(cfg, edition, attempt, {'status':'success'}, None)
+                        self.assertEqual(list(attempt.iterdir()), [])
+
+    def test_accept_records_the_actual_gzip_report_member(self):
+        row, root, complete, cfg, items = self.acceptance_inputs()
+        wiki = row['edition']
         folder = self.top / 'acceptance'
         folder.mkdir()
         with mock.patch('build_wiktionaries.select_manifest_files', return_value=items):

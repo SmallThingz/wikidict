@@ -627,6 +627,22 @@ the selected output. The [local terminal reading results](data/corpus-campaign-c
 link the selected entries to their 90- and 45-column screens, keyboard results,
 and retained failures.
 
+For a new native/Web count comparison, take the selected `complete_sha256` from
+the output index and record the native scan against that digest.
+
+```sh
+python3 compiler/tools/verify_presentation.py --root "$EDITION_DIR" --binary "$READER" \
+    --publication-sha256 "$COMPLETE_SHA256" --report "$AUDIT/native.json.gz" \
+    --summary-json > "$AUDIT/native-summary.json"
+```
+
+In the Reader checks TSV, `scan_summary` gives the summary path relative to the
+TSV and `scan_summary_sha256` gives its SHA-256. The Web audit compares counts
+only when the native scan completed against the selected generation and every
+Web member was indexed. A native scan can complete with findings. The summary
+retains that status. The Web count covers stored rows, including redirect
+records, while the native count covers distinct resolved destinations.
+
 [Local edition build times](data/corpus-campaign-current01/local-edition-build-times.tsv)
 lists the elapsed build time, input XML pages, and pages per second for each
 selected output. The retry columns cover campaign attempts through sequence 351.

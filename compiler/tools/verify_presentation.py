@@ -1155,12 +1155,32 @@ def write_report(path, result, *, require_regular=False):
         os.close(fd)
 
 
+def file_sha256(path):
+    with Path(path).open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def verify_publication_members(root, snapshot, members):
+    require(isinstance(members, dict), 'Invalid publication inventory')
+    expected_paths = set(members) | {'complete.json'}
+    actual_paths = {Path(row[0]).relative_to(root.absolute()).as_posix()
+                    for row in snapshot[0] if stat.S_ISREG(row[3][2])}
+    require(actual_paths == expected_paths, 'publication membership differs')
+    for name, expected in members.items():
+        member = root / name
+        require(not Path(name).is_absolute() and '..' not in Path(name).parts and member.is_file() and
+                isinstance(expected, dict) and natural(expected.get('size')) and
+                member.stat().st_size == expected['size'] and file_sha256(member) == expected.get('sha256'),
+                'publication member differs: ' + name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     installed_reader = Path('zig-out/bin/wikidict')
     parser.add_argument('--binary', type=Path, default=installed_reader)
     parser.add_argument('--root', type=Path, required=True)
     parser.add_argument('--report', type=Path, required=True, help='JSON report path. A .gz suffix writes gzip-compressed JSON.')
+    parser.add_argument('--publication-sha256', help='Require this complete.json digest and verify all published members before scanning.')
     parser.add_argument('--summary-json', action='store_true', help='Print counts and status as JSON after writing the full report.')
     parser.add_argument('--qt-layout-test', type=Path,
                         help='Send each distinct decoded destination to the opt-in MainWindow Qt Test layout probe')
@@ -1199,7 +1219,9 @@ def main():
         parser.error('--audit-reference-hints requires batch export')
     if args.audit_export_session and args.batch_size == 1:
         parser.error('--audit-export-session requires batch export')
-    if args.checkpoint or args.discard_new_indexes:
+    if args.publication_sha256 is not None and not re.fullmatch('[0-9a-f]{64}', args.publication_sha256):
+        parser.error('--publication-sha256 requires a lowercase SHA-256 digest')
+    if args.checkpoint or args.discard_new_indexes or args.publication_sha256:
         stage = args.root.resolve()
         checkpoint_path = args.checkpoint.resolve() if args.checkpoint else None
         report_path = args.report.resolve()
@@ -1226,13 +1248,28 @@ def run_audit(args, report_files):
         disposable = None
         if args.discard_new_indexes:
             disposable = DisposableIndexes(args.root, report_files)
-        if args.batch_size > 1 or args.definition_dump or args.checkpoint or qt_test or disposable is not None:
+        verify_publication = bool(args.checkpoint or args.publication_sha256)
+        guarded = args.batch_size > 1 or args.definition_dump or verify_publication or qt_test or disposable is not None
+        if guarded:
             prepare_index_directories(args.root)
             before = dictionary_snapshot(args.root)
             binary_before = dictionary_snapshot(args.binary)
             def unchanged():
                 require(dictionary_snapshot(args.root) == before, 'dictionary source changed during audit')
                 require(dictionary_snapshot(args.binary) == binary_before, 'CLI binary changed during audit')
+            if verify_publication:
+                manifest_bytes = (args.root / 'complete.json').read_bytes()
+                manifest_digest = hashlib.sha256(manifest_bytes).hexdigest()
+                require(args.publication_sha256 is None or manifest_digest == args.publication_sha256,
+                        'Selected publication manifest differs')
+                publication = json.loads(manifest_bytes)
+                del manifest_bytes
+                if args.publication_sha256:
+                    members = publication['publication_files']
+                    require(isinstance(members, dict) and '.incomplete' not in members, 'Invalid publication inventory')
+                    blobs = sum(name.endswith(('.wikblb', '.wikblb.xz')) for name in members)
+                    require(natural(publication.get('blobs')) and publication['blobs'] == blobs and
+                            publication.get('status') == ('built' if blobs else 'empty'), 'Publication blob count differs')
             if args.checkpoint:
                 import audit_checkpoint
                 import source_definition_audit
@@ -1242,9 +1279,6 @@ def run_audit(args, report_files):
                 def checkpoint_guard():
                     unchanged()
                     require([file_binding(path) for path in inputs] == file_inputs, 'checkpoint input changed during audit')
-                def digest(path):
-                    with Path(path).open('rb') as stream:
-                        return hashlib.file_digest(stream, 'sha256').hexdigest()
                 root = args.root.resolve(strict=True)
                 path = args.checkpoint.absolute()
                 require(not path.resolve().is_relative_to(root) and path.resolve() != args.report.resolve() and
@@ -1252,10 +1286,9 @@ def run_audit(args, report_files):
                         'checkpoint overlaps an audit input or report')
                 def serial_snapshot(value):
                     return [value[0], {str(key): stamp for key, stamp in value[1].items()}]
-                published = args.root / 'complete.json'
                 binding = dict(version=1, dictionary=serial_snapshot(before), binary=serial_snapshot(binary_before),
-                               inputs=file_inputs, manifest_sha256=digest(published), binary_sha256=digest(args.binary),
-                               tooling_sha256=[digest(path) for path in inputs[-4:]],
+                               inputs=file_inputs, manifest_sha256=manifest_digest, binary_sha256=file_sha256(args.binary),
+                               tooling_sha256=[file_sha256(path) for path in inputs[-4:]],
                                options=dict(batch_size=args.batch_size, reference_hints=args.audit_reference_hints,
                                             export_session=args.audit_export_session, alias_references=args.audit_alias_references,
                                             catalog_page_size=args.catalog_page_size))
@@ -1263,22 +1296,15 @@ def run_audit(args, report_files):
                     binding['options']['browse_session'] = True
                 if qt_test:
                     import qt_layout_audit
-                    binding['options']['qt_layout'] = [str(qt_test.resolve()), digest(qt_test),
-                                                        digest(qt_layout_audit.__file__)]
+                    binding['options']['qt_layout'] = [str(qt_test.resolve()), file_sha256(qt_test),
+                                                        file_sha256(qt_layout_audit.__file__)]
                 checkpoint = AuditCheckpoint(report_files, path, json.loads(json.dumps(binding)))
                 checkpoint.guard = checkpoint_guard
-                if not checkpoint.get('stage_verified'):
-                    members = json.loads(published.read_text())['publication_files']
-                    lexical_root = args.root.absolute()
-                    expected_paths = set(members) | {'complete.json'}
-                    actual_paths = {Path(row[0]).relative_to(lexical_root).as_posix()
-                                    for row in before[0] if stat.S_ISREG(row[3][2])}
-                    require(actual_paths == expected_paths, 'checkpoint publication membership differs')
-                    for name, expected in members.items():
-                        member = root / name
-                        require(not Path(name).is_absolute() and '..' not in Path(name).parts and member.is_file() and
-                                member.stat().st_size == expected['size'] and digest(member) == expected['sha256'],
-                                'checkpoint publication member differs: ' + name)
+            if verify_publication and (checkpoint is None or not checkpoint.get('stage_verified')):
+                verify_publication_members(args.root, before, publication['publication_files'])
+                if checkpoint is None:
+                    unchanged()
+                else:
                     checkpoint_guard()
                     checkpoint.put('stage_verified', True)
                     checkpoint.db.commit()
@@ -1361,17 +1387,19 @@ def run_audit(args, report_files):
                     for location in review.unmatched_locations(after_examples=examples):
                         locations.append(location)
                     result['additional_unmatched_definitions'] = locations
-        if args.batch_size > 1 or args.definition_dump or qt_test or disposable is not None:
+        if guarded:
             unchanged()
         if checkpoint is not None:
             checkpoint.guard()
+        if args.publication_sha256 and result['scan_complete']:
+            result['publication_manifest_sha256'] = manifest_digest
         if args.batch_size > 1:
             result['export_transport'] = dict(mode='guarded-native-json-lines', batch_size=args.batch_size,
                 timeout_seconds=60, immutable_source_guard=True, logical_commands=result['commands'])
     except (OSError, subprocess.SubprocessError, sqlite3.Error, ValueError, KeyError, TypeError) as error:
         result = dict(status='error', scan_complete=False, diagnostic_only=True,
                       semantic_acceptance=False, error=f'{type(error).__name__}: {error}')
-    write_report(args.report, result, require_regular=bool(args.checkpoint or args.discard_new_indexes))
+    write_report(args.report, result, require_regular=bool(args.checkpoint or args.discard_new_indexes or args.publication_sha256))
     cleanup_failed = False
     if disposable is not None and result.get('scan_complete') and result['status'] != 'error':
         try:
@@ -1386,7 +1414,7 @@ def run_audit(args, report_files):
             cleanup_failed = True
     if args.summary_json:
         summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'error', 'records', 'empty_language_records',
-                                          'main_title_counts', 'main_title_count_mismatch') if k in result}
+                                          'main_title_counts', 'main_title_count_mismatch', 'publication_manifest_sha256') if k in result}
         if 'issues' in result:
             summary['review_fields'] = len(result['issues'])
         if 'source_definitions' in result:
