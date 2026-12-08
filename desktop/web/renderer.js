@@ -709,6 +709,9 @@ function legacyDestinations(entry) {
 }
 // Typed rich content extends the existing renderer; no source markup is interpreted.
 const richListKinds=new Set(['list_item','definition','example','quotation','term','list_detail','indent']);
+// Same wire versions that admit DPRM table styles in blob.js. An absent or
+// future version does not establish the M inline-image layout contract.
+const imageCellVersions=new Set(['DPRM','DPRP','DPRS','DPRV','DPRY','DPRZ','DPRa','DPRb','DPRc']);
 const richError=()=>{throw Error('Invalid compiled rich content');};
 function richObject(value,keys,required=[]){
   if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!keys.includes(key))||required.some(key=>!Object.hasOwn(value,key)))richError();
@@ -827,12 +830,15 @@ function validateRichEntry(entry){
       }else richError();
     }
   };
-  const inlineAudio=value=>{
+  const inlineTableMedia=value=>{
+    // Generic span validation already requires a unique matching image, an
+    // empty text/trail, and the right target for its kind. M narrows that set.
+    if(value.image&&(!imageCellVersions.has(entry.presentation_version)||value.image.map!=null||value.image.dark_mode_filter!=null))return false;
     const tokens=poemTokens(value);if(!tokens.includes('wikidict-media'))return true;
     const prefix='wikidict-media-file-',owners=tokens.filter(token=>token.startsWith(prefix));let file;
-    if(owners.length){if(owners.length!==1)return false;const hex=owners[0].slice(prefix.length);if(!/^(?:[0-9a-f]{2})+$/.test(hex))return false;try{file=new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(hex.match(/../g),n=>parseInt(n,16)));}catch{return false;}}
+    if(owners.length){if(owners.length!==1)return false;const hex=owners[0].slice(prefix.length);if(!/^(?:[0-9a-f]{2})+$/.test(hex))return false;try{file=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(Uint8Array.from(hex.match(/../g),n=>parseInt(n,16)));}catch{return false;}}
     else {if(!value.target?.startsWith('File:'))return false;file=value.target.slice(5).replaceAll('_',' ');}
-    return media.get(file)==='audio';
+    return value.image?file===value.image.file:media.get(file)==='audio';
   };
   const table=(value,tableDepth,depth,inReference,owner)=>{
     if(tableDepth>16)richError();
@@ -863,7 +869,7 @@ function validateRichEntry(entry){
       }
       if(inline){
         if(cell.blocks!=null||cell.nested_table!=null)richError();
-        for(const s of cell.spans||[]){if(s.image||!inlineAudio(s))richError();if(!s.code&&(s.font_scale??1)!==0&&s.kind!=='line_break'&&poemTokens(s).includes('Egyp')&&[...(s.text||'')].some(c=>c.codePointAt(0)>=0x13000&&c.codePointAt(0)<=0x13455))richError();}
+        for(const s of cell.spans||[]){if(!inlineTableMedia(s))richError();if(!s.code&&(s.font_scale??1)!==0&&s.kind!=='line_break'&&poemTokens(s).includes('Egyp')&&[...(s.text||'')].some(c=>c.codePointAt(0)>=0x13000&&c.codePointAt(0)<=0x13455))richError();}
       }
       if(cell.blocks!=null){if(cell.spans?.length||cell.nested_table!=null)richError();blocks(cell.blocks,tableDepth,depth,inReference);}
       if(cell.nested_table!=null){if(cell.spans?.length)richError();table(cell.nested_table,tableDepth+1,depth,inReference,null);}
