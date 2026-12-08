@@ -108,10 +108,12 @@ def _receipt_stat(path):
 
 
 def _checked_descriptor(path, before, checksum):
-    after = path.stat()
-    fields = ('st_dev', 'st_ino', 'st_size', 'st_mtime_ns', 'st_ctime_ns')
-    require(all(getattr(after, k) == getattr(before, k) for k in fields), f'Changed while reading: {path}')
+    require(_file_stamp(path.stat()) == _file_stamp(before), f'Changed while reading: {path}')
     return dict(path=str(path), bytes=before.st_size, sha256=checksum)
+
+
+def _file_stamp(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
 def descriptor(path):
@@ -620,7 +622,7 @@ def require_finished_publication(root):
     require('.incomplete' not in os.listdir(root), f'Unfinished publication: {root}')
 
 
-def require_publication_sizes(root, files):
+def require_publication_sizes(root, files, *, observed=None):
     """Check availability after validating inventory paths. Payload hashes belong to the full scan."""
     checked_parents = set()
     for name, recorded in files.items():
@@ -636,6 +638,8 @@ def require_publication_sizes(root, files):
         require(stat.S_ISREG(info.st_mode) and isinstance(recorded, dict)
                 and type(recorded.get('size')) is int and info.st_size == recorded['size'],
                 f'Missing or resized publication: {name}')
+        if observed is not None:
+            observed[member] = _file_stamp(info)
 
 
 def publication_present(accepted):
@@ -1758,10 +1762,13 @@ def validate_content_review(value, source, rows, expected_editions, *, scope):
             {row.get('edition') for row in reviews} == expected_editions,
             'Explicit unique per-edition content dispositions required')
     by_edition = {row['edition']: row for row in reviews}
+    observed = {}
     for row in rows:
         accepted = row['accepted']; review = by_edition[row['edition']]; root = Path(accepted['root'])
         require(root.is_absolute() and root.is_dir() and not any(path.is_symlink() for path in (root, *root.parents)),
                 'Unsafe accepted content review root')
+        require(accepted['complete']['path'] == str(root / 'complete.json'), 'Completion root changed')
+        require_finished_publication(root)
         # Git head is provenance, not producer-byte identity. Keep the original
         # producer head for all source-derived dispositions below; the review's
         # current head remains independently bound above.
@@ -1785,6 +1792,7 @@ def validate_content_review(value, source, rows, expected_editions, *, scope):
                 'Content review report inventory differs')
         files = complete['publication_files']
         validate_publication_inventory(root, complete)
+        require_publication_sizes(root, files, observed=observed)
         for name in report_names:
             expected_ref = dict(path=str(root / name), bytes=files[name]['size'], sha256=files[name]['sha256'])
             require(reports[name] == expected_ref and type(reports[name]['bytes']) is int,
@@ -1902,7 +1910,23 @@ def validate_content_review(value, source, rows, expected_editions, *, scope):
             if wanted == 'source-verified':
                 require(isinstance(disposition.get('explanation'), str) and disposition['explanation'].strip(),
                         'Source-verified limitation needs actual source/output explanation: ' + kind)
-        require_publication_sizes(root, files)
+        for name, metadata in files.items():
+            if name.endswith(('.wikblb', '.wikblb.xz')):
+                member = root / name
+                with os.fdopen(os.open(member, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+                    require(_file_stamp(os.fstat(stream.fileno())) == observed[member],
+                            f'Dictionary member changed before reading: {name}')
+                    require(hashlib.file_digest(stream, 'sha256').hexdigest() == metadata.get('sha256'),
+                            f'Dictionary member digest differs: {name}')
+    # Reviewing a later edition can take time. Recheck the earlier publications
+    # before returning a cohort verdict, without rereading their blob payloads.
+    for row in rows:
+        accepted = row['accepted']
+        root = Path(accepted['root'])
+        require_finished_publication(root)
+        validate_publication_inventory(root, read_ref(accepted['complete']))
+    for member, stamp in observed.items():
+        require(_file_stamp(member.lstat()) == stamp, f'Publication member changed during content review: {member}')
     return value
 
 
