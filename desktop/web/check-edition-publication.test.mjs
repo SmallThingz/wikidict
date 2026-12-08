@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {openAsBlob} from 'node:fs';
-import {gunzipSync, inflateSync} from 'node:zlib';
+import {gunzipSync, gzipSync, inflateSync} from 'node:zlib';
 import {execFile} from 'node:child_process';
 import {mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -1379,4 +1379,91 @@ test('edition finish refuses an earlier credited member changed after the last r
     ['languages.tsv']);
   await writeFile(path.join(root,'.incomplete'),'');
   await assert.rejects(verifyPublicationEvidence(root,edition,'built',sha(bytes),undefined,{memberStamps:fresh}),/Unfinished publication/);
+});
+
+test('Web intake reconciles declared fallback rows, namespaces and reasons with their sealed generation', async t => {
+  const root = await mkdtemp(path.join(tmpdir(),'edition-fallback-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const name = 'fallback-pages.jsonl', packed = name+'.gz';
+  const desc = b=>({size:b.length,sha256:sha(b)});
+  const ns = (id,name,kind)=>({id,name,kind,input_rows:1,compile_only_rows:0,source_unavailable_rows:0,
+    dispatched_rows:1,expanded_pages:0,fallback_pages:1,duplicate_rows:0});
+  const rows = [ns(0,'','language'),ns(100,'Appendix','supplemental')];
+  const totals = {input_rows:2,compile_only_rows:0,source_unavailable_rows:0,dispatched_rows:2,
+    expanded_pages:0,fallback_pages:2,duplicate_rows:0};
+  const page = Buffer.from(JSON.stringify({version:1,start_page:0,requested_limit:null,index_byte_offset:0,
+    pages_seen:2,expected_input_pages:2,page_index_identity:{device_major:1,device_minor:1,inode:1,size:32,mtime_ns:1}}));
+  const nsReport = Buffer.from(JSON.stringify({version:1,namespaces:rows}));
+  const metadata = {'page-coverage.json':desc(page),'namespace-coverage.json':desc(nsReport)};
+  await writeFile(path.join(root,'page-coverage.json'),page);
+  await writeFile(path.join(root,'namespace-coverage.json'),nsReport);
+  const fallback = [{namespace:0,title:'日',reasons:['rendered_lua_error','another']},
+    {namespace:100,title:'日',reasons:['another']}];
+  const wire = rows=>Buffer.from(rows.map(row=>JSON.stringify(row)).join('\n')+'\n');
+  async function verify(records, gzip=false, changes={}, modify=b=>b) {
+    const logical=wire(records), data=gzip?gzipSync(logical):logical, selected=gzip?packed:name;
+    await rm(path.join(root,gzip?name:packed),{force:true});
+    await writeFile(path.join(root,selected),modify(data));
+    const seal=JSON.stringify({...manifest,status:'empty',blobs:0,input_pages:2,
+      namespace_coverage_report:'namespace-coverage.json',namespace_coverage_totals:totals,
+      fallback_report:selected,fallback_pages:2,fallback_reason_counts:{another:2,rendered_lua_error:1},
+      publication_files:{...metadata,[selected]:desc(data)},...(gzip?{fallback_report_decoded:desc(logical)}:{}),...changes});
+    await writeFile(path.join(root,'complete.json'),seal);
+    return verifyPublicationEvidence(root,edition,'empty',sha(seal));
+  }
+  // Every manifest and stored member below is independently sealed. Equal
+  // row totals alone do not identify which pages failed or for what reason.
+  await assert.rejects(verify([fallback[0],{...fallback[1],namespace:0,title:'月'}]),/fallback.*namespace|namespace.*fallback/i);
+  for(const gzip of [false,true]) {
+    const ok=await verify(fallback,gzip);
+    assert.ok(ok.verifiedMetadata.includes(gzip?packed:name));
+    await assert.rejects(verify([fallback[0],fallback[0]],gzip),/duplicate fallback page/i);
+    await assert.rejects(verify(fallback,gzip,{fallback_reason_counts:{another:2,missing_template:1}}),/fallback reason/i);
+    await assert.rejects(verify([fallback[0]],gzip),/fallback.*count|fallback.*total/i);
+  }
+  await assert.rejects(verify(fallback,true,{fallback_report_decoded:desc(Buffer.alloc(wire(fallback).length))}),/decoded fallback/i);
+  await assert.rejects(verify(fallback,true,{fallback_report_decoded:{size:1,sha256:sha('x')}}),/decoded fallback/i);
+  await assert.rejects(verify(fallback,false,{},b=>Buffer.from(b.toString().replace('another','altered'))),/fallback/i);
+  await assert.rejects(verify(fallback,false,{fallback_report:'../other'}),/fallback report/i);
+  await assert.rejects(verify(fallback,false,{publication_files:metadata}),/fallback report/i);
+});
+
+test('fallback evidence distinguishes empty reports, partial declarations and split UTF-8 rows', async t=>{
+  const root = await mkdtemp(path.join(tmpdir(),'edition-fallback-lines-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const raw='fallback-pages.jsonl', gzip=raw+'.gz';
+  async function verify(data,count,reasons,packed,extras={}) {
+    const name = packed ? gzip : raw, wire = packed ? gzipSync(data) : data;
+    await writeFile(path.join(root,name),wire);
+    const seal = JSON.stringify({...manifest,status:'empty',blobs:0,fallback_report:name,fallback_pages:count,
+      fallback_reason_counts:reasons,publication_files:{[name]:{size:wire.length,sha256:sha(wire)}},
+      ...(packed?{fallback_report_decoded:{size:data.length,sha256:sha(data)}}:{}),...extras});
+    await writeFile(path.join(root,'complete.json'),seal);
+    return (await verifyPublicationEvidence(root,edition,'empty',sha(seal))).verifiedMetadata;
+  }
+  assert.deepEqual(await verify(Buffer.alloc(0),0,{},false),[raw]);
+  await assert.rejects(verify(Buffer.alloc(0),0,{},false,{fallback_report:undefined}),/fallback report declaration/i);
+  for (const packed of [false,true]) {
+    await rm(path.join(root,packed?raw:gzip),{force:true});
+    // Split a multibyte title across the underlying stream's chunk boundary;
+    // no trailing LF is required for the last complete JSON record.
+    const prefix='{"namespace":0,"title":"', title='a'.repeat(65535-prefix.length)+'日';
+    const record=Buffer.from(prefix+title+'","reasons":["__proto__"]}');
+    assert.deepEqual(await verify(record,1,{['__proto__']:1},packed),[packed?gzip:raw]);
+    const badBytes=Buffer.from(record); badBytes[65535]=0xff;
+    await assert.rejects(verify(badBytes,1,{['__proto__']:1},packed),/Invalid fallback JSONL row/);
+    await assert.rejects(verify(Buffer.concat([record,Buffer.from('\n\n')]),1,{['__proto__']:1},packed),/Invalid fallback JSONL row/);
+  }
+  await assert.rejects(verify(Buffer.alloc(0),0,{},false),/Ambiguous fallback report/); // archive still present
+  await rm(path.join(root,gzip));
+  await verify(Buffer.alloc(0),0,{},false);
+  const seal = sha(await readFile(path.join(root,'complete.json')));
+  const options = {memberStamps:new Map()};
+  const finish = opts=>verifyPublicationEvidence(root,edition,'empty',seal,undefined,opts);
+  await finish(options);
+  assert.deepEqual((await finish(options)).verifiedMetadata,[raw]);
+  await rename(path.join(root,raw),path.join(root,'old'));
+  await writeFile(path.join(root,raw),Buffer.alloc(0));
+  await assert.rejects(finish(options),/Fallback report changed/);
+  assert.deepEqual((await finish({memberStamps:new Map()})).verifiedMetadata,[raw]);
 });
