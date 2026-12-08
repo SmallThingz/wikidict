@@ -15,6 +15,61 @@ from source_definition_audit import (SourceDefinitions, compiled_emphasis, compi
 class SourceDefinitionTests(unittest.TestCase):
 
 
+    def test_manx_noun_source_compares_the_entire_owned_sense_list(self):
+        # One original article and edited negative controls. This small test
+        # member is not the original snapshot; simulate its pin only below.
+        raw = '{{=vi=}}\n{{-noun-}}\n{{pn}}\n# [[ushag]], [[eean]]'
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root/'languages.tsv').write_text('heading\nUnclassified\n')
+            name = 'gvwiktionary-20261001-pages-meta-current.xml.bz2'
+            pages = [('chim',raw),('bröd','{{=sv=}}\n{{-noun-}}\n{{pn}} {{n}}\n# [[arran]]')]
+            pages.append(('nước', "{{=vi=}}\n{{-noun-}}\n{{pn}}\n# [[ushtey]], [[soo]]\n# [[çheer]] ''(ashoon)''"))
+            for i, bad in enumerate((raw.replace('{{=vi=}}','{{=unknown=}}'), raw+'\n{{-syn-}}',
+                                     raw+'\n# {{generated}}',raw.replace('\n','\u2028'),
+                                     raw.replace('{{pn}}','{{pn|another}}'),raw.replace('[[eean]]','[[open'))):
+                pages.append((f'other{i}',bad))
+            doc = ET.Element('mediawiki',xmlns='http://www.mediawiki.org/xml/export-0.11/',version='0.11')
+            ET.SubElement(ET.SubElement(doc,'siteinfo'),'dbname').text = 'gvwiktionary'
+            for i,(title,src) in enumerate(pages,1):
+                page = ET.SubElement(doc,'page')
+                for key,val in [('id',str(i)),('title',title),('ns','0')]:
+                    ET.SubElement(page,key).text = val
+                rev = ET.SubElement(page,'revision')
+                for key,val in [('id',str(100+i)),('model','wikitext'),('format','text/x-wiki'),('text',src)]:
+                    ET.SubElement(rev,key).text = val
+            dump = root/name
+            data = bz2.compress(ET.tostring(doc))
+            dump.write_bytes(data)
+            sha = hashlib.sha1(data).hexdigest()
+            row = ['gvwiktionary','20261001',name,len(data),sha]
+            (root/'complete.json').write_text(json.dumps(dict(edition=row[0],date=row[1],build_inputs=dict(files=[row]))))
+            with closing(SourceDefinitions(':memory:',root,[dump])) as other:
+                self.assertEqual(other.report()['eligible'],0)
+            with patch('source_definition_audit.MANX_NOUN_XML_SHA1',sha), closing(SourceDefinitions(':memory:',root,[dump])) as audit:
+                report = audit.report()
+                self.assertEqual([(x['title'],x['page'],x['revision'],x['line']) for x in report['examples']],
+                                 [('chim','1','101',4),('bröd','2','102',4),('nước','3','103',4),('nước','3','103',5)])
+                spans = [dict(kind='link',text='ushag',target='ushag'),dict(kind='text',text=', '),
+                         dict(kind='link',text='eean',target='eean')]
+                sense = dict(kind='definition',list_path='#',spans=spans)
+                def observe(code,blocks):
+                    audit.observe(dict(title='chim',language='Vietnamese',language_code=code,kind='language',
+                                       sections=[dict(blocks=blocks)]))
+                    return audit.report()['matched']
+                for code,blocks in [('sv',[sense]), ('vi',[sense,sense]), ('vi',[dict(sense,list_path='##')]),
+                                    ('vi',[dict(sense,spans=[*spans[:2],dict(spans[2],target='ushag')])])]:
+                    self.assertEqual(observe(code,blocks),0)
+                self.assertEqual(observe('vi',[sense]),1)
+                a = dict(sense,spans=[dict(kind='link',text='ushtey',target='ushtey'),spans[1],
+                                       dict(kind='link',text='soo',target='soo')])
+                b = dict(sense,spans=[dict(kind='link',text='çheer',target='çheer'),dict(kind='text',text=' '),
+                                       dict(kind='text',text='(ashoon)',italic=True)])
+                for defs,matched in [([a,a],1),([b,b],1),([b,a],1),([a,b],3)]:
+                    audit.observe(dict(title='nước',language='Vietnamese',language_code='vi',kind='language',
+                                       sections=[dict(blocks=defs)]))
+                    self.assertEqual(audit.report()['matched'],matched)
+
     def test_distinct_xml_page_ids_span_all_selected_current_members(self):
         from audit_checkpoint import AuditCheckpoint
 

@@ -307,6 +307,32 @@ def source_actions_match(expected, actual):
     return pos == len(actual)
 
 
+# Reviewed Clowan:=code=, -noun-, pn and headword markers in this exact
+# pages-meta-current member. These calls are not a cross-wiki grammar.
+MANX_NOUN_XML_SHA1 = 'f624470195b8747f3bd499deed8eb619bafc277c'
+_MANX_NOUN_START = re.compile(
+    r"\{\{=(be|br|ca|cy|de|en|eo|es|eu|ga|gd|gl|it|ku|kw|pl|pt|sv|ta|tr|vi|zza)=\}\}\n"
+    r"\{\{-noun-\}\}\n\{\{pn\}\}(?: \{\{(?:m|f|fir|n)\}\})?"
+    r"(?: \(\{\{p\}\}: '''\[\[[^\[\]{}<>|#\n]+\]\]'''\))?\n")
+
+
+def manx_noun_senses(source, title, trail_rule, case_sensitive_titles):
+    """Recognize a whole, single-owner noun; don't guess across an unknown line."""
+    heading = _MANX_NOUN_START.match(source)
+    if not heading:
+        return None
+    senses = []
+    marker = source[:source.index('\n')]
+    for number, line in enumerate(source[heading.end():].rstrip('\n').split('\n'), 4):
+        if not line.startswith('# ') or '__' in line:
+            return None
+        witness = source_line(line[2:].strip(), title, trail_rule, case_sensitive_titles=case_sensitive_titles)
+        if witness is None:
+            return None
+        senses.append((marker, number, '#', *witness))
+    return heading[1], senses
+
+
 def definitions(text, title, headings, trail_rule=None, *, case_sensitive_titles=False):
     # Only inspect unambiguous source. Templates and protected or table text can
     # emit headings or consume later lines. Never assign those lines a language.
@@ -515,6 +541,10 @@ class SourceDefinitions:
                 members[name] = (size, sha1)
             if not members or len(dumps) != len(members) or {path.name for path in dumps} != members.keys():
                 raise ValueError('Expected every selected XML dump member exactly once')
+            # Do not infer provider behavior from a date or template spelling.
+            # Every compressed byte must still pass the existing digest check.
+            self.manx_noun_source = (manifest['edition'] == 'gvwiktionary' and manifest['date'] == '20261001' and
+                len(members) == 1 and members.get('gvwiktionary-20261001-pages-meta-current.xml.bz2', (0,None))[1] == MANX_NOUN_XML_SHA1)
             ranges = selected_page_ranges(members)
             if checkpoint is not None and checkpoint.get('source_index'):
                 self.xml_page_ids_index_sha256 = checkpoint.get('xml_page_ids_index_sha256')
@@ -588,7 +618,7 @@ class SourceDefinitions:
                 # Only the main redirect subset needs exact target lookup. Reuse
                 # the source-index transaction, without storing ordinary titles or XML.
                 self.db.execute('CREATE TABLE xml_main_redirect(title TEXT PRIMARY KEY,target TEXT) WITHOUT ROWID')
-            self.db.execute('CREATE TABLE sense (title, owner, code, line, list_path, text, links, emphasis, page, revision, matched INTEGER DEFAULT 0)')
+            self.db.execute('CREATE TABLE sense (title, owner, code, line, list_path, text, links, emphasis, page, revision, whole_list INTEGER, matched INTEGER DEFAULT 0)')
             self.inputs = {}
             # IDs belong to the wiki, not to a namespace or a dump member.
             # The paired path already consumes each ID exactly once.
@@ -670,7 +700,7 @@ class SourceDefinitions:
         # Never let the first local-name match decide a title, namespace or edge.
         check_owners = complete_export or self._producer_page_ids is not None
         identity_tags = {name:prefix + name for name in ('title','ns','id','redirect')} if check_owners else {}
-        insert = 'INSERT INTO sense (title,owner,code,line,list_path,text,links,emphasis,page,revision) VALUES (?,?,?,?,?,?,?,?,?,?)'
+        insert = 'INSERT INTO sense (title,owner,code,line,list_path,text,links,emphasis,page,revision,whole_list) VALUES (?,?,?,?,?,?,?,?,?,?,?)'
         rows = []
         characters = 0
         case_sensitive_titles = None
@@ -827,15 +857,17 @@ class SourceDefinitions:
                             and (not formats or (len(formats) == 1 and formats[0].text == 'text/x-wiki')))
                 source = (text.text or '') if eligible else ''
                 origin = None
-                for owner, n, list_path, text, links, emphasis in definitions(
-                        source, title, headings, self.trail_rule,
-                        case_sensitive_titles=case_sensitive_titles):
+                noun = (manx_noun_senses(source, title, self.trail_rule, case_sensitive_titles)
+                        if self.manx_noun_source else None)
+                candidates = noun[1] if noun else definitions(source, title, headings, self.trail_rule,
+                                                              case_sensitive_titles=case_sensitive_titles)
+                for owner, n, list_path, text, links, emphasis in candidates:
                     if origin is None:
                         origin = page.findtext('{*}id'), revision.findtext('{*}id')
                         self._source_title_buckets[hash(title) % len(self._source_title_buckets)] = 1
                     actions = json.dumps(links, ensure_ascii=False)
-                    rows.append((title, owner, self.codes.get(owner), n, list_path, text, actions,
-                                 json.dumps(emphasis) if emphasis else None, *origin))
+                    rows.append((title, owner, noun[0] if noun else self.codes.get(owner), n, list_path, text, actions,
+                                 json.dumps(emphasis) if emphasis else None, *origin, noun is not None))
                     characters += len(title) + len(owner) + len(list_path) + len(text) + len(actions)
                     if len(rows) == 256 or characters >= 128 * 1024:
                         self.db.executemany(insert, rows)
@@ -856,7 +888,7 @@ class SourceDefinitions:
             return
         if not self._source_title_buckets[hash(entry['title']) % len(self._source_title_buckets)]:
             return
-        expected = self.db.execute('SELECT rowid,list_path,text,links,emphasis FROM sense WHERE title=? AND '
+        expected = self.db.execute('SELECT rowid,list_path,text,links,emphasis,whole_list FROM sense WHERE title=? AND '
                                    '(code=? OR (code IS NULL AND owner=?)) ORDER BY line',
                                    (entry['title'], entry.get('language_code'), entry['language'])).fetchall()
         if not expected:
@@ -877,8 +909,14 @@ class SourceDefinitions:
                         elif (emphasis := compiled_emphasis(block['spans'])) is not None:
                             positions[(list_path, text, emphasis)][actions].append(position)
                     position += 1
+        whole_list = expected[0][-1]
+        if whole_list and position != len(expected):
+            # This article has no other source sense. An invented duplicate
+            # is a failure even when its first copy is a perfect match.
+            return
         cursor = 0
-        for rowid, list_path, text, links, emphasis in expected:
+        matches = []
+        for rowid, list_path, text, links, emphasis, _ in expected:
             actions = tuple(tuple(action) for action in json.loads(links))
             style = json.loads(emphasis) if emphasis else None
             if style:
@@ -893,13 +931,17 @@ class SourceDefinitions:
                 index = bisect_left(places, cursor)
                 if index < len(places) and (next_position is None or places[index] < next_position):
                     next_position = places[index]
+            if whole_list and next_position != cursor:
+                return  # Separate partial observations cannot complete one intact list.
             if next_position is not None:
-                self.db.execute('UPDATE sense SET matched=1 WHERE rowid=?', (rowid,))
-                if self.matched_example is None:
-                    page, revision, line = self.db.execute('SELECT page,revision,line FROM sense WHERE rowid=?', (rowid,)).fetchone()
-                    self.matched_example = dict(exact_title=entry['title'], owner_heading=entry['language'],
-                                                visible_definition_witness=text, page=page, revision=revision, line=line)
+                matches.append((rowid,))
                 cursor = next_position + 1
+        if matches:
+            self.db.executemany('UPDATE sense SET matched=1 WHERE rowid=?', matches)
+            if self.matched_example is None:
+                page, revision, line, text = self.db.execute('SELECT page,revision,line,text FROM sense WHERE rowid=?', matches[0]).fetchone()
+                self.matched_example = dict(exact_title=entry['title'], owner_heading=entry['language'],
+                                            visible_definition_witness=text, page=page, revision=revision, line=line)
 
     def report(self):
         count, matched = self.db.execute('SELECT count(*),coalesce(sum(matched),0) FROM sense').fetchone()
@@ -917,7 +959,7 @@ class SourceDefinitions:
                     language_registry_sha256=self.registry_sha256,
                     has_source_evidence=count > 0,
                     examples=examples, matched_example=self.matched_example,
-                    scope='Compare simple numbered lines in a single stored main revision (wikitext where model/format is declared), under exact plain or unpiped linked language headings on template-free pages, ignoring standalone plain editor comments, to ordered definition blocks at their authored nesting depth. Compare the visible ranges of bold and italic text, including disjoint runs and plain text with one nested run. Require the registered code for a unique primary name or its explicitly listed initial-capital spelling. Unmatched items need source review; numbered examples and related terms can be intentional.')
+                    scope='Compare simple numbered lines in a single stored main revision (wikitext where model/format is declared), under exact plain or unpiped linked language headings on template-free pages, ignoring standalone plain editor comments, to ordered definition blocks at their authored nesting depth. Compare the visible ranges of bold and italic text, including disjoint runs and plain text with one nested run. Require the registered code for a unique primary name or its explicitly listed initial-capital spelling. For the reviewed October 2026 Manx source, also compare complete directly authored noun lists of the recognized shape by declared code, including their exact definition count. Unmatched items need source review; numbered examples and related terms can be intentional.')
 
     def unmatched_locations(self, *, after_examples):
         rows = self.db.execute('SELECT title,owner,page,revision,line FROM sense WHERE matched=0 '
