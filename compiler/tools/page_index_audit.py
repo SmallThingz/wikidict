@@ -289,6 +289,45 @@ def selected_index_census(path, *, dump_size=None, raw_dump=None, whole_raw_expo
     return result
 
 
+def check_stream_table(path, dump_size, highest_id):
+    """Check the Writer's physical member map without opening any compressed frame."""
+    limit = 64 * 1024 * 1024  # wikimedia_dump.loadStreamTable
+    header = b'# dict-dump-streams-v1'
+    digest = hashlib.sha256()
+    streams = 0
+    with path.open('rb') as table:
+        size = os.fstat(table.fileno()).st_size
+        if size > limit:
+            raise ValueError('Oversized dump stream table')
+        line = table.readline(len(header) + 2)
+        if line.removesuffix(b'\n') != header:
+            raise ValueError('Invalid dump stream table header')
+        digest.update(line)
+        remaining = size - len(line)
+        while remaining > 0:
+            line = table.readline(remaining + 1)
+            if not line or len(line) > remaining:
+                raise ValueError('Changed dump stream table size')
+            remaining -= len(line)
+            digest.update(line)
+            row = line.removesuffix(b'\n')
+            if not row:
+                continue
+            try:
+                raw_id, raw_offset, raw_length = row.split(b'\t', 2)
+                stream_id = index_uint(raw_id, 32, streams)
+                offset = index_uint(raw_offset, 64, streams)
+                length = index_uint(raw_length, 64, streams)
+            except ValueError as error:
+                raise ValueError(f'Invalid dump stream table row {streams}') from error
+            if stream_id != streams or not length or offset > dump_size or length > dump_size - offset:
+                raise ValueError(f'Invalid dump stream table member {streams}')
+            streams += 1
+    if highest_id >= streams:
+        raise ValueError(f'Page index selects stream {highest_id} outside dump stream table ({streams} members)')
+    return dict(streams=streams, highest_selected_id=highest_id, sha256=digest.hexdigest())
+
+
 def check_raw_extent(stream, offset, length, fields, ordinal, page_id):
     """Bind the decode bit, and any claimed UTF-8 size, to the Writer's input bytes."""
     if not length:
@@ -325,6 +364,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
     remaining = sum(map(len, fallback_titles.values())) if fallback_titles else 0
     ordinal = consumed = checked_extents = escaped_extents = checked_sizes = 0
     streamed = False
+    highest_stream_id = -1
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
         info = os.fstat(stream.fileno())
         size = info.st_size
@@ -348,7 +388,9 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                 raise ValueError('Producer page index exceeds sealed row count')
             fields = raw.split(b'\t', 15)
             if streamed:
-                index_uint(fields.pop(0), 32, ordinal)
+                stream_id = index_uint(fields.pop(0), 32, ordinal)
+                if stream_id > highest_stream_id:
+                    highest_stream_id = stream_id
             offset, length, page_id, revision, ns = page_fields(fields, ordinal, None if streamed else dump_size)
             if extent_owners is not None:
                 extent_owners.add(page_id, revision, offset, length, has_source=fields[10] == b'1')
@@ -388,6 +430,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
     if page_ids is not None:
         page_ids.seal(digest.hexdigest())
     return dict(page_index_sha256=digest.hexdigest(), input_pages=ordinal,
+                **({'highest_stream_id':highest_stream_id} if streamed and coverage is None else {}),
                 **({'raw_source_extents_checked':checked_extents, 'raw_escaped_extents_checked':escaped_extents,
                     'raw_revision_sizes_checked':checked_sizes}
                    if raw_dump is not None and not streamed else {}),

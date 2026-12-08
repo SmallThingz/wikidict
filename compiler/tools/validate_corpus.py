@@ -20,7 +20,7 @@ from build_wiktionaries import (index_identity, open_fallback_report, read_names
                                 read_namespace_routes, shard_blob_paths, validate_namespace_coverage_routes, validate_page_coverage)
 from edition_publication import (FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, check_language_member_names,
                                 fallback_record_counts, read_language_registry, registry_content_language, require_dated_member, verify_reviewed_namespaces)
-from page_index_audit import selected_index_census
+from page_index_audit import check_stream_table, selected_index_census
 from reviewed_nonlexical import require_no_review_file, require_unreviewed_coverage
 
 
@@ -334,9 +334,14 @@ def validate(args):
             routing_bindings = [optional_binding(p) for p in routing]
             registry, site_info, language_registry = (p if binding is not None else None for p,binding in zip(routing,routing_bindings))
 
+            stream_table = args.expander_root / "dump-streams.tsv"
+            stream_binding = None
+
             def require_original_inputs():
                 if [file_binding(p) for p in inputs] != original:
                     raise ValueError("Dump or page index changed during whole-corpus validation")
+                if stream_binding is not None and optional_binding(stream_table) != stream_binding:
+                    raise ValueError("Selected dump stream table changed during whole-corpus validation")
                 if [optional_binding(p) for p in routing] != routing_bindings:
                     raise ValueError("Namespace routing input changed during whole-corpus validation")
 
@@ -371,6 +376,11 @@ def validate(args):
                         raise ValueError('Producer index selects unregistered namespace ' + ns)
                 status['selected_namespace_input'] = dict(wiki=authority.wiki, date=authority.date,
                                                           sha256=authority.sha256)
+            if 'highest_stream_id' in census:
+                stream_binding = optional_binding(stream_table)
+                if stream_binding is None:
+                    raise ValueError('Missing selected dump stream table')
+                status['selected_stream_table'] = check_stream_table(stream_table, args.dump.stat().st_size, census['highest_stream_id'])
             index = dict(rows=census['input_pages'], sha256=census['page_index_sha256'],
                          identity=index_identity(index_path.stat()))
             require_original_inputs()

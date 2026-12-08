@@ -186,7 +186,11 @@ class CorpusPublicationTest(unittest.TestCase):
                 (root/'page-index.tsv').write_bytes(header+b'\t'.join(fields)+b'\n')
                 args=argparse.Namespace(builder='writer',verifier='verifier',expander_root=root,
                                         dump=root/'dump',output=root/'published',report=root/'report',workers=1)
-                args.dump.touch()  # no stream bytes are read by this index-only gate
+                # Preserve the original page's stream ID. Only the physical
+                # table shape is controlled; this gate never decodes a frame.
+                streams = int(fields[0]) + 1
+                (root/'dump-streams.tsv').write_text('# dict-dump-streams-v1\n'+''.join(f'{i}\t{i}\t1\n' for i in range(streams)))
+                args.dump.write_bytes(bytes(streams))
                 with patch('validate_corpus.subprocess.run',side_effect=ReachedWriter()) as run:
                     if error:
                         with self.assertRaisesRegex(ValueError,error): validate(args)
@@ -330,6 +334,56 @@ class CorpusPublicationTest(unittest.TestCase):
                         validate(args)
                         self.assertTrue((args.output/'supplemental.wikblb').is_file())
                         self.assertEqual(run_log,['builder','verifier'])
+
+    def test_streamed_pages_require_their_selected_physical_stream_table_through_verification(self):
+        from page_index_audit import selected_index_census
+        from validate_corpus import index_identity
+        data=Path(__file__).with_name('testdata')/'ru-current5573/source-anchor-page-index.tsv'
+        # The 80 authentic Russian index rows are non-contiguous in stream-ID
+        # order. Max ID, not the number of distinct IDs, bounds the table.
+        self.assertEqual(hashlib.sha256(data.read_bytes()).hexdigest(),'697587d8f5c84d854e14fdb599741daf5c01b2b7e900adeda2ecf106effc5a3c')
+        self.assertEqual(selected_index_census(data)['highest_stream_id'],13133)
+        class AtWriter(Exception): pass
+        header=b'# dict-dump-streams-v1\n'
+        valid=header+b'0\t2\t7\n1\t9\t4\n'
+        for fmt in (b'v2\tmultistream-bz2',b'v3\tmultistream-zstd'):
+            for variant,contents in [('absent',None),('short',header+b'0\t2\t7\n'),
+                    ('duplicate_id',valid.replace(b'1\t9',b'0\t9')),('past_end',valid.replace(b'9\t4',b'9\t5')),
+                    ('zero',valid.replace(b'9\t4',b'9\t0')),('changed',valid),('after_verify',valid),('current',valid)]:
+                with self.subTest(fmt=fmt,variant=variant), tempfile.TemporaryDirectory() as td:
+                    root=Path(td);dump=root/'dump';dump.write_bytes(b'x'*13)
+                    # Logical page coordinates can exceed the physical file size.
+                    (root/'page-index.tsv').write_bytes(b'# dict-page-index-'+fmt+b'\n1\t13000\t600\tEntry\t\t10\t99\tT\tU\twikitext\t0\t1\t0\n')
+                    table=root/'dump-streams.tsv'
+                    if contents is not None:table.write_bytes(contents)
+                    args=argparse.Namespace(builder='writer',verifier='verifier',expander_root=root,dump=dump,
+                                            output=root/'edition',report=root/'report',workers=1)
+                    def invoke(argv,**opts):
+                        if variant=='after_verify':
+                            if argv[0]=='writer':
+                                stage=Path(argv[2])
+                                (stage/'languages.tsv').write_text('heading\n')
+                                (stage/'page-coverage.json').write_text(json.dumps(dict(version=1,start_page=0,
+                                    requested_limit=None,pages_seen=1,index_byte_offset=0,
+                                    page_index_identity=index_identity((root/'page-index.tsv').stat()))))
+                                opts['stdout'].write('pages=1 main_pages=1\n')
+                            else:
+                                self.assertEqual(argv[0],'verifier')
+                                table.write_bytes(valid.replace(b'2\t7',b'1\t8'))
+                        elif variant=='changed':
+                            table.write_bytes(valid.replace(b'2\t7',b'1\t8'))
+                            opts['stdout'].write('pages=1 main_pages=1\n')
+                        else:raise AtWriter()
+                    with patch('validate_corpus.subprocess.run',side_effect=invoke) as spawn:
+                        if variant=='current':
+                            with self.assertRaises(AtWriter):validate(args)
+                            state=json.loads((args.report/'status.json').read_bytes())['selected_stream_table']
+                            self.assertEqual(state,dict(streams=2,highest_selected_id=1,sha256=hashlib.sha256(valid).hexdigest()))
+                            spawn.assert_called_once()
+                        else:
+                            with self.assertRaisesRegex(ValueError,'stream table'):validate(args)
+                            self.assertEqual(spawn.call_count,{'changed':1,'after_verify':2}.get(variant,0))
+                        self.assertFalse(args.output.exists())
 
     def test_revision_extent_agreement_precedes_encoding_for_multistream_inputs(self):
         from page_index_audit import selected_index_census
