@@ -593,6 +593,10 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
       proof.pages === pageCounts?.reviewedExclusions?.pages && proof.review_sha256 === pageCounts.reviewedExclusions.review_sha256,
       'Native XML exclusion evidence differs from publication');
     scan.nativeXmlReviewedExclusions = proof.pages;
+    if (Object.hasOwn(proof,'stored_main_source_pages')) {
+      assert.equal(proof.stored_main_source_pages, proof.pages, 'Native XML stored exclusion sources differ from publication');
+      scan.nativeXmlStoredExclusions = proof.pages;
+    }
   }
   if (sourceHash !== undefined && Object.hasOwn(report,'source_xml_main_redirect_targets')) {
     const proof=report.source_xml_main_redirect_targets, rows=report.source_xml_page_coverage?.redirect_rows;
@@ -764,7 +768,7 @@ export function editionCoverage(stat, scan, members, mainSources) {
   if (scan.nativeScanStatus === 'failed' || stat.categories?.decodedScriptErrorFields > 0)
     coverage.readerReviewPending = true;
   if (stat.namespaceCoverageTotals?.reviewed_nonlexical_rows > 0)
-    coverage.reviewedExclusionSources = scan.nativeXmlReviewedExclusions === stat.namespaceCoverageTotals.reviewed_nonlexical_rows
+    coverage.reviewedExclusionSources = scan.nativeXmlStoredExclusions === stat.namespaceCoverageTotals.reviewed_nonlexical_rows
       ? 'matched' : 'not-verified';
   if (enumerated && stat.namespaceCoverageTotals) {
     const mismatches = [];

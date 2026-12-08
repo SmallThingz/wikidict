@@ -395,7 +395,7 @@ class _ReviewedExclusions:
         self.by_title = {row['title']: row for row in rows}
         self.seen = set()
 
-    def observe(self, page, fields, namespace):
+    def observe(self, page, fields, namespace, stored_text):
         identifier = fields['id'].text if 'id' in fields else None
         title = fields['title'].text if 'title' in fields else None
         by_id = self.by_id.get(identifier)
@@ -411,10 +411,9 @@ class _ReviewedExclusions:
                 or len(page.findall('{*}ns')) != 1 or len(revisions[0].findall('{*}id')) != 1
                 or revisions[0].findtext('{*}id') != str(by_id['revision_id'])):
             raise ValueError(f'Reviewed exclusion revision or identity differs in selected XML: {title!r}')
-        texts = revisions[0].findall('{*}text')
-        if len(texts) != 1 or len(texts[0]) or 'deleted' in texts[0].attrib:
+        if stored_text is None:
             raise ValueError(f'Reviewed exclusion lacks unambiguous main revision text: {title!r}')
-        decoded = (texts[0].text or '').encode('utf-8')
+        decoded = (stored_text.text or '').encode('utf-8')
         if hashlib.sha256(decoded).hexdigest() != by_id['decoded_source_sha256']:
             raise ValueError(f'Reviewed exclusion source digest differs in selected XML: {title!r}')
         self.seen.add(identifier)
@@ -457,7 +456,7 @@ class SourceDefinitions:
             self.xml_reviewed_exclusions = None
             if reviewed_exclusions is not None:
                 self._exclusions = _ReviewedExclusions(reviewed_exclusions)
-                self.xml_reviewed_exclusions = dict(pages=len(reviewed_exclusions),
+                self.xml_reviewed_exclusions = dict(pages=len(reviewed_exclusions), stored_main_source_pages=len(reviewed_exclusions),
                     review_sha256=manifest['publication_files']['reviewed-nonlexical.json']['sha256'])
             headings = set(language_headings((root / 'languages.tsv').read_bytes()))
             self.codes = {}
@@ -487,7 +486,8 @@ class SourceDefinitions:
                 if bool(checkpoint.get('track_main_redirects')) != track_main_redirects:
                     raise ValueError('Source checkpoint XML redirect target scope differs')
                 saved_exclusions = checkpoint.get('xml_reviewed_exclusions')
-                if saved_exclusions != self.xml_reviewed_exclusions or (saved_exclusions is not None and type(saved_exclusions['pages']) is not int):
+                if saved_exclusions != self.xml_reviewed_exclusions or (saved_exclusions is not None and
+                        any(type(saved_exclusions[k]) is not int for k in ('pages','stored_main_source_pages'))):
                     raise ValueError('Source checkpoint XML exclusion evidence differs')
                 self._exclusions = None
                 saved = checkpoint.get('xml_fallback_pages')
@@ -630,7 +630,7 @@ class SourceDefinitions:
                                 'DO UPDATE SET target=NULL WHERE target IS NOT excluded.target',
                                 (title, fields['redirect'].get('title')))
             if self._exclusions is not None:
-                self._exclusions.observe(page, fields, ns)
+                self._exclusions.observe(page, fields, ns, text if stored else None)
             if stored and self._pending_fallback and ns in self._pending_fallback:
                 titles = self._pending_fallback[ns]
                 if 'title' in fields:

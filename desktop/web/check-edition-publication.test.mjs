@@ -212,12 +212,15 @@ test('edition evidence reconciles unavailable, fallback and reviewed source rows
     await writeFile(path.join(root,'native-summary.json'),raw);
     return nativeScan({sha:seal,count:'0',summary:'native-summary.json',summarySha:sha(raw)},seal,root,inputs,totals,evidence.pageCounts);
   }
-  const observed=await compare(proof);
+  const stored={...proof,stored_main_source_pages:2};
+  const observed=await compare(stored);
   assert.equal(observed.nativeXmlReviewedExclusions,2);
   const layout={members:0,completedMembers:0,indexFailures:0,selectedStatus:'empty',indexed:0,decoded:0,views:[0,0],
     byKind:{},namespaceCoverageTotals:{reviewed_nonlexical_rows:2},expectedNamespaceRecords:{}};
   assert.equal(editionCoverage(layout,observed,[]).reviewedExclusionSources,'matched');
+  assert.equal(editionCoverage(layout,await compare(proof),[]).reviewedExclusionSources,'not-verified');
   assert.equal(editionCoverage(layout,await compare(undefined),[]).reviewedExclusionSources,'not-verified');
+  for (const bad of [1,true,null]) await assert.rejects(compare({...stored,stored_main_source_pages:bad}),/stored exclusion/);
   assert.equal((await compare(proof,census,sha('other sources'))).nativeXmlReviewedExclusions,undefined);
   for (const field of [null,{...proof,pages:1},{...proof,pages:true},{...proof,review_sha256:sha('other review')}])
     await assert.rejects(compare(field),/Native XML exclusion evidence differs/);
