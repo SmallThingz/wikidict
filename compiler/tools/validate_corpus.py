@@ -204,6 +204,10 @@ def compare_verified_counts(log_path, start, written, root, files, *, minimum_re
         if (blobs > summary['language_blobs'] or records > summary['language_records']
                 or (blobs == summary['language_blobs'] and records != summary['language_records'])):
             raise ValueError('Unresolved-language counts disagree with language totals')
+        # Every named collection must open. Even without member envelopes,
+        # the reserved subset cannot be empty or use another heading's last row.
+        if records < blobs or summary['language_records'] - records < summary['language_blobs'] - blobs:
+            raise ValueError('Unresolved-language split implies an empty named language member')
         if blobs and reserved_records is not None and records != reserved_records:
             raise ValueError('Unresolved-language count differs from the reserved member envelope')
     compare_namespace_records(by_kind, summary, member_counts)

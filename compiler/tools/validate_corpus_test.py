@@ -127,11 +127,14 @@ class CorpusPublicationTest(unittest.TestCase):
             self.assertEqual(run(['blobs=0 records=0']),dict(blobs=0,records=0))
             self.assertEqual(run(['blobs=1 records=2']),dict(blobs=1,records=2))
             self.assertEqual(run(['blobs=1 records=2'],envelopes=False),dict(blobs=1,records=2))
+            self.assertEqual(run(['blobs=1 records=4'],envelopes=False),dict(blobs=1,records=4))
             for counts, options in [
                 (['blobs=1 records=2'], {'reserved':False}),
                 (['blobs=1 records=3'], {}),  # still below total, but from another member
                 (['blobs=0 records=2'], {}), (['blobs=2 records=5'], {}),
                 (['blobs=1 records=6'], {'envelopes':False}),
+                (['blobs=1 records=5'], {'envelopes':False}),  # leaves English empty
+                (['blobs=1 records=0'], {'envelopes':False}),  # reserved member itself empty
                 (['blobs=1'], {}), (['blobs=1 records=-1'], {}),
                 (['blobs=1 records=2 records=2'], {}),
                 (['blobs=1 records=2','blobs=0 records=0'], {}),
