@@ -318,6 +318,11 @@ fn bindRevisionSize(page: *PageView, schema: SizeExportSchema) !void {
         page.text_raw = null;
         return;
     }
+    // This is the stored in-stream XML spelling, including any entity
+    // references. A decoded UTF-8 byte count cannot grow, or shrink in
+    // literal text. Do not allocate a second copy of each page to check it.
+    if (size > stored.len or (size < stored.len and std.mem.indexOfScalar(u8, stored, '&') == null))
+        return error.InvalidPageSizeMetadata;
     page.revision_size = size;
 }
 
@@ -730,7 +735,8 @@ pub fn parsePageIndexLine(kind: PageIndexKind, line: []const u8) !IndexedPage {
         if (!std.mem.eql(u8, proof, revision_size_proof) or !has_source or
             !std.mem.eql(u8, content_model, "wikitext")) return error.InvalidPageIndex;
         const size = canonicalSize(fields.next() orelse return error.InvalidPageIndex) catch return error.InvalidPageIndex;
-        if (sourceLen(source) == 0 and size != 0) return error.InvalidPageIndex;
+        const extent = sourceLen(source);
+        if (size > extent or (!source_needs_decode and size != extent)) return error.InvalidPageIndex;
         revision_size = size;
     }
     if (title.len == 0 or revision_timestamp.len == 0 or content_model.len == 0 or fields.next() != null) return error.InvalidPageIndex;
@@ -1869,6 +1875,28 @@ test "proved positive size requires a nonempty raw or compressed source extent" 
         try std.testing.expectEqual(@as(?u64, 0), (try parsePageIndexLine(kind, start ++ "0" ++ proof ++ "0")).revision_size);
         try std.testing.expectEqual(@as(?u64, 3), (try parsePageIndexLine(kind, start ++ "7" ++ proof ++ "3")).revision_size);
         try std.testing.expect((try parsePageIndexLine(kind, start ++ "0" ++ info)).revision_size == null);
+    }
+}
+
+test "stored 0.11 revision and index cannot certify impossible decoded lengths" {
+    const a = std.testing.allocator;
+    const T = SizeExportTest;
+    for ([_][]const u8{
+        "<text bytes='8' xml:space='preserve'>é&amp;</text>",
+        "<text bytes='1' xml:space='preserve'>é</text>",
+    }) |tag| {
+        const xml = try T.document(a, T.root, T.content, tag, "");
+        defer a.free(xml);
+        var input: PageIterator = .{ .bytes = xml };
+        try std.testing.expectError(error.InvalidPageSizeMetadata, input.next());
+    }
+    const info = "\tword\t\t7\t70\tT\tU\twikitext\t0\t1\t";
+    inline for (.{ PageIndexKind.raw_xml, PageIndexKind.multistream_bz2, PageIndexKind.multistream_zstd }) |kind| {
+        const start = if (kind == .raw_xml) "19\t7" else "4\t19\t7";
+        const prefix = start ++ info;
+        try std.testing.expectError(error.InvalidPageIndex, parsePageIndexLine(kind, prefix ++ "1\t" ++ revision_size_proof ++ "\t8"));
+        try std.testing.expectError(error.InvalidPageIndex, parsePageIndexLine(kind, prefix ++ "0\t" ++ revision_size_proof ++ "\t6"));
+        try std.testing.expectEqual(@as(?u64, 7), (try parsePageIndexLine(kind, prefix ++ "0\t" ++ revision_size_proof ++ "\t7")).revision_size);
     }
 }
 

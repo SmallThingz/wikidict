@@ -4688,6 +4688,23 @@ class RawOriginalCacheTests(unittest.TestCase):
         generation=next(p for p in self.cache.iterdir()if not p.name.startswith('.'))
         self.assertTrue(cache.extraction_ownership_proven(generation))
 
+    def test_raw_completion_binds_byte_proof_to_the_source_extent(self):
+        # Only the raw completion reader: no extraction, cache install or compiler.
+        bounds = {'pages':1, 'xml_bytes':100}
+        proof = b'\tmw-export-0.11-single-main-wikitext-v1\t'
+        for decode, size, ok in [(0,4,True),(0,3,False),(1,2,True),(1,5,False),(1,2**64-1,False)]:
+            with self.subTest(decode=decode,size=size):
+                row = self.rows[0].rstrip(b'\n').rsplit(b'\t',1)[0] + b'\t' + str(decode).encode()
+                self.install_indexes([row + proof + str(size).encode() + b'\n'])
+                checked = {}
+                if ok:
+                    result = cache._raw_completion(self.source,bounds,self.binding,verified=checked)
+                    self.assertEqual(result['page_index_sha256'],hashlib.sha256((self.source/'page-index.tsv').read_bytes()).hexdigest())
+                else:
+                    with self.assertRaisesRegex(ValueError,'revision size proof'):
+                        cache._raw_completion(self.source,bounds,self.binding,verified=checked)
+                    self.assertFalse(checked)
+
     def test_self_consistent_shortened_pair_refuses_external_count(self):
         expected=self.expected();self.install_indexes(self.rows[:1])
         with self.assertRaisesRegex(ValueError,'verified source count'):cache.publish(self.cache,expected,self.source)
