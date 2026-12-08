@@ -4617,3 +4617,57 @@ test('the Greek etymology preference keeps the retained Ancient Greek source lin
     assert.deepEqual(await page.evaluate(()=>window.followed),[[target]]);
   }
 });
+
+test('a source-bound Greek lookup distinguishes one authored link from three separately focusable runs',async t=>{
+  const dir=new URL('../../compiler/src/encoder/testdata/el-remaining-organization/diafanis/',import.meta.url);
+  const bytes=await readFile(new URL('reader.json',dir));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),'db51c76cfa323165c1c2d9fbbb04ef793803d737a7a67432f0f27572875853b8');
+  const [entry]=JSON.parse(bytes).entries;
+  const capture=JSON.parse(await readFile(new URL('../../compiler/tools/testdata/el-relation-style-conjunction/candidate-source.json',import.meta.url)));
+  const row=capture.pages.find(p=>p.page_id===59754 && p.revision_id===7300972);
+  assert.equal(createHash('sha256').update(row.response).digest('hex'),'a89df12deaf0fee417682674fac9e8c2c033c947fd92cd531663ebca16744735');
+  const page=await readerPage(t), section='Ετυμολογία', split='λόγιο διαχρονικό δάνειο';
+  const expanded=await readFile(new URL('expanded.wikitext',dir));
+  assert.equal(createHash('sha256').update(expanded).digest('hex'),'cb4ae544c1e09e77b751fdc0f507bfc3cda0ffcd201e916f7f0e01300dd7f9ca');
+  assert.equal(expanded.toString().split('[[λόγιο διαχρονικό δάνειο|διαχρονικό&nbsp;δάνειο]]').length-1,1);
+  const native=entry.sections.find(s=>s.anchor===section).blocks.flatMap(b=>b.spans)
+    .filter(s=>s.kind==='link' && s.target===split);
+  assert.deepEqual(native.map(s=>s.text),['διαχρονικό','\u00a0','δάνειο']);
+  const witnesses=await page.evaluate(({html,section,split})=>{
+    const root=new DOMParser().parseFromString(html,'text/html'), heading=root.getElementById(section).closest('.mw-heading');
+    const witnesses=[];
+    for(let b=heading.nextElementSibling;b&&!b.matches('.mw-heading');b=b.nextElementSibling) {
+      for(const link of b.querySelectorAll('a[href^="/wiki/"]')) {
+        const target=decodeURIComponent(link.getAttribute('href').slice(6)).replaceAll('_',' ');
+        if(target===split||target==='αρχαία ελληνικά')
+          witnesses.push({name:link.textContent,target,section,heading:'Ελληνικά',code:'el'});
+      }
+    }
+    return witnesses;
+  },{html:JSON.parse(row.response).parse.text,section,split});
+  assert.deepEqual(witnesses.map(w=>[w.target,w.name]),[[split,'διαχρονικό\u00a0δάνειο'],['αρχαία ελληνικά','αρχαία ελληνική']]);
+  const {verifySourceLookup}=await import('./check-edition-record-owners.mjs');
+  await page.evaluate(async entry=>{
+    const {renderEntry}=await import('/renderer.js');window.Product=await import('/check-edition-text.js');
+    window.auditActions=[];
+    const main=document.querySelector('main');main.replaceChildren(renderEntry(entry,(...args)=>window.auditActions.push(args)));
+    Product.expandArticleForInspection(main);
+  },entry);
+  assert.deepEqual(await verifySourceLookup(page,entry,witnesses[1]),{owner:'Ελληνικά',name:'αρχαία ελληνική',target:'αρχαία ελληνικά'});
+  // The reference has one keyboard action. This historical native export has
+  // three. Never coalesce equal targets in the reader: they can be distinct links.
+  await assert.rejects(verifySourceLookup(page,entry,witnesses[0]),/expected one lookup target.*observed 3/i);
+  await assert.rejects(verifySourceLookup(page,entry,{...witnesses[1],section:'Προφορά'}),/expected one lookup target.*observed 0/i);
+  const link=page.locator('details[id="'+section+'"] a[href="#'+encodeURIComponent(witnesses[1].target)+'"]');
+  await link.evaluate(a=>a.setAttribute('aria-label','Other'));
+  await assert.rejects(verifySourceLookup(page,entry,witnesses[1]),/accessible name/);
+  await link.evaluate(a=>{a.removeAttribute('aria-label');a.tabIndex=-1;});
+  await assert.rejects(verifySourceLookup(page,entry,witnesses[1]),/keyboard reachable/);
+  assert.deepEqual(await page.evaluate(()=>window.auditActions),[['αρχαία ελληνικά']]);
+  // Keep the name, tab stop and href; a wrong callback must not qualify.
+  await link.evaluate(a=>{
+    a.removeAttribute('tabindex');
+    a.addEventListener('click',e=>{e.preventDefault();e.stopImmediatePropagation();window.auditActions.push(['wrong']);},true);
+  });
+  await assert.rejects(verifySourceLookup(page,entry,witnesses[1]),/keyboard destination/);
+});

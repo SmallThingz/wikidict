@@ -145,7 +145,7 @@ test('a source-bound Web edition needs a current XML input even if every compani
   for(const files of [tables,[articles,...tables]]) await assert.rejects(select(files),/no current XML/);
 });
 
-test('visible source definition reviews require a matching discovery and nonempty edition',async t=>{
+async function sourceReviewSelection(t,key,witness) {
   const root=await mkdtemp(path.join(tmpdir(),'source-sense-selection-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
   // Real XML selection; an empty metadata control, not a published Manx edition.
@@ -164,12 +164,16 @@ test('visible source definition reviews require a matching discovery and nonempt
     [undefined,/requires its discovery digest/], [sha('other'),/differs from discovery/], [pin,/Review edition selection differs/]
   ]){
     await writeFile(cases,JSON.stringify([{edition:wiki,completeHash:sha(meta),sourceInventorySha256,
-      members:{'aliases.wikblb':[{sourceSense:{heading:'Amharic',code:'am',section:'sense',text:'word'}}]}}]));
+      members:{'aliases.wikblb':[{[key]:witness}]}}]));
     await assert.rejects(promisify(execFile)(process.execPath,[script,inventory,out,wiki,'--scroll-review',cases]),
       error=>error.code===1 && expected.test(error.stderr));
     assert.deepEqual(await readdir(out),[]);
   }
-});
+}
+test('visible source definition reviews require a matching discovery and nonempty edition',
+  t=>sourceReviewSelection(t,'sourceSense',{heading:'Amharic',code:'am',section:'sense',text:'word'}));
+test('single source lookup reviews require a matching discovery and nonempty edition',
+  t=>sourceReviewSelection(t,'sourceLookup',{heading:'Greek',code:'el',section:'origin',name:'label',target:'target'}));
 
 test('native comparison requires the source selection requested by the Web auditor', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'edition-source-scan-'));

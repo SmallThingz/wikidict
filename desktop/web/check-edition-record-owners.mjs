@@ -298,3 +298,32 @@ export async function verifySourceSense(page, entry, witness) {
   assert.ok(seen.sectionFound && seen.matches===1,'Expected one visible source definition in '+witness.section);
   return seen;
 }
+
+// A witness for exactly one ordinary dictionary lookup in a named source
+// section. A repeated href is not proof of one action (nor may we merge it).
+export async function verifySourceLookup(page,entry,witness) {
+  const {heading,code,section,target,name}=witness ?? {};
+  assert.ok([heading,section,target,name].every(s=>typeof s==='string' && s.trim()) &&
+    typeof code==='string' && !target.includes('#'),'Invalid source lookup witness');
+  assert.ok(entry.kind==='language' && entry.language===heading && entry.language_code===code,
+    'Source lookup belongs to a different language member');
+  const seen=await page.evaluate(({section,target,name,title,display_title})=>{
+    const main=document.querySelector('main'),observed=Product.observeSourceLookup(main,section,target);
+    return {...observed,hasTitle:Product.hasRenderedHeading(main,{title,display_title},true),
+      nameMatches:observed.name!==null && Product.normalizeVisibleText(observed.name)===Product.normalizeVisibleText(name)};
+  },{section,target,name,title:entry.title,display_title:entry.display_title});
+  assert.ok(seen.hasTitle && seen.owner===heading,'Rendered source lookup title or language differs');
+  assert.equal(seen.targets,1,'Expected one lookup target in '+section+'; observed '+seen.targets);
+  assert.ok(seen.nameMatches,'Visible source lookup name differs');
+  const link=page.locator('main a').nth(seen.index).and(page.getByRole('link',{name,exact:true}));
+  assert.equal(await link.count(),1,'Source lookup accessible name differs');
+  assert.ok(await link.evaluate(a=>a.tabIndex>=0 && !a.closest('[inert]')),'Source lookup is not keyboard reachable');
+  const before=await page.evaluate(()=>window.auditActions.length);
+  await link.focus();
+  assert.ok(await link.evaluate(a=>a===document.activeElement),'Source lookup did not receive focus');
+  assert.equal(await page.evaluate(()=>window.auditActions.length),before,'Source lookup activated on focus');
+  await page.keyboard.press('Enter');
+  const actions=await page.evaluate(n=>window.auditActions.slice(n),before);
+  assert.deepEqual(actions,[[target]],'Source lookup keyboard destination differs');
+  return {owner:seen.owner,name:seen.name,target:actions[0][0]};
+}
