@@ -1178,6 +1178,17 @@ test('a generation-matched native direct-headword finding survives an equal phys
   await assert.rejects(compare([{...finding,distinct_destinations:1}]),/Invalid native language destination count/);
 });
 
+async function manxSelection(data) {
+  const {jobs} = JSON.parse(gunzipSync(await readFile(new URL('gv-current-figure/dumpstatus.json.gz',data))));
+  const selection = ['metacurrentdump','pagetable','categorytable','categorylinkstable','pagepropstable',
+    'redirecttable','sitestatstable','linktargettable','imagetable','imagelinkstable'];
+  const edition = 'gvwiktionary', date = '20261001';
+  const inputs = selection.flatMap(job => Object.entries(jobs[job].files).map(([name,info]) =>
+    [edition,date,name,info.size,info.sha1]));
+  const pin = 'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0';
+  return {edition,date,inputs,pin};
+}
+
 test('whole-page and namespace claims agree with the independent Manx index even when totals balance', async t => {
   const data = new URL('../../compiler/tools/testdata/',import.meta.url);
   const dated = await readFile(new URL('gv-regional-proper-nouns/dated-page-index.tsv',data));
@@ -1186,13 +1197,7 @@ test('whole-page and namespace claims agree with the independent Manx index even
     const ns = Number(line.split('\t')[9]);
     counts.set(ns,(counts.get(ns) ?? 0) + 1);
   }
-  const {jobs} = JSON.parse(gunzipSync(await readFile(new URL('gv-current-figure/dumpstatus.json.gz',data))));
-  const selection = ['metacurrentdump','pagetable','categorytable','categorylinkstable','pagepropstable',
-    'redirecttable','sitestatstable','linktargettable','imagetable','imagelinkstable'];
-  const edition = 'gvwiktionary', date = '20261001';
-  const inputs = selection.flatMap(job => Object.entries(jobs[job].files).map(([name,info]) =>
-    [edition,date,name,info.size,info.sha1]));
-  const pin = 'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0';
+  const {edition,date,inputs,pin} = await manxSelection(data);
   const root = await mkdtemp(path.join(tmpdir(),'dated-census-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
   // This temporary metadata describes no compiled product. Vary the counters
@@ -1466,4 +1471,27 @@ test('fallback evidence distinguishes empty reports, partial declarations and sp
   await writeFile(path.join(root,raw),Buffer.alloc(0));
   await assert.rejects(finish(options),/Fallback report changed/);
   assert.deepEqual((await finish({memberStamps:new Map()})).verifiedMetadata,[raw]);
+});
+
+test('Manx fallback page identity must belong to the selected dated source, even after an unbound read', async t=>{
+  const {edition,date,inputs,pin}=await manxSelection(new URL('../../compiler/tools/testdata/',import.meta.url));
+  const root=await mkdtemp(path.join(tmpdir(),'dated-fallback-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const name='fallback-pages.jsonl', run={memberStamps:new Map()};
+  async function seal(title,namespace) {
+    const bytes=Buffer.from(JSON.stringify({title,namespace,reasons:['notice']})+'\n');
+    await writeFile(path.join(root,name),bytes);
+    const data=JSON.stringify({edition,date,build_inputs:{files:inputs},status:'empty',blobs:0,
+      fallback_report:name,fallback_pages:1,fallback_reason_counts:{notice:1},
+      publication_files:{[name]:{size:bytes.length,sha256:sha(bytes)}}});
+    await writeFile(path.join(root,'complete.json'),data);
+    return source=>verifyPublicationEvidence(root,edition,'empty',sha(data),source,run);
+  }
+  const actual=await seal('Gaelg',0);
+  assert.ok((await actual(pin)).verifiedMetadata.includes(name));
+  for(const [title,ns] of [['Gaelg ',0],['Clowan:Sitesupportpage',0],['Gaelg',2]]) {
+    const wrong=await seal(title,ns);
+    await wrong(undefined); // An unpinned metadata-only read cannot supply the missing source authority.
+    await assert.rejects(wrong(pin),/Fallback page absent from reviewed source/);
+  }
 });

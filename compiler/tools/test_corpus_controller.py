@@ -2257,6 +2257,22 @@ class ContentReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Duplicate fallback page'):
             check([row,dict(row,reasons=['another_warning'])])
 
+    def test_manx_content_review_cannot_credit_a_fallback_for_another_namespace(self):
+        from edition_publication import reviewed_page_index
+        review = reviewed_page_index(dict(edition='gvwiktionary',date='20261001'),
+                                     'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0')
+        name = self.top/'fallback-pages.jsonl.gz'
+        counts = {}
+        def check(title,ns):
+            raw = json.dumps(dict(namespace=ns,title=title,reasons=['notice'])).encode()
+            name.write_bytes(gzip.compress(raw))
+            return controller._review_fallbacks(name,1,counts,source_review=review)
+        self.assertEqual(check('Gaelg',0),{'notice':1})
+        self.assertEqual(counts,{0:1})
+        with self.assertRaisesRegex(ValueError,'Fallback page absent from reviewed source'):
+            check('Gaelg',2)
+        self.assertEqual(counts,{0:1})  # failed review does not publish partial counts
+
     def test_review_requires_generation_reason_counts_to_match_observed_report(self):
         data = self.fixture(fallback_reasons=['unclosed_formatting'], gzip_fallback=True)
         root = Path(data[1][0]['accepted']['root'])

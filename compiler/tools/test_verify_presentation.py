@@ -18,6 +18,31 @@ import verify_presentation as audit
 
 
 class PublicationSourceInventoryTests(unittest.TestCase):
+    def test_fallback_page_identity_from_authenticated_manx_source_index(self):
+        import download_wiktionaries as discovery
+        archive = Path(__file__).parent / 'testdata/gv-current-figure/dumpstatus.json.gz'
+        jobs = json.loads(gzip.decompress(archive.read_bytes()))['jobs']
+        wiki,date = 'gvwiktionary','20261001'
+        rows = [[wiki,date,name,info['size'],info['sha1']] for job in discovery.JOBS for name,info in jobs[job]['files'].items()]
+        p = audit.edition_publication
+        pin = 'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0'
+        manifest = dict(edition=wiki,date=date,build_inputs=dict(files=rows),fallback_pages=1,fallback_report='fallback-pages.jsonl')
+        review = p.verify_source_inventory(manifest,pin)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def check(title,ns,binding):
+                raw = json.dumps(dict(title=title,namespace=ns,reasons=['notice'])).encode()
+                name = manifest['fallback_report']
+                (root/name).write_bytes(raw)
+                manifest['publication_files'] = {name:dict(size=len(raw),sha256=hashlib.sha256(raw).hexdigest())}
+                return p.verify_namespace_dispositions(root,manifest,source_review=binding)
+            self.assertIsNone(check('Gaelg',0,review))
+            for title,ns in [('Gaelg ',0),('Clowan:Sitesupportpage',0),('Gaelg',2)]:
+                with self.subTest(title=title,ns=ns):
+                    self.assertIsNone(check(title,ns,None))
+                    with self.assertRaisesRegex(ValueError,'Fallback page absent from reviewed source'):
+                        check(title,ns,review)
+
     def test_complete_digest_cannot_replace_a_pinned_source_generation(self):
         import download_wiktionaries as discovery
         archive = Path(__file__).parent / 'testdata/gv-current-figure/dumpstatus.json.gz'

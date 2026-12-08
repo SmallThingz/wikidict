@@ -75,7 +75,7 @@ if '--python-tooling-json' in sys.argv:
     _CONTROLLER_TOOLING=selected_python_tooling({'python_tooling':json.loads(sys.argv[sys.argv.index('--python-tooling-json')+1])})
 
 from edition_publication import (language_headings, read_sealed_report, reviewed_page_index, validate_namespace_dispositions,
-                                 validate_publication_inventory, verify_fallback_reason_counts, verify_namespace_inputs, verify_reviewed_namespaces)
+                                 validate_publication_inventory, verify_fallback_reason_counts, verify_fallback_sources, verify_namespace_inputs, verify_reviewed_namespaces)
 from build_artifact_root import validate_pipeline_paths, execution_paths, refuse_execution_destinations, repository_root_from_tool, producer_source_path, producer_source_inputs, source_inventory_key
 
 ROOT = repository_root_from_tool(__file__)
@@ -1710,7 +1710,7 @@ def _review_source_lua_defects(review, accepted, complete):
 
 
 
-def _review_fallbacks(path, expected_count, namespace_counts=None, source_limitations=None, source_lua_defects=None, unsectioned_notices=None):
+def _review_fallbacks(path, expected_count, namespace_counts=None, source_limitations=None, source_lua_defects=None, unsectioned_notices=None, *, source_review=None):
     # Stream every row, including errors after any possible sample prefix.
     from build_wiktionaries import open_fallback_report
     before = path.stat(); count = 0; reason_counts = {}; titles_by_namespace = defaultdict(set); used = set()
@@ -1760,8 +1760,10 @@ def _review_fallbacks(path, expected_count, namespace_counts=None, source_limita
             'Fallback review report changed while streaming')
     require(set(dispositions) == used, 'Unused source limitation disposition')
     require(count == expected_count, 'Fallback review count differs from actual completion')
+    counts = {ns: len(titles) for ns, titles in titles_by_namespace.items()}
+    verify_fallback_sources(source_review, titles_by_namespace)
     if namespace_counts is not None:
-        namespace_counts.update((ns, len(titles)) for ns, titles in titles_by_namespace.items())
+        namespace_counts.update(counts)
     return reason_counts
 
 
@@ -1852,7 +1854,9 @@ def validate_content_review(value, source, rows, expected_editions, *, scope):
         fallback_path = root / fallback_name
         if fallback_decoded is not None:
             builder.require_decoded_fallback_report(fallback_path, fallback_decoded)
-        reasons = _review_fallbacks(fallback_path, fallback_count, fallback_namespaces, source_limitations, source_lua_defects, unsectioned_notices)
+        source_review = reviewed_page_index(complete)
+        reasons = _review_fallbacks(fallback_path, fallback_count, fallback_namespaces, source_limitations,
+                                    source_lua_defects, unsectioned_notices, source_review=source_review)
         verify_fallback_reason_counts(complete, reasons)
         # Reuse the producer's exact bounded coverage/conservation validators.
         coverage = builder.validate_page_coverage(root, require_total=True)
@@ -1872,7 +1876,7 @@ def validate_content_review(value, source, rows, expected_editions, *, scope):
         namespace_totals = builder.validate_namespace_coverage_record(namespace_report, coverage['pages_seen'],
             fallback_counts=fallback_namespaces, site_info_snapshot=site_info_path)
         verify_namespace_inputs(namespace_report, namespace_totals, complete)
-        verify_reviewed_namespaces(namespace_report, reviewed_page_index(complete))
+        verify_reviewed_namespaces(namespace_report, source_review)
         require(coverage['pages_seen'] == complete['input_pages'] == accepted['input_pages'] and
                 namespace_totals == complete['namespace_coverage_totals'] and
                 namespace_totals['fallback_pages'] == fallback_count,

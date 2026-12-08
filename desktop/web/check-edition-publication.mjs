@@ -297,7 +297,7 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
       }
     }
   }
-  const fallback = await verifyFallbackReport(root, manifest, names, namespaces, sha, memberStamps);
+  const fallback = await verifyFallbackReport(root, manifest, names, namespaces, sha, memberStamps, sourceReview);
   if (fallback) evidence.verifiedMetadata.push(fallback);
   for (const [name] of members) {
     const parent = path.posix.dirname(name);

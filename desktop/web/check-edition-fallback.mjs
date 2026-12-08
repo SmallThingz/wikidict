@@ -7,6 +7,7 @@ import {lstat, open} from 'node:fs/promises';
 import path from 'node:path';
 import {pipeline} from 'node:stream/promises';
 import {createGunzip} from 'node:zlib';
+import {verifyFallbackSources} from './check-edition-record-owners.mjs';
 
 // At later audit boundaries a previously parsed report may be reused only in
 // the same invocation, for the same authenticated generation and unchanged file.
@@ -51,7 +52,7 @@ async function* records(chunks) {
   if (length) yield parse(Buffer.alloc(0));
 }
 
-export async function verifyFallbackReport(root, manifest, names, namespaces, generation, run) {
+export async function verifyFallbackReport(root, manifest, names, namespaces, generation, run, sourceReview) {
   const name = manifest.fallback_report;
   if (!Object.hasOwn(manifest,'fallback_report') && !Object.hasOwn(manifest,'fallback_report_decoded') &&
       !Object.hasOwn(manifest,'fallback_reason_counts')) return; // Legacy inventories make no such declaration.
@@ -66,7 +67,7 @@ export async function verifyFallbackReport(root, manifest, names, namespaces, ge
   const prior = run && verified.get(run);
   if (prior && prior.generation === generation && prior.filename === filename) {
     assert.ok(sameFile(prior.info,await lstat(filename,{bigint:true})),'Fallback report changed during verification');
-    return name;
+    if (prior.source === sourceReview?.page_index_sha256) return name;
   }
   const file = await open(filename,constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
   const seen = new Map(), reasons = new Map();
@@ -93,14 +94,17 @@ export async function verifyFallbackReport(root, manifest, names, namespaces, ge
   } finally { await file.close(); }
   assert.equal(count,manifest.fallback_pages,'Fallback page count differs from publication');
   if (namespaces) {
+    let accounted = 0;
     for (const row of namespaces) {
-      assert.equal(seen.get(row.id)?.size ?? 0,row.fallback_pages,'Namespace fallback count differs: '+row.id);
-      seen.delete(row.id);
+      const n = seen.get(row.id)?.size ?? 0;
+      assert.equal(n,row.fallback_pages,'Namespace fallback count differs: '+row.id);
+      accounted += n;
     }
-    assert.ok(!seen.size,'Fallback namespace absent from coverage');
+    assert.equal(accounted,count,'Fallback namespace absent from coverage');
   }
   if (Object.hasOwn(manifest,'fallback_reason_counts'))
     assert.deepEqual(Object.fromEntries(reasons),manifest.fallback_reason_counts,'Fallback reason counts differ from publication');
-  if (run) verified.set(run,{generation,filename,info});
+  await verifyFallbackSources(sourceReview,seen);
+  if (run) verified.set(run,{generation,filename,info,source:sourceReview?.page_index_sha256});
   return name;
 }
