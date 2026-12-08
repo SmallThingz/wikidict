@@ -363,10 +363,11 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
   }
   const fallback = await verifyFallbackReport(root, manifest, names, namespaces, sha, memberStamps, sourceReview, excludedTitles);
   if (fallback) {
-    evidence.verifiedMetadata.push(fallback);
+    evidence.verifiedMetadata.push(fallback.name);
+    if (fallback.compilerErrors) evidence.compilerFallbackErrors = fallback.compilerErrors;
     if (includePageCounts) {
       evidence.pageCounts ??= {};
-      evidence.pageCounts.fallbackPages = {pages:manifest.fallback_pages, report_sha256:files[fallback].sha256};
+      evidence.pageCounts.fallbackPages = {pages:manifest.fallback_pages, report_sha256:files[fallback.name].sha256};
     }
   }
   for (const [name] of members) {
@@ -1167,7 +1168,7 @@ export function editionCoverage(stat, scan, members, mainSources) {
   // body text at one. Media-only articles do not raise emptyVisibleBody.
   // Visible Writer diagnostics need disposition even without a script-error
   // span; a literal quotation remains a review candidate, not a proven loss.
-  if (scan.nativeScanStatus === 'failed' || stat.categories?.missingHeading > 0 ||
+  if (stat.compilerFallbackErrors || scan.nativeScanStatus === 'failed' || stat.categories?.missingHeading > 0 ||
       stat.categories?.decodedScriptErrorFields > 0 || stat.categories?.visibleCompilerDiagnosticCandidates > 0 ||
       stat.categories?.visiblePropertyInvocationCandidates > 0 ||
       stat.categories?.citationMarkerDestinationCandidates > 0 || stat.categories?.visibleCitationMarkupCandidates > 0 || stat.categories?.emptyVisibleBody > 0 || stat.categories?.missingRepeatedSectionSenses > 0 || stat.categories?.missingSectionSenses > 0 ||

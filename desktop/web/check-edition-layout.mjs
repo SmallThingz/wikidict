@@ -779,6 +779,8 @@ try {
       if (stat.directNounCoverage.missing.length)
         await issue({completeHash},{directNounSourceMismatches:stat.directNounCoverage.missing});
     }
+    if (stat.compilerFallbackErrors)
+      await issue({completeHash},{compilerFallbackErrors:stat.compilerFallbackErrors});
     if (stat.nativeScanEvidenceMissing)
       await issue({completeHash},{nativeScanEvidenceMissing:stat.nativeComparison});
     if (stat.nativeDirectRecordMismatch)

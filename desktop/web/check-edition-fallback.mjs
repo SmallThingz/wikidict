@@ -37,6 +37,21 @@ function checkExpansion(reason, title) {
     !unusableErrors.has(error), 'Unusable expansion fallback for '+JSON.stringify(title)+': '+reason);
 }
 
+// These reason families cannot be waived by corpus_controller._review_fallbacks.
+// A missing heading or a rendered Lua diagnostic has its own source-disposition
+// path. Don't classify those as unconditional errors here.
+const unconditionalErrors = new Set(['expansion_error','missing_template','render_limit','template_presentation','rendered_extension_error']);
+
+function compilerErrors(reasons) {
+  const counts = {};
+  for (const [reason,n] of reasons) {
+    const end = reason.indexOf(':'), family = end < 0 ? reason : reason.slice(0,end);
+    if (unconditionalErrors.has(family)) counts[family] = (counts[family] ?? 0) + n;
+  }
+  // Occurrence counts, not mutually exclusive page totals.
+  return Object.keys(counts).length ? Object.freeze(counts) : undefined;
+}
+
 async function* checked(chunks, expected, label) {
   const hash = createHash('sha256');
   let size = 0;
@@ -85,7 +100,7 @@ export async function verifyFallbackReport(root, manifest, names, namespaces, ge
   const prior = run && verified.get(run);
   if (prior && prior.generation === generation && prior.filename === filename) {
     assert.ok(sameFile(prior.info,await lstat(filename,{bigint:true})),'Fallback report changed during verification');
-    if (prior.source === sourceReview?.page_index_sha256) return name;
+    if (prior.source === sourceReview?.page_index_sha256) return prior.result;
   }
   const file = await open(filename,constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
   const seen = new Map(), reasons = new Map();
@@ -130,6 +145,7 @@ export async function verifyFallbackReport(root, manifest, names, namespaces, ge
   if (main && excludedTitles) for (const title of excludedTitles)
     assert.ok(!main.has(title), 'Reviewed exclusion also appears in fallback report: '+title);
   await verifyFallbackSources(sourceReview,seen);
-  if (run) verified.set(run,{generation,filename,info,source:sourceReview?.page_index_sha256});
-  return name;
+  const result = Object.freeze({name, compilerErrors:compilerErrors(reasons)});
+  if (run) verified.set(run,{generation,filename,info,source:sourceReview?.page_index_sha256,result});
+  return result;
 }
