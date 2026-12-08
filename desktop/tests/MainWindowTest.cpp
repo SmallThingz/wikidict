@@ -39199,6 +39199,78 @@ private slots:
             QVERIFY2(matches[i], qPrintable(QString::fromUtf8(QJsonDocument(observations[i].toObject()).toJson(QJsonDocument::Compact))));
     }
 
+    void blankReadingLinkNamesKeepTheirOriginalRangesAndTargets() {
+        MainWindow window(fixture_, QStringLiteral("cat")); window.resize(900, 650); window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(!window.loading_ && window.api_, 30000);
+        QTRY_COMPARE(title(window), QStringLiteral("cat"));
+        auto *browser = window.reading_;
+        QVERIFY(QObject::disconnect(browser, SIGNAL(anchorClicked(QUrl)), &window, nullptr));
+        QSignalSpy activated(browser, &QTextBrowser::anchorClicked);
+        const auto check = [&](const QString &href, const QString &name, const QString &text,
+                               const QString &imageAlt = QString()) {
+            QVERIFY(browser->isVisible() && browser->isEnabled());
+            auto *reader = QAccessible::queryAccessibleInterface(browser); QVERIFY(reader);
+            QAccessibleInterface *link = nullptr;
+            for (int i = 0; i < reader->childCount(); ++i) {
+                auto *child = reader->child(i);
+                if (child && child->role() == QAccessible::Link && child->text(QAccessible::Value) == href) {
+                    QVERIFY(!link);
+                    link = child;
+                }
+            }
+            QVERIFY(link && link->isValid());
+            auto *anchor = link->hyperlinkInterface(); QVERIFY(anchor);
+            QCOMPARE(link->text(QAccessible::Name), name);
+            QCOMPARE(anchor->anchor(), name);
+            QCOMPARE(anchor->anchorTarget(), href);
+            QCOMPARE(link->text(QAccessible::Description), href);
+            const int first = anchor->startIndex(), last = anchor->endIndex();
+            QVERIFY(first >= 0 && last > first);
+            auto *action = link->actionInterface(); QVERIFY(action);
+            activated.clear();
+            action->doAction(QAccessibleActionInterface::setFocusAction());
+            QTRY_VERIFY(browser->hasFocus() && link->state().focused);
+            QCOMPARE(reader->focusChild(), link);
+            const auto cursor = browser->textCursor();
+            // These controls contain no ruby offset projection.
+            QCOMPARE(cursor.selectionStart(), first);
+            QCOMPARE(cursor.selectionEnd(), last);
+            QCOMPARE(cursor.selectedText(), text);
+            if (!imageAlt.isNull()) {
+                QVERIFY(cursor.charFormat().isImageFormat());
+                QCOMPARE(cursor.charFormat().stringProperty(QTextFormat::ImageAltText), imageAlt);
+            } else {
+                QVERIFY(QCompiledInline::actionOwner(cursor.charFormat()).isValid());
+                QVERIFY(reader->textInterface());
+                QCOMPARE(reader->textInterface()->text(first, last), text);
+            }
+            QVERIFY(activated.isEmpty());
+            action->doAction(QAccessibleActionInterface::pressAction());
+            QCOMPARE(activated.size(), 1);
+            QCOMPARE(activated.first().at(0).toUrl(), QUrl(href));
+        };
+
+        // Image alternatives pass through QTextDocument's HTML importer first.
+        QVERIFY(replaceStockReading(window, QStringLiteral(
+            "<p><a href='media-source:File%3AStar%20map.svg'><img src='map' alt='   '></a>"
+            "<a href='media-source:File%3A%20%20'><img src='unnamed' alt='  '></a>"
+            "<a href='dict:star'><img src='star' alt='  Star  '></a></p>")));
+        const QString object(QChar::ObjectReplacementCharacter);
+        check(QStringLiteral("media-source:File%3AStar%20map.svg"), QStringLiteral("Star map.svg"), object, QStringLiteral("   "));
+        const QString blankFile = QStringLiteral("media-source:File%3A%20%20");
+        check(blankFile, blankFile, object, QStringLiteral("  "));
+        check(QStringLiteral("dict:star"), QStringLiteral("  Star  "), object, QStringLiteral("  Star  "));
+
+        // A compiled inline action owns the original NBSP, including after focus.
+        const QString href = QStringLiteral("https://example.invalid/chart");
+        const QString space(QChar::Nbsp);
+        const QJsonObject leaf{{"kind", "text"}, {"text", space}, {"target", ""}, {"trail", ""}};
+        const QJsonObject group{{"kind", "external_link"}, {"text", ""}, {"target", href}, {"trail", ""},
+            {"inline_action_group", QJsonObject{{"spans", QJsonArray{leaf}}}}};
+        QVERIFY(composeReadingBlocks(window, QJsonArray{QJsonObject{{"kind", "paragraph"}, {"spans", QJsonArray{group}}}}));
+        check(href, href, space);
+    }
+
     void readerAccessibleLinksExposeExactRangesActionsAndLifetime() {
         MainWindow window(fixture_, QStringLiteral("cat")); window.resize(900, 700); window.show();
         QTRY_VERIFY_WITH_TIMEOUT(!window.loading_ && window.api_, 30000);
