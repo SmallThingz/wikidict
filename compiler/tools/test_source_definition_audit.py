@@ -3,7 +3,7 @@ import hashlib
 import json
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
@@ -174,6 +174,65 @@ class SourceDefinitionTests(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(ValueError, "revision size.*Café"), closing(SourceDefinitions('',root,[dump])):
                             pass
+
+    def test_stored_revision_digest_binds_equal_length_manx_definitions(self):
+        # Copied checksum, not a recomputation of the expected answer: actual
+        # 20261001 gv export, karr page 2499 revision 13092, selected XML SHA-1
+        # f624470195b8747f3bd499deed8eb619bafc277c. Only the envelopes are modeled.
+        raw = (Path(__file__).with_name('testdata')/'gv-karr-noun'/'karr.wikitext').read_bytes()
+        self.assertEqual(len(raw),271)
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),'4e1cb8a8297f1024ce09e9b5fb958b5ad9adee5bddec72c2a69a89ae82bc94f8')
+        hash_tag = '<sha1>jc868y4b01k5xbud94tc1em9nz0rm6q</sha1>'
+        changed = raw.decode().replace('# [[cairt]]','# [[ciart]]')
+        self.assertNotEqual(raw,changed.encode())
+        self.assertEqual(len(raw),len(changed.encode()))
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root/'languages.tsv').write_text('heading\n')
+            dump = root/'gvwiktionary-20261001-pages-meta-current.xml.bz2'
+            def inspect(source, hashes, extra='', attributes='bytes="271" xml:space="preserve"', checkpoint=None):
+                doc = ('<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11">'
+                       '<siteinfo><dbname>gvwiktionary</dbname></siteinfo><page><ns>0</ns><id>2499</id>'
+                       '<title>karr</title><revision><id>13092</id><model>wikitext</model><format>text/x-wiki</format>'
+                       f'<text {attributes}>{source}</text>{extra}{hashes}</revision></page></mediawiki>')
+                data = bz2.compress(doc.encode())
+                dump.write_bytes(data)
+                member = ['gvwiktionary','20261001',dump.name,len(data),hashlib.sha1(data).hexdigest()]
+                (root/'complete.json').write_text(json.dumps(dict(edition=member[0],date=member[1],build_inputs=dict(files=[member]))))
+                with closing(SourceDefinitions('',root,[dump],checkpoint=checkpoint)) as audit:
+                    return audit.matched_revision_sha1_rows
+            with self.assertRaisesRegex(ValueError,'revision SHA-1.*karr'):
+                inspect(changed,hash_tag)
+            self.assertEqual(inspect(raw.decode(),hash_tag),1)
+            for hashes in [hash_tag+hash_tag,'<sha1>!</sha1>','<sha1><other/></sha1>']:
+                with self.subTest(hashes=hashes), self.assertRaisesRegex(ValueError,'revision SHA-1'):
+                    inspect(raw.decode(),hashes)
+            # Missing/suppressed/secondary digests or content are not a match,
+            # nor an instruction to hash an empty string in place of a hidden slot.
+            for hashes in ['', '<sha1 deleted="deleted"/>', '<extra>'+hash_tag+'</extra>',
+                           '<sha1 xmlns="urn:else">wrong</sha1>']:
+                self.assertEqual(inspect(changed,hashes),0)
+            self.assertEqual(inspect(changed,hash_tag,extra='<content><role>aux</role></content>'),0)
+            self.assertEqual(inspect('',hash_tag,attributes='bytes="271" deleted="deleted"'),0)
+
+            self.assertEqual(inspect('Café &amp; tea','<sha1>3jqj2q5l6q02du0s0nj9ryhpisqpmyw</sha1>',
+                                     attributes='bytes="11" xml:space="preserve"'),1)
+            self.assertEqual(inspect('','<sha1>phoiac9h4m842xq45sp7s6u21eteeq1</sha1>',
+                                     attributes='bytes="0" xml:space="preserve"'),1)
+            from audit_checkpoint import AuditCheckpoint
+            with ExitStack() as resources:
+                cp=AuditCheckpoint(resources,root/'scan.sqlite',{'case':'single-main checksum'})
+                cp.guard=lambda:None
+                self.assertEqual(inspect(raw.decode(),hash_tag,checkpoint=cp),1)
+            with ExitStack() as resources:
+                cp=AuditCheckpoint(resources,root/'scan.sqlite',{'case':'single-main checksum'})
+                resources.enter_context(patch.object(SourceDefinitions,'_read_pages',side_effect=AssertionError('XML replayed')))
+                with closing(SourceDefinitions('',root,[dump],checkpoint=cp)) as resumed:
+                    self.assertEqual(resumed.matched_revision_sha1_rows,1)
+                for invalid in (None,True,2):
+                    cp.put('matched_revision_sha1_rows',invalid)
+                    with self.assertRaisesRegex(ValueError,'checkpoint XML revision checksum count'):
+                        SourceDefinitions('',root,[dump],checkpoint=cp)
 
     def test_definition_evidence_uses_one_stored_main_wikitext_revision(self):
         body = '<text>==English==\n# A small tree.</text>'

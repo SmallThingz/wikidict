@@ -657,6 +657,15 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
         scan.nativeXmlSourceAvailability = counts;
       }
     }
+    if (Object.hasOwn(census,'matched_revision_sha1_rows')) {
+      // This is a native measurement of single stored XML main texts, not
+      // evidence that a compiled definition or a rendered body was correct.
+      const n = census.matched_revision_sha1_rows;
+      assert.ok(Object.hasOwn(census,'source_availability') && Number.isSafeInteger(n) && n >= 0 &&
+        n <= Object.values(census.source_availability).reduce((sum,[stored])=>sum+stored,0),
+        'Native XML revision checksum count exceeds stored-text evidence or is invalid');
+      scan.nativeXmlMatchedRevisionSha1Rows = n;
+    }
     if (Object.hasOwn(census,'matched_source_availability_rows')) {
       const count = census.matched_source_availability_rows;
       assert.ok(scan.nativeXmlPageIdsIndexSha256 && Object.hasOwn(census,'source_availability') &&
