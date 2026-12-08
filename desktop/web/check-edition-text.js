@@ -274,6 +274,20 @@ function drawnBodyText(body, firstOnly = false, hardBreaks = false) {
   return drawn;
 }
 
+// Explicit external source witness, not a comparison of the DOM to the same
+// decoded entry. Only a directly owned top-level definition can satisfy it.
+export function observeSourceSense(main, section, text) {
+  const labels=main.querySelectorAll(':scope > .entry-language, :scope > .compiled-table-flow > .entry-language');
+  const label=labels.length===1 ? labels[0] : null, owner=label ? drawnBodyText(label) : null;
+  const ids=label ? label.parentElement.querySelectorAll('#'+CSS.escape(section)) : [];
+  const details=ids.length===1 && ids[0].tagName==='DETAILS' ? ids[0] : null;
+  let matches=0;
+  if(details) for(const body of details.querySelectorAll(':scope > .compiled-sense-list > li > .definition > .body')) {
+    if(normalizeVisibleText(drawnBodyText(body))===normalizeVisibleText(text)) ++matches;
+  }
+  return {owner,sectionFound:!!details,matches};
+}
+
 function checkDefinitionOwners(entry, main, problems) {
   const owners = new Map(), shared = new Set();
   const needed = [];

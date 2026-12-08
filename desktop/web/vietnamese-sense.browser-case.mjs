@@ -135,3 +135,23 @@ export async function checkVietnameseTranslationRoutes(page) {
   assert.deepEqual([reference.filter(x=>x.url).length,reference.filter(x=>x.fragment).length,local.length],[54,18,61]);
   assert.deepEqual(await page.evaluate(()=>window.routes),local);
 }
+
+export async function checkReviewedVietnameseDefinition(page) {
+  const {verifySourceSense}=await import('./check-edition-record-owners.mjs');
+  const {entry,html}=await vietnameseSource();
+  const witness=await page.evaluate(async ({entry,html})=>{
+    const template=document.createElement('template');template.innerHTML=html;
+    const ref=template.content.querySelector('li.senseid[data-id="Q9199"]');
+    const {renderEntry}=await import('/renderer.js');
+    window.Product=await import('/check-edition-text.js');
+    const main=document.querySelector('main');main.replaceChildren(renderEntry(entry,()=>{}));
+    Product.expandArticleForInspection(main);
+    return {heading:'Tiếng Việt',code:'vi',section:'Danh_từ',text:ref.textContent};
+  },{entry,html});
+  assert.deepEqual(await verifySourceSense(page,entry,witness),{owner:witness.heading,sectionFound:true,matches:1});
+  // Two simultaneously mounted records cannot supply one another's proof.
+  await page.evaluate(()=>{
+    const label=document.querySelector('main .entry-language');label.after(label.cloneNode(true));
+  });
+  await assert.rejects(verifySourceSense(page,entry,witness),/Rendered source sense language differs/);
+}

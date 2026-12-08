@@ -4463,3 +4463,56 @@ test('compiled Vietnamese translations dispatch the original multilingual target
   const {checkVietnameseTranslationRoutes}=await import('./vietnamese-sense.browser-case.mjs');
   await checkVietnameseTranslationRoutes(await readerPage(t));
 });
+
+test('Tigrinya source sense cannot be credited across two retained language frames',async t=>{
+  const page=await readerPage(t);
+  const {verifySourceSense}=await import('./check-edition-record-owners.mjs');
+  const dir=new URL('../../compiler/tools/testdata/ti-amharic-partition01/',import.meta.url);
+  const pinned=async(name,digest)=>{
+    const raw=await readFile(new URL(name,dir));
+    assert.equal(createHash('sha256').update(raw).digest('hex'),digest);
+    return raw;
+  };
+  const article=await pinned('raw.wikitext','d011fe3997ca7686801752dd94fa2fc482aaa347a55f7befe043762eef72292c');
+  const evidence=JSON.parse(await pinned('source-evidence.json','496144d228b6a16da82ca85c34e2196856142a2c1cfaa2693026b2300f5a0e6c'));
+  const frames=JSON.parse(await pinned('current-two-frames.json','343c394aea4a6f249f78fc354e5c97cca942214cf87ae9d0bbd7a6ebb41439f2'));
+  const witness={heading:'ኣምሓርኛ',code:'am',section:'ተርጓሚ',text:'እንስሳ'};
+  const registry=await pinned('language-registry.tsv',evidence.files['language-registry.tsv'].sha256);
+  const provider=await pinned('am-provider.wikitext',evidence.files['am-provider.wikitext'].sha256);
+  assert.match(registry.toString(),/^am\tኣምሓርኛ\t/m);
+  assert.ok(provider.toString().includes(' (am) '));
+  assert.deepEqual([evidence.page,evidence.revision,evidence.title],[2755,8770,'እንሰሳ']);
+  assert.ok(article.toString().startsWith('{{-am-}}\n== '+witness.section+' =='));
+  assert.ok(article.toString().trimEnd().endsWith('# [['+witness.text+']]'));
+  assert.deepEqual(frames.map(r=>[r.key,r.code]),[[evidence.title,''],[evidence.title,'am']]);
+  for(const r of frames) {
+    const bytes=await pinned(r.code?'current-am.dpr':'current-unclassified.dpr',r.sha256);
+    const entry=decode(bytes,{kind:r.kind,title:r.key,language:r.language,language_code:r.code});
+    const senses=e=>e.sections.map(s=>[s.anchor,s.blocks.filter(b=>b.kind==='definition').map(b=>b.spans.map(x=>[x.text,x.target]))]);
+    assert.deepEqual(senses(entry),senses(r.entry)); // captured Reader export, not another Web decode
+    await page.evaluate(async entry=>{
+      const {renderEntry}=await import('/renderer.js');
+      window.Product=await import('/check-edition-text.js');
+      const main=document.querySelector('main');main.replaceChildren(renderEntry(entry,()=>{}));
+      Product.expandArticleForInspection(main);
+    },entry);
+    if(r.code) {
+      await assert.rejects(verifySourceSense(page,entry,witness),/one visible source definition/);
+    } else {
+      await assert.rejects(verifySourceSense(page,entry,witness),/different language member/);
+      // This is an observation about the old output, not approval of that owner.
+      const old={...witness,heading:'Unclassified',code:''};
+      assert.deepEqual(await verifySourceSense(page,entry,old),{owner:'Unclassified',sectionFound:true,matches:1});
+      const body=page.locator('.definition > .body');
+      await body.evaluate(el=>el.style.opacity='0');
+      await assert.rejects(verifySourceSense(page,entry,old),/one visible source definition/);
+      await body.evaluate(el=>el.style.removeProperty('opacity'));
+      await assert.rejects(verifySourceSense(page,entry,{...old,text:entry.title}),/one visible source definition/);
+    }
+  }
+});
+
+test('a reviewed Vietnamese definition belongs to one visible language record',async t=>{
+  const {checkReviewedVietnameseDefinition}=await import('./vietnamese-sense.browser-case.mjs');
+  await checkReviewedVietnameseDefinition(await readerPage(t));
+});
