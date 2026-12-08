@@ -231,7 +231,7 @@ if (saved) {
   }
   assert.equal(creditedNames.size, 0, 'Progress names an uncommitted edition');
 }
-const productBundle = await build({stdin: {contents: "export {linkNameCandidate} from './check-edition-link-name.js'; export {entryTextProblems,normalizeVisibleText} from './check-edition-text.js'; export {renderEntry} from './renderer.js'; export {mediaView,loadInlineImage,inlineImageActionURL} from './media.js';", resolveDir: web}, bundle: true, format: 'iife', globalName: 'Product', write: false});
+const productBundle = await build({stdin: {contents: "export {linkNameCandidate} from './check-edition-link-name.js'; export {entryTextProblems,expandArticleForInspection,normalizeVisibleText} from './check-edition-text.js'; export {renderEntry} from './renderer.js'; export {mediaView,loadInlineImage,inlineImageActionURL} from './media.js';", resolveDir: web}, bundle: true, format: 'iife', globalName: 'Product', write: false});
 const js = productBundle.outputFiles[0].text;
 const css = await readFile(path.join(web, 'style.css'), 'utf8');
 const font = await readFile(path.join(web, 'reader.ttf'));
@@ -253,7 +253,7 @@ async function inspectBatch(payload) {
         (m, c) => Product.mediaView(m, settings, edition, c),
         (el, img, occurrence) => Product.loadInlineImage(el, img, settings, edition, occurrence),
         (target, fragment) => Product.inlineImageActionURL(target, edition, fragment)));
-      for (const el of main.querySelectorAll('details')) el.open = true;
+      Product.expandArticleForInspection(main);
       // Product figure sizing runs in a queued microtask after DOM attachment.
       await Promise.resolve();
       const problems = {};

@@ -50,6 +50,15 @@ export function expectedBodyTextFragments(entry) {
   return collectTextFragments([bodies, entry.preamble_spans, entry.references], 1);
 }
 
+// Measure the expanded reading surface, including translations inside the
+// compiled disclosure's content owner. Use its real control to reveal it.
+export function expandArticleForInspection(main) {
+  for (const el of main.querySelectorAll('details, button.compiled-container-disclosure[aria-expanded="false"]')) {
+    if (el.localName === 'details') el.open = true;
+    else el.click();
+  }
+}
+
 export function entryTextProblems(entry, renderedText, bodyNodes) {
   const problems = {}, text = normalizeVisibleText(renderedText);
   // Screen actual visible text. A quotation can contain the same spelling,
