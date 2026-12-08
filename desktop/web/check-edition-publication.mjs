@@ -540,6 +540,7 @@ export function editionCoverage(stat, scan, members) {
         if (!fixedMember.test(logical) && !/^languages\/[0-9a-f]{64}\.wikblb$/.test(logical)) {
           coverage.nativeComparison = 'unselectable-native-member';
           coverage.nativeUnselectableMember = name;
+          if (scan.nativeSearchKeysSha256) coverage.nativeSearchKeyComparison = 'unselectable-native-member';
           return coverage;
         }
       }

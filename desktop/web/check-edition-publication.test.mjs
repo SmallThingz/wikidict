@@ -488,6 +488,11 @@ test('native neutral and multilingual key comparisons use the selected redirect 
   }
   const hash = '5ea9bd948440c62bc91ac701ca8834b1b0b83d7faa4a1124812b154497ef12cc';
   assert.equal(compare(hash).nativeSearchKeyComparison,'matched');
+  const canonical = members[1];
+  members[1] = ['retired/'+canonical[0]];
+  assert.equal(compare(hash).nativeSearchKeyComparison,'unselectable-native-member');
+  assert.equal(compare(hash).webSearchKeysSha256,undefined);
+  members[1] = canonical;
   inventory.redirects.supplemental = inventory.redirects.language;
   assert.equal(compare(hash).nativeSearchKeyComparison,'unselectable-redirect-kind');
 });

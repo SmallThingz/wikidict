@@ -662,6 +662,11 @@ only when the native scan completed against the selected generation and every
 Web member was indexed. A native scan can complete with findings. The summary
 retains that status. The Web count covers stored rows, including redirect
 records, while the native count covers distinct resolved destinations.
+When the native summary includes `search_keys_sha256`, `nativeSearchKeyComparison`
+also checks the exact UTF-8 titles within each collection and language heading.
+It compares ordinary and redirect keys separately. A mismatch makes the audit
+incomplete even when the counts agree. Older summaries retain their count
+comparison and report `unreported` for the key check.
 The native count requires every published dictionary to use a filename the
 Reader can select. The Web audit can still read older layouts and reports
 `unselectable-native-member` with the offending path if a native comparison
