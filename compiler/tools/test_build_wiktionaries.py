@@ -4353,7 +4353,7 @@ class PublicationResumeTests(PublicationCompilerFixture):
         # Count/publication metadata control: no external compressor process.
         for path in paths:
             raw = path.read_bytes()
-            assert raw == b'WIKBLB08fixture'
+            assert raw == b'WIKBLB08\x07fixture'
             target = Path(str(path)+'.xz')
             with target.open('xb') as out:
                 out.write(lzma.compress(raw, preset=0))
@@ -4425,7 +4425,7 @@ class PublicationResumeTests(PublicationCompilerFixture):
         target=staging.with_name('20260901')
         write_coverage(staging)
         (staging/'fallback-pages.jsonl').write_text('')
-        (staging/'supplemental.wikblb').write_bytes(b'WIKBLB08fixture')
+        (staging/'supplemental.wikblb').write_bytes(b'WIKBLB08\x07fixture')
         hashes=b.verified_auxiliary_hashes(snapshots)
         (staging/b.AUXILIARY_SHA_NAME).write_text(json.dumps(hashes))
         identity=b.build_input_identity([item],'zig',hashes,None,None)
@@ -4822,7 +4822,7 @@ class VerifiedPublicationInventoryTests(PublicationCompilerFixture):
                 self.assertNotIn('supplemental.wikblb.xz',expected)
                 with patch.object(b,'run_checked') as native:
                     self.assertEqual(b.build_locked([item],root,root/'output','zig',1),'resumed_publication');native.assert_not_called()
-                self.assertEqual(lzma.open(target/'supplemental.wikblb.xz').read(),b'WIKBLB08fixture')
+                self.assertEqual(lzma.open(target/'supplemental.wikblb.xz').read(),b'WIKBLB08\x07fixture')
                 self.assertFalse((target/b.VERIFIED_INVENTORY_NAME).exists())
                 self.assertEqual(b.publication_inventory(target),json.loads((target/'complete.json').read_text())['publication_files'])
 
@@ -4872,19 +4872,19 @@ class VerifiedPublicationInventoryTests(PublicationCompilerFixture):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             with patch.object(b,'PROJECT',root):
-                item,target,workspace,staging=self.interrupted(root);(staging/'supplemental.wikblb.xz').write_bytes(lzma.compress(b'WIKBLB08changed',preset=1))
+                item,target,workspace,staging=self.interrupted(root);(staging/'supplemental.wikblb.xz').write_bytes(lzma.compress(b'WIKBLB08\x07changed',preset=1))
                 self.assert_refused_preserved(item,target,workspace,staging,'Verified decoded payload changed')
 
     def test_interrupted_equivalent_recompression_retains_logical_identity_and_pins_new_encoding(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             with patch.object(b,'PROJECT',root):
-                item,target,workspace,staging=self.interrupted(root);path=staging/'supplemental.wikblb.xz';original=path.read_bytes();replacement=lzma.compress(b'WIKBLB08fixture',preset=1)
+                item,target,workspace,staging=self.interrupted(root);path=staging/'supplemental.wikblb.xz';original=path.read_bytes();replacement=lzma.compress(b'WIKBLB08\x07fixture',preset=1)
                 self.assertNotEqual(original,replacement);path.write_bytes(replacement)
                 self.assertEqual(b.build_locked([item],root,root/'output','zig',1),'resumed_publication')
                 record=json.loads((target/'complete.json').read_text())['publication_files']['supplemental.wikblb.xz']
                 self.assertEqual(record['sha256'],hashlib.sha256(replacement).hexdigest())
-                self.assertEqual(lzma.open(target/'supplemental.wikblb.xz').read(),b'WIKBLB08fixture')
+                self.assertEqual(lzma.open(target/'supplemental.wikblb.xz').read(),b'WIKBLB08\x07fixture')
 
     def test_marker_only_legacy_staging_is_preserved_without_adopting_remaining_files(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -4892,7 +4892,7 @@ class VerifiedPublicationInventoryTests(PublicationCompilerFixture):
             with patch.object(b,'PROJECT',root):
                 item,target,workspace=self.prepare(root,publish=False);staging=target.with_name('20260901.building');(staging/b.VERIFIED_INVENTORY_NAME).unlink()
                 self.assert_refused_preserved(item,target,workspace,staging,'lacks its sealed inventory')
-                self.assertEqual((staging/'supplemental.wikblb').read_bytes(),b'WIKBLB08fixture')
+                self.assertEqual((staging/'supplemental.wikblb').read_bytes(),b'WIKBLB08\x07fixture')
                 self.assertFalse((staging/b.VERIFIED_INVENTORY_NAME).exists())
 
     def test_interrupted_metadata_and_unexpected_payload_refuse(self):
@@ -4909,7 +4909,7 @@ class VerifiedPublicationInventoryTests(PublicationCompilerFixture):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             with patch.object(b,'PROJECT',root):
-                item,target,workspace=self.prepare(root,publish=False);staging=target.with_name('20260901.building');(staging/'supplemental.wikblb').write_bytes(b'WIKBLB08changed')
+                item,target,workspace=self.prepare(root,publish=False);staging=target.with_name('20260901.building');(staging/'supplemental.wikblb').write_bytes(b'WIKBLB08\x07changed')
                 with patch.object(b,'compress_many') as compress:
                     self.assert_refused_preserved(item,target,workspace,staging,'Verified raw payload changed');compress.assert_not_called()
 
@@ -4917,7 +4917,7 @@ class VerifiedPublicationInventoryTests(PublicationCompilerFixture):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             with patch.object(b,'PROJECT',root):
-                item,target,workspace,staging=self.interrupted(root);(staging/'supplemental.wikblb.xz').write_bytes(lzma.compress(b'WIKBLB08fixture-extra',preset=1))
+                item,target,workspace,staging=self.interrupted(root);(staging/'supplemental.wikblb.xz').write_bytes(lzma.compress(b'WIKBLB08\x07fixture-extra',preset=1))
                 self.assert_refused_preserved(item,target,workspace,staging,'exceeds sealed size')
 
     def test_interrupted_trailing_garbage_is_not_blessed_as_equivalent_compression(self):
@@ -4931,16 +4931,16 @@ class VerifiedPublicationInventoryTests(PublicationCompilerFixture):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             with patch.object(b,'PROJECT',root):
-                item,target,workspace,staging=self.interrupted(root);(staging/'supplemental.wikblb.xz').write_bytes(lzma.compress(b'WIKBLB08fixture',format=lzma.FORMAT_ALONE,preset=1))
+                item,target,workspace,staging=self.interrupted(root);(staging/'supplemental.wikblb.xz').write_bytes(lzma.compress(b'WIKBLB08\x07fixture',format=lzma.FORMAT_ALONE,preset=1))
                 self.assert_refused_preserved(item,target,workspace,staging,'Invalid verified compressed payload')
 
     def test_interrupted_concatenated_valid_xz_streams_preserve_exact_logical_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             with patch.object(b,'PROJECT',root):
-                item,target,workspace,staging=self.interrupted(root);path=staging/'supplemental.wikblb.xz';path.write_bytes(lzma.compress(b'WIKBLB08',preset=1)+lzma.compress(b'fixture',preset=1))
+                item,target,workspace,staging=self.interrupted(root);path=staging/'supplemental.wikblb.xz';path.write_bytes(lzma.compress(b'WIKBLB08',preset=1)+lzma.compress(b'\x07fixture',preset=1))
                 self.assertEqual(b.build_locked([item],root,root/'output','zig',1),'resumed_publication')
-                self.assertEqual(lzma.open(target/'supplemental.wikblb.xz').read(),b'WIKBLB08fixture')
+                self.assertEqual(lzma.open(target/'supplemental.wikblb.xz').read(),b'WIKBLB08\x07fixture')
 
     def test_xz_stream_padding_and_concatenation_across_read_boundaries(self):
         payload = b'dictionary row\n' * 90000
@@ -5117,6 +5117,41 @@ class VerifiedPublicationInventoryTests(PublicationCompilerFixture):
                     for name, data in records.items():
                         self.assertEqual(sealed[name], dict(sha256=hashlib.sha256(data).hexdigest(), size=len(data)))
 
+    def test_seal_checks_fixed_kind_against_real_reader_member_even_before_compression(self):
+        path = Path(__file__).resolve().parents[2] / 'android/app/src/androidTest/assets/alias-rhymes.wikblb'
+        raw = path.read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), 'f2e25c75b3f0993593ea12c6f5135debdc3f69608d6210027244d94b45bfa81f')
+        with tempfile.TemporaryDirectory() as tmp, patch.object(b, 'PROJECT', Path(tmp)):
+            stage = Path(tmp)/'edition'
+            stage.mkdir()
+            write_coverage(stage)
+            member = stage/'aliases.wikblb'
+            member.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, 'compiled kind'):
+                b.seal_verified_publication_inventory(stage)
+            self.assertFalse((stage/b.VERIFIED_INVENTORY_NAME).exists())
+            member.rename(stage/'rhymes.wikblb')
+            b.seal_verified_publication_inventory(stage)
+            expected, _ = b.validate_verified_publication_inventory(stage)
+            self.assertEqual(expected['rhymes.wikblb'], dict(size=len(raw), sha256=hashlib.sha256(raw).hexdigest()))
+
+            # A v1 seal describes logical bytes. Both the interrupted and the
+            # existing-output path must check the kind even if all hashes agree.
+            seal_path = stage / b.VERIFIED_INVENTORY_NAME
+            seal = json.loads(seal_path.read_bytes())
+            seal['files']['aliases.wikblb'] = seal['files'].pop('rhymes.wikblb')
+            seal_path.write_text(json.dumps(seal))
+            (stage/'rhymes.wikblb').unlink()
+            packed = lzma.compress(raw[:8]) + lzma.compress(raw[8:])
+            wrong = stage/'aliases.wikblb.xz'
+            wrong.write_bytes(packed)
+            with self.assertRaisesRegex(ValueError, 'compiled kind'):
+                b.validate_verified_publication_inventory(stage)
+            with self.assertRaisesRegex(ValueError, 'compiled kind'):
+                b._hash_existing_publication_member(wrong.name, wrong)
+            self.assertEqual(b._hash_existing_publication_member('rhymes.wikblb.xz', wrong),
+                             hashlib.sha256(packed).hexdigest())
+
     def test_legacy_resume_and_existing_generation_bind_member_owner_before_cleanup(self):
         for packed, published in [(False, False), (True, False), (True, True)]:
             with self.subTest(packed=packed, published=published), tempfile.TemporaryDirectory() as tmp:
@@ -5171,7 +5206,7 @@ class VerifiedPublicationInventoryTests(PublicationCompilerFixture):
             path = Path(tmp)/'member.xz'
             path.write_bytes(packed)
             digest = hashlib.sha256()
-            self.assertEqual(b.verified_xz_record(path, len(raw), compressed_digest=digest, language_member=name),
+            self.assertEqual(b.verified_xz_record(path, len(raw), compressed_digest=digest, member=name),
                              dict(size=len(raw), sha256=hashlib.sha256(raw).hexdigest()))
             self.assertEqual(digest.hexdigest(), hashlib.sha256(packed).hexdigest())
             self.assertEqual(b._hash_existing_publication_member(name + '.xz', path), digest.hexdigest())
@@ -5299,7 +5334,7 @@ class VerifiedResumeCleanupOrderTests(PublicationCompilerFixture):
         (workspace/'state.json').write_text(json.dumps({'raw_shards_path':str(raw)}))
         shard=raw/'00000000';shard.mkdir()
         (shard/'.verified').write_text('verified\n')
-        (shard/'supplemental.wikblb').write_bytes(b'WIKBLB08fixture')
+        (shard/'supplemental.wikblb').write_bytes(b'WIKBLB08\x07fixture')
         return item,target,workspace,staging,raw
 
     def files(self, root):
@@ -5328,7 +5363,7 @@ class VerifiedResumeCleanupOrderTests(PublicationCompilerFixture):
                      patch.object(b,'run_checked') as native:
                     self.assertEqual(b.build_locked([item],root,root/'output','zig',1),'resumed_publication')
                     compression.assert_called_once();native.assert_not_called()
-                self.assertEqual(lzma.open(target/'supplemental.wikblb.xz').read(),b'WIKBLB08fixture')
+                self.assertEqual(lzma.open(target/'supplemental.wikblb.xz').read(),b'WIKBLB08\x07fixture')
                 self.assertFalse(staging.exists());self.assertFalse(workspace.exists());self.assertFalse(raw.exists())
                 self.assertEqual(b.publication_inventory(target),json.loads((target/'complete.json').read_text())['publication_files'])
 
@@ -5341,8 +5376,8 @@ class VerifiedResumeCleanupOrderTests(PublicationCompilerFixture):
                     if changed=='identity':
                         path=staging/b.BUILD_IDENTITY_NAME;value=json.loads(path.read_text());value['source']='different-source';path.write_text(json.dumps(value))
                     elif changed=='missing_inventory':(staging/b.VERIFIED_INVENTORY_NAME).unlink()
-                    elif changed=='raw':(staging/'supplemental.wikblb').write_bytes(b'WIKBLB08changed')
-                    else:(staging/'supplemental.wikblb.xz').write_bytes(lzma.compress(b'WIKBLB08changed'))
+                    elif changed=='raw':(staging/'supplemental.wikblb').write_bytes(b'WIKBLB08\x07changed')
+                    else:(staging/'supplemental.wikblb.xz').write_bytes(lzma.compress(b'WIKBLB08\x07changed'))
                     before=self.files(root)
                     with patch.object(b,'cleanup_shard_workspace',wraps=b.cleanup_shard_workspace) as cleanup, \
                          patch.object(b,'compress_many') as compression,patch.object(b,'run_checked') as native:
