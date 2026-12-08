@@ -671,7 +671,7 @@ class VerifyWikimediaTest(unittest.TestCase):
         # A secondary field neither owns nor shadows the direct route.
         actual=measure(title+ns+redirect+b'<extra><ns>123</ns><title>other</title></extra>')
         expected=ExtentOwners();expected.add(7,8,0,0);expected.add_route(7,0,b' A&amp; ',b'B&C')
-        expected.add_context(7,8,b'wikitext',b'T')
+        expected.add_context(7,8,b'wikitext',b'T',b'')
         self.assertEqual(actual.match(expected),0)
         for fields in (title,title+ns+ns,title+title+ns,title+ns+redirect+redirect,
                        ns+b'<title xmlns="urn:other">other</title>',title+ns+b'<redirect title=""/>',
@@ -721,7 +721,7 @@ class VerifyWikimediaTest(unittest.TestCase):
                         b'<siteinfo><dbname>gvwiktionary</dbname></siteinfo>')
         for n,row in enumerate(rows):
             xml.extend(b'<page><title>'+row[2]+b'</title><ns>0</ns><id>'+row[4]+b'</id><revision><id>'+row[5]+b'</id>'
-                       b'<timestamp>'+row[6]+b'</timestamp><contributor><id>9</id></contributor><content><text>'+b'S'*80+b'</text></content>'
+                       b'<timestamp>'+row[6]+b'</timestamp><contributor><username>'+row[7]+b'</username><id>9</id></contributor><content><text>'+b'S'*80+b'</text></content>'
                        b'<model>wikitext</model><format>text/x-wiki</format><text bytes="80" xml:space="preserve">')
             row[0]=str(len(xml)).encode(); xml.extend(bytes([65+n])*80+b'</text></revision></page>')
         dump=self.root/'dump.xml'; dump.write_bytes(xml+b'</mediawiki>')
@@ -765,7 +765,7 @@ class VerifyWikimediaTest(unittest.TestCase):
         (self.root/'manifest.jsonl').write_text('')
         for swapped in (True,False):
             rows=[(xml.index('read me'),7,True),(0,0,not swapped),(0,0,swapped)]
-            (self.root/'page-index.tsv').write_text(''.join(f'{off}\t{size}\tP{i}\t\t{i}\t{i+10}\tT\tU\twikitext\t0\t{int(stored)}\t0\n'
+            (self.root/'page-index.tsv').write_text(''.join(f'{off}\t{size}\tP{i}\t\t{i}\t{i+10}\tT\t\twikitext\t0\t{int(stored)}\t0\n'
                 for i,(off,size,stored) in enumerate(rows,1)))
             report=self.root/('bad' if swapped else 'good')
             argv=['verify_wikimedia','--corpus-only','--samples','0','--title','P1','--no-render',
@@ -843,6 +843,26 @@ class VerifyWikimediaTest(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError,'decode flag|decoded revision size'):main()
                         api.assert_not_called();worker.assert_not_called()
 
+    def test_raw_revision_contributor_is_taken_only_from_the_current_revision(self):
+        from raw_export_extents import export_extents, ExtentOwners
+        head=b'<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11"><page><title>A</title><ns>0</ns><id>1</id><revision><id>2</id><timestamp>T</timestamp>'
+        tail=b'<model>wikitext</model><text/></revision></page></mediawiki>'
+        def scan(contributor):
+            return export_extents(io.BytesIO(head+contributor+tail),page_routes=True)
+        def wrap(fields):return b'<contributor>'+fields+b'</contributor>'
+        for actor,user in [(b'',b''),(b'<contributor deleted="deleted"/>',b''),
+                (wrap(b'<id>12</id>'),b''),(wrap(b'<username>A&amp;amp;B</username>'),b'A&amp;B'),
+                (wrap(b'<ip>192.0.2.3</ip>'),b'192.0.2.3'),
+                (wrap(b'<ip>192.0.2.3</ip><username/>'),b''),
+                (b'<content>'+wrap(b'<username>side</username>')+b'</content>',b'')]:
+            expected=ExtentOwners()
+            expected.add(1,2,0,0);expected.add_route(1,0,b'A',b'');expected.add_context(1,2,b'wikitext',b'T',user)
+            self.assertEqual(scan(actor).match(expected),0)
+        for actor in (wrap(b'')+wrap(b''),wrap(b'<username/><username/>'),wrap(b'<ip/><ip/>'),
+                wrap(b'<username xmlns="urn:other">foreign</username>'),wrap(b'<ip>not<x/>plain</ip>'),
+                b'<contributor xmlns="urn:other"/>',b'<contributor deleted=""><username>withheld</username></contributor>'):
+            with self.assertRaisesRegex(ValueError,'raw XML'):scan(actor)
+
     def test_unsampled_revision_context_must_match_before_comparing_other_dictionary_entries(self):
         from verify_wikimedia import main
         head = b'<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11"><siteinfo><dbname>gvwiktionary</dbname></siteinfo>'
@@ -850,16 +870,22 @@ class VerifyWikimediaTest(unittest.TestCase):
         rows = []
         for page_id, model, ts in ((1,'wikitext','2020-07-20T17:56:24Z'), (2,'javascript','2008-01-01T00:00:00Z'),
                                    (3,'wikitext','2020-07-20T17:56:25Z')):
+            actor,user = {1:('<contributor deleted="deleted"/>',''),
+                          2:('<contributor><username>Bot&amp;amp;A</username><id>71</id></contributor>','Bot&amp;A'),
+                          3:('<contributor><ip>192.0.2.3</ip></contributor>','192.0.2.3')}[page_id]
             xml.extend(f'<page><title>P{page_id}</title><ns>0</ns><id>{page_id}</id><revision><id>{page_id+8}</id>'
-                       f'<timestamp>{ts}</timestamp><content><model>NotMain</model></content><model>{model}</model><text>'.encode())
-            rows.append([str(len(xml)),'1',f'P{page_id}','',str(page_id),str(page_id+8),ts,'',model,'0','1','0'])
+                       f'<timestamp>{ts}</timestamp>{actor}<content><model>NotMain</model></content><model>{model}</model><text>'.encode())
+            rows.append([str(len(xml)),'1',f'P{page_id}','',str(page_id),str(page_id+8),ts,user,model,'0','1','0'])
+            actor,user = {1:('<contributor deleted="deleted"/>',''),
+                          2:('<contributor><username>Bot&amp;amp;A</username><id>71</id></contributor>','Bot&amp;A'),
+                          3:('<contributor><ip>192.0.2.3</ip></contributor>','192.0.2.3')}[page_id]
             xml.extend(b'x</text></revision></page>')
         xml.extend(b'</mediawiki>')
         dump=self.root/'dump.xml'; dump.write_bytes(xml)
         (self.root/'manifest.jsonl').write_text('')
         # Same selected P1, same lexical population and bytes; only the
-        # unsampled revisions exchange either their parser or their timestamp.
-        for field in (8,6,None):
+        # unsampled revisions exchange their parser, timestamp or contributor.
+        for field in (8,6,7,None):
             with self.subTest(field=field):
                 selected=[r[:] for r in rows]
                 if field is not None:
@@ -877,7 +903,7 @@ class VerifyWikimediaTest(unittest.TestCase):
                         proof=json.loads((report/'report.json').read_bytes())['raw_xml_extent_owners']
                         self.assertEqual(proof['matched_revision_contexts'],3)
                     else:
-                        with self.assertRaisesRegex(ValueError,'raw XML revision context'):main()
+                        with self.assertRaisesRegex(ValueError,'raw XML revision contributor' if field==7 else 'raw XML revision context'):main()
                         api.assert_not_called(); worker.assert_not_called()
 
     def test_module_source_identity_before_differential_sampling(self):
