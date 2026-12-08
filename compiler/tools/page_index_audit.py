@@ -282,7 +282,7 @@ def selected_index_census(path, *, dump_size=None, raw_dump=None, whole_raw_expo
     result = _scan_producer_index(path, None, None, None, dump_size, raw_dump, owners)
     if owners is not None:
         raw_dump.seek(0)
-        export_extents(raw_dump, expected_database=expected_database).match(owners)
+        export_extents(raw_dump, expected_database=expected_database, page_routes=True).match(owners)
         if expected_database is not None:
             result['raw_xml_database'] = expected_database
         result['raw_xml_extent_owners'] = owners.receipt()
@@ -340,6 +340,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
             offset, length, page_id, revision, ns = page_fields(fields, ordinal, None if streamed else dump_size)
             if extent_owners is not None:
                 extent_owners.add(page_id, revision, offset, length)
+                extent_owners.add_route(page_id, ns, fields[2], fields[3])
             if raw_dump is not None and not streamed and length:
                 escaped = _contains_xml_escape(raw_dump, offset, length)
                 if (fields[11] == b'1') != escaped:

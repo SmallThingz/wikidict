@@ -661,6 +661,24 @@ class VerifyWikimediaTest(unittest.TestCase):
             verify_module_extent(io.BytesIO(raw[:-1]), 12, 0, len(raw), True, proof)
         verify_module_extent(io.BytesIO(), 12, 0, 0, False, (0,hashlib.sha256(b'').digest()))
 
+    def test_only_direct_export_page_fields_can_identify_a_raw_lookup_route(self):
+        from raw_export_extents import export_extents, ExtentOwners
+        prefix=b'<mediawiki version="0.11" xmlns="http://www.mediawiki.org/xml/export-0.11/"><page>'
+        tail=b'<id>7</id><revision><id>8</id><text/></revision></page></mediawiki>'
+        def measure(fields):
+            return export_extents(io.BytesIO(prefix+fields+tail),page_routes=True)
+        title=b'<title> A&amp;amp; </title>'; ns=b'<ns>000</ns>'; redirect=b'<redirect title="B&amp;C"/>'
+        # A secondary field neither owns nor shadows the direct route.
+        actual=measure(title+ns+redirect+b'<extra><ns>123</ns><title>other</title></extra>')
+        expected=ExtentOwners();expected.add(7,8,0,0);expected.add_route(7,0,b' A&amp; ',b'B&C')
+        self.assertEqual(actual.match(expected),0)
+        for fields in (title,title+ns+ns,title+title+ns,title+ns+redirect+redirect,
+                       ns+b'<title xmlns="urn:other">other</title>',title+ns+b'<redirect title=""/>',
+                       b'<extra>'+title+b'</extra>'+ns,title+ns+b'<redirect title="Q"><x/></redirect>',
+                       title+b'<ns>4294967296</ns>',ns+b'<title>x<extra/>y</title>'):
+            with self.subTest(fields=fields), self.assertRaisesRegex(ValueError,'raw XML'):
+                measure(fields)
+
     def test_raw_main_extent_boundaries_are_physical_not_decoded_character_counts(self):
         from raw_export_extents import export_extents, ExtentOwners
         head = b'<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11">'

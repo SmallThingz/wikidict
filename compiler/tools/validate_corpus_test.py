@@ -484,6 +484,40 @@ class CorpusPublicationTest(unittest.TestCase):
                             with self.assertRaisesRegex(ValueError,'raw XML.*zero-length'):
                                 selected_index_census(index,raw_dump=source,whole_raw_export=True)
 
+    def test_whole_raw_input_checks_page_names_and_redirect_owners_before_encoding(self):
+        # Keep every main text byte and every index extent fixed. Each damaged
+        # variant even preserves the sets of names, namespaces and targets.
+        class AtWriter(Exception): pass
+        head = b'<mediawiki version="0.11" xmlns="http://www.mediawiki.org/xml/export-0.11/">'
+        specs = [('W&amp;amp;','W&amp;',0,'A&#xE9;','Aé'),('Z','Z',10,'W&amp;amp;','W&amp;')]
+        xml = bytearray(head)
+        rows = []
+        for i,(name,title,ns,target_xml,target) in enumerate(specs,1):
+            xml.extend(f'<page><title>{name}</title><ns>{ns}</ns><id>{i}</id><redirect title="{target_xml}"/>'
+                       f'<revision><id>{i+2}</id><contributor><id>90</id></contributor><text>'.encode())
+            rows.append([str(len(xml)),'1',title,target,str(i),str(i+2),'time','user','wikitext',str(ns),'1','0'])
+            xml.extend(b'x</text></revision></page>')
+        xml.extend(b'</mediawiki>')
+        for swap in (2,3,9,None):
+            with self.subTest(column=swap), tempfile.TemporaryDirectory() as td:
+                root=Path(td);dump=root/'pages.xml';dump.write_bytes(xml)
+                changed=[r.copy() for r in rows]
+                if swap is not None:
+                    changed[0][swap],changed[1][swap]=changed[1][swap],changed[0][swap]
+                (root/'page-index.tsv').write_text(''.join('\t'.join(r)+'\n' for r in reversed(changed)))
+                args=argparse.Namespace(builder='builder',verifier='verifier',dump=dump,expander_root=root,
+                                        output=root/'edition',report=root/'report',workers=1,whole_raw_export=True)
+                with patch('validate_corpus.subprocess.run',side_effect=AtWriter()) as spawn:
+                    if swap is None:
+                        with self.assertRaises(AtWriter):validate(args)
+                        spawn.assert_called_once()
+                        status=json.loads((args.report/'status.json').read_bytes())
+                        self.assertEqual(status['raw_xml_extent_owners']['matched_page_routes'],2)
+                    else:
+                        with self.assertRaisesRegex(ValueError,'raw XML page routes'):validate(args)
+                        spawn.assert_not_called()
+                    self.assertFalse(args.output.exists())
+
     def test_whole_raw_writer_must_use_routes_for_the_xml_database(self):
         # The independent wiki identity comes from the real dated writer
         # routing registry; never infer it from the staging directory name.

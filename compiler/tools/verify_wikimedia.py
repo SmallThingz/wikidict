@@ -210,6 +210,7 @@ def select_pages(index, count, seed, titles, *, digest=None, pending_modules=Non
             mark_page_id(seen_ids, page_id >> 10, page_id)
             if extent_owners is not None:
                 extent_owners.add(page_id, revision, offset, length)
+                extent_owners.add_route(page_id, namespace, fields[2], fields[3])
             decoded_title = fields[2].decode()  # page-index titles are literal UTF-8, not escaped TSV
             if pending_modules is not None and namespace == 828 and fields[8] == b'Scribunto' and fields[10] == b'1':
                 proof = match_indexed_module(pending_modules, page_id, revision, decoded_title)
@@ -667,7 +668,7 @@ def run(args):
             dump_size=before['dump'][2], module_stream=module_stream, extent_owners=extent_owners)
         if extent_owners is not None:
             module_stream.seek(0)
-            export_extents(module_stream, expected_database=database).match(extent_owners)
+            export_extents(module_stream, expected_database=database, page_routes=True).match(extent_owners)
     ineligible = {}
     for title in titles:
         page = targets.get(title)

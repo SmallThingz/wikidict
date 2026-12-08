@@ -6,6 +6,7 @@ from xml.parsers import expat
 EXPORT = 'http://www.mediawiki.org/xml/export-0.11/'
 _ROW = struct.Struct('>QQQQ')
 _IDENTITY = struct.Struct('>QQ')
+_ROUTE = struct.Struct('>QIQ')  # page, namespace, byte length of the following title
 _MASK = (1 << 256) - 1
 
 
@@ -13,6 +14,7 @@ class ExtentOwners:
     """Order-independent fingerprint; no second page table or copy of the dump."""
     def __init__(self):
         self.count = self.total = self.empty_count = self.empty_total = 0
+        self.routes = self.redirects = self.route_sum = 0
 
     def add(self, page_id, revision, start, length):
         if length:
@@ -26,6 +28,15 @@ class ExtentOwners:
             self.empty_total = (self.empty_total + int.from_bytes(value, 'big')) & _MASK
             self.empty_count += 1
 
+    def add_route(self, page_id, namespace, title, target):
+        # Separately frame the title: ("ab","c") must not equal ("a","bc").
+        h = hashlib.sha256(_ROUTE.pack(page_id, namespace, len(title)))
+        h.update(title)
+        h.update(target)
+        self.route_sum = (self.route_sum + int.from_bytes(h.digest(), 'big')) & _MASK
+        self.routes += 1
+        self.redirects += bool(target)
+
     def match(self, index):
         if (self.count, self.total) != (index.count, index.total):
             raise ValueError(f'Producer index differs from raw XML main text extent owners '
@@ -33,19 +44,26 @@ class ExtentOwners:
         if (self.empty_count, self.empty_total) != (index.empty_count, index.empty_total):
             raise ValueError(f'Producer index differs from raw XML zero-length page/revision owners '
                              f'(XML {self.empty_count}, index {index.empty_count})')
+        if (self.routes, self.redirects, self.route_sum) != (index.routes, index.redirects, index.route_sum):
+            raise ValueError(f'Producer index differs from raw XML page routes '
+                             f'(XML {self.routes} pages/{self.redirects} redirects, index {index.routes}/{index.redirects})')
         return self.count
 
     def receipt(self):
-        return dict(nonempty=self.count, sha256_sum_be_u64x4=f'{self.total:064x}',
-                    zero_length_rows=self.empty_count, zero_length_sha256_sum_be_u64x2=f'{self.empty_total:064x}')
+        receipt = dict(nonempty=self.count, sha256_sum_be_u64x4=f'{self.total:064x}',
+                       zero_length_rows=self.empty_count, zero_length_sha256_sum_be_u64x2=f'{self.empty_total:064x}')
+        if self.routes:
+            receipt.update(matched_page_routes=self.routes, redirect_routes=self.redirects, page_route_sha256_sum=f'{self.route_sum:064x}')
+        return receipt
 
 
-def export_extents(stream, *, expected_database=None):
+def export_extents(stream, *, expected_database=None, page_routes=False):
     """Measure byte indices in the parser input, not decoded UTF-8 lengths.
 
     Only direct main revision text is indexed. A self-closing or empty tag
     supplies no physical payload; a side slot or external location cannot
-    supply one on behalf of the main slot.
+    supply one on behalf of the main slot. With page_routes, bind each
+    page ID to its own decoded title, namespace and redirect target as well.
     """
     prefix = EXPORT + '}'
     root_path = [prefix + 'mediawiki']
@@ -56,13 +74,18 @@ def export_extents(stream, *, expected_database=None):
     pid_path = page_path + [prefix + 'id']
     rid_path = rev_path + [prefix + 'id']
     text_path = rev_path + [prefix + 'text']
+    title_path = page_path + [prefix + 'title']
+    ns_path = page_path + [prefix + 'ns']
+    redirect_path = page_path + [prefix + 'redirect']
+    route_tags = {'title':title_path[-1], 'ns':ns_path[-1], 'redirect':redirect_path[-1]}
+    title = namespace = target = None
     parser = expat.ParserCreate(namespace_separator='}')
     path = []
     owners = ExtentOwners()
     page_id = revision = start_byte = None
     materialized = False
     seen_revision = seen_text = False
-    id_parts = None
+    field_parts = None
     seen_site = seen_db = False
     db_length = 0
 
@@ -79,8 +102,8 @@ def export_extents(stream, *, expected_database=None):
         parser.CharacterDataHandler = parser.DefaultHandler = None
 
     def opening(tag, attrs):
-        nonlocal page_id, revision, start_byte, id_parts, seen_revision, seen_text, materialized
-        nonlocal seen_site, seen_db
+        nonlocal page_id, revision, start_byte, field_parts, seen_revision, seen_text, materialized
+        nonlocal seen_site, seen_db, title, namespace, target
         if expected_database is not None:
             if path == root_path and not seen_site and tag != site_path[-1]:
                 raise ValueError('Missing initial raw XML site database')
@@ -95,8 +118,12 @@ def export_extents(stream, *, expected_database=None):
                 parser.CharacterDataHandler = database_chars
             elif path == db_path:
                 raise ValueError('Nested element in raw XML database')
-        if id_parts is not None:
-            raise ValueError('Nested raw XML page or revision ID')
+        if field_parts is not None:
+            raise ValueError('Nested raw XML page or revision field')
+        if page_routes and path == page_path and tag != route_tags.get(tag.rpartition('}')[2], tag):
+            raise ValueError('Misowned raw XML page route field')
+        if page_routes and path == redirect_path:
+            raise ValueError('Nested raw XML page redirect')
         if path == text_path:
             raise ValueError('Unexpected nested element in raw XML main text')
         path.append(tag)
@@ -104,7 +131,7 @@ def export_extents(stream, *, expected_database=None):
             if path != root_path or attrs.get('version') != '0.11':
                 raise ValueError('Expected a complete raw XML 0.11 export')
         elif path == page_path:
-            page_id = revision = None
+            page_id = revision = title = namespace = target = None
             seen_revision = seen_text = materialized = False
         elif path == rev_path:
             if seen_revision:
@@ -113,8 +140,17 @@ def export_extents(stream, *, expected_database=None):
         elif path == pid_path or path == rid_path:
             if (page_id if path == pid_path else revision) is not None:
                 raise ValueError('Duplicate raw XML page or revision ID')
-            id_parts = []
-            parser.CharacterDataHandler = id_parts.append
+            field_parts = []
+            parser.CharacterDataHandler = field_parts.append
+        elif page_routes and (path == title_path or path == ns_path):
+            if (title if path == title_path else namespace) is not None:
+                raise ValueError('Duplicate raw XML page route field')
+            field_parts = []
+            parser.CharacterDataHandler = field_parts.append
+        elif page_routes and path == redirect_path:
+            if target is not None or not attrs.get('title'):
+                raise ValueError('Invalid raw XML page redirect target')
+            target = attrs['title'].encode('utf-8')
         elif path == text_path:
             if seen_text:
                 raise ValueError('Ambiguous raw XML main text owner')
@@ -124,7 +160,7 @@ def export_extents(stream, *, expected_database=None):
                 parser.CharacterDataHandler = parser.DefaultHandler = first
 
     def closing(tag):
-        nonlocal start_byte, page_id, revision, id_parts, materialized
+        nonlocal start_byte, page_id, revision, field_parts, materialized, title, namespace
         if expected_database is not None:
             if path == db_path:
                 parser.CharacterDataHandler = None
@@ -140,19 +176,33 @@ def export_extents(stream, *, expected_database=None):
                 owners.add(page_id, revision, start_byte, parser.CurrentByteIndex - start_byte)
                 materialized = True
             start_byte = None
-        elif path == page_path and not materialized:
-            if page_id is None or revision is None:
-                raise ValueError('Missing raw XML zero-length page/revision owner')
-            owners.add(page_id, revision, 0, 0)
-        elif id_parts is not None:
+        elif path == page_path:
+            if not materialized:
+                if page_id is None or revision is None:
+                    raise ValueError('Missing raw XML zero-length page/revision owner')
+                owners.add(page_id, revision, 0, 0)
+            if page_routes:
+                if not title or namespace is None:
+                    raise ValueError('Missing raw XML page route field')
+                owners.add_route(page_id, namespace, title, target or b'')
+        elif field_parts is not None:
             parser.CharacterDataHandler = None
-            text = ''.join(id_parts).strip(' \t\r\n')
-            digits = text.lstrip('0')
-            if not digits.isascii() or not digits.isdigit() or len(digits) > 20 or int(digits) >= 1 << 64:
-                raise ValueError('Invalid raw XML page or revision ID')
-            if path == pid_path: page_id = int(digits)
-            else: revision = int(digits)
-            id_parts = None
+            text = ''.join(field_parts)
+            if path == title_path:
+                title = text.encode('utf-8')
+            elif path == ns_path:
+                value = text.strip(' \t\r\n')
+                digits = value.lstrip('0') or '0'
+                if not value.isascii() or not value.isdigit() or len(digits) > 10 or int(digits) >= 1 << 32:
+                    raise ValueError('Invalid raw XML page namespace')
+                namespace = int(digits)
+            else:
+                digits = text.strip(' \t\r\n').lstrip('0')
+                if not digits.isascii() or not digits.isdigit() or len(digits) > 20 or int(digits) >= 1 << 64:
+                    raise ValueError('Invalid raw XML page or revision ID')
+                if path == pid_path: page_id = int(digits)
+                else: revision = int(digits)
+            field_parts = None
         path.pop()
 
     def refuse_dtd(*_):
