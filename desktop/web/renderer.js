@@ -1864,7 +1864,9 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
         const target=`reference-${ref.number}`;let id=target;
         while(referenceIDs.has(id))id='citation-'+id;
         referenceIDs.add(id);p.id=id;p.tabIndex=-1;references.set(`#${target}`,p);
-        p.append(node('span',`[${ref.group?ref.group+' ':''}${ref.group_number}]`));
+        // Float-flow references use inline siblings instead of the normal flex
+        // gap. Keep the note label separate from the first word in either mode.
+        p.append(node('span',`[${ref.group?ref.group+' ':''}${ref.group_number}]`+(ref.blocks==null?' ':'')));
       }else if(kind!=='fragment')throw Error('Invalid compiled reference kind');
       if(ref.blocks!=null)appendBlocks(p,ref.blocks,block=>blockView(block,followLink,explanations),sourceAnchors);
       else {const body=node('span');body.append(spans(ref.spans,followLink,false,explanations));p.append(body);}
