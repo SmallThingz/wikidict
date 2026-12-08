@@ -205,6 +205,84 @@ test('Greek edition lookup keeps all three Wiktionary language sections with the
   assert.equal(checked.size, topics.length);
 });
 
+test('Chinese Wiktionary paints and separately focuses the reading and base of たびぢ', async t => {
+  const root = fileURLToPath(new URL('../../android/app/src/test/resources/', import.meta.url));
+  const name = 'zh-tabiji-typed-ruby.wikblb';
+  const {source,index} = await openPublicationIndex(root, name, {size:1852,
+    sha256:'5a674511ec65701532d90c002e9285d76dcbe806c050a488c463b79a24bfcce4'});
+  const member = {id:name,name,source,...index};
+  const hit = exact(collections([member]), {title:'たびぢ',context:name});
+  const entry = await readEntry([member], hit, (owner,row) => owner.source.read(row.offset,row.length));
+  assert.deepEqual([entry.title,entry.language,entry.language_code], ['たびぢ','日語','ja']);
+  const page = await readerPage(t);
+  await page.evaluate(async entry => {
+    const {renderEntry} = await import('/renderer.js');
+    window.actions = [];
+    document.querySelector('main').append(renderEntry(entry, target => window.actions.push(target),
+      {allowAudio:false,allowImages:false,collapseOtherSections:false}));
+    await document.fonts.ready;
+  }, entry);
+  const ruby = page.locator('main ruby');
+  assert.equal(await ruby.count(), 1);
+  const base = ruby.getByRole('link',{name:'旅路',exact:true});
+  const reading = ruby.getByRole('link',{name:'たびじ',exact:true});
+  const cell = ruby.locator('xpath=ancestor::td[1]');
+  async function inkRows(selector, original) {
+    // A line box includes font ascent/descent even where it paints no glyph.
+    // Hide only this link while preserving the table and Ruby layout.
+    const hidden = await cell.screenshot({style:selector + ' { visibility: hidden !important; }'});
+    return page.evaluate(async pngs => {
+      const images = await Promise.all(pngs.map(async png => {
+        const bytes = Uint8Array.from(atob(png), ch => ch.charCodeAt(0));
+        return createImageBitmap(new Blob([bytes], {type:'image/png'}));
+      }));
+      const canvas = document.createElement('canvas');
+      canvas.width = images[0].width; canvas.height = images[0].height;
+      const ctx = canvas.getContext('2d',{willReadFrequently:true});
+      const pixels = images.map(image => {
+        if (image.width !== canvas.width || image.height !== canvas.height) throw Error('Ruby layout changed');
+        ctx.drawImage(image,0,0); image.close();
+        return ctx.getImageData(0,0,canvas.width,canvas.height).data;
+      });
+      let top = canvas.height, bottom = -1;
+      const [shown,hidden] = pixels;
+      for (let p=0;p<shown.length;p+=4) {
+        if (Math.max(Math.abs(shown[p]-hidden[p]), Math.abs(shown[p+1]-hidden[p+1]),
+                     Math.abs(shown[p+2]-hidden[p+2])) < 24) continue;
+        const y = Math.floor(p/(4*canvas.width));
+        top = Math.min(y,top); bottom = Math.max(y,bottom);
+      }
+      return {top,bottom};
+    }, [original,hidden].map(png => png.toString('base64')));
+  }
+  const observations = [];
+  // The retained App190 comparison uses these viewport sizes and two distinct link ranges.
+  for (const [width,height] of [[900,700],[640,600]]) {
+    await page.setViewportSize({width,height});
+    await ruby.scrollIntoViewIfNeeded();
+    const [baseBox,readingBox] = await Promise.all([base.boundingBox(),reading.boundingBox()]);
+    assert.ok(baseBox && readingBox && baseBox.width > 0 && readingBox.width > 0);
+    const image = await cell.screenshot();
+    const baseInk = await inkRows('ruby .compiled-ruby-base a',image), readingInk = await inkRows('ruby rt a',image);
+    assert.ok(readingInk.top <= readingInk.bottom && baseInk.top <= baseInk.bottom);
+    assert.ok(readingInk.bottom < baseInk.top, JSON.stringify({width,readingInk,baseInk}));
+    assert.ok(readingBox.x < baseBox.x + baseBox.width && baseBox.x < readingBox.x + readingBox.width);
+    const [baseSize,readingSize] = await Promise.all([base,reading].map(link =>
+      link.evaluate(a => parseFloat(getComputedStyle(a).fontSize))));
+    assert.equal(baseSize, 2 * readingSize);
+    await base.focus();
+    for (const link of [base,reading]) {
+      assert.ok(await link.evaluate(a => a === document.activeElement));
+      assert.equal(await link.getAttribute('href'), '#' + encodeURIComponent('旅路#日語'));
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Tab');
+    }
+    observations.push({width,height,baseSize,readingSize,baseInk,readingInk});
+  }
+  assert.deepEqual(await page.evaluate(() => window.actions), Array(4).fill('旅路#日語'));
+  t.diagnostic(JSON.stringify({title:entry.title,observations}));
+});
+
 test('Serbian green paints the authored palette and retains its word links', async t => {
   const source = zstdDecompressSync(await readFile(new URL('../../compiler/src/encoder/testdata/sr-green-3521/expanded.wikitext.zst',import.meta.url)),
     {maxOutputLength:133304});
