@@ -100,13 +100,21 @@ def compare_verified_counts(log_path, start, written, root, files, *, minimum_re
     # a dictionary diagnostic) cannot witness a verifier result.
     summary = None
     pending = {}
+    member_counts = Counter()
+    # file_binding pins the target's dev, ino, mode, size, mtime and ctime.
+    # Use the pre-verifier snapshot, not another stat of a path in staging.
+    def bound_size(name):
+        return files[name][-1][3]
+
     for name in files:
         if name.endswith(('.wikblb', '.wikblb.xz')):
             owner = name.removesuffix('.xz')
             kind = 'language' if '/' in owner else owner.removesuffix('.wikblb').replace('-', '_')
-            pending[str(root / owner)] = 'alias' if kind == 'aliases' else kind
+            if kind == 'aliases':
+                kind = 'alias'
+            pending[str(root / owner)] = (kind, None if name.endswith('.xz') else bound_size(name))
+            member_counts[kind] += 1
     total = len(pending)
-    member_counts = Counter(pending.values())
     observed = {}
     # The native verifier permits a missing code only on this exact heading.
     # Its presence alone does not establish that the code was actually absent.
@@ -125,11 +133,19 @@ def compare_verified_counts(log_path, start, written, root, files, *, minimum_re
                 if not isinstance(row, dict) or row.get('schema') != 'wikidict.verified-blob-reader-envelope.v1':
                     raise ValueError('Invalid verifier member envelope')
                 name, kind, metrics = row.get('path'), row.get('kind'), row.get('measurements')
-                if not isinstance(name, str) or name not in pending or kind != pending.pop(name):
+                member = pending.pop(name, None) if isinstance(name, str) else None
+                if member is None or kind != member[0]:
                     raise ValueError('Unexpected or repeated verifier member: ' + str(name))
                 records = metrics.get('records') if isinstance(metrics, dict) else None
                 if type(records) is not int or not 0 <= records < 1 << 64:
                     raise ValueError('Invalid record count in verifier member: ' + name)
+                # v1 reports logical (decoded) bytes. The pinned physical
+                # length is comparable only for raw members, never for XZ.
+                for field, expected in (('logical_bytes', member[1]), ('catalog_bytes', bound_size('languages.tsv'))):
+                    value = metrics.get(field)
+                    if type(value) is not int or not 0 < value < 1 << 64 or (expected is not None and value != expected):
+                        raise ValueError(f'Invalid verifier {field} for {name}: {value!r}'
+                                         + (f' (expected {expected})' if expected is not None else ''))
                 if name == reserved_path:
                     reserved_records = records
                 if kind == 'language':
