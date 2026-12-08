@@ -3642,3 +3642,47 @@ test('visible Writer diagnostics keep a fully measured Reader record under revie
   assert.equal(finish(categories).readerReviewPending,true);
   assert.equal(finish({visibleCompilerDiagnosticCandidates:0}).readerReviewPending,undefined);
 });
+
+test('Saved cannot open a Greek definition under a different retained dictionary',async t=>{
+  const members=await greekMembers(), views=collections(members);
+  const first=exact(views,{title:'Wiktionary',context:members[0].id});
+  const second=exact(views,{title:first.title,context:members[1].id});
+  assert.notEqual(first.language,second.language);
+  const crossed={...first,context:second.context,clue:'crossed saved selection'};
+  const page=await readerPage(t), reads=[],writes=[];
+  // Supply a stale saved pair, not a different edition or a rewritten blob.
+  // Real search/read/index/decoder on the other side of the page's message port.
+  await page.exposeFunction('savedRoute',async ({type,args})=>{
+    if(type==='state')return {saved:[crossed,second],settings:{collapseOtherSections:false}};
+    if(type==='list')return members.map(m=>({id:m.id,name:m.name,count:m.rows.length,...m.metadata}));
+    if(type==='search')return {hits:search(views,args.query),hasDictionaries:true};
+    if(type==='read')return readEntry(members,args,(d,r)=>{reads.push(d.id);return d.source.read(r.offset,r.length);});
+    assert.equal(type,'saveState');writes.push(args);return true;
+  });
+  await page.addInitScript(()=>{window.Worker=class{
+    async postMessage({id,type,args}){try{this.onmessage({data:{id,value:await window.savedRoute({type,args})}});}
+      catch(e){this.onmessage({data:{id,error:e.message}});}}
+  };});
+  await page.route('https://reader.test/app',async route=>route.fulfill({contentType:'text/html',
+    body:await readFile(new URL('./index.html',import.meta.url))}));
+  await page.goto('https://reader.test/app');
+  await page.getByRole('searchbox').waitFor();
+  await page.getByRole('button',{name:'Saved',exact:true}).press('Enter');
+  const choices=page.getByRole('button',{name:'Open Wiktionary',exact:true});
+  assert.equal(await choices.count(),2);
+  await choices.first().press('Enter');
+  await page.waitForFunction(()=>document.querySelector('#status.error') || document.querySelector('#entry h1'));
+  assert.match(await page.locator('#status').innerText(),/different dictionary/);
+  assert.equal(await choices.first().evaluate(b=>b===document.activeElement),true);
+  assert.deepEqual(reads,[]);assert.deepEqual(writes,[]);
+  await choices.last().press('Enter');
+  const article=page.getByRole('article',{name:'Dictionary entry'});
+  await article.getByRole('heading',{name:second.title,level:1,exact:true}).waitFor();
+  const language=article.locator('.entry-language');
+  assert.ok(await language.isVisible());
+  assert.equal(await language.textContent(),second.language);
+  assert.ok(await article.getByRole('link',{name:'Βικιλεξικό',exact:true}).isVisible());
+  assert.equal(await page.locator('#status.error').count(),0);
+  assert.deepEqual(reads,[second.dictionary]);
+  assert.deepEqual(writes.at(-1).history.map(h=>[h.dictionary,h.context]),[[second.dictionary,second.context]]);
+});
