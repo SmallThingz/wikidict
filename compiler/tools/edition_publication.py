@@ -474,6 +474,17 @@ MISSING_EXPANSION_INPUT_ERRORS = (
 )
 
 
+# The expand-stage infrastructure failures rejected by bundle_expander.operationalFailure.
+# A sealed report is not evidence that a failed worker produced a semantic fallback.
+INFRASTRUCTURE_EXPANSION_ERRORS = frozenset((
+    'BundleRootChanged', 'BundleDumpChanged', 'BundleTimeChanged', 'InvalidPageIndex',
+    'InvalidPageTitleIndex', 'NamespaceTitleCollision', 'NamespaceTitleMismatch', 'InvalidNamespace',
+    'UnsupportedStoredInterwikiNamespace', 'UnsupportedStoredLocalInterwiki', 'InvalidStoredRedirectTarget',
+    'PageIndexChanged', 'InvalidProgramMetadata', 'InvalidPoemMetadata', 'MissingPoemMetadata',
+    'OrphanPoemMarker', 'FrameTooLarge',
+))
+
+
 def _fallback_record_titles(lines, path, *, max_pages=None):
     reasons_seen = {}
     titles_by_namespace = defaultdict(set)
@@ -506,8 +517,9 @@ def _fallback_record_titles(lines, path, *, max_pages=None):
             if len(parts) in (2, 3) and parts[-1] in ('Timeout', 'OutOfMemory'):
                 kind = 'timeout' if parts[-1] == 'Timeout' else 'out of memory'
                 raise ValueError(f'Operational expansion {kind} at {path}:{line_number}; rebuild this output')
-            if len(parts) == 3 and parts[1] != 'expand':
-                raise ValueError(f'Infrastructure expansion failure at {path}:{line_number}; rebuild this output')
+            if (len(parts) == 3 and parts[1] != 'expand' or
+                    len(parts) in (2, 3) and parts[-1] in INFRASTRUCTURE_EXPANSION_ERRORS):
+                raise ValueError(f'Infrastructure expansion failure {reason} at {path}:{line_number}; rebuild this output')
             if len(parts) in (2, 3) and parts[-1] in MISSING_EXPANSION_INPUT_ERRORS:
                 raise ValueError(f'Missing expansion input {parts[-1]} for {title!r} at {path}:{line_number}; rebuild with the required snapshot')
         if len(reasons) > 1 and len(set(reasons)) != len(reasons):

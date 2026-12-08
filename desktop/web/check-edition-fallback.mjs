@@ -21,15 +21,20 @@ const descriptor = d => d && Number.isSafeInteger(d.size) && d.size >= 0 &&
 
 // Match the compiler intake's operational failure policy. Ordinary content
 // diagnostics stay reportable; a failed worker or missing snapshot does not.
-const missingInputs = new Set(['FileMetadataSnapshotMissing','FileMetadataMediaTypeMissing','FileMetadataCanonicalTitleMissing',
-  'InterfaceMessageSnapshotMissing','LanguageNameSnapshotMissing','CommonsDataSnapshotMissing']);
+const unusableErrors = new Set(['FileMetadataSnapshotMissing','FileMetadataMediaTypeMissing','FileMetadataCanonicalTitleMissing',
+  'InterfaceMessageSnapshotMissing','LanguageNameSnapshotMissing','CommonsDataSnapshotMissing',
+  // Keep the expand-stage names in sync with bundle_expander.operationalFailure.
+  'BundleRootChanged','BundleDumpChanged','BundleTimeChanged','InvalidPageIndex','InvalidPageTitleIndex',
+  'NamespaceTitleCollision','NamespaceTitleMismatch','InvalidNamespace','UnsupportedStoredInterwikiNamespace',
+  'UnsupportedStoredLocalInterwiki','InvalidStoredRedirectTarget','PageIndexChanged','InvalidProgramMetadata',
+  'InvalidPoemMetadata','MissingPoemMetadata','OrphanPoemMarker','FrameTooLarge']);
 function checkExpansion(reason, title) {
   if (!reason.startsWith('expansion_error:')) return;
   const parts = reason.split(':');
   if (parts.length !== 2 && parts.length !== 3) return;
   const error = parts.at(-1);
   assert.ok(error !== 'Timeout' && error !== 'OutOfMemory' && (parts.length !== 3 || parts[1] === 'expand') &&
-    !missingInputs.has(error), 'Unusable expansion fallback for '+JSON.stringify(title)+': '+reason);
+    !unusableErrors.has(error), 'Unusable expansion fallback for '+JSON.stringify(title)+': '+reason);
 }
 
 async function* checked(chunks, expected, label) {
