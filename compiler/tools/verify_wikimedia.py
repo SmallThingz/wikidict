@@ -30,6 +30,7 @@ from html.parser import HTMLParser
 from xml.parsers import expat
 
 from page_index_audit import mark_page_id, page_fields
+from raw_export_extents import EXPORT, ExtentOwners, export_extents
 
 DEFAULT_TITLES = ['cat', 'water', 'run', 'école', 'كتاب', '日本', '兇', 'აღმოაჩენს']
 # name, source, independent of live templates/modules, intentional error
@@ -183,7 +184,7 @@ def verify_module_extent(stream, page_id, offset, length, decode, proof):
         raise ValueError(f'Module source differs from producer manifest at page ID {page_id}')
 
 
-def select_pages(index, count, seed, titles, *, digest=None, pending_modules=None, dump_size=None, module_stream=None):
+def select_pages(index, count, seed, titles, *, digest=None, pending_modules=None, dump_size=None, module_stream=None, extent_owners=None):
     """Uniform reservoir over nonredirect main-namespace wikitext with source."""
     rng = random.Random(seed)
     selected, targets, revisions = [], {}, {}
@@ -207,6 +208,8 @@ def select_pages(index, count, seed, titles, *, digest=None, pending_modules=Non
             fields = line.rstrip(b'\n').split(b'\t')
             offset, length, page_id, revision, namespace = page_fields(fields, ordinal, dump_size)
             mark_page_id(seen_ids, page_id >> 10, page_id)
+            if extent_owners is not None:
+                extent_owners.add(page_id, revision, offset, length)
             decoded_title = fields[2].decode()  # page-index titles are literal UTF-8, not escaped TSV
             if pending_modules is not None and namespace == 828 and fields[8] == b'Scribunto' and fields[10] == b'1':
                 proof = match_indexed_module(pending_modules, page_id, revision, decoded_title)
@@ -231,7 +234,7 @@ def select_pages(index, count, seed, titles, *, digest=None, pending_modules=Non
     return selected, targets, revisions, population
 
 
-def dump_database(dump):
+def dump_identity(dump):
     """Read the first export siteinfo, not the pages or a filename-derived wiki."""
     with dump.open('rb') as f:
         events = ET.iterparse(f, events=('start', 'end'))
@@ -246,7 +249,7 @@ def dump_database(dump):
                     if len(names) == 1 and not len(names[0]):
                         value = names[0].text
                         if value and value == value.strip():
-                            return value
+                            return value, ns == '{' + EXPORT and root.get('version') == '0.11'
                     break
     raise ValueError('Missing or ambiguous database in dump siteinfo')
 
@@ -650,7 +653,8 @@ def run(args):
     paths = dict(index=args.root / 'page-index.tsv', dump=args.dump,
                  manifest=args.root / 'manifest.jsonl', executable=args.worker)
     before = {name: _stamp(path.stat()) for name, path in paths.items()}
-    database = dump_database(args.dump)
+    database, current_export = dump_identity(args.dump)
+    extent_owners = ExtentOwners() if current_export else None
     digest = hashlib.sha256()
     modules, manifest_digest = read_module_inventory(paths['manifest'])
     module_count = len(modules)
@@ -660,7 +664,10 @@ def run(args):
             raise ValueError('Input changed before module comparison: dump')
         random_pages, targets, revisions, population = select_pages(
             paths['index'], args.samples, args.seed, titles, digest=digest, pending_modules=modules,
-            dump_size=before['dump'][2], module_stream=module_stream)
+            dump_size=before['dump'][2], module_stream=module_stream, extent_owners=extent_owners)
+        if extent_owners is not None:
+            module_stream.seek(0)
+            export_extents(module_stream).match(extent_owners)
     ineligible = {}
     for title in titles:
         page = targets.get(title)
@@ -689,7 +696,8 @@ def run(args):
                               source=source_at(args.dump, page, expected_stamp=before['dump']), independent=False, expected_error=False))
     language = args.uselang if args.corpus_only else args.uselang or 'en'
     now = int(time.time())
-    provenance = dict(methodology_version=8, index_page_ids_checked="unique and nonzero across all namespaces",
+    provenance = dict(methodology_version=9,
+                      **({'raw_xml_extent_owners':extent_owners.receipt()} if extent_owners is not None else {}), index_page_ids_checked="unique and nonzero across all namespaces",
                       index_extents_checked='all raw rows against dump size', dump_database=database, started_at=utc(), endpoint=args.endpoint, seed=args.seed, population=population,
                       corpus_only=args.corpus_only, requested_titles=titles, api_language=language,
                       sampling='uniform reservoir: main namespace, wikitext, nonredirect, has source',
