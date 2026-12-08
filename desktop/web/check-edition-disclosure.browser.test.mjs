@@ -982,6 +982,54 @@ test('whole-edition layout inspects the reachable direct-case cells before expan
   }
 });
 
+test('the edition reviewer reads and focuses an unnamed action in the disclosure state that exposed it',async t=>{
+  const name='disclosure.wikblb.xz', edition='tlwiktionary';
+  const root=fileURLToPath(new URL('../../android/app/src/androidTest/assets/tl-society/',import.meta.url));
+  const {source,index}=await openPublicationIndex(root,name,{
+    size:2832,sha256:'e0939f8fe55bb31f92ffa4b5ad2b25d9d593e3d8e83983dfa166bcbf52d89918'
+  });
+  const member={...index,name,id:name},hit=exact(collections([member]),{title:'समाज',context:name});
+  const entry=await readEntry([member],hit,(_,r)=>source.read(r.offset,r.length));
+  const page=await readerPage(t);
+  await page.evaluate(async ({entry,edition})=>{
+    const {renderEntry}=await import('/renderer.js');
+    const {unnamedLinksForInspection}=await import('/check-edition-text.js');
+    const main=document.querySelector('main');
+    main.replaceChildren(renderEntry({...entry,source_edition:edition},()=>{}));
+    window.review=()=>unnamedLinksForInspection(main);
+  },{entry,edition});
+  assert.deepEqual(await page.evaluate(()=>[...window.review()]),[]);
+  // Test-only unnamed actions in a real mutually exclusive row pair. The
+  // shipped entry is unchanged; a visibility count alone can't exercise this.
+  await page.evaluate(()=>{
+    for(const [label,id] of [['directsingular','direct'],['nominativeप्रथमा','nominative']]) {
+      const cell=[...document.querySelectorAll('td,th')].find(c=>c.textContent.trim()===label);
+      if(!cell)throw Error('Missing original table cell: '+label);
+      const a=document.createElement('a');a.href='#'+id;a.textContent='\u00a0';
+      a.addEventListener('click',e=>{e.preventDefault();window.clicks.push(id)});cell.append(a);
+    }
+    window.clicks=[];
+  });
+  const states=()=>page.locator('.table-disclosure-header .table-disclosure > button').evaluateAll(bs=>bs.map(b=>b.ariaExpanded));
+  for(const early of [true,false]) {
+    const it=await page.evaluateHandle(()=>window.review()), seen=[];
+    try {
+      for(let index;(index=await it.evaluate(generator=>generator.next().value??null))!==null;) {
+        const link=page.locator('main a').nth(index),id=(await link.getAttribute('href')).slice(1);
+        assert.ok(await link.isVisible(),id);
+        assert.match(await link.ariaSnapshot(),/link/);
+        assert.equal(await page.getByRole('link',{name:'',exact:true}).and(link).count(),1);
+        await link.focus();assert.ok(await link.evaluate(a=>document.activeElement===a));
+        await page.keyboard.press('Enter');seen.push(id);
+        if(early)break;
+      }
+    } finally {await it.evaluate(generator=>{generator.return()});await it.dispose();}
+    assert.deepEqual(seen,early?['direct']:['direct','nominative']);
+    assert.deepEqual(await states(),['true','true']);
+  }
+  assert.deepEqual(await page.evaluate(()=>window.clicks),['direct','direct','nominative']);
+});
+
 test('expanded German and Swedish articles preserve signed layout and accessible image labels', async t => {
   const root = fileURLToPath(new URL('testdata/de-tiff/', import.meta.url));
   const page = await readerPage(t);

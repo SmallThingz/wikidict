@@ -260,7 +260,7 @@ if (saved) {
   }
   assert.equal(creditedNames.size, 0, 'Progress names an uncommitted edition');
 }
-const productBundle = await build({stdin: {contents: "export {linkNameCandidate} from './check-edition-link-name.js'; export {entryTextProblems,expandArticleForInspection,normalizeVisibleText} from './check-edition-text.js'; export {renderEntry} from './renderer.js'; export {mediaView,loadInlineImage,inlineImageActionURL} from './media.js';", resolveDir: web}, bundle: true, format: 'iife', globalName: 'Product', write: false});
+const productBundle = await build({stdin: {contents: "export {linkNameCandidate} from './check-edition-link-name.js'; export {entryTextProblems,expandArticleForInspection,normalizeVisibleText,unnamedLinksForInspection} from './check-edition-text.js'; export {renderEntry} from './renderer.js'; export {mediaView,loadInlineImage,inlineImageActionURL} from './media.js';", resolveDir: web}, bundle: true, format: 'iife', globalName: 'Product', write: false});
 const js = productBundle.outputFiles[0].text;
 const css = await readFile(path.join(web, 'style.css'), 'utf8');
 const font = await readFile(path.join(web, 'reader.ttf'));
@@ -519,18 +519,25 @@ try {
           if (j.unnamedLinks) {
             assert.equal(layout.problems.unnamedLinkCandidates,j.unnamedLinks);
             const links=page.locator('main a');
-            const indexes=await links.evaluateAll(nodes=>nodes.flatMap((a,i)=>{
-              return a.getClientRects().length && !Product.linkNameCandidate(a) ? [i] : [];
-            }));
-            assert.equal(indexes.length,j.unnamedLinks);
-            for (const index of indexes) {
-              const link=links.nth(index);
-              const details=await link.evaluate(a=>({href:a.getAttribute('href'),tooltip:a.title,outer:a.outerHTML.slice(0,2048),bounds:a.getBoundingClientRect().toJSON()}));
-              details.accessibility=await link.ariaSnapshot();
-              await link.focus(); details.receivesFocus=await link.evaluate(a=>document.activeElement===a);
-              if (details.href?.startsWith('#')) details.activation=await activateLink(page,link);
-              await reviewed.writeFile(JSON.stringify({edition:group.edition,member,...j,index,...details})+'\n');
+            const steps=await page.evaluateHandle(()=>Product.unnamedLinksForInspection(document.querySelector('main')));
+            let count=0;
+            try {
+              for (let index;(index=await steps.evaluate(it=>it.next().value??null))!==null;) {
+                const link=links.nth(index);
+                const details=await link.evaluate(a=>{
+                  if (!a.getClientRects().length || Product.linkNameCandidate(a)) throw Error('Reviewed link changed');
+                  return {href:a.getAttribute('href'),tooltip:a.title,outer:a.outerHTML.slice(0,2048),bounds:a.getBoundingClientRect().toJSON()};
+                });
+                details.accessibility=await link.ariaSnapshot();
+                await link.focus(); details.receivesFocus=await link.evaluate(a=>document.activeElement===a);
+                if (details.href?.startsWith('#')) details.activation=await activateLink(page,link);
+                await reviewed.writeFile(JSON.stringify({edition:group.edition,member,...j,index,...details})+'\n');
+                ++count;
+              }
+            } finally {
+              try {await steps.evaluate(it=>{it.return()});} finally {await steps.dispose();}
             }
+            assert.equal(count,j.unnamedLinks);
             continue;
           }
           assert.equal(layout.problems.outsideViewportCandidates,j.expected);
