@@ -1627,6 +1627,21 @@ test('whole-page and namespace claims agree with the independent Manx index even
   for (const proof of [{...available,matched_source_availability_rows:601},{...available,matched_source_availability_rows:true},
     {source_availability:{},matched_source_availability_rows:0},{...ids,matched_source_availability_rows:0}])
     await assert.rejects(compareXml(rows,proof,producer),/source availability not matched to individual producer pages/);
+  // Sizes are measured on a subset of stored, revision-matched XML rows.
+  // A legacy receipt has neither this comparison nor an implied zero.
+  const sizes={...available,matched_revision_id_rows:1200,matched_revision_size_rows:580};
+  const sizedIndex={...producer,revision_size_proof_rows:1434};
+  const sized=await compareXml(rows,sizes,sizedIndex);
+  assert.equal(sized.nativeXmlMatchedRevisionSizeRows,580);
+  assert.equal(sized.nativeProducerRevisionSizeProofRows,1434);
+  assert.equal(result.nativeXmlMatchedRevisionSizeRows,undefined);
+  for(const changed of [{...sizes,matched_revision_size_rows:601},{...sizes,matched_revision_id_rows:579},
+                        {...ids,matched_revision_size_rows:0},{...sizes,matched_revision_size_rows:true}])
+    await assert.rejects(compareXml(rows,changed,sizedIndex),/revision size comparison/);
+  for(const n of [579,null,1561])
+    await assert.rejects(compareXml(rows,sizes,{...producer,revision_size_proof_rows:n}),/revision size (comparison|proof count)/);
+  await assert.rejects(compareXml(rows,sizes,producer),/revision size comparison/);
+  assert.equal((await compareXml(rows,sizes,sizedIndex,sha('different generation'))).nativeXmlMatchedRevisionSizeRows,undefined);
   const edges = {...ids,redirect_rows:redirectRows,matched_redirect_edges:142};
   assert.equal((await compareXml(rows,edges,producer)).nativeXmlIndexedRedirectEdges,142);
   assert.equal(result.nativeXmlIndexedRedirectEdges,undefined);

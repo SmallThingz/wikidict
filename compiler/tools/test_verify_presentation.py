@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 import tempfile
 import unittest
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, contextmanager
 from unittest import mock
 
 import verify_presentation as audit
@@ -220,7 +220,8 @@ class PublicationPageCoverageTests(unittest.TestCase):
             self.assertEqual(ids.matched_revisions,count)
             self.assertEqual(ids.finish(),pin)
 
-    def test_paired_revision_ids_cannot_be_exchanged_between_italian_pages(self):
+    @contextmanager
+    def italian_source_pair(self):
         from page_index_audit import PageIdMembership, producer_census
         from source_definition_audit import SourceDefinitions
         import xml.etree.ElementTree as ET
@@ -237,11 +238,21 @@ class PublicationPageCoverageTests(unittest.TestCase):
             root=Path(temp); (root/'languages.tsv').write_text('heading\n')
             index=root/'index.tsv'
             # Nonmonotone IDs in the same band; XML order needn't match the index.
-            rows=b'# dict-page-index-v3\tmultistream-zstd\n'+b''.join(
-                (data/p['title']/'index-row.tsv').read_bytes().rstrip(b'\n')+b'\n' for p in reversed(pages))
-            index.write_bytes(rows)
-            coverage=dict(pages_seen=2,page_index_identity=dict(size=len(rows)),page_index_sha256=hashlib.sha256(rows).hexdigest())
-            def read(ids,*,current=True):
+            originals=[(data/p['title']/'index-row.tsv').read_bytes() for p in pages]
+            self.assertEqual([hashlib.sha256(r).hexdigest() for r in originals],[
+                '585ca6daf9011dc773aadbdbf6233b45e37ce1bdf6e052e7e15e0f4302356d40',
+                'fb915d703624be5201a9a58b945b36994b05fa3b82280792ebd64ed8254f49a3'])
+            def read(ids,*,current=True,counts=None,edit=None,checkpoint=None):
+                rows=[]
+                for i,r in enumerate(originals):
+                    cells=r.rstrip(b'\n').split(b'\t')
+                    if counts:
+                        if counts[i] is None: del cells[-2:]
+                        else: cells[-1]=str(counts[i]).encode()
+                    rows.append(b'\t'.join(cells)+b'\n')
+                raw_index=b'# dict-page-index-v3\tmultistream-zstd\n'+b''.join(reversed(rows))
+                index.write_bytes(raw_index)
+                coverage=dict(pages_seen=2,page_index_identity=dict(size=len(raw_index)),page_index_sha256=hashlib.sha256(raw_index).hexdigest())
                 xml=ET.Element('mediawiki',{'xmlns':'http://www.mediawiki.org/xml/export-0.11/','version':'0.11'} if current else {})
                 ET.SubElement(ET.SubElement(xml,'siteinfo'),'dbname').text=wiki
                 for p,identity in zip(pages,ids,strict=True):
@@ -256,14 +267,19 @@ class PublicationPageCoverageTests(unittest.TestCase):
                     ET.SubElement(rev,'model').text='wikitext'
                     ET.SubElement(rev,'format').text='text/x-wiki'
                     ET.SubElement(rev,'text',{'bytes':str(len(body)),'xml:space':'preserve'}).text=body.decode()
+                    if edit and p is pages[0]: edit(rev)
                 dump=root/f'{wiki}-{date}-pages-meta-current.xml.bz2'
                 raw=bz2.compress(ET.tostring(xml,encoding='utf-8'));dump.write_bytes(raw)
                 (root/'complete.json').write_text(json.dumps(dict(edition=wiki,date=date,
                     build_inputs={'files':[[wiki,date,dump.name,len(raw),hashlib.sha1(raw).hexdigest()]]})))
                 selected=PageIdMembership()
                 producer_census(index,coverage,page_ids=selected)
-                return SourceDefinitions('',root,[dump],producer_page_ids=selected)
+                return SourceDefinitions('',root,[dump],producer_page_ids=selected,checkpoint=checkpoint)
             first,second = [f"<id>{p['revision_id']}</id>" for p in pages]
+            yield read,(first,second)
+
+    def test_paired_revision_ids_cannot_be_exchanged_between_italian_pages(self):
+        with self.italian_source_pair() as (read,(first,second)):
             with self.assertRaisesRegex(ValueError,'revision ID differs.*13385'),closing(read([second,first])):
                 pass
             for invalid in ['',first+first,'<id xmlns="urn:other">4013082</id>','<id><value>4013082</value></id>',
@@ -275,6 +291,54 @@ class PublicationPageCoverageTests(unittest.TestCase):
                     self.assertEqual(result.xml_indexed_revision_rows,count)
             with self.assertRaisesRegex(ValueError,'revision ID differs.*13425'),closing(read([None,first],current=False)):
                 pass
+
+    def test_escaped_italian_size_claim_belongs_to_a_single_stored_xml_revision(self):
+        import xml.etree.ElementTree as ET
+        with self.italian_source_pair() as (read,ids):
+            # Same combined decoded size; both claims still fit the raw XML
+            # extents. All names, IDs and original UTF-8 texts are untouched.
+            with self.assertRaisesRegex(ValueError,'producer revision size.*13385'), closing(read(ids,counts=(1917,3047))):
+                pass
+            for mutate in (lambda rev: rev.find('text').attrib.pop('bytes'),
+                           lambda rev: ET.SubElement(rev,'content'),
+                           lambda rev: rev.find('model').__setattr__('text','javascript')):
+                with self.assertRaisesRegex(ValueError,'producer revision size.*13385'), closing(read(ids,edit=mutate)):
+                    pass
+            for options,matched in [({},2),({'counts':(None,3048)},1),({'current':False},0)]:
+                with closing(read(ids,**options)) as review:
+                    self.assertEqual(review.xml_indexed_size_rows,matched)
+
+    def test_paired_size_proof_resume_rejects_impossible_coverage(self):
+        from source_definition_audit import SourceDefinitions
+        with self.italian_source_pair() as (read,ids), tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            checkpoint=audit.AuditCheckpoint(stack,Path(td)/'audit.db',{'test':'size-proof'})
+            checkpoint.guard=lambda:None
+            def resume():
+                return read(ids,counts=(1916,None),checkpoint=checkpoint)
+            with closing(resume()) as initial:
+                self.assertEqual(initial.xml_indexed_size_rows,1)
+            with mock.patch.object(SourceDefinitions,'_read_pages',side_effect=AssertionError('replayed dump')):
+                with closing(resume()) as cached:
+                    self.assertEqual(cached.xml_indexed_size_rows,1)
+                for bad in (2,True,None,-1):
+                    checkpoint.put('xml_indexed_size_rows',bad)
+                    with self.assertRaisesRegex(ValueError,'checkpoint XML revision size comparison'):
+                        resume()
+
+    def test_packed_size_claims_keep_sparse_zeros_and_full_width_sizes_distinct(self):
+        from page_index_audit import PageIdMembership
+        join=PageIdMembership()
+        # Promote a band after a small value, then insert a zero before it.
+        rows=[(23,19),(24,None),(26,(1<<64)-1),(21,0),(1049,None)]
+        for pid,size in rows:
+            join.add(pid,10,b'Name',revision=pid,revision_size=size)
+        for pid,size in reversed(rows):
+            if size is not None:
+                with self.assertRaisesRegex(ValueError,'revision size'):
+                    join.take(pid,10,b'Name',revision=pid,verify_size=True,revision_size=None)
+            join.take(pid,10,b'Name',revision=pid,verify_size=True,revision_size=size)
+        self.assertEqual((join.matched_sizes,join.matched_revisions,join.size_proof_rows),(3,5,3))
+        self.assertFalse(join.bands)
 
     def test_paired_page_ids_are_unique_wiki_wide_and_checkpointed_only_after_exact_match(self):
         from page_index_audit import PageIdMembership, producer_census
@@ -519,8 +583,12 @@ class PublicationPageCoverageTests(unittest.TestCase):
             index.write_bytes(observed)
             counts = dict(input_rows=1,compile_only_rows=1,source_unavailable_rows=0,dispatched_rows=0,
                           expanded_pages=0,fallback_pages=0,duplicate_rows=0,alias_pages=0)
-            def check(problem=None, *, index_digest=True, ns=10, xml_ns=10, target='', identity='<id>2</id>', revision=7, body=observed):
-                xml.write_bytes(bz2.compress(f'<mediawiki><page><title>Template:A</title><ns>{xml_ns}</ns>{identity}{target}<revision><id>{revision}</id><text>body</text></revision></page></mediawiki>'.encode()))
+            def check(problem=None, *, index_digest=True, ns=10, xml_ns=10, target='', identity='<id>2</id>', revision=7, body=observed, full=False):
+                start=(f'<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11"><siteinfo><dbname>{wiki}</dbname></siteinfo>'
+                       if full else '<mediawiki>')
+                source=('<model>wikitext</model><format>text/x-wiki</format><text bytes="3" xml:space="preserve">a&amp;b</text>'
+                        if full else '<text>body</text>')
+                xml.write_bytes(bz2.compress((start+f'<page><title>Template:A</title><ns>{xml_ns}</ns>{identity}{target}<revision><id>{revision}</id>{source}</revision></page></mediawiki>').encode()))
                 page = dict(version=1,start_page=0,requested_limit=None,index_byte_offset=0,pages_seen=1,
                     expected_input_pages=1,page_index_identity=dict(size=len(body),device_major=0,device_minor=1,inode=1,mtime_ns=1))
                 if index_digest:
@@ -551,9 +619,10 @@ class PublicationPageCoverageTests(unittest.TestCase):
                         self.assertEqual(result['source_xml_page_coverage']['matched_redirect_edges'],int(bool(target)))
                         self.assertEqual(result['source_xml_page_coverage']['ordinary_title_fingerprint_rows'],int(not target))
                         self.assertEqual(result['source_xml_page_coverage']['matched_revision_id_rows'],1)
-                        self.assertEqual(result['source_xml_page_coverage']['matched_source_availability_rows'],0)
+                        self.assertEqual(result['source_xml_page_coverage']['matched_source_availability_rows'],int(full))
+                        self.assertEqual(result['source_xml_page_coverage']['matched_revision_size_rows'],int(full))
                         self.assertEqual(result['producer_page_index'],dict(page_index_sha256=page['page_index_sha256'],
-                            input_pages=1,namespaces_checked=True,namespace_rows={'10':1},rows_without_source={},
+                            input_pages=1,revision_size_proof_rows=int(full),namespaces_checked=True,namespace_rows={'10':1},rows_without_source={},
                             redirect_rows_without_source={},redirect_rows=({'10':1} if target else {})))
             check()
             check('no sealed producer',index_digest=False)
@@ -578,6 +647,11 @@ class PublicationPageCoverageTests(unittest.TestCase):
             check('XML redirect differs',body=with_edge,target='<redirect title="C"/>')
             check('XML redirect differs',body=with_edge)
             check('misowned XML page redirect',body=with_edge,target='<redirect xmlns="other" title="B"/>')
+            proof=observed.replace(b'0\t4\tTemplate:A',b'0\t7\tTemplate:A').removesuffix(b'0\n')+b'1\tmw-export-0.11-single-main-wikitext-v1\t'
+            for size in (3,4):
+                claimed=proof+str(size).encode()+b'\n'
+                index.write_bytes(claimed)
+                check(None if size==3 else 'producer revision size at page ID 2',body=claimed,full=True)
             for raw,problem in [(b'1'+template,b'Invalid index'), (b'not-an-id\t'+template,b'Invalid unsigned'),
                     (b'0\t'+template+b'\tbad proof\t4',b'Invalid revision size proof')]:
                 bad = observed.splitlines(keepends=True)[0]+raw+b'\n'
@@ -3363,7 +3437,7 @@ class ResumeAuditTests(unittest.TestCase):
                 checkpoint.mapping('destinations')[('language', 'English', 'last')] = b'current'
                 checkpoint.db.commit()
             child = """import os, sys
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from audit_checkpoint import AuditCheckpoint
 with ExitStack() as resources:

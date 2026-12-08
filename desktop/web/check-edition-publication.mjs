@@ -604,6 +604,13 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     checkCensusRows(rows, census.input_pages, 'producer index');
     for (const counts of [census.redirect_rows, census.rows_without_source])
       assert.ok(validRowSubset(counts, rows), 'Invalid producer index subset counts');
+    if (Object.hasOwn(census,'revision_size_proof_rows')) {
+      const n = census.revision_size_proof_rows;
+      const unavailable = Object.values(census.rows_without_source).reduce((a,b)=>a+b,0);
+      assert.ok(Number.isSafeInteger(n) && n >= 0 && n <= census.input_pages - unavailable,
+        'Invalid producer revision size proof count');
+      scan.nativeProducerRevisionSizeProofRows = n;
+    }
     const overlap = census.redirect_rows_without_source;
     if (overlap !== undefined) {
       // Sparse intersection: missing keys are measured zeros only when this
@@ -699,6 +706,14 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
         }
         scan.nativeXmlSourceAvailability = counts;
       }
+    }
+    if (Object.hasOwn(census,'matched_revision_size_rows')) {
+      const n = census.matched_revision_size_rows;
+      assert.ok(Object.hasOwn(census,'source_availability') && Number.isSafeInteger(n) && n >= 0 &&
+        n <= scan.nativeProducerRevisionSizeProofRows && n <= scan.nativeXmlIndexedRevisionRows &&
+        n <= Object.values(census.source_availability).reduce((sum,[stored])=>sum+stored,0),
+        'Invalid native XML revision size comparison');
+      scan.nativeXmlMatchedRevisionSizeRows = n;
     }
     if (Object.hasOwn(census,'matched_revision_sha1_rows')) {
       // This is a native measurement of single stored XML main texts, not
