@@ -13,11 +13,10 @@ import {build} from 'esbuild';
 import {decode, decodeAlias} from './blob.js';
 import {inspectBatch,inspectScroll} from './check-edition-batch.js';
 import {reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage} from './check-edition-record-owners.mjs';
-import {recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDefinitionRuns, recordRedirectEdge, recordXmlMainTarget, editionCoverage} from './check-edition-publication.mjs';
+import {recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDefinitionRuns, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(web, '../..');
-const widths = [1000, 640];
 if (process.argv.slice(2).join(' ') === '--help') {
   console.log('node desktop/web/check-edition-layout.mjs INVENTORY.tsv NEW_OUTPUT_DIR EDITION... [--resume] [--compare-transport] [--verify-viewport-parity] [--pause-after-members N] [--checkpoint-rows N] [--pause-after-rows N] [--scroll-review CASES.json] [--figure-witness FILE.json]');
   console.log('Atomic checkpoints retain each completed member and at most 2048 processed rows within a member. --resume requires the same inputs and renderer. --checkpoint-rows N (1..2048) selects a smaller interval; --pause-after-rows N stops at the next checkpoint. Pause options exit 75.');
@@ -247,6 +246,7 @@ if (saved) {
   for (const row of credited) {
     const [edition, status, relative, sha] = selections.get(row.edition);
     assert.equal(row.completeHash, sha, 'Committed edition generation differs');
+    assert.ok(validViewportCounts(row,true), 'Committed viewport counts or widths differ');
     const root = path.resolve(repo, relative);
     const members = publicationMembers(await readPublicationManifest(root), edition, status, sha);
     const partial = row === saved.stat;
