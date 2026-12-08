@@ -747,6 +747,12 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     assert.ok(validDigest(report.language_catalog_sha256),'Invalid native language catalog fingerprint');
     scan.nativeLanguageCatalogSha256 = report.language_catalog_sha256;
   }
+  if (Object.hasOwn(report,'direct_definition_runs')) {
+    const proof = report.direct_definition_runs;
+    assert.ok(proof && Number.isSafeInteger(proof.count) && proof.count >= 0 && (report.records > 0 || proof.count === 0) && validDigest(proof.sha256),
+      'Invalid native definition run comparison');
+    scan.nativeDefinitionRuns = {count:proof.count,sha256:proof.sha256};
+  }
   if (Object.hasOwn(report,'section_destinations_sha256')) {
     assert.ok(validDigest(report.section_destinations_sha256),'Invalid native section destination fingerprint');
     scan.nativeSectionDestinationsSha256 = report.section_destinations_sha256;
@@ -770,7 +776,7 @@ const extendKeys = (previous,title) => createHash('sha256').update(previous).upd
 
 // Mirror the native auditor's two ordered sequences per Reader view. A
 // checkpoint stores only finished member digests, never the list of titles.
-export function recordIndexSearchKeys(inventory, index, includeSections = false) {
+export function recordIndexSearchKeys(inventory, index, includeSections = false, includeDefinitions = false) {
   const {kind,language} = index.metadata;
   if (kind === 'alias') {
     const groups = new Map();
@@ -781,7 +787,8 @@ export function recordIndexSearchKeys(inventory, index, includeSections = false)
     let hash = emptyKeys;
     for (const row of index.rows) hash = extendKeys(hash,row.title);
     const view = [kind,language ?? '',hash.toString('hex')];
-    if (includeSections) view.push(emptyKeys.toString('hex'));
+    if (includeSections || includeDefinitions) view.push(includeSections ? emptyKeys.toString('hex') : null);
+    if (includeDefinitions) view.push({sha256:emptyKeys.toString('hex'),count:0});
     inventory.ordinary.push(view);
   }
 }
@@ -796,6 +803,21 @@ export function extendSectionDestinations(previous, entry) {
   }
   if (!rows.length) return previous;
   return createHash('sha256').update(previous,'hex').update(JSON.stringify([entry.title,rows])).digest('hex');
+}
+
+// Equivalent to the Reader's extend_definition_runs. Hash the exact UTF-8
+// text, not a rendered/normalized label. Explicit fragments stay distinct
+// from legacy targets. Do not include alias copies or hash per viewport.
+export function extendDefinitionRuns(state, entry) {
+  let {sha256,count} = state;
+  for (const [ordinal,section] of entry.sections.entries()) for (const b of section.blocks) {
+    if (b.kind !== 'definition') continue;
+    const runs = b.spans.map(s=>[s.kind,s.text ?? '',s.trail ?? '',s.target ?? '',s.target_fragment ?? null]);
+    const frame = [entry.title,ordinal,section.title ?? '',b.list_path ?? b.path ?? '',b.number ?? '',runs];
+    sha256 = createHash('sha256').update(sha256,'hex').update(JSON.stringify(frame)).digest('hex');
+    ++count;
+  }
+  return {sha256,count};
 }
 
 // Source, target and fragment are validated, NUL-free DAL1 strings. Store
@@ -824,8 +846,8 @@ export function recordXmlMainTarget(stat, alias) {
 }
 
 function compareReaderViews(inventory, scan, edges, decoded) {
-  const result = {nativeSearchKeyComparison:'unreported', nativeRedirectEdgeComparison:'unreported', nativeSectionDestinationComparison:'unreported'};
-  if (!scan.nativeSearchKeysSha256 && !scan.nativeRedirectEdgesSha256 && !scan.nativeSectionDestinationsSha256) return result;
+  const result = {nativeSearchKeyComparison:'unreported', nativeRedirectEdgeComparison:'unreported', nativeSectionDestinationComparison:'unreported',nativeDefinitionRunComparison:'unreported'};
+  if (!scan.nativeSearchKeysSha256 && !scan.nativeRedirectEdgesSha256 && !scan.nativeSectionDestinationsSha256 && !scan.nativeDefinitionRuns) return result;
   const views = [...inventory.ordinary], kinds = new Set(views.map(([kind])=>kind));
   for (const kind of Object.keys(inventory.redirects)) {
     if (kinds.has(kind)) continue;
@@ -833,12 +855,13 @@ function compareReaderViews(inventory, scan, edges, decoded) {
       if (scan.nativeSearchKeysSha256) result.nativeSearchKeyComparison = 'unselectable-redirect-kind';
       if (scan.nativeRedirectEdgesSha256) result.nativeRedirectEdgeComparison = 'unselectable-redirect-kind';
       if (scan.nativeSectionDestinationsSha256) result.nativeSectionDestinationComparison = 'unselectable-redirect-kind';
+      if (scan.nativeDefinitionRuns) result.nativeDefinitionRunComparison = 'unselectable-redirect-kind';
       return {...result,nativeUnselectableKind:kind};
     }
-    views.push([kind,'',emptyKeys.toString('hex'),emptyKeys.toString('hex')]);
+    views.push([kind,'',emptyKeys.toString('hex'),emptyKeys.toString('hex'),{sha256:emptyKeys.toString('hex'),count:0}]);
   }
-  const descriptors = views.map(([kind,heading,ordinary,sections]) => ({
-    kind, ordinary, sections, owner:Buffer.from(kind + '\0' + heading + '\0')
+  const descriptors = views.map(([kind,heading,ordinary,sections,definitions]) => ({
+    kind, ordinary, sections, definitions, owner:Buffer.from(kind + '\0' + heading + '\0')
   })).sort((a,b)=>Buffer.compare(a.owner,b.owner));
   if (scan.nativeSearchKeysSha256) {
     const keys = createHash('sha256');
@@ -847,6 +870,24 @@ function compareReaderViews(inventory, scan, edges, decoded) {
     }
     result.webSearchKeysSha256 = keys.digest('hex');
     result.nativeSearchKeyComparison = result.webSearchKeysSha256 === scan.nativeSearchKeysSha256 ? 'matched' : 'different';
+  }
+  if (scan.nativeDefinitionRuns) {
+    const proof = scan.nativeDefinitionRuns;
+    if (!decoded || descriptors.some(v=>!validDigest(v.definitions?.sha256) ||
+        !Number.isSafeInteger(v.definitions.count) || v.definitions.count < 0))
+      result.nativeDefinitionRunComparison = 'incomplete-web-decode';
+    else {
+      const hash = createHash('sha256');
+      let count = 0;
+      for (const {owner,definitions} of descriptors) {
+        hash.update(owner).update(definitions.sha256,'hex');
+        count += definitions.count;
+      }
+      const sha256 = hash.digest('hex');
+      result.webDefinitionRuns = {count,sha256};
+      result.nativeDefinitionRunComparison = count !== proof.count || sha256 !== proof.sha256 ? 'different' :
+        count ? 'matched' : 'no-direct-definitions';
+    }
   }
   if (scan.nativeSectionDestinationsSha256) {
     if (!decoded || descriptors.some(view=>!validDigest(view.sections))) result.nativeSectionDestinationComparison = 'incomplete-web-decode';
@@ -988,6 +1029,7 @@ export function editionCoverage(stat, scan, members, mainSources) {
           coverage.nativeUnselectableMember = name;
           if (scan.nativeSearchKeysSha256) coverage.nativeSearchKeyComparison = 'unselectable-native-member';
           if (scan.nativeRedirectEdgesSha256) coverage.nativeRedirectEdgeComparison = 'unselectable-native-member';
+          if (scan.nativeDefinitionRuns) coverage.nativeDefinitionRunComparison = 'unselectable-native-member';
           if (scan.nativeSectionDestinationsSha256) coverage.nativeSectionDestinationComparison = 'unselectable-native-member';
           break;
         }
@@ -1021,6 +1063,10 @@ export function editionCoverage(stat, scan, members, mainSources) {
       coverage.nativeLanguageCatalogIssue = coverage.nativeLanguageCatalogComparison;
       coverage.readerReviewPending = true;
     }
+  }
+  if (scan.nativeDefinitionRuns && !['matched','no-direct-definitions'].includes(coverage.nativeDefinitionRunComparison)) {
+    coverage.nativeDefinitionRunComparison ??= coverage.nativeComparison;
+    coverage.readerReviewPending = true;
   }
   // A current paired intake needs a native scan bound to these same sources.
   // Absence is incomplete evidence, not a failed native test or a lost Web view.

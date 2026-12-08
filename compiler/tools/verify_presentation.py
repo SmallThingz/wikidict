@@ -394,6 +394,28 @@ def extend_section_destinations(previous, entry):
     return hashlib.sha256(previous + literal.encode()).digest()
 
 
+def extend_definition_runs(previous, entry):
+    """Fingerprint the direct run fields in ordinary definitions, in source order.
+    Not an oracle for nested ruby/media, styling, actual paint, or the source XML.
+    Per-definition framing keeps working storage independent of edition size.
+    """
+    count = 0
+    for ordinal, section in enumerate(entry.get('sections', [])):
+        for block in section.get('blocks', []):
+            if block.get('kind') != 'definition':
+                continue
+            runs = [[span['kind'], span.get('text', ''), span.get('trail', ''), span.get('target', ''),
+                     span.get('target_fragment')] for span in block.get('spans', [])]
+            frame = [entry['title'], ordinal, section.get('title', ''), block.get('list_path', ''),
+                     block.get('number', ''), runs]
+            encoded = json.dumps(frame, ensure_ascii=False, separators=(',', ':')).encode()
+            digest = hashlib.sha256(previous)
+            digest.update(encoded)
+            previous = digest.digest()
+            count += 1
+    return previous, count
+
+
 def view_fingerprint(views, *fields):
     # Kind and heading are NUL-terminated UTF-8; each digest is exactly 32 bytes.
     digest = hashlib.sha256()
@@ -480,6 +502,7 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                              inventory='native language accounting and emitted fixed-kind files',
                              aliases='selected CLI export view, including one-hop follows; not raw DAL1 coverage',
                              section_destinations='Ordered explicit section IDs (primary, fallback, heading content) at ordinary keys; not block/inline IDs or proof against source markup.',
+                             direct_definition_runs='Ordinary direct section definitions: section owner, list path/number and ordered run kind, text, trail, target and explicit fragment. Not nested content, style or a source comparison.',
                              protected_literal_provenance=False,
                              empty_language_records='Distinct language records with no decoded body, organization, display title, references or media. One example per view.',
                              annotations='decoded plain attribute text; separate literal evidence, never markup execution or lexical body',
@@ -532,10 +555,13 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
             redirect_keys = bytes.fromhex(summary['redirect_keys_sha256'])
             redirect_edges = bytes.fromhex(summary['redirect_edges_sha256'])
             section_destinations = bytes.fromhex(summary['section_destinations_sha256'])
+            definition_runs = bytes.fromhex(summary['definition_runs_sha256'])
+            definition_count = summary['direct_definitions']
         else:
             summary = dict(view, matches=0, unique_records=0, duplicate_destinations=0, empty_language_records=0)
             result['views'].append(summary)
-            ordinary_keys = redirect_keys = redirect_edges = section_destinations = bytes(32)
+            ordinary_keys = redirect_keys = redirect_edges = section_destinations = definition_runs = bytes(32)
+            definition_count = 0
         if index == xml_view:
             xml_chain = bytes.fromhex(summary.get('xml_main_targets_sha256', '00'*32))
         # Args requires a nonempty language; this reserved selector is only a
@@ -657,6 +683,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                             'unjoined export destination')
                     ordinary_keys = hashlib.sha256(ordinary_keys + title.encode()).digest()
                     section_destinations = extend_section_destinations(section_destinations, entry)
+                    definition_runs, added = extend_definition_runs(definition_runs, entry)
+                    definition_count += added
                     if (expected_records and title in expected_records or
                             sole_owners and actual_kind == 'language' and title in sole_owners):
                         summary.setdefault('reviewed_record_codes', {})[title] = entry.get('language_code')
@@ -796,6 +824,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                 summary['redirect_keys_sha256'] = redirect_keys.hex()
                 summary['redirect_edges_sha256'] = redirect_edges.hex()
                 summary['section_destinations_sha256'] = section_destinations.hex()
+                summary['definition_runs_sha256'] = definition_runs.hex()
+                summary['direct_definitions'] = definition_count
                 if index == xml_view:
                     summary['xml_main_targets_sha256'] = xml_chain.hex()
             if checkpoint is not None:
@@ -825,6 +855,8 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
     result['search_keys_sha256'] = view_fingerprint(result['views'], 'ordinary_keys_sha256', 'redirect_keys_sha256')
     result['redirect_edges_sha256'] = view_fingerprint(result['views'], 'redirect_edges_sha256')
     result['section_destinations_sha256'] = view_fingerprint(result['views'], 'section_destinations_sha256')
+    result['direct_definition_runs'] = dict(count=sum(v['direct_definitions'] for v in result['views']),
+                                            sha256=view_fingerprint(result['views'], 'definition_runs_sha256'))
     result['scan_complete'] = True
     # The catalog counts physical language records. Search additionally exposes
     # the shared main redirects in each heading, including unresolved redirects.
@@ -1832,7 +1864,7 @@ def run_audit(args, report_files):
             cleanup_failed = True
     if args.summary_json:
         summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'error', 'records', 'empty_language_records',
-                                          'search_keys_sha256', 'redirect_edges_sha256', 'section_destinations_sha256', 'language_catalog_sha256', 'shared_redirect_edge_variants',
+                                          'search_keys_sha256', 'redirect_edges_sha256', 'section_destinations_sha256', 'direct_definition_runs', 'language_catalog_sha256', 'shared_redirect_edge_variants',
                                           'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',
                                           'fixed_source_count_mismatches', 'language_record_count_mismatches', 'language_destination_mismatches',
                                           'publication_manifest_sha256',

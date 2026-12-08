@@ -2828,6 +2828,39 @@ class RedirectAuditTests(unittest.TestCase):
 
 
 class ResumeAuditTests(unittest.TestCase):
+    def test_definition_body_comparison_credits_only_direct_records_across_resume(self):
+        raw = (Path(__file__).resolve().parents[2]/'desktop/web/testdata/ruby/native-response01.json').read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),'50ca74c6a3662bd94d8fd136b7fb1ce6943156c545e4d1ca6948fa50a85d6605')
+        entry, = json.loads(raw)['entries']
+        title, owner = entry['title'], entry['language']
+        with Fixture() as f:
+            f.language(owner,[entry,f.entry(title+'2','word',language=owner)],{'A':dict(entry,redirect=dict(
+                source_title='A',target_title=title,fragment='',followed=True))})
+            f.page_size=1
+            offsets=[]
+            def query(cmd,*args):
+                if cmd=='search':
+                    offsets.append(int(args[args.index('--offset')+1]))
+                    if offsets == [0,1,2]: raise RuntimeError('after the direct record')
+                return f.query(cmd,*args)
+            for first in (True,False):
+                with ExitStack() as stack:
+                    cp=audit.AuditCheckpoint(stack,f.root/'body.db',{'test':'definition-bodies'})
+                    if first:
+                        with self.assertRaisesRegex(RuntimeError,'after the direct record'):
+                            audit.scan(f.root,query,checkpoint=cp,checkpoint_guard=lambda:None)
+                    else: result=audit.scan(f.root,query,checkpoint=cp,checkpoint_guard=lambda:None)
+            self.assertEqual(offsets,[0,1,2,2])
+            self.assertEqual(result.get('direct_definition_runs'),dict(count=3,
+                sha256='68cf85ed7ef06aa2b73547ece0e3b4a53ba794ce51cf85ad221926ae72135bd6'))
+            sense=next(b for s in entry['sections'] for b in s['blocks'] if b['kind']=='definition')
+            sense['spans'][0]['target']+='x'
+            changed=audit.scan(f.root,f.query)
+            self.assertEqual(result['search_keys_sha256'],changed['search_keys_sha256'])
+            self.assertEqual(result['section_destinations_sha256'],changed['section_destinations_sha256'])
+            self.assertEqual(changed['direct_definition_runs']['count'],3)
+            self.assertNotEqual(result['direct_definition_runs']['sha256'],changed['direct_definition_runs']['sha256'])
+
     def test_ordinary_section_destinations_from_native_export_survive_resume(self):
         # A retained Reader export, not a regenerated edition. Drive the real
         # auditor via a paged CLI double; credit only the ordinary lookup, even
