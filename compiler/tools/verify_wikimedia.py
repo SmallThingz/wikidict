@@ -28,7 +28,7 @@ import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 
-from page_index_audit import page_fields
+from page_index_audit import mark_page_id, page_fields
 
 DEFAULT_TITLES = ['cat', 'water', 'run', 'école', 'كتاب', '日本', '兇', 'აღმოაჩენს']
 # name, source, independent of live templates/modules, intentional error
@@ -127,6 +127,7 @@ def select_pages(index, count, seed, titles, *, digest=None, pending_modules=Non
     rng = random.Random(seed)
     selected, targets, revisions = [], {}, {}
     wanted = set(titles)
+    seen_ids = {}  # sparse 1024-ID bands, released before comparison starts
     population = ordinal = 0
     with index.open('rb') as f:
         next_index_offset = 0
@@ -144,6 +145,7 @@ def select_pages(index, count, seed, titles, *, digest=None, pending_modules=Non
                 continue
             fields = line.rstrip(b'\n').split(b'\t')
             offset, length, page_id, revision, namespace = page_fields(fields, ordinal, dump_size)
+            mark_page_id(seen_ids, page_id >> 10, page_id)
             decoded_title = fields[2].decode()  # page-index titles are literal UTF-8, not escaped TSV
             if pending_modules is not None and namespace == 828 and fields[8] == b'Scribunto' and fields[10] == b'1':
                 match_indexed_module(pending_modules, page_id, revision, decoded_title)
@@ -620,7 +622,8 @@ def run(args):
                               source=source_at(args.dump, page, expected_stamp=before['dump']), independent=False, expected_error=False))
     language = args.uselang if args.corpus_only else args.uselang or 'en'
     now = int(time.time())
-    provenance = dict(methodology_version=6, index_extents_checked='all raw rows against dump size', dump_database=database, started_at=utc(), endpoint=args.endpoint, seed=args.seed, population=population,
+    provenance = dict(methodology_version=7, index_page_ids_checked="unique and nonzero across all namespaces",
+                      index_extents_checked='all raw rows against dump size', dump_database=database, started_at=utc(), endpoint=args.endpoint, seed=args.seed, population=population,
                       corpus_only=args.corpus_only, requested_titles=titles, api_language=language,
                       sampling='uniform reservoir: main namespace, wikitext, nonredirect, has source',
                       samples_requested=args.samples, samples_selected=len(random_pages), cases=len(cases),

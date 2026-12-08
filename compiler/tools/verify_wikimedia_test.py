@@ -707,6 +707,36 @@ class VerifyWikimediaTest(unittest.TestCase):
             f.seek(selected['kutuk']['index_offset'])
             self.assertEqual(f.readline().split(b'\t')[2], b'kutuk')
 
+    def test_differential_sample_checks_source_ids_outside_its_population(self):
+        from verify_wikimedia import main
+        offset, raw = sample_dump('rwwiktionary', b'one')
+        dump=self.root/'dump.xml';dump.write_bytes(raw)
+        (self.root/'manifest.jsonl').write_bytes(b'')
+        index=self.root/'page-index.tsv'
+        for i,(second,error) in enumerate([('0','zero page ID'),('+01_024','Duplicate producer page ID 1024'),
+                                             ('18446744073709551615',None)]):
+            with self.subTest(second=second):
+                index.write_text(f'{offset}\t3\tword\t\t1024\t11\tT\tu\twikitext\t0\t1\t0\n'
+                                 f'0\t0\tTemplate:other\t\t{second}\t12\tT\tu\twikitext\t10\t0\t0\n')
+                report=self.root/f'identity-{i}'
+                argv=['verify_wikimedia','--corpus-only','--root',str(self.root),'--worker',str(dump),'--dump',str(dump),
+                      '--report',str(report),'--samples','1','--no-render']
+                with mock.patch.object(sys,'argv',argv), mock.patch('verify_wikimedia.NativeWorker') as worker, \
+                        mock.patch('verify_wikimedia.API') as api, mock.patch('builtins.print'):
+                    if error:
+                        api.side_effect=AssertionError('comparison started on invalid index')
+                        with self.assertRaisesRegex(ValueError,error): main()
+                        api.assert_not_called();worker.assert_not_called()
+                        self.assertFalse((report/'manifest.json').exists())
+                    else:
+                        worker.return_value.expand.return_value=('one','')
+                        api.return_value.call.side_effect=sample_oracle('rwwiktionary','one')
+                        self.assertEqual(main(),0)
+                        worker.return_value.expand.assert_called_once()
+                        sampled=json.loads((report/'manifest.json').read_bytes())
+                        self.assertEqual(sampled['index_page_ids_checked'],'unique and nonzero across all namespaces')
+                        self.assertEqual([c['page']['page_id'] for c in sampled['cases']],[1024])
+
     def test_invalid_coordinates_in_unsampled_rows_do_not_qualify_an_index(self):
         index = self.root/'index'
         prefix = b'0\t5\tentry\t\t1\t2\ttime\tuser\twikitext\t0\t1\t0\n'
