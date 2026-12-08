@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from typing import BinaryIO
 
 from edition_publication import (language_headings, validate_publication_inventory, verify_namespace_dispositions,
-                                 verify_whole_page_coverage)
+                                 verify_source_inventory, verify_whole_page_coverage)
 from verify_reader_ux import CheckFailure, DOWN, ENTER, ReaderPty, normalized, require
 
 
@@ -149,7 +149,8 @@ def verify_diagnostic(original, expected, seeds):
             seeds.members[original] = VerifiedSeed(identity, expected['sha256'], None, pinned)
 
 
-def copy_publication(source, destination, expected_digest=None, *, expected_status='built', seeds=None, reader_stage=False):
+def copy_publication(source, destination, expected_digest=None, *, expected_status='built', seeds=None, reader_stage=False,
+                     source_inventory_sha256=None):
     require('.incomplete' not in os.listdir(source), 'Unfinished publication')
     manifest_path = source / 'complete.json'
     manifest_stat = manifest_path.lstat()
@@ -166,15 +167,16 @@ def copy_publication(source, destination, expected_digest=None, *, expected_stat
             'Expected size and digest for every publication member')
     def check_inventory():
         try:
-            validate_publication_inventory(source, manifest, require_count=False)
+            validate_publication_inventory(source, manifest, require_count=source_inventory_sha256 is not None)
         except (OSError, ValueError) as error:
             raise CheckFailure(str(error)) from error
 
     check_inventory()
-    if reader_stage:
+    if reader_stage or source_inventory_sha256 is not None:
         try:
+            review = verify_source_inventory(manifest, source_inventory_sha256) if source_inventory_sha256 is not None else None
             verify_whole_page_coverage(source, manifest)
-            verify_namespace_dispositions(source, manifest, verify_execution_review=True)
+            verify_namespace_dispositions(source, manifest, verify_execution_review=True, source_review=review)
         except (OSError, ValueError) as error:
             raise CheckFailure(str(error)) from error
     if seeds is not None and seeds.root != source:
@@ -610,7 +612,8 @@ def choose_startup_language(reader, root, language):
 
 
 def run_case(binary, stamp, binary_digest, source, language, entry, witness, expected_digest, parent, engine, kind, implicit=False,
-             indexed_page=False, redirect_target=None, seeds=None, compress_transcript=False, expected_table=None):
+             indexed_page=False, redirect_target=None, seeds=None, compress_transcript=False, expected_table=None,
+             source_inventory_sha256=None):
     out = Path(tempfile.mkdtemp(prefix='edition-pty-', dir=parent))
     findings = []
     result = dict(edition_root=str(source), language=language, kind=kind, entry=entry, witness=witness,
@@ -626,7 +629,10 @@ def run_case(binary, stamp, binary_digest, source, language, entry, witness, exp
             if indexed_page:
                 result['indexed_page'] = copy_indexed_page(source, root)
             else:
-                result['complete_sha256'] = copy_publication(source, root, expected_digest, seeds=seeds, reader_stage=True)
+                result['complete_sha256'] = copy_publication(source, root, expected_digest, seeds=seeds, reader_stage=True,
+                                                            source_inventory_sha256=source_inventory_sha256)
+                if source_inventory_sha256 is not None:
+                    result['source_inventory_sha256'] = source_inventory_sha256
             require(binary_identity(binary.stat()) == stamp, 'Reader executable changed before launch')
             started = time.monotonic()
             reader = reader_type(binary, root, 90, 30, out / 'screens', 45, started + 45,
@@ -680,6 +686,7 @@ def main(argv=None):
     selection.add_argument('--root', type=Path)
     selection.add_argument('--indexed-page', type=Path, help='Test one ordinary Writer case directory containing ordinary-output-result.json and data/.')
     selection.add_argument('--cases', type=Path, help='TSV of source-selected entries for serial review')
+    parser.add_argument('--source-inventory-sha256', help='For --root, verify the source file inventory against its discovery digest')
     parser.add_argument('--kind', choices=('language', 'supplemental'), help='Record collection (default: language)')
     parser.add_argument('--language', help='Exact compiled language heading')
     parser.add_argument('--entry', help='Exact title in the selected collection')
@@ -692,6 +699,8 @@ def main(argv=None):
     parser.add_argument('--screen-projection', choices=('pyte', 'libvterm', 'kitty'), default='pyte',
                         help='Screen cell engine (libvterm and kitty require their respective native libraries)')
     args = parser.parse_args(argv)
+    if args.source_inventory_sha256 is not None and not args.root:
+        parser.error('--source-inventory-sha256 requires --root; batch selections use the source_inventory_sha256 column')
     expected_table = None
     if args.table_tsv:
         if args.cases or args.screen_projection == 'pyte':
@@ -707,20 +716,23 @@ def main(argv=None):
         if any((args.kind, args.language, args.entry, args.witness, args.redirect_target)):
             parser.error('--cases supplies the language, entry and witness for each row')
         with args.cases.open(encoding='utf-8', newline='') as data:
-            rows = csv.DictReader(data, delimiter='\t')
+            rows = csv.DictReader(data, delimiter='\t', restval='')
             columns = ('output_directory', 'owner_heading', 'exact_title', 'visible_definition_witness', 'selected_complete_sha256')
             if not set(columns).issubset(rows.fieldnames or []):
                 parser.error('TSV requires columns ' + ', '.join(columns))
             cases = [(row['output_directory'], row['owner_heading'] or None, row['exact_title'],
                       row['visible_definition_witness'], row['selected_complete_sha256'], row.get('kind') or 'language',
-                      row.get('redirect_target') or None)
+                      row.get('redirect_target') or None, row.get('source_inventory_sha256'))
                      for row in rows]
     else:
-        cases = [(str(args.indexed_page or args.root), args.language, args.entry, args.witness, None, args.kind or 'language', args.redirect_target)]
+        cases = [(str(args.indexed_page or args.root), args.language, args.entry, args.witness, None, args.kind or 'language',
+                  args.redirect_target, args.source_inventory_sha256)]
     parent = args.report.resolve()
     if not cases:
         parser.error('No entries selected')
-    for root, language, entry, witness, digest, kind, redirect_target in cases:
+    for root, language, entry, witness, digest, kind, redirect_target, source_pin in cases:
+        if source_pin is not None and not re.fullmatch('[0-9a-f]{64}', source_pin):
+            parser.error('Expected the SHA-256 discovery digest of the selected edition source inventory')
         if not all(s and s.strip() for s in (root, entry, witness)):
             parser.error('Each entry needs a dictionary directory, title and witness')
         if redirect_target is not None and not redirect_target.strip():
@@ -750,11 +762,12 @@ def main(argv=None):
         group = list(selections)
         with closing(PublicationSeeds()) as retained:
             seeds = retained if len(group) > 1 and hasattr(fcntl, 'FICLONE') else None
-            for root, language, entry, witness, digest, kind, redirect_target in group:
+            for root, language, entry, witness, digest, kind, redirect_target, source_pin in group:
                 path, passed = run_case(binary, stamp, binary_digest, Path(root).resolve(), language, entry, witness,
                                         digest, parent, args.screen_projection, kind, args.implicit_language,
                                         indexed_page=args.indexed_page is not None, redirect_target=redirect_target, seeds=seeds,
-                                        compress_transcript=args.compress_transcript, expected_table=expected_table)
+                                        compress_transcript=args.compress_transcript, expected_table=expected_table,
+                                        source_inventory_sha256=source_pin)
                 if args.cases:
                     with (parent / 'results.jsonl').open('a', encoding='utf-8') as ledger:
                         ledger.write(json.dumps(dict(root=root, language=language, kind=kind, entry=entry, passed=passed, report=str(path)),

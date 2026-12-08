@@ -8,11 +8,70 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from verify_edition_terminal import PublicationSeeds, check_compact_reading_margins, choose_startup_language, confirm_table_boundaries, copy_indexed_page, copy_publication, exercise, library_selection_keys, main, reading_body, reveal_witness, source_witness_visible, visible_body_witness
+from verify_edition_terminal import PublicationSeeds, check_compact_reading_margins, choose_startup_language, confirm_table_boundaries, copy_indexed_page, copy_members, copy_publication, exercise, library_selection_keys, main, reading_body, reveal_witness, source_witness_visible, visible_body_witness
 from verify_reader_ux import CheckFailure, DOWN, ENTER, ReaderPty
 
 
+def write_intake_control(root, files, **coverage):
+    root.mkdir()
+    members = {}
+    for name, data in [('languages.tsv', b'heading\n'), ('aliases.wikblb', b'intake control')]:
+        (root / name).write_bytes(data)
+        members[name] = dict(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+    manifest = dict(status='built', blobs=1, edition=files[0][0], date=files[0][1],
+                    build_inputs=dict(files=files), publication_files=members, **coverage)
+    raw = json.dumps(manifest).encode()
+    (root / 'complete.json').write_bytes(raw)
+    return hashlib.sha256(raw).hexdigest()
+
+
 class EditionTerminalTests(unittest.TestCase):
+    def test_batch_rejects_other_source_inventory_before_staging_the_pinned_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / 'edition'
+            files = [['testwiktionary', '20261001', 'dump.xml.bz2', 10, 'a' * 40]]
+            pin = hashlib.sha256(json.dumps(files, separators=(',', ':')).encode()).hexdigest()
+            digest = write_intake_control(root, files)
+            cases = base / 'cases.tsv'
+            cases.write_text('output_directory\towner_heading\texact_title\tvisible_definition_witness\tselected_complete_sha256\tsource_inventory_sha256\n'
+                             + ''.join(f'{root}\tOwner\tTitle\tWitness\t{digest}\t{source}\n' for source in ('0' * 64, pin)))
+            reader = Mock(side_effect=CheckFailure('Reached the Reader boundary'))
+            with patch('verify_edition_terminal.copy_members', wraps=copy_members) as stage, \
+                 patch('verify_edition_terminal.screen_projection', return_value=(None, reader)):
+                self.assertEqual(main(['--binary', __file__, '--cases', str(cases), '--report', str(base / 'reports')]), 1)
+            stage.assert_called_once()
+            reader.assert_called_once()
+            ledger = next((base / 'reports').glob('*/results.jsonl'))
+            first, second = [json.loads(Path(json.loads(line)['report']).read_text()) for line in ledger.read_text().splitlines()]
+            self.assertIn('differs from discovery', first['error'])
+            self.assertNotIn('source_inventory_sha256', first)
+            self.assertEqual((second['error'], second['complete_sha256'], second['source_inventory_sha256']),
+                             ('Reached the Reader boundary', digest, pin))
+
+    def test_terminal_rejects_short_generation_with_actual_manx_discovery_inventory(self):
+        from download_wiktionaries import JOBS
+        fixture = Path(__file__).parent / 'testdata/gv-current-figure/dumpstatus.json.gz'
+        jobs = json.loads(gzip.decompress(fixture.read_bytes()))['jobs']
+        files = [['gvwiktionary', '20261001', name, info['size'], info['sha1']]
+                 for job in JOBS for name, info in jobs[job]['files'].items()]
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / 'edition'
+            write_intake_control(root, files, input_pages=1559)
+            reader = Mock()
+            with patch('verify_edition_terminal.copy_members') as stage, \
+                 patch('verify_edition_terminal.screen_projection', return_value=(None, reader)):
+                self.assertEqual(main(['--binary', __file__, '--root', str(root), '--language', 'Welsh', '--entry', 'car',
+                                       '--witness', 'control', '--source-inventory-sha256',
+                                       'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0',
+                                       '--report', str(base / 'reports')]), 1)
+            stage.assert_not_called()
+            reader.assert_not_called()
+            report = json.loads(next((base / 'reports').glob('*/result.json')).read_text())
+            self.assertIn('expected 1560, got 1559', report['error'])
+            self.assertNotIn('source_inventory_sha256', report)
+
     def test_empty_search_waits_for_scan_completion_before_inspecting_message(self):
         reader = Mock()
         reader.query.return_value = 'wikidict-no-match-5400b4b7'

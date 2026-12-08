@@ -104,6 +104,12 @@ of `complete.json`). For appendices and other supplemental records, set the opti
 `--kind supplemental` and omit `--language`. Each result links to its own screens. A failed entry is recorded
 and the remaining entries still run.
 
+To check that the compiled edition used the source files you selected, pass the
+discovery digest via `--source-inventory-sha256` with `--root`, or supply a
+`source_inventory_sha256` column with a digest for every batch row. The verifier
+checks it before copying Reader files. For generations with a reviewed source
+index, it also checks any declared page and namespace totals against that index.
+
 To inspect a page built with the Writer’s `--indexed-page-outputs` mode, pass
 the case directory containing `ordinary-output-result.json` and `data/`. For
 example, this opens the Norwegian Bokmål definition of `green` from the Serbian
