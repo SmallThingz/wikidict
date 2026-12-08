@@ -112,7 +112,7 @@ def verify_fallback_sources(review, pending):
             raise ValueError(f'Fallback page absent from reviewed source index: {namespace}:{min(titles)!r}')
 
 
-def reviewed_language_records(review):
+def reviewed_language_records(review, *, sole_owners=None):
     """Named owners in the reviewed compiler cases for this exact source."""
     if not review or 'language_cases' not in review:
         return None
@@ -146,6 +146,10 @@ def reviewed_language_records(review):
                 if title in titles:
                     raise ValueError(f'Duplicate reviewed record: {heading}:{title}')
                 titles[title] = (code, int(page[4]), int(page[5]))
+                if group is not review and sole_owners is not None:
+                    # These complete source cases have exactly one compiled
+                    # language owner (not merely one reviewed sense).
+                    sole_owners[title] = heading
     return records
 
 

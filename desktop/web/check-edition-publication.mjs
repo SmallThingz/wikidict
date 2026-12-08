@@ -548,6 +548,13 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
       'Invalid native reviewed language record coverage');
     scan.nativeReviewedLanguageRecords = {expected,matched};
     if (includeSingleOwner) scan.nativeReviewedLanguageRecords.singleOwnerCases = review.single_owner_cases;
+    const owners = report.reviewed_language_records;
+    if (Object.hasOwn(owners,'unexpected_owner_count')) {
+      const count = owners.unexpected_owner_count;
+      assert.ok(includeSingleOwner && Number.isSafeInteger(count) && count >= 0 && count <= report.records - matched &&
+        (count === 0 || report.status === 'failed'), 'Invalid native unexpected record owner count');
+      scan.nativeReviewedLanguageRecords.unexpectedOwnerCount = count;
+    }
   }
   if (Object.hasOwn(report, 'language_destination_mismatches')) {
     const mismatches = report.language_destination_mismatches;

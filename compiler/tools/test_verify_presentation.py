@@ -1942,6 +1942,31 @@ class RedirectAuditTests(unittest.TestCase):
             self.assertEqual({(m['title'], m['reason']) for m in coverage['missing']},
                              {(t, 'missing-heading') for t in expected})
 
+    def test_stale_dimli_copies_fail_even_with_every_zaza_headword_present(self):
+        pub = audit.edition_publication
+        review = json.loads(pub.REVIEWED_SOURCE_PAGE_COUNTS.read_bytes())[
+            'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0']
+        sole = {}
+        expected = {'Zaza':pub.reviewed_language_records(review, sole_owners=sole)['Zaza']}
+        self.assertEqual(sole, dict.fromkeys(expected['Zaza'], 'Zaza'))
+        with Fixture() as f, tempfile.TemporaryDirectory() as tmp:
+            for heading, code in [('Zaza','zza'),('Dimli','diq')]:
+                f.language(heading,[dict(f.entry(t,'body',language=heading),language_code=code) for t in sole])
+            for resumed in (False, True):
+                with ExitStack() as resources:
+                    cp = audit.AuditCheckpoint(resources,Path(tmp)/'owner.db',{'review':'dual owner'})
+                    query = mock.Mock(side_effect=AssertionError('replayed stored records')) if resumed else f.query
+                    result = audit.scan(f.root,query,checkpoint=cp,checkpoint_guard=lambda:None,
+                                        reviewed_records=expected,sole_owners=sole)
+                    r = result['reviewed_language_records']
+                    self.assertEqual((result['status'], r['matched'], r['missing'], r['unexpected_owner_count']),
+                                     ('failed', 7, [], 7))
+                    self.assertEqual({(v['title'],v['expected_heading'],v['observed_heading'],v['observed_code'])
+                                      for v in r['unexpected_owner_examples']}, {(t,'Zaza','Dimli','diq') for t in sole})
+            f.language('Dimli', [dict(f.entry('other','body',language='Dimli'),language_code='diq')])
+            result = audit.scan(f.root,f.query,reviewed_records=expected,sole_owners=sole)
+            self.assertEqual((result['status'],result['reviewed_language_records']['unexpected_owner_count']),('passed',0))
+
     def test_direct_language_witness_after_alias_survives_a_checkpoint(self):
         with Fixture() as f, tempfile.TemporaryDirectory() as temp:
             target = f.entry('car', 'gleashtan', language='Welsh')
