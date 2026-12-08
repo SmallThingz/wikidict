@@ -5,13 +5,14 @@ import {createHash} from 'node:crypto';
 import {constants, createReadStream, openAsBlob} from 'node:fs';
 import {mkdir, open, readFile, realpath, rename, writeFile} from 'node:fs/promises';
 import path from 'node:path';
+import {createInterface} from 'node:readline';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {build} from 'esbuild';
 import {buildIndex, decode, decodeAlias} from './blob.js';
 import {openSource} from './xz.js';
-import {verifyPublicationMetadata, publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
+import {verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(web, '../..');
@@ -120,7 +121,7 @@ if (resume) {
   saved=state;
 }
 const journals = {};
-async function journal(name) {
+async function journal(name, readRow) {
   const filename = path.join(out, `${name}.jsonl`);
   const handle = await open(filename, resume ? constants.O_RDWR | constants.O_APPEND : 'wx');
   const hash = createHash('sha256');
@@ -128,7 +129,16 @@ async function journal(name) {
   let bytes = 0;
   if (resume) {
     assert(Number.isSafeInteger(prefix?.bytes) && prefix.bytes >= 0 && prefix.bytes <= (await handle.stat()).size);
-    if (prefix.bytes) for await (const chunk of createReadStream(filename,{end:prefix.bytes-1})) hash.update(chunk);
+    if (prefix.bytes) {
+      const input = createReadStream(filename, {end:prefix.bytes-1});
+      if (readRow) {
+        const lines = createInterface({input, crlfDelay:Infinity});
+        input.on('data', chunk => hash.update(chunk));
+        for await (const line of lines) readRow(JSON.parse(line));
+      } else {
+        for await (const chunk of input) hash.update(chunk);
+      }
+    }
     assert.equal(hash.copy().digest('hex'), prefix.sha256, `Committed ${name} journal changed`);
     bytes = prefix.bytes;
   }
@@ -138,7 +148,38 @@ async function journal(name) {
     position: () => ({bytes, sha256:hash.copy().digest('hex')})
   };
 }
-const failures = await journal('issues'), summary = await journal('editions'), progress = await journal('progress');
+const credited = [];
+const creditedNames = new Map();
+const failures = await journal('issues');
+const summary = await journal('editions', row => credited.push(row));
+const progress = await journal('progress', ({edition, member, completeHash}) => {
+  assert.equal(selections.get(edition)?.[3], completeHash, 'Committed progress generation differs');
+  if (!creditedNames.has(edition)) creditedNames.set(edition, new Set());
+  creditedNames.get(edition).add(member);
+});
+if (saved) {
+  assert(Number.isSafeInteger(saved.editionIndex) && saved.editionIndex >= 0 && saved.editionIndex <= selected.length);
+  assert.deepEqual(credited.map(row => row.edition), editions.slice(0, saved.editionIndex));
+  if (saved.stat) {
+    assert.equal(saved.stat.edition, editions[saved.editionIndex]);
+    credited.push(saved.stat);
+  }
+  for (const row of credited) {
+    const [edition, status, relative, sha] = selections.get(row.edition);
+    assert.equal(row.completeHash, sha, 'Committed edition generation differs');
+    const root = path.resolve(repo, relative);
+    const members = publicationMembers(await readFile(path.join(root, 'complete.json')), edition, status, sha);
+    const partial = row === saved.stat;
+    const nextMember = partial ? saved.nextMember : members.length;
+    const activeMember = partial ? saved.activeMember : null;
+    const names = creditedNames.get(edition) ?? new Set();
+    assert.equal(row.completedMembers + row.indexFailures, nextMember, 'Committed member count differs');
+    assert.equal(names.size, row.completedMembers + (activeMember ? 1 : 0), 'Committed progress count differs');
+    await verifyCreditedMembers(root, members, names, nextMember, activeMember);
+    creditedNames.delete(edition);
+  }
+  assert.equal(creditedNames.size, 0, 'Progress names an uncommitted edition');
+}
 const productBundle = await build({stdin: {contents: "export {linkNameCandidate} from './check-edition-link-name.js'; export {entryTextProblems,normalizeVisibleText} from './check-edition-text.js'; export {renderEntry} from './renderer.js'; export {mediaView,loadInlineImage,inlineImageActionURL} from './media.js';", resolveDir: web}, bundle: true, format: 'iife', globalName: 'Product', write: false});
 const js = productBundle.outputFiles[0].text;
 const css = await readFile(path.join(web, 'style.css'), 'utf8');
@@ -348,18 +389,11 @@ try {
   }
   if (saved) {
     assert.deepEqual(saved.binding,binding,'Resume input or renderer changed');
-    assert(Number.isSafeInteger(saved.editionIndex) && saved.editionIndex >= 0 && saved.editionIndex <= selected.length);
-    const summarize = (await readFile(path.join(out,'editions.jsonl'))).subarray(0,journals.editions.position().bytes).toString();
-    const credited = summarize.trimEnd() ? summarize.trimEnd().split('\n').map(line=>JSON.parse(line)) : [];
-    assert.deepEqual(credited.map(row=>row.edition),editions.slice(0,saved.editionIndex));
-    if (saved.stat) {
-      assert.equal(saved.stat.edition,editions[saved.editionIndex]);
-      credited.push(saved.stat);
-    }
     for (const row of credited) for (const sample of row.samples) if (sample.filename) {
       assert.equal(path.basename(sample.filename),sample.filename);
       assert.equal(await fileDigest(path.join(out,sample.filename)),sample.sha256,'Committed sample changed');
     }
+    credited.length = 0;
     if (parityDigest) assert.equal(await fileDigest(path.join(out,'viewport-parity.json')),parityDigest);
     if (scrollDigest) assert.equal(await fileDigest(path.join(out,'scroll-review.jsonl')),scrollDigest);
     if (witnessDigest) assert.equal(await fileDigest(path.join(out,'figure-witness.json')),witnessDigest);

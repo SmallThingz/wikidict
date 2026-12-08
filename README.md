@@ -645,6 +645,9 @@ records, while the native count covers distinct resolved destinations.
 Each Web edition summary lists the catalogue and coverage files it authenticated
 in `verifiedMetadata`. Older manifests may declare only payloads and yield an
 empty list. A root `.incomplete` marker blocks whole-edition verification.
+On resume, the Web audit streams and hashes each distinct payload named in
+committed progress before reusing its results or truncating a journal tail.
+This also covers editions completed before the pause.
 
 [Local edition build times](data/corpus-campaign-current01/local-edition-build-times.tsv)
 lists the elapsed build time, input XML pages, and pages per second for each

@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
-import {verifyPublicationMetadata, publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
+import {verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const edition = 'testwiktionary';
@@ -174,4 +174,67 @@ test('layout binds declared catalogue and coverage bytes even when sizes and blo
   const legacy = JSON.stringify({...manifest, publication_files:{'aliases.wikblb.xz': files['aliases.wikblb.xz']}});
   await writeFile(path.join(dir, 'complete.json'), legacy);
   assert.deepEqual(await verifyPublicationMetadata(dir, edition, 'built', sha(legacy)), []);
+});
+
+test('resume matches credited compressed member bytes without opening failed or future members', async () => {
+  const root = fileURLToPath(new URL('../../android/app/src/androidTest/assets/', import.meta.url));
+  const name = 'af-aliases.wikblb.xz';
+  const expected = {size:3100, sha256:'06f33dd2749511ea03cac4efe3814590cfbb91415ce66aa613007302ce993845'};
+  const inventory = [['failed.wikblb', null], [name, expected], ['future.wikblb', null]];
+  const credit = new Set([name]);
+  await verifyCreditedMembers(root, inventory, credit, 2, null);
+  await verifyCreditedMembers(root, inventory, credit, 1, {member:name});
+  await assert.rejects(verifyCreditedMembers(root, inventory, credit, 1, null), /outside the committed inventory prefix/);
+  await assert.rejects(verifyCreditedMembers(root, inventory, new Set(), 1, {member:name}), /Active member missing/);
+});
+
+test('resume refuses a replaced payload before reusing partial or completed edition results', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'edition-credit-'));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  const root = path.join(dir, 'edition'), out = path.join(dir, 'audit');
+  await mkdir(root);
+  await mkdir(out);
+  const publication = JSON.stringify(manifest);
+  const selectedSha = sha(publication);
+  const row = [edition, 'built', root, selectedSha];
+  await writeFile(path.join(root, 'complete.json'), publication);
+  await writeFile(path.join(root, 'languages.tsv'), '');
+  const member = 'aliases.wikblb.xz';
+  await writeFile(path.join(root, member), 'two'); // Same length as the selected "one".
+  const inventory = 'edition\tstatus\toutput_directory\tcomplete_sha256\n' + row.join('\t') + '\n';
+  const reader = 'edition\tselected_complete_sha256\trecords\n';
+  const list = path.join(dir, 'inventory.tsv');
+  await writeFile(list, inventory);
+  await writeFile(path.join(dir, 'local-edition-reader-checks.tsv'), reader);
+  const binding = {selected:[row], inventory:sha(inventory), reader:sha(reader)};
+  const stat = {edition, completeHash:selectedSha, completedMembers:1, indexFailures:0, samples:[]};
+  const checkpoint = path.join(out, 'checkpoint.json');
+  const script = fileURLToPath(new URL('./check-edition-layout.mjs', import.meta.url));
+  const progress = [0, 1].map(ordinal => JSON.stringify({edition, member, ordinal, completeHash:selectedSha}) + '\n').join('');
+  for (const position of ['between-members', 'after-edition', 'missing-credit', 'switched-summary']) {
+    const finished = position === 'after-edition' || position === 'switched-summary';
+    const recorded = position === 'switched-summary' ? {...stat, completeHash:sha('previous generation')} : stat;
+    const prefixes = {issues:'', progress:position === 'missing-credit' ? '' : progress,
+      editions:finished ? JSON.stringify(recorded) + '\n' : ''};
+    const logs = {};
+    for (const [name, prefix] of Object.entries(prefixes)) {
+      logs[name] = {bytes:Buffer.byteLength(prefix), sha256:sha(prefix)};
+      await writeFile(path.join(out, name + '.jsonl'), prefix + 'uncommitted tail');
+    }
+    const state = {binding, logs, editionIndex:finished ? 1 : 0, stat:finished ? null : stat,
+      nextMember:finished ? 0 : 1, activeMember:null};
+    const sealed = JSON.stringify({state, sha256:sha(JSON.stringify(state))});
+    await writeFile(checkpoint, sealed);
+    const diagnostic = {
+      'between-members': /Credited publication member differs/,
+      'after-edition': /Credited publication member differs/,
+      'missing-credit': /Committed progress count differs/,
+      'switched-summary': /Committed edition generation differs/
+    }[position];
+    await assert.rejects(promisify(execFile)(process.execPath, [script, list, out, edition, '--resume']),
+      error => error.code === 1 && diagnostic.test(error.stderr));
+    assert.equal(await readFile(checkpoint, 'utf8'), sealed);
+    for (const [name, prefix] of Object.entries(prefixes))
+      assert.equal(await readFile(path.join(out, name + '.jsonl'), 'utf8'), prefix + 'uncommitted tail');
+  }
 });
