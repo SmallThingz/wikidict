@@ -1009,7 +1009,7 @@ test('every stored key in three retained Cherokee members opens and lays out at 
   assert.deepEqual(problems,[]);
 });
 
-test('a refused native section retains the exact Cherokee redirect shown by the reference reader',async t=>{
+async function cherokeeNavigationMembers() {
   const root=fileURLToPath(new URL('./testdata/chr-redirect/',import.meta.url));
   const dictionaries=[];
   for (const [id,stem,size,sha256] of [
@@ -1019,6 +1019,11 @@ test('a refused native section retains the exact Cherokee redirect shown by the 
     const {source,index}=await openPublicationIndex(root,name,{size,sha256});
     dictionaries.push({id,name:'chrwiktionary-20261001-'+name,source,...index});
   }
+  return dictionaries;
+}
+
+test('a refused native section retains the exact Cherokee redirect shown by the reference reader',async t=>{
+  const dictionaries=await cherokeeNavigationMembers();
   const hit=exact(collections(dictionaries),{title:'Abandon',context:'english'});
   const entry=await readEntry(dictionaries,hit,(d,row)=>d.source.read(row.offset,row.length));
   const anchor='ᎩᎵᏏ_(en)_2', notice='Redirected from Abandon to abandon';
@@ -1092,6 +1097,55 @@ test('a refused native section retains the exact Cherokee redirect shown by the 
       ['Redirected from Loop A to Loop B','Redirect to cat']);
     assert.equal(await page.locator('.entry-redirect a,.entry-alias a').count(),0);
     if(native) assert.match(await page.getByRole('status').textContent(),/requires ResizeObserver/);
+  }
+});
+
+test('native article load failures keep only the current Cherokee lookup identity',async t=>{
+  const members=await cherokeeNavigationMembers(), views=collections(members);
+  const read=title=>readEntry(members,exact(views,{context:'english',title}),(d,row)=>d.source.read(row.offset,row.length));
+  const alias=await read('Abandon'), direct=await read('abandon');
+  const notice='Redirected from Abandon to abandon';
+  assert.equal(alias.title,direct.title);
+  assert.equal(alias.redirect.source_title,'Abandon');
+  assert.ok(!direct.redirect);
+  const page=await readerPage(t);
+  for(const file of ['article-route.mjs','entry.mjs','bindings.mjs'])
+    await page.route('https://reader.test/native-ui/'+file,route=>readFile(new URL('./native-ui/'+file,import.meta.url))
+      .then(body=>route.fulfill({contentType:'text/javascript',body})));
+  const cdp=await page.context().newCDPSession(page);
+  for(const width of [360,900]){
+    await page.setViewportSize({width,height:780});
+    await page.reload();
+    await page.evaluate(async entry=>{
+      const {renderEntry}=await import('/renderer.js');
+      document.querySelector('main').append(renderEntry(entry,()=>{}));
+      await document.fonts.ready;
+    },alias);
+    const label=page.locator('.entry-redirect');
+    assert.equal(await label.textContent(),notice);
+    const reference=await label.screenshot({animations:'disabled'});
+    await page.evaluate(async ({alias,direct})=>{
+      const {createArticleRoute}=await import('/native-ui/article-route.mjs');
+      const view=document.querySelector('main'); view.replaceChildren();
+      // Controlled loader outcomes only. No bindings request, WASM or build.
+      const loads=[], route=createArticleRoute(()=>new Promise((_,reject)=>loads.push(reject)));
+      const show=entry=>route.mount({entryView:view,entry,actions:document.createElement('div')});
+      const a=show(alias), b=show(direct);
+      loads.shift()(Error('retired load')); await a;
+      if(view.dataset.nativeArticle!=='pending'||view.querySelector('.entry-redirect')) throw Error('Retired load painted');
+      loads.shift()(Error('current direct load')); await b;
+      if(view.dataset.nativeArticle!=='error'||view.querySelector('.entry-redirect')) throw Error('Direct lookup inherited redirect');
+      const fresh=show(alias); loads.shift()(Error('current alias load')); await fresh;
+    },{alias,direct});
+    assert.equal(await page.getByRole('heading',{level:1}).textContent(),'abandon');
+    assert.match(await page.getByRole('status').textContent(),/current alias load/);
+    assert.deepEqual(await label.allTextContents(),[notice]);
+    assert.equal(await label.locator('a').count(),0);
+    const {nodes}=await cdp.send('Accessibility.getFullAXTree');
+    assert.equal(nodes.filter(n=>!n.ignored && n.role?.value==='StaticText' && n.name?.value===notice).length,1);
+    const pixels=await label.screenshot({animations:'disabled'});
+    assert.ok(pixels.equals(reference),'error notice differs from the stock reader');
+    t.diagnostic(width+'px current redirect notice: '+createHash('sha256').update(pixels).digest('hex'));
   }
 });
 

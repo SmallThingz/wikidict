@@ -79,7 +79,7 @@ export function createArticleRoute(load = loadBindings) {
       release();
       // With no mounted article, the chrome owns the surviving identity.
       // Restore the source/target notice alongside the now-visible heading.
-      if (state === 'unsupported' && !host.hidden) appendRedirectNotices(head, entry);
+      if (!host.hidden) appendRedirectNotices(head, entry);
       host.hidden = pager.hidden = true;
       title.style.cssText = ''; // No visible native title on this route.
       report(state, message);
