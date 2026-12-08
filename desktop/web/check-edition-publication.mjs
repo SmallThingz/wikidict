@@ -6,14 +6,20 @@ import path from 'node:path';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
-async function requireFinishedPublication(root) {
+async function requireAbsent(filename, diagnostic) {
   try {
-    await lstat(path.join(root, '.incomplete'));
+    await lstat(filename);
   } catch (error) {
     if (error.code === 'ENOENT') return;
     throw error;
   }
-  throw Error(`Unfinished publication: ${root}`);
+  throw Error(`${diagnostic}: ${filename}`);
+}
+
+function alternateRepresentation(name) {
+  if (name.endsWith('.wikblb.xz')) return name.slice(0, -3);
+  if (name.endsWith('.wikblb')) return name + '.xz';
+  return null;
 }
 
 function publicationInventory(bytes, edition, status, sha) {
@@ -26,7 +32,15 @@ function publicationInventory(bytes, edition, status, sha) {
   const files = manifest.publication_files;
   assert.ok(files && typeof files === 'object' && !Array.isArray(files), 'Missing publication inventory');
   assert.ok(!Object.hasOwn(files, '.incomplete'), 'Unfinished publication');
-  const members = Object.entries(files).filter(([name]) => /\.wikblb(?:\.xz)?$/.test(name));
+  const members = [];
+  for (const [name, entry] of Object.entries(files)) {
+    assert.ok(!name.includes('\0') && name.split('/').every(part => part && part !== '.' && part !== '..'),
+      `Invalid publication member path: ${name}`);
+    const alternate = alternateRepresentation(name);
+    if (alternate === null) continue;
+    assert.ok(!Object.hasOwn(files, alternate), `Publication declares both dictionary representations: ${name} and ${alternate}`);
+    members.push([name, entry]);
+  }
   assert.equal(manifest.blobs, members.length, 'Publication blob count differs');
   assert.equal(status, members.length ? 'built' : 'empty', 'Publication blob count contradicts status');
   return {files, members};
@@ -39,15 +53,17 @@ export function publicationMembers(bytes, edition, status, sha) {
 // Older layout selections may inventory only blobs. Authenticate each declared
 // catalogue and coverage report alongside the independently checked payloads.
 export async function verifyPublicationMetadata(root, edition, status, sha) {
-  await requireFinishedPublication(root);
+  await requireAbsent(path.join(root, '.incomplete'), 'Unfinished publication');
   const bytes = await readFile(path.join(root, 'complete.json'));
-  const {files} = publicationInventory(bytes, edition, status, sha);
+  const {files, members} = publicationInventory(bytes, edition, status, sha);
   const declared = ['languages.tsv', 'page-coverage.json', 'namespace-coverage.json'].filter(name => Object.hasOwn(files, name));
   for (const name of declared) {
     const filename = path.join(root, name);
     await verifyPublishedFile(filename, files[name], 'Publication metadata differs', constants.O_NOFOLLOW);
   }
-  await requireFinishedPublication(root);
+  for (const [name] of members)
+    await requireAbsent(path.join(root, alternateRepresentation(name)), 'Unlisted dictionary representation');
+  await requireAbsent(path.join(root, '.incomplete'), 'Unfinished publication');
   return declared;
 }
 

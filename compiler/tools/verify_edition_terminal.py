@@ -18,6 +18,7 @@ from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from typing import BinaryIO
 
+from edition_publication import validate_publication_inventory
 from verify_reader_ux import CheckFailure, DOWN, ENTER, ReaderPty, normalized, require
 
 
@@ -159,6 +160,13 @@ def copy_publication(source, destination, expected_digest=None, *, expected_stat
     members = manifest['publication_files']
     require(isinstance(members, dict) and all(isinstance(value, dict) for value in members.values()),
             'Expected size and digest for every publication member')
+    def check_inventory():
+        try:
+            validate_publication_inventory(source, manifest, require_count=False)
+        except ValueError as error:
+            raise CheckFailure(str(error)) from error
+
+    check_inventory()
     if seeds is not None and seeds.root != source:
         seeds.close()
         seeds.root = source
@@ -171,6 +179,7 @@ def copy_publication(source, destination, expected_digest=None, *, expected_stat
     require(manifest_path.read_bytes() == raw and binary_identity(manifest_path.lstat()) == manifest_identity,
             'Selected edition manifest has changed')
     require('.incomplete' not in os.listdir(source), 'Unfinished publication')
+    check_inventory()
     (destination / 'complete.json').write_bytes(raw)
     return digest
 

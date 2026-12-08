@@ -814,6 +814,31 @@ class PresentationDiagnosticTests(unittest.TestCase):
             self.assertNotIn('publication_manifest_sha256', result)
             self.assertEqual(sorted(p.name for p in root.iterdir()), ['.incomplete', 'complete.json'])
 
+    def test_ambiguous_selected_inventory_emits_no_reader_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'edition'
+            root.mkdir()
+            expected = dict(size=0, sha256=hashlib.sha256(b'').hexdigest())
+            output = Path(tmp) / 'report.json'
+            manifest = root / 'complete.json'
+            raw = root / 'aliases.wikblb'
+            raw.touch()
+            for twins, error in [(True, 'both dictionary representations'), (False, 'Unlisted dictionary representation')]:
+                with self.subTest(twins=twins):
+                    files = {'aliases.wikblb.xz': expected}
+                    if twins:
+                        files[raw.name] = expected
+                    manifest.write_text(json.dumps(dict(status='built', blobs=len(files), publication_files=files)))
+                    args = ['verify_presentation.py', '--binary', str(Path(tmp) / 'no-reader-supplied'), '--root', str(root),
+                            '--publication-sha256', audit.file_sha256(manifest), '--report', str(output)]
+                    with mock.patch('sys.argv', args):
+                        self.assertNotEqual(audit.main(), 0)
+                    result = json.loads(output.read_bytes())
+                    self.assertIn(error, result['error'])
+                    self.assertFalse(result['scan_complete'])
+                    self.assertNotIn('records', result)
+                    self.assertNotIn('publication_manifest_sha256', result)
+
     def test_report_counts_are_bound_to_the_completed_publication_scan(self):
         with Fixture() as f, tempfile.TemporaryDirectory() as out:
             f.language('Test', [f.entry('one', 'body', language='Test')])

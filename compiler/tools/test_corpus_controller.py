@@ -1826,6 +1826,36 @@ class ContentReviewTests(unittest.TestCase):
             receipt = controller.accept(cfg, row['edition'], attempt, {'status': 'success'}, None)
         self.assertEqual(receipt['reports'][coverage.name], controller.descriptor(coverage))
 
+    def test_intake_distinguishes_a_published_blob_from_its_unlisted_raw_twin(self):
+        row, root, complete, cfg, items = self.acceptance_inputs()
+        wiki = row['edition']
+        marked = self.top / 'intake'
+        marked.mkdir()
+        with mock.patch('build_wiktionaries.select_manifest_files', return_value=items):
+            accepted = controller.accept(cfg, wiki, marked, {'status': 'success'}, None)
+            self.assertTrue(controller.publication_present(accepted))
+            raw = root / 'test.wikblb'
+            raw.touch()
+            self.assertFalse(controller.publication_present(accepted))
+            rejected = self.top / 'rejected'
+            rejected.mkdir()
+            with self.assertRaisesRegex(ValueError, 'Unlisted dictionary representation'):
+                controller.accept(cfg, wiki, rejected, {'status': 'success'}, None)
+            self.assertEqual(list(rejected.iterdir()), [])
+            complete['publication_files'][raw.name] = dict(size=0, sha256=controller.digest(raw))
+            complete['blobs'] = 2
+            write_json(root / 'complete.json', complete)
+            with self.assertRaisesRegex(ValueError, 'both dictionary representations'):
+                controller.accept(cfg, wiki, rejected, {'status': 'success'}, None)
+            self.assertEqual(list(rejected.iterdir()), [])
+
+    def test_content_review_refuses_raw_member_that_shadows_accepted_xz(self):
+        data = self.fixture()
+        root = Path(data[1][0]['accepted']['root'])
+        (root / 'test.wikblb').touch()
+        with self.assertRaisesRegex(ValueError, 'Unlisted dictionary representation'):
+            self.check(data)
+
     def test_accept_records_the_actual_gzip_report_member(self):
         row, root, complete, cfg, items = self.acceptance_inputs()
         wiki = row['edition']

@@ -72,6 +72,7 @@ if '--python-tooling-json' in sys.argv:
         raise ValueError('Invalid controller Python tooling CLI')
     _CONTROLLER_TOOLING=selected_python_tooling({'python_tooling':json.loads(sys.argv[sys.argv.index('--python-tooling-json')+1])})
 
+from edition_publication import validate_publication_inventory
 from build_artifact_root import validate_pipeline_paths, execution_paths, refuse_execution_destinations, repository_root_from_tool, producer_source_path, producer_source_inputs, source_inventory_key
 
 ROOT = repository_root_from_tool(__file__)
@@ -627,6 +628,7 @@ def publication_present(accepted):
         require(all(accepted['complete'][k] == accepted['complete_snapshot'][k] for k in ('bytes', 'sha256')), 'Completion snapshot differs')
         complete = read_ref(accepted['complete_snapshot'])
         require_finished_publication(root)
+        validate_publication_inventory(root, complete, require_count=False)
         for name, recorded in complete['publication_files'].items():
             relative = Path(name)
             require(not relative.is_absolute() and '..' not in relative.parts, 'Escaped publication path')
@@ -1767,6 +1769,7 @@ def validate_content_review(value, source, rows, expected_editions, *, scope):
         require(set(reports) == set(report_names) and review.get('reports') == reports,
                 'Content review report inventory differs')
         files = complete['publication_files']
+        validate_publication_inventory(root, complete)
         for name in report_names:
             expected_ref = dict(path=str(root / name), bytes=files[name]['size'], sha256=files[name]['sha256'])
             require(reports[name] == expected_ref, 'Content report differs from completion inventory')
@@ -1828,11 +1831,8 @@ def validate_content_review(value, source, rows, expected_editions, *, scope):
         require(type(review.get('unclassified_present')) is bool and review['unclassified_present'] == unclassified,
                 'Explicit Unclassified disposition differs')
         status = complete['status']
-        blob_count = sum(name.endswith(('.wikblb', '.wikblb.xz')) for name in files)
-        require(status in ('built', 'empty') and review.get('publication_status') == status and
-                type(complete.get('blobs')) is int and complete['blobs'] == blob_count and
-                ((status == 'empty' and blob_count == 0 and not headings[1:]) or
-                 (status == 'built' and blob_count > 0)), 'Explicit empty-edition disposition differs')
+        require(review.get('publication_status') == status and (status != 'empty' or not headings[1:]),
+                'Explicit empty-edition disposition differs')
         content = review.get('content_review')
         require(isinstance(content, dict) and content.get('edition') == row['edition'] and
                 content.get('complete_sha256') == accepted['complete']['sha256'] and
@@ -2515,6 +2515,7 @@ def accept(cfg, edition, folder, phase, log_ref):
     metadata = json.loads(raw)
     raw_identity = metadata.get('build_inputs')
     complete = builder.restore_publication_metadata(root, metadata)
+    validate_publication_inventory(root, complete)
     require((complete['edition'], complete['date'], complete['now_unix']) == (edition, cfg['date'], cfg['now_unix']), 'Publication context mismatch')
     items = builder.select_manifest_files(read_ref(cfg['manifest']), [edition])
     expected_files = sorted([[x['wiki'], x['date'], x['name'], x['size'], x['sha1']] for x in items])
@@ -2557,6 +2558,7 @@ def accept(cfg, edition, folder, phase, log_ref):
                                           source_pages=complete['input_pages'], require_total=True)
     _checked_descriptor(path, before, live['sha256'])
     require_finished_publication(root)
+    validate_publication_inventory(root, complete)
     snapshot = folder / 'complete.json'
     with snapshot.open('xb') as f:
         f.write(raw)
