@@ -4714,3 +4714,49 @@ test('plain mirrored Greek section headings expose one source fragment and keep 
   await mount('later');
   assert.equal(await page.evaluate(()=>window.reveal('Άλλες_μορφές')),false,'independent repeated IDs stay ambiguous');
 });
+
+test('inflection lookups belong to the source table cell, not another case or number',async t=>{
+  const data=new URL('../../compiler/',import.meta.url),sha=b=>createHash('sha256').update(b).digest('hex');
+  const capture=await readFile(new URL('tools/testdata/el-relation-style-conjunction/candidate-source.json',data));
+  assert.equal(sha(capture),'b1617f96177e114861488d4e87ab9d5a02cf6f86bba83fd5bb179594ed39cf17');
+  const {verifySourceLookup}=await import('./check-edition-record-owners.mjs');
+  const page=await readerPage(t);
+  for(const [folder,pageId,revision,readerSHA,cells,target,expected] of [
+    ['el-remaining-organization/diafanis',59754,7300972,'db51c76cfa323165c1c2d9fbbb04ef793803d737a7a67432f0f27572875853b8',[[2,2],[8,2]],'αρσενικό',1],
+    ['el-feminismos-starred',47830,7126690,'bc6f2ccd0b6eefa4f74049697296fb39262fb9c2f61cb6fd254d77645b9a42c7',[[2,5],[5,5]],'φεμινισμοί',2],
+  ]){
+    const root=new URL('src/encoder/testdata/'+folder+'/',data);
+    const [reader,raw,expanded]=await Promise.all(['reader.json','raw.wikitext','expanded.wikitext'].map(f=>readFile(new URL(f,root))));
+    assert.equal(sha(reader),readerSHA);
+    const entry=JSON.parse(reader).entries[0],row=JSON.parse(capture).pages.find(p=>p.page_id===pageId && p.revision_id===revision);
+    assert.deepEqual([entry.title,sha(raw)],[row.title,row.raw_sha256]);
+    const parse=JSON.parse(row.response).parse,request=JSON.parse(row.request);
+    assert.deepEqual([request.requested_revision_id,parse.pageid,sha(row.form_body),sha(row.response)],
+      [revision,pageId,request.form.sha256,JSON.parse(row.receipt).response.sha256]);
+    assert.equal(new URLSearchParams(row.form_body).get('text'),expanded.toString());
+    assert.equal(parse.wikitext,expanded.toString());
+    const section=entry.sections.find(s=>s.blocks.some(b=>b.table)).anchor;
+    const source=await page.evaluate(({html,section,cells})=>{
+      const doc=new DOMParser().parseFromString(html,'text/html');
+      let table=doc.getElementById(section).closest('.mw-heading').nextElementSibling;
+      while(table&&!table.matches('.mw-heading,table'))table=table.nextElementSibling;
+      return cells.map(([r,c])=>Array.from(table.rows[r-1].cells[c-1].querySelectorAll('a[href]'),
+        a=>[a.textContent,decodeURIComponent(a.getAttribute('href'))]));
+    },{html:parse.text,section,cells});
+    assert.deepEqual(source, cells.map(()=>[[target,'/wiki/'+target]]));
+    await page.evaluate(async entry=>{
+      const {renderEntry}=await import('/renderer.js');window.Product=await import('/check-edition-text.js');
+      window.auditActions=[];const main=document.querySelector('main');
+      main.replaceChildren(renderEntry(entry,(...args)=>auditActions.push(args)));Product.expandArticleForInspection(main);
+    },entry);
+    const w={name:target,target,section,heading:entry.language,code:entry.language_code};
+    for(const [r,c] of cells){
+      const check=verifySourceLookup(page,entry,{...w,tableCell:[1,r,c]});
+      if(expected===1)assert.equal((await check).target,target);
+      else await assert.rejects(check,/expected one lookup target.*observed 2/i);
+      await assert.rejects(verifySourceLookup(page,entry,{...w,tableCell:[1,r,c-1]}),/observed 0/);
+    }
+    await assert.rejects(verifySourceLookup(page,entry,{...w,tableCell:[0,1,1]}),/Invalid source lookup table cell/);
+    assert.deepEqual(await page.evaluate(()=>auditActions),expected===1?cells.map(()=>[target]):[]);
+  }
+});

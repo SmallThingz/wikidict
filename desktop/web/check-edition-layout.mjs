@@ -22,7 +22,7 @@ if (process.argv.slice(2).join(' ') === '--help') {
   console.log('Atomic checkpoints retain each completed member and at most 2048 processed rows within a member. --resume requires the same inputs and renderer. --checkpoint-rows N (1..2048) selects a smaller interval; --pause-after-rows N stops at the next checkpoint. Pause options exit 75.');
   console.log('--require-source-pages requires source-bound selections and a distinct page and revision ID for every selected XML page, matched to the sealed producer index by page and counted by namespace. This does not attest content fidelity.');
   console.log('A --scroll-review row may specify sourceSense:{heading,code,section,text} for one directly owned visible definition. Its group must also match sourceInventorySha256 in the inventory.');
-  console.log('An optional sourceLookup:{heading,code,section,name,target} checks one visible and keyboard-accessible plain-title lookup against the same source selection.');
+  console.log('An optional sourceLookup:{heading,code,section,name,target} checks one visible and keyboard-accessible plain-title lookup against the same source selection. Optional tableCell:[table,row,cell] uses one-based direct section table, physical row and cell positions (not expanded spans).');
   console.log('Reads an existing local edition inventory and its sibling Reader checks, then writes editions.jsonl, issues.jsonl, progress.jsonl and sampled viewport PNGs. Exit 2 means edition checks remain incomplete, including an absent or mismatched Reader scan for a source-bound inventory, a failed Reader audit, or marked script errors.');
   process.exit(0);
 }
