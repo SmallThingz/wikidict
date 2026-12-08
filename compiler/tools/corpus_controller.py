@@ -73,8 +73,8 @@ if '--python-tooling-json' in sys.argv:
         raise ValueError('Invalid controller Python tooling CLI')
     _CONTROLLER_TOOLING=selected_python_tooling({'python_tooling':json.loads(sys.argv[sys.argv.index('--python-tooling-json')+1])})
 
-from edition_publication import (language_headings, read_sealed_report, validate_namespace_dispositions,
-                                 validate_publication_inventory, verify_namespace_inputs)
+from edition_publication import (language_headings, read_sealed_report, reviewed_page_index, validate_namespace_dispositions,
+                                 validate_publication_inventory, verify_namespace_inputs, verify_reviewed_namespaces)
 from build_artifact_root import validate_pipeline_paths, execution_paths, refuse_execution_destinations, repository_root_from_tool, producer_source_path, producer_source_inputs, source_inventory_key
 
 ROOT = repository_root_from_tool(__file__)
@@ -1854,6 +1854,7 @@ def validate_content_review(value, source, rows, expected_editions, *, scope):
         namespace_totals = builder.validate_namespace_coverage_record(namespace_report, coverage['pages_seen'],
             fallback_counts=fallback_namespaces, site_info_snapshot=site_info_path)
         verify_namespace_inputs(namespace_report, namespace_totals, complete)
+        verify_reviewed_namespaces(namespace_report, reviewed_page_index(complete))
         require(coverage['pages_seen'] == complete['input_pages'] == accepted['input_pages'] and
                 namespace_totals == complete['namespace_coverage_totals'] and
                 namespace_totals['fallback_pages'] == fallback_count,
@@ -2614,6 +2615,7 @@ def accept(cfg, edition, folder, phase, log_ref):
     namespace_report = json.loads(namespace_bytes)
     del namespace_bytes
     namespace_totals = validate_namespace_dispositions(namespace_report, complete)
+    verify_reviewed_namespaces(namespace_report, reviewed_page_index(complete))
     builder.nonlexical.check_publication(root, coverage=namespace_report, complete=complete)
     require('fallback_pages' in complete, 'Missing publication fallback count')
     coverage_ref = reports['page-coverage.json']
