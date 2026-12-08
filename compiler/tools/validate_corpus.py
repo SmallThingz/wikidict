@@ -21,6 +21,7 @@ from build_wiktionaries import (index_identity, open_fallback_report, read_names
 from edition_publication import (FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, check_language_member_names,
                                 fallback_record_counts, verify_reviewed_namespaces)
 from page_index_audit import selected_index_census
+from reviewed_nonlexical import require_no_review_file, require_unreviewed_coverage
 
 
 # Keys shared by the writer's final summary and the deep blob verifier. A
@@ -181,6 +182,9 @@ FIXED_BLOBS = {name + '.wikblb' for name in
 
 
 def verifier_inputs(root, *, check_catalog):
+    # This invocation never supplies --reviewed-nonlexical. Check absence
+    # both before the verifier opens the bundle and before publication.
+    require_no_review_file(root)
     if (root / 'languages').is_symlink():
         raise ValueError('Linked language directory in corpus output')
     paths = {}
@@ -234,6 +238,7 @@ def check_dispositions(root, files, pages, diagnostics, index_path, source_censu
         if registry is None and coverage.get('registry_sha256') is not None:
             raise ValueError('Missing selected namespace registry')
         totals = validate_namespace_coverage_record(coverage, pages, registry, counts, site_info)
+        require_unreviewed_coverage(coverage)
         verify_reviewed_namespaces(coverage, source_census, 'selected producer index')
         if 'alias_pages' in totals:
             by_kind = Counter(alias=totals['alias_pages'])

@@ -125,11 +125,19 @@ def bind_identity(root, identity, review):
     identity['reviewed_nonlexical_sha256'] = hashlib.sha256(raw).hexdigest()
 
 
-def check_unreviewed(root, coverage, identity):
-    require(not identity or (identity.get('reviewed_nonlexical_source_review_sha256') is None and identity.get('reviewed_nonlexical_sha256') is None), 'Missing or conflicting review execution identity')
+def require_no_review_file(root):
     require(not (Path(root)/NAME).exists() and not (Path(root)/NAME).is_symlink(), 'Unexpected reviewed publication')
+
+
+def require_unreviewed_coverage(coverage):
     require(coverage.get('version') == 1 and 'reviewed_nonlexical_sha256' not in coverage and 'reviewed_nonlexical_page_ids' not in coverage and
             all('reviewed_nonlexical_rows' not in row for row in coverage.get('namespaces', [])), 'Unexpected reviewed coverage')
+
+
+def check_unreviewed(root, coverage, identity):
+    require(not identity or (identity.get('reviewed_nonlexical_source_review_sha256') is None and identity.get('reviewed_nonlexical_sha256') is None), 'Missing or conflicting review execution identity')
+    require_no_review_file(root)
+    require_unreviewed_coverage(coverage)
 
 
 def check_coverage(root, identity, *, coverage=None):
