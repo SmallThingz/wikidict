@@ -1,3 +1,4 @@
+import {appendRedirectNotices} from './redirect-notices.js';
 import {validateMissingFigure} from './missing-figure.js';
 import {missingTableFigureView} from './missing-figure-view.js';
 import {validateVideoTableLayout,validateVideoTableFigure} from './video-table-layout.js';
@@ -1794,8 +1795,7 @@ export function renderEntry(entry, onLink, settings = {}, mediaView = () => null
   if(emptyOwner)destination(language,emptyOwner,legacy.get(emptyOwner)||'');
   root.append(language);
   const title = node('h1'); title.append(entry.display_title?.length?spans(entry.display_title,followLink,false,explanations):document.createTextNode(entry.title)); root.append(title);
-  if(entry.redirect){const r=entry.redirect;root.append(node('p',(r.followed?'Redirected from '+r.source_title+' to ':'Redirect to ')+r.target_title+(r.fragment?'#'+r.fragment:''),'entry-redirect'));}
-  if(entry.alias&&entry.redirect?.followed){const a=entry.alias;root.append(node('p','Redirect to '+a.target_title+(a.fragment?'#'+a.fragment:''),'entry-alias'));}
+  appendRedirectNotices(root,entry);
   function fold(title, open=false, rich=null, depth=0, level=0, normalizedEmphasis=false, destinations=[],contentDestination=null) {
     const el=node('details'),summary=node('summary',rich?null:title);el.open=open;
     if(rich){const authoredLevel=Number.isInteger(level)&&level>=1&&level<=6;

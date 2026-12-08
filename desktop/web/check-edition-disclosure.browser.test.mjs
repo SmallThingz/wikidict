@@ -822,6 +822,92 @@ test('every Afrikaans redirect in the retained sidecar renders its literal desti
   t.diagnostic('88 redirects and 17 additional authored links checked in the Chromium accessibility tree and activated with Enter');
 });
 
+test('a refused native section retains the exact Cherokee redirect shown by the reference reader',async t=>{
+  const root=fileURLToPath(new URL('./testdata/chr-redirect/',import.meta.url));
+  const dictionaries=[];
+  for (const [id,stem,size,sha256] of [
+    ['english','a63b467cfe34b2b81bf4eda43f46823b638c6a991826756b803c86bb22eea3cf',4100,'02bf63c6f22891dd26b69fc71cfec79c8d5bd9dad7c805123d421dd72ddc0171'],
+    ['aliases','aliases',1088,'bcb8c77ae938fe9c95c4a43f22d259662bdac9ee6263bf89e7b7e3fd35a133e3']]) {
+    const name=stem+'.wikblb.xz';
+    const {source,index}=await openPublicationIndex(root,name,{size,sha256});
+    dictionaries.push({id,name:'chrwiktionary-20261001-'+name,source,...index});
+  }
+  const hit=exact(collections(dictionaries),{title:'Abandon',context:'english'});
+  const entry=await readEntry(dictionaries,hit,(d,row)=>d.source.read(row.offset,row.length));
+  const anchor='ᎩᎵᏏ_(en)_2', notice='Redirected from Abandon to abandon';
+  assert.equal(entry.title,'abandon');
+  assert.deepEqual(entry.redirect,{source_title:'Abandon',target_title:'abandon',fragment:'',followed:true});
+  assert.ok(entry.sections.some(s=>s.anchor===anchor));
+  const page=await readerPage(t);
+  for (const file of ['article-route.mjs','entry.mjs','bindings.mjs'])
+    await page.route('https://reader.test/native-ui/'+file,route=>readFile(new URL('./native-ui/'+file,import.meta.url))
+      .then(body=>route.fulfill({contentType:'text/javascript',body})));
+  const cdp=await page.context().newCDPSession(page);
+  for (const width of [360,900]) {
+    await page.setViewportSize({width,height:780});
+    let reference;
+    for(const native of [false,true]) {
+      await page.reload();
+      await page.evaluate(async ({entry,anchor,native})=>{
+        const view=document.querySelector('main');
+        if(native) {
+          const {createArticleRoute}=await import('/native-ui/article-route.mjs');
+          await createArticleRoute().mount({entryView:view,entry,actions:document.createElement('div'),fragment:anchor});
+          if(view.dataset.nativeArticle!=='unsupported') throw Error('Expected native section refusal');
+        } else {
+          const {renderEntry,revealFragment}=await import('/renderer.js');
+          view.append(renderEntry(entry,()=>{}));
+          if(!revealFragment(view,anchor)) throw Error('Stock reader did not open the authored duplicate section');
+        }
+        await document.fonts.ready;
+      },{entry,anchor,native});
+      assert.equal(await page.locator('.entry-redirect').count(),1,'the original and effective headwords must remain visible');
+      const label=page.locator('.entry-redirect');
+      assert.equal(await label.textContent(),notice);
+      assert.equal(await label.isVisible(),true);
+      assert.equal(await page.locator('.entry-alias').count(),0);
+      await label.scrollIntoViewIfNeeded();
+      const {nodes}=await cdp.send('Accessibility.getFullAXTree');
+      assert.ok(nodes.some(n=>n.role?.value==='StaticText' && n.name?.value===notice && !n.ignored));
+      if(native) assert.match(await page.getByRole('status').textContent(),/Section navigation is unsupported/);
+      const box=await label.boundingBox();
+      const clip=Object.fromEntries(Object.entries(box).map(([k,v])=>[k,Math.round(v)]));
+      const pixels=createHash('sha256').update(await page.screenshot({clip,animations:'disabled'})).digest('hex');
+      if(!native) reference=pixels; else {
+        assert.equal(pixels,reference,'redirect notice pixel mismatch');
+        t.diagnostic(width+'px Cherokee redirect notice: '+pixels);
+      }
+    }
+  }
+
+  // A genuine one-hop result can itself be an alias. Exercise the original
+  // generated neutral store and the existing no-ResizeObserver refusal, not
+  // a fabricated second redirect or a substitute native article provider.
+  const neutralRoot=fileURLToPath(new URL('../tests/fixtures/alias-cases/',import.meta.url));
+  const {source,index}=await openPublicationIndex(neutralRoot,'aliases.wikblb',{size:916,
+    sha256:'6a612c395d676f87e66a3f7bfe1f71156f081cef4440607e9add1a875a9af6f6'});
+  const ds=[{id:'neutral',name:'aliases.wikblb',source,...index}];
+  const loop=await readEntry(ds,exact(collections(ds),{title:'Loop A',context:'neutral'}),(d,r)=>d.source.read(r.offset,r.length));
+  assert.equal(loop.title,'Loop B');
+  assert.deepEqual(loop.alias,{xml_target:'cat',target_title:'cat',fragment:''});
+  for(const native of [false,true]) {
+    await page.reload();
+    await page.evaluate(async ({native,loop})=>{
+      const view=document.querySelector('main');
+      if(native) {
+        Object.defineProperty(window,'ResizeObserver',{value:undefined,configurable:true});
+        const {createArticleRoute}=await import('/native-ui/article-route.mjs');
+        await createArticleRoute().mount({entryView:view,entry:loop,actions:document.createElement('div')});
+      } else view.append((await import('/renderer.js')).renderEntry(loop,()=>{}));
+    },{native,loop});
+    assert.equal(await page.getByRole('heading',{level:1}).textContent(),'Loop B');
+    assert.deepEqual(await page.locator('.entry-redirect,.entry-alias').allTextContents(),
+      ['Redirected from Loop A to Loop B','Redirect to cat']);
+    assert.equal(await page.locator('.entry-redirect a,.entry-alias a').count(),0);
+    if(native) assert.match(await page.getByRole('status').textContent(),/requires ResizeObserver/);
+  }
+});
+
 test('Manx source credit stays readable and focusable when the native route refuses a section', async t => {
   const page = await readerPage(t);
   // Serve the maintained article controller directly. A fragment refusal owns
