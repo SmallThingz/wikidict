@@ -645,7 +645,16 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
     result['empty_language_records'] = sum(view['empty_language_records'] for view in result['views'])
     result['view_count'] = len(result['views'])
     result['scan_complete'] = True
-    result['status'] = 'failed' if result['issues'] else 'passed'
+    # The catalog counts physical language records. Search additionally exposes
+    # the shared main redirects in each heading, including unresolved redirects.
+    mismatches = []
+    for view in result['views']:
+        if view['kind'] == 'language' and not view['neutral']:
+            observed = view['matches'] - view.get('alias_matches', 0)
+            if observed != view['minimum_records']:
+                mismatches.append(dict(language=view['language'], expected=view['minimum_records'], observed=observed))
+    result['language_record_count_mismatches'] = mismatches
+    result['status'] = 'failed' if result['issues'] or mismatches else 'passed'
     if rows is not None:
         expected = sum(row['expanded_pages'] + row['fallback_pages'] for row in main_rows)
         if count_source_keys:
@@ -1510,7 +1519,7 @@ def run_audit(args, report_files):
     if args.summary_json:
         summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'error', 'records', 'empty_language_records',
                                           'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',
-                                          'fixed_source_count_mismatches', 'publication_manifest_sha256',
+                                          'fixed_source_count_mismatches', 'language_record_count_mismatches', 'publication_manifest_sha256',
                                           'source_inventory_sha256', 'namespace_coverage_totals') if k in result}
         if 'issues' in result:
             summary['review_fields'] = len(result['issues'])
@@ -1531,6 +1540,8 @@ def run_audit(args, report_files):
             print('ALIAS_COUNT_MISMATCH ' + json.dumps(mismatch, ensure_ascii=False))
         for mismatch in result.get('fixed_source_count_mismatches', []):
             print('FIXED_SOURCE_COUNT_MISMATCH ' + json.dumps(mismatch, ensure_ascii=False))
+        for mismatch in result.get('language_record_count_mismatches', []):
+            print('LANGUAGE_RECORD_COUNT_MISMATCH ' + json.dumps(mismatch, ensure_ascii=False))
         if 'source_definitions' in result:
             score = result['source_definitions']
             print(f"SOURCE_DEFINITIONS matched={score['matched']} eligible={score['eligible']} "

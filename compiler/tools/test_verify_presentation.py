@@ -338,6 +338,34 @@ class PresentationDiagnosticTests(unittest.TestCase):
                     dict(kind='language',language=owner,expected=1,observed=count)
                     for owner,count in zip(('L1','L2'),observed) if count != 1])
 
+    def test_redirect_cannot_stand_in_for_another_headings_ordinary_record(self):
+        for coverage in (False, True):
+            for moved in (False, True):
+                with self.subTest(coverage=coverage, moved=moved), Fixture() as f:
+                    for owner in ('L1', 'L2'):
+                        shared = f.entry('shared', 'shared definition', language=owner)
+                        ordinary = [shared]
+                        if owner == 'L1':
+                            ordinary.append(f.entry('only', 'second definition', language=owner))
+                        alias = dict(shared, redirect=dict(source_title='old', target_title='shared', followed=True))
+                        f.language(owner, ordinary, aliases={'old':alias})
+                    if coverage:
+                        row = dict(id=0, kind='language', expanded_pages=2, fallback_pages=1, alias_pages=1)
+                        (f.root / 'namespace-coverage.json').write_text(json.dumps(dict(version=1,namespaces=[row])))
+                    if moved:
+                        record = f.tables['language', 'L1'].pop('only')
+                        f.tables['language', 'L2']['only'] = dict(record, language='L2')
+                    result = audit.scan(f.root, f.query)
+                    self.assertEqual(result['search_matches'], 5)
+                    if coverage:
+                        self.assertFalse(result['main_title_count_mismatch'])
+                        self.assertEqual(result['alias_count_mismatches'], [])
+                    self.assertEqual(result['status'], 'failed' if moved else 'passed')
+                    self.assertEqual(result['language_record_count_mismatches'], [
+                        dict(language='L1', expected=2, observed=1),
+                        dict(language='L2', expected=1, observed=2),
+                    ] if moved else [])
+
     def test_missing_alias_only_language_view_cannot_pass_as_an_empty_edition(self):
         with Fixture() as f:
             row = dict(id=0,kind='language',expanded_pages=1,fallback_pages=0,alias_pages=1)
