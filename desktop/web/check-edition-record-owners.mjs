@@ -280,3 +280,17 @@ export function directNounCoverage(required, seen) {
   return {expectedTitles:required.size,matchedTitles:required.size-missing.length,
     expectedDefinitions,matchedDefinitions,missing};
 }
+
+// The caller has already authenticated the generation, member, title and
+// ordinal. Never combine an entry's language label with another entry's body.
+export async function verifySourceSense(page, entry, witness) {
+  for(const field of ['heading','section','text'])
+    assert.ok(typeof witness?.[field]==='string' && witness[field].trim(), 'Invalid source sense '+field);
+  assert.ok(typeof witness.code==='string','Invalid source sense code');
+  assert.ok(entry.kind==='language' && entry.language===witness.heading && entry.language_code===witness.code,
+    'Source sense belongs to a different language member');
+  const seen=await page.evaluate(({section,text})=>Product.observeSourceSense(document.querySelector('main'),section,text),witness);
+  assert.equal(seen.owner,witness.heading,'Rendered source sense language differs');
+  assert.ok(seen.sectionFound && seen.matches===1,'Expected one visible source definition in '+witness.section);
+  return seen;
+}

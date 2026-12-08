@@ -12,7 +12,7 @@ import {chromium} from 'playwright';
 import {build} from 'esbuild';
 import {decode, decodeAlias} from './blob.js';
 import {inspectBatch,inspectScroll} from './check-edition-batch.js';
-import {reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage} from './check-edition-record-owners.mjs';
+import {verifySourceSense, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage} from './check-edition-record-owners.mjs';
 import {recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDefinitionRuns, extendSenseOwners, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
@@ -20,6 +20,7 @@ const repo = path.resolve(web, '../..');
 if (process.argv.slice(2).join(' ') === '--help') {
   console.log('node desktop/web/check-edition-layout.mjs INVENTORY.tsv NEW_OUTPUT_DIR EDITION... [--resume] [--compare-transport] [--verify-viewport-parity] [--pause-after-members N] [--checkpoint-rows N] [--pause-after-rows N] [--scroll-review CASES.json] [--figure-witness FILE.json]');
   console.log('Atomic checkpoints retain each completed member and at most 2048 processed rows within a member. --resume requires the same inputs and renderer. --checkpoint-rows N (1..2048) selects a smaller interval; --pause-after-rows N stops at the next checkpoint. Pause options exit 75.');
+  console.log('A --scroll-review row may specify sourceSense:{heading,code,section,text} for one directly owned visible definition. Its group must also match sourceInventorySha256 in the inventory.');
   console.log('Reads an existing local edition inventory and its sibling Reader checks, then writes editions.jsonl, issues.jsonl, progress.jsonl and sampled viewport PNGs. Exit 2 means edition checks remain incomplete, including an absent or mismatched Reader scan for a source-bound inventory, a failed Reader audit, or marked script errors.');
   process.exit(0);
 }
@@ -137,7 +138,13 @@ async function bindReview(edition, sha, names) {
   const publication = reviewPublications.get(edition);
   for (const name of names) assert.ok(publication.members.has(name), `Review member missing from ${edition}: ${name}`);
 }
-for (const group of scrollCases ?? []) await bindReview(group.edition, group.completeHash, Object.keys(group.members));
+for (const group of scrollCases ?? []) {
+  if (Object.values(group.members).some(items=>items.some(j=>Object.hasOwn(j,'sourceSense')))) {
+    assert.match(group.sourceInventorySha256 ?? '', /^[0-9a-f]{64}$/, 'Source sense review requires its discovery digest');
+    assert.equal(selectedSourceHash(group.edition),group.sourceInventorySha256,'Source sense selection differs from discovery');
+  }
+  await bindReview(group.edition, group.completeHash, Object.keys(group.members));
+}
 if (figureWitness) {
   assert.ok(!editions.includes(figureWitness.edition), 'Figure witness requires a separate edition');
   await bindReview(figureWitness.edition, figureWitness.completeSha256, [figureWitness.member]);
@@ -260,7 +267,7 @@ if (saved) {
   }
   assert.equal(creditedNames.size, 0, 'Progress names an uncommitted edition');
 }
-const productBundle = await build({stdin: {contents: "export {linkNameCandidate} from './check-edition-link-name.js'; export {articleGeometryText,hasRenderedHeading,entryTextProblems,expandArticleForInspection,normalizeVisibleText,unnamedLinksForInspection} from './check-edition-text.js'; export {renderEntry,validateInlineDestinationLayout} from './renderer.js'; export {mediaView,loadInlineImage,inlineImageActionURL} from './media.js';", resolveDir: web}, bundle: true, format: 'iife', globalName: 'Product', write: false});
+const productBundle = await build({stdin: {contents: "export {linkNameCandidate} from './check-edition-link-name.js'; export {observeSourceSense,articleGeometryText,hasRenderedHeading,entryTextProblems,expandArticleForInspection,normalizeVisibleText,unnamedLinksForInspection} from './check-edition-text.js'; export {renderEntry,validateInlineDestinationLayout} from './renderer.js'; export {mediaView,loadInlineImage,inlineImageActionURL} from './media.js';", resolveDir: web}, bundle: true, format: 'iife', globalName: 'Product', write: false});
 const js = productBundle.outputFiles[0].text;
 const css = await readFile(path.join(web, 'style.css'), 'utf8');
 const font = await readFile(path.join(web, 'reader.ttf'));
@@ -425,6 +432,14 @@ try {
           entry.source_edition=group.edition;
           const page=await viewport(j.width);
           const [layout]=await page.evaluate(inspectBatch,{entries:[entry],edition:group.edition});
+          if (Object.hasOwn(j,'sourceSense')) {
+            assert.equal(layout.error,undefined);
+            const seen=await verifySourceSense(page,entry,j.sourceSense);
+            await reviewed.writeFile(JSON.stringify({edition:group.edition,member,ordinal:j.ordinal,title:row.title,
+              width:j.width,completeHash:group.completeHash,sourceInventorySha256:group.sourceInventorySha256,sourceSense:j.sourceSense,seen})+'\n');
+            // An existing geometry/action review on the same row must still run.
+            if (!('expected' in j || j.namedActions || j.fileAction || j.unnamedLinks)) continue;
+          }
           if (j.namedActions) {
             assert.equal(layout.error,undefined);
             assert.equal(layout.problems.unnamedLinkCandidates ?? 0,0);
