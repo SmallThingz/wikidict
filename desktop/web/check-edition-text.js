@@ -74,7 +74,7 @@ export function expectedTextFragments(...roots) {
 const scriptError = span => typeof span?.text === 'string' && typeof span.classes === 'string' && span.classes.includes('scribunto-error') &&
   ['text','link','external_link'].includes(span.kind) && /(?:^|[ \t\r\n\f])scribunto-error(?:$|[ \t\r\n\f])/u.test(span.classes);
 
-function collectTextFragments(roots, minimumLength, onScriptError) {
+function collectTextFragments(roots, minimumLength, onScriptError, onCitation) {
   const expected = new Set();
   function add(text) {
     if (!text) return;
@@ -84,6 +84,7 @@ function collectTextFragments(roots, minimumLength, onScriptError) {
   function visit(value) {
     if (!value || typeof value !== 'object') return;
     if (!Array.isArray(value)) {
+      if (onCitation && value.role === 'reference' && value.kind === 'link') onCitation(value);
       for (const child of Object.values(value)) {
         if (onScriptError && scriptError(child)) onScriptError(child.text);
         if (visibleText(child)) add(child.text + (child.trail || ''));
@@ -406,12 +407,28 @@ export function entryTextProblems(entry, renderedText, bodyNodes, alternateText 
         (problems.visibleCompilerDiagnosticExamples ??= []).push(match[0].slice(0, 160));
     }
   }
+  let notes;
+  function inspectCitation(span) {
+    if (span.superscript !== true || typeof span.text !== 'string' || !/^\[(?:[\s\S]* )?[1-9][0-9]*\]$/u.test(span.text)) return;
+    const key = span.target_fragment == null ? span.target : span.target === '' ? '#' + span.target_fragment : null;
+    if (typeof key !== 'string' || !/^#reference-[1-9][0-9]*$/u.test(key)) return;
+    if (!notes) {
+      notes = new Map();
+      for (const note of entry.references || []) {
+        if ((note.kind ?? 'note') !== 'note') continue;
+        const id = '#reference-' + note.number;
+        notes.set(id, notes.has(id) ? null : '[' + (note.group ? note.group + ' ' : '') + note.group_number + ']');
+      }
+    }
+    if (notes.get(key) !== span.text)
+      problems.citationMarkerDestinationCandidates = (problems.citationMarkerDestinationCandidates ?? 0) + 1;
+  }
   // Heading companions remain in the overall text oracle even though they
   // are excluded from the body oracle, just as summary nodes are in the DOM.
   const expected = collectTextFragments([entry.sections, entry.references, entry.display_title, entry.preamble_spans], 3, text => {
     problems.decodedScriptErrorFields = (problems.decodedScriptErrorFields ?? 0) + 1;
     if (problems.decodedScriptErrorFields <= 4) (problems.decodedScriptErrorExamples ??= []).push(text.slice(0,160));
-  });
+  }, inspectCitation);
   let missing = 0;
   for (const fragment of expected) if (!texts.some(text => text.includes(fragment))) {
     if (++missing <= 4) (problems.missingTextExamples ??= []).push(fragment.slice(0, 120));

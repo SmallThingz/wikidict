@@ -2022,6 +2022,40 @@ class PresentationDiagnosticTests(unittest.TestCase):
             self.assertEqual([], result['issues'])
             self.assertEqual('passed', result['status'])
 
+    def test_ukrainian_grouped_marker_must_reach_its_own_glossary_note(self):
+        raw=(Path(__file__).parents[1]/'src/encoder/testdata/uk-tomato/english-reader123.json').read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),'3a250492b52fba2156e80159ad98f016e189ce190027bac76ef73800e3f75065')
+        entry,=json.loads(raw)['entries']
+        self.assertEqual([(r['group'],r['group_number']) for r in entry['references']],[('≈',1),('≠',1),('▲',1),('▼',1)])
+        def objects(value):
+            if isinstance(value,list):
+                for child in value: yield from objects(child)
+            elif isinstance(value,dict):
+                yield value
+                for child in value.values(): yield from objects(child)
+        marker,=(v for v in objects(entry['sections']) if v.get('role')=='reference' and v['text']=='[▲ 1]')
+        with Fixture() as f:
+            f.language(entry['language'],[entry])
+            def findings():
+                result=audit.scan(f.root,f.query)
+                self.assertEqual(result['records'],1)
+                return [issue for issue in result['issues'] if 'citation-marker-destination' in issue['categories']]
+            self.assertEqual(findings(),[])
+            marker['target']='#reference-4'
+            bad,=findings()
+            self.assertTrue(bad['path'].startswith('entry.sections['))
+            self.assertEqual((bad['title'],bad['text']),('tomato','#reference-4'))
+            marker.update(target='',target_fragment='reference-3')
+            self.assertEqual(findings(),[])
+            entry['references'].append(dict(entry['references'][2]))
+            self.assertEqual(len(findings()),1)
+            entry['references'].pop()
+            entry['references'][2]['kind']='fragment'
+            self.assertEqual(len(findings()),1)
+            # An ordinary authored anchor is not a generated note marker.
+            marker['role']='normal'
+            self.assertEqual(findings(),[])
+
     def test_residual_action_targets_are_separate_nonwaivable_candidates(self):
         with Fixture() as f:
             entry = f.entry('citation', 'clean prose', language='Hindi')

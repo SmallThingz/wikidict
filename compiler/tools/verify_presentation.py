@@ -177,7 +177,20 @@ def image_map_fields(action, path):
         yield 'image_map_label', path + '.label', action['label']
 
 
-def attribute_fields(value, path='entry'):
+def citation_labels(entry):
+    # Global note number selects the body. The bracketed label instead uses
+    # the group's own counter, which can restart at one in the same article.
+    labels = {}
+    for note in entry.get('references') or ():
+        if note.get('kind') not in (None, 'note'):
+            continue  # Unnumbered visible fragments are not link destinations.
+        key = '#reference-' + str(note.get('number'))
+        group = note.get('group') or ''
+        labels[key] = None if key in labels else '[' + (group + ' ' if group else '') + str(note.get('group_number')) + ']'
+    return labels
+
+
+def attribute_fields(value, path='entry', *, note_labels=None):
     """Walk decoded annotations and link destinations independently of visible prose."""
     if isinstance(value, dict):
         if 'kind' in value and 'text' in value:
@@ -209,15 +222,25 @@ def attribute_fields(value, path='entry'):
                 for i, region in enumerate(image_map.get('regions', [])):
                     yield from image_map_fields(region.get('action'), f'{map_path}.regions[{i}].action')
                 yield from image_map_fields(image_map.get('default_action'), map_path + '.default_action')
+        if (note_labels is not None and value.get('role') == 'reference' and value.get('kind') == 'link'
+                and value.get('superscript') is True and isinstance(value.get('text'), str)
+                and re.fullmatch(r'\[(?:[\s\S]* )?[1-9][0-9]*\]', value['text'])):
+            target = value.get('target')
+            if value.get('target_fragment') is not None:
+                fragment = value['target_fragment']
+                target = '#' + fragment if target == '' and isinstance(fragment, str) else None
+            if (isinstance(target, str) and re.fullmatch(r'#reference-[1-9][0-9]*', target)
+                    and note_labels.get(target) != value['text']):
+                yield 'citation_mismatch', path, target
         if value.get('kind') in ('link', 'external_link'):
             yield from destination_fields(value, path, 'link', 'external_link')
         for key, child in value.items():
             if child and isinstance(child, (dict, list)):
-                yield from attribute_fields(child, path + '.' + key)
+                yield from attribute_fields(child, path + '.' + key, note_labels=note_labels)
     elif isinstance(value, list):
         for index, child in enumerate(value):
             if child and isinstance(child, (dict, list)):
-                yield from attribute_fields(child, f'{path}[{index}]')
+                yield from attribute_fields(child, f'{path}[{index}]', note_labels=note_labels)
 
 
 def annotation_fields(value, path='entry'):
@@ -781,7 +804,7 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                             view_kind=view['kind'], view_language=view['language'], query_title=title,
                             source_title=redirect['source_title'] if redirect else title,
                             redirect=redirect, path=path, text=text[:500], categories=categories))
-                for field, path, text in attribute_fields(content):
+                for field, path, text in attribute_fields(content, note_labels=citation_labels(content)):
                     if field in ('image_alt', 'clipped_text', 'clipped_script_error', 'image_map_label', 'static_poster_label'):
                         if field == 'image_alt':
                             result['image_alternatives'] += 1
@@ -805,6 +828,11 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                             text_truncated=len(text) > 500, spelling_matches=diagnostic_categories(text),
                             interpretation='decoded-plain-attribute', lexical_body=False,
                             runtime_markup=False, review_issue=False))
+                    elif field == 'citation_mismatch':
+                        result['issues'].append(dict(kind=actual_kind, language=owner, title=actual_title,
+                            view_kind=view['kind'], view_language=view['language'], query_title=title,
+                            source_title=redirect['source_title'] if redirect else title, redirect=redirect,
+                            path=path, text=text[:500], categories=['citation-marker-destination']))
                     elif unresolved_action_target(text):
                         result['issues'].append(dict(kind=actual_kind, language=owner, title=actual_title,
                             view_kind=view['kind'], view_language=view['language'], query_title=title,
