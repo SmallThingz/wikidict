@@ -589,6 +589,58 @@ class VerifyWikimediaTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'ordinal 0'):
                         select_pages(index, 0, 42, [])
 
+    def test_upper_sorbian_retained_index_and_module_manifest_identify_the_same_dependencies(self):
+        from verify_wikimedia import read_module_inventory, match_indexed_module
+        fixture = Path(__file__).with_name('testdata')/'hsb-figure242'
+        pending, digest = read_module_inventory(fixture/'manifest.jsonl')
+        self.assertEqual(digest,'6a965cb71cfeb643488f4e35af830d689160848cb0e0659cc2542a77ce5c8cba')
+        data = (fixture/'page-index.tsv').read_bytes()
+        self.assertEqual(hashlib.sha256(data).hexdigest(),'bd4d46438ae01d1d97392d0b4026f66b0a735bca2f5fbdaed3720c87ad9ab0ce')
+        header, *rows = data.splitlines()
+        self.assertEqual(header,b'# dict-page-index-v3\tmultistream-zstd')
+        self.assertEqual((len(rows), len(pending)), (7016,1212))
+        # Metadata join only. Never interpret compressed coordinates as raw
+        # XML offsets or materialize a second edition to exercise this case.
+        for line in rows:
+            fields = line.split(b'\t')
+            if fields[10:12] == [b'828',b'1'] and fields[9] == b'Scribunto':
+                match_indexed_module(pending,int(fields[5]),int(fields[6]),fields[3].decode())
+        self.assertEqual(pending,{})
+
+    def test_wrong_module_generation_refuses_raw_differential_intake_before_either_engine(self):
+        from verify_wikimedia import main
+        prefix, blob = sample_dump('hsbwiktionary',b'one')
+        dump = self.root/'dump.xml'
+        dump.write_bytes(blob)
+        # Controlled raw coordinates. The additional module is not requested
+        # as a sample; it still has to belong to this exact index.
+        (self.root/'page-index.tsv').write_text(
+            f'{prefix}\t3\tone\t\t1\t2\tT\tu\twikitext\t0\t1\t0\n' +
+            f'{prefix}\t3\tModul:languages\t\t5847\t18939\tT\tu\tScribunto\t828\t1\t0\n')
+        record = dict(page_id=5847,revision_id=18939,title='Modul:languages',model='Scribunto',path='modules/5847.lua')
+        for label,records in [('ok',[record]),('stale',[dict(record,revision_id=18938)]),('renamed',[dict(record,title='Modul:other')]),
+                              ('absent',[]),('extra',[record,dict(record,page_id=2,path='modules/2.lua')]),('duplicate',[record,record]),
+                              ('wrong-kind',[dict(record,model='wikitext')]),('bool-id',[dict(record,revision_id=True)])]:
+            with self.subTest(label=label):
+                (self.root/'manifest.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in records))
+                report = self.root/label
+                argv = ['verify_wikimedia','--corpus-only','--samples','1','--no-render','--root',str(self.root),
+                        '--dump',str(dump),'--worker',str(dump),'--report',str(report)]
+                with mock.patch.object(sys,'argv',argv), mock.patch('builtins.print'), \
+                        mock.patch('verify_wikimedia.API') as api, mock.patch('verify_wikimedia.NativeWorker') as worker:
+                    if label=='ok':
+                        api.return_value.call.side_effect=sample_oracle('hsbwiktionary','one')
+                        worker.return_value.expand.return_value=('one','')
+                        self.assertEqual(main(),0)
+                        output=json.loads((report/'report.json').read_bytes())
+                        self.assertEqual(output['matched_module_index_records'],1)
+                        self.assertEqual(output['state'],'passed_sample')
+                    else:
+                        with self.assertRaisesRegex(ValueError,'[Mm]odule'):
+                            main()
+                        api.assert_not_called()
+                        worker.assert_not_called()
+
     def test_complete_manx_index_population_depends_on_numeric_namespace_not_its_spelling(self):
         dated = Path(__file__).with_name('testdata')/'gv-regional-proper-nouns/dated-page-index.tsv'
         raw = dated.read_bytes()
