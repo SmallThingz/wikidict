@@ -4801,3 +4801,48 @@ test('localized origins in retained Malagasy, Chinese and French entries use the
     }
   }
 });
+
+test('source sense reviews distinguish recorded etymologies from visible homograph sections', async t=>{
+  const {verifySourceSense}=await import('./check-edition-record-owners.mjs');
+  const page=await readerPage(t);
+  async function mount(folder,sourceName,sourceHash,readerHash){
+    const base=new URL('../../compiler/src/encoder/testdata/'+folder+'/',import.meta.url);
+    const pinned=async(name,digest)=>{
+      const bytes=await readFile(new URL(name,base));
+      assert.equal(createHash('sha256').update(bytes).digest('hex'),digest);return bytes.toString();
+    };
+    const source=await pinned(sourceName,sourceHash), {entries:[entry]}=JSON.parse(await pinned('reader.json',readerHash));
+    await page.evaluate(async entry=>{
+      const {renderEntry}=await import('/renderer.js');window.Product=await import('/check-edition-text.js');
+      const main=document.querySelector('main');main.replaceChildren(renderEntry(entry,()=>{}));Product.expandArticleForInspection(main);
+    },entry);
+    return {source,entry,check:(section,text,etymology)=>verifySourceSense(page,entry,{heading:entry.language,code:entry.language_code,section,text,etymology})};
+  }
+  const zh=await mount('zh-estoire-etymology','raw.wikitext','19a98aad649fe37d6a7ac33042cc20499c2396765366f2025872170bbab736e3','ccc129ac9f8412da13267fb1378640397d0bc66c60496cca85c46685acf867af');
+  const [first,second]=zh.source.split('===词源2===');
+  assert.match(first,/===词源1===[\s\S]*?====名词====[\s\S]*?# \[\[历史\]\]\n# \[\[故事\]\]/);
+  assert.match(second,/====名词====[\s\S]*?# \{\{alt form\|fro\|estoile\}\}/);
+  for(const [id,text,origin] of [['名词','历史','词源1'],['名词','故事','词源1'],['名词_2','estoile的另一種寫法','词源2']])
+    await assert.rejects(zh.check(id,text,origin),/Recorded source sense etymology differs/);
+  const mg=await mount('mg-karbord-etymology210','page.raw.wikitext','a9fb9b05188db8235f0d1b9060bcac3d19e70239b460364be992a926c5e324e3','0f408c810ad6f1a1fbb1be9dfeff674eead240d2d7d4d65fc461fc11fdfc22da');
+  const languages=mg.source.split('=={{=fa=}}==').slice(1);
+  assert.equal(languages.length,2);assert.match(languages[0],/\{\{-etim-\}\}/);assert.doesNotMatch(languages[1],/\{\{-etim-\}\}/);
+  for(const region of languages)assert.ok(region.includes('# [[fampiasana]], [[fampiharana]]'));
+  await assert.rejects(mg.check('Anarana_iombonana','fampiasana, fampiharana','_Etimôlôjia'),/Recorded source sense etymology differs/);
+  assert.equal((await mg.check('Anarana_iombonana_2','fampiasana, fampiharana',null)).etymology,null);
+  // Keep the correct painted body and an identical owned gloss in the first region.
+  // Removing only this reference must not be mistaken for explicit no-etymology.
+  mg.entry.organization.lexemes[1].definitions=[];
+  await assert.rejects(mg.check('Anarana_iombonana_2','fampiasana, fampiharana',null),/Missing or ambiguous source sense owner/);
+  const sr=await mount('sr-ji-affix210','page.raw.wikitext','1634115535e388cc353290f2e56f638a0cb38d2910485b11f54d4fd459e62c61','edc6a9c827c0e53c3bb27a749dd9571609a1e5ffeba34687704776cf426e09be');
+  const japanese=sr.source.split('{{-ja-}}')[1].split(/^----$/m)[0];
+  for(const [sourceOrigin,pos,raw,section,text,anchor] of [
+    [1,'Counter','# [[ordinal]] [[day]] of a [[month]]','Counter','ordinal day of a month','Etymology_1_2'],
+    [3,'Noun','# [[sunlight]], [[sunshine]]','Noun_2','sunlight, sunshine','Etymology_3_2'],
+  ]){
+    const region=japanese.split('===Etymology '+sourceOrigin+'===')[1].split(/^===[^=\n]+===$/m)[0];
+    assert.ok(region.split('===='+pos+'====')[1].includes(raw));
+    assert.equal((await sr.check(section,text,anchor)).etymology,anchor);
+    await assert.rejects(sr.check(section,text,anchor==='Etymology_3_2'?'Etymology_1_2':'Etymology_3_2'),/Recorded source sense etymology differs/);
+  }
+});
