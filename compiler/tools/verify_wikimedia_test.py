@@ -647,6 +647,76 @@ class VerifyWikimediaTest(unittest.TestCase):
                 match_indexed_module(pending,int(fields[5]),int(fields[6]),fields[3].decode())
         self.assertEqual(pending,{})
 
+    def test_streamed_module_hash_preserves_one_decode_across_a_buffer_boundary(self):
+        from verify_wikimedia import verify_module_extent
+        prefix = b'-' * 65533
+        raw = prefix + b'&amp;lt;\r\n&#x2713;'
+        body = prefix + '&lt;\r\n✓'.encode()
+        proof = len(body), hashlib.sha256(body).digest()
+        verify_module_extent(io.BytesIO(b'X'+raw+b'Y'), 12, 1, len(raw), True, proof)
+        for bad in [raw[:-1], raw.replace(b'&#x2713;', b'<b/>'), raw+b'!']:
+            with self.subTest(tail=bad[-16:]), self.assertRaisesRegex(ValueError, '[Mm]odule'):
+                verify_module_extent(io.BytesIO(bad), 12, 0, len(bad), True, proof)
+        with self.assertRaisesRegex(ValueError, '[Mm]odule'):
+            verify_module_extent(io.BytesIO(raw[:-1]), 12, 0, len(raw), True, proof)
+        verify_module_extent(io.BytesIO(), 12, 0, 0, False, (0,hashlib.sha256(b'').digest()))
+
+    def test_module_source_identity_before_differential_sampling(self):
+        from verify_wikimedia import main
+        from xml.sax.saxutils import escape
+        # Original Italian extractor rows and source, in a controlled raw XML
+        # container. Not the Italian dump, a compiled module, or an API result.
+        fixture = Path(__file__).with_name('testdata') / 'it-nero227'
+        records = {r['page_id']:r for r in map(json.loads,(fixture/'manifest.jsonl').read_bytes().splitlines())}
+        modules = [records[n] for n in (491823,491828)]
+        self.assertEqual([r['sha256'] for r in modules],
+            ['129f57d9c95edf65ba22406abc39875ec815ddde7366597c75c24c52e222058a',
+             'edf06d9fc81809533d0561c16cd2e19125ef3e0dcf94e8d0b4182836ed63305a'])
+        texts = [escape((fixture/r['path']).read_bytes().decode()).encode() for r in modules]
+        dump = self.root/'dump.xml'
+        lead = b'<mediawiki><siteinfo><dbname>itwiktionary</dbname></siteinfo>'
+        body = bytearray(lead)
+        def page(text):
+            body.extend(b'<page><revision><text>'); start = len(body)
+            body.extend(text); body.extend(b'</text></revision></page>')
+            return start
+        first = page(b'una')
+        offsets = [page(text) for text in texts]
+        body.extend(b'</mediawiki>')
+        idx = [f"{start}\t{len(raw)}\t{r['title']}\t\t{r['page_id']}\t{r['revision_id']}\tT\tu\tScribunto\t828\t1\t{int(b'&' in raw)}\n"
+               for start,raw,r in zip(offsets,texts,modules)]
+        (self.root/'page-index.tsv').write_text(f'{first}\t3\tuna\t\t1\t2\tT\tu\twikitext\t0\t1\t0\n'+''.join(idx))
+        for label in ('corrupt','ok','size','malformed','partial','legacy'):
+            with self.subTest(label=label):
+                data = body.copy()
+                manifest = [dict(r) for r in modules]
+                if label == 'corrupt':
+                    # Change one letter in an unsampled dependency at the same
+                    # size. All page IDs, timestamps, titles and offsets match.
+                    i = data.index(b'local ',offsets[1]); data[i] = ord('L')
+                if label == 'size': manifest[0]['bytes'] += 1
+                if label == 'malformed': manifest[0]['sha256'] = 'not a digest'
+                if label in ('partial','legacy'): del manifest[0]['bytes']
+                if label == 'legacy': del manifest[0]['sha256']
+                dump.write_bytes(data)
+                (self.root/'manifest.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in manifest))
+                report=self.root/label
+                argv=['verify_wikimedia','--corpus-only','--samples','1','--no-render','--root',str(self.root),
+                      '--dump',str(dump),'--worker',str(dump),'--report',str(report)]
+                with mock.patch.object(sys,'argv',argv), mock.patch('builtins.print'), \
+                        mock.patch('verify_wikimedia.API') as api, mock.patch('verify_wikimedia.NativeWorker') as worker:
+                    api.return_value.call.side_effect=sample_oracle('itwiktionary','una')
+                    worker.return_value.expand.return_value=('una','')
+                    if label not in ('ok','legacy'):
+                        with self.assertRaisesRegex(ValueError,'[Mm]odule'):
+                            main()
+                        api.assert_not_called(); worker.assert_not_called()
+                    else:
+                        self.assertEqual(main(),0)
+                        evidence=json.loads((report/'report.json').read_bytes())
+                        self.assertEqual((evidence['matched_module_index_records'], evidence['matched_module_source_digests']),
+                                         (2,2 if label=='ok' else 1))
+
     def test_wrong_module_generation_refuses_raw_differential_intake_before_either_engine(self):
         from verify_wikimedia import main
         prefix, blob = sample_dump('hsbwiktionary',b'one')
