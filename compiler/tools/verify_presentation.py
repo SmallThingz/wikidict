@@ -433,7 +433,7 @@ def emitted_views(root, catalog, query, rows):
 
 def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=None, audit_references=False, row_factory=list,
          catalog_page_size=None, audit_alias_references=False, checkpoint=None, checkpoint_guard=None, browse_page=None,
-         source_namespace_rows=None, reviewed_records=None, sole_owners=None, validated_coverage=None):
+         source_namespace_rows=None, reviewed_records=None, sole_owners=None, validated_coverage=None, main_sources=None):
     require(root.is_dir(), 'root does not exist')
     result = dict(records=0, issues=row_factory(), annotations=row_factory(), views=[], search_matches=0,
                   duplicate_destinations=0, alias_views=0, commands=0, image_alternatives=0,
@@ -576,6 +576,12 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                     require(owner is not None and owner == view['language'] and view['kind'] == 'language',
                             'exported language owner mismatch')
                 redirect = entry.get('redirect')
+                if main_sources is not None and view['kind'] == 'language':
+                    target = main_sources.get(title)
+                    if target is None:
+                        raise ScanError(f'Reviewed main source absent from dated page index: {title!r}')
+                    if bool(target) != (redirect is not None):
+                        raise ScanError(f'Reviewed main source role differs from dated page index: {title!r}')
                 if redirect is not None:
                     require(isinstance(redirect, dict) and
                             source_lookup_key(view['kind'], redirect.get('source_title')) == title,
@@ -1620,9 +1626,11 @@ def run_audit(args, report_files):
                 kinds = iter(('issues', 'annotations'))
                 row_factory = lambda: checkpoint.rows(next(kinds), paged=True)
             sole_owners = {}
-            records = edition_publication.reviewed_language_records(source_review, sole_owners=sole_owners)
+            main_sources = {} if source_review and 'language_cases' in source_review else None
+            records = edition_publication.reviewed_language_records(source_review, sole_owners=sole_owners,
+                                                                    main_sources=main_sources)
             result = scan(args.root, query, exports, observe_record=review.observe if review and review.has_definitions else None,
-                          reviewed_records=records, sole_owners=sole_owners, validated_coverage=validated_coverage,
+                          reviewed_records=records, sole_owners=sole_owners, validated_coverage=validated_coverage, main_sources=main_sources,
                           source_namespace_rows=review.namespace_rows if xml_pages is not None and dispositions is not None else None,
                           inspect_layout=inspect_layout,
                           audit_references=args.audit_reference_hints, row_factory=row_factory,

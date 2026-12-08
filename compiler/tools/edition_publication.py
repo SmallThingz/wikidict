@@ -112,7 +112,7 @@ def verify_fallback_sources(review, pending):
             raise ValueError(f'Fallback page absent from reviewed source index: {namespace}:{min(titles)!r}')
 
 
-def reviewed_language_records(review, *, sole_owners=None):
+def reviewed_language_records(review, *, sole_owners=None, main_sources=None):
     """Named owners in the reviewed compiler cases for this exact source."""
     if not review or 'language_cases' not in review:
         return None
@@ -121,8 +121,13 @@ def reviewed_language_records(review, *, sole_owners=None):
     for line in read_reviewed_input(review, 'page_index').decode('utf-8').split('\n'):
         if line:
             row = line.split('\t')
-            if row[9] == '0' and row[10] == '1' and not row[3]:
-                pages[row[2]] = row
+            if row[9] == '0' and row[10] == '1':
+                if main_sources is not None:
+                    if row[2] in main_sources:
+                        raise ValueError(f'Ambiguous reviewed main source: {row[2]!r}')
+                    main_sources[row[2]] = row[3]
+                if not row[3]:
+                    pages[row[2]] = row
     records = {}
     # Some compiler cases share one reviewed owner across all their pages.
     # Keep their original source files intact and still require each literal declaration.

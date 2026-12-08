@@ -1639,6 +1639,57 @@ test('native language coverage cannot shrink its expected owner set to match a p
     /Native language record review differs/);
 });
 
+test('reviewed main sources count literal distinct keys and check the stored XML edge', async () => {
+  const {reviewedLanguageRecords,creditMainSources,mainSourceCoverage,checkMainRedirect} =
+    await import('./check-edition-record-owners.mjs');
+  const main = new Map(), other = new Map();
+  const pin = 'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0';
+  assert.equal(await reviewedLanguageRecords('gvwiktionary',sha('other generation'),{mainSources:other}),null);
+  assert.equal(other.size,0);
+  await reviewedLanguageRecords('gvwiktionary',pin,{mainSources:main});
+  assert.equal(main.size,613);
+  const root = fileURLToPath(new URL('../../renderer/src/frontend/testdata/manx-plain-links/',import.meta.url));
+  const ids = [
+    ['aliases.wikblb',309,'6bb031ea0f2799c2a64ffdd4bc1d4a16b949d0b4eaca7ca197f54dc5529ede4c'],
+    ['vietnamese.wikblb',3114,'dfd5ab1337218111936d98bd38a737be2635374fe66c964940a322d6e4995446'],
+    ['welsh.wikblb.xz',2984,'2d3da53de557484de90d1ac65ee99b1de4c563be8e69d5483111d5fbdc937cae']
+  ];
+  const titles = new Set();
+  let mask;
+  for (const [name,size,sha256] of ids) {
+    const {source,index} = await openPublicationIndex(root,name,{size,sha256});
+    mask = creditMainSources(main,index,mask);
+    assert.equal(creditMainSources(main,index,JSON.parse(JSON.stringify(mask))),mask);
+    for (const row of index.rows) {
+      titles.add(row.title);
+      if (index.metadata.kind !== 'alias') continue;
+      const {alias} = decodeAlias(await source.read(row.offset,row.length),row.raw_key);
+      checkMainRedirect(main,alias);
+      assert.throws(()=>checkMainRedirect(main,{...alias,xml_target:alias.xml_target+' '}),/Reviewed XML redirect target/);
+    }
+  }
+  const stats = {enumerated:true,expectedNamespaceRecords:{language:608},expectedAliasSources:{'0/language':2}};
+  const missed = mainSourceCoverage(main,mask,stats);
+  assert.equal(missed.available,613);
+  assert.equal(titles.size,76); // 64 Welsh, 10 Vietnamese, 2 redirects; no title overlap here.
+  assert.equal(missed.indexed,titles.size);
+  assert.equal(Buffer.from(mask,'base64').length,77);
+  assert.equal(mainSourceCoverage(main,mask,{enumerated:true,legacyNamespacePages:{'0/language':76}}).status,'count-matched');
+  const padding = Buffer.from(mask,'base64'); padding[padding.length-1] |= 128;
+  assert.throws(()=>mainSourceCoverage(main,padding.toString('base64'),stats),/Invalid main source checkpoint/);
+  assert.equal(missed.expectedCompleted,610);
+  assert.equal(missed.status,'count-mismatch'); // The three archives are deliberately NOT a whole edition.
+  assert.equal(mainSourceCoverage(main,mask,{...stats,enumerated:false}).status,'incomplete-index');
+  assert.equal(mainSourceCoverage(main,mask,{enumerated:true}).status,'source-membership-only');
+  const direct = title=>({metadata:{kind:'language'},rows:[{title}]});
+  for (const [title,error] of [['not in the dated index',/absent/],['Yn Rank',/role/]])
+    assert.throws(()=>creditMainSources(main,direct(title),mask),error);
+  assert.throws(()=>creditMainSources(main,{metadata:{kind:'alias'},rows:[
+    {source_kind:'language',source_title:'car'}]},mask),/role/);
+  assert.equal(creditMainSources(main,{metadata:{kind:'alias'},rows:[
+    {source_kind:'supplemental',source_title:'absent'}]},mask),mask);
+});
+
 test('an old Dimli member beside every required Zaza key remains a physical owner mismatch',async ()=>{
   const {reviewedLanguageRecords,reviewedMember,reviewedRecordCoverage,nativeOwnerReviewIssue}=
     await import('./check-edition-record-owners.mjs');

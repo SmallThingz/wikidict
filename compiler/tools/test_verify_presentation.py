@@ -2046,6 +2046,28 @@ class RedirectAuditTests(unittest.TestCase):
             self.assertEqual(result['status'], 'failed')
             self.assertEqual(witnessed, [('English', 'cat'), ('Welsh', 'car')])
 
+    def test_consumed_main_search_keys_have_the_dated_source_role(self):
+        publication = audit.edition_publication
+        review = json.loads(publication.REVIEWED_SOURCE_PAGE_COUNTS.read_bytes())[
+            'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0']
+        sources = {}
+        publication.reviewed_language_records(review, main_sources=sources)
+        self.assertEqual((len(sources), sum(bool(value) for value in sources.values())), (613,4))
+        self.assertEqual(sources['Yn Rank'], 'yn Rank')
+        self.assertEqual(sources['car'], '')
+        # Each case has one direct row, one redirect. Only their source identities differ.
+        for direct, redirect, error in [('car','Yn Rank',None), ('CAR-not-in-the-index','Yn Rank','absent'),
+                ('Yn Rank','car','role'), ('car','awe','role')]:
+            with self.subTest(direct=direct,redirect=redirect), Fixture() as f:
+                edge = dict(source_title=redirect,target_title='yn Rank',fragment='',followed=False)
+                f.language('English',[f.entry(direct,'word',language='English')],
+                    {redirect:dict(f.entry(redirect,'redirect',kind='alias'),redirect=edge)})
+                if error:
+                    with self.assertRaisesRegex(audit.ScanError, 'Reviewed main source '+error):
+                        audit.scan(f.root,f.query,main_sources=sources)
+                else:
+                    self.assertEqual(audit.scan(f.root,f.query,main_sources=sources)['status'],'passed')
+
     def test_reviewed_manx_owners_demand_the_direct_key_and_code_after_resume(self):
         publication = audit.edition_publication
         reviews = json.loads(publication.REVIEWED_SOURCE_PAGE_COUNTS.read_bytes())

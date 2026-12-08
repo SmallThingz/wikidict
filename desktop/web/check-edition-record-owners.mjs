@@ -31,7 +31,7 @@ export async function verifyFallbackSources(review, pending) {
 }
 
 // The verified discovery digest includes the edition and date in every row.
-export async function reviewedLanguageRecords(edition, sourceHash, {includeSingleOwner=true}={}) {
+export async function reviewedLanguageRecords(edition, sourceHash, {includeSingleOwner=true,mainSources}={}) {
   if (edition !== review.edition || sourceHash !== sourceInventory) return null;
   const groups = [review];
   if (includeSingleOwner && review.single_owner_cases) groups.push(review.single_owner_cases);
@@ -39,7 +39,12 @@ export async function reviewedLanguageRecords(edition, sourceHash, {includeSingl
   const pages = new Map();
   for (const line of index.trimEnd().split('\n')) {
     const row = line.split('\t');
-    if (row[9] === '0' && row[10] === '1' && !row[3]) pages.set(row[2], row);
+    if (row[9] !== '0' || row[10] !== '1') continue;
+    if (mainSources) {
+      assert.ok(!mainSources.has(row[2]), 'Ambiguous reviewed main source: ' + row[2]);
+      mainSources.set(row[2], {ordinal:mainSources.size, xmlTarget:row[3]});
+    }
+    if (!row[3]) pages.set(row[2], row);
   }
   const records = [];
   const seen = new Set();
@@ -61,6 +66,53 @@ export async function reviewedLanguageRecords(edition, sourceHash, {includeSingl
     }
   }
   return records;
+}
+
+// One bit per source title in the independently pinned index, shared across
+// language members. Never count the same spelling twice just because two
+// headings contain it. Credit the mask only after the whole index is checked.
+function sourceMask(main, saved) {
+  const bytes = Math.ceil(main.size / 8);
+  if (saved === undefined) return Buffer.alloc(bytes);
+  const mask = Buffer.from(saved,'base64');
+  const remainder = main.size % 8;
+  assert.ok(mask.length === bytes && mask.toString('base64') === saved &&
+    (!remainder || mask[bytes-1] < (1 << remainder)), 'Invalid main source checkpoint');
+  return mask;
+}
+
+export function creditMainSources(main, index, saved) {
+  const kind = index.metadata.kind;
+  if (kind !== 'language' && kind !== 'alias') return saved;
+  const mask = sourceMask(main,saved);
+  for (const row of index.rows) {
+    if (kind === 'alias' && row.source_kind !== 'language') continue;
+    const title = kind === 'alias' ? row.source_title : row.title;
+    const source = main.get(title);
+    if (!source) throw Error('Reviewed main source absent from dated page index: ' + JSON.stringify(title));
+    if (Boolean(source.xmlTarget) !== (kind === 'alias'))
+      throw Error('Reviewed main source role differs from dated page index: ' + JSON.stringify(title));
+    mask[source.ordinal >>> 3] |= 1 << (source.ordinal & 7);
+  }
+  return mask.toString('base64');
+}
+
+export function checkMainRedirect(main, alias) {
+  if (alias.source_kind === 'language' && main.get(alias.source_title)?.xmlTarget !== alias.xml_target)
+    throw Error('Reviewed XML redirect target differs: ' + JSON.stringify(alias.source_title));
+}
+
+export function mainSourceCoverage(main, saved, stat) {
+  const mask = sourceMask(main,saved);
+  let indexed = 0;
+  for (let byte of mask) while (byte) { byte &= byte - 1; ++indexed; }
+  const evidence = {pageIndexSha256:review.page_index_sha256, available:main.size, indexed};
+  if (stat.expectedNamespaceRecords)
+    evidence.expectedCompleted = (stat.expectedNamespaceRecords.language ?? 0) + (stat.expectedAliasSources['0/language'] ?? 0);
+  else if (stat.legacyNamespacePages) evidence.expectedCompleted = stat.legacyNamespacePages['0/language'] ?? 0;
+  evidence.status = !stat.enumerated ? 'incomplete-index' : evidence.expectedCompleted === undefined ? 'source-membership-only'
+    : indexed !== evidence.expectedCompleted ? 'count-mismatch' : 'count-matched';
+  return evidence;
 }
 
 // Check only the small reviewed title set. Retain enough evidence to tell a

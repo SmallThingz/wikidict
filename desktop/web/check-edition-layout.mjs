@@ -11,7 +11,7 @@ import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {build} from 'esbuild';
 import {decode, decodeAlias} from './blob.js';
-import {reviewedLanguageRecords, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue} from './check-edition-record-owners.mjs';
+import {reviewedLanguageRecords, creditMainSources, checkMainRedirect, mainSourceCoverage, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue} from './check-edition-record-owners.mjs';
 import {openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, recordRedirectEdge, editionCoverage} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
@@ -657,7 +657,8 @@ try {
     const members = publicationMembers(manifest,edition,selectedStatus,completeHash);
     stat.members = members.length;
     const sourceHash = selectedSourceHash(edition);
-    const reviewed = await reviewedLanguageRecords(edition, sourceHash);
+    const mainSources = new Map();
+    const reviewed = await reviewedLanguageRecords(edition, sourceHash, {mainSources});
     if (reviewed) stat.reviewedMembers ??= [];
     const scan = scans.get(edition);
     const nativeReview = scan.nativeReviewedLanguageRecords;
@@ -676,7 +677,9 @@ try {
       let source, index;
       const memberStarted=performance.now();
       try {
-        ({source, index} = await openEditionIndex(edition, root, member, authority));
+        const opened = await openEditionIndex(edition, root, member, authority);
+        if (reviewed && !active) stat.mainSourceMask = creditMainSources(mainSources,opened.index,stat.mainSourceMask);
+        ({source,index} = opened);
       } catch(e) {
         if (active) throw e; // Never replace credited rows with a new index-failure result.
         ++stat.indexFailures; await issue({member}, {archiveOrIndex: String(e.message||e)});
@@ -790,6 +793,7 @@ try {
             const payload = await source.read(row.offset,row.length);
             const alias = index.metadata.kind === 'alias' ? decodeAlias(payload, row.raw_key ?? row.title) : null;
             if (alias) {
+              if (reviewed) checkMainRedirect(mainSources,alias.alias);
               countAliasSource(stat.decodedAliasSources, alias.alias.source_namespace, alias.alias.source_kind);
               if (stat.redirectEdges) recordRedirectEdge(stat.redirectEdges, alias.alias);
             }
@@ -829,6 +833,10 @@ try {
     if (sourceHash !== undefined) stat.sourceInventorySha256 = sourceHash;
     Object.assign(stat, editionCoverage(stat, scan, members));
     if (reviewed) {
+      stat.reviewedMainSources = mainSourceCoverage(mainSources,stat.mainSourceMask,stat);
+      delete stat.mainSourceMask;
+      if (stat.reviewedMainSources.status === 'count-mismatch')
+        await issue({completeHash},{distinctMainSources:stat.reviewedMainSources});
       stat.reviewedLanguageRecords = reviewedRecordCoverage(reviewed, stat.reviewedMembers, stat.enumerated);
       delete stat.reviewedMembers;
       if (stat.reviewedLanguageRecords.status === 'missing')
