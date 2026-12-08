@@ -730,12 +730,13 @@ pub fn parsePageIndexLine(kind: PageIndexKind, line: []const u8) !IndexedPage {
     const ns = try parsePageIndexUnsigned(u32, fields.next() orelse return error.InvalidPageIndex);
     const has_source = try parseBool(fields.next() orelse return error.InvalidPageIndex);
     const source_needs_decode = try parseBool(fields.next() orelse return error.InvalidPageIndex);
+    const extent = sourceLen(source);
+    if ((extent != 0 and !has_source) or (extent == 0 and source_needs_decode)) return error.InvalidPageIndex;
     var revision_size: ?u64 = null;
     if (fields.next()) |proof| {
         if (!std.mem.eql(u8, proof, revision_size_proof) or !has_source or
             !std.mem.eql(u8, content_model, "wikitext")) return error.InvalidPageIndex;
         const size = canonicalSize(fields.next() orelse return error.InvalidPageIndex) catch return error.InvalidPageIndex;
-        const extent = sourceLen(source);
         if (size > extent or (!source_needs_decode and size != extent)) return error.InvalidPageIndex;
         revision_size = size;
     }
@@ -1281,6 +1282,19 @@ test "page index parser accepts legacy raw and compressed v2 rows" {
     const compressed = try parsePageIndexLine(.multistream_bz2, "4\t120\t3\tcat\t\t7\t70\t2026-09-01T00:00:00Z\tA\twikitext\t0\t1\t0");
     try std.testing.expectEqual(@as(u32, 4), compressed.source.multistream_bz2.stream_id);
     try std.testing.expectEqual(@as(usize, 120), compressed.source.multistream_bz2.offset);
+}
+
+test "source availability and XML decode flags must agree with raw and in-stream extents" {
+    const fields = "\tword\t\t7\t70\t2026-10-01T00:00:00Z\tA\twikitext\t0\t";
+    inline for (.{ PageIndexKind.raw_xml, PageIndexKind.multistream_bz2, PageIndexKind.multistream_zstd }) |kind| {
+        const offset = if (kind == .raw_xml) "12\t" else "2\t12\t";
+        try std.testing.expectError(error.InvalidPageIndex, parsePageIndexLine(kind, offset ++ "4" ++ fields ++ "0\t0"));
+        try std.testing.expectError(error.InvalidPageIndex, parsePageIndexLine(kind, offset ++ "0" ++ fields ++ "1\t1"));
+        try std.testing.expectError(error.InvalidPageIndex, parsePageIndexLine(kind, offset ++ "0" ++ fields ++ "0\t1"));
+        try std.testing.expect(!(try parsePageIndexLine(kind, offset ++ "0" ++ fields ++ "0\t0")).has_source);
+        try std.testing.expect((try parsePageIndexLine(kind, offset ++ "0" ++ fields ++ "1\t0")).has_source);
+        try std.testing.expect((try parsePageIndexLine(kind, offset ++ "5" ++ fields ++ "1\t1")).source_needs_decode);
+    }
 }
 
 test "page title index keeps latest duplicate row and supports mmap lookup" {
