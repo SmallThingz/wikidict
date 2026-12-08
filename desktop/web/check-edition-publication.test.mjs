@@ -54,6 +54,30 @@ test('Web source intake rejects overlapping and reversed declared XML page range
 
 });
 
+test('whole current XML cannot also contribute its partitions to the Web inventory', async t => {
+  const data = new URL('../../compiler/tools/testdata/',import.meta.url);
+  const {dumpstatus_raw:rawStatus} = JSON.parse(await readFile(new URL('rw-current-figure-source/inventory.json',data)));
+  assert.equal(sha(rawStatus),'8849670c6b3adeae4637e308b203ff91b26a45ae4e14dec82629ff608de04577');
+  const jobs = JSON.parse(rawStatus).jobs;
+  const [[whole,xml]] = Object.entries(jobs.metacurrentdump.files);
+  const [[sql,table]] = Object.entries(jobs.pagetable.files);
+  const wiki='rwwiktionary', date='20261001', stem=whole.slice(0,-'.xml.bz2'.length);
+  const root=await mkdtemp(path.join(tmpdir(),'xml-selection-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  async function verify(names) {
+    const rows=names.map(name=>[wiki,date,name,xml.size,xml.sha1]);
+    rows.push([wiki,date,sql,table.size,table.sha1]);
+    const manifest=JSON.stringify({edition:wiki,date,status:'empty',blobs:0,publication_files:{},build_inputs:{files:rows}});
+    await writeFile(path.join(root,'complete.json'),manifest);
+    return verifyPublicationMetadata(root,wiki,'empty',sha(manifest),sha(JSON.stringify(rows.sort((a,b)=>a[2]<b[2]?-1:1))));
+  }
+  const part=stem+'1.xml.bz2', ranged=stem+'1.xml-p120p189.bz2';
+  for(const names of [[whole],[stem+'1.xml-p1p118.bz2',ranged],[part,stem+'2.xml.bz2']])
+    assert.deepEqual(await verify(names),[]);
+  for(const [left,right] of [[whole,part],[whole,ranged],[whole,stem+'.xml-p1p8.bz2'],[part,ranged]])
+    for(const names of [[left,right],[right,left]]) await assert.rejects(verify(names),/XML.*partition/);
+});
+
 test('Web intake compares the published inputs with the independent Manx discovery digest', async t => {
   const fixture = new URL('../../compiler/tools/testdata/gv-current-figure/dumpstatus.json.gz', import.meta.url);
   const {jobs} = JSON.parse(gunzipSync(await readFile(fixture)));

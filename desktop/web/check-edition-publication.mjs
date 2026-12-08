@@ -52,8 +52,12 @@ function verifySourceInventory(manifest, expected) {
   // This checks the declared partition, not the contents of the source XML.
   const ranges = [];
   for (const name of names) {
-    const match = /-pages-meta-current[0-9]*\.xml-p([0-9]+)p([0-9]+)\.bz2$/.exec(name);
-    if (match) ranges.push([BigInt(match[1]), BigInt(match[2])]);
+    const match = /^(.*-pages-meta-current)([0-9]*)\.xml(?:-p([0-9]+)p([0-9]+))?\.bz2$/.exec(name);
+    if (!match) continue;
+    const [,stem,part,low,high] = match;
+    if ((part && names.has(stem+'.xml.bz2')) || (low !== undefined && names.has(stem+part+'.xml.bz2')))
+      throw Error('Selected XML includes a complete member and its partition: '+name);
+    if (low !== undefined) ranges.push([BigInt(low), BigInt(high)]);
   }
   ranges.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   let previous = -1n;

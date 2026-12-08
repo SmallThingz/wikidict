@@ -99,12 +99,20 @@ def require_dated_member(wiki, date, name):
 
 
 def selected_page_ranges(names):
-    """Disjoint inclusive ranges, in any manifest order. Holes and unranged XML are legal."""
+    """Reject duplicate XML coverage declared by member names; holes are legal."""
+    names = frozenset(names)
     bounds = {}
     for name in names:
-        match = re.search(r'-pages-meta-current[0-9]*\.xml-p([0-9]+)p([0-9]+)\.bz2\Z', name)
-        if match:
-            bounds[name] = int(match[1]), int(match[2])
+        match = re.fullmatch(r'(.*-pages-meta-current)([0-9]*)\.xml(?:-p([0-9]+)p([0-9]+))?\.bz2', name)
+        if not match:
+            continue
+        stem, part, low, high = match.groups()
+        # A complete dump and its partitions are alternative representations,
+        # as are a complete numbered part and ranges of that particular part.
+        if (part and stem + '.xml.bz2' in names) or (low is not None and stem + part + '.xml.bz2' in names):
+            raise ValueError(f'Selected XML includes a complete member and its partition: {name}')
+        if low is not None:
+            bounds[name] = int(low), int(high)
     previous = -1
     for low, high in sorted(bounds.values()):
         if low > high or low <= previous:

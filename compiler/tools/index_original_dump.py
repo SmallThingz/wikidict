@@ -10,6 +10,8 @@ import re
 import tempfile
 from pathlib import Path
 
+from edition_publication import selected_page_ranges
+
 
 BLOCK = 0x314159265359
 END = 0x177245385090
@@ -206,6 +208,7 @@ def ordered_parts(items):
             value = item[key]
             if not value or value in ('.', '..') or Path(value).name != value:
                 raise ValueError('Expected a single path component')
+    selected_page_ranges(item['name'] for item in items)
     return items
 
 
