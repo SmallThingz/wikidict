@@ -11,7 +11,7 @@ import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {dictionaryBlob, presentation} from './alias-fixtures.mjs';
 import {RawSource, buildIndex} from './blob.js';
-import {collections, exact, readEntry, search} from './library.js';
+import {collections, exact, publicationGroup, readEntry, search} from './library.js';
 import {openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -30,6 +30,17 @@ test('selection binds the exact generation, edition, status and declared member 
   assert.throws(() => members({...manifest, publication_files:{'languages.tsv': files['languages.tsv']}}), /blob count differs/);
   assert.throws(() => members({...manifest, blobs:0, publication_files:{}}), /contradicts status/);
   assert.deepEqual(members({...manifest, status:'empty', blobs:0, publication_files:{}}, 'empty'), []);
+});
+
+test('selected manifest dates agree with the generations used to group Reader members', () => {
+  for (const [date, valid] of [['20261001',true], ['20240229',true], ['20260229',false],
+                               ['20260230',false], ['20261301',false], ['20260900',false], ['00000229',false]]) {
+    const bytes = Buffer.from(JSON.stringify({...manifest, date}));
+    const members = () => publicationMembers(bytes, edition, 'built', sha(bytes));
+    assert.equal(publicationGroup(edition + '-' + date + '-aliases.wikblb'), valid ? edition + '/' + date : null);
+    if (valid) assert.equal(members().length, 1);
+    else assert.throws(members, /Invalid publication date/, date);
+  }
 });
 
 test('native counts need a completed scan of the selected bytes even when two generations have equal counts', async t => {

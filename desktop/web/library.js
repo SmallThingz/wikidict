@@ -3,11 +3,15 @@ import {sha256} from '@noble/hashes/sha2.js';
 
 // Edition provenance is external to DAL1. Unnamed imports remain independent.
 const publicationName=/^([a-z0-9_-]+wiktionary)-(\d{8})-([0-9a-f]{64}|aliases|supplemental|thesaurus|citations|reconstruction|rhymes|sign-gloss)\.wikblb(?:\.xz)?$/;
+export function validPublicationDate(date) {
+  if (typeof date !== 'string' || !/^\d{8}$/.test(date) || date.startsWith('0000')) return false;
+  const iso = date.slice(0,4) + '-' + date.slice(4,6) + '-' + date.slice(6);
+  const parsed = new Date(iso + 'T00:00:00Z');
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0,10) === iso;
+}
 export function publicationGroup(name='') {
-  const match=publicationName.exec(name);
-  if(!match)return null;
-  const date=match[2],iso=date.slice(0,4)+'-'+date.slice(4,6)+'-'+date.slice(6),parsed=new Date(iso+'T00:00:00Z');
-  return Number.isFinite(parsed.getTime())&&parsed.toISOString().slice(0,10)===iso?match[1]+'/'+date:null;
+  const match = publicationName.exec(name);
+  return match && validPublicationDate(match[2]) ? match[1] + '/' + match[2] : null;
 }
 export function publicationMemberStem(metadata) {
   if (metadata.kind === 'language')
