@@ -185,12 +185,20 @@ class CorpusPublicationTest(unittest.TestCase):
                         self.assertTrue((args.output/'supplemental.wikblb').is_file())
                         self.assertEqual(run_log,['builder','verifier'])
 
+    def test_corpus_without_review_selection_cannot_publish_exclusions(self):
+        # No --reviewed-nonlexical operand is passed. Even IDs that exactly
+        # match the two source rows cannot authorize a zero-member publication.
+        self.run_scenarios(('unrelated_input_review','unselected_exclusions','unselected_review_ids','unselected_review_digest',
+                            'unselected_review_file','late_unselected_review_file'))
+
     def run_scenarios(self, scenarios, *, namespace_cases=None):
         scratch = Path(__file__).resolve().parents[2] / '.tmp'
         scratch.mkdir(exist_ok=True)
         for scenario in scenarios:
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory(dir=scratch) as directory:
                 root = Path(directory)
+                if scenario == 'unrelated_input_review':
+                    (root/'reviewed-nonlexical.json').write_text('{}')  # not a selected argument or published file
                 index = root / "page-index.tsv"
                 index.write_bytes(b"0\t1\tx\t\t1\t1\tT\tu\twikitext\t0\t1\t0\n1\t1\ty\t\t2\t2\tT\tu\twikitext\t0\t1\t0\n")
                 (root / "dump").write_bytes(b"xy")
@@ -232,7 +240,7 @@ class CorpusPublicationTest(unittest.TestCase):
                 calls = []
                 shared = dict(language_records=3,language_blobs=2,thesaurus=0,citations=0,reconstruction=0,rhymes=1,
                               sign_gloss=0,supplemental=0,alias_records=1)
-                if scenario in ('all_zero_records','completed_but_no_member','completed_but_short_output'):
+                if scenario in ('all_zero_records','completed_but_no_member','completed_but_short_output','unselected_exclusions'):
                     shared = dict.fromkeys(shared,0)
                 if scenario == 'completed_but_short_output':
                     shared.update(language_records=1,language_blobs=2)
@@ -270,7 +278,7 @@ class CorpusPublicationTest(unittest.TestCase):
                         if scenario == "encode_failure":
                             raise subprocess.CalledProcessError(1, argv)
                         staging = coverage.parent
-                        names = [] if scenario in ('all_zero_records','empty_with_records','completed_but_no_member','aliases_are_records') else ['English','Unclassified' if scenario=='unresolved_member' else 'polski']
+                        names = [] if scenario in ('all_zero_records','empty_with_records','completed_but_no_member','aliases_are_records','unselected_exclusions') else ['English','Unclassified' if scenario=='unresolved_member' else 'polski']
                         (staging/'languages.tsv').write_bytes(('heading\n'+''.join(h+'\n' for h in names)).encode())
                         if names:
                             (staging/'languages').mkdir()
@@ -306,7 +314,18 @@ class CorpusPublicationTest(unittest.TestCase):
                         if split:
                             ns.update(input_rows=1,dispatched_rows=1,expanded_pages=1,alias_pages=0)
                             ns_rows.append(dict(ns,id=100,name='Rhymes',kind='rhymes',alias_pages=split[0]))
-                        (staging/'namespace-coverage.json').write_text(json.dumps(dict(version=1,namespaces=ns_rows)))
+                        namespace_report = dict(version=1,namespaces=ns_rows)
+                        if scenario == 'unselected_exclusions':
+                            self.assertNotIn('--reviewed-nonlexical',argv)
+                            ns.update(dispatched_rows=0,expanded_pages=0,reviewed_nonlexical_rows=2,alias_pages=0)
+                            namespace_report.update(version=2,reviewed_nonlexical_sha256='a'*64,reviewed_nonlexical_page_ids=[1,2])
+                        if scenario == 'unselected_review_ids': namespace_report['reviewed_nonlexical_page_ids']=[1,2]
+                        if scenario == 'unselected_review_digest': namespace_report['reviewed_nonlexical_sha256']='a'*64
+                        if scenario == 'unselected_review_file':
+                            # Even an older writer that omitted namespace coverage gets no review file.
+                            (staging/'reviewed-nonlexical.json').write_text('{}')
+                        else:
+                            (staging/'namespace-coverage.json').write_text(json.dumps(namespace_report))
                         fallback = staging/'fallback-pages.jsonl'
                         if scenario not in ('legacy_summary','missing_fallback'):
                             reason = {'operational_fallback':'expansion_error:expand:OutOfMemory',
@@ -363,6 +382,8 @@ class CorpusPublicationTest(unittest.TestCase):
                             replacement = root/'replacement'
                             replacement.write_bytes((staging/'rhymes.wikblb').read_bytes())
                             replacement.replace(staging/'rhymes.wikblb')
+                        if scenario == 'late_unselected_review_file':
+                            (staging/'reviewed-nonlexical.json').symlink_to('absent-review')
                         if scenario == 'added_after_verify': (staging/'citations.wikblb').write_bytes(b'late')
                         if scenario == 'changed_catalog': (staging/'languages.tsv').write_text('heading\n')
                         if scenario == 'changed_namespace': (staging/'namespace-coverage.json').write_text('{ }')
@@ -394,7 +415,7 @@ class CorpusPublicationTest(unittest.TestCase):
                         if scenario == "verify_failure":
                             raise subprocess.CalledProcessError(1, argv)
 
-                passed = scenario in ('pass','with_diagnostics','legacy_summary','all_zero_records','partial_writer_summary','compressed_only','envelopes','unresolved_member','compressed_fallback','present_zero_record_owner','multiple_records_per_page','aliases_are_records')
+                passed = scenario in ('pass','unrelated_input_review','with_diagnostics','legacy_summary','all_zero_records','partial_writer_summary','compressed_only','envelopes','unresolved_member','compressed_fallback','present_zero_record_owner','multiple_records_per_page','aliases_are_records')
                 if availability_case: passed = scenario.endswith('_ok')
                 if scenario.startswith('indexed_'): passed = True
                 if split:
@@ -441,6 +462,9 @@ class CorpusPublicationTest(unittest.TestCase):
                     self.assertEqual(calls,['builder'])
                 if scenario.startswith('indexed_'):
                     self.assertTrue(status['namespace_input_rows_checked'])
+                if 'unselected_' in scenario:
+                    self.assertIn('Unexpected reviewed', status['error'])
+                    self.assertEqual(calls,['builder','verifier'] if scenario.startswith('late_') else ['builder'])
                 if availability_case and not passed:
                     self.assertIn('Namespace 0 redirect count differs from selected producer index',status['error'])
                     self.assertEqual(calls,['builder'])
