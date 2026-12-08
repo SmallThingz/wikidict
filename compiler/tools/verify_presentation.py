@@ -1786,7 +1786,7 @@ def run_audit(args, report_files):
             sole_owners = {}
             main_sources = {} if source_review and 'language_cases' in source_review else None
             records = edition_publication.reviewed_language_records(source_review, sole_owners=sole_owners,
-                                                                    main_sources=main_sources)
+                                                                    main_sources=main_sources, include_source_cohort=True)
             result = scan(args.root, query, exports, observe_record=review.observe if review and review.has_definitions else None,
                           reviewed_records=records, sole_owners=sole_owners, validated_coverage=validated_coverage, main_sources=main_sources,
                           source_namespace_rows=review.namespace_rows if xml_pages is not None and dispositions is not None else None,
@@ -1856,8 +1856,9 @@ def run_audit(args, report_files):
             if 'reviewed_language_records' in result:
                 result['reviewed_language_records'].update(cases_sha256=source_review['language_cases_sha256'],
                                                           page_index_sha256=source_review['page_index_sha256'])
-                if 'single_owner_cases' in source_review:
-                    result['reviewed_language_records']['single_owner_cases'] = source_review['single_owner_cases']
+                for scope in ('single_owner_cases','source_marker_cohort'):
+                    if scope in source_review:
+                        result['reviewed_language_records'][scope] = source_review[scope]
             if source_review is not None and 'input_pages' in publication:
                 result['source_page_coverage'] = dict(page_index_sha256=source_review['page_index_sha256'],
                     input_pages=publication['input_pages'], namespaces_checked=dispositions is not None)

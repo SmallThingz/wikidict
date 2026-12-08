@@ -32,6 +32,12 @@
     "page_index": "gv-regional-proper-nouns/dated-page-index.tsv",
     "language_cases": "gv-regional-plurals/cases.json",
     "language_cases_sha256": "9b66f30cdd0496be3b30097ae32976e9ae9928d3554513ef53b3fcc56cbbdb27",
+    "source_marker_cohort": {
+      "heading": "Welsh",
+      "code": "cy",
+      "xml_sha1": "f624470195b8747f3bd499deed8eb619bafc277c",
+      "page_ids": [1948, 2135, 2141, 2142, 2143, 2145, 2151, 2152, 2321, 2366, 2368, 2369, 2370, 2371, 2484, 2485, 2486, 2493, 2494, 2495, 2496, 2497, 2503, 2504, 2505, 2512, 2513, 2514, 2515, 2516, 2533, 2534, 2535, 2578, 2579, 2580, 2581, 2582, 2586, 2587, 2588, 2589, 2590, 2649, 2650, 2651, 2669, 2670, 2671, 2672, 2673, 2692, 2693, 2694, 2695, 2696, 2697, 2748, 2829, 2848, 2849, 2870, 2871, 2872, 2873, 2936, 2937, 2938, 2939, 3021, 3022, 3023, 3024]
+    },
     "single_owner_cases": {
       "language_cases": "gv-zaza/articles.json",
       "language_cases_sha256": "20a73046283658309268c44a3b110990640ea6997e91ae6ff12f7df49542f92b",
