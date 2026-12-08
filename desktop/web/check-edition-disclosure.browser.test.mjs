@@ -2925,3 +2925,60 @@ test('edition review does not credit an invisible Italian headword or article at
     indexed:1,decoded:1,views:[1,1],categories:{missingHeading:1}},{nativeComparison:'no-reader-row'},[['italian']]);
   assert.equal(coverage.readerReviewPending,true);
 });
+
+test('successful native article reflow does not strand a retired action’s keyboard focus on the document',async t=>{
+  const name='ilmo-cunug.wikblb',root=fileURLToPath(new URL('./native-ui/tests/',import.meta.url));
+  const {source,index}=await openPublicationIndex(root,name,{size:435,sha256:'85ad430424d88ddebe65b4abe4a0fea3340e12f0beb5f8e102fe7dd091259be2'});
+  const member={source,...index,id:name,name};
+  const entry=await readEntry([member],exact(collections([member]),{title:'ilmo',context:name}),(d,r)=>d.source.read(r.offset,r.length));
+  const page=await readerPage(t);
+  for (const file of ['article-route.mjs','entry.mjs','bindings.mjs'])
+    await page.route('https://reader.test/native-ui/'+file,route=>readFile(new URL('./native-ui/'+file,import.meta.url))
+      .then(body=>route.fulfill({contentType:'text/javascript',body})));
+  // Only the native page handle is controlled. ResizeObserver, actual DOM
+  // removal, focus, keyboard input, range publication and disposal are real.
+  await page.evaluate(async entry=>{
+    const {createArticleRoute}=await import('/native-ui/article-route.mjs');
+    const view=document.querySelector('main'); view.tabIndex=-1;
+    const outside=document.createElement('button');outside.textContent='Toolbar';document.body.prepend(outside);
+    const binding={mountArticle(host,json,w,h,row){
+      if(JSON.parse(json).title!==entry.title) throw Error('wrong entry');
+      const handle={rowCount:3,firstRow:row,endRow:3,actionForClick(){return null;},
+        showPage(w,h,row){
+          this.firstRow=row;
+          this.endRow=Math.min(3,row+(w<380?2:3));
+          const old=host.firstElementChild,child=document.createElement('div');
+          if(this.endRow===3){
+            const button=document.createElement('button');button.textContent='cunug';child.append(button);
+          }
+          host.replaceChildren(child);
+          if(old && window.moveFocusDuringCommit) outside.focus();
+        },
+        free(){host.replaceChildren();}};
+      handle.showPage(w,h,row);
+      return handle;
+    }};
+    await createArticleRoute(async()=>binding).mount({entryView:view,entry,actions:document.createElement('div')});
+  },entry);
+  await page.evaluate(async()=>{
+    await document.fonts.ready;
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  });
+  const view=page.locator('main'),sourceLink=view.getByRole('button',{name:'cunug',exact:true});
+  const focused=locator=>locator.evaluate(el=>el===document.activeElement);
+  await sourceLink.focus();
+  assert.ok(await focused(sourceLink));
+  await page.setViewportSize({width:340,height:780});
+  await view.getByText('Rows 1–2 of 3.',{exact:true}).waitFor();
+  assert.equal(await sourceLink.count(),0);
+  assert.ok(await focused(view),'the entry survives when the focused action does not');
+  await page.keyboard.press('Tab');
+  assert.ok(await focused(view.getByRole('button',{name:'Next page'})));
+  await page.setViewportSize({width:640,height:780});
+  await sourceLink.waitFor();
+  await sourceLink.focus();
+  await page.evaluate(()=>window.moveFocusDuringCommit=true);
+  await page.setViewportSize({width:340,height:780});
+  await view.getByText('Rows 1–2 of 3.',{exact:true}).waitFor();
+  assert.ok(await focused(page.getByRole('button',{name:'Toolbar'})),'do not reclaim a new focus owner');
+});

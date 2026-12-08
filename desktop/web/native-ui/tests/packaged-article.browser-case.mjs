@@ -93,11 +93,15 @@ export async function checkPackagedArticle(page, indexURL, {somaliMember, onScen
 
     await open('ilmo');
     await source();
-    // Reflow the real three-row article to two 48px rows, then back. Only a
-    // focused control inside the disappearing pager should hand off to #entry.
+    // Reflow the real three-row article to two 48px rows, then back. The
+    // focused native link is not in the retained range after the shrink.
+    await link.focus();
+    assert.ok(await link.evaluate(el=>el===document.activeElement));
     const viewport = await page.evaluate(() => ({width:innerWidth, height:innerHeight}));
     await page.setViewportSize({...viewport, height:176});
     await entry.getByText('Rows 1–2 of 3.', {exact:true}).waitFor();
+    assert.equal(await link.count(),0);
+    assert.ok(await entry.evaluate(el=>el===document.activeElement));
     const next = pager.getByRole('button', named('Next page'));
     const previous = pager.getByRole('button', named('Previous page'));
     assert.ok(await pager.isVisible() && await previous.isDisabled() && await next.isEnabled());
