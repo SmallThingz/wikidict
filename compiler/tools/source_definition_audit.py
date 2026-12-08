@@ -519,6 +519,7 @@ class SourceDefinitions:
         self.xml_indexed_revision_rows = None
         self.xml_other_model_source_rows = 0 if producer_page_ids is not None else None
         self.xml_indexed_model_rows = None
+        self.xml_indexed_timestamp_rows = None
         self.xml_indexed_size_rows = None
         self.xml_indexed_availability_rows = None
         expected_redirects = len(producer_page_ids.redirects) if producer_page_ids is not None else None
@@ -640,6 +641,11 @@ class SourceDefinitions:
                 if (producer_page_ids is None and models is not None or producer_page_ids is not None and
                         (type(models) is not int or not max(sizes, self.matched_revision_sha1_rows) <= models <= n)):
                     raise ValueError('Invalid source checkpoint XML content model comparison')
+                self.xml_indexed_timestamp_rows = checkpoint.get('xml_indexed_timestamp_rows')
+                # Both checks apply to the same full-format paired rows. Do
+                # not synthesize timestamp evidence from an older model count.
+                if type(self.xml_indexed_timestamp_rows) is not type(models) or self.xml_indexed_timestamp_rows != models:
+                    raise ValueError('Invalid source checkpoint XML revision timestamp comparison')
                 other = checkpoint.get('xml_other_model_source_rows')
                 if (producer_page_ids is None and other is not None or producer_page_ids is not None and
                         (type(other) is not int or not 0 <= other <= min(models-max(sizes, self.matched_revision_sha1_rows),
@@ -697,6 +703,7 @@ class SourceDefinitions:
                 self.xml_indexed_revision_rows = producer_page_ids.matched_revisions
                 self.xml_indexed_size_rows = producer_page_ids.matched_sizes
                 self.xml_indexed_model_rows = producer_page_ids.matched_models
+                self.xml_indexed_timestamp_rows = producer_page_ids.matched_timestamps
                 self.xml_indexed_availability_rows = sum(map(sum, self.source_availability.values()))
                 self._producer_page_ids = None
             self.db.execute('CREATE INDEX by_owner ON sense (title, owner, line)')
@@ -715,6 +722,7 @@ class SourceDefinitions:
                 checkpoint.put('xml_indexed_revision_rows', self.xml_indexed_revision_rows)
                 checkpoint.put('xml_indexed_size_rows', self.xml_indexed_size_rows)
                 checkpoint.put('xml_indexed_model_rows', self.xml_indexed_model_rows)
+                checkpoint.put('xml_indexed_timestamp_rows', self.xml_indexed_timestamp_rows)
                 checkpoint.put('xml_other_model_source_rows', self.xml_other_model_source_rows)
                 checkpoint.put('xml_indexed_availability_rows', self.xml_indexed_availability_rows)
                 checkpoint.put('source_index', True)
@@ -737,6 +745,7 @@ class SourceDefinitions:
         rev_tag, model_tag, format_tag, text_tag = (prefix + name for name in ('revision', 'model', 'format', 'text'))
         complete_export = (root.tag == '{http://www.mediawiki.org/xml/export-0.11/}mediawiki'
                            and root.get('version') == '0.11')
+        timestamp_tag = prefix + 'timestamp'
         content_tag, page_tag, id_tag = (prefix + name for name in ('content','page','id'))
         # A complete 0.11 export gives these identity fields a specific owner.
         # Never let the first local-name match decide a title, namespace or edge.
@@ -821,12 +830,16 @@ class SourceDefinitions:
             # The Writer routes by the decoded model of the direct main slot.
             # Secondary content, a contributor field, or a matching namespace
             # histogram must never stand in for that page's own model.
-            content_model = None
+            content_model = timestamp = None
             if complete_export and self._producer_page_ids is not None:
                 models = rev.findall('{*}model')
                 if len(models) != 1 or models[0].tag != model_tag or len(models[0]) or not models[0].text:
                     raise ValueError(f'Missing or ambiguous XML content model at page ID {page_id}')
                 content_model = models[0].text.encode('utf-8')
+                times = rev.findall('{*}timestamp')
+                if len(times) != 1 or times[0].tag != timestamp_tag or len(times[0]) or not times[0].text:
+                    raise ValueError(f'Missing or ambiguous XML revision timestamp at page ID {page_id}')
+                timestamp = times[0].text.encode('utf-8')
             else:
                 models = rev.findall(model_tag) if text is not None else ()
             stored = False
@@ -878,7 +891,7 @@ class SourceDefinitions:
                     raise ValueError('XML page lacks a source title for producer comparison')
                 target = fields['redirect'].get('title').encode('utf-8') if 'redirect' in fields else None
                 indexed_source = self._producer_page_ids.take(page_id, int(ns), title.text.encode('utf-8'), target, revision=revision_id,
-                                                             content_model=content_model, verify_size=complete_export, revision_size=measured_size)
+                                                             content_model=content_model, timestamp=timestamp, verify_size=complete_export, revision_size=measured_size)
                 if (slot is not None or other_slot) and indexed_source != stored:
                     raise ValueError(f'XML source availability differs from producer index at page ID {page_id} in namespace {ns}')
                 if other_slot:
