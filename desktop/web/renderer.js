@@ -537,7 +537,7 @@ export function spans(values = [], onLink = () => {}, preserve = false, explanat
       if(withinSummary)el.addEventListener('click',event=>event.stopPropagation());
     }else if(!span.image?.map&&(sourceURL||imageURL)){
       const link=node('a');link.href=sourceURL||imageURL;link.rel='noopener noreferrer';link.target='_blank';
-      if(span.image)nameBlankLink(link,span,el);
+      nameBlankLink(link,span,el);
       if(withinSummary)link.addEventListener('click',event=>event.stopPropagation());link.append(el);el=link;
     } else if(span.image&&!span.image.map&&span.kind==='link'&&span.target?.startsWith('File:')){
       const unresolved=node('span');unresolved.setAttribute('role','link');unresolved.setAttribute('aria-disabled','true');unresolved.dataset.actionTarget=span.target;
