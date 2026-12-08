@@ -151,6 +151,32 @@ class VerifyWikimediaTest(unittest.TestCase):
                          (1, len(header + first), 8451, 32521, 0))
         self.assertEqual(index.read_bytes()[exact['index_offset']:], second)
 
+    def test_raw_sampler_rejects_rows_and_layout_claims_the_whole_index_will_not_admit(self):
+        from page_index_audit import MAX_LINE_BYTES, selected_index_census
+        fixtures = Path(__file__).with_name('testdata')
+        with (fixtures/'gv-regional-proper-nouns/dated-page-index.tsv').open('rb') as stream:
+            row = stream.readline().removesuffix(b'\n')
+        with (fixtures/'hsb-figure242/page-index.tsv').open('rb') as stream:
+            streamed = stream.readline().removesuffix(b'\n')
+        index = self.root/'index'
+        for extra in (b'# dict-page-index-v4\tfuture\n', streamed+b'\r\n', b' \t\n', b'\r\n',
+                      b'\n'+streamed+b'\n', b'#'+b'x'*(MAX_LINE_BYTES-1)+b'\n'):
+            with self.subTest(prefix=extra[:40]):
+                index.write_bytes(extra+row)
+                with self.assertRaises(ValueError): selected_index_census(index)
+                with self.assertRaises(ValueError): select_pages(index,0,1,[])
+        # A real v3 first line is not raw: reject before consuming a data row.
+        with self.assertRaisesRegex(ValueError,'Compressed page index unsupported'):
+            select_pages(fixtures/'hsb-figure242/page-index.tsv',0,1,[])
+        # Exactly the producer limit (including LF), an empty LF row, and an
+        # unterminated final row are valid. Comments never acquire an ordinal.
+        prefix = b'#'+b'x'*(MAX_LINE_BYTES-2)+b'\n\n'
+        index.write_bytes(prefix+row)
+        title = row.split(b'\t')[2].decode()
+        target = select_pages(index,0,1,[title])[1][title]
+        self.assertEqual((target['ordinal'],target['index_offset'],target['revision']),(0,len(prefix),2203))
+        self.assertEqual(selected_index_census(index)['input_pages'],1)
+
     def test_v5_request_serializes_selected_identity_and_fragment(self):
         page = dict(title="Acara:Wikilatih Wikioca'", ordinal=7, index_offset=123,
                     page_id=8451, revision=32521, namespace=0)

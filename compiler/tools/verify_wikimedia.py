@@ -31,7 +31,7 @@ from html.parser import HTMLParser
 
 from template_source_audit import TemplateInputs
 from module_source_audit import match_indexed_module, read_module_inventory, verify_module_extent
-from page_index_audit import check_raw_extent, mark_page_id, page_fields
+from page_index_audit import MAX_LINE_BYTES, check_raw_extent, mark_page_id, page_fields, stream_declaration
 from raw_export_extents import EXPORT, ExtentOwners, decode_extent
 
 DEFAULT_TITLES = ['cat', 'water', 'run', 'école', 'كتاب', '日本', '兇', 'აღმოაჩენს']
@@ -112,19 +112,19 @@ def select_pages(index, count, seed, titles, *, digest=None, pending_modules=Non
     population = ordinal = 0
     with index.open('rb') as f:
         next_index_offset = 0
-        for line in f:
+        while line := f.readline(MAX_LINE_BYTES + 1):
+            if len(line) > MAX_LINE_BYTES:
+                raise ValueError('Producer page index exceeds row limit')
             if digest is not None:
                 digest.update(line)
             index_offset = next_index_offset
             next_index_offset += len(line)
-            if line.startswith(b'#'):
-                if line.rstrip(b'\r\n') in (b'# dict-page-index-v2\tmultistream-bz2',
-                                              b'# dict-page-index-v3\tmultistream-zstd'):
+            raw = line.removesuffix(b'\n')
+            if not raw or raw.startswith(b'#'):
+                if stream_declaration(raw, index_offset):
                     raise ValueError('Compressed page index unsupported; use raw XML and its index')
                 continue
-            if not line.strip():
-                continue
-            fields = line.rstrip(b'\n').split(b'\t')
+            fields = raw.split(b'\t', 14)
             offset, length, page_id, revision, namespace = page_fields(fields, ordinal, dump_size)
             mark_page_id(seen_ids, page_id >> 10, page_id)
             via_template = templates is not None and templates.check(
