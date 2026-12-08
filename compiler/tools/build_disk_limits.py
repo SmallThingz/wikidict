@@ -12,7 +12,7 @@ MAX_DISK_BYTES = (1 << 63) - 1
 XZ_LIST_BATCH = 16
 _COUNTERS = ('input_rows', 'compile_only_rows', 'source_unavailable_rows', 'site_metadata_rows',
              'dispatched_rows', 'expanded_pages', 'fallback_pages', 'duplicate_rows', 'alias_pages')
-_FEATURES = {name + '.wikblb': kind for kind, name in enumerate(
+FEATURE_MEMBER_KINDS = {name + '.wikblb': kind for kind, name in enumerate(
     ('thesaurus', 'citations', 'reconstruction', 'rhymes', 'sign-gloss', 'supplemental', 'aliases'), 2)}
 _KINDS = (None, 'language', 'thesaurus', 'citations', 'reconstruction',
           'rhymes', 'sign_gloss', 'supplemental')
@@ -204,7 +204,7 @@ def require_merge_disk_space(shard_paths, destination, reserve_bytes,
     for root in shards:
         remember(root, directory=True)
         entries = {path.name: path for path in root.iterdir()}
-        if not sidecars.issubset(entries) or set(entries) - sidecars - set(_FEATURES) - ({name+'.xz' for name in _FEATURES} if allow_compressed else set()) - {'languages'}:
+        if not sidecars.issubset(entries) or set(entries) - sidecars - set(FEATURE_MEMBER_KINDS) - ({name+'.xz' for name in FEATURE_MEMBER_KINDS} if allow_compressed else set()) - {'languages'}:
             raise ValueError(f'Unsupported or incomplete raw shard layout: {root}')
         if read_small(root / '.verified', 64) != b'verified\n':
             raise ValueError(f'Unverified shard: {root}')
@@ -228,7 +228,7 @@ def require_merge_disk_space(shard_paths, destination, reserve_bytes,
         if logical_names != expected or len(language_files) != len(logical_names):
             raise ValueError(f'Language manifest/raw file mismatch: {root}')
         blobs = [(path, 1) for path in language_files.values()]
-        for name, kind in _FEATURES.items():
+        for name, kind in FEATURE_MEMBER_KINDS.items():
             present = [entries[key] for key in (name, name+'.xz') if key in entries]
             if len(present) > 1: raise ValueError(f'Duplicate raw/XZ shard: {root/name}')
             if present: blobs.append((present[0], kind))

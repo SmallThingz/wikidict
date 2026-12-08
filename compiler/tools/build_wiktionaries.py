@@ -729,7 +729,7 @@ _PYTHON_TOOLING=bootstrap_python_tooling()
 prepared_child_imports()
 
 from compress_blobs import SHARD_BATCH_BYTES, SHARD_BATCH_FILES, compress, compress_many, compress_small_batch_keep, default_workers, verify_round_trip
-from build_disk_limits import BUILD_DISK_RESERVE_BYTES, XZ_LIST_BATCH, require_merge_disk_space, compressed_blob_sizes
+from build_disk_limits import FEATURE_MEMBER_KINDS, BUILD_DISK_RESERVE_BYTES, XZ_LIST_BATCH, require_merge_disk_space, compressed_blob_sizes
 from build_artifact_root import configure_artifact_root, artifact_path, remove_artifact_tree, unlink_artifact, execution_paths, refuse_execution_destinations, PRODUCER_SOURCE_FILES, PRODUCER_SOURCE_DIRECTORIES, producer_source_inputs, producer_source_path, producer_relative_path, source_inventory_key
 from download_wiktionaries import digest, language_registry_snapshot, validate_item, write_language_registry, select_manifest_files, derived_registry_paths, load_input_manifest
 from edition_publication import check_language_members, language_headings
@@ -10770,42 +10770,57 @@ def publication_inventory(root, *, allow_raw=False, allow_fallback_pair=False, h
         raise ValueError('Multiple published fallback reports')
     return inventory
 
-def _check_language_owner(blocks, language_member, digest=None):
-    """Consume up to the block containing the second NUL, without reading the body again."""
-    # Same metadata limit as the native storage indexer. Only retain the prefix,
-    # even when the first decoded block contains a large article.
-    limit = 1024 * 1024
-    header = bytearray()
-    code_end = -1
+def _check_member_owner(blocks, member, digest=None):
+    """Check the native header in the same pass that authenticates the file."""
+    language = member.startswith('languages/')
+    kind = 1 if language else FEATURE_MEMBER_KINDS.get(member)
+    if kind is None:
+        raise ValueError('Unexpected member in verified publication: ' + member)
+    expected = b'WIKBLB08' + bytes([kind])
+    prefix = bytearray()
+    language_code_ended = False
+    heading = hashlib.sha256()
+    heading_size = 0
     consumed = 0
     for block in blocks:
         if digest is not None:
             digest.update(block)
+        start = 0
+        offset = consumed
         consumed += len(block)
-        previous = len(header)
-        stop = min(len(block), limit - previous)
-        start = max(0, 9 - previous)
-        if code_end < 0:
+        if len(prefix) < len(expected):
+            start = min(len(block), len(expected) - len(prefix))
+            prefix.extend(block[:start])
+            if len(prefix) < len(expected):
+                continue
+            if prefix != expected:
+                raise ValueError('Publication member does not match its compiled kind: ' + member)
+            if not language:
+                return consumed
+        # The native storage indexer includes the complete header and both NULs
+        # in its 1 MiB metadata limit. The article body need never be retained.
+        stop = min(len(block), 1024 * 1024 - offset)
+        if not language_code_ended:
             end = block.find(b'\0', start, stop)
+            language_code_ended = end >= 0
+            start = end + 1 if language_code_ended else stop
+        if language_code_ended:
+            end = block.find(b'\0', start, stop)
+            heading_end = stop if end < 0 else end
+            heading.update(memoryview(block)[start:heading_end])
+            heading_size += heading_end - start
             if end >= 0:
-                code_end = previous + end
-                start = end + 1
-        end = block.find(b'\0', start, stop) if code_end >= 0 else -1
-        header.extend(memoryview(block)[:end if end >= 0 else stop])
-        if end >= 0:
-            heading = memoryview(header)[code_end + 1:]
-            if (not header.startswith(b'WIKBLB08\x01') or not heading or
-                    language_member != 'languages/' + hashlib.sha256(heading).hexdigest() + '.wikblb'):
-                raise ValueError('Publication member does not match its compiled language heading: ' + language_member)
-            return consumed
-        if len(header) == limit:
-            raise ValueError('Publication language header exceeds native Reader limit: ' + language_member)
-    raise ValueError('Incomplete publication language header: ' + language_member)
+                if not heading_size or member != 'languages/' + heading.hexdigest() + '.wikblb':
+                    raise ValueError('Publication member does not match its compiled language heading: ' + member)
+                return consumed
+        if consumed >= 1024 * 1024:
+            raise ValueError('Publication language header exceeds native Reader limit: ' + member)
+    raise ValueError('Incomplete publication member header: ' + member)
 
 
-def _hash_blob_blocks(blocks, language_member=None):
+def _hash_blob_blocks(blocks, member=None):
     digest = hashlib.sha256()
-    size = _check_language_owner(blocks, language_member, digest) if language_member else 0
+    size = _check_member_owner(blocks, member, digest) if member else 0
     for block in blocks:
         digest.update(block)
         size += len(block)
@@ -10813,22 +10828,22 @@ def _hash_blob_blocks(blocks, language_member=None):
 
 
 def _hash_raw_publication_member(name, path):
-    if name.startswith('languages/') and name.endswith('.wikblb'):
+    if name.endswith('.wikblb'):
         with path.open('rb') as source:
             return _hash_blob_blocks(iter(lambda: source.read(1024 * 1024), b''), name)['sha256']
     return sha256_file(path)
 
 
 def _hash_existing_publication_member(name, path):
-    if not (name.startswith('languages/') and name.endswith('.wikblb.xz')):
+    if not name.endswith('.wikblb.xz'):
         return sha256_file(path)
     # Authenticate the compressed bytes exactly once. Stop inflating as soon
-    # as the Reader's language header has been identified; hash the unread tail.
+    # as the Reader's member header has been identified; hash the unread tail.
     digest = hashlib.sha256()
     with path.open('rb') as source:
         blocks = _verified_xz_blocks(source, None, digest)
         try:
-            _check_language_owner(blocks, name[:-3])
+            _check_member_owner(blocks, name[:-3])
         finally:
             blocks.close()
         return hashlib.file_digest(source, lambda: digest).hexdigest()
@@ -10849,8 +10864,6 @@ def seal_verified_publication_inventory(staging, *, fresh_compressed=False):
         # verification. Resume continues to require the existing sealed inventory.
         if any((staging/name).exists() for name in (VERIFIED_MARKER,VERIFIED_INVENTORY_NAME,'complete.json')):
             raise ValueError('Cannot reseal existing publication as fresh compressed output')
-        kinds={name+'.wikblb':kind for kind,name in enumerate(
-            ('thesaurus','citations','reconstruction','rhymes','sign-gloss','supplemental','aliases'),2)}
         with (staging/'languages.tsv').open('rb') as source:manifest=source.read(16*1024*1024+1)
         if len(manifest)>16*1024*1024 or hashlib.sha256(manifest).hexdigest()!=files['languages.tsv']['sha256']:
             raise ValueError('Invalid fresh compressed language manifest')
@@ -10859,7 +10872,7 @@ def seal_verified_publication_inventory(staging, *, fresh_compressed=False):
         except ValueError as error:
             raise ValueError('Invalid fresh compressed language manifest') from error
         expected={'languages/'+hashlib.sha256(heading.encode()).hexdigest()+'.wikblb':1 for heading in headings}
-        expected.update({name:kind for name,kind in kinds.items() if name+'.xz' in files})
+        expected.update({name:kind for name,kind in FEATURE_MEMBER_KINDS.items() if name+'.xz' in files})
         blobs={name for name in files if name.endswith(('.wikblb','.wikblb.xz'))}
         if blobs!={name+'.xz' for name in expected}:
             raise ValueError('Unexpected or missing fresh compressed payload')
@@ -10876,8 +10889,7 @@ def seal_verified_publication_inventory(staging, *, fresh_compressed=False):
             sizes = compressed_blob_sizes(members)
             for (name, _), (target, _), identity, size in zip(batch, members, before, sizes, strict=True):
                 physical = hashlib.sha256()
-                decoded = verified_xz_record(target, size, compressed_digest=physical,
-                                             language_member=name if name.startswith('languages/') else None)
+                decoded = verified_xz_record(target, size, compressed_digest=physical, member=name)
                 if decoded['size'] != size or stamp(target) != identity:
                     raise ValueError('Fresh compressed payload changed while reading: ' + name)
                 logical[name] = decoded
@@ -10904,11 +10916,11 @@ def seal_verified_publication_inventory(staging, *, fresh_compressed=False):
     if fresh_compressed:sync_shard_directory(staging)
 
 
-def verified_xz_record(path, expected_size, *, compressed_digest=None, language_member=None):
+def verified_xz_record(path, expected_size, *, compressed_digest=None, member=None):
     if type(expected_size) is not int or expected_size < 0:
         raise ValueError('Invalid verified decoded size')
     with open(path, 'rb') as source:
-        return _hash_blob_blocks(_verified_xz_blocks(source, expected_size, compressed_digest), language_member)
+        return _hash_blob_blocks(_verified_xz_blocks(source, expected_size, compressed_digest), member)
 
 
 def _verified_xz_blocks(source, expected_size, compressed_digest):
@@ -11001,7 +11013,7 @@ def _verified_publication_inventories(staging, verified_compressed, *, allow_raw
         if compressed in actual:
             if actual[compressed]!=verified_compressed.get(compressed):
                 target=artifact_path(staging/compressed);before=index_identity(target.stat())
-                decoded=verified_xz_record(target,record['size'],language_member=name if name.startswith('languages/') else None)
+                decoded=verified_xz_record(target,record['size'],member=name)
                 if index_identity(target.stat())!=before:raise ValueError('Verified compressed payload changed while reading')
                 if decoded!=record:
                     raise ValueError('Verified decoded payload changed: '+name)
