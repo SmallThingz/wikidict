@@ -630,8 +630,11 @@ export function revealFragment(root, fragment) {
   if (!target.hasAttribute('tabindex') && !target.matches('details > summary:first-of-type')) target.tabIndex = -1;
   const clipped=target.closest('.compiled-clipped-body');
   // A sense owns the list item, but its examples and quotations can extend beyond the viewport.
-  const lead=target.tagName==='LI'?target.querySelector(':scope > .definition')??target:target;
-  (exteriorBoxes.get(clipped)??lead).scrollIntoView({block:'center'});
+  // The section owns focus, but centering an expanded, multi-screen details box
+  // can put its addressed heading entirely above the viewport.
+  const lead=target.tagName==='DETAILS' ? target.querySelector(':scope > summary') :
+    target.tagName==='LI' ? target.querySelector(':scope > .definition') : null;
+  (exteriorBoxes.get(clipped)??lead??target).scrollIntoView({block:'center'});
   target.focus({preventScroll:true});
   return true;
 }
