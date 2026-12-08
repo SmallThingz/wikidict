@@ -690,6 +690,45 @@ class SavedDiscoveryTests(unittest.TestCase):
 
 
 class ManifestSelectionTest(unittest.TestCase):
+    def test_complete_current_xml_and_its_parts_are_alternatives(self):
+        from edition_publication import verify_source_inventory
+        from index_original_dump import ordered_parts
+
+        wiki, date = 'rwwiktionary', '20261001'
+        data = Path(__file__).parent / 'testdata'
+        raw = json.loads((data/'rw-current-figure-source/inventory.json').read_bytes())['dumpstatus_raw']
+        self.assertEqual(hashlib.sha256(raw.encode()).hexdigest(),
+                         '8849670c6b3adeae4637e308b203ff91b26a45ae4e14dec82629ff608de04577')
+        jobs = json.loads(raw)['jobs']
+        whole, = d.files_from_status(wiki,date,('metacurrentdump',),jobs)
+        zh = json.loads((data/'category-tree-siteinfo-element/capture.complete.json').read_bytes())['source_xml']
+
+        def fresh(items):
+            job = {'status':'done','files':{x['name']:x for x in items}}
+            return d.files_from_status(wiki,date,('metacurrentdump',),{'metacurrentdump':job})
+        def saved(items):
+            return d.select_manifest_files(dict(files=items,source_inventory_sha256={wiki:d.source_inventory_sha256(items)}))
+        def publication(items):
+            rows = [[x[k] for k in ('wiki','date','name','size','sha1')] for x in items]
+            verify_source_inventory(dict(edition=wiki,date=date,build_inputs=dict(files=rows)),d.source_inventory_sha256(items))
+        def renamed(suffix):
+            name = whole['name'].removesuffix('.xml.bz2') + suffix
+            return dict(whole,name=name,url=whole['url'].rsplit('/',1)[0]+'/'+name)
+
+        # The complete member and the split naming form are genuine; mixed
+        # selections below are metadata counterexamples, not new corpus files.
+        part = renamed('1.xml.bz2')
+        ranged = renamed(zh['name'].split('-pages-meta-current')[1])
+        for read in (fresh,saved,publication,ordered_parts):
+            with self.subTest(read=read.__name__):
+                read([whole])
+                read([ranged,renamed('1.xml-p1p2999999.bz2')])
+                read([part,renamed('2.xml.bz2')])
+                for left,right in ((whole,part),(whole,ranged),(whole,renamed('.xml-p1p9.bz2')),(part,ranged)):
+                    for items in ([left,right],[right,left]):
+                        with self.subTest(names=[i['name'] for i in items]), self.assertRaisesRegex(ValueError,'XML.*partition'):
+                            read(items)
+
     def test_xml_parts_cannot_share_a_page_before_transfer_or_from_a_saved_selection(self):
         source = json.loads((Path(__file__).parent/'testdata/category-tree-siteinfo-element/capture.complete.json').read_bytes())['source_xml']
         wiki,date = source['wiki'],source['date']
