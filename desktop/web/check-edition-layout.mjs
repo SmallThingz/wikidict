@@ -794,7 +794,10 @@ try {
     Object.assign(stat, await verifyPublicationEvidence(root, edition, selectedStatus, completeHash, sourceHash));
     if (sourceHash !== undefined) stat.sourceInventorySha256 = sourceHash;
     Object.assign(stat, editionCoverage(stat, scans.get(edition), members));
-    if (!(stat.fullLayoutAtBothWidths || stat.emptyCatalog) || stat.categories.missingHeading) ++incompleteEditions;
+    if (stat.namespaceRecordMismatches?.length)
+      await issue({completeHash}, {namespaceRecordCounts:stat.namespaceRecordMismatches});
+    if (!(stat.fullLayoutAtBothWidths || stat.emptyCatalog) || stat.categories.missingHeading ||
+        stat.namespaceRecordMismatches?.length) ++incompleteEditions;
     stat.elapsedSeconds = priorSeconds+(performance.now()-started)/1000;
     await summary.writeFile(JSON.stringify(stat)+'\n'); await summary.sync(); await failures.sync();
     await commit(editionIndex+1,0,null,null);
