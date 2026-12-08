@@ -4221,3 +4221,54 @@ test('Upper Sorbian Wurjekowanje exposes the correct pronunciation and help acti
     }
   }
 });
+
+test('French desaparecido keeps identically labelled definition links on their own disparu sections', async t => {
+  const base=new URL('../../compiler/src/encoder/testdata/fr-reader13-organization/',import.meta.url);
+  const [reply,expansion]=await Promise.all(['desaparecido-es.json','desaparecido.expanded.wikitext'].map(f=>readFile(new URL(f,base))));
+  assert.equal(createHash('sha256').update(reply).digest('hex'),'dfddb7151b54bd1d27957990f333e677c428ccb144b86550efed05cbe761509e');
+  assert.equal(createHash('sha256').update(expansion).digest('hex'),'44c5662a4d4198aecfb0b39b45acb83043f0c1b37a52e9bdd8d220093960ff3a');
+  const entry=JSON.parse(reply).entries[0], page=await readerPage(t);
+  const owners=[['Adjectif','Adjectif'],['Nom_commun_2','fr-nom']];
+  for(const [,fragment] of owners)assert.ok(expansion.toString().split('\n').includes('# [[disparu#'+fragment+'|Disparu]].'));
+  // The captured Reader uses the legacy one-string spelling. Exercise the
+  // supported split-component form separately, without claiming a second capture.
+  for(const [width,split] of [[960,false],[390,true]]){
+    await page.setViewportSize({width,height:780});
+    const clean=await page.evaluate(async ({entry,owners,split})=>{
+      const {renderEntry}=await import('/renderer.js');
+      const {entryTextProblems}=await import('/check-edition-text.js');
+      if(split)for(const [id,fragment] of owners){
+        const section=entry.sections.find(s=>s.anchor===id);
+        const s=section.blocks.flatMap(b=>b.spans??[]).find(s=>s.target==='disparu#'+fragment);
+        s.target='disparu';s.target_fragment=fragment;
+      }
+      const main=document.querySelector('main');
+      window.routes=[];
+      main.replaceChildren(renderEntry(entry,(...args)=>window.routes.push(args),{allowAudio:false,allowImages:false}));
+      window.inspectDefinitions=()=>entryTextProblems(entry,main.innerText,1,[],main);
+      return window.inspectDefinitions();
+    },{entry,owners,split});
+    assert.equal(clean.sectionLinkMismatches,undefined);
+    for(const [id,fragment] of owners){
+      const link=page.locator('#'+id+' .definition').getByRole('link',{name:'Disparu',exact:true});
+      assert.equal(await link.count(),1);
+      await link.press('Enter');
+      assert.deepEqual(await page.evaluate(()=>window.routes.at(-1)),split?['disparu',fragment]:['disparu#'+fragment]);
+    }
+    const first=page.locator('#Adjectif .definition').getByRole('link',{name:'Disparu',exact:true});
+    const other=page.locator('#Nom_commun_2 .definition').getByRole('link',{name:'Disparu',exact:true});
+    const good=await other.getAttribute('href');
+    for(const href of [await first.getAttribute('href'),'#disparu',...(split?['#disparu%23fr-nom']:[])]){
+      const result=await other.evaluate((link,href)=>{
+        link.setAttribute('href',href);
+        return window.inspectDefinitions();
+      },href);
+      assert.equal(result.missingRepeatedSectionSenses,undefined);
+      assert.equal(result.sectionLinkMismatches,1);
+      assert.equal(result.sectionLinkExamples[0].section,'Nom_commun_2');
+      assert.equal(result.sectionLinkExamples[0].expectedTarget,'disparu#fr-nom');
+    }
+    await other.evaluate((a,href)=>a.setAttribute('href',href),good);
+    assert.equal((await page.evaluate(()=>window.inspectDefinitions())).sectionLinkMismatches,undefined);
+  }
+});

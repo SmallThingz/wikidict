@@ -185,7 +185,7 @@ export function* unnamedLinksForInspection(main) {
 // A matching substring elsewhere in the article is not a rendered numbered
 // sense. Check uncomplicated literals within the corresponding expanded fold;
 // do not infer text from ruby, media, styled boxes or nested list items.
-const literalFields = new Set(['kind','text','target','trail','bold','italic','role']);
+const literalFields = new Set(['kind','text','target','target_fragment','trail','bold','italic','role']);
 function literalSense(block) {
   if (block.kind !== 'definition' || (block.list_path ?? block.path) !== '#' || block.style || block.table ||
       block.description_body || block.container || block.figure || block.flow || !block.spans?.length) return '';
@@ -201,12 +201,12 @@ function literalSense(block) {
 }
 
 // A plain numbered meaning may show an inflected word but link to its
-// lemma. Keep fragments, special namespaces and rich inline actions out of
-// this narrow comparison; they have their own routing/label contracts.
+// lemma or to a particular section of it. Local jumps, special namespaces
+// and rich actions have separate contracts.
 function ordinarySenseLinks(block) {
   const links = block.spans.filter(span => span.kind === 'link');
   return links.length && links.every(span => typeof span.target === 'string' && span.target &&
-    !/[:#]/u.test(span.target) && normalizeVisibleText(span.text)) ? links : null;
+    !span.target.startsWith('#') && !span.target.includes(':') && normalizeVisibleText(span.text)) ? links : null;
 }
 
 function checkSenseLinks(section, links, body, problems) {
@@ -215,19 +215,26 @@ function checkSenseLinks(section, links, body, problems) {
     [...a.getClientRects()].some(r => r.width && r.height));
   for (let i = 0; i < Math.max(anchors.length, links.length); i++) {
     const a = anchors[i], span = links[i], href = a?.getAttribute('href');
-    let target = null;
+    let target = null, fragment = null;
     if (href?.startsWith('#')) {
-      try { target = decodeURIComponent(href.slice(1)); } catch (error) { if (!(error instanceof URIError)) throw error; }
+      // A legacy target encodes the whole address; a split action encodes
+      // its title and fragment separately. Do not lose the boundary by
+      // decoding the entire href before looking for its delimiter.
+      const split = href.indexOf('#',1);
+      try {
+        if (split >= 0) fragment = decodeURIComponent(href.slice(split+1));
+        target = decodeURIComponent(href.slice(1,split < 0 ? undefined : split));
+      } catch (error) { if (!(error instanceof URIError)) throw error; }
     }
     // A correctly painted word and href can still be withheld from ordinary
     // keyboard or accessibility navigation. Inspect the mounted link without
     // moving focus during a whole-edition scan.
     const barrier = a?.closest('[inert],[aria-hidden="true" i]');
     const access = barrier ? (barrier.hasAttribute('inert') ? 'inert' : 'aria-hidden') : a?.tabIndex < 0 ? 'tabindex' : null;
-    if (!access && span && a && target === span.target && normalizeVisibleText(a.innerText) === normalizeVisibleText(span.text)) continue;
+    if (!access && span && a && target === span.target && fragment === (span.target_fragment ?? null) && normalizeVisibleText(a.innerText) === normalizeVisibleText(span.text)) continue;
     problems.sectionLinkMismatches = (problems.sectionLinkMismatches ?? 0) + 1;
     if (problems.sectionLinkMismatches <= 4) (problems.sectionLinkExamples ??= []).push({
-      section, ordinal:i+1, expectedTarget:span?.target.slice(0,120) ?? null, visibleHref:href?.slice(0,160) ?? null, ...(access ? {access} : {})
+      section, ordinal:i+1, expectedTarget:span ? (span.target + (span.target_fragment == null ? '' : '#'+span.target_fragment)).slice(0,120) : null, visibleHref:href?.slice(0,160) ?? null, ...(access ? {access} : {})
     });
     break; // one defect per drawn meaning, not one per shifted anchor
   }
