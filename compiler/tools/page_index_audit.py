@@ -68,13 +68,13 @@ def page_fields(fields, ordinal, dump_size=None):
     return offset, length, page_id, revision, namespace
 
 
-def mark_page_id(masks, key, page_id):
+def mark_page_id(masks, key, page_id, source='producer'):
     if not page_id:
         raise ValueError('Invalid zero page ID in producer index')
     mask = masks.get(key, 0)
     bit = 1 << (page_id & 1023)
     if mask & bit:
-        raise ValueError(f'Duplicate producer page ID {page_id}')
+        raise ValueError(f'Duplicate {source} page ID {page_id}')
     masks[key] = mask | bit
     return bit
 

@@ -1669,10 +1669,11 @@ def run_audit(args, report_files):
                            Path(nonlexical.__file__), Path(edition_publication.__file__)]
                 if args.source_inventory_sha256:
                     tooling.append(edition_publication.REVIEWED_SOURCE_PAGE_COUNTS)
+                if index_path is not None or args.definition_dump:
+                    tooling.append(Path(page_index_audit.__file__))
                 inputs = [*(args.definition_dump or []), *([args.definition_registry] if args.definition_registry else []), *tooling]
                 if index_path is not None:
-                    inputs.extend((index_path, Path(page_index_audit.__file__)))
-                    tooling.append(Path(page_index_audit.__file__))
+                    inputs.append(index_path)
                 file_inputs = [file_binding(path) for path in inputs]
                 def checkpoint_guard():
                     unchanged()
@@ -1804,6 +1805,7 @@ def run_audit(args, report_files):
             if xml_pages is not None:
                 result['source_xml_page_coverage'] = dict(input_pages=xml_pages, namespaces_checked=dispositions is not None,
                                                          namespace_rows=review.namespace_rows, redirect_rows=review.redirect_rows,
+                                                         distinct_page_id_rows=review.xml_distinct_page_id_rows,
                                                          source_availability=review.source_availability,
                                                          matched_revision_sha1_rows=review.matched_revision_sha1_rows)
                 if review.xml_page_ids_index_sha256 is not None:

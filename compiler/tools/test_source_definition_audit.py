@@ -15,6 +15,56 @@ from source_definition_audit import (SourceDefinitions, compiled_emphasis, compi
 class SourceDefinitionTests(unittest.TestCase):
 
 
+    def test_distinct_xml_page_ids_span_all_selected_current_members(self):
+        from audit_checkpoint import AuditCheckpoint
+
+        current = '<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11">'
+        site = '<siteinfo><dbname>gvwiktionary</dbname></siteinfo>'
+        def page(ns, title, ident, revision):
+            field = '' if ident is None else f'<id>{ident}</id>'
+            return (f'<page><title>{title}</title><ns>{ns}</ns>{field}'
+                    f'<revision><id>{revision}</id><text/></revision></page>')
+        word = page(0, 'karr', 2499, 13092)
+        template = page(10, 'Clowan:Sitesupportpage', 17, 31)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root/'languages.tsv').write_text('heading\n')
+            def read(parts, checkpoint=None):
+                rows, dumps = [], []
+                for i, (header, pages) in enumerate(parts,1):
+                    payload = bz2.compress((header+site+pages+'</mediawiki>').encode())
+                    path = root/f'gvwiktionary-20261001-pages-meta-current{i}.xml.bz2'
+                    path.write_bytes(payload)
+                    rows.append(['gvwiktionary','20261001',path.name,len(payload),hashlib.sha1(payload).hexdigest()])
+                    dumps.append(path)
+                (root/'complete.json').write_text(json.dumps(dict(edition='gvwiktionary',date='20261001',build_inputs=dict(files=rows))))
+                return SourceDefinitions(':memory:',root,dumps,checkpoint=checkpoint)
+
+            for parts in [[(current,word+word)], [(current,word),(current,page(10,'Other','02499',31))]]:
+                with self.subTest(parts=parts), self.assertRaisesRegex(ValueError,'Duplicate XML page ID 2499'):
+                    with closing(read(parts)):
+                        pass
+            for ident in (None,'0',str(1<<64)):
+                with self.subTest(ident=ident), self.assertRaisesRegex(ValueError,'XML page ID'):
+                    with closing(read([(current,page(10,'Other',ident,31))])):
+                        pass
+            # Unranged legacy fragments can contribute a row without proving a page ID.
+            parts = [(current,word+template),(current,page(10,'Far',(1<<64)-1,200)),
+                     ('<mediawiki>',page(10,'Partial',None,100))]
+            with ExitStack() as stack:
+                cp = AuditCheckpoint(stack,root/'progress.sqlite',{'case':'distinct XML IDs'})
+                cp.guard = lambda:None
+                with closing(read(parts,cp)) as selected:
+                    self.assertEqual((selected.namespace_rows,selected.xml_distinct_page_id_rows),({'0':1,'10':3},3))
+                    self.assertIsNone(selected.xml_page_ids_index_sha256)
+                with patch.object(SourceDefinitions,'_read_pages',side_effect=AssertionError('XML replayed')):
+                    with closing(read(parts,cp)) as resumed:
+                        self.assertEqual(resumed.xml_distinct_page_id_rows,3)
+                    for bad in (True,-1,5):
+                        cp.put('xml_distinct_page_id_rows',bad)
+                        with self.assertRaisesRegex(ValueError,'checkpoint XML distinct page ID'):
+                            read(parts,cp)
+
     def test_each_xml_members_internal_database_must_match_its_selected_edition(self):
         zh = (Path(__file__).with_name('testdata')/'category-tree-siteinfo-element/dump-siteinfo.xml').read_bytes()
         self.assertEqual(hashlib.sha256(zh).hexdigest(),'c1d4919428f2172ce5d497c56bfd767691954e2a436766efac73ebe93c40bf07')
