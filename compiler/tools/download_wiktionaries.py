@@ -611,6 +611,33 @@ def _validate_registry_file_path(path, item):
         raise ValueError(f"Stale reviewed language registry; derive a new registry and manifest without replacing original inputs: {path}")
     return path
 
+def selected_registry_rows(manifest, selected_files):
+    """A declared registry inventory must cover each selected dump generation once."""
+    if 'language_registries' not in manifest:
+        return []  # Legacy file-only plans make no registry claim.
+    rows = manifest['language_registries']
+    if not isinstance(rows, list):
+        raise ValueError('Invalid language registry inventory')
+    remaining = {(r['wiki'], r['date']) for r in selected_files}
+    editions = {wiki for wiki, _ in remaining}
+    selected = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get('wiki'), str):
+            raise ValueError('Invalid language registry inventory row')
+        if row['wiki'] not in editions:
+            continue
+        validate_registry_item(row)
+        key = row['wiki'], row['date']
+        if key not in remaining:
+            raise ValueError(f'Unexpected or duplicate registry inventory row for {key[0]}/{key[1]}')
+        remaining.remove(key)
+        selected.append(row)
+    if remaining:
+        wiki, date = min(remaining)
+        raise ValueError(f'Missing registry inventory row for {wiki}/{date}')
+    return selected
+
+
 def validate_registry_file(root, item, manifest=None):
     validate_registry_item(item)
     paths = derived_registry_paths(manifest, root) if manifest is not None else {}
@@ -1123,13 +1150,12 @@ def main():
         selected_files = select_manifest_files(manifest, args.wikis)
         if args.check_dumpstatus:
             pin = check_saved_status(selected_files, JOBS[:1] if args.xml_only else JOBS, *args.check_dumpstatus)
+        selected_registries = selected_registry_rows(manifest, selected_files)
         if registry_paths is None:
             registry_paths = derived_registry_paths(manifest, args.output)
-        selected_editions = {item['wiki'] for item in selected_files}
-        for item in manifest.get("language_registries", []):
-            if item['wiki'] in selected_editions:
-                path = registry_paths.get((item["wiki"], item["date"]), args.output / item["wiki"] / item["date"] / item["name"])
-                _validate_registry_file_path(path, item)
+        for item in selected_registries:
+            path = registry_paths.get((item["wiki"], item["date"]), args.output / item["wiki"] / item["date"] / item["name"])
+            _validate_registry_file_path(path, item)
         if args.plan:
             print(f"{len(selected_files)} files in saved manifest")
             if args.check_dumpstatus:
