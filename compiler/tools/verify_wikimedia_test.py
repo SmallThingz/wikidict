@@ -655,6 +655,20 @@ class VerifyWikimediaTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'ordinal 0'):
                         select_pages(index, 0, 42, [])
 
+    def test_two_page_ids_cannot_supply_the_same_literal_module_name(self):
+        from module_source_audit import read_module_inventory
+        manifest=Path(__file__).with_name('testdata')/'it-nero227'/'manifest.jsonl'
+        retained={r['page_id']:r for r in map(json.loads,manifest.read_bytes().splitlines())}
+        base, peer=(retained[i] for i in (491823,491824))
+        with tempfile.TemporaryDirectory() as td:
+            selected=Path(td)/'manifest.jsonl'
+            def check(title):
+                selected.write_text(''.join(json.dumps(r)+'\n' for r in (base,dict(peer,title=title))))
+                return read_module_inventory(selected)[0]
+            self.assertEqual(len(check(peer['title'])),2)
+            with self.assertRaisesRegex(ValueError,'Duplicate module title.*491824'):
+                check(base['title'])
+
     def test_upper_sorbian_retained_index_and_module_manifest_identify_the_same_dependencies(self):
         from verify_wikimedia import read_module_inventory, match_indexed_module
         fixture = Path(__file__).with_name('testdata')/'hsb-figure242'
