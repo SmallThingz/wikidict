@@ -780,9 +780,12 @@ class PublicationPageCoverageTests(unittest.TestCase):
                 (root/'complete.json').write_text(json.dumps(dict(edition=wiki,date='20261001',
                     build_inputs=dict(files=[[wiki,'20261001',dump.name,len(data),hashlib.sha1(data).hexdigest()]]))))
             def record(ids, **rest):
+                # A direct Reader comparison control, not a Writer encoding
+                # proposal. A plain section can carry a literal primary ID;
+                # it cannot declare a rich heading-content owner with no runs.
                 return dict(dict(title=title,kind='language',language='Unclassified',language_code='',
-                                 sections=[dict(level=3,title=label,anchor=label.replace(' ','_'),
-                                                heading_content_destination=value,blocks=[]) for (_,label), value in zip(pairs,ids)]),**rest)
+                                 sections=[dict(level=3,title=label,anchor=value or label.replace(' ','_'),
+                                                anchor_fallback='',blocks=[]) for (_,label), value in zip(pairs,ids)]),**rest)
             bind(xml)
             ids = [key for key,_ in pairs]
             with ExitStack() as stack:
