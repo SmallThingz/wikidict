@@ -16,6 +16,13 @@ const validDigest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(
 const reviewFile = 'reviewed-nonlexical.json';
 const fixedMember = /^(aliases|supplemental|thesaurus|citations|reconstruction|rhymes|sign-gloss)\.wikblb$/;
 
+// A matching hash authenticates bytes, not their text encoding. Do not turn
+// a malformed headword or path into the distinct literal U+FFFD.
+function publicationJson(bytes, name) {
+  if (typeof bytes !== 'string') assert.ok(isUtf8(bytes), `Invalid UTF-8 in ${name}`);
+  return JSON.parse(bytes);
+}
+
 async function requireAbsent(filename, diagnostic) {
   try {
     await lstat(filename);
@@ -90,7 +97,7 @@ function verifySourceInventory(manifest, expected) {
 
 function publicationInventory(bytes, edition, status, sha, sourceHash) {
   assert.equal(digest(bytes), sha, `Published manifest changed for ${edition}`);
-  const manifest = JSON.parse(bytes);
+  const manifest = publicationJson(bytes, 'complete.json');
   assert.equal(manifest.edition, edition, 'Publication edition differs');
   assert.equal(manifest.status, status, 'Publication status differs');
   assert.ok(validPublicationDate(manifest.date), 'Invalid publication date');
@@ -304,11 +311,11 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
     const bytes = await verifyPublishedFile(filename, files[name], 'Publication metadata differs', limit);
     if (catalog) checkLanguageMembers(bytes, members);
     if (coverage) {
-      coverageIndexSha = checkWholePageCoverage(JSON.parse(bytes), manifest.input_pages);
+      coverageIndexSha = checkWholePageCoverage(publicationJson(bytes, name), manifest.input_pages);
       if (includePageCounts && coverageIndexSha) evidence.pageCounts.producerIndexSha256 = coverageIndexSha;
     }
     if (dispositions) {
-      const report = JSON.parse(bytes);
+      const report = publicationJson(bytes, name);
       evidence.namespaceCoverageTotals = checkNamespaceDispositions(report, manifest);
       namespaces = report.namespaces;
       if (includePageCounts || sourceReview) {
@@ -346,7 +353,7 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
       if (report.version === 2) {
         const raw = await verifyPublishedFile(path.join(root, reviewFile), files[reviewFile],
           'Review metadata differs from publication', 8 * 1024 * 1024);
-        const execution = JSON.parse(raw);
+        const execution = publicationJson(raw, reviewFile);
         excludedTitles = checkExecutionReview(execution, report, manifest);
         if (coverageIndexSha !== undefined)
           assert.equal(execution.page_index_sha256, coverageIndexSha, 'Reviewed page index differs from whole-edition coverage');
@@ -592,7 +599,7 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
   assert.match(row.summarySha ?? '', /^[0-9a-f]{64}$/, 'Invalid Reader summary digest');
   const bytes = await readFile(path.resolve(directory, row.summary));
   assert.equal(digest(bytes), row.summarySha, 'Reader summary changed');
-  const report = JSON.parse(bytes);
+  const report = publicationJson(bytes, row.summary);
   if (report.scan_complete !== true || !['passed', 'failed'].includes(report.status))
     return {nativeComparison: 'incomplete-native-scan'};
   if (report.publication_manifest_sha256 !== selectedSha)
