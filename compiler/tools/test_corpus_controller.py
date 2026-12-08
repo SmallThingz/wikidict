@@ -2704,6 +2704,7 @@ class LuaReviewFixture:
         self.transport_changes = {}
         self.closure_changes = {}
         self.qualification_changes = {}
+        self.prose = 'retained lexical sense'
         self.extra_body_error = False
         self.drop_command = False
         self.drop_snapshot = False
@@ -2751,7 +2752,7 @@ class LuaReviewFixture:
         expected_errors = []
         self.commands = [inventory_command]
         for owner in owners:
-            spans = [dict(kind='text', text='retained lexical sense', classes='')]
+            spans = [dict(kind='text', text=self.prose, classes='')]
             for index in range(2 if owner=='Unclassified' else 1):
                 spans.append(dict(kind='text', text=self.message, classes='error scribunto-error'))
                 expected_errors.append(dict(owner=owner,
@@ -2865,6 +2866,35 @@ class SourceLuaDefectTests(unittest.TestCase):
             self.assertNotIn('remaining_owned_processes',value)
             self.assertNotIn('error',value)
         self.assertEqual(len(f.output['owner_exports']),2)
+
+    def test_reader_snapshot_failures_cannot_be_waived_as_authored_lua(self):
+        # Use the original failed export's diagnostics, not the fixture's claim
+        # about their cause. This tests review admission, not a new Thai build.
+        export = Path(__file__).resolve().parents[1] / 'src/encoder/testdata/th-image-pos/reader.json'
+        data = export.read_bytes()
+        self.assertEqual(hashlib.sha256(data).hexdigest(),
+                         'a0159bf47e6af6d973323db1eecefca4595383ffa78eadd99d8056dcefda0afa')
+        actual = controller._review_lua_spans({'อังกฤษ': json.loads(data)['entries'][0]})
+        messages = [span['message'] for span in actual if 'snapshot missing' in span['message']]
+        self.assertEqual([s.split('entity=')[-1] for s in messages], ['Q36395','Q35222','Q397','Q37178'])
+        for message in messages + [
+                'Lua error in Module:Fixture: Wikibase entity-term snapshot missing entity=P373',
+                'Lua error in Module:Fixture: Wikibase entity-text snapshot missing entity=Q2',
+                'Lua error in Module:Fixture: Wikibase sitelink snapshot missing entity=Q2 site=enwiki',
+                'Lua error in Module:Fixture: Wikibase page-link snapshot missing title=Two words']:
+            with self.subTest(message=message):
+                f = self.fixture()
+                f.message = message
+                with self.assertRaisesRegex(ValueError, 'Wikibase .* snapshot missing'):
+                    f.seal().check()
+
+    def test_snapshot_spelling_in_article_prose_is_not_a_dependency_finding(self):
+        message = 'Lua error in Module:Fixture: Wikibase entity snapshot missing entity=Q397'
+        f = self.fixture()
+        # A source-backed authored argument error can contain a quoted diagnostic.
+        f.message = 'Lua error in Module:Fixture: Parameter "' + message + '" is not supported.'
+        f.prose = message
+        self.assertIs(f.seal().check(), f.review)
 
     def test_extra_or_missing_error_spans_cannot_be_waived_by_existing_source_trace(self):
         f=self.fixture();f.extra_body_error=True;f.seal()

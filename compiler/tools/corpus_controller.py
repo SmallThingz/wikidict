@@ -1624,6 +1624,14 @@ def _review_lua_spans(bodies):
 
 
 
+# These are the Reader-visible failure details from wikibase.zig and mw_basics.zig.
+# They report absent local snapshot coverage, not an observed missing Wikidata
+# entity. Only inspect semantic error spans, never ordinary dictionary prose.
+_WIKIBASE_MISSING_DETAIL = re.compile(
+    r': (Wikibase (?:(?:entity|entity-term|entity-text) snapshot missing entity=[QPL][0-9]+(?:-[FS][0-9]+)?'
+    r'|sitelink snapshot missing entity=\S+ site=\S+|page-link snapshot missing title=.+))\Z')
+
+
 def _review_source_lua_defects(review, accepted, complete):
     """Only exact captured-source Lua defects with full saved output review qualify."""
     references = review.get('source_authored_lua_defects', [])
@@ -1686,6 +1694,9 @@ def _review_source_lua_defects(review, accepted, complete):
         causes = trace.get('causes')
         require(isinstance(causes, list) and len(causes) == len(errors), 'Every actual Lua span needs its source cause')
         for cause, error in zip(causes, errors):
+            missing = _WIKIBASE_MISSING_DETAIL.search(error['message'])
+            if missing:
+                raise ValueError(f"{complete['edition']}/{title}: {missing[1]}; cannot waive as captured-source Lua")
             require(cause.get('span') == error and cause.get('kind') in
                     ('captured-missing-module', 'captured-module-api-mismatch', 'authored-argument-mismatch') and
                     isinstance(cause.get('explanation'), str) and cause['explanation'].strip() and
