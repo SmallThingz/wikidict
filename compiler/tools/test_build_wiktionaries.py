@@ -5006,6 +5006,83 @@ class VerifiedPublicationInventoryTests(PublicationCompilerFixture):
                 final=root/'final';self.assertEqual(lzma.decompress((final/blob.name).read_bytes()),payload)
                 self.assertEqual(json.loads((final/'complete.json').read_text())['publication_files'][blob.name]['sha256'],b.sha256_file(final/blob.name))
 
+    def test_fresh_seal_uses_the_same_literal_heading_bytes_as_the_reader(self):
+        heading = ' \ufeffOne\rTwo\u2028Three '
+        filename = 'languages/' + hashlib.sha256(heading.encode()).hexdigest() + '.wikblb'
+        with tempfile.TemporaryDirectory() as tmp, patch.object(b, 'PROJECT', Path(tmp)):
+            staging = Path(tmp) / 'staging'
+            staging.mkdir()
+            write_coverage(staging)
+            # This is a final-seal test, after the separate native content verifier.
+            logical = b'WIKBLB08\x01' + b'x\0' + heading.encode() + b'\0'
+            (staging / (filename + '.xz')).write_bytes(lzma.compress(logical))
+            (staging / 'languages.tsv').write_bytes(b'heading\n' + heading.encode())
+            with self.subTest(catalog='literal'):
+                b.seal_verified_publication_inventory(staging, fresh_compressed=True)
+                records = json.loads((staging / b.VERIFIED_INVENTORY_NAME).read_bytes())['files']
+                self.assertEqual(records[filename], dict(size=len(logical), sha256=hashlib.sha256(logical).hexdigest()))
+                self.assertFalse((staging / filename).exists())
+            for i, bad in enumerate((b'heading\r\n', b'heading\n\xff\n', b'heading\n\n')):
+                with self.subTest(catalog=bad):
+                    empty = Path(tmp) / str(i)
+                    empty.mkdir()
+                    write_coverage(empty)
+                    (empty / 'languages.tsv').write_bytes(bad)
+                    with self.assertRaisesRegex(ValueError, 'Invalid fresh compressed language manifest'):
+                        b.seal_verified_publication_inventory(empty, fresh_compressed=True)
+                    self.assertFalse((empty / b.VERIFIED_INVENTORY_NAME).exists())
+
+    def test_fresh_seal_authenticates_physical_and_logical_bytes_in_the_final_read(self):
+        payload = b'WIKBLB08\x07' + b'compiler-publisher ' * 1000
+        initial, alternate = (lzma.compress(payload, preset=level) for level in (0, 1))
+        self.assertNotEqual(initial, alternate)
+        self.assertEqual(len(initial), len(alternate))
+        for change in ('none', 'compressed-bytes', 'late-member', 'late-report'):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as tmp, patch.object(b, 'PROJECT', Path(tmp)):
+                stage = Path(tmp) / 'stage'
+                stage.mkdir()
+                write_coverage(stage)
+                member = stage / 'supplemental.wikblb.xz'
+                member.write_bytes(initial)
+                list_sizes = b.compressed_blob_sizes
+
+                def sizes(members):
+                    result = list_sizes(members)
+                    if change == 'compressed-bytes':
+                        # Identical length, inode, mtime and decompressed bytes.
+                        stamp = member.stat()
+                        member.write_bytes(alternate)
+                        os.utime(member, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                    return result
+
+                original_decode = b.verified_xz_record
+
+                def decode_member(path, size, **kwargs):
+                    result = original_decode(path, size, **kwargs)
+                    if change == 'late-member':
+                        (stage / 'citations.wikblb.xz').write_bytes(initial)
+                    if change == 'late-report':
+                        (stage / b.FALLBACK_REPORT_NAME).write_bytes(b'changed while decoding\n')
+                    return result
+
+                with patch.object(b, 'compressed_blob_sizes', side_effect=sizes), \
+                     patch.object(b, 'sha256_file', wraps=b.sha256_file) as hash_file, \
+                     patch.object(b, 'verified_xz_record', side_effect=decode_member) as decode:
+                    if change != 'none':
+                        with self.assertRaisesRegex(ValueError, 'Fresh compressed (?:publication|payload) changed'):
+                            b.seal_verified_publication_inventory(stage, fresh_compressed=True)
+                        self.assertFalse((stage / b.VERIFIED_INVENTORY_NAME).exists())
+                        continue
+                    b.seal_verified_publication_inventory(stage, fresh_compressed=True)
+                    self.assertEqual(sum(call.args[0] == member for call in hash_file.call_args_list), 1)
+                    decode.assert_called_once()
+                    self.assertEqual(decode.call_args.kwargs['compressed_digest'].hexdigest(),
+                                     hashlib.sha256(initial).hexdigest())
+                sealed = json.loads((stage / b.VERIFIED_INVENTORY_NAME).read_bytes())
+                self.assertEqual(sealed['files']['supplemental.wikblb'],
+                                 dict(size=len(payload), sha256=hashlib.sha256(payload).hexdigest()))
+                self.assertFalse((stage / 'supplemental.wikblb').exists())
+
     def test_fresh_compressed_seal_binds_batched_sizes_to_the_correct_languages(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -5039,8 +5116,8 @@ class VerifiedPublicationInventoryTests(PublicationCompilerFixture):
                     elif fault=='extra':(staging/'extra.wikblb.xz').write_bytes(blob.read_bytes())
                     elif fault=='wrong-kind':blob.write_bytes(lzma.compress(b'WIKBLB08\x08wrong'))
                     original=b.verified_xz_record
-                    def changed(path,size):
-                        result=original(path,size);path.write_bytes(lzma.compress(payload+b'changed'));return result
+                    def changed(path,size,**kwargs):
+                        result=original(path,size,**kwargs);path.write_bytes(lzma.compress(payload+b'changed'));return result
                     with patch.object(b,'verified_xz_record',side_effect=changed if fault=='changed' else original):
                         with self.assertRaises(ValueError):b.seal_verified_publication_inventory(staging,fresh_compressed=True)
                     self.assertFalse((staging/b.VERIFIED_INVENTORY_NAME).exists());self.assertTrue(blob.exists())
