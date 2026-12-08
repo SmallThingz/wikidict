@@ -659,6 +659,12 @@ def exercise_escaped_query_editing(reader: ReaderPty) -> None:
         reader.wait(lambda: query_is("", 13, before) and reader.page_is("search", 1, len(TITLES)),
                     "restore initial width after escaped-query editing", after=before)
 
+    draft = "x👩\u200d"
+    action(draft, draft, 16, "show the unfinished emoji and the caret after it")
+    action(b"\x1b[D", draft, 14, "Left crosses the whole unfinished emoji")
+    action(b"\x1b[C\x7f", "x", 14, "Right then Backspace removes the same cluster")
+    action(b"\x15", "", 13, "clear the query after editing the unfinished emoji", all_results=True)
+
 
 def exercise_swatch(reader: ReaderPty, initial_width: int) -> None:
     """One actual typed-fixture PTY route; historical UX workflow is not replayed."""

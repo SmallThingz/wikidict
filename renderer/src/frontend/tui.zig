@@ -2241,6 +2241,14 @@ test "terminal query editing is bounded and UTF8-aware" {
     try std.testing.expectEqualStrings("é", state.query[0..state.len]);
     _ = try state.key(.{ .key = .backspace });
     try std.testing.expectEqual(@as(usize, 0), state.len);
+    try state.insert("x👩\u{200d}");
+    _ = try state.key(.{ .key = .left });
+    try std.testing.expectEqual(@as(usize, 1), state.cursor);
+    _ = try state.key(.{ .key = .right });
+    try std.testing.expectEqual(state.len, state.cursor);
+    _ = try state.key(.{ .key = .backspace });
+    try std.testing.expectEqualStrings("x", state.query[0..state.len]);
+    _ = try state.key(.{ .key = .clear });
     try state.insert("c");
     try std.testing.expectEqual(Focus.search, state.focus);
     _ = try state.key(.{ .key = .down });

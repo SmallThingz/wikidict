@@ -116,30 +116,25 @@ fn isRegionalIndicator(cp: u21) bool {
     return cp >= 0x1f1e6 and cp <= 0x1f1ff;
 }
 pub fn previousClusterStart(text: []const u8, end: usize) usize {
-    if (end == 0) return 0;
-    var start = previousCodepointStart(text, @min(end, text.len));
-    while (start != 0 and isClusterExtend(codepointAt(text, start))) start = previousCodepointStart(text, start);
-    if (isRegionalIndicator(codepointAt(text, start)) and start != 0) {
-        var scan = start;
-        var preceding: usize = 0;
-        while (scan != 0) {
-            const previous = previousCodepointStart(text, scan);
-            if (!isRegionalIndicator(codepointAt(text, previous))) break;
-            preceding += 1;
-            scan = previous;
-        }
-        // Regional indicators form pairs from the beginning of each run. The
-        // current indicator joins its predecessor only when an odd number of
-        // indicators precede it.
-        if (preceding & 1 == 1) start = previousCodepointStart(text, start);
-    }
+    const prefix = text[0..@min(end, text.len)];
+    if (prefix.len == 0) return 0;
+    const last = previousCodepointStart(prefix, prefix.len);
+    var start = last;
+    // Start the forward scan at a known boundary. A joiner can consume the
+    // next base, and consecutive regional indicators pair from the left.
     while (start != 0) {
-        const joiner = previousCodepointStart(text, start);
-        if (codepointAt(text, joiner) != 0x200d) break;
-        start = joiner;
-        if (start == 0) break;
-        start = previousCodepointStart(text, start);
-        while (start != 0 and isClusterExtend(codepointAt(text, start))) start = previousCodepointStart(text, start);
+        const previous = previousCodepointStart(prefix, start);
+        const cp = codepointAt(prefix, start);
+        if (cp != 0x200d and !isClusterExtend(cp)) {
+            const before = codepointAt(prefix, previous);
+            if (before != 0x200d and !(isRegionalIndicator(cp) and isRegionalIndicator(before))) break;
+        }
+        start = previous;
+    }
+    while (start < last) {
+        const next = nextClusterEnd(prefix, start);
+        if (next == prefix.len) break;
+        start = next;
     }
     return start;
 }
@@ -414,6 +409,28 @@ test "cluster cursor boundaries keep combining marks flags and ZWJ emoji intact"
     const third_end = std.mem.indexOfScalar(u8, odd_run, 'x').?;
     const third_start = previousClusterStart(odd_run, third_end);
     try std.testing.expectEqualStrings("🇳", odd_run[third_start..third_end]);
+}
+
+test "unfinished joined input has the same cursor boundaries in both directions" {
+    initLocale();
+    inline for (.{
+        "👩\u{200d}",
+        "👩\u{1f3fd}\u{200d}",
+        "👩\u{200d}💻\u{200d}",
+        "🇦🇺\u{200d}",
+    }) |draft| {
+        const text = "x" ++ draft;
+        try std.testing.expectEqual(text.len, nextClusterEnd(text, 1));
+        try std.testing.expectEqual(@as(usize, 1), previousClusterStart(text, text.len));
+    }
+    const leading = "\u{200d}x";
+    const after_joiner = "\u{200d}".len;
+    try std.testing.expectEqual(after_joiner, nextClusterEnd(leading, 0));
+    try std.testing.expectEqual(after_joiner, previousClusterStart(leading, leading.len));
+    const partial = "x👩\u{200d}";
+    try std.testing.expectEqual(@as(usize, 1), previousClusterStart(partial ++ "💻", partial.len));
+    const marked = "🇦\u{0301}";
+    try std.testing.expectEqual(marked.len, previousClusterStart(marked ++ marked, marked.len * 2));
 }
 
 test "terminal input survives split escape sequences and multibyte paste" {
