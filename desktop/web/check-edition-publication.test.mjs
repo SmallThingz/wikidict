@@ -12,7 +12,7 @@ import {promisify} from 'node:util';
 import {dictionaryBlob, presentation} from './alias-fixtures.mjs';
 import {RawSource, buildIndex, decode, decodeAlias} from './blob.js';
 import {collections, exact, publicationGroup, readEntry, search} from './library.js';
-import {recordLanguageMember, openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, recordRedirectEdge, extendXmlMainTargets, editionCoverage} from './check-edition-publication.mjs';
+import {recordLanguageMember, openPublicationIndex, checkLanguageMembers, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDefinitionRuns, recordRedirectEdge, extendXmlMainTargets, editionCoverage} from './check-edition-publication.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const edition = 'testwiktionary';
@@ -694,6 +694,63 @@ test('dated Manx redirect sources bind decoded first hops independently of the t
     assert.equal(result.nativeSearchKeyComparison,'matched');
     assert.equal(result.nativeRedirectEdgeComparison,'different');
   }
+});
+
+test('paired definition run comparison catches changed glosses and link actions with unchanged keys and sections', async t=>{
+  const dir=await mkdtemp(path.join(tmpdir(),'definition-runs-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const root=new URL('./testdata/ruby/',import.meta.url);
+  const payload=await readFile(new URL('payload01.bin',root));assert.equal(sha(payload),'2a96d866d3398b5fd3c9ad3a7e4856eeef73e61b23719d50e0693d98c1fc86dd');
+  const entry=decode(payload,JSON.parse(await readFile(new URL('WITNESS_RESULT01.json',root))).metadata);
+  const proof={count:3,sha256:'68cf85ed7ef06aa2b73547ece0e3b4a53ba794ce51cf85ad221926ae72135bd6'};
+  const selected=sha('paired definition test');
+  async function scan(proof,records=1) {
+    const body=JSON.stringify({status:'passed',scan_complete:true,records,publication_manifest_sha256:selected,direct_definition_runs:proof});
+    await writeFile(path.join(dir,'scan.json'),body);
+    return nativeScan({sha:selected,count:String(records),summary:'scan.json',summarySha:sha(body)},selected,dir);
+  }
+  const reader=await scan(proof);
+  function compare(e,report=reader,{decoded=1,completed=1,owner=e.language}={}) {
+    const inventory={ordinary:[],redirects:{}};
+    recordIndexSearchKeys(inventory,{metadata:{kind:'language',language:owner},rows:[{title:e.title}]},false,true);
+    // Use the checkpoint's ordinary JSON representation; neither fonts, a
+    // second viewport nor an alias lookup should contribute another record.
+    const row=inventory.ordinary[0];
+    row[4]=extendDefinitionRuns(JSON.parse(JSON.stringify(row[4])),e);
+    return editionCoverage({members:1,completedMembers:completed,indexFailures:0,indexed:1,decoded,
+      views:[0,0],searchKeyIndexes:inventory},report,[['languages/'+sha(owner)+'.wikblb']]);
+  }
+  const full=compare(entry);
+  assert.deepEqual(full.webDefinitionRuns,proof);
+  assert.equal(full.nativeDefinitionRunComparison,'matched');
+  assert.equal(full.fullLayoutAtBothWidths,false);
+  const defs=e=>e.sections.flatMap(s=>s.blocks.filter(b=>b.kind==='definition'));
+  for (const change of [e=>{defs(e)[0].spans[0].text+='x';}, e=>{defs(e)[0].spans[0].target+='x';},
+    e=>{defs(e)[0].spans[0].trail='x';},e=>{defs(e)[0].spans[0].target_fragment='section';},
+    e=>{defs(e)[0].path='##';},e=>{[defs(e)[0].spans,defs(e)[1].spans]=[defs(e)[1].spans,defs(e)[0].spans];}]) {
+    const e=structuredClone(entry);change(e);const altered=compare(e);
+    assert.equal(altered.webDefinitionRuns.count,3);assert.equal(altered.nativeDefinitionRunComparison,'different');
+    assert.equal(altered.readerReviewPending,true);
+  }
+  assert.equal(compare(entry,reader,{owner:entry.language+' '}).nativeDefinitionRunComparison,'different');
+  assert.equal(compare(entry,await scan({...proof,count:4})).nativeDefinitionRunComparison,'different');
+  assert.equal(compare(entry,reader,{decoded:0}).nativeDefinitionRunComparison,'incomplete-web-decode');
+  assert.equal(compare(entry,reader,{completed:0}).nativeDefinitionRunComparison,'incomplete-web-index');
+  assert.equal(compare(entry,await scan(undefined)).nativeDefinitionRunComparison,'unreported');
+  await assert.rejects(scan(proof,0),/Invalid native definition run comparison/);
+  // A neutral alias view has a real owner but no direct definitions. This
+  // must not be mistaken for an empty edition (no views), or content parity.
+  const neutral={count:0,sha256:createHash('sha256').update('language\0\0').update(Buffer.alloc(32)).digest('hex')};
+  const empty=await scan(neutral,0);
+  const inventory={ordinary:[],redirects:{language:'00'.repeat(32)}};
+  const stat={members:1,completedMembers:1,indexFailures:0,indexed:1,decoded:1,views:[1,1],searchKeyIndexes:inventory};
+  const result=editionCoverage(stat,empty,[['aliases.wikblb']]);
+  assert.deepEqual(result.webDefinitionRuns,neutral);
+  assert.equal(result.nativeDefinitionRunComparison,'no-direct-definitions');
+  assert.equal(result.emptyCatalog,false);
+  assert.equal(editionCoverage({...stat,members:0,completedMembers:0,indexed:0,decoded:0,views:[0,0],
+    selectedStatus:'empty',searchKeyIndexes:{ordinary:[],redirects:{}}},empty,[]).nativeDefinitionRunComparison,'different');
+  for(const p of [null,{...proof,count:-1},{...proof,count:false},{count:3,sha256:'bad'}])
+    await assert.rejects(scan(p),/Invalid native definition run comparison/);
 });
 
 test('ordinary section destinations compare a retained native export with the original decoded payload', async t => {

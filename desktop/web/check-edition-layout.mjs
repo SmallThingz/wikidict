@@ -13,7 +13,7 @@ import {build} from 'esbuild';
 import {decode, decodeAlias} from './blob.js';
 import {inspectBatch,inspectScroll} from './check-edition-batch.js';
 import {reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue} from './check-edition-record-owners.mjs';
-import {recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, recordRedirectEdge, recordXmlMainTarget, editionCoverage} from './check-edition-publication.mjs';
+import {recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDefinitionRuns, recordRedirectEdge, recordXmlMainTarget, editionCoverage} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(web, '../..');
@@ -556,7 +556,7 @@ try {
     const scan = scans.get(edition);
     const nativeReview = scan.nativeReviewedLanguageRecords;
     if (scan.nativeLanguageCatalogSha256) stat.languageCatalog ??= [];
-    if (scan.nativeSearchKeysSha256 || scan.nativeRedirectEdgesSha256 || scan.nativeSectionDestinationsSha256) stat.searchKeyIndexes ??= {ordinary:[],redirects:{}};
+    if (scan.nativeSearchKeysSha256 || scan.nativeRedirectEdgesSha256 || scan.nativeSectionDestinationsSha256 || scan.nativeDefinitionRuns) stat.searchKeyIndexes ??= {ordinary:[],redirects:{}};
     if (scan.nativeRedirectEdgesSha256) stat.redirectEdges ??= {};
     if (scan.nativeXmlMainRedirectTargets) {
       stat.xmlMainTargetsSha256 ??= '00'.repeat(32);
@@ -600,11 +600,11 @@ try {
             if (evidence) stat.reviewedMembers.push(evidence);
           }
           if (stat.languageCatalog) recordLanguageMember(stat.languageCatalog,index);
-          if (stat.searchKeyIndexes) recordIndexSearchKeys(stat.searchKeyIndexes,index,!!scan.nativeSectionDestinationsSha256);
+          if (stat.searchKeyIndexes) recordIndexSearchKeys(stat.searchKeyIndexes,index,!!scan.nativeSectionDestinationsSha256,!!scan.nativeDefinitionRuns);
         }
         // The current ordinary member is the last indexed view, including on
-        // resume; its fourth cell checkpoints the decoded prefix's section IDs.
-        const sectionView = scan.nativeSectionDestinationsSha256 && kind !== 'alias' ? stat.searchKeyIndexes.ordinary.at(-1) : null;
+        // resume. Checkpoint section IDs and definition runs at the same cursor.
+        const decodedView = (scan.nativeSectionDestinationsSha256 || scan.nativeDefinitionRuns) && kind !== 'alias' ? stat.searchKeyIndexes.ordinary.at(-1) : null;
         let batch = [], batchBytes = 0, checkpoint = firstOrdinal;
         async function checkpointThrough(ordinal) {
           await progress.writeFile(JSON.stringify({edition, member, ordinal, completeHash, indexed:stat.indexed,
@@ -701,7 +701,8 @@ try {
               if (stat.redirectEdges) recordRedirectEdge(stat.redirectEdges, alias.alias);
             }
             const entry = alias ? alias.entry : decode(payload, {...index.metadata, title:row.title});
-            if (sectionView) sectionView[3] = extendSectionDestinations(sectionView[3],entry);
+            if (decodedView && scan.nativeSectionDestinationsSha256) decodedView[3] = extendSectionDestinations(decodedView[3],entry);
+            if (decodedView && scan.nativeDefinitionRuns) decodedView[4] = extendDefinitionRuns(decodedView[4],entry);
             // A raw alias presentation and its destination have distinct stored bodies.
             entry.source_edition = edition;
             entry.source_title = alias ? alias.alias.source_title : ['language','supplemental'].includes(index.metadata.kind) ? row.title : null;
@@ -762,6 +763,8 @@ try {
     delete stat.languageCatalog;
     delete stat.searchKeyIndexes;
     delete stat.redirectEdges;
+    if (scan.nativeDefinitionRuns && !['matched','no-direct-definitions'].includes(stat.nativeDefinitionRunComparison))
+      await issue({completeHash},{nativeDefinitionRuns:stat.nativeDefinitionRunComparison});
     if (stat.nativeLanguageCatalogIssue)
       await issue({completeHash},{nativeLanguageCatalog:stat.nativeLanguageCatalogIssue});
     if (stat.nativeLanguageDestinationMismatches?.length)
