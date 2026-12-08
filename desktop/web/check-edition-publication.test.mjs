@@ -439,3 +439,54 @@ test('layout resume refuses linked publication files before opening its journal'
   assert.deepEqual(await readdir(out), ['editions.jsonl']);
   assert.equal(await readFile(journal, 'utf8'), 'retained\n');
 });
+
+test('resume binds external figure and scroll evidence before consuming saved progress', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'edition-review-source-'));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  const root = path.join(dir, 'selected'), witnessRoot = path.join(dir, 'witness'), out = path.join(dir, 'audit');
+  for (const directory of [root, witnessRoot, out]) await mkdir(directory);
+  const whole = JSON.stringify({...manifest, status:'empty', blobs:0, publication_files:{}});
+  const other = 'witnesswiktionary', name = 'aliases.wikblb';
+  const source = JSON.stringify({...manifest, edition:other, publication_files:{[name]:{size:3, sha256:sha('one')}}});
+  await writeFile(path.join(root, 'complete.json'), whole);
+  await writeFile(path.join(witnessRoot, 'complete.json'), source);
+  const row = [edition, 'empty', root, sha(whole)], witnessRow = [other, 'built', witnessRoot, sha(source)];
+  const list = path.join(dir, 'editions.tsv');
+  const inventory = 'edition\tstatus\toutput_directory\tcomplete_sha256\n' + [row, witnessRow].map(r=>r.join('\t')).join('\n') + '\n';
+  const reader = 'edition\tselected_complete_sha256\trecords\n';
+  await writeFile(list, inventory);
+  await writeFile(path.join(dir, 'local-edition-reader-checks.tsv'), reader);
+  const journal = path.join(out, 'editions.jsonl'), checkpoint = path.join(out, 'checkpoint.json');
+  await writeFile(journal, 'retained measurements\n');
+  const file = path.join(witnessRoot, name), marker = path.join(witnessRoot, '.incomplete');
+  const script = fileURLToPath(new URL('./check-edition-layout.mjs', import.meta.url));
+  const config = path.join(dir, 'review.json');
+  const figure = {edition:other, completeSha256:sha(source), member:name, title:'example'};
+  const scroll = [{edition:other, completeHash:sha(source), members:{[name]:[{ordinal:0}]}}];
+  for (const [flag, plan, committed] of [
+    ['--figure-witness', figure, {witnessDigest:sha('figure')}],
+    ['--scroll-review', scroll, {scrollDigest:sha('scroll')}]
+  ]) {
+    await writeFile(config, JSON.stringify(plan));
+    const binding = {selected:[row], inventory:sha(inventory), reader:sha(reader),
+      figureWitness:plan === figure ? figure : null, scrollCasesSha256:plan === scroll ? sha(JSON.stringify(scroll)) : null};
+    const state = {binding, ...committed};
+    const sealed = JSON.stringify({state, sha256:sha(JSON.stringify(state))});
+    await writeFile(checkpoint, sealed);
+    const resume = () => promisify(execFile)(process.execPath, [script, list, out, edition, '--resume', flag, config]);
+    await writeFile(file, 'two');
+    await assert.rejects(resume, error => error.code === 1 && /Publication member digest differs: aliases\.wikblb/.test(error.stderr));
+    const pending = {binding};
+    await writeFile(checkpoint, JSON.stringify({state:pending, sha256:sha(JSON.stringify(pending))}));
+    await assert.rejects(resume, error => error.code === 1 && /ENOENT.*issues\.jsonl/.test(error.stderr));
+    await writeFile(checkpoint, sealed);
+    await writeFile(file, 'one');
+    await writeFile(marker, '');
+    await assert.rejects(resume, error => error.code === 1 && /Unfinished publication/.test(error.stderr));
+    await rm(marker);
+    // An intact review source reaches the independent, deliberately missing journal.
+    await assert.rejects(resume, error => error.code === 1 && /ENOENT.*issues\.jsonl/.test(error.stderr));
+    assert.equal(await readFile(checkpoint, 'utf8'), sealed);
+    assert.equal(await readFile(journal, 'utf8'), 'retained measurements\n');
+  }
+});

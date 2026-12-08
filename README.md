@@ -659,6 +659,8 @@ file-backed Blob for layout, scrolling and figure checks.
 On resume, the Web audit streams and hashes each distinct payload named in
 committed progress before reusing its results or truncating a journal tail.
 This also covers editions completed before the pause.
+Saved scroll and figure measurements also require their reviewed member
+digests to match, including measurements from a separately selected edition.
 
 [Local edition build times](data/corpus-campaign-current01/local-edition-build-times.tsv)
 lists the elapsed build time, input XML pages, and pages per second for each

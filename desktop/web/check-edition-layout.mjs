@@ -95,6 +95,26 @@ for (const [edition, status, relative, sha] of selected) {
   await verifyPublicationMetadata(root, edition, status, sha);
   scans.set(edition, await nativeScan(readerRows.get(edition), sha, path.dirname(inventory)));
 }
+
+// Optional reviews can cover an edition outside the whole-edition selection.
+const reviewPublications = new Map();
+async function bindReview(edition, sha, names) {
+  const row = selections.get(edition);
+  assert.ok(row && row[1] === 'built' && row[3] === sha, `Review edition selection differs: ${edition}`);
+  if (!reviewPublications.has(edition)) {
+    const root = path.resolve(repo, row[2]);
+    if (!scans.has(edition)) await verifyPublicationMetadata(root, edition, row[1], sha);
+    const members = new Map(publicationMembers(await readPublicationManifest(root), edition, row[1], sha));
+    reviewPublications.set(edition, {root, members, sha});
+  }
+  const publication = reviewPublications.get(edition);
+  for (const name of names) assert.ok(publication.members.has(name), `Review member missing from ${edition}: ${name}`);
+}
+for (const group of scrollCases ?? []) await bindReview(group.edition, group.completeHash, Object.keys(group.members));
+if (figureWitness) {
+  assert.ok(!editions.includes(figureWitness.edition), 'Figure witness requires a separate edition');
+  await bindReview(figureWitness.edition, figureWitness.completeSha256, [figureWitness.member]);
+}
 // Never create audit files inside an edition, including through a symlink.
 const parent = await realpath(path.dirname(out));
 const outputPath = path.join(parent, path.basename(out));
@@ -127,6 +147,28 @@ if (resume) {
   assert.equal(digest(JSON.stringify(state)),sha256,'Damaged checkpoint');
   for (const [key, value] of Object.entries(selectionBinding)) {
     assert.deepEqual(state.binding[key], value, `Resume edition input changed: ${key}`);
+  }
+  assert.deepEqual(state.binding.figureWitness ?? null, figureWitness ?? null, 'Resume figure witness changed');
+  assert.equal(state.binding.scrollCasesSha256 ?? null, scrollCases ? digest(JSON.stringify(scrollCases)) : null,
+    'Resume scroll review changed');
+  // A report digest authenticates the saved measurements. Bind their source
+  // bytes independently before opening any progress journal.
+  const reviewed = new Map();
+  if (state.scrollDigest) {
+    assert.ok(scrollCases, 'Missing committed scroll review selection');
+    for (const group of scrollCases) {
+      if (!reviewed.has(group.edition)) reviewed.set(group.edition, new Set());
+      for (const name of Object.keys(group.members)) reviewed.get(group.edition).add(name);
+    }
+  }
+  if (state.witnessDigest) {
+    assert.ok(figureWitness, 'Missing committed figure selection');
+    if (!reviewed.has(figureWitness.edition)) reviewed.set(figureWitness.edition, new Set());
+    reviewed.get(figureWitness.edition).add(figureWitness.member);
+  }
+  for (const [edition, names] of reviewed) {
+    const {root, members} = reviewPublications.get(edition);
+    for (const name of names) await verifiedPublicationBlob(root, name, members.get(name));
   }
   saved=state;
 }
@@ -457,12 +499,8 @@ try {
     const reviewed=await open(target,'w');
     try {
     for (const group of scrollCases) {
-      const [, status, relative,sha]=selections.get(group.edition);
-      assert.equal(sha,group.completeHash);
-      const root=path.resolve(repo,relative);
-      const members = new Map(publicationMembers(await readPublicationManifest(root), group.edition, status, sha));
+      const {root, members} = reviewPublications.get(group.edition);
       for (const [member,items] of Object.entries(group.members)) {
-        assert.ok(members.has(member), 'Scroll review member missing from publication');
         const source=await openSource(await verifiedPublicationBlob(root, member, members.get(member))),index=await buildIndex(source);
         for (const j of items) {
           const row=index.rows[j.ordinal]; assert.equal(row.title,j.title); assert.equal(row.offset,j.offset); assert.equal(row.length,j.length);
@@ -554,11 +592,7 @@ try {
   }
   if (figureWitness && !witnessDigest) {
     const w = figureWitness;
-    const selection = selections.get(w.edition);
-    assert(selection && selection[3] === w.completeSha256 && !editions.includes(w.edition));
-    const root = path.resolve(repo, selection[2]);
-    const members = new Map(publicationMembers(await readPublicationManifest(root), w.edition, selection[1], w.completeSha256));
-    assert.ok(members.has(w.member), 'Figure witness member missing from publication');
+    const {root, members} = reviewPublications.get(w.edition);
     const source = await openSource(await verifiedPublicationBlob(root, w.member, members.get(w.member)));
     const index = await buildIndex(source);
     const row = index.rows.find(r=>r.title===w.title); assert(row && index.metadata.kind==='language');
@@ -579,6 +613,8 @@ try {
   if (figureWitness && !witnessDigest) {
     const filename = path.join(out,'figure-witness.json'); await syncFile(filename); witnessDigest=await fileDigest(filename);
   }
+  for (const [edition, {root, sha}] of reviewPublications)
+    await verifyPublicationMetadata(root, edition, 'built', sha);
   for (let editionIndex=saved?.editionIndex ?? 0; editionIndex < selected.length; ++editionIndex) {
     const [edition,selectedStatus,relative,completeHash]=selected[editionIndex];
     const previous=saved?.editionIndex===editionIndex ? saved : null;
