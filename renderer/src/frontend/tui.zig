@@ -2245,8 +2245,27 @@ test "terminal query editing is bounded and UTF8-aware" {
     try std.testing.expectEqual(Focus.search, state.focus);
     _ = try state.key(.{ .key = .down });
     try std.testing.expectEqual(Focus.matches, state.focus);
-    _ = try state.key(.{ .key = .enter });
+    // An empty paste interrupted in its closing marker is not a route or an
+    // edit. Dispatch any emitted event just as the terminal poll loop does.
+    _ = try state.key(.{ .key = .down });
+    try std.testing.expectEqual(@as(usize, 1), state.selected);
+    const choice = state.recordIndex(state.selected);
+    const cursor = state.cursor;
+    var input: term.Input = .{};
+    for ("\x1b[200~\x1b[20") |byte| {
+        if (input.feed(byte)) |event| try std.testing.expect(try state.key(event));
+    }
+    if (input.flushEscape()) |event| try std.testing.expect(try state.key(event));
+    for ("1~") |byte| {
+        if (input.feed(byte)) |event| try std.testing.expect(try state.key(event));
+    }
+    try std.testing.expectEqual(Focus.matches, state.focus);
+    try std.testing.expectEqualStrings("c", state.query[0..state.len]);
+    try std.testing.expectEqual(cursor, state.cursor);
+    try std.testing.expectEqual(choice, state.recordIndex(state.selected));
+    try std.testing.expect(try state.key(input.feed('\r').?));
     try std.testing.expectEqual(Focus.entry, state.focus);
+    try std.testing.expectEqual(choice, state.recordIndex(state.selected));
     _ = try state.key(.{ .key = .escape });
     try std.testing.expectEqual(Focus.matches, state.focus);
     _ = try state.key(.{ .key = .escape });

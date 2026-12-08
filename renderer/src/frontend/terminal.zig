@@ -219,12 +219,17 @@ pub const Input = struct {
     utf8_len: usize = 0,
     utf8_need: usize = 0,
     paste: bool = false,
+    const paste_end = "\x1b[201~";
     pub fn flushEscape(self: *Input) ?Event {
         if (self.escape_len == 0) return null;
+        if (self.paste and std.mem.startsWith(u8, paste_end, self.escape[0..self.escape_len])) return null;
         self.escape_len = 0;
-        return .{ .key = .escape };
+        return if (self.paste) null else .{ .key = .escape };
     }
     pub fn feed(self: *Input, byte: u8) ?Event {
+        // The paste terminator starts a fresh escape sequence, even when the
+        // final byte of the clipboard was itself an ESC.
+        if (self.paste and byte == 0x1b) self.escape_len = 0;
         if (self.escape_len != 0) {
             if (self.escape_len == self.escape.len) {
                 self.escape_len = 0;
@@ -240,7 +245,7 @@ pub const Input = struct {
                 self.paste = true;
                 return null;
             }
-            if (std.mem.eql(u8, sequence, "\x1b[201~")) {
+            if (std.mem.eql(u8, sequence, paste_end)) {
                 self.paste = false;
                 return null;
             }
@@ -429,6 +434,41 @@ test "terminal input survives split escape sequences and multibyte paste" {
     _ = input.feed(27);
     try std.testing.expectEqual(Key.escape, input.flushEscape().?.key);
 }
+test "a delayed end of bracketed paste cannot navigate or swallow the following key" {
+    const start = "\x1b[200~";
+    const end = "\x1b[201~";
+    for (1..end.len) |split| {
+        var input: Input = .{};
+        for (start) |byte| try std.testing.expect(input.feed(byte) == null);
+        try std.testing.expect(input.feed('q').?.pasted);
+        for (end[0..split]) |byte| try std.testing.expect(input.feed(byte) == null);
+        // The event loop calls this after 100 ms without input, including on
+        // successive idle polls while the remainder is still in flight.
+        try std.testing.expect(input.flushEscape() == null);
+        try std.testing.expect(input.flushEscape() == null);
+        for (end[split..]) |byte| try std.testing.expect(input.feed(byte) == null);
+        try std.testing.expect(!input.paste);
+        try std.testing.expectEqual(Key.tab, input.feed('\t').?.key);
+        _ = input.feed(0x1b);
+        try std.testing.expectEqual(Key.escape, input.flushEscape().?.key);
+    }
+
+    // A timed-out, unrelated control sequence cannot take the next printable
+    // scalar with it. The text still belongs to the paste.
+    var partial: Input = .{};
+    for (start ++ "\x1b[99") |byte| try std.testing.expect(partial.feed(byte) == null);
+    try std.testing.expect(partial.flushEscape() == null);
+    try std.testing.expect(partial.feed(0xce) == null);
+    const text = partial.feed(0xbb).?;
+    try std.testing.expect(text.pasted);
+    try std.testing.expectEqualStrings("λ", text.bytes[0..text.len]);
+
+    // An ESC in the clipboard can immediately precede the terminal's marker.
+    var input: Input = .{};
+    for (start ++ "\x1b" ++ end) |byte| try std.testing.expect(input.feed(byte) == null);
+    try std.testing.expectEqual(Key.enter, input.feed('\r').?.key);
+}
+
 test "pane prose wraps uncertain marks without changing source or ordinary cell geometry" {
     initLocale();
     const a = std.testing.allocator;
