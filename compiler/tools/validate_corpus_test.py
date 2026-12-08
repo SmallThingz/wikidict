@@ -212,6 +212,35 @@ class CorpusPublicationTest(unittest.TestCase):
                         spawn.assert_not_called()
                     self.assertFalse(args.output.exists())
 
+    def test_empty_source_is_not_absent_and_nonempty_extent_cannot_be_withheld_before_encoding(self):
+        from page_index_audit import selected_index_census
+        original=Path(__file__).with_name('testdata')/'gv-regional-proper-nouns/dated-page-index.tsv'
+        raw=original.read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),'fe90eb7d04e2d2f2f0caaead9c595ccf5e56eb74915ba43de3dfd2d6a6d4a540')
+        stored,empty=(next(line.split(b'\t') for line in raw.splitlines() if line.split(b'\t')[4]==pid)
+                      for pid in (b'1632',b'2218'))
+        self.assertEqual((stored[1],stored[-2:],empty[1],empty[-2:]),(b'172',[b'1',b'1'],b'0',[b'1',b'0']))
+        for header in (b'',b'# dict-page-index-v2\tmultistream-bz2\n',b'# dict-page-index-v3\tmultistream-zstd\n'):
+            with self.subTest(header=header), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp); index=root/'page-index.tsv'; dump=root/'dump'
+                with dump.open('wb') as f:f.truncate(int(stored[0])+int(stored[1]))
+                def write(rows):
+                    index.write_bytes(header+b''.join((b'0\t' if header else b'')+b'\t'.join(r)+b'\n' for r in rows))
+                for tag,expected in [(b'1',{}),(b'0',{'8':1})]:
+                    write([stored,[*empty[:-2],tag,b'0']])
+                    self.assertEqual(selected_index_census(index)['rows_without_source'],expected)
+                args=argparse.Namespace(builder='builder',verifier='verifier',dump=dump,expander_root=root,
+                                        output=root/'edition',report=root/'report',workers=1)
+                variants=([[*stored[:-2],b'0',b'0'],empty],
+                          [stored,[*empty[:-2],b'1',b'1']], [stored,[*empty[:-2],b'0',b'1']])
+                for n,rows in enumerate(variants):
+                    args.output=root/f'edition-{n}';args.report=root/f'report-{n}'  # retain each failed candidate
+                    write(rows)
+                    with patch('validate_corpus.subprocess.run',side_effect=AssertionError('encoder reached')) as spawn:
+                        with self.assertRaisesRegex(ValueError,'source flags.*extent'):validate(args)
+                        spawn.assert_not_called()
+                    self.assertFalse(args.output.exists())
+
     def test_raw_extents_and_unique_page_ids_are_checked_before_encode(self):
         # Compile-only rows are part of the selected input even though the
         # writer need never read their article bytes. No native process starts.
@@ -264,8 +293,8 @@ class CorpusPublicationTest(unittest.TestCase):
                 index.write_bytes(b"0\t1\tx\t\t1\t1\tT\tu\twikitext\t0\t1\t0\n1\t1\ty\t\t2\t2\tT\tu\twikitext\t0\t1\t0\n")
                 (root / "dump").write_bytes(b"xy")
                 if scenario=='unavailable_fallback_title':
-                    index.write_bytes(index.read_bytes().replace(b'\tx\t\t1\t1\tT\tu\twikitext\t0\t1\t0',
-                                                                b'\tx\t\t1\t1\tT\tu\twikitext\t0\t0\t0'))
+                    index.write_bytes(index.read_bytes().replace(b'0\t1\tx\t\t1\t1\tT\tu\twikitext\t0\t1\t0',
+                                                                b'0\t0\tx\t\t1\t1\tT\tu\twikitext\t0\t0\t0'))
                 if scenario in ('all_zero_records','empty_with_records'):
                     # Two real index positions but neither namespace dispatches articles.
                     index.write_bytes(index.read_bytes().replace(b'wikitext\t0\t1',b'wikitext\t10\t1'))
@@ -280,7 +309,7 @@ class CorpusPublicationTest(unittest.TestCase):
                     index.write_bytes(index.read_bytes().replace(b'y\t\t2\t2\tT\tu\twikitext\t0',
                                                                 b'y\t\t2\t2\tT\tu\twikitext\t100'))
                 if scenario == 'lost_source_unavailable':
-                    index.write_bytes(index.read_bytes().replace(b'wikitext\t0\t1\t0', b'wikitext\t0\t0\t0',1))
+                    index.write_bytes(index.read_bytes().replace(b'0\t1\tx', b'0\t0\tx',1).replace(b'wikitext\t0\t1\t0', b'wikitext\t0\t0\t0',1))
                 if scenario.startswith('indexed_'):
                     lines = index.read_bytes().splitlines(keepends=True)
                     header = b'v3\tmultistream-zstd' if scenario == 'indexed_zstd' else b'v2\tmultistream-bz2'
@@ -290,7 +319,7 @@ class CorpusPublicationTest(unittest.TestCase):
                 if availability_case:
                     absent_is_redirect = scenario.startswith('unavailable_redirect')
                     rows = [line.split(b'\t') for line in index.read_bytes().splitlines()]
-                    rows[0][10] = b'0'
+                    rows[0][1] = rows[0][10] = b'0'
                     rows[0 if absent_is_redirect else 1][3] = b'destination'
                     index.write_bytes(b''.join(b'\t'.join(row) + b'\n' for row in rows))
                     emitted_aliases = int(scenario in ('unavailable_redirect_claimed','unavailable_ordinary_ok'))
