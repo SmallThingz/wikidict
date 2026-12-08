@@ -149,6 +149,10 @@ def compare_verified_counts(log_path, start, written, root, files, *, minimum_re
                 if name == reserved_path:
                     reserved_records = records
                 if kind == 'language':
+                    # A header alone is a valid blob-format observation, but
+                    # both the native installer and Web reader refuse it.
+                    if records == 0:
+                        raise ValueError('Verifier found an empty named language member: ' + name)
                     observed['language_blobs'] = observed.get('language_blobs', 0) + 1
                 key = record_counter(kind)
                 observed[key] = observed.get(key, 0) + records
@@ -203,6 +207,10 @@ def compare_verified_counts(log_path, start, written, root, files, *, minimum_re
         if blobs and reserved_records is not None and records != reserved_records:
             raise ValueError('Unresolved-language count differs from the reserved member envelope')
     compare_namespace_records(by_kind, summary, member_counts)
+    # A summary alone cannot identify the empty file, but sometimes proves
+    # one must exist. Never use alias or fixed-kind records to fill this gap.
+    if summary and 'language_records' in summary and summary['language_records'] < member_counts['language']:
+        raise ValueError('Verifier totals imply an empty named language member')
     return summary, total if observed else None, unresolved
 
 

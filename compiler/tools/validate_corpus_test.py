@@ -147,6 +147,9 @@ class CorpusPublicationTest(unittest.TestCase):
         self.run_scenarios(('empty_with_records', 'wrong_language_blob_total', 'missing_alias_owner',
                             'swapped_fixed_owner', 'present_zero_record_owner'))
 
+    def test_other_records_cannot_hide_an_empty_named_language_member(self):
+        self.run_scenarios(('empty_language_envelope','too_few_language_records','zero_feature_envelope_ok'))
+
     def test_exposes_native_unresolved_counts_in_published_status(self):
         self.run_scenarios(('unresolved_member',))
 
@@ -1062,10 +1065,12 @@ class CorpusPublicationTest(unittest.TestCase):
                     shared['rhymes'] = 0
                     if scenario.startswith('indexed_'): shared['alias_records'] = 0
                 if availability_case:
-                    shared.update(rhymes=0,language_records=1-emitted_aliases,alias_records=emitted_aliases)
+                    shared.update(rhymes=0,language_blobs=1-emitted_aliases,language_records=1-emitted_aliases,alias_records=emitted_aliases)
                 if scenario == 'missing_rhyme_summary':
                     del shared['rhymes']  # Both older tools omit this counter; not a measured zero.
-                if scenario == 'present_zero_record_owner':
+                if scenario == 'too_few_language_records':
+                    shared['language_records'] = 1  # aggregate records across kinds still exceed completed pages
+                if scenario in ('present_zero_record_owner','zero_feature_envelope_ok'):
                     shared['rhymes'] = 0
                 diagnostics = (1 if scenario in ('with_diagnostics','missing_fallback','wrong_namespace_fallback',
                                'operational_fallback','missing_input_fallback','changed_fallback','duplicate_fallback_reports',
@@ -1084,12 +1089,14 @@ class CorpusPublicationTest(unittest.TestCase):
                             raise subprocess.CalledProcessError(1, argv)
                         staging = coverage.parent
                         names = [] if scenario in ('all_zero_records','empty_with_records','completed_but_no_member','aliases_are_records','unselected_exclusions') else ['English','Unclassified' if scenario=='unresolved_member' else 'polski']
+                        if availability_case: names=names[:shared['language_blobs']]
                         (staging/'languages.tsv').write_bytes(('heading\n'+''.join(h+'\n' for h in names)).encode())
                         if names:
                             (staging/'languages').mkdir()
                             for h in names:
                                 member = staging/'languages'/(hashlib.sha256(h.encode()).hexdigest()+'.wikblb')
                                 member.write_bytes(b'controlled writer output')
+                        if names or availability_case:
                             (staging/'aliases.wikblb').write_bytes(b'alias')
                             (staging/'rhymes.wikblb').write_bytes(b'rhyme')
                         if scenario == 'multiple_records_per_page':
@@ -1200,6 +1207,10 @@ class CorpusPublicationTest(unittest.TestCase):
                         if 'envelope' in scenario or scenario == 'compressed_only':
                             observations = [(str(path),'language',n) for n,path in enumerate(sorted((staging/'languages').iterdir()),1)]
                             observations += [(str(staging/'aliases.wikblb'),'alias',1),(str(staging/'rhymes.wikblb'),'rhymes',1)]
+                            if scenario == 'empty_language_envelope':
+                                # Unchanged totals and names, all ordinary language records in the second file.
+                                observations[:2] = [(name,kind,3 if i else 0) for i,(name,kind,_) in enumerate(observations[:2])]
+                            if scenario == 'zero_feature_envelope_ok': observations[-1]=(observations[-1][0],'rhymes',0)
                             if scenario == 'incomplete_envelopes': observations.pop()
                             if scenario == 'unbound_envelope': observations[-1]=(str(root/'rhymes.wikblb'),'rhymes',1)
                             if scenario == 'duplicate_envelope': observations.append(observations[-1])
@@ -1233,7 +1244,7 @@ class CorpusPublicationTest(unittest.TestCase):
                         if scenario == "verify_failure":
                             raise subprocess.CalledProcessError(1, argv)
 
-                passed = scenario in ('pass','unrelated_input_review','with_diagnostics','legacy_summary','all_zero_records','partial_writer_summary','compressed_only','xz_logical_envelope_ok','envelopes','unresolved_member','compressed_fallback','present_zero_record_owner','multiple_records_per_page','aliases_are_records')
+                passed = scenario in ('pass','unrelated_input_review','with_diagnostics','legacy_summary','all_zero_records','partial_writer_summary','compressed_only','xz_logical_envelope_ok','zero_feature_envelope_ok','envelopes','unresolved_member','compressed_fallback','present_zero_record_owner','multiple_records_per_page','aliases_are_records')
                 if availability_case: passed = scenario.endswith('_ok')
                 if scenario.startswith('indexed_'): passed = True
                 if split:
@@ -1248,8 +1259,8 @@ class CorpusPublicationTest(unittest.TestCase):
                 self.assertEqual(status["state"], "passed" if passed else "failed")
                 self.assertEqual(args.output.exists(), passed)
                 if passed:
-                    self.assertEqual(status['bound_blob_files'],{'all_zero_records':0,'aliases_are_records':1,'multiple_records_per_page':2}.get(scenario,4))
-                    self.assertEqual(status['observed_verifier_blob_files'],4 if scenario in ('envelopes','compressed_only','xz_logical_envelope_ok') else None)
+                    self.assertEqual(status['bound_blob_files'],{'all_zero_records':0,'aliases_are_records':1,'multiple_records_per_page':2}.get(scenario,2+shared['language_blobs'] if availability_case else 4))
+                    self.assertEqual(status['observed_verifier_blob_files'],4 if scenario in ('envelopes','compressed_only','xz_logical_envelope_ok','zero_feature_envelope_ok') else None)
                     self.assertEqual(status['page_index_sha256'],hashlib.sha256(index.read_bytes()).hexdigest())
                     self.assertEqual(status['selected_pages'],2)
                     self.assertEqual(status['verified_record_counts'],None if scenario=='legacy_summary' else shared)
@@ -1300,6 +1311,10 @@ class CorpusPublicationTest(unittest.TestCase):
                 if scenario in ('raw_bytes_envelope','catalog_bytes_envelope','missing_size_envelope',
                                 'xz_bool_envelope','xz_catalog_envelope'):
                     self.assertIn('bytes',status['error'])
+                    self.assertEqual(calls,['builder','verifier'])
+                    self.assertTrue((coverage.parent/'.incomplete').is_file())
+                if scenario in ('empty_language_envelope','too_few_language_records'):
+                    self.assertIn('empty named language',status['error'])
                     self.assertEqual(calls,['builder','verifier'])
                     self.assertTrue((coverage.parent/'.incomplete').is_file())
                 if scenario in inventory_errors:
