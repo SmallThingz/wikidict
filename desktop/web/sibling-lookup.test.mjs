@@ -196,3 +196,24 @@ test('fragment lookup falls back to the first nested owner without displacing an
   // not a virtual destination inside a heading text run.
   assert.equal((await follow('inline only')).dictionary,'local');
 });
+
+test('fragment lookup uses the same unique, visible pre-DPR5 headings as the reading view', async()=>{
+  const title='shared',rows=[{title}];
+  const views=collections(['Here','Older','Later'].map(language=>member(language,rows,{language})));
+  const para={kind:'paragraph',spans:[{kind:'text',text:'body'}]};
+  const section=(title,blocks=[para],extra={})=>({level:3,title,blocks,...extra});
+  const heading=title=>({kind:'heading',level:4,spans:[{kind:'text',text:title}]});
+  const entry=(version,...sections)=>({presentation_version:version,sections,references:[]});
+  const entries={
+    Here: entry('DPRP',section('Old section')),
+    Older: entry('DPR2',section('Old section'),section('Body',[heading('Old subheading')]),
+      section('Hidden',[]),section('Duplicate'),section('Duplicate')),
+    Later: entry('DPR5',section('Here'),section('Later', [para], {anchor:'Old_subheading'}))
+  };
+  const reach=async fragment=>(await readingLink(views,{title,fragment,context:'Here'},async hit=>entries[hit.dictionary])).dictionary;
+  assert.equal(await reach('Old section'),'Older'); // DPRP must not steal the legacy destination.
+  assert.equal(await reach('Old_subheading'),'Later'); // A sibling section precedes a sibling body heading.
+  entries.Later=entry('DPR5',section('Other'));
+  assert.equal(await reach('Old subheading'),'Older');
+  for(const fragment of ['Hidden','Duplicate','old section']) assert.equal(await reach(fragment),'Here');
+});

@@ -5023,6 +5023,8 @@ test('the retained Yiddish DPRP record does not invent a destination from its em
   assert.equal(legacy.presentation_version,'DPR2');
   const page=await readerPage(t);
   for(const [entry,label,reachable] of [[legacy,'Supplemental',true],[current,'Unclassified',false]]){
+    const {legacyFragmentRank}=await import('./heading-addresses.js');
+    assert.equal(legacyFragmentRank(entry,id=>id===label),reachable?2:0);
     const seen=await page.evaluate(async({entry,label})=>{
       const {renderEntry,revealFragment}=await import('/renderer.js'),root=document.querySelector('main');
       root.replaceChildren(renderEntry(entry,()=>{}));
