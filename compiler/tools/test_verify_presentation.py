@@ -171,6 +171,85 @@ class PublicationPageCoverageTests(unittest.TestCase):
                               observed['namespace_rows']['0'], observed['redirect_rows']['0'], observed['rows_without_source']),
                              (total,14,main,redirects,{}))
 
+    def test_exact_membership_of_retained_hsb_and_manx_page_ids(self):
+        from page_index_audit import PageIdMembership, producer_census
+        data = Path(__file__).with_name('testdata')
+        for path, pin, count, skip, witness in (
+                ('hsb-figure242/page-index.tsv','bd4d46438ae01d1d97392d0b4026f66b0a735bca2f5fbdaed3720c87ad9ab0ce',7016,1,(332,0)),
+                ('gv-regional-proper-nouns/dated-page-index.tsv','fe90eb7d04e2d2f2f0caaead9c595ccf5e56eb74915ba43de3dfd2d6a6d4a540',1560,0,(1958,10))):
+            index = data/path
+            ids = PageIdMembership()
+            producer_census(index,dict(page_index_sha256=pin,pages_seen=count,page_index_identity={'size':index.stat().st_size}),
+                            page_ids=ids)
+            # Independent raw-column decoding, reverse physical order. This
+            # checks the two real indexes, not XML or a built edition.
+            pairs = []
+            with index.open('rb') as f:
+                for line in f:
+                    if line.startswith(b'#'):
+                        continue
+                    fields = line.split(b'\t')
+                    pairs.append((int(fields[4+skip]), int(fields[9+skip])))
+            self.assertIn(witness,pairs)
+            self.assertEqual(len({p for p,_ in pairs}),count)
+            with self.assertRaisesRegex(ValueError,'absent or already consumed'):
+                ids.take(witness[0], witness[1]+1)
+            for identity in reversed(pairs):
+                ids.take(*identity)
+            self.assertEqual(ids.finish(),pin)
+
+    def test_paired_page_ids_are_unique_wiki_wide_and_checkpointed_only_after_exact_match(self):
+        from page_index_audit import PageIdMembership, producer_census
+        from source_definition_audit import SourceDefinitions
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            (base/'languages.tsv').write_bytes(b'heading\n')
+            edition,date = 'testwiktionary','20261001'
+            dump = base/f'{edition}-{date}-pages-meta-current.xml.bz2'
+            index = base/'producer.tsv'
+            expected = [(1023,10),(1024,12),((1<<64)-1,10)]
+            def membership(rows):
+                raw = ''.join(f'0\t1\tT{n}\t\t{n}\t7\tdate\tuser\twikitext\t{ns}\t1\t0\n' for n,ns in rows).encode()
+                index.write_bytes(raw)
+                ids = PageIdMembership()
+                producer_census(index,dict(page_index_sha256=hashlib.sha256(raw).hexdigest(),pages_seen=len(rows),
+                    page_index_identity={'size':len(raw)}),page_ids=ids)
+                return ids
+            def write_xml(rows):
+                pages = ''.join(f'<page><id>{n}</id><ns>{ns}</ns><title>T{n}</title></page>' for n,ns in rows)
+                raw = bz2.compress(f'<mediawiki>{pages}</mediawiki>'.encode())
+                dump.write_bytes(raw)
+                (base/'complete.json').write_text(json.dumps(dict(edition=edition,date=date,build_inputs={
+                    'files':[[edition,date,dump.name,len(raw),hashlib.sha1(raw).hexdigest()]]})))
+            for pair, msg in [((1023,10),'Duplicate'),((1023,12),'Duplicate'),((0,10),'zero')]:
+                with self.assertRaisesRegex(ValueError,msg):
+                    membership([*expected,pair])
+            for rows, msg in [
+                    ([(1023,12),(1024,10),expected[2]],'XML page ID 1023 in namespace 12'),
+                    ([expected[0],expected[1],expected[0]],'already consumed'),
+                    (expected[:-1],f'Producer page ID {(1<<64)-1} in namespace 10 absent')]:
+                write_xml(rows)
+                with self.assertRaisesRegex(ValueError,msg):
+                    SourceDefinitions('',base,[dump],producer_page_ids=membership(expected))
+            write_xml(reversed(expected))
+            for resume in (False,True):
+                ids = membership(expected)
+                with ExitStack() as stack:
+                    cp = audit.AuditCheckpoint(stack,base/'audit.db',{'test':'ids'})
+                    cp.guard = lambda:None
+                    if resume:
+                        stack.enter_context(mock.patch.object(SourceDefinitions,'_read_pages',side_effect=AssertionError('replayed XML')))
+                    with closing(SourceDefinitions('',base,[dump],checkpoint=cp,producer_page_ids=ids)) as checked:
+                        self.assertEqual(checked.xml_page_ids_index_sha256,ids.index_sha256)
+                    self.assertEqual(cp.get('xml_page_ids_index_sha256'),ids.index_sha256)
+                    if resume:
+                        for another in (None,membership(expected[::-1])):
+                            with self.assertRaisesRegex(ValueError,'checkpoint XML page ID comparison differs'):
+                                SourceDefinitions('',base,[dump],checkpoint=cp,producer_page_ids=another)
+                        cp.put('xml_page_ids_index_sha256',None)
+                        with self.assertRaisesRegex(ValueError,'checkpoint XML page ID comparison differs'):
+                            SourceDefinitions('',base,[dump],checkpoint=cp,producer_page_ids=ids)
+
     def test_retained_producer_index_reconciles_with_sealed_generation_and_xml_before_browsing(self):
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)
@@ -184,8 +263,8 @@ class PublicationPageCoverageTests(unittest.TestCase):
             index.write_bytes(observed)
             counts = dict(input_rows=1,compile_only_rows=1,source_unavailable_rows=0,dispatched_rows=0,
                           expanded_pages=0,fallback_pages=0,duplicate_rows=0,alias_pages=0)
-            def check(problem=None, *, index_digest=True, ns=10, xml_ns=10, target='', body=observed):
-                xml.write_bytes(bz2.compress(f'<mediawiki><page><title>Template:A</title><ns>{xml_ns}</ns><id>2</id>{target}<revision><id>7</id><text>body</text></revision></page></mediawiki>'.encode()))
+            def check(problem=None, *, index_digest=True, ns=10, xml_ns=10, target='', identity='<id>2</id>', body=observed):
+                xml.write_bytes(bz2.compress(f'<mediawiki><page><title>Template:A</title><ns>{xml_ns}</ns>{identity}{target}<revision><id>7</id><text>body</text></revision></page></mediawiki>'.encode()))
                 page = dict(version=1,start_page=0,requested_limit=None,index_byte_offset=0,pages_seen=1,
                     expected_input_pages=1,page_index_identity=dict(size=len(body),device_major=0,device_minor=1,inode=1,mtime_ns=1))
                 if index_digest:
@@ -212,6 +291,7 @@ class PublicationPageCoverageTests(unittest.TestCase):
                         self.assertNotIn('producer_page_index',result)
                     else:
                         reader.assert_called()
+                        self.assertEqual(result['source_xml_page_coverage']['matched_page_ids_index_sha256'],page['page_index_sha256'])
                         self.assertEqual(result['producer_page_index'],dict(page_index_sha256=page['page_index_sha256'],
                             input_pages=1,namespaces_checked=True,namespace_rows={'10':1},rows_without_source={},redirect_rows={}))
             check()
@@ -219,7 +299,13 @@ class PublicationPageCoverageTests(unittest.TestCase):
             check('differs from sealed',body=observed.replace(b'Template:A',b'Template:B'))
             check('size or type',body=observed+b' ')
             check('differs from sealed producer page index',ns=12)
-            check('Producer namespace census differs',xml_ns=12)
+            check('XML page ID 2 in namespace 12',xml_ns=12)
+            check('XML page ID 3 in namespace 10',identity='<id>3</id>')
+            for identity in ('', '<id>0</id>', '<id>18446744073709551616</id>', '<id>١</id>'):
+                check('out-of-range XML page ID',identity=identity)
+            for identity in ('<id>2</id><id>2</id>', '<id xmlns="foreign">2</id>', '<id><v>2</v></id>'):
+                check('misowned XML page id',identity=identity)
+            check('misowned XML page ns',target='<ns>10</ns>')
             check('Producer redirect census differs',target='<redirect title="B"/>')
             for raw,problem in [(b'1'+template,b'Invalid index'), (b'not-an-id\t'+template,b'Invalid unsigned'),
                     (b'0\t'+template+b'\tbad proof\t4',b'Invalid revision size proof')]:

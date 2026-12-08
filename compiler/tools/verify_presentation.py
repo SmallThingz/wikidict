@@ -1500,7 +1500,7 @@ def main():
     parser.add_argument('--report', type=Path, required=True, help='JSON report path. A .gz suffix writes gzip-compressed JSON.')
     parser.add_argument('--publication-sha256', help='Require this complete.json digest and verify all published members before scanning.')
     parser.add_argument('--producer-page-index', type=Path,
-                        help='Read the existing page index in place and reconcile its sealed bytes and every namespace with the selected publication (requires --publication-sha256).')
+                        help='Read the existing page index in place and reconcile its sealed bytes and namespace counts; with --definition-dump, match every page ID and namespace exactly (requires --publication-sha256).')
     parser.add_argument('--source-inventory-sha256', help='Match the discovery digest for this edition against the published build inputs.')
     parser.add_argument('--summary-json', action='store_true', help='Print counts and status as JSON after writing the full report.')
     parser.add_argument('--qt-layout-test', type=Path,
@@ -1577,7 +1577,7 @@ def run_audit(args, report_files):
         dispositions = None
         fallback_titles = None
         source_review = None
-        producer_index = None
+        producer_index = producer_ids = None
         index_path = getattr(args, 'producer_page_index', None)
         verify_publication = bool(args.checkpoint or bound_publication)
         if verify_publication:
@@ -1602,7 +1602,9 @@ def run_audit(args, report_files):
                     args.root, publication, require_count=bound_publication)
                 coverage = edition_publication.verify_whole_page_coverage(args.root, publication)
                 if index_path is not None:
-                    producer_index = page_index_audit.producer_census(index_path, coverage)
+                    if args.definition_dump:
+                        producer_ids = page_index_audit.PageIdMembership()
+                    producer_index = page_index_audit.producer_census(index_path, coverage, page_ids=producer_ids)
                     if source_review is not None:
                         for key in ('namespace_rows', 'redirect_rows', 'rows_without_source'):
                             require(key not in source_review or producer_index[key] == source_review[key],
@@ -1710,7 +1712,9 @@ def run_audit(args, report_files):
                     require(exclusions, 'No authenticated namespace coverage for reviewed exclusions')
                 track_main_redirects = bool(bound_publication and args.source_inventory_sha256 and 'input_pages' in publication)
                 review = SourceDefinitions('', args.root, args.definition_dump, args.definition_registry, checkpoint=checkpoint,
-                                           fallback_titles=fallback_titles, reviewed_exclusions=exclusions, track_main_redirects=track_main_redirects)
+                                           fallback_titles=fallback_titles, reviewed_exclusions=exclusions, track_main_redirects=track_main_redirects,
+                                           producer_page_ids=producer_ids)
+                producer_ids = None  # A resumed XML audit no longer needs the membership bands.
                 resources.callback(review.close)
                 if verify_publication and 'input_pages' in publication:
                     xml_pages = sum(review.namespace_rows.values())
@@ -1757,6 +1761,8 @@ def run_audit(args, report_files):
                 result['source_xml_page_coverage'] = dict(input_pages=xml_pages, namespaces_checked=dispositions is not None,
                                                          namespace_rows=review.namespace_rows, redirect_rows=review.redirect_rows,
                                                          source_availability=review.source_availability)
+                if review.xml_page_ids_index_sha256 is not None:
+                    result['source_xml_page_coverage']['matched_page_ids_index_sha256'] = review.xml_page_ids_index_sha256
             if qt_test:
                 counts = [view['qt_layout'] for view in result['views'] if 'qt_layout' in view]
                 result['qt_layout'] = dict(layout_profile, **{

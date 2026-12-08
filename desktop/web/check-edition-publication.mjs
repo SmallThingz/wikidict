@@ -611,6 +611,12 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     const rows = census.namespace_rows;
     checkCensusRows(rows, census.input_pages, 'XML');
     const index = report.producer_page_index;
+    if (Object.hasOwn(census, 'matched_page_ids_index_sha256')) {
+      const pin = census.matched_page_ids_index_sha256;
+      assert.ok(validDigest(pin) && pin === scan.nativeProducerIndexSha256,
+        'Native XML page IDs not matched to the sealed producer index');
+      scan.nativeXmlPageIdsIndexSha256 = pin;
+    }
     if (index) assert.deepEqual(rows, index.namespace_rows, 'Producer namespace census differs from selected XML');
     assert.equal(census.namespaces_checked, !!pageCounts.namespaceRows, 'Native XML namespace coverage scope differs');
     if (pageCounts.namespaceRows) compareNamespaceRows(pageCounts.namespaceRows, rows, 'selected XML dumps');
