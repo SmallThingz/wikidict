@@ -16,10 +16,11 @@ from collections import Counter
 from pathlib import Path
 
 from audit_checkpoint import file_binding
-from build_wiktionaries import (inspect_page_index, open_fallback_report, read_namespace_coverage,
+from build_wiktionaries import (index_identity, open_fallback_report, read_namespace_coverage,
                                 shard_blob_paths, validate_page_coverage)
 from edition_publication import (FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, check_language_member_names,
-                                fallback_record_counts, namespace_totals)
+                                fallback_record_counts, namespace_totals, verify_reviewed_namespaces)
+from page_index_audit import selected_index_census
 
 
 # Keys shared by the writer's final summary and the deep blob verifier. A
@@ -209,7 +210,7 @@ def verifier_inputs(root, *, check_catalog):
     return paths
 
 
-def check_dispositions(root, files, pages, diagnostics, index_path):
+def check_dispositions(root, files, pages, diagnostics, index_path, source_census):
     # A readable fallback is not necessarily a usable compilation. The
     # regular edition publisher rejects operational failures in these reports.
     reports = [name for name in (FALLBACK_REPORT_NAME, FALLBACK_GZIP_NAME) if name in files]
@@ -231,6 +232,7 @@ def check_dispositions(root, files, pages, diagnostics, index_path):
     if 'namespace-coverage.json' in files:
         coverage = read_namespace_coverage(root)
         totals = namespace_totals(coverage, pages, fallback_counts=counts)
+        verify_reviewed_namespaces(coverage, source_census, 'selected producer index')
         if 'alias_pages' in totals:
             by_kind = Counter(alias=totals['alias_pages'])
             for row in coverage['namespaces']:
@@ -271,7 +273,11 @@ def validate(args):
                 if [file_binding(p) for p in inputs] != original:
                     raise ValueError("Dump or page index changed during whole-corpus validation")
 
-            index = inspect_page_index(index_path)
+            # Gather namespace and redirect populations in the same pass that
+            # counts and hashes the selection, without retaining any page rows.
+            census = selected_index_census(index_path.resolve(strict=True))
+            index = dict(rows=census['input_pages'], sha256=census['page_index_sha256'],
+                         identity=index_identity(index_path.stat()))
             require_original_inputs()
             status.update(expected_pages=index['rows'], page_index_sha256=index['sha256'])
             if not status["expected_pages"]:
@@ -300,9 +306,10 @@ def validate(args):
             # The verifier rejects marked bundles; this directory remains hidden
             # and is never the published output until verification succeeds.
             reader_files = verifier_inputs(staging, check_catalog=True)
-            checked, reasons, minimum, by_kind = check_dispositions(staging, reader_files, selected, diagnostics, index_path)
+            checked, reasons, minimum, by_kind = check_dispositions(
+                staging, reader_files, selected, diagnostics, index_path, census)
             status.update(checked_fallback_pages=checked, fallback_reason_counts=reasons,
-                          minimum_completed_page_records=minimum)
+                          minimum_completed_page_records=minimum, namespace_input_rows_checked='namespace-coverage.json' in reader_files)
             verifier_start = log.tell()
             marker.unlink()
             subprocess.run([str(args.verifier), str(staging)], stdout=log, stderr=subprocess.STDOUT, check=True)
