@@ -2726,3 +2726,68 @@ for(const native of [false,true])bounded('original Chinese Korean route: '+(nati
   t.diagnostic(JSON.stringify({member_sha256:sha,hit:expected,range:ranges[0],owner_action:false,targets,source_text:visible,scope:'Original raw/app/legacy declaration and callback or native JS forwarding. Controlled DOM ports, not physical box/font/caret/hit bubbling, nativeWASM, AT, installedUUID, Worker/IDB or whole edition.'}));
  }finally{await Promise.resolve();for(const [name,descriptor]of globals)if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];}
 });
+
+// The supplied native port refuses the table; this checks the adapter, not native layout.
+for(const native of [false,true])bounded('table minimum route: '+(native?'native unsupported boundary':'legacy declarations and links'),async()=>{
+ const digest=value=>createHash('sha256').update(value).digest('hex');
+ const bytes=await readFile(new URL('../../../../android/app/src/test/resources/zh-cheng-khi-minimum229.wikblb',import.meta.url));
+ assert.deepEqual([bytes.length,digest(bytes)],[880,'8ace2c6c99c42a29e1fd49e78616873a9f107c58bd3782a58c2adea42dcea8e6']);
+ const source=new RawSource(new Blob([bytes])),index=await buildIndex(source),ranges=[];
+ const member={id:'test-local-minimum-route',name:'zhwiktionary-20261001-'+digest('泉漳話')+'.wikblb',...index,source:{async read(offset,length){const value=await source.read(offset,length);ranges.push({offset,length,sha256:digest(value)});return value;}}};
+ const probe=searchBindingProbe(),h=harness({native,dictionaryInputs:[member],searchBinder:probe.bind,
+  ...(native?{mountError:Object.assign(Error('Controlled ordinary table limitation'),{name:'UnsupportedEntry'})}:{})});
+ const globals=new Map(['document','fetch','caches'].map(name=>[name,Object.getOwnPropertyDescriptor(globalThis,name)]));let acquisitions=0;
+ try{
+  Object.assign(globalThis,{document:h.document,fetch(){acquisitions++;throw Error('No media acquisition');},caches:{open(){acquisitions++;throw Error('No media cache');}}});
+  await h.requestSearch();const input=native?probe.queries.at(-1):control(h.panel,'Find a word'),raw=' chèng-khì ';
+  input.value=raw;if(native){h.panel.dispatchEvent(Object.assign(new Event('input'),{leaf:input}));await probe.actions.at(-1);}else await input.oninput();
+  assert.equal(input.value,raw);assert.equal(h.status.textContent,'');
+  if(native){assert.equal(h.searchPort.hits.length,1);assert.equal(h.searchPort.hits[0].raw_key,'chèng-khì');h.panel.dispatchEvent(Object.assign(new Event('click'),{leaf:probe.rows.at(-1)[0]}));await probe.actions.at(-1);}
+  else await control(h.panel,'Open chèng-khì').onclick();
+  assert.equal(h.replies.length,1);assert.equal(h.requests.filter(r=>r.type==='read').length,1);const entry=h.replies[0],snapshot=JSON.stringify(entry),table=entry.sections[0].blocks[0].table;
+  assert.deepEqual(table.style.min_width,{unit:'percent',value:70});assert.equal(Object.hasOwn(table.style,'width'),false);let links=[];
+  if(native){
+   assert.equal(h.attempts.length,1);assert.deepEqual(h.attempts[0].entry,entry);assert.equal(h.entry.dataset.nativeArticle,'unsupported');assert.match(h.entry.textContent,/Controlled ordinary table limitation/);assert.equal(h.legacy.length,0);assert.equal(h.handles.length,0);
+  }else{
+   assert.equal(h.legacy[0],entry);assert.equal(h.status.textContent,'');const tables=h.entry.querySelectorAll('table');assert.equal(tables.length,1);const rendered=tables[0],wrap=rendered.parentNode;
+   assert.equal(wrap.className,'table-scroll');assert.equal(wrap.style.width,undefined);assert.equal(wrap.style.maxWidth,undefined);assert.equal(wrap.getAttribute('aria-label'),'Scrollable table');assert.equal(wrap.tabIndex,0);
+   assert.equal(rendered.style.minWidth,'70%');assert.equal(rendered.style.width,undefined);assert.equal(rendered.style.border,'1px solid #797979');assert.equal(rendered.style.marginLeft,'1px');
+   const cell=rendered.querySelector('td');assert.equal(cell.style.paddingLeft,'calc(var(--wikidict-normal-body-size) * 0.5)');assert.equal(cell.style.backgroundColor,undefined);assert.equal(rendered.style.backgroundColor,undefined);
+   assert.equal(cell.textContent,'關於「chèng-khì」的發音和釋義，請見「正氣」。（此詞是「正氣」的白話字。）');assert.equal(cell.querySelectorAll('br').length,1);
+   const ordered=node=>node.tagName==='BR'?'\n':node.text+node.children.map(ordered).join('');assert.equal(ordered(cell),'關於「chèng-khì」的發音和釋義，請見「正氣」。\n（此詞是「正氣」的白話字。）');
+   links=cell.querySelectorAll('a');assert.deepEqual(links.map(link=>link.textContent),['正氣','正氣','白話字']);
+   for(let i=0;i<links.length;i++){
+    const before=h.requests.filter(r=>r.type==='exact').length,event=new Event('click',{cancelable:true});links[i].dispatchEvent(event);assert.equal(event.defaultPrevented,true);await h.linkActions.at(-1);
+    const requests=h.requests.filter(r=>r.type==='exact');assert.equal(requests.length,before+1);assert.deepEqual([requests.at(-1).args.title,requests.at(-1).args.fragment,requests.at(-1).args.context],[i<2?'正氣':'白話字',i<2?'漢語':undefined,member.id]);
+    assert.equal(h.status.textContent,'Word is not installed in this dictionary.');
+   }
+  }
+  await h.requestSearch();const current=native?probe.queries.at(-1):control(h.panel,'Find a word'),draft=' \uFEFFchèng-khì ';
+  current.value=draft;if(native){h.panel.dispatchEvent(Object.assign(new Event('input'),{leaf:current}));await probe.actions.at(-1);}else await current.oninput();
+  const before=h.requests.length,start=h.linkActions.length;for(const link of links){assert.equal(link.isConnected,false);link.dispatchEvent(new Event('click',{cancelable:true}));}await Promise.all(h.linkActions.slice(start));
+  assert.equal(h.requests.length,before);assert.equal(current.value,draft);assert.equal(h.status.textContent,'No matches.');assert.equal(h.entry.children.length,0);assert.equal(JSON.stringify(entry),snapshot);assert.equal(acquisitions,0);
+  assert.deepEqual(ranges,[{offset:41,length:839,sha256:'51afcf8efa708281fb4fe388cd8385e980626c5e99b6b17fe3f04d0d66610fb1'}]);
+ }finally{await Promise.resolve();for(const [name,descriptor]of globals)if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];}
+});
+
+const minimumEntry=(style,geometry)=>({title:'Synthetic minimum style',sections:[{title:'Body',blocks:[{kind:'table',table:{...(geometry?{geometry}:{}),style,rows:[{cells:[{spans:[{kind:'text',text:'cell'}]}]}]}}]}]});
+function declaration(entry){
+ const h=harness({native:false}),old=Object.getOwnPropertyDescriptor(globalThis,'document');
+ try{globalThis.document=h.document;const root=renderEntry(entry,()=>{throw Error('No automatic action');},{collapseOtherSections:false});const table=root.querySelector('table');assert.ok(table);return {root,table,wrap:table.parentNode};}
+ finally{if(old)Object.defineProperty(globalThis,'document',old);else delete globalThis.document;}
+}
+bounded('table minimum declarations: independent dimensions and percentage containing block',()=>{
+ for(const [unit,value,css]of [['px',0,'0px'],['px',12.5,'12.5px'],['em',.5,'calc(var(--wikidict-normal-body-size) * 0.5)'],['percent',0,'0%'],['percent',70,'70%'],['percent',101,'101%']]){
+  const entry=minimumEntry({min_width:{unit,value}}),before=JSON.stringify(entry),{table,wrap}=declaration(entry);
+  assert.equal(table.style.minWidth,css);assert.equal(table.style.width,undefined);assert.equal(wrap.style.width,unit==='percent'?undefined:'fit-content');assert.equal(JSON.stringify(entry),before);
+ }
+ const both=declaration(minimumEntry({width:{unit:'px',value:10},min_width:{unit:'percent',value:70}}));assert.equal(both.table.style.width,'10px');assert.equal(both.table.style.minWidth,'70%');assert.equal(both.wrap.style.width,undefined);
+ const geometry=declaration(minimumEntry({min_width:{unit:'percent',value:70}},{width:{unit:'percent',value:80}}));assert.equal(geometry.table.style.width,'80%');assert.equal(geometry.table.style.minWidth,'70%');assert.equal(geometry.wrap.style.width,undefined);
+ const precedence=declaration(minimumEntry({width:{unit:'px',value:10},min_width:{unit:'percent',value:70}},{width:{unit:'percent',value:80}}));assert.equal(precedence.table.style.width,'10px');assert.equal(precedence.table.style.minWidth,'70%');
+ const ordinary=declaration(minimumEntry({border:{none:{}}}));assert.equal(ordinary.wrap.style.width,'fit-content');assert.equal(ordinary.table.style.minWidth,undefined);
+});
+bounded('table minimum declarations: reject malformed field without widening cell schema',()=>{
+ for(const value of [{unit:'vw',value:10},{unit:'percent',value:-1},{unit:'em',value:NaN},{unit:'px',value:Infinity},{unit:'px',value:1e39},{unit:'px',value:'1'},{unit:'px'},{value:1},{unit:'px',value:1,extra:0},[],true,null,Object.assign(Object.create({value:1}),{unit:'px'}),Object.assign(Object.create({value:1}),{unit:'px',extra:0})])assert.throws(()=>declaration(minimumEntry({width:{unit:'px',value:10},min_width:value})),/Invalid compiled rich content/);
+ const cell=minimumEntry({border:{none:{}}});cell.sections[0].blocks[0].table.rows[0].cells[0].style={min_width:{unit:'percent',value:70}};assert.throws(()=>declaration(cell),/Invalid compiled container/);
+ const unknown=minimumEntry({min_width:{unit:'px',value:1},minimum_width:{unit:'px',value:1}});assert.throws(()=>declaration(unknown),/Invalid table style field/);
+});

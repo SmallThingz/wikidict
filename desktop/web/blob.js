@@ -19,6 +19,7 @@ const roles = ['normal','label','pronunciation','headword','example','quotation'
 const imageOccurrenceFeature=0x20;
 const containerOwnerFontFeature=1;
 const columnLayoutFeature=0x1000;
+const tableMinimumWidthFeature=0x200;
 const preferredColumnWidthFlag=0x02000000;
 const resolvedBorderFeature=0x100000;
 const responsiveFlowFeature=0x01000000;
@@ -31,8 +32,8 @@ const tableCaptionDisclosureFeature=0x80000000;
 const tableCaptionDisclosureFlag=0x40;
 const atomicInlineBoxFeature=0x04000000;
 const wideOnlyFeatures=atomicInlineBoxFeature|resolvedBorderFeature|responsiveFlowFeature|sourceAnchorFeature|inlineDestinationFeature|headingContentDestinationFeature|responsiveCaptionTableFeature|tableCaptionDisclosureFeature;
-const supportedExtendedFeatures=features=>(features&~(0x2184|columnLayoutFeature|imageOccurrenceFeature|containerOwnerFontFeature))===0&&
-  (features&(0x2100|columnLayoutFeature))!==0&&(!(features&containerOwnerFontFeature)||!!(features&0x100));
+const supportedExtendedFeatures=features=>(features&~(0x2184|columnLayoutFeature|tableMinimumWidthFeature|imageOccurrenceFeature|containerOwnerFontFeature))===0&&
+  (features&(0x2100|columnLayoutFeature|tableMinimumWidthFeature))!==0&&(!(features&containerOwnerFontFeature)||!!(features&0x100));
 const supportedWideFeatures=features=>(features&wideOnlyFeatures)!==0&&
   (features&~(0x2184|columnLayoutFeature|imageOccurrenceFeature|containerOwnerFontFeature|wideOnlyFeatures))===0&&
   (!(features&resolvedBorderFeature)||!!(features&0x100))&&
@@ -158,6 +159,7 @@ export function decode(bytes, metadata) {
   let clippedEnabled=false,insideClipped=false,clipCount=0;
   let imageOccurrences=false,imageOccurrenceCount=0,responsiveFlowEnabled=false,responsiveFlowCount=0;
   let columnLayoutEnabled=false,columnLayoutFound=false;
+  let tableMinimumWidthEnabled=false,tableMinimumWidthFound=false;
   let audioEnabled=false,positionedHeadings=false,positionedBody=false,containerOwnerFonts=false,containerOwnerFontCount=0;
   let sourceAnchorsEnabled=false,sourceAnchorCount=0;
   let inlineDestinationsEnabled=false,headingContentDestinationsEnabled=false;
@@ -532,7 +534,7 @@ export function decode(bytes, metadata) {
   };
   const typedStyle=table=>{
     if(!presence())return null;
-    const flags=byte(),extension=table&&inlineTableStyles?byte():0;require((extension&~7)===0&&(flags!==0||extension!==0)&&(flags&~(table?(rich?255:aligned?31:15):containerFonts?239:7))===0);
+    const flags=byte(),extension=table&&inlineTableStyles?byte():0;require((extension&~(tableMinimumWidthEnabled?0x47:7))===0&&(flags!==0||extension!==0)&&(flags&~(table?(rich?255:aligned?31:15):containerFonts?239:7))===0);
     const style={};
     if(table){
       if(flags&1){style.background=string();require(/^#[0-9a-f]{6}$/.test(style.background));}
@@ -546,6 +548,7 @@ export function decode(bytes, metadata) {
       if(extension&1)style.display=tag(['table','inline_block','inline_table']);
       if(extension&2)style.vertical_align=tag(containerFonts?['baseline','middle','top']:['baseline','middle']);
       if(extension&4){const value=f32(),font_scale_basis=tag(['context','normal_body']);require(Number.isFinite(value)&&value>0);style.line_height={value,font_scale_basis};}
+      if(extension&0x40){const unit=tag(['px','em','percent']),value=f32();require(Number.isFinite(value)&&value>=0,'Invalid table minimum width');style.min_width={unit,value};tableMinimumWidthFound=true;}
       require(!style.float_side||!['inline_block','inline_table'].includes(style.display),'Contradictory inline table float');
     }else{
       if(flags&1)style.border=borderStyle();
@@ -831,6 +834,7 @@ export function decode(bytes, metadata) {
   const headerSize = presentationHeaderSize(magic);
   const features = headerSize > 4 ? presentationFeatures(magic, bytes) : 0;
   advance(headerSize - 4);
+  tableMinimumWidthEnabled=magic==='DPRZ'&&!!(features&tableMinimumWidthFeature);
   atomicInlineBoxes=magic==='DPRa'&&!!(features&atomicInlineBoxFeature);
   if(magic==='DPRc'){cellBoxHeightsEnabled=!!(bytes[8]&1);principalViewportsEnabled=!!(bytes[8]&2);phonosBoxEnabled=!!(bytes[8]&4);}
   tableCaptionDisclosureEnabled=(magic==='DPRa'||magic==='DPRb')&&!!(features&tableCaptionDisclosureFeature);
@@ -928,6 +932,7 @@ export function decode(bytes, metadata) {
     require(tableCaptionDisclosureEnabled===(tableCaptionDisclosureCount>0),'Invalid table caption disclosure feature census');
     validateInlineDestinationEntry(entry,inlineDestinationOwners);
     require(columnLayoutEnabled===columnLayoutFound,'Invalid column layout feature census');
+    require(tableMinimumWidthEnabled===tableMinimumWidthFound,'Invalid table minimum width feature census');
     require(atomicInlineBoxes===(atomicInlineBoxCount>0),'Invalid atomic inline box feature census');
     require(phonosBoxEnabled===(phonosBoxCount>0),'Invalid Phonos box feature census');
     require(cellBoxHeightsEnabled===(cellBoxHeightCount>0),'Invalid cell box height feature census');
@@ -943,7 +948,7 @@ export function decode(bytes, metadata) {
     }
     if(clippedEnabled)require(clipCount>0,'Missing clipped absolute payload');
     if(inlineBoxGroups)require(boxCount>0,'Missing inline box payload');
-    else if(!videoFiguresEnabled&&!namedSpanFontsEnabled&&!clippedEnabled&&!audioEnabled&&!positionedHeadings&&!columnLayoutEnabled&&!imageOccurrences&&!responsiveFlowEnabled&&!sourceAnchorsEnabled&&!inlineDestinationsEnabled&&!headingContentDestinationsEnabled&&!responsiveCaptionTablesEnabled&&!cellBoxHeightsEnabled&&!principalViewportsEnabled&&!tableCaptionDisclosureEnabled)require(actionGroupsEnabled?actionGroupCount>0:rubyCount>0,actionGroupsEnabled?'DPRV requires inline action payload':'DPRS requires ruby payload');
+    else if(!videoFiguresEnabled&&!namedSpanFontsEnabled&&!clippedEnabled&&!audioEnabled&&!positionedHeadings&&!columnLayoutEnabled&&!tableMinimumWidthEnabled&&!imageOccurrences&&!responsiveFlowEnabled&&!sourceAnchorsEnabled&&!inlineDestinationsEnabled&&!headingContentDestinationsEnabled&&!responsiveCaptionTablesEnabled&&!cellBoxHeightsEnabled&&!principalViewportsEnabled&&!tableCaptionDisclosureEnabled)require(actionGroupsEnabled?actionGroupCount>0:rubyCount>0,actionGroupsEnabled?'DPRV requires inline action payload':'DPRS requires ruby payload');
   }
   const images=[];let inspectedVideo=0;
   const inspect=values=>{for(const span of values||[])if(span.image)images.push(span.image);};
