@@ -8,6 +8,7 @@ import path from 'node:path';
 import {buildIndex} from './blob.js';
 import {publicationMemberStem, validPublicationDate} from './library.js';
 import {openSource} from './xz.js';
+import {verifyFallbackReport} from './check-edition-fallback.mjs';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const validDigest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
@@ -207,8 +208,8 @@ export async function openPublicationIndex(root, name, expected, stamps) {
 
 // Older layout selections may inventory only blobs. Authenticate each declared
 // catalogue and coverage report alongside the independently checked payloads.
-export async function verifyPublicationMetadata(root, edition, status, sha, sourceHash) {
-  const evidence = await verifyPublicationEvidence(root, edition, status, sha, sourceHash);
+export async function verifyPublicationMetadata(root, edition, status, sha, sourceHash, options) {
+  const evidence = await verifyPublicationEvidence(root, edition, status, sha, sourceHash, options);
   return evidence.verifiedMetadata;
 }
 
@@ -242,6 +243,7 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
   const declared = ['languages.tsv', 'page-coverage.json', 'namespace-coverage.json'].filter(name => Object.hasOwn(files, name));
   const evidence = {verifiedMetadata:[...declared]};
   if (includePageCounts && claimsPageCount) evidence.pageCounts = {inputPages:manifest.input_pages};
+  let namespaces;
   for (const name of declared) {
     const filename = path.join(root, name);
     const catalog = name === 'languages.tsv' && status === 'built';
@@ -254,6 +256,7 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
     if (dispositions) {
       const report = JSON.parse(bytes);
       evidence.namespaceCoverageTotals = checkNamespaceDispositions(report, manifest);
+      namespaces = report.namespaces;
       if (includePageCounts || sourceReview) {
         const observed = Object.fromEntries(report.namespaces.map(row => [row.id, row.input_rows]));
         if (includePageCounts) evidence.pageCounts.namespaceRows = observed;
@@ -294,6 +297,8 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
       }
     }
   }
+  const fallback = await verifyFallbackReport(root, manifest, names, namespaces, sha, memberStamps);
+  if (fallback) evidence.verifiedMetadata.push(fallback);
   for (const [name] of members) {
     const parent = path.posix.dirname(name);
     if (parent !== '.' && parent !== 'languages') {

@@ -107,7 +107,8 @@ function finishPublication(edition) {
 for (const [edition, status, relative, sha] of selected) {
   const root = path.resolve(repo, relative);
   const sourceHash = selectedSourceHash(edition);
-  const evidence = await verifyPublicationEvidence(root, edition, status, sha, sourceHash, sourceHash !== undefined);
+  const evidence = await verifyPublicationEvidence(root, edition, status, sha, sourceHash,
+    {includePageCounts:sourceHash !== undefined, memberStamps:memberStamps.get(edition)});
   scans.set(edition, await nativeScan(readerRows.get(edition), sha, path.dirname(inventory), sourceHash,
     evidence.namespaceCoverageTotals, evidence.pageCounts));
 }
@@ -119,10 +120,11 @@ async function bindReview(edition, sha, names) {
   assert.ok(row && row[1] === 'built' && row[3] === sha, `Review edition selection differs: ${edition}`);
   if (!reviewPublications.has(edition)) {
     const root = path.resolve(repo, row[2]);
-    if (!scans.has(edition)) await verifyPublicationMetadata(root, edition, row[1], sha, selectedSourceHash(edition));
+    if (!memberStamps.has(edition)) memberStamps.set(edition,new Map());
+    if (!scans.has(edition)) await verifyPublicationMetadata(root, edition, row[1], sha, selectedSourceHash(edition),
+      {memberStamps:memberStamps.get(edition)});
     const members = new Map(publicationMembers(await readPublicationManifest(root), edition, row[1], sha));
     reviewPublications.set(edition, {root, members, sha});
-    if (!memberStamps.has(edition)) memberStamps.set(edition,new Map());
   }
   const publication = reviewPublications.get(edition);
   for (const name of names) assert.ok(publication.members.has(name), `Review member missing from ${edition}: ${name}`);
@@ -438,7 +440,7 @@ async function sample(page, payload, filename, keyboard) {
 
 let issueCount = 0, incompleteEditions = 0;
 try {
-  const inputPaths = ['check-edition-layout.mjs','check-edition-publication.mjs','check-edition-record-owners.mjs','../../compiler/tools/reviewed_source_page_counts.json','blob.js','library.js','validate.js','xz.js','package.json','pnpm-lock.yaml'];
+  const inputPaths = ['check-edition-layout.mjs','check-edition-publication.mjs','check-edition-fallback.mjs','check-edition-record-owners.mjs','../../compiler/tools/reviewed_source_page_counts.json','blob.js','library.js','validate.js','xz.js','package.json','pnpm-lock.yaml'];
   const sources = {};
   for (const file of inputPaths) sources[file] = await fileDigest(path.join(web,file));
   const binding = {version:1, ...selectionBinding, sources,
@@ -630,7 +632,8 @@ try {
     const filename = path.join(out,'figure-witness.json'); await syncFile(filename); witnessDigest=await fileDigest(filename);
   }
   for (const [edition, {root, sha}] of reviewPublications)
-    await verifyPublicationMetadata(root, edition, 'built', sha, selectedSourceHash(edition));
+    await verifyPublicationMetadata(root, edition, 'built', sha, selectedSourceHash(edition),
+      {memberStamps:memberStamps.get(edition)});
   for (let editionIndex=saved?.editionIndex ?? 0; editionIndex < selected.length; ++editionIndex) {
     const [edition,selectedStatus,relative,completeHash]=selected[editionIndex];
     const previous=saved?.editionIndex===editionIndex ? saved : null;

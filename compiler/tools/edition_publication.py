@@ -1,9 +1,13 @@
 """Verify dictionary member selection and source-page accounting for a finished edition."""
+from collections import defaultdict
+from contextlib import nullcontext
+import gzip
 import hashlib
 import json
 import os
 import re
 import stat
+import zlib
 from pathlib import Path
 
 
@@ -247,15 +251,153 @@ def verify_reviewed_namespaces(report, source_review):
             raise ValueError(f'Namespace {ns} source availability differs from reviewed source index: expected {unavailable}, got {row["source_unavailable_rows"]}')
 
 
+FALLBACK_REPORT_NAME = 'fallback-pages.jsonl'
+FALLBACK_GZIP_NAME = FALLBACK_REPORT_NAME + '.gz'
+
+
+def published_fallback_report(metadata):
+    name = metadata.get('fallback_report')
+    decoded = metadata.get('fallback_report_decoded')
+    if name == FALLBACK_REPORT_NAME and 'fallback_report_decoded' not in metadata:
+        return name, None
+    if (name == FALLBACK_GZIP_NAME and isinstance(decoded, dict) and set(decoded) == {'size', 'sha256'}
+            and type(decoded['size']) is int and decoded['size'] > 0
+            and isinstance(decoded['sha256'], str) and re.fullmatch('[0-9a-f]{64}', decoded['sha256'])):
+        return name, decoded
+    raise ValueError('Invalid publication fallback report declaration')
+
+
+MISSING_EXPANSION_INPUT_ERRORS = (
+    'FileMetadataSnapshotMissing', 'FileMetadataMediaTypeMissing', 'FileMetadataCanonicalTitleMissing',
+    'InterfaceMessageSnapshotMissing', 'LanguageNameSnapshotMissing', 'CommonsDataSnapshotMissing',
+)
+
+
+def fallback_record_counts(lines, path, *, max_pages=None):
+    reasons_seen = {}
+    titles_by_namespace = defaultdict(set)
+    for line_number, line in enumerate(lines, 1):
+        if max_pages is not None and line_number > max_pages:
+            raise ValueError('Fallback page count exceeds publication')
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError as error:
+            if not line.strip():
+                raise ValueError(f'Blank fallback report record at {path}:{line_number}') from None
+            raise ValueError(f'Invalid fallback report JSON at {path}:{line_number}: {error.msg}') from None
+        if not isinstance(record, dict):
+            raise ValueError(f'Invalid fallback page identity at {path}:{line_number}')
+        namespace = record.get('namespace')
+        title = record.get('title')
+        if type(namespace) is not int or namespace < 0 or not isinstance(title, str):
+            raise ValueError(f'Invalid fallback page identity at {path}:{line_number}')
+        reasons = record.get('reasons')
+        if not isinstance(reasons, list) or not reasons:
+            raise ValueError(f'Invalid fallback reasons at {path}:{line_number}')
+        for reason in reasons:
+            if not isinstance(reason, str) or not reason:
+                raise ValueError(f'Invalid fallback reasons at {path}:{line_number}')
+            previous = reasons_seen.get(reason, 0)
+            reasons_seen[reason] = previous + 1
+            if previous or not reason.startswith('expansion_error:'):
+                continue
+            parts = reason.split(':')
+            if len(parts) in (2, 3) and parts[-1] in ('Timeout', 'OutOfMemory'):
+                kind = 'timeout' if parts[-1] == 'Timeout' else 'out of memory'
+                raise ValueError(f'Operational expansion {kind} at {path}:{line_number}; rebuild this output')
+            if len(parts) == 3 and parts[1] != 'expand':
+                raise ValueError(f'Infrastructure expansion failure at {path}:{line_number}; rebuild this output')
+            if len(parts) in (2, 3) and parts[-1] in MISSING_EXPANSION_INPUT_ERRORS:
+                raise ValueError(f'Missing expansion input {parts[-1]} for {title!r} at {path}:{line_number}; rebuild with the required snapshot')
+        if len(reasons) > 1 and len(set(reasons)) != len(reasons):
+            raise ValueError(f'Duplicate fallback reason at {path}:{line_number}')
+        titles = titles_by_namespace[namespace]
+        if title in titles:
+            raise ValueError(f'Duplicate fallback page at {path}:{line_number}: {namespace}:{title}')
+        titles.add(title)
+    return {ns: len(titles) for ns, titles in titles_by_namespace.items()}, reasons_seen
+
+
+def verify_declared_fallback(root, manifest):
+    if not any(k in manifest for k in ('fallback_report', 'fallback_report_decoded', 'fallback_reason_counts')):
+        return None  # Older inventories do not declare a fallback report.
+    name, decoded = published_fallback_report(manifest)
+    pages = manifest.get('fallback_pages')
+    if type(pages) is not int or pages < 0:
+        raise ValueError('Invalid fallback page count')
+    files = manifest['publication_files']
+    stored = files.get(name)
+    if (not isinstance(stored, dict) or type(stored.get('size')) is not int or stored['size'] < 0
+            or not isinstance(stored.get('sha256'), str) or not re.fullmatch('[a-f0-9]{64}', stored['sha256'])):
+        raise ValueError('Missing or invalid stored fallback report descriptor')
+    other = FALLBACK_REPORT_NAME if decoded else FALLBACK_GZIP_NAME
+    if other in files:
+        raise ValueError('Ambiguous fallback report')
+    try:
+        (root / other).lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        raise ValueError('Ambiguous fallback report')
+    path = root / name
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), 'rb') as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size != stored['size']:
+            raise ValueError('Stored fallback report size differs')
+        stored_hash = hashlib.sha256()
+
+        class PackedInput:
+            # GzipFile only reads forward. Bind the compressed bytes it consumed,
+            # not a second open of the pathname or a decoded copy on disk.
+            def read(self, size):
+                block = source.read(size)
+                stored_hash.update(block)
+                return block
+
+        def lines(stream):
+            expected = decoded or stored
+            digest = hashlib.sha256() if decoded else stored_hash
+            total = 0
+            row_limit = 8 * 1024 * 1024  # corpus content review bound
+            while block := stream.readline(min(row_limit, expected['size'] - total) + 1):
+                total += len(block)
+                if total > expected['size'] or len(block) > row_limit:
+                    raise ValueError('Decoded fallback report exceeds size or row bound')
+                digest.update(block)
+                yield block.decode('utf-8')
+            if total != expected['size'] or digest.hexdigest() != expected['sha256']:
+                raise ValueError('Decoded fallback report differs from publication')
+
+        try:
+            with (gzip.GzipFile(fileobj=PackedInput(), mode='rb') if decoded else nullcontext(source)) as stream:
+                counts, reasons = fallback_record_counts(lines(stream), path, max_pages=pages)
+        except (gzip.BadGzipFile, EOFError, zlib.error) as error:
+            raise ValueError('Invalid compressed fallback report') from error
+        if decoded and stored_hash.hexdigest() != stored['sha256']:
+            raise ValueError('Stored fallback report digest differs')
+        current = path.lstat()
+        if not os.path.samestat(info, current) or (info.st_size, info.st_ctime_ns, info.st_mtime_ns) != (
+                current.st_size, current.st_ctime_ns, current.st_mtime_ns):
+            raise ValueError('Fallback report changed during verification')
+    if sum(counts.values()) != pages:
+        raise ValueError('Fallback page count differs from publication')
+    if 'fallback_reason_counts' in manifest:
+        claimed = manifest['fallback_reason_counts']
+        if not isinstance(claimed, dict) or any(type(n) is not int for n in claimed.values()) or claimed != reasons:
+            raise ValueError('Fallback reason counts differ from publication')
+    return counts
+
+
 def verify_namespace_dispositions(root, manifest, *, verify_execution_review=False, source_review=None):
     if 'namespace_coverage_totals' not in manifest and 'namespace_coverage_report' not in manifest:
+        verify_declared_fallback(root, manifest)
         return None
     name = 'namespace-coverage.json'
     entry = manifest['publication_files'].get(name)
     if manifest.get('namespace_coverage_report') != name or not isinstance(entry, dict):
         raise ValueError('Missing publication namespace coverage')
     report = read_sealed_report(root / name, entry, MAX_NAMESPACE_COVERAGE_BYTES)
-    totals = validate_namespace_dispositions(report, manifest)
+    totals = validate_namespace_dispositions(report, manifest, fallback_counts=verify_declared_fallback(root, manifest))
     verify_reviewed_namespaces(report, source_review)
     if verify_execution_review:
         import reviewed_nonlexical
@@ -263,12 +405,12 @@ def verify_namespace_dispositions(root, manifest, *, verify_execution_review=Fal
     return totals
 
 
-def validate_namespace_dispositions(report, manifest):
+def validate_namespace_dispositions(report, manifest, *, fallback_counts=None):
     """Reconcile the contents of the authenticated report with its generation."""
     claimed = manifest.get('namespace_coverage_totals')
     if not isinstance(claimed, dict):
         raise ValueError('Missing publication namespace coverage')
-    totals = namespace_totals(report, manifest.get('input_pages'))
+    totals = namespace_totals(report, manifest.get('input_pages'), fallback_counts=fallback_counts)
     verify_namespace_inputs(report, totals, manifest)
     if report['version'] == 2:
         review_hash = report.get('reviewed_nonlexical_sha256')

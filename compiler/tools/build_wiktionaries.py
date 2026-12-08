@@ -732,7 +732,8 @@ from compress_blobs import SHARD_BATCH_BYTES, SHARD_BATCH_FILES, compress, compr
 from build_disk_limits import FEATURE_MEMBER_KINDS, BUILD_DISK_RESERVE_BYTES, XZ_LIST_BATCH, require_merge_disk_space, compressed_blob_sizes
 from build_artifact_root import configure_artifact_root, artifact_path, remove_artifact_tree, unlink_artifact, execution_paths, refuse_execution_destinations, PRODUCER_SOURCE_FILES, PRODUCER_SOURCE_DIRECTORIES, producer_source_inputs, producer_source_path, producer_relative_path, source_inventory_key
 from download_wiktionaries import digest, language_registry_snapshot, validate_item, write_language_registry, select_manifest_files, derived_registry_paths, load_input_manifest
-from edition_publication import (MAX_NAMESPACE_COVERAGE_BYTES, MAX_PAGE_COVERAGE_BYTES, check_language_members,
+from edition_publication import (FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, MISSING_EXPANSION_INPUT_ERRORS,
+                                 fallback_record_counts, published_fallback_report, MAX_NAMESPACE_COVERAGE_BYTES, MAX_PAGE_COVERAGE_BYTES, check_language_members,
                                  language_headings, namespace_totals, validate_page_coverage_record)
 import reviewed_nonlexical as nonlexical
 
@@ -754,10 +755,6 @@ def shard_page_options(value):
 
 SHARD_RETRIES = 3
 SHARD_STATE_VERSION = 3
-MISSING_EXPANSION_INPUT_ERRORS = (
-    'FileMetadataSnapshotMissing', 'FileMetadataMediaTypeMissing', 'FileMetadataCanonicalTitleMissing',
-    'InterfaceMessageSnapshotMissing', 'LanguageNameSnapshotMissing', 'CommonsDataSnapshotMissing',
-)
 AUXILIARY_SNAPSHOT_NAMES = (
     'stylesheet-imports', 'site-info', 'site-statistics-format', 'category-statistics-format', 'commons-data', 'category-stats', 'interface-messages', 'category-tree',
     'wikibase-sitelinks', 'wikibase-entity-text', 'wikibase-entities',
@@ -10528,21 +10525,7 @@ def build(items, downloads, output, zig, compression_workers=None, expansion_wor
             raise
 
 
-FALLBACK_REPORT_NAME = 'fallback-pages.jsonl'
-FALLBACK_GZIP_NAME = FALLBACK_REPORT_NAME + '.gz'
 FALLBACK_GZIP_MIN_BYTES = 1024 * 1024
-
-
-def published_fallback_report(metadata):
-    name = metadata.get('fallback_report')
-    decoded = metadata.get('fallback_report_decoded')
-    if name == FALLBACK_REPORT_NAME and 'fallback_report_decoded' not in metadata:
-        return name, None
-    if (name == FALLBACK_GZIP_NAME and isinstance(decoded, dict) and set(decoded) == {'size', 'sha256'}
-            and type(decoded['size']) is int and decoded['size'] > 0
-            and isinstance(decoded['sha256'], str) and re.fullmatch('[0-9a-f]{64}', decoded['sha256'])):
-        return name, decoded
-    raise ValueError('Invalid publication fallback report declaration')
 
 
 def open_fallback_report(path, mode):
@@ -10608,55 +10591,17 @@ def compress_publication_fallback(root, expected):
 def validate_fallback_report(path, namespace_counts=None, reason_counts=None):
     if not path.is_file():
         raise ValueError(f'Missing fallback report: {path}')
-    reasons_seen = {}
-    titles_by_namespace = defaultdict(set)
     with open_fallback_report(path, 'rt') as lines:
-        for line_number, line in enumerate(lines, 1):
-            try:
-                record = json.loads(line)
-            except json.JSONDecodeError as error:
-                if not line.strip():
-                    raise ValueError(f'Blank fallback report record at {path}:{line_number}') from None
-                raise ValueError(f'Invalid fallback report JSON at {path}:{line_number}: {error.msg}') from None
-            if not isinstance(record, dict):
-                raise ValueError(f'Invalid fallback page identity at {path}:{line_number}')
-            namespace = record.get('namespace')
-            title = record.get('title')
-            if type(namespace) is not int or namespace < 0 or not isinstance(title, str):
-                raise ValueError(f'Invalid fallback page identity at {path}:{line_number}')
-            reasons = record.get('reasons')
-            if not isinstance(reasons, list) or not reasons:
-                raise ValueError(f'Invalid fallback reasons at {path}:{line_number}')
-            for reason in reasons:
-                if not isinstance(reason, str) or not reason:
-                    raise ValueError(f'Invalid fallback reasons at {path}:{line_number}')
-                previous = reasons_seen.get(reason, 0)
-                reasons_seen[reason] = previous + 1
-                if previous or not reason.startswith('expansion_error:'):
-                    continue
-                parts = reason.split(':')
-                if len(parts) in (2, 3) and parts[-1] in ('Timeout', 'OutOfMemory'):
-                    kind = 'timeout' if parts[-1] == 'Timeout' else 'out of memory'
-                    raise ValueError(f'Operational expansion {kind} at {path}:{line_number}; rebuild this output')
-                if len(parts) == 3 and parts[1] != 'expand':
-                    raise ValueError(f'Infrastructure expansion failure at {path}:{line_number}; rebuild this output')
-                if len(parts) in (2, 3) and parts[-1] in MISSING_EXPANSION_INPUT_ERRORS:
-                    raise ValueError(f'Missing expansion input {parts[-1]} for {title!r} at {path}:{line_number}; rebuild with the required snapshot')
-            if len(reasons) > 1 and len(set(reasons)) != len(reasons):
-                raise ValueError(f'Duplicate fallback reason at {path}:{line_number}')
-            titles = titles_by_namespace[namespace]
-            if title in titles:
-                raise ValueError(f'Duplicate fallback page at {path}:{line_number}: {namespace}:{title}')
-            titles.add(title)
+        counts, reasons_seen = fallback_record_counts(lines, path)
     if namespace_counts is not None:
         # Commit the output only after the complete report is valid.
         namespace_counts.clear()
-        namespace_counts.update((ns, len(titles)) for ns, titles in titles_by_namespace.items())
+        namespace_counts.update(counts)
     if reason_counts is not None:
         # Reasons overlap across pages; these counts are not an acceptance verdict.
         reason_counts.clear()
         reason_counts.update(reasons_seen)
-    return sum(map(len, titles_by_namespace.values()))
+    return sum(counts.values())
 
 BUILD_IDENTITY_NAME = '.build-inputs.json'
 VERIFIED_MARKER = '.verified-blobs'

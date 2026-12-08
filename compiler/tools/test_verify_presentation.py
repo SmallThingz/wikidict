@@ -215,6 +215,78 @@ class PublicationPageCoverageTests(unittest.TestCase):
 
 
 class PublicationNamespaceTests(unittest.TestCase):
+    def test_sealed_fallback_dispositions_require_the_actual_rows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def seal(data):
+                return dict(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+            def write(name, data):
+                (root/name).write_bytes(data)
+                return seal(data)
+            base = dict(input_rows=1, compile_only_rows=0, source_unavailable_rows=0,
+                        dispatched_rows=1, expanded_pages=0, fallback_pages=1, duplicate_rows=0)
+            totals = {k: v*2 for k,v in base.items()}
+            rows = [dict(base, id=0, name='', kind='language'), dict(base, id=100, name='Appendix', kind='supplemental')]
+            ns = 'namespace-coverage.json'
+            namespace = write(ns,json.dumps(dict(version=1,namespaces=rows)).encode())
+            plain = 'fallback-pages.jsonl'
+            first = dict(namespace=0,title='日',reasons=['notice','rendered_lua_error'])
+            other = dict(namespace=100,title='日',reasons=['notice'])
+            def verify(records, packed=False, **changes):
+                data = b''.join((json.dumps(r,ensure_ascii=False)+'\n').encode() for r in records)
+                name = plain+'.gz' if packed else plain
+                (root/(plain if packed else plain+'.gz')).unlink(missing_ok=True)
+                files = {ns:namespace, name:write(name,gzip.compress(data) if packed else data)}
+                manifest = dict(input_pages=2,namespace_coverage_report=ns,namespace_coverage_totals=totals,
+                                publication_files=files,fallback_report=name,fallback_pages=2,
+                                fallback_reason_counts={'notice':2,'rendered_lua_error':1})
+                if packed: manifest['fallback_report_decoded'] = seal(data)
+                return audit.edition_publication.verify_namespace_dispositions(root,{**manifest,**changes})
+            for packed in (False, True):
+                self.assertEqual(verify([first,other],packed),totals)
+                with self.assertRaisesRegex(ValueError, 'Namespace fallback'):
+                    verify([first,dict(other,namespace=0,title='月')],packed)
+                with self.assertRaisesRegex(ValueError, 'Duplicate fallback page'):
+                    verify([first,first],packed)
+                with self.assertRaisesRegex(ValueError, 'Fallback reason counts'):
+                    verify([first,other],packed,fallback_reason_counts={'notice':2,'missing_template':1})
+                with self.assertRaisesRegex(ValueError, 'Fallback page count'):
+                    verify([first],packed)
+                with self.assertRaisesRegex(ValueError, 'Operational expansion timeout'):
+                    verify([first,dict(other,reasons=['expansion_error:Timeout'])],packed)
+            with self.assertRaisesRegex(ValueError, 'Decoded fallback report'):
+                verify([first,other],True,fallback_report_decoded=dict(size=1,sha256='0'*64))
+            with self.assertRaisesRegex(ValueError, 'fallback report declaration'):
+                verify([first,other],fallback_report='../other')
+
+    def test_empty_fallback_and_both_stored_and_decoded_seals(self):
+        verify = audit.edition_publication.verify_namespace_dispositions
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plain, packed = 'fallback-pages.jsonl', 'fallback-pages.jsonl.gz'
+            def desc(data):
+                return dict(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+            def manifest(name, data, count):
+                return dict(fallback_pages=count, fallback_report=name, publication_files={name:desc(data)})
+            (root/plain).write_bytes(b'')
+            self.assertIsNone(verify(root, manifest(plain,b'',0)))
+            logical = b'{"namespace":0,"title":"a","reasons":["note"]}'
+            (root/plain).write_bytes(logical.replace(b'"a"',b'"b"'))
+            with self.assertRaisesRegex(ValueError, 'differs from publication'):
+                verify(root, manifest(plain,logical,1))
+            stored = gzip.compress(logical)
+            (root/packed).write_bytes(stored)
+            sealed = dict(manifest(packed,stored,1),fallback_report_decoded=desc(logical))
+            with self.assertRaisesRegex(ValueError, 'Ambiguous fallback report'):
+                verify(root,sealed)
+            (root/plain).unlink()
+            self.assertIsNone(verify(root,sealed))
+            sealed['publication_files'][packed]['sha256'] = '0'*64
+            with self.assertRaisesRegex(ValueError, 'Stored fallback report digest differs'):
+                verify(root,sealed)
+            with self.assertRaisesRegex(ValueError, 'fallback report declaration'):
+                verify(root,{'fallback_reason_counts':{}})
+
     def test_namespace_report_uses_the_selected_routing_inputs(self):
         fixtures = Path(__file__).parent / 'testdata'
         ti = audit.file_sha256(fixtures / 'ti-heading-owners/namespace-registry.tsv')
