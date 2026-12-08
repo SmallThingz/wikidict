@@ -1,5 +1,6 @@
 """Bind raw page-index offsets to physical main text in a single 0.11 export."""
 import hashlib
+import re
 import struct
 from xml.parsers import expat
 
@@ -48,6 +49,7 @@ class ExtentOwners:
     """Order-independent fingerprint; no second page table or copy of the dump."""
     def __init__(self):
         self.count = self.total = self.empty_count = self.empty_total = 0
+        self.main_text_digests = 0
         self.routes = self.redirects = self.route_sum = 0
         self.absent_count = self.absent_total = 0
         self.contexts = self.context_sum = self.contributor_sum = 0
@@ -135,6 +137,8 @@ class ExtentOwners:
                        zero_length_rows=self.empty_count, zero_length_sha256_sum_be_u64x2=f'{self.empty_total:064x}',
                        stored_empty_rows=self.empty_count-self.absent_count, unavailable_rows=self.absent_count,
                        unavailable_sha256_sum_be_u64x2=f'{self.absent_total:064x}')
+        if self.main_text_digests:
+            receipt['matched_main_text_sha1_rows'] = self.main_text_digests
         if self.routes:
             receipt.update(matched_page_routes=self.routes, redirect_routes=self.redirects, page_route_sha256_sum=f'{self.route_sum:064x}')
         if self.contexts:
@@ -155,6 +159,8 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
     its current revision to the model, timestamp and contributor. size_pages
     selects index rows that additionally claim a declared main wikitext size;
     read the direct XML fields for those rows, not every page with a size.
+    Check any nonempty direct text/@sha1 on stored source in that same XML
+    pass. A revision-wide or auxiliary-slot digest cannot vouch for main text.
     The index scan checks decoded payload lengths separately.
     """
     if size_pages and not page_routes:
@@ -194,6 +200,8 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
     materialized = False
     empty_size = None
     seen_revision = seen_text = False
+    main_digest = declared_sha1 = None
+    feed_start = 0
     field_parts = None
     seen_site = seen_db = False
     db_length = 0
@@ -210,11 +218,33 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
         # Only the first event's byte position is needed, even on huge pages.
         parser.CharacterDataHandler = parser.DefaultHandler = None
 
+    def digest_chars(chars):
+        nonlocal start_byte
+        at = parser.CurrentByteIndex
+        if start_byte is None:
+            start_byte = at
+        # Expat's unbuffered character callback reports a literal CR or CRLF
+        # as one LF event. The index Writer only decodes references. Restore
+        # the physical spelling, without changing an actual &#10; or &#13;.
+        if chars == '\n':
+            i = at - feed_start
+            data = chunk
+            if i < 0:  # an event split across feeds (e.g. trailing CR)
+                data, i = parser.GetInputContext(), 0
+                if not data:
+                    raise ValueError('Missing XML input bytes for main text SHA-1')
+            if data.startswith(b'\r', i):
+                chars = '\r\n' if data.startswith(b'\r\n', i) else '\r'
+        main_digest.update(chars.encode('utf-8'))
+
+    def digest_markup(*_):
+        raise ValueError('Unexpected markup in raw XML main text SHA-1 input')
+
     def opening(tag, attrs):
         nonlocal page_id, revision, start_byte, field_parts, seen_revision, seen_text, materialized
         nonlocal seen_site, seen_db, title, namespace, target, empty_size, model, timestamp
         nonlocal name, ip, seen_contributor, withheld_contributor
-        nonlocal eligible_size, seen_format, declared_size, check_size
+        nonlocal eligible_size, seen_format, declared_size, check_size, main_digest, declared_sha1
         if expected_database is not None:
             if path == root_path and not seen_site and tag != site_path[-1]:
                 raise ValueError('Missing initial raw XML site database')
@@ -307,11 +337,17 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
                             and (len(value) == 1 or value[0] != '0') and int(value) < 1 << 64):
                         declared_size = int(value)
                 empty_size = attrs.get('bytes', '0')
-                parser.CharacterDataHandler = parser.DefaultHandler = first
+                declared_sha1 = attrs.get('sha1') if page_routes else None
+                if declared_sha1:
+                    main_digest = hashlib.sha1()
+                    parser.CharacterDataHandler = digest_chars
+                    parser.DefaultHandler = digest_markup
+                else:
+                    parser.CharacterDataHandler = parser.DefaultHandler = first
 
     def closing(tag):
         nonlocal start_byte, page_id, revision, field_parts, materialized, title, namespace, model, timestamp
-        nonlocal name, ip, eligible_size, check_size
+        nonlocal name, ip, eligible_size, check_size, main_digest
         if expected_database is not None:
             if path == db_path:
                 parser.CharacterDataHandler = None
@@ -321,6 +357,15 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
                 raise ValueError('Missing raw XML database')
         if path == text_path:
             parser.CharacterDataHandler = parser.DefaultHandler = None
+            if main_digest is not None:
+                # A no-inline-bytes placeholder with positive declared size is
+                # unavailable, not an authenticated empty article.
+                if start_byte is not None or not empty_size.strip('0'):
+                    if (not re.fullmatch('[0-9a-z]{1,31}', declared_sha1)
+                            or int(declared_sha1, 36) != int.from_bytes(main_digest.digest(), 'big')):
+                        raise ValueError(f'Stored main text SHA-1 differs in raw XML at page ID {page_id}')
+                    owners.main_text_digests += 1
+                main_digest = None
             if start_byte is not None:
                 if page_id is None or revision is None:
                     raise ValueError('Missing raw XML main text extent owner')
@@ -391,6 +436,7 @@ def export_extents(stream, *, expected_database=None, page_routes=False, size_pa
     try:
         while chunk := stream.read(65536):
             parser.Parse(chunk, False)
+            feed_start += len(chunk)
         parser.Parse(b'', True)
     except expat.ExpatError as error:
         raise ValueError(f'Invalid raw XML export: {error}') from error
