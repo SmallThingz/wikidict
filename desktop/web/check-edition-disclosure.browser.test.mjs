@@ -1444,3 +1444,91 @@ test('Chinese Korean display paints the retained Hanja border without giving the
   }
   assert.deepEqual(await page.evaluate(()=>window.followed),actions);
 });
+
+test('Chinese Minnan Writer table uses its containing width and preserves both references to the same fragment',async t=>{
+  const raw=await readFile(new URL('../../compiler/src/encoder/testdata/zh-cheng207/expanded.wikitext',import.meta.url));
+  const sha=value=>createHash('sha256').update(value).digest('hex');
+  assert.equal(sha(raw),'3906c6f1fda2ffbef248b70866aac3ebea22edc40321470a7655a5b67f90e14f');
+  assert.match(raw.toString(),/border:1px solid #797979;margin-left:1px;text-align:left;min-width:70%/);
+  assert.match(raw.toString(),/padding-left:0\.5em/);
+  const root=fileURLToPath(new URL('../../android/app/src/test/resources/',import.meta.url));
+  const name='zh-cheng-khi-minimum229.wikblb';
+  const {source,index}=await openPublicationIndex(root,name,{size:880,
+    sha256:'8ace2c6c99c42a29e1fd49e78616873a9f107c58bd3782a58c2adea42dcea8e6'});
+  const member={source,...index,id:name,name}, views=collections([member]);
+  const hit=exact(views,{context:name,title:'chèng-khì'});
+  const entry=await readEntry([member],hit,(owner,row)=>owner.source.read(row.offset,row.length));
+  assert.deepEqual([entry.title,entry.language,entry.language_code],['chèng-khì','泉漳話','nan-hbl']);
+  const page=await readerPage(t);
+  await page.evaluate(async entry=>{
+    const {renderEntry}=await import('/renderer.js'),{linkTargetParts}=await import('/validate.js');
+    window.followed=[];
+    document.querySelector('main').replaceChildren(renderEntry(entry,(name,part)=>{
+      const {title,fragment}=linkTargetParts(name,part);
+      window.followed.push([title,fragment??null]);
+    },{collapseOtherSections:false}));
+    await document.fonts.ready;
+  },entry);
+  const cell=page.locator('main td'),table=page.locator('main table');
+  assert.equal(await cell.innerText(),'關於「chèng-khì」的發音和釋義，請見「正氣」。\n（此詞是「正氣」的白話字。）');
+  const measurements=[];
+  for(const width of [900,320,900]){
+    await page.setViewportSize({width,height:700});
+    const m=await table.evaluate(el=>{
+      const containing=el.parentElement.clientWidth, actual=el.getBoundingClientRect().width;
+      const s=getComputedStyle(el), border=[s.borderLeftWidth,s.borderLeftStyle,s.borderLeftColor];
+      // Measure intrinsic sizing without changing wrapping, cell content or
+      // the containing block. Restore the authored minimum before interaction.
+      const minimum=el.style.minWidth;
+      let intrinsic;
+      try{el.style.minWidth='0';intrinsic=el.getBoundingClientRect().width;}
+      finally{el.style.minWidth=minimum;}
+      // Resolve one normal-body em independently of the cell's own font.
+      const unit=document.createElement('span');
+      unit.style.fontSize='var(--wikidict-normal-body-size)';el.parentElement.append(unit);
+      const bodyFont=parseFloat(getComputedStyle(unit).fontSize);unit.remove();
+      return {containing,actual,intrinsic,minimum,border,margin:s.marginLeft,bodyFont,
+        padding:parseFloat(getComputedStyle(el.rows[0].cells[0]).paddingLeft)};
+    });
+    assert.deepEqual([m.minimum,m.border,m.margin],['70%',['1px','solid','rgb(121, 121, 121)'],'1px']);
+    assert.ok(Math.abs(m.actual-Math.max(m.intrinsic,.7*m.containing))<=1,JSON.stringify(m));
+    assert.ok(Math.abs(m.padding-m.bodyFont/2)<.02,JSON.stringify(m));
+    if(measurements.length<2){
+      const png=await table.screenshot();
+      const edge=await page.evaluate(async encoded=>{
+        const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+        const bitmap=await createImageBitmap(new Blob([bytes],{type:'image/png'}));
+        const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=3;
+        const ctx=canvas.getContext('2d');ctx.drawImage(bitmap,0,0);bitmap.close();
+        const pixels=ctx.getImageData(0,0,canvas.width,3).data;
+        let best=0;
+        for(let y=0;y<3;y++){
+          let n=0;
+          for(let x=0;x<canvas.width;x++){
+            const p=(canvas.width*y+x)*4;
+            if(pixels[p]===121 && pixels[p+1]===121 && pixels[p+2]===121) n++;
+          }
+          best=Math.max(best,n);
+        }
+        return best/canvas.width;
+      },png.toString('base64'));
+      assert.ok(edge>.95,'the source solid #797979 border spans the painted table');
+    }
+    measurements.push(m);
+    assert.equal(await cell.getByRole('link').count(),3);
+  }
+  assert.ok(measurements[0].actual>measurements[0].intrinsic+1,'wide layout exercises the percentage floor');
+  assert.ok(measurements[1].actual>measurements[1].containing*.7+1,'narrow layout retains the content minimum');
+  assert.deepEqual(measurements[2],measurements[0]);
+  t.diagnostic(measurements.slice(0,2).map(({containing,actual,intrinsic,padding})=>
+    `container ${containing}px, table ${actual}px (without floor ${intrinsic}px), left padding ${padding}px`).join('; '));
+  await page.locator('.table-scroll').focus();
+  for(const label of ['正氣','正氣','白話字']){
+    await page.keyboard.press('Tab');
+    assert.equal(await page.locator(':focus').innerText(),label);
+    await page.keyboard.press('Enter');
+  }
+  const followed=await page.evaluate(()=>window.followed);
+  assert.deepEqual(followed,[['正氣','漢語'],['正氣','漢語'],['白話字',null]]);
+  for(const [title] of followed) assert.equal(exact(views,{context:name,title}),null);
+});
