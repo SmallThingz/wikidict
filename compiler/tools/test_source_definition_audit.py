@@ -15,6 +15,34 @@ from source_definition_audit import (SourceDefinitions, compiled_emphasis, compi
 class SourceDefinitionTests(unittest.TestCase):
 
 
+    def test_complete_export_size_is_checked_before_crediting_a_stored_definition(self):
+        root_tag = '<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11">'
+        source = '==English==\n# A small tree.\nCafé & tea.'
+        body = source.replace('&','&amp;')
+        count = len(source.encode('utf-8'))
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root/'languages.tsv').write_text('heading\nEnglish\n')
+            dump = root/'wiki-date-pages-meta-current.xml.bz2'
+            for declared, payload, expect in [(count,body,True), (count,body[:-1],False),
+                                              (len(source),body,False), (0,body,False)]:
+                with self.subTest(declared=declared, payload=payload):
+                    xml = (root_tag + '<page><title>Café</title><ns>0</ns><id>17</id><revision><id>42</id>'
+                           '<model>wikitext</model><format>text/x-wiki</format>'
+                           f'<text xml:space="preserve" bytes="{declared}">{payload}</text>'
+                           '</revision></page></mediawiki>')
+                    data = bz2.compress(xml.encode())
+                    dump.write_bytes(data)
+                    member = ['wiki','date',dump.name,len(data),hashlib.sha1(data).hexdigest()]
+                    (root/'complete.json').write_text(json.dumps(dict(edition='wiki',date='date',build_inputs=dict(files=[member]))))
+                    if expect:
+                        with closing(SourceDefinitions('',root,[dump])) as selected:
+                            self.assertEqual(selected.report()['eligible'],1)
+                            self.assertEqual(selected.source_availability,{'0':[1,0]})
+                    else:
+                        with self.assertRaisesRegex(ValueError, "revision size.*Café"), closing(SourceDefinitions('',root,[dump])):
+                            pass
+
     def test_definition_evidence_uses_one_stored_main_wikitext_revision(self):
         body = '<text>==English==\n# A small tree.</text>'
         model = '<model>wikitext</model><format>text/x-wiki</format>'
