@@ -3326,6 +3326,80 @@ class RedirectAuditTests(unittest.TestCase):
 
 
 class ResumeAuditTests(unittest.TestCase):
+    def test_sense_owners_survive_resume_and_distinguish_misplaced_quotations(self):
+        data = Path(__file__).resolve().parents[1]/'src/encoder/testdata/fr-reader13-organization'
+        raw = (data/'desaparecido-es.json').read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), 'dfddb7151b54bd1d27957990f333e677c428ccb144b86550efed05cbe761509e')
+        entry, = json.loads(raw)['entries']
+        # The captured (older) Reader organized three senses. Use the actual
+        # expanded noun section for the ownership oracle, not the checksum.
+        src = (data/'desaparecido.expanded.wikitext').read_text().splitlines()[82:87]
+        self.assertEqual([line.split('<',1)[0].split(' ',1)[0] for line in src], ['#','#*','#','#*','#*:'])
+        self.assertTrue(all(word in line for line,word in zip(src,('disparu#fr-nom','Exemple d’utilisation',
+            'Histoire','Ellas danzan','Elles dansent'))))
+        noun = entry['organization']['lexemes'][1]
+        blocks = entry['sections'][noun['section']]['blocks']
+        senses = noun['definitions']
+        texts = [[''.join(s['text'] for s in blocks[j]['spans']) for j in sense['quotations']] for sense in senses]
+        self.assertEqual([len(q) for q in texts], [1,2])
+        self.assertIn('Exemple d’utilisation',texts[0][0])
+        self.assertIn('Ellas danzan',texts[1][0])
+        self.assertIn('Elles dansent',texts[1][1])
+        owner, title = entry['language'], entry['title']
+        with Fixture() as f:
+            f.language(owner,[entry,f.entry(title+'x','later',language=owner)],{'A':dict(entry,redirect=dict(
+                source_title='A',target_title=title,fragment='',followed=True))})
+            f.page_size = 1
+            offsets = []
+            def query(op,*args):
+                if op == 'search':
+                    offsets.append(int(args[args.index('--offset')+1]))
+                    if offsets == [0,1,2]:
+                        raise RuntimeError('interrupt after organized senses')
+                return f.query(op,*args)
+            for first in (True,False):
+                with ExitStack() as stack:
+                    cp = audit.AuditCheckpoint(stack,f.root/'owner.db',{'test':'sense-owner'})
+                    if first:
+                        with self.assertRaisesRegex(RuntimeError,'interrupt after organized senses'):
+                            audit.scan(f.root,query,checkpoint=cp,checkpoint_guard=lambda:None)
+                    else:
+                        observed = audit.scan(f.root,query,checkpoint=cp,checkpoint_guard=lambda:None)
+            self.assertEqual(offsets,[0,1,2,2])
+            self.assertEqual(observed['sense_owners'],dict(count=3,
+                sha256='abe8938364c88f3bbfd625045378500a202f65e622db54433809d0a176c08c87'))
+            senses[0]['quotations'],senses[1]['quotations'] = senses[1]['quotations'],senses[0]['quotations']
+            changed = audit.scan(f.root,f.query)
+            for identity in ('search_keys_sha256','section_destinations_sha256','direct_definition_runs'):
+                self.assertEqual(changed[identity],observed[identity])
+            self.assertEqual(changed['sense_owners']['count'],3)
+            self.assertNotEqual(changed['sense_owners'],observed['sense_owners'])
+
+    def test_italian_sense_owner_native_reference_and_nested_control(self):
+        raw = (Path(__file__).resolve().parents[2]/'desktop/tests/fixtures/it-cediglia-disclosure/entry.json').read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),'24858c50a946139afa44c87d4d4f34bf4c53b7dc519b9aca6d130e9f01c3ed70')
+        entry = json.loads(raw)
+        with Fixture() as f:
+            f.language('italiano',[entry])
+            proof = audit.scan(f.root,f.query)['sense_owners']
+            self.assertEqual(proof,dict(count=1,sha256='e7cbbc1f3b5c7ab0e2fd85054ceeb9a499bf9862f7c9ea2f62079f6aa54c6f7b'))
+            # Controlled nested representation, not a second real edition.
+            sense, = entry['organization']['lexemes'][0]['definitions']
+            blocks = entry['sections'][1]['blocks']
+            root = sense['block']
+            leaf = blocks[root]
+            blocks[root] = dict(kind='container',description_body=dict(box=dict(blocks=[
+                dict(kind='container',container=dict(blocks=[leaf,leaf]))])))
+            sense['block_path'] = [0,0]
+            sense['examples'],sense['example_paths'] = [root],[[0,1]]
+            nested = audit.scan(f.root,f.query)['sense_owners']
+            self.assertNotEqual(nested,proof)
+            sense['example_paths'] = [[0,0]]
+            self.assertNotEqual(audit.scan(f.root,f.query)['sense_owners'],nested)
+            sense['example_paths'] = [[0,2]]
+            with self.assertRaisesRegex(audit.ScanError,'sense block path'):
+                audit.scan(f.root,f.query)
+
     def test_definition_body_comparison_credits_only_direct_records_across_resume(self):
         raw = (Path(__file__).resolve().parents[2]/'desktop/web/testdata/ruby/native-response01.json').read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(),'50ca74c6a3662bd94d8fd136b7fb1ce6943156c545e4d1ca6948fa50a85d6605')
