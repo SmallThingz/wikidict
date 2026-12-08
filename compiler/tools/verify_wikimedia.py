@@ -29,8 +29,8 @@ import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 
-from template_source_audit import TemplateInputs
-from module_source_audit import match_indexed_module, read_module_inventory, verify_module_extent
+from template_source_audit import TemplateInputs, optional_binding
+from module_source_audit import ModuleRedirects, match_indexed_module, read_module_inventory, verify_module_extent
 from page_index_audit import MAX_LINE_BYTES, check_raw_extent, mark_page_id, page_fields, split_index_row, stream_declaration
 from raw_export_extents import EXPORT, ExtentOwners, decode_extent
 
@@ -79,7 +79,7 @@ def _stamp(st):
     return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
-def _changed_inputs(paths, before, templates):
+def _changed_inputs(paths, before, templates, redirects):
     changed = []
     for name, path in paths.items():
         try:
@@ -90,6 +90,12 @@ def _changed_inputs(paths, before, templates):
         changed.append(name)
     if templates.changed():
         changed.append('template source')
+    try:
+        routes_changed = optional_binding(redirects.path) != redirects.binding
+    except (OSError, ValueError):
+        routes_changed = True
+    if routes_changed:
+        changed.append('module redirects')
     return changed
 
 
@@ -103,7 +109,7 @@ def row(fields, ordinal, index_offset, title, offset, length, page_id, revision,
     return page
 
 
-def select_pages(index, count, seed, titles, *, digest=None, pending_modules=None, dump_size=None, module_stream=None, extent_owners=None, templates=None):
+def select_pages(index, count, seed, titles, *, digest=None, pending_modules=None, dump_size=None, module_stream=None, extent_owners=None, templates=None, module_redirects=None):
     """Uniform reservoir over nonredirect main-namespace wikitext with source."""
     rng = random.Random(seed)
     selected, targets, revisions = [], {}, {}
@@ -136,6 +142,8 @@ def select_pages(index, count, seed, titles, *, digest=None, pending_modules=Non
                                   proved_size=int(fields[13]) if len(fields) == 14 else None)
                 extent_owners.add_route(page_id, namespace, fields[2], fields[3])
                 extent_owners.add_context(page_id, revision, fields[8], fields[6], fields[7])
+            if module_redirects is not None and namespace == 828 and fields[3]:
+                module_redirects.add(fields[2], fields[3])
             decoded_title = fields[2].decode()  # page-index titles are literal UTF-8, not escaped TSV
             if pending_modules is not None and namespace == 828 and fields[8] == b'Scribunto' and fields[10] == b'1':
                 proof = match_indexed_module(pending_modules, page_id, revision, decoded_title)
@@ -584,13 +592,17 @@ def run(args):
     modules, manifest_digest = read_module_inventory(paths['manifest'])
     module_count = len(modules)
     proved_modules = sum(proof is not None for _, _, proof in modules.values())
+    redirects_path = args.root / 'module-redirects.tsv'
+    redirects = ModuleRedirects(redirects_path, optional_binding(redirects_path))
     template_inputs = TemplateInputs(args.root)
     with args.dump.open('rb') as module_stream, template_inputs.open() as templates:
         if _stamp(os.fstat(module_stream.fileno())) != before['dump']:
             raise ValueError('Input changed before module comparison: dump')
         random_pages, targets, revisions, population = select_pages(
             paths['index'], args.samples, args.seed, titles, digest=digest, pending_modules=modules,
-            dump_size=before['dump'][2], module_stream=module_stream, extent_owners=extent_owners, templates=templates)
+            dump_size=before['dump'][2], module_stream=module_stream, extent_owners=extent_owners, templates=templates,
+            module_redirects=redirects)
+        redirect_receipt = redirects.finish()
         template_receipt = templates.finish(before['index'][2], digest.digest()) if templates is not None else None
         if extent_owners is not None:
             module_stream.seek(0)
@@ -624,7 +636,7 @@ def run(args):
                               source=source_at(args.dump, page, expected_stamp=before['dump']), independent=False, expected_error=False))
     language = args.uselang if args.corpus_only else args.uselang or 'en'
     now = int(time.time())
-    provenance = dict(methodology_version=9,
+    provenance = dict(methodology_version=10, selected_module_redirects=redirect_receipt,
                       **({'selected_template_source':template_receipt} if template_receipt is not None else {}),
                       **({'raw_xml_extent_owners':extent_receipt} if current_export else {}), index_page_ids_checked="unique and nonzero across all namespaces",
                       index_extents_checked='all raw rows against dump size', dump_database=database, started_at=utc(), endpoint=args.endpoint, seed=args.seed, population=population,
@@ -643,7 +655,7 @@ def run(args):
                               'Live templates, modules, site configuration, extension versions and external data are not pinned.',
                               'Rendered comparison uses Wikimedia, not the shipped blob reader.',
                               'Current dependency revisions are checked after expansion; edits during the run remain possible.'])
-    changed = _changed_inputs(paths, before, template_inputs)
+    changed = _changed_inputs(paths, before, template_inputs, redirects)
     if changed:
         raise ValueError('Inputs changed before comparison: ' + ', '.join(changed))
     api = API(args.endpoint, args.cache or args.report / 'api-cache', args.interval, args.api_timeout, args.user_agent, language)
@@ -683,7 +695,7 @@ def run(args):
     counts = collections.Counter(r['status'] for r in results)
     passed = sum(counts[k] for k in ('exact_match', 'render_equivalent'))
     complete = cases and passed == len(cases) and not provenance['missing_targets'] and not ineligible and not dependency_error
-    changed = _changed_inputs(paths, before, template_inputs)
+    changed = _changed_inputs(paths, before, template_inputs, redirects)
     state = 'passed_sample' if complete and not changed else 'not_verified'
     summary = dict(**provenance, finished_at=utc(), state=state, counts=counts, changed_inputs=changed, dependency_error=dependency_error, results=results)
     write_json(args.report / 'report.json', summary)
