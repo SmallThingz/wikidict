@@ -167,25 +167,26 @@ export async function exactWithFragment(views, args, read) {
   if (!second) return first;
 
   // Several language records can share a title in one dated publication.
-  // Preserve the current record when it owns the destination or none can
-  // establish a section match.
+  // Local ownership wins. Among siblings preserve the section-heading
+  // preference, then use the first stored body or inline destination.
   const normalized = args.fragment.replaceAll(' ', '_');
   const matchesId = id => id === args.fragment || id === normalized;
   const ownsHeading = value =>
     [value.anchor, value.anchor_fallback, value.heading_content_destination].some(matchesId);
   function ownsDestination(value) {
     if (!value || typeof value !== 'object') return false;
-    if (ownsHeading(value) || value.inline_destinations?.some(destination => matchesId(destination.id))) return true;
+    if (ownsHeading(value) || value.inline_destinations?.some(destination => destination.id === args.fragment)) return true;
     return Object.values(value).some(ownsDestination);
   }
-  async function ownsSection(hit) {
-    return (await read(hit)).sections.some(ownsHeading);
+  const ownsEntry = entry => ownsDestination(entry.sections) || ownsDestination(entry.references);
+  if (ownsEntry(await read(first))) return first;
+  let bodyOwner;
+  for (let hit = second; hit; hit = matches.next().value) {
+    const entry = await read(hit);
+    if (entry.sections.some(ownsHeading)) return hit;
+    if (!bodyOwner && ownsEntry(entry)) bodyOwner = hit;
   }
-  const preferred = await read(first);
-  if (ownsDestination(preferred.sections) || ownsDestination(preferred.references)) return first;
-  if (await ownsSection(second)) return second;
-  for (const hit of matches) if (await ownsSection(hit)) return hit;
-  return first;
+  return bodyOwner ?? first;
 }
 // Preserve local and fragment navigation. Without either signal a title can
 // belong to several ordinary language members of this dated edition.

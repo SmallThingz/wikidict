@@ -2159,3 +2159,42 @@ test('Chinese Minnan Writer table uses its containing width and preserves both r
   assert.deepEqual(followed,[['正氣','漢語'],['正氣','漢語'],['白話字',null]]);
   for(const [title] of followed) assert.equal(exact(views,{context:name,title}),null);
 });
+
+test('a sibling-owned Serbian definition opens its authored body and receives browser focus', async t => {
+  const {americaFixture,indexMember,oracle} = await import('./source-anchor-fixtures.mjs');
+  const file = await americaFixture('candidate');
+  const owner = {...await indexMember(file.bytes), id:'en', name:file.filename};
+  const fragment = 'Енглески:_Q30', source = oracle.owners[fragment];
+  assert.deepEqual([owner.metadata.language_code,owner.rows[0].title,source.kind],['en','America','definition']);
+  // The competing same-title index is controlled. Only the target is
+  // an original compiled record; no second Serbian edition is fabricated.
+  const language = 'Controlled origin';
+  const origin = {id:'origin',metadata:{kind:'language',language},rows:[{title:'America'}],
+    name:'srwiktionary-20261001-'+createHash('sha256').update(language).digest('hex')+'.wikblb'};
+  const members = [origin,owner], views = collections(members);
+  const read = hit => hit.dictionary === origin.id ? {sections:[]} :
+    readEntry(members,hit,(member,row) => {
+      assert.equal(member,owner);
+      return file.bytes.subarray(row.offset,row.offset+row.length);
+    });
+  const hit = await readingLink(views,{context:origin.id,title:'America',fragment},read);
+  assert.deepEqual([hit.dictionary,hit.context,hit.source_edition],[owner.id,owner.id,'srwiktionary']);
+  const page = await readerPage(t);
+  const result = await page.evaluate(async ({entry,fragment}) => {
+    const {renderEntry,revealFragment} = await import('/renderer.js');
+    const main = document.querySelector('main');
+    main.replaceChildren(renderEntry(entry,target => { window.outgoing = target; }));
+    const sense = document.getElementById(fragment), fold = sense.closest('details');
+    fold.open = false;
+    const revealed = revealFragment(main,fragment);
+    const bounds = sense.getBoundingClientRect();
+    return {revealed,opened:fold.open,focused:sense===document.activeElement,
+      visible:bounds.width>0 && bounds.height>0 && bounds.bottom>0 && bounds.top<innerHeight,
+      text:sense.querySelector(':scope > .definition > .body').innerText.trim()};
+  },{entry:await read(hit),fragment});
+  assert.deepEqual(result,{revealed:true,opened:true,focused:true,visible:true,text:source.visible});
+  const link = page.locator('[id="'+fragment+'"] > .definition').getByRole('link',{name:source.outgoing,exact:true});
+  await link.focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate(() => window.outgoing),source.outgoing);
+});
