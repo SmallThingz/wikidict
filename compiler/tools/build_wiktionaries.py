@@ -732,6 +732,7 @@ from compress_blobs import SHARD_BATCH_BYTES, SHARD_BATCH_FILES, compress, compr
 from build_disk_limits import BUILD_DISK_RESERVE_BYTES, XZ_LIST_BATCH, require_merge_disk_space, compressed_blob_sizes
 from build_artifact_root import configure_artifact_root, artifact_path, remove_artifact_tree, unlink_artifact, execution_paths, refuse_execution_destinations, PRODUCER_SOURCE_FILES, PRODUCER_SOURCE_DIRECTORIES, producer_source_inputs, producer_source_path, producer_relative_path, source_inventory_key
 from download_wiktionaries import digest, language_registry_snapshot, validate_item, write_language_registry, select_manifest_files, derived_registry_paths, load_input_manifest
+from edition_publication import language_headings
 import reviewed_nonlexical as nonlexical
 
 PROJECT = _PYTHON_TOOLING.source_root if _PYTHON_TOOLING is not None else _script_source_root()
@@ -10723,7 +10724,7 @@ def require_current_staging_version(path, version, metadata=None):
         if any(metadata.get(key)!=value for key,value in expected.items()):
             raise ValueError(f'Inconsistent publication dump transport at {path}')
 
-def publication_inventory(root, *, allow_raw=False, allow_fallback_pair=False):
+def publication_inventory(root, *, allow_raw=False, allow_fallback_pair=False, hash_member=None):
     """Pin verified data bytes so resume cannot bless missing or changed output."""
     required={'languages.tsv','page-coverage.json','namespace-coverage.json'}
     fallback_names={FALLBACK_REPORT_NAME,FALLBACK_GZIP_NAME}
@@ -10750,7 +10751,7 @@ def publication_inventory(root, *, allow_raw=False, allow_fallback_pair=False):
                                   not (allow_raw and name.endswith('.wikblb'))):
             raise ValueError('Unexpected publication artifact: '+name)
         before=index_identity(path.stat())
-        digest=sha256_file(path)
+        digest=hash_member(name, path) if hash_member is not None else sha256_file(path)
         if index_identity(path.stat())!=before:raise ValueError('Publication artifact changed while reading: '+name)
         inventory[name]={'size':before['size'],'sha256':digest}
     if NATIVE_ROLE_DETAILS_NAME in inventory:
@@ -10785,25 +10786,47 @@ def seal_verified_publication_inventory(staging, *, fresh_compressed=False):
         kinds={name+'.wikblb':kind for kind,name in enumerate(
             ('thesaurus','citations','reconstruction','rhymes','sign-gloss','supplemental','aliases'),2)}
         with (staging/'languages.tsv').open('rb') as source:manifest=source.read(16*1024*1024+1)
-        lines=manifest.splitlines()
-        if len(manifest)>16*1024*1024 or not lines or lines[0]!=b'heading' or any(not line for line in lines[1:]) or len(set(lines[1:]))!=len(lines[1:]):
+        if len(manifest)>16*1024*1024 or hashlib.sha256(manifest).hexdigest()!=files['languages.tsv']['sha256']:
             raise ValueError('Invalid fresh compressed language manifest')
-        expected={'languages/'+hashlib.sha256(heading).hexdigest()+'.wikblb':1 for heading in lines[1:]}
+        try:
+            headings = language_headings(manifest)
+        except ValueError as error:
+            raise ValueError('Invalid fresh compressed language manifest') from error
+        expected={'languages/'+hashlib.sha256(heading.encode()).hexdigest()+'.wikblb':1 for heading in headings}
         expected.update({name:kind for name,kind in kinds.items() if name+'.xz' in files})
         blobs={name for name in files if name.endswith(('.wikblb','.wikblb.xz'))}
         if blobs!={name+'.xz' for name in expected}:
             raise ValueError('Unexpected or missing fresh compressed payload')
         logical={name:record for name,record in files.items() if name not in blobs}
+        compressed = {}
+
+        def stamp(path):
+            info = path.stat()
+            return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
         for batch in itertools.batched(expected.items(), XZ_LIST_BATCH):
             members = [(artifact_path(staging/(name+'.xz')), kind) for name, kind in batch]
-            before = [index_identity(path.stat()) for path, _ in members]
+            before = [stamp(path) for path, _ in members]
             sizes = compressed_blob_sizes(members)
-            for (name, _), (target, _), stamp, size in zip(batch, members, before, sizes, strict=True):
-                decoded = verified_xz_record(target, size)
-                if decoded['size'] != size or index_identity(target.stat()) != stamp:
-                    raise ValueError('Fresh compressed payload changed while reading: '+name)
+            for (name, _), (target, _), identity, size in zip(batch, members, before, sizes, strict=True):
+                physical = hashlib.sha256()
+                decoded = verified_xz_record(target, size, compressed_digest=physical)
+                if decoded['size'] != size or stamp(target) != identity:
+                    raise ValueError('Fresh compressed payload changed while reading: ' + name)
                 logical[name] = decoded
-        if publication_inventory(staging,allow_raw=True)!=files:
+                compressed[name + '.xz'] = (identity, physical.hexdigest())
+
+        def final_digest(name, path):
+            if name not in compressed:
+                return sha256_file(path)
+            identity, digest = compressed[name]
+            if stamp(path) != identity:
+                raise ValueError('Fresh compressed payload changed after decoding: ' + name)
+            return digest
+
+        # Re-enumerate after decoding to catch new members and changed reports.
+        # The decoder already hashed the physical bytes of each unchanged XZ.
+        if publication_inventory(staging,allow_raw=True,hash_member=final_digest)!=files:
             raise ValueError('Fresh compressed publication changed while sealing')
         files=logical
     raw=json.dumps({'version':1,'files':files},sort_keys=True).encode()+b'\n'
