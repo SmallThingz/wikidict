@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
-import {verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
+import {verifiedPublicationBlob, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, editionCoverage} from './check-edition-publication.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const edition = 'testwiktionary';
@@ -385,4 +385,57 @@ test('built Web selection rejects a distinct dictionary omitted from Reader dire
     await rm(member);
   }
   assert.deepEqual(await verify(), []);
+});
+
+test('the file-backed Blob admitted by the layout audit supplies the original indexed record', async () => {
+  const {openSource} = await import('./xz.js');
+  const {buildIndex} = await import('./blob.js');
+  const root = fileURLToPath(new URL('testdata/de-tiff/', import.meta.url));
+  // Bounds and digests from the two original German-edition Writer outputs.
+  const rows = [
+    ['p3289.wikblb', 25824, 'ca4bdbbdbac2c17d96610f0a34b7d75206b38a75306364f34898a8c687b734e0', 'kakophonisch', 36, 25788],
+    ['p519864.wikblb', 8982, '217f02b706024d06687f47cad03824ddfc474ea2a7f65688a4aac6a11fc013ec', 'vit som ett lakan', 43, 8939]
+  ];
+  for (const [name, size, sha256, title, offset, length] of rows) {
+    await assert.rejects(verifiedPublicationBlob(root, name, {size, sha256:'0'.repeat(64)}), /member digest differs/);
+    const blob = await verifiedPublicationBlob(root, name, {size, sha256});
+    const source = await openSource(blob);
+    const index = await buildIndex(source);
+    assert.deepEqual(index.rows.map(row => [row.title, row.offset, row.length]), [[title, offset, length]]);
+    assert.deepEqual(await source.read(offset, 4), new TextEncoder().encode('DPRM'));
+  }
+});
+
+test('layout resume refuses linked publication files before opening its journal', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'edition-physical-'));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  const root = path.join(dir, 'edition'), out = path.join(dir, 'audit');
+  await mkdir(root);
+  await mkdir(out);
+  const name = 'aliases.wikblb', expected = {size:3, sha256:sha('one')};
+  const bytes = JSON.stringify({...manifest, publication_files:{[name]:expected}});
+  const complete = path.join(root, 'complete.json'), member = path.join(root, name);
+  await writeFile(path.join(root, 'selected-manifest'), bytes);
+  await writeFile(path.join(root, 'selected-bytes'), 'one');
+  const list = path.join(dir, 'editions.tsv');
+  await writeFile(list, 'edition\tstatus\toutput_directory\tcomplete_sha256\n' +
+    [edition, 'built', root, sha(bytes)].join('\t') + '\n');
+  await writeFile(path.join(dir, 'local-edition-reader-checks.tsv'), 'edition\tselected_complete_sha256\trecords\n');
+  const journal = path.join(out, 'editions.jsonl');
+  await writeFile(journal, 'retained\n');
+  const script = fileURLToPath(new URL('./check-edition-layout.mjs', import.meta.url));
+  const resume = () => promisify(execFile)(process.execPath, [script, list, out, edition, '--resume']);
+  await symlink('selected-manifest', complete);
+  await assert.rejects(resume, error => error.code === 1 && /ELOOP.*complete\.json/.test(error.stderr));
+  await rm(complete);
+  await writeFile(complete, bytes);
+  await symlink('selected-bytes', member);
+  await assert.rejects(resume, error => error.code === 1 && /Expected regular publication file: aliases\.wikblb/.test(error.stderr));
+  await assert.rejects(verifiedPublicationBlob(root, name, expected), /Expected regular publication file/);
+  await assert.rejects(verifyCreditedMembers(root, [[name, expected]], new Set([name]), 1, null), {code:'ELOOP'});
+  await rm(member);
+  await writeFile(member, 'one');
+  await assert.rejects(resume, error => error.code === 1 && /ENOENT.*checkpoint\.json/.test(error.stderr));
+  assert.deepEqual(await readdir(out), ['editions.jsonl']);
+  assert.equal(await readFile(journal, 'utf8'), 'retained\n');
 });

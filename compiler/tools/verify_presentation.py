@@ -740,7 +740,7 @@ class DisposableIndexes:
         return removed
 
 
-def dictionary_snapshot(root):
+def dictionary_snapshot(root, *, publication=False):
     root = str(Path(root).absolute())
     rows, seen = [], set()
     ancestor_identities = {}
@@ -762,6 +762,8 @@ def dictionary_snapshot(root):
         require(depth <= 16, 'dictionary directory depth exceeded')
         lexical = state(path, False)
         is_link = stat.S_ISLNK(lexical[2])
+        if publication and depth:
+            require(not is_link, 'Linked publication path: ' + path)
         target = state(path, True) if is_link else lexical
         if resolved_parent is None or is_link:
             resolved = str(Path(path).resolve(strict=True))
@@ -1250,12 +1252,13 @@ def run_audit(args, report_files):
         verify_publication = bool(args.checkpoint or args.publication_sha256)
         if verify_publication:
             require('.incomplete' not in os.listdir(args.root), 'Unfinished publication')
+            require(not (args.root / 'languages').is_symlink(), 'Linked publication path: languages')
         if args.discard_new_indexes:
             disposable = DisposableIndexes(args.root, report_files)
         guarded = args.batch_size > 1 or args.definition_dump or verify_publication or qt_test or disposable is not None
         if guarded:
             prepare_index_directories(args.root)
-            before = dictionary_snapshot(args.root)
+            before = dictionary_snapshot(args.root, publication=verify_publication)
             if verify_publication:
                 manifest_bytes = (args.root / 'complete.json').read_bytes()
                 manifest_digest = hashlib.sha256(manifest_bytes).hexdigest()
@@ -1267,7 +1270,7 @@ def run_audit(args, report_files):
                     args.root, publication, require_count=bool(args.publication_sha256))
             binary_before = dictionary_snapshot(args.binary)
             def unchanged():
-                require(dictionary_snapshot(args.root) == before, 'dictionary source changed during audit')
+                require(dictionary_snapshot(args.root, publication=verify_publication) == before, 'dictionary source changed during audit')
                 require(dictionary_snapshot(args.binary) == binary_before, 'CLI binary changed during audit')
             if args.checkpoint:
                 import audit_checkpoint

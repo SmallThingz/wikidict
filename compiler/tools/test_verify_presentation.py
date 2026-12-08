@@ -839,6 +839,34 @@ class PresentationDiagnosticTests(unittest.TestCase):
                     self.assertNotIn('records', result)
                     self.assertNotIn('publication_manifest_sha256', result)
 
+    def test_bound_scan_refuses_a_linked_edition_input_before_opening_the_reader(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'edition'
+            root.mkdir()
+            manifest = root / 'complete.json'
+            manifest.write_text(json.dumps(dict(status='empty', blobs=0, publication_files={})))
+            selected = audit.file_sha256(manifest)
+            output = Path(tmp) / 'report.json'
+            args = ['audit', '--root', str(root), '--binary', str(Path(tmp) / 'no-reader-supplied'),
+                    '--publication-sha256', selected, '--report', str(output)]
+            for name in ('languages', 'complete.json'):
+                with self.subTest(name=name):
+                    entry = root / name
+                    if name == 'languages':
+                        (root / 'unused-directory').mkdir()
+                        entry.symlink_to('unused-directory', target_is_directory=True)
+                    else:
+                        manifest.rename(root / 'saved-manifest')
+                        entry.symlink_to('saved-manifest')
+                    with mock.patch('sys.argv', args):
+                        self.assertNotEqual(audit.main(), 0)
+                    result = json.loads(output.read_bytes())
+                    self.assertIn('Linked publication path', result['error'])
+                    self.assertFalse(result['scan_complete'])
+                    self.assertNotIn('records', result)
+                    self.assertFalse((root / 'unused-directory' / '.dict-cache').exists())
+                    entry.unlink()
+
     def test_empty_manifest_with_a_language_heading_has_no_reader_count(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'edition'

@@ -13,17 +13,23 @@ def _alternate(name):
 
 
 def _check_reader_directory(directory, prefix, files, empty):
-    names = os.listdir(directory)
-    for name in names:
-        member = prefix + name
-        alternate = _alternate(member)
-        if alternate is None or member in files:
-            continue
-        if alternate in files:
-            raise ValueError(f'Unlisted dictionary representation: {member}')
-        if empty:
-            raise ValueError(f'Empty publication contains a dictionary member: {directory / name}')
-        raise ValueError(f'Unlisted dictionary member: {member}')
+    names = set()
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            names.add(entry.name)
+            member = prefix + entry.name
+            if member in files or member == 'complete.json':
+                if not entry.is_file(follow_symlinks=False):
+                    raise ValueError(f'Expected regular publication file: {member}')
+                continue
+            alternate = _alternate(member)
+            if alternate is None:
+                continue
+            if alternate in files:
+                raise ValueError(f'Unlisted dictionary representation: {member}')
+            if empty:
+                raise ValueError(f'Empty publication contains a dictionary member: {directory / entry.name}')
+            raise ValueError(f'Unlisted dictionary member: {member}')
     return names
 
 
@@ -51,9 +57,15 @@ def validate_publication_inventory(root, manifest, *, require_count=True):
     if not isinstance(files, dict) or '.incomplete' in files:
         raise ValueError('Invalid publication inventory')
     blobs = 0
+    physical_root = root.resolve(strict=True)
     for name in files:
         if not isinstance(name, str) or '\x00' in name or any(part in ('', '.', '..') for part in name.split('/')):
             raise ValueError(f'Invalid publication member path: {name!r}')
+        nested = name.rpartition('/')[0] not in ('', 'languages')
+        if nested:
+            path = physical_root / name
+            if path.resolve() != path:
+                raise ValueError(f'Linked publication path: {name}')
         alternate = _alternate(name)
         if alternate is None:
             continue
@@ -62,7 +74,7 @@ def validate_publication_inventory(root, manifest, *, require_count=True):
             raise ValueError(f'Publication declares both dictionary representations: {name} and {alternate}')
         # The two Reader directories are checked together below. Older manifests
         # can also declare members in other directories.
-        if name.rpartition('/')[0] in ('', 'languages'):
+        if not nested:
             continue
         try:
             (root / alternate).lstat()
