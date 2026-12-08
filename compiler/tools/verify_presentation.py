@@ -294,6 +294,26 @@ def language_catalog(query, page_size):
     return dict(languages=[row['heading'] for row in rows], accounting=rows)
 
 
+def alias_count_mismatches(rows, views):
+    expected = {}
+    for row in rows:
+        kind = row['kind']
+        expected[kind] = expected.get(kind, 0) + row['alias_pages']
+    mismatches = []
+    seen = set()
+    for view in views:
+        kind = view['kind'].replace('-', '_')
+        seen.add(kind)
+        count = expected.get(kind, 0)
+        observed = view.get('alias_matches', 0)
+        if count != observed:
+            mismatches.append(dict(kind=kind, language=view['language'], expected=count, observed=observed))
+    for kind, count in expected.items():
+        if count and kind not in seen:
+            mismatches.append(dict(kind=kind, language=None, expected=count, observed=None))
+    return mismatches
+
+
 def emitted_views(root, catalog, query, rows):
     """Native catalog accounting owns language names; fixed filenames own kinds."""
     headings, accounting = catalog['languages'], catalog['accounting']
@@ -484,6 +504,9 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                             source_lookup_key(view['kind'], redirect.get('source_title')) == title,
                             'alias source/query mismatch')
                     result['alias_views'] += 1
+                    # Each source kind has its own alias directory. Every
+                    # language heading sees the same main-namespace aliases.
+                    summary['alias_matches'] = summary.get('alias_matches', 0) + 1
                 else:
                     require(actual_title == title and actual_kind == view['kind'].replace('-', '_'),
                             'unjoined export destination')
@@ -640,6 +663,10 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
         result['main_title_count_mismatch'] = distinct != expected
         if result['main_title_count_mismatch']:
             result['status'] = 'failed'
+        if rows and 'alias_pages' in rows[0]:
+            result['alias_count_mismatches'] = alias_count_mismatches(rows, result['views'])
+            if result['alias_count_mismatches']:
+                result['status'] = 'failed'
     return result
 
 
@@ -1468,7 +1495,7 @@ def run_audit(args, report_files):
             cleanup_failed = True
     if args.summary_json:
         summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'error', 'records', 'empty_language_records',
-                                          'main_title_counts', 'main_title_count_mismatch', 'publication_manifest_sha256',
+                                          'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches', 'publication_manifest_sha256',
                                           'source_inventory_sha256', 'namespace_coverage_totals') if k in result}
         if 'issues' in result:
             summary['review_fields'] = len(result['issues'])
@@ -1485,6 +1512,8 @@ def run_audit(args, report_files):
             basis = ' basis=' + counts['basis'] if 'basis' in counts else ''
             print(f"MAIN_TITLE_COUNTS expected={counts['expected_distinct']} observed={counts['observed_distinct']} "
                   f"main_title_count_mismatch={str(result['main_title_count_mismatch']).lower()}{basis}")
+        for mismatch in result.get('alias_count_mismatches', []):
+            print('ALIAS_COUNT_MISMATCH ' + json.dumps(mismatch, ensure_ascii=False))
         if 'source_definitions' in result:
             score = result['source_definitions']
             print(f"SOURCE_DEFINITIONS matched={score['matched']} eligible={score['eligible']} "

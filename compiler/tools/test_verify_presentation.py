@@ -313,6 +313,42 @@ class PresentationDiagnosticTests(unittest.TestCase):
                     self.assertEqual(result['status'], 'failed' if omit else 'passed')
                     self.assertFalse(result['semantic_acceptance'])
 
+    def test_alias_coverage_counts_source_matches_in_each_reader_view(self):
+        # Both language views expose the main alias directory. A missing alias in
+        # one cannot be compensated by an extra match in the other or by language bodies.
+        for observed in [(1,1), (1,0), (0,2)]:
+            with self.subTest(observed=observed), Fixture() as f:
+                rows = [dict(id=0,kind='language',expanded_pages=1,fallback_pages=1,alias_pages=1),
+                        dict(id=100,kind='supplemental',expanded_pages=2,fallback_pages=0,alias_pages=1)]
+                (f.root / 'namespace-coverage.json').write_text(json.dumps(dict(version=1,namespaces=rows)))
+                (f.root / 'aliases.wikblb').touch()
+                for owner,count in zip(('L1','L2'),observed):
+                    target = f.entry('abandon','word',language=owner)
+                    aliases = {title:dict(target,redirect=dict(source_title=title,target_title='abandon',followed=True))
+                               for title in ('Abandon','ABANDON')[:count]}
+                    f.language(owner,[target],aliases)
+                dest = f.entry('Appendix:Word','word',kind='supplemental')
+                redirect = f.entry('Appendix:Old','word',kind='alias')
+                redirect['redirect'] = dict(source_title='Appendix:Old',target_title='missing',followed=False)
+                f.feature('supplemental',[dest,redirect])
+                result = audit.scan(f.root,f.query)
+                self.assertFalse(result['main_title_count_mismatch'])
+                self.assertEqual(result['status'],'passed' if observed == (1,1) else 'failed')
+                self.assertEqual(result['alias_count_mismatches'], [
+                    dict(kind='language',language=owner,expected=1,observed=count)
+                    for owner,count in zip(('L1','L2'),observed) if count != 1])
+
+    def test_missing_alias_only_language_view_cannot_pass_as_an_empty_edition(self):
+        with Fixture() as f:
+            row = dict(id=0,kind='language',expanded_pages=1,fallback_pages=0,alias_pages=1)
+            (f.root / 'namespace-coverage.json').write_text(json.dumps(dict(version=1,namespaces=[row])))
+            result = audit.scan(f.root,f.query)
+            self.assertEqual(result['view_count'],0)
+            self.assertFalse(result['main_title_count_mismatch'])
+            self.assertEqual(result['status'],'failed')
+            self.assertEqual(result['alias_count_mismatches'], [
+                dict(kind='language',language=None,expected=1,observed=None)])
+
     def test_distinct_main_titles_use_binary_unicode_identity(self):
         for checkpointed in (False, True):
             with self.subTest(checkpointed=checkpointed), Fixture() as f, ExitStack() as resources:
@@ -1575,6 +1611,7 @@ class ResumeAuditTests(unittest.TestCase):
             body = dict(f.entry('old', '__NOTOC__', kind='alias'), redirect=edge)
             for owner in ('Dutch', 'French'):
                 f.language(owner, [], aliases={'old': body})
+            f.alias_inventory([dict(id=0, kind='language', alias_pages=1)])
             baseline = root / 'legacy.json.gz'
             audit.write_report(baseline, audit.scan(f.root, f.query))
 
@@ -1600,6 +1637,8 @@ class ResumeAuditTests(unittest.TestCase):
                     result = audit.scan(f.root, f.query, exports, audit_references=True, audit_alias_references=True,
                         checkpoint=checkpoint, checkpoint_guard=lambda: None,
                         row_factory=lambda: checkpoint.rows(next(kinds)))
+                    self.assertEqual([view['alias_matches'] for view in result['views']], [1, 1])
+                    self.assertEqual(result['alias_count_mismatches'], [])
                     audit.write_report(root/'resumed.json.gz', result)
 
             with self.assertRaises(SystemExit):
