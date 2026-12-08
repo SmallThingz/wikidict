@@ -206,9 +206,9 @@ async function verifyDescription(page,bytes,metadata){
       const bodyOrder=targets.map(([name,node])=>[name,leaves.indexOf(node)]).filter(([,index])=>index>=0).sort((a,b)=>a[1]-b[1]).map(([name])=>name);
       const [shell,parent,label]=[frame,summary,leaf('babua')].map(el=>el.getBoundingClientRect());
       const sourceHeading={left:shell.left,right:shell.right,containerLeft:parent.left,containerRight:parent.right,labelLeft:label.left};
-      const targetsRoot=section.closest('article,main'),anchor=section.id,alias=summary.querySelector('.compiled-fragment-alias');
-      const fragments=anchor==='babua_[bug]'&&alias?.id==='babua_.5Bbug.5D'&&
-        [anchor,alias.id].every(id=>{section.open=false;return Renderer.revealFragment(targetsRoot,id)&&section.open&&document.activeElement.id===id;});
+      const targetsRoot=section.closest('article,main'),anchor=section.id,alias=summary.id;
+      const fragments=anchor==='babua_[bug]'&&alias==='babua_.5Bbug.5D'&&
+        [anchor,alias].every(id=>{section.open=false;return Renderer.revealFragment(targetsRoot,id)&&section.open&&document.activeElement.id===id;});
 
       const bodies=[...document.querySelectorAll('.compiled-description-body')];
       const description=bodies.map(body=>{

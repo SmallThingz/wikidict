@@ -621,7 +621,7 @@ export function revealFragment(root, fragment) {
     if(el.tagName==='DETAILS')el.open=true;
     if(el.tagName==='TR'&&(el.hidden||el.parentElement?.hidden))revealTableRow.get(el)?.();
   }
-  if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
+  if (!target.hasAttribute('tabindex') && !target.matches('details > summary:first-of-type')) target.tabIndex = -1;
   const clipped=target.closest('.compiled-clipped-body');
   // A sense owns the list item, but its examples and quotations can extend beyond the viewport.
   const lead=target.tagName==='LI'?target.querySelector(':scope > .definition')??target:target;
@@ -663,9 +663,14 @@ function destination(el, value, legacy = '') {
   const primary = value.anchor || legacy, fallback = value.anchor_fallback;
   if (primary) el.id = primary;
   if (fallback && fallback !== primary) {
-    const alias = node('span',null,'compiled-fragment-alias'); alias.id = fallback;
-    // Keep a details summary first while locating its alias at the heading.
-    (el.tagName === 'DETAILS' ? el.firstElementChild : el).prepend(alias);
+    // Both authored spellings should reach the same visible disclosure.
+    // The summary is already a named keyboard control; do not focus a
+    // zero-sized empty marker in front of it or replace its tab stop.
+    if (el.tagName === 'DETAILS') el.firstElementChild.id = fallback;
+    else {
+      const alias = node('span',null,'compiled-fragment-alias'); alias.id = fallback;
+      el.prepend(alias);
+    }
   }
 }
 function legacyDestinations(entry) {

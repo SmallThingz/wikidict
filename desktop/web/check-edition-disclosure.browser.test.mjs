@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {gunzipSync,inflateSync,zstdDecompressSync} from 'node:zlib';
 import {chromium} from 'playwright';
 import {openPublicationIndex} from './check-edition-publication.mjs';
-import {collections, exact, readEntry, search} from './library.js';
+import {collections, exact, readingLink, readEntry, search} from './library.js';
 import {decode,decodeAlias} from './blob.js';
 import {inspectBatch} from './check-edition-batch.js';
 
@@ -149,16 +149,7 @@ test('Greek Wiktionary keeps its recording credit reachable and paints the obser
   assert.deepEqual(attempts, [destination]);
 });
 
-test('Greek edition lookup keeps all three Wiktionary language sections with their original senses', async t => {
-  const page = await readerPage(t);
-  const reference = await greekReference(page);
-  const topics = await reference.locator('.mw-parser-output section:has(> .mw-heading > h2)').evaluateAll(owners =>
-    owners.map(section => ({
-      headings:[...section.querySelectorAll('h2,h3,h4')].map(node => node.textContent.trim()),
-      senses:[...section.querySelectorAll('li')].map(node => node.innerText.trim()),
-      definitions:[...section.querySelectorAll('li a[title="Βικιλεξικό"]')].map(link => decodeURIComponent(new URL(link.href).pathname))
-    })));
-  assert.equal(topics.length, 3);
+async function greekMembers() {
   const root = fileURLToPath(new URL('../../android/app/src/test/resources/el-p855/', import.meta.url));
   const members = [];
   for (const [stem,size,sha256] of [
@@ -170,6 +161,20 @@ test('Greek edition lookup keeps all three Wiktionary language sections with the
     assert.equal(createHash('sha256').update(index.metadata.language).digest('hex'), stem);
     members.push({...index,source,id:stem,name:'elwiktionary-20261001-' + stem + '.wikblb'});
   }
+  return members;
+}
+
+test('Greek edition lookup keeps all three Wiktionary language sections with their original senses', async t => {
+  const page = await readerPage(t);
+  const reference = await greekReference(page);
+  const topics = await reference.locator('.mw-parser-output section:has(> .mw-heading > h2)').evaluateAll(owners =>
+    owners.map(section => ({
+      headings:[...section.querySelectorAll('h2,h3,h4')].map(node => node.textContent.trim()),
+      senses:[...section.querySelectorAll('li')].map(node => node.innerText.trim()),
+      definitions:[...section.querySelectorAll('li a[title="Βικιλεξικό"]')].map(link => decodeURIComponent(new URL(link.href).pathname))
+    })));
+  assert.equal(topics.length, 3);
+  const members = await greekMembers();
   const views = collections(members);
   const hits = search(views,'Wiktionary');
   assert.equal(hits.length, 3);
@@ -204,6 +209,53 @@ test('Greek edition lookup keeps all three Wiktionary language sections with the
     t.diagnostic(JSON.stringify({owner:entry.language, headings:topic.headings.length, sourceListItems:topic.senses.length}));
   }
   assert.equal(checked.size, topics.length);
+});
+
+test('a Greek fallback fragment moves focus to the visible sibling disclosure', async t => {
+  const page = await readerPage(t), reference = await greekReference(page);
+  const canonical = 'Κύριο_όνομα_2';
+  const source = reference.locator('h3[id="'+canonical+'"]');
+  const name = (await source.innerText()).trim();
+  const fragment = await source.locator(':scope > [typeof="mw:FallbackId"]').getAttribute('id');
+  assert.equal(name,'Κύριο όνομα');
+  assert.equal(fragment,'.CE.9A.CF.8D.CF.81.CE.B9.CE.BF_.CF.8C.CE.BD.CE.BF.CE.BC.CE.B1_2');
+  const members = await greekMembers(), views = collections(members);
+  const read = hit => readEntry(members,hit,(owner,row)=>owner.source.read(row.offset,row.length));
+  // The English record also contains a heading with this name. Its ID
+  // lacks the duplicate suffix; the stored fragment belongs to German.
+  const en = members.find(m=>m.metadata.language_code==='en'), de = members.find(m=>m.metadata.language_code==='de');
+  const hit = await readingLink(views,{title:'Wiktionary',fragment,context:en.id},read);
+  assert.equal(hit.dictionary,de.id);
+  const entry = await read(hit);
+  const cdp = await page.context().newCDPSession(page);
+  for (const width of [360,900]) {
+    await page.setViewportSize({width,height:780});
+    const landing = await page.evaluate(async ({entry,fragment,canonical})=>{
+      const {renderEntry,revealFragment} = await import('/renderer.js');
+      const main = document.querySelector('main');
+      main.replaceChildren(renderEntry(entry,()=>{}));
+      const section = document.getElementById(canonical);
+      section.open=false;
+      const opened = revealFragment(main,fragment);
+      const focus = document.activeElement, rect=focus.getBoundingClientRect();
+      return {opened,sectionOpen:section.open,focusedId:focus.id,sameSummary:focus===section.firstElementChild,
+        tabStop:focus.tabIndex>=0,visible:rect.width>0 && rect.height>0 && rect.bottom>0 && rect.top<innerHeight};
+    },{entry,fragment,canonical});
+    assert.deepEqual(landing,{opened:true,sectionOpen:true,focusedId:fragment,sameSummary:true,tabStop:true,visible:true});
+    const {nodes} = await cdp.send('Accessibility.getFullAXTree');
+    const focused=nodes.filter(n=>!n.ignored && n.role?.value==='DisclosureTriangle' &&
+      n.properties?.some(p=>p.name==='focused' && p.value.value===true));
+    assert.deepEqual(focused.map(n=>n.name.value),[name]);
+    const summary=page.locator('details[id="'+canonical+'"] > summary');
+    const painted=await summary.screenshot({animations:'disabled'});
+    const previous=await summary.screenshot({animations:'disabled',style:"summary::after{content:'›' !important}"});
+    assert.ok(painted.equals(previous),'hiding the decorative glyph from AX must not change the painted summary');
+    t.diagnostic(width+'px '+name+' heading: '+createHash('sha256').update(painted).digest('hex'));
+    await page.keyboard.press('Enter');
+    assert.equal(await page.locator('details[id="'+canonical+'"]').evaluate(d=>d.open),false);
+    await page.keyboard.press('Enter');
+    assert.equal(await page.locator('details[id="'+canonical+'"]').evaluate(d=>d.open),true);
+  }
 });
 
 test('French eso renders all five named Reader results with their own senses and word links', async t => {
