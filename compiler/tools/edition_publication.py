@@ -20,6 +20,33 @@ MAX_PAGE_COVERAGE_BYTES = 64 * 1024
 MAX_NAMESPACE_COVERAGE_BYTES = 8 * 1024 * 1024
 
 
+def read_language_registry(path):
+    """Use the same input size ceiling as blob_build.loadLanguageRegistry."""
+    limit = 32 * 1024 * 1024
+    size = path.stat().st_size
+    if size > limit:
+        raise ValueError('Oversized language registry')
+    with path.open('rb') as f:
+        data = f.read(size + 1)
+    if len(data) != size:
+        raise ValueError('Changed language registry size')
+    return data
+
+
+def registry_content_language(raw, expected, *, required=False):
+    # Registry.addTsv recognizes an optional, unique LF-delimited ASCII
+    # comment. Other line separators and indented lookalikes are not markers.
+    language = None
+    for row in re.finditer(rb'^# content-language\t([^\n]*)', raw, re.MULTILINE):
+        code = row[1]
+        if language is not None or not re.fullmatch(rb'[A-Za-z0-9-]+', code):
+            raise ValueError('Invalid or repeated language registry content language')
+        language = code.decode('ascii')
+    if (required and language is None) or (language is not None and expected is not None and language != expected):
+        raise ValueError('Selected language registry content language differs from its authority')
+    return language
+
+
 def validate_page_coverage_record(record, root, *, start=0, limit=None, expected=None, offset=0,
                                   source_pages=None, require_total=False):
     if not isinstance(record,dict) or type(record.get('version')) is not int or record['version']!=1:

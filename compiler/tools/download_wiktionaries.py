@@ -25,7 +25,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from edition_publication import require_dated_member, selected_page_ranges
+from edition_publication import read_language_registry, registry_content_language, require_dated_member, selected_page_ranges
 
 BASE = "https://dumps.wikimedia.org"
 AGENT = "Wikidict/1.0 (https://github.com/SmallThingz/wikidict)"
@@ -598,9 +598,13 @@ def validate_registry_item(item):
 def _validate_registry_file_path(path, item):
     """Strict per-file checks; only internal authenticated callers choose the path."""
     validate_registry_item(item)
-    if not path.is_file() or path.stat().st_size != item["size"] or sha256_digest(path) != item["sha256"]:
+    if not path.is_file() or path.stat().st_size != item["size"]:
         raise ValueError(f"Missing or unverified language registry: {path}")
-    text = path.read_text(encoding="utf-8")
+    raw = read_language_registry(path)
+    if len(raw) != item["size"] or hashlib.sha256(raw).hexdigest() != item["sha256"]:
+        raise ValueError(f"Missing or unverified language registry: {path}")
+    registry_content_language(raw, item["content_language"])
+    text = raw.decode("utf-8").replace('\r\n', '\n').replace('\r', '\n')
     upstream = "".join(line for line in text.splitlines(keepends=True)
                        if not line.startswith("# reviewed-alias"))
     if text != append_reviewed_language_aliases(upstream):
@@ -685,8 +689,7 @@ def _reviewed_registry_plan(source, downloads, output, requested, selected_sourc
             authority = selected_source
             old = _registry_read_reference(authority)
         text = old.decode('utf-8')
-        if '# content-language\t' + item['content_language'] not in text.splitlines():
-            raise ValueError('Selected registry content language differs from manifest')
+        registry_content_language(old, item['content_language'], required=True)
         upstream_lines = []
         for line in text.splitlines(keepends=True):
             if line.startswith('# reviewed-alias'):

@@ -199,6 +199,52 @@ class CorpusPublicationTest(unittest.TestCase):
                         self.assertEqual(status['selected_namespace_input']['date'],'20261001')
                 self.assertFalse(args.output.exists())
 
+    def test_language_snapshot_is_the_expanders_current_content_language(self):
+        data = Path(__file__).with_name('testdata')
+        registry = data/'it-per/namespace-registry.tsv'
+        it = data/'it-per/language-registry.tsv'
+        gv = data/'gv-bitw/language-registry.tsv'
+        pin = '3506c4abb9b99e465be82bc038f62bd4e159cf76a507bd83512a5159c40d17e1'
+        self.assertEqual(hashlib.sha256(it.read_bytes()).hexdigest(),pin)
+        self.assertEqual(hashlib.sha256(gv.read_bytes()).hexdigest(),
+                         '1090d56ab2249135982d548f3d39d37884f98cbea9f2a723a292c64d98595f85')
+        class ReachedWriter(Exception): pass
+        for case in ('foreign','correct','absent','legacy','duplicate','invalid','late_swap','late_add'):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp); selected=root/'language-registry.tsv'
+                (root/'namespace-registry.tsv').symlink_to(registry)
+                if case=='foreign': selected.symlink_to(gv)
+                elif case in ('correct','late_swap'): selected.symlink_to(it)
+                elif case=='duplicate': selected.write_bytes(b'# content-language\tit\n# mediawiki\n# content-language\tit\n')
+                elif case=='invalid': selected.write_bytes(b'# mediawiki\n# content-language\tit \n')
+                elif case=='legacy': selected.write_bytes(b'it\tItalian\n')
+                (root/'dump').write_bytes(b't')
+                (root/'page-index.tsv').write_bytes(b'0\t1\tt\t\t9\t8\tT\tu\twikitext\t0\t1\t0\n')
+                args=argparse.Namespace(builder='writer',verifier='verifier',expander_root=root,
+                                        dump=root/'dump',output=root/'edition',report=root/'report',workers=1)
+                def invoke(_,**opts):
+                    if case not in ('late_swap','late_add'): raise ReachedWriter()
+                    if case=='late_swap': selected.unlink()
+                    selected.symlink_to(gv)
+                    opts['stdout'].write('pages=1 main_pages=1\n')
+                with patch('validate_corpus.subprocess.run',side_effect=invoke) as spawn:
+                    if case in ('foreign','duplicate','invalid'):
+                        with self.assertRaisesRegex(ValueError,'language registry'): validate(args)
+                        spawn.assert_not_called()
+                    elif case.startswith('late_'):
+                        with self.assertRaisesRegex(ValueError,'routing input changed'): validate(args)
+                        spawn.assert_called_once()  # Never reach verification/rename.
+                    else:
+                        with self.assertRaises(ReachedWriter): validate(args)
+                        spawn.assert_called_once()
+                        state=json.loads((args.report/'status.json').read_bytes())
+                        if case=='correct':
+                            self.assertEqual(state['selected_language_input'],dict(content_language='it',sha256=pin))
+                        elif case=='legacy':
+                            self.assertIsNone(state['selected_language_input']['content_language'])
+                        else: self.assertNotIn('selected_language_input',state)
+                self.assertFalse(args.output.exists())
+
     def test_dated_dump_and_resolved_name_cannot_cross_the_expander_generation(self):
         registry=Path(__file__).with_name('testdata')/'it-per/namespace-registry.tsv'
         # A name is a negative identity check, not a checksum or a whole edition.

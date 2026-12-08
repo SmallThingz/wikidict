@@ -734,7 +734,7 @@ from build_artifact_root import configure_artifact_root, artifact_path, remove_a
 from download_wiktionaries import digest, language_registry_snapshot, validate_item, write_language_registry, select_manifest_files, derived_registry_paths, load_input_manifest
 from edition_publication import (FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, MISSING_EXPANSION_INPUT_ERRORS,
                                  fallback_record_counts, published_fallback_report, MAX_NAMESPACE_COVERAGE_BYTES, MAX_PAGE_COVERAGE_BYTES, check_language_members,
-                                 language_headings, namespace_totals, validate_page_coverage_record)
+                                 language_headings, namespace_totals, read_language_registry, registry_content_language, validate_page_coverage_record)
 import reviewed_nonlexical as nonlexical
 
 PROJECT = _PYTHON_TOOLING.source_root if _PYTHON_TOOLING is not None else _script_source_root()
@@ -2498,9 +2498,35 @@ def validated_language_message_pair(snapshots, edition=None, date=None):
     return captures,unchanged
 
 
+def _namespace_header(lines):
+    if next(lines, None) != '# wikidict-namespace-registry-v1':
+        raise ValueError('Invalid namespace registry header')
+    header = []
+    for field in ('wiki', 'dump-date', 'content-language'):
+        prefix = '# ' + field + '\t'
+        line = next(lines, '')
+        if not line.startswith(prefix) or not (value := line[len(prefix):]) or len(value.encode()) > 1024 or any(c in value for c in '\t\r\x00'):
+            raise ValueError('Invalid namespace registry identity: ' + field)
+        header.append(value)
+    return header
+
+
+def _namespace_identity_hash(path, edition, date):
+    # Compare declarations from the same open bytes as the role fingerprint.
+    with path.open('rb') as source:
+        header = [source.readline(1100) for _ in range(4)]  # field limit 1024 plus directive
+        wiki, generation, language = _namespace_header(iter(line.removesuffix(b'\n').decode() for line in header))
+        if (edition is not None and wiki != edition) or (date is not None and generation != date):
+            raise ValueError('Namespace registry identifies a different edition or date')
+        digest = hashlib.sha256(b''.join(header))
+        hashlib.file_digest(source, lambda: digest)
+    return digest.hexdigest(), language
+
+
 def _validated_auxiliary_state(snapshots, edition=None, date=None, *, captured_selection=None):
     preflight_selected_auxiliary_inputs(snapshots,captured_selection=captured_selection)
     hashes={};namespace_inputs={};captures={};message_pair=None
+    namespace_language = writer_language = None
     figure_paths={name:Path(path) for name,path in (snapshots or {}).items() if name in FIGURE_SNAPSHOT_FILES}
     provider=(snapshots or {}).get('file-metadata')
     if provider is not None and Path(provider).parent in {path.parent for path in figure_paths.values()}:
@@ -2577,6 +2603,13 @@ def _validated_auxiliary_state(snapshots, edition=None, date=None, *, captured_s
                     raise ValueError('Packed Wikibase output proof differs from selected role')
             elif name in ('category-stats', 'category-tree') and (packed_stats := packed_category_member(path)):
                 sha = packed_stats[0]['sha256']
+            elif name == 'namespace-registry':
+                sha, namespace_language = _namespace_identity_hash(path, edition, date)
+            elif name == 'language-registry':
+                raw = read_language_registry(path)
+                writer_language = registry_content_language(raw, None)
+                sha = hashlib.sha256(raw).hexdigest()
+                del raw
             else:
                 sha=sha256_file(path)
             manifest=path.with_name(auxiliary_manifest_filename(name,path))
@@ -2589,11 +2622,9 @@ def _validated_auxiliary_state(snapshots, edition=None, date=None, *, captured_s
                         (date is not None and record.get('date')!=date)):
                     raise ValueError(f'Auxiliary snapshot differs from provenance: {path}')
             if capture is not None:captures[name]=(capture[0],capture[1],manifest.name)
-            if name=='namespace-registry':
-                with path.open(encoding='utf-8') as stream:header=[stream.readline().rstrip('\n') for _ in range(3)]
-                if header[0]!='# wikidict-namespace-registry-v1' or (edition is not None and header[1]!='# wiki\t'+edition) or (date is not None and header[2]!='# dump-date\t'+date):
-                    raise ValueError('Namespace registry identifies a different edition or date')
             hashes[name]=sha
+    if writer_language is not None and namespace_language is not None and writer_language != namespace_language:
+        raise ValueError('Selected language registry content language differs from namespace registry')
     if 'figure-page-observations' in captures:
         # Moving this role before Figure replay must not extend its proof across
         # a replaced or changed payload, manifest, marker, or capture directory.
@@ -3438,16 +3469,18 @@ def resolve_edition_snapshot_options(manifest, groups, downloads, overrides=None
                 snapshots['language-registry']=derived_paths[(edition,date)]
             snapshots.update(overrides or {})
             if 'namespace-registry' not in snapshots:raise ValueError(f'Missing namespace registry for {edition}/{date}')
-            if 'language-registry' not in snapshots:
-                record=languages.get((edition,date))
-                if record is None or record.get('name')!='language-registry.tsv':raise ValueError(f'Missing pinned language registry for {edition}/{date}')
-                path=derived_paths.get((edition,date),downloads/edition/date/record['name'])
-                if not path.is_file() or path.stat().st_size!=record.get('size') or sha256_file(path)!=record.get('sha256'):
-                    raise ValueError(f'Unverified language registry: {path}')
-                snapshots['language-registry']=path.resolve(strict=True)
-            language_record=languages.get((edition,date))
-            language=Path(snapshots['language-registry'])
-            if not language_record or language_record.get('name')!='language-registry.tsv' or language.stat().st_size!=language_record.get('size') or sha256_file(language)!=language_record.get('sha256'):raise ValueError('Language registry differs from pinned inventory')
+            record=languages.get((edition,date))
+            if not record or record.get('name')!='language-registry.tsv':
+                raise ValueError(f'Missing pinned language registry for {edition}/{date}')
+            implicit='language-registry' not in snapshots
+            language=(downloads/edition/date/record['name'] if implicit else Path(snapshots['language-registry']))
+            error=f'Unverified language registry: {language}' if implicit else 'Language registry differs from pinned inventory'
+            if not language.is_file() or language.stat().st_size!=record.get('size'):raise ValueError(error)
+            raw=read_language_registry(language)
+            if len(raw)!=record['size'] or hashlib.sha256(raw).hexdigest()!=record.get('sha256'):raise ValueError(error)
+            registry_content_language(raw, record.get('content_language'))
+            del raw
+            if implicit:snapshots['language-registry']=language.resolve(strict=True)
             if not exact_snapshot_selection:
                 # Stored capture roots are temporary materializations. Keep any
                 # new acquisition in the persistent edition downloads directory.
@@ -10976,15 +11009,7 @@ def read_namespace_routes(path):
     if len(raw) > limit:
         raise ValueError('Oversized namespace registry')
     lines = iter(raw.decode('utf-8').removesuffix('\n').split('\n'))
-    if next(lines, None) != '# wikidict-namespace-registry-v1':
-        raise ValueError('Invalid namespace registry header')
-    header = []
-    for field in ('wiki', 'dump-date', 'content-language'):
-        prefix = '# ' + field + '\t'
-        line = next(lines, '')
-        if not line.startswith(prefix) or not (value := line[len(prefix):]) or any(c in value for c in '\t\r\x00'):
-            raise ValueError('Invalid namespace registry identity: ' + field)
-        header.append(value)
+    header = _namespace_header(lines)
     routes = {}
     previous = -(1 << 31) - 1
     for line in lines:
