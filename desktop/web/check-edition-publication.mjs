@@ -288,7 +288,10 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
       if (report.version === 2) {
         const raw = await verifyPublishedFile(path.join(root, reviewFile), files[reviewFile],
           'Review metadata differs from publication', 8 * 1024 * 1024);
-        checkExecutionReview(JSON.parse(raw), report, manifest);
+        const execution = JSON.parse(raw);
+        checkExecutionReview(execution, report, manifest);
+        if (includePageCounts) evidence.pageCounts.reviewedExclusions = {
+          pages:execution.rows.length,review_sha256:files[reviewFile].sha256};
         evidence.verifiedMetadata.push(reviewFile);
       } else {
         assert.ok(!names.includes(reviewFile) && !Object.hasOwn(files, reviewFile) &&
@@ -348,12 +351,14 @@ function checkExecutionReview(record, report, manifest) {
     validDigest(record.dump_sha256) && validDigest(record.page_index_sha256) &&
     Array.isArray(inputs.files) && inputs.files.length > 0 &&
     inputs.files.every(row => Array.isArray(row) && row[0] === record.wiki && row[1] === record.date) &&
-    Array.isArray(record.rows) && record.rows.length > 0, 'Invalid execution review');
-  const remaining = new Set(report.reviewed_nonlexical_page_ids);
+    Array.isArray(record.rows) && record.rows.length > 0 && record.rows.length <= 4096, 'Invalid execution review');
+  const titles = new Set(), remaining = new Set(report.reviewed_nonlexical_page_ids);
   for (const row of record.rows) {
     assert.ok(row?.namespace === 0 && Object.keys(row).length === 5 &&
       Number.isSafeInteger(row.page_id) && row.page_id > 0 && Number.isSafeInteger(row.revision_id) && row.revision_id > 0 &&
       typeof row.title === 'string' && row.title.length > 0 && validDigest(row.decoded_source_sha256), 'Invalid reviewed row');
+    assert.ok(!titles.has(row.title) && !/[\t\r\n]/u.test(row.title),'Invalid reviewed title');
+    titles.add(row.title);
     assert.ok(remaining.delete(row.page_id), 'Reviewed coverage IDs differ from execution');
   }
   assert.equal(remaining.size, 0, 'Reviewed coverage IDs differ from execution');
@@ -523,6 +528,13 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     scan.nativeXmlInputPages = census.input_pages;
     scan.nativeXmlPageComparison = pageCounts.namespaceRows ? 'matched-by-namespace' : 'matched-total';
   }
+  if (sourceHash !== undefined && Object.hasOwn(report,'source_xml_reviewed_exclusions')) {
+    const proof = report.source_xml_reviewed_exclusions;
+    assert.ok(scan.nativeXmlPageComparison === 'matched-by-namespace' && proof && Number.isSafeInteger(proof.pages) && proof.pages > 0 && validDigest(proof.review_sha256) &&
+      proof.pages === pageCounts?.reviewedExclusions?.pages && proof.review_sha256 === pageCounts.reviewedExclusions.review_sha256,
+      'Native XML exclusion evidence differs from publication');
+    scan.nativeXmlReviewedExclusions = proof.pages;
+  }
   if (sourceHash !== undefined && Object.hasOwn(report,'source_xml_fallback_pages')) {
     // An older authenticated scan may give only XML namespace totals. Do
     // not infer literal fallback title coverage from those totals.
@@ -657,6 +669,9 @@ export function editionCoverage(stat, scan, members) {
   // Don't turn a missing or differently bound Reader summary into a clean scan.
   if (scan.nativeScanStatus === 'failed' || stat.categories?.decodedScriptErrorFields > 0)
     coverage.readerReviewPending = true;
+  if (stat.namespaceCoverageTotals?.reviewed_nonlexical_rows > 0)
+    coverage.reviewedExclusionSources = scan.nativeXmlReviewedExclusions === stat.namespaceCoverageTotals.reviewed_nonlexical_rows
+      ? 'matched' : 'not-verified';
   if (enumerated && stat.namespaceCoverageTotals) {
     const mismatches = [];
     let expected = stat.expectedNamespaceRecords, observed = stat.byKind, field = 'indexed';

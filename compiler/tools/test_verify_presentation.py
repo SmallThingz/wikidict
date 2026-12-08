@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 import tempfile
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from unittest import mock
 
 import verify_presentation as audit
@@ -133,6 +133,86 @@ class PublicationSourceInventoryTests(unittest.TestCase):
 
 
 class PublicationPageCoverageTests(unittest.TestCase):
+    def test_reviewed_exclusions_must_match_the_selected_xml_source_before_browsing(self):
+        from source_definition_audit import SourceDefinitions
+        from reviewed_nonlexical import NAME, SCHEMA
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            root = base/'edition'
+            root.mkdir()
+            (root/'languages.tsv').write_text('heading\n')
+            edition, date = 'testwiktionary','20261001'
+            dump = base/f'{edition}-{date}-pages-meta-current.xml.bz2'
+            sha = lambda text: hashlib.sha256(text.encode()).hexdigest()
+            page = '<page><id>18</id><title>A&amp;B</title><ns>0</ns><revision><id>23</id><text>甲&amp;amp;乙\n</text></revision></page>'
+            original = dict(page_id=18,revision_id=23,namespace=0,title='A&B',decoded_source_sha256=sha('甲&amp;乙\n'))
+            counts = dict(input_rows=1,compile_only_rows=0,source_unavailable_rows=0,site_metadata_rows=0,
+                          reviewed_nonlexical_rows=1,dispatched_rows=0,expanded_pages=0,fallback_pages=0,duplicate_rows=0)
+            def seal(row, xml):
+                data = bz2.compress(('<mediawiki xmlns="urn:mw">'+xml+'</mediawiki>').encode())
+                dump.write_bytes(data)
+                record = dict(schema=SCHEMA,wiki=edition,date=date,namespace_registry_sha256=sha('registry'),
+                              source_review_sha256=sha('review'),dump_sha256=sha('decoded dump'),page_index_sha256=sha('index'),rows=[row])
+                (root/NAME).write_text(json.dumps(record))
+                digest = audit.file_sha256(root/NAME)
+                coverage = dict(version=2,namespaces=[dict(counts,id=0,name='',kind='language')],
+                                registry_sha256=sha('registry'),reviewed_nonlexical_page_ids=[row['page_id']],reviewed_nonlexical_sha256=digest)
+                (root/'namespace-coverage.json').write_text(json.dumps(coverage))
+                (root/'page-coverage.json').write_text(json.dumps(dict(version=1,start_page=0,requested_limit=None,index_byte_offset=0,
+                    pages_seen=1,expected_input_pages=1,page_index_identity=dict(device_major=0,device_minor=1,inode=1,size=12,mtime_ns=1))))
+                files = {name:dict(size=(root/name).stat().st_size,sha256=audit.file_sha256(root/name))
+                         for name in [NAME,'namespace-coverage.json','page-coverage.json','languages.tsv']}
+                generation = dict(edition=edition,date=date,status='empty',blobs=0,input_pages=1,
+                    publication_files=files,namespace_coverage_report='namespace-coverage.json',namespace_coverage_totals=counts,
+                    build_inputs=dict(files=[[edition,date,dump.name,len(data),hashlib.sha1(data).hexdigest()]],
+                        reviewed_nonlexical_source_review_sha256=sha('review'),reviewed_nonlexical_sha256=digest))
+                (root/'complete.json').write_text(json.dumps(generation))
+                return digest
+            cases = [(dict(original,revision_id=24),page,'revision'),(dict(original,page_id=19),page,'identity'),
+                     (dict(original,title='A & B'),page,'identity'),(dict(original,page_id=19,title='Absent'),page,'absent'),
+                     (original,page.replace('<ns>0','<ns>10'),'identity'),(original,page+page,'Duplicate'),
+                     (dict(original,decoded_source_sha256=sha('甲&乙\n')),page,'digest'),
+                     (original,page.replace('<text>', '<text deleted="deleted">'),'revision text'),
+                     (original,page.replace('<text>','<content><text>').replace('</text>','</text></content>'),'revision text')]
+            for row, xml, problem in cases:
+                with self.subTest(row=row,xml=xml):
+                    seal(row,xml)
+                    args = ['audit','--root',str(root),'--binary',audit.__file__,'--report',str(base/'report.json'),
+                            '--definition-dump',str(dump),'--publication-sha256',audit.file_sha256(root/'complete.json')]
+                    with mock.patch('sys.argv',args), mock.patch.object(audit,'cli_query',side_effect=AssertionError('Reader reached')) as reader:
+                        self.assertEqual(audit.main(),2)
+                        reader.assert_not_called()
+                    result = json.loads((base/'report.json').read_bytes())
+                    self.assertIn(problem, result['error'])
+                    self.assertNotIn('source_xml_reviewed_exclusions',result)
+            digest = seal(original,page)
+            # Drive the normal summary writer with an explicitly supplied
+            # empty Reader catalog, not an executed native Reader.
+            summary = io.StringIO()
+            with Fixture() as reader, mock.patch('sys.stdout',summary), mock.patch('sys.argv',
+                    args[:-1]+[audit.file_sha256(root/'complete.json'),'--summary-json']), mock.patch.object(audit,'cli_query',
+                    side_effect=lambda _binary,_root,*parts:reader.query(*parts)):
+                self.assertEqual(audit.main(),0)
+            self.assertEqual(json.loads(summary.getvalue())['source_xml_reviewed_exclusions'],
+                             dict(pages=1,review_sha256=digest))
+            for resume in (False,True):
+                with ExitStack() as stack:
+                    rows = []
+                    audit.coverage_rows(root,collect_reviewed=rows)
+                    cp = audit.AuditCheckpoint(stack,base/'audit.db',{'test':'exclusions'})
+                    cp.guard = lambda: None
+                    if resume:
+                        stack.enter_context(mock.patch.object(SourceDefinitions,'_read_pages',side_effect=AssertionError('replayed XML')))
+                    with closing(SourceDefinitions('',root,[dump],checkpoint=cp,reviewed_exclusions=rows)) as checked:
+                        self.assertEqual(checked.xml_reviewed_exclusions,dict(pages=1,review_sha256=digest))
+            seal(dict(original,revision_id=24),page)
+            with ExitStack() as stack:
+                rows = []
+                audit.coverage_rows(root,collect_reviewed=rows)
+                cp = audit.AuditCheckpoint(stack,base/'audit.db',{'test':'exclusions'})
+                with self.assertRaisesRegex(ValueError,'checkpoint XML exclusion evidence differs'):
+                    SourceDefinitions('',root,[dump],checkpoint=cp,reviewed_exclusions=rows)
+
     def test_selected_xml_rejects_fallback_page_substitution_before_reader(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
@@ -2326,7 +2406,7 @@ class ResumeAuditTests(unittest.TestCase):
                 checkpoint.mapping('destinations')[('language', 'English', 'last')] = b'current'
                 checkpoint.db.commit()
             child = """import os, sys
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from pathlib import Path
 from audit_checkpoint import AuditCheckpoint
 with ExitStack() as resources:

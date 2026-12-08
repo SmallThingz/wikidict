@@ -833,6 +833,8 @@ try {
       await issue({completeHash},{nativePresentationFieldsRequiringReview:stat.nativeReviewFields});
     const nativeMissingRecords = nativeOwnerReviewIssue(reviewed,nativeReview);
     if (nativeMissingRecords) await issue({completeHash},nativeMissingRecords);
+    if (stat.reviewedExclusionSources === 'not-verified')
+      await issue({completeHash},{reviewedExclusionSourcesNotVerified:stat.namespaceCoverageTotals.reviewed_nonlexical_rows});
     const pendingDefinitions = stat.nativeSourceDefinitions?.unmatched > 0;
     if (pendingDefinitions)
       await issue({completeHash},{nativeSourceDefinitionsRequiringReview:stat.nativeSourceDefinitions});
@@ -850,7 +852,7 @@ try {
       await issue({completeHash}, {namespaceAliasCounts:stat.namespaceAliasMismatches});
     if (!(stat.fullLayoutAtBothWidths || stat.emptyCatalog) || stat.readerReviewPending || stat.categories.missingHeading ||
         stat.namespaceRecordMismatches?.length || stat.namespaceAliasMismatches?.length || stat.reviewedLanguageRecords?.status === 'missing' ||
-        stat.reviewedLanguageRecords?.unexpectedOwnerCount || nativeMissingRecords || pendingDefinitions || stat.nativeLanguageDestinationMismatches?.length || keyMismatch || edgeMismatch) ++incompleteEditions;
+        stat.reviewedExclusionSources === 'not-verified' || stat.reviewedLanguageRecords?.unexpectedOwnerCount || nativeMissingRecords || pendingDefinitions || stat.nativeLanguageDestinationMismatches?.length || keyMismatch || edgeMismatch) ++incompleteEditions;
     stat.elapsedSeconds = priorSeconds+(performance.now()-started)/1000;
     await summary.writeFile(JSON.stringify(stat)+'\n'); await summary.sync(); await failures.sync();
     await commit(editionIndex+1,0,null,null);

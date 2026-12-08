@@ -388,8 +388,45 @@ def localized_language_codes(raw):
             if spelling and claims[spelling] == claims[primary] == code}
 
 
+class _ReviewedExclusions:
+    """Compare only the published exclusions with main revision text in the selected dumps."""
+    def __init__(self, rows):
+        self.by_id = {str(row['page_id']): row for row in rows}
+        self.by_title = {row['title']: row for row in rows}
+        self.seen = set()
+
+    def observe(self, page, fields, namespace):
+        identifier = fields['id'].text if 'id' in fields else None
+        title = fields['title'].text if 'title' in fields else None
+        by_id = self.by_id.get(identifier)
+        by_title = self.by_title.get(title)
+        if by_id is None and by_title is None:
+            return
+        if namespace != '0' or by_id is None or by_id is not by_title:
+            raise ValueError(f'Reviewed exclusion identity differs in selected XML: {identifier}:{title!r}')
+        if identifier in self.seen:
+            raise ValueError(f'Duplicate reviewed exclusion in selected XML: {identifier}:{title!r}')
+        revisions = page.findall('{*}revision')
+        if (len(revisions) != 1 or len(page.findall('{*}id')) != 1 or len(page.findall('{*}title')) != 1
+                or len(page.findall('{*}ns')) != 1 or len(revisions[0].findall('{*}id')) != 1
+                or revisions[0].findtext('{*}id') != str(by_id['revision_id'])):
+            raise ValueError(f'Reviewed exclusion revision or identity differs in selected XML: {title!r}')
+        texts = revisions[0].findall('{*}text')
+        if len(texts) != 1 or len(texts[0]) or 'deleted' in texts[0].attrib:
+            raise ValueError(f'Reviewed exclusion lacks unambiguous main revision text: {title!r}')
+        decoded = (texts[0].text or '').encode('utf-8')
+        if hashlib.sha256(decoded).hexdigest() != by_id['decoded_source_sha256']:
+            raise ValueError(f'Reviewed exclusion source digest differs in selected XML: {title!r}')
+        self.seen.add(identifier)
+
+    def finish(self):
+        if len(self.seen) != len(self.by_id):
+            missing = next(row for key, row in self.by_id.items() if key not in self.seen)
+            raise ValueError(f'Reviewed exclusion absent from selected XML: {missing["page_id"]}:{missing["title"]!r}')
+
+
 class SourceDefinitions:
-    def __init__(self, database, root, dumps, registry=None, checkpoint=None, *, fallback_titles=None):
+    def __init__(self, database, root, dumps, registry=None, checkpoint=None, *, fallback_titles=None, reviewed_exclusions=None):
         self.owns_db = checkpoint is None
         self.db = sqlite3.connect(database) if self.owns_db else checkpoint.db
         self.matched_example = None
@@ -413,6 +450,12 @@ class SourceDefinitions:
                 self.xml_fallback_pages = dict(pages=count, report_sha256=stored['sha256'])
                 self._pending_fallback = {str(ns): titles for ns, titles in fallback_titles.items()}
                 fallback_titles.clear()
+            self._exclusions = None
+            self.xml_reviewed_exclusions = None
+            if reviewed_exclusions is not None:
+                self._exclusions = _ReviewedExclusions(reviewed_exclusions)
+                self.xml_reviewed_exclusions = dict(pages=len(reviewed_exclusions),
+                    review_sha256=manifest['publication_files']['reviewed-nonlexical.json']['sha256'])
             headings = set(language_headings((root / 'languages.tsv').read_bytes()))
             self.codes = {}
             self.trail_rule = None
@@ -438,6 +481,10 @@ class SourceDefinitions:
             if not members or len(dumps) != len(members) or {path.name for path in dumps} != members.keys():
                 raise ValueError('Expected every selected XML dump member exactly once')
             if checkpoint is not None and checkpoint.get('source_index'):
+                saved_exclusions = checkpoint.get('xml_reviewed_exclusions')
+                if saved_exclusions != self.xml_reviewed_exclusions or (saved_exclusions is not None and type(saved_exclusions['pages']) is not int):
+                    raise ValueError('Source checkpoint XML exclusion evidence differs')
+                self._exclusions = None
                 saved = checkpoint.get('xml_fallback_pages')
                 if saved != self.xml_fallback_pages or (saved is not None and type(saved['pages']) is not int):
                     raise ValueError('Source checkpoint XML fallback evidence differs')
@@ -473,6 +520,9 @@ class SourceDefinitions:
                     if digest.hexdigest() != expected:
                         raise ValueError(f'Dump SHA-1 differs: {path.name}')
                     self.inputs[path.name] = expected
+            if self._exclusions is not None:
+                self._exclusions.finish()
+                self._exclusions = None
             if self._pending_fallback:
                 ns, titles = next(iter(self._pending_fallback.items()))
                 raise ValueError(f'Fallback page absent from selected XML dumps: {ns}:{min(titles)!r}')
@@ -481,6 +531,7 @@ class SourceDefinitions:
                 checkpoint.guard()
                 checkpoint.put('source_namespace_rows', self.namespace_rows)
                 checkpoint.put('xml_fallback_pages', self.xml_fallback_pages)
+                checkpoint.put('xml_reviewed_exclusions', self.xml_reviewed_exclusions)
                 checkpoint.put('source_index', True)
             self.db.commit()
             self.has_definitions = self.db.execute('SELECT 1 FROM sense LIMIT 1').fetchone() is not None
@@ -518,6 +569,8 @@ class SourceDefinitions:
                     raise ValueError('Invalid source page namespace')
                 self.namespace_rows[ns] = 0
             self.namespace_rows[ns] += 1
+            if self._exclusions is not None:
+                self._exclusions.observe(page, fields, ns)
             if self._pending_fallback and ns in self._pending_fallback:
                 titles = self._pending_fallback[ns]
                 if 'title' in fields:

@@ -81,6 +81,20 @@ class ReviewedNonlexicalTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'coverage identity'):
             review.check_coverage(self.root, identity)
 
+    def test_writer_identity_limits_apply_to_source_and_execution_intake(self):
+        original = dict(self.record['rows'][0])
+        for reasons in (True, False):
+            first = original if reasons else {k:v for k,v in original.items() if k != 'reason'}
+            for second in (dict(first, page_id=8), dict(first, page_id=8, title='Home\tPage'),
+                           dict(first, page_id=8, title='Home\nPage'), dict(first, page_id=8, title='Home\rPage')):
+                with self.subTest(reasons=reasons, second=second), self.assertRaisesRegex(ValueError, 'reviewed title'):
+                    review.rows({'rows':[first,second]}, reasons)
+            # Identical revision text is legitimate; ownership is by ID and literal title.
+            values = [dict(first, page_id=n+1, title=f'n{n}') for n in range(4097)]
+            self.assertEqual(len(review.rows({'rows':values[:-1]}, reasons)), 4096)
+            with self.assertRaisesRegex(ValueError, 'reviewed rows'):
+                review.rows({'rows':values}, reasons)
+
     def test_existing_execution_cannot_adopt_foreign_review(self):
         selected = self.load()
         for name in ('dump', 'index'):
