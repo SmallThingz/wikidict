@@ -449,6 +449,41 @@ class CorpusPublicationTest(unittest.TestCase):
                     self.assertNotIn('raw_source_extents_checked',selected_index_census(index,dump_size=len(text),raw_dump=f))
                     self.assertEqual(f.tell(),0)
 
+    def test_whole_raw_generation_cannot_drop_a_page_with_no_payload_bytes(self):
+        from page_index_audit import selected_index_census
+        # Actual Manx page/revision pairs include these zero-length rows.
+        # Here the raw container is controlled; no English or Italian output is reused.
+        index_data=Path(__file__).with_name('testdata')/'gv-regional-proper-nouns/dated-page-index.tsv'
+        raw=index_data.read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),'fe90eb7d04e2d2f2f0caaead9c595ccf5e56eb74915ba43de3dfd2d6a6d4a540')
+        rows=[line.split(b'\t') for line in raw.splitlines() if line.split(b'\t')[4] in (b'2300',b'2301')]
+        self.assertEqual([(r[1],r[5],r[10]) for r in rows],[(b'0',b'5416',b'1'),(b'0',b'5417',b'1')])
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td); dump=root/'dump'; index=root/'index'
+            head=b'<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11">'
+            pages=[]
+            for row in rows:
+                pages.append(b'<page><title>'+row[2]+b'</title><ns>2</ns><id>'+row[4]+b'</id><revision><id>'+row[5]+b'</id><text bytes="0"/></revision></page>')
+            dump.write_bytes(head+b''.join(pages)+b'</mediawiki>')
+            rows[0][0]=b'0'; rows[1][0]=str(dump.stat().st_size).encode()
+            for variant in ('omit','other-revision','other-page','intact','reordered'):
+                with self.subTest(variant=variant):
+                    selected=[r[:] for r in rows]
+                    if variant=='omit': selected.pop()
+                    if variant=='other-revision': selected[0][5]=b'5417'
+                    if variant=='other-page': selected[0][4]=b'9999'
+                    if variant=='reordered': selected.reverse()
+                    index.write_bytes(b''.join(b'\t'.join(r)+b'\n' for r in selected))
+                    with dump.open('rb') as source:
+                        if variant in ('intact','reordered'):
+                            receipt=selected_index_census(index,raw_dump=source,whole_raw_export=True)['raw_xml_extent_owners']
+                            self.assertEqual((receipt['nonempty'],receipt['zero_length_rows']),(0,2))
+                            if variant=='intact': original=receipt
+                            else: self.assertEqual(receipt,original)
+                        else:
+                            with self.assertRaisesRegex(ValueError,'raw XML.*zero-length'):
+                                selected_index_census(index,raw_dump=source,whole_raw_export=True)
+
     def test_whole_raw_xml_claim_checks_every_extent_before_writer(self):
         # Use a controlled single raw 0.11 source. Swapping the unused row
         # with a selected row preserves all counts and both byte lengths.

@@ -676,6 +676,8 @@ class VerifyWikimediaTest(unittest.TestCase):
             return export_extents(io.BytesIO(body+b'</mediawiki>'))
         owners = ExtentOwners()
         owners.add(4,92,len(prefix),len(source))
+        for page_id,revision in [(9,2),(6,2),(8,3)]:
+            owners.add(page_id,revision,0,0)
         self.assertEqual(scan(prefix+source+tail+extra).match(owners),1)
         for content in (b'<!--ci-->x',b'<![CDATA[a&b]]>',b'<?pi x?>y'):
             expected=ExtentOwners(); expected.add(4,92,len(prefix),len(content))

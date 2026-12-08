@@ -5,28 +5,39 @@ from xml.parsers import expat
 
 EXPORT = 'http://www.mediawiki.org/xml/export-0.11/'
 _ROW = struct.Struct('>QQQQ')
+_IDENTITY = struct.Struct('>QQ')
 _MASK = (1 << 256) - 1
 
 
 class ExtentOwners:
     """Order-independent fingerprint; no second page table or copy of the dump."""
     def __init__(self):
-        self.count = self.total = 0
+        self.count = self.total = self.empty_count = self.empty_total = 0
 
     def add(self, page_id, revision, start, length):
         if length:
             value = hashlib.sha256(_ROW.pack(page_id, revision, start, length)).digest()
             self.total = (self.total + int.from_bytes(value, 'big')) & _MASK
             self.count += 1
+        else:
+            # There is no byte to address. Empty sentinels can use different
+            # in-range offsets; bind the page/revision, not a fictitious slice.
+            value = hashlib.sha256(_IDENTITY.pack(page_id, revision)).digest()
+            self.empty_total = (self.empty_total + int.from_bytes(value, 'big')) & _MASK
+            self.empty_count += 1
 
     def match(self, index):
         if (self.count, self.total) != (index.count, index.total):
             raise ValueError(f'Producer index differs from raw XML main text extent owners '
                              f'(XML {self.count}, index {index.count} nonempty)')
+        if (self.empty_count, self.empty_total) != (index.empty_count, index.empty_total):
+            raise ValueError(f'Producer index differs from raw XML zero-length page/revision owners '
+                             f'(XML {self.empty_count}, index {index.empty_count})')
         return self.count
 
     def receipt(self):
-        return dict(nonempty=self.count, sha256_sum_be_u64x4=f'{self.total:064x}')
+        return dict(nonempty=self.count, sha256_sum_be_u64x4=f'{self.total:064x}',
+                    zero_length_rows=self.empty_count, zero_length_sha256_sum_be_u64x2=f'{self.empty_total:064x}')
 
 
 def export_extents(stream):
@@ -47,6 +58,7 @@ def export_extents(stream):
     path = []
     owners = ExtentOwners()
     page_id = revision = start_byte = None
+    materialized = False
     seen_revision = seen_text = False
     id_parts = None
 
@@ -57,7 +69,7 @@ def export_extents(stream):
         parser.CharacterDataHandler = parser.DefaultHandler = None
 
     def opening(tag, attrs):
-        nonlocal page_id, revision, start_byte, id_parts, seen_revision, seen_text
+        nonlocal page_id, revision, start_byte, id_parts, seen_revision, seen_text, materialized
         if id_parts is not None:
             raise ValueError('Nested raw XML page or revision ID')
         if path == text_path:
@@ -68,7 +80,7 @@ def export_extents(stream):
                 raise ValueError('Expected a complete raw XML 0.11 export')
         elif path == page_path:
             page_id = revision = None
-            seen_revision = seen_text = False
+            seen_revision = seen_text = materialized = False
         elif path == rev_path:
             if seen_revision:
                 raise ValueError('Multiple raw XML revisions in a current page')
@@ -87,14 +99,19 @@ def export_extents(stream):
                 parser.CharacterDataHandler = parser.DefaultHandler = first
 
     def closing(tag):
-        nonlocal start_byte, page_id, revision, id_parts
+        nonlocal start_byte, page_id, revision, id_parts, materialized
         if path == text_path:
             parser.CharacterDataHandler = parser.DefaultHandler = None
             if start_byte is not None:
                 if page_id is None or revision is None:
                     raise ValueError('Missing raw XML main text extent owner')
                 owners.add(page_id, revision, start_byte, parser.CurrentByteIndex - start_byte)
+                materialized = True
             start_byte = None
+        elif path == page_path and not materialized:
+            if page_id is None or revision is None:
+                raise ValueError('Missing raw XML zero-length page/revision owner')
+            owners.add(page_id, revision, 0, 0)
         elif id_parts is not None:
             parser.CharacterDataHandler = None
             text = ''.join(id_parts).strip(' \t\r\n')
