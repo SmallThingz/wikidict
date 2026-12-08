@@ -2360,3 +2360,81 @@ test('Malagasy Ainu lookup cannot use its second numbered definition to hide los
   assert.equal(result.fullLayoutAtBothWidths,true);
   assert.equal(result.readerReviewPending,true);
 });
+
+test('whole-edition review checks the visible numbered senses decoded from the real Vietnamese member', async t=>{
+  const data=new URL('../../compiler/tools/testdata/',import.meta.url);
+  const root=fileURLToPath(new URL('../../renderer/src/frontend/testdata/manx-plain-links/',import.meta.url));
+  const sha=b=>createHash('sha256').update(b).digest('hex');
+  const expected=new Map();
+  for(const [dir,pin] of [
+    ['gv-vietnamese-nouns','4180a4d9dbb0b257c2cd8717c6cf8efcdb3d56df9c6c2a520fd7a92772245e45'],
+    ['gv-vietnamese-etymology','860a28ea82f07a3fa32b0cce47cd638fa7eb61f00965c49fd343e552dd976a9d']]) {
+    const bytes=await readFile(new URL(dir+'/cases.json',data));
+    assert.equal(sha(bytes),pin);
+    for(const {title,raw} of JSON.parse(bytes)) {
+      const senses=raw.split('\n').filter(s=>s.startsWith('# ')).map(s=>s.slice(2).replaceAll(/\[\[([^|\]]+)\]\]/g,'$1').replaceAll("''",''));
+      assert.ok(senses.length && !senses.some(s=>/[\[\]{}]/.test(s)),title);
+      if(expected.has(title)) assert.deepEqual(senses,expected.get(title));
+      expected.set(title,senses);
+    }
+  }
+  const member=await openPublicationIndex(root,'vietnamese.wikblb',{size:3114,sha256:'dfd5ab1337218111936d98bd38a737be2635374fe66c964940a322d6e4995446'});
+  const dict={id:'vi',name:'vietnamese.wikblb',...member.index};
+  const views=collections([dict]);
+  assert.deepEqual(dict.rows.map(r=>r.title),[...expected.keys()].sort());
+  assert.equal(expected.size,10);
+  const page=await readerPage(t);
+  await page.evaluate(async()=>{
+    window.Product=Object.assign({},...await Promise.all([
+      import('/renderer.js'),import('/media.js'),import('/check-edition-text.js'),import('/check-edition-link-name.js')]));
+  });
+  const bodies=page.locator('#Ennymockle > .compiled-sense-list > li > .definition > .body');
+  for(const width of [1000,640]) {
+    await page.setViewportSize({width,height:780});
+    for(const [title,senses] of expected) {
+      const hit=exact(views,{context:dict.id,title});
+      const entry=await readEntry([dict],hit,(_,r)=>member.source.read(r.offset,r.length));
+      const definitions=entry.sections.flatMap(s=>s.blocks).filter(b=>b.kind==='definition');
+      assert.ok(definitions.every(b=>b.path==='#' && !('list_path' in b)),'actual Web decoder path, not native JSON');
+      const [result]=await page.evaluate(inspectBatch,{entries:[entry],edition:'gvwiktionary'});
+      assert.ifError(result.error);
+      assert.deepEqual(await bodies.allInnerTexts(),senses);
+      assert.equal(result.problems.missingSectionSenses,undefined);
+      assert.equal(result.problems.sectionSenseOrder,undefined);
+      if(title!=='nước') continue;
+      const links=bodies.getByRole('link');
+      const targets=['ushtey','soo','çheer'];
+      assert.deepEqual(await links.allInnerTexts(),targets);
+      const boxes=await Promise.all([bodies.first().boundingBox(),bodies.last().boundingBox()]);
+      assert.ok(boxes[0]?.height>0 && boxes[1]?.y>=boxes[0].y+boxes[0].height-1);
+      await links.first().focus();
+      for(const [i,target] of targets.entries()) {
+        const link=page.getByRole('link',{name:target,exact:true});
+        assert.ok(await link.evaluate(a=>document.activeElement===a));
+        await page.keyboard.press('Enter');
+        if(i+1<targets.length) await page.keyboard.press('Tab');
+      }
+      assert.deepEqual(await page.evaluate(()=>window.auditActions),targets.map(t=>[t]));
+      if(width!==640) continue;
+      assert.deepEqual(senses,['ushtey, soo','çheer (ashoon)']);
+      const mutate=op=>page.evaluate(({entry,op})=>{
+        const main=document.querySelector('main'), list=main.querySelector('#Ennymockle > ol');
+        // Change only the mounted view; keep the authenticated decoder result.
+        if(op==='swap') list.prepend(list.lastElementChild);
+        else list.lastElementChild.hidden=true;
+        return Product.entryTextProblems(entry,main.innerText,1,[],main);
+      },{entry,op});
+      const swapped=await mutate('swap');
+      assert.deepEqual(await bodies.allInnerTexts(),[...senses].reverse());
+      assert.equal(swapped.missingSectionSenses,undefined);
+      const missing=await mutate('hide');
+      assert.equal(missing.missingSectionSenses,1);
+      assert.deepEqual(missing.missingDefinitionExamples,[{section:'Ennymockle',text:senses[0],expected:1,visible:0}]);
+      assert.equal(swapped.sectionSenseOrder,1);
+      assert.deepEqual(swapped.sectionSenseOrderExamples,[{section:'Ennymockle',ordinal:1,expected:senses[0],visible:senses[1]}]);
+      const verdict=editionCoverage({selectedStatus:'built',members:1,completedMembers:1,indexFailures:0,indexed:10,
+        decoded:10,views:[10,10],categories:{sectionSenseOrder:1}},{nativeComparison:'no-reader-row'},[['vietnamese.wikblb']]);
+      assert.equal(verdict.readerReviewPending,true);
+    }
+  }
+});
