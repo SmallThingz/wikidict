@@ -387,6 +387,17 @@ export function entryTextProblems(entry, renderedText, bodyNodes, alternateText 
           (problems.visiblePropertyInvocationExamples ??= []).push(match[0].slice(0,160));
       }
     }
+    // Reference markup can survive as adjacent decoded spans (e.g. "<"
+    // and "/references>"). Report the painted spelling, not the existence
+    // of legitimate generated note links or HTML nodes. A quoted literal
+    // still needs source review; never remove it from the reading surface.
+    if (text.includes('</')) {
+      for (const match of text.matchAll(/<\/(?:ref|references)>/gi)) {
+        problems.visibleCitationMarkupCandidates = (problems.visibleCitationMarkupCandidates ?? 0) + 1;
+        if (problems.visibleCitationMarkupCandidates <= 4)
+          (problems.visibleCitationMarkupExamples ??= []).push(match[0]);
+      }
+    }
     if (!text.includes(' error') && !text.includes('[')) continue;
     const diagnostics = /Lua error in [^ :]+:[^:]{1,160}:|(?:Expression|Time) error: [A-Z][A-Za-z0-9_]*|\[(?:malformed (?:template|link|table)|missing parameter|render (?:nesting limit|output truncated))\]/gu;
     for (const match of text.matchAll(diagnostics)) {

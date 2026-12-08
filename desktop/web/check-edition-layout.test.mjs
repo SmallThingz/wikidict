@@ -164,3 +164,14 @@ test('visible property calls are counted per disclosure state without reconstruc
     ['#property:P3117',[]],['&#123;&#123;#property:P3117&#125;&#125;',[]]])
     assert.equal(inspect(text,other).visiblePropertyInvocationCandidates,undefined);
 });
+
+test('visible citation markup is a bounded review candidate within one displayed state',()=>{
+  const entry={sections:[]};
+  const inspect=(text,alternate=[])=>entryTextProblems(entry,text,1,alternate);
+  assert.deepEqual(inspect('<',['/references>']),{});
+  assert.deepEqual(inspect('references [1] </reference> </referral> &lt;/references&gt;'),{});
+  assert.deepEqual(inspect('example: </REF>',Array(4).fill('</references>')),{
+    visibleCitationMarkupCandidates:5,
+    visibleCitationMarkupExamples:['</REF>','</references>','</references>','</references>'],
+  });
+});
