@@ -4453,3 +4453,8 @@ test('Inline pronunciation table media require the correct version and exact cat
   const {checkPronunciationTableOwners}=await import('./pronunciation-table.browser-case.mjs');
   await checkPronunciationTableOwners(await readerPage(t));
 });
+
+test('Vietnamese whole-member scan keeps a soft-wrapped link separator in its actual noun sense',async t=>{
+  const {checkVietnameseSense}=await import('./vietnamese-sense.browser-case.mjs');
+  await checkVietnameseSense(await readerPage(t));
+});

@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {zstdDecompressSync} from 'node:zlib';
+import {buildIndex, decode} from './blob.js';
+import {openSource} from './xz.js';
+import {inspectBatch} from './check-edition-batch.js';
+
+const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+export async function checkVietnameseSense(page) {
+  const bytes=await readFile(new URL('../../android/app/src/androidTest/assets/vi626/preferred-columns.wikblb.xz',import.meta.url));
+  assert.equal(sha(bytes),'2f3de04e810c639772d5b06f4fda606819b6a86822714d56df80a5ace237b7ff');
+  const source=await openSource(new Blob([bytes])),{metadata,rows}=await buildIndex(source,{publication:true});
+  assert.deepEqual(metadata,{kind:'language',language_code:'vi',language:'Tiếng Việt'});
+  assert.deepEqual(rows,[{title:'tiếng Việt',offset:45,length:47129}]);
+  const payload=await source.read(rows[0].offset,rows[0].length);
+  await source.verifyAllBlocks();
+  assert.equal(sha(payload),'925a9af31967ffe2360126d18c0f5c1e69d6b5a702571ed33015fd0dc790bc27');
+  const edition='viwiktionary',entry=decode(payload,{...metadata,title:rows[0].title,source_edition:edition});
+  const capture=JSON.parse(zstdDecompressSync(await readFile(new URL('../../compiler/tools/testdata/vi-ready-anchor626/observation.json.zst',import.meta.url))));
+  const [obs]=capture.pages;
+  assert.deepEqual([capture.wiki,capture.date,obs.page_id,obs.title,obs.revision_id],[edition,'20261001',626,entry.title,2333787]);
+  assert.equal(sha(obs.response),'f988e4d2bc70592697829ee797d95e88f678cbb4980e3c887fc26a6a30be92fb');
+  const ref=await page.evaluate(async html=>{
+    window.Product=Object.assign({},...await Promise.all(['/renderer.js','/media.js','/check-edition-text.js','/check-edition-link-name.js'].map(f=>import(f))));
+    const template=document.createElement('template');template.innerHTML=html;
+    const li=template.content.querySelector('li.senseid[data-id="Q9199"]');
+    const lines=[...template.content.querySelectorAll('.translations-cell li,.translations-cell dd')].map(row=>{
+      const own=row.cloneNode(true);for(const sub of own.querySelectorAll('ul,ol,dl'))sub.remove();
+      return [Product.normalizeVisibleText(own.textContent),[...own.querySelectorAll('a')].map(a=>a.textContent)];
+    });
+    return {sense:Product.normalizeVisibleText(li.textContent),links:[...li.querySelectorAll('a')].map(a=>a.title),lines};
+  },JSON.parse(obs.response).parse.text);
+  assert.equal(ref.links.length,8);
+  assert.equal(ref.lines.length,51); // 47 language rows plus four owned detail rows
+  assert.equal(ref.lines.reduce((n,[,links])=>n+links.length,0),115);
+
+  for(const width of [390,960]){
+    await page.setViewportSize({width,height:800});
+    const [seen]=await page.evaluate(inspectBatch,{edition,entries:[entry]});assert.ifError(seen.error);
+    const drawn=await page.evaluate(()=>{
+      const body=document.querySelector('#Danh_từ .definition > .body');
+      return {sense:Product.normalizeVisibleText(body.innerText),links:[...body.querySelectorAll('a')].map(a=>decodeURIComponent(a.hash.slice(1))),
+        lines:[...document.querySelectorAll('#Dịch td :is(.list_item,.list_detail) > .body')].map(b=>[
+          Product.normalizeVisibleText(b.innerText),[...b.querySelectorAll('a')].map(a=>a.textContent)
+        ])};
+    });
+    assert.deepEqual(drawn,ref);
+    assert.equal(seen.problems.missingSectionSenses,undefined,width+'px noun sense');
+  }
+
+  // Force the legitimate soft wrap regardless of the host font's exact advances.
+  // Changing available width is not a change to the words or the stored links.
+  const checks=await page.evaluate(entry=>{
+    const main=document.querySelector('main'),body=main.querySelector('#Danh_từ .definition > .body');
+    const links=[...body.querySelectorAll('a')],left=links.find(a=>a.textContent==='thanh điệu'),right=links.find(a=>a.textContent==='đơn âm');
+    const measure=()=>Product.entryTextProblems(entry,main.innerText,1,[],main);
+    const range=document.createRange();range.setStartAfter(left);range.setEndBefore(right);
+    if(range.toString()!==' ')throw Error('Missing stored word separator');
+    body.style.whiteSpace='nowrap';
+    const width=left.getBoundingClientRect().right-body.getBoundingClientRect().left;
+    body.style.whiteSpace='normal';body.style.width=Math.ceil(width)+'px';
+    const wrapped=left.getBoundingClientRect().bottom<=right.getBoundingClientRect().top;
+    const ok=measure(),href=right.getAttribute('href');right.href=left.href;
+    const wrongLink=measure();right.setAttribute('href',href);right.style.opacity='0';
+    const hidden=measure();right.style.removeProperty('opacity');
+    // A visible but genuinely joined pair of words is still a different sense.
+    range.deleteContents();
+    const joined=measure();
+    body.style.whiteSpace='nowrap'; // no wrap; a clipped space between touching links isn't drawn
+    const gap=document.createElement('span');gap.textContent=' ';gap.style.cssText='display:inline-block;width:0;overflow:hidden;white-space:normal';
+    range.insertNode(gap);
+    const touching=Math.abs(left.getBoundingClientRect().right-right.getBoundingClientRect().left)<1;
+    return {wrapped,ok,wrongLink,hidden,joined,touching,clipped:measure()};
+  },entry);
+  assert.equal(checks.wrapped,true);
+  assert.equal(checks.ok.missingSectionSenses,undefined);
+  assert.equal(checks.wrongLink.sectionLinkMismatches,1);
+  assert.equal(checks.hidden.missingSectionSenses,1);
+  assert.equal(checks.joined.missingSectionSenses,1);
+  assert.equal(checks.touching,true);
+  assert.equal(checks.clipped.missingSectionSenses,1);
+}
