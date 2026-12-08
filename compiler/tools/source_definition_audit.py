@@ -572,17 +572,18 @@ class SourceDefinitions:
                     if digest.hexdigest() != expected:
                         raise ValueError(f'Dump SHA-1 differs: {path.name}')
                     self.inputs[path.name] = expected
-            if producer_page_ids is not None:
-                self.xml_page_ids_index_sha256 = producer_page_ids.finish()
-                self.xml_redirect_edges = expected_redirects
-                self.xml_indexed_availability_rows = sum(map(sum, self.source_availability.values()))
-                self._producer_page_ids = None
+            # Report a known missing title before the population-wide fingerprint.
             if self._exclusions is not None:
                 self._exclusions.finish()
                 self._exclusions = None
             if self._pending_fallback:
                 ns, titles = next(iter(self._pending_fallback.items()))
                 raise ValueError(f'Fallback page absent from selected XML dumps or lacks a stored main revision: {ns}:{min(titles)!r}')
+            if producer_page_ids is not None:
+                self.xml_page_ids_index_sha256 = producer_page_ids.finish()
+                self.xml_redirect_edges = expected_redirects
+                self.xml_indexed_availability_rows = sum(map(sum, self.source_availability.values()))
+                self._producer_page_ids = None
             self.db.execute('CREATE INDEX by_owner ON sense (title, owner, line)')
             if checkpoint is not None:
                 checkpoint.guard()
