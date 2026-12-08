@@ -87,10 +87,79 @@ pub fn queryDisplay(a: std.mem.Allocator, query: []const u8, cursor: usize, cell
     for (rendered.written()) |*byte| if (byte.* == '\n' or byte.* == '\t') {
         byte.* = ' ';
     };
-    var first: usize = 0;
-    while (term.cellWidth(rendered.written()[boundaries.items[first]..rendered_cursor]) >= @max(cells, 1)) first += 1;
-    const start = boundaries.items[first];
-    return .{ .text = try a.dupe(u8, rendered.written()[start..]), .caret_cells = term.cellWidth(rendered.written()[start..rendered_cursor]) };
+    const visible = fitQuery(rendered.written()[0..rendered_cursor], boundaries.items, @max(cells, 1));
+    return .{ .text = try a.dupe(u8, rendered.written()[visible.start..]), .caret_cells = visible.caret_cells };
+}
+
+fn fitQuery(prefix: []const u8, boundaries: []const usize, cells: usize) struct { start: usize, caret_cells: usize } {
+    // The escaped field contains text only, so each measured atom is a cluster.
+    var remaining = term.cellWidth(prefix);
+    var pos: usize = 0;
+    for (boundaries) |start| {
+        while (pos < start) {
+            const end = term.nextClusterEnd(prefix, pos);
+            remaining -= term.clusterWidth(prefix, pos, end);
+            pos = end;
+        }
+        // Scrolling starts on a raw editing boundary. Escaping can change the
+        // rendered cluster there, so only subtract entire rendered clusters.
+        const width = if (start == pos) remaining else term.cellWidth(prefix[start..]);
+        if (width < cells) return .{ .start = start, .caret_cells = width };
+    }
+    unreachable; // The final boundary is the cursor, with zero remaining cells.
+}
+
+test "Reader field scrolls at the first fitting raw editing boundary" {
+    term.initLocale();
+    const a = std.testing.allocator;
+    for ([_][]const u8{
+        "",                "abcdefghij",
+        "a\t猫\nb",
+        "x\u{9b}\u{301}y",
+        "का\u{93e}x",
+        "🇦🇺🇳🇿🇯x",
+        "a👩\u{200d}💻b",
+        "x👩\u{200d}",
+        "a\u{200e}\u{200d}猫z",
+    }) |query| {
+        for (0..query.len + 1) |cursor| {
+            if (cursor < query.len and query[cursor] & 0xc0 == 0x80) continue;
+            for ([_]usize{ 0, 1, 2, 3, 4, 6, 7, 10, 25 }) |cells| {
+                const field = try queryDisplay(a, query, cursor, cells);
+                defer a.free(field.text);
+                // Independently measure every eligible suffix, including when
+                // the cursor is between scalars of an unfinished input cluster.
+                var start: usize = 0;
+                while (true) {
+                    var expected: std.Io.Writer.Allocating = .init(a);
+                    defer expected.deinit();
+                    try term.writeSafeText(&expected.writer, query[start..cursor]);
+                    const caret = expected.written().len;
+                    try term.writeSafeText(&expected.writer, query[cursor..]);
+                    for (expected.written()) |*byte| if (byte.* == '\n' or byte.* == '\t') {
+                        byte.* = ' ';
+                    };
+                    const width = term.cellWidth(expected.written()[0..caret]);
+                    if (width < @max(cells, 1)) {
+                        try std.testing.expectEqual(width, field.caret_cells);
+                        try std.testing.expectEqualStrings(expected.written(), field.text);
+                        break;
+                    }
+                    start = @min(cursor, term.nextClusterEnd(query, start));
+                }
+            }
+        }
+    }
+
+    // An offset inside a rendered join must be measured from that offset.
+    const joined = "x👩\u{200d}💻";
+    const visible = fitQuery(joined, &.{ 0, "x👩".len, joined.len }, 2);
+    try std.testing.expectEqual(joined.len, visible.start);
+    try std.testing.expectEqual(@as(usize, 0), visible.caret_cells);
+    const laptop = "x👩\u{200d}".len;
+    const interior = fitQuery(joined, &.{ 0, laptop, joined.len }, 3);
+    try std.testing.expectEqual(laptop, interior.start);
+    try std.testing.expectEqual(term.cellWidth("💻"), interior.caret_cells);
 }
 
 test "Reader Back then a delayed paste returns literal input to the search field" {
