@@ -1317,3 +1317,54 @@ test('Hungarian klavulánsav audit finds three unresolved property calls in thei
   assert.equal(shown.count,3);
   assert.deepEqual(shown.properties,pairs.map(([,id])=>'{{#property:'+id+'}}'));
 });
+
+test('Manx Zaza: all seven sealed records expose the old Dimli owner but preserve their authored noun links',async t=>{
+  const root=new URL('../../compiler/tools/testdata/gv-zaza/',import.meta.url);
+  const raw=await readFile(new URL('articles.json',root));
+  const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+  assert.equal(sha(raw),'20a73046283658309268c44a3b110990640ea6997e91ae6ff12f7df49542f92b');
+  const cases=JSON.parse(raw);
+  const name='sealed-dimli.wikblb';
+  const {source,index}=await openPublicationIndex(fileURLToPath(root),name,{
+    size:2611,sha256:'8781638f1d2e187ab3067a1da617661348696f30d02b4b2665386839b4b7b344'});
+  assert.deepEqual([index.metadata.kind,index.metadata.language,index.metadata.language_code],['language','Dimli','diq']);
+  assert.equal(cases.length,7);
+  assert.deepEqual(index.rows.map(r=>r.title).sort(),cases.map(c=>c.title).sort());
+  // Even with every title present, the old member must fail the current
+  // source-owner check; a correct rendered link does not repair that result.
+  const {reviewedLanguageRecords,reviewedMember,reviewedRecordCoverage}=await import('./check-edition-record-owners.mjs');
+  const reviewed=await reviewedLanguageRecords('gvwiktionary','e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0');
+  const expected=reviewed.filter(r=>r.heading==='Zaza');
+  assert.deepEqual(expected.map(r=>r.title).sort(),cases.map(c=>c.title).sort());
+  const check=reviewedMember(expected,index);
+  const coverage=reviewedRecordCoverage(expected,check?[check]:[],true);
+  assert.deepEqual([coverage.matched,coverage.status],[0,'missing']);
+  assert.ok(coverage.missing.every(r=>r.reason==='missing-heading' && r.code==='zza'));
+  const member={...index,source,name,id:name}, views=collections([member]);
+  const page=await readerPage(t);
+  for(const c of cases){
+    assert.equal(c.raw.split('\n')[0],'{{=zza=}}');
+    const target=c.raw.match(/^# \[\[([^\]|]+)\]\]$/mu)[1];
+    assert.ok(c.expanded.includes('\n==Zazaki==\n'));
+    const hit=exact(views,{context:name,title:c.title});
+    const entry=await readEntry([member],hit,async(owner,row)=>{
+      const bytes=await owner.source.read(row.offset,row.length);
+      assert.equal(sha(bytes),c.prior_sha256,c.title);
+      return bytes;
+    });
+    assert.deepEqual([entry.title,entry.language,entry.language_code],[c.title,'Dimli','diq']);
+    await page.evaluate(async entry=>{
+      const {renderEntry}=await import('/renderer.js');
+      window.followed=[];
+      document.querySelector('main').replaceChildren(renderEntry(entry,t=>window.followed.push(t),{collapseOtherSections:true}));
+    },entry);
+    assert.equal(await page.locator('h1').innerText(),c.title);
+    assert.equal(await page.locator('.entry-language').innerText(),'DIMLI');
+    const noun=page.locator('details.meaning');
+    assert.equal(await noun.locator('summary').innerText(),'Ennymockle');
+    const sense=noun.locator('.definition').getByRole('link',{name:target,exact:true});
+    assert.equal(await sense.isVisible(),true,c.title);
+    await sense.focus();await page.keyboard.press('Enter');
+    assert.deepEqual(await page.evaluate(()=>window.followed),[target]);
+  }
+});

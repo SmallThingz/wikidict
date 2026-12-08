@@ -8,6 +8,7 @@ import path from 'node:path';
 import {buildIndex} from './blob.js';
 import {publicationMemberStem, validPublicationDate} from './library.js';
 import {openSource} from './xz.js';
+import {reviewedLanguageRecords} from './check-edition-record-owners.mjs';
 import {verifyFallbackReport} from './check-edition-fallback.mjs';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -536,10 +537,17 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     const {expected,matched,cases_sha256,page_index_sha256} = report.reviewed_language_records;
     assert.ok(review?.language_cases && review.language_cases_sha256 === cases_sha256 &&
       review.page_index_sha256 === page_index_sha256, 'Native language record review differs from selected source');
-    assert.ok(Number.isSafeInteger(expected) && expected > 0 && Number.isSafeInteger(matched) &&
+    // Older native summaries cover only the original multi-owner cases.
+    // Count the pinned records; never accept a denominator chosen by the report.
+    const includeSingleOwner = Object.hasOwn(report.reviewed_language_records,'single_owner_cases');
+    if (includeSingleOwner) assert.deepEqual(report.reviewed_language_records.single_owner_cases,
+      review.single_owner_cases,'Native language record review differs from selected source');
+    const records = await reviewedLanguageRecords(review.edition,sourceHash,{includeSingleOwner});
+    assert.ok(expected === records.length && expected > 0 && Number.isSafeInteger(matched) &&
       matched >= 0 && matched <= expected && matched <= report.records && (matched === expected || report.status === 'failed'),
       'Invalid native reviewed language record coverage');
     scan.nativeReviewedLanguageRecords = {expected,matched};
+    if (includeSingleOwner) scan.nativeReviewedLanguageRecords.singleOwnerCases = review.single_owner_cases;
   }
   if (Object.hasOwn(report, 'language_destination_mismatches')) {
     const mismatches = report.language_destination_mismatches;

@@ -1103,8 +1103,8 @@ test('dated Manx source owners require direct records in each named language', a
   assert.equal(await reviewedLanguageRecords(edition, sha('another source generation')), null);
   assert.equal(await reviewedLanguageRecords('enwiktionary', pin), null);
   const records = await reviewedLanguageRecords(edition, pin);
-  assert.equal(records.length, 148);
-  assert.equal(new Set(records.map(r => r.title)).size, 87);
+  assert.equal(records.length, 155);
+  assert.equal(new Set(records.map(r => r.title)).size, 94);
   const root = fileURLToPath(new URL('../../renderer/src/frontend/testdata/manx-plain-links/', import.meta.url));
   const members = [];
   for (const [name,size,sha256] of [
@@ -1519,4 +1519,26 @@ test('Web pairs a native XML fallback check with the exact report bytes, not mer
   assert.equal((await compare(proof,sha('other inputs'))).nativeComparison,'unbound-native-sources');
   for(const field of [null,{...proof,pages:true},{...proof,pages:0},{...proof,report_sha256:sha('another correctly sized report')}])
     await assert.rejects(compare(field),/Native XML fallback evidence differs/);
+});
+
+test('native language coverage cannot shrink its expected owner set to match a partial scan', async t=>{
+  const dir=await mkdtemp(path.join(tmpdir(),'reviewed-owner-set-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const pin='e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0', selected=sha('selected');
+  const inputs={cases_sha256:'9b66f30cdd0496be3b30097ae32976e9ae9928d3554513ef53b3fcc56cbbdb27',
+    page_index_sha256:'fe90eb7d04e2d2f2f0caaead9c595ccf5e56eb74915ba43de3dfd2d6a6d4a540'};
+  async function compare(records){
+    const raw=JSON.stringify({status:'passed',scan_complete:true,records:155,source_inventory_sha256:pin,
+      publication_manifest_sha256:selected,reviewed_language_records:{...inputs,...records}});
+    await writeFile(path.join(dir,'summary.json'),raw);
+    return nativeScan({sha:selected,count:'155',summary:'summary.json',summarySha:sha(raw)},selected,dir,pin);
+  }
+  await assert.rejects(compare({expected:1,matched:1}),/Invalid native reviewed language record coverage/);
+  const single_owner_cases={language_cases:'gv-zaza/articles.json',
+    language_cases_sha256:'20a73046283658309268c44a3b110990640ea6997e91ae6ff12f7df49542f92b',heading:'Zaza',code:'zza'};
+  const current=await compare({expected:155,matched:155,single_owner_cases});
+  assert.deepEqual(current.nativeReviewedLanguageRecords,{expected:155,matched:155,singleOwnerCases:single_owner_cases});
+  await assert.rejects(compare({expected:148,matched:148,single_owner_cases}),/Invalid native reviewed language record coverage/);
+  await assert.rejects(compare({expected:155,matched:155,single_owner_cases:{...single_owner_cases,code:'diq'}}),
+    /Native language record review differs/);
 });

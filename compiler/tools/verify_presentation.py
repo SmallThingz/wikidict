@@ -1642,6 +1642,8 @@ def run_audit(args, report_files):
             if 'reviewed_language_records' in result:
                 result['reviewed_language_records'].update(cases_sha256=source_review['language_cases_sha256'],
                                                           page_index_sha256=source_review['page_index_sha256'])
+                if 'single_owner_cases' in source_review:
+                    result['reviewed_language_records']['single_owner_cases'] = source_review['single_owner_cases']
             if source_review is not None and 'input_pages' in publication:
                 result['source_page_coverage'] = dict(page_index_sha256=source_review['page_index_sha256'],
                     input_pages=publication['input_pages'], namespaces_checked=dispositions is not None)

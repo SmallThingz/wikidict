@@ -653,7 +653,10 @@ try {
     if (reviewed) stat.reviewedMembers ??= [];
     const scan = scans.get(edition);
     const nativeReview = scan.nativeReviewedLanguageRecords;
-    if (nativeReview) assert.equal(nativeReview.expected, reviewed?.length, 'Native language review size differs');
+    // nativeScan authenticates the denominator for the review actually run.
+    // An older, smaller review must not prevent independent Web enumeration
+    // or be credited as having checked today's additional source records.
+    const nativeReviewShortfall = reviewed && nativeReview && reviewed.length - nativeReview.expected;
     if (scan.nativeSearchKeysSha256 || scan.nativeRedirectEdgesSha256) stat.searchKeyIndexes ??= {ordinary:[],redirects:{}};
     if (scan.nativeRedirectEdgesSha256) stat.redirectEdges ??= {};
     const screens = widths.map((_,i) => new Set(previous?.screens?.[i]));
@@ -829,9 +832,9 @@ try {
     }
     if (stat.nativeReviewFields > 0)
       await issue({completeHash},{nativePresentationFieldsRequiringReview:stat.nativeReviewFields});
-    const nativeMissingRecords = nativeReview && nativeReview.matched < nativeReview.expected;
+    const nativeMissingRecords = nativeReview && (nativeReview.matched < nativeReview.expected || nativeReviewShortfall > 0);
     if (nativeMissingRecords)
-      await issue({completeHash},{nativeReviewedLanguageRecords:nativeReview});
+      await issue({completeHash},{nativeReviewedLanguageRecords:nativeReview, ...(nativeReviewShortfall > 0 && {additionalRecordsNotReviewed:nativeReviewShortfall})});
     const pendingDefinitions = stat.nativeSourceDefinitions?.unmatched > 0;
     if (pendingDefinitions)
       await issue({completeHash},{nativeSourceDefinitionsRequiringReview:stat.nativeSourceDefinitions});
