@@ -684,13 +684,11 @@ class SourceDefinitions:
                 self.redirect_rows[ns] = self.redirect_rows.get(ns, 0) + 1
             indexed_source = None
             if self._producer_page_ids is not None:
-                redirect = None
-                if 'redirect' in fields:
-                    title = fields.get('title')
-                    if title is None or not title.text:
-                        raise ValueError('XML redirect lacks a source title')
-                    redirect = (title.text.encode('utf-8'), fields['redirect'].get('title').encode('utf-8'))
-                indexed_source = self._producer_page_ids.take(page_id, int(ns), redirect)
+                title = fields.get('title')
+                if title is None or not title.text:
+                    raise ValueError('XML page lacks a source title for producer comparison')
+                target = fields['redirect'].get('title').encode('utf-8') if 'redirect' in fields else None
+                indexed_source = self._producer_page_ids.take(page_id, int(ns), title.text.encode('utf-8'), target)
             # Only count unambiguous direct main wikitext. Other models,
             # secondary slots and older incomplete metadata are not evidence
             # for either side of a bound.

@@ -1616,6 +1616,14 @@ test('whole-page and namespace claims agree with the independent Manx index even
   const edges = {...ids,redirect_rows:redirectRows,matched_redirect_edges:142};
   assert.equal((await compareXml(rows,edges,producer)).nativeXmlIndexedRedirectEdges,142);
   assert.equal(result.nativeXmlIndexedRedirectEdges,undefined);
+  const titles = {...edges,ordinary_title_fingerprint_rows:1418};
+  assert.equal((await compareXml(rows,titles,producer)).nativeXmlOrdinaryTitleFingerprintRows,1418);
+  assert.equal((await compareXml(rows,edges,producer)).nativeXmlOrdinaryTitleFingerprintRows,undefined);
+  assert.equal((await compareXml(rows,titles,producer,sha('wrong discovery'))).nativeXmlOrdinaryTitleFingerprintRows,undefined);
+  for (const invalid of [1417,1560,null,true,'1418'])
+    await assert.rejects(compareXml(rows,{...titles,ordinary_title_fingerprint_rows:invalid},producer),/ordinary title comparison/);
+  await assert.rejects(compareXml(rows,{...ids,redirect_rows:redirectRows,ordinary_title_fingerprint_rows:1418},producer),/ordinary title comparison/);
+
   for (const bad of [141,true,'142',null])
     await assert.rejects(compareXml(rows,{...edges,matched_redirect_edges:bad},producer),/redirect edges not matched/);
   await assert.rejects(compareXml(rows,{...ids,matched_redirect_edges:0},producer),/redirect edges not matched/);
