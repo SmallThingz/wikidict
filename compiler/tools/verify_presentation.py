@@ -338,13 +338,20 @@ def emitted_views(root, catalog, query, rows):
         require(not headings, 'language payload directory missing')
     views = [dict(kind='language', language=x, minimum_records=owners[x], neutral=False)
              for x in headings]
+    source_counts = {}
+    for row in rows or []:
+        kind = row['kind']
+        source_counts[kind] = source_counts.get(kind, 0) + row['expanded_pages'] + row['fallback_pages']
     for kind in FEATURE_KINDS:
         exists = present(root, kind + '.wikblb')
-        expected = any(row['kind'] == kind.replace('-', '_') and
-                       row['expanded_pages'] + row['fallback_pages'] > 0 for row in rows or [])
+        expected = source_counts.get(kind.replace('-', '_'), 0)
         require(exists or not expected, 'namespace coverage selects missing fixed-kind payload: ' + kind)
         if exists:
-            views.append(dict(kind=kind, language=None, minimum_records=0, neutral=False))
+            view = dict(kind=kind, language=None, minimum_records=0, neutral=False)
+            if rows is not None:
+                # The fixed store merges definitions and same-kind redirect keys.
+                view['expected_source_keys'] = expected
+            views.append(view)
     if not headings and present(root, 'aliases.wikblb'):
         # The neutral store is valid only for main-namespace aliases. Feature
         # alias-only stores have their own emitted empty fixed-kind blob.
@@ -662,6 +669,13 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
             result['main_title_counts']['basis'] = 'source_keys_including_aliases'
         result['main_title_count_mismatch'] = distinct != expected
         if result['main_title_count_mismatch']:
+            result['status'] = 'failed'
+        result['fixed_source_count_mismatches'] = [
+            dict(kind=view['kind'], expected=view['expected_source_keys'], observed=view['matches'])
+            for view in result['views']
+            if 'expected_source_keys' in view and view['matches'] != view['expected_source_keys']
+        ]
+        if result['fixed_source_count_mismatches']:
             result['status'] = 'failed'
         if rows and 'alias_pages' in rows[0]:
             result['alias_count_mismatches'] = alias_count_mismatches(rows, result['views'])
@@ -1495,7 +1509,8 @@ def run_audit(args, report_files):
             cleanup_failed = True
     if args.summary_json:
         summary = {k: result[k] for k in ('status', 'scan_complete', 'semantic_acceptance', 'error', 'records', 'empty_language_records',
-                                          'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches', 'publication_manifest_sha256',
+                                          'main_title_counts', 'main_title_count_mismatch', 'alias_count_mismatches',
+                                          'fixed_source_count_mismatches', 'publication_manifest_sha256',
                                           'source_inventory_sha256', 'namespace_coverage_totals') if k in result}
         if 'issues' in result:
             summary['review_fields'] = len(result['issues'])
@@ -1514,6 +1529,8 @@ def run_audit(args, report_files):
                   f"main_title_count_mismatch={str(result['main_title_count_mismatch']).lower()}{basis}")
         for mismatch in result.get('alias_count_mismatches', []):
             print('ALIAS_COUNT_MISMATCH ' + json.dumps(mismatch, ensure_ascii=False))
+        for mismatch in result.get('fixed_source_count_mismatches', []):
+            print('FIXED_SOURCE_COUNT_MISMATCH ' + json.dumps(mismatch, ensure_ascii=False))
         if 'source_definitions' in result:
             score = result['source_definitions']
             print(f"SOURCE_DEFINITIONS matched={score['matched']} eligible={score['eligible']} "
