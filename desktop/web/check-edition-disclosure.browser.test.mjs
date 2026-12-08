@@ -822,6 +822,91 @@ test('every Afrikaans redirect in the retained sidecar renders its literal desti
   t.diagnostic('88 redirects and 17 additional authored links checked in the Chromium accessibility tree and activated with Enter');
 });
 
+test('Manx source credit stays readable and focusable when the native route refuses a section', async t => {
+  const page = await readerPage(t);
+  // Serve the maintained article controller directly. A fragment refusal owns
+  // real DOM and never needs a WASM mount or an installed dictionary.
+  for (const file of ['article-route.mjs','entry.mjs','bindings.mjs']) {
+    await page.route('https://reader.test/native-ui/'+file, async route=>route.fulfill({contentType:'text/javascript',
+      body:await readFile(new URL('./native-ui/'+file,import.meta.url))}));
+  }
+  const root = fileURLToPath(new URL('../../renderer/src/frontend/testdata/manx-plain-links/',import.meta.url));
+  const {source,index} = await openPublicationIndex(root,'vietnamese.wikblb',
+    {size:3114,sha256:'dfd5ab1337218111936d98bd38a737be2635374fe66c964940a322d6e4995446'});
+  const stem = createHash('sha256').update(index.metadata.language).digest('hex');
+  const dict = {id:'vi',name:'gvwiktionary-20261001-'+stem+'.wikblb',...index};
+  const title = 'mặt trời', hits = search(collections([dict]),title);
+  assert.equal(hits.length,1);
+  const entry = await readEntry([dict],hits[0],(_,row)=>source.read(row.offset,row.length));
+  const anchor = entry.sections.find(s=>s.title==='Bun-Ocklaght').anchor;
+  assert.equal(anchor,'Bun-Ocklaght');
+  const cdp = await page.context().newCDPSession(page);
+  for (const width of [320,900]) {
+    await page.setViewportSize({width,height:780});
+    let reference;
+    for (const native of [false,true]) {
+      await page.reload();
+      const state = await page.evaluate(async ({entry,anchor,native})=>{
+        const view=document.querySelector('main');
+        if (native) {
+          const {createArticleRoute}=await import('/native-ui/article-route.mjs');
+          await createArticleRoute().mount({entryView:view,entry,actions:document.createElement('div'),fragment:anchor});
+        } else {
+          const {renderEntry,revealFragment}=await import('/renderer.js');
+          view.append(renderEntry(entry,()=>{}));
+          if (!revealFragment(view,anchor)) throw Error('Reference did not open the authored section');
+        }
+        await document.fonts.ready;
+        return view.dataset.nativeArticle ?? 'stock';
+      },{entry,anchor,native});
+      assert.equal(state,native?'unsupported':'stock');
+      const link = page.getByRole('link',{name:'Wiktionary contributors',exact:true});
+      assert.equal(await link.getAttribute('href'),'https://gv.wiktionary.org/wiki/'+encodeURIComponent(title));
+      assert.equal(await link.getAttribute('target'),'_blank');
+      assert.ok((await link.getAttribute('rel')).split(' ').includes('noopener'));
+      const footer = page.locator('main footer');
+      await page.mouse.move(0,0);
+      await footer.scrollIntoViewIfNeeded();
+      // The two articles have different heights. Round to the nearest device
+      // pixel; an outward-rounded element screenshot adds a spurious blank row.
+      const box=await footer.boundingBox();
+      const clip=Object.fromEntries(Object.entries(box).map(([k,v])=>[k,Math.round(v)]));
+      const png=await page.screenshot({clip,animations:'disabled'});
+      const pixels=createHash('sha256').update(png).digest('hex');
+      if (!native) {
+        const hasInk=await page.evaluate(async data=>{
+          const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
+          const im=await createImageBitmap(new Blob([bytes],{type:'image/png'}));
+          const ctx=new OffscreenCanvas(im.width,im.height).getContext('2d');
+          ctx.drawImage(im,0,0); im.close();
+          const {width,data:rgba}=ctx.getImageData(0,0,ctx.canvas.width,ctx.canvas.height);
+          const ink=[0,0];
+          for(let p=0;p<rgba.length;p+=4)
+            if(rgba[p]!==rgba[0]||rgba[p+1]!==rgba[1]||rgba[p+2]!==rgba[2]) ++ink[(p/4)%width < width/2 ? 0 : 1];
+          return ink.every(n=>n>30);
+        },png.toString('base64'));
+        assert.ok(hasInk,'Expected both credit and license text in the reference crop');
+      }
+      // Walk the actual document tab order; don't focus the expected anchor.
+      const stops=await page.locator('main a,main button,main summary,[tabindex]').count();
+      let reached=false;
+      for(let i=0;i<stops+3;++i) {
+        await page.keyboard.press('Tab');
+        if(await link.evaluate(el=>document.activeElement===el)){reached=true;break;}
+      }
+      assert.ok(reached,'Source credit not reachable by Tab');
+      const ax=(await cdp.send('Accessibility.getFullAXTree')).nodes;
+      assert.equal(ax.filter(n=>n.role?.value==='link' && n.name?.value==='Wiktionary contributors').length,1);
+      assert.ok(ax.some(n=>n.role?.value==='StaticText' && n.name?.value==='CC BY-SA 4.0'));
+      if(!native) reference=pixels;
+      else {
+        assert.equal(pixels,reference,'Native source attribution differs at width '+width);
+        t.diagnostic(width+'px source attribution: '+pixels);
+      }
+    }
+  }
+});
+
 test('retained Manx language members expose source definitions and the Vietnamese etymology setting', async t => {
   const root = fileURLToPath(new URL('../../renderer/src/frontend/testdata/manx-plain-links/',import.meta.url));
   const data = new URL('../../compiler/tools/testdata/',import.meta.url);
