@@ -6,6 +6,7 @@ import {createHash} from 'node:crypto';
 import {mediaView,trimMedia,loadInlineImage,inlineImageActionURL} from '../../media.js';
 import {__WIKIDICT_SETTINGS_API__ as settingsAPI} from '../settings.mjs';
 import {buildIndex, decode, RawSource} from '../../blob.js';
+import {openSource} from '../../xz.js';
 import {collections, search, readingLink, readEntry} from '../../library.js';
 import {entryClue as clue, hitKey as key, refreshSavedClue} from '../../preview.js';
 import {linkTargetParts, sourceSpecialPageURL, isSourceSpecialPageTitle, safeURL} from '../../validate.js';
@@ -935,6 +936,28 @@ async function revealCard(h) {
   await card.onclick(); assert.equal(card.getAttribute('aria-expanded'),'true');
   return card;
 }
+
+bounded('Scramble scores the literal Afrikaans redirect spelling, not the distinct target', async () => {
+  const name='afwiktionary-20261001-aliases.wikblb.xz', title="\uFEFF's-Gravenhage", target="'s-Gravenhage";
+  const data=await readFile(new URL('../../../../android/app/src/androidTest/assets/af-aliases.wikblb.xz',import.meta.url));
+  assert.equal(createHash('sha256').update(data).digest('hex'),'06f33dd2749511ea03cac4efe3814590cfbb91415ce66aa613007302ce993845');
+  const source=await openSource(new Blob([data]),name),member={source,id:name,name,...await buildIndex(source)};
+  const h=harness({native:false,dictionaryInputs:[member]});
+  await h.requestSettings();await control(h.panel,'history').onclick();await h.openHit(title);
+  assert.equal(h.replies.at(-1).redirect.target_title,target);
+  await h.requestLearn();await control(h.panel,'Scramble').onclick();
+  for(const [answer,expected] of [[title,'Correct.'],[target,'Answer: '+title]]) {
+    assert.equal(h.panel.querySelector('h2').textContent,"egahnevarG-s'\uFEFF");
+    control(h.panel,'Your answer').value=answer;
+    await control(h.panel,'Check').onclick();
+    assert.ok(h.panel.querySelectorAll('p').some(p=>p.textContent===expected),JSON.stringify(expected));
+    await control(h.panel,'Next').onclick();
+  }
+  await h.openHit(title); // Flush the in-memory save through the actual route.
+  const scores=h.requests.findLast(r=>r.type==='saveState').args.scores;
+  assert.deepEqual(Object.keys(scores),[JSON.stringify([name,name,'1\t'+title])]);
+  assert.equal(Object.values(scores)[0].right,1);assert.equal(Object.values(scores)[0].wrong,1);
+});
 
 bounded('legacy learn owner: retired mode cannot reclaim Search', async () => {
   const h=harness({native:false}); await practice(h);
