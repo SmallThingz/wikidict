@@ -12,7 +12,7 @@ import {chromium} from 'playwright';
 import {build} from 'esbuild';
 import {decode, decodeAlias} from './blob.js';
 import {inspectBatch,inspectScroll} from './check-edition-batch.js';
-import {verifySourceHeadingFragment, verifySourceLookup, verifySourceSense, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage} from './check-edition-record-owners.mjs';
+import {verifySourceBodyFragment, verifySourceHeadingFragment, verifySourceLookup, verifySourceSense, reviewedLanguageRecords, creditMainSources, checkMainRedirect, reviewedMember, reviewedRecordCoverage, nativeOwnerReviewIssue, observeDirectNoun, directNounCoverage} from './check-edition-record-owners.mjs';
 import {recordLanguageMember, openPublicationIndex, readPublicationManifest, verifiedPublicationBlob, verifyPublicationEvidence, verifyPublicationMetadata, verifyCreditedMembers, publicationMembers, nativeScan, countAliasSource, recordIndexSearchKeys, extendSectionDestinations, extendDirectBlockProofs, extendSenseOwners, recordRedirectEdge, recordXmlMainTarget, editionCoverage, editionViewportWidths as widths, validViewportCounts} from './check-edition-publication.mjs';
 
 const web = path.dirname(fileURLToPath(import.meta.url));
@@ -24,6 +24,7 @@ if (process.argv.slice(2).join(' ') === '--help') {
   console.log('A --scroll-review row may specify sourceSense:{heading,code,section,text} for one directly owned visible definition. Add etymology (a compiled section anchor or explicit null for no origin) to require its recorded lexical owner. Its group must also match sourceInventorySha256 in the inventory.');
   console.log('An optional sourceLookup:{heading,code,section,name,target} checks one visible and keyboard-accessible plain-title lookup against the same source selection. Optional tableCell:[table,row,cell] uses one-based direct section table, physical row and cell positions (not expanded spans).');
   console.log('A sourceHeadingFragment:{heading,code,section,label,fragment} requires the literal source destination to navigate to the visible, focused section heading in that entry.');
+  console.log('A sourceBodyFragment:{heading,code,section,kind,fragment,text} checks one addressed direct definition or paragraph against its source and visible focus target.');
   console.log('Reads an existing local edition inventory and its sibling Reader checks, then writes editions.jsonl, issues.jsonl, progress.jsonl and sampled viewport PNGs. Exit 2 means edition checks remain incomplete, including an absent or mismatched Reader scan for a source-bound inventory, a failed Reader audit, or marked script errors.');
   process.exit(0);
 }
@@ -143,7 +144,7 @@ async function bindReview(edition, sha, names) {
   const publication = reviewPublications.get(edition);
   for (const name of names) assert.ok(publication.members.has(name), `Review member missing from ${edition}: ${name}`);
 }
-const sourceChecks = [['sourceSense',verifySourceSense],['sourceLookup',verifySourceLookup],['sourceHeadingFragment',verifySourceHeadingFragment]];
+const sourceChecks = [['sourceSense',verifySourceSense],['sourceLookup',verifySourceLookup],['sourceHeadingFragment',verifySourceHeadingFragment],['sourceBodyFragment',verifySourceBodyFragment]];
 const hasSourceCheck = row => sourceChecks.some(([key])=>Object.hasOwn(row,key));
 for (const group of scrollCases ?? []) {
   if (Object.values(group.members).some(items=>items.some(hasSourceCheck))) {
@@ -275,7 +276,7 @@ if (saved) {
   }
   assert.equal(creditedNames.size, 0, 'Progress names an uncommitted edition');
 }
-const productBundle = await build({stdin: {contents: "export {linkNameCandidate} from './check-edition-link-name.js'; export {observeSourceHeadingFragment,observeSourceLookup,observeSourceSense,articleGeometryText,hasRenderedHeading,entryTextProblems,expandArticleForInspection,normalizeVisibleText,unnamedLinksForInspection} from './check-edition-text.js'; export {renderEntry,revealFragment,validateInlineDestinationLayout} from './renderer.js'; export {mediaView,loadInlineImage,inlineImageActionURL} from './media.js';", resolveDir: web}, bundle: true, format: 'iife', globalName: 'Product', write: false});
+const productBundle = await build({stdin: {contents: "export {linkNameCandidate} from './check-edition-link-name.js'; export {observeSourceBodyFragment,observeSourceHeadingFragment,observeSourceLookup,observeSourceSense,articleGeometryText,hasRenderedHeading,entryTextProblems,expandArticleForInspection,normalizeVisibleText,unnamedLinksForInspection} from './check-edition-text.js'; export {renderEntry,revealFragment,validateInlineDestinationLayout} from './renderer.js'; export {mediaView,loadInlineImage,inlineImageActionURL} from './media.js';", resolveDir: web}, bundle: true, format: 'iife', globalName: 'Product', write: false});
 const js = productBundle.outputFiles[0].text;
 const css = await readFile(path.join(web, 'style.css'), 'utf8');
 const font = await readFile(path.join(web, 'reader.ttf'));

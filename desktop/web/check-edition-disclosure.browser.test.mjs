@@ -5035,3 +5035,69 @@ test('the retained Yiddish DPRP record does not invent a destination from its em
     assert.deepEqual(seen,{found:reachable,ids:Number(reachable),moved:reachable,title:entry.title});
   }
 });
+
+test('Serbian source body addresses reach the right rendered meaning or translation, not just a matching heading',async t=>{
+  const {readAmerica,oracle}=await import('./source-anchor-fixtures.mjs');
+  const {verifySourceBodyFragment}=await import('./check-edition-record-owners.mjs');
+  const dir=new URL('../../compiler/tools/testdata/sr-wmf5-america/',import.meta.url);
+  const html=await readFile(new URL('get.html',dir));
+  const receipt=JSON.parse(await readFile(new URL('get-receipt.json',dir))).sources[0];
+  assert.equal(receipt.final_url,'https://sr.wiktionary.org/w/index.php?title=America&oldid=711271&useskin=vector-2022');
+  assert.equal(createHash('sha256').update(html).digest('hex'),receipt.sha256);
+  const page=await readerPage(t);
+  // Read the original IDs and their direct text out of the reference DOM. A
+  // quotation in the meaning's nested list does not name the destination.
+  const witnesses=await page.evaluate(html=>{
+    const doc=new DOMParser().parseFromString(html,'text/html'), rows=[];
+    let heading,section;
+    for(const el of doc.querySelectorAll('.mw-parser-output :is(h2,h3,h4,h5,h6,li.senseid[id],div.NavHead[id])')){
+      if(el.tagName[0]==='H'){section=el.id;if(el.tagName==='H2')heading=el.id;continue;}
+      if(!el.matches('li.senseid,div.NavHead') || heading!=='Енглески')continue;
+      const copy=el.cloneNode(true);copy.querySelectorAll('ol,ul,dl').forEach(list=>list.remove());
+      rows.push({heading,code:'en',section,fragment:el.id,kind:el.tagName==='LI'?'definition':'paragraph',text:copy.textContent.trim()});
+    }
+    return rows;
+  },html.toString('utf8'));
+  assert.deepEqual(witnesses.map(w=>[w.fragment,w.section,w.kind,w.text]),[
+    ['Енглески:_Q828','Властита_именица','definition','The Americas.'],
+    ['Енглески:_Q30','Властита_именица','definition','The United States of America.'],
+    ['Translations-Q30','Translations','paragraph','United States of America — see United States of America'],
+    ['Translations-Q828','Translations','paragraph','Americas — see Americas'],
+  ]);
+  const mount=async entry=>page.evaluate(async entry=>{
+    window.Product=Object.assign({},await import('/renderer.js'),await import('/check-edition-text.js'));
+    document.querySelector('main').replaceChildren(Product.renderEntry(entry,()=>{},{}));await document.fonts.ready;
+  },entry);
+  for(const branch of ['candidate','baseline']){
+    const {entry}=await readAmerica(branch);assert.equal(entry.title,oracle.title);
+    for(const width of [390,1000]){
+      await page.setViewportSize({width,height:600});await mount(entry);
+      for(const w of witnesses){
+        if(branch==='baseline')await assert.rejects(verifySourceBodyFragment(page,entry,w),/Missing or ambiguous source body destination/);
+        else {
+          const starting=await page.evaluate(section=>{
+            const fold=document.getElementById(section);fold.open=false;
+            fold.querySelector(':scope > summary').focus();return [scrollX,scrollY];
+          },w.section);
+          const result=await verifySourceBodyFragment(page,entry,w);
+          assert.equal(result.text.trim(),w.text);
+          assert.ok(result.focused && result.visible);
+          assert.deepEqual(await page.evaluate(section=>{
+            const fold=document.getElementById(section);
+            return [fold.open,document.activeElement===fold.querySelector(':scope > summary'),scrollX,scrollY];
+          },w.section),[false,true,...starting]);
+        }
+      }
+    }
+    if(branch==='candidate'){
+      // Same number of IDs, same visible text and links in the same section,
+      // but the IDs are swapped between the two translation paragraphs.
+      const [a,b]=witnesses.slice(2);
+      await page.evaluate(([a,b])=>{
+        const first=document.getElementById(a),second=document.getElementById(b);
+        first.id=b;second.id=a;
+      },[a.fragment,b.fragment]);
+      await assert.rejects(verifySourceBodyFragment(page,entry,a),/Source body text differs/);
+    }
+  }
+});
