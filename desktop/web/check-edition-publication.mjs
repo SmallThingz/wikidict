@@ -753,12 +753,21 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
         assert.ok(n <= census.matched_revision_id_rows, 'Native XML revision checksums exceed matched revision IDs');
       scan.nativeXmlMatchedRevisionSha1Rows = n;
     }
+    if (Object.hasOwn(census,'matched_main_text_sha1_rows')) {
+      // Per-slot checksums can cover other content models as well as
+      // wikitext, but a known withheld page cannot witness stored bytes.
+      const n = census.matched_main_text_sha1_rows;
+      assert.ok(Number.isSafeInteger(n) && n >= 0 && Object.hasOwn(census,'source_availability') &&
+        n <= census.input_pages - Object.values(census.source_availability).reduce((sum,[,absent])=>sum+absent,0) &&
+        n <= (scan.nativeXmlIndexedRevisionRows ?? census.input_pages), 'Invalid native XML main text checksum count');
+      scan.nativeXmlMatchedMainTextSha1Rows = n;
+    }
     if (Object.hasOwn(census,'matched_content_model_rows')) {
       // Only paired full-format XML rows can establish the Writer's main-slot
       // model. Old partial snapshots may match revision IDs but not models.
       const n = census.matched_content_model_rows;
       assert.ok(Number.isSafeInteger(n) && n >= Math.max(scan.nativeXmlMatchedRevisionSizeRows ?? 0,
-        scan.nativeXmlMatchedRevisionSha1Rows ?? 0) && n <= scan.nativeXmlIndexedRevisionRows,
+        scan.nativeXmlMatchedRevisionSha1Rows ?? 0, scan.nativeXmlMatchedMainTextSha1Rows ?? 0) && n <= scan.nativeXmlIndexedRevisionRows,
         'Invalid native XML content model comparison');
       scan.nativeXmlMatchedContentModelRows = n;
     }

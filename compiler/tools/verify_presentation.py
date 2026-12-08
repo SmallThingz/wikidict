@@ -1835,6 +1835,7 @@ def run_audit(args, report_files):
                                                          namespace_rows=review.namespace_rows, redirect_rows=review.redirect_rows,
                                                          distinct_page_id_rows=review.xml_distinct_page_id_rows,
                                                          source_availability=review.source_availability,
+                                                         matched_main_text_sha1_rows=review.matched_main_text_sha1_rows,
                                                          matched_revision_sha1_rows=review.matched_revision_sha1_rows)
                 if review.xml_page_ids_index_sha256 is not None:
                     result['source_xml_page_coverage'].update(matched_page_ids_index_sha256=review.xml_page_ids_index_sha256,

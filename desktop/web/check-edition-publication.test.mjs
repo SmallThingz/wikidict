@@ -1789,6 +1789,25 @@ test('Web credits native revision checksums only within the selected XML stored-
   assert.deepEqual(await check({...availability,matched_revision_sha1_rows:4},sha('other sources')),{nativeComparison:'unbound-native-sources'});
 });
 
+test('Web keeps main slot checksums separate from revision checksums and compiled output',async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),'xml-slot-digest-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const edition=sha('generation'),sources=sha('source list');
+  async function check(extra,pin=sources){
+    const bytes=JSON.stringify({status:'passed',scan_complete:true,records:0,publication_manifest_sha256:edition,
+      source_inventory_sha256:sources,source_xml_page_coverage:{input_pages:5,namespaces_checked:false,
+        namespace_rows:{0:5},source_availability:{0:[1,1]},matched_revision_sha1_rows:1,...extra}});
+    await writeFile(path.join(root,'scan.json'),bytes);
+    return nativeScan({sha:edition,count:'0',summary:'scan.json',summarySha:sha(bytes)},edition,root,pin,undefined,{inputPages:5});
+  }
+  // Three other-model pages may also carry main text hashes; the known
+  // withheld page may not. Old reports give no evidence of slot checking.
+  for(const n of [0,1,4])assert.equal((await check({matched_main_text_sha1_rows:n})).nativeXmlMatchedMainTextSha1Rows,n);
+  assert.equal((await check({})).nativeXmlMatchedMainTextSha1Rows,undefined);
+  for(const n of [-1,1.5,true,null,5,6])await assert.rejects(check({matched_main_text_sha1_rows:n}),/main text checksum/);
+  assert.deepEqual(await check({matched_main_text_sha1_rows:4},sha('other input')),{nativeComparison:'unbound-native-sources'});
+});
+
 test('bound XML redirect limits apply to legacy DAL1 counts without presuming skipped roles',async t=>{
   const root = await mkdtemp(path.join(tmpdir(),'xml-alias-bounds-'));
   t.after(()=>rm(root,{recursive:true,force:true}));

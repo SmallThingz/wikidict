@@ -408,6 +408,52 @@ class SourceDefinitionTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError,'checkpoint XML revision checksum count'):
                         SourceDefinitions('',root,[dump],checkpoint=cp)
 
+    def test_main_slot_checksum_is_not_the_aggregate_revision_hash(self):
+        # Literal input digests; an aggregate revision hash is not a slot hash.
+        digest = '3jqj2q5l6q02du0s0nj9ryhpisqpmyw'  # UTF-8 Café & tea
+        empty = 'phoiac9h4m842xq45sp7s6u21eteeq1'
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root/'languages.tsv').write_text('heading\n')
+            dump = root/'wiki-date-pages-meta-current.xml.bz2'
+            def inspect(attrs, body='Café &amp; tea', extra='', model='css', version='0.11', cp=None):
+                doc = (f'<mediawiki xmlns="http://www.mediawiki.org/xml/export-{version}/" version="{version}">'
+                       '<siteinfo><dbname>wiki</dbname></siteinfo><page><ns>0</ns><id>1</id><title>T</title>'
+                       f'<revision><id>2</id><model>{model}</model><format>text/x-wiki</format>'
+                       f'<text {attrs}>{body}</text>{extra}</revision></page></mediawiki>')
+                data = bz2.compress(doc.encode())
+                dump.write_bytes(data)
+                member = ['wiki','date',dump.name,len(data),hashlib.sha1(data).hexdigest()]
+                (root/'complete.json').write_text(json.dumps(dict(edition='wiki',date='date',build_inputs=dict(files=[member]))))
+                with closing(SourceDefinitions('',root,[dump],checkpoint=cp)) as audit:
+                    return audit.matched_main_text_sha1_rows, audit.matched_revision_sha1_rows
+            # Even a valid sole-revision digest cannot repair a wrong slot.
+            sole = f'<sha1>{digest}</sha1>'
+            for bad in (empty,'!',digest.upper()):
+                with self.subTest(bad=bad), self.assertRaisesRegex(ValueError,'main text SHA-1.*T'):
+                    inspect(f'bytes="11" xml:space="preserve" sha1="{bad}"',extra=sole,model='wikitext')
+            self.assertEqual(inspect(f'bytes="11" xml:space="preserve" sha1="{digest}"',extra=sole,model='wikitext'),(1,1))
+            auxiliary = f'<content><role>aux</role><text sha1="{empty}"/></content><sha1>unrelated</sha1>'
+            self.assertEqual(inspect(f'sha1="{digest}"', extra=auxiliary),(1,0))
+            self.assertEqual(inspect(f'bytes="0" sha1="{empty}"',body=''),(1,0))
+            for attrs in ('','sha1=""','deleted="deleted" sha1="bad"','location="external" sha1="bad"'):
+                self.assertEqual(inspect(attrs,extra=auxiliary),(0,0))
+            self.assertEqual(inspect('sha1="bad"',version='0.10'),(0,0))
+            from audit_checkpoint import AuditCheckpoint
+            with ExitStack() as resources:
+                cp = AuditCheckpoint(resources,root/'scan.sqlite',{'case':'slot sha1'})
+                cp.guard = lambda:None
+                self.assertEqual(inspect(f'sha1="{digest}"',cp=cp),(1,0))
+            with ExitStack() as resources:
+                cp = AuditCheckpoint(resources,root/'scan.sqlite',{'case':'slot sha1'})
+                resources.enter_context(patch.object(SourceDefinitions,'_read_pages',side_effect=AssertionError('XML replayed')))
+                with closing(SourceDefinitions('',root,[dump],checkpoint=cp)) as resumed:
+                    self.assertEqual(resumed.matched_main_text_sha1_rows,1)
+                for bad in (None,True,-1,2):
+                    cp.put('matched_main_text_sha1_rows',bad)
+                    with self.assertRaisesRegex(ValueError,'checkpoint XML main text checksum'):
+                        SourceDefinitions('',root,[dump],checkpoint=cp)
+
     def test_definition_evidence_uses_one_stored_main_wikitext_revision(self):
         body = '<text>==English==\n# A small tree.</text>'
         model = '<model>wikitext</model><format>text/x-wiki</format>'

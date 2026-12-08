@@ -508,6 +508,7 @@ class SourceDefinitions:
         self.redirect_rows = {}
         self.track_main_redirects = track_main_redirects
         self.source_availability = {}
+        self.matched_main_text_sha1_rows = 0
         self.matched_revision_sha1_rows = 0
         # Most Reader titles can have no source witness (e.g. template-only
         # pages). A fixed occupancy table avoids SQLite calls for definite
@@ -621,6 +622,11 @@ class SourceDefinitions:
                 if (type(self.matched_revision_sha1_rows) is not int or
                         not 0 <= self.matched_revision_sha1_rows <= stored_rows):
                     raise ValueError('Invalid source checkpoint XML revision checksum count')
+                self.matched_main_text_sha1_rows = checkpoint.get('matched_main_text_sha1_rows')
+                withheld_rows = sum(pair[1] for pair in self.source_availability.values())
+                if (type(self.matched_main_text_sha1_rows) is not int or
+                        not 0 <= self.matched_main_text_sha1_rows <= total - withheld_rows):
+                    raise ValueError('Invalid source checkpoint XML main text checksum count')
                 expected_rows = sum(map(sum, self.source_availability.values())) if producer_page_ids is not None else None
                 self.xml_indexed_availability_rows = checkpoint.get('xml_indexed_availability_rows')
                 if (type(self.xml_indexed_availability_rows) is not type(expected_rows)
@@ -639,7 +645,7 @@ class SourceDefinitions:
                 self.xml_indexed_model_rows = checkpoint.get('xml_indexed_model_rows')
                 models = self.xml_indexed_model_rows
                 if (producer_page_ids is None and models is not None or producer_page_ids is not None and
-                        (type(models) is not int or not max(sizes, self.matched_revision_sha1_rows) <= models <= n)):
+                        (type(models) is not int or not max(sizes, self.matched_revision_sha1_rows, self.matched_main_text_sha1_rows) <= models <= n)):
                     raise ValueError('Invalid source checkpoint XML content model comparison')
                 self.xml_indexed_timestamp_rows = checkpoint.get('xml_indexed_timestamp_rows')
                 # Both checks apply to the same full-format paired rows. Do
@@ -713,6 +719,7 @@ class SourceDefinitions:
                 checkpoint.put('source_redirect_rows', self.redirect_rows)
                 checkpoint.put('track_main_redirects', track_main_redirects)
                 checkpoint.put('source_availability', self.source_availability)
+                checkpoint.put('matched_main_text_sha1_rows', self.matched_main_text_sha1_rows)
                 checkpoint.put('matched_revision_sha1_rows', self.matched_revision_sha1_rows)
                 checkpoint.put('xml_fallback_pages', self.xml_fallback_pages)
                 checkpoint.put('xml_reviewed_exclusions', self.xml_reviewed_exclusions)
@@ -852,30 +859,36 @@ class SourceDefinitions:
                 formats = rev.findall(format_tag)
                 standard = (len(models) == len(formats) == 1 and models[0].text == 'wikitext'
                             and formats[0].text == 'text/x-wiki')
-                if (complete_export and standard and stored and size is not None
-                        and text.get('{http://www.w3.org/XML/1998/namespace}space') == 'preserve'
-                        and rev.find(content_tag) is None):
-                    # Same size authority as the producer's export-0.11 proof.
-                    # Compare the parsed main text, not XML escaping or code points.
+                revision_proof = (complete_export and standard and stored and size is not None
+                                  and text.get('{http://www.w3.org/XML/1998/namespace}space') == 'preserve'
+                                  and rev.find(content_tag) is None)
+                # The direct text attribute describes only the main slot, including
+                # empty stored text and non-wikitext. A revision with auxiliary slots
+                # may have an aggregate digest that does not describe any one slot.
+                slot_hash = text.get('sha1') if complete_export and stored else None
+                if revision_proof or slot_hash:
+                    revision_hash = None
+                    if revision_proof:
+                        hashes = rev.findall(prefix + 'sha1')
+                        if len(hashes) > 1 or (hashes and len(hashes[0])):
+                            raise ValueError('Invalid stored revision SHA-1 element')
+                        if hashes and 'deleted' not in hashes[0].attrib:
+                            revision_hash = hashes[0].text
                     value = text.text or ''
-                    hashes = rev.findall(prefix + 'sha1')
-                    if len(hashes) > 1 or (hashes and len(hashes[0])):
-                        raise ValueError('Invalid stored revision SHA-1 element')
-                    checksum = hashes[0].text if hashes and 'deleted' not in hashes[0].attrib else None
-                    # The revision hash can aggregate multiple slots. Use it
-                    # only for this sole stored main wikitext, never as a
-                    # checksum of XML markup, a secondary slot or a compiled row.
-                    payload = value.encode('utf-8') if checksum or not value.isascii() else None
-                    length = len(value) if payload is None else len(payload)
+                    payload = value.encode('utf-8') if slot_hash or revision_hash or not value.isascii() else None
                     title = fields['title'].text if 'title' in fields else None
-                    if size != str(length):
-                        raise ValueError(f'Stored revision size differs in selected XML: {title!r}')
-                    measured_size = length
-                    if checksum:
-                        if (not re.fullmatch('[0-9a-z]{1,31}', checksum) or
-                                int(checksum, 36) != int.from_bytes(hashlib.sha1(payload).digest(), 'big')):
-                            raise ValueError(f'Stored revision SHA-1 differs in selected XML: {title!r}')
-                        self.matched_revision_sha1_rows += 1
+                    if revision_proof:
+                        length = len(value) if payload is None else len(payload)
+                        if size != str(length):
+                            raise ValueError(f'Stored revision size differs in selected XML: {title!r}')
+                        measured_size = length
+                    if slot_hash or revision_hash:
+                        digest = int.from_bytes(hashlib.sha1(payload).digest(), 'big')
+                        for checksum, label in ((slot_hash, 'main text'), (revision_hash, 'revision')):
+                            if checksum and (not re.fullmatch('[0-9a-z]{1,31}', checksum) or int(checksum, 36) != digest):
+                                raise ValueError(f'Stored {label} SHA-1 differs in selected XML: {title!r}')
+                        self.matched_main_text_sha1_rows += bool(slot_hash)
+                        self.matched_revision_sha1_rows += bool(revision_hash)
                     del payload
                 # For a paired current export the Writer's has_source bit is
                 # model-independent, including CSS, JS and Scribunto inputs.
