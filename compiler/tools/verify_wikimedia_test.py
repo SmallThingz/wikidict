@@ -569,6 +569,69 @@ class VerifyWikimediaTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'revision size'):
                         source_at(dump, page)
 
+    def test_invalid_row_metadata_cannot_remove_a_page_from_the_sampling_population(self):
+        data = Path(__file__).with_name('testdata') / 'rw-current-figure'
+        original = (data / 'failure-00000001-index-row.tsv').read_bytes()
+        proof = json.loads((data / 'capture.json').read_bytes())
+        self.assertEqual(hashlib.sha256(original).hexdigest(), proof['index_row']['sha256'])
+        fields = original.rstrip(b'\n').split(b'\t')
+        index = self.root / 'page-index.tsv'
+        # Both the legacy and size-proved layouts require the same core fields.
+        # With sample size zero even this eligible row is never materialized.
+        for width in (12, 14):
+            index.write_bytes(b'\t'.join(fields[:width]))
+            self.assertEqual(select_pages(index, 0, 42, [])[3], 1)
+            for field, bad in ((2, b''), (6, b''), (8, b''), (10, b'?'), (11, b'2')):
+                with self.subTest(width=width, field=field):
+                    altered = fields[:width]
+                    altered[field] = bad
+                    index.write_bytes(b'\t'.join(altered))
+                    with self.assertRaisesRegex(ValueError, 'ordinal 0'):
+                        select_pages(index, 0, 42, [])
+
+    def test_raw_source_decode_flag_must_agree_with_the_actual_selected_extent(self):
+        from verify_wikimedia import main
+        data = Path(__file__).with_name('testdata') / 'rw-current-figure'
+        source = (data / 'failure-00000001-raw.wikitext').read_bytes()
+        original = (data / 'failure-00000001-index-row.tsv').read_bytes()
+        capture = json.loads((data / 'capture.json').read_bytes())
+        self.assertEqual(hashlib.sha256(source).hexdigest(), capture['raw_source']['sha256'])
+        self.assertEqual(hashlib.sha256(original).hexdigest(), capture['index_row']['sha256'])
+        # Rebase only the physical extent into a controlled single-page XML.
+        # Both XML spellings must send exactly the same original bytes.
+        encoded = source.replace(b'[', b'&#91;', 1)
+        self.assertNotEqual(encoded, source)
+        dump = self.root / 'dump.xml'
+        (self.root / 'manifest.jsonl').write_text('')
+        for n, (raw, flag, valid) in enumerate(((source, b'0', True), (encoded, b'1', True),
+                                                (encoded, b'0', False), (source, b'1', False))):
+            with self.subTest(flag=flag, valid=valid):
+                offset, xml = sample_dump('rwwiktionary', raw)
+                dump.write_bytes(xml)
+                fields = original.split(b'\t')[:12]  # legacy row: no size proof to catch a wrong decode
+                fields[:2] = [str(offset).encode(), str(len(raw)).encode()]
+                fields[11] = flag
+                (self.root / 'page-index.tsv').write_bytes(b'\t'.join(fields))
+                report = self.root / f'report-{n}'
+                argv = ['verify_wikimedia', '--corpus-only', '--root', str(self.root), '--dump', str(dump),
+                        '--worker', str(dump), '--report', str(report), '--samples', '1', '--no-render']
+                with mock.patch.object(sys, 'argv', argv), mock.patch('builtins.print'), \
+                        mock.patch('verify_wikimedia.API') as api, mock.patch('verify_wikimedia.NativeWorker') as worker:
+                    api.return_value.call.side_effect = sample_oracle('rwwiktionary', 'offline comparison')
+                    worker.return_value.expand.return_value = ('offline comparison', '')
+                    if valid:
+                        self.assertEqual(main(), 0)
+                        page, text = worker.return_value.expand.call_args.args
+                        self.assertEqual((page['title'], page['revision']), ('Itumba', capture['revision_id']))
+                        self.assertEqual(text.encode(), source)
+                        self.assertEqual(api.return_value.call.call_args.kwargs['text'], text)
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'decode flag'):
+                            main()
+                        worker.assert_not_called()
+                        api.assert_not_called()
+                        self.assertFalse((report / 'report.json').exists())
+
     def test_positive_proved_revision_cannot_come_from_a_zero_length_source_extent(self):
         data = Path(__file__).with_name('testdata') / 'rw-current-figure'
         raw = (data / 'failure-00000001-index-row.tsv').read_bytes()

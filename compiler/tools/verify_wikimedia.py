@@ -132,6 +132,11 @@ def select_pages(index, count, seed, titles, *, digest=None):
                     raise ValueError(f'Invalid revision size proof at ordinal {ordinal}')
             elif len(fields) != 12:
                 raise ValueError(f'Invalid index at ordinal {ordinal}')
+            # These fields are mandatory even on unsampled rows. Filtering
+            # first can silently remove a damaged entry from the population.
+            if (not fields[2] or not fields[6] or not fields[8]
+                    or fields[10] not in (b'0', b'1') or fields[11] not in (b'0', b'1')):
+                raise ValueError(f'Invalid page metadata at ordinal {ordinal}')
             decoded_title = unescape(fields[2].decode())
             if fields[9] in (b'10', b'828'):
                 revisions[decoded_title] = int(fields[5])
@@ -183,6 +188,11 @@ def source_at(dump, page, *, expected_stamp=None):
         raw = f.read(length)
     if len(raw) != length:
         raise ValueError('Truncated dump source')
+    # The native index writer sets this bit from the XML bytes, not the
+    # expanded text. Both comparison engines would receive the same bad
+    # input if we trusted a damaged bit here.
+    if page['decode'] != (b'&' in raw):
+        raise ValueError('Indexed decode flag disagrees with selected raw XML source')
     source = (ET.fromstring(b'<text>' + raw + b'</text>').text or '') if page['decode'] else raw.decode()
     # The export proof counts stored UTF-8 after *one* XML decode. A valid
     # physical extent alone does not establish that these are all its bytes.
