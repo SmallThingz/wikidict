@@ -2823,14 +2823,18 @@ test('same-title Greek search, history and saved buttons expose the owner that t
   assert.deepEqual(await descriptions(removeName),[]);
 });
 
-test('Italian Pronuncia obeys the pronunciation preference without folding the noun or syllabification with it',async t=>{
+async function italianCediglia() {
   const root=new URL('../tests/fixtures/it-cediglia-disclosure/',import.meta.url);
   const name='languages/2cb4c2ac5779606a1fc2ff523ddacb4fd3a31294935a676b44c8e5a966586c5a.wikblb';
   const {source,index}=await openPublicationIndex(fileURLToPath(root),name,{
     size:8368,sha256:'43cd39cdfbd3cf14a1dee5e925a872e5b718184d27446690d8e3c6007ff80ee0'});
   const member={...index,source,name,id:name};
   const hit=exact(collections([member]),{context:name,title:'cediglia'});
-  const entry=await readEntry([member],hit,(d,r)=>d.source.read(r.offset,r.length));
+  return readEntry([member],hit,(d,r)=>d.source.read(r.offset,r.length));
+}
+
+test('Italian Pronuncia obeys the pronunciation preference without folding the noun or syllabification with it',async t=>{
+  const entry=await italianCediglia();
   const ipa='/t͡ʃeˈdiʎʎa/';
   const section=entry.sections.find(s=>s.anchor==='Pronuncia');
   assert.equal(section.title,'Pronuncia');
@@ -2862,4 +2866,62 @@ test('Italian Pronuncia obeys the pronunciation preference without folding the n
       }
     }
   }
+});
+
+test('edition review does not credit an invisible Italian headword or article at a single width',async t=>{
+  const page=await readerPage(t),entry=await italianCediglia();
+  assert.equal(entry.title,'cediglia');
+  assert.deepEqual(entry.display_title,[]);
+  await page.evaluate(async()=>{
+    window.Product=Object.assign({},...await Promise.all([import('/renderer.js'),import('/media.js'),
+      import('/check-edition-text.js'),import('/check-edition-link-name.js')]));
+  });
+  const batch=async()=>{
+    const [result]=await page.evaluate(inspectBatch,{edition:'itwiktionary',entries:[entry]});
+    assert.ifError(result.error);
+    return result;
+  };
+  // A nonzero Range and innerText are both retained under ancestor opacity.
+  const css=await page.addStyleTag({content:'@media(max-width:400px){main {opacity:0}}'});
+  for(const width of [820,360]) {
+    await page.setViewportSize({width,height:780});
+    const result=await batch(),hidden=width===360;
+    const heading=page.locator('main h1');
+    assert.equal(await heading.innerText(),entry.title);
+    await page.evaluate(()=>document.fonts.ready);
+    const clip=await heading.evaluate(h=>{
+      h.scrollIntoView();
+      const r=document.createRange();r.selectNodeContents(h);
+      const {x,y,width,height}=r.getBoundingClientRect();
+      return {x:x+scrollX,y:y+scrollY,width,height};
+    });
+    assert.ok(clip.width>0 && clip.height>0);
+    const image=await page.screenshot({clip,animations:'disabled'});
+    const noInk=await page.screenshot({clip,animations:'disabled',style:'main h1 {color:transparent!important;text-shadow:none!important}'});
+    assert.equal(image.equals(noInk),hidden,'actual cropped headword pixels at '+width);
+    assert.equal(result.bodyNodes===0,hidden,'body under the same ancestor');
+    assert.equal(!!result.problems.missingHeading,hidden);
+    assert.equal(!!result.problems.emptyVisibleBody,hidden);
+  }
+  await css.evaluate(el=>el.remove());
+  // Keep a nonempty, otherwise completely correct article with its title in
+  // the noun section. The other occurrence cannot replace the primary heading.
+  await page.evaluate(()=>{
+    const render=Product.renderEntry;
+    Product.renderEntry=(...args)=>{
+      const article=render(...args),h=article.querySelector('h1');
+      const span=document.createElement('span');span.style.display='contents';
+      span.textContent=window.wrongTitle?'cedille':h.textContent;
+      h.replaceChildren(span);
+      return article;
+    };
+  });
+  assert.equal((await batch()).problems.missingHeading,undefined);
+  await page.evaluate(()=>window.wrongTitle=true);
+  const wrong=await batch();
+  assert.ok(wrong.bodyNodes>0);
+  assert.equal(wrong.problems.missingHeading,true);
+  const coverage=editionCoverage({selectedStatus:'built',members:1,completedMembers:1,indexFailures:0,
+    indexed:1,decoded:1,views:[1,1],categories:{missingHeading:1}},{nativeComparison:'no-reader-row'},[['italian']]);
+  assert.equal(coverage.readerReviewPending,true);
 });

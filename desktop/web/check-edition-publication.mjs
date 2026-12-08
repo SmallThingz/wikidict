@@ -960,7 +960,7 @@ export function editionCoverage(stat, scan, members, mainSources) {
   }
   // A successful mount can show a title at both widths but lose all expected
   // body text at one. Media-only articles do not raise emptyVisibleBody.
-  if (scan.nativeScanStatus === 'failed' || stat.categories?.decodedScriptErrorFields > 0 ||
+  if (scan.nativeScanStatus === 'failed' || stat.categories?.missingHeading > 0 || stat.categories?.decodedScriptErrorFields > 0 ||
       stat.categories?.emptyVisibleBody > 0 || stat.categories?.missingRepeatedSectionSenses > 0 || stat.categories?.missingSectionSenses > 0 ||
       stat.categories?.sectionSenseOrder > 0 || stat.categories?.surplusSectionSenses > 0 || stat.categories?.sectionLinkMismatches > 0)
     coverage.readerReviewPending = true;
