@@ -569,6 +569,8 @@ class SourceDefinitions:
     def _read_pages(self, xml, headings, edition, bounds):
         events = ET.iterparse(xml, events=('start', 'end'))
         _, root = next(events)
+        if root.tag.rpartition('}')[2] != 'mediawiki':
+            raise ValueError('Expected a MediaWiki export root')
         namespace = root.tag.rpartition('}')[0]
         prefix = namespace + '}' if namespace else ''
         rev_tag, model_tag, format_tag, text_tag = (prefix + name for name in ('revision', 'model', 'format', 'text'))
@@ -580,13 +582,21 @@ class SourceDefinitions:
         characters = 0
         case_sensitive_titles = None
         site_tag, db_tag = prefix + 'siteinfo', prefix + 'dbname'
+        # The 0.11 export declares its own database in the first direct
+        # siteinfo. Require it even if this part has zero pages. Older partial
+        # snapshots without that declaration can still supply scoped evidence.
+        if complete_export:
+            event, first = next(events)
+            if event != 'start' or first.tag != site_tag:
+                raise ValueError(f'Missing XML site database before pages for {edition!r}')
         saw_siteinfo = False
         for event, page in events:
             if event == 'end' and page.tag == site_tag and page in root:
                 # The selected filename and hash identify a member, not the
                 # database its bytes describe. Check each part, even if empty.
                 names = page.findall(db_tag)
-                if saw_siteinfo or (names and (len(names) != 1 or len(names[0]) or names[0].text != edition)):
+                if saw_siteinfo or ((complete_export or names) and
+                        (len(names) != 1 or len(names[0]) or names[0].text != edition)):
                     raise ValueError(f'XML site database differs from selected edition {edition!r}')
                 saw_siteinfo = True
                 continue
