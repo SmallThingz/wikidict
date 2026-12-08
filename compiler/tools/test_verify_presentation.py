@@ -1652,6 +1652,45 @@ class RedirectAuditTests(unittest.TestCase):
             self.assertEqual(result['status'], 'failed')
             self.assertEqual(witnessed, [('English', 'cat'), ('Welsh', 'car')])
 
+    def test_reviewed_manx_owners_demand_the_direct_key_and_code_after_resume(self):
+        publication = audit.edition_publication
+        reviews = json.loads(publication.REVIEWED_SOURCE_PAGE_COUNTS.read_bytes())
+        review = reviews['e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0']
+        all_records = publication.reviewed_language_records(review)
+        self.assertEqual(sum(map(len, all_records.values())),148)
+        self.assertEqual(all_records['Welsh']['dŵr'], ('cy',2938,13010))
+        self.assertIsNone(publication.reviewed_language_records(None))
+        with Fixture() as f, tempfile.TemporaryDirectory() as tmp:
+            # Real source requirements, supplied Reader responses. Here the
+            # Welsh view offers car directly and English can only redirect to it.
+            expected = {h:{'car':all_records[h]['car']} for h in ('English','Welsh')}
+            self.assertEqual(expected['English']['car'][1:],expected['Welsh']['car'][1:])
+            target = dict(f.entry('car','gleashtan',language='English'),language_code='en')
+            edge = dict(source_title='Auto',target_title='car',fragment='',followed=True)
+            f.language('English',[],{'Auto':dict(target,redirect=edge)})
+            welsh = dict(target,language='Welsh',language_code='en')
+            f.language('Welsh',[welsh],{'Auto':dict(welsh,redirect=edge)})
+            path = Path(tmp)/'progress.db'
+            for resume in (False,True):
+                with ExitStack() as resources:
+                    cp = audit.AuditCheckpoint(resources,path,{'case':'reviewed owners'})
+                    query = mock.Mock(side_effect=AssertionError('replayed Reader data')) if resume else f.query
+                    result = audit.scan(f.root,query,checkpoint=cp,checkpoint_guard=lambda:None,reviewed_records=expected)
+                    report = result['reviewed_language_records']
+                    self.assertEqual((report['expected'],report['matched'],result['status']),(2,0,'failed'))
+                    self.assertEqual([(r['heading'],r['reason'],r.get('observed_code')) for r in report['missing']],
+                                     [('English','missing-title',None),('Welsh','language-code','en')])
+            f.language('Welsh',[dict(target,language='Welsh',language_code='cy')])
+            f.language('English',[target])
+            positive = audit.scan(f.root,f.query,reviewed_records=expected)
+            self.assertEqual(positive['reviewed_language_records'],dict(expected=2,matched=2,missing=[]))
+            self.assertEqual(positive['status'],'passed')
+        with Fixture() as empty:
+            result = audit.scan(empty.root,empty.query,reviewed_records=all_records)
+            report = result['reviewed_language_records']
+            self.assertEqual((result['status'],report['expected'],report['matched']),('failed',148,0))
+            self.assertEqual({r['reason'] for r in report['missing']},{'missing-heading'})
+
     def test_direct_language_witness_after_alias_survives_a_checkpoint(self):
         with Fixture() as f, tempfile.TemporaryDirectory() as temp:
             target = f.entry('car', 'gleashtan', language='Welsh')

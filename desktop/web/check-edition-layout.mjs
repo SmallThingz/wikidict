@@ -642,6 +642,8 @@ try {
     const reviewed = await reviewedLanguageRecords(edition, sourceHash);
     if (reviewed) stat.reviewedMembers ??= [];
     const scan = scans.get(edition);
+    const nativeReview = scan.nativeReviewedLanguageRecords;
+    if (nativeReview) assert.equal(nativeReview.expected, reviewed?.length, 'Native language review size differs');
     if (scan.nativeSearchKeysSha256 || scan.nativeRedirectEdgesSha256) stat.searchKeyIndexes ??= {ordinary:[],redirects:{}};
     if (scan.nativeRedirectEdgesSha256) stat.redirectEdges ??= {};
     const screens = widths.map((_,i) => new Set(previous?.screens?.[i]));
@@ -815,6 +817,9 @@ try {
       if (stat.reviewedLanguageRecords.status === 'missing')
         await issue({completeHash}, {missingReviewedLanguageRecords:stat.reviewedLanguageRecords.missing});
     }
+    const nativeMissingRecords = nativeReview && nativeReview.matched < nativeReview.expected;
+    if (nativeMissingRecords)
+      await issue({completeHash},{nativeReviewedLanguageRecords:nativeReview});
     delete stat.searchKeyIndexes;
     delete stat.redirectEdges;
     if (stat.nativeLanguageDestinationMismatches?.length)
@@ -829,7 +834,7 @@ try {
       await issue({completeHash}, {namespaceAliasCounts:stat.namespaceAliasMismatches});
     if (!(stat.fullLayoutAtBothWidths || stat.emptyCatalog) || stat.categories.missingHeading ||
         stat.namespaceRecordMismatches?.length || stat.namespaceAliasMismatches?.length || stat.reviewedLanguageRecords?.status === 'missing' ||
-        stat.nativeLanguageDestinationMismatches?.length || keyMismatch || edgeMismatch) ++incompleteEditions;
+        nativeMissingRecords || stat.nativeLanguageDestinationMismatches?.length || keyMismatch || edgeMismatch) ++incompleteEditions;
     stat.elapsedSeconds = priorSeconds+(performance.now()-started)/1000;
     await summary.writeFile(JSON.stringify(stat)+'\n'); await summary.sync(); await failures.sync();
     await commit(editionIndex+1,0,null,null);
