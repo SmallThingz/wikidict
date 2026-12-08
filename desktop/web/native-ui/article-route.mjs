@@ -1,3 +1,4 @@
+import {appendRedirectNotices} from '../redirect-notices.js';
 import {mountDecodedEntry} from './entry.mjs';
 import {loadBindings} from './bindings.mjs';
 
@@ -76,6 +77,9 @@ export function createArticleRoute(load = loadBindings) {
     function stop(state, message) {
       if (current !== route || root.parentNode !== entryView) return;
       release();
+      // With no mounted article, the chrome owns the surviving identity.
+      // Restore the source/target notice alongside the now-visible heading.
+      if (state === 'unsupported' && !host.hidden) appendRedirectNotices(head, entry);
       host.hidden = pager.hidden = true;
       title.style.cssText = ''; // No visible native title on this route.
       report(state, message);
