@@ -735,7 +735,7 @@ from download_wiktionaries import digest, language_registry_snapshot, validate_i
 from edition_publication import (BUILD_ENVELOPE_MAX_BYTES, NATIVE_ROLE_DETAILS_NAME, NATIVE_ROLE_DETAILS_KEY,
                                  _native_role_summary, restore_publication_build_identity, NOW_UNIX_NAME, validate_now_unix, verify_publication_build_time, verify_publication_routing_inputs,
                                  read_matching_build_inputs, same_build_value, WIKIBASE_PROVIDER_ROLES, require_matching_wikibase_captures, FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, MISSING_EXPANSION_INPUT_ERRORS,
-                                 fallback_record_counts, published_fallback_report, MAX_NAMESPACE_COVERAGE_BYTES, MAX_PAGE_COVERAGE_BYTES, check_language_members, require_reported_alias_member,
+                                 fallback_record_counts, published_fallback_report, MAX_NAMESPACE_COVERAGE_BYTES, MAX_PAGE_COVERAGE_BYTES, check_language_members, require_completed_page_members,
                                  language_headings, namespace_totals, read_language_registry, registry_content_language, validate_page_coverage_record)
 import reviewed_nonlexical as nonlexical
 
@@ -11198,7 +11198,7 @@ def _publish_verified_staging(staging, target, edition, date, compression_worker
         staging, fallback_path, build_identity, coverage['pages_seen'], namespace_snapshot, site_info_snapshot, report=namespace_report)
     if namespace_snapshot is not None and namespace_totals['fallback_pages']!=fallback_pages:raise ValueError('Namespace fallback totals differ from fallback report')
     sealed,checked_compressed=authenticated if authenticated is not None else checked_inventory()
-    require_reported_alias_member(namespace_totals, sealed)
+    require_completed_page_members(namespace_totals, sealed)
     if _staged_input_guard is not None:_staged_input_guard()
     if build_identity is not None:
         # Only authenticated merged bytes may replace the owned shard recovery copies.
@@ -11447,7 +11447,7 @@ def _build_locked(items, downloads, output, zig, compression_workers=None, expan
                 or recorded_files!=inventory):
             raise ValueError('Existing output publication inventory is missing or changed')
         check_language_members(target, inventory)
-        require_reported_alias_member(namespace_totals, inventory)
+        require_completed_page_members(namespace_totals, inventory)
         blobs=sum(name.endswith('.wikblb.xz') for name in inventory)
         if (type(metadata.get('blobs')) is not int or metadata['blobs']!=blobs or
                 metadata.get('status')!=('built' if blobs else 'empty')):

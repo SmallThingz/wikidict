@@ -4536,6 +4536,54 @@ class PublicationResumeTests(PublicationCompilerFixture):
                         publish()
                         self.assertEqual((target/xz.name).read_bytes(),lzma.compress(raw))
 
+    def test_completed_direct_pages_cannot_publish_or_reuse_an_alias_only_or_empty_edition(self):
+        for existing in (False, True):
+            for keep_aliases in (False, True):
+                with self.subTest(existing=existing, keep_aliases=keep_aliases), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    with patch.object(b,'PROJECT',root):
+                        item,stage,target,_,publish = self.alias_publication_fixture(root)
+                        workspace = target.with_name(item['date']+'.shards')
+                        if existing:
+                            publish()
+                            stage = target
+                            workspace.mkdir()
+                            (workspace/'sentinel').touch()
+                        part = stage/'namespace-coverage.json'
+                        report = json.loads(part.read_bytes())
+                        if keep_aliases:
+                            # All six physical redirects still exist; the seventh page
+                            # is reported as a completed nonredirect without a member.
+                            main = report['namespaces'][0]
+                            for key in ('input_rows','dispatched_rows','expanded_pages'):
+                                main[key] += 1
+                            page = stage/'page-coverage.json'
+                            counts = json.loads(page.read_bytes())
+                            counts.update(pages_seen=7,expected_input_pages=7)
+                            page.write_text(json.dumps(counts))
+                        else:
+                            # Legacy reports need not split redirects from direct pages.
+                            for row in report['namespaces']:
+                                del row['alias_pages']
+                            (stage/('aliases.wikblb.xz' if existing else 'aliases.wikblb')).unlink()
+                        part.write_text(json.dumps(report))
+                        if existing:
+                            manifest = stage/'complete.json'
+                            doc = json.loads(manifest.read_bytes())
+                            doc['input_pages'] = 7 if keep_aliases else 6
+                            doc['namespace_coverage_totals'] = b.namespace_totals(report,doc['input_pages'])
+                            doc.update(status='built' if keep_aliases else 'empty',blobs=int(keep_aliases),
+                                       publication_files=b.publication_inventory(stage))
+                            manifest.write_text(json.dumps(doc))
+                            attempt = lambda:b.build_locked([item],root,root/'output','zig',1)
+                        else:
+                            (stage/b.VERIFIED_INVENTORY_NAME).unlink()
+                            b.seal_verified_publication_inventory(stage)
+                            attempt = publish
+                        with self.assertRaisesRegex(ValueError,'Completed pages require'):
+                            attempt()
+                        self.assertTrue((workspace/'sentinel').exists())
+
     def test_reported_aliases_require_the_reader_member_before_publication_or_reuse(self):
         # Both the coverage totals and the physical inventory can be valid on
         # their own while an entire redirect store is missing.
@@ -4916,6 +4964,15 @@ class AliasCoverageStreamTests(unittest.TestCase):
         self.assertEqual(b._expected_alias_sources({'namespaces':[{'id':0,'kind':'language','alias_pages':0}]}),{})
         with self.assertRaisesRegex(ValueError,'Truncated alias'):
             b._check_alias_source_blocks([raw[:-1]],owners)
+
+    def test_legacy_alias_only_and_unselected_direct_filenames(self):
+        legacy = dict(expanded_pages=6,fallback_pages=0)
+        b.require_completed_page_members(legacy,{'aliases.wikblb.xz'})
+        counted = dict(legacy,alias_pages=5)
+        for name in ('notes.wikblb','copies/citations.wikblb','languages/not-a-digest.wikblb'):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError,'ordinary dictionary member'):
+                b.require_completed_page_members(counted,{'aliases.wikblb.xz',name})
+        b.require_completed_page_members(counted,{'aliases.wikblb','citations.wikblb.xz'})
 
     def test_coverage_cannot_skip_incomplete_or_overlong_record_framing(self):
         header = b'WIKBLB08\x08'

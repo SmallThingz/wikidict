@@ -11,6 +11,7 @@ import stat
 import zlib
 from pathlib import Path
 
+from build_disk_limits import FEATURE_MEMBER_KINDS
 from page_index_audit import (HEADERS as STREAM_INDEX_HEADERS, MAX_LINE_BYTES, consume_fallback_title,
                               index_uint, require_fallback_titles_matched)
 
@@ -939,11 +940,26 @@ def read_language_catalog(path):
     return data
 
 
-def require_reported_alias_member(totals, members):
-    # Every source kind shares the same Reader alias file. Older namespace
-    # reports do not distinguish redirects. Its presence is not a row count.
-    if totals.get('alias_pages', 0) and 'aliases.wikblb' not in members and 'aliases.wikblb.xz' not in members:
+def require_completed_page_members(totals, members):
+    """Check necessary Reader files before accepting an edition or retiring its shards."""
+    # Resume can have only the previously accepted manifest, not the checked rows.
+    if not isinstance(totals, dict) or not all(type(n) is int and n >= 0 for n in
+            (totals.get('expanded_pages'), totals.get('fallback_pages'), totals.get('alias_pages', 0))):
+        raise ValueError('Invalid completed page counters')
+    has_aliases = 'aliases.wikblb' in members or 'aliases.wikblb.xz' in members
+    aliases = totals.get('alias_pages')
+    if aliases and not has_aliases:
         raise ValueError('Reported alias pages require aliases.wikblb in the publication inventory')
+    completed = totals['expanded_pages'] + totals['fallback_pages']
+    # A legacy report may count all completed pages in the redirect store.
+    # Do not require direct records unless the selected reports imply them.
+    if (aliases is None and has_aliases) or completed <= (aliases or 0):
+        return
+    for name in members:
+        raw = name.removesuffix('.xz')
+        if (raw in FEATURE_MEMBER_KINDS and raw != 'aliases.wikblb') or re.fullmatch(r'languages/[0-9a-f]{64}\.wikblb',raw):
+            return
+    raise ValueError('Completed pages require an ordinary dictionary member')
 
 
 def check_language_members(root, files):

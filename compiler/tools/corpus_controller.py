@@ -74,7 +74,7 @@ if '--python-tooling-json' in sys.argv:
         raise ValueError('Invalid controller Python tooling CLI')
     _CONTROLLER_TOOLING=selected_python_tooling({'python_tooling':json.loads(sys.argv[sys.argv.index('--python-tooling-json')+1])})
 
-from edition_publication import (language_headings, require_reported_alias_member, read_matching_build_inputs, read_sealed_report, reviewed_page_index, validate_namespace_dispositions,
+from edition_publication import (language_headings, require_completed_page_members, read_matching_build_inputs, read_sealed_report, reviewed_page_index, validate_namespace_dispositions,
                                  validate_publication_inventory, verify_excluded_fallbacks, verify_fallback_reason_counts, verify_fallback_sources, verify_namespace_inputs, verify_reviewed_namespaces)
 from build_artifact_root import validate_pipeline_paths, execution_paths, refuse_execution_destinations, repository_root_from_tool, producer_source_path, producer_source_inputs, source_inventory_key
 
@@ -666,6 +666,8 @@ def publication_present(accepted):
         complete = read_ref(accepted['complete_snapshot'])
         require_finished_publication(root)
         validate_publication_inventory(root, complete, require_count=False)
+        if 'namespace_coverage_totals' in complete:
+            require_completed_page_members(complete['namespace_coverage_totals'], complete['publication_files'])
         require_publication_sizes(root, complete['publication_files'])
         return True
     except (OSError, ValueError, KeyError):
@@ -1876,6 +1878,7 @@ def validate_content_review(value, source, rows, expected_editions, *, scope):
                 namespace_totals == complete['namespace_coverage_totals'] and
                 namespace_totals['fallback_pages'] == fallback_count,
                 'Reviewed coverage/namespace totals differ from actual completion')
+        require_completed_page_members(namespace_totals, files)
         require(review.get('fallback_reasons') == reasons and
                 all(type(n) is int for n in review['fallback_reasons'].values()), 'Explicit fallback reason inventory differs')
         inventory = dict(path=str(root / 'languages.tsv'), bytes=files['languages.tsv']['size'],
@@ -2657,7 +2660,7 @@ def accept(cfg, edition, folder, phase, log_ref):
     require_publication_sizes(root, complete['publication_files'])
     if envelope_stamp is not None:
         require(_file_stamp(_receipt_stat(envelope)) == envelope_stamp, 'Publication stored build envelope changed')
-    require_reported_alias_member(namespace_totals, complete['publication_files'])
+    require_completed_page_members(namespace_totals, complete['publication_files'])
     snapshot = folder / 'complete.json'
     with snapshot.open('xb') as f:
         f.write(raw)
