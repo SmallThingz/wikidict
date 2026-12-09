@@ -228,7 +228,7 @@ export function random(views) {
   for(const view of views){if(pick<view.entries.length){const {owner,row}=view.entries[pick];return makeHit(owner,row,view.context);}pick-=view.entries.length;}
   return null;
 }
-export async function readEntry(dictionaries,hit,load) {
+export async function readEntry(dictionaries,hit,load,{restoreSelection=false}={}) {
   const owner=dictionaries.find(d=>d.id===hit.dictionary);
   if(!owner)throw Error('Dictionary was removed');
   const context=dictionaries.find(d=>d.id===(hit.context||hit.dictionary));
@@ -242,14 +242,23 @@ export async function readEntry(dictionaries,hit,load) {
   if(overlay&&(!edition||group(context)!==edition||
       (row.source_kind!=null&&row.source_kind!==context.metadata.kind)))
     throw Error('Alias selection belongs to a different dictionary');
-  // The packed key selects the bytes. A retained display title or source wiki
-  // must not describe a different word. Older hits may omit either field.
-  if ((hit.raw_key!=null && hit.title!=null && hit.title!==row.title) ||
-      (hit.source_edition!=null && hit.source_edition!==edition?.split('/')[0]))
+  // The packed key selects the bytes. Retained labels must describe the
+  // selection, not another same-title word or the destination of an alias.
+  // Compare only fields actually present on older saved/history rows.
+  const selection=makeHit(owner,row,context,edition?.split('/')[0]||null);
+  if ((hit.raw_key!=null && hit.title!=null && hit.title!==selection.title) ||
+      (hit.source_edition!=null && hit.source_edition!==selection.source_edition) ||
+      (hit.language!=null && hit.language!==selection.language) ||
+      (hit.kind!=null && hit.kind!==selection.kind))
     throw Error('Selected word differs from its dictionary index');
+  const restoreLabels=restoreSelection && (hit.raw_key==null || hit.title==null || hit.kind==null ||
+    (hit.language==null && selection.language!=null) || (hit.source_edition==null && selection.source_edition!=null));
   const read=async(d,r)=>{
     const bytes=await load(d,r);
     const value=d.metadata.kind==='alias'?decodeAlias(bytes,rawKey(r)): {entry:decode(bytes,{...d.metadata,title:r.title})};
+    // A legacy selection refreshes only after decoding succeeds. If an alias
+    // is followed the selection still belongs to the original row/context.
+    if(restoreLabels)value.entry.selection_hit=selection;
     value.entry.source_edition=(d===owner?edition:group(d))?.split('/')[0]||null;
     value.entry.source_title=value.alias?value.alias.source_title:['language','supplemental'].includes(d.metadata.kind)?r.title:null;
     return value;

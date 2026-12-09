@@ -5487,20 +5487,20 @@ test('Hungarian study card stops at the native limit while Read retains the whol
   assert.ok((await meaning.innerText()).includes(full),'Reading lost the tail present in the Writer record');
 });
 
-async function savedSelectionPage(t,members,saved,listed,reads){
+async function savedSelectionPage(t,members,saved,listed,reads,history=[]){
   return readerPage(t,{app:true,setup:async p=>{
     await p.exposeFunction('readSelected',input=>readEntry(members,input,async(m,r)=>{
       reads.push([m.id,r.raw_key??r.title]);
       return m.source.read(r.offset,r.length);
-    }));
-    await p.addInitScript(({saved,listed})=>{
+    },{restoreSelection:true}));
+    await p.addInitScript(({saved,listed,history})=>{
       window.saves=[];
       window.Worker=class {
         async postMessage({id,type,args}){
           let value,error;
           try {
             if(type==='list')value=listed;
-            else if(type==='state')value={saved,history:[]};
+            else if(type==='state')value={saved,history};
             else if(type==='saveState'){window.saves.push(args);value=true;}
             else if(type==='search')value=args.includeCollectionState?{hits:[],hasDictionaries:true}:[];
             else if(type==='read')value=await window.readSelected(args);
@@ -5509,11 +5509,11 @@ async function savedSelectionPage(t,members,saved,listed,reads){
           queueMicrotask(()=>this.onmessage({data:{id,value,error}}));
         }
       };
-    },{saved,listed});
+    },{saved,listed,history});
   }});
 }
 
-test('Saved refuses a stale dated alias without reading it, then opens the surviving Cherokee word by keyboard',async t=>{
+async function retainedCherokeeMembers(){
   const root=fileURLToPath(new URL('./testdata/chr-redirect/',import.meta.url));
   const members=[];
   for(const [id,stem,size,sha256] of [
@@ -5523,6 +5523,11 @@ test('Saved refuses a stale dated alias without reading it, then opens the survi
     const file=stem+'.wikblb.xz',{source,index}=await openPublicationIndex(root,file,{size,sha256});
     members.push({id,name:'chrwiktionary-20261001-'+file,source,...index});
   }
+  return members;
+}
+
+test('Saved refuses a stale dated alias without reading it, then opens the surviving Cherokee word by keyboard',async t=>{
+  const members=await retainedCherokeeMembers();
   const hit=exact(collections(members),{context:'english',title:'Abandon'});
   assert.equal(hit.raw_key,'1\tAbandon');
   // Stale persisted metadata only: no bytes are claimed for the later date.
@@ -5724,4 +5729,51 @@ test('Saved keeps the valid German member when stale labels share its exact look
   await article.getByRole('heading',{name:title,exact:true}).waitFor();
   assert.deepEqual(reads,[[member.id,title]]);
   assert.equal(await article.evaluate(a=>a===document.activeElement),true);
+});
+
+test('Greek History refuses a different language or role on the same word and preserves the legitimate visit',async t=>{
+  const members=await greekMembers(),views=collections(members);
+  const [valid,other]=search(views,'Wiktionary');
+  assert.notEqual(valid.language,other.language);
+  const wrongLanguage={...valid,language:other.language},wrongRole={...valid,kind:'thesaurus'};
+  const reads=[],listed=members.map(m=>({id:m.id,name:m.name,count:m.rows.length,...m.metadata}));
+  const {language,kind,...legacy}=valid;
+  const kept=[wrongLanguage,wrongRole,valid].map(h=>({...h,clue:'Old clue'}));
+  const page=await savedSelectionPage(t,members,kept,listed,reads,[wrongLanguage,wrongRole,legacy]);
+  const visits=()=>page.getByRole('button',{name:'Open Wiktionary',exact:true});
+  const history=page.getByRole('button',{name:'History',exact:true});
+  await history.click();
+  assert.equal(await visits().count(),3);
+  for(const i of [0,1]){
+    const visit=visits().nth(i);
+    await visit.press('Enter');
+    await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Selected word differs'),null,{timeout:3000});
+    assert.deepEqual(reads,[]);assert.ok(await visit.evaluate(b=>b===document.activeElement));
+  }
+  await visits().nth(2).press('Enter');
+  const article=page.getByRole('article',{name:'Dictionary entry'});
+  assert.equal(await article.locator('.entry-language').textContent(),valid.language);
+  const expectRows=[valid,wrongLanguage,wrongRole].map(h=>[h.language,h.kind]);
+  assert.deepEqual(await page.evaluate(()=>window.saves.at(-1).history.map(h=>[h.language,h.kind])),expectRows);
+  assert.deepEqual(reads,[[valid.dictionary,valid.raw_key]]);
+  // The legacy History selection acquires the actual source labels. It must
+  // recognize the genuine bookmark without overwriting either stale clue.
+  assert.equal(await page.getByRole('button',{name:'Bookmark',exact:true}).getAttribute('aria-pressed'),'true');
+  const clues=await page.evaluate(()=>window.saves.at(-1).saved.map(h=>h.clue));
+  assert.deepEqual(clues.slice(0,2),['Old clue','Old clue']);assert.notEqual(clues[2],'Old clue');
+});
+
+
+test('recovered legacy Cherokee labels belong to the overlay word rather than its decoded destination',async()=>{
+  const members=await retainedCherokeeMembers(),hit=exact(collections(members),{context:'english',title:'Abandon'});
+  const {language,kind,source_edition,...legacy}=hit,reads=[];
+  const load=(m,r)=>{reads.push([m.id,r.raw_key??r.title]);return m.source.read(r.offset,r.length);};
+  const entry=await readEntry(members,legacy,load,{restoreSelection:true});
+  assert.equal(entry.redirect.followed,true);assert.equal(entry.title,'abandon');
+  assert.deepEqual(entry.selection_hit,hit);
+  assert.deepEqual([entry.selection_hit.dictionary,entry.selection_hit.context,entry.selection_hit.title],['aliases','english','Abandon']);
+  assert.deepEqual(reads,[['aliases','1\tAbandon'],['english','abandon']]);
+  // Semantic-only API callers, and modern selections, gain no transport field.
+  assert.ok(!Object.hasOwn(await readEntry(members,legacy,load),'selection_hit'));
+  assert.ok(!Object.hasOwn(await readEntry(members,hit,load,{restoreSelection:true}),'selection_hit'));
 });
