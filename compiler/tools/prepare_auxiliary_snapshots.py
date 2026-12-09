@@ -131,14 +131,66 @@ def checked_category_stats(output, provenance, sql, source, producer):
     return rows, {output.name:digest, provenance.name:hashlib.sha256(raw).hexdigest()}
 
 
-# These earlier preparers used the identical stats/tree writers.
-# Revalidate its input/output bytes; keep its original attribution on disk.
+# A previous preparer is compatible only with identical writer identities.
+# Revalidate the bytes and retain the original attribution on disk.
 _PREVIOUS_PREPARERS = ('d7269c44f12e95f2f73768f5c53b203a14b400f6c0264dfd09665cb2ef04dc49',
-                       'dab7c7612924624089ce9b6fddef4509f75a54d21549c8c685f22585acd6a786')
+                       'dab7c7612924624089ce9b6fddef4509f75a54d21549c8c685f22585acd6a786',
+                       '1f9432d858479f109dc7f58b6d11c6c97d35ae4f5971fc1206fe91e50f872a65')
 
 
 def compatible_producer(old, current):
     return old == current or any(old == {**current, Path(__file__).name:version} for version in _PREVIOUS_PREPARERS)
+
+
+_TREE_HEADER = b"# CategoryTree v2: category_db_key\tscope(main|pages)\tmember_titles...\n"
+_SCOPE_ROWS_FORMAT = 'data-records-v1'
+
+
+def measure_category_tree(path):
+    """Hash and count the producer's main/pages pairs in one sequential read."""
+    with path.open('rb') as stream:
+        if stream.read(len(_TREE_HEADER)) != _TREE_HEADER:
+            raise ValueError('Invalid category tree header')
+        digest = hashlib.sha256(_TREE_HEADER)
+        size, rows = len(_TREE_HEADER), 0
+        pending = None
+        for row in stream:
+            rows += 1
+            key_end = row.find(b'\t')
+            scope = b'main' if pending is None else b'pages'
+            end = key_end + 1 + len(scope)
+            if (key_end <= 0 or not row.endswith(b'\n') or b'\r' in row
+                    or not row.startswith(scope, key_end + 1) or row[end:end+1] not in (b'\t', b'\n')):
+                raise ValueError(f'Invalid category tree {scope.decode()} scope at data row {rows}')
+            key = row[:key_end]
+            if pending is not None and key != pending:
+                raise ValueError(f'Category tree scope keys differ at data row {rows}')
+            pending = key if pending is None else None
+            digest.update(row)
+            size += len(row)
+        if pending is not None:
+            raise ValueError('Incomplete category tree scope pair')
+    return dict(scope_rows=rows, scope_rows_format=_SCOPE_ROWS_FORMAT,
+                output_bytes=size, output_sha256=digest.hexdigest())
+
+
+def checked_tree_receipt(output, provenance, identity):
+    receipt = json.loads(provenance.read_bytes())
+    if (not isinstance(receipt, dict) or not compatible_producer(receipt.get('producer'), identity['producer'])
+            or any(receipt.get(k) != v for k, v in identity.items() if k != 'producer')):
+        raise ValueError('Existing category tree identity differs')
+    measured = measure_category_tree(output)
+    expected = measured
+    if 'scope_rows_format' not in receipt:
+        # Older preparers counted every physical line, including the header.
+        if receipt['producer'][Path(__file__).name] not in _PREVIOUS_PREPARERS:
+            raise ValueError('Missing category tree scope count format')
+        expected = {k:v for k,v in measured.items() if k != 'scope_rows_format'}
+        expected['scope_rows'] += 1
+    for key, value in expected.items():
+        if type(receipt.get(key)) is not type(value) or receipt[key] != value:
+            raise ValueError(f'Existing category tree {key} differs')
+    return measured
 
 
 def interwiki(capture, record):
@@ -206,11 +258,8 @@ def main():
                 expected={'wiki':wiki,'date':date,'sources':sources,'dump_siteinfo_sha256':header_sha,'producer':producer,
                     'ordering_policy':'target,kind,sortkey,from_id; first 200 per main/pages scope'}
                 if output.exists() or provenance.exists():
-                    old=json.loads(provenance.read_text())
-                    if (not compatible_producer(old.get('producer'), producer)
-                            or any(old.get(k)!=v for k,v in expected.items() if k!='producer')
-                            or old.get('output_sha256')!=sha(output)):
-                        raise ValueError('Existing category tree identity differs')
+                    bindings.update((path, file_binding(path)) for path in (output, provenance))
+                    measured = checked_tree_receipt(output, provenance, expected)
                 else:
                     if shutil.disk_usage(args.scratch).free<4*1024**3:raise ValueError('Insufficient scratch disk headroom')
                     scratch=args.scratch/(wiki+'-'+date)
@@ -223,20 +272,29 @@ def main():
                     db=sqlite3.connect('file:'+str(database)+'?mode=ro',uri=True)
                     try:expected['input_rows']={name:db.execute('SELECT count(*) FROM '+name).fetchone()[0] for name in ('pages','targets','links')}
                     finally:db.close()
-                    expected.update(output_sha256=sha(temporary),output_bytes=temporary.stat().st_size)
-                    with temporary.open('rb') as stream:expected['scope_rows']=sum(1 for _ in stream)
+                    before = file_binding(temporary)
+                    measured = measure_category_tree(temporary)
+                    if file_binding(temporary) != before:
+                        raise ValueError('Category tree changed during verification')
+                    expected.update(measured)
                     if {path.name:sha(path) for path in scripts}!=producer:raise ValueError('Producer changed during generation')
                     # Publish a completed derived file, then provenance. Discovery
                     # must require the pair; an orphan is never a reusable success.
                     os.replace(temporary,output)
+                    bindings[output] = file_binding(output)
+                    # rename changes ctime, not the measured inode, size or mtime.
+                    if bindings[output][-1][:-1] != before[-1][:-1]:
+                        raise ValueError('Category tree changed during publication')
                     document(provenance,expected)
+                    bindings[provenance] = file_binding(provenance)
                     database.unlink()
                     scratch.rmdir()
-                result['category_tree_scope_rows']=json.loads(provenance.read_text())['scope_rows']
+                result['category_tree_scope_rows'] = measured['scope_rows']
             if {path.name:sha(path) for path in scripts}!=producer:raise ValueError('Producer changed during generation')
             marker={'wiki':wiki,'date':date,'producer':producer,'category_tree':args.category_tree,
                     'artifacts':{**stats_artifacts, **{name:sha(capture/name) for name in ('interwiki-map.tsv','interwiki-map.raw.json','interwiki-map.provenance.json')}}}
-            if args.category_tree:marker['artifacts'].update({name:sha(capture/name) for name in ('category-tree.tsv','category-tree.manifest.json')})
+            if args.category_tree:
+                marker['artifacts'].update({output.name:measured['output_sha256'], provenance.name:sha(provenance)})
             completion = capture/('auxiliary-all.complete.json' if args.category_tree else 'auxiliary-basic.complete.json')
             if completion.exists():
                 prior = json.loads(completion.read_bytes())

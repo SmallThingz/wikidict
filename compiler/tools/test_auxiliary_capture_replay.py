@@ -162,6 +162,8 @@ class AuxiliaryCaptureReplayTests(unittest.TestCase):
         with capture_fixture('entities') as (_,_,snapshots,wiki):
             name,path=next(iter(snapshots.items()))
             manifest=path.with_name(b.auxiliary_manifest_filename(name,path))
+            # The generated, test-owned manifest is sealed read-only by the producer.
+            manifest.chmod(0o644)
             original=helper.capture_artifacts
             def changed_after_preread(snapshot,record,**kwargs):
                 manifest.write_bytes(manifest.read_bytes()+b' ')
@@ -177,6 +179,7 @@ class AuxiliaryCaptureReplayTests(unittest.TestCase):
                 b.validated_auxiliary_capture(name,path,wiki,'20261001')
                 other_name=next(n for n in snapshots if n!=name)
                 other=path.with_name(b.auxiliary_manifest_filename(other_name,snapshots[other_name]))
+                other.chmod(0o644)  # This fixture only; preserve the inode for the drift test.
                 record=json.loads(other.read_bytes());record['date']='19990101'
                 other.write_text(json.dumps(record))
                 with self.assertRaises((ValueError,OSError)):
