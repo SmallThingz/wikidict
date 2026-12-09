@@ -1,5 +1,6 @@
 """Read the compiler's existing raw/bz2/zstd page index without copying its rows; optionally check raw source extents in place."""
 from array import array
+from contextlib import contextmanager
 import hashlib
 import os
 import re
@@ -158,13 +159,14 @@ class PageIdMembership:
     population in any traversal order, without retaining every title.
     This fingerprint supplements (does not replace) exact ID membership.
     """
-    def __init__(self, *, retain_xml=True, track_sql_titles=False, namespace_registry=None):
+    def __init__(self, *, retain_xml=True, track_sql_titles=False, namespace_registry=None, track_redirect_targets=False):
         if namespace_registry is not None and not track_sql_titles:
             raise ValueError('Namespace prefix comparison needs page SQL title identities')
         self.registry = namespace_registry
         self.registered_prefixes = self.other_prefixes = 0
         self.retain_xml = retain_xml
         self._sql_titles = 0 if track_sql_titles else None
+        self.track_redirect_targets = track_redirect_targets
         self.bands = {}
         self.redirects = {}
         self.unavailable = {}
@@ -225,10 +227,10 @@ class PageIdMembership:
                         self.registered_prefixes += 1
             self._sql_titles ^= _id_title_hash(page_id, local)
         if not self.retain_xml:
-            # A SQL-only join needs the redirect flag, not either title, the
-            # actor table, timestamps, availability or the title fingerprint.
+            # Page SQL alone needs just the flag. Retain the target only for
+            # the optional redirect-table comparison, not ordinary titles.
             if target is not None:
-                self.redirects[page_id] = None
+                self.redirects[page_id] = (None, target) if self.track_redirect_targets else None
             return
         stamp = _stamp(timestamp)
         if stamp is None:
@@ -771,29 +773,46 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                 rows_without_source={str(k):v for k,v in absent.items()},
                 redirect_rows_without_source={str(k):v for k,v in absent_redirects.items()})
 
-def verify_source_page_sql(path, edition, date, files, producer_ids):
-    """Compare the dated compressed member selected by an authenticated inventory."""
-    import category_tree_snapshot
+@contextmanager
+def selected_sql_input(path, edition, date, files, table, *, wire_digest=False, size_limit=None):
+    """Yield the verified, rewound descriptor; bind its pathname until the last read."""
     import zlib
     from audit_checkpoint import file_binding
-    name = f'{edition}-{date}-page.sql.gz'
+    label = table.capitalize() + ' SQL'
+    name = f'{edition}-{date}-{table}.sql.gz'
     selected = [row for row in files if tuple(row[:3]) == (edition, date, name)]
     if path.name != name or len(selected) != 1:
-        raise ValueError('Page SQL not selected by edition source inventory')
+        raise ValueError(f'{label} not selected by edition source inventory')
     size, sha1 = selected[0][3:]
     before = file_binding(path)
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
         info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_size != size or not os.path.samestat(info, path.lstat()):
-            raise ValueError('Page SQL size or type differs from selected inventory')
-        if hashlib.file_digest(stream, 'sha1').hexdigest() != sha1:
-            raise ValueError('Page SQL digest differs from selected inventory')
+        if (not stat.S_ISREG(info.st_mode) or info.st_size != size or not os.path.samestat(info, path.lstat())
+                or (size_limit is not None and not 0 < size <= size_limit)):
+            raise ValueError(f'{label} size or type differs from selected inventory')
+        sha256 = None
+        if wire_digest:
+            source, wire = hashlib.sha1(), hashlib.sha256()
+            while block := stream.read(1024 * 1024):
+                source.update(block)
+                wire.update(block)
+            measured, sha256 = source.hexdigest(), wire.hexdigest()
+        else:
+            measured = hashlib.file_digest(stream, 'sha1').hexdigest()
+        if measured != sha1:
+            raise ValueError(f'{label} digest differs from selected inventory')
         stream.seek(0)
-        columns = ('page_id', 'page_namespace', 'page_latest', 'page_is_redirect', 'page_content_model', 'page_len', 'page_title')
         try:
-            proof = producer_ids.compare_page_sql(category_tree_snapshot.rows(stream, columns, table=b'page'))
+            yield stream, sha1, sha256
         except (EOFError, zlib.error) as error:
-            raise ValueError('Invalid compressed page SQL') from error
+            raise ValueError(f'Invalid compressed {table} SQL') from error
         if file_binding(path) != before:
-            raise ValueError('Page SQL changed during comparison')
+            raise ValueError(f'{label} changed during comparison')
+
+
+def verify_source_page_sql(path, edition, date, files, producer_ids):
+    import category_tree_snapshot
+    with selected_sql_input(path, edition, date, files, 'page') as (stream, sha1, _):
+        columns = ('page_id', 'page_namespace', 'page_latest', 'page_is_redirect', 'page_content_model', 'page_len', 'page_title')
+        proof = producer_ids.compare_page_sql(category_tree_snapshot.rows(stream, columns, table=b'page'))
     return dict(proof, page_sql_sha1=sha1)

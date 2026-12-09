@@ -962,6 +962,81 @@ class PublicationPageCoverageTests(unittest.TestCase):
             '10\tTemplate\tTemplate\tfirst-letter\t0\t0\t0\t\tcompile_only\tstandard_build_input\n'
             '14\tCategory\tCategory\tfirst-letter\t0\t0\t0\t\tcompile_only\tstandard_build_input\n')
 
+    def test_all_redirect_sql_targets_and_writer_fragment_provider_before_encoding(self):
+        import argparse
+        import download_wiktionaries as discovery
+        import prepare_page_redirects as redirects
+        import validate_corpus as corpus
+        import verify_source_index as check
+        class WriterBoundary(Exception): pass
+        with self.alpha_source() as (base,wiki,date,_,status,sql,index):
+            self.alpha_namespace(base,wiki,date)
+            reg = base/'namespace-registry.tsv'
+            jobs = json.loads(status.read_bytes())['jobs']
+            redirects_path = base/f'{wiki}-{date}-redirect.sql.gz'
+            schema = (b"CREATE TABLE `redirect` (\n"
+                      b"  `rd_fragment` varbinary(255),\n  `rd_title` varbinary(255),\n  `rd_from` int,\n"
+                      b"  `rd_interwiki` varbinary(255),\n  `rd_namespace` int\n);\n")
+            source_rows = [b"(NULL,'Other',5,NULL,0)",b"('part_A','A_B',3,'w',10)"]
+            pages = gzip.decompress(sql.read_bytes()).replace(b',3,0,0);',b",3,1,0),('B',0,8,NULL,4,0,0),('C',0,9,NULL,5,1,0);")
+            sql.write_bytes(gzip.compress(pages))
+            original = (b'0\t0\tA:B C\tw:Template:A B\t3\t7\tdate\tuser\twikitext\t0\t1\t0\n'
+                        b'0\t0\tB\t\t4\t8\tdate\tuser\twikitext\t0\t1\t0\n'
+                        b'0\t0\tC\tOther\t5\t9\tdate\tuser\twikitext\t0\t1\t0\n')
+            index.write_bytes(original)
+            def select(rows):
+                body = schema+(b'INSERT INTO `redirect` VALUES '+b','.join(rows)+b';\n' if rows else b'')
+                redirects_path.write_bytes(gzip.compress(body))
+                for path in [sql,redirects_path]:
+                    spec = next(j['files'][path.name] for j in jobs.values() if path.name in j['files'])
+                    spec.update(size=path.stat().st_size,sha1=hashlib.sha1(path.read_bytes()).hexdigest())
+                status.write_text(json.dumps(dict(jobs=jobs)))
+                return discovery.source_inventory_sha256(discovery.files_from_status(wiki,date,discovery.JOBS,jobs))
+            def verify(pin,wire=None):
+                return check.verify(wiki,date,pin,status,sql,index,namespace_registry=reg,registry_sha256=audit.file_sha256(reg),
+                                    redirect_sql=redirects_path,writer_redirects=wire)['source_redirect_sql']
+            pin = select(source_rows)
+            proof = verify(pin)
+            self.assertEqual([proof[k] for k in ('matched_targets','sql_fragment_rows','interwiki_rows','nonmain_target_rows')],[2,1,1,1])
+            self.assertNotIn('writer_provider',proof)
+            for invalid,error in [(source_rows[:1],'absent'),(source_rows+[source_rows[0]],'Duplicate'),
+                    ([source_rows[0].replace(b',5,',b',4,'),source_rows[1]],'not a producer redirect'),
+                    ([source_rows[0],source_rows[1].replace(b',10)',b',12)')],'Unknown redirect target namespace'),
+                    ([source_rows[0],source_rows[1].replace(b"'w'",b"'de'")],'target differs')]:
+                with self.subTest(error=error), self.assertRaisesRegex(ValueError,error):
+                    verify(select(invalid))
+            pin = select(source_rows)
+            index.write_bytes(original.replace(b'Template:A B',b'Template:A B#part_A'))
+            with self.assertRaisesRegex(ValueError,'target differs'): verify(pin)
+            index.write_bytes(original)
+            digest = audit.file_sha256(redirects_path)
+            identity = dict(source=dict(wiki=wiki,date=date),sql_sha256=digest)
+            correct = (redirects.header(identity)+redirects.wire_row((3,10,b'A_B',b'w',b'part_A'))+
+                       redirects.wire_row((5,0,b'Other',b'',b''))+b'# end\t2\n')
+            actual, wire = base/'snapshot.tsv', base/'page-redirects.tsv'
+            wire.symlink_to(actual.name)
+            actual.write_bytes(correct)
+            self.assertEqual(verify(pin,wire)['writer_provider']['output_sha256'],audit.file_sha256(actual))
+            # Both derived files have legal syntax and equal counts. Only
+            # the exact SQL fragment is authoritative, including underscores.
+            bad = correct.replace(b'part_A'.hex().encode(),b'part A'.hex().encode())
+            dump = base/'selected.xml'
+            dump.write_bytes(b'')
+            for label,data in [('wrong-fragment',bad),('good',correct)]:
+                actual.write_bytes(data)
+                args = argparse.Namespace(builder='writer',verifier='verifier',dump=dump,expander_root=base,output=base/('out-'+label),
+                    report=base/('report-'+label),workers=1,source_page_sql=sql,dumpstatus=status,source_inventory_sha256=pin,
+                    source_redirect_sql=redirects_path)
+                with mock.patch.object(corpus.subprocess,'run',side_effect=WriterBoundary) as writer:
+                    if label=='good':
+                        with self.assertRaises(WriterBoundary): corpus.validate(args)
+                        writer.assert_called_once()
+                        saved = json.loads((args.report/'status.json').read_bytes())['selected_redirect_sql']
+                        self.assertEqual(saved, dict(proof,writer_provider=verify(pin,wire)['writer_provider']))
+                    else:
+                        with self.assertRaisesRegex(ValueError,'differs from selected SQL'): corpus.validate(args)
+                        writer.assert_not_called()
+
     def test_original_xml_slice_owners_flags_and_writer_operand(self):
         import argparse
         import download_wiktionaries as discovery
