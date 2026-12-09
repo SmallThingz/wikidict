@@ -92,6 +92,27 @@ export async function compareSearchResultAppearance(browser, stock, native) {
         await page.setViewportSize({width,height:760});
         await page.evaluate(dir=>{document.documentElement.dir=dir;},dir);
         await dock.getByRole('button',{name:'Search',exact:true}).click();
+        // Keep the real editor through a Chromium composition and the search
+        // reply it triggers. A recreated field can look right but lose the IME.
+        await field.fill('abc.1');
+        await page.getByText('No matches.',{exact:true}).waitFor();
+        await field.focus();
+        const editor=await field.elementHandle(), ime=await context.newCDPSession(page);
+        try {
+          assert.equal(await editor.evaluate(el=>el.dir),'auto');
+          assert.equal(await editor.evaluate(el=>getComputedStyle(el).direction),'ltr');
+          await compare(key+'/Editor/Latin',field);
+          await field.press('ControlOrMeta+a');
+          await ime.send('Input.imeSetComposition',{text:titles[0],selectionStart:1,selectionEnd:1});
+          await action(titles[0]).waitFor();
+          const state=()=>editor.evaluate(el=>[document.activeElement===el,el.value,
+            el.selectionStart,el.selectionEnd,getComputedStyle(el).direction]);
+          assert.deepEqual(await state(),[true,titles[0],1,1,'rtl']);
+          await compare(key+'/Editor/composing',field);
+          await ime.send('Input.insertText',{text:titles[0]});
+          assert.deepEqual(await state(),[true,titles[0],titles[0].length,titles[0].length,'rtl']);
+          await compare(key+'/Editor/committed',field);
+        } finally {await ime.detach();await editor.dispose();}
         for (const title of titles) await compare(key+'/Search/'+title, await search(title));
         // Using the actual selected row also checks the stored title, source label
         // and clue, which must keep their own paragraph direction.
