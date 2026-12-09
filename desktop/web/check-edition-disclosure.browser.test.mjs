@@ -5691,11 +5691,12 @@ async function savedSelectionPage(t,members,saved,listed,reads,history=[]){
   }});
 }
 
-async function retainedCherokeeMembers(){
+async function retainedCherokeeMembers(includeUnclassified=false){
   const root=fileURLToPath(new URL('./testdata/chr-redirect/',import.meta.url));
   const members=[];
   for(const [id,stem,size,sha256] of [
     ['english','a63b467cfe34b2b81bf4eda43f46823b638c6a991826756b803c86bb22eea3cf',4100,'02bf63c6f22891dd26b69fc71cfec79c8d5bd9dad7c805123d421dd72ddc0171'],
+    ...(includeUnclassified?[['unclassified','1372a3810da5224a8d1007de41ff5f9bc16030f824f09ed65e954e00a1ade1a6',8928,'ce11146ae96dc59d247d4dbd36b9162eba77d40eb6bba52e936072f75ee3911a']]:[]),
     ['aliases','aliases',1088,'bcb8c77ae938fe9c95c4a43f22d259662bdac9ee6263bf89e7b7e3fd35a133e3'],
   ]){
     const file=stem+'.wikblb.xz',{source,index}=await openPublicationIndex(root,file,{size,sha256});
@@ -6917,4 +6918,70 @@ test('bound native Reader exports paint the same inline boxes and dictionary art
       t.diagnostic(title+' / '+width+'px / '+reference.paint.length+' inline boxes / '+reference.view.viewportPngSha256);
     }
   }
+});
+
+test('both Cherokee Reader selections open every shared redirect in its exact language context',async t=>{
+  const members=await retainedCherokeeMembers(true),views=collections(members);
+  const aliases=members.find(m=>m.id==='aliases'),ordinary=members.filter(m=>m!==aliases);
+  const titles=new Map(ordinary.map(m=>[m.id,new Set(m.rows.map(r=>r.title))]));
+  const sources=new Set(aliases.rows.map(r=>r.title)),reads=[];
+  // Derive the expected result independently of readEntry: in these original
+  // DAL1 records every target is a direct headword or absent in this view.
+  const redirects=[];
+  for(const row of aliases.rows){
+    const {alias}=decodeAlias(await aliases.source.read(row.offset,row.length),row.raw_key);
+    assert.deepEqual([alias.source_kind,alias.target_kind,alias.fragment,sources.has(alias.target_key)],['language','language','',false]);
+    redirects.push({key:row.raw_key,source:alias.source_title,target:alias.target_title,targetKey:alias.target_key});
+  }
+  assert.equal(redirects.length,51);
+  const page=await readerPage(t,{app:true,setup:async p=>{
+    await p.exposeFunction('retainedReader',async({type,args})=>{
+      if(type==='state')return {settings:{historyLimit:0}};
+      if(type==='list')return members.map(m=>({id:m.id,name:m.name,kind:m.metadata.kind,language:m.metadata.language,count:m.rows.length}));
+      if(type==='search')return {hits:search(views,args.query),hasDictionaries:true};
+      assert.equal(type,'read');reads.push([args.context,args.raw_key]);
+      return readEntry(members,args,(m,r)=>m.source.read(r.offset,r.length));
+    });
+    await p.addInitScript(()=>{window.Worker=class{
+      async postMessage({id,type,args}){let value,error;try{value=await window.retainedReader({type,args});}catch(e){error=e.message;}
+        this.onmessage({data:{id,value,error}});}
+    };});
+  }});
+  const article=page.getByRole('article',{name:'Dictionary entry'}),query=page.getByRole('searchbox',{name:'Find a word'});
+  for(const width of [640,1000]){
+    await page.setViewportSize({width,height:780});const totals={};
+    for(const m of ordinary){
+      let followed=0;
+      for(const r of redirects){
+        await query.fill(r.source);
+        const select=page.getByRole('button',{name:'Open '+r.source,exact:true}).filter({has:page.getByText(m.metadata.language+' · chr.wiktionary.org',{exact:true})});
+        await select.press('Enter');
+        const direct=titles.get(m.id).has(r.targetKey),shown=direct?r.targetKey:r.source;
+        const notice=(direct?'Redirected from '+r.source+' to ':'Redirect to ')+r.target;
+        const edge=article.locator('.entry-redirect');await edge.waitFor({state:'visible',timeout:5000});
+        assert.equal(await edge.innerText(),notice);
+        assert.deepEqual(reads.at(-1),[m.id,r.key]);
+        assert.equal(await article.locator('.entry-language').textContent(),direct?m.metadata.language:'alias');
+        if(r.source==='Abstinence'){
+          // Both views have a direct lowercase target with the same heading.
+          // Only the English record owns the Cherokee lexical text below.
+          const text='ᎠᏑᎳᎪᎢᏍᏗ',section=article.locator('details').filter({hasText:text});
+          if(m.id==='english'){
+            assert.equal(await section.count(),1);
+            if(!await section.evaluate(d=>d.open))await section.locator(':scope > summary').press('Enter');
+            assert.ok((await section.innerText()).includes(text));
+          }else assert.equal(await section.count(),0);
+        }
+        assert.equal(await article.getByRole('heading',{level:1,name:shown,exact:true}).count(),1,'rendered headword: '+shown);
+        const credit=article.getByRole('link',{name:'Wiktionary contributors',exact:true});
+        assert.equal(await credit.getAttribute('href'),'https://chr.wiktionary.org/wiki/'+encodeURIComponent(direct?r.target:r.source));
+        if(direct)++followed;
+        await page.getByRole('button',{name:'Search',exact:true}).press('Enter');
+      }
+      totals[m.id]=followed;
+    }
+    assert.deepEqual(totals,{english:44,unclassified:2});
+    t.diagnostic(width+'px: 102 keyboard selections; 44 English and 2 Unclassified redirects followed');
+  }
+  assert.equal(reads.length,204);
 });
