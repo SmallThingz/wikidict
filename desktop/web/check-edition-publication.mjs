@@ -839,6 +839,11 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
   if (Object.hasOwn(report, 'namespace_coverage_totals'))
     assert.deepEqual(report.namespace_coverage_totals, namespaceTotals, 'Native namespace totals differ from publication');
   const scan = {nativeComparison:'matched', nativeScanStatus:report.status, nativeDistinctDestinations:report.records};
+  if (Object.hasOwn(report,'alias_views')) {
+    assert.ok(Number.isSafeInteger(report.alias_views) && report.alias_views >= 0 &&
+      (report.records > 0 || report.alias_views === 0), 'Invalid native alias view count');
+    scan.nativeAliasViews = report.alias_views;
+  }
   if (Object.hasOwn(report,'review_fields')) {
     assert.ok(Number.isSafeInteger(report.review_fields) && report.review_fields >= 0 &&
       (report.review_fields === 0 || report.status === 'failed'), 'Invalid native review field count');
@@ -1403,6 +1408,24 @@ export function recordXmlMainTarget(stat, alias) {
   if (alias.target_title !== alias.xml_target) ++stat.xmlMainDestinationMismatches;
 }
 
+// DAL1 stores a source once. Reader selections count it in every matching
+// view; an orphaned kind appears once in Web's neutral alias collection.
+function aliasSelections(sources, physical, kinds) {
+  if (!sources || !Number.isSafeInteger(physical) || physical < 0) return;
+  const views=new Map(), sourceKinds=new Set();
+  for (const kind of kinds) views.set(kind,(views.get(kind) ?? 0)+1);
+  let rows=0, selections=0, orphanFeature;
+  for (const [key,n] of Object.entries(sources)) {
+    const kind=key.split('/')[1];
+    if (!kind || !Number.isSafeInteger(n) || n < 0) return;
+    if (!n) continue;
+    sourceKinds.add(kind);
+    if (kind !== 'language' && !views.has(kind)) orphanFeature ??= kind;
+    rows+=n; selections+=n*(views.get(kind) ?? 1);
+  }
+  if (rows===physical && Number.isSafeInteger(selections)) return {selections,sourceKinds,orphanFeature};
+}
+
 function compareReaderViews(inventory, scan, edges, decoded, aliasSources, physicalAliasCount, routes) {
   const result = {nativeSearchKeyComparison:'unreported', nativeRedirectEdgeComparison:'unreported', nativeSectionDestinationComparison:'unreported',nativeDefinitionRunComparison:'unreported',nativeSenseOwnerComparison:'unreported',nativeDirectTableComparison:'unreported',nativeBodyDestinationComparison:'unreported'};
   if (!scan.nativeSearchKeysSha256 && !scan.nativeRedirectEdgesSha256 && !scan.nativeSectionDestinationsSha256 && !scan.nativeDefinitionRuns && !scan.nativeSenseOwners && !scan.nativeBodyDestinations && !scan.nativeDirectTables) return result;
@@ -1471,18 +1494,10 @@ function compareReaderViews(inventory, scan, edges, decoded, aliasSources, physi
     if (scan.nativeSourceRedirectSql && aliasSources) {
       // The same main alias appears once per language view. Compare selections,
       // not the smaller physical alias count or the distinct destination count.
-      const byKind=new Map();
-      let physical=0;
-      for(const [key,n] of Object.entries(aliasSources)){
-        const kind=key.split('/')[1];
-        if (!Number.isSafeInteger(n) || n<0 || !descriptors.some(v=>v.kind===kind))
-          return result;
-        physical+=n;
-        byKind.set(kind,(byKind.get(kind)??0)+n);
-      }
-      if (physical===physicalAliasCount) {
-        result.webSqlAliasViews=descriptors.reduce((sum,v)=>sum+(byKind.get(v.kind)??0),0);
-        if (routes && [...byKind].every(([kind,n])=>!n || validDigest(routes[kind]))) {
+      const counts=aliasSelections(aliasSources,physicalAliasCount,descriptors.map(v=>v.kind));
+      if (counts && [...counts.sourceKinds].every(kind=>descriptors.some(v=>v.kind===kind))) {
+        result.webSqlAliasViews=counts.selections;
+        if (routes && [...counts.sourceKinds].every(kind=>validDigest(routes[kind]))) {
           const routing=createHash('sha256');
           for (const {kind,owner} of descriptors) routing.update(owner).update(routes[kind] ?? emptyKeys,'hex');
           result.webNamespaceRoutesSha256=routing.digest('hex');
@@ -1686,6 +1701,47 @@ export function editionCoverage(stat, scan, members, mainSources) {
         Object.assign(coverage,compareReaderViews(stat.searchKeyIndexes, scan,
           stat.decoded === stat.indexed ? stat.redirectEdges : undefined, stat.decoded === stat.indexed, stat.decodedAliasSources, stat.byKind?.alias ?? 0, stat.namespaceRoutes));
       }
+    }
+  }
+  if (stat.aliasOverlay || scan.nativeAliasViews !== undefined) {
+    // An authenticated compact summary can report alias_views without the
+    // optional SQL proof. Compare it without loading the search index again.
+    let reason, counts;
+    const physical=stat.byKind?.alias ?? 0, direct=stat.indexed-physical;
+    if (!enumerated) reason='incomplete-web-index';
+    else if (members.some(([name])=>!isReaderMember(name))) reason='unselectable-native-member';
+    else if (stat.aliasOverlay?.collisions > 0) reason='reader-key-collision';
+    else if (stat.decoded!==stat.indexed || !stat.byKind || direct<0 ||
+        (members.some(([name])=>isAliasMember(name)) && stat.aliasOverlay?.checked!==direct)) reason='incomplete-web-decode';
+    else {
+      const kinds=[];
+      for (const [name] of members) if (!isAliasMember(name)) {
+        kinds.push(name.startsWith('languages/') ? 'language' : name.split('.')[0].replace('-','_'));
+      }
+      counts=aliasSelections(stat.decodedAliasSources,physical,kinds);
+      if (!counts) reason='incomplete-web-decode';
+      else {
+        coverage.webAliasSelections=counts.selections;
+        if (counts.orphanFeature) {
+          reason='unselectable-redirect-kind';
+          if (scan.nativeComparison==='matched') {
+            coverage.nativeUnselectableKind=counts.orphanFeature;
+            coverage.readerReviewPending=true;
+          }
+        }
+        // Every direct key has its own destination. Each additional selection
+        // adds at most one. Inside the interval coalescing is not proven.
+        const maximum=direct+counts.selections;
+        if (!reason && scan.nativeComparison==='matched' && stat.selectedStatus==='built' && stat.aliasOverlay &&
+            (scan.nativeDistinctDestinations<direct || scan.nativeDistinctDestinations>maximum)) {
+          coverage.nativeDestinationBoundsMismatch={minimum:direct,maximum,nativeDistinct:scan.nativeDistinctDestinations};
+          coverage.readerReviewPending=true;
+        }
+      }
+    }
+    if (scan.nativeAliasViews !== undefined) {
+      coverage.nativeAliasSelectionComparison=reason ?? (counts.selections===scan.nativeAliasViews ? 'matched' : 'different');
+      if (coverage.nativeAliasSelectionComparison!=='matched') coverage.readerReviewPending=true;
     }
   }
   if (scan.nativeComparison === 'matched') {
