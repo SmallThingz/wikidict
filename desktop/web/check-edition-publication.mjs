@@ -658,6 +658,8 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
     evidence.verifiedMetadata.push(roleDetails);
   }
   const xmlCensus = reviewedXmlMember(manifest);
+  if (includePageCounts && sourceHash!==undefined && xmlCensus?.lexical_review_inventory)
+    evidence.lexicalReviewInventory=xmlCensus.lexical_review_inventory;
   if (includePageCounts && claimsPageCount) {
     evidence.pageCounts = {inputPages:manifest.input_pages};
     if (sourceHash !== undefined) {
@@ -1005,7 +1007,7 @@ function bothDeclaredHashesMatch(w) {
 
 // The inventory selects a generation. Only the Reader itself can attest which
 // generation it scanned. Older tables may contain a count without that evidence.
-export async function nativeScan(row, selectedSha, directory, sourceHash, namespaceTotals, pageCounts) {
+export async function nativeScan(row, selectedSha, directory, sourceHash, namespaceTotals, pageCounts, lexicalInventory=pageCounts?.reviewedXmlCensus?.lexical_review_inventory) {
   if (!row) return {nativeComparison: 'no-reader-row'};
   if (row.sha !== selectedSha) return {nativeComparison: 'different-selection'};
   if (!row.summary || row.summary === '-') return {nativeComparison: 'no-scan-summary'};
@@ -1102,8 +1104,24 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
     // remain in the authenticated scan, not a claim of re-reading those bytes.
     scan.nativeDefinitionExample={owner_heading,exact_title,visible_definition_witness};
   }
+  // XML-only content proofs; never use the linked inventory to attest a SQL sidecar.
+  const lexicalReview=reviewedPageCounts[lexicalInventory ?? sourceHash];
+  if (sourceHash!==undefined) for (const [field,scope,key] of [
+    ['dated_gv_direct_nouns',lexicalReview?.direct_noun_lists,'nativeManxNouns'],
+    ['dated_gv_word_parts',lexicalReview?.word_class_senses,'nativeManxParts'],
+  ]) if (Object.hasOwn(report,field)) {
+    const p=report[field], defs=p?.direct_definitions;
+    assert.ok(scope && p && p.xml_sha1===scope.xml_sha1 && p.table_sha256===scope.table_sha256 &&
+      p.titles===scope.pages && p.expected===scope.pages && defs?.expected===scope.definitions &&
+      Number.isSafeInteger(p.matched) && p.matched>=0 && p.matched<=Math.min(p.expected,report.records) &&
+      Number.isSafeInteger(defs.matched) && defs.matched>=p.matched && defs.matched<=defs.expected-(p.expected-p.matched) &&
+      (p.matched!==0 || defs.matched===0) && (p.matched!==p.expected || defs.matched===defs.expected) &&
+      (p.status==='matched' ? p.matched===p.expected && defs.matched===defs.expected :
+        p.status==='different' && report.status==='failed'), 'Invalid native Manx lexical source comparison: '+field);
+    scan[key]=p;
+  }
   if (sourceHash !== undefined && Object.hasOwn(report,'direct_noun_lists')) {
-    const scope=reviewedPageCounts[sourceHash]?.direct_noun_lists, nouns=report.direct_noun_lists;
+    const scope=lexicalReview?.direct_noun_lists, nouns=report.direct_noun_lists;
     assert.ok(scope && nouns?.xml_sha1===scope.xml_sha1 && nouns.table_sha256===scope.table_sha256 && nouns.pages===scope.pages && nouns.definitions===scope.definitions &&
       scan.nativeSourceDefinitions?.eligible>=nouns.definitions && Number.isSafeInteger(nouns.organized_pages) &&
       nouns.organized_pages>=0 && nouns.organized_pages<=Math.min(nouns.pages,report.records,scan.nativeSourceDefinitions.matched) &&
@@ -1122,6 +1140,10 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
       assert.ok(nouns.language_section_roots===true && nouns.exclusive_sense_roles===true,
         'Invalid native noun language section comparison');
     scan.nativeDirectNounLists=nouns;
+  }
+  if (scan.nativeManxParts) {
+    const nouns=Math.max(scan.nativeManxNouns?.matched??0,scan.nativeDirectNounLists?.organized_pages??0);
+    assert.ok(nouns+scan.nativeManxParts.matched<=report.records,'Disjoint Manx lexical counts exceed decoded records');
   }
   if (Object.hasOwn(report, 'producer_page_index')) {
     const census = report.producer_page_index;

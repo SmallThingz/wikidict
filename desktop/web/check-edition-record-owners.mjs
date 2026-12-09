@@ -9,8 +9,9 @@ import {normalizeVisibleText} from './check-edition-text.js';
 import {activateLink} from './check-edition-viewport.mjs';
 import pageCounts from '../../compiler/tools/reviewed_source_page_counts.json' with {type:'json'};
 
-const sourceInventory = 'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0';
-const review = pageCounts[sourceInventory];
+const manxLexicalInventory = 'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0';
+const review = pageCounts[manxLexicalInventory];
+export const manxLexicalInputs=[review.page_index,review.direct_noun_lists.table,review.word_class_senses.table];
 
 async function reviewedInput(name, sha256) {
   const url = new URL('../../compiler/tools/testdata/' + name, import.meta.url);
@@ -106,8 +107,12 @@ export async function verifyFallbackSources(review, pending) {
 }
 
 // The verified discovery digest includes the edition and date in every row.
-export async function reviewedLanguageRecords(edition, sourceHash, {includeSingleOwner=true,includeSourceCohort=false,mainSources,directNouns,wordParts}={}) {
-  if (edition !== review.edition || sourceHash !== sourceInventory) return null;
+export async function reviewedLanguageRecords(edition, sourceHash, {includeSingleOwner=true,includeSourceCohort=false,mainSources,directNouns,wordParts,xmlCensus}={}) {
+  if (edition!==review.edition) return null;
+  const full=sourceHash===manxLexicalInventory;
+  const xml=pageCounts.single_xml_members['gvwiktionary-20261001-pages-meta-current.xml.bz2'];
+  const primary=xmlCensus?.lexical_review_inventory===manxLexicalInventory && xmlCensus.size===xml.size && xmlCensus.sha1===xml.sha1;
+  if ((xmlCensus && !primary) || (!full && !(primary && /^[0-9a-f]{64}$/.test(sourceHash??'') && (directNouns || wordParts)))) return null;
   const groups = [review];
   if (includeSingleOwner && review.single_owner_cases) groups.push(review.single_owner_cases);
   const index = await reviewedInput(review.page_index, review.page_index_sha256);
@@ -115,7 +120,7 @@ export async function reviewedLanguageRecords(edition, sourceHash, {includeSingl
   for (const line of index.trimEnd().split('\n')) {
     const row = line.split('\t');
     if (row[9] !== '0' || row[10] !== '1') continue;
-    if (mainSources) {
+    if (full && mainSources) {
       assert.ok(!mainSources.has(row[2]), 'Ambiguous reviewed main source: ' + row[2]);
       const source={ordinal:mainSources.size, xmlTarget:row[3]};
       if (fragments && row[3]) {
@@ -130,7 +135,7 @@ export async function reviewedLanguageRecords(edition, sourceHash, {includeSingl
     }
     if (!row[3]) pages.set(row[2], row);
   }
-  if (mainSources && fragments)
+  if (full && mainSources && fragments)
     assert.equal(matchedIds.size,Object.keys(fragments).length,'Reviewed SQL redirect absent from dated main pages');
   if (directNouns && review.direct_noun_lists) {
     const scope = review.direct_noun_lists;
@@ -165,6 +170,8 @@ export async function reviewedLanguageRecords(edition, sourceHash, {includeSingl
     }
     assert.equal(wordParts.size,scope.pages);assert.equal(definitions,scope.definitions);
   }
+  // Do not carry over SQL fragments, fallback or inventory-specific receipts.
+  if (!full) return null;
   const records = [];
   const seen = new Set();
   for (const group of groups) {
@@ -372,7 +379,7 @@ const manxParts={Noun:'Ennymockle',Verb:'Breear','Proper noun':'Ennym Cair',Adje
 
 export function observeWordPart(required,seen,e) {
   const w=required.get(e.title);
-  if (!w || e.kind!=='language') return;
+  if (!w || e.kind!=='language' || e.alias!=null || e.redirect!=null) return;
   const [language,heading]=manxLanguages[w.code];
   const roots=e.sections.filter(s=>s.level===2 && s.title===heading);
   // A title may legitimately occur in another language collection.
@@ -418,7 +425,7 @@ export function wordPartCoverage(required,seen) {
 // The reviewed list hashes bind page, revision, title, code, ordered list paths,
 // literal text, link targets/ranges and contiguous emphasis in Unicode code points.
 export function observeDirectNoun(required, seen, entry) {
-  if (entry.kind !== 'language') return;
+  if (entry.kind !== 'language' || entry.alias!=null || entry.redirect!=null) return;
   const want = required.get(entry.title);
   if (!want) return;
   const {page,revision,code,count,sha,headSha} = want;
