@@ -962,6 +962,84 @@ class PublicationPageCoverageTests(unittest.TestCase):
             '10\tTemplate\tTemplate\tfirst-letter\t0\t0\t0\t\tcompile_only\tstandard_build_input\n'
             '14\tCategory\tCategory\tfirst-letter\t0\t0\t0\t\tcompile_only\tstandard_build_input\n')
 
+    def test_original_xml_slice_owners_flags_and_writer_operand(self):
+        import argparse
+        import download_wiktionaries as discovery
+        import verify_source_index as check
+        import validate_corpus as corpus
+        from raw_export_extents import EXPORT
+        class WriterBoundary(Exception): pass
+        with self.alpha_source() as (base,wiki,date,_,status,sql,index):
+            self.alpha_namespace(base,wiki,date)
+            registry = base/'namespace-registry.tsv'
+            jobs = json.loads(status.read_bytes())['jobs']
+            archive = jobs['metacurrentdump']['files']
+            member = base/next(iter(archive))
+            table = '<namespace key="0" case="case-sensitive"/><namespace key="10" case="first-letter">Template</namespace><namespace key="14" case="first-letter">Category</namespace>'
+            header = f'<mediawiki xmlns="{EXPORT}" version="0.11"><siteinfo><dbname>{wiki}</dbname><namespaces>{table}</namespaces></siteinfo>'.encode()
+            def opening(title,pid):
+                return (f'<page><title>{title}</title><ns>0</ns><id>{pid}</id><revision><id>{pid+4}</id>'
+                        '<timestamp>date</timestamp><contributor><username>user</username></contributor>'
+                        '<model>wikitext</model><format>text/x-wiki</format><text>').encode()
+            close = b'</text></revision></page>'
+            # Split a numeric reference across parser feeds. The second page's
+            # equal body cannot substitute for the first page at another offset.
+            body = '&#65;\r\n😀'.encode()
+            first = opening('A:B C',3)
+            xml = header + b' '*(65535-len(header)-len(first)) + first + body + close
+            second = len(xml)+len(opening('Other',4))
+            xml += opening('Other',4)+body+close+opening('Empty',5)+close+b'</mediawiki>'
+            member.write_bytes(bz2.compress(xml))
+            dump = base/'selected.xml'
+            dump.write_bytes(xml)
+            raw_sql = gzip.decompress(sql.read_bytes()).replace(b',3,0,0);',b",3,0,7),('Other',0,8,NULL,4,0,7),('Empty',0,9,NULL,5,0,0);")
+            sql.write_bytes(gzip.compress(raw_sql))
+            for path,role in [(sql,'pagetable'),(member,'metacurrentdump')]:
+                jobs[role]['files'][path.name].update(size=path.stat().st_size,sha1=hashlib.sha1(path.read_bytes()).hexdigest())
+            status.write_text(json.dumps(dict(jobs=jobs)))
+            pin = discovery.source_inventory_sha256(discovery.files_from_status(wiki,date,discovery.JOBS,jobs))
+            def rows(a=65535,b=second,flag=1,empty=1):
+                return (f'{a}\t{len(body)}\tA:B C\t\t3\t7\tdate\tuser\twikitext\t0\t1\t{flag}\n'
+                        f'{b}\t{len(body)}\tOther\t\t4\t8\tdate\tuser\twikitext\t0\t1\t1\n'
+                        f'{empty}\t0\tEmpty\t\t5\t9\tdate\tuser\twikitext\t0\t1\t0\n').encode()
+            def check_index(data):
+                index.write_bytes(data)
+                return check.verify(wiki,date,pin,status,sql,index,namespace_registry=registry,
+                                    registry_sha256=audit.file_sha256(registry),source_xml=[member],verify_original_offsets=True)
+            proof = check_index(rows())['source_xml_text_slices']
+            self.assertEqual(proof,dict(nonempty=2,zero_length=1,needs_decode=2,xml_bytes=len(xml)))
+            for bad,error in [(rows(second,65535),'coordinates or decode'),(rows(flag=0),'coordinates or decode'),
+                              (rows().replace(f'\t{len(body)}\tOther'.encode(),b'\t1\tOther'),'coordinates or decode'),
+                              (rows(empty=len(xml)+1),'outside'),(audit.page_index_audit.ZSTD_HEADER+b'\n','Stream-relative')]:
+                with self.subTest(error=error), self.assertRaisesRegex(ValueError,error):
+                    check_index(bad)
+            part = member.with_name(member.name.replace('.xml.bz2','1.xml-p1p9.bz2'))
+            spec = archive.pop(member.name)
+            archive[part.name] = dict(spec,url=f'/{wiki}/{date}/{part.name}')
+            status.write_text(json.dumps(dict(jobs=jobs)))
+            part_pin = discovery.source_inventory_sha256(discovery.files_from_status(wiki,date,discovery.JOBS,jobs))
+            index.write_bytes(rows())
+            with self.assertRaisesRegex(ValueError,'one entire original'):
+                check.verify(wiki,date,part_pin,status,sql,index,namespace_registry=registry,
+                             registry_sha256=audit.file_sha256(registry),source_xml=[part],verify_original_offsets=True)
+            del archive[part.name]
+            archive[member.name] = spec
+            status.write_text(json.dumps(dict(jobs=jobs)))
+            for name,staged in [('altered',xml.replace(b'&#65;',b'&#66;',1)),('padded',xml+b' '),('correct',xml)]:
+                dump.write_bytes(staged)
+                args=argparse.Namespace(builder='writer',verifier='verifier',dump=dump,expander_root=base,output=base/('out-'+name),
+                    report=base/('report-'+name),workers=1,source_page_sql=sql,dumpstatus=status,source_inventory_sha256=pin,
+                    source_xml=[member],verify_original_offsets=True)
+                with mock.patch.object(corpus.subprocess,'run',side_effect=WriterBoundary) as writer:
+                    if name=='correct':
+                        with self.assertRaises(WriterBoundary): corpus.validate(args)
+                        writer.assert_called_once()
+                        self.assertEqual(json.loads((args.report/'status.json').read_bytes())['source_xml_text_slices'],
+                                         dict(proof,matched_writer_dump_bytes=len(xml)))
+                    else:
+                        with self.assertRaisesRegex(ValueError,'Writer dump differs'): corpus.validate(args)
+                        writer.assert_not_called()
+
     def test_whole_xml_source_before_compilation_and_shared_reader_senses(self):
         import argparse
         import download_wiktionaries as discovery

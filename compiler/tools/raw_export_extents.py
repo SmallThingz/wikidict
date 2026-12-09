@@ -82,6 +82,35 @@ def require_text_digest(claim, actual, label, page_id):
         raise ValueError(f'Stored {label} SHA-1 differs in raw XML at page ID {page_id}')
 
 
+class OriginalTextSlices:
+    """Compare absolute Writer slices with an original XML stream, not staged frames.
+
+    Both sides already enforce unique page and revision IDs. Keep a fingerprint
+    per occupied 1024-ID band, not another per-page table or an unpacked dump.
+    """
+    def __init__(self):
+        self.bands = {}
+        self.max_end = self.nonempty = self.escaped = self.empty = 0
+
+    def observe(self, page, revision, start, length, decode):
+        self.max_end = max(self.max_end, start + length)
+        # Empty slices can use any in-bounds sentinel. There is no first byte.
+        row = _ROW.pack(page, revision, start if length else 0, length) + bytes((decode,))
+        band = page >> 10
+        self.bands[band] = self.bands.get(band, 0) ^ int.from_bytes(hashlib.sha256(row).digest(), 'big')
+        self.nonempty += bool(length)
+        self.empty += not length
+        self.escaped += decode
+
+    def compare(self, index, xml_size):
+        if index.max_end > xml_size:
+            raise ValueError('Producer extent is outside the original XML')
+        if self.bands != index.bands:
+            band = next(k for k in self.bands.keys() | index.bands.keys() if self.bands.get(k) != index.bands.get(k))
+            raise ValueError(f'Original XML text coordinates or decode flags differ in page IDs {band<<10}–{(band<<10)+1023}')
+        return dict(nonempty=self.nonempty, zero_length=self.empty, needs_decode=self.escaped, xml_bytes=xml_size)
+
+
 class ExtentOwners:
     """Order-independent fingerprint; no second page table or copy of the dump."""
     def __init__(self):

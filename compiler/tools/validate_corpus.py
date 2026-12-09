@@ -25,6 +25,7 @@ from build_wiktionaries import (DUMP_STAGING_VERSION, dump_input_fingerprint, st
 from edition_publication import (FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, check_language_member_names,
                                 fallback_record_counts, read_language_catalog, read_language_registry, registry_content_language, require_dated_member, verify_reviewed_namespaces)
 from page_index_audit import PageIdMembership, check_stream_table, selected_index_census, verify_source_page_sql
+from raw_export_extents import OriginalTextSlices
 from reviewed_nonlexical import require_no_review_file, require_unreviewed_coverage
 
 
@@ -494,7 +495,8 @@ def validate(args):
     if any(arg is not None for arg in (sql, dumpstatus, pin)) and not all((sql, dumpstatus, pin)):
         raise ValueError('Dated SQL verification requires --source-page-sql, --dumpstatus and --source-inventory-sha256 together')
     xml = getattr(args, 'source_xml', ())
-    verify_xml_pages = getattr(args, 'verify_xml_pages', False)
+    original_slices = OriginalTextSlices() if getattr(args, 'verify_original_offsets', False) else None
+    verify_xml_pages = original_slices is not None or getattr(args, 'verify_xml_pages', False)
     if verify_xml_pages and not xml:
         raise ValueError('Whole XML page verification requires all original --source-xml inputs')
     if xml and sql is None:
@@ -605,12 +607,13 @@ def validate(args):
                                                raw_dump=raw_dump, whole_raw_export=whole_raw,
                                                expected_database=authority.wiki if whole_raw and authority else None, templates=templates, modules=modules,
                                                module_redirects=redirects, zstd_table=stream_table if strict_frames else None,
-                                               stage_offsets=offset_binding is not None, page_ids=sql_ids)
+                                               stage_offsets=offset_binding is not None, page_ids=sql_ids, original_slices=original_slices)
             if sql_ids is not None:
                 proof = verify_source_page_sql(sql, authority.wiki, authority.date, source_files, sql_ids)
                 status['selected_page_sql'] = dict(proof, source_inventory_sha256=pin)
                 if verify_xml_pages:
-                    status.update(verify_source_xml(xml, source_files, authority, sql_ids))
+                    status.update(verify_source_xml(xml, source_files, authority, sql_ids, original_slices=original_slices,
+                                                    writer_dump=args.dump if original_slices is not None else None))
                 del sql_ids  # Never keep the join in memory across the Writer.
             if 'module_source' in census:
                 status['selected_module_manifest'] = dict(**census['module_source'], sha256=manifest_sha, **file_counts)
@@ -725,6 +728,8 @@ if __name__ == "__main__":
     parser.add_argument("--source-xml", type=Path, action="append",
                         help="Repeat for all original XML members to authenticate their namespace declarations against Writer routing before encoding",
                         default=[])
+    parser.add_argument("--verify-original-offsets", action="store_true",
+                        help="Also bind raw index coordinates and decode flags to a single original XML member before the Writer")
     parser.add_argument("--verify-xml-pages", action="store_true",
                         help="Compare every original XML page and current revision with the producer index before encoding")
     parser.add_argument("--whole-raw-export", action="store_true",

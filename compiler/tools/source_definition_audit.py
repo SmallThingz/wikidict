@@ -505,7 +505,7 @@ class _ReviewedExclusions:
             raise ValueError(f'Reviewed exclusion absent from selected XML: {missing["page_id"]}:{missing["title"]!r}')
 
 
-def source_page_events(stream):
+def source_page_events(stream, text_slices=None):
     """Build the source tree in one pass, preserving the Writer's main-slot bytes.
     Ordinary XML metadata keeps XML newline normalization. Only complete
     0.11 direct revision text uses the raw spelling of literal CR and CRLF.
@@ -525,11 +525,26 @@ def source_page_events(stream):
             chars = writer_newline(parser, chunk, parser.CurrentByteIndex - feed_start)
         tree.data(chars)
 
+    # When requested, capture only direct text events from the current parser
+    # feed. GetInputContext handles a reference or UTF-8 sequence split across
+    # feeds; positions refer to original bytes, not decoded character offsets.
+    first_byte, escaped = None, False
+
+    def capture_data(chars):
+        nonlocal first_byte, escaped
+        at = parser.CurrentByteIndex
+        if first_byte is None:
+            first_byte = at
+        if not escaped:
+            pos = at - feed_start
+            escaped = (chunk[pos] if pos >= 0 else parser.GetInputContext()[0]) == 38
+        main_data(chars)
+
     def refuse_markup(*_):
         raise ValueError('Unexpected markup in raw XML main text')
 
     def start(name, attrs):
-        nonlocal complete
+        nonlocal complete, first_byte, escaped
         tag = qname(name)
         stack.append(tag)
         element = tree.start(tag, {qname(k): v for k,v in attrs.items()} if attrs else attrs)
@@ -538,7 +553,8 @@ def source_page_events(stream):
         if len(stack) <= 2:
             events.append(('start',element))
         if complete and stack == slot:
-            parser.CharacterDataHandler = main_data
+            first_byte, escaped = None, False
+            parser.CharacterDataHandler = main_data if text_slices is None else capture_data
             parser.CommentHandler = parser.ProcessingInstructionHandler = parser.StartCdataSectionHandler = refuse_markup
         elif complete and len(stack) == 5 and stack[:4] == slot:
             raise ValueError('Unexpected nested element in raw XML main text')
@@ -549,6 +565,8 @@ def source_page_events(stream):
             parser.CommentHandler = parser.ProcessingInstructionHandler = parser.StartCdataSectionHandler = None
         tag = stack.pop()
         element = tree.end(tag)
+        if text_slices is not None and complete and tag == slot[-1] and stack == slot[:-1]:
+            text_slices[element] = (first_byte or 0, parser.CurrentByteIndex-first_byte if first_byte is not None else 0, escaped)
         if len(stack) <= 1 or tag.rpartition('}')[2] == 'page':
             events.append(('end',element))
 
@@ -665,8 +683,9 @@ class SourcePageAudit:
         self.matched_revision_sha1_rows = 0
         self.xml_other_model_source_rows = 0 if producer_page_ids is not None else None
 
-    def read_member(self, xml, edition, bounds=None, id_masks=None, revision_bands=None, *, visit=None):
-        events = source_page_events(xml)
+    def read_member(self, xml, edition, bounds=None, id_masks=None, revision_bands=None, *, visit=None, original_slices=None):
+        slices = {} if original_slices is not None else None
+        events = source_page_events(xml, slices)
         _, root = next(events)
         if root.tag.rpartition('}')[2] != 'mediawiki':
             raise ValueError('Expected a MediaWiki export root')
@@ -827,6 +846,13 @@ class SourcePageAudit:
                         slot = 1 if withheld else 0
                     elif content_model is not None and content_model != b'wikitext':
                         other_slot = True
+            if original_slices is not None:
+                if len(texts) > 1:
+                    raise ValueError(f'Ambiguous original main text at page ID {page_id}')
+                start, length, decode = slices.pop(text) if text is not None else (0, 0, False)
+                if length and not stored:
+                    raise ValueError(f'Unavailable original main text carries bytes at page ID {page_id}')
+                original_slices.observe(page_id, revision_id, start, length, decode)
             if self._producer_page_ids is not None:
                 title = fields.get('title')
                 if title is None or not title.text:

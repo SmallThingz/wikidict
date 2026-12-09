@@ -6,6 +6,7 @@ publication. A passing source comparison is not a compiled-edition result.
 """
 import argparse
 import bz2
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -19,7 +20,7 @@ from audit_checkpoint import file_binding
 from download_wiktionaries import JOBS, files_from_status, read_saved_status, source_inventory_sha256
 from edition_publication import selected_page_ranges
 from source_definition_audit import SourcePageAudit, CompressedDigestReader, check_site_namespaces
-from raw_export_extents import EXPORT
+from raw_export_extents import EXPORT, OriginalTextSlices
 from page_index_audit import PageIdMembership, selected_index_census, verify_source_page_sql
 
 
@@ -77,7 +78,19 @@ def read_site_namespaces(stream, registry):
     raise ValueError('XML siteinfo exceeds the header size limit')
 
 
-def verify_source_xml(paths, source_files, registry, page_ids=None):
+class MatchedWriterStream:
+    """The raw dump given to the Writer must be the same bytes being audited."""
+    def __init__(self, xml, staged):
+        self.xml, self.staged = xml, staged
+
+    def read(self, size):
+        data = self.xml.read(size)
+        if self.staged.read(size) != data:
+            raise ValueError('Selected Writer dump differs from original XML bytes')
+        return data
+
+
+def verify_source_xml(paths, source_files, registry, page_ids=None, *, original_slices=None, writer_dump=None):
     # Discovery has already validated every member name and role: only
     # metacurrentdump may end in .bz2. Do not infer completeness from a glob.
     selected = {name:(size, sha1) for _, _, name, size, sha1 in source_files if name.endswith('.bz2')}
@@ -86,6 +99,12 @@ def verify_source_xml(paths, source_files, registry, page_ids=None):
     if page_ids is not None and (not page_ids.retain_xml or page_ids.index_sha256 is None or
             page_ids.registry is None or page_ids.registry.sha256 != registry.sha256):
         raise ValueError('Whole XML comparison requires the selected registry and sealed producer identities')
+    if original_slices is not None and (page_ids is None or len(paths) != 1 or
+            not paths[0].name.endswith('-pages-meta-current.xml.bz2')):
+        raise ValueError('Absolute source coordinates require one entire original XML member')
+    if writer_dump is not None and original_slices is None:
+        raise ValueError('A raw Writer dump comparison requires absolute original coordinates')
+    measured = OriginalTextSlices() if original_slices is not None else None
     pages = SourcePageAudit(page_ids) if page_ids is not None else None
     ranges = selected_page_ranges(selected)
     for path in paths:
@@ -106,8 +125,13 @@ def verify_source_xml(paths, source_files, registry, page_ids=None):
                     # The complete scan reads every compressed byte anyway.
                     # Only return evidence after checking all digests and membership.
                     reader = CompressedDigestReader(stream)
-                    with bz2.BZ2File(reader) as xml:
-                        pages.read_member(xml, registry.wiki, ranges.get(path.name))
+                    with bz2.BZ2File(reader) as xml, (writer_dump.open('rb') if writer_dump is not None else nullcontext()) as staged:
+                        source = MatchedWriterStream(xml, staged) if staged is not None else xml
+                        pages.read_member(source, registry.wiki, ranges.get(path.name), original_slices=measured)
+                        if measured is not None:
+                            coordinates = measured.compare(original_slices, xml.tell())
+                            if staged is not None:
+                                coordinates['matched_writer_dump_bytes'] = xml.tell()
                     if reader.digest.hexdigest() != digest:
                         raise ValueError('XML member digest differs')
             except (OSError, EOFError, ET.ParseError, ValueError) as error:
@@ -116,6 +140,8 @@ def verify_source_xml(paths, source_files, registry, page_ids=None):
                 raise ValueError(f'XML member changed during comparison: {path.name}')
     result = dict(source_xml_namespace_headers=dict(registry_sha256=registry.sha256,
         namespaces_per_member=len(registry.routes), member_sha1={name:digest for name, (_, digest) in selected.items()}))
+    if measured is not None:
+        result['source_xml_text_slices'] = coordinates
     if pages is not None:
         result['source_xml_pages'] = dict(page_index_sha256=page_ids.finish(), namespace_rows=pages.namespace_rows,
             redirect_rows=pages.redirect_rows, matched_revision_ids=page_ids.matched_revisions,
@@ -127,7 +153,7 @@ def verify_source_xml(paths, source_files, registry, page_ids=None):
 
 
 def verify(edition, date, inventory_sha256, dumpstatus, page_sql, index, index_sha256=None,
-           *, namespace_registry=None, registry_sha256=None, source_xml=(), verify_xml_pages=False):
+           *, namespace_registry=None, registry_sha256=None, source_xml=(), verify_xml_pages=False, verify_original_offsets=False):
     if index_sha256 is not None and not re.fullmatch(r'[a-f0-9]{64}', index_sha256):
         raise ValueError('Expected a lowercase SHA-256 pin')
     rows = selected_source_files(edition, date, inventory_sha256, dumpstatus)
@@ -140,16 +166,18 @@ def verify(edition, date, inventory_sha256, dumpstatus, page_sql, index, index_s
         registry = read_pinned_namespace_routes(namespace_registry, registry_sha256, edition, date)
     if source_xml and registry is None:
         raise ValueError('XML header verification requires the pinned namespace registry')
+    original_slices = OriginalTextSlices() if verify_original_offsets else None
+    verify_xml_pages = verify_xml_pages or verify_original_offsets
     if verify_xml_pages and not source_xml:
         raise ValueError('Whole XML page verification requires all original --source-xml inputs')
     xml = verify_source_xml(source_xml, rows, registry) if source_xml and not verify_xml_pages else {}
     membership = PageIdMembership(retain_xml=verify_xml_pages, track_sql_titles=True, namespace_registry=registry)
-    census = selected_index_census(index, page_ids=membership)
+    census = selected_index_census(index, page_ids=membership, original_slices=original_slices)
     if index_sha256 is not None and census['page_index_sha256'] != index_sha256:
         raise ValueError('Producer index differs from selected digest')
     proof = verify_source_page_sql(page_sql, edition, date, rows, membership)
     if verify_xml_pages:
-        xml = verify_source_xml(source_xml, rows, registry, membership)
+        xml = verify_source_xml(source_xml, rows, registry, membership, original_slices=original_slices)
     if file_binding(index) != before:
         raise ValueError('Producer index changed during source comparison')
     result = dict(scope='source-index-vs-page-sql', edition=edition, date=date,
@@ -172,12 +200,14 @@ def main(argv=None):
     parser.add_argument('--source-xml', action='append', type=Path, default=[], help='Repeat for every selected original .xml*.bz2 to compare dated siteinfo namespace IDs, names and case with the pinned registry')
     parser.add_argument('--verify-xml-pages', action='store_true',
                         help='Also stream every original XML page against the selected index; no unpacked copy or compiled output')
+    parser.add_argument('--verify-original-offsets', action='store_true',
+                        help='Implies --verify-xml-pages. Compare absolute raw index offsets, lengths and decode flags with one original XML stream')
     args = parser.parse_args(argv)
     try:
         result = verify(args.edition, args.date, args.source_inventory_sha256, args.dumpstatus,
                         args.source_page_sql, args.producer_page_index, args.page_index_sha256,
                         namespace_registry=args.namespace_registry, registry_sha256=args.namespace_registry_sha256,
-                        source_xml=args.source_xml, verify_xml_pages=args.verify_xml_pages)
+                        source_xml=args.source_xml, verify_xml_pages=args.verify_xml_pages, verify_original_offsets=args.verify_original_offsets)
     except (ValueError, OSError, EOFError, zlib.error, KeyError, TypeError) as error:
         parser.exit(1, f'Source comparison failed: {error}\n')
     print(json.dumps(result, sort_keys=True))
