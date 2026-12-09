@@ -86,6 +86,28 @@ test('Web intake binds sealed routing inputs even when all selected file hashes 
   for(const name of [imap,amap]) await assert.rejects(verify(sr,sr,sr,name),/metadata differs/);
 });
 
+test('Web binds the saved compiler source rows independently of the complete manifest rows',async t=>{
+  const {edition,date,inputs,pin}=await manxSelection(new URL('../../compiler/tools/testdata/',import.meta.url));
+  const root=await mkdtemp(path.join(tmpdir(),'source-envelope-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const name='.build-inputs.json';
+  const identity={source:sha('source'),zig_sha256:sha('compiler')};
+  async function verify(saved,changes={}){
+    const record=JSON.stringify({...identity,files:saved,...changes});
+    await writeFile(path.join(root,name),record);
+    const raw=JSON.stringify({edition,date,status:'empty',blobs:0,build_inputs:{...identity,files:inputs},
+      publication_files:{[name]:{size:Buffer.byteLength(record),sha256:sha(record)}}});
+    await writeFile(path.join(root,'complete.json'),raw);
+    return verifyPublicationMetadata(root,edition,'empty',sha(raw),pin);
+  }
+  const prop=inputs.find(r=>r[2].endsWith('-page_props.sql.gz'));
+  assert.ok(prop);
+  for(const saved of [inputs.filter(r=>r!==prop),inputs.map(r=>r===prop?[...r.slice(0,4),'f'.repeat(40)]:r)])
+    await assert.rejects(verify(saved),/source inventory/);
+  for(const field of Object.keys(identity)) await assert.rejects(verify(inputs,{[field]:sha('other')}),/compiler identity/);
+  assert.deepEqual(await verify(inputs.toReversed()),[name]);
+});
+
 test('Web source intake rejects overlapping and reversed declared XML page ranges', async t => {
   const file = new URL('../../compiler/tools/testdata/category-tree-siteinfo-element/capture.complete.json', import.meta.url);
   const {source_xml:s} = JSON.parse(await readFile(file));

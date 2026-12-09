@@ -39,8 +39,7 @@ function alternateRepresentation(name) {
   return null;
 }
 
-function verifySourceInventory(manifest, expected) {
-  const rows = manifest.build_inputs?.files;
+function verifySourceFiles(manifest, rows, expected) {
   assert.ok(Array.isArray(rows) && rows.length, 'Publication has no source inventory');
   const names = new Set();
   for (const row of rows) {
@@ -57,6 +56,12 @@ function verifySourceInventory(manifest, expected) {
   // The edition and date are constant. Unique ASCII filenames order these rows.
   const ordered = [...rows].sort((a, b) => a[2] < b[2] ? -1 : a[2] > b[2] ? 1 : 0);
   assert.equal(digest(JSON.stringify(ordered)), expected, 'Publication source inventory differs from discovery');
+  return names;
+}
+
+function verifySourceInventory(manifest, expected) {
+  const rows = manifest.build_inputs?.files;
+  const names = verifySourceFiles(manifest, rows, expected);
   // This checks the declared partition, not the contents of the source XML.
   const ranges = [], prefix = manifest.edition+'-'+manifest.date+'-';
   let hasPages = false;
@@ -349,6 +354,18 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
   if (status === 'empty') checkEmptyCatalog(names, files);
   const declared = ['languages.tsv', 'page-coverage.json', 'namespace-coverage.json'].filter(name => Object.hasOwn(files, name));
   const evidence = {verifiedMetadata:[...declared, ...await checkRoutingSidecars(root,manifest,files)]};
+  const envelope = '.build-inputs.json';
+  if (sourceHash !== undefined && Object.hasOwn(files,envelope)) {
+    const saved = await verifyPublishedFile(path.join(root,envelope),files[envelope],'Publication metadata differs',64*1024*1024);
+    const identity = publicationJson(saved,envelope);
+    verifySourceFiles(manifest,identity?.files,sourceHash);
+    for (const key of ['source','zig_sha256']) {
+      if (Object.hasOwn(identity,key) || Object.hasOwn(manifest.build_inputs,key))
+        assert.ok(validDigest(identity[key]) && identity[key] === manifest.build_inputs[key],
+          'Saved compiler identity differs from publication: '+key);
+    }
+    evidence.verifiedMetadata.push(envelope);
+  }
   if (includePageCounts && claimsPageCount) {
     evidence.pageCounts = {inputPages:manifest.input_pages};
     if (sourceHash !== undefined) {
