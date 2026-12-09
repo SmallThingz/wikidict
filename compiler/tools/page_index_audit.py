@@ -655,9 +655,10 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
     # namespace per page. Allocate one integer per occupied 1024-ID band.
     seen_bands = {} if page_ids is None else None
     # Two distinct pages can agree with the XML on the same revision ID.
-    # Count distinct positive current revisions in a sealed input without
+    # Raw and compressed preflight both reject a second positive owner. An
+    # unpaired historical seal may report only the observed count, without
     # retaining rows or allocating up to the highest revision ID.
-    revision_bands = {} if coverage is not None or page_ids is not None else None
+    revision_bands = {}
     # reviewed_nonlexical.Review.rowIndex checks a collision on either the
     # page ID or the literal title. Keep the title keys after a match so a
     # second, differently numbered row cannot reuse an already consumed name.
@@ -688,11 +689,6 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                 if stream_declaration(raw, offset_in_index):
                     streamed = True
                     compressed_ranges = zstd_ranges if zstd_ranges is not None else CompressedTextRanges()
-                    # Compressed coordinates have no raw XML join at preflight.
-                    # A complete stream table cannot disambiguate two pages
-                    # claiming the same positive current revision.
-                    if coverage is None:
-                        revision_bands = {}
                     if extent_owners is not None or original_slices is not None:
                         raise ValueError('Stream-relative page index cannot attest to complete raw XML coordinates')
                 continue
@@ -745,7 +741,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
                              timestamp=fields[6], contributor=fields[7], has_source=fields[10] == b'1', revision_size=int(fields[13]) if len(fields) == 14 else None)
             else:
                 mark_page_id(seen_bands, page_id >> 10, page_id)
-            if revision_bands is not None and revision:
+            if revision:
                 observe_current_revision(revision_bands, revision, source='producer', require_unique=coverage is None or page_ids is not None)
             if remaining and fields[10] == b'1':
                 remaining -= consume_fallback_title(fallback_titles, ns, fields[2])
@@ -775,8 +771,7 @@ def _scan_producer_index(path, coverage, page_ids, fallback_titles, dump_size=No
     if page_ids is not None:
         page_ids.seal(digest.hexdigest())
     return dict(page_index_sha256=digest.hexdigest(), input_pages=ordinal,
-                **({'distinct_revision_id_rows':sum(bits.bit_count() for bits in revision_bands.values())}
-                   if revision_bands is not None else {}),
+                distinct_revision_id_rows=sum(bits.bit_count() for bits in revision_bands.values()),
                 **({'module_source':dict(matched_rows=module_count, declared_digests=module_proofs,
                                         raw_dump_digests_checked=module_raw_rows)} if modules is not None else {}),
                 **({'module_redirects':module_redirects.finish()} if module_redirects is not None else {}),
