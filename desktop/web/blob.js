@@ -974,6 +974,11 @@ export function decode(bytes, metadata) {
 }
 
 // DAL1 indexes aliases by their source kind and namespace-local key.
+export function aliasIndexSourceKind(key) {
+  const tag=typeof key==='string' ? key.charCodeAt(0)-48 : 0;
+  require(tag>=1 && tag<=7 && key[1]==='\t' && key.length>2,'Invalid compiled alias index key');
+  return kinds[tag-1];
+}
 export function aliasTargetIndexKey(alias) {
   return (kinds.indexOf(alias.target_kind) + 1) + '\t' + alias.target_key;
 }

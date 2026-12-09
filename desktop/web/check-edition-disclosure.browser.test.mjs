@@ -5777,3 +5777,28 @@ test('recovered legacy Cherokee labels belong to the overlay word rather than it
   assert.ok(!Object.hasOwn(await readEntry(members,legacy,load),'selection_hit'));
   assert.ok(!Object.hasOwn(await readEntry(members,hit,load,{restoreSelection:true}),'selection_hit'));
 });
+
+test('a Cherokee alias without the cached kind still appears in English and reopens the exact Saved word',async t=>{
+  const members=await retainedCherokeeMembers();
+  const expected=exact(collections(members),{context:'english',title:'Abandon'});
+  const aliases=members.find(m=>m.id==='aliases');
+  // Only the optional index hint is removed. Keep the original DAL1 key,
+  // offset, member, and payload exactly as the saved selection identifies them.
+  aliases.rows=aliases.rows.map(({source_kind,...row})=>Object.freeze(row));
+  const views=collections(members);
+  assert.deepEqual(exact(views,{context:'english',title:'Abandon'}),expected);
+  assert.deepEqual(search(views,'Abandon',1),[expected]);
+  const reads=[], listed=members.map(m=>({id:m.id,count:m.rows.length,...m.metadata}));
+  const page=await savedSelectionPage(t,members,[expected],listed,reads);
+  await page.setViewportSize({width:360,height:700});
+  await page.getByRole('button',{name:'Saved',exact:true}).click();
+  await page.getByRole('button',{name:'Open Abandon',exact:true}).press('Enter');
+  const article=page.getByRole('article',{name:'Dictionary entry'});
+  await article.getByRole('heading',{name:'abandon',exact:true}).waitFor({state:'visible',timeout:5000});
+  assert.equal(await article.locator('.entry-redirect').innerText(),'Redirected from Abandon to abandon');
+  assert.ok(await article.evaluate(a=>document.activeElement===a));
+  assert.deepEqual(reads,[['aliases','1\tAbandon'],['english','abandon']]);
+  assert.equal(await article.getByRole('button',{name:'Bookmark',exact:true}).getAttribute('aria-pressed'),'true');
+  const history=await page.evaluate(()=>window.saves.at(-1).history[0]);
+  assert.deepEqual([history.kind,history.title,history.context,history.raw_key],['language','Abandon','english','1\tAbandon']);
+});

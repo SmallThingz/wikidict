@@ -141,3 +141,19 @@ test('saved alias selections reject a foreign generation or indexed kind before 
   const legacy={...aliases,rows:aliases.rows.map(({source_kind,...rest})=>rest)};
   assert.equal((await read([english,legacy],hit)).title,'abandon');
 });
+
+test('only the verified neutral DAL1 key restores an obsolete alias label; a stale cached title cannot follow', async()=>{
+  const members=await dictionaries(),aliases=members.find(m=>m.id==='aliases'),english=members.find(m=>m.id==='english');
+  const cached={...aliases,rows:aliases.rows.map(({source_kind,...row})=>row)};
+  const base=exact(collections([cached]),{title:'Abandon'}), reads=[];
+  const load=(owner,row)=>{reads.push([owner.id,row.raw_key??row.title]);return owner.source.read(row.offset,row.length);};
+  const obsolete={...base,kind:'alias'};
+  for(const [list,hit] of [[[aliases],obsolete],[[english,cached],{...obsolete,context:'english',language:english.metadata.language}]]){
+    await assert.rejects(readEntry(list,hit,load,{restoreSelection:true}),/Selected word differs/);
+    assert.deepEqual(reads,[]);
+  }
+  const stale={...cached,rows:cached.rows.map(r=>r.raw_key===base.raw_key?{...r,source_title:'Other source'}:r)};
+  const hit=exact(collections([stale,english]),{context:'english',title:'Abandon'});
+  await assert.rejects(readEntry([stale,english],hit,load,{restoreSelection:true}),/alias differs from its dictionary index/);
+  assert.deepEqual(reads,[['aliases','1\tAbandon']]);
+});
