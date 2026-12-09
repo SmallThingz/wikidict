@@ -1,5 +1,5 @@
 import {readingLinkParts,sourceSpecialPageURL,isSourceSpecialPageTitle,safeURL} from './validate.js';
-import {renderEntry,revealFragment,revealReadingAncestors,validateInlineDestinationLayout} from './renderer.js';
+import {renderEntry,revealFragment,revealReadingAncestors,readingDisclosureState,restoreReadingDisclosures,validateInlineDestinationLayout} from './renderer.js';
 import {entryClue as clue,hitKey as key,sameListedWord,refreshSavedClue} from './preview.js';
 import {mediaView,trimMedia,clearMedia,loadInlineImage,inlineImageActionURL} from './media.js';
 const $=id=>document.getElementById(id),panel=$('panel'),entryView=$('entry');
@@ -44,6 +44,9 @@ function exposedReadingLink(link){
 function readingPosition(){
  if(typeof __WIKIDICT_NATIVE_MODE__!=='undefined'&&__WIKIDICT_NATIVE_MODE__)
   return {hit:{...currentHit},nativeRow:__WIKIDICT_NATIVE_ARTICLE__.snapshot(),scroll:[window.scrollX,window.scrollY]};
+ else return stockReadingPosition();
+}
+function stockReadingPosition(){
  const links=[...entryView.querySelectorAll('a')],index=links.indexOf(document.activeElement);
  const link=index<0?null:links[index],ports=[];
  // A page may be scrolled inside an inflection table, independently of the
@@ -53,7 +56,7 @@ function readingPosition(){
   if(width!==undefined||el.scrollLeft||el.scrollTop)
    ports.push({depth,tag:el.localName,cls:el.getAttribute('class'),x:el.scrollLeft,y:el.scrollTop,width});
  }
- return {hit:{...currentHit},details:[...entryView.querySelectorAll('details')].map(el=>el.open),
+ return {hit:{...currentHit},disclosures:readingDisclosureState(entryView),details:[...entryView.querySelectorAll('details')].map(el=>el.open),
   scroll:[window.scrollX,window.scrollY],link:link&&{index,href:link.getAttribute('href'),ports,
    viewport:exposedReadingLink(link)?[window.innerWidth,window.innerHeight]:null}};
 }
@@ -61,6 +64,7 @@ function restoreReadingPosition(previous){
  const version=renderVersion;
  const details=[...entryView.querySelectorAll('details')];
  if(details.length===previous.details.length)details.forEach((el,i)=>{el.open=previous.details[i];});
+ restoreReadingDisclosures(entryView,previous.disclosures);
  const link=previous.link&&entryView.querySelectorAll('a')[previous.link.index];
  if(link&&link.getAttribute('href')===previous.link.href){
   revealReadingAncestors(entryView,link);

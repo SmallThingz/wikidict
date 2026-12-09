@@ -164,5 +164,5 @@ export function installContainerDisclosure(host,content,owner){
   // Element-reference ARIA avoids assigning an authored fragment destination.
   button.ariaControlsElements=[content];
   host.prepend(style,labelStyle,button);show(collapsed);
-  return {button,content,reveal};
+  return {button,content,reveal,setCollapsed:show};
 }
