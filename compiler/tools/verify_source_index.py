@@ -16,15 +16,22 @@ from download_wiktionaries import JOBS, files_from_status, read_saved_status, so
 from page_index_audit import PageIdMembership, selected_index_census, verify_source_page_sql
 
 
-def verify(edition, date, inventory_sha256, dumpstatus, page_sql, index, index_sha256=None):
-    if not re.fullmatch(r'[a-f0-9]{64}', inventory_sha256) or (
-            index_sha256 is not None and not re.fullmatch(r'[a-f0-9]{64}', index_sha256)):
+def selected_source_files(edition, date, inventory_sha256, dumpstatus):
+    if not re.fullmatch(r'[a-f0-9]{64}', inventory_sha256):
         raise ValueError('Expected a lowercase SHA-256 pin')
     jobs = json.loads(read_saved_status(dumpstatus))['jobs']
+    if not isinstance(jobs, dict):
+        raise ValueError('Invalid saved dump status jobs')
     files = files_from_status(edition, date, JOBS, jobs)
     if not files or source_inventory_sha256(files) != inventory_sha256:
         raise ValueError('Dated dump status differs from selected source inventory')
-    rows = [(f['wiki'], f['date'], f['name'], f['size'], f['sha1']) for f in files]
+    return [(f['wiki'], f['date'], f['name'], f['size'], f['sha1']) for f in files]
+
+
+def verify(edition, date, inventory_sha256, dumpstatus, page_sql, index, index_sha256=None):
+    if index_sha256 is not None and not re.fullmatch(r'[a-f0-9]{64}', index_sha256):
+        raise ValueError('Expected a lowercase SHA-256 pin')
+    rows = selected_source_files(edition, date, inventory_sha256, dumpstatus)
     before = file_binding(index)
     membership = PageIdMembership(retain_xml=False, track_sql_titles=True)
     census = selected_index_census(index, page_ids=membership)

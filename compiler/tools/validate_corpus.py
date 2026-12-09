@@ -24,7 +24,7 @@ from build_wiktionaries import (DUMP_STAGING_VERSION, index_identity, open_fallb
                                 read_namespace_routes, shard_blob_paths, validate_namespace_coverage_routes, validate_page_coverage)
 from edition_publication import (FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, check_language_member_names,
                                 fallback_record_counts, read_language_catalog, read_language_registry, registry_content_language, require_dated_member, verify_reviewed_namespaces)
-from page_index_audit import check_stream_table, selected_index_census
+from page_index_audit import PageIdMembership, check_stream_table, selected_index_census, verify_source_page_sql
 from reviewed_nonlexical import require_no_review_file, require_unreviewed_coverage
 
 
@@ -480,6 +480,11 @@ def selected_stream_completion(path, streams, pages):
 
 
 def validate(args):
+    sql = getattr(args, 'source_page_sql', None)
+    dumpstatus = getattr(args, 'dumpstatus', None)
+    pin = getattr(args, 'source_inventory_sha256', None)
+    if any(arg is not None for arg in (sql, dumpstatus, pin)) and not all((sql, dumpstatus, pin)):
+        raise ValueError('Dated SQL verification requires --source-page-sql, --dumpstatus and --source-inventory-sha256 together')
     staging = args.output.with_name("." + args.output.name + ".building")
     if args.output.exists() or staging.exists():
         raise ValueError("Output and staging directories must not exist")
@@ -499,7 +504,7 @@ def validate(args):
         report()
         try:
             index_path = args.expander_root / "page-index.tsv"
-            inputs = (args.dump, index_path)
+            inputs = (args.dump, index_path, sql, dumpstatus) if sql is not None else (args.dump, index_path)
             original = [file_binding(p) for p in inputs]
             # These are route and language inputs opened by the Writer under
             # --expander-root. Preserve absence as well as identity until rename.
@@ -550,7 +555,8 @@ def validate(args):
                 if template_inputs.changed():
                     raise ValueError('Selected template source changed during whole-corpus validation')
                 if [file_binding(p) for p in inputs] != original:
-                    raise ValueError("Dump or page index changed during whole-corpus validation")
+                    raise ValueError("Dump or page index changed during whole-corpus validation" if sql is None else
+                                     "Selected source input changed during whole-corpus validation")
                 if stream_binding is not None and optional_binding(stream_table) != stream_binding:
                     raise ValueError("Selected dump stream table changed during whole-corpus validation")
                 if stream_binding is not None and optional_binding(stream_completion) != completion_binding:
@@ -559,6 +565,13 @@ def validate(args):
                     raise ValueError("Namespace routing input changed during whole-corpus validation")
 
             authority = read_namespace_routes(registry) if registry is not None else None
+            sql_ids = None
+            if sql is not None:
+                from verify_source_index import selected_source_files
+                if authority is None:
+                    raise ValueError('Dated page SQL needs the selected namespace registry to identify the Writer edition')
+                source_files = selected_source_files(authority.wiki, authority.date, pin, dumpstatus)
+                sql_ids = PageIdMembership(retain_xml=False, track_sql_titles=True)
             if authority is not None:
                 # Prepared dumps may use an undated local name. Neither a dated
                 # operand nor its resolved original may contradict the registry.
@@ -569,14 +582,18 @@ def validate(args):
             if language_registry is not None:
                 status['selected_language_input'] = selected_language_input(language_registry, authority.language if authority else None)
             # Gather namespace and redirect populations in the same pass that
-            # counts and hashes the selection, without retaining any page rows.
+            # counts and hashes the selection. Keep compact ID bands only for the optional SQL join.
             whole_raw = getattr(args, 'whole_raw_export', False)
             with args.dump.open('rb') as raw_dump, template_inputs.open() as templates:
                 census = selected_index_census(index_path.resolve(strict=True), dump_size=args.dump.stat().st_size,
                                                raw_dump=raw_dump, whole_raw_export=whole_raw,
                                                expected_database=authority.wiki if whole_raw and authority else None, templates=templates, modules=modules,
                                                module_redirects=redirects, zstd_table=stream_table if strict_frames else None,
-                                               stage_offsets=offset_binding is not None)
+                                               stage_offsets=offset_binding is not None, page_ids=sql_ids)
+            if sql_ids is not None:
+                proof = verify_source_page_sql(sql, authority.wiki, authority.date, source_files, sql_ids)
+                status['selected_page_sql'] = dict(proof, source_inventory_sha256=pin)
+                del sql_ids  # Never keep the join in memory across the Writer.
             if 'module_source' in census:
                 status['selected_module_manifest'] = dict(**census['module_source'], sha256=manifest_sha, **file_counts)
             if 'distinct_revision_id_rows' in census:
@@ -683,6 +700,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("builder", "verifier", "dump", "expander-root", "output", "report"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--source-page-sql", type=Path,
+                        help="Before launching the Writer, reconcile all page SQL rows with its selected index in the same index pass")
+    parser.add_argument("--dumpstatus", type=Path, help="Original dated dump status for --source-page-sql")
+    parser.add_argument("--source-inventory-sha256", help="Original discovery pin for --source-page-sql")
     parser.add_argument("--whole-raw-export", action="store_true",
                         help="Check every raw 0.11 page/revision and main-text range before encoding, including the site database when namespace routes are selected")
     parser.add_argument("--verify-zstd-frames", action="store_true",

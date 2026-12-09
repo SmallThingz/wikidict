@@ -648,6 +648,10 @@ This checks page IDs, numeric namespaces, local titles, latest revisions and
 redirect flags. Model and byte-length counts are limited to explicit SQL models
 and proved single-slot index rows, respectively. An optional
 `--page-index-sha256` pins the index itself. This is not a compile or render pass.
+For a scheduled full validation, supply the same `--source-page-sql`,
+`--dumpstatus` and `--source-inventory-sha256` to `validate_corpus.py`. It uses
+the Writer's namespace registry to select the edition and checks the table in
+its existing index pass, before starting the Writer.
 
 For a new native/Web count comparison, take the selected `complete_sha256` from
 the output index and record the native scan against that digest.
