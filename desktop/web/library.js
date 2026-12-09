@@ -238,18 +238,23 @@ export async function readEntry(dictionaries,hit,load) {
   if(owner!==context && owner.metadata.kind!=='alias')throw Error('Selected result belongs to a different dictionary');
   const row=findRecord(owner.rows,hit.raw_key??hit.title);
   if(!row)throw Error('Word not found');
+  const overlay=owner!==context, edition=group(owner);
+  if(overlay&&(!edition||group(context)!==edition||
+      (row.source_kind!=null&&row.source_kind!==context.metadata.kind)))
+    throw Error('Alias selection belongs to a different dictionary');
   const read=async(d,r)=>{
     const bytes=await load(d,r);
     const value=d.metadata.kind==='alias'?decodeAlias(bytes,rawKey(r)): {entry:decode(bytes,{...d.metadata,title:r.title})};
-    value.entry.source_edition=group(d)?.split('/')[0]||null;
+    value.entry.source_edition=(d===owner?edition:group(d))?.split('/')[0]||null;
     value.entry.source_title=value.alias?value.alias.source_title:['language','supplemental'].includes(d.metadata.kind)?r.title:null;
     return value;
   };
   const source=await read(owner,row);
   source.entry.navigation_context=context.id;
   if(!source.alias)return source.entry;
-  const alias=source.alias,edition=group(owner);
-  if(owner.id!==context.id&&(!edition||group(context)!==edition||context.metadata.kind!==alias.source_kind))throw Error('Alias selection belongs to a different dictionary');
+  const alias=source.alias;
+  // The payload, not the cached index kind, decides the final routing.
+  if(overlay&&context.metadata.kind!==alias.source_kind)throw Error('Alias selection belongs to a different dictionary');
   if(!alias.target_kind)return source.entry;
   const followed=(entry,navigation=context.id)=>({...entry,source_title:entry.kind==='alias'?entry.source_title:alias.target_title,navigation_context:navigation,redirect:{source_title:alias.source_title,target_title:alias.target_title,fragment:alias.fragment,followed:true}});
   const targetKey = aliasTargetIndexKey(alias);
