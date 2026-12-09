@@ -110,6 +110,37 @@ test('Web intake binds sealed routing inputs even when all selected file hashes 
   for(const name of [imap,amap]) await assert.rejects(verify(sr,sr,sr,name),/metadata differs/);
 });
 
+test('a source-bound Manx Web generation rejects a saved compiler envelope with different routing tables',async t=>{
+  const data=new URL('../../compiler/tools/testdata/',import.meta.url);
+  const {edition,date,inputs,pin}=await manxSelection(data);
+  const digest=async(name)=>sha(await readFile(new URL(name,data)));
+  const ns=await digest('gv-current-figure/namespace-registry.tsv'),lang=await digest('gv-bitw/language-registry.tsv');
+  const map=await digest('gv-regional-plurals/interwiki-map.tsv');
+  const routing={interwiki_map_sha256:map,auxiliary_snapshot_sha256:{'namespace-registry':ns,'language-registry':lang}};
+  const root=await mkdtemp(path.join(tmpdir(),'edition-routing-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const name='.build-inputs.json';
+  async function verify(published,stored){
+    const body=JSON.stringify({files:inputs,...stored});
+    await writeFile(path.join(root,name),body);
+    const raw=JSON.stringify({edition,date,status:'empty',blobs:0,build_inputs:{files:inputs,...published},
+      publication_files:{[name]:{size:Buffer.byteLength(body),sha256:sha(body)}}});
+    await writeFile(path.join(root,'complete.json'),raw);
+    return verifyPublicationMetadata(root,edition,'empty',sha(raw),pin);
+  }
+  assert.deepEqual(await verify(routing,{...routing,auxiliary_snapshot_sha256:{'language-registry':lang,'namespace-registry':ns}}),[name]);
+  assert.deepEqual(await verify({interwiki_map_sha256:null},{interwiki_map_sha256:null}),[name]);
+  for(const altered of [
+    {...routing,auxiliary_snapshot_sha256:{'language-registry':lang,'namespace-registry':await digest('ig-current-figure-defaults/namespace-registry.tsv')}},
+    {...routing,interwiki_map_sha256:await digest('../../src/encoder/testdata/el-lekani-hash-border/interwiki-map.tsv')},
+    {...routing,auxiliary_snapshot_sha256:{'namespace-registry':ns}},{}
+  ])await assert.rejects(verify(routing,altered),/routing input/);
+  for(const invalid of [{interwiki_map_sha256:0},{auxiliary_snapshot_sha256:[]},
+                        {auxiliary_snapshot_sha256:{'namespace-registry':'not a digest'}}])
+    await assert.rejects(verify(invalid,invalid),/routing input/);
+  await assert.rejects(verify({},{interwiki_map_sha256:null}),/routing input/);
+});
+
 test('Web binds the saved compiler source rows independently of the complete manifest rows',async t=>{
   const {edition,date,inputs,pin}=await manxSelection(new URL('../../compiler/tools/testdata/',import.meta.url));
   const root=await mkdtemp(path.join(tmpdir(),'source-envelope-'));
