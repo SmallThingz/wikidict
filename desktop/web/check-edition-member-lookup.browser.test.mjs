@@ -175,6 +175,14 @@ test('edition intake binds the native pisany lookup and rejects a retargeted dup
   const mismatch=await run('drift');assert.equal(mismatch.code,1,mismatch.stderr);
   assert.match(mismatch.stderr,/Native lookup ordered link destinations or keyboard actions differ/);
   assert.equal(JSON.parse(await readFile(path.join(tmp,'drift/checkpoint.json'))).state.scrollDigest,null);
+  // Expanding both articles for inspection can conceal a changed initial
+  // disclosure state. Keep every cell, label, body and link target intact.
+  const opened=JSON.parse(native),caption=opened.entries[0].sections[1].blocks[5].table.caption_disclosure;
+  assert.equal(caption.initially_collapsed,true);caption.initially_collapsed=false;
+  const changedOpening=JSON.stringify(opened);await writeFile(receipt,changedOpening);await select(hash(changedOpening));
+  const wrongOpening=await run('opening');assert.equal(wrongOpening.code,1,wrongOpening.stderr);
+  assert.match(wrongOpening.stderr,/Native lookup initial reading state differs/);
+  assert.equal(JSON.parse(await readFile(path.join(tmp,'opening/checkpoint.json'))).state.scrollDigest,null);
   await writeFile(receipt,native);await select(hash(native),[640,1000]);
   const ok=await run('match',['--pause-after-members','1']);assert.equal(ok.code,75,ok.stderr);
   const journal=await readFile(path.join(tmp,'match/scroll-review.jsonl'),'utf8'),check=path.join(tmp,'match/checkpoint.json');
@@ -183,7 +191,7 @@ test('edition intake binds the native pisany lookup and rejects a retargeted dup
   for(const r of seen){
     assert.deepEqual([r.completeHash,r.sourceInventorySha256,r.memberSha256,r.nativeLookupSha256,r.member,r.ordinal,r.offset,r.length],
       [seal,sourceHash,files[member].sha256,hash(native),member,0,25,5591]);
-    const v=r.webComparison;assert.ok(v.links>=4&&v.keyboardLinks>=4);assert.match(v.viewportPngSha256,/^[a-f0-9]{64}$/);
+    const v=r.webComparison;assert.ok(v.opening.disclosures>0);assert.match(v.opening.accessibilitySha256,/^[a-f0-9]{64}$/);assert.ok(v.links>=4&&v.keyboardLinks>=4);assert.match(v.viewportPngSha256,/^[a-f0-9]{64}$/);
     t.diagnostic(r.width+'px: '+v.links+' links, '+v.keyboardLinks+' internal keyboard actions, '+v.linksSha256);
   }
   await writeFile(receipt,altered);const stale=await run('match',['--resume']);
