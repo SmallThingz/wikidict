@@ -669,7 +669,7 @@ def emitted_views(root, catalog, query, rows):
 
 
 ZA_INTERLANGUAGE_PROOF = Path(__file__).with_name('testdata') / 'za-prefix-owner/interlanguage-body-actions.json'
-ZA_INTERLANGUAGE_SHA256 = '504154272997b61a8e636bd9a6d2e973d175ff60bec3e0c2c7fb9415d0f33aa0'
+ZA_INTERLANGUAGE_SHA256 = '770fcd3a20cfee146e4021de271a6f5e2930f0044295f067bdcfada0ba5b6e31'
 
 
 def dated_interlanguage_body_actions(publication):
@@ -731,6 +731,10 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
         require(isinstance(value, dict), 'non-object CLI response')
         return value
 
+    interlanguage_cases = {(case['title'], case['code']): (str(i), case)
+                           for i, case in enumerate(interlanguage_proof['cases'])} if interlanguage_proof is not None else {}
+    if interlanguage_proof is not None:
+        require(len(interlanguage_cases) == len(interlanguage_proof['cases']), 'Duplicate interlanguage body action proof')
     destinations = {} if checkpoint is None else checkpoint.mapping('destinations')
     destination_references = {} if checkpoint is None else checkpoint.mapping('references')
     rows, reviewed = scan_coverage(root) if validated_coverage is None else validated_coverage
@@ -999,18 +1003,19 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
                         observe_record(entry)
                 # A redirect may already have populated destinations. Check
                 # this obligation only on the direct source key, before dedup.
-                if (interlanguage_proof is not None and redirect is None and actual_kind == 'language'
-                        and not entry.get('alias') and actual_title == interlanguage_proof['title']
-                        and entry.get('language_code') == interlanguage_proof['code']):
-                    # Search keys are unique in this view. Store the direct
-                    # witness with the page checkpoint, not the destination set.
-                    summary['interlanguage_body_action_leaks'] = 0
-                    for path, target in interlanguage_body_action_leaks(entry, interlanguage_proof):
-                        summary['interlanguage_body_action_leaks'] += 1
+                if (interlanguage_cases and redirect is None and actual_kind == 'language' and not entry.get('alias')
+                        and (obligation := interlanguage_cases.get((actual_title, entry.get('language_code')))) is not None):
+                    case_id, case = obligation
+                    # Each search key is unique within the view. The proof and
+                    # per-view witness IDs are bound to the same checkpoint.
+                    witnesses = summary.setdefault('interlanguage_body_action_leaks', {})
+                    witnesses[case_id] = 0
+                    for path, target in interlanguage_body_action_leaks(entry, case):
+                        witnesses[case_id] += 1
                         result['issues'].append(dict(kind=actual_kind, language=owner, title=actual_title,
-                            view_kind=view['kind'], view_language=view['language'], query_title=title,
-                            source_title=title, redirect=None, path=path, text=target,
-                            source_page=interlanguage_proof['page'], source_revision=interlanguage_proof['revision'],
+                            language_code=case['code'], view_kind=view['kind'], view_language=view['language'],
+                            query_title=title, source_title=title, redirect=None, path=path, text=target,
+                            source_page=case['page'], source_revision=case['revision'],
                             categories=['source-interlanguage-body-action'], nonwaivable=True))
                 if prior_digest is not None:
                     summary['duplicate_destinations'] += 1
@@ -1190,15 +1195,24 @@ def scan(root, query, export_page=None, *, observe_record=None, inspect_layout=N
     result['direct_definition_runs'] = dict(count=sum(v['direct_definitions'] for v in result['views']),
                                             sha256=view_fingerprint(result['views'], 'definition_runs_sha256'))
     result['scan_complete'] = True
-    if interlanguage_proof is not None:
-        checked = [view['interlanguage_body_action_leaks'] for view in result['views']
-                   if 'interlanguage_body_action_leaks' in view]
+    if interlanguage_cases:
+        checked = failures = 0
+        for case_id, case in interlanguage_cases.values():
+            observations = [hits for view in result['views']
+                            if (hits := view.get('interlanguage_body_action_leaks', {}).get(case_id)) is not None]
+            if observations:
+                checked += 1
+                failures += bool(any(observations) or len(observations) > 1)
+                if len(observations) == 1:
+                    continue
+                category = 'duplicate-source-interlanguage-record'
+            else:
+                category = 'missing-source-interlanguage-record'
+            result['issues'].append(dict(kind='language', title=case['title'], language_code=case['code'],
+                source_page=case['page'], source_revision=case['revision'],
+                categories=[category], nonwaivable=True))
         result['dated_interlanguage_body_actions'] = dict(
-            checked=len(checked), status='missing' if not checked else 'different' if any(checked) else 'matched')
-        if not checked:
-            result['issues'].append(dict(kind='language', title=interlanguage_proof['title'],
-                source_page=interlanguage_proof['page'], source_revision=interlanguage_proof['revision'],
-                categories=['missing-source-interlanguage-record'], nonwaivable=True))
+            checked=checked, status='missing' if checked < len(interlanguage_cases) else 'different' if failures else 'matched')
     # The catalog counts physical language records. Search additionally exposes
     # the shared main redirects in each heading, including unresolved redirects.
     mismatches = []

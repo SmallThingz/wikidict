@@ -4,31 +4,93 @@
   "source_inventory_sha256": "2b3bf6d319e35153067500c4c9cd48ee49aa71fb036f142cadb74ff86d392a24",
   "xml_size": 124384,
   "xml_sha1": "b6d3890d017732aa64121a18884e3abe6da0bf0c",
-  "title": "Audaihleihya",
-  "source_section": "Vahcuengh (za)",
-  "code": "za",
-  "page": 8795,
-  "revision": 12221,
-  "wikitext_sha256": "e60ea4cd87c5bbc12fba2ed5192729470fcb6384fc449526af0a696a3c416c5f",
-  "wikitext": "{{-za-}}\n'''Audaihleihya'''\n\n#...\n \n*{{zh}}: [[澳洲]] ([[Àozhōu]]), [[澳大利亚]] ([[澳大利亞]], [[Aòdàlìyà]]) \n*{{de}}: [[Australien]]  \n*{{fr}}: [[Australie]] \n*{{es}}: [[Australia]]\n*{{th}}: [[ออสเตรเลีย]] (ààwtdraelia)\n*{{en}}: [[Australia]]\n\n[[ko:Audaihleihya]]\n[[lb:Audaihleihya]]\n[[sv:Audaihleihya]]",
   "interwiki_map_sha256": "f6af437fccfd9096825da0d944600b2a1c715065dd817e186fb8447afada2a9d",
-  "interwiki_rows": [
-    "ko\t1\t0\t0\t0\thttps://ko.wiktionary.org/wiki/$1\t1",
-    "lb\t1\t0\t0\t0\thttps://lb.wiktionary.org/wiki/$1\t1",
-    "sv\t1\t0\t0\t0\thttps://sv.wiktionary.org/wiki/$1\t1"
-  ],
-  "actions": [
+  "cases": [
     {
-      "link": "ko:Audaihleihya",
-      "external_link": "https://ko.wiktionary.org/wiki/Audaihleihya"
+      "title": "Audaihleihya",
+      "source_section": "Vahcuengh (za)",
+      "code": "za",
+      "page": 8795,
+      "revision": 12221,
+      "wikitext_sha256": "e60ea4cd87c5bbc12fba2ed5192729470fcb6384fc449526af0a696a3c416c5f",
+      "wikitext": "{{-za-}}\n'''Audaihleihya'''\n\n#...\n \n*{{zh}}: [[澳洲]] ([[Àozhōu]]), [[澳大利亚]] ([[澳大利亞]], [[Aòdàlìyà]]) \n*{{de}}: [[Australien]]  \n*{{fr}}: [[Australie]] \n*{{es}}: [[Australia]]\n*{{th}}: [[ออสเตรเลีย]] (ààwtdraelia)\n*{{en}}: [[Australia]]\n\n[[ko:Audaihleihya]]\n[[lb:Audaihleihya]]\n[[sv:Audaihleihya]]",
+      "interwiki_rows": [
+        "ko\t1\t0\t0\t0\thttps://ko.wiktionary.org/wiki/$1\t1",
+        "lb\t1\t0\t0\t0\thttps://lb.wiktionary.org/wiki/$1\t1",
+        "sv\t1\t0\t0\t0\thttps://sv.wiktionary.org/wiki/$1\t1"
+      ],
+      "actions": [
+        {
+          "link": "ko:Audaihleihya",
+          "external_link": "https://ko.wiktionary.org/wiki/Audaihleihya"
+        },
+        {
+          "link": "lb:Audaihleihya",
+          "external_link": "https://lb.wiktionary.org/wiki/Audaihleihya"
+        },
+        {
+          "link": "sv:Audaihleihya",
+          "external_link": "https://sv.wiktionary.org/wiki/Audaihleihya"
+        }
+      ]
     },
     {
-      "link": "lb:Audaihleihya",
-      "external_link": "https://lb.wiktionary.org/wiki/Audaihleihya"
-    },
-    {
-      "link": "sv:Audaihleihya",
-      "external_link": "https://sv.wiktionary.org/wiki/Audaihleihya"
+      "title": "Canton",
+      "source_section": "Dutch (nl)",
+      "code": "nl",
+      "page": 8720,
+      "revision": 12108,
+      "wikitext_sha256": "e71e714ad7b23a09c494715ec481833fdea21d758e05ffe90c2f59b2ec0c8add",
+      "wikitext": "{{-fr-}}\n'''Canton'''\n\n#[[Gvangjcouh]]\n\n{{-en-}}\n'''Canton'''\n\n#[[Gvangjcouh]]\n\n{{-nl-}}\n'''Canton'''\n\n#[[Gvangjcouh]]\n\n[[en:Canton]]\n[[et:Canton]]\n[[fr:Canton]]\n[[gl:Canton]]\n[[hu:Canton]]\n[[mg:Canton]]\n[[ru:Canton]]\n[[uk:Canton]]\n[[zh:Canton]]",
+      "interwiki_rows": [
+        "en\t1\t0\t0\t0\thttps://en.wiktionary.org/wiki/$1\t1",
+        "et\t1\t0\t0\t0\thttps://et.wiktionary.org/wiki/$1\t1",
+        "fr\t1\t0\t0\t0\thttps://fr.wiktionary.org/wiki/$1\t1",
+        "gl\t1\t0\t0\t0\thttps://gl.wiktionary.org/wiki/$1\t1",
+        "hu\t1\t0\t0\t0\thttps://hu.wiktionary.org/wiki/$1\t1",
+        "mg\t1\t0\t0\t0\thttps://mg.wiktionary.org/wiki/$1\t1",
+        "ru\t1\t0\t0\t0\thttps://ru.wiktionary.org/wiki/$1\t1",
+        "uk\t1\t0\t0\t0\thttps://uk.wiktionary.org/wiki/$1\t1",
+        "zh\t1\t0\t0\t0\thttps://zh.wiktionary.org/wiki/$1\t1"
+      ],
+      "actions": [
+        {
+          "link": "en:Canton",
+          "external_link": "https://en.wiktionary.org/wiki/Canton"
+        },
+        {
+          "link": "et:Canton",
+          "external_link": "https://et.wiktionary.org/wiki/Canton"
+        },
+        {
+          "link": "fr:Canton",
+          "external_link": "https://fr.wiktionary.org/wiki/Canton"
+        },
+        {
+          "link": "gl:Canton",
+          "external_link": "https://gl.wiktionary.org/wiki/Canton"
+        },
+        {
+          "link": "hu:Canton",
+          "external_link": "https://hu.wiktionary.org/wiki/Canton"
+        },
+        {
+          "link": "mg:Canton",
+          "external_link": "https://mg.wiktionary.org/wiki/Canton"
+        },
+        {
+          "link": "ru:Canton",
+          "external_link": "https://ru.wiktionary.org/wiki/Canton"
+        },
+        {
+          "link": "uk:Canton",
+          "external_link": "https://uk.wiktionary.org/wiki/Canton"
+        },
+        {
+          "link": "zh:Canton",
+          "external_link": "https://zh.wiktionary.org/wiki/Canton"
+        }
+      ]
     }
   ]
 }
