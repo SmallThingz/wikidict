@@ -301,6 +301,15 @@ def reviewed_xml_member(manifest, reviews=None):
     return census if census and member[3:] == [census['size'], census['sha1']] else None
 
 
+def reviewed_archive_census(items):
+    if len(items) != 1:
+        return None
+    item = items[0]
+    files = [[item[k] for k in ('wiki', 'date', 'name', 'size', 'sha1')]]
+    census = reviewed_xml_member(dict(edition=item['wiki'], date=item['date'], build_inputs=dict(files=files)))
+    return census if census and 'decoded_xml_sha256' in census else None
+
+
 def verify_main_source_availability(census, unavailable):
     # Only individually measured standard main-namespace wikitext bodies,
     # with matching size and both original SHA-1s, establish this floor.

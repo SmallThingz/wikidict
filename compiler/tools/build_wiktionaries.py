@@ -739,7 +739,7 @@ from edition_publication import (BUILD_ENVELOPE_MAX_BYTES, NATIVE_ROLE_DETAILS_N
                                  _native_role_summary, restore_publication_build_identity, NOW_UNIX_NAME, validate_now_unix, verify_publication_build_time, verify_publication_routing_inputs,
                                  read_matching_build_inputs, same_build_value, WIKIBASE_PROVIDER_ROLES, require_matching_wikibase_captures, FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, MISSING_EXPANSION_INPUT_ERRORS,
                                  fallback_record_counts, published_fallback_report, MAX_NAMESPACE_COVERAGE_BYTES, MAX_PAGE_COVERAGE_BYTES, check_language_members, require_completed_page_members,
-                                 language_headings, namespace_totals, reviewed_xml_member, verify_index_text_ranges, read_language_registry, registry_content_language, validate_page_coverage_record)
+                                 language_headings, namespace_totals, reviewed_archive_census, reviewed_xml_member, verify_index_text_ranges, read_language_registry, registry_content_language, validate_page_coverage_record)
 import reviewed_nonlexical as nonlexical
 
 PROJECT = _PYTHON_TOOLING.source_root if _PYTHON_TOOLING is not None else _script_source_root()
@@ -7520,9 +7520,10 @@ def validated_original_archive(items,root,record):
             ('dump_bytes','dump_size'),('dump_sha256','dump_sha256'),
             ('offset_index_bytes','index_size'),('offset_index_sha256','index_sha256')))):
         raise ValueError('Original block directory logical bridge differs')
-    from index_original_dump import matches_archive_parts
+    from index_original_dump import check_reviewed_archive_coordinates, matches_archive_parts
     if not matches_archive_parts(items,directory.get('parts'),fresh=fresh,part_order=stage_part_order(record)):
         raise ValueError('Original block directory parts differ from manifest')
+    check_reviewed_archive_coordinates(items,directory,record['source_pages'])
     for item in items:
         name,size=item['name'],item['size']
         if not isinstance(name,str) or Path(name).name!=name or name in ('.','..'):
@@ -7548,15 +7549,6 @@ def original_archive_args(record):
     return ['--bzip2-source-directory',record['source_directory']] if record is not None else []
 
 
-def reviewed_repack_census(items):
-    if len(items) != 1:
-        return None
-    item = items[0]
-    files = [[item[k] for k in ('wiki', 'date', 'name', 'size', 'sha1')]]
-    census = reviewed_xml_member(dict(edition=item['wiki'], date=item['date'], build_inputs=dict(files=files)))
-    return census if census and 'decoded_xml_sha256' in census else None
-
-
 def validated_staged_dump(items, cache):
     """Authenticate an existing repack; never create, repair or retire it."""
     cache=Path(cache)
@@ -7579,7 +7571,7 @@ def validated_staged_dump(items, cache):
         valid=valid and type(record.get(label+'_size')) is int and record[label+'_size']>0
         valid=valid and before[path][3]==record[label+'_size']
     if valid:
-        census = reviewed_repack_census(items)
+        census = reviewed_archive_census(items)
         if census is None:
             valid = all(sha256_file(path)==record.get(key+'_sha256') for key,path in (('dump',dump),('index',index)))
         else:
@@ -7864,7 +7856,7 @@ def _verify_repack_source(items,downloads,dump,record,*,owned):
     # Reviewed editions already matched the original decoded SHA-256 in
     # validated_staged_dump. Never trust a borrowed marker to vouch for its
     # own source. Old owned seals are read without rewriting or copying them.
-    if reviewed_repack_census(items) is not None:
+    if reviewed_archive_census(items) is not None:
         return
     if owned and record.get('archive_verification')==_repack_stream_identity(record):
         return
@@ -7905,7 +7897,7 @@ def cached_shard_dump(items, downloads, workspace, workers=4, *, part_order=None
             try:
                 record,_=validated_staged_dump(items,cache)
             except (FileNotFoundError,ValueError):
-                if reviewed_repack_census(items) is not None and _repack_has_consumers(workspace):
+                if reviewed_archive_census(items) is not None and _repack_has_consumers(workspace):
                     raise  # An existing consumer may depend on this exact repack.
         if record is not None:
             # A valid stage in isolation need not be the stage selected for
@@ -7929,7 +7921,7 @@ def cached_shard_dump(items, downloads, workspace, workers=4, *, part_order=None
                             **({'part_order':part_order} if part_order is not None or sensitive else {}))
         record=dict(metadata,version=DUMP_STAGING_VERSION,input_sha256=input_hash)
         record['archive_verification']=_repack_stream_identity(record)
-        census=reviewed_repack_census(items)
+        census=reviewed_archive_census(items)
         if census is not None:
             from page_index_audit import check_reviewed_repack
             check_reviewed_repack(destination/dump.name,destination/index.name,record,census)
