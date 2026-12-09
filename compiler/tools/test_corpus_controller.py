@@ -2944,6 +2944,25 @@ class SourceLuaDefectTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'Wikibase .* snapshot missing'):
                     f.seal().check()
 
+    def test_missing_site_statistics_is_not_an_authored_module_failure(self):
+        # Both mw.site.stats and the NUMBEROF* magic words report the missing
+        # dated input; an otherwise complete manual cause review cannot waive it.
+        for field in ('pages', 'activeUsers', 'numberofarticles', 'NUMBEROFFILES'):
+            with self.subTest(field=field):
+                f = self.fixture()
+                f.message = f'Lua error in Module:random: Site statistics snapshot missing field={field}'
+                with self.assertRaisesRegex(ValueError, 'Site statistics snapshot missing field=' + field):
+                    f.seal().check()
+
+    def test_a_quoted_or_nonexistent_statistics_field_is_not_a_host_diagnostic(self):
+        for detail in ('Site statistics snapshot missing field=views',
+                       'Parameter "Site statistics snapshot missing field=pages" is invalid.'):
+            with self.subTest(detail=detail):
+                f = self.fixture()
+                f.prose = 'Lua error in Module:random: Site statistics snapshot missing field=pages'
+                f.message = 'Lua error in Module:Example: ' + detail
+                self.assertIs(f.seal().check(), f.review)
+
     def test_snapshot_spelling_in_article_prose_is_not_a_dependency_finding(self):
         message = 'Lua error in Module:Fixture: Wikibase entity snapshot missing entity=Q397'
         f = self.fixture()
