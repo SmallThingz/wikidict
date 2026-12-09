@@ -5102,7 +5102,7 @@ test('Serbian source body addresses reach the right rendered meaning or translat
   }
 });
 
-test('Back keeps the focused Betawi inflection link inside its horizontal scrollport',async t=>{
+async function checkInflectionLinkBack(t,fromWidth,toWidth){
   const base=new URL('../tests/fixtures/',import.meta.url);
   const contract=JSON.parse(await readFile(new URL('bew-pisany-contract01.json',base)));
   const name=contract.member_relative;
@@ -5125,15 +5125,28 @@ test('Back keeps the focused Betawi inflection link inside its horizontal scroll
     const r=a.getBoundingClientRect();
     return {offset:port.scrollLeft,inside:r.left>=edge-1 && r.right<=edge+port.clientWidth+1,href:a.getAttribute('href')};
   });
+  await page.setViewportSize({width:fromWidth,height:600});
   await link.focus();
-  const before=await position();assert.ok(before.inside && before.offset>0);
+  const before=await position();
+  assert.ok(before.inside);
+  assert.equal(before.offset>0,fromWidth===360);
   await page.evaluate(()=>window.revisitWord()); // another real read of the one installed key
+  await page.setViewportSize({width:toWidth,height:600});
   await article.getByRole('button',{name:'Back',exact:true}).press('Enter');
   await page.waitForFunction(()=>document.activeElement?.matches('.table-scroll a'));
   assert.ok(await link.evaluate(a=>document.activeElement===a));
-  assert.deepEqual(await position(),before);
+  const after=await position();
+  assert.equal(after.href,before.href);
+  assert.ok(after.inside,JSON.stringify({fromWidth,toWidth,before,after}));
+  if(fromWidth===toWidth)assert.equal(after.offset,before.offset);
+  else assert.equal(after.offset>0,toWidth===360);
   await page.keyboard.press('Enter');
   await page.getByText('Word is not installed in this dictionary.',{exact:true}).waitFor();
   assert.deepEqual(lookups,[[decodeURIComponent(before.href.slice(1)),undefined]]);
   assert.deepEqual(reads,['pisany','pisany','pisany']);
-});
+}
+
+test('Back keeps the focused Betawi inflection link inside its horizontal scrollport',t=>checkInflectionLinkBack(t,360,360));
+for(const [from,to] of [[900,360],[360,900]]){
+  test(`Back after resize ${from} to ${to} keeps the Betawi inflection link visible`,t=>checkInflectionLinkBack(t,from,to));
+}
