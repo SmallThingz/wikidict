@@ -511,12 +511,12 @@ test('French eso source heading IDs and visible section headings are not interch
   t.diagnostic('5/5 printed section destinations reached; missing authored fragment IDs: '+missing.join(', '));
 });
 
-test('Betawi pisany exposes all native inflection cells and repeated link actions on keyboard expansion', async t => {
+async function betawiPisanyRecord() {
   const base = new URL('../tests/fixtures/',import.meta.url);
   const contract = JSON.parse(await readFile(new URL('bew-pisany-contract01.json',base)));
   const raw = await readFile(new URL(contract.reference_response.path,base));
   assert.equal(createHash('sha256').update(raw).digest('hex'),contract.reference_response.sha256);
-  const lookup = JSON.parse(raw), reference = lookup.entries[0].sections[1].blocks[5].table;
+  const lookup = JSON.parse(raw);
   const root = fileURLToPath(new URL('bew-pisany/',base)), name = contract.member_relative;
   const {index,source} = await openPublicationIndex(root,name,{size:contract.member.bytes,sha256:contract.member.sha256});
   const member = {source,...index,id:name,name};
@@ -524,6 +524,52 @@ test('Betawi pisany exposes all native inflection cells and repeated link action
   assert.equal(hits.length,1);
   const entry = await readEntry([member],hits[0],(owner,row)=>owner.source.read(row.offset,row.length));
   assert.deepEqual([entry.language,entry.title,index.rows.length],[lookup.language,lookup.query,lookup.record_count]);
+  return {contract,entry,reference:lookup.entries[0]};
+}
+
+test('Betawi Polish headword and sense retain distinct keyboard targets beside pronunciation', async t => {
+  const {entry,reference}=await betawiPisanyRecord();
+  const section=reference.sections[1], blocks=section.blocks;
+  assert.deepEqual([reference.language,reference.language_code,section.title],['Pol','pl','pisany [pl]']);
+  assert.deepEqual(blocks.map(b=>b.kind),['heading','indent','term','definition','term','table']);
+  assert.deepEqual(reference.organization.lexemes,[]); // Historical output, not the current Writer.
+  const label=b=>b.spans.map(s=>s.text+(s.trail??'')).join('').trim();
+  assert.deepEqual([label(blocks[1]),label(blocks[2]),label(blocks[3])],[
+    'pi‧sa‧ny /piˈsa.nɨ/','Dumanan','ragem dumanan penyipat mandaan lanangan deri pisać']);
+  const keys=[blocks[0],blocks[3]].flatMap(b=>b.spans.filter(s=>s.kind==='link').map(s=>[s.text,s.target]));
+  assert.deepEqual(keys,[['pl','pl:pisany'],['pisać','pisać#Basa Pol']]);
+  const page=await readerPage(t);
+  await page.evaluate(async entry=>{
+    const {renderEntry}=await import('/renderer.js');
+    window.actions=[];
+    document.querySelector('main').replaceChildren(renderEntry(entry,t=>window.actions.push(t),
+      {allowImages:false,collapseOtherSections:true}));
+  },entry);
+  const group=page.locator('main details.meaning');
+  for (const width of [390,900]) {
+    await page.setViewportSize({width,height:780});
+    await page.evaluate(()=>document.fonts.ready);
+    assert.equal(await group.count(),1);
+    assert.equal(await group.evaluate(d=>d.open),true);
+    assert.equal(await group.getByText('pi‧sa‧ny',{exact:true}).isVisible(),true);
+    assert.equal(await group.getByText('/piˈsa.nɨ/',{exact:true}).isVisible(),true);
+    assert.ok((await group.innerText()).includes(label(blocks[3])));
+    for (const [name,target] of keys) {
+      const link=group.getByRole('link',{name,exact:true});
+      assert.equal(await link.count(),1);
+      assert.equal(await link.isVisible(),true);
+      await link.focus();
+      assert.equal(await link.evaluate(a=>document.activeElement===a),true);
+      await page.keyboard.press('Enter');
+      assert.deepEqual(await page.evaluate(()=>window.actions.splice(0)),[target]);
+      assert.equal(await group.evaluate(d=>d.open),true);
+    }
+  }
+});
+
+test('Betawi pisany exposes all native inflection cells and repeated link actions on keyboard expansion', async t => {
+  const {contract,entry,reference:record} = await betawiPisanyRecord();
+  const reference = record.sections[1].blocks[5].table;
   const page = await readerPage(t);
   await page.evaluate(async entry => {
     const {renderEntry} = await import('/renderer.js');

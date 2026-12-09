@@ -1726,25 +1726,57 @@ fn germanNounMeanings(section: anytype, owner: ?[]const u8) ?MarkedParagraphPart
     return .{ .kind = "Noun", .first = first, .end = end, .bracket_numbered = true };
 }
 
+fn bewOwnerSuffix(heading: []const wiki.Span, code: []const u8) bool {
+    if (code.len == 0 or heading.len < 3) return false;
+    for (heading[heading.len - 3 ..], [_][]const u8{ "[", code, "]" }) |span, expected| {
+        if (!span.flags.subscript or !std.mem.eql(u8, span.text, expected)) return false;
+    }
+    return true;
+}
+
 // Sablonan:S (7373/52701) prints these exact labels for def|pos=...
 // The lexical language is not the edition: e.g. the Amis headword 'edef
 // uses the Betawi verb marker. Do not interpret these as global POS titles.
 fn betawiTermKind(label: []const u8, heading: []const wiki.Span, code: []const u8) ?[]const u8 {
-    // The two retained Amis headwords store the brackets and code as
-    // separate subscript runs. A neighboring language's marker cannot lend
-    // its POS, even if its translated label happens to be identical.
-    if (code.len == 0 or heading.len < 3) return null;
-    const suffix = heading[heading.len - 3 ..];
-    for (suffix, [_][]const u8{ "[", code, "]" }) |span, expected| {
-        if (!span.flags.subscript or !std.mem.eql(u8, span.text, expected)) return null;
-    }
+    if (!bewOwnerSuffix(heading, code)) return null;
     const terms = .{
         .{ "Kata kereja", "Verb" },       .{ "Kata pengangka", "Numeral" },
         .{ "Kata penerang", "Adverb" },   .{ "Kata pembungsel", "Conjunction" },
-        .{ "Kata nama", "Proper noun" },
+        .{ "Kata nama", "Proper noun" },   .{ "Dumanan", "Participle" },
     };
     inline for (terms) |term| if (std.mem.eql(u8, label, term[0])) return term[1];
     return null;
+}
+
+// Modul:head can link the bracketed language code back to the same
+// headword, e.g. [pl] -> pl:pisany. An arbitrary subscript link is not
+// evidence of a headword for this owner.
+fn bewCodeLink(heading: []const wiki.Span, i: usize, code: []const u8) bool {
+    if (heading.len < 4 or i != heading.len - 2 or !bewOwnerSuffix(heading, code)) return false;
+    const span = heading[i];
+    const title = heading[0];
+    for (heading[1 .. heading.len - 3]) |gap| if (!idTermSpace(gap)) return false;
+    const colon = std.mem.indexOfScalar(u8, span.target, ':') orelse return false;
+    return title.kind == .text and !title.flags.subscript and title.text.len != 0 and
+        span.kind == .link and span.target_fragment == null and std.mem.eql(u8, span.target[0..colon], code) and
+        std.mem.eql(u8, span.target[colon + 1 ..], title.text);
+}
+
+// prtl / HPA may introduce the headword before the POS. Only consume one
+// explicit pronunciation line, never a generic indent or a later POS.
+fn bewPronunciation(block: wiki.Block) bool {
+    if (block.kind != .indent or block.depth != 1 or !std.mem.eql(u8, block.list_path, ":") or
+        block.flow != null or block.table != null) return false;
+    var ipa = false;
+    for (block.spans) |span| {
+        if (span.provenance != .parsed or span.generated_diagnostic or span.self_link or span.image != null or
+            span.flags.code or span.kind != .text or span.target.len != 0) return false;
+        if (idTermSpace(span)) continue;
+        if (span.role == .pronunciation and idTermClass(span.classes, "IPA")) {
+            ipa = true;
+        } else if (span.role != .normal or !idTermClass(span.classes, "hyphenation")) return false;
+    }
+    return ipa;
 }
 
 // BEW POS templates call S|def with explicit POS; the retained S switch emits
@@ -1756,16 +1788,20 @@ fn bewTermParagraphPart(blocks: []const wiki.Block, owner: ?[]const u8, level: u
     if (heading.kind != .heading or heading.level != 3 or heading.depth != 0 or heading.list_path.len != 0 or heading.table != null or heading.flow != null) return null;
     var headword = false;
     var subscript = false;
-    for (heading.spans) |span| {
+    for (heading.spans, 0..) |span, i| {
         if (idTermSpace(span)) continue;
         const bracket = span.provenance == .entity_literal and span.flags.subscript and
             (std.mem.eql(u8, span.text, "[") or std.mem.eql(u8, span.text, "]"));
-        if ((span.provenance != .parsed and !bracket) or span.generated_diagnostic or span.kind != .text or
-            span.target.len != 0 or span.self_link or span.image != null or span.flags.code or span.role != .normal) return null;
+        if ((span.provenance != .parsed and !bracket) or span.generated_diagnostic or
+            span.self_link or span.image != null or span.flags.code or span.role != .normal) return null;
+        if ((span.kind != .text or span.target.len != 0) and !bewCodeLink(heading.spans, i, betawi_code)) return null;
         if (span.flags.subscript) subscript = true else headword = true;
     }
     if (!headword or !subscript) return null;
-    const term = blocks[1];
+    const term_at: usize = if (bewOwnerSuffix(heading.spans, betawi_code) and bewPronunciation(blocks[1])) 2 else 1;
+    const first = term_at + 1;
+    if (first >= blocks.len) return null;
+    const term = blocks[term_at];
     if (term.kind != .term or term.depth != 1 or !std.mem.eql(u8, term.list_path, ";") or term.table != null or term.flow != null) return null;
     var icon = false;
     var kind: ?[]const u8 = null;
@@ -1787,7 +1823,7 @@ fn bewTermParagraphPart(blocks: []const wiki.Block, owner: ?[]const u8, level: u
         }
     }
     if (!icon or kind == null) return null;
-    const sense = blocks[2];
+    const sense = blocks[first];
     if (sense.kind != .definition or sense.depth != 1 or !std.mem.eql(u8, sense.list_path, "#") or sense.table != null or sense.flow != null) return null;
     var visible = false;
     for (sense.spans) |span| {
@@ -1795,9 +1831,9 @@ fn bewTermParagraphPart(blocks: []const wiki.Block, owner: ?[]const u8, level: u
         visible = visible or std.mem.trim(u8, span.text, " \t\r\n").len != 0;
     }
     if (!visible) return null;
-    var end: usize = 3;
+    var end = first + 1;
     while (end < blocks.len and blocks[end].kind != .term and blocks[end].kind != .heading) : (end += 1) {}
-    return .{ .kind = kind.?, .first = 2, .end = end };
+    return .{ .kind = kind.?, .first = first, .end = end };
 }
 
 fn markedParagraphPart(blocks: []const wiki.Block, owner: ?[]const u8, level: u8, betawi_code: []const u8) ?MarkedParagraphPart {
@@ -11609,14 +11645,15 @@ test "BEW source instantiated current icon body preserves complete compiled grap
     const document = @import("presentation_document.zig");
     const F = struct {
         fn compile(allocator: A, text: []const u8, title: []const u8, ns_bytes: []const u8, classified: bool) !encoder.presentation_types.Stored {
+            return owned(allocator, text, title, ns_bytes, if (classified) "Amis" else "Unclassified", if (classified) "ami" else "");
+        }
+        fn owned(allocator: A, text: []const u8, title: []const u8, ns_bytes: []const u8, label: []const u8, code: []const u8) !encoder.presentation_types.Stored {
             var namespaces = try @import("namespace_registry").Registry.init(allocator, ns_bytes);
             defer namespaces.deinit();
-            const label: []const u8 = if (classified) "Amis" else "Unclassified";
-            const code: []const u8 = if (classified) "ami" else "";
             const bytes = try document.compileClassifiedWithHeadingAnchorsAlloc(
                 allocator, title, .language, label, code, document.MissingText.untracked(text),
                 null, .{}, &namespaces, null, null, .{}, null, null, &.{}, null, &.{},
-                if (classified) .{ .heading = label, .code = code } else null,
+                if (code.len != 0) .{ .heading = label, .code = code } else null,
             );
             const decoded = try encoder.presentation_codec.decodeAlloc(allocator, bytes, title, .language, .{ .heading = label, .code = code });
             try std.testing.expectEqualSlices(u8, bytes, try encoder.presentation_codec.encodeAlloc(allocator, decoded));
@@ -11678,6 +11715,43 @@ test "BEW source instantiated current icon body preserves complete compiled grap
         const wrong_head = try F.compile(a, mismatched, case[3], fixture_ns, true);
         try std.testing.expectEqual(@as(usize, 0), wrong_head.entry.organization.lexemes.len);
     }
+
+    // p5351/r57725 has one HPA/prtl indent before S|def|pos=ptcp,
+    // followed by its numbered gloss, then an independent inflection table.
+    try std.testing.expect(std.mem.indexOf(u8, term_source, "|ptcp=Dumanan\n") != null);
+    const polish =
+        \\<h3>pisany <sub>&#91;[[pl:pisany|pl]]&#93;</sub></h3>
+        \\: <span class="hyphenation">pi‧sa‧ny</span> <span class="IPA">/piˈsa.nɨ/</span>
+        \\; <span class="section-header-img">[[File:OOjs UI icon tag-ltr-progressive.svg|12px|link=]]</span>Dumanan
+        \\# ''ragem dumanan penyipat mandaan lanangan deri'' '''[[pisać#Basa Pol|pisać]]'''
+        \\; Pemblèngkokan
+        \\{| class="wikitable"
+        \\| pisanych
+        \\|}
+    ;
+    const entry = (try F.owned(a, polish, "pisany", fixture_ns, "Pol", "pl")).entry;
+    try std.testing.expectEqual(@as(usize, 1), entry.organization.lexemes.len);
+    const lexical = entry.organization.lexemes[0];
+    try std.testing.expectEqualStrings("Participle", lexical.kind);
+    try std.testing.expectEqualStrings("Pol", lexical.language);
+    try std.testing.expectEqual(@as(usize, 1), lexical.definitions.len);
+    try std.testing.expectEqual(@as(usize, 3), lexical.definitions[0].block);
+    try std.testing.expectEqualSlices(usize, &.{ 0, 1, 2 }, lexical.introduction);
+    try std.testing.expectEqualSlices(usize, &.{ 4, 5 }, lexical.other_blocks);
+    const blocks = entry.sections[lexical.section].blocks;
+    try std.testing.expect(blocks[5].table != null);
+    try std.testing.expectEqualStrings("pisać#Basa Pol", blocks[3].spans[blocks[3].spans.len - 1].target);
+    for ([_][]const u8{
+        try std.mem.replaceOwned(u8, a, polish, "pl:pisany|pl", "pl:other|pl"),
+        try std.mem.replaceOwned(u8, a, polish, "pl:pisany|pl", "en:pisany|pl"),
+        try std.mem.replaceOwned(u8, a, polish, "class=\"IPA\"", "class=\"unrelated\""),
+        try std.mem.replaceOwned(u8, a, polish, "# ''ragem", ": ''ragem"),
+    }) |changed| {
+        const other = try F.owned(a, changed, "pisany", fixture_ns, "Pol", "pl");
+        try std.testing.expectEqual(@as(usize, 0), other.entry.organization.lexemes.len);
+    }
+    const foreign = try F.owned(a, polish, "pisany", ControlledFigureFixture.namespace_bytes, "Pol", "pl");
+    try std.testing.expectEqual(@as(usize, 0), foreign.entry.organization.lexemes.len);
 }
 
 test "Thai authored noun heading organizes one and three English senses without supplying an owner" {
