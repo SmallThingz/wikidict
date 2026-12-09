@@ -1,0 +1,5 @@
+[
+  {"title":"actual","exhaustive":true,"owners":[{"code":"en","section":"Anglų kalba"}]},
+  {"title":"ambasada","exhaustive":false,"owners":[{"code":"lt","section":"Lietuvių kalba"},{"code":"bs","section":"Bosnių kalba"},{"code":"hr","section":"Kroatų kalba"}]},
+  {"title":"自由","exhaustive":true,"owners":[{"code":"ja","section":"Japonų kalba"},{"code":"yue","section":"Kantono kalba"},{"code":"cmn","section":"Kinų mandarinų kalba"}]}
+]

@@ -61,3 +61,78 @@ test('edition review follows the dispatched same-member fragment or refuses its 
     assert.deepEqual(row.seen.destination,{...december,title:'December',visible:true});
   }
 });
+
+test('edition scan notices an absent language even when every supplied Greek record renders',async t=>{
+  const {gunzipSync}=await import('node:zlib');
+  const bytes=gunzipSync(await readFile(path.join(repo,'compiler/tools/testdata/el-wiktionary855/paired-phonos-source.json.gz')));
+  assert.equal(hash(bytes),'d1652f0848fcb9b7303157d4eb5521cab2e890eaaa4f5b8c9f2d8e1042f97538');
+  const {html}=JSON.parse(bytes);
+  const owners=[...html.matchAll(/<h2\b[^>]*>([\s\S]*?)<\/h2>/gu)].flatMap(([,content])=>{
+    const section=content.replace(/<[^>]+>/gu,'').trim(),code=section.match(/ \(([a-z]+)\)$/u)?.[1];
+    return code?[{code,section}]:[];
+  });
+  assert.deepEqual(owners.map(o=>o.code),['en','de','nl']);
+  const cases=[{title:'Wiktionary',owners,exhaustive:true}];
+  const edition='elwiktionary', date='20261001';
+  // Private selection envelope for the CLI test, not a Writer generation or a dump.
+  const input='<test-selection revision="5601861"/>';
+  const rows=[[edition,date,'selection.xml',Buffer.byteLength(input),createHash('sha1').update(input).digest('hex')]];
+  const sourceHash=hash(JSON.stringify(rows));
+  const pins={nl:'919e1c01698ceadf0e74eb930c22c0d997dfb568ed39dc73c89b42707e390736',
+    en:'def554892d541c98b58f51e6c64de548a0da00ff49b70649d7849311e708f266',de:'9fb88cc9a50ab5e9ef3de92e861222a8e8cecf24d0108ae5df05e816811e4bb2'};
+  const tmp=await mkdtemp(path.join(repo,'.tmp','p-'));t.after(()=>rm(tmp,{recursive:true,force:true}));
+  for (const omit of [true,false]){
+    const dir=path.join(tmp,omit?'omit':'full'),root=path.join(dir,'generation');await mkdir(root,{recursive:true});
+    const files={};
+    for(const {code,section} of owners){
+      if(omit && code==='de') continue;
+      const name=hash(section.slice(0,section.lastIndexOf(' (')))+'.wikblb';
+      const file=path.join(repo,'android/app/src/test/resources/el-p855',name);
+      const content=await readFile(file),sha256=hash(content);
+      assert.equal(sha256,pins[code]);
+      await link(file,path.join(root,name));files[name]={size:content.length,sha256};
+    }
+    const manifest=JSON.stringify({edition,date,status:'built',blobs:Object.keys(files).length,publication_files:files,build_inputs:{files:rows}});
+    const seal=hash(manifest),inventory=path.join(dir,'inventory.tsv'),spec=path.join(dir,'partitions.json'),out=path.join(dir,'check');
+    await writeFile(path.join(root,'complete.json'),manifest);
+    await writeFile(inventory,'edition\tstatus\toutput_directory\tcomplete_sha256\tsource_inventory_sha256\n'+[edition,'built',root,seal,sourceHash].join('\t')+'\n');
+    await writeFile(path.join(dir,'local-edition-reader-checks.tsv'),'edition\tselected_complete_sha256\trecords\n');
+    const plan={edition,completeHash:seal,sourceInventorySha256:sourceHash,titles:cases};
+    const save=group=>writeFile(spec,JSON.stringify([group]));
+    async function run(extra=[]){
+      return promisify(execFile)(process.execPath,[path.join(web,'check-edition-layout.mjs'),inventory,out,edition,'--source-partitions',spec,...extra],
+        {env:{...process.env,TMPDIR:tmp,XDG_CONFIG_HOME:path.join(tmp,'c'),XDG_CACHE_HOME:path.join(tmp,'k'),XDG_DATA_HOME:path.join(tmp,'d')}})
+        .then(()=>({code:0}),e=>({code:e.code,stderr:e.stderr}));
+    }
+    if (!omit) {
+      await save({...plan,sourceInventorySha256:'0'.repeat(64)});
+      assert.match((await run()).stderr,/Source partition inventory differs/);
+      await save({...plan,completeHash:'0'.repeat(64)});
+      assert.match((await run()).stderr,/Source partition publication differs/);
+    }
+    await save(plan);
+    if (!omit) {
+      const paused=await run(['--pause-after-members','1']);assert.equal(paused.code,75,paused.stderr);
+      const checkpoint=path.join(out,'checkpoint.json'), before=await readFile(checkpoint);
+      const state=JSON.parse(before).state;
+      assert.equal(state.stat.partitionRows[0].owners.reduce((n,v)=>n+v.intact,0),1);
+      await save({...plan,titles:[{...cases[0],owners:owners.slice(1)}]});
+      const changed=await run(['--resume']);assert.notEqual(changed.code,0);
+      assert.match(changed.stderr,/Resume input or renderer changed/);
+      assert.deepEqual(await readFile(checkpoint),before);
+      await save(plan);
+    }
+    const done=await run(omit?[]:['--resume']);assert.equal(done.code,2,done.stderr); // intentionally no matching native scan
+    const stat=JSON.parse(await readFile(path.join(out,'editions.jsonl'),'utf8'));
+    assert.equal(stat.fullLayoutAtBothWidths,true);
+    assert.equal(JSON.parse(await readFile(path.join(out,'run.json'))).sourcePartitionsSha256,hash(JSON.stringify([plan])));
+    assert.deepEqual(stat.sourcePartitions,{casesSha256:hash(JSON.stringify(cases)),titles:1,expected:3,matched:omit?2:3,status:omit?'different':'matched'});
+    if(omit){
+      assert.equal(stat.readerReviewPending,true);
+      const issues=(await readFile(path.join(out,'issues.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+      const missing=issues.find(row=>row.problems.sourcePartitions);
+      assert.equal(missing.completeHash,seal);assert.equal(missing.sourceInventorySha256,sourceHash);
+      assert.deepEqual(missing.problems.sourcePartitions.issues,[{title:'Wiktionary',unresolved:[{...owners[1],rows:0,intact:0}],unexpected:0,examples:[]}]);
+    }
+  }
+});

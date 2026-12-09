@@ -3790,3 +3790,52 @@ test('dated Lithuanian source banners expose wrong or merged member languages wi
   const receipt=editionCoverage(stat,{nativeComparison:'no-reader-row'},[['member',{}]]);
   assert.equal(receipt.fullLayoutAtBothWidths,true);assert.equal(receipt.readerReviewPending,true);
 });
+
+test('reviewed Lithuanian source partitions require separate direct records, not seven labels in three bodies',async()=>{
+  const {sourcePartitionReview}=await import('./check-edition-record-owners.mjs');
+  const cases=JSON.parse(await readFile(new URL('./testdata/lt-20261001-source-partitions.json',import.meta.url)));
+  const plan=sourcePartitionReview(cases), historical=plan.start(), controls=plan.start(), entries=[];
+  const data=new URL('../../compiler/src/encoder/testdata/',import.meta.url), tools=new URL('../../compiler/tools/testdata/',import.meta.url);
+  for(const [i,[raw,rawPin,group,file,readerPin,templates]] of [
+    [new URL('lt-direct-senses/actual.wikitext',data),'2326f31dbe7bfee6dc002af9330bb0a08a758ebe4834fab6254beddd952774be',
+      'lt-source-banner01','lt-direct-senses/actual-reader.json','e8cc16e7549269fff47dc34c317900cd6bc369987bdbdf9bffda6fb219b787cc',['env']],
+    [new URL('lt-direct-senses/ambasada.wikitext',data),'c474879bfd57255c0dcdcccf3e54e3fbf0b596a74070f9abf4028f9077805ab8',
+      'lt-source-banner01','lt-direct-senses/ambasada-reader.json','8d569f21e7635bec15b1ba14167bf15a2a72b6db52b46708de998e69b8b43489',['ltv','bsv','hrv']],
+    [new URL('lt-ziyou128/page.raw.wikitext',tools),'ad272839608e569095eb6ab4c2723c61473eb80063b303b34e5477e0824b2e54',
+      'lt-owner148','lt-reader148/ziyou.json','08e0fba80af4b281b9f97b3c65dd0b668cb5481823de2648c198028937588db7',['jav','yuev','cmnv']]
+  ].entries()){
+    const body=await readFile(raw);assert.equal(sha(body),rawPin);
+    const headings=[...body.toString().matchAll(/^==[ \t]*\{\{([^{}]+)\}\}[ \t]*==[ \t]*$/gmu)].map(m=>m[1]);
+    assert.deepEqual(headings,i===1?[...templates,'srv','plv']:templates);
+    assert.equal(cases[i].exhaustive,headings.length===templates.length);
+    const bytes=await readFile(new URL(file,data));assert.equal(sha(bytes),readerPin);
+    const [entry]=JSON.parse(bytes).entries;entries.push(entry);
+    assert.equal(cases[i].title,entry.title);plan.observe(historical,entry,file);
+    for (const [j,{code,section}] of cases[i].owners.entries()){
+      const provider=await readFile(new URL(group+'/'+templates[j]+'.wikitext',tools),'utf8');
+      assert.ok(provider.startsWith('{{flag|'+code+'|45}}[[:Kategorija:'+section+'|'+section+']]') && provider.includes('{{lang:'+code+'}}'));
+      const levels=entry.sections.filter(s=>s.level===2 && s.title===section);assert.equal(levels.length,1);
+      // Controlled separation of the original sections, not freshly compiled output.
+      plan.observe(controls,{...entry,sections:levels,language_code:code},code);
+    }
+  }
+  plan.validate(historical,3);plan.validate(controls,7);
+  assert.throws(()=>plan.validate(undefined,3),/partition checkpoint/);
+  assert.throws(()=>plan.validate(controls,6),/exceed decoded/);
+  const damaged=structuredClone(controls);damaged[1].owners[0].rows=0;
+  assert.throws(()=>plan.validate(damaged,7),/partition counts/);
+  const old=plan.finish(historical,false);assert.equal(old.status,'incomplete-scan');
+  assert.deepEqual([old.expected,old.matched],[7,0]);assert.deepEqual(old.issues.map(r=>r.unexpected),[1,1,1]);
+  assert.equal(plan.finish(controls,true).status,'matched');
+  const e=entries[1],more=structuredClone(controls);
+  plan.observe(more,{...e,language_code:'sr',sections:[{level:2,title:'Serbų kalba'}]},'additional language');
+  assert.equal(plan.finish(more,true).status,'matched','partially reviewed title admits other owners');
+  const add=(state,entry)=>{plan.observe(state,entry,'extra');return plan.finish(state,true);};
+  assert.equal(add(more,{...e,language_code:'lt'}).issues[0].examples[0].reason,'duplicate-owner');
+  const merged=plan.start();plan.observe(merged,{...e,language_code:'lt'},'renamed');
+  assert.equal(plan.finish(merged,true).issues.find(r=>r.title===e.title).examples[0].reason,'foreign-section');
+  const wrong=add(structuredClone(controls),{...entries[0],sections:[],language_code:'other'});
+  assert.equal(wrong.status,'different');assert.equal(wrong.matched,7); // intact copies alongside a spurious one
+  for(const kind of ['alias','supplemental'])plan.observe(controls,{...entries[0],kind},'not a language');
+  assert.equal(plan.finish(controls,true).status,'matched');
+});
