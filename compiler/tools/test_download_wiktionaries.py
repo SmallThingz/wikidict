@@ -551,6 +551,43 @@ class SavedDiscoveryTests(unittest.TestCase):
             d.main()
         return json.loads((root / 'manifest.json').read_bytes())
 
+    def test_resume_preserves_the_discovered_jobs_even_with_a_recomputed_file_digest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            full = self.plan(root)
+            xml = self.plan(root / 'xml', xml_only=True)
+            for plan in (full, xml):
+                self.assertEqual(d.select_manifest_files(plan), plan['files'])
+            def repin(plan, rows):
+                return dict(plan, files=rows, source_inventory_sha256={'igwiktionary': d.source_inventory_sha256(rows)})
+            def resume(plan):
+                (root / 'manifest.json').write_text(json.dumps(plan))
+                with patch.object(sys, 'argv', ['download','--resume','--output',tmp,'--plan']), \
+                     patch.object(d, 'fetch', side_effect=AssertionError('unexpected discovery')), \
+                     patch.object(d, 'download_all', side_effect=AssertionError('unexpected transfer')):
+                    d.main()
+            for row in full['files']:
+                with self.subTest(omitted=row['name']), self.assertRaisesRegex(ValueError, 'Missing dump job.*igwiktionary'):
+                    resume(repin(full, [other for other in full['files'] if other != row]))
+            with self.assertRaisesRegex(ValueError, 'Unexpected dump member'):
+                resume(repin(xml, full['files']))
+            self.assertEqual(set(full['dump_jobs']), set(d.JOBS))
+            self.assertEqual(xml['dump_jobs'], ['metacurrentdump'])
+            # Independent edition selection does not acquire or require the omitted role elsewhere.
+            gv = self.plan(root / 'gv', wiki='gvwiktionary')
+            combined = dict(full, requested_editions=['igwiktionary','gvwiktionary'], files=xml['files']+gv['files'],
+                            source_inventory_sha256=xml['source_inventory_sha256']|gv['source_inventory_sha256'])
+            self.assertEqual(d.select_manifest_files(combined, ['gvwiktionary']), gv['files'])
+            with self.assertRaisesRegex(ValueError, 'Missing dump job.*igwiktionary'):
+                d.select_manifest_files(combined)
+            for invalid in (None, 'all', [], [['metacurrentdump']], ['pagetable'], ['metacurrentdump']*2,
+                            ['metacurrentdump','unknown']):
+                with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, 'Invalid dump job selection'):
+                    d.select_manifest_files(dict(full, dump_jobs=invalid))
+            legacy = repin(full, xml['files'])
+            del legacy['dump_jobs']
+            self.assertEqual(d.select_manifest_files(legacy), xml['files'])
+
     def test_resume_plan_needs_one_declared_registry_for_each_selected_dump_generation(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
@@ -664,7 +701,7 @@ class SavedDiscoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             plan = self.plan(root)
-            del plan['source_inventory_sha256']
+            del plan['source_inventory_sha256'], plan['dump_jobs']
             saved = root / 'manifest.json'
             original = json.dumps(plan).encode()
             saved.write_bytes(original)
