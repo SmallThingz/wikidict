@@ -251,7 +251,8 @@ def _verify_xml_members(paths, edition, selected, registry, page_ids=None, *, or
             measured_main_size_rows=pages.matched_main_text_size_rows, measured_main_bytes=pages.matched_main_text_bytes,
             redirect_rows=pages.redirect_rows, wikitext_availability=pages.source_availability,
             distinct_current_revisions=sum(mask.bit_count() for mask in revision_bands.values()),
-            matched_main_text_sha1=pages.matched_main_text_sha1_rows, matched_revision_sha1=pages.matched_revision_sha1_rows)
+            matched_main_text_sha1=pages.matched_main_text_sha1_rows, matched_revision_sha1=pages.matched_revision_sha1_rows,
+            matched_non_wikitext_revision_sha1=pages.matched_non_wikitext_revision_sha1_rows)
     if measured is not None:
         result['source_xml_text_slices'] = coordinates
     if page_ids is not None:

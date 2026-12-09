@@ -1146,6 +1146,47 @@ class PublicationPageCoverageTests(unittest.TestCase):
             self.assertEqual(duplicate.returncode,1)
             self.assertIn('unique matching',duplicate.stderr)
 
+    def test_original_single_slot_revision_hash_covers_compiler_inputs_other_than_wikitext(self):
+        import verify_source_index as check
+        from raw_export_extents import EXPORT
+        # Base36 SHA-1 of the delivered UTF-8 text, independent of its model.
+        good, wrong = '3jqj2q5l6q02du0s0nj9ryhpisqpmyw', 'phoiac9h4m842xq45sp7s6u21eteeq1'
+        wiki,date='aswiktionary','20261001'
+        with tempfile.TemporaryDirectory() as td:
+            path=Path(td)/f'{wiki}-{date}-pages-meta-current.xml.bz2'
+            def read(model,fmt,rev_sha,extra='',slot_sha=good,*,text='Café &amp; tea',attrs='bytes="11" xml:space="preserve"'):
+                digest='' if slot_sha is None else f' sha1="{slot_sha}"'
+                data=bz2.compress((f'<mediawiki xmlns="{EXPORT}" version="0.11"><siteinfo><dbname>{wiki}</dbname></siteinfo>'
+                    f'<page><title>Source</title><ns>10</ns><id>1</id><revision><id>2</id><model>{model}</model>'
+                    f'<format>{fmt}</format><text {attrs}{digest}>{text}</text>'
+                    f'{extra}{rev_sha}</revision></page></mediawiki>').encode())
+                path.write_bytes(data)
+                result=check.verify(wiki,date,None,None,None,None,xml_only=True,source_xml=[path],
+                                    original_xml_sha256=hashlib.sha256(data).hexdigest(),original_xml_bytes=len(data))
+                return result['original_xml_revisions'],result['revision_differences']['mismatched_fields']
+            # The old census silently accepted a wrong revision when only the
+            # slot hash matched, including for a module consumed by the compiler.
+            counts,issues=read('Scribunto','text/plain',f'<sha1>{wrong}</sha1>')
+            self.assertEqual(issues,{'revision_sha1':1})
+            self.assertEqual(counts['matched_main_text_sha1'],1)
+            for model,fmt in [('Scribunto','text/plain'),('css','text/css'),('json','application/json')]:
+                counts,issues=read(model,fmt,f'<sha1>{good}</sha1>',slot_sha=None)
+                self.assertEqual(issues,{})
+                self.assertEqual((counts['matched_non_wikitext_revision_sha1'],counts['matched_revision_sha1']),(1,1))
+                self.assertEqual(counts['matched_main_text_sha1'],0)
+            for extra,sha in [('', ''),('', '<sha1 deleted="deleted"/>'),
+                              ('<content><role>aux</role></content>', f'<sha1>{wrong}</sha1>')]:
+                counts,issues=read('javascript','text/javascript',sha,extra)
+                self.assertEqual((counts['matched_non_wikitext_revision_sha1'],counts['matched_revision_sha1'],issues),(0,0,{}))
+            # Bhojpuri page 1808 has a stored, zero-byte JavaScript slot with
+            # no xml:space attribute. A suppressed or external stub is different.
+            for attrs,expected in [('bytes="0"',1),('bytes="0" deleted="deleted"',0),('bytes="0" location="elsewhere"',0),
+                                   ('bytes="11"',0)]:
+                counts,issues=read('javascript','text/javascript',f'<sha1>{wrong}</sha1>',slot_sha=wrong,text='',attrs=attrs)
+                self.assertEqual((counts['matched_non_wikitext_revision_sha1'],issues),(expected,{}))
+            counts,issues=read('wikitext','text/x-wiki',f'<sha1>{good}</sha1>')
+            self.assertEqual((counts['matched_non_wikitext_revision_sha1'],counts['matched_revision_sha1'],issues),(0,1,{}))
+
     def test_source_only_joins_xml_to_sql_without_a_writer_index(self):
         import download_wiktionaries as discovery
         import verify_source_index as check
