@@ -1340,6 +1340,9 @@ class PublicationPageCoverageTests(unittest.TestCase):
     def test_reader_audit_requires_the_registry_from_sealed_namespace_coverage(self):
         self.check_reader_registry(('matching','swapped','changed-registry','absent-pin'))
 
+    def test_reader_joins_empty_and_contradictory_redirect_sql_before_its_first_query(self):
+        self.check_reader_registry(('empty-redirect-sql','extra-redirect-sql'))
+
     def test_reader_refuses_misrouted_zero_page_namespaces_with_a_matching_registry_digest(self):
         self.check_reader_registry(('wrong-route','wrong-label','unknown-id'))
 
@@ -1366,6 +1369,17 @@ class PublicationPageCoverageTests(unittest.TestCase):
                     page_index_identity=dict(size=index.stat().st_size,device_major=0,device_minor=1,inode=1,mtime_ns=1))))
                 (root/'languages.tsv').write_bytes(b'heading\n')
                 import verify_source_index as source_check
+                if variant in ('empty-redirect-sql','extra-redirect-sql'):
+                    import download_wiktionaries as discovery
+                    redirects = base/f'{wiki}-{date}-redirect.sql.gz'
+                    extra = b"INSERT INTO `redirect` VALUES (3,0,'Unknown',NULL,NULL);\n" if variant=='extra-redirect-sql' else b''
+                    redirects.write_bytes(gzip.compress(b"CREATE TABLE `redirect` (\n  `rd_from` int,\n  `rd_namespace` int,\n"
+                        b"  `rd_title` varbinary(255),\n  `rd_interwiki` varbinary(255),\n  `rd_fragment` varbinary(255)\n);\n"+extra))
+                    jobs = json.loads(status.read_bytes())['jobs']
+                    next(j['files'][redirects.name] for j in jobs.values() if redirects.name in j['files']).update(
+                        size=redirects.stat().st_size,sha1=hashlib.sha1(redirects.read_bytes()).hexdigest())
+                    status.write_text(json.dumps(dict(jobs=jobs)))
+                    pin = discovery.source_inventory_sha256(discovery.files_from_status(wiki,date,discovery.JOBS,jobs))
                 manifest = dict(edition=wiki,date=date,status='empty',input_pages=1,blobs=0,
                     build_inputs=dict(files=source_check.selected_source_files(wiki,date,pin,status)),
                     namespace_coverage_totals=counts,namespace_coverage_report='namespace-coverage.json',
@@ -1376,11 +1390,17 @@ class PublicationPageCoverageTests(unittest.TestCase):
                 args = ['audit','--binary',audit.__file__,'--root',str(root),'--report',str(base/'report.json'),'--summary-json',
                         '--publication-sha256',audit.file_sha256(root/'complete.json'),'--producer-page-index',str(index),
                         '--source-inventory-sha256',pin,'--source-page-sql',str(sql),'--namespace-registry',str(reg)]
+                if variant.endswith('redirect-sql'):
+                    args += ['--source-redirect-sql',str(redirects)]
                 with Fixture() as fixture, mock.patch('sys.argv',args), mock.patch('sys.stdout',new_callable=io.StringIO) as out, mock.patch.object(
                         audit,'cli_query',side_effect=lambda _exe,_root,*parts:fixture.query(*parts)) as reader:
                     rc = audit.main()
                     result = json.loads(out.getvalue())
-                    if variant=='matching':
+                    if variant=='empty-redirect-sql':
+                        self.assertEqual(rc,0,result)
+                        proof = result['producer_page_index']['source_redirect_sql']
+                        self.assertEqual((proof['matched_targets'],proof['checked_alias_views'],result['alias_views']),(0,0,0))
+                    elif variant=='matching':
                         self.assertEqual(rc,0,result)
                         reader.assert_called()
                         self.assertEqual(result['producer_page_index']['source_page_sql']['namespace_prefixes'],
@@ -1388,7 +1408,7 @@ class PublicationPageCoverageTests(unittest.TestCase):
                     else:
                         self.assertEqual(rc,2,result)
                         self.assertIn({'swapped':'belongs to 14','absent-pin':'No selected namespace registry',
-                                       'changed-registry':'differs from selected digest','wrong-route':'namespace 14 routing',
+                                       'extra-redirect-sql':'not a producer redirect','changed-registry':'differs from selected digest','wrong-route':'namespace 14 routing',
                                        'wrong-label':'namespace 14 routing','unknown-id':'namespace 16 routing'}[variant],result['error'])
                         reader.assert_not_called()
 
@@ -4024,6 +4044,37 @@ class RedirectAuditTests(unittest.TestCase):
                         audit.scan(f.root,f.query,main_sources=sources)
                 else:
                     self.assertEqual(audit.scan(f.root,f.query,main_sources=sources)['status'],'passed')
+
+    def test_one_verified_sql_edge_is_checked_in_each_reader_view_not_only_on_first_decode(self):
+        from types import SimpleNamespace
+        facts = audit.SourceRedirects(SimpleNamespace(routes={0:('', 'language'), 10:('Template',None), 110:('R','rhymes')}))
+        facts.observe(0,b'Source',b'Destination',b'part_A')
+        facts.observe(10,b'Template:Source',b'Destination',b'not shipped')
+        facts.observe(110,b'R:Source',b'Destination',b'part_B')
+        body = dict(xml_target='Destination',target_title='Destination',fragment='part_A')
+        edge = dict(source_title='Source',target_title='Destination',fragment='part_A',followed=False)
+        with Fixture() as f:
+            one = dict(f.entry('Source','first alias',kind='alias'),alias=body,redirect=edge)
+            # The second view follows this edge to a different alias; its
+            # outgoing metadata must not overwrite the incoming section.
+            two = dict(f.entry('Destination','second alias',kind='alias'),redirect=dict(edge,followed=True),
+                       alias=dict(xml_target='Next',target_title='Next',fragment='Next section'))
+            f.language('English',[],{'Source':one})
+            f.language('Welsh',[],{'Source':two})
+            def scan(): return audit.scan(f.root,f.query,source_redirects=facts)
+            self.assertEqual(scan()['alias_views'],2)
+            two['redirect']['fragment']='part A'
+            with self.assertRaisesRegex(audit.ScanError,'fragment differs'): scan()
+            two['redirect']['fragment']='part_A'
+            one['alias']['fragment']='Changed'
+            with self.assertRaisesRegex(audit.ScanError,'body differs'): scan()
+            one['alias']['fragment']='part_A'
+            f.tables[('language','English')]['Source']=f.entry('Source','ordinary',language='English')
+            with self.assertRaisesRegex(audit.ScanError,'ordinary record'): scan()
+        with self.assertRaisesRegex(audit.ScanError,'absent'):
+            facts.check('rhymes','Source',one,edge,None)
+        with self.assertRaisesRegex(audit.ScanError,'Ambiguous'):
+            facts.observe(110,b'R:Source',b'Other',b'')
 
     def test_dated_redirect_sql_binds_reader_fragment_independently_of_xml_title(self):
         pub = audit.edition_publication

@@ -230,7 +230,7 @@ class PageIdMembership:
             # Page SQL alone needs just the flag. Retain the target only for
             # the optional redirect-table comparison, not ordinary titles.
             if target is not None:
-                self.redirects[page_id] = (None, target) if self.track_redirect_targets else None
+                self.redirects[page_id] = (title, target) if self.track_redirect_targets else None
             return
         stamp = _stamp(timestamp)
         if stamp is None:
