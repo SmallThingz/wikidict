@@ -457,7 +457,22 @@ def verify_whole_page_coverage(root, manifest):
             or total < 0 or not isinstance(entry, dict)):
         raise ValueError('Publication has no matching whole-edition page coverage')
     report = read_sealed_report(root / name, entry, MAX_PAGE_COVERAGE_BYTES)
-    return validate_page_coverage_record(report, root, source_pages=total, require_total=True)
+    validate_page_coverage_record(report, root, source_pages=total, require_total=True)
+    verify_index_text_ranges(report, manifest)
+    return report
+
+
+def verify_index_text_ranges(report, manifest):
+    if 'reviewed_text_ranges' not in report:
+        return  # Older outputs did not retain this build observation.
+    receipt = report['reviewed_text_ranges']
+    census = reviewed_xml_member(manifest)
+    expected = (census or {}).get('original_text_ranges')
+    if (not expected or not report.get('page_index_sha256') or not isinstance(receipt,dict)
+            or len(receipt) != 1 or not receipt.keys() <= {'shape_sum256','absolute_sum256'}
+            or any(value != expected[key] for key,value in receipt.items())
+            or report['pages_seen'] != census['pages']):
+        raise ValueError('Published index text ranges differ from reviewed XML')
 
 
 def _sealed_bytes(path, entry, limit):

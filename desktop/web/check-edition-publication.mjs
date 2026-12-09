@@ -687,7 +687,13 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
     const bytes = await verifyPublishedFile(filename, files[name], 'Publication metadata differs', limit);
     if (catalog) checkLanguageMembers(bytes, members);
     if (coverage) {
-      coverageIndexSha = checkWholePageCoverage(publicationJson(bytes, name), manifest.input_pages);
+      const report=publicationJson(bytes,name);
+      coverageIndexSha = checkWholePageCoverage(report, manifest.input_pages);
+      if (Object.hasOwn(report,'reviewed_text_ranges')) {
+        assert.ok(coverageIndexSha,'Missing index digest for reviewed text ranges');
+        evidence.producerIndexTextRanges=checkedTextRanges(report.reviewed_text_ranges,xmlCensus);
+        assert.equal(report.pages_seen,xmlCensus.pages,'Published index count differs from reviewed XML');
+      }
       if (includePageCounts && coverageIndexSha) evidence.pageCounts.producerIndexSha256 = coverageIndexSha;
     }
     if (dispositions) {
@@ -783,6 +789,17 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
     evidence.sourcePageCoverage = {pageIndexSha256:sourceReview.page_index_sha256, inputPages:manifest.input_pages,
       namespacesChecked:claimsDispositions};
   return evidence;
+}
+
+// The sealed build's comparison, not a new range scan by this Web consumer.
+function checkedTextRanges(ranges,xml) {
+  const expected=xml?.original_text_ranges;
+  assert.ok(expected && ranges && typeof ranges==='object' && Object.keys(ranges).length===1,
+    'Missing or ambiguous reviewed XML text range receipt');
+  const [mode]=Object.keys(ranges);
+  assert.ok((mode==='absolute_sum256'||mode==='shape_sum256') && ranges[mode]===expected[mode],
+    'Producer text ranges differ from reviewed XML');
+  return {...ranges};
 }
 
 function checkWholePageCoverage(report, inputPages) {
@@ -1223,13 +1240,7 @@ export async function nativeScan(row, selectedSha, directory, sourceHash, namesp
       scan.nativeProducerPageIdentitiesSha256=hash;
     }
     if (sourceHash !== undefined && Object.hasOwn(census,'reviewed_text_ranges')) {
-      const ranges=census.reviewed_text_ranges, expected=pageCounts.reviewedXmlCensus?.original_text_ranges;
-      assert.ok(expected && ranges && typeof ranges==='object' && Object.keys(ranges).length===1,
-        'Missing or ambiguous reviewed XML text range receipt');
-      const [mode]=Object.keys(ranges);
-      assert.ok((mode==='absolute_sum256'||mode==='shape_sum256') && ranges[mode]===expected[mode],
-        'Producer text ranges differ from reviewed XML');
-      scan.nativeProducerTextRanges={...ranges};
+      scan.nativeProducerTextRanges=checkedTextRanges(census.reviewed_text_ranges,pageCounts.reviewedXmlCensus);
     }
     if (sourceHash !== undefined && Object.hasOwn(census,'reviewed_xml_main_redirects')) {
       const edges=pageCounts.reviewedXmlCensus?.main_redirect_targets;

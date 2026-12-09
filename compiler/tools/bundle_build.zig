@@ -47,6 +47,7 @@ const Options = struct {
     now_unix: ?i64 = null,
     parse_workers: usize = 4,
     expander_only: bool = false,
+    keep_coverage_index: bool = false,
     seal_prepared_source: bool = false,
     sealed_frontend_reference: ?[]const u8 = null,
     reviewed_nonlexical: ?[]const u8 = null,
@@ -213,6 +214,9 @@ fn parseOptions(args: []const []const u8) !Options {
         } else if (std.mem.eql(u8, args[index], "--seal-prepared-source")) {
             if (options.seal_prepared_source) return error.Usage;
             options.seal_prepared_source = true;
+        } else if (std.mem.eql(u8, args[index], "--keep-coverage-index")) {
+            if (options.keep_coverage_index) return error.Usage;
+            options.keep_coverage_index = true;
         } else if (std.mem.eql(u8, args[index], "--expander-only")) {
             if (options.expander_only) return error.Usage;
             options.expander_only = true;
@@ -269,7 +273,7 @@ fn parseOptions(args: []const []const u8) !Options {
         (!std.fs.path.isAbsolute(options.dump) or std.mem.indexOfScalar(u8, options.dump, 0) != null or options.reviewed_nonlexical != null)) return error.Usage;
     // This execution manifest is consumed only by the final blob stage.
     // Refuse to accept approval input that an expander-only build cannot use.
-    if (options.expander_only and options.reviewed_nonlexical != null) return error.Usage;
+    if (options.expander_only and (options.reviewed_nonlexical != null or options.keep_coverage_index)) return error.Usage;
     if (options.seal_prepared_source and (!options.expander_only or options.extraction_cache_root == null)) return error.Usage;
     if (options.sealed_frontend_reference != null and !options.seal_prepared_source) return error.Usage;
     // The projection and its raw/site/default authority travel together.
@@ -1340,7 +1344,7 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
     const options = parseOptions(argv[1..]) catch {
-        std.debug.print("usage: dict-bundle-build DUMP NEW_OUTPUT_DIRECTORY --namespace-registry-snapshot FILE [--site-info-snapshot FILE] [--page-language-snapshot FILE] [--site-statistics-format-snapshot FILE] [--commons-data-snapshot FILE] [--category-stats-snapshot FILE] [--category-statistics-format-snapshot FILE] [--interface-messages-snapshot FILE] [--category-tree-snapshot FILE] [--interwiki-map-snapshot FILE] [--wikibase-sitelinks-snapshot FILE] [--wikibase-entity-text-snapshot FILE] [--wikibase-entities-snapshot FILE] [--wikibase-entity-terms-snapshot FILE] [--wikibase-page-links-snapshot FILE] [--page-redirects-snapshot FILE] [--language-registry-snapshot FILE] [--language-fallbacks-snapshot FILE] [--language-names-snapshot FILE] [--date-numbering-snapshot FILE] [--magic-words-snapshot FILE] [--behavior-switches-snapshot FILE] [--image-options-snapshot FILE] [--file-metadata-snapshot FILE] [--transclusion-redirects-snapshot FILE] [--llvm-workers N] [--parse-workers N] [--page-workers N] [--expansion-timeout-ms N] [--expander-only] [--extraction-cache-root DIR --verified-dump-sha256 HEX --verified-index-sha256 HEX]\n", .{});
+        std.debug.print("usage: dict-bundle-build DUMP NEW_OUTPUT_DIRECTORY --namespace-registry-snapshot FILE [--site-info-snapshot FILE] [--page-language-snapshot FILE] [--site-statistics-format-snapshot FILE] [--commons-data-snapshot FILE] [--category-stats-snapshot FILE] [--category-statistics-format-snapshot FILE] [--interface-messages-snapshot FILE] [--category-tree-snapshot FILE] [--interwiki-map-snapshot FILE] [--wikibase-sitelinks-snapshot FILE] [--wikibase-entity-text-snapshot FILE] [--wikibase-entities-snapshot FILE] [--wikibase-entity-terms-snapshot FILE] [--wikibase-page-links-snapshot FILE] [--page-redirects-snapshot FILE] [--language-registry-snapshot FILE] [--language-fallbacks-snapshot FILE] [--language-names-snapshot FILE] [--date-numbering-snapshot FILE] [--magic-words-snapshot FILE] [--behavior-switches-snapshot FILE] [--image-options-snapshot FILE] [--file-metadata-snapshot FILE] [--transclusion-redirects-snapshot FILE] [--llvm-workers N] [--parse-workers N] [--page-workers N] [--expansion-timeout-ms N] [--expander-only | --keep-coverage-index] [--extraction-cache-root DIR --verified-dump-sha256 HEX --verified-index-sha256 HEX]\n", .{});
         std.debug.print("optional final blob stage input: --reviewed-nonlexical PATH (incompatible with --expander-only)\n", .{});
         std.debug.print("Figure inputs require all four: --figure-siteinfo-snapshot FILE --figure-sizing-snapshot FILE --figure-sizing-raw-snapshot FILE --figure-sizing-site-snapshot FILE\n", .{});
         return error.Usage;
@@ -1481,9 +1485,47 @@ pub fn main(init: std.process.Init) !void {
         expander_root, page_workers_text, timeout_text, now_text,
     ));
     if (reviewed) |pinned| try pinned.publish(init.io, a, root);
+    if (options.keep_coverage_index) {
+        const needs_table = options.bzip2_source_directory == null and std.mem.endsWith(u8, dump, ".xml.zst");
+        const output = try std.Io.Dir.cwd().openDir(init.io, root, .{ .follow_symlinks = false });
+        defer output.close(init.io);
+        try keepCoverageIndex(init.io, output, needs_table);
+    }
     try std.Io.Dir.cwd().deleteTree(init.io, expander_root);
     try std.Io.Dir.cwd().deleteFile(init.io, marker);
     std.debug.print("dictionary build complete: {s}\n", .{root});
+}
+
+// The controller checks the exact index inode reported by the blob writer.
+fn keepCoverageIndex(io: std.Io, output: std.Io.Dir, needs_table: bool) !void {
+    try output.createDir(io, ".coverage-index", .default_dir);
+    if (needs_table) try output.rename(".bundle-expander/dump-streams.tsv", output, ".coverage-index/dump-streams.tsv", io);
+    try output.rename(".bundle-expander/page-index.tsv", output, ".coverage-index/page-index.tsv", io);
+}
+
+test "direct coverage keeps the original index inode and only the selected physical frame table" {
+    const io = std.testing.io;
+    const flag = "--keep-coverage-index";
+    try std.testing.expect((try parseOptions(&.{ "dump", "out", flag })).keep_coverage_index);
+    try std.testing.expectError(error.Usage, parseOptions(&.{ "dump", "out", flag, flag }));
+    try std.testing.expectError(error.Usage, parseOptions(&.{ "dump", "out", flag, "--expander-only" }));
+    for ([_]bool{ false, true }) |needs_table| {
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        try tmp.dir.createDir(io, ".bundle-expander", .default_dir);
+        try tmp.dir.writeFile(io, .{ .sub_path = ".bundle-expander/page-index.tsv", .data = "index" });
+        try tmp.dir.writeFile(io, .{ .sub_path = ".bundle-expander/dump-streams.tsv", .data = "table" });
+        const before = try tmp.dir.statFile(io, ".bundle-expander/page-index.tsv", .{});
+        try keepCoverageIndex(io, tmp.dir, needs_table);
+        const after = try tmp.dir.statFile(io, ".coverage-index/page-index.tsv", .{});
+        try std.testing.expectEqual(before.inode, after.inode);
+        try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, ".bundle-expander/page-index.tsv", .{}));
+        if (needs_table) {
+            try tmp.dir.access(io, ".coverage-index/dump-streams.tsv", .{});
+        } else {
+            try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, ".coverage-index/dump-streams.tsv", .{}));
+        }
+    }
 }
 
 test "pipeline expansion deadline preserves the default and validates overrides" {

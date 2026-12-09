@@ -736,7 +736,7 @@ from edition_publication import (BUILD_ENVELOPE_MAX_BYTES, NATIVE_ROLE_DETAILS_N
                                  _native_role_summary, restore_publication_build_identity, NOW_UNIX_NAME, validate_now_unix, verify_publication_build_time, verify_publication_routing_inputs,
                                  read_matching_build_inputs, same_build_value, WIKIBASE_PROVIDER_ROLES, require_matching_wikibase_captures, FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, MISSING_EXPANSION_INPUT_ERRORS,
                                  fallback_record_counts, published_fallback_report, MAX_NAMESPACE_COVERAGE_BYTES, MAX_PAGE_COVERAGE_BYTES, check_language_members, require_completed_page_members,
-                                 language_headings, namespace_totals, reviewed_xml_member, read_language_registry, registry_content_language, validate_page_coverage_record)
+                                 language_headings, namespace_totals, reviewed_xml_member, verify_index_text_ranges, read_language_registry, registry_content_language, validate_page_coverage_record)
 import reviewed_nonlexical as nonlexical
 
 PROJECT = _PYTHON_TOOLING.source_root if _PYTHON_TOOLING is not None else _script_source_root()
@@ -4451,11 +4451,53 @@ def inspect_page_index(path, shard_pages=None, *, reviewed_xml=None, text_frame_
         edges.finish()
     if identities is not None:
         identities.finish()
+    receipts = {}
     if text_ranges is not None:
-        text_ranges.finish(absolute=not streamed or frames is not None)
+        receipts['reviewed_text_ranges'] = text_ranges.finish(absolute=not streamed or frames is not None)
     # Keep this local guard outside the native coverage receipt's identity.
     # An in-place rewrite can restore mtime without restoring inode ctime.
-    return dict(rows=count, sha256=digest.hexdigest(), identity=identity, ctime_ns=initial.st_ctime_ns, offsets=offsets)
+    return dict(rows=count, sha256=digest.hexdigest(), identity=identity, ctime_ns=initial.st_ctime_ns, offsets=offsets, **receipts)
+
+
+def reviewed_index_selection(census, dump, index_root, archive):
+    if census is None:
+        return {}
+    options = dict(reviewed_xml=census)
+    if 'original_text_ranges' in census:
+        from page_index_audit import staged_text_frame_map
+        if archive is not None or Path(dump).name.endswith('.xml.zst'):
+            options['expected_layout'] = 'raw' if is_fresh_archive(archive) else 'zstd'
+        options['text_frame_map'] = lambda: staged_text_frame_map(
+            dump, index_root/'dump-streams.tsv', census['original_text_ranges']['xml_bytes'],
+            original_archive=archive is not None)
+    return options
+
+
+def direct_page_coverage(staging, source_pages, census, dump, archive):
+    if census is None:
+        return validate_page_coverage(staging, source_pages=source_pages)
+    review = staging/'.coverage-index'
+    index = review/'page-index.tsv'
+    selected = reviewed_index_selection(census, dump, review, archive)
+    names = ['page-index.tsv']
+    if archive is None and Path(dump).name.endswith('.xml.zst'):
+        names.append('dump-streams.tsv')
+    if (review.is_symlink() or {p.name for p in review.iterdir()} != set(names) or
+            any(not stat.S_ISREG((review/name).lstat().st_mode) for name in names)):
+        raise ValueError('Unexpected direct build coverage index inputs')
+    observed = inspect_page_index(index, **selected)
+    if observed['rows'] != source_pages:
+        raise ValueError('Direct page index differs from staged source page count')
+    coverage = validate_page_coverage(staging, expected=observed)
+    require_index_identity(index, observed)
+    coverage.update(page_index_sha256=observed['sha256'], page_index_rows=observed['rows'])
+    if 'reviewed_text_ranges' in observed:
+        coverage['reviewed_text_ranges'] = observed['reviewed_text_ranges']
+    # No private index or native work product goes into the publication.
+    for name in names:
+        (review/name).unlink()
+    review.rmdir()
+    return coverage
 
 
 def validate_page_coverage(root, start=0, limit=None, expected=None, offset=0, source_pages=None, require_total=False):
@@ -10220,15 +10262,7 @@ def build_sharded(dump, staging, workspace, registry, zig, workers, items, now_u
         index_path=expander/'page-index.tsv'
         selection = shard_page_options(shard_pages)
         census = reviewed_xml_member(dict(edition=edition,date=date,build_inputs=build_identity))
-        if census is not None:
-            selection['reviewed_xml'] = census
-            if 'original_text_ranges' in census:
-                from page_index_audit import staged_text_frame_map
-                if original_transport is not None or Path(dump).name == 'pages.xml.zst':
-                    selection['expected_layout'] = 'raw' if is_fresh_archive(original_transport) else 'zstd'
-                selection['text_frame_map'] = lambda: staged_text_frame_map(
-                    dump, expander/'dump-streams.tsv', census['original_text_ranges']['xml_bytes'],
-                    original_archive=bool(archive_args))
+        selection.update(reviewed_index_selection(census, dump, expander, original_transport))
         index=inspect_page_index(index_path, **selection)
         indexed_pages=index['rows']
         result['pages']=indexed_pages
@@ -10443,6 +10477,8 @@ def build_sharded(dump, staging, workspace, registry, zig, workers, items, now_u
     if actual_pages!=indexed_pages: raise ValueError('Incomplete total shard page coverage')
     coverage=dict(version=1,start_page=0,requested_limit=None,index_byte_offset=0,pages_seen=actual_pages,
                   expected_input_pages=indexed_pages,page_index_identity=index['identity'],page_index_sha256=index['sha256'],page_index_rows=indexed_pages)
+    if 'reviewed_text_ranges' in index:
+        coverage['reviewed_text_ranges'] = index['reviewed_text_ranges']
     metadata_texts=[json.dumps(coverage,sort_keys=True)+'\n',json.dumps(now_unix)+'\n',verified_content(build_identity)]
     if interwiki_snapshot is not None:metadata_texts.append(interwiki_sha+'\n')
     if auxiliary_hashes:metadata_texts.append(json.dumps(auxiliary_hashes,sort_keys=True)+'\n')
@@ -11275,6 +11311,7 @@ def _publish_verified_staging(staging, target, edition, date, compression_worker
     recorded_now=read_small_json(staging/NOW_UNIX_NAME) if (staging/NOW_UNIX_NAME).is_file() else None
     validate_now_unix(recorded_now)
     coverage=validate_page_coverage(staging,require_total=True)
+    verify_index_text_ranges(coverage,dict(edition=edition,date=date,build_inputs=build_identity))
     fallback_raw = staging / FALLBACK_REPORT_NAME
     fallback_gzip = staging / FALLBACK_GZIP_NAME
     namespace_report = read_namespace_coverage(staging)
@@ -11513,6 +11550,7 @@ def _build_locked(items, downloads, output, zig, compression_workers=None, expan
         nonlexical.bind_identity(target,build_identity,reviewed)
         require_build_identity(metadata.get('build_inputs'),build_identity)
         coverage=validate_page_coverage(target,require_total=True)
+        verify_index_text_ranges(coverage,metadata)
         if type(metadata.get('input_pages')) is not int or metadata['input_pages']!=coverage['pages_seen']:
             raise ValueError('Existing output page total differs from coverage')
         fallback_name,fallback_decoded=published_fallback_report(metadata)
@@ -11646,14 +11684,16 @@ def _build_locked(items, downloads, output, zig, compression_workers=None, expan
         if getattr(_PREPARED_SOURCE,'value',None) is not None:
             raise ValueError('Nonsharded builds cannot consume a released native source lease')
         extraction_cache=None if is_fresh_archive(original_archive_record(staged_input_root)) else edition_extraction_cache(workspace, extraction_cache_root)
+        census = reviewed_xml_member(dict(edition=edition,date=date,build_inputs=build_identity))
         timed_run([zig,'build','-j1','-Doptimize=fast','--summary','all','build-dictionary','--',str(dump),str(staging),*original_archive_args(archive),
+                     *(['--keep-coverage-index'] if census is not None else []),
                      *(['--interwiki-map-snapshot',str(pinned)] if pinned else []),
                      *pipeline_snapshot_args(registry,aux_pinned,page_links_snapshot,page_redirects_snapshot),
                      '--llvm-workers',str(llvm_workers),'--parse-workers',str(min(workers,64)),
                      '--page-workers',str(expansion_workers if expansion_workers is not None else min(workers,16)),'--now-unix',str(now_unix),*timeout_args,
                      *extraction_cache_args(extraction_cache,source_metadata)],edition,date,'dictionary_build')
         with build_phase(edition,date,'page_coverage'):
-            coverage=validate_page_coverage(staging,source_pages=source_pages)
+            coverage=direct_page_coverage(staging,source_pages,census,dump,archive)
             coverage['expected_input_pages']=source_pages
             (staging/'page-coverage.json').write_text(json.dumps(coverage,sort_keys=True)+'\n')
         timed_run([zig,'build','-j1','-Doptimize=fast','verify-blobs','--',str(staging)],

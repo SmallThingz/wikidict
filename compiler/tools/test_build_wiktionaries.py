@@ -6576,6 +6576,7 @@ class PageCountRoutingTests(unittest.TestCase):
                 self.assertEqual(phase,'dictionary_build')
                 self.assertIn('build-dictionary',command)
                 self.assertNotIn('--expander-only',command)
+                self.assertNotIn('--keep-coverage-index',command)
                 self.assertEqual(command[command.index('--llvm-workers')+1],str(llvm_workers or 1))
                 self.assertEqual(command[command.index('--parse-workers')+1],'1')
                 self.assertEqual(command[command.index('--page-workers')+1],str(expansion_workers or 1))
@@ -6619,6 +6620,66 @@ class PageCountRoutingTests(unittest.TestCase):
                     self.assertEqual(source['index_sha256'],b.sha256_file(dump.with_name('pages-index.txt.bz2')))
             expected='sharded' if pages>100_000 else 'one-shot'
             self.assertEqual(calls,[(expected,dump)]*attempts)
+
+    def test_direct_build_only_verifies_blobs_after_matching_source_ranges_and_writer_inode(self):
+        import edition_publication
+        from page_index_audit import ZSTD_HEADER
+        from raw_export_extents import TextRangeSum
+        for fault in ('', 'coordinate', 'identity', 'missing-table'):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp); wiki='testwiktionary'; date='20260901'
+                inputs=root/wiki/date; write_namespace_fixture(inputs)
+                name=f'{wiki}-{date}-pages-meta-current.xml.bz2'
+                xml=b'<mediawiki><page><revision><text>alpha</text></revision></page></mediawiki>'
+                offset=xml.index(b'alpha')
+                packed=bz2.compress(xml); (inputs/name).write_bytes(packed)
+                item=dict(wiki=wiki,date=date,name=name,size=len(packed),sha1=hashlib.sha1(packed).hexdigest(),
+                          url=f'https://dumps.wikimedia.org/{wiki}/{date}/{name}')
+                shape,absolute=TextRangeSum(),TextRangeSum()
+                shape.observe(3,7,0,5,True,False);absolute.observe(3,7,offset,5,True,False)
+                census=dict(size=len(packed),sha1=item['sha1'],original_text_ranges=dict(xml_bytes=len(xml),
+                    shape_sum256=shape.hexdigest(),absolute_sum256=absolute.hexdigest()))
+                review=root/'review.json'; review.write_text(json.dumps(dict(single_xml_members={name:census})))
+                tool=root/'zig'; tool.write_bytes(b'fixture identity only'); tool.chmod(0o700)
+                phases=[]
+                def native(command,edition,generation,phase,**_):
+                    phases.append(phase)
+                    if phase=='dictionary_verify':
+                        out=Path(tool_arguments(command)[0])
+                        self.assertFalse((out/'.coverage-index').exists())
+                        proof=json.loads((out/'page-coverage.json').read_bytes())
+                        self.assertEqual(proof['page_index_sha256'],captured[0])
+                        self.assertEqual(proof['reviewed_text_ranges'],{'absolute_sum256':absolute.hexdigest()})
+                        self.assertEqual(proof['expected_input_pages'],proof['page_index_rows'])
+                        raise self.RouteReached()
+                    self.assertEqual(phase,'dictionary_build')
+                    self.assertIn('--keep-coverage-index',command)
+                    self.assertNotIn('--expander-only',command)
+                    dump,out=map(Path,tool_arguments(command)[:2])
+                    self.assertEqual(zstd.decompress(dump.read_bytes()),xml)
+                    folder=out/'.coverage-index';folder.mkdir(parents=True)
+                    index=folder/'page-index.tsv'
+                    index.write_bytes(ZSTD_HEADER+b'\n'+f'0\t{offset+(fault=="coordinate")}\t5\tword\t\t3\t7\tdate\tuser\twikitext\t0\t1\t0\n'.encode())
+                    if fault!='missing-table':
+                        (folder/'dump-streams.tsv').write_text(f'# dict-dump-streams-v1\n0\t0\t{dump.stat().st_size}\n')
+                    identity=b.index_identity(index.stat()); captured.append(b.sha256_file(index))
+                    if fault=='identity':identity['inode']+=1
+                    (out/'page-coverage.json').write_text(json.dumps(dict(version=1,start_page=0,requested_limit=None,
+                        pages_seen=1,index_byte_offset=0,page_index_identity=identity)))
+                captured=[]
+                with patch.object(b,'PROJECT',root), patch.object(b,'source_fingerprint',return_value='source'), \
+                     patch.object(edition_publication,'REVIEWED_SOURCE_PAGE_COUNTS',review), \
+                     patch.object(b,'timed_run',side_effect=native):
+                    def build(): b.build([item],root,root/'output',str(tool),1)
+                    if fault:
+                        reason={'coordinate':'text ranges differ','identity':'index identity mismatch',
+                                'missing-table':'coverage index inputs'}[fault]
+                        with self.assertRaisesRegex(ValueError,reason):build()
+                        self.assertEqual(phases,['dictionary_build'])
+                        self.assertFalse((root/'output'/wiki/date/'complete.json').exists())
+                    else:
+                        with self.assertRaises(self.RouteReached):build()
+                        self.assertEqual(phases,['dictionary_build','dictionary_verify'])
 
     def test_explicit_page_workers_forward_small_and_sharded_without_widening_compiler(self):
         self._check_route(1)

@@ -2156,7 +2156,7 @@ test('whole-page and namespace claims agree with the independent Manx index even
   t.after(()=>rm(root,{recursive:true,force:true}));
   // This temporary metadata describes no compiled product. Vary the counters
   // and reseal them together, as a producer accounting defect could do.
-  async function compare(values, namespaces = true, unavailable = 0, aliases) {
+  async function compare(values, namespaces = true, unavailable = 0, aliases, coverageFields={}) {
     const input_pages = [...values.values()].reduce((sum,n)=>sum+n,0);
     const manifest = {edition,date,status:'empty',blobs:0,input_pages,publication_files:{},build_inputs:{files:inputs}};
     async function put(name, value) {
@@ -2165,7 +2165,7 @@ test('whole-page and namespace claims agree with the independent Manx index even
       manifest.publication_files[name] = {size:bytes.length,sha256:sha(bytes)};
     }
     await put('page-coverage.json',{version:1,start_page:0,requested_limit:null,index_byte_offset:0,pages_seen:input_pages,
-      expected_input_pages:input_pages,page_index_sha256:sha(dated),page_index_identity:{device_major:0,device_minor:1,inode:1,size:dated.length,mtime_ns:2}});
+      expected_input_pages:input_pages,page_index_sha256:sha(dated),page_index_identity:{device_major:0,device_minor:1,inode:1,size:dated.length,mtime_ns:2},...coverageFields});
     if (namespaces) {
       const rows = [...values].map(([id,n])=>({id,name:id ? String(id) : '',kind:id ? null : 'language',
         input_rows:n,compile_only_rows:id ? n : 0,source_unavailable_rows:id ? 0 : unavailable,
@@ -2186,6 +2186,11 @@ test('whole-page and namespace claims agree with the independent Manx index even
   }
   const checked = {pageIndexSha256:sha(dated),inputPages:1560,namespacesChecked:true};
   assert.deepEqual((await compare(counts,false)).sourcePageCoverage,{...checked,namespacesChecked:false});
+  const ranges={absolute_sum256:'b3e3227c5d5360428b9717ca2999cf1d6082746f7b6ca671a5b420d2e07d9aac'};
+  const withRanges=extra=>compare(counts,true,0,undefined,{reviewed_text_ranges:ranges,...extra});
+  assert.deepEqual((await withRanges()).producerIndexTextRanges,ranges);
+  await assert.rejects(withRanges({page_index_sha256:undefined}),/Missing index digest/);
+  await assert.rejects(withRanges({reviewed_text_ranges:{shape_sum256:ranges.absolute_sum256}}),/text ranges differ/);
   const evidence = await compare(counts);
   assert.deepEqual(evidence.sourcePageCoverage,checked);
   const selected = sha(await readFile(path.join(root,'complete.json')));
