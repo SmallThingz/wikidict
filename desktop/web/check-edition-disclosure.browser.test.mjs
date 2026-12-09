@@ -8071,3 +8071,26 @@ test('return to the activated Cherokee link even when a different occurrence kep
   assert.deepEqual(lookups,['abuse','abuse']);
   assert.deepEqual(reads,['abandon','abuse','abandon','abuse','abandon'].map(extent));
 });
+
+test('edition grid review keeps Betawi forms in their original cells below a disclosure caption',async t=>{
+  const {entry}=await betawiPisanyRecord(),page=await readerPage(t);
+  const result=await page.evaluate(async entry=>{
+    const {renderEntry}=await import('/renderer.js');
+    const {entryTextProblems,expandArticleForInspection}=await import('/check-edition-text.js');
+    const main=document.querySelector('main');main.replaceChildren(renderEntry(entry,()=>{}));
+    expandArticleForInspection(main);
+    const table=main.querySelector('table'),cell=(r,c)=>table.rows[r].cells[c];
+    const issues=()=>entryTextProblems(entry,main.innerText,main.querySelectorAll('p,td,th').length,[],main).tableGridExamples??[];
+    const intact=issues(),from=cell(3,1),to=cell(4,1);
+    // Change only which grammatical case owns each form. Row sizes, spans,
+    // every link target and the table-wide inventory of words remain intact.
+    const words=[from.textContent,to.textContent];[from.textContent,to.textContent]=[words[1],words[0]];
+    const swapped=issues();[from.textContent,to.textContent]=words;
+    const link=cell(2,3).querySelector('a');link.textContent='pisani';
+    return {words,intact,swapped,wrongLabel:issues()};
+  },entry);
+  assert.deepEqual(result.words,['pisanego','pisanemu']);
+  assert.deepEqual(result.intact,[]);
+  assert.deepEqual(result.swapped,[{section:'pisany_[pl]',row:4,cell:2,reason:'cell-text'}]);
+  assert.deepEqual(result.wrongLabel,[{section:'pisany_[pl]',row:3,cell:4,reason:'link-label'}]);
+});
