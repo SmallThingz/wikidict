@@ -17,6 +17,7 @@ export function createArticleRoute(load = loadBindings) {
     const doc = entryView.ownerDocument, win = doc.defaultView;
     const node = tag => doc.createElement(tag);
     const root = node('div'), head = node('header'), title = node('h1');
+    title.dir = 'auto'; // The lookup title, not the app shell, owns its punctuation.
     title.textContent = entry.title;
     head.style.display = 'flow-root'; // contain the app's floated word-actions
     const language = node('p');
