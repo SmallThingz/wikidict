@@ -2009,6 +2009,30 @@ class ContentReviewTests(unittest.TestCase):
                 controller.accept(cfg, row['edition'], attempt, {'status':'success'}, None)
         self.assertEqual(list(attempt.iterdir()), [])
 
+    def test_accept_cannot_record_an_empty_dictionary_for_completed_pages(self):
+        row, root, complete, cfg, items = self.acceptance_inputs()
+        member, = (name for name in complete['publication_files'] if name.endswith('.wikblb.xz'))
+        (root/member).unlink()
+        del complete['publication_files'][member]
+        catalog = root/'languages.tsv'
+        catalog.write_bytes(b'heading\n')
+        complete['publication_files'][catalog.name] = dict(size=catalog.stat().st_size,sha256=controller.digest(catalog))
+        complete.update(status='empty',blobs=0)
+        write_json(root/'complete.json',complete)
+        # An already accepted receipt from the older controller must not make
+        # the same contradictory generation eligible for fast resume.
+        old = dict(row['accepted'])
+        snapshot = Path(old['complete_snapshot']['path'])
+        snapshot.write_bytes((root/'complete.json').read_bytes())
+        old.update(complete=controller.descriptor(root/'complete.json'),complete_snapshot=controller.descriptor(snapshot))
+        self.assertFalse(controller.publication_present(old))
+        attempt = self.top/'empty-with-completed-pages'
+        attempt.mkdir()
+        with mock.patch('build_wiktionaries.select_manifest_files',return_value=items):
+            with self.assertRaisesRegex(ValueError,'Completed pages require'):
+                controller.accept(cfg,row['edition'],attempt,{'status':'success'},None)
+        self.assertEqual(list(attempt.iterdir()),[])
+
     def test_accept_requires_the_actual_pages_named_by_a_nonlexical_review(self):
         row, root, complete, cfg, items = self.acceptance_inputs()
         execution = root / 'reviewed-nonlexical.json'
