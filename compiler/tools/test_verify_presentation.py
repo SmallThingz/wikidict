@@ -611,6 +611,37 @@ class PublicationPageCoverageTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'XML content model.*13385'),check(edit=edit):
                     pass
 
+    def test_reviewed_main_edges_are_checked_in_the_writer_pass_and_sealed_index(self):
+        import build_wiktionaries as builder
+        from page_index_audit import producer_census, ZSTD_HEADER
+        data = Path(__file__).with_name('testdata')/'gv-regional-proper-nouns/dated-page-index.tsv'
+        raw = data.read_bytes()
+        seal = dict(page_index_sha256='fe90eb7d04e2d2f2f0caaead9c595ccf5e56eb74915ba43de3dfd2d6a6d4a540',
+                    pages_seen=1560,page_index_identity={'size':len(raw)})
+        p = audit.edition_publication
+        name = 'gvwiktionary-20261001-pages-meta-current.xml.bz2'
+        census = json.loads(p.REVIEWED_SOURCE_PAGE_COUNTS.read_bytes())['single_xml_members'][name]
+        edges = census['main_redirect_targets']
+        self.assertEqual(census['redirect_rows']['0'],len(edges))
+        self.assertEqual(len(edges),4)
+        self.assertEqual(producer_census(data,seal,main_redirect_targets=edges)['reviewed_xml_main_redirects'],4)
+        original = builder.inspect_page_index(data,shard_pages=317)
+        self.assertEqual(original,builder.inspect_page_index(data,shard_pages=317,reviewed_main_redirects=edges))
+        self.assertEqual(original['sha256'],seal['page_index_sha256'])
+        swapped=dict(edges)
+        a,b = next((a,b) for a in edges for b in edges if edges[a]!=edges[b])
+        swapped[a],swapped[b]=edges[b],edges[a]
+        for wrong in [swapped,{},dict(edges,Extra='unseen')]:
+            for call in [lambda: builder.inspect_page_index(data,reviewed_main_redirects=wrong),
+                         lambda: producer_census(data,seal,main_redirect_targets=wrong)]:
+                with self.assertRaisesRegex(ValueError,'main redirect'):
+                    call()
+        # The stream number precedes offset only in a declared multistream index.
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'page-index.tsv'
+            path.write_bytes(ZSTD_HEADER+b'\n'+b''.join(b'0\t'+line for line in raw.splitlines(keepends=True)))
+            self.assertEqual(builder.inspect_page_index(path,reviewed_main_redirects=edges)['rows'],1560)
+
     def test_exchanged_manx_models_do_not_cancel_out_within_one_namespace(self):
         from page_index_audit import PageIdMembership, producer_census
         data=Path(__file__).with_name('testdata')/'gv-regional-proper-nouns/dated-page-index.tsv'
@@ -4646,6 +4677,25 @@ class PresentationDiagnosticTests(unittest.TestCase):
 
 
 class RedirectAuditTests(unittest.TestCase):
+    def test_unfollowed_and_direct_reader_roles_must_match_reviewed_xml(self):
+        with Fixture() as f:
+            alias = dict(Fixture.entry('B','alias',kind='alias'),alias=dict(xml_target='C',target_title='C',fragment=''),
+                         redirect=dict(source_title='B',target_title='C',fragment='',followed=False))
+            f.neutral([alias])
+            scan = lambda edges: audit.scan(f.root,f.query,reviewed_main_redirects=edges)
+            scan({'B':'C','Excluded':'Else'})
+            with self.assertRaisesRegex(audit.ScanError,'redirect role differs'):
+                scan({})
+            with self.assertRaisesRegex(audit.ScanError,'redirect destination differs'):
+                scan({'B':'D'})
+            f.tables[('language',None)]['B']['alias']['xml_target']='D'
+            with self.assertRaisesRegex(audit.ScanError,'alias XML target differs'):
+                scan({'B':'C'})
+        with Fixture() as f:
+            f.language('English',[f.entry('B','definition',language='English')])
+            with self.assertRaisesRegex(audit.ScanError,'redirect role differs'):
+                scan({'B':'C'})
+
     def test_bound_xml_targets_follow_selected_source_keys_once_across_resume(self):
         from source_definition_audit import SourceDefinitions
         with Fixture() as f:

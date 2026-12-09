@@ -736,7 +736,7 @@ from edition_publication import (BUILD_ENVELOPE_MAX_BYTES, NATIVE_ROLE_DETAILS_N
                                  _native_role_summary, restore_publication_build_identity, NOW_UNIX_NAME, validate_now_unix, verify_publication_build_time, verify_publication_routing_inputs,
                                  read_matching_build_inputs, same_build_value, WIKIBASE_PROVIDER_ROLES, require_matching_wikibase_captures, FALLBACK_GZIP_NAME, FALLBACK_REPORT_NAME, MISSING_EXPANSION_INPUT_ERRORS,
                                  fallback_record_counts, published_fallback_report, MAX_NAMESPACE_COVERAGE_BYTES, MAX_PAGE_COVERAGE_BYTES, check_language_members, require_completed_page_members,
-                                 language_headings, namespace_totals, read_language_registry, registry_content_language, validate_page_coverage_record)
+                                 language_headings, namespace_totals, reviewed_xml_member, read_language_registry, registry_content_language, validate_page_coverage_record)
 import reviewed_nonlexical as nonlexical
 
 PROJECT = _PYTHON_TOOLING.source_root if _PYTHON_TOOLING is not None else _script_source_root()
@@ -4369,7 +4369,15 @@ def index_identity(stat):
     return dict(device_major=os.major(stat.st_dev),device_minor=os.minor(stat.st_dev),inode=stat.st_ino,size=stat.st_size,mtime_ns=stat.st_mtime_ns)
 
 
-def inspect_page_index(path, shard_pages=None):
+def inspect_page_index(path, shard_pages=None, *, reviewed_main_redirects=None):
+    # For an exact reviewed source, reject changed routes before launching
+    # Writer shards. Use the existing count/hash pass, not another index copy.
+    if reviewed_main_redirects is not None:
+        from page_index_audit import ReviewedMainRedirects, index_uint, page_fields, split_index_row, stream_declaration
+        edges = ReviewedMainRedirects(reviewed_main_redirects)
+        streamed = False
+    else:
+        edges = None
     interval = selected_shard_pages(shard_pages)
     count = offset = 0
     offsets = {}
@@ -4389,7 +4397,7 @@ def inspect_page_index(path, shard_pages=None):
             # Ordinary blocks need a count, without a separate allocation for each row.
             rows = block.count(b'\n') + (not block.endswith(b'\n'))
             rows_to_shard_end = interval - count % interval
-            if (rows <= rows_to_shard_end and not block.startswith((b'\n', b'#')) and b'\n\n' not in block
+            if (edges is None and rows <= rows_to_shard_end and not block.startswith((b'\n', b'#')) and b'\n\n' not in block
                     and (b'#' not in block or b'\n#' not in block)):
                 if rows_to_shard_end == interval:
                     offsets[count] = offset if count else 0
@@ -4397,7 +4405,16 @@ def inspect_page_index(path, shard_pages=None):
             else:
                 position = offset
                 for line in block.split(b'\n'):
+                    if edges is not None and line.startswith(b'#') and stream_declaration(line, position):
+                        streamed = True
                     if line and not line.startswith(b'#'):
+                        if edges is not None:
+                            fields = split_index_row(line, count)
+                            if streamed:
+                                index_uint(fields.pop(0), 32, count)
+                            _, _, page_id, _, ns = page_fields(fields, count)
+                            if ns == 0:
+                                edges.observe(fields[2], fields[3], page_id)
                         if count % interval == 0:
                             offsets[count] = position if count else 0
                         count += 1
@@ -4409,6 +4426,8 @@ def inspect_page_index(path, shard_pages=None):
     named = path.stat()
     if index_identity(named) != identity or named.st_ctime_ns != initial.st_ctime_ns:
         raise ValueError('Page index replaced during inspection')
+    if edges is not None:
+        edges.finish()
     # Keep this local guard outside the native coverage receipt's identity.
     # An in-place rewrite can restore mtime without restoring inode ctime.
     return dict(rows=count, sha256=digest.hexdigest(), identity=identity, ctime_ns=initial.st_ctime_ns, offsets=offsets)
@@ -10173,7 +10192,11 @@ def build_sharded(dump, staging, workspace, registry, zig, workers, items, now_u
     expander=expander_build/'.bundle-expander'
     with build_phase(edition,date,'page_index_count') as result:
         index_path=expander/'page-index.tsv'
-        index=inspect_page_index(index_path, **shard_page_options(shard_pages))
+        selection = shard_page_options(shard_pages)
+        census = reviewed_xml_member(dict(edition=edition,date=date,build_inputs=build_identity))
+        if census is not None and 'main_redirect_targets' in census:
+            selection['reviewed_main_redirects'] = census['main_redirect_targets']
+        index=inspect_page_index(index_path, **selection)
         indexed_pages=index['rows']
         result['pages']=indexed_pages
         result['sha256']=index['sha256']
