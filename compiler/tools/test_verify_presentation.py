@@ -18,6 +18,30 @@ import verify_presentation as audit
 
 
 class PublicationSourceInventoryTests(unittest.TestCase):
+    def test_whole_xml_count_is_not_a_producer_index(self):
+        p = audit.edition_publication
+        for code, n, size, sha1, sql_size, sql_sha1 in (
+                ('ik',606,155688,'a65e804514b93b99207d8a7b170c16d53a6f5237',18012,'bc952468778b7688f5e82e3d59250433cea6a5ff'),
+                ('bew',10410,985638,'620644544efed6404de42ceae1b9ddec594edc99',265933,'3cb539d225618edb6165a04e456490eb12adabff')):
+            wiki,date = code+'wiktionary','20261001'
+            prefix = wiki+'-'+date+'-'
+            row = [wiki,date,prefix+'pages-meta-current.xml.bz2',size,sha1]
+            sql = [wiki,date,prefix+'page.sql.gz',sql_size,sql_sha1]
+            def verify(rows, claims):
+                manifest = dict(edition=wiki,date=date,build_inputs=dict(files=rows),**claims)
+                return p.verify_source_inventory(manifest,p._inventory_digest(rows))
+            for rows in ([row], [sql,row]):
+                with self.subTest(edition=wiki, rows=len(rows)):
+                    self.assertIsNone(verify(rows, {}))
+                    self.assertIsNone(verify(rows, {'input_pages':n}))
+                    for bad in (n-1,n+1):
+                        with self.assertRaisesRegex(ValueError, 'input pages differ from reviewed XML'):
+                            verify(rows, {'input_pages':bad})
+            # Other input bytes or a second XML do not inherit this census.
+            for rows in ([[*row[:3],size+1,sha1]], [[*row[:4],'0'*40]],
+                         [row,[wiki,date,'legacy.xml.bz2',size,sha1]]):
+                self.assertIsNone(verify(rows, {'input_pages':n+1}))
+
     def test_fallback_page_identity_from_authenticated_manx_source_index(self):
         import download_wiktionaries as discovery
         archive = Path(__file__).parent / 'testdata/gv-current-figure/dumpstatus.json.gz'

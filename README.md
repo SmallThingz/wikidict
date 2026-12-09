@@ -734,7 +734,10 @@ no page limit and account for the declared total. For a source selection with
 a reviewed complete page index, the total must also agree with that index.
 When namespace dispositions are present, the auditors check the input count
 and source availability in each namespace. The retained October 2026 Manx
-index covers 1,560 pages across 14 namespaces.
+index covers 1,560 pages across 14 namespaces. For the exact October 2026
+Inupiaq and Betawi XML members, both auditors also check claimed totals
+against independent full XML counts (606 and 10,410). These counts do not
+establish a producer index, match any compiled records, or attest rendering.
 
 For any edition audited with all selected `--definition-dump` parts, the
 native verifier counts pages by namespace during its existing XML pass.
