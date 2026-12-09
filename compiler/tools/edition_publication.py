@@ -144,6 +144,11 @@ def _verify_source_files(manifest, inputs, expected):
     return names
 
 
+def valid_auxiliary_digests(mapping):
+    return isinstance(mapping, dict) and all(role and isinstance(value, str) and re.fullmatch('[0-9a-f]{64}', value)
+                                             for role, value in mapping.items())
+
+
 def verify_source_inventory(manifest, expected, *, root=None):
     inputs = manifest.get('build_inputs') if isinstance(manifest, dict) else None
     names = _verify_source_files(manifest, inputs, expected)
@@ -160,6 +165,16 @@ def verify_source_inventory(manifest, expected, *, root=None):
                 actual = saved.get(key)
                 if not isinstance(actual, str) or not re.fullmatch('[a-f0-9]{64}', actual) or inputs.get(key) != actual:
                     raise ValueError('Saved compiler identity differs from publication: '+key)
+        # The same dump bytes can compile with different routing providers.
+        # These small fields are not affected by native tool-role compaction.
+        for key in ('interwiki_map_sha256', 'auxiliary_snapshot_sha256'):
+            if key not in inputs and key not in saved:
+                continue
+            actual = saved.get(key)
+            valid = (valid_auxiliary_digests(actual) if key == 'auxiliary_snapshot_sha256' else
+                     actual is None or isinstance(actual, str) and re.fullmatch('[0-9a-f]{64}', actual))
+            if key not in saved or key not in inputs or not valid or actual != inputs[key]:
+                raise ValueError('Saved routing inputs differ from publication: '+key)
     rows = inputs['files']
     # Dated WMF inputs declare their roles; pages-articles, for example, is
     # not a full-namespace source. Legacy inventories can name an XML directly.
@@ -930,8 +945,7 @@ def verify_publication_routing_inputs(root, manifest, files):
             selected = raw[:-1].decode('ascii')
         else:
             selected = read_sealed_report(root/name, files[name], 64*1024)
-            if not isinstance(selected, dict) or not all(role and isinstance(value, str)
-                    and re.fullmatch('[0-9a-f]{64}', value) for role, value in selected.items()):
+            if not valid_auxiliary_digests(selected):
                 raise ValueError('Invalid auxiliary routing input inventory')
         inputs = manifest.get('build_inputs')
         if (manifest.get(key) != selected or isinstance(inputs, dict)

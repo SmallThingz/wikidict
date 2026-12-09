@@ -149,6 +149,52 @@ class EditionTerminalTests(unittest.TestCase):
                 verify('foreign','commonswiki-20261001-image.sql.gz')
             self.assertFalse((base/'foreign').exists())
 
+    def test_saved_routing_envelope_cannot_swap_the_manx_namespace_registry_or_interwiki_map(self):
+        from download_wiktionaries import JOBS
+        data = Path(__file__).parent/'testdata'
+        digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+        jobs = json.loads(gzip.decompress((data/'gv-current-figure/dumpstatus.json.gz').read_bytes()))['jobs']
+        rows = [['gvwiktionary','20261001',name,info['size'],info['sha1']]
+                for job in JOBS for name,info in jobs[job]['files'].items()]
+        pin = 'e3a723a02de45289713acf177f9bf0d02b861ab0ba7d08f87ba29828c5eb50e0'
+        ns = digest(data/'gv-current-figure/namespace-registry.tsv')
+        lang = digest(data/'gv-bitw/language-registry.tsv')
+        interwiki = digest(data/'gv-regional-plurals/interwiki-map.tsv')
+        routing = dict(interwiki_map_sha256=interwiki,
+                       auxiliary_snapshot_sha256={'namespace-registry':ns, 'language-registry':lang})
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base/'selected'
+            write_intake_control(root,rows)
+            doc = json.loads((root/'complete.json').read_bytes())
+            def stage(label, published, stored):
+                key = '.build-inputs.json'
+                raw = json.dumps(dict(files=rows,**stored)).encode()
+                (root/key).write_bytes(raw)
+                doc['publication_files'][key] = dict(size=len(raw),sha256=hashlib.sha256(raw).hexdigest())
+                doc['build_inputs'] = dict(files=rows,**published)
+                manifest = json.dumps(doc).encode()
+                (root/'complete.json').write_bytes(manifest)
+                copy_publication(root,base/label,hashlib.sha256(manifest).hexdigest(),source_inventory_sha256=pin)
+            stage('matching',routing,routing)
+            stage('without-map',dict(interwiki_map_sha256=None),dict(interwiki_map_sha256=None))
+            crossed = dict(routing,auxiliary_snapshot_sha256={'language-registry':lang,
+                    'namespace-registry':digest(data/'ig-current-figure-defaults/namespace-registry.tsv')})
+            other_map = digest(data.parent.parent/'src/encoder/testdata/el-lekani-hash-border/interwiki-map.tsv')
+            for label, stored in [('other-registry',crossed),('other-map',dict(routing,interwiki_map_sha256=other_map)),
+                                  ('lost-role',dict(routing,auxiliary_snapshot_sha256={'namespace-registry':ns})),
+                                  ('missing-pins',{})]:
+                with self.subTest(label=label), self.assertRaisesRegex(CheckFailure,'routing input'):
+                    stage(label,routing,stored)
+                self.assertFalse((base/label).exists())
+
+            for n, invalid in enumerate([{'interwiki_map_sha256':0}, {'auxiliary_snapshot_sha256':[]},
+                                         {'auxiliary_snapshot_sha256':{'namespace-registry':'not a digest'}}]):
+                with self.subTest(invalid=invalid), self.assertRaisesRegex(CheckFailure,'routing input'):
+                    stage('invalid-'+str(n),invalid,invalid)
+            with self.assertRaisesRegex(CheckFailure,'routing input'):
+                stage('absent-is-not-null',{},dict(interwiki_map_sha256=None))
+
     def test_source_bound_reader_rejects_resealed_build_envelope_with_other_sql_inputs(self):
         from download_wiktionaries import JOBS
         archive = Path(__file__).parent/'testdata/gv-current-figure/dumpstatus.json.gz'

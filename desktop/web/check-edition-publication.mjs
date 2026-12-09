@@ -139,6 +139,11 @@ function checkWikibaseCapture(manifest) {
     assert.equal(inventory[full],inventory[terms],'Selected entity and term roles belong to different Wikibase captures');
 }
 
+function validAuxiliaryDigests(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
+    Object.entries(value).every(([role,digest])=>role && validDigest(digest));
+}
+
 async function checkRoutingSidecars(root, manifest, files) {
   const checked = [];
   for (const [name,key] of [['.interwiki-map.sha256','interwiki_map_sha256'],
@@ -152,8 +157,7 @@ async function checkRoutingSidecars(root, manifest, files) {
       assert.ok(raw.length === 65 && raw[64] === 10 && validDigest(selected),'Invalid interwiki routing input digest');
     } else {
       selected = publicationJson(raw,name);
-      assert.ok(selected && typeof selected === 'object' && !Array.isArray(selected) &&
-        Object.entries(selected).every(([role,value])=>role && validDigest(value)), 'Invalid auxiliary routing input inventory');
+      assert.ok(validAuxiliaryDigests(selected), 'Invalid auxiliary routing input inventory');
     }
     assert.deepEqual(manifest[key],selected,'Published routing inputs disagree with '+name);
     if (manifest.build_inputs && Object.hasOwn(manifest.build_inputs,key))
@@ -386,6 +390,13 @@ export async function verifyPublicationEvidence(root, edition, status, sha, sour
       if (Object.hasOwn(identity,key) || Object.hasOwn(manifest.build_inputs,key))
         assert.ok(validDigest(identity[key]) && identity[key] === manifest.build_inputs[key],
           'Saved compiler identity differs from publication: '+key);
+    }
+    for (const key of ['interwiki_map_sha256','auxiliary_snapshot_sha256']) {
+      if (!Object.hasOwn(identity,key) && !Object.hasOwn(manifest.build_inputs,key)) continue;
+      const value = identity[key], message = 'Saved routing inputs differ from publication: '+key;
+      assert.ok(Object.hasOwn(identity,key) && Object.hasOwn(manifest.build_inputs,key) &&
+        (key === 'auxiliary_snapshot_sha256' ? validAuxiliaryDigests(value) : value === null || validDigest(value)), message);
+      assert.deepEqual(value,manifest.build_inputs[key],message);
     }
     evidence.verifiedMetadata.push(envelope);
   }
