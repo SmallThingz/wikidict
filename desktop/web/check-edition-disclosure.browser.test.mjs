@@ -4883,6 +4883,56 @@ test('source sense reviews distinguish recorded etymologies from visible homogra
 });
 
 
+test('decomposed Vietnamese search opens the stored headword without changing its lookup identity',async t=>{
+  const root=fileURLToPath(new URL('../../renderer/src/frontend/testdata/manx-plain-links/',import.meta.url));
+  const name='vietnamese.wikblb', title='mặt trời', input=title.normalize('NFD');
+  const {source,index}=await openPublicationIndex(root,name,{size:3114,
+    sha256:'dfd5ab1337218111936d98bd38a737be2635374fe66c964940a322d6e4995446'});
+  const member={source,...index,name,id:name}, views=collections([member]);
+  assert.notEqual(input,title);
+  assert.deepEqual(search(views,input,1).map(h=>[h.title,h.raw_key]),[[title,title]]);
+  assert.deepEqual(search(views,'mat troi'),[],'do not strip accents');
+  assert.equal(exact(views,{context:name,title:input}),null,'exact internal addresses stay literal');
+  // Index-only collision control: a canonical peer must not replace a
+  // literal key or consume its last result slot. No edition is created.
+  const peer={...member,rows:[{title:input},{title}]};
+  for(const key of [input,title])assert.equal(search(collections([peer]),key,1)[0].raw_key,key);
+  const page=await readerPage(t), queries=[],reads=[];
+  await page.exposeFunction('retainedSearch',async({type,args})=>{
+    if(type==='state')return {settings:{historyLimit:0}};
+    if(type==='list')return [{id:name,name,count:index.rows.length,...index.metadata}];
+    if(type==='search'){
+      queries.push(args.query);
+      return {hits:search(views,args.query),hasDictionaries:true};
+    }
+    assert.equal(type,'read');reads.push(args.raw_key);
+    return readEntry([member],args,(_,row)=>source.read(row.offset,row.length));
+  });
+  await page.addInitScript(()=>{window.Worker=class{
+    async postMessage({id,type,args}){
+      try{this.onmessage({data:{id,value:await window.retainedSearch({type,args})}});}
+      catch(error){this.onmessage({data:{id,error:error.message}});}
+    }
+  };});
+  await page.route('https://reader.test/app',async route=>route.fulfill({contentType:'text/html',
+    body:await readFile(new URL('./index.html',import.meta.url))}));
+  await page.goto('https://reader.test/app');
+  const editor=page.getByRole('searchbox',{name:'Find a word'}), query='MẶT TR'.normalize('NFD');
+  await editor.fill(query);
+  // The initial empty query can also show this result, so wait for the edited
+  // response rather than crediting a stale button.
+  await page.waitForFunction(()=>document.querySelectorAll('#matches button').length===1);
+  const open=page.getByRole('button',{name:'Open '+title,exact:true});
+  assert.equal(await editor.inputValue(),query);
+  assert.equal(queries.at(-1),query);
+  await open.press('Enter');
+  const article=page.getByRole('article',{name:'Dictionary entry'});
+  await article.getByRole('heading',{level:1,name:title,exact:true}).waitFor();
+  assert.equal(await article.locator('.entry-language').textContent(),'Vietnamese');
+  assert.ok((await article.innerText()).includes('grian'));
+  assert.deepEqual(reads,[title]);
+});
+
 test('Greek sigma variants find original record keys without changing the opened article',async t=>{
   const member=await verifiedGreekMember(), views=collections([member]), page=await readerPage(t);
   for(const [queries,title] of [[['γένοσ','ΓΈΝΟΣ'],'γένος'],[['ςυ','ΣΥ'],'συντομογραφία']]){

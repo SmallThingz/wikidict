@@ -27,7 +27,9 @@ const rawKey=row=>row.raw_key??row.title;
 // Lowercasing can produce final sigma at the end of the user's prefix but
 // medial sigma at the same position in the full title. Fold both for search
 // only; raw record keys, rendered spelling and case-exact ranking stay literal.
-const searchKey=value=>value.toLowerCase().replaceAll('ς','σ');
+// Normalize only this comparison key, never the editor value, raw key or link
+// address. Keep diacritics: an unaccented word is not a canonical spelling.
+const searchKey=value=>value.toLowerCase().replaceAll('ς','σ').normalize('NFC');
 // buildIndex verifies bytewise UTF-8 order before persisting the rows. JavaScript
 // strings use UTF-16, whose default order differs for supplementary characters.
 function compareRecordKeys(left, right) {
